@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  ActionButton,
   Checkbox,
   DangerButton,
   btnGhost,
@@ -22,6 +23,21 @@ import {
 } from "../../src/shared/ui/controls.tsx";
 
 const user = userEvent.setup();
+
+it("普通、紧凑、表单和对话框按钮都服从内容对齐设置", () => {
+  for (const size of [undefined, "compact", "field", "dialog"] as const) {
+    const view = render(
+      <ActionButton tone="ghost" size={size} align="start">
+        main
+      </ActionButton>,
+    );
+    const button = view.getByRole("button");
+    expect(button).toHaveAttribute("data-action-align", "start");
+    expect(button).not.toHaveClass("justify-center");
+    expect(button).not.toHaveClass("text-center");
+    view.unmount();
+  }
+});
 
 it("复选框支持文字点击、键盘空格和禁用，按选中状态回调一次", async () => {
   const change = vi.fn();

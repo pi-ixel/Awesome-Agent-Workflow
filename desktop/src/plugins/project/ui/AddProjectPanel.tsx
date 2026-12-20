@@ -351,6 +351,8 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
           />
         </div>
 
+        {/* 共用固定的可视区，切换时只重置内容滚动位置，标题和页签不随表单高度移动。 */}
+        <div key={tab} className="flex h-[min(320px,max(160px,calc(100dvh-184px)))] min-w-0 flex-col gap-4 overflow-y-auto [&>*]:shrink-0">
         {tab === "clone" && clone && project && projectNav && (
           <CloneProject
             cancel={onClose}
@@ -374,9 +376,9 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
           />
         )}
         {tab === "new-session" ? (
-          <div className="max-h-[320px] min-h-[168px] overflow-y-auto rounded-popover border border-line-strong bg-raised/30 p-1.5">
+          <div className="h-full overflow-y-auto rounded-popover border border-line-strong bg-raised/30 p-1.5">
             {knownProjects.length === 0 ? (
-              <div className="flex min-h-[156px] flex-col items-center justify-center gap-2 px-4 text-center">
+              <div className="flex min-h-full flex-col items-center justify-center gap-2 px-4 text-center">
                 <p className="text-ui-sm text-ink-mute">
                   暂无已有项目，请先新建一个项目。
                 </p>
@@ -424,6 +426,7 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
             {history}
           </>
         )}
+        </div>
       </div>
     </ModalShell>
   );

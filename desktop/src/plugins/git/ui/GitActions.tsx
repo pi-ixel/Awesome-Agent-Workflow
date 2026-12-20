@@ -393,6 +393,8 @@ export function GitActions({
   )
     setRemoteList(undefined);
   const remotes = remoteList?.names ?? [];
+  const [remoteRevision, refreshRemotes] = useState(0);
+  const [readingRemotes, setReadingRemotes] = useState(false);
 
   const [prune,setPrune]=useState(false)
   const directFetch=useRef(false)
@@ -548,30 +550,41 @@ export function GitActions({
     )
       return;
     let active = true;
-    void execute({ kind: "remotes" }).then(
-      (result) => {
-        if (!active) return;
-        const list = result.text.split(/\r?\n/).filter(Boolean);
-        setRemoteList({ op, epoch, execute, names: list, partial: result.partialRemotes });
-        onRemoteRead(list);
-        setRemote((r) => (list.includes(r) ? r : list[0] || "origin"));
-      },
-      (e) => {
-        if(active)setChooseRemote(true);
-        if (active)
+    setReadingRemotes(true);
+    void execute({ kind: "remotes" })
+      .then(
+        (result) => {
+          if (!active) return;
+          const list = result.text.split(/\r?\n/).filter(Boolean);
           setRemoteList({
             op,
             epoch,
             execute,
-            names: [],
-            error: describeUnknownError(e),
+            names: list,
+            partial: result.partialRemotes,
           });
-      },
-    );
+          onRemoteRead(list);
+          setRemote((r) => (list.includes(r) ? r : list[0] || "origin"));
+        },
+        (e) => {
+          if (active) setChooseRemote(true);
+          if (active)
+            setRemoteList({
+              op,
+              epoch,
+              execute,
+              names: [],
+              error: describeUnknownError(e),
+            });
+        },
+      )
+      .finally(() => {
+        if (active) setReadingRemotes(false);
+      });
     return () => {
       active = false;
     };
-  }, [execute, op, limited, epoch]);
+  }, [execute, op, limited, epoch, remoteRevision]);
   if (lastSection !== section && !pending) {
     zoom(false);
     remember(section);
@@ -1631,6 +1644,9 @@ export function GitActions({
     body = execute && (
       <RemotePanel
         key={epoch}
+        inline={section==="remote"&&!activeOp}
+        refreshing={readingRemotes}
+        refresh={()=>refreshRemotes(n=>n+1)}
         execute={execute}
         names={remotes}
         upstream={data.upstream}
@@ -1815,7 +1831,7 @@ export function GitActions({
         embedded
           ? "shrink-0 max-h-[70%] overflow-auto text-ui-sm"
           : op === "remote" && !activeOp
-            ? "flex min-h-0 flex-1 flex-col overflow-auto px-4 text-ui-sm"
+            ? "flex min-h-0 flex-1 flex-col overflow-auto [scrollbar-gutter:stable] px-3 text-ui-sm"
             : "flex min-h-0 flex-col gap-4 overflow-auto p-5 text-ui-sm"
       }
     >

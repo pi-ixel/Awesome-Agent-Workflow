@@ -42,6 +42,10 @@ for (const theme of ["warm", "dark"]) {
         ).toBeVisible();
     }
     const row = page.getByLabel("文件与目录引用");
+    await expect(row.getByRole("button", { name: "目录 src" })).toHaveCSS(
+      "justify-content",
+      /^(?:flex-|flow-)?start$/,
+    );
     const overflow = row.getByRole("button", { name: "查看另外 1 项引用" });
     await expect(overflow).toBeVisible();
     await expect(row.getByText("project.zip")).toHaveCount(0);

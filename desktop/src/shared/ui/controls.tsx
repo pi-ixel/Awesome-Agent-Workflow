@@ -45,8 +45,10 @@ const btnBase = `press rounded-control font-medium transition-colors disabled:cu
  * 按钮尺寸（高度 + 内边距 + 不换行）：同组按钮同高用的那一档。
  * 从前 InlineConfirm 和工作流面板各写了一份同样的类串，改一处漏一处。
  */
-export const btnSize =
-  "inline-flex min-h-7 shrink-0 items-center justify-center gap-1 px-2.5 py-0.5 text-ui-sm leading-tight whitespace-nowrap";
+const compactDimensions =
+  "min-h-7 shrink-0 px-2.5 py-0.5 text-ui-sm leading-tight whitespace-nowrap";
+// 独立使用的按钮类需要完整布局；标准按钮的布局由 data-action-align 统一控制。
+export const btnSize = `${compactDimensions} inline-flex items-center justify-center gap-1`;
 
 /** 主操作：主题正文色实底，文字使用对应的反色。 */
 export const btnPrimary = `${btnBase} bg-ink text-foreground-inverse enabled:hover:bg-ink/90 focus-visible:[--keyboard-focus-color:var(--color-foreground-inverse)]`;
@@ -82,12 +84,12 @@ export const ActionButton = forwardRef<HTMLButtonElement, ActionButtonProps>(fun
   { tone, size, className = "", type = "button", children, leadingIcon, trailingIcon, labelOverflow, align, contentLayout, ...props },
   ref,
 ) {
+  const standard = contentLayout !== "custom";
   const dimensions = size === "field"
     ? "min-h-[34px] w-full min-w-0 px-2.5 text-ui-base aria-expanded:bg-surface-hover aria-expanded:border-focus-ring"
     : size === "dialog"
       ? "min-h-[30px] px-[17px] text-ui-caption whitespace-nowrap"
-      : size === "compact" ? btnSize : "";
-  const standard = contentLayout !== "custom";
+      : size === "compact" ? (standard ? compactDimensions : btnSize) : "";
   return (
     <button
       {...props}

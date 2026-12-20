@@ -1,6 +1,7 @@
+import { useGitFilters } from "./useGitFilters.ts";
 import { sessionArchiveKey } from "../../project/service.ts";
 import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
-import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
+import { GitListActions, GitListHeader } from "./GitList.tsx";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
 import { WorktreeDialog } from "./WorktreeDialog.tsx";
 import { GitRowMenu } from "./GitRowMenu.tsx";
@@ -12,7 +13,6 @@ import {
   ForkArrowIcon,
   GitBranchIcon,
   PlusIcon,
-  RefreshIcon,
 } from "../../../shared/ui/icons.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 
@@ -142,7 +142,7 @@ export function WorktreePicker({
   useEffect(() => {
     if (embedded) initialLoad();
   }, [embedded]);
-  const [filter, search] = useState("");
+  const filter = useGitFilters("trees", embedded);
   const [expanded, expand] = useState("");
   const expandedPicker = !!active;
   const related = useMemo(() => {
@@ -168,68 +168,58 @@ export function WorktreePicker({
       );
     return byPath;
   }, [expandedPicker, sessions, archived, agentKey]);
-  const rows = trees
-    .map((record, index) => {
-      const fields = record.split("\0");
-      const path = fields[0]!.slice(9);
-      const branch =
-        fields.find((s) => s.startsWith("branch refs/heads/"))?.slice(18) ||
-        "分离 HEAD";
-      const key = pathKey(treeProject(path));
-      return {
-        path,
-        branch,
-        main: index === 0,
-        here: !!current && pathKey(projectFolderPath(current)) === key,
-        locked: fields.some((v) => v.startsWith("locked")),
-        missing: fields.some((v) => v.startsWith("prunable")),
-        items: related.get(key) ?? [],
-      };
-    })
-    .filter((row) =>
-      (row.branch + " " + row.path)
-        .toLowerCase()
-        .includes(filter.trim().toLowerCase()),
-    )
+  const allRows = trees.map((record, index) => {
+    const fields = record.split("\0");
+    const path = fields[0]!.slice(9);
+    const branch =
+      fields.find((s) => s.startsWith("branch refs/heads/"))?.slice(18) ||
+      "分离 HEAD";
+    const key = pathKey(treeProject(path));
+    return {
+      path,
+      branch,
+      main: index === 0,
+      here: !!current && pathKey(projectFolderPath(current)) === key,
+      locked: fields.some((v) => v.startsWith("locked")),
+      missing: fields.some((v) => v.startsWith("prunable")),
+      items: related.get(key) ?? [],
+    };
+  });
+  const rows = allRows
+    .filter((row) => filter.matches(row.branch, row.path))
     .sort((a, b) => Number(b.here) - Number(a.here));
+  function create() {
+    setError("");
+    createForm(true);
+  }
   const add = (
     <ActionButton
       size="compact"
-      tone={embedded ? "secondary" : "ghost"}
+      tone="ghost"
       disabled={pending}
-      onClick={() => {
-        setError("");
-        createForm(true);
-      }}
+      onClick={create}
       leadingIcon={<PlusIcon className="ui-icon-16" />}
     >
       创建工作树
     </ActionButton>
   );
   const columns =
-    "grid grid-cols-[minmax(0,36%)_minmax(0,1fr)_8rem] @2xl:grid-cols-[minmax(0,35%)_minmax(0,1fr)_13rem] items-center gap-2 px-1 @2xl:px-2";
+    "grid grid-cols-[minmax(0,36%)_minmax(0,1fr)_8rem] @min-[600px]:grid-cols-[minmax(0,35%)_minmax(0,1fr)_13rem] items-center gap-2 px-1 @2xl:px-2";
   return (
     <div
       className={
         embedded
-          ? "min-h-0 flex-1 overflow-auto px-3 text-ui-sm @container"
+          ? "min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable] px-3 text-ui-sm @container"
           : "pl-8 text-ui-sm"
       }
     >
       {embedded ? (
-        <div className="flex items-center gap-2 py-3">
-          <h2 className="text-ui-base font-semibold">工作树</h2>
-          <span className="mr-auto text-ink-mute">{trees.length}</span>
-          <IconButton
-            aria-label="刷新"
-            data-hint="刷新"
-            disabled={pending}
-            onClick={() => active && void load(active)}
-          >
-            <RefreshIcon className="ui-icon-16" />
-          </IconButton>
-          {active?.execute && add}
-        </div>
+        <GitListActions
+          label="创建工作树"
+          disabled={pending}
+          refresh={() => void load(active ?? query())}
+          add={create}
+        />
       ) : (
         <IconButton
           aria-label="工作树"
@@ -245,30 +235,19 @@ export function WorktreePicker({
           <ForkArrowIcon className="ui-icon-16" />
         </IconButton>
       )}
+      {embedded && (
+        <GitListHeader
+          columns={columns}
+          actionsLabel="状态与操作"
+          labels={["分支", "目录"]}
+          filter={filter}
+          count={rows.length}
+          total={trees.length}
+          values={(i) => allRows.map((r) => (i ? r.path : r.branch))}
+        />
+      )}
       {active && (
         <div className="min-w-0">
-          {embedded && (
-            <>
-              <PageFilterSearch
-                compact
-                className="mb-3 w-full"
-                label="搜索分支或目录"
-                placeholder="搜索分支或目录"
-                value={filter}
-                onChange={search}
-              />
-              <div
-                className={
-                  columns +
-                  " hidden @min-[400px]:grid border-y border-line bg-surface-subtle h-8 text-ink-mute"
-                }
-              >
-                <span>分支</span>
-                <span>目录</span>
-                <span className="text-right pr-2">状态与操作</span>
-              </div>
-            </>
-          )}
           {!creating && error && (
             <p role="alert" className="break-all text-danger">
               {error}
@@ -279,7 +258,7 @@ export function WorktreePicker({
           )}
           {!rows.length && !pending && !error && (
             <p className="py-3 text-ink-mute">
-              {filter ? "未找到匹配的工作树" : "暂无工作树"}
+              {filter.active ? "未找到匹配的工作树" : "暂无工作树"}
             </p>
           )}
           {rows.map(({ branch, path, here, main, locked, missing, items }) => {
@@ -310,9 +289,10 @@ export function WorktreePicker({
                   <NavigationRow
                     layout="compound"
                     className={
-                      "min-h-11 py-2 items-center grid! gap-x-2 " +
+                      "items-center grid! gap-x-2 " +
+                      (embedded ? "min-h-[35px] py-0.5 " : "min-h-11 py-2 ") +
                       (embedded
-                        ? "grid-cols-[minmax(0,1fr)_auto] @min-[400px]:grid-cols-[minmax(0,37%)_minmax(0,1fr)_6rem] @2xl:grid-cols-[minmax(0,36%)_minmax(0,1fr)_11rem] px-1 @2xl:px-2"
+                        ? "grid-cols-[minmax(0,1fr)_auto] @min-[400px]:grid-cols-[minmax(0,37%)_minmax(0,1fr)_6rem] @min-[600px]:grid-cols-[minmax(0,36%)_minmax(0,1fr)_11rem] px-1 @2xl:px-2"
                         : "grid-cols-[minmax(0,1fr)_auto] px-1")
                     }
                     disabled={pending || missing}

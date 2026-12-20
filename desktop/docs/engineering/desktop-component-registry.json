@@ -368,6 +368,8 @@
     "targets": []
   },
   "plugins/git/ui/PullForm.tsx": {"definitions":{"布局与操纵":["PullForm"]},"targets":[]},
+  "plugins/git/ui/useGitFilters.ts": {"definitions":{"布局与操纵":["ListContext"]},"targets":[]},
+  "plugins/git/ui/GitList.tsx": {"definitions":{"布局与操纵":["Column","GitListActions","GitListHeader","GitListProvider","GitListSlot"]},"targets":[]},
   "plugins/git/ui/GitToolbar.tsx": {"definitions":{"布局与操纵":["GitToolbar","GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger","Toolbar"]},"targets":["GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger → (inline)"]},
   "plugins/git/ui/GitWorkspace.tsx": {"definitions":{"布局与操纵":["CommitForm","PickFiles"]},"targets":[]},
   "plugins/git/ui/GitEntry.tsx": {
@@ -2537,6 +2539,7 @@
         "HandIcon",
         "ImportIcon",
         "KanbanIcon",
+        "FunnelIcon",
         "ListFilterIcon",
         "LogOutIcon",
         "Maximize2Icon",

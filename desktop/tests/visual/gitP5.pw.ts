@@ -1,4 +1,40 @@
 import { test, expect } from "@playwright/test";
+test("新建面板连续切换时选中底色不断帧，页签位置固定", async ({ page }) => {
+  await page.setViewportSize({ width: 940, height: 720 });
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&empty&clone");
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "面板视图" });
+  await expect(tabs.getByRole("tab")).toHaveCount(3);
+  const result = await tabs.evaluate(async (bar) => {
+    const buttons = bar.querySelectorAll("button");
+    const top = bar.getBoundingClientRect().top;
+    let jump = 0;
+    let gaps = 0;
+    for (const [index, duration] of [
+      [1, 450],
+      [2, 60],
+      [1, 60],
+      [0, 450],
+    ] as const) {
+      buttons[index]!.click();
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        jump = Math.max(jump, Math.abs(bar.getBoundingClientRect().top - top));
+        const marker = bar.querySelector<HTMLElement>(":scope > span");
+        if (
+          !marker &&
+          getComputedStyle(buttons[index]!).backgroundColor ===
+            "rgba(0, 0, 0, 0)"
+        )
+          gaps++;
+      } while (performance.now() - start < duration);
+    }
+    return { jump, gaps };
+  });
+  expect(result).toEqual({ jump: 0, gaps: 0 });
+});
+
 for (const theme of ["暖白", "暗夜"])
   test("批量操作 " + theme, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 720 });

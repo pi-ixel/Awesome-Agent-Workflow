@@ -289,7 +289,17 @@ it("当前工作树优先，继续该目录最近的未归档会话，搜索和�
  expect(current.compareDocumentPosition(screen.getByText("main")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  fireEvent.click(screen.getByText("继续会话"));
  expect(resume).toHaveBeenCalledWith("D:/topic","new");
- fireEvent.change(screen.getByLabelText("搜索分支或目录"),{target:{value:"D:/temp"}});
+ expect(screen.queryByLabelText("搜索分支或目录")).toBeNull();
+ fireEvent.click(screen.getByLabelText("筛选目录"));
+ fireEvent.change(screen.getByLabelText("按目录筛选"),{target:{value:"D:/temp"}});
+ fireEvent.click(screen.getByText("完成"));
+ fireEvent.click(screen.getByLabelText("筛选分支"));
+ fireEvent.change(screen.getByLabelText("按分支筛选"),{target:{value:"login"}});
+ fireEvent.click(screen.getByText("完成"));
+ expect(screen.queryByText("new")).toBeNull();
+ expect(screen.queryByText("fix/login")).toBeNull();
+ fireEvent.click(screen.getByLabelText("清除分支筛选"));
+ expect(screen.getByText("new")).toBeVisible();
  expect(screen.queryByText("main")).toBeNull();
  fireEvent.click(screen.getByLabelText("new 更多操作"));
  fireEvent.click(await screen.findByText("查看 Git 变更"));
