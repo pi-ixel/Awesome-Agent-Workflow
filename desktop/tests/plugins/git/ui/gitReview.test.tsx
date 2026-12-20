@@ -1097,3 +1097,50 @@ it("历史把分支和标签分开显示，按真实文件状态展示统计，�
   await user.click(panel.getByRole("button", { name: "关闭提交详情" }));
   expect(screen.queryByLabelText("提交详情")).toBeNull();
 });
+
+it("远程按名称和地址独立筛选，输入和清除都不重新读取 Git", async () => {
+  const user = userEvent.setup();
+  const action = vi
+    .spyOn(panelService, "gitAction")
+    .mockImplementation((_project, a) =>
+      Promise.resolve({
+        text:
+          a.kind === "remotes"
+            ? "origin\nfork"
+            : a.kind === "remoteAddress"
+              ? "https://example.org/" + (a.remote === "fork" ? "mine" : "team")
+              : "",
+        token: "",
+        head: "",
+        remoteOid: "",
+      }),
+    );
+  render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
+  await user.click(await screen.findByText("远程", { exact: true }));
+  await screen.findByText("https://example.org/mine");
+  const count = action.mock.calls.length;
+  await user.click(screen.getByLabelText("筛选名称"));
+  await user.type(screen.getByLabelText("按名称筛选"), "ORI{Enter}");
+  expect(screen.queryByLabelText("编辑 fork")).toBeNull();
+  await user.click(screen.getByLabelText("筛选仓库地址"));
+  await user.type(screen.getByLabelText("按仓库地址筛选"), "mine{Escape}");
+  expect(screen.queryByLabelText("编辑 origin")).toBeNull();
+  expect(screen.queryByLabelText("编辑 fork")).toBeNull();
+  await user.click(screen.getByLabelText("清除名称筛选"));
+  expect(screen.getByLabelText("编辑 fork")).toBeVisible();
+  expect(screen.queryByLabelText("编辑 origin")).toBeNull();
+  expect(action.mock.calls).toHaveLength(count);
+  await user.click(screen.getByLabelText("刷新"));
+  await waitFor(() =>
+    expect(
+      action.mock.calls.filter(([, a]) => a.kind === "remotes"),
+    ).toHaveLength(2),
+  );
+  expect(screen.getByLabelText("清除仓库地址筛选")).toBeVisible();
+  await user.click(screen.getByText("变更", { exact: true }));
+  await user.click(screen.getByText("远程", { exact: true }));
+  expect(await screen.findByLabelText("编辑 fork")).toBeVisible();
+  expect(screen.queryByLabelText("编辑 origin")).toBeNull();
+  await user.click(screen.getByLabelText("清除仓库地址筛选"));
+  expect(screen.getByLabelText("编辑 origin")).toBeVisible();
+});

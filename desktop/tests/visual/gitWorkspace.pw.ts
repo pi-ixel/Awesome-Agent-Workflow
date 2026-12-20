@@ -388,37 +388,168 @@ test("Git 预览未返回时已选统计立即显示，刷新及切换页签不�
   await expect(checkbox).toBeChecked();
 });
 
-for(const theme of ["暖白","暗夜"]){
- test("远程与工作树 · 表格、弹窗和窄栏 "+theme,async({page},testInfo)=>{
-  await page.setViewportSize({width:1320,height:910});
-  await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
-  await page.getByRole("button",{name:theme,exact:true}).click();
-  const panel=page.getByLabel("工作区示例");
-  for(const name of ["远程","工作树"]){
-    await panel.getByText(name,{exact:true}).first().click();
-    await expect(panel.getByText(name==="远程"?"当前跟踪":"当前",{exact:true})).toBeVisible();
-    for(const width of [914,456,340]){
-      await panel.evaluate((el,w)=>{el.style.width=w+"px"},width);
-      const first=panel.getByText(name==="远程"?"origin":"main",{exact:true}).last();
-      await expect(first).toBeVisible();
-      if(name==="远程")expect(await first.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
-      const action=panel.getByLabel(name==="远程"?"origin 更多操作":"main 更多操作");
-      await expect(action).toBeVisible();
-      expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
-      const box=(await panel.boundingBox())!, end=(await action.boundingBox())!;
-      expect(end.x+end.width).toBeLessThanOrEqual(box.x+box.width+1);
-      await panel.screenshot({path:testInfo.outputPath(name+"-"+width+".png")});
-    }
-    if(name==="远程"){
-      await expect(panel.getByText("部分克隆配置")).toBeVisible();
-      await panel.getByLabel("编辑 origin").click();
-      await expect(page.getByLabel("仓库地址",{exact:true})).toHaveValue("https://github.com/pi-ixel/Awesome-Agent-Workflow.git");
-      await page.keyboard.press("Escape");
-    }else{
-      await panel.getByLabel("搜索分支或目录").fill("codex");
-      await expect(panel.getByText("feature/search",{exact:true})).toHaveCount(0);
-      await expect(panel.getByText("codex/git-worktree-read",{exact:true})).toBeVisible();
-    }
-  }
- });
+for (const theme of ["暖白", "暗夜"]) {
+  test(
+    "远程与工作树 · 表格、弹窗和窄栏 " + theme,
+    async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: 1320, height: 910 });
+      await page.goto(
+        "/tests/visual/uiScaleFixture.html?git-navigation&workspace",
+      );
+      await page.getByRole("button", { name: theme, exact: true }).click();
+      const panel = page.getByLabel("工作区示例");
+      for (const name of ["远程", "工作树"]) {
+        await panel.getByText(name, { exact: true }).first().click();
+        await expect(
+          panel.getByText(name === "远程" ? "当前跟踪" : "当前", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        for (const width of [914, 688, 456, 340]) {
+          await panel.evaluate((el, w) => {
+            el.style.width = w + "px";
+          }, width);
+          const first = panel
+            .getByText(name === "远程" ? "origin" : "main", { exact: true })
+            .last();
+          await expect(first).toBeVisible();
+          if (name === "远程")
+            expect(
+              await first.evaluate((el) => el.scrollWidth - el.clientWidth),
+            ).toBeLessThanOrEqual(1);
+          const action = panel.getByLabel(
+            name === "远程" ? "origin 更多操作" : "main 更多操作",
+          );
+          await expect(action).toBeVisible();
+          expect(
+            await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+          ).toBeLessThanOrEqual(1);
+          const box = (await panel.boundingBox())!,
+            end = (await action.boundingBox())!;
+          expect(end.x + end.width).toBeLessThanOrEqual(box.x + box.width + 1);
+          const tabs = panel.getByLabel("Git 工作区", { exact: true });
+          const marker = tabs.locator("[data-selection-marker]");
+          await expect
+            .poll(async () => {
+              const rect = (await marker.boundingBox())!;
+              const target = (await tabs
+                .getByRole("button", { name, exact: true })
+                .boundingBox())!;
+              return (
+                Math.abs(rect.x - target.x) +
+                Math.abs(rect.width - target.width)
+              );
+            })
+            .toBeLessThan(2);
+          await panel.screenshot({
+            path: testInfo.outputPath(name + "-" + width + ".png"),
+          });
+          const col = name === "远程" ? "名称" : "分支";
+          const filter = panel.getByLabel("筛选" + col, { exact: true });
+          const create = panel.getByLabel(
+            name === "远程" ? "新增远程" : "创建工作树",
+            { exact: true },
+          );
+          const refresh = panel.getByRole("button", {
+            name: "刷新",
+            exact: true,
+          });
+          const branch = panel.getByRole("button", { name: /^选择分支 / });
+          const top = (await branch.boundingBox())!;
+          for (const button of [create, refresh]) {
+            const rect = (await button.boundingBox())!;
+            expect(
+              Math.abs(rect.y + rect.height / 2 - top.y - top.height / 2),
+            ).toBeLessThan(2);
+            expect(rect.x).toBeGreaterThanOrEqual(top.x + top.width);
+          }
+          const before = (await filter.boundingBox())!;
+          const firstTop = (await first.boundingBox())!.y;
+          for (const column of [name === "远程" ? "仓库地址" : "目录", col]) {
+            const trigger = panel.getByLabel("筛选" + column, { exact: true });
+            await trigger.click();
+            const popover = panel.getByRole("search", {
+              name: column + "筛选",
+            });
+            const options = popover.locator('[data-action-align="start"]');
+            await expect(options.first()).toBeVisible();
+            const offsets = await options.evaluateAll((buttons) =>
+              buttons.map((button) => {
+                const css = getComputedStyle(button);
+                const label = button.querySelector(".action-button-label")!;
+                return Math.abs(
+                  label.getBoundingClientRect().left -
+                    button.getBoundingClientRect().left -
+                    parseFloat(css.borderLeftWidth) -
+                    parseFloat(css.paddingLeft),
+                );
+              }),
+            );
+            expect
+              .soft(Math.max(...offsets), column + "候选文字起点")
+              .toBeLessThan(1);
+            await expect(
+              popover.getByRole("button", { name: "完成" }),
+            ).toHaveCSS("justify-content", "center");
+            if (width === 688)
+              await panel.screenshot({
+                path: testInfo.outputPath(name + "-" + column + "-filter.png"),
+              });
+            const bounds = (await popover.boundingBox())!;
+            const anchor = (await trigger.boundingBox())!;
+            expect.soft(bounds.x).toBeGreaterThanOrEqual(box.x - 1);
+            expect
+              .soft(bounds.x + bounds.width)
+              .toBeLessThanOrEqual(box.x + box.width + 1);
+            // 浮框跟随列末漏斗，左侧空间不足时贴齐表头边缘。
+            const headerLeft = await trigger.evaluate(
+              (button) =>
+                button.parentElement!.parentElement!.getBoundingClientRect()
+                  .left,
+            );
+            const expectedLeft = Math.max(
+              headerLeft,
+              anchor.x + anchor.width - bounds.width,
+            );
+            expect
+              .soft(Math.abs(bounds.x - expectedLeft), column + "浮框位置")
+              .toBeLessThan(1);
+            await page.keyboard.press("Escape");
+          }
+          await filter.click();
+          const input = panel.getByLabel("按" + col + "筛选");
+          await expect(input).toBeFocused();
+          await input.fill(name === "远程" ? "orig" : "main");
+          await input.press("Escape");
+          await expect(filter).toBeFocused();
+          const after = (await filter.boundingBox())!;
+          expect(
+            Math.abs(after.x - before.x) + Math.abs(after.y - before.y),
+          ).toBeLessThan(1);
+          expect((await first.boundingBox())!.y).toBe(firstTop);
+          await panel.getByLabel("清除" + col + "筛选").click();
+        }
+        if (name === "远程") {
+          await expect(panel.getByText("部分克隆配置")).toBeVisible();
+          await panel.getByLabel("编辑 origin").click();
+          await expect(
+            page.getByLabel("仓库地址", { exact: true }),
+          ).toHaveValue(
+            "https://github.com/pi-ixel/Awesome-Agent-Workflow.git",
+          );
+          await page.keyboard.press("Escape");
+        } else {
+          await panel.getByLabel("筛选分支").click();
+          await panel.getByLabel("按分支筛选").fill("codex");
+          await page.keyboard.press("Escape");
+          await expect(
+            panel.getByText("feature/search", { exact: true }),
+          ).toHaveCount(0);
+          await expect(
+            panel.getByText("codex/git-worktree-read", { exact: true }),
+          ).toBeVisible();
+        }
+      }
+    },
+  );
 }

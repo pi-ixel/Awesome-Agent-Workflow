@@ -151,6 +151,7 @@ function inspectButtons(file: string, text: string) {
             report(open, "普通命令按钮字号不得低于共享 text-ui-sm 刻度");
           if (
             changesAlignment.test(classes) ||
+            (props.has("align") && /\b(?:justify|text)-center\b/.test(classes)) ||
             (/["'](?:compact|field|dialog)["']/.test(size) && changesCompactSize.test(classes))
           ) {
             report(
@@ -320,6 +321,15 @@ it("普通与紧凑按钮均拒绝小字号，覆盖别名、命名空间、条�
   `,
     ).issues,
   ).toEqual([]);
+});
+
+it("指定内容对齐的按钮不得叠加会覆盖共享样式的居中工具类", () => {
+  const { issues } = inspectButtons("Plugin.tsx", `
+    const a = <ActionButton tone="ghost" align="start" className="w-full justify-center">分支</ActionButton>;
+    const b = <DangerButton align="start" className="hover:text-center">删除</DangerButton>;
+    const c = <ActionButton tone="ghost" align="start" className="w-full">远程</ActionButton>;
+  `);
+  expect(issues).toHaveLength(2);
 });
 
 it("共享文字层设置相对字号下限，避免继承小字并保留较大文字与等宽内容", () => {

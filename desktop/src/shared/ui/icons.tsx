@@ -669,6 +669,14 @@ export function FileIcon(props: IconProps) {
 }
 
 /** 视图筛选（Lucide list-filter）。侧栏列表头「切换视角」触发器。 */
+export function FunnelIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.5 4.5h17a.65.65 0 0 1 .49 1.08l-7 7.85v5.13l-4 1.94v-7.07L3 5.58a.65.65 0 0 1 .5-1.08Z" />
+    </Svg>
+  );
+}
+
 export function ListFilterIcon(props: IconProps) {
   return (
     <Svg {...props}>

@@ -1,3 +1,4 @@
+import { GitListSlot } from "./GitList.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { useState, useEffect } from "react";
 import type { ProjectGitQuery, GitOperation, BranchIntent } from "../types.ts";
@@ -231,6 +232,7 @@ function Toolbar({
       >
         {data.branch || "分离 HEAD"}
       </ActionButton>
+      <GitListSlot />
       {drawer !== undefined && (
         <IconButton
           appearance="toolbar"

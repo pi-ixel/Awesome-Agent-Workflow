@@ -1,3 +1,4 @@
+import { GitListProvider } from "./GitList.tsx";
 import type { ReviewSelection } from "./useReviewCommit.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { GitDirectories } from "./GitToolbar.tsx";
@@ -164,10 +165,10 @@ export function GitPanel({
     ? [relative, normalizePath(current.file)].filter(Boolean).join("/")
     : undefined;
   return (
-    <div className="flex h-full min-h-0 flex-col text-ui-base">
+    <GitListProvider project={project}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {(projectSelector || (query.branches && result.data?.repoRoot)) && (
-          <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-line px-2 [&>*]:shrink-0">
+          <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-line px-2 [&>*]:shrink-0 @max-[400px]:[&>[role=group]]:gap-2">
             {query.branches && (
               <SegmentedControl
                 groupLabel="Git 工作区"
@@ -338,7 +339,7 @@ export function GitPanel({
           </Disclosure>
         </div>
       )}
-    </div>
+    </GitListProvider>
   );
 }
 
