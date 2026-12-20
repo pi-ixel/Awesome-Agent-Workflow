@@ -35,6 +35,10 @@ type Editor = { existing: boolean; name: string; url: string };
 const columns =
   "grid grid-cols-[max(9rem,23%)_minmax(0,1fr)_4rem] items-center gap-2 px-2";
 
+function editableUrl(address?: string) {
+  return address === "地址已隐藏" ? "" : (address ?? "");
+}
+
 export function RemotePanel({
   inline,
   refreshing,
@@ -50,16 +54,16 @@ export function RemotePanel({
   info,
   reset,
 }: Props) {
-  const [editor, edit] = useState<Editor>();
+  const [editor, edit] = useState<string>();
   const [remove, ask] =
     useState<Extract<GitAction, { kind: "removeRemote" | "remoteAddress" }>>();
   const [copyError, report] = useState(false);
   const tracked = names
     .filter((n) => upstream?.startsWith(n + "/"))
     .sort((a, b) => b.length - a.length)[0];
-  function open(name = "", url = "") {
+  function open(name = "") {
     reset();
-    edit({ existing: !!name, name, url });
+    edit(name);
   }
   const filter = useGitFilters("remote", inline);
   const [addresses, save] = useState<ReadonlyMap<string, string>>(new Map());
@@ -131,7 +135,7 @@ export function RemotePanel({
           report={report}
         />
       ))}
-      {!editor && error && (
+      {editor === undefined && error && (
         <p className="text-danger" role="alert">
           {error}
         </p>
@@ -158,9 +162,13 @@ export function RemotePanel({
           </p>
         </div>
       )}
-      {editor && (
+      {editor !== undefined && (
         <EditorDialog
-          draft={editor}
+          draft={{
+            existing: !!editor,
+            name: editor,
+            url: editableUrl(addresses.get(editor)),
+          }}
           names={names}
           close={() => {
             reset();
@@ -208,12 +216,12 @@ function RemoteLine({
   name: string;
   current: boolean;
   address?: string;
-  open: (name: string, url: string) => void;
+  open: (name: string) => void;
   remove: () => void;
   report: (error: boolean) => void;
 }) {
-  const url = address === "地址已隐藏" ? "" : (address ?? "");
-  const edit = () => open(name, url);
+  const url = editableUrl(address);
+  const edit = () => open(name);
   return (
     <div
       onDoubleClick={edit}
@@ -286,7 +294,9 @@ function EditorDialog({
   ask: (a: Extract<GitAction, { kind: "remoteAddress" }>) => void;
 }) {
   const [name, setName] = useState(draft.name);
-  const [address, setAddress] = useState(draft.url);
+  // 地址可能晚于编辑器返回。只在用户没有输入过时跟随读取结果。
+  const [typedAddress, setAddress] = useState<string>();
+  const address = typedAddress ?? draft.url;
   const [pushAddress, setPushAddress] = useState("");
   const separatePush = pushAddress.trim();
   const [extra, change] = useState("");
@@ -294,7 +304,9 @@ function EditorDialog({
     url = address.trim();
   const duplicate = !draft.existing && names.includes(remote);
   const title = draft.existing ? "编辑远程" : "新增远程";
-  const invalid = !remote || !url || duplicate || pending;
+  const pushOnly = draft.existing && url === draft.url;
+  const invalid =
+    !remote || duplicate || pending || (pushOnly ? !separatePush : !url);
   return (
     <ModalShell
       label={title}
@@ -425,9 +437,9 @@ function EditorDialog({
           <ActionButton
             size="dialog"
             tone="primary"
-            disabled={invalid || (url === draft.url && !separatePush)}
+            disabled={invalid}
             onClick={() =>
-              url === draft.url
+              pushOnly
                 ? run({ kind: "pushUrl", remote, url: separatePush })
                 : run(
                     { kind: "saveRemote", remote, url, edit: draft.existing },

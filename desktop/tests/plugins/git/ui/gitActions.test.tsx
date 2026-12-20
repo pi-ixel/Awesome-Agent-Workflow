@@ -325,23 +325,71 @@ it("新增远程先保存仓库地址，再单独设置推送目标",async()=>{
  expect(execute.mock.calls.map(([a])=>a.kind).filter(k=>k==="saveRemote"||k==="pushUrl")).toEqual(["saveRemote","pushUrl"]);
 });
 
-it("为已有远程单独设置推送地址", async () => {
+function delayRemoteAddress() {
   const execute = setup();
-  fireEvent.click(screen.getByText("远程仓库"));
-  fireEvent.click(await screen.findByLabelText("编辑 origin"));
-  fireEvent.click(screen.getByText("高级选项"));
-  fireEvent.change(screen.getByLabelText("独立推送地址"), {
-    target: { value: "ssh://git@example.org/fork" },
+  const reply = (text: string) => ({
+    text,
+    head: "",
+    token: "",
+    remoteOid: "",
   });
-  fireEvent.click(screen.getByText("保存"));
-  await waitFor(() =>
-    expect(execute).toHaveBeenCalledWith({
-      kind: "pushUrl",
-      remote: "origin",
-      url: "ssh://git@example.org/fork",
-    }),
+  let finish!: () => void;
+  const reading = new Promise<ReturnType<typeof reply>>((resolve) => {
+    finish = () => resolve(reply("https://example.org/original"));
+  });
+  execute.mockImplementation((a) =>
+    a.kind === "remoteAddress" ? reading : Promise.resolve(reply("origin")),
   );
-});
+  return { execute, finish };
+}
+
+it.each([true, false])(
+  "读取远程地址时打开编辑器，保留手动填写的内容 (%s)",
+  async (typed) => {
+    const { finish } = delayRemoteAddress();
+    fireEvent.click(screen.getByText("远程仓库"));
+    fireEvent.click(await screen.findByLabelText("编辑 origin"));
+    const field = screen.getByLabelText("仓库地址");
+    if (typed)
+      fireEvent.change(field, {
+        target: { value: "https://example.org/edit" },
+      });
+    finish();
+    await screen.findByText("https://example.org/original");
+    expect(field).toHaveValue(
+      typed ? "https://example.org/edit" : "https://example.org/original",
+    );
+    if (!typed)
+      expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  },
+);
+
+it.each([true, false])(
+  "为已有远程单独设置推送地址，延迟读取为 %s",
+  async (delayed) => {
+    const { execute, finish } = delayed
+      ? delayRemoteAddress()
+      : { execute: setup(), finish: () => undefined };
+    fireEvent.click(screen.getByText("远程仓库"));
+    fireEvent.click(await screen.findByLabelText("编辑 origin"));
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.change(screen.getByLabelText("独立推送地址"), {
+      target: { value: "ssh://git@example.org/fork" },
+    });
+    fireEvent.click(screen.getByText("保存"));
+    finish();
+    await waitFor(() =>
+      expect(execute).toHaveBeenCalledWith({
+        kind: "pushUrl",
+        remote: "origin",
+        url: "ssh://git@example.org/fork",
+      }),
+    );
+    expect(execute.mock.calls.some(([a]) => a.kind === "saveRemote")).toBe(
+      false,
+    );
+  },
+);
 
 import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
 it("SSH 获取面板不展示自动获取设置", () => {
