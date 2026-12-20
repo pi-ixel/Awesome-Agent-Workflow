@@ -1,6 +1,6 @@
 import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { dialogInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
-import { useEffect, useState, useEffectEvent } from "react";
+import { useEffect, useState, useEffectEvent, useRef } from "react";
 import type { ProjectGitQuery } from "../types.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -132,7 +132,11 @@ export function WorktreePicker({
   const treeProject = (path: string) =>
     remote ? (projects[path] ?? "") : path;
   const [trees, setTrees] = useState<string[]>([]);
+  const loading = useRef<ProjectGitQuery | null>(null);
   async function load(q: ProjectGitQuery) {
+    // The embedded view can mount its effect twice before the first read settles.
+    if (loading.current === q) return;
+    loading.current = q;
     if (!active) {
       const prefs = q.treeSettings?.();
       setScript(prefs?.script ?? "");
@@ -147,12 +151,16 @@ export function WorktreePicker({
     try {
       if (!q.execute) throw new Error("当前项目不支持工作树");
       const reply = await q.execute({ kind: "worktrees" });
+      if (loading.current !== q) return;
       setProjects(reply.treeProjects ?? {});
       setTrees(reply.text.split("\0\0").filter(Boolean));
     } catch (e) {
-      setError(String(e));
+      if (loading.current === q) setError(String(e));
     } finally {
-      setPending(false);
+      if (loading.current === q) {
+        loading.current = null;
+        setPending(false);
+      }
     }
   }
   const [creating, createForm] = useState(false);
