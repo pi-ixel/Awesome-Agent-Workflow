@@ -37,25 +37,17 @@ export function remoteReads(
     async branches(project) {
       const raw = await read(
         project,
-        "git for-each-ref --format='%(refname)%00%(HEAD)%00%(upstream:short)%00%(worktreepath)%00%(symref)' refs/heads refs/remotes",
+        "LC_ALL=C git for-each-ref --sort=-committerdate --format='%(refname)%00%(HEAD)%00%(upstream:short)%00%(worktreepath)%00%(symref)%00%(upstream:track,nobracket)' refs/heads refs/remotes",
       );
-      const counts = raw.split(/\r?\n/).some((line) => {
-        const [, mark, up] = line.split("\0");
-        return mark === "*" && !!up;
-      })
-        ? await read(
-            project,
-            "git rev-list --left-right --count 'HEAD...@{upstream}'",
-          ).catch(() => "")
-        : "";
-      const tracking = /^\d+\s+\d+$/.test(counts.trim())
-        ? counts.trim().split(/\s+/).map(Number)
-        : null;
       return raw
         .split(/\r?\n/)
         .filter(Boolean)
         .flatMap((line) => {
-          const [full = "", mark, up, tree, sym] = line.split("\0");
+          const [full = "", mark, up, tree, sym, counts] = line.split("\0");
+          const match =
+            up &&
+            counts !== undefined &&
+            /^(?:ahead (\d+))?(?:, )?(?:behind (\d+))?$/.exec(counts);
           return sym
             ? []
             : [
@@ -64,9 +56,10 @@ export function remoteReads(
                   current: mark === "*",
                   remote: full.startsWith("refs/remotes/"),
                   upstream: up || null,
-                  ...(mark === "*" && tracking
-                    ? { tracking: [tracking[0]!, tracking[1]!] as const }
-                    : {}),
+                  tracking: match
+                    ? ([Number(match[1] ?? 0), Number(match[2] ?? 0)] as const)
+                    : null,
+                  worktree: tree && mark !== "*" ? tree : null,
                   occupied: !!tree && mark !== "*",
                 },
               ];

@@ -1,7 +1,9 @@
+import { branchRef } from "./useBranches.ts";
 import { blameRows } from "../repository/blame.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   EllipsisIcon,
+  CloudIcon,
   GitBranchIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
@@ -20,7 +22,7 @@ import type {
 import type { HistoryCommand, ProjectGitQuery } from "../types.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 
-import { diffAppearance } from "../../../shared/ui/diffStyles.ts";
+import { GitFileStats } from "./GitFileStats.tsx";
 import {
   commitDetail,
   commitTime,
@@ -40,11 +42,13 @@ export function GitHistory({
   query,
   revision,
   file,
+  initialBranch,
   blame,
   commit,
   onCommand,
 }: {
   file?: string;
+  initialBranch?: string;
   blame?: boolean;
   commit?: string;
   onCommand?: (command: HistoryCommand) => void;
@@ -78,10 +82,18 @@ export function GitHistory({
   const initialBlame = useRef(blame);
   const [page, setPage] = useState<GitHistoryPage>();
   const [draft, setDraft] = useState<GitHistoryQuery>(
-    file ? { path: file, branch: blame ? "HEAD" : "" } : {},
+    file
+      ? { path: file, branch: blame ? "HEAD" : "" }
+      : initialBranch
+        ? { branch: initialBranch }
+        : {},
   );
   const [filters, filter] = useState<GitHistoryQuery>(
-    file ? { path: file, branch: blame ? "HEAD" : "" } : {},
+    file
+      ? { path: file, branch: blame ? "HEAD" : "" }
+      : initialBranch
+        ? { branch: initialBranch }
+        : {},
   );
   const [chosen, setHash] = useState(commit);
   const [branches, setBranches] = useState(false);
@@ -350,12 +362,19 @@ export function GitHistory({
             tone="ghost"
             className="ml-auto max-w-44"
             labelOverflow="truncate"
-            leadingIcon={<GitBranchIcon className="ui-icon-14" />}
+            leadingIcon={
+              filters.branch?.startsWith("refs/remotes/") ? (
+                <CloudIcon className="ui-icon-14" />
+              ) : (
+                <GitBranchIcon className="ui-icon-14" />
+              )
+            }
             aria-label="筛选分支"
             aria-expanded={branches}
             onClick={() => setBranches(!branches)}
           >
-            {filters.branch || "全部分支"}
+            {filters.branch?.replace(/^refs\/(heads|remotes)\//, "") ||
+              "全部分支"}
           </ActionButton>
         )}
       </div>
@@ -582,7 +601,12 @@ export function GitHistory({
                 <BranchList
                   query={query}
                   revision={revision}
-                  choose={(branch) => search({ ...draft, branch })}
+                  choose={(name, source) =>
+                    search({
+                      ...draft,
+                      branch: branchRef({ name, remote: source === "remote" }),
+                    })
+                  }
                 />
               </div>
             ) : (
@@ -740,56 +764,7 @@ function CommitSummary({
         <>
           <h4 className="mt-4 mb-2 font-medium">变更文件</h4>
           {!parsed.files.length && <p className="text-ink-mute">无文件变更</p>}
-          <ul>
-            {parsed.files
-              .slice(0, limit)
-              .map(({ path, status, added, removed, binary }) => (
-                <li
-                  key={path}
-                  data-hint={path}
-                  className="flex min-h-8 items-center gap-2 text-ui-sm"
-                >
-                  <span
-                    className={
-                      "w-3 shrink-0 font-semibold " +
-                      (status === "A"
-                        ? diffAppearance.add.ink
-                        : status === "D"
-                          ? diffAppearance.del.ink
-                          : "text-accent-ink")
-                    }
-                  >
-                    {status}
-                  </span>
-                  <span className="flex min-w-0 flex-1">
-                    <span className="truncate text-ink-mute">
-                      {path.slice(0, path.lastIndexOf("/") + 1)}
-                    </span>
-                    <span className="max-w-full shrink-0 truncate">
-                      {path.slice(path.lastIndexOf("/") + 1)}
-                    </span>
-                  </span>
-                  {binary ? (
-                    <span className="text-ink-mute">二进制</span>
-                  ) : (
-                    added !== undefined &&
-                    removed !== undefined && (
-                      <span className="flex shrink-0 gap-2 tabular-nums">
-                        <span className={diffAppearance.add.ink}>+{added}</span>
-                        <span className={diffAppearance.del.ink}>
-                          −{removed}
-                        </span>
-                      </span>
-                    )
-                  )}
-                </li>
-              ))}
-          </ul>
-          {limit < parsed.files.length && (
-            <ActionButton tone="ghost" size="compact" onClick={more}>
-              显示更多文件
-            </ActionButton>
-          )}
+          <GitFileStats files={parsed.files} limit={limit} more={more} />
         </>
       ) : (
         detail && (

@@ -348,6 +348,7 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GitFileStats.tsx": {"definitions":{"导航与列表":["GitFileStats","BranchComparison"]},"targets":[]},
   "plugins/git/ui/GitHistory.tsx": {
     "definitions": { "内容与专用绘制": ["GitHistory", "CommitSummary"] },
     "targets": []
@@ -372,6 +373,8 @@
   "plugins/git/ui/GitList.tsx": {"definitions":{"布局与操纵":["Column","GitListActions","GitListHeader","GitListProvider","GitListSlot"]},"targets":[]},
   "plugins/git/ui/GitToolbar.tsx": {"definitions":{"布局与操纵":["GitToolbar","GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger","Toolbar"]},"targets":["GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger → (inline)"]},
   "plugins/git/ui/GitWorkspace.tsx": {"definitions":{"布局与操纵":["CommitForm","PickFiles"]},"targets":[]},
+  "plugins/git/ui/BranchPanel.tsx": {"definitions":{"导航与列表":["BranchPanel","BranchPanel/renderRow"],"状态与统计":["Tracking"]},"targets":[]},
+  "plugins/git/ui/BranchStart.tsx": {"definitions":{"选择控件":["BranchStart"]},"targets":[]},
   "plugins/git/ui/GitEntry.tsx": {
     "definitions": {
       "导航与列表": ["BranchList", "GitEntry"]
@@ -2158,7 +2161,7 @@
     },
     "targets": []
   },
-  "shared/ui/BranchSelect.tsx": {"definitions":{"选择控件":["BranchSelect"]},"targets":[]},
+  "shared/ui/BranchSelect.tsx": {"definitions":{"选择控件":["BranchSelect","BranchSelect/icon"]},"targets":[]},
   "shared/ui/ContextMenu.tsx": {
     "definitions": {
       "提示与确认": ["ContextMenu"]
@@ -2534,6 +2537,7 @@
         "FitIcon",
         "FolderGlyph",
         "ForkArrowIcon",
+        "CloudIcon",
         "GitBranchIcon",
         "GlobeIcon",
         "GripVerticalIcon",

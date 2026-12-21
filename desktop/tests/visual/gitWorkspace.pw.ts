@@ -152,7 +152,7 @@ for (const warm of [true, false])
       const before = await last.boundingBox();
       const trigger = panel.getByLabel("分支操作 develop");
       await trigger.click();
-      const menu = panel.getByRole("group", { name: "develop 的分支操作" });
+      const menu = page.getByRole("menu", { name: "分支操作 develop" });
       await expect(menu).toBeVisible();
       expect((await last.boundingBox())?.y).toBe(before?.y);
       await page.keyboard.press("Escape");

@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 
-type Page = "trees" | "remote" | "stash";
+type Page = "branches" | "trees" | "remote" | "stash";
 export type Pair = readonly [string, string];
 export const empty: Pair = ["", ""];
 export const ListContext = createContext<{
@@ -24,6 +24,7 @@ export function useGitFilters(page: Page, inline = true) {
   return {
     filters,
     change,
+    clear: () => (inline && scope ? scope.change(page, empty) : save(empty)),
     active: keys.some(Boolean),
     matches: (first: string, second: string) =>
       first.toLowerCase().includes(keys[0]!) &&

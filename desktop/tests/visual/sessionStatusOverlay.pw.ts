@@ -791,7 +791,10 @@ test("Git 悬停仅显示查看全部分支，Esc 返回仓库行，分支在右
   await menu.getByRole("button", { name: "查看全部分支" }).click();
   await expect(menu).toHaveCount(0);
   await expect(page.getByText("main", { exact: true })).toBeVisible();
-  await page.getByRole("searchbox", { name: "搜索分支" }).fill("demo");
+  await page.getByRole("button", { name: "筛选分支", exact: true }).click();
+  const branchFilter = page.getByLabel("按分支筛选");
+  await branchFilter.fill("demo");
+  await branchFilter.press("Enter");
   await expect(page.getByText("main", { exact: true })).toHaveCount(0);
   await expect(page.getByText("origin/demo", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "变更", exact: true }).click();

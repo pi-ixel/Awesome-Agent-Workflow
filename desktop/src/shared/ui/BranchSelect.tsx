@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ContextMenu } from "./ContextMenu.tsx";
-import { ChevronDownIcon, GitBranchIcon } from "./icons.tsx";
+import { ChevronDownIcon, CloudIcon, GitBranchIcon } from "./icons.tsx";
 import { ActionButton } from "./controls.tsx";
 
 // 过滤文本只用于搜索，提交值只能来自远端返回的分支。
@@ -15,6 +15,7 @@ export function BranchSelect({
   empty,
   loading,
   side = "bottom",
+  mixed = false,
 }: {
   value: string;
   options: readonly string[];
@@ -25,9 +26,17 @@ export function BranchSelect({
   load?: () => void;
   empty?: string;
   loading?: boolean;
+  mixed?: boolean;
   side?: "top" | "bottom";
 }) {
   const [anchor, show] = useState<HTMLElement>();
+  const display = (name: string) =>
+    mixed ? name.replace(/^refs\/(heads|remotes)\//, "") : name;
+  const icon = (name: string) => {
+    const Icon =
+      !mixed || name.startsWith("refs/remotes/") ? CloudIcon : GitBranchIcon;
+    return <Icon className="ui-icon-14 shrink-0" />;
+  };
   const rect = anchor?.getBoundingClientRect();
   return (
     <>
@@ -38,7 +47,7 @@ export function BranchSelect({
         aria-expanded={!!anchor}
         disabled={disabled}
         align="start"
-        leadingIcon={<GitBranchIcon className="ui-icon-14 shrink-0" />}
+        leadingIcon={icon(value)}
         trailingIcon={
           <ChevronDownIcon className="ml-auto ui-icon-12 shrink-0" />
         }
@@ -54,7 +63,7 @@ export function BranchSelect({
           load?.();
         }}
       >
-        {value || placeholder}
+        {display(value) || placeholder}
       </ActionButton>
       {anchor && rect && !disabled && (
         <ContextMenu
@@ -77,13 +86,14 @@ export function BranchSelect({
           }}
           onDismiss={() => show(undefined)}
           search={{
-            label: "搜索远程分支",
+            label: mixed ? "搜索分支" : "搜索远程分支",
             emptyLabel: empty || "暂无分支",
             noMatchesLabel: "没有匹配的分支",
           }}
           entries={options.map((name) => ({
             id: "branch:" + name,
-            label: name || placeholder,
+            label: display(name) || placeholder,
+            icon: icon(name),
             radio: true,
             isLabelSingleLine: true,
             selected: value === name,

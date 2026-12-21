@@ -10,10 +10,9 @@ import {
 import { createPortal } from "react-dom";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
-import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import {
   GitBranchIcon,
-  GlobeIcon,
+  CloudIcon,
   CheckIcon,
   ClockIcon,
   ArrowDownIcon,
@@ -21,9 +20,8 @@ import {
   ArrowDownToLineIcon,
   PlusIcon,
   ForkArrowIcon,
-  ChevronRightIcon,
 } from "../../../shared/ui/icons.tsx";
-import { describeUnknownError } from "../../../shared/errors.ts";
+import { useBranches } from "./useBranches.ts";
 import type { BranchIntent, GitOperation, ProjectGitQuery } from "../types.ts";
 import type { GitBranch } from "../../host/types.ts";
 
@@ -31,106 +29,16 @@ export function BranchList({
   query,
   revision,
   choose,
-  onBranch,
 }: {
-  onBranch?: (value: BranchIntent) => void;
-  choose?: (name: string, source: "local" | "remote") => void;
+  choose: (name: string, source: "local" | "remote") => void;
   query: ProjectGitQuery;
   revision?: unknown;
 }) {
   const [keyword, setKeyword] = useState("");
-  const [rows, setRows] = useState<readonly GitBranch[]>();
-  const [error, setError] = useState("");
+  const { rows, error } = useBranches(query, revision);
   const [limit, setLimit] = useState(100);
-  useEffect(() => {
-    let active = true;
-    if (!query.branches) return;
-    void query.branches().then(
-      (list) => {
-        if (active) {
-          setRows(list);
-          setError("");
-        }
-      },
-      (reason) => {
-        if (active) setError(describeUnknownError(reason));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [query, revision]);
-  const [active, select] = useState<GitBranch>();
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!active || !trigger.current || !menu.current) return;
-    const button = trigger.current,
-      node = menu.current;
-    const position = () => {
-      const r = button.getBoundingClientRect();
-      const container = button
-        .closest("section")
-        ?.parentElement?.getBoundingClientRect();
-      if (
-        !button.isConnected ||
-        (container && (r.bottom < container.top || r.top > container.bottom))
-      ) {
-        select(undefined);
-        return;
-      }
-      node.style.left =
-        Math.max(
-          8,
-          r.left > node.offsetWidth + 12
-            ? r.left - node.offsetWidth - 4
-            : Math.min(window.innerWidth - node.offsetWidth - 8, r.right + 4),
-        ) + "px";
-      node.style.top =
-        Math.max(
-          8,
-          Math.min(window.innerHeight - node.offsetHeight - 8, r.top),
-        ) + "px";
-    };
-    position();
-    const outside = (e: Event) => {
-      if (
-        e.target instanceof Node &&
-        !node.contains(e.target) &&
-        !button.contains(e.target)
-      )
-        select(undefined);
-    };
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside, true);
-    document.addEventListener("scroll", position, true);
-    window.addEventListener("resize", position);
-    node
-      .querySelector<HTMLButtonElement>("button:not(:disabled)")
-      ?.focus({ preventScroll: true });
-    return () => {
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("focusin", outside, true);
-      document.removeEventListener("scroll", position, true);
-      window.removeEventListener("resize", position);
-    };
-  }, [active]);
-
-  useEffect(() => {
-    if (!active) return;
-    const back = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopImmediatePropagation();
-        select(undefined);
-        trigger.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", back, true);
-    return () => window.removeEventListener("keydown", back, true);
-  }, [active]);
   const match = keyword.trim().toLowerCase();
   const matches = rows?.filter((row) => row.name.toLowerCase().includes(match));
-  const [, refresh] = useState(0);
   const { favorites, recent } = query.branchGroups?.() ?? {
     favorites: [],
     recent: [],
@@ -191,146 +99,32 @@ export function BranchList({
                   (row.current ? "bg-surface-hover font-medium" : "")
                 }
               >
-                <GitBranchIcon className="ui-icon-14 shrink-0" />
+                {row.remote ? (
+                  <CloudIcon className="ui-icon-14 shrink-0" />
+                ) : (
+                  <GitBranchIcon className="ui-icon-14 shrink-0" />
+                )}
                 <div className="min-w-0 flex-1">
-                  {choose ? (
-                    <NavigationRow
-                      data-hint={row.name}
-                      className="min-w-0 px-0!"
-                      onClick={() => choose(row.name, row.remote ? "remote" : "local")}
-                    >
-                      <span className="truncate">{row.name}</span>
-                    </NavigationRow>
-                  ) : (
-                    <div className="truncate" data-hint={row.name}>
-                      {row.name}
-                    </div>
-                  )}
+                  <NavigationRow
+                    data-hint={row.name}
+                    className="min-w-0 px-0!"
+                    onClick={() =>
+                      choose(row.name, row.remote ? "remote" : "local")
+                    }
+                  >
+                    <span className="truncate">{row.name}</span>
+                  </NavigationRow>
                   {row.upstream && (
                     <div className="truncate text-ui-sm text-ink-faint">
                       上游 · {row.upstream}
                     </div>
                   )}
                 </div>
-                {!choose && row.current && row.tracking && (
-                  <span
-                    className="shrink-0 tabular-nums text-ink-mute"
-                    aria-label={
-                      "领先 " + row.tracking[0] + "，落后 " + row.tracking[1]
-                    }
-                  >
-                    ↑ {row.tracking[0]} ↓ {row.tracking[1]}
-                  </span>
-                )}
-                {!choose && row.occupied && (
-                  <span className="text-ink-faint">工作树占用</span>
-                )}
-                {!choose && query.favoriteBranch && (
-                  <NavigationRow
-                    className="w-auto! shrink-0"
-                    aria-label={
-                      (favorites.includes(row.name) ? "取消收藏 " : "收藏 ") +
-                      row.name
-                    }
-                    onClick={() => {
-                      query.favoriteBranch?.(
-                        row.name,
-                        !favorites.includes(row.name),
-                      );
-                      refresh((v) => v + 1);
-                    }}
-                  >
-                    {favorites.includes(row.name) ? "★" : "☆"}
-                  </NavigationRow>
-                )}
                 {row.current && (
                   <CheckIcon
-                    className="ui-icon-14 shrink-0 text-success-ink"
+                    className="ui-icon-14 shrink-0 text-ok-ink"
                     aria-label="当前"
                   />
-                )}
-                {onBranch && (
-                  <NavigationRow
-                    className="w-auto! shrink-0"
-                    aria-label={"分支操作 " + row.name}
-                    aria-expanded={active === row}
-                    onClick={(e) => {
-                      trigger.current = e.currentTarget;
-                      select(active === row ? undefined : row);
-                    }}
-                  >
-                    <ChevronRightIcon className="ui-icon-14" />
-                  </NavigationRow>
-                )}
-                {!choose && (
-                  <CopyButton
-                    iconOnly
-                    label={"复制分支名称 " + row.name}
-                    getText={() => row.name}
-                  />
-                )}
-                {active === row && (
-                  <div
-                    ref={menu}
-                    role="group"
-                    aria-label={row.name + " 的分支操作"}
-                    data-glass-layer="floating"
-                    className="fixed z-[70] max-h-[85vh] w-60 max-w-[90vw] overflow-auto rounded-popover border border-border bg-menu p-1 text-ink shadow-floating"
-                  >
-                    <p
-                      className="truncate border-b border-line px-2 py-1 font-medium"
-                      data-hint={row.name}
-                    >
-                      {row.name}
-                    </p>
-                    {(
-                      [
-                        ["switch", "切换"],
-                        ["compare", "比较"],
-                        ["merge", "合并"],
-                        ["rebase", "变基"],
-                        ["rename", "重命名"],
-                        ["delete", "删除"],
-                        ["upstream", "设置上游"],
-                      ] as const
-                    ).map(([mode, label]) =>
-                      row.remote &&
-                      ["rename", "delete", "upstream"].includes(mode) ? null : (
-                        <NavigationRow
-                          key={mode}
-                          disabled={
-                            (!!row.occupied &&
-                              ["switch", "rename", "delete"].includes(mode)) ||
-                            (row.current &&
-                              ["switch", "delete", "merge", "rebase"].includes(
-                                mode,
-                              ))
-                          }
-                          onClick={() => {
-                            select(undefined);
-                            query.visitBranch?.(row.name);
-                            onBranch?.({ mode, branch: row.name, source: row.remote ? "remote" : "local" });
-                          }}
-                        >
-                          <span className="min-w-0 whitespace-normal break-all text-left">
-                            {mode === "merge"
-                              ? "将 " +
-                                row.name +
-                                " 合并到 " +
-                                (rows?.find((b) => b.current)?.name ??
-                                  "当前分支")
-                              : mode === "rebase"
-                                ? "将 " +
-                                  (rows?.find((b) => b.current)?.name ??
-                                    "当前分支") +
-                                  " 变基到 " +
-                                  row.name
-                                : label}
-                          </span>
-                        </NavigationRow>
-                      ),
-                    )}
-                  </div>
                 )}
               </div>
             ))}
@@ -628,7 +422,7 @@ export function GitEntry({
                   operate("remote");
                 }}
               >
-                <GlobeIcon className="ui-icon-14" />
+                <CloudIcon className="ui-icon-14" />
                 远程仓库
               </NavigationRow>
             )}

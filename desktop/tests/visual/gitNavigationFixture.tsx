@@ -100,7 +100,13 @@ function createWorkspace(): GitService {
   };
   const listeners = new Set<() => void>();
   let nextDiff: Promise<void> | undefined;
+  const branchDemo = new URLSearchParams(location.search).has("branch-design");
+  const favorites = new Set(["develop"]);
   const workspace = {
+    ...(branchDemo ? {
+      branchGroups:()=>({favorites:Array.from(favorites),recent:[]}),
+      favoriteBranch:(name:string,add:boolean)=>{if(add) favorites.add(name);else favorites.delete(name)},
+    } : {}),
     ...sshQuery,
     ...(new URLSearchParams(location.search).has("history-design") ? historyDesign : {}),
     getSnapshot: () => sample,
@@ -122,6 +128,11 @@ function createWorkspace(): GitService {
     },
     execute: async (action:{kind:string;remote?:string}) => {
       const reply={token:"",head:"",remoteOid:""};
+      if (action.kind === "compare") {
+        const paths = Array.from({length: 350}, (_, i) => "desktop/src/plugins/git/ui/File" + i + ".tsx");
+        return {...reply, text: paths.map(p => ":100644 100644 abcdef1 abcdef2 M\0" + p + "\0").join("")
+          + paths.map(p => "2\t1\t" + p + "\0").join("")};
+      }
       if (action.kind === "stashes") {
         const entries = [
           ["feature/git-panel","远程仓库筛选与对齐",12],
@@ -162,7 +173,15 @@ function createWorkspace(): GitService {
     },
     branches: () =>
       Promise.resolve(
-        [
+        branchDemo ? [
+          "main","develop","fix/session-resume","feature/file-search","codex/desktop-ui-scale-local","feature/git-panel",
+          "origin/main","origin/develop","origin/fix/session-resume","origin/feature/git-panel","origin/feature/branch-filter","origin/codex/desktop-ui-scale-local",
+        ].map((name,i)=>({
+          name, current:i===0, remote:i>=6,
+          upstream:i>=6||i===3?null:"origin/"+name,
+          tracking: i===0?[2,0] as const:i===1?[0,3] as const:i===2?[1,2] as const:null,
+          occupied:i===4,worktree:i===4?"D:/program/Awesome-Agent-Workflow":null,
+        })) : [
           "main",
           "develop",
           "topic",

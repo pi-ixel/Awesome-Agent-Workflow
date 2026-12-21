@@ -39,12 +39,19 @@ export function GitListProvider({
   const [host, attach] = useState<HTMLDivElement | null>(null);
   const [filters, save] = useState({
     project,
+    branches: empty,
     trees: empty,
     remote: empty,
     stash: empty,
   });
   if (filters.project !== project)
-    save({ project, trees: empty, remote: empty, stash: empty });
+    save({
+      project,
+      branches: empty,
+      trees: empty,
+      remote: empty,
+      stash: empty,
+    });
   return (
     <ListContext.Provider
       value={{
