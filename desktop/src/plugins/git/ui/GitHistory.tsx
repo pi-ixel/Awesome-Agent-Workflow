@@ -1,7 +1,9 @@
+import { branchRef } from "./useBranches.ts";
 import { blameRows } from "../repository/blame.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   EllipsisIcon,
+  CloudIcon,
   GitBranchIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
@@ -40,11 +42,13 @@ export function GitHistory({
   query,
   revision,
   file,
+  initialBranch,
   blame,
   commit,
   onCommand,
 }: {
   file?: string;
+  initialBranch?: string;
   blame?: boolean;
   commit?: string;
   onCommand?: (command: HistoryCommand) => void;
@@ -78,10 +82,18 @@ export function GitHistory({
   const initialBlame = useRef(blame);
   const [page, setPage] = useState<GitHistoryPage>();
   const [draft, setDraft] = useState<GitHistoryQuery>(
-    file ? { path: file, branch: blame ? "HEAD" : "" } : {},
+    file
+      ? { path: file, branch: blame ? "HEAD" : "" }
+      : initialBranch
+        ? { branch: initialBranch }
+        : {},
   );
   const [filters, filter] = useState<GitHistoryQuery>(
-    file ? { path: file, branch: blame ? "HEAD" : "" } : {},
+    file
+      ? { path: file, branch: blame ? "HEAD" : "" }
+      : initialBranch
+        ? { branch: initialBranch }
+        : {},
   );
   const [chosen, setHash] = useState(commit);
   const [branches, setBranches] = useState(false);
@@ -350,12 +362,19 @@ export function GitHistory({
             tone="ghost"
             className="ml-auto max-w-44"
             labelOverflow="truncate"
-            leadingIcon={<GitBranchIcon className="ui-icon-14" />}
+            leadingIcon={
+              filters.branch?.startsWith("refs/remotes/") ? (
+                <CloudIcon className="ui-icon-14" />
+              ) : (
+                <GitBranchIcon className="ui-icon-14" />
+              )
+            }
             aria-label="筛选分支"
             aria-expanded={branches}
             onClick={() => setBranches(!branches)}
           >
-            {filters.branch || "全部分支"}
+            {filters.branch?.replace(/^refs\/(heads|remotes)\//, "") ||
+              "全部分支"}
           </ActionButton>
         )}
       </div>
@@ -582,7 +601,12 @@ export function GitHistory({
                 <BranchList
                   query={query}
                   revision={revision}
-                  choose={(branch) => search({ ...draft, branch })}
+                  choose={(name, source) =>
+                    search({
+                      ...draft,
+                      branch: branchRef({ name, remote: source === "remote" }),
+                    })
+                  }
                 />
               </div>
             ) : (

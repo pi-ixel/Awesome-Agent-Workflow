@@ -155,7 +155,11 @@ for (const theme of ["暖白", "暗夜"])
       ).toBeVisible();
       await branch.click();
       const option = scene.getByRole("option", { name: "远程默认分支" });
-      await expect(option.locator("svg")).toBeVisible();
+      // 首个图标是远程云，末尾仍须保留选中标记。
+      await expect(option).toHaveAttribute("aria-selected", "true");
+      await expect(option.locator("svg")).toHaveCount(2);
+      await expect(option.locator("svg").first()).toBeVisible();
+      await expect(option.locator("svg").last()).toBeVisible();
       const menu = scene.getByRole("dialog", { name: "克隆分支" });
       await expect(menu).toBeVisible();
       await expect

@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
-  GlobeIcon,
+  CloudIcon,
   PencilIcon,
   SettingsIcon,
 } from "../../../shared/ui/icons.tsx";
@@ -232,7 +232,7 @@ function RemoteLine({
       }
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <GlobeIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+        <CloudIcon className="ui-icon-16 shrink-0 text-ink-mute" />
         <b className="truncate" data-hint={name}>
           {name}
         </b>

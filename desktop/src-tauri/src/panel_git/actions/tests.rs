@@ -65,7 +65,7 @@ async fn panel_lists_survive_a_busy_repo_while_concurrent_writes_are_rejected() 
     assert!(act(p, info).await.unwrap().text.contains("工作区干净"));
     assert!(stashes.unwrap().text.is_empty());
     assert!(matches!(
-        act(p, Create { branch: "must-not-run".into() }).await,
+        act(p, Create { branch: "must-not-run".into(), start: None }).await,
         Err(message) if message.contains("另一项 Git 操作")
     ));
 }
@@ -334,6 +334,7 @@ async fn push_lease() {
     act(
         p,
         Create {
+            start: None,
             branch: "topic/one".into(),
         },
     )
@@ -350,9 +351,19 @@ async fn push_lease() {
     .await
     .unwrap();
     assert_eq!(head(p).await.unwrap(), "topic/one");
+    let old = run(p, &["rev-parse", "HEAD"]).await.unwrap();
+    run(p, &["branch", "base"]).await.unwrap();
+    run(p, &["commit", "--allow-empty", "-m", "later"]).await.unwrap();
+    act(p, Create {
+        branch: "from-base".into(),
+        start: Some("refs/heads/base".into()),
+    }).await.unwrap();
+    assert_eq!(run(p, &["rev-parse", "from-base"]).await.unwrap(), old);
+    assert_eq!(head(p).await.unwrap(), "topic/one");
     assert!(act(
         p,
         Create {
+            start: None,
             branch: "--help".into()
         }
     )
@@ -362,6 +373,7 @@ async fn push_lease() {
     assert!(act(
         p,
         Create {
+            start: None,
             branch: "nested".into()
         }
     )
@@ -1047,7 +1059,7 @@ async fn linked_branch_is_occupied() {
     .await
     .unwrap();
     let rows = crate::panel_git::panel_git_branches(project).await.unwrap();
-    assert!(rows.iter().any(|b| b.name == "linked" && b.occupied));
+    assert!(rows.iter().any(|b| b.name == "linked" && b.occupied && b.worktree.is_some()));
     assert!(rows.iter().any(|b| b.current && !b.occupied));
 }
 

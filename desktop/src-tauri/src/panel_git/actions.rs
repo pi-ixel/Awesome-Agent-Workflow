@@ -144,6 +144,7 @@ pub enum Action {
     },
     Create {
         branch: String,
+        start: Option<String>,
     },
     Switch {
         branch: String,
@@ -1056,9 +1057,17 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             args.extend([remote.as_str(), spec.as_str()]);
             run(&root, &args).await?;
         }
-        Create { branch } => {
+        Create { branch, start } => {
             valid(&branch)?;
-            run(&root, &["branch", &branch]).await?;
+            if let Some(start) = start {
+                valid(&start)?;
+                if !start.starts_with("refs/heads/") && !start.starts_with("refs/remotes/") {
+                    return Err("无效的起始分支".into());
+                }
+                run(&root, &["branch", &branch, &start]).await?;
+            } else {
+                run(&root, &["branch", &branch]).await?;
+            }
         }
         Switch {
             branch,

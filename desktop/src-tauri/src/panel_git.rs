@@ -353,11 +353,26 @@ fn apply_line_stats(
 #[derive(Debug, Serialize)]
 pub struct Branch {
     occupied: bool,
+    worktree: Option<String>,
     tracking: Option<[u64; 2]>,
     name: String,
     remote: bool,
     current: bool,
     upstream: Option<String>,
+}
+
+// 一次读取所有本地引用，避免逐分支启动 rev-list。运行器固定 LC_ALL=C。
+fn branch_tracking(value: &str) -> Option<[u64; 2]> {
+    let mut counts = [0, 0];
+    for part in value.split(", ").filter(|part| !part.is_empty()) {
+        let (kind, count) = part.split_once(' ')?;
+        match kind {
+            "ahead" => counts[0] = count.parse().ok()?,
+            "behind" => counts[1] = count.parse().ok()?,
+            _ => return None,
+        }
+    }
+    Some(counts)
 }
 
 #[tauri::command]
@@ -372,7 +387,7 @@ pub async fn panel_git_branches(project: String) -> Result<Vec<Branch>, String> 
         &[
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(symref)%00%(worktreepath)",
+            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(symref)%00%(worktreepath)%00%(upstream:track,nobracket)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -395,21 +410,13 @@ pub async fn panel_git_branches(project: String) -> Result<Vec<Branch>, String> 
         let current = fields.next().ok_or_else(invalid)? == "*";
         let upstream = fields.next().ok_or_else(invalid)?;
         if fields.next().ok_or_else(invalid)?.is_empty() {
-            // 只计算当前分支与本地上游引用的差距，不访问网络。
-            let tracking = if current && !upstream.is_empty() {
-                checked(&root, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
-                    .await
-                    .ok()
-                    .and_then(|out| {
-                        let mut counts = out.text.split_whitespace();
-                        Some([counts.next()?.parse().ok()?, counts.next()?.parse().ok()?])
-                    })
-            } else {
-                None
-            };
+            let path = fields.next().ok_or_else(invalid)?;
+            let worktree = (!current && !path.is_empty()).then(|| path.to_owned());
+            let counts = fields.next().ok_or_else(invalid)?;
             branches.push(Branch {
-                tracking,
-                occupied: !current && !fields.next().unwrap_or_default().is_empty(),
+                tracking: (!upstream.is_empty()).then(|| branch_tracking(counts)).flatten(),
+                occupied: worktree.is_some(),
+                worktree,
                 name: name.to_owned(),
                 remote,
                 current,
@@ -1074,7 +1081,10 @@ mod tests {
         let between = (chrono::Utc::now() - chrono::Duration::milliseconds(500)).to_rfc3339();
         std::fs::write(base.join("b.ts"), "c").unwrap();
         checked(&base, &["commit", "-am", "再改 b"]).await.unwrap();
+        checked(&base, &["branch", "--track", "second", "topic/登录"]).await.unwrap();
+        checked(&base, &["branch", "-f", "second", "HEAD"]).await.unwrap();
         let tracked = panel_git_branches(project.clone()).await.unwrap();
+        assert_eq!(tracked.iter().find(|b| b.name == "second").unwrap().tracking, Some([1, 0]));
         assert_eq!(tracked.iter().find(|b| b.current).unwrap().tracking, Some([1, 0]));
         let commits = panel_git_commits_since(project.clone(), long_ago, 5)
             .await

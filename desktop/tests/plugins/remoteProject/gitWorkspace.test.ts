@@ -147,6 +147,17 @@ function setup(subdir = "", empty = false) {
     act: (a: GitAction) => host.action!(project, a),
   };
 }
+it("SSH 一次读取非当前分支的跟踪差距，并可从所选分支创建而不切换",async()=>{
+ const {git,host,act}=setup();
+ git("branch","base");
+ git("branch","--track","second","base");
+ git("commit","--allow-empty","-m","new");
+ git("branch","-f","second","HEAD");
+ expect(await host.branches!(project)).toContainEqual(expect.objectContaining({name:"second",tracking:[1,0]}));
+ await act({kind:"create",branch:"fork",start:"refs/heads/base"});
+ expect(git("rev-parse","fork")).toBe(git("rev-parse","base"));
+ expect(git("rev-parse","HEAD")).not.toBe(git("rev-parse","base"));
+},30000);
 // Windows 首次启动 Git Bash、初始化真实仓库及多次查询共用用例预算。
 // 保留每个 shell 命令独立的 12 秒超时，启动失败直接报告原始错误。
 it("SSH 历史、详情和行追溯使用同一个远端仓库", async () => {

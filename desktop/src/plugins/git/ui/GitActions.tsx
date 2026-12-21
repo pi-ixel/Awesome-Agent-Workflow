@@ -1,3 +1,4 @@
+import { BranchStart } from "./BranchStart.tsx";
 import {WorktreeDialog} from "./WorktreeDialog.tsx";
 import {takeNavigation} from "../../../shared/state/navigationOnce.ts";
 import { PullForm } from "./PullForm.tsx";
@@ -1671,7 +1672,7 @@ export function GitActions({
             : mode === "upstream"
               ? { kind: "upstream", branch, upstream: name }
               : mode === "create"
-                ? { kind: "create", branch: name }
+                ? { kind: "create", branch: name, ...(target ? { start: target } : {}) }
                 : { kind: mode, branch: mode === "compare" ? selectedRef : branch };
     const requiresName = ["rename", "upstream", "create"].includes(
       mode,
@@ -1682,8 +1683,10 @@ export function GitActions({
           {title}
           {branch ? " · " + branch : ""}
         </p>
-        {requiresName &&
-          input(mode === "upstream" ? "上游分支" : "新分支名称", name, setName)}
+        {mode === "create" && <BranchStart query={query} value={target} current={data.branch} change={setTarget} />}
+        {mode === "upstream" ? (
+          <BranchStart query={query} value={name} current={data.branch} change={setName} upstream />
+        ) : requiresName && input("新分支名称", name, setName)}
         {action(
           title,
           operation,

@@ -1,3 +1,4 @@
+import {BranchPanel} from "../../../../src/plugins/git/ui/BranchPanel.tsx";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BranchList, GitEntry } from "../../../../src/plugins/git/ui/GitEntry.tsx";
@@ -91,40 +92,44 @@ it("同仓库并发合并，失效后重新读取，失败不缓存", async () =
   expect(branches).toHaveBeenCalledTimes(3);
 });
 
-it("右栏显示当前分支的上下游统计，支持远程分支筛选", async () => {
-  const { view } = setup();
-  render(<BranchList query={view} onBranch={vi.fn()} />);
-  await tick(1);
-  expect(screen.getByLabelText("领先 2，落后 1")).toBeVisible();
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "topic" } });
-  expect(screen.queryByText("main")).toBeNull();
-  expect(screen.getByText("origin/topic")).toBeVisible();
+it("历史分支选择器保留最近使用分组和远程来源",async()=>{
+ const {view}=setup();
+ const choose=vi.fn();
+ Object.assign(view,{branchGroups:()=>({favorites:[],recent:["origin/topic"]})});
+ render(<BranchList query={view} choose={choose}/>);
+ await tick(1);
+ expect(screen.getByText("最近使用")).toBeVisible();
+ fireEvent.change(screen.getByRole("searchbox"),{target:{value:"topic"}});
+ expect(screen.queryByText("main")).toBeNull();
+ fireEvent.click(screen.getByText("origin/topic"));
+ expect(choose).toHaveBeenCalledWith("origin/topic","remote");
 });
 
-it("打开分支二级菜单后 Esc 只关闭当前层",async()=>{
- const {view}=setup()
- render(<BranchList query={view} onBranch={vi.fn()} />)
- await tick(1)
- fireEvent.click(screen.getByLabelText("分支操作 origin/topic"))
- expect(screen.getByText("切换")).toBeTruthy()
- fireEvent.keyDown(document,{key:"Escape"})
- expect(screen.queryByText("切换")).toBeNull()
- expect(screen.getByText("origin/topic")).toBeTruthy()
-})
+it("分支菜单 Esc 只关闭当前层并保留跟踪统计",async()=>{
+ const {view}=setup();
+ render(<BranchPanel query={view} remote={false} revision={0} onBranch={vi.fn()}/>);
+ await tick(1);
+ expect(screen.getByLabelText("领先 2 个提交，落后 1 个提交")).toBeVisible();
+ fireEvent.click(screen.getByLabelText("分支操作 origin/topic"));
+ const menu=screen.getByRole("menu");
+ fireEvent.keyDown(menu,{key:"Escape"});
+ expect(screen.queryByRole("menu")).toBeNull();
+ expect(screen.getByText("origin/topic")).toBeVisible();
+});
 
-it("收藏与最近使用分组，已占用分支禁止切换",async()=>{
- const {view,branches}=setup()
- const favorites:string[]=[]
- Object.assign(view,{branchGroups:()=>({favorites,recent:["origin/topic"]}),favoriteBranch:(name:string)=>favorites.push(name)})
- branches.mockResolvedValueOnce([{name:"other",current:false,upstream:"origin/other",remote:false,occupied:true},{name:"origin/topic",current:false,remote:true,upstream:null}] as Awaited<ReturnType<typeof branches>>)
- render(<BranchList query={view} onBranch={vi.fn()} />)
- await tick(1)
- expect(screen.getByText("最近使用")).toBeTruthy()
- fireEvent.click(screen.getByLabelText("收藏 other"))
- expect(screen.getByText("收藏分支")).toBeTruthy()
- fireEvent.click(screen.getByLabelText("分支操作 other"))
- expect(screen.getByText("切换").closest("button")).toBeDisabled()
-})
+it("收藏后可只看收藏，工作树中的分支不可重复切换",async()=>{
+ const {view,branches}=setup();
+ const favorites:string[]=[];
+ Object.assign(view,{branchGroups:()=>({favorites,recent:[]}),favoriteBranch:(name:string)=>favorites.push(name)});
+ branches.mockResolvedValueOnce([{name:"other",current:false,upstream:"origin/other",remote:false,occupied:true},{name:"origin/topic",current:false,remote:true,upstream:null}] as Awaited<ReturnType<typeof branches>>);
+ render(<BranchPanel query={view} remote={false} revision={0} onBranch={vi.fn()}/>);
+ await tick(1);
+ fireEvent.click(screen.getByLabelText("收藏 other"));
+ fireEvent.click(screen.getByText("只看收藏"));
+ expect(screen.queryByText("origin/topic")).toBeNull();
+ fireEvent.click(screen.getByLabelText("分支操作 other"));
+ expect(screen.getByRole("menuitem",{name:"切换"})).toBeDisabled();
+});
 
 it("重开会话可从仓库菜单恢复变基或解决冲突",async()=>{
  const operate=vi.fn()

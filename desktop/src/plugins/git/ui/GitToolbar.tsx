@@ -18,7 +18,7 @@ import {
   ArrowDownToLineIcon,
   PlusIcon,
   ForkArrowIcon,
-  GlobeIcon,
+  CloudIcon,
   RefreshIcon,
   PanelRightOpenIcon,
   PanelRightCloseIcon,
@@ -122,11 +122,16 @@ function Toolbar({
       });
   } else if (menu?.kind === "refs") {
     const branches = refs ?? [];
-    const locals = new Set(branches.filter((r) => !r.remote).map((r) => r.name));
+    const locals = new Set(
+      branches.filter((r) => !r.remote).map((r) => r.name),
+    );
     const duplicate = new Set(
       branches.filter((r) => r.remote && locals.has(r.name)).map((r) => r.name),
     );
-    const quick = new Set([data.branch, ...(query.branchGroups?.().recent ?? [])]);
+    const quick = new Set([
+      data.branch,
+      ...(query.branchGroups?.().recent ?? []),
+    ]);
     const ranks = new Map([...quick].map((name, index) => [name, index]));
     const rank = (r: GitBranch) => ranks.get(r.name) ?? quick.size;
     for (const r of [...branches].sort((a, b) => rank(a) - rank(b))) {
@@ -135,13 +140,22 @@ function Toolbar({
       if (quick.has(name)) previewCount++;
       entries.push({
         id: source + ":" + name,
+        icon: r.remote ? (
+          <CloudIcon className={icon} />
+        ) : (
+          <GitBranchIcon className={icon} />
+        ),
         label: duplicate.has(name)
           ? name + (r.remote ? " · 远程" : " · 本地")
           : name,
         isLabelSingleLine: true,
         selected: r.current,
         disabled: !!r.occupied && !r.current,
-        description: r.current ? "当前分支" : r.occupied ? "工作树占用" : undefined,
+        description: r.current
+          ? "当前分支"
+          : r.occupied
+            ? "工作树占用"
+            : undefined,
         onSelect: () => {
           if (!r.current) {
             query.visitBranch?.(name);
@@ -165,7 +179,12 @@ function Toolbar({
     op("push", "推送", ArrowUpIcon);
     op("pull", "拉取", ArrowDownIcon);
     op("fetch", "获取远程更新", ArrowDownToLineIcon);
-    if(prune)entries.push({id:"prune",label:"获取并清理失效引用", onSelect:prune});
+    if (prune)
+      entries.push({
+        id: "prune",
+        label: "获取并清理失效引用",
+        onSelect: prune,
+      });
     sep();
     entries.push({
       id: "new",
@@ -188,7 +207,7 @@ function Toolbar({
         icon: <WorkflowIcon className={icon} />,
         onSelect: batch,
       });
-    op("remote", "远程仓库", GlobeIcon);
+    op("remote", "远程仓库", CloudIcon);
     sep();
     op("reset", "回退", ArchiveRestoreIcon);
     entries.push({

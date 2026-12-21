@@ -367,7 +367,9 @@ stamp="$left:$right:$(git hash-object --no-filters -- "$p")"
       return reply(JSON.stringify({ left, right, current }), token);
     }
     case "create":
-      return write("git branch " + ref(a.branch));
+      if (a.start !== undefined && !/^refs\/(heads|remotes)\//.test(a.start))
+        throw new Error("无效的起始分支");
+      return write("git branch " + ref(a.branch) + (a.start ? " " + ref(a.start) : ""));
     case "rename":
       return write("git branch -m " + ref(a.branch) + " " + ref(a.name));
     case "upstream":

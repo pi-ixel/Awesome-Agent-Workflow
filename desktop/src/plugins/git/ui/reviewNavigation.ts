@@ -16,6 +16,7 @@ export interface GitReviewReveal {
   readonly take?: () => boolean;
   readonly file?: string;
   readonly blame?: boolean;
+  readonly historyBranch?: string;
   readonly hash?: string;
   readonly intent?: BranchIntent;
   readonly fileAction?: "head" | "branch" | "commit" | "discard";

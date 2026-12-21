@@ -62,6 +62,7 @@ export interface RemoteDocumentFileProvider {
 export interface GitBranch {
   readonly tracking?: readonly [number, number] | null;
   readonly occupied?: boolean;
+  readonly worktree?: string | null;
   readonly name: string;
   readonly current: boolean;
   readonly remote: boolean;
@@ -262,7 +263,8 @@ export type GitAction =
       token: string;
       force: boolean;
     }
-  | { kind: "create" | "compare"; branch: string }
+  | { kind: "create"; branch: string; start?: string }
+  | { kind: "compare"; branch: string }
   | { kind: "delete"; branch: string; token?: string }
   | { kind: "switch"; branch: string; source?: "local" | "remote"; carry: "safe" | "stash" | "smart" }
   | { kind: "rename"; branch: string; name: string }

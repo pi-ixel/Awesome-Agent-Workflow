@@ -19,7 +19,7 @@ import {
   projectFolderPath,
   insidePath,
 } from "../../../shared/panelPaths.ts";
-import { BranchList } from "./GitEntry.tsx";
+import { BranchPanel } from "./BranchPanel.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import {
   TreeBranch,
@@ -279,6 +279,7 @@ export function GitPanel({
           <GitHistory
             onCommand={query.execute ? send : undefined}
             key={JSON.stringify([project, current?.revision])}
+            initialBranch={current?.historyBranch}
             file={historyFile}
             blame={current?.blame}
             commit={current?.hash}
@@ -288,8 +289,15 @@ export function GitPanel({
         ) : section === "branches" &&
           query.branches &&
           result.data?.repoRoot ? (
-          <BranchList
+          <BranchPanel
+            notify={notify}
             key={project}
+            remote={isRemoteProjectPath(project)}
+            openTree={sessions ? async (path) => { await sessions.startNewSession(path); } : undefined}
+            history={query.history ? (historyBranch) => {
+              requestBranch({ revision: 0, source: "history", historyBranch });
+              setSection("history");
+            } : undefined}
             query={query}
             revision={result.data}
             onBranch={

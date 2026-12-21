@@ -13,6 +13,14 @@ import { useId } from "react";
 
 export type { IconProps } from "./UiIcon.tsx";
 
+export function CloudIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M7 19a7 7 0 1 1 8.7-9H17a4.5 4.5 0 1 1 0 9Z" />
+    </Svg>
+  );
+}
+
 export function GitBranchIcon(props: IconProps) {
   return (
     <Svg {...props}>
