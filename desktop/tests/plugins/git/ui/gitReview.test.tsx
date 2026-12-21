@@ -1117,7 +1117,7 @@ it("历史把分支和标签分开显示，按真实文件状态展示统计，�
   expect(item.closest("li")).toHaveTextContent("Ma b.ts+14−6");
   expect(item.closest("button")).toHaveAttribute("aria-label","项目/a\tb.ts");
   expect(panel.getByText("logo.png").closest("li")).toHaveTextContent(
-    "Alogo.png二进制",
+    "Alogo.png图片",
   );
   expect(panel.getByText("bbbbbbb")).toBeVisible();
   expect(panel.getByText(/第二段/)).toBeVisible();

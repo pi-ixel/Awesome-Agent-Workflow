@@ -1,13 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function openHistory(page: Page, width: number, long = false) {
+async function openHistory(
+  page: Page,
+  width: number,
+  long = false,
+  images = false,
+) {
   await page.setViewportSize({
     width: Math.max(width + 80, 1100),
     height: 840,
   });
   await page.goto(
     "/tests/visual/uiScaleFixture.html?git-navigation&workspace&history-design" +
-      (long ? "&long" : ""),
+      (long ? "&long" : "") +
+      (images ? "&history-images" : ""),
   );
   const panel = page.getByLabel("工作区示例");
   await panel.evaluate((el, w) => {
@@ -274,4 +280,63 @@ test("Git 历史仅保留列头筛选，切换拓扑及文件差异时列表位�
   await panel.getByText("分支", { exact: true }).first().click();
   await more.click();
   await expect(page.getByText("筛选文件路径…")).toHaveCount(0);
+});
+
+test("历史复用变更差异、隐藏补丁头并按新增修改删除显示图片", async ({
+  page,
+}, info) => {
+  const panel = await openHistory(page, 1160, false, true);
+  await panel.getByText("合并 feature/git 到 main").first().click();
+  const patch = panel.getByLabel("提交文件差异");
+  const open = async (name: string) =>
+    panel.getByRole("button", { name, exact: true }).click();
+  await open("GitPanel.tsx");
+  await expect(patch.getByLabel("Git 左右差异")).toBeVisible();
+  await expect(patch).not.toContainText("diff --git");
+  await expect(patch).not.toContainText("@@");
+  await expect(patch.locator("[data-edit-range]").last()).toHaveText("tru");
+  const added = patch.locator("[data-edit-range]").last().locator("..");
+  await expect
+    .poll(() => added.evaluate((el) => el.textContent))
+    .toBe("            const selected = true;");
+  await expect
+    .poll(() =>
+      added
+        .locator("span")
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().width),
+    )
+    .toBe(0);
+  await patch.getByText("换行").click();
+  await expect(patch.getByRole("button", { name: "换行" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  for (const [name, count] of [
+    ["edit.webp", 1],
+    ["photo.png", 2],
+    ["old.gif", 1],
+  ] as const) {
+    await open(name);
+    await expect(patch.locator("img")).toHaveCount(count);
+    await expect
+      .poll(() =>
+        patch
+          .locator("img")
+          .evaluateAll((images) =>
+            images.every((i) => (i as HTMLImageElement).naturalWidth > 0),
+          ),
+      )
+      .toBe(true);
+    await patch.getByText("200%").click();
+    await expect(patch.getByRole("button", { name: "200%" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await patch.getByText("适应窗口").click();
+    await panel.screenshot({ path: info.outputPath(name + ".png") });
+  }
+  await open("GitPanel.tsx");
+  await panel.evaluate((el) => (el.style.width = "380px"));
+  await expect(patch.getByLabel("Git 统一差异")).toBeVisible();
 });

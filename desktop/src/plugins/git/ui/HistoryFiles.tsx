@@ -12,12 +12,10 @@ import {
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
-import {
-  diffSurfaceClass,
-  diffAppearance,
-} from "../../../shared/ui/diffStyles.ts";
+import { GitImageDiff, GitReviewDiff } from "./GitReviewDiff.tsx";
+import { reviewModel } from "../review/review.ts";
 import type { FileStat } from "../review/historyPresentation.ts";
-import { parsePatch } from "../diff/patch.ts";
+
 import type { ProjectGitQuery } from "../types.ts";
 import { GitFileStats } from "./GitFileStats.tsx";
 
@@ -137,40 +135,74 @@ export function HistoryFiles({
 export function HistoryPatch({
   query,
   hash,
+  file,
   path,
   back,
 }: {
   query: ProjectGitQuery;
   hash: string;
+  file?: FileStat;
   path: string;
   back: () => void;
 }) {
   const surface = useRef<HTMLElement>(null);
   const [patch, show] = useState<string>();
   const [error, fail] = useState("");
-  const [limit, more] = useState(500);
+  const [images, setImages] = useState<(string | null)[]>();
+  const image = !!file?.binary && /\.(png|jpe?g|gif|webp)$/i.test(path);
+  const status = file?.status;
+  const binary = !!file?.binary;
   useEffect(() => {
     surface.current?.focus({ preventScroll: true });
     let active = true;
-    void query.inspect?.({ kind: "filePatch", hash, path }).then(
-      (text) => {
+    async function load() {
+      if (!query.inspect) throw new Error("当前仓库不支持历史文件预览");
+      if (image) {
+        const result = await Promise.all(
+          [true, false].map(async (parent) => {
+            if (parent ? status === "A" : status === "D") return null;
+            return query.inspect!({
+              kind: "fileImage",
+              hash,
+              path,
+              parent,
+            }).catch(() => "");
+          }),
+        );
+        if (active) setImages(result);
+      } else if (!binary) {
+        const text = await query.inspect({ kind: "filePatch", hash, path });
         if (active) show(text);
-      },
-      (e) => {
-        if (active) fail(describeUnknownError(e));
-      },
-    );
+      }
+    }
+    void load().catch((e) => {
+      if (active) fail(describeUnknownError(e));
+    });
     return () => {
       active = false;
     };
-  }, [query, hash, path]);
-  const rows = useMemo(() => (patch ? parsePatch(patch) : []), [patch]);
+  }, [query, hash, path, image, status, binary]);
+  const model = useMemo(() => {
+    const data = reviewModel({ patch: patch ?? "", notice: null });
+    let first = true;
+    data.rows = data.rows.filter((row) => {
+      if (row.kind !== "meta") return true;
+      if (!row.text.startsWith("@@ ")) return false;
+      if (first) {
+        first = false;
+        return false;
+      }
+      row.text = "···";
+      return true;
+    });
+    return data;
+  }, [patch]);
   return (
     <section
       ref={surface}
       tabIndex={-1}
       aria-label="提交文件差异"
-      className="absolute inset-0 z-10 flex min-w-0 flex-col bg-base text-ui-sm"
+      className="absolute inset-0 z-10 flex min-w-0 flex-col bg-base text-ui-sm outline-none"
     >
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line bg-surface-subtle px-2">
         <ActionButton
@@ -190,36 +222,18 @@ export function HistoryPatch({
         <p role="alert" className="break-all p-2 text-danger-ink">
           {error}
         </p>
-      ) : patch === "" ? (
-        <p className="p-2">无文件差异</p>
       ) : (
-        <div
-          className={diffSurfaceClass + " min-h-0 flex-1 overflow-auto py-1"}
-        >
-          <div className="min-w-max">
-            {rows.slice(0, limit).map((line, i) => (
-              <div
-                key={i}
-                className={"flex gap-2 px-2 " + diffAppearance[line.kind].row}
-              >
-                <span className="w-10 text-right text-ink-mute select-none">
-                  {line.old}
-                </span>
-                <span className="w-10 text-right text-ink-mute select-none">
-                  {line.next}
-                </span>
-                <span className="whitespace-pre">{line.text}</span>
-              </div>
-            ))}
-          </div>
-          {rows.length > limit && (
-            <ActionButton
-              size="compact"
-              tone="secondary"
-              onClick={() => more(limit + 500)}
-            >
-              继续显示
-            </ActionButton>
+        <div className="min-h-0 flex-1 overflow-auto">
+          {image ? (
+            images && <GitImageDiff before={images[0]} after={images[1]} />
+          ) : binary ? (
+            <p className="p-3 text-ink-mute">此二进制文件不支持预览</p>
+          ) : model.rows.length ? (
+            <GitReviewDiff responsive model={model} />
+          ) : (
+            patch !== undefined && (
+              <p className="p-3 text-ink-mute">无文本差异</p>
+            )
           )}
         </div>
       )}

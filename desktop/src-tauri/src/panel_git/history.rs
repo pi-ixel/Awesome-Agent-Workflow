@@ -199,6 +199,11 @@ fn graph_page(log: &str, query: Query) -> Result<Page, String> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Inspect {
+    FileImage {
+        hash: String,
+        path: String,
+        parent: bool,
+    },
     FilePatch {
         hash: String,
         path: String,
@@ -227,6 +232,14 @@ pub(super) fn oid(s: &str) -> Result<&str, String> {
 pub async fn panel_git_inspect(project: String, request: Inspect) -> Result<String, String> {
     let (root, _) = resolve(&project).await?.ok_or("非 Git 仓库")?;
     let args = match &request {
+        Inspect::FileImage { hash, path, parent } => {
+            super::safe_relative(path)?;
+            let rev = oid(hash)?;
+            let suffix = if *parent { "^1" } else { "" };
+            return Ok(crate::panel_git_runtime::image_blob(&root, &format!("{rev}{suffix}:{path}"))
+                .await
+                .unwrap_or_default());
+        }
         Inspect::FilePatch { hash, path } => {
             super::safe_relative(path)?;
             // 与详情的首父统计保持一致。初始提交直接对空树展示补丁。

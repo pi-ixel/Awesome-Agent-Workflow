@@ -113,13 +113,17 @@ const sample = new URLSearchParams(location.search).has("long")
 export const historyDesign = {
   history: () => Promise.resolve(sample),
   inspect: (q: GitInspect) => {
+    if (q.kind === "fileImage")
+      return Promise.resolve(
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      );
     if (q.kind === "filePatch")
       return Promise.resolve(
         [
           "diff --git a/" + q.path + " b/" + q.path,
           "@@ -1 +1 @@",
-          "-const selected = false;",
-          "+const selected = true;",
+          "-            const selected = false;",
+          "+            const selected = true;",
         ].join("\n"),
       );
     if (q.kind !== "detail") return Promise.resolve("比较内容");
@@ -137,6 +141,19 @@ export const historyDesign = {
           (i === 0 ? "\n" : "") + ":100644 100644 123 456 M",
           f,
         ]),
+        ...(location.search.includes("history-images")
+          ? [
+              ":000000 100644 000 456 A",
+              "edit.webp",
+              ":100644 100644 123 456 M",
+              "photo.png",
+              ":100644 000000 123 000 D",
+              "old.gif",
+              "-\t-\tedit.webp",
+              "-\t-\tphoto.png",
+              "-\t-\told.gif",
+            ]
+          : []),
         ...files.map((f, i) => [[8, 10, 14][i], [3, 4, 6][i], f].join("\t")),
         "",
       ].join("\0"),

@@ -29,10 +29,11 @@ it("提交历史通过共享工具栏和列头筛选，不恢复独立搜索行"
 it("历史文件只按需请求指定提交和路径，本地与 SSH 保持同一首父和禁用外部差异工具的语义", () => {
   const files = ui("HistoryFiles");
   expect(files).toContain("<GitFileStats");
-  expect(files).toContain("parsePatch(");
-  expect(files).toMatch(
-    /query\.inspect\?\.\(\{\s*kind: "filePatch", hash, path\s*\}\)/,
-  );
+  expect(files).toContain("<GitReviewDiff");
+  expect(files).toContain("<GitImageDiff");
+  expect(files).not.toMatch(/parsePatch\(|diffAppearance/);
+  for(const kind of ["filePatch","fileImage"])expect(files).toContain('"'+kind+'"');
+  expect(ui("GitPanel")).toContain("<GitImageDiff");
   expect(files).not.toMatch(/panelService|\.execute\(|\.diff\(|@tauri-apps/);
   const native = readFileSync("src-tauri/src/panel_git/history.rs", "utf8")
     .split("Inspect::FilePatch")[1]!

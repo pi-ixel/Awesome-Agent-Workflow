@@ -62,7 +62,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { reviewRailWidths } from "../config.ts";
-import { GitReviewDiff } from "./GitReviewDiff.tsx";
+import { GitImageDiff, GitReviewDiff } from "./GitReviewDiff.tsx";
 import { RefreshButton } from "../../../shared/ui/controls/RefreshButton.tsx";
 import { GitLineStats } from "./GitLineStats.tsx";
 import { gitAnnotationRevision } from "../review/annotationRevision.ts";
@@ -618,30 +618,7 @@ function GitReview({
             )}
             {entry?.data &&
             (entry.data.beforeImage || entry.data.afterImage) ? (
-              <div className="grid grid-cols-2 gap-2 p-3">
-                {[entry.data.beforeImage, entry.data.afterImage].map(
-                  (src, i) => {
-                    const label = i === 0 ? "修改前" : "修改后";
-                    return (
-                      <figure key={label} className="min-w-0 text-center">
-                        <figcaption className="text-ink-faint">
-                          {label}
-                        </figcaption>
-                        {src &&
-                        /^data:image\/(png|gif|jpeg|webp);base64,/.test(src) ? (
-                          <img
-                            className="mx-auto max-h-80 max-w-full object-contain"
-                            alt={label}
-                            src={src}
-                          />
-                        ) : (
-                          <span>无预览</span>
-                        )}
-                      </figure>
-                    );
-                  },
-                )}
-              </div>
+              <GitImageDiff before={entry.data.beforeImage} after={entry.data.afterImage} />
             ) : (
               entry?.model && (
                 <GitReviewDiff

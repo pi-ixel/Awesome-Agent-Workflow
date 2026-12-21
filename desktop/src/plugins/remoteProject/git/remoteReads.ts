@@ -80,6 +80,31 @@ export function remoteReads(
       return read(project, args.join(" "));
     },
     inspect(project, q) {
+      if (q.kind === "fileImage") {
+        const object = oid(q.hash) + (q.parent ? "^1:" : ":") + file(q.path);
+        return read(
+          project,
+          "size=$(git cat-file -s " +
+            object +
+            ') && [ "$size" -le 1048576 ] && git cat-file blob ' +
+            object +
+            " | base64",
+        ).then((raw) => {
+          const data = raw.replace(/\s/g, "");
+          if (!data || data.length > 1398104 || data.length % 4) return "";
+          const head = atob(data.slice(0, 16));
+          const mime = head.startsWith("\x89PNG\r\n\x1a\n")
+            ? "png"
+            : head.startsWith("\xff\xd8\xff")
+              ? "jpeg"
+              : /^GIF8[79]a/.test(head)
+                ? "gif"
+                : head.startsWith("RIFF") && head.slice(8, 12) === "WEBP"
+                  ? "webp"
+                  : "";
+          return mime ? "data:image/" + mime + ";base64," + data : "";
+        });
+      }
       if (q.kind === "filePatch")
         return read(
           project,
