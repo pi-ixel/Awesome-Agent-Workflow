@@ -116,8 +116,21 @@ export function createRemoteGitProvider(
         };
       }
       const previous = pending.get(id);
-      const readOnly = ["remotes","worktreeInfo","worktreeTarget","worktrees","stashes"].includes(action.kind) ||
-        (action.kind === "remoteAddress" && action.step === "list");
+      const readOnly =
+        [
+          "remotes",
+          "worktreeInfo",
+          "worktreeTarget",
+          "worktrees",
+          "stashes",
+        ].includes(action.kind) ||
+        (action.kind === "stash" && action.step === "preview") ||
+        (action.kind === "delete" && !action.token) ||
+        ["compare", "conflict", "previewPush", "preview", "cloneBranches"].includes(
+          action.kind,
+        ) ||
+        (action.kind === "remoteAddress" &&
+          (action.step === "list" || action.step === "test"));
       if (previous && !readOnly)
         throw new Error(
           previous.unknown
@@ -127,7 +140,6 @@ export function createRemoteGitProvider(
       const entry: InFlight = {
         unknown: false,
         workspace: record.workspacePath,
-        targetBranch: action.kind === "switch" ? action.branch : undefined,
       };
       if (!readOnly) pending.set(id, entry);
       async function run(command: string, write = false, raw = false) {
@@ -245,7 +257,7 @@ export function createRemoteGitProvider(
           (!safe(action.remote) || action.remote.includes("/"))
         )
           throw unsupported;
-        if ("branch" in action && !safe(action.branch)) throw unsupported;
+        if ("branch" in action && action.kind !== "switch" && !safe(action.branch)) throw unsupported;
         if (action.kind === "commit" || action.kind === "preview")
           return await remoteCommit(action, run);
         if (action.kind === "worktreeOpen") {
@@ -328,7 +340,7 @@ stamp=$(git hash-object --no-filters "$d/init")
           );
           return { text: "初始化完成", token: "", head: "", remoteOid: "" };
         }
-        const extra = await remoteAction(action, run);
+        const extra = await remoteAction(action, run, (name) => { entry.targetBranch = name; });
         if (extra && action.kind === "worktrees") {
           const paths = new Set(
             extra.text.split("\0\0").map((row) => row.split("\0")[0]?.slice(9)),
@@ -351,8 +363,6 @@ stamp=$(git hash-object --no-filters "$d/init")
         if (action.kind === "fetch")
           command =
             "git fetch " + (action.prune ? "--prune " : "") + action.remote;
-        else if (action.kind === "switch" && action.carry === "safe")
-          command = "git switch " + action.branch;
         else if (action.kind === "pull") {
           const flags = pullOptions(action)
           command = ["git pull", ...flags, action.remote, action.branch].join(" ");
@@ -418,6 +428,7 @@ stamp=$(git hash-object --no-filters "$d/init")
             return {
               head,
               remoteOid,
+              setUpstream: !tracking,
               token,
               text:
                 (remoteOid || "新分支") +

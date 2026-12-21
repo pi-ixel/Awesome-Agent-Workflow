@@ -766,3 +766,61 @@ it("运行中会话仍可读取临时保存的差异，确认恢复时重新检�
   expect(await within(dialog).findByText(/当前目录有运行中的会话/)).toBeVisible();
   expect(execute).toHaveBeenCalledTimes(2);
 });
+
+it.each(["local", "remote"] as const)(
+  "切换菜单保留同名分支的来源 %s",
+  async (source) => {
+    const execute = vi
+      .fn()
+      .mockResolvedValue({
+        text: "已切换",
+        head: "",
+        token: "",
+        remoteOid: "",
+      });
+    const query = {
+      branches: () =>
+        Promise.resolve([true, false].map((remote) => ({
+          name: "origin/main",
+          remote,
+          current: false,
+          upstream: null,
+        }))),
+      execute,
+      refresh: () => Promise.resolve(),
+      subscribe: () => () => {},
+      invalidate: () => {},
+      getSnapshot: () => ({ loading: false }),
+    };
+    render(
+      <GitActions
+        section="branches"
+        project="D:/repo"
+        busy={() => false}
+        data={{
+          repoRoot: "D:/repo",
+          changes: [],
+          branch: "topic",
+          watchPaths: [],
+        }}
+        query={query}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "选择分支 topic" }));
+    fireEvent.change(await screen.findByLabelText("搜索全部分支"), {
+      target: { value: "origin/main" },
+    });
+    const local = await screen.findByText("origin/main · 本地");
+    const remote = screen.getByText("origin/main · 远程");
+    fireEvent.click(source === "local" ? local : remote);
+    fireEvent.click(await screen.findByRole("button", { name: "切换" }));
+    await waitFor(() =>
+      expect(execute).toHaveBeenCalledWith({
+        kind: "switch",
+        branch: "origin/main",
+        source,
+        carry: "safe",
+      }),
+    );
+  },
+);

@@ -4,7 +4,69 @@ type Run = (cmd: string, write?: boolean, raw?: boolean) => Promise<string>;
 function reply(text: string, token = ""): GitReply {
   return { text, token, remoteOid: "", head: "" };
 }
-export async function remoteAction(a: GitAction, run: Run) {
+async function switchBranch(
+  { branch, carry, source }: Extract<GitAction, { kind: "switch" }>,
+  run: Run,
+  onTarget: (name: string) => void,
+) {
+  if (!["safe", "smart", "stash"].includes(carry))
+    throw new Error("无效的切换参数");
+  ref(branch);
+  const short = branch.slice(branch.indexOf("/") + 1);
+  const exact = "refs/heads/" + branch;
+  const remote = "refs/remotes/" + branch;
+  const local = "refs/heads/" + short;
+  const format =
+    "--format=%(refname)%09%(upstream)%09%(HEAD)%09%(if)%(worktreepath)%(then)busy%(end)%09%(if)%(symref)%(then)sym%(else)direct%(end)";
+  const rows = (
+    await run(
+      "git for-each-ref " + [format, exact, remote, local].map(quote).join(" "),
+      false,
+      true,
+    )
+  )
+    .split(/\r?\n/)
+    .map((row) => row.split("\t"));
+  const find = (name: string) => rows.find((row) => row[0] === name);
+  if (!source && find(exact) && find(remote))
+    throw new Error("存在同名本地和远程分支，请在分支列表中选择");
+  let existing = source === "remote" ? undefined : find(exact);
+  let name = branch;
+  if (!existing) {
+    if (
+      source === "local" ||
+      short === branch ||
+      find(remote)?.[4] !== "direct"
+    )
+      throw new Error("未找到目标分支，请刷新分支列表");
+    name = short;
+    existing = find(local);
+    if (existing?.[1] && existing[1] !== remote)
+      throw new Error(
+        "本地分支 " + name + " 已跟踪其他分支，请直接选择本地分支或另建分支",
+      );
+  }
+  if (existing?.[2] === "*") return reply("已在目标分支");
+  if (existing?.[3] === "busy")
+    throw new Error("分支 " + name + " 已在其他工作树中使用，请打开对应工作树");
+  const cmd = existing
+    ? "git switch --no-guess " + ref(name)
+    : "git switch --track -c " + ref(name) + " " + ref(remote);
+  onTarget(name);
+  if (carry === "safe") await run(cmd, true);
+  else
+    await run(
+      `set -e
+before=$(git stash list -1 --format=%H)
+git stash push -u -m "AAW switch"
+saved=$(git stash list -1 --format=%H)
+${cmd}
+${carry === "smart" ? 'if test -n "$saved" && test "$saved" != "$before"; then test "$(git rev-parse refs/stash)" = "$saved"; git stash pop --index; fi' : ""}`,
+      true,
+    );
+  return reply("远端操作完成");
+}
+export async function remoteAction(a: GitAction, run: Run, onTarget: (name:string)=>void) {
   const write = async (cmd: string) => {
     await run(cmd, true);
     return reply("远端操作完成");
@@ -43,6 +105,13 @@ export async function remoteAction(a: GitAction, run: Run) {
           a.root.split("/").includes(".."))
       )
         throw new Error("请选择远端绝对目录");
+      const target = "refs/heads/" + name;
+      const existing = await run(
+        "git check-ref-format --branch " + ref(name) +
+          " >/dev/null && git for-each-ref --format='%(refname)' " + ref(target),
+      );
+      if (existing.split(/\r?\n/).includes(target))
+        throw new Error("本地分支已存在，请填写新分支名称或打开已有工作树");
       const start = a.kind==="fromCommit"?ref(a.target):a.kind==="worktreeAdd" && a.start?ref(a.start):"HEAD";
       const path = await run(
         `set -e
@@ -88,18 +157,8 @@ dirty=$(git -C "$p" status --porcelain --ignored -uall)
 test -z "$dirty"
 git worktree remove -- "$p"`);
     }
-    case "switch": {
-      if (a.carry === "safe") break;
-      const cmd = `set -e
-save=
-if test -n "$(git status --porcelain -uall)"; then
- git stash push -u -m "AAW switch"
- save=$(git rev-parse refs/stash)
-fi
-git switch ${ref(a.branch)}
-${a.carry === "smart" ? 'if test -n "$save"; then test "$(git rev-parse refs/stash)" = "$save"; git stash pop --index; fi' : ""}`;
-      return write(cmd);
-    }
+    case "switch":
+      return switchBranch(a, run, onTarget);
     case "fileChange": {
       const path = file(a.path);
       const diff = "git --literal-pathspecs diff --no-ext-diff --no-textconv ";
@@ -174,8 +233,8 @@ stamp="$idx:$(git hash-object --no-filters -- ${path})"
         );
         return reply("连接成功");
       }
+      const urls = (await list()).split(/\r?\n/);
       if (a.step === "remove") {
-        const urls = (await list()).split("\n");
         if (!urls.includes(a.url) || urls.length < 2)
           throw new Error("需保留至少一个地址");
         return write(
@@ -187,6 +246,8 @@ stamp="$idx:$(git hash-object --no-filters -- ${path})"
             quote("^" + a.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"),
         );
       }
+      if (a.step !== "add" || urls.includes(a.url))
+        throw new Error("远程地址已存在或操作无效");
       return write(
         "git remote set-url " +
           flag +

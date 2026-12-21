@@ -38,7 +38,7 @@ async fn panel_lists_survive_a_busy_repo_while_concurrent_writes_are_rejected() 
     )
     .await
     .unwrap();
-    let _guard = lock(p, false).await.unwrap();
+    let _guard = lock(p).await.unwrap();
     let (first, second, remotes, stashes) = tokio::join!(
         act(p, Worktrees),
         act(p, Worktrees),
@@ -289,6 +289,30 @@ async fn push_lease() {
     };
     let first = preview().await.unwrap();
     assert!(first.remote_oid.is_empty());
+    // 清理远程跟踪引用后仍需保留已有的上游配置。
+    run(p, &["config", "branch.main.remote", "origin"])
+        .await
+        .unwrap();
+    run(p, &["config", "branch.main.merge", "refs/heads/other"])
+        .await
+        .unwrap();
+    assert!(push(first.token, false).await.is_err());
+    let retry = preview().await.unwrap();
+    assert!(!retry.set_upstream);
+    push(retry.token, false).await.unwrap();
+    assert_eq!(
+        run(p, &["config", "branch.main.merge"])
+            .await
+            .unwrap()
+            .trim(),
+        "refs/heads/other"
+    );
+    run(p, &["branch", "--unset-upstream"]).await.unwrap();
+    run(remote.path(), &["update-ref", "-d", "refs/heads/main"])
+        .await
+        .unwrap();
+    let first = preview().await.unwrap();
+    assert!(first.set_upstream && first.remote_oid.is_empty());
     let pushed = serde_json::to_value(push(first.token, false).await.unwrap()).unwrap();
     assert_eq!(pushed["commands"][0]["command"], "git push");
     assert_eq!(pushed["commands"][0]["exitCode"], 0);
@@ -318,6 +342,7 @@ async fn push_lease() {
     act(
         p,
         Switch {
+            source: None,
             branch: "topic/one".into(),
             carry: "safe".into(),
         },
@@ -333,7 +358,7 @@ async fn push_lease() {
     )
     .await
     .is_err());
-    let _guard = lock(p, false).await.unwrap();
+    let _guard = lock(p).await.unwrap();
     assert!(act(
         p,
         Create {
@@ -965,6 +990,7 @@ async fn remote_addresses_test_connection_add_and_remove_exact_value() {
         .contains("成功"));
     let url = "https://example.org/a+b.git";
     act(p, call("add", url)).await.unwrap();
+    assert!(act(p, call("add", url)).await.is_err());
     assert!(act(p, call("list", "")).await.unwrap().text.contains(url));
     act(p, call("remove", url)).await.unwrap();
     assert_eq!(
@@ -1398,8 +1424,203 @@ async fn remote_metadata_and_worktree_preview_are_read_only() {
     .await
     .unwrap();
     assert_eq!(made.text, preview.text);
+    let other = tempfile::tempdir().unwrap();
+    assert!(
+        act(
+            p,
+            WorktreeTarget {
+                root: other.path().display().to_string(),
+                branch: "main".into(),
+            }
+        )
+        .await
+        .is_err()
+    );
     assert_eq!(
         run(p, &["rev-parse", "start"]).await.unwrap(),
         run(p, &["rev-parse", "feature/preview"]).await.unwrap()
     );
+}
+
+#[tokio::test]
+async fn switching_remote_branches_reuses_only_matching_local_tracking_branches() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    run(p, &["remote", "add", "origin", "."]).await.unwrap();
+    run(p, &["update-ref", "refs/remotes/origin/feature/ui", "HEAD"])
+        .await
+        .unwrap();
+    let switch = |name: &str, carry: &str| {
+        act(
+            p,
+            Switch {
+                source: None,
+                branch: name.into(),
+                carry: carry.into(),
+            },
+        )
+    };
+    run(p, &["update-ref", "refs/remotes/origin/main", "HEAD"])
+        .await
+        .unwrap();
+    switch("origin/main", "safe").await.unwrap();
+    switch("origin/feature/ui", "safe").await.unwrap();
+    assert_eq!(head(p).await.unwrap(), "feature/ui");
+    run(p, &["commit", "--allow-empty", "-m", "local"])
+        .await
+        .unwrap();
+    let tip = run(p, &["rev-parse", "HEAD"]).await.unwrap();
+    switch("origin/main", "safe").await.unwrap();
+    assert_eq!(head(p).await.unwrap(), "main");
+    assert!(
+        run(
+            p,
+            &["for-each-ref", "--format=%(upstream)", "refs/heads/main"]
+        )
+        .await
+        .unwrap()
+        .trim()
+        .is_empty()
+    );
+    switch("origin/feature/ui", "safe").await.unwrap();
+    assert_eq!(run(p, &["rev-parse", "HEAD"]).await.unwrap(), tip);
+    run(p, &["update-ref", "refs/remotes/other/feature/ui", "HEAD"])
+        .await
+        .unwrap();
+    fs::write(p.join("a.txt"), "mine").unwrap();
+    let linked = tempfile::tempdir().unwrap();
+    run(
+        p,
+        &["worktree", "add", linked.path().to_str().unwrap(), "main"],
+    )
+    .await
+    .unwrap();
+    assert!(
+        switch("origin/main", "stash")
+            .await
+            .err()
+            .unwrap()
+            .contains("工作树")
+    );
+    switch("origin/feature/ui", "stash").await.unwrap();
+    assert!(switch("other/feature/ui", "stash").await.is_err());
+    assert!(switch("origin/gone", "smart").await.is_err());
+    assert_eq!(fs::read_to_string(p.join("a.txt")).unwrap(), "mine");
+    assert!(act(p, Stashes).await.unwrap().text.is_empty());
+}
+
+#[tokio::test]
+async fn inspection_does_not_compete_for_the_mutation_lock() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    fs::write(p.join("a.txt"), "mine").unwrap();
+    act(
+        p,
+        StashSave {
+            message: "read".into(),
+            untracked: false,
+        },
+    )
+    .await
+    .unwrap();
+    let id = act(p, Stashes)
+        .await
+        .unwrap()
+        .text
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    let _guard = lock(p).await.unwrap();
+    assert!(
+        act(
+            p,
+            Stash {
+                step: "preview".into(),
+                id: id.clone()
+            }
+        )
+        .await
+        .unwrap()
+        .text
+        .contains("mine")
+    );
+    assert!(
+        act(
+            p,
+            Stash {
+                step: "drop".into(),
+                id
+            }
+        )
+        .await
+        .is_err()
+    );
+    fs::write(p.join("a.txt"), "preview").unwrap();
+    let preview = act(
+        p,
+        Preview {
+            files: file("a.txt", false, None),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(preview.text.contains("preview"));
+    assert!(
+        act(
+            p,
+            Commit {
+                files: file("a.txt", false, None),
+                message: "blocked".into(),
+                amend: false,
+                token: preview.token
+            }
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn switching_preserves_branch_namespace_and_stale_local_selection_never_creates() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    run(p, &["remote", "add", "origin", "."]).await.unwrap();
+    run(p, &["update-ref", "refs/remotes/origin/main", "HEAD"])
+        .await
+        .unwrap();
+    run(p, &["branch", "origin/main"]).await.unwrap();
+    let pick = |source: Option<&str>| {
+        act(
+            p,
+            Switch {
+                branch: "origin/main".into(),
+                source: source.map(str::to_owned),
+                carry: "safe".into(),
+            },
+        )
+    };
+    assert!(pick(None).await.is_err());
+    pick(Some("local")).await.unwrap();
+    assert_eq!(head(p).await.unwrap(), "origin/main");
+    pick(Some("remote")).await.unwrap();
+    assert_eq!(head(p).await.unwrap(), "main");
+    run(p, &["branch", "-d", "origin/main"]).await.unwrap();
+    assert!(pick(Some("local")).await.is_err());
+    run(p, &["update-ref", "refs/remotes/origin/修复/一", "HEAD"])
+        .await
+        .unwrap();
+    fs::write(p.join("a.txt"), "edit\n").unwrap();
+    act(
+        p,
+        Switch {
+            branch: "origin/修复/一".into(),
+            source: Some("remote".into()),
+            carry: "smart".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(head(p).await.unwrap(), "修复/一");
+    assert_eq!(fs::read_to_string(p.join("a.txt")).unwrap().trim(), "edit");
 }

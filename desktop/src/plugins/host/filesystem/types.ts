@@ -264,7 +264,7 @@ export type GitAction =
     }
   | { kind: "create" | "compare"; branch: string }
   | { kind: "delete"; branch: string; token?: string }
-  | { kind: "switch"; branch: string; carry: "safe" | "stash" | "smart" }
+  | { kind: "switch"; branch: string; source?: "local" | "remote"; carry: "safe" | "stash" | "smart" }
   | { kind: "rename"; branch: string; name: string }
   | { kind: "upstream"; branch: string; upstream: string }
   | { kind: "preview"; files: GitSelection[] }
@@ -289,6 +289,7 @@ export interface GitReply {
   token: string;
   head: string;
   remoteOid: string;
+  setUpstream?: boolean;
   paths?: string[];
 }
 
