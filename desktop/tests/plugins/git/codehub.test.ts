@@ -6,7 +6,6 @@ import type {
 } from "../../../src/plugins/host/types.ts";
 import { createCodehubCli } from "../../../src/plugins/git/codehub/cli.ts";
 import {
-  configureCodehubReview,
   loadCodehubPersonalInbox,
   readGithubPull,
   repositoryOf,
@@ -15,10 +14,7 @@ import {
   listGithubReviewComments,
 } from "../../../src/plugins/git/review/codehubReview.ts";
 import { createCodehubReviewWorkspace } from "../../../src/plugins/git/review/githubReviewWorkspace.ts";
-import {
-  createReviewGroupPreferences,
-  loadGithubInbox,
-} from "../../../src/plugins/git/review/reviewGroups.ts";
+import { createReviewGroupPreferences } from "../../../src/plugins/git/review/reviewGroups.ts";
 import {
   displayReviewBody,
   reviewMarker,
@@ -63,13 +59,12 @@ function fixture(
     run: vi.fn((args: readonly string[]) => Promise.resolve(response(args))),
   } satisfies CodehubHost;
   const cli = createCodehubCli(host);
-  const dispose = configureCodehubReview(cli);
   const review = createCodehubReviewWorkspace(
     sessionStorage,
     cli,
     isAiInspectionEnabled,
   );
-  after.push(dispose, () => review.dispose());
+  after.push(() => review.dispose());
   return { cli, review, host };
 }
 const after: (() => void)[] = [];
@@ -108,13 +103,7 @@ it("草稿仅从待检视排除，普通标题中提到草稿的开放请求仍�
       },
     ]);
   });
-  const inbox = await loadGithubInbox(
-    undefined,
-    "",
-    null,
-    review.read,
-    controller.signal,
-  );
+  const inbox = await loadCodehubPersonalInbox(controller.signal, review.read);
   expect(inbox.inspection.map((item) => item.number)).toEqual([1833]);
   expect(inbox.created).toHaveLength(2);
   expect(inbox.merge).toHaveLength(2);
@@ -154,13 +143,7 @@ it("只查询三个个人分组，按站点、完整项目路径和编号去重�
       },
     });
   });
-  const inbox = await loadGithubInbox(
-    undefined,
-    "",
-    null,
-    review.read,
-    controller.signal,
-  );
+  const inbox = await loadCodehubPersonalInbox(controller.signal, review.read);
   expect(host.run).toHaveBeenCalledTimes(12);
   expect(host.run).toHaveBeenCalledWith([
     "-H",
@@ -194,7 +177,7 @@ it("只查询三个个人分组，按站点、完整项目路径和编号去重�
 });
 it("单站点失败可见且保留其余站点，全部失败显示原因，取消不再调度", async () => {
   const failure = { ...result([]), ok: false, code: 1, stderr: "未授权" };
-  const { host } = fixture((args) =>
+  const { host, review } = fixture((args) =>
     args[1] === "yellow"
       ? failure
       : result([
@@ -205,23 +188,25 @@ it("单站点失败可见且保留其余站点，全部失败显示原因，取�
           },
         ]),
   );
-  const inbox = await loadCodehubPersonalInbox();
+  const inbox = await loadCodehubPersonalInbox(controller.signal, review.read);
   expect(inbox.warning).toContain("yellow");
   expect(inbox.created).toHaveLength(1);
   vi.mocked(host.run).mockResolvedValue(failure);
-  await expect(loadCodehubPersonalInbox()).rejects.toThrow(
-    /全部读取失败.*未授权/,
-  );
+  await expect(
+    loadCodehubPersonalInbox(controller.signal, review.read),
+  ).rejects.toMatchObject({ kind: "auth" });
   vi.mocked(host.run).mockClear();
   const abort = new AbortController();
   abort.abort();
-  await expect(loadCodehubPersonalInbox(abort.signal)).rejects.toMatchObject({
+  await expect(
+    loadCodehubPersonalInbox(abort.signal, review.read),
+  ).rejects.toMatchObject({
     name: "AbortError",
   });
   expect(host.run).not.toHaveBeenCalled();
 });
 it("项目模式决定 MR 或 CR，详情与文件、行级讨论保留原始站点和旧侧行号", async () => {
-  const { cli, host } = fixture((args) => {
+  const { cli, host, review } = fixture((args) => {
     if (args.includes("project"))
       return result({
         develop_mode: args.includes("team/repo") ? "normal" : "change",
@@ -279,9 +264,14 @@ it("项目模式决定 MR 或 CR，详情与文件、行级讨论保留原始站
     "infra/tools/desktop",
   ]);
   expect(
-    await readGithubPull(repository, 1832, controller.signal),
+    await readGithubPull(repository, 1832, controller.signal, review.read),
   ).toMatchObject({ head: { sha: "abc" }, state: "open" });
-  const files = await listGithubPullFiles(repository, 1832, controller.signal);
+  const files = await listGithubPullFiles(
+    repository,
+    1832,
+    controller.signal,
+    review.read,
+  );
   expect(files.items[0]).toMatchObject({
     filename: "b",
     previous_filename: "a",
@@ -293,6 +283,7 @@ it("项目模式决定 MR 或 CR，详情与文件、行级讨论保留原始站
     repository,
     1832,
     controller.signal,
+    review.read,
   );
   expect(notes.items).toMatchObject([
     { discussion: "abc", body: "注意", line: 8, side: "LEFT" },
@@ -604,4 +595,49 @@ it("按实际批次报告进度，完成后清除运行状态，不显示模型�
     ]),
   );
   expect(review.state.getState().batch?.current).toBeUndefined();
+});
+
+it("首次打开才检测 CLI，失败不发起分组请求，重试成功后复用结果", async () => {
+  const { review, host } = fixture((args) =>
+    result(args.includes("user") ? { username: "me" } : []),
+  );
+  expect(host.run).not.toHaveBeenCalled();
+  vi.mocked(host.run).mockResolvedValueOnce({
+    ...result(null),
+    ok: false,
+    failure: "missing",
+  });
+  await Promise.all([review.openInbox("me"), review.openInbox("me")]);
+  expect(host.run).toHaveBeenCalledTimes(1);
+  expect(review.state.getState().inbox).toMatchObject({
+    kind: "error",
+    error: { kind: "missing" },
+  });
+  await review.openInbox("me", undefined, true);
+  expect(review.state.getState().inbox).toMatchObject({ kind: "ready" });
+  await review.openInbox("me");
+  expect(host.run).toHaveBeenCalledTimes(14);
+});
+
+it("切换账号时丢弃上一个账号尚未返回的身份与分组", async () => {
+  const { review, host } = fixture(() => result({ username: "old" }));
+  const previous = review.openInbox("old");
+  review.resetInbox();
+  await previous;
+  expect(review.state.getState()).toMatchObject({
+    inbox: { kind: "idle" },
+    viewer: null,
+  });
+  expect(host.run).toHaveBeenCalledTimes(1);
+});
+
+it("缺少版本时拒绝发布，保留草稿且不发起写入", async () => {
+  const { review, host } = fixture(() => result({}));
+  const unversioned = { ...scope, revision: "" };
+  review.add(unversioned, draft, draft);
+  await expect(review.publish(unversioned, draft.id)).rejects.toThrow(
+    "缺少提交版本",
+  );
+  expect(host.run).not.toHaveBeenCalled();
+  expect(review.readDrafts(unversioned)).toEqual([draft]);
 });

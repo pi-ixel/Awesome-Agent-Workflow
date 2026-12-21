@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import {
   inspectionKey,
@@ -25,34 +25,31 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import {
   githubRepoKey,
-  isOpenForInspection,
-  type GithubRepository,
   type GithubReviewTarget,
 } from "../review/codehubReview.ts";
 import type { GithubReviewWorkspace } from "../review/githubReviewWorkspace.ts";
 import {
-  emptyInbox,
-  loadGithubInbox,
   reviewGroupNames,
-  type LoadReviewInbox,
+  type ReviewInbox,
   type ReviewGroup,
   type ReviewItem,
 } from "../review/reviewGroups.ts";
-import { GithubReviewResource } from "./GithubReviewResource.tsx";
 import { useReviewGroupOrder } from "./useReviewGroupOrder.ts";
 
 export function GithubPullRequestList({
   accountId,
   assist,
-  inbox,
-  repository,
+  groups,
+  refreshing,
+  retry,
   selected,
   onSelect,
   review,
 }: {
   accountId?: string;
-  inbox?: LoadReviewInbox;
-  repository?: GithubRepository;
+  groups: ReviewInbox;
+  refreshing?: boolean;
+  retry: () => void;
   selected?: GithubReviewTarget;
   onSelect: (item: ReviewItem) => void;
   review?: GithubReviewWorkspace;
@@ -68,29 +65,6 @@ export function GithubPullRequestList({
   >({});
   const { list, order, drag, notice, hasSaveError, headerProps } =
     useReviewGroupOrder(accountId, review?.groupPreferences);
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      if (inbox) {
-        if (!accountId) return emptyInbox;
-        const groups = await inbox(accountId, signal);
-        return {
-          ...groups,
-          inspection: groups.inspection.filter(isOpenForInspection),
-        };
-      }
-      if (!review) throw new Error("请在 AAW 桌面版中打开 CodeHub 代码审查。");
-      await review.connect();
-      const { viewer, teams } = review.state.getState();
-      return loadGithubInbox(
-        repository,
-        viewer ?? "",
-        teams,
-        review.read,
-        signal,
-      );
-    },
-    [inbox, accountId, review, repository],
-  );
   return (
     <div
       aria-label="审查分组"
@@ -106,232 +80,226 @@ export function GithubPullRequestList({
           无法保存顺序，本次调整仅在当前页面生效。
         </p>
       )}
-      <GithubReviewResource load={load} loadingLabel="正在读取 CodeHub 待办…">
-        {(groups) => (
-          <>
-            {groups.warning && (
-              <p role="alert" className="px-2 text-ui-sm text-warn-ink">
-                {groups.warning}
-              </p>
+      {groups.warning && (
+        <div
+          className="space-y-1 px-2 py-2 text-ui-sm text-warn-ink"
+          role="alert"
+        >
+          <p>{groups.warning}</p>
+          <ActionButton
+            size="compact"
+            tone="secondary"
+            onClick={retry}
+            disabled={refreshing}
+          >
+            {refreshing ? "正在重试…" : "重试"}
+          </ActionButton>
+        </div>
+      )}
+      {order.map((group, index) => {
+        const label = reviewGroupNames[group];
+        const items = groups[group];
+        if (!items) return null;
+        const canInspect =
+          group === "inspection" &&
+          !!assist &&
+          !!review?.isAiInspectionEnabled &&
+          !!login &&
+          items.length > 0;
+        const isChoosing = canInspect && !!checked && !isRunning;
+        const isCollapsed = !!collapsed[group];
+        const isDragged = drag?.group === group;
+        const isTarget = drag?.to === index && !isDragged;
+        return (
+          <section
+            key={group}
+            aria-label={label}
+            className={
+              "relative mb-3 last:mb-0" + (isDragged ? " opacity-50" : "")
+            }
+          >
+            {isTarget && (
+              <div
+                aria-hidden="true"
+                className={
+                  "pointer-events-none absolute inset-x-2 h-0.5 rounded-pill bg-ink-mute " +
+                  (order.indexOf(drag.group) < index ? "-bottom-1" : "-top-1")
+                }
+              />
             )}
-            {order.map((group, index) => {
-              const label = reviewGroupNames[group];
-              const items = groups[group];
-              if (!items) return null;
-              const canInspect =
-                group === "inspection" &&
-                !!assist &&
-                !!review?.isAiInspectionEnabled &&
-                !!login &&
-                items.length > 0;
-              const isChoosing = canInspect && !!checked && !isRunning;
-              const isCollapsed = !!collapsed[group];
-              const isDragged = drag?.group === group;
-              const isTarget = drag?.to === index && !isDragged;
-              return (
-                <section
-                  key={group}
-                  aria-label={label}
-                  className={
-                    "relative mb-3 last:mb-0" + (isDragged ? " opacity-50" : "")
+            <div className="flex flex-wrap items-center gap-y-1">
+              <NavigationRow
+                data-review-header=""
+                aria-expanded={!isCollapsed}
+                aria-label={label}
+                aria-keyshortcuts="ArrowUp ArrowDown"
+                data-hint="点击展开或收起，拖动或按上下方向键排序"
+                className="group flex-1 cursor-grab touch-none select-none text-ink-mute hover:text-ink active:cursor-grabbing"
+                {...headerProps(group, () =>
+                  setCollapsed((prev) => ({
+                    ...prev,
+                    [group]: !prev[group],
+                  })),
+                )}
+              >
+                <span className="inline-flex items-center gap-1 text-ui-base font-medium">
+                  {label}
+                  <ChevronRightIcon
+                    aria-hidden="true"
+                    className={
+                      "ui-icon-14 transition-all " +
+                      (isCollapsed
+                        ? ""
+                        : "rotate-90 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100")
+                    }
+                  />
+                </span>
+                <GripVerticalIcon
+                  aria-hidden="true"
+                  className="ui-icon-14 ml-auto text-ink-faint opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                />
+              </NavigationRow>
+              {canInspect && review && assist && (
+                <InspectionActions
+                  review={review}
+                  assist={assist}
+                  batch={batch ?? null}
+                  items={items}
+                  checked={checked}
+                  setChecked={setChecked}
+                  isCollapsed={isCollapsed}
+                  expand={() =>
+                    setCollapsed((prev) => ({
+                      ...prev,
+                      inspection: false,
+                    }))
                   }
-                >
-                  {isTarget && (
-                    <div
-                      aria-hidden="true"
-                      className={
-                        "pointer-events-none absolute inset-x-2 h-0.5 rounded-pill bg-ink-mute " +
-                        (order.indexOf(drag.group) < index
-                          ? "-bottom-1"
-                          : "-top-1")
-                      }
-                    />
-                  )}
-                  <div className="flex flex-wrap items-center gap-y-1">
-                    <NavigationRow
-                      data-review-header=""
-                      aria-expanded={!isCollapsed}
-                      aria-label={label}
-                      aria-keyshortcuts="ArrowUp ArrowDown"
-                      data-hint="点击展开或收起，拖动或按上下方向键排序"
-                      className="group flex-1 cursor-grab touch-none select-none text-ink-mute hover:text-ink active:cursor-grabbing"
-                      {...headerProps(group, () =>
-                        setCollapsed((prev) => ({
-                          ...prev,
-                          [group]: !prev[group],
-                        })),
-                      )}
-                    >
-                      <span className="inline-flex items-center gap-1 text-ui-base font-medium">
-                        {label}
-                        <ChevronRightIcon
-                          aria-hidden="true"
-                          className={
-                            "ui-icon-14 transition-all " +
-                            (isCollapsed
-                              ? ""
-                              : "rotate-90 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100")
-                          }
-                        />
-                      </span>
-                      <GripVerticalIcon
-                        aria-hidden="true"
-                        className="ui-icon-14 ml-auto text-ink-faint opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-                      />
-                    </NavigationRow>
-                    {canInspect && review && assist && (
-                      <InspectionActions
-                        review={review}
-                        assist={assist}
-                        batch={batch ?? null}
-                        items={items}
-                        checked={checked}
-                        setChecked={setChecked}
-                        isCollapsed={isCollapsed}
-                        expand={() =>
-                          setCollapsed((prev) => ({
-                            ...prev,
-                            inspection: false,
-                          }))
+                />
+              )}
+            </div>
+            {!isCollapsed && (
+              <>
+                {items.length === 0 && (
+                  <p className="px-2 py-1 text-ui-base text-ink-faint">
+                    暂无开启中的请求
+                  </p>
+                )}
+                {items.map((item) => {
+                  const repo = githubRepoKey(item.repository);
+                  const key = inspectionKey(item);
+                  const result = canInspect ? batch?.results[key] : undefined;
+                  const revision =
+                    item.revision ??
+                    (result?.state === "done" ? result.revision : undefined);
+                  const scope =
+                    login && revision
+                      ? {
+                          repository: item.repository,
+                          number: item.number,
+                          viewer: login,
+                          revision,
                         }
-                      />
-                    )}
-                  </div>
-                  {!isCollapsed && (
-                    <>
-                      {items.length === 0 && (
-                        <p className="px-2 py-1 text-ui-base text-ink-faint">
-                          暂无开启中的请求
-                        </p>
+                      : undefined;
+                  const pending =
+                    scope && review
+                      ? review
+                          .readDrafts(scope)
+                          .filter((draft) => draft.state === "pending").length
+                      : 0;
+                  return (
+                    <div className="flex min-w-0 items-center" key={key}>
+                      {isChoosing && checked && (
+                        <Checkbox
+                          accessibleName={
+                            "选择 " +
+                            item.repository.host +
+                            " " +
+                            item.repository.name +
+                            " #" +
+                            item.number +
+                            " " +
+                            item.title
+                          }
+                          label={null}
+                          className="inline-flex shrink-0 items-center p-2"
+                          checked={checked.has(key)}
+                          onChange={(value) => {
+                            const next = new Set(checked);
+                            if (value) next.add(key);
+                            else next.delete(key);
+                            setChecked(next);
+                          }}
+                        />
                       )}
-                      {items.map((item) => {
-                        const repo = githubRepoKey(item.repository);
-                        const key = inspectionKey(item);
-                        const result = canInspect
-                          ? batch?.results[key]
-                          : undefined;
-                        const revision =
-                          item.revision ??
-                          (result?.state === "done"
-                            ? result.revision
-                            : undefined);
-                        const scope =
-                          login && revision
-                            ? {
-                                repository: item.repository,
-                                number: item.number,
-                                viewer: login,
-                                revision,
-                              }
-                            : undefined;
-                        const pending =
-                          scope && review
-                            ? review
-                                .readDrafts(scope)
-                                .filter((draft) => draft.state === "pending")
-                                .length
-                            : 0;
-                        return (
-                          <div className="flex min-w-0 items-center" key={key}>
-                            {isChoosing && checked && (
-                              <Checkbox
-                                accessibleName={
-                                  "选择 " +
-                                  item.repository.host +
-                                  " " +
-                                  item.repository.name +
-                                  " #" +
-                                  item.number +
-                                  " " +
-                                  item.title
-                                }
-                                label={null}
-                                className="inline-flex shrink-0 items-center p-2"
-                                checked={checked.has(key)}
-                                onChange={(value) => {
-                                  const next = new Set(checked);
-                                  if (value) next.add(key);
-                                  else next.delete(key);
-                                  setChecked(next);
-                                }}
-                              />
-                            )}
-                            <NavigationRow
-                              className="min-w-0 flex-1"
-                              aria-current={
-                                selected?.number === item.number &&
-                                githubRepoKey(selected.repository) === repo
-                                  ? "true"
-                                  : undefined
-                              }
-                              data-hint={[
-                                item.repository.host,
-                                item.repository.owner +
-                                  "/" +
-                                  item.repository.name,
-                                item.title,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                              onClick={() => onSelect(item)}
-                            >
-                              {result?.state === "running" ? (
-                                <Spinner />
-                              ) : (
-                                !isChoosing && (
-                                  <GitPullRequestIcon className="ui-icon-14 shrink-0 text-ink-mute" />
-                                )
-                              )}
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-ink">
-                                  {item.title}
-                                </span>
-                                <span className="block truncate text-ui-caption text-ink-mute">
-                                  {item.repository.host
-                                    ? item.repository.host + " · "
-                                    : ""}
-                                  {item.repository.name} #{item.number}
-                                  {item.author ? " · " + item.author : ""}
-                                  {pending > 0 && result?.state !== "done"
-                                    ? " · " + pending + " 条本地建议"
-                                    : ""}
-                                </span>
-                                {result?.state === "failed" ? (
-                                  <span className="block text-ui-caption wrap-anywhere text-warn-ink">
-                                    检视失败 · {result.message}
-                                  </span>
-                                ) : (
-                                  result?.state === "done" && (
-                                    <span className="block truncate text-ui-caption text-ink-mute">
-                                      {result.generated
-                                        ? "新增 " + result.generated + " 条建议"
-                                        : "无新增建议"}
-                                      {result.skipped > 0
-                                        ? " · 跳过 " +
-                                          result.skipped +
-                                          " 个文件"
-                                        : ""}
-                                    </span>
-                                  )
-                                )}
+                      <NavigationRow
+                        className="min-w-0 flex-1"
+                        aria-current={
+                          selected?.number === item.number &&
+                          githubRepoKey(selected.repository) === repo
+                            ? "true"
+                            : undefined
+                        }
+                        data-hint={[
+                          item.repository.host,
+                          item.repository.owner + "/" + item.repository.name,
+                          item.title,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        onClick={() => onSelect(item)}
+                      >
+                        {result?.state === "running" ? (
+                          <Spinner />
+                        ) : (
+                          !isChoosing && (
+                            <GitPullRequestIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+                          )
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-ink">
+                            {item.title}
+                          </span>
+                          <span className="block truncate text-ui-caption text-ink-mute">
+                            {item.repository.host
+                              ? item.repository.host + " · "
+                              : ""}
+                            {item.repository.name} #{item.number}
+                            {item.author ? " · " + item.author : ""}
+                            {pending > 0 && result?.state !== "done"
+                              ? " · " + pending + " 条本地建议"
+                              : ""}
+                          </span>
+                          {result?.state === "failed" ? (
+                            <span className="block text-ui-caption wrap-anywhere text-warn-ink">
+                              检视失败 · {result.message}
+                            </span>
+                          ) : (
+                            result?.state === "done" && (
+                              <span className="block truncate text-ui-caption text-ink-mute">
+                                {result.generated
+                                  ? "新增 " + result.generated + " 条建议"
+                                  : "无新增建议"}
+                                {result.skipped > 0
+                                  ? " · 跳过 " + result.skipped + " 个文件"
+                                  : ""}
                               </span>
-                              {item.draft && (
-                                <Badge tone="neutral" compact>
-                                  草稿
-                                </Badge>
-                              )}
-                            </NavigationRow>
-                          </div>
-                        );
-                      })}
-                    </>
-                  )}
-                </section>
-              );
-            })}
-          </>
-        )}
-      </GithubReviewResource>
+                            )
+                          )}
+                        </span>
+                        {item.draft && (
+                          <Badge tone="neutral" compact>
+                            草稿
+                          </Badge>
+                        )}
+                      </NavigationRow>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }

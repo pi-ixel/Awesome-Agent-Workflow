@@ -286,3 +286,64 @@ test("CodeHub 跨站待办、分组排序、文件差异和批注往返", async 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("常驻侧栏不触发 CLI。缺失、登录失效、部分站点不可用均可恢复", async ({
+  page,
+}) => {
+  let mode = "missing";
+  let calls = 0;
+  await page.exposeFunction("runMockCodehub", (args: string[]) => {
+    calls++;
+    const problem = {
+      ok: false,
+      code: 1,
+      stderr: "",
+      stdout: "",
+      durationMs: 1,
+    };
+    if (mode === "missing") return { ...problem, failure: "missing" };
+    if (mode === "auth")
+      return { ...problem, stderr: "401 Unauthorized secret-example" };
+    if (mode === "partial" && args[1] === "yellow")
+      return { ...problem, stderr: "ENETUNREACH" };
+    const data =
+      args[0] === "user"
+        ? { username: "demo" }
+        : args.includes("cr") && args.includes("need_my_review")
+          ? [
+              {
+                iid: 123,
+                state: "opened",
+                title: "测试请求",
+                path_with_namespace: "team/mock",
+              },
+            ]
+          : [];
+    return { ...problem, ok: true, code: 0, stdout: JSON.stringify(data) };
+  });
+  await page.goto("/tests/visual/codehubReviewFixture.html?sidebar-only");
+  const enter = page.getByRole("button", { name: "进入代码审查" });
+  await expect(enter).toBeVisible();
+  expect(calls).toBe(0);
+  await enter.click();
+  await expect(page.getByText("未检测到 CodeHub CLI")).toBeVisible();
+  await expect(page.getByText("选择一个审查请求")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await expect(page.getByRole("button")).toHaveCount(1);
+  await expect(page.getByText(/指南|PATH/)).toHaveCount(0);
+  expect(calls).toBe(1);
+  mode = "auth";
+  await page.getByRole("button", { name: "重新检测" }).click();
+  await expect(
+    page.getByText("请重新登录 CodeAgent", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/secret-example/)).toHaveCount(0);
+  mode = "partial";
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect(page.getByRole("alert")).toContainText("yellow");
+  await expect(page.getByText("测试请求")).toHaveCount(1);
+  mode = "ok";
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect(page.getByText("测试请求")).toHaveCount(2);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

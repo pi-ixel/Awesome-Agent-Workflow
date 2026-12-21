@@ -5,6 +5,7 @@ import type {
   CodehubUser,
   CodehubProjectInfo,
 } from "./types.ts";
+import { codehubFailure } from "./errors.ts";
 
 type Row = Record<string, unknown>;
 function row(value: unknown): Row {
@@ -30,11 +31,29 @@ function author(value: unknown) {
 }
 export function unwrap(value: unknown): unknown {
   const data = row(value);
-  if (data.success === false || data.error)
-    throw new Error(
-      "CodeHub 返回错误，" +
-        (str(data.message) ?? str(data.error) ?? "请检查权限。"),
-    );
+  const error = row(data.error);
+  const code =
+    count(data.statusCode ?? data.status_code) ??
+    count(data.status) ??
+    count(data.code) ??
+    count(error.code);
+  if (
+    data.success === false ||
+    data.error ||
+    (code !== undefined && code >= 400 && code < 600)
+  ) {
+    const diagnostic = [
+      data.message,
+      data.msg,
+      data.code,
+      data.error,
+      error.message,
+      error.code,
+    ]
+      .map(str)
+      .join(" ");
+    throw codehubFailure(diagnostic, code);
+  }
   return data.data ?? data.result ?? value;
 }
 export function rows(value: unknown, ...keys: string[]): Row[] {

@@ -107,7 +107,11 @@ export function GithubPullNotes({
           )}
           {!newDraft && local.length === 0 && (
             <p className="text-ui-sm text-ink-mute">
-              悬停在差异行号上，点加号添加批注。
+              {!scope
+                ? "缺少账号或提交版本，暂时无法添加批注。"
+                : isOpen
+                  ? "悬停在差异行号上，点加号添加批注。"
+                  : "请求已关闭，无法添加批注。"}
             </p>
           )}
           {scope &&
@@ -305,7 +309,8 @@ function GithubDraftCard({
       if (result) onPublished(result);
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "发布失败，草稿已保留。",
+        (cause instanceof Error ? cause.message : "发布失败。") +
+          " 本地草稿已保留。",
       );
     }
   }

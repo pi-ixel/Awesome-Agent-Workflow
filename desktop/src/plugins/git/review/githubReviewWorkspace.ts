@@ -4,9 +4,12 @@ import {
 } from "../../../shared/ui/controls/columnWidth.ts";
 import { createStore } from "zustand";
 import type { HostStorage } from "../../host/types.ts";
+import { CodehubError } from "../codehub/errors.ts";
 import type { CodehubCli } from "../codehub/cli.ts";
 import {
   commentsOf,
+  loadCodehubPersonalInbox,
+  isOpenForInspection,
   projectOf,
   readGithubPull,
   type GithubRead,
@@ -21,6 +24,8 @@ import {
 } from "./inspection.ts";
 import {
   createReviewGroupPreferences,
+  type ReviewInbox,
+  type LoadReviewInbox,
   type ReviewItem,
 } from "./reviewGroups.ts";
 import {
@@ -36,10 +41,14 @@ import {
   type GithubReviewText,
 } from "./githubReviewDrafts.ts";
 
+class ViewerChangedError extends Error {}
+
 interface ReviewSnapshot {
   readonly viewer: string | null;
-  readonly teams: ReadonlySet<number> | null;
-  readonly isConnecting: boolean;
+  readonly inbox:
+    | { kind: "idle" | "loading" }
+    | { kind: "error"; error: Error }
+    | { kind: "ready"; groups: ReviewInbox; refreshing?: boolean };
   readonly batch: InspectionBatch | null;
   readonly scopes: Readonly<Record<string, readonly GithubDraft[]>>;
   readonly publishing: Readonly<Record<string, true | undefined>>;
@@ -54,8 +63,7 @@ export function createCodehubReviewWorkspace(
   const treeWidthKey = "aaw-desktop/layout/review-tree-width/v1";
   const state = createStore<ReviewSnapshot>(() => ({
     viewer: null,
-    teams: null,
-    isConnecting: false,
+    inbox: { kind: "idle" },
     batch: null,
     scopes: {},
     publishing: {},
@@ -82,28 +90,96 @@ export function createCodehubReviewWorkspace(
       scope,
       get(scope).map((draft) => (draft.id === id ? transform(draft) : draft)),
     );
-  let connection: Promise<void> | undefined;
+  let pendingInbox: AbortController | undefined;
 
-  async function verifyViewer(expected?: string) {
+  async function verifyViewer(expected?: string, signal?: AbortSignal) {
     const user = await cli.user();
     assertOpen();
+    signal?.throwIfAborted();
     const viewer = user?.username ?? user?.name ?? user?.id?.toString() ?? null;
-    state.setState({ viewer });
-    if (!viewer)
-      throw new Error("无法读取 CodeHub 用户，请检查 CodeAgent 登录状态。");
-    if (expected && viewer !== expected)
-      throw new Error("CodeHub 账号已变更，请刷新待办。");
+    if (!viewer) throw new CodehubError("auth");
+    if (expected && viewer !== expected) {
+      throw new ViewerChangedError("CodeHub 账号已变更，请切回原账号后重试。");
+    }
+    if (!expected) state.setState({ viewer });
   }
-  const read: GithubRead = Object.assign(
-    () => Promise.resolve(new Response(null, { status: 204 })),
-    { codehub: cli },
-  );
+  const read: GithubRead = { codehub: cli };
   let active: AbortController | undefined;
 
   function resetInspection() {
     active?.abort();
     active = undefined;
     state.setState({ batch: null });
+  }
+
+  function resetInbox() {
+    pendingInbox?.abort();
+    pendingInbox = undefined;
+    resetInspection();
+    state.setState({ viewer: null, inbox: { kind: "idle" } });
+  }
+
+  // 侧栏常驻，只有用户打开工作区才读取个人待办。重复进入复用本次账号的结果。
+  async function openInbox(
+    accountId: string,
+    load?: LoadReviewInbox,
+    isRetry = false,
+  ) {
+    const { inbox, viewer } = state.getState();
+    if (
+      pendingInbox ||
+      lifetime.signal.aborted ||
+      (!isRetry && inbox.kind !== "idle")
+    )
+      return;
+    const controller = new AbortController();
+    pendingInbox = controller;
+    const { signal } = controller;
+    const previous = inbox.kind === "ready" ? inbox : undefined;
+    state.setState({
+      inbox: previous ? { ...previous, refreshing: true } : { kind: "loading" },
+    });
+    try {
+      await verifyViewer(previous ? (viewer ?? undefined) : undefined, signal);
+      const groups = load
+        ? await load(accountId, signal)
+        : await loadCodehubPersonalInbox(signal, read);
+      signal.throwIfAborted();
+      state.setState({
+        inbox: {
+          kind: "ready",
+          groups: load
+            ? {
+                ...groups,
+                inspection: groups.inspection.filter(isOpenForInspection),
+              }
+            : groups,
+        },
+      });
+    } catch (cause) {
+      if (signal.aborted) return;
+      const error =
+        cause instanceof Error ? cause : new CodehubError("unknown");
+      if (
+        previous &&
+        !(cause instanceof ViewerChangedError) &&
+        viewer === state.getState().viewer
+      ) {
+        state.setState({
+          inbox: {
+            kind: "ready",
+            groups: {
+              ...previous.groups,
+              warning: "刷新失败，保留上次结果。" + error.message,
+            },
+          },
+        });
+      } else {
+        state.setState({ inbox: { kind: "error", error } });
+      }
+    } finally {
+      if (pendingInbox === controller) pendingInbox = undefined;
+    }
   }
 
   async function run(
@@ -185,7 +261,10 @@ export function createCodehubReviewWorkspace(
             message:
               cause instanceof Error ? cause.message : "检视失败，请重试。",
           };
-          if (state.getState().viewer !== viewer) {
+          if (
+            cause instanceof ViewerChangedError ||
+            state.getState().viewer !== viewer
+          ) {
             controller.abort();
             break;
           }
@@ -218,15 +297,9 @@ export function createCodehubReviewWorkspace(
     read,
     isAiInspectionEnabled,
     readDrafts,
-    connect() {
-      if (connection) return connection;
-      state.setState({ isConnecting: true });
-      connection = verifyViewer().finally(() => {
-        connection = undefined;
-        state.setState({ isConnecting: false });
-      });
-      return connection;
-    },
+    connect: () => verifyViewer(),
+    openInbox,
+    resetInbox,
     load(scope: GithubDraftScope) {
       const key = githubDraftKey(scope);
       if (state.getState().scopes[key] === undefined)
@@ -264,6 +337,8 @@ export function createCodehubReviewWorkspace(
     },
     async publish(scope: GithubDraftScope, id: string) {
       assertOpen();
+      if (!scope.revision.trim())
+        throw new Error("缺少提交版本，无法发布批注。请刷新请求。");
       const draft = readDrafts(scope).find(
         (note) => note.id === id && note.state === "pending",
       );
@@ -353,7 +428,7 @@ export function createCodehubReviewWorkspace(
     },
     resetInspection,
     dispose() {
-      resetInspection();
+      resetInbox();
       lifetime.abort();
     },
   };

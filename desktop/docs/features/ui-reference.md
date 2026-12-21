@@ -19,6 +19,8 @@
 
 「待检视」仅显示开放且非草稿的请求，过滤已合并、已关闭和状态不明的请求。当前默认使用人工检视，历史 AI 建议保留在本机，不展示、不计入待处理数量，也不能发布。已发布的批注仍在右栏显示。
 
+首次打开代码审查时才会调用本机的 `codehub-cli`。未检测到命令时，主区域显示「未检测到 CodeHub CLI」及「重新检测」，其他模块可正常使用。登录过期时请重新登录 CodeAgent，权限不足时请确认项目权限。单站点不可用时，其他站点的结果仍可查看，恢复后可在侧栏重试。发布失败的批注保留在本机。
+
 个人待办通过 CodeHub CLI 聚合 Yellow 和 Open 的开放请求。悬停差异行号并点击加号可添加本地草稿，点击「采纳并发布」后才提交。右栏可回复、解决或重开讨论，点击批注位置可跳回对应文件和行。模拟环境见[本地联调说明](../../scripts/codehub-mock/README.md)。
 
 具体插件职责与资源所有权见 [Cordis 插件架构](../architecture/cordis-plugin-architecture.md)。视觉与交互规则见[前端风格约束](../engineering/frontend-style.md)。[文档批注](document-annotations.md)和[会话状态悬浮卡](session-status-card.md)记录对应功能的行为。历史界面说明保存在[旧参考](../history/ui-reference-legacy.md)。

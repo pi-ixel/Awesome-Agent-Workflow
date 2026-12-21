@@ -110,15 +110,11 @@ pub async fn codehub_auth_status() -> CodehubAuthStatus {
 // 只允许代码审查所需的子命令，避免宿主成为通用 CLI 入口。
 fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
     let mut parts = args.iter().map(String::as_str);
+    // 子进程携带登录凭据，只允许工作台使用的两个预置站点。
     if args.first().is_some_and(|s| s == "-H") {
         parts.next();
-        match parts.next() {
-            Some("yellow" | "open") => {}
-            Some(host)
-                if tauri::Url::parse(host).is_ok_and(|url| {
-                    url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
-                }) => {}
-            _ => return Err("无效的 CodeHub 站点".into()),
+        if !matches!(parts.next(), Some("yellow" | "open")) {
+            return Err("无效的 CodeHub 站点".into());
         }
     }
     if !matches!(
@@ -140,7 +136,10 @@ fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
             | "--view" | "--source" | "--body" | "--path" | "--line" | "--side" | "--severity"
             | "--discussion" => {
                 has_format |= arg == "--format";
-                parts.next().ok_or("CodeHub 命令缺少参数")?;
+                let value = parts.next().ok_or("CodeHub 命令缺少参数")?;
+                if value.starts_with("-H") || value == "--host" || value.starts_with("--host=") {
+                    return Err("无效的 CodeHub 站点".into());
+                }
             }
             _ if arg.starts_with('-') => return Err("不支持的 CodeHub 参数".into()),
             _ => {}
@@ -154,7 +153,7 @@ fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
 
 #[cfg(windows)]
 fn windows_command(program: &str, args: &[String]) -> Result<Command, String> {
-    use crate::acp_process::{resolve_windows_program, windows_program_args, SpawnTarget};
+    use crate::acp_process::{SpawnTarget, resolve_windows_program, windows_program_args};
     // cmd 无法无损转发含换行、双引号等字符的批注。只从 npm 启动器读取入口路径，
     // 直接把原始参数传给 Node，绝不将正文拼成 shell 命令。
     if args.iter().any(|s| s.contains(['\r', '\n', '"', '%', '!'])) {
@@ -267,12 +266,16 @@ async fn execute(
         .kill_on_drop(true);
     let child = match cmd.spawn() {
         Ok(child) => child,
-        Err(e) => {
-            return fail(
-                "spawn",
-                format!("无法启动 codehub-cli，请检查安装和 PATH（{e}）"),
-            )
+        // Windows 的 npm 启动器还会调用 cmd 或 Node，缺少它们不能判为缺少 CLI。
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && Path::new(cmd.as_std().get_program()).file_stem()
+                    == Some("codehub-cli".as_ref())
+                && cwd.is_none_or(Path::is_dir) =>
+        {
+            return fail("missing", "未找到 codehub-cli，请检查安装和 PATH。".into());
         }
+        Err(e) => return fail("spawn", format!("无法启动 codehub-cli（{e}）")),
     };
     #[cfg(windows)]
     let _job = child
@@ -358,15 +361,43 @@ mod tests {
         let original = args(&["user", "view", "--format", "json"]);
         assert_eq!(prepare(original.clone()).unwrap(), original);
         let body = args(&["review", "reply", "9", "--body", "--format"]);
-        assert!(prepare(body)
-            .unwrap()
-            .ends_with(&args(&["--format", "json"])));
+        assert!(
+            prepare(body)
+                .unwrap()
+                .ends_with(&args(&["--format", "json"]))
+        );
+    }
+
+    #[test]
+    fn codehub_accepts_only_one_known_site() {
+        for site in ["yellow", "open"] {
+            assert!(prepare(args(&["-H", site, "mr", "list"])).is_ok());
+        }
+        assert!(prepare(args(&["-H", "https://example.invalid", "mr", "list"])).is_err());
+        assert!(prepare(args(&["-H", "open", "-H", "yellow", "mr", "list"])).is_err());
+        assert!(prepare(args(&["-H", "open", "mr", "list", "-H", "yellow"])).is_err());
+        assert!(prepare(args(&["-H", "open", "mr", "list", "-p", "-H", "yellow"])).is_err());
     }
 
     #[tokio::test]
-    async fn codehub_process_timeout_spawn_and_redaction() {
-        let missing = execute(Command::new("aaw-does-not-exist-codehub"), None, None, 1000).await;
-        assert_eq!(missing.failure, Some("spawn"));
+    async fn codehub_missing_is_specific_to_the_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("codehub-cli");
+        let missing = execute(Command::new(&cli), None, None, 1000).await;
+        assert_eq!(missing.failure, Some("missing"));
+        assert!(!missing.ok);
+        let launcher = Command::new(dir.path().join("node.exe"));
+        assert_eq!(
+            execute(launcher, None, None, 1000).await.failure,
+            Some("spawn")
+        );
+        let bad_cwd = dir.path().join("missing-workspace");
+        let result = execute(Command::new(&cli), None, Some(&bad_cwd), 1000).await;
+        assert_eq!(result.failure, Some("spawn"));
+    }
+
+    #[tokio::test]
+    async fn codehub_process_timeout_and_redaction() {
         let mut cmd = Command::new("node");
         cmd.args(["-e", "setTimeout(()=>{},10000)"]);
         assert_eq!(execute(cmd, None, None, 50).await.failure, Some("timeout"));

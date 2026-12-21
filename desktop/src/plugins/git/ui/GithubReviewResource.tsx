@@ -1,10 +1,48 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
+import { FileSearchIcon } from "../../../shared/ui/icons.tsx";
+import { CodehubError, type CodehubErrorKind } from "../codehub/errors.ts";
+
+const problemTitles: Record<CodehubErrorKind, string> = {
+  missing: "未检测到 CodeHub CLI",
+  launch: "无法启动 CodeHub CLI",
+  version: "需要更新 CodeHub CLI",
+  auth: "请重新登录 CodeAgent",
+  permission: "CodeHub 访问受限",
+  network: "无法连接 CodeHub",
+  timeout: "CodeHub 请求超时",
+  unknown: "暂时无法读取 CodeHub 数据",
+};
+
+export function CodehubProblem({
+  error,
+  retry,
+}: {
+  error: Error;
+  retry: () => void;
+}) {
+  const kind = error instanceof CodehubError ? error.kind : "unknown";
+  return (
+    <EmptyState
+      role="alert"
+      icon={<FileSearchIcon />}
+      title={problemTitles[kind]}
+      description={kind === "missing" ? undefined : error.message}
+      action={
+        <ActionButton size="compact" tone="secondary" onClick={retry}>
+          {kind === "missing" || kind === "launch" || kind === "version"
+            ? "重新检测"
+            : "重试"}
+        </ActionButton>
+      }
+    />
+  );
+}
 
 type Result<T> =
   | { readonly kind: "ready"; readonly data: T }
-  | { readonly kind: "error"; readonly message: string };
+  | { readonly kind: "error"; readonly error: Error };
 
 export function GithubReviewResource<T>({
   load,
@@ -36,10 +74,8 @@ export function GithubReviewResource<T>({
             attempt,
             result: {
               kind: "error",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "读取 CodeHub 数据失败。",
+              error:
+                error instanceof Error ? error : new CodehubError("unknown"),
             },
           });
       },
@@ -63,20 +99,9 @@ export function GithubReviewResource<T>({
     );
   if (result.kind === "error")
     return (
-      <EmptyState
-        density="compact"
-        role="alert"
-        title="读取失败"
-        description={result.message}
-        action={
-          <ActionButton
-            size="compact"
-            tone="secondary"
-            onClick={() => setAttempt((value) => value + 1)}
-          >
-            重试
-          </ActionButton>
-        }
+      <CodehubProblem
+        error={result.error}
+        retry={() => setAttempt((value) => value + 1)}
       />
     );
   return children(result.data);

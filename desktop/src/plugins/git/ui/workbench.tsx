@@ -234,7 +234,7 @@ export function apply(ctx: Context): void {
         const sync = () => {
           const accountId = state.getState().currentUser?.id;
           if (activity.getState().accountId === accountId) return;
-          git.githubReview?.resetInspection();
+          git.githubReview?.resetInbox();
           selection.setState({ kind: "idle" }, true);
           activity.setState({ accountId });
         };
@@ -242,7 +242,7 @@ export function apply(ctx: Context): void {
         sync();
         return () => {
           unsubscribe();
-          git.githubReview?.resetInspection();
+          git.githubReview?.resetInbox();
           selection.setState({ kind: "idle" }, true);
           activity.setState({ accountId: undefined });
         };

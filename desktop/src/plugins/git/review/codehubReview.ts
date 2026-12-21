@@ -1,3 +1,4 @@
+import { CodehubError } from "../codehub/errors.ts";
 import type { CodehubCli } from "../codehub/cli.ts";
 import type { CodehubKind, CodehubThread } from "../codehub/types.ts";
 import type { ReviewInbox, ReviewItem, ReviewGroup } from "./reviewGroups.ts";
@@ -56,24 +57,12 @@ export interface GithubPage<T> {
   readonly items: readonly T[];
   readonly hasMore: boolean;
 }
-export type GithubRead = ((
-  path: string,
-  signal: AbortSignal,
-) => Promise<Response>) & { readonly codehub?: CodehubCli };
-
-// Vite 热更新和工作台按需加载可能产生不同的模块实例。
-const shared = globalThis as typeof globalThis & {
-  __aawCodehubReviewBackend?: CodehubCli;
-};
-export function configureCodehubReview(cli: CodehubCli) {
-  shared.__aawCodehubReviewBackend = cli;
-  return () => {
-    if (shared.__aawCodehubReviewBackend === cli)
-      delete shared.__aawCodehubReviewBackend;
-  };
+export interface GithubRead {
+  readonly codehub: CodehubCli;
 }
+
 function backend(read?: GithubRead) {
-  const cli = read?.codehub ?? shared.__aawCodehubReviewBackend;
+  const cli = read?.codehub;
   if (!cli) throw new Error("CodeHub 后端不可用，请检查桌面端配置。");
   return cli;
 }
@@ -114,16 +103,18 @@ export function isOpenForInspection(item: Pick<ReviewItem, "state" | "draft">) {
 }
 
 export async function loadCodehubPersonalInbox(
-  signal: AbortSignal = new AbortController().signal,
+  signal: AbortSignal,
+  read: GithubRead,
 ): Promise<ReviewInbox> {
   signal.throwIfAborted();
-  const cli = backend();
+  const cli = backend(read);
   const groups: Record<ReviewGroup, Map<string, ReviewItem>> = {
     merge: new Map(),
     inspection: new Map(),
     created: new Map(),
   };
-  const failures: string[] = [];
+  const failedHosts = new Set<string>();
+  let firstError: Error | undefined;
   let successCount = 0;
   // 四条并行队列，每条顺序请求三个分组，避免同时启动十二个 Node 进程。
   await Promise.all(
@@ -156,7 +147,8 @@ export async function loadCodehubPersonalInbox(
                   webUrl: item.webUrl,
                 };
               } catch {
-                failures.push(host + " 返回了无效的项目路径。");
+                failedHosts.add(host);
+                firstError ??= new Error("部分项目路径无效。");
                 continue;
               }
               const key = githubRepoKey(repository) + "#" + item.iid;
@@ -169,23 +161,16 @@ export async function loadCodehubPersonalInbox(
               });
             }
           } catch (cause) {
-            failures.push(
-              host +
-                " " +
-                kind +
-                " " +
-                scopes[group] +
-                " " +
-                (cause instanceof Error ? cause.message : "读取失败"),
-            );
+            failedHosts.add(host);
+            firstError ??=
+              cause instanceof Error ? cause : new CodehubError("unknown");
           }
         }
       }),
     ),
   );
   signal.throwIfAborted();
-  if (!successCount)
-    throw new Error("CodeHub 个人待办全部读取失败，" + failures[0]);
+  if (!successCount) throw firstError ?? new CodehubError("unknown");
   const sorted = (group: ReviewGroup) =>
     [...groups[group].values()].sort(
       (a, b) =>
@@ -196,7 +181,14 @@ export async function loadCodehubPersonalInbox(
     merge: sorted("merge"),
     inspection: sorted("inspection"),
     created: sorted("created"),
-    ...(failures.length ? { warning: "部分待办未能加载，" + failures[0] } : {}),
+    ...(failedHosts.size
+      ? {
+          warning:
+            [...failedHosts].sort().join("、") +
+            " 部分待办未能加载。" +
+            (firstError?.message ?? ""),
+        }
+      : {}),
   };
 }
 

@@ -6,7 +6,6 @@ import type { CodehubHost } from "../../src/plugins/host/types.ts";
 import { createGitService } from "../../src/plugins/git/repository/git.ts";
 import { createCodehubCli } from "../../src/plugins/git/codehub/cli.ts";
 import { createCodehubReviewService } from "../../src/plugins/git/codehub/service.ts";
-import { configureCodehubReview } from "../../src/plugins/git/review/codehubReview.ts";
 import {
   CodeReviewSidebar,
   CodeReviewWorkArea,
@@ -33,7 +32,6 @@ const codehub = createCodehubReviewService(
   createCodehubCli(host),
   new URLSearchParams(location.search).has("ai-inspection"),
 );
-configureCodehubReview(codehub.cli);
 const props = {
   project: null,
   selection: createStore<CodeReviewSelection>(() => ({ kind: "idle" })),
@@ -79,19 +77,27 @@ const props = {
     githubReview: codehub.workspace,
   },
 };
-createRoot(document.getElementById("root")!).render(
-  <main className="grid h-screen grid-cols-[18rem_minmax(0,1fr)] bg-base text-ink">
-    <div className="min-h-0 border-r border-line">
-      <CodeReviewSidebar {...props} />
-    </div>
-    <div className="min-h-0">
-      <CodeReviewWorkArea
-        {...props}
-        workbench={{
-          openExternal: () => Promise.resolve(),
-          showToast: () => {},
-        }}
-      />
-    </div>
-  </main>,
-);
+const root = createRoot(document.getElementById("root")!);
+function render(isOpen: boolean) {
+  root.render(
+    <main className="grid h-screen grid-cols-[18rem_minmax(0,1fr)] bg-base text-ink">
+      <div className="min-h-0 border-r border-line">
+        <CodeReviewSidebar {...props} />
+      </div>
+      <div className="min-h-0">
+        {isOpen ? (
+          <CodeReviewWorkArea
+            {...props}
+            workbench={{
+              openExternal: () => Promise.resolve(),
+              showToast: () => {},
+            }}
+          />
+        ) : (
+          <button onClick={() => render(true)}>进入代码审查</button>
+        )}
+      </div>
+    </main>,
+  );
+}
+render(!new URLSearchParams(location.search).has("sidebar-only"));

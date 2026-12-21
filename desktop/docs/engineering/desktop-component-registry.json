@@ -445,7 +445,7 @@
   },
   "plugins/git/ui/GithubReviewResource.tsx": {
     "definitions": {
-      "状态与统计": ["GithubReviewResource"]
+      "状态与统计": ["CodehubProblem", "GithubReviewResource"]
     },
     "targets": []
   },

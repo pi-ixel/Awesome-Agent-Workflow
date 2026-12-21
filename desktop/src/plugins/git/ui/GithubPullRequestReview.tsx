@@ -116,7 +116,7 @@ function GithubPullReviewContent({
   );
   const scope = useMemo<GithubDraftScope | undefined>(
     () =>
-      viewer
+      viewer && pr.head.sha.trim()
         ? { viewer, repository, number, revision: pr.head.sha }
         : undefined,
     [viewer, repository, number, pr.head.sha],

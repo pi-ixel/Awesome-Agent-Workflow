@@ -3,7 +3,6 @@ import type { GitService } from "./service.ts";
 import { createGitService } from "./repository/git.ts";
 import { createCodehubCli } from "./codehub/cli.ts";
 import { createCodehubReviewService } from "./codehub/service.ts";
-import { configureCodehubReview } from "./review/codehubReview.ts";
 
 export const name = "git";
 export const inject = ["host", "configuration", "diagnostics"];
@@ -20,7 +19,6 @@ export function apply(ctx: Context): void {
         createCodehubCli(ctx.host.codehub),
       )
     : undefined;
-  const release = codehub && configureCodehubReview(codehub.cli);
   ctx.provide(name, {
     codehub,
     githubReview: codehub?.workspace,
@@ -93,7 +91,6 @@ export function apply(ctx: Context): void {
   } satisfies GitService);
   ctx.effect(
     () => () => {
-      release?.();
       codehub?.workspace.dispose();
       git.dispose();
     },

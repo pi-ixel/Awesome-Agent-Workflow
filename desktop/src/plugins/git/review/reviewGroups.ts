@@ -1,9 +1,5 @@
 import type { HostStorage } from "../../host/types.ts";
-import {
-  loadCodehubPersonalInbox,
-  type GithubRepository,
-  type GithubRead,
-} from "./codehubReview.ts";
+import type { GithubRepository } from "./codehubReview.ts";
 export const reviewGroupOrder = ["merge", "inspection", "created"] as const;
 export type ReviewGroup = (typeof reviewGroupOrder)[number];
 
@@ -75,12 +71,6 @@ export type LoadReviewInbox = (
   signal: AbortSignal,
 ) => Promise<ReviewInbox>;
 
-export const emptyInbox: ReviewInbox = {
-  merge: [],
-  inspection: [],
-  created: [],
-};
-
 export function normalizeGroupOrder(
   saved: readonly unknown[],
 ): readonly ReviewGroup[] {
@@ -88,14 +78,4 @@ export function normalizeGroupOrder(
     reviewGroupOrder.some((key) => key === group),
   );
   return [...new Set([...valid, ...reviewGroupOrder])];
-}
-
-export async function loadGithubInbox(
-  _repository: GithubRepository | undefined,
-  _viewer: string,
-  _teams: ReadonlySet<number> | null,
-  _read: GithubRead,
-  signal: AbortSignal,
-): Promise<ReviewInbox> {
-  return loadCodehubPersonalInbox(signal);
 }

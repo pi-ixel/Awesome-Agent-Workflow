@@ -11,6 +11,7 @@ import type {
   CodehubReviewInput,
 } from "./types.ts";
 import * as parse from "./parse.ts";
+import { CodehubError, codehubFailure } from "./errors.ts";
 
 export interface CodehubCli {
   authStatus(): Promise<CodehubAuthStatus>;
@@ -64,26 +65,21 @@ export interface CodehubCli {
 }
 
 export function createCodehubCli(native: CodehubHost): CodehubCli {
+  function rejectHostError(cause: unknown): never {
+    throw codehubFailure(
+      cause instanceof Error ? cause.message : String(cause),
+    );
+  }
+
   async function run(args: string[], host?: string): Promise<unknown> {
     const result = await native
       .run(host ? ["-H", host, ...args] : args)
-      .catch((cause: unknown) => {
-        throw new Error(
-          "调用 CodeHub 失败，" +
-            (cause instanceof Error ? cause.message : String(cause)),
-        );
-      });
+      .catch(rejectHostError);
     if (!result.ok) {
-      if (result.failure === "timeout")
-        throw new Error("CodeHub 请求超时，请稍后重试。");
-      if (result.failure === "spawn")
-        throw new Error("无法启动 codehub-cli，请检查安装和 PATH。");
-      throw new Error(
-        "CodeHub 请求失败（" +
-          result.code +
-          "）" +
-          (result.stderr.trim() || "请检查 CodeAgent 登录状态和项目权限。"),
-      );
+      if (result.failure === "missing") throw new CodehubError("missing");
+      if (result.failure === "spawn") throw new CodehubError("launch");
+      if (result.failure === "timeout") throw new CodehubError("timeout");
+      throw codehubFailure(result.stderr + "\n" + result.stdout, result.code);
     }
     if (!result.stdout.trim() && args[0] === "review" && args[1] !== "list")
       return null;
@@ -91,6 +87,8 @@ export function createCodehubCli(native: CodehubHost): CodehubCli {
     try {
       json = JSON.parse(result.stdout.trim());
     } catch {
+      const error = codehubFailure(result.stderr + "\n" + result.stdout);
+      if (error.kind !== "unknown") throw error;
       throw new Error("codehub-cli 未返回有效的 JSON 数据。");
     }
     return parse.unwrap(json);
@@ -105,7 +103,7 @@ export function createCodehubCli(native: CodehubHost): CodehubCli {
   }
   const target = (iid: number, project: string) => [String(iid), "-p", project];
   return {
-    authStatus: () => native.authStatus(),
+    authStatus: () => native.authStatus().catch(rejectHostError),
     user: async () => parse.user(await run(["user", "view"])),
     project: projectInfo,
     async listRequests({ project, kind, personal, host, state, scope }) {
