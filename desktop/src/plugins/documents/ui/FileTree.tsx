@@ -85,8 +85,8 @@ import {
 } from "./file-tree/model.ts";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
 import { getWatchPaths, useFileTreeData } from "./file-tree/useFileTreeData.ts";
-import { useFileSearchIndex } from "./file-tree/useFileSearchIndex.ts";
-import { useNativeFileSearch } from "./file-tree/useNativeFileSearch.ts";
+import { directorySearch } from "./file-tree/directorySearch.ts";
+import { useFileSearch } from "./file-tree/useFileSearch.ts";
 import {
   useStickyFolders,
   type StickyFolderItem,
@@ -345,43 +345,34 @@ export function FileTree({
 
   const normalizedQuery = fileSearchQuery.trim().toLowerCase();
   const hasFileSearchQuery = normalizedQuery.length > 0;
-  const openNativeSearch = isRemoteProjectPath(root) ? undefined : documents.openFileSearch;
-  const nativeSearch = useNativeFileSearch({
-    open: openNativeSearch,
+  const fallbackSearch = useCallback(
+    (path: string) => Promise.resolve(directorySearch(documents, path)),
+    [documents],
+  );
+  const openSearch = isRemoteProjectPath(root)
+    ? fallbackSearch
+    : documents.openFileSearch ?? fallbackSearch;
+  const search = useFileSearch({
+    open: openSearch,
     root,
     query: treeVisible ? normalizedQuery : "",
     refreshVersion: searchRefreshVersion,
   });
-  const fallbackSearch = useFileSearchIndex({
-    documents,
-    root,
-    enabled: hasFileSearchQuery && !openNativeSearch,
-    refreshVersion: searchRefreshVersion,
-  });
-  const search = openNativeSearch ? nativeSearch : fallbackSearch;
-  const hasNativeSearchProgress = !!openNativeSearch && nativeSearch.loading;
 
   const searchRows = useMemo<FileTreeRow[]>(() => {
-    if (!hasFileSearchQuery) return [];
-    return search.entries
-      .filter(
-        (entry) =>
-          openNativeSearch ||
-          entry.relativePath.toLowerCase().includes(normalizedQuery),
-      )
-      .map((entry) => ({
-        type: entry.directory ? ("directory" as const) : ("file" as const),
-        path: entry.path,
-        key: entry.key,
-        // 搜索结果来自全库平铺索引，同名文件靠相对路径区分。
-        name: entry.relativePath,
-        depth: 0,
-        expanded: false,
-        loaded: false,
-        loading: false,
-        error: null,
-      }));
-  }, [hasFileSearchQuery, normalizedQuery, openNativeSearch, search.entries]);
+    return search.entries.map((entry) => ({
+      type: entry.directory ? ("directory" as const) : ("file" as const),
+      path: entry.path,
+      key: entry.key,
+      // 搜索结果来自全库平铺索引，同名文件靠相对路径区分。
+      name: entry.relativePath,
+      depth: 0,
+      expanded: false,
+      loaded: false,
+      loading: false,
+      error: null,
+    }));
+  }, [search.entries]);
 
   const visibleRows = useMemo(() => {
     if (hasFileSearchQuery) {
@@ -403,7 +394,6 @@ export function FileTree({
   ]);
 
   // TanStack Virtual 自行维护测量状态，此组件不依赖 React Compiler 自动记忆化。
-  // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: visibleRows.length,
     getScrollElement: () => scrollRef.current,
@@ -782,6 +772,11 @@ export function FileTree({
   );
 
   const virtualItems = rowVirtualizer.getVirtualItems();
+  const { loadMore } = search;
+  const isNearSearchEnd = (virtualItems.at(-1)?.index ?? -1) >= visibleRows.length - 32;
+  useEffect(() => {
+    if (isNearSearchEnd) loadMore?.();
+  }, [isNearSearchEnd, loadMore]);
   const scrollOffset = rowVirtualizer.scrollOffset ?? 0;
   const stickyItems = useStickyFolders({
     rows: visibleRows,
@@ -915,10 +910,10 @@ export function FileTree({
                   placeholder="搜索文件…"
                   value={fileSearchQuery}
                   onChange={setFileSearchQuery}
-                  className={`w-full [&_input::-webkit-search-cancel-button]:hidden ${hasNativeSearchProgress ? "[&_input]:pr-12" : "[&_input]:pr-7"}`}
+                  className={`w-full [&_input::-webkit-search-cancel-button]:hidden ${search.loading ? "[&_input]:pr-12" : "[&_input]:pr-7"}`}
                   compact
                 />
-                {hasNativeSearchProgress ? (
+                {search.loading ? (
                   <span
                     role="status"
                     aria-label="正在搜索文件"
@@ -1061,15 +1056,8 @@ export function FileTree({
                     rootError={
                       hasFileSearchQuery ? search.error : blockingRootError
                     }
-                    showInitialLoading={
-                      !hasFileSearchQuery || !openNativeSearch
-                        ? showInitialLoading ||
-                          (hasFileSearchQuery &&
-                            fallbackSearch.loading &&
-                            !fallbackSearch.loaded)
-                        : false
-                    }
-                    waitingForSearch={hasNativeSearchProgress}
+                    showInitialLoading={!hasFileSearchQuery && showInitialLoading}
+                    waitingForSearch={search.loading || !!loadMore}
                     rows={visibleRows}
                     virtualItems={virtualItems}
                     listRef={handleListRef}
@@ -1085,7 +1073,7 @@ export function FileTree({
                     handlers={handlers}
                     virtual={visibleRows.length > 100}
                   />
-                  {tree.rootTruncated ? (
+                  {!hasFileSearchQuery && tree.rootTruncated ? (
                     <p className="px-2 py-1 text-2xs text-warn-ink">
                       此目录超过 10000 项，仅显示部分条目
                     </p>

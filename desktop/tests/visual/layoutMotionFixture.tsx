@@ -87,7 +87,7 @@ panelService.directory = (path) => {
       });
     }
     return Promise.resolve({
-      entries: Array.from({ length: 150 }, (_, index) => {
+      entries: Array.from({ length: params.has("search-pages") ? 600 : 150 }, (_, index) => {
         const name = `发布检查项-${String(index + 1).padStart(3, "0")}.md`;
         return { path: `${path}/${name}`, name, directory: false, symlink: false };
       }),

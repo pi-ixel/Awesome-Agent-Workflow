@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { describeUnknownError } from "../../../../shared/errors.ts";
 import { pathKey } from "../../../../shared/panelPaths.ts";
-import type { FileSearchSession } from "../../../host/types.ts";
+import type {
+  FileSearchMatch,
+  FileSearchSession,
+} from "../../../host/types.ts";
 import type { DocumentsService } from "../../service.ts";
-import type { FileSearchEntry } from "./useFileSearchIndex.ts";
+
+type FileSearchEntry = FileSearchMatch & { key: string };
 
 const CHECK_INTERVAL_MS = 20;
 
@@ -12,6 +16,7 @@ interface SearchState {
   loading: boolean;
   error: string | null;
   notice: string | null;
+  loadMore?: () => void;
 }
 
 const EMPTY: SearchState = {
@@ -22,13 +27,13 @@ const EMPTY: SearchState = {
 };
 const WAITING: SearchState = { ...EMPTY, loading: true };
 
-export function useNativeFileSearch({
+export function useFileSearch({
   open,
   root,
   query,
   refreshVersion,
 }: {
-  open: DocumentsService["openFileSearch"];
+  open: NonNullable<DocumentsService["openFileSearch"]>;
   root: string;
   query: string;
   refreshVersion: number;
@@ -46,7 +51,7 @@ export function useNativeFileSearch({
   if (state && (state.scope !== scope || state.query !== query)) setState(null);
 
   useEffect(() => {
-    if (!scope.active || !scope.open) return;
+    if (!scope.active) return;
     const open = scope.open;
     const pending = Promise.resolve().then(() => open(scope.root));
     session.current = pending;
@@ -63,6 +68,8 @@ export function useNativeFileSearch({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let entries: FileSearchEntry[] = [];
     let cursor = 0;
+    let target = 256;
+    let lastYield = performance.now();
 
     async function read(search: FileSearchSession) {
       if (cancelled) return;
@@ -74,25 +81,48 @@ export function useNativeFileSearch({
           entries = entries.concat(
             page.entries.map((entry) => ({
               ...entry,
-              name: entry.relativePath,
               key: pathKey(entry.path),
             })),
           );
         }
-        // 扫描还没有新匹配时，不重绘空列表。
+        // 首屏边扫边显示，够一页后停在当前游标，靠近列表末端才继续。
+        const pause = !page.done && entries.length >= target;
+        let resumed = false;
+        const loadMore = () => {
+          if (cancelled || resumed) return;
+          resumed = true;
+          setState({
+            scope,
+            query,
+            entries,
+            loading: true,
+            error: null,
+            notice: page.notice,
+          });
+          target = entries.length + 256;
+          void read(search);
+        };
         if (page.entries.length || page.done || page.notice) {
           setState({
             scope,
             query,
             entries,
-            loading: !page.done,
+            loading: !page.done && !pause,
             error: null,
             notice: page.notice,
+            loadMore: pause ? loadMore : undefined,
           });
         }
-        if (page.more) void read(search);
-        else if (!page.done)
-          timer = setTimeout(() => void read(search), CHECK_INTERVAL_MS);
+        if (page.done || pause) return;
+        if (page.more && performance.now() - lastYield < 8) void read(search);
+        else
+          timer = setTimeout(
+            () => {
+              lastYield = performance.now();
+              void read(search);
+            },
+            page.more ? 0 : cursor === 0 ? 5 : CHECK_INTERVAL_MS,
+          );
       } catch (error) {
         fail(error);
       }
@@ -115,6 +145,6 @@ export function useNativeFileSearch({
     };
   }, [scope, query]);
 
-  if (!open || !query) return EMPTY;
+  if (!query) return EMPTY;
   return state?.scope === scope && state.query === query ? state : WAITING;
 }
