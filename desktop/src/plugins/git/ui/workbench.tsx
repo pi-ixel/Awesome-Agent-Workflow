@@ -222,6 +222,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => () => review.dispose(), "git:review-navigation");
   const activity = createStore<
     CodeReviewProjectBinding & {
+      readonly assist?: ReturnType<typeof gitAssistant>;
       sessions?: ProjectService["sessions"];
       busy?: (path: string) => boolean;
     }

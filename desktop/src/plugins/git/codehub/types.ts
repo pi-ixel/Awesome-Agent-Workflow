@@ -64,16 +64,8 @@ export interface CodehubNote {
 export interface CodehubThread {
   id: string;
   resolved: boolean;
-  resolvable: boolean;
   path?: string;
   line?: number;
   side: "new" | "old";
   notes: readonly CodehubNote[];
-}
-export interface CodehubReviewInput {
-  body: string;
-  path?: string;
-  line?: string;
-  side?: "new" | "old";
-  severity?: "suggestion" | "minor" | "major" | "fatal";
 }

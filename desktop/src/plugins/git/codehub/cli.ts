@@ -8,7 +8,6 @@ import type {
   CodehubRequestDetail,
   CodehubFileChange,
   CodehubThread,
-  CodehubReviewInput,
 } from "./types.ts";
 import * as parse from "./parse.ts";
 import { CodehubError, codehubFailure } from "./errors.ts";
@@ -42,26 +41,6 @@ export interface CodehubCli {
     iid: number,
     host?: string,
   ): Promise<readonly CodehubThread[]>;
-  createReview(
-    project: string,
-    iid: number,
-    input: CodehubReviewInput,
-    host?: string,
-  ): Promise<unknown>;
-  reply(
-    project: string,
-    iid: number,
-    discussion: string,
-    body: string,
-    host?: string,
-  ): Promise<unknown>;
-  resolve(
-    project: string,
-    iid: number,
-    discussion: string,
-    resolved: boolean,
-    host?: string,
-  ): Promise<unknown>;
 }
 
 export function createCodehubCli(native: CodehubHost): CodehubCli {
@@ -81,8 +60,6 @@ export function createCodehubCli(native: CodehubHost): CodehubCli {
       if (result.failure === "timeout") throw new CodehubError("timeout");
       throw codehubFailure(result.stderr + "\n" + result.stdout, result.code);
     }
-    if (!result.stdout.trim() && args[0] === "review" && args[1] !== "list")
-      return null;
     let json: unknown;
     try {
       json = JSON.parse(result.stdout.trim());
@@ -184,43 +161,5 @@ export function createCodehubCli(native: CodehubHost): CodehubCli {
         )
         .map(parse.thread);
     },
-    createReview(project, iid, input, host) {
-      const args = [
-        "review",
-        "create",
-        ...target(iid, project),
-        "--body",
-        input.body,
-      ];
-      if (input.path) args.push("--path", input.path);
-      if (input.line) args.push("--line", input.line);
-      if (input.side) args.push("--side", input.side);
-      if (input.severity) args.push("--severity", input.severity);
-      return run(args, host);
-    },
-    reply: (project, iid, discussion, body, host) =>
-      run(
-        [
-          "review",
-          "reply",
-          ...target(iid, project),
-          "--discussion",
-          discussion,
-          "--body",
-          body,
-        ],
-        host,
-      ),
-    resolve: (project, iid, discussion, resolved, host) =>
-      run(
-        [
-          "review",
-          resolved ? "resolve" : "unresolve",
-          ...target(iid, project),
-          "--discussion",
-          discussion,
-        ],
-        host,
-      ),
   };
 }

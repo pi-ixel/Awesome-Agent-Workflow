@@ -11,7 +11,11 @@ import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapsh
 import { ActionButton, Badge } from "../../../shared/ui/controls.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
-import { GitPullRequestIcon } from "../../../shared/ui/icons.tsx";
+import {
+  GitPullRequestIcon,
+  PanelRightCloseIcon,
+  PanelRightOpenIcon,
+} from "../../../shared/ui/icons.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
 import { formatLastOpened } from "../../../shared/workspaceText.ts";
 import {
@@ -19,17 +23,9 @@ import {
   listGithubReviewComments,
   readGithubPull,
   type GithubPullRequest,
-  type GithubRead,
   type GithubReviewComment,
   type GithubRepository,
 } from "../review/codehubReview.ts";
-import {
-  emptyDrafts,
-  githubDraftKey,
-  visibleReviewDrafts,
-  type GithubDraftScope,
-  type GithubDraft,
-} from "../review/githubReviewDrafts.ts";
 import type { GithubReviewWorkspace } from "../review/githubReviewWorkspace.ts";
 import { GithubReviewResource } from "./GithubReviewResource.tsx";
 import { GithubPullFiles } from "./GithubPullFiles.tsx";
@@ -51,13 +47,13 @@ interface ReviewProps {
   repository: GithubRepository;
   number: number;
   workbench: Pick<WorkbenchService, "openExternal" | "showToast">;
-  review?: GithubReviewWorkspace;
+  review: GithubReviewWorkspace;
 }
 
 export function GithubPullRequestReview(props: ReviewProps) {
   const { repository, number, review } = props;
-  const viewer = useRegisteredSnapshot(review?.state, (value) => value?.viewer);
-  const read = viewer ? review?.read : undefined;
+  const viewer = useRegisteredSnapshot(review.state, (value) => value?.viewer);
+  const read = review.read;
   const load = useCallback(
     (signal: AbortSignal) => readGithubPull(repository, number, signal, read),
     [repository, number, read],
@@ -69,8 +65,6 @@ export function GithubPullRequestReview(props: ReviewProps) {
           key={pr.head.sha + ":" + (viewer ?? "")}
           {...props}
           pr={pr}
-          viewer={viewer}
-          read={read}
         />
       )}
     </GithubReviewResource>
@@ -83,14 +77,16 @@ function GithubPullReviewContent({
   workbench,
   review,
   pr,
-  viewer,
-  read,
 }: ReviewProps & {
   pr: GithubPullRequest;
-  viewer?: string | null;
-  read?: GithubRead;
 }) {
   const id = useId();
+  const notesId = id + "-notes";
+  const notesHidden = useRegisteredSnapshot(
+    review.state,
+    (value) => value?.notesHidden,
+  );
+  const read = review.read;
   const root = useRef<HTMLElement>(null);
   const [tab, selectTab] = useState<DetailTab>("files");
   const [selected, setSelected] = useState<string>();
@@ -104,53 +100,20 @@ function GithubPullReviewContent({
     comments: readonly GithubReviewComment[];
     error?: string;
   }>();
-  const [justPublished, setJustPublished] = useState<
-    readonly GithubReviewComment[]
-  >([]);
   const url = pr.webUrl;
-  const [newDraft, setNewDraft] = useState<GithubDraft>();
   const loadFiles = useCallback(
     (signal: AbortSignal) =>
       listGithubPullFiles(repository, number, signal, read),
     [repository, number, read],
   );
-  const scope = useMemo<GithubDraftScope | undefined>(
-    () =>
-      viewer && pr.head.sha.trim()
-        ? { viewer, repository, number, revision: pr.head.sha }
-        : undefined,
-    [viewer, repository, number, pr.head.sha],
-  );
-  const scopeKey = scope ? githubDraftKey(scope) : "";
-  const allDrafts =
-    useRegisteredSnapshot(review?.state, (value) => value?.scopes[scopeKey]) ??
-    emptyDrafts;
-  const drafts = useMemo(
-    () => visibleReviewDrafts(allDrafts, review?.isAiInspectionEnabled),
-    [allDrafts, review?.isAiInspectionEnabled],
-  );
-  const publishing = useRegisteredSnapshot(
-    review?.state,
-    (value) => value?.publishing,
-  );
-  const comments = useMemo(() => {
-    const remote = published?.comments ?? noComments;
-    const ids = new Set(remote.map((comment) => comment.id));
-    return [
-      ...remote,
-      ...justPublished.filter((comment) => !ids.has(comment.id)),
-    ];
-  }, [published, justPublished]);
+  const comments = published?.comments ?? noComments;
   const locations = useMemo<GithubNoteLocation[]>(
-    () => [
-      ...drafts
-        .filter((draft) => draft.state === "pending")
-        .map((draft) => ({ ...draft, key: draft.id })),
-      ...comments.flatMap((comment) =>
-        comment.line
+    () =>
+      comments.flatMap((comment) =>
+        comment.line && comment.path
           ? [
               {
-                key: "remote-" + comment.id,
+                key: comment.id,
                 path: comment.path,
                 line: comment.line,
                 side: comment.side ?? "RIGHT",
@@ -158,13 +121,8 @@ function GithubPullReviewContent({
             ]
           : [],
       ),
-    ],
-    [comments, drafts],
+    [comments],
   );
-
-  useEffect(() => {
-    if (scope) review?.load(scope);
-  }, [review, scope]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -180,11 +138,11 @@ function GithubPullReviewContent({
       },
       (error: unknown) => {
         if (!controller.signal.aborted)
-          setPublished({
+          setPublished((previous) => ({
             attempt,
-            comments: noComments,
+            comments: previous?.comments ?? noComments,
             error: error instanceof Error ? error.message : "读取批注失败。",
-          });
+          }));
       },
     );
     return () => controller.abort();
@@ -200,6 +158,7 @@ function GithubPullReviewContent({
   }
 
   function focusNote(key: string) {
+    review.setNotesHidden(false);
     setSelected(key);
     requestAnimationFrame(() => {
       const note = root.current?.querySelector<HTMLElement>(
@@ -306,9 +265,33 @@ function GithubPullReviewContent({
               <GitLineTotals added={pr.additions} removed={pr.deletions} />
             </span>
           )}
+          <ActionButton
+            className="ml-auto"
+            size="compact"
+            tone="ghost"
+            aria-expanded={!notesHidden}
+            aria-controls={notesHidden ? undefined : notesId}
+            leadingIcon={
+              notesHidden ? (
+                <PanelRightOpenIcon className="ui-icon-16" />
+              ) : (
+                <PanelRightCloseIcon className="ui-icon-16" />
+              )
+            }
+            onClick={() => review.setNotesHidden(!notesHidden)}
+          >
+            {notesHidden ? "显示批注" : "隐藏批注"}
+          </ActionButton>
         </div>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden @[46rem]:grid @[46rem]:grid-cols-[minmax(0,1fr)_clamp(15rem,30%,21rem)]">
+      <div
+        className={
+          "flex min-h-0 flex-1 flex-col overflow-hidden" +
+          (notesHidden
+            ? ""
+            : " @[46rem]:grid @[46rem]:grid-cols-[minmax(0,1fr)_clamp(15rem,30%,21rem)]")
+        }
+      >
         <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             id={id + "-overview-panel"}
@@ -341,54 +324,27 @@ function GithubPullReviewContent({
                 <GithubPullFiles
                   key={pr.head.sha + ":" + (reveal?.attempt ?? 0)}
                   page={page}
-                  treeWidth={review?.treeWidth}
+                  treeWidth={review.treeWidth}
                   revealComment={reveal?.anchor}
                   notes={locations}
                   onFocusNote={focusNote}
-                  onAddComment={
-                    scope && review && !newDraft && pr.state === "open"
-                      ? (path, side, line) => {
-                          const id = crypto.randomUUID();
-                          setNewDraft({
-                            id,
-                            path,
-                            side: side === "old" ? "LEFT" : "RIGHT",
-                            line,
-                            body: "",
-                            title: "",
-                            state: "pending",
-                          });
-                          setSelected(id);
-                        }
-                      : undefined
-                  }
                 />
               )}
             </GithubReviewResource>
           </div>
         </div>
-        <GithubPullNotes
-          key={scopeKey}
-          drafts={drafts}
-          newDraft={newDraft}
-          closeDraft={() => setNewDraft(undefined)}
-          scope={scope}
-          review={review}
-          publishing={publishing}
-          comments={comments}
-          isLoading={published?.attempt !== attempt}
-          error={published?.attempt === attempt ? published.error : undefined}
-          retry={() => setAttempt((previous) => previous + 1)}
-          isOpen={pr.state === "open"}
-          selected={selected}
-          onReveal={revealLocation}
-          onPublished={(comment) => {
-            setJustPublished((previous) => [...previous, comment]);
-            focusNote("remote-" + comment.id);
-            setAttempt((previous) => previous + 1);
-          }}
-          openExternal={workbench.openExternal}
-        />
+        {!notesHidden && (
+          <GithubPullNotes
+            id={notesId}
+            comments={comments}
+            isLoading={published?.attempt !== attempt}
+            error={published?.attempt === attempt ? published.error : undefined}
+            retry={() => setAttempt((previous) => previous + 1)}
+            selected={selected}
+            onReveal={revealLocation}
+            openExternal={workbench.openExternal}
+          />
+        )}
       </div>
     </section>
   );

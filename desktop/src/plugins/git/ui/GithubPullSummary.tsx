@@ -1,12 +1,12 @@
 import { Badge } from "../../../shared/ui/controls.tsx";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
-import type {
-  GithubPullRequest,
-  GithubRepository,
-  GithubReviewComment,
+import {
+  displayReviewBody,
+  type GithubPullRequest,
+  type GithubRepository,
+  type GithubReviewComment,
 } from "../review/codehubReview.ts";
-import { displayReviewBody } from "../review/githubReviewDrafts.ts";
 
 export function GithubPullSummary({
   repository,

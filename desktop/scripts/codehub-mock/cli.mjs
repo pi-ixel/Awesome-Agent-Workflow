@@ -1,7 +1,4 @@
-// 只读固定样本，每次写操作向本次联调的临时目录追加一条事件。
-import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+// 联调使用固定的只读样本。
 import { parseArgs } from "node:util";
 
 const me = { id: 17, username: "mock-reviewer", name: "模拟检视人" };
@@ -48,9 +45,6 @@ function output(value) {
   console.log(JSON.stringify(value));
 }
 function run() {
-  const dir = process.env.AAW_CODEHUB_MOCK_DIR;
-  if (!dir || !existsSync(dir))
-    fail("请指定独立的模拟目录 AAW_CODEHUB_MOCK_DIR");
   const {
     values: opts,
     positionals: [area, action, id],
@@ -68,12 +62,6 @@ function run() {
           "sort",
           "scope",
           "source",
-          "body",
-          "path",
-          "line",
-          "side",
-          "severity",
-          "discussion",
           "format",
         ].map((k) => [k, { type: "string" }]),
       ),
@@ -169,7 +157,7 @@ function run() {
       (area === r.kind || area === "review"),
   );
   if (!request) fail("请求的站点、项目、类型或编号不匹配");
-  if (action === "view")
+  if (area !== "review" && action === "view")
     return output({
       ...request.data,
       description:
@@ -180,12 +168,17 @@ function run() {
         "** 的文件差异和讨论。",
       changed_files: files.length,
     });
-  if (action === "changes") return output({ changes: files });
-  if (area !== "review") fail("未知命令");
-  const log = join(
-    dir,
-    host + "-" + encodeURIComponent(request.path) + "-" + id + ".jsonl",
-  );
+
+  if (area !== "review" && action === "changes")
+    return output({ changes: files });
+  if (
+    area !== "review" ||
+    action !== "list" ||
+    opts.source !== "all" ||
+    opts.limit !== "100"
+  ) {
+    fail("仅支持读取讨论列表");
+  }
   const threads = [
     {
       id: "discussion-1",
@@ -202,49 +195,6 @@ function run() {
       ],
     },
   ];
-  if (existsSync(log)) {
-    for (const line of readFileSync(log, "utf8").trim().split("\n")) {
-      const event = JSON.parse(line);
-      if (event.thread) threads.push(event.thread);
-      else {
-        const thread = threads.find((t) => t.id === event.discussion);
-        if (event.note) thread.notes.push(event.note);
-        else thread.resolved = event.resolved;
-      }
-    }
-  }
-  if (action === "list" && opts.source === "all" && opts.limit === "100")
-    return output({ discussions: threads });
-  const note = {
-    id: randomUUID(),
-    body: opts.body,
-    author: me,
-    created_at: new Date().toISOString(),
-  };
-  const discussion = opts.discussion;
-  if (action !== "create" && !threads.some((t) => t.id === discussion))
-    fail("找不到讨论");
-  if (["create", "reply"].includes(action) && !opts.body?.trim())
-    fail("批注不能为空");
-  let event;
-  if (action === "create") {
-    event = {
-      thread: {
-        id: randomUUID(),
-        resolvable: true,
-        resolved: false,
-        path: opts.path,
-        line: opts.line,
-        side: opts.side,
-        severity: opts.severity,
-        notes: [note],
-      },
-    };
-  } else if (action === "reply") event = { discussion, note };
-  else if (["resolve", "unresolve"].includes(action))
-    event = { discussion, resolved: action === "resolve" };
-  else fail("不支持的讨论命令");
-  appendFileSync(log, JSON.stringify(event) + "\n");
-  output(event);
+  output({ discussions: threads });
 }
 run();

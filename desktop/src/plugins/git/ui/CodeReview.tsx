@@ -12,7 +12,6 @@ import type {
   ProjectAnnotationEditor,
   ProjectWorkspace,
 } from "../../project/service.ts";
-import type { InspectionAssistant } from "../review/inspection.ts";
 import type { GitService } from "../service.ts";
 import {
   githubRepoKey,
@@ -26,7 +25,6 @@ export interface CodeReviewProjectBinding {
   readonly watch?: ProjectWorkspace["subscribeWorkspaceActivity"];
   readonly scope?: ToolProjectSource;
   readonly annotationEditor?: ProjectAnnotationEditor;
-  readonly assist?: InspectionAssistant;
 }
 
 export type CodeReviewSelection =
@@ -74,7 +72,6 @@ export function CodeReviewSidebar({
             true,
           )
         }
-        assist={activity?.assist}
         review={git.githubReview}
         selected={
           target.kind === "github" && project === target.project
@@ -147,7 +144,7 @@ export function CodeReviewWorkArea({
         repository={target.repository}
         number={target.number}
         workbench={workbench}
-        review={git.githubReview}
+        review={review}
       />
     );
   }

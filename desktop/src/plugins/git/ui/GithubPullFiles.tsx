@@ -28,13 +28,11 @@ export function GithubPullFiles({
   revealComment,
   notes,
   onFocusNote,
-  onAddComment,
 }: {
   page: GithubPage<GithubPullFile>;
   treeWidth?: GithubReviewWorkspace["treeWidth"];
   revealComment?: GithubNoteLocation;
   notes: readonly GithubNoteLocation[];
-  onAddComment?: (path: string, side: "old" | "new", line: number) => void;
   onFocusNote: (key: string) => void;
 }) {
   const [selectedPath, select] = useState(revealComment?.path);
@@ -298,12 +296,6 @@ export function GithubPullFiles({
                     <GitReviewDiff
                       model={model}
                       location={location}
-                      onAddComment={
-                        onAddComment
-                          ? (side, line) =>
-                              onAddComment(file.filename, side, line)
-                          : undefined
-                      }
                       lineAction={
                         locations.size
                           ? (side, number) => {

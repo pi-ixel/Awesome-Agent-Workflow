@@ -194,7 +194,6 @@ export function thread(t: Row, index: number): CodehubThread {
   return {
     id,
     resolved: flag(t.resolved ?? first.resolved),
-    resolvable: flag(t.resolvable ?? first.resolvable),
     path:
       str(t.path) ??
       str(pos.new_path) ??

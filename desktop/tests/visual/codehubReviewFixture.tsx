@@ -30,43 +30,11 @@ const codehub = createCodehubReviewService(
   sessionStorage,
   noProject,
   createCodehubCli(host),
-  new URLSearchParams(location.search).has("ai-inspection"),
 );
 const props = {
   project: null,
   selection: createStore<CodeReviewSelection>(() => ({ kind: "idle" })),
-  binding: createStore<CodeReviewProjectBinding>(() => ({
-    // 仅供独立联调页使用。完整客户端通过工作台调用当前 Agent。
-    assist: async (prompt, signal, options) => {
-      options?.onProgress("thinking");
-      if (sessionStorage.getItem("review-pause")) {
-        await new Promise<void>((resolve) => {
-          signal.addEventListener("abort", () => resolve(), { once: true });
-          window.addEventListener("review-continue", () => resolve(), {
-            once: true,
-          });
-        });
-      }
-      if (sessionStorage.getItem("review-fail")) {
-        sessionStorage.removeItem("review-fail");
-        throw new Error("模拟超时");
-      }
-      options?.onProgress("writing");
-      signal.throwIfAborted();
-      if (!prompt.includes("loadLatest()")) throw new Error("未收到模拟差异");
-      return Promise.resolve(
-        JSON.stringify([
-          {
-            path: "src/review.ts",
-            side: "RIGHT",
-            line: 42,
-            title: "模拟建议 · 确认加载失败时的状态",
-            body: "如果加载失败，请检查是否需要恢复重置前的状态。",
-          },
-        ]),
-      );
-    },
-  })),
+  binding: createStore<CodeReviewProjectBinding>(() => ({})),
   git: {
     ...createGitService(
       { status: noProject, diff: noProject, watch: noProject },

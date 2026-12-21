@@ -421,13 +421,13 @@
   },
   "plugins/git/ui/GithubPullNotes.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GithubDraftCard", "GithubPullNotes", "ThreadActions"]
+      "内容与专用绘制": ["GithubPullNotes"]
     },
     "targets": []
   },
   "plugins/git/ui/GithubPullRequestList.tsx": {
     "definitions": {
-      "导航与列表": ["GithubPullRequestList", "InspectionActions", "InspectionStatus"]
+      "导航与列表": ["GithubPullRequestList"]
     },
     "targets": []
   },

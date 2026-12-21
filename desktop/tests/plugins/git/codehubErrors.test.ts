@@ -68,3 +68,10 @@ it("成功结果中的用户名和警告文本不参与故障判定", async () =
   });
   await expect(cli.user()).resolves.toMatchObject({ username: "forbidden" });
 });
+
+it("批注读取区分空列表与缺失的响应正文", async () => {
+  const empty = client({ ok: true, stdout: '{"discussions":[]}' });
+  await expect(empty.threads("team/repo", 7)).resolves.toEqual([]);
+  const missing = client({ ok: true, stdout: "" });
+  await expect(missing.threads("team/repo", 7)).rejects.toThrow("JSON");
+});

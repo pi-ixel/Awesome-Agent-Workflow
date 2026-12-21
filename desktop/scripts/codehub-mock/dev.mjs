@@ -1,13 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 if (args.includes("--release"))
   throw new Error("CodeHub 模拟仅适用于调试构建。");
-const dir = mkdtempSync(join(tmpdir(), "aaw-codehub-"));
-console.log("CodeHub 本次模拟数据保存在 " + dir);
 const options = [];
 if (args[0] === "--review-only") {
   args.shift();
@@ -40,7 +36,7 @@ const child = spawn(
     env: {
       CARGO_PROFILE_DEV_DEBUG: "0",
       ...process.env,
-      AAW_CODEHUB_MOCK_DIR: dir,
+      AAW_CODEHUB_MOCK_DIR: "readonly",
     },
   },
 );

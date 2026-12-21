@@ -45,13 +45,10 @@ export interface GithubReviewComment {
   user: { login: string } | null;
   path: string;
   line: number | null;
-  original_line: number | null;
   side?: "LEFT" | "RIGHT";
   body: string;
   discussion: string;
   resolved: boolean;
-  resolvable: boolean;
-  isLast: boolean;
 }
 export interface GithubPage<T> {
   readonly items: readonly T[];
@@ -257,21 +254,25 @@ export async function listGithubPullFiles(
     })),
   };
 }
+export function displayReviewBody(comment: GithubReviewComment) {
+  return comment.body.replace(
+    /\r?\n\r?\n<!-- aaw-review:[a-f\d-]+ -->\s*$/i,
+    "",
+  );
+}
+
 export function commentsOf(
   threads: readonly CodehubThread[],
 ): GithubReviewComment[] {
   return threads.flatMap((thread) => {
     const notes = thread.notes.filter((n) => !n.isSystem);
-    return notes.map((n, index) => ({
+    return notes.map((n) => ({
       id: thread.id + "/" + n.id,
       discussion: thread.id,
       resolved: thread.resolved,
-      resolvable: thread.resolvable,
-      isLast: index === notes.length - 1,
       user: n.author ? { login: n.author } : null,
       path: thread.path ?? "",
       line: thread.line ?? null,
-      original_line: thread.line ?? null,
       side: thread.side === "old" ? ("LEFT" as const) : ("RIGHT" as const),
       body: n.body,
     }));

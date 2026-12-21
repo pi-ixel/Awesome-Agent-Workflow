@@ -117,32 +117,59 @@ fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
             return Err("无效的 CodeHub 站点".into());
         }
     }
-    if !matches!(
-        (parts.next(), parts.next()),
-        (Some("user" | "project"), Some("view"))
-            | (Some("mr" | "cr"), Some("list" | "view" | "changes"))
-            | (
-                Some("review"),
-                Some("list" | "create" | "reply" | "resolve" | "unresolve")
-            )
-    ) {
-        return Err("不支持的 CodeHub 命令".into());
-    }
+
+    // 每种查询只接收对应的只读选项，不转发额外的位置参数。
+    let options: &[&str] = match (parts.next(), parts.next()) {
+        (Some("user"), Some("view")) => &[],
+        (Some("project"), Some("view")) => {
+            if !parts
+                .next()
+                .is_some_and(|path| !path.is_empty() && !path.starts_with('-'))
+            {
+                return Err("无效的 CodeHub 项目".into());
+            }
+            &["--view"]
+        }
+        (Some("mr" | "cr"), Some("list")) => &[
+            "--personal",
+            "-p",
+            "--state",
+            "--limit",
+            "--order-by",
+            "--sort",
+            "--scope",
+        ],
+        (Some(area @ ("mr" | "cr")), Some("view" | "changes"))
+        | (Some(area @ "review"), Some("list")) => {
+            if !parts
+                .next()
+                .is_some_and(|id| id.parse::<u64>().is_ok_and(|n| n > 0))
+            {
+                return Err("无效的 CodeHub 请求编号".into());
+            }
+            if area == "review" {
+                &["-p", "--limit", "--source"]
+            } else {
+                &["-p"]
+            }
+        }
+        _ => return Err("不支持的 CodeHub 命令".into()),
+    };
     let mut has_format = false;
     while let Some(arg) = parts.next() {
-        match arg {
-            "--personal" => {}
-            "--format" | "-p" | "--state" | "--limit" | "--order-by" | "--sort" | "--scope"
-            | "--view" | "--source" | "--body" | "--path" | "--line" | "--side" | "--severity"
-            | "--discussion" => {
-                has_format |= arg == "--format";
-                let value = parts.next().ok_or("CodeHub 命令缺少参数")?;
-                if value.starts_with("-H") || value == "--host" || value.starts_with("--host=") {
-                    return Err("无效的 CodeHub 站点".into());
-                }
+        if arg == "--format" {
+            if has_format || parts.next() != Some("json") {
+                return Err("无效的 CodeHub 输出格式".into());
             }
-            _ if arg.starts_with('-') => return Err("不支持的 CodeHub 参数".into()),
-            _ => {}
+            has_format = true;
+        } else if !options.contains(&arg) {
+            return Err("不支持的 CodeHub 参数".into());
+        } else if arg != "--personal"
+            && !parts
+                .next()
+                .is_some_and(|value| !value.is_empty() && !value.starts_with('-'))
+        {
+            return Err("CodeHub 命令缺少参数".into());
         }
     }
     if !has_format {
@@ -151,59 +178,24 @@ fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-#[cfg(windows)]
-fn windows_command(program: &str, args: &[String]) -> Result<Command, String> {
-    use crate::acp_process::{SpawnTarget, resolve_windows_program, windows_program_args};
-    // cmd 无法无损转发含换行、双引号等字符的批注。只从 npm 启动器读取入口路径，
-    // 直接把原始参数传给 Node，绝不将正文拼成 shell 命令。
-    if args.iter().any(|s| s.contains(['\r', '\n', '"', '%', '!'])) {
-        if let SpawnTarget::CmdScript { script, .. } = resolve_windows_program(program) {
-            let error = "无法识别 CodeHub npm 启动器，无法安全传递批注，请安装标准 npm 版本。";
-            let shim = std::fs::read_to_string(&script).map_err(|_| error)?;
-            let re = regex::Regex::new(r#"(?i)"%(?:dp0%|~dp0)[\\/]*([^"\r\n%]+)"\s+%\*"#).unwrap();
-            let entry = re
-                .captures(&shim)
-                .and_then(|c| c.get(1))
-                .ok_or(error)?
-                .as_str();
-            let base = Path::new(&script).parent().ok_or(error)?;
-            let path = base.join(entry);
-            if !path.is_file() {
-                return Err(error.into());
-            }
-            let node = base.join("node.exe");
-            let mut command = Command::new(if node.is_file() {
-                node
-            } else {
-                "node.exe".into()
-            });
-            command.arg(path).args(args);
-            return Ok(command);
-        }
-    }
-    let (program, args, tail) = windows_program_args(program, args.to_vec())?;
-    let mut cmd = Command::new(program);
-    cmd.args(args);
-    if let Some(tail) = tail {
-        cmd.raw_arg(tail);
-    }
-    Ok(cmd)
-}
-
 fn command(mock: bool, args: &[String]) -> Result<Command, String> {
     #[cfg(windows)]
     {
-        let mut cmd = windows_command(
-            if mock {
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    r"\..\scripts\codehub-mock\codehub-cli.cmd"
-                )
-            } else {
-                "codehub-cli"
-            },
-            args,
-        )?;
+        let program = if mock {
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                r"\..\scripts\codehub-mock\codehub-cli.cmd"
+            )
+        } else {
+            "codehub-cli"
+        };
+        let (program, args, tail) =
+            crate::acp_process::windows_program_args(program, args.to_vec())?;
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        if let Some(tail) = tail {
+            cmd.raw_arg(tail);
+        }
         cmd.creation_flags(0x08000000);
         Ok(cmd)
     }
@@ -360,12 +352,37 @@ mod tests {
         assert!(prepare(args(&["mr", "view", "1", "--host", "open"])).is_err());
         let original = args(&["user", "view", "--format", "json"]);
         assert_eq!(prepare(original.clone()).unwrap(), original);
-        let body = args(&["review", "reply", "9", "--body", "--format"]);
-        assert!(
-            prepare(body)
-                .unwrap()
-                .ends_with(&args(&["--format", "json"]))
-        );
+
+        assert_eq!(prepare(args(&["user", "view"])).unwrap(), original);
+        assert!(prepare(args(&["user", "view", "--format", "text"])).is_err());
+        assert!(prepare(args(&["project", "view", "cloud/sdk", "--view", "simple"])).is_ok());
+        for kind in ["mr", "cr"] {
+            for action in ["view", "changes"] {
+                assert!(prepare(args(&[kind, action, "1832", "-p", "cloud/sdk"])).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn codehub_rejects_review_writes_before_spawn() {
+        for action in ["create", "reply", "resolve", "unresolve"] {
+            let write = args(&["-H", "open", "review", action, "1832", "-p", "cloud/sdk"]);
+            assert!(prepare(write).is_err(), "意外放行了 {action}");
+        }
+        for flag in [
+            "--body",
+            "--discussion",
+            "--path",
+            "--line",
+            "--side",
+            "--severity",
+        ] {
+            let query = args(&["review", "list", "1832", "-p", "cloud/sdk", flag, "x"]);
+            assert!(prepare(query).is_err(), "意外放行了 {flag}");
+        }
+        let extra = args(&["review", "list", "1832", "-p", "cloud/sdk", "reply"]);
+        assert!(prepare(extra).is_err());
+        assert!(prepare(args(&["review", "list", "1832", "-p", "--body"])).is_err());
     }
 
     #[test]
@@ -421,7 +438,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn codehub_mock_cli_create_reply_reopen() {
+    async fn codehub_mock_cli_reads_inbox_and_discussion() {
         let temp = tempfile::Builder::new()
             .prefix("aaw codehub ")
             .tempdir()
@@ -449,50 +466,30 @@ mod tests {
         )
         .await;
         assert_eq!(list["data"]["items"][0]["iid"], 1832);
-        let body = "建议 \"保留\" 100% & <换行> !\n\n<!-- aaw-review:abc -->";
-        let mut base = vec!["-H", "open", "review", "create", "1832", "-p", "cloud/sdk"];
-        let created = mock(
+
+        let threads = mock(
             dir,
             &[
-                &base[..],
-                &[
-                    "--body",
-                    body,
-                    "--path",
-                    "src/review.ts",
-                    "--line",
-                    "41",
-                    "--side",
-                    "old",
-                ],
-            ]
-            .concat(),
+                "-H",
+                "open",
+                "review",
+                "list",
+                "1832",
+                "-p",
+                "cloud/sdk",
+                "--source",
+                "all",
+                "--limit",
+                "100",
+            ],
         )
         .await;
-        let id = created["thread"]["id"].as_str().unwrap();
-        base[3] = "reply";
-        mock(
-            dir,
-            &[
-                &base[..],
-                &["--discussion", id, "--body", "已处理 & 再检查"],
-            ]
-            .concat(),
-        )
-        .await;
-        for action in ["resolve", "unresolve"] {
-            base[3] = action;
-            mock(dir, &[&base[..], &["--discussion", id]].concat()).await;
-            base[3] = "list";
-            let threads = mock(
-                dir,
-                &[&base[..], &["--source", "all", "--limit", "100"]].concat(),
-            )
-            .await;
-            let thread = &threads["discussions"][1];
-            assert_eq!(thread["resolved"], action == "resolve");
-            assert_eq!(thread["notes"][0]["body"], body);
-            assert_eq!(thread["notes"][1]["body"], "已处理 & 再检查");
-        }
+        let notes = threads["discussions"][0]["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0]["position"]["new_path"], "src/review.ts");
+        assert_eq!(notes[0]["position"]["new_line"], 41);
+        assert_eq!(notes[0]["body"], "切换项目时也需要清理旧状态吗？");
+        assert_eq!(notes[1]["body"], "需要，已补充重置逻辑。");
+        assert!(std::fs::read_dir(dir).unwrap().next().is_none());
     }
 }

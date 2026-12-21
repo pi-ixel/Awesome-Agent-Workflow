@@ -7,15 +7,10 @@ export function createCodehubReviewService(
   storage: HostStorage,
   run: HostCommands["runCommand"],
   cli: CodehubCli,
-  isAiInspectionEnabled = false,
 ) {
   return {
     cli,
-    workspace: createCodehubReviewWorkspace(
-      storage,
-      cli,
-      isAiInspectionEnabled,
-    ),
+    workspace: createCodehubReviewWorkspace(storage, cli),
     async origin(this: void, path: string) {
       const result = await run("git", [
         "-C",
