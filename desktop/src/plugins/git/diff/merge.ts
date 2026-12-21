@@ -1,4 +1,4 @@
-import { buildDiffRows } from "../../shared/diffRows.ts";
+import { buildDiffRows } from "../../../shared/diffRows.ts";
 export type Source = {
   base: string | null;
   left: string;

@@ -5,7 +5,7 @@ import {
   openMerge,
   decide,
   autoApply,
-} from "../../../../src/plugins/git/merge.ts";
+} from "../../../../src/plugins/git/diff/merge.ts";
 it("逐侧解决两个冲突，普通更改单独应用", () => {
   let m = openMerge({
     base: "a\nx\nb\ny\nc\n",

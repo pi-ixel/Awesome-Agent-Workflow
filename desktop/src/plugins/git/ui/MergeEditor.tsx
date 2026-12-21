@@ -1,3 +1,5 @@
+import { composerFieldClass } from "../../../shared/ui/inputStyles.ts";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { Fragment, useEffect } from "react";
 import type { HighlightOptions, HighlightResult } from "@streamdown/code";
 function MergeCode({ path, text }: { path: string; text: string }) {
@@ -70,7 +72,7 @@ import {
   decide,
   type Merge,
   type Source,
-} from "../merge.ts";
+} from "../diff/merge.ts";
 import type { GitAssist, Suggest } from "./GitActions.tsx";
 
 export type Draft = { state: Merge; undo: Merge[] };
@@ -162,16 +164,15 @@ export function MergeEditor({
     Math.max(1, lines(v) + (v.endsWith("\n") ? 0 : 1));
   const rows = [src.left, m.text, src.right].map((v) => lines(v) + 1);
   const total = (Math.max(...rows) + 1) * line;
-  let pos = 0,
-    y = 0;
-  const spans = m.blocks.map((b) => {
+  const spans: {y: number; h: number}[] = [];
+  let pos = 0, y = 0;
+  for (const b of m.blocks) {
     y += lines(m.text.slice(pos, b.start));
     pos = b.end;
-    const h = height(m.text.slice(b.start, b.end));
-    const span = { y, h };
-    y += lines(m.text.slice(b.start, b.end));
-    return span;
-  });
+    const body = m.text.slice(b.start, b.end);
+    spans.push({ y, h: height(body) });
+    y += lines(body);
+  }
   function pane(col: number) {
     const mid = col === 1,
       j = col === 0 ? 0 : 1;
@@ -224,12 +225,11 @@ export function MergeEditor({
                   style={{ top: (start + h / 2) * line }}
                 >
                   {(j ? [true, false] : [false, true]).map((take) => (
-                    <ActionButton
+                    <IconButton iconSize="compact"
                       key={String(take)}
-                      className={"inline-flex min-h-6 w-6 items-center justify-center !p-0 enabled:hover:bg-ink/10 " + (take ? "!text-accent-ink" : "text-ink-mute")}
+                      className={"flex items-center justify-center rounded-control enabled:hover:bg-ink/10 " + (take ? "!text-accent-ink" : "text-ink-mute")}
                       disabled={pending}
-                      contentLayout="custom"
-                      tone="ghost"
+                      appearance="toolbar"
                       aria-label={
                         (take ? "接受" : "忽略") +
                         (j ? "右" : "左") +
@@ -249,7 +249,7 @@ export function MergeEditor({
                       ) : (
                         <ChevronsDownIcon className="-rotate-90" />
                       )}
-                    </ActionButton>
+                    </IconButton>
                   ))}
                 </div>
               )}
@@ -261,7 +261,7 @@ export function MergeEditor({
     offset = 0;
     return (
       <div className="flex min-h-0 min-w-0 flex-col">
-        <b title={title} className="truncate border-b border-line px-2 py-2">
+        <b data-hint={title} className="truncate border-b border-line px-2 py-2">
           {title}
         </b>
         <div
@@ -317,7 +317,7 @@ export function MergeEditor({
                   ref={area}
                   wrap="off"
                   spellCheck={false}
-                  className="absolute inset-y-0 left-8 resize-none border-none bg-transparent p-0 font-mono text-ui-sm"
+                  className={`${composerFieldClass} absolute inset-y-0 left-8 resize-none p-0 font-mono text-ui-sm!`}
                   style={{
                     width: "calc(100% - 2rem)",
                     lineHeight: line + "px",

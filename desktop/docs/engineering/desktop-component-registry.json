@@ -367,6 +367,10 @@
       "命令按钮": ["GitActions/action"],
       "编辑输入": ["GitActions/input"]
     },
+    "targets": ["GitActions/plugins/git/ui/MergeEditor.tsx#MergeEditor@Suggestion → plugins/git/ui/GitActions.tsx#Suggest"]
+  },
+  "plugins/git/ui/MergeEditor.tsx": {
+    "definitions": {"内容与专用绘制": ["MergeCode", "MergeEditor", "MergeEditor/pane"]},
     "targets": []
   },
   "plugins/git/ui/PullForm.tsx": {"definitions":{"布局与操纵":["PullForm"]},"targets":[]},
