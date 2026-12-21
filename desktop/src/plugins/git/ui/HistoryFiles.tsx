@@ -184,17 +184,7 @@ export function HistoryPatch({
   }, [query, hash, path, image, status, binary]);
   const model = useMemo(() => {
     const data = reviewModel({ patch: patch ?? "", notice: null });
-    let first = true;
-    data.rows = data.rows.filter((row) => {
-      if (row.kind !== "meta") return true;
-      if (!row.text.startsWith("@@ ")) return false;
-      if (first) {
-        first = false;
-        return false;
-      }
-      row.text = "···";
-      return true;
-    });
+    if(!data.rows.some(row=>row.kind!=="meta"))data.rows=[];
     return data;
   }, [patch]);
   return (
@@ -204,14 +194,14 @@ export function HistoryPatch({
       aria-label="提交文件差异"
       className="absolute inset-0 z-10 flex min-w-0 flex-col bg-base text-ui-sm outline-none"
     >
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line bg-surface-subtle px-2">
+      <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-line bg-surface-subtle px-2">
         <ActionButton
-          tone="ghost"
+          tone="secondary"
           size="compact"
           leadingIcon={<ArrowLeftIcon className="ui-icon-14" />}
           onClick={back}
         >
-          提交列表
+          返回提交列表
         </ActionButton>
         <span className="min-w-0 flex-1 truncate" data-hint={path}>
           {path}

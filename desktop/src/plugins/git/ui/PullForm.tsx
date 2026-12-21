@@ -1,3 +1,7 @@
+import { GitField, GitFooter } from "./GitDialog.tsx";
+
+import { GitBranchIcon, RefreshIcon } from "../../../shared/ui/icons.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { BranchSelect } from "../../../shared/ui/BranchSelect.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
@@ -84,8 +88,7 @@ export function PullForm({
   return (
     <>
       {select}
-      <div className="flex items-center gap-2">
-        <code className="shrink-0">git pull</code>
+      <GitField label="来源分支">
         <div className="min-w-0 flex-1">
           <BranchSelect
             label="拉取分支"
@@ -98,29 +101,36 @@ export function PullForm({
             disabled={!available}
           />
         </div>
-        <ActionButton
-          size="compact"
-          tone="ghost"
+        <IconButton
+          appearance="toolbar"
+          iconSize="compact"
+          aria-label="刷新分支"
           disabled={reading || !available}
           onClick={() => void read(true)}
         >
-          刷新分支
-        </ActionButton>
-      </div>
+          <RefreshIcon className="ui-icon-14" />
+        </IconButton>
+      </GitField>
       {error && (
         <p role="alert" className="text-danger-ink">
           {error}
         </p>
       )}
-      {available && branch && (
-        <p className="break-all text-ink-mute">
-          {remote}/{branch} → {current}
-        </p>
-      )}
-      <Disclosure summary="修改选项">
-        <div className="flex flex-wrap items-center gap-2">
+      <GitField label="拉取到">
+        <div className="flex min-h-[34px] min-w-0 items-center gap-2 px-2.5 text-ui-base">
+          <GitBranchIcon className="ui-icon-14 shrink-0" />
+          <span className="truncate" data-hint={current}>
+            {current || "分离 HEAD"}
+          </span>
+          <span className="shrink-0 text-ui-sm text-ink-mute">当前分支</span>
+        </div>
+      </GitField>
+      <Disclosure summary="高级选项" layout="row">
+        <GitField label="拉取方式">
           <Listbox
             label="拉取策略"
+            fullWidth
+            className="min-h-[34px] text-ui-base"
             value={strategy}
             options={[
               { value: "default", label: "仓库配置" },
@@ -135,19 +145,26 @@ export function PullForm({
               if (v === "rebase") skip(false);
             }}
           />
+        </GitField>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
           <Checkbox
+            appearance="square"
+            className="flex items-center gap-2"
             label="不自动提交"
             disabled={strategy === "rebase"}
             checked={noCommit}
             onChange={skip}
           />
-          <Checkbox label="跳过钩子检查" checked={noVerify} onChange={verify} />
+          <Checkbox
+            appearance="square"
+            className="flex items-center gap-2"
+            label="跳过钩子检查"
+            checked={noVerify}
+            onChange={verify}
+          />
         </div>
       </Disclosure>
-      <div className="flex justify-end gap-2">
-        <ActionButton size="dialog" tone="secondary" onClick={cancel}>
-          取消
-        </ActionButton>
+      <GitFooter cancel={cancel}>
         <ActionButton
           size="dialog"
           tone="primary"
@@ -165,7 +182,7 @@ export function PullForm({
         >
           拉取更新
         </ActionButton>
-      </div>
+      </GitFooter>
     </>
   );
 }

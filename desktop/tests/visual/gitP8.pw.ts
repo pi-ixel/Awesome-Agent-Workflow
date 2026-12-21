@@ -15,11 +15,15 @@ for (const theme of ["暖白", "暗夜"])
     await dialog
       .locator("label")
       .filter({ has: page.getByRole("checkbox") })
-      .first()
+      .nth(1)
       .click();
-    await dialog.getByLabel("目标分支").fill("team/review");
+
     await dialog.getByText("切换分支", { exact: true }).click();
-    await expect(dialog.getByText(/long-name-0 .*→ team\/review/)).toHaveCount(
+    await dialog.getByRole("button",{name:"目标分支"}).click();
+    await page.getByRole("option",{name:"team/review"}).click();
+    await dialog.getByText("预览切换").click();
+    await dialog.screenshot({path:"out/batch-"+theme+".png"});
+    await expect(dialog.getByText(/main → team\/review/)).toHaveCount(
       1,
       { timeout: 1200 },
     );

@@ -1,3 +1,4 @@
+import { GitDialogHeader, GitField } from "./GitDialog.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { useEffect, useState } from "react";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
@@ -140,13 +141,18 @@ export function WorktreeDialog({
   }, [key, active, created]);
   return (
     <ModalShell
+      size="dialog"
       label="创建工作树"
       onDismiss={() => {
         if (!pending) close(created);
       }}
     >
       <div className="space-y-4 overflow-auto p-5 text-ui-sm">
-        <h2 className="text-ui-lg font-semibold">创建工作树</h2>
+        <GitDialogHeader
+          title={setup ? "工作树初始化" : "创建工作树"}
+          close={() => close(created)}
+          pending={pending}
+        />
         {error && (
           <p role="alert" className="break-all text-danger">
             {error}
@@ -187,28 +193,29 @@ export function WorktreeDialog({
             </div>
           ) : (
             <>
-              <label className="grid gap-1.5">
-                新分支
+              <GitField label="新分支">
                 <input
+                  aria-label="新分支"
                   className={dialogInputClass}
                   placeholder="例如 feature/search"
                   value={branch}
                   onChange={(e) => setBranch(e.target.value)}
                 />
-              </label>
-              <div className="grid gap-1.5">
-                起点
+              </GitField>
+              <GitField label="起点">
                 {commit ? (
                   <span className="break-all">{commit}</span>
                 ) : (
                   <Listbox
                     label="起点"
+                    fullWidth
+                    className="min-h-[34px] text-ui-base"
                     value={start}
                     options={[{ value: "", label: "当前提交 (HEAD)" }, ...refs]}
                     onChange={choose}
                   />
                 )}
-              </div>
+              </GitField>
               {warning && (
                 <p className="text-warn-ink">未能读取其他分支 · {warning}</p>
               )}
@@ -226,24 +233,24 @@ export function WorktreeDialog({
                 className="space-y-3"
                 defaultOpen={!!prefs?.script || !!prefs?.root}
               >
-                <label className="grid gap-1.5">
-                  工作树根目录
+                <GitField label="工作树根目录">
                   <input
+                    aria-label="工作树根目录"
                     className={dialogInputClass}
                     placeholder="默认使用 AAW 工作树目录"
                     value={root}
                     onChange={(e) => setRoot(e.target.value)}
                   />
-                </label>
-                <label className="grid gap-1.5">
-                  初始化脚本（可选）
+                </GitField>
+                <GitField label="初始化脚本">
                   <input
+                    aria-label="初始化脚本（可选）"
                     className={dialogInputClass}
-                    placeholder="工作树内的相对路径，如 scripts/setup.sh"
+                    placeholder="可选，如 scripts/setup.sh"
                     value={script}
                     onChange={(e) => setScript(e.target.value)}
                   />
-                </label>
+                </GitField>
               </Disclosure>
               <div className="flex justify-end gap-2">
                 <ActionButton

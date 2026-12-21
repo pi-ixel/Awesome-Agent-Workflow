@@ -1,3 +1,4 @@
+import {openGitPage} from "./gitOpenPage.ts";
 import { test, expect } from "@playwright/test";
 for (const glass of [false, true])
   for (const theme of ["暖白", "暗夜"])
@@ -17,7 +18,7 @@ for (const glass of [false, true])
         await scale.press("Enter");
         await expect(scale).toHaveValue("18");
       }
-      await page.getByText("分支", { exact: true }).click();
+      await openGitPage(page.locator("body"), "分支");
       const trigger = page.getByRole("button", { name: "分支操作 main" });
       await expect(trigger).toBeVisible();
       const title = trigger.locator("../..").getByText("main", { exact: true });

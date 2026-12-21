@@ -1,3 +1,4 @@
+import {GitDialogHeader} from "./GitDialog.tsx";
 import { branchRef, useBranches } from "./useBranches.ts";
 import { useState } from "react";
 import { describeUnknownError } from "../../../shared/errors.ts";
@@ -461,9 +462,9 @@ export function BranchPanel({
         )}
       </section>
       {detail && (
-        <ModalShell label="分支详情" onDismiss={() => show(undefined)}>
+        <ModalShell size="dialog" label="分支详情" onDismiss={() => show(undefined)}>
           <div className="space-y-3 break-all p-5 text-ui-sm">
-            <h2 className="text-ui-lg font-semibold">分支详情</h2>
+            <GitDialogHeader title="分支详情" close={()=>show(undefined)}/>
             <p>
               {detail.remote ? "远程分支" : "本地分支"} · {detail.name}
             </p>
@@ -472,15 +473,6 @@ export function BranchPanel({
             {related(detail).map(
               (b) => b.worktree && <p key={b.name}>工作树 · {b.worktree}</p>,
             )}
-            <div className="flex justify-end">
-              <ActionButton
-                tone="secondary"
-                size="dialog"
-                onClick={() => show(undefined)}
-              >
-                关闭
-              </ActionButton>
-            </div>
           </div>
         </ModalShell>
       )}

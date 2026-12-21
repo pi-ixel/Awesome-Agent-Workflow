@@ -294,7 +294,9 @@ stamp="$branch:$head:$dest:$idx:$diff:${a.mode}:${a.backup}:$(printf %s "$status
         const [token, ...rows] = (
           await run(
             check +
-              'echo "$stamp"; git log --oneline "$dest..$head" --; git diff --name-status "$dest" "$head" --; printf %s "$status"',
+              'echo "$stamp"; printf "reset-v1\\0%s\\0%s\\0" "$head" "$dest"; git log --oneline "$dest..$head" --; printf "\\0%s\\0" "$status"; git diff --no-ext-diff --no-textconv --no-color --raw --numstat -z --no-renames "$head" "$dest" --',
+            false,
+            true,
           )
         ).split("\n");
         return reply(rows.join("\n"), token);

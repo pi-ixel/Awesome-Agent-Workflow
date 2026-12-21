@@ -370,11 +370,11 @@
   "plugins/git/ui/GitBatch.tsx": {"definitions":{"布局与操纵":["GitBatch"]},"targets":[]},
   "plugins/git/ui/GitActions.tsx": {
     "definitions": {
-      "布局与操纵": ["GitActions", "Suggest"],
-      "命令按钮": ["GitActions/action"],
+      "布局与操纵": ["GitActions", "Suggest", "GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection"],
+      "命令按钮": ["GitActions/action","GitActions/submitAction"],
       "编辑输入": ["GitActions/input"]
     },
-    "targets": ["GitActions/plugins/git/ui/MergeEditor.tsx#MergeEditor@Suggestion → plugins/git/ui/GitActions.tsx#Suggest"]
+    "targets": ["GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection → (inline)", "GitActions/plugins/git/ui/MergeEditor.tsx#MergeEditor@Suggestion → plugins/git/ui/GitActions.tsx#Suggest"]
   },
   "plugins/git/ui/MergeEditor.tsx": {
     "definitions": {"内容与专用绘制": ["MergeCode", "MergeEditor", "MergeEditor/pane"]},
@@ -921,6 +921,9 @@
   "plugins/project/ui/CloneProject.tsx": {"definitions":{"布局与操纵":["CloneProject"]},"targets":[]},
   "plugins/git/ui/GitRowMenu.tsx": {"definitions":{"布局与操纵":["GitRowMenu"]},"targets":[]},
   "plugins/git/ui/StashPanel.tsx": {"definitions":{"布局与操纵":["StashPanel","StashPanel/actions","SavedFiles","SavedDiff"]},"targets":[]},
+  "plugins/git/ui/GitDialog.tsx": {"definitions":{"布局与操纵":["GitDialogHeader","GitConfirmationDialog","GitField","GitFooter","RepositoryHeading"]},"targets":[]},
+  "plugins/git/ui/GitOutput.tsx": {"definitions":{"布局与操纵":["GitOutput","PatchBody","PreviewFile","SummaryRows"]},"targets":[]},
+  "plugins/git/ui/RemoteFields.tsx": {"definitions":{"布局与操纵":["PruneChoice","PushSummary","PushTarget"]},"targets":[]},
   "plugins/git/ui/RemotePanel.tsx": {"definitions":{"布局与操纵":["RemotePanel","RemoteLine","EditorDialog"]},"targets":[]},
   "plugins/git/ui/WorktreeDialog.tsx": {"definitions":{"布局与操纵":["WorktreeDialog"]},"targets":[]},
   "plugins/git/ui/WorktreePicker.tsx": {"definitions":{"布局与操纵":["WorktreePicker"]},"targets":[]},

@@ -8,6 +8,7 @@ for (const theme of ["暖白", "暗夜"])
     await page.getByRole("button", { name: theme, exact: true }).click();
     const right = page.getByLabel("修改后", { exact: true });
     await expect(right).toBeVisible();
+    await expect(right).not.toContainText("@@ -");
     await right.evaluate((el) => {
       const p = el.parentElement!.parentElement!;
       p.scrollIntoView({ block: "center" });
