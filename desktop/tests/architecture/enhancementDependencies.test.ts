@@ -151,6 +151,8 @@ describe("enhancement dependency boundary", () => {
   it("keeps vendor-specific fields out of shared code outside explicit protocol and host adapters", { timeout: 20_000 }, () => {
     const bad: string[] = [];
     const vendorHostBoundary = new Map<string, readonly string[]>([
+      // 仅宿主适配器声明原生鉴权状态中的凭据来源。
+      ["adapters/codehub.ts", ["codeagent"]],
       ["adapters/trace.ts", ["codeagent_trace", "chrys_trace"]],
       [
         "adapters/codeagentSdk.ts",

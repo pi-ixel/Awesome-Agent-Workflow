@@ -20,6 +20,7 @@ mod codeagent_trace;
 mod chrys_trace;
 mod codeagent_delete;
 mod codeagent_credit;
+mod codehub;
 mod desktop_update;
 mod diagnostics;
 pub mod installer_ui;
@@ -419,6 +420,8 @@ pub fn run() {
             panel_git::history::panel_git_inspect,
             panel_git::panel_git_diff,
             panel_git::panel_git_commits_since,
+            codehub::codehub_auth_status,
+            codehub::codehub_run,
             commands::run_command,
             command_cancellation::run_cancellable_command,
             command_cancellation::cancel_command,

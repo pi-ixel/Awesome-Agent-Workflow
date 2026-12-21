@@ -18,6 +18,8 @@
     "test:presentation-perf": "node prototypes/presentation/verify-history-perf.cjs",
     "ui:audit": "tsx scripts/reportUiInventory.ts",
     "tauri": "tauri",
+    "codehub:demo": "node scripts/codehub-mock/dev.mjs --review-only",
+    "tauri:codehub-mock": "node scripts/codehub-mock/dev.mjs",
     "tools:guide-skill": "node scripts/build-tool-dev-skill.mjs",
     "tools:pilot": "node scripts/open-tools-pilot.mjs",
     "acp:smoke": "tsx scripts/acp-smoke.ts",

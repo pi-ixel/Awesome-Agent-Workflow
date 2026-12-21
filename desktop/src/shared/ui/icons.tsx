@@ -21,6 +21,30 @@ export function CloudIcon(props: IconProps) {
   );
 }
 
+/** 代码审查：文档和放大镜，与分支管理区分。 */
+export function FileSearchIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M10 21H5.5A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3H14l5 5v2M14 3v5h5M7 8h3" />
+      <circle cx="15" cy="15" r="4.25" />
+      <path d="m18 18 3 3" />
+    </Svg>
+  );
+}
+
+/** 审查列表和请求状态共用三路分叉，避免与单个 Git 分支混淆。 */
+export function GitPullRequestIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 7v1a5 5 0 0 0 5 5h6a5 5 0 0 0 5-5V7M12 7v10" />
+      <circle cx="4" cy="5" r="2" />
+      <circle cx="12" cy="5" r="2" />
+      <circle cx="20" cy="5" r="2" />
+      <circle cx="12" cy="19" r="2" />
+    </Svg>
+  );
+}
+
 export function GitBranchIcon(props: IconProps) {
   return (
     <Svg {...props}>

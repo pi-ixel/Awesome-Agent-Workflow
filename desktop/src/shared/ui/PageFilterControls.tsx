@@ -24,6 +24,8 @@ export function PageFilterSearch({
     ComponentPropsWithRef<"input">,
     | "ref"
     | "role"
+    | "aria-invalid"
+    | "aria-describedby"
     | "aria-expanded"
     | "aria-controls"
     | "aria-autocomplete"

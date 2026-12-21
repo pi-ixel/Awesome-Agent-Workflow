@@ -16,6 +16,7 @@ import type {
   DocumentFileHost,
   ExitDiagnostics,
   GitHost,
+  CodehubHost,
   HostAgentCommands,
   HostArchiveFiles,
   HostDialogs,
@@ -144,6 +145,7 @@ export interface HostService {
   readonly files: DocumentFileHost;
   registerRemoteDocumentFiles(provider: RemoteDocumentFileProvider): () => void;
   readonly git: GitHost;
+  readonly codehub?: CodehubHost;
   registerRemoteGit(provider: RemoteGitProvider): () => void;
   readonly terminal: PtyNativeHost;
   registerRemoteTerminalResolver(resolver: RemoteTerminalResolver): () => void;

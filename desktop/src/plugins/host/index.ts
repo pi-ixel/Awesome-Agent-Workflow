@@ -37,6 +37,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
     files: host.files,
     registerRemoteDocumentFiles: host.registerRemoteDocumentFiles.bind(host),
     git: host.git,
+    codehub: host.codehub,
     registerRemoteGit: host.registerRemoteGit.bind(host),
     terminal: host.terminal,
     registerRemoteTerminalResolver: host.registerRemoteTerminalResolver.bind(host),

@@ -342,6 +342,13 @@
     },
     "targets": []
   },
+  "plugins/git/ui/CodeReview.tsx": {
+    "definitions": {
+      "导航与列表": ["CodeReviewSidebar"],
+      "布局与操纵": ["CodeReviewWorkArea"]
+    },
+    "targets": []
+  },
   "plugins/git/ui/GitDiffView.tsx": {
     "definitions": {
       "内容与专用绘制": ["GitDiffView"]
@@ -356,7 +363,7 @@
   },
   "plugins/git/ui/GitLineStats.tsx": {
     "definitions": {
-      "布局与操纵": ["GitLineStats"]
+      "布局与操纵": ["GitLineStats", "GitLineTotals"]
     },
     "targets": []
   },
@@ -400,11 +407,61 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GithubPullFiles.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["GithubPullFiles"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GithubPullRequestReview.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["GithubPullRequestReview", "GithubPullReviewContent"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GithubPullNotes.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["GithubPullNotes"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GithubPullRequestList.tsx": {
+    "definitions": {
+      "导航与列表": ["GithubPullRequestList"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GithubPullSummary.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["GithubPullSummary"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/ReviewFileTree.tsx": {
+    "definitions": {
+      "导航与列表": ["ReviewFileTree", "ReviewFileTree/entries"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GithubReviewResource.tsx": {
+    "definitions": {
+      "状态与统计": ["CodehubProblem", "GithubReviewResource"]
+    },
+    "targets": []
+  },
   "plugins/git/ui/workbench.tsx": {
     "definitions": {
-      "布局与操纵": ["gitPanels/\"diff\"/View", "gitPanels/\"git\"/View"]
+      "布局与操纵": [
+        "apply/gitWorkspaceActivity/sidebar/\"code-review\"/View",
+        "apply/gitWorkspaceActivity/sidebar/\"code-review\"/WorkArea",
+        "gitPanels/\"diff\"/View",
+        "gitPanels/\"git\"/View"
+      ]
     },
     "targets": [
+      "apply/gitWorkspaceActivity/sidebar/\"code-review\"/Icon → shared/ui/icons.tsx#FileSearchIcon",
+      "apply/gitWorkspaceActivity/sidebar/\"code-review\"/View → (inline)",
+      "apply/gitWorkspaceActivity/sidebar/\"code-review\"/WorkArea → (inline)",
       "apply/panels → plugins/git/ui/workbench.tsx#apply/panel",
       "gitPanels/\"diff\"/View → (inline)",
       "gitPanels/\"git\"/Icon → shared/ui/icons.tsx#FileDiffIcon",
@@ -2541,12 +2598,14 @@
         "FileDiffIcon",
         "FileIcon",
         "FileReadIcon",
+        "FileSearchIcon",
         "FileTreeIcon",
         "FitIcon",
         "FolderGlyph",
         "ForkArrowIcon",
         "CloudIcon",
         "GitBranchIcon",
+        "GitPullRequestIcon",
         "GlobeIcon",
         "GripVerticalIcon",
         "HandIcon",
