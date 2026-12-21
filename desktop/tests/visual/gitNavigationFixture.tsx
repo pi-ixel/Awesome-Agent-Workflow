@@ -108,7 +108,7 @@ function createWorkspace(): GitService {
       favoriteBranch:(name:string,add:boolean)=>{if(add) favorites.add(name);else favorites.delete(name)},
     } : {}),
     ...sshQuery,
-    inspect:async()=> "diff --git a/src/config.ts b/src/config.ts\n--- a/src/config.ts\n+++ b/src/config.ts\n@@ -1,3 +1,3 @@\n export const config = {\n-  retry: 3,\n+  retry: 5,\n };",
+    inspect:()=>Promise.resolve( "diff --git a/src/config.ts b/src/config.ts\n--- a/src/config.ts\n+++ b/src/config.ts\n@@ -1,3 +1,3 @@\n export const config = {\n-  retry: 3,\n+  retry: 5,\n };"),
     ...(new URLSearchParams(location.search).has("history-design") ? historyDesign : {}),
     getSnapshot: () => sample,
     subscribe(listener: () => void) {
@@ -236,7 +236,7 @@ export function GitNavigationFixture({
     return <GitActions project={project} busy={()=>false}
       data={conflict?{...snapshot,operation:"merge",changes:[{source:"conflict",status:"UU",path:"config.ts",oldPath:null}]}:scene==="resume"?{...snapshot,operation:"rebase"}:snapshot}
       request={scene==="discard"?{source:"branch",revision:1,fileAction:"discard",file:"src/index.ts"}:undefined}
-      query={{...query,execute:async a=>({
+      query={{...query,execute:a=>Promise.resolve({
         token:"checked",head:"main",remoteOid:"123abcd",
         text:a.kind==="conflict"?JSON.stringify({base:"base",left:"local",right:"incoming",current:"<<<<<<< HEAD\nlocal\n=======\nincoming\n>>>>>>> topic\n"}):
         a.kind==="remotes"?"origin":a.kind==="previewPush"?"beef123 更新工作区\nM  src/index.ts":"@@ -1 +1 @@\n-old\n+new"
@@ -356,7 +356,7 @@ export function GitNavigationFixture({
               )}
               query={() => ({
                 ...query,
-                branches:async()=>[{name:"team/review",current:false,remote:false,upstream:null}],
+                branches:()=>Promise.resolve([{name:"team/review",current:false,remote:false,upstream:null}]),
                 execute: () =>
                   Promise.resolve({
                     text: "ok",

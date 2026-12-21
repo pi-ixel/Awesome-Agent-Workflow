@@ -8,7 +8,7 @@ import { pathName } from "../../../shared/panelPaths.ts";
 import { BranchSelect } from "../../../shared/ui/BranchSelect.tsx";
 
 import { dialogInputClass } from "../../../shared/ui/inputStyles.ts";
-import { type ReactNode, useState, useRef, useEffect } from "react";
+import { type ReactNode, useState, useRef, useEffect, useMemo } from "react";
 import { ActionButton, Checkbox } from "../../../shared/ui/controls.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import type { ProjectGitQuery } from "../types.ts";
@@ -26,37 +26,29 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
   type Mode = "Fetch" | "Push" | "预览" | "Pull" | "切换分支";
   const [mode, setMode] = useState<Exclude<Mode, "预览">>("Fetch");
   const [prune, setPrune] = useState(false);
-  const [choices, setChoices] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState("");
+  const request = useMemo(() => mode === "切换分支" && rows && selected.length
+    ? {rows, selected} : undefined, [mode,rows,selected]);
+  const [result, setResult] = useState<{request:typeof request;choices:string[];error?:string}>();
+  const loading=!!request && result?.request!==request;
+  const choices=loading ? [] : result?.choices??[];
+  const loadError=loading ? "" : result?.error;
   useEffect(() => {
-    if (mode !== "切换分支" || !rows || !selected.length) return;
+    if (!request) return;
     let active = true;
-    setLoading(true);
-    setChoices([]);
-    setLoadError("");
     Promise.all(
-      selected.map(async (path) => {
-        const list = await rows.get(path)?.branches?.();
+      request.selected.map(async (path) => {
+        const list = await request.rows.get(path)?.branches?.();
         return new Set(list?.filter((b) => !b.remote).map((b) => b.name));
       }),
     )
       .then((sets) => {
-        if (active)
-          setChoices(
-            [...sets[0]!].filter((name) => sets.every((set) => set.has(name))),
-          );
+        if (active) setResult({request,choices:[...sets[0]!].filter(name=>sets.every(set=>set.has(name)))});
       })
       .catch(() => {
-        if (active) setLoadError("读取分支失败");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) setResult({request,choices:[],error:"读取分支失败"});
       });
-    return () => {
-      active = false;
-    };
-  }, [mode, rows, selected]);
+    return () => { active = false; };
+  }, [request]);
   const [confirm, setConfirm] = useState<Mode>();
   const [last, setLast] = useState<Mode>("Fetch");
   const [branch, setBranch] = useState("");
@@ -331,7 +323,7 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
                     />
                     {results[path] && (
                       <div className="whitespace-pre-wrap break-all pl-6">
-                        <GitOutput text={results[path]!}/>
+                        <GitOutput text={results[path]}/>
                       </div>
                     )}
                   </div>

@@ -61,13 +61,23 @@ export function GitReviewDiff({
   const virtual = large && !hasWrap;
   const viewport = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
+  // 隐藏的补丁头不能参与虚拟滚动高度计算。保留原始下标供选行和定位使用。
+  const hiddenMeta = useMemo(() => {
+    const first = model.rows.findIndex(row => row.kind !== "meta");
+    return (i:number) => {
+      const row = model.rows[i];
+      return row?.kind === "meta" && (first < 0 || i < first ||
+        (!row.text.startsWith("@@ ") && row.text !== "···"));
+    };
+  }, [model]);
   const pairs = useMemo(() => {
     if (!virtual) return [];
-    if (narrow) return model.rows.map((_, i): [number, number] => [i, i]);
+
     const rows = model.rows,
       result: Array<[number | undefined, number | undefined]> = [];
     for (let i = 0; i < rows.length;) {
-      if (rows[i]?.kind !== "del" && rows[i]?.kind !== "add") {
+      if (hiddenMeta(i)) { i++; continue; }
+      if (narrow || (rows[i]?.kind !== "del" && rows[i]?.kind !== "add")) {
         result.push([i, i]);
         i++;
         continue;
@@ -83,7 +93,7 @@ export function GitReviewDiff({
         ]);
     }
     return result;
-  }, [model, virtual, narrow]);
+  }, [model, virtual, narrow, hiddenMeta]);
   const targetIndex = useMemo(
     () =>
       pairs.findIndex((pair) =>
@@ -229,7 +239,6 @@ export function GitReviewDiff({
       ?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }, [location, ref, narrow]);
   const rows = model.rows;
-  const firstContent=rows.findIndex(r=>r.kind!=="meta");
   // 仅折叠整段共有的空格，保留源码文本、行内偏移和相对缩进。
   const indent = useMemo(()=>{
     if (!hasWrap || large || needle) return 0;
@@ -452,8 +461,7 @@ export function GitReviewDiff({
         pushPair(cell(old[n], "old"), cell(next[n], "next"));
       }
     } else if (row.kind === "meta") {
-      if (!row.text.startsWith("@@ ") && row.text !== "···") continue;
-      if (!i || i<=firstContent) continue;
+      if (!virtual && hiddenMeta(i)) continue;
       const meta = (
         <div
           key={i}

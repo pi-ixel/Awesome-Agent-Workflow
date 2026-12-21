@@ -60,7 +60,7 @@ for (const theme of ["暖白", "暗夜"]) {
         });
         await firstFile.click();
         await expect(panel).toContainText("align: 'start',");
-        await expect(panel).not.toContainText(/diff --git|@@ -|\+  align:/);
+        await expect(panel).not.toContainText(/diff --git|@@ -|\+ {2}align:/);
         await panel.screenshot({
           path: info.outputPath("diff-" + width + ".png"),
           animations: "disabled",
