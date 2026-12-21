@@ -1,3 +1,4 @@
+import { createCodehubHost } from "../adapters/codehub.ts";
 import type {
   CodeAgentCreditResult,
   CodeAgentTokenResult,
@@ -272,6 +273,7 @@ export class DesktopHost implements HostService {
     };
   }
   readonly git: HostService["git"];
+  readonly codehub: HostService["codehub"];
   private remoteGit?: RemoteGitProvider;
   registerRemoteGit(provider: RemoteGitProvider): () => void {
     this.remoteGit = provider;
@@ -331,6 +333,7 @@ export class DesktopHost implements HostService {
     this.codeagentSdk = isTauriEnv()
       ? createCodeAgentSdkHost(this.invoke, this.resources)
       : undefined;
+    this.codehub = isTauriEnv() ? createCodehubHost(this.invoke) : undefined;
     this.optimization = isTauriEnv() ? createOptimizationHost((command, args) => this.resources.run(() => this.invoke(command, args))) : undefined;
     this.trace = isTauriEnv()
       ? createTraceHost((command,args) => this.resources.run(() => this.invoke(command,args)))

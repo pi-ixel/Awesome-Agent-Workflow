@@ -40,6 +40,8 @@ export function GitReviewDiff({
   onLocate,
   annotations,
   location,
+  lineAction,
+  onAddComment,
 }: {
   pick?: LinePick;
   responsive?: boolean;
@@ -50,6 +52,8 @@ export function GitReviewDiff({
   onLocate?: (element: HTMLElement) => void;
   annotations?: DiffAnnotationBinding<AnnotationDraftTarget>;
   location?: DiffLineRange;
+  onAddComment?: (side: "old" | "new", line: number) => void;
+  lineAction?: (side: "old" | "new", line: number) => ReactNode;
 }) {
   const controls = useLineControls(model, pick);
   const large = model.rows.length > 20000;
@@ -409,11 +413,15 @@ export function GitReviewDiff({
             </span>
           )}
           <DiffLineNumber
-            className={`sticky ${controls ? (virtual ? "left-14" : "left-8") : "left-0"} z-[1] ${annotations ? "w-[max(56px,8ch)]" : "w-[max(48px,6ch)]"} shrink-0 select-none border-r border-line px-2 text-right tabular-nums ${numberGutter}`}
+            className={`sticky ${controls ? (virtual ? "left-14" : "left-8") : "left-0"} z-[1] ${annotations || onAddComment ? "w-[max(56px,8ch)]" : "w-[max(48px,6ch)]"} shrink-0 select-none border-r border-line px-2 text-right tabular-nums ${numberGutter}`}
             line={line}
             side={annotationSide}
             text={text}
-            onAdd={annotation.add}
+            onAdd={
+              onAddComment
+                ? (quote) => onAddComment(quote.side, quote.first)
+                : annotation.add
+            }
           />
           <code
             className={`block min-w-0 flex-1 px-3 ${hasWrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre"}`}
@@ -430,6 +438,7 @@ export function GitReviewDiff({
               {parts}
             </span>
           </code>
+          {line !== null && lineAction?.(annotationSide, line)}
         </div>
       );
     };

@@ -1,6 +1,9 @@
 import type { Context } from "cordis";
 import type { GitService } from "./service.ts";
 import { createGitService } from "./repository/git.ts";
+import { createCodehubCli } from "./codehub/cli.ts";
+import { createCodehubReviewService } from "./codehub/service.ts";
+import { configureCodehubReview } from "./review/codehubReview.ts";
 
 export const name = "git";
 export const inject = ["host", "configuration", "diagnostics"];
@@ -10,7 +13,18 @@ export async function installWorkbench(ctx: Context): Promise<void> {
 }
 export function apply(ctx: Context): void {
   const git = createGitService(ctx.host.git, ctx.host.storage);
+  const codehub = ctx.host.codehub
+    ? createCodehubReviewService(
+        ctx.host.storage,
+        ctx.host.commands.runCommand,
+        createCodehubCli(ctx.host.codehub),
+      )
+    : undefined;
+  const release = codehub && configureCodehubReview(codehub.cli);
   ctx.provide(name, {
+    codehub,
+    githubReview: codehub?.workspace,
+    githubOrigin: codehub?.origin,
     get reviewRailWidth() {
       return git.reviewRailWidth;
     },
@@ -77,5 +91,12 @@ export function apply(ctx: Context): void {
         }
       : undefined,
   } satisfies GitService);
-  ctx.effect(() => () => git.dispose(), "git:resources");
+  ctx.effect(
+    () => () => {
+      release?.();
+      codehub?.workspace.dispose();
+      git.dispose();
+    },
+    "git:resources",
+  );
 }

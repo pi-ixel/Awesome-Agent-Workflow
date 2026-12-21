@@ -26,6 +26,7 @@ describe("Desktop sidebar navigation contributions", () => {
     ["taskBoard/index.ts", "task-board", "activeTaskBoardIcon"],
     ["scheduledTasks/index.ts", "scheduled-tasks", "activeScheduledTasksIcon"],
     ["skills/ui/workbench.tsx", "plugin-management", "activePluginManagementIcon"],
+    ["git/ui/workbench.tsx", "code-review", "activeCodeReviewIcon"],
   ])("requires %s to supply its own active rail asset", (path, file, identifier) => {
     const entry = readFileSync(`src/plugins/${path}`, "utf8");
     expect(entry).toContain(`import ${identifier} from "`);

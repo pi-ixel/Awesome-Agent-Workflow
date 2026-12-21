@@ -722,3 +722,9 @@ export type CodeAgentTokenResult =
         readonly label: string;
       }[];
     };
+
+export type {
+  CodehubAuthStatus,
+  CodehubRunResult,
+  CodehubHost,
+} from "./adapters/codehub.ts";

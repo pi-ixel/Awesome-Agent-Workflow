@@ -41,6 +41,7 @@ import { ActionButton } from "../../src/shared/ui/controls.tsx";
 import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
 import {
   ClockIcon,
+  FileSearchIcon,
   KanbanIcon,
   MessageCircleIcon,
   PuzzleIcon,
@@ -51,6 +52,7 @@ import activeWorkflowIcon from "../../src/shared/assets/activity-rail/workflow.w
 import activeTaskBoardIcon from "../../src/shared/assets/activity-rail/task-board.webp";
 import activeScheduledTasksIcon from "../../src/shared/assets/activity-rail/scheduled-tasks.webp";
 import activePluginManagementIcon from "../../src/shared/assets/activity-rail/plugin-management.webp";
+import activeCodeReviewIcon from "../../src/shared/assets/activity-rail/code-review.webp";
 import SettingsPage from "../../src/plugins/workbench/ui/SettingsPage.tsx";
 import { useWorkbenchUiValue } from "../../src/plugins/workbench/ui/bindings/layoutView.ts";
 import "../../src/shared/styles/index.css";
@@ -638,6 +640,13 @@ export function RightPanelFixture() {
         label: "插件管理",
         Icon: PuzzleIcon,
         activeIconSrc: activePluginManagementIcon,
+        View: () => null,
+      });
+      workbench.register("sidebar", {
+        id: "code-review",
+        label: "代码审查",
+        Icon: FileSearchIcon,
+        activeIconSrc: activeCodeReviewIcon,
         View: () => null,
       });
     }
