@@ -22,6 +22,14 @@ pub(super) async fn conflict(
         return Err("文件冲突状态已变化或类型不支持".into());
     }
     let side = |n: u8| format!(":{n}:{path}");
+    let base = if stages.split_terminator('\0').any(|row| {
+        row.split_once('\t')
+            .is_some_and(|(meta, _)| meta.ends_with(" 1"))
+    }) {
+        Some(run(root, &["show", &side(1)]).await?)
+    } else {
+        None
+    };
     let left = run(root, &["show", &side(2)]).await?;
     let right = run(root, &["show", &side(3)]).await?;
     let current = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
@@ -51,10 +59,19 @@ pub(super) async fn conflict(
         run(root, &["add", "--", path])
             .await
             .map_err(|e| format!("结果已写入，标记解决失败：{e}"))?;
-        return Ok(reply("已标记解决"));
+        if !run(root, &["ls-files", "-u", "-z", "--", path])
+            .await?
+            .is_empty()
+        {
+            return Err("索引仍有未解决的冲突".into());
+        }
+        let mut result = reply("已标记解决");
+        result.token = resolution_token(root, path).await.unwrap_or_default();
+        return Ok(result);
     }
     Ok(Reply {
-        text: serde_json::json!({"left":left,"right":right,"current":current}).to_string(),
+        text: serde_json::json!({"base":base,"left":left,"right":right,"current":current})
+            .to_string(),
         token,
         ..Reply::default()
     })
@@ -209,4 +226,45 @@ pub(super) async fn reset(
         .await
         .map_err(|e| format!("{e}{note}"))?;
     Ok(reply(format!("已回退至 {}{note}", &dest[..8])))
+}
+
+async fn resolution_token(root: &Path, path: &str) -> Result<String, String> {
+    let file = root.join(path);
+    if !file.is_file()
+        || file.canonicalize().map_err(|e| e.to_string())? != file
+        || file.metadata().map_err(|e| e.to_string())?.len() > 2097152
+    {
+        return Err("文件已变化".into());
+    }
+    let saved = run(root, &["ls-files", "--resolve-undo", "-z", "--", path]).await?;
+    if saved.is_empty() {
+        return Err("没有可恢复的冲突记录".into());
+    }
+    let head = run(root, &["rev-parse", "HEAD"]).await?;
+    let staged = run(root, &["ls-files", "-s", "-z", "--", path]).await?;
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    Ok(digest(&[path, &head, &saved, &staged, &text]))
+}
+
+pub(super) async fn unresolve(
+    root: &Path,
+    prefix: &str,
+    path: &str,
+    token: &str,
+) -> Result<Reply, String> {
+    safe_relative(path)?;
+    if !within(path, prefix)
+        || path.starts_with('-')
+        || resolution_token(root, path).await? != token
+    {
+        return Err("文件或索引已变化，无法撤销解决".into());
+    }
+    run(root, &["update-index", "--unresolve", path]).await?;
+    if run(root, &["ls-files", "-u", "-z", "--", path])
+        .await?
+        .is_empty()
+    {
+        return Err("未能恢复冲突，请刷新核对".into());
+    }
+    Ok(reply("已恢复冲突，工作区保留合并结果"))
 }

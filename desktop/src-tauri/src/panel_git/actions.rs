@@ -90,6 +90,7 @@ pub enum Action {
     Conflict {
         path: String,
     },
+    Unresolve { path: String, token: String },
     Resolve {
         path: String,
         token: String,
@@ -855,6 +856,7 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             return Ok(reply(run(&root, &args).await?));
         }
         Stash { step, id } => return recovery::stash(&root, &step, &id).await,
+        Unresolve {path,token} => return recovery::unresolve(&root,&prefix,&path,&token).await,
         Conflict { path } => return recovery::conflict(&root, &prefix, &path, None).await,
         Resolve {
             path,

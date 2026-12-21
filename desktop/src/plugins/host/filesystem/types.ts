@@ -237,6 +237,7 @@ export type GitAction =
   | { kind: "stashSave"; message: string; untracked: boolean }
   | { kind: "stash"; step: "preview" | "apply" | "pop" | "drop"; id: string }
   | { kind: "conflict"; path: string }
+  | { kind:"unresolve"; path:string; token:string }
   | { kind: "resolve"; path: string; content: string; token: string }
   | {
       kind: "resume";
