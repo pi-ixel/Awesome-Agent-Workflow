@@ -929,17 +929,56 @@ test("Git 冲突恢复入口和大列表按需展示",async({page})=>{
  const start=performance.now();
  await page.getByRole("button",{name:"更多",exact:true}).last().click()
  await page.getByRole("menuitem",{name:"解决冲突",exact:true}).click();
+ await expect(page.getByText("手动合并",{exact:true}).first()).toBeVisible()
+ expect(await page.getByText("手动合并",{exact:true}).count()).toBeLessThan(100)
+ await page.getByText("手动合并",{exact:true}).first().click()
  const result=page.getByLabel("合并结果");
- await expect(result).toBeVisible();
+ await expect(result).toHaveValue("const x = 1;\nold\n");
  console.log("500 conflicts editor ms",performance.now()-start);
- expect(await page.getByRole("option").count()).toBeLessThan(100);
- await page.getByText("接受双方").click();
- await expect(result).toHaveValue("local\nother\n");
- await page.getByText("撤销",{exact:true}).click();
- await expect(result).toHaveValue(/<<<<<<< HEAD/);
+ await expect(page.locator('[data-merge-link]')).toHaveCount(2,{timeout:1500})
+ const verifyPair = async (side:string,rows:number)=>{
+   const take=page.getByLabel("接受"+side+"侧第 1 处")
+   const skip=page.getByLabel("忽略"+side+"侧第 1 处")
+   const a=(await take.boundingBox())!, b=(await skip.boundingBox())!
+   const code=page.locator("[data-merge-code]").nth(side==="左"?0:1)
+   const line=await code.evaluate(el=>parseFloat(getComputedStyle(el).lineHeight))
+   const center=(await code.boundingBox())!.y+(1+rows/2)*line
+   for(const box of [a,b])expect(Math.abs(box.y+box.height/2-center)).toBeLessThan(1)
+   expect(a.x>b.x).toBe(side==="左")
+   const arrow=take.locator("svg")
+   await expect(arrow.locator("path")).toHaveCount(2)
+   expect(await arrow.evaluate(el=>Math.sign((el as SVGSVGElement).getScreenCTM()!.b))).toBe(side==="左"?-1:1)
+   expect(Math.abs(a.x-b.x)).toBeGreaterThanOrEqual(a.width-0.5)
+   for(const control of [take,skip]){
+     expect(await control.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)")
+   }
+   expect(await take.locator("svg").evaluate(el=>getComputedStyle(el).color)).not.toBe(await skip.locator("svg").evaluate(el=>getComputedStyle(el).color))
+ }
+ await page.mouse.move(1,1)
+ await verifyPair("左",1)
+ await verifyPair("右",2)
+ const initial=await result.boundingBox()
+ const acceptLeft=page.getByLabel("接受左侧第 1 处")
+ const rest=await acceptLeft.boundingBox()
+ await acceptLeft.hover()
+ await expect(acceptLeft).not.toHaveCSS("background-color","rgba(0, 0, 0, 0)")
+ expect(await acceptLeft.boundingBox()).toEqual(rest)
+ await page.getByLabel("接受左侧第 1 处").click()
+ await expect(page.getByLabel("忽略左侧第 1 处")).toHaveCount(0)
+ expect(await result.boundingBox()).toEqual(initial)
+ await page.getByLabel("接受右侧第 1 处").first().click()
+ await expect(result).toHaveValue("const x = 1;\nlocal\nother\nextra\n")
+ await page.getByText("撤销",{exact:true}).click()
+ await expect(result).toHaveValue("const x = 1;\nlocal\n")
+ expect((await result.boundingBox())!.height).toBeGreaterThan(350)
+ await expect(page.locator("[data-merge-code] span[style]").first()).toBeVisible({timeout:3500})
  for(const warm of [true,false])for(const glass of [true,false]){
  await page.evaluate(({warm,glass})=>{document.documentElement.classList.toggle("theme-warm",warm);document.documentElement.classList.toggle("theme-glass",glass)},{warm,glass});
+ await page.mouse.move(1,1)
+ await page.setViewportSize({width:1260,height:760});
+ await verifyPair("右",2)
  await page.setViewportSize({width:620,height:680});
+ await verifyPair("右",2)
  await expect(result).toBeInViewport();
  expect((await result.boundingBox())!.width).toBeGreaterThan(240);
  }

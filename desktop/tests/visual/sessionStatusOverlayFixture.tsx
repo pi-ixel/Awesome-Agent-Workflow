@@ -362,7 +362,7 @@ const queryGit = () => ({
  return {hash:id(n),parents:search?[id(n+500)]:n===201?[id(200),id(199)]:n>1?[id(n-1)]:[],subject:"提交记录 "+n,refs:n===201?"HEAD -> main":"",author:"Test",time:1700000000+n}
  }),more:!offset}):undefined,
  inspect:()=>Promise.resolve("更新文档\n\nREADME.md"),
-  execute: gitScenario==="merge"?()=>Promise.resolve({text:JSON.stringify({left:"local",right:"other",current:"<<<<<<< HEAD\nlocal\n=======\nother\n>>>>>>> topic\n"}),token:"v1",remoteOid:"",head:""}):params.has("git-actions") ? (action: {kind: string}) => Promise.resolve({
+  execute: gitScenario==="merge"?()=>Promise.resolve({text:JSON.stringify({base:"const x = 1;\nold\n",left:"const x = 1;\nlocal\n",right:"const x = 1;\nother\nextra\n",current:"const x = 1;\n<<<<<<< HEAD\nlocal\n=======\nother\nextra\n>>>>>>> topic\n"}),token:"v1",remoteOid:"",head:""}):params.has("git-actions") ? (action: {kind: string}) => Promise.resolve({
     text: action.kind === "remotes" ? "origin\n" : "@@ -1 +1 @@\n-old\n+new\n", token: "preview", head: "a", remoteOid: "",
   }) : undefined,
   branches: () => Promise.resolve([

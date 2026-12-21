@@ -107,7 +107,7 @@ it("合并冲突按区块接受传入内容，确认解决后才写入", async (
       text:
         a.kind === "conflict"
           ? JSON.stringify({
-              left: "before\nlocal\n",
+              base: "before\nbase\n", left: "before\nlocal\n",
               right: "before\nother\n",
               current:
                 "before\n<<<<<<< HEAD\nlocal\n=======\nother\n>>>>>>> topic\n",
@@ -139,13 +139,17 @@ it("合并冲突按区块接受传入内容，确认解决后才写入", async (
     />,
   );
   fireEvent.click(screen.getByText("解决冲突"));
-  fireEvent.click(await screen.findByText("接受右侧"));
+  fireEvent.click(await screen.findByText("手动合并"));
+  fireEvent.click(await screen.findByLabelText("接受右侧第 1 处"));
+  expect(screen.getByRole("button",{name:"应用更改"})).toHaveProperty("disabled",true);
+  fireEvent.click(screen.getByLabelText("忽略左侧第 1 处"));
+  expect(screen.getByText(/传入版本.*topic/)).toBeTruthy();
   expect(screen.getByLabelText("合并结果")).toHaveProperty(
     "value",
     "before\nother\n",
   );
   expect(execute).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByText("标记解决"));
+  fireEvent.click(screen.getByText("应用更改"));
   await waitFor(() =>
     expect(execute).toHaveBeenCalledWith({
       kind: "resolve",
@@ -300,7 +304,9 @@ it("冲突读取失败可以留在窗口中重试，不提交旧内容", async (
     />,
   );
   fireEvent.click(screen.getByText("解决冲突"));
+  fireEvent.click(await screen.findByText("手动合并"));
   await screen.findByText(/文件正在使用/);
+  expect(screen.getByText("外部处理后刷新")).toBeTruthy();
   expect(screen.queryByText("标记解决")).toBeNull();
   fireEvent.click(screen.getByText("重新读取"));
   expect(await screen.findByLabelText("合并结果")).toHaveProperty(
@@ -560,7 +566,7 @@ it("冲突建议可拒绝，整文件接受后可撤销", async () => {
       text:
         a.kind === "conflict"
           ? JSON.stringify({
-              left: "before\nlocal\n",
+              base: "before\nbase\n", left: "before\nlocal\n",
               right: "before\nother\n",
               current:
                 "before\n<<<<<<< HEAD\nlocal\n=======\nother\n>>>>>>> topic\n",
@@ -593,9 +599,10 @@ it("冲突建议可拒绝，整文件接受后可撤销", async () => {
     />,
   );
   fireEvent.click(screen.getByText("解决冲突"));
+  fireEvent.click(await screen.findByText("手动合并"));
 
   const result = await screen.findByLabelText<HTMLTextAreaElement>("合并结果");
-  await screen.findByText("接受右侧");
+  await screen.findByLabelText("接受右侧第 1 处");
   const original = result.value;
   fireEvent.click(await screen.findByText("建议当前冲突"));
   fireEvent.click(await screen.findByText("拒绝建议"));
@@ -824,3 +831,107 @@ it.each(["local", "remote"] as const)(
     );
   },
 );
+it("整文件接受传入版本必须确认且取消不写入", async () => {
+  const execute = vi.fn((a: GitAction) =>
+    Promise.resolve({
+      head: "",
+      remoteOid: "",
+      token: "v1",
+      text:
+        a.kind === "conflict"
+          ? JSON.stringify({
+              base: "before\nbase\n", left: "before\nlocal\n",
+              right: "before\nother\n",
+              current:
+                "before\n<<<<<<< HEAD\nlocal\n=======\nother\n>>>>>>> topic\n",
+            })
+          : "已标记解决",
+    }),
+  );
+  const query = {
+    execute,
+    getSnapshot: () => ({ loading: false }),
+    invalidate: vi.fn(),
+    refresh: () => Promise.resolve(),
+    subscribe: () => () => {},
+  };
+  render(
+    <GitActions
+      query={query}
+      project="D:/repo"
+      busy={() => false}
+      data={{
+        repoRoot: "D:/repo",
+        branch: "main",
+        operation: "merge",
+        watchPaths: [],
+        changes: [
+          { source: "conflict", status: "UU", path: "a.ts", oldPath: null },
+        ],
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByText("解决冲突"));
+  fireEvent.click(screen.getByText("接受传入"))
+  fireEvent.click(await screen.findByText("取消"))
+  expect(execute.mock.calls.every(([a])=>a.kind==="conflict")).toBe(true)
+  fireEvent.click(screen.getByText("接受传入"))
+  fireEvent.click(await screen.findByText("确认替换"))
+  await waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"resolve",path:"a.ts",content:"before\nother\n",token:"v1"}))
+  await screen.findByText("撤销解决")
+  expect(screen.queryByText("手动合并")).toBeNull()
+  fireEvent.click(screen.getByText("撤销解决"))
+  await waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"unresolve",path:"a.ts",token:"v1"}))
+})
+it("工作台重建后同一 Git 查询恢复已编辑草稿", async () => {
+  const execute = vi.fn((a: GitAction) =>
+    Promise.resolve({
+      head: "",
+      remoteOid: "",
+      token: "v1",
+      text:
+        a.kind === "conflict"
+          ? JSON.stringify({
+              base: "before\nbase\n", left: "before\nlocal\n",
+              right: "before\nother\n",
+              current:
+                "before\n<<<<<<< HEAD\nlocal\n=======\nother\n>>>>>>> topic\n",
+            })
+          : "已标记解决",
+    }),
+  );
+  const query = {
+    execute,
+    getSnapshot: () => ({ loading: false }),
+    invalidate: vi.fn(),
+    refresh: () => Promise.resolve(),
+    subscribe: () => () => {},
+  };
+  const mount=()=>render(
+    <GitActions
+      query={query}
+      project="D:/repo"
+      busy={() => false}
+      data={{
+        repoRoot: "D:/repo",
+        branch: "main",
+        operation: "merge",
+        watchPaths: [],
+        changes: [
+          { source: "conflict", status: "UU", path: "a.ts", oldPath: null },
+        ],
+      }}
+    />,
+  );
+  const open=async()=>{
+    fireEvent.click(screen.getByText("解决冲突"))
+    fireEvent.click(screen.getByText("手动合并"))
+    return await screen.findByLabelText("合并结果")
+  }
+  const view=mount()
+  fireEvent.change(await open(),{target:{value:"manual draft"}})
+  fireEvent.click(screen.getByText("保存并关闭"))
+  view.unmount()
+  mount()
+  expect(await open()).toHaveProperty("value","manual draft")
+})

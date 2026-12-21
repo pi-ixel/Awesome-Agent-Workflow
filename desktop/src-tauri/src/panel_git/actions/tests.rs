@@ -742,6 +742,8 @@ async fn resolve_conflict_after_external_edit() {
         })
     };
     let first = read().await.unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&first.text).unwrap();
+    assert_eq!(payload["base"], "one\ntwo\nthree\n");
     assert!(first.text.contains("incoming"));
     assert!(first.text.contains("local"));
     fs::write(tmp.path().join("a.txt"), "outside\n").unwrap();
@@ -1679,4 +1681,21 @@ async fn switching_preserves_branch_namespace_and_stale_local_selection_never_cr
     .unwrap();
     assert_eq!(head(p).await.unwrap(), "修复/一");
     assert_eq!(fs::read_to_string(p.join("a.txt")).unwrap().trim(), "edit");
+}
+
+#[tokio::test]
+async fn undo_conflict_requires_unchanged_result() {
+    let tmp = conflicting_repo().await;
+    let act = |a| panel_git_action(crate::panel_files::display_path(tmp.path()), a);
+    assert!(act(Integrate { mode:"merge".into(),target:"topic".into() }).await.is_err());
+    let read = act(Conflict {path:"a.txt".into()}).await.unwrap();
+    let result=act(Resolve { path:"a.txt".into(),token:read.token,content:"resolved\n".into() }).await.unwrap();
+    assert!(!result.token.is_empty());
+    let undo=|| act(Unresolve {path:"a.txt".into(),token:result.token.clone()});
+    fs::write(tmp.path().join("a.txt"),"outside").unwrap();
+    assert!(undo().await.is_err());
+    assert_eq!(fs::read_to_string(tmp.path().join("a.txt")).unwrap(),"outside");
+    fs::write(tmp.path().join("a.txt"),"resolved\n").unwrap();
+    undo().await.unwrap();
+    assert!(act(Conflict {path:"a.txt".into()}).await.is_ok());
 }

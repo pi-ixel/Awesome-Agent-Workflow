@@ -328,10 +328,11 @@ echo "$name"`
         throw new Error("无效恢复操作");
       return write("GIT_EDITOR=true git " + a.operation + " --" + a.step);
     }
+    case "unresolve":
     case "resolve":
     case "conflict": {
       const path = file(a.path);
-      const check = `set -e
+      const guard = `set -e
 export GIT_LITERAL_PATHSPECS=1
 prefix=$(git rev-parse --show-prefix)
 cd "$(git rev-parse --show-toplevel)"
@@ -339,32 +340,39 @@ p="$prefix"${path}
 test -f "$p" && test ! -L "$p" || exit 1
 test "$(cd -P "$(dirname -- "./$p")" && pwd -P)" = "$(dirname -- "$(pwd -P)/$p")"
 test ! -e "$(git rev-parse --git-path index.lock)"
-left=$(git rev-parse --verify ":2:$p")
+fingerprint(){
+ test -n "$(git ls-files --resolve-undo -- "$p")" || return 1
+ { git rev-parse HEAD; git ls-files --stage --resolve-undo -z -- "$p"; git hash-object --no-filters -- "$p"; } | git hash-object --stdin
+}
+` ;
+      if(a.kind==="unresolve")return write(guard+'case "$p" in -*) exit 1;; esac\ntest "$(fingerprint)" = '+quote(a.token)+' && git update-index --unresolve "$p" && test -n "$(git ls-files -u -- "$p")"')
+      const check=guard+`left=$(git rev-parse --verify ":2:$p")
 right=$(git rev-parse --verify ":3:$p")
-stamp="$left:$right:$(git hash-object --no-filters -- "$p")"
+base=$(git rev-parse --verify -q ":1:$p" || true)
+stamp="$base:$left:$right:$(git hash-object --no-filters -- "$p")"
 `;
       if (a.kind === "resolve") {
         if (new TextEncoder().encode(a.content).length > 96000)
           throw new Error("文件过大，请在远端解决");
-        return write(
+        const receipt=await run(
           check +
             'test "$stamp" = ' +
             quote(a.token) +
             "\nprintf %s " +
             quote(a.content) +
-            ' > "$p"\ngit add -- "$p"',
-        );
+            ' > "$p"\ngit add -- "$p"\ntest -z "$(git ls-files -u -- "$p")"\nfingerprint || true',true,
+        );return reply("已标记解决",receipt.trim());
       }
       const raw = await run(
         check +
-          'printf "%s\\0" "$stamp"; git cat-file blob "$left"; printf "\\0"; git cat-file blob "$right"; printf "\\0"; cat "./$p"',
+          'printf "%s\\0" "$stamp"; if test -n "$base"; then git cat-file blob "$base"; fi; printf "\\0"; git cat-file blob "$left"; printf "\\0"; git cat-file blob "$right"; printf "\\0"; cat "./$p"',
         false,
         true,
       );
-      const [token, left, right, current, ...rest] = raw.split("\0");
+      const [token, base, left, right, current, ...rest] = raw.split("\0");
       if (!token || current === undefined || rest.length)
         throw new Error("仅支持完整的文本冲突");
-      return reply(JSON.stringify({ left, right, current }), token);
+      return reply(JSON.stringify({ base: token.startsWith(":") ? null : base, left, right, current }), token);
     }
     case "create":
       if (a.start !== undefined && !/^refs\/(heads|remotes)\//.test(a.start))

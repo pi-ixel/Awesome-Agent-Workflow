@@ -270,6 +270,7 @@ it("远端冲突三方读取、拒绝覆盖外部编辑并继续合并", async (
   const load = () => act({ kind: "conflict", path: "a.txt" });
   const c = await load();
   expect(JSON.parse(c.text)).toMatchObject({
+    base: "first\nsecond\n",
     left: "left\n",
     right: "right\n",
   });
@@ -278,6 +279,9 @@ it("远端冲突三方读取、拒绝覆盖外部编辑并继续合并", async (
   write("a.txt", "external");
   await expect(resolve(c.token)).rejects.toThrow();
   expect(read("a.txt")).toBe("external");
+  const done=await resolve((await load()).token);
+  expect(done.token).toBeTruthy()
+  await act({kind:"unresolve",path:"a.txt",token:done.token})
   await resolve((await load()).token);
   await act({ kind: "resume", operation: "merge", step: "continue" });
   expect(git("show", "HEAD:a.txt")).toBe("both");
