@@ -120,7 +120,6 @@ export function BranchPanel({
         ? -1
         : (visited.get(b.name) ?? recent.length);
   const sorted = [...(rows ?? [])].sort((a, b) => rank(a) - rank(b));
-  const current = sorted.find((b) => b.current)?.name ?? "当前分支";
   // 远程引用可被多个本地分支跟踪，筛选与详情保留全部关联。
   const linked = new Map<string, GitBranch[]>();
   for (const b of sorted) {
@@ -213,36 +212,35 @@ export function BranchPanel({
       },
     ];
     if (onBranch) {
-      entries.push(
-        { type: "separator" },
-        {
-          id: "switch",
-          icon: <GitBranchIcon className="ui-icon-16" />,
-          label: "切换",
-          disabled: here || occupied,
-          onSelect: () => act("switch"),
-        },
-        {
-          id: "compare",
-          icon: <FileDiffIcon className="ui-icon-16" />,
-          label: "比较",
-          onSelect: () => act("compare"),
-        },
-        {
-          id: "merge",
-          icon: <WorkflowIcon className="ui-icon-16" />,
-          label: "将 " + name + " 合并到 " + current,
-          disabled: row.current,
-          onSelect: () => act("merge"),
-        },
-        {
-          id: "rebase",
-          icon: <ForkArrowIcon className="ui-icon-16" />,
-          label: "将 " + current + " 变基到 " + name,
-          disabled: row.current,
-          onSelect: () => act("rebase"),
-        },
-      );
+      if (!row.current)
+        entries.push(
+          { type: "separator" },
+          {
+            id: "switch",
+            icon: <GitBranchIcon className="ui-icon-16" />,
+            label: "切换",
+            disabled: here || occupied,
+            onSelect: () => act("switch"),
+          },
+          {
+            id: "compare",
+            icon: <FileDiffIcon className="ui-icon-16" />,
+            label: "比较",
+            onSelect: () => act("compare"),
+          },
+          {
+            id: "merge",
+            icon: <WorkflowIcon className="ui-icon-16" />,
+            label: "合并到当前分支",
+            onSelect: () => act("merge"),
+          },
+          {
+            id: "rebase",
+            icon: <ForkArrowIcon className="ui-icon-16" />,
+            label: "将当前分支变基到此处",
+            onSelect: () => act("rebase"),
+          },
+        );
       if (!row.remote)
         entries.push(
           { type: "separator" },
@@ -259,15 +257,16 @@ export function BranchPanel({
             label: "设置上游",
             onSelect: () => act("upstream"),
           },
-          {
-            id: "delete",
-            icon: <TrashIcon className="ui-icon-16" />,
-            label: "删除",
-            danger: true,
-            disabled: row.current || row.occupied,
-            onSelect: () => act("delete"),
-          },
         );
+      if (!row.remote && !row.current)
+        entries.push({
+          id: "delete",
+          icon: <TrashIcon className="ui-icon-16" />,
+          label: "删除",
+          danger: true,
+          disabled: row.occupied,
+          onSelect: () => act("delete"),
+        });
     }
     const primary = here ? "历史" : occupied ? "打开" : "切换";
     return (

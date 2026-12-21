@@ -1167,7 +1167,19 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             return Ok(reply(
                 run(
                     &root,
-                    &["diff", "--no-ext-diff", "--stat", "HEAD", &branch, "--"],
+                    &[
+                        "diff",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        "--no-color",
+                        "--raw",
+                        "--numstat",
+                        "-z",
+                        "--no-renames",
+                        "HEAD",
+                        &branch,
+                        "--",
+                    ],
                 )
                 .await?,
             ));

@@ -29,6 +29,29 @@ async fn act(dir: &Path, action: Action) -> Result<Reply, String> {
     panel_git_action(dir.to_string_lossy().into(), action).await
 }
 #[tokio::test]
+async fn branch_comparison_reports_exact_paths_counts_and_binary_changes() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    run(p, &["branch", "before"]).await.unwrap();
+    fs::write(p.join("a.txt"), "one\n").unwrap();
+    fs::write(p.join("new image.bin"), [0, 1, 0]).unwrap();
+    run(p, &["add", "."]).await.unwrap();
+    run(p, &["commit", "-m", "change"]).await.unwrap();
+    let result = act(
+        p,
+        Compare {
+            branch: "refs/heads/before".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(result.text.contains(" M\0a.txt\0"));
+    assert!(result.text.contains(" D\0new image.bin\0"));
+    assert!(result.text.contains("2\t0\ta.txt\0"));
+    assert!(result.text.contains("-\t-\tnew image.bin\0"));
+}
+
+#[tokio::test]
 async fn panel_lists_survive_a_busy_repo_while_concurrent_writes_are_rejected() {
     let tmp = repo().await;
     let p = tmp.path();

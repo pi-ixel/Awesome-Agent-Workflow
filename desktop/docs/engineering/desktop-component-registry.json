@@ -348,6 +348,7 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GitFileStats.tsx": {"definitions":{"导航与列表":["GitFileStats","BranchComparison"]},"targets":[]},
   "plugins/git/ui/GitHistory.tsx": {
     "definitions": { "内容与专用绘制": ["GitHistory", "CommitSummary"] },
     "targets": []

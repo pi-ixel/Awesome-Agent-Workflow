@@ -28,8 +28,8 @@ for (const glass of [false, true])
       ).toBeLessThan(14);
       await trigger.click();
       await expect(
-        page.getByRole("menuitem", { name: "切换", exact: true }),
-      ).toBeDisabled();
+        page.getByRole("menuitem", { name: /切换|合并到|变基到|比较|删除/ }),
+      ).toHaveCount(0);
       await page.keyboard.press("Escape");
       await expect(trigger).toBeFocused();
     });

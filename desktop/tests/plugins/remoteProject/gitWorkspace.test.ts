@@ -236,7 +236,7 @@ it("远程分支从创建到重命名、比较、合并和安全删除", async (
   git("commit", "-m", "remote");
   git("switch", "main");
   expect((await act({ kind: "compare", branch: "review" })).text).toContain(
-    "test",
+    "1\t0\ttest\0",
   );
   await act({ kind: "integrate", mode: "merge", target: "review" });
   const { token } = await act({ kind: "delete", branch: "review" });

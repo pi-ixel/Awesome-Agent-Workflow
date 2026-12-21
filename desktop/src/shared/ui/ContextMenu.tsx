@@ -231,6 +231,7 @@ export function ContextMenu({
         panel.style.width = anchor.width + "px";
         panel.style.maxHeight = Math.max(0,Math.min(240,Math.max(anchor.top,window.innerHeight-anchor.bottom)-12)) + "px";
       }
+      // 普通菜单按内容定宽，避免靠右定位改变可用宽度，引起反复换行、测量和位移。
       const width = panel.offsetWidth;
       const height = panel.offsetHeight;
       const anchorX =
@@ -670,7 +671,7 @@ export function ContextMenu({
             top: pos.y,
             visibility: measured ? "visible" : "hidden",
           }}
-          className={`z-[60] flex ${isField ? "min-w-0" : "min-w-[min(11rem,calc(100vw-1rem))]"} ${parentTree ? "max-w-[min(24rem,calc(100vw-1rem))]" : "max-w-[calc(100vw-1rem)]"} flex-col gap-0.5 overscroll-contain rounded-popover border border-border bg-menu p-1 text-ink shadow-floating outline-none ${
+          className={`z-[60] flex ${isField || isSelection ? "" : "w-max"} ${isField ? "min-w-0" : "min-w-[min(11rem,calc(100vw-1rem))]"} ${parentTree ? "max-w-[min(24rem,calc(100vw-1rem))]" : "max-w-[calc(100vw-1rem)]"} flex-col gap-0.5 overscroll-contain rounded-popover border border-border bg-menu p-1 text-ink shadow-floating outline-none ${
             hasHeader ? "overflow-hidden" : "overflow-y-auto"
           } ${
             isSelection

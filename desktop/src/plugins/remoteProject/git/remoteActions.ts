@@ -379,9 +379,11 @@ stamp="$left:$right:$(git hash-object --no-filters -- "$p")"
     case "compare":
       return reply(
         await run(
-          "git diff --no-ext-diff --no-textconv --stat HEAD " +
+          "git diff --no-ext-diff --no-textconv --no-color --raw --numstat -z --no-renames HEAD " +
             ref(a.branch) +
             " --",
+          false,
+          true,
         ),
       );
     case "integrate": {

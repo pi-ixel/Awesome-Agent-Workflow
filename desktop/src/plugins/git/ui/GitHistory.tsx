@@ -22,7 +22,7 @@ import type {
 import type { HistoryCommand, ProjectGitQuery } from "../types.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 
-import { diffAppearance } from "../../../shared/ui/diffStyles.ts";
+import { GitFileStats } from "./GitFileStats.tsx";
 import {
   commitDetail,
   commitTime,
@@ -764,56 +764,7 @@ function CommitSummary({
         <>
           <h4 className="mt-4 mb-2 font-medium">变更文件</h4>
           {!parsed.files.length && <p className="text-ink-mute">无文件变更</p>}
-          <ul>
-            {parsed.files
-              .slice(0, limit)
-              .map(({ path, status, added, removed, binary }) => (
-                <li
-                  key={path}
-                  data-hint={path}
-                  className="flex min-h-8 items-center gap-2 text-ui-sm"
-                >
-                  <span
-                    className={
-                      "w-3 shrink-0 font-semibold " +
-                      (status === "A"
-                        ? diffAppearance.add.ink
-                        : status === "D"
-                          ? diffAppearance.del.ink
-                          : "text-accent-ink")
-                    }
-                  >
-                    {status}
-                  </span>
-                  <span className="flex min-w-0 flex-1">
-                    <span className="truncate text-ink-mute">
-                      {path.slice(0, path.lastIndexOf("/") + 1)}
-                    </span>
-                    <span className="max-w-full shrink-0 truncate">
-                      {path.slice(path.lastIndexOf("/") + 1)}
-                    </span>
-                  </span>
-                  {binary ? (
-                    <span className="text-ink-mute">二进制</span>
-                  ) : (
-                    added !== undefined &&
-                    removed !== undefined && (
-                      <span className="flex shrink-0 gap-2 tabular-nums">
-                        <span className={diffAppearance.add.ink}>+{added}</span>
-                        <span className={diffAppearance.del.ink}>
-                          −{removed}
-                        </span>
-                      </span>
-                    )
-                  )}
-                </li>
-              ))}
-          </ul>
-          {limit < parsed.files.length && (
-            <ActionButton tone="ghost" size="compact" onClick={more}>
-              显示更多文件
-            </ActionButton>
-          )}
+          <GitFileStats files={parsed.files} limit={limit} more={more} />
         </>
       ) : (
         detail && (

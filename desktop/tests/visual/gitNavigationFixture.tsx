@@ -128,6 +128,11 @@ function createWorkspace(): GitService {
     },
     execute: async (action:{kind:string;remote?:string}) => {
       const reply={token:"",head:"",remoteOid:""};
+      if (action.kind === "compare") {
+        const paths = Array.from({length: 350}, (_, i) => "desktop/src/plugins/git/ui/File" + i + ".tsx");
+        return {...reply, text: paths.map(p => ":100644 100644 abcdef1 abcdef2 M\0" + p + "\0").join("")
+          + paths.map(p => "2\t1\t" + p + "\0").join("")};
+      }
       if (action.kind === "stashes") {
         const entries = [
           ["feature/git-panel","远程仓库筛选与对齐",12],

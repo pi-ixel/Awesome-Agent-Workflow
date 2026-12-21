@@ -202,3 +202,50 @@ it("设置上游只列远程引用，提交完整引用避免同名歧义", asyn
     fixture.dispose();
   }
 });
+
+it.each([
+  ["topic", "refs/heads/topic", "", "两个分支没有文件差异"],
+  [
+    "origin/topic",
+    "refs/remotes/origin/topic",
+    ":000000 100644 0000000 1234567 A\0foo bar.png\0-\t-\tfoo bar.png\0",
+    "二进制",
+  ],
+  [
+    "origin/new",
+    "refs/remotes/origin/new",
+    "raw --stat",
+    "比较结果不完整，请重新比较。",
+  ],
+])(
+  "分支菜单比较 %s 仅执行一次，并展示解析结果",
+  async (name, ref, text, expected) => {
+    const { fixture, execute } = setup();
+    execute.mockResolvedValue({ text, token: "", head: "", remoteOid: "" });
+    try {
+      render(
+        <GitPanel
+          project="D:/repo"
+          git={fixture.git}
+          busy={() => false}
+          revealRequest={{ source: "branches", revision: 1 }}
+        />,
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "分支操作 " + name }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "比较" }),
+      );
+      expect(await screen.findByText(expected)).toBeVisible();
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledWith("D:/repo", {
+        kind: "compare",
+        branch: ref,
+      });
+      expect(screen.queryByText("raw --stat")).toBeNull();
+    } finally {
+      fixture.dispose();
+    }
+  },
+);

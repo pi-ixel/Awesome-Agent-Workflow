@@ -1,7 +1,7 @@
 import type { GitHistoryPage } from "../../host/types.ts";
 
 export type HistoryRow = GitHistoryPage["rows"][number];
-type FileStat = {
+export type FileStat = {
   path: string;
   status: string;
   added?: number;
@@ -39,6 +39,20 @@ export function commitDetail(raw: string) {
     !Number.isFinite(Number(seconds))
   )
     return;
+  const files = fileStats(records);
+  if (!files) return;
+  return {
+    hash,
+    parents: parents?.split(" ").filter(Boolean) ?? [],
+    author,
+    time: Number(seconds),
+    subject,
+    message: message.trim(),
+    files,
+  };
+}
+
+export function fileStats(records: string[]) {
   const files = new Map<string, FileStat>();
   for (let i = 0; i < records.length; i++) {
     const record = records[i]!.replace(/^\r?\n/, "");
@@ -60,15 +74,7 @@ export function commitDetail(raw: string) {
       file.removed = Number(stat[2]);
     }
   }
-  return {
-    hash,
-    parents: parents?.split(" ").filter(Boolean) ?? [],
-    author,
-    time: Number(seconds),
-    subject,
-    message: message.trim(),
-    files: [...files.values()],
-  };
+  return [...files.values()];
 }
 
 export function commitTime(seconds: number, now = new Date()) {

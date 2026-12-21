@@ -1,3 +1,6 @@
+import { branchRef } from "./useBranches.ts";
+import { fileStats, type FileStat } from "../review/historyPresentation.ts";
+import { BranchComparison } from "./GitFileStats.tsx";
 import { BranchStart } from "./BranchStart.tsx";
 import {WorktreeDialog} from "./WorktreeDialog.tsx";
 import {takeNavigation} from "../../../shared/state/navigationOnce.ts";
@@ -264,6 +267,7 @@ export function GitActions({
   const conflictButton = useRef<HTMLButtonElement>(null);
   const [error, fail] = useState("");
   const [info, show] = useState("");
+  const [comparison, setComparison] = useState<{ files: FileStat[] | undefined }>();
   const [preview, setPreview] = useState<GitReply>();
   const [remote, setRemote] = useState(
     data.upstream?.split("/")[0] || "origin",
@@ -416,6 +420,7 @@ export function GitActions({
     generation.current++;
     fail("");
     show("");
+    setComparison(undefined);
     setBlocked(false);
     setPreview(undefined);
     setLines(undefined);
@@ -460,6 +465,9 @@ export function GitActions({
     },
     [data.branch, data.upstream, navigate, section,limited],
   );
+  const compareBranch = useEffectEvent((target: string) => {
+    void run({ kind: "compare", branch: target });
+  });
   useEffect(() => {
     if (command && !pending) {
       if (command.mode === "reset") {
@@ -510,7 +518,12 @@ export function GitActions({
         start(source);
         setFileTask(request.fileAction ? request : undefined);
         route(request.intent);
-        if (request.intent) setBranch(request.intent.branch);
+        if (request.intent) {
+          const { mode, branch: name, source: scope } = request.intent;
+          setBranch(name);
+          if (mode === "compare")
+            compareBranch(scope ? branchRef({ name, remote: scope === "remote" }) : name);
+        }
       }
     }
   }, [request, visible, pending, start, command, consumed]);
@@ -572,6 +585,7 @@ export function GitActions({
     setConfirm(undefined);
     fail("");
     show("");
+    setComparison(undefined);
     setRetryFetch(undefined);
     setPreview(undefined);
     setLines(undefined);
@@ -607,6 +621,7 @@ export function GitActions({
     setRetryFetch(undefined);
     fail("");
     show("");
+    setComparison(undefined);
     try {
       const result = await execute(action);
       if (!alive.current) {
@@ -661,11 +676,14 @@ export function GitActions({
         setLines(undefined);
         return;
       }
+      if (action.kind === "compare") {
+        setComparison({ files: fileStats(result.text.split("\0")) });
+        return;
+      }
       if (
         (action.kind === "remoteAddress" &&
           (action.step === "list" || action.step === "test")) ||
-        (action.kind === "fileChange" && !action.token) ||
-        action.kind === "compare"
+        (action.kind === "fileChange" && !action.token)
       ) {
         if (action.kind === "fileChange" && result.token) {
           setPreview(result);
@@ -1650,7 +1668,16 @@ export function GitActions({
         )}
       </>
     );
-  } else if (op === "branch" && intent && intent.mode !== "worktree") {
+  } else if (op === "branch" && intent?.mode === "compare") {
+    body = (
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 truncate" data-hint={data.branch}>{data.branch || "HEAD"}</span>
+        <span className="text-ink-mute">→</span>
+        <span className="min-w-0 truncate font-semibold" data-hint={branch}>{branch}</span>
+        {error && action("重试", { kind: "compare", branch: selectedRef })}
+      </div>
+    );
+  } else if (op === "branch" && intent && intent.mode !== "worktree" && intent.mode !== "compare") {
     const { mode } = intent;
     const title = {
       switch: "切换",
@@ -1660,7 +1687,6 @@ export function GitActions({
       delete: "删除",
       upstream: "设置上游",
       create: "新建分支",
-      compare: "比较",
     }[mode];
     const operation: GitAction =
       mode === "switch"
@@ -1673,7 +1699,7 @@ export function GitActions({
               ? { kind: "upstream", branch, upstream: name }
               : mode === "create"
                 ? { kind: "create", branch: name, ...(target ? { start: target } : {}) }
-                : { kind: mode, branch: mode === "compare" ? selectedRef : branch };
+                : { kind: mode, branch };
     const requiresName = ["rename", "upstream", "create"].includes(
       mode,
     );
@@ -1763,6 +1789,7 @@ export function GitActions({
     );
   const treeDialog = op === "branch" &&
     (origin?.mode === "worktree" || intent?.mode === "worktree");
+  const comparing = op === "branch" && intent?.mode === "compare";
   const content = op && (
     <div
       className={
@@ -1776,7 +1803,7 @@ export function GitActions({
       {!embedded && ((op !== "remote" && op !== "stash") || activeOp) && (
         <div className="flex items-center gap-2">
           <b className="min-w-0 flex-1 truncate text-ui-lg font-semibold">
-            {op==="pull"?"拉取到 ":labels[op]+" · "}{data.branch || project}
+            {comparing ? "比较分支" : (op === "pull" ? "拉取到 " : labels[op] + " · ") + (data.branch || project)}
           </b>
           {op === "commit" && (
             <ActionButton
@@ -1865,6 +1892,7 @@ export function GitActions({
           )}
         </div>
       )}
+      {op === "branch" && comparison && <BranchComparison files={comparison.files} />}
       {op !== "remote" && info && <pre className="overflow-auto">{info}</pre>}
       {op !== "remote" && op !== "stash" && error && (
         <p
@@ -1997,7 +2025,7 @@ export function GitActions({
               size={
                 op === "commit" || op === "conflicts" ? "preview" : "dialog"
               }
-              label={labels[op]}
+              label={comparing ? "比较分支" : labels[op]}
               onDismiss={() => {
                 if (!pending) start();
               }}

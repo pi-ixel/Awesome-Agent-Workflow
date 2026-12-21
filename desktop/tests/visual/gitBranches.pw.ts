@@ -89,3 +89,68 @@ for (const warm of [true, false])
       },
     );
   }
+
+test("分支操作菜单靠右打开时位置稳定，比较直接展示可滚动的变更清单", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1050, height: 710 });
+  await page.goto(
+    "/tests/visual/uiScaleFixture.html?git-navigation&workspace&branch-design",
+  );
+  const panel = page.getByLabel("工作区示例");
+  await panel.evaluate((el) =>
+    Object.assign(el.style, {
+      position: "fixed",
+      right: "0px",
+      top: "0px",
+      width: "714px",
+      height: "660px",
+      zIndex: "10",
+    }),
+  );
+  await panel.getByRole("button", { name: "分支", exact: true }).click();
+  const trigger = panel.getByRole("button", {
+    name: "分支操作 develop",
+    exact: true,
+  });
+  await expect(trigger).toBeVisible();
+  const frames = await trigger.evaluate(async (node) => {
+    (node as HTMLElement).click();
+    const sizes: string[] = [];
+    for (let i = 0; i < 18; i++) {
+      await new Promise(requestAnimationFrame);
+      const el = document.querySelector<HTMLElement>(
+        '[role="menu"][aria-label="分支操作 develop"]',
+      );
+      if (el)
+        sizes.push(
+          [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].join(),
+        );
+    }
+    return sizes;
+  });
+  expect(frames.length).toBeGreaterThan(5);
+  expect(new Set(frames).size, frames.join(";")).toBe(1);
+  await page.getByRole("menuitem", { name: "比较", exact: true }).click();
+  const result = page.getByRole("region", { name: "分支比较结果" });
+  await expect(result.getByText("350 个文件")).toBeVisible();
+  await expect(result.getByText("+700")).toBeVisible();
+  await expect(result.getByText("−350")).toBeVisible();
+  await expect(result.getByText("File0.tsx")).toBeVisible();
+  await expect(result.getByRole("listitem")).toHaveCount(100);
+  const list = result.getByRole("list");
+  expect(
+    await list.evaluate(
+      (el) => el.parentElement!.scrollHeight > el.parentElement!.clientHeight,
+    ),
+  ).toBe(true);
+  const dialog = page.getByRole("dialog");
+  expect(
+    await dialog.evaluate((el) => el.clientHeight >= el.scrollHeight - 1),
+  ).toBe(true);
+  await dialog.screenshot({ path: info.outputPath("comparison.png") });
+  await result.getByRole("button", { name: "显示更多文件" }).click();
+  await expect(result.getByRole("listitem")).toHaveCount(200);
+  await page.keyboard.press("Escape");
+  await expect(result).toHaveCount(0);
+});
