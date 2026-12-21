@@ -7,6 +7,7 @@ test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async 
     "service/src/main/java/com/company/product/domain/inspection/review";
   const longPath = deepFolder + "/CodeInspectionProgressController.java";
   let commentReads = 0;
+  let timeoutNextRefresh = false;
   const unexpectedCommands: string[] = [];
   await page.exposeFunction(
     "runMockCodehub",
@@ -14,7 +15,21 @@ test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async 
       new Promise((resolve) => {
         const offset = args[0] === "-H" ? 2 : 0;
         const [area, action] = args.slice(offset);
-        if (area === "review" && action === "list") commentReads++;
+        if (area === "review" && action === "list") {
+          commentReads++;
+          if (timeoutNextRefresh) {
+            timeoutNextRefresh = false;
+            resolve({
+              ok: false,
+              code: 1,
+              stderr: "",
+              stdout: "",
+              durationMs: 1,
+              failure: "timeout",
+            });
+            return;
+          }
+        }
         if (!["list", "view", "changes"].includes(action ?? ""))
           unexpectedCommands.push([area, action].join(" "));
         execFile(
@@ -194,9 +209,15 @@ test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async 
   await expect(
     page.locator("[data-diff-annotation-location=true]"),
   ).toContainText("reset();");
+  timeoutNextRefresh = true;
   const previousReads = commentReads;
   await refresh.click();
-  await expect.poll(() => commentReads).toBeGreaterThan(previousReads);
+  await expect(notes.getByRole("alert")).toContainText("超时");
+  await expect(question).toBeVisible();
+  await expect(answer).toBeVisible();
+  await notes.getByRole("button", { name: "重试" }).click();
+  await expect.poll(() => commentReads).toBe(previousReads + 2);
+  await expect(notes.getByRole("alert")).toHaveCount(0);
   await expect(refresh).toBeEnabled();
   await expect(question).toBeVisible();
   await expect(answer).toBeVisible();

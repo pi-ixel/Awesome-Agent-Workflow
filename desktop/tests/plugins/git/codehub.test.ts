@@ -378,10 +378,12 @@ it("首次打开才检测 CLI，失败不发起分组请求，重试成功后复
 
 it("切换账号时丢弃上一个账号尚未返回的身份与分组", async () => {
   const { review, host } = fixture(() => result({ username: "old" }));
+  review.setNotesHidden(true);
   const previous = review.openInbox("old");
   review.resetInbox();
   await previous;
   expect(review.state.getState()).toMatchObject({
+    notesHidden: false,
     inbox: { kind: "idle" },
     viewer: null,
   });
