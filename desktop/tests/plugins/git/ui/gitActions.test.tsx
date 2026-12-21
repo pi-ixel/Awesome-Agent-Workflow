@@ -73,7 +73,7 @@ it("预览后按行提交，提交并推送仍须预览远端", async () => {
     target: { value: "fix" },
   });
   fireEvent.click(screen.getByText("预览所选变更"));
-  fireEvent.click(await screen.findByText("+new"));
+  fireEvent.click(await screen.findByLabelText("选择行 2"));
   fireEvent.click(screen.getByText("提交并推送"));
   await waitFor(() =>
     expect(execute).toHaveBeenCalledWith(
@@ -542,7 +542,7 @@ it("主动生成只发送勾选行，改选后标记过期", async () => {
   setup(assist);
   for (const name of ["提交", "M · a.ts", "预览所选变更"])
     fireEvent.click(screen.getByText(name));
-  fireEvent.click(await screen.findByText("+new"));
+  fireEvent.click(await screen.findByLabelText("选择行 2"));
   expect(assist).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("生成提交信息"));
   await screen.findByDisplayValue("fix: 删除旧值");
@@ -554,7 +554,7 @@ it("主动生成只发送勾选行，改选后标记过期", async () => {
     expect.stringContaining("+new"),
     expect.anything(),
   );
-  fireEvent.click(screen.getByText("+new"));
+  fireEvent.click(screen.getByLabelText("选择行 2"));
   expect(screen.getByText(/提交信息已过期/)).toBeTruthy();
 });
 it("冲突建议可拒绝，整文件接受后可撤销", async () => {
@@ -622,7 +622,8 @@ it("冲突建议可拒绝，整文件接受后可撤销", async () => {
 it("悬浮菜单重命名保留所选分支，需用户填写名称",async()=>{
  const execute=vi.fn()
  render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} request={{revision:1,source:"branch",intent:{mode:"rename",branch:"topic"}}}/>)
- await screen.findByText("重命名 · topic")
+ await screen.findByRole("heading",{name:"重命名"})
+ expect(screen.getByText("topic")).toBeVisible()
  expect(execute).not.toHaveBeenCalled()
 })
 
@@ -647,8 +648,8 @@ it("跨文件按行选择，放大还原保留草稿与每个文件的选择",as
  const execute=setup(undefined,true)
  for(const text of ["提交","已暂存 · b.ts","M · a.ts","预览所选变更"])fireEvent.click(screen.getByText(text))
  fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"two"}})
- fireEvent.click(await screen.findByText("+newa"))
- fireEvent.click(screen.getByText("-oldb"))
+ fireEvent.click(await screen.findByLabelText("选择行 5"))
+ fireEvent.click(screen.getByLabelText("选择行 10"))
  fireEvent.click(screen.getByText("放大"))
  fireEvent.click(screen.getByText("还原"))
  fireEvent.click(screen.getByText("提交并推送"))
@@ -661,9 +662,9 @@ it("超过两千行的预览也能跨页选择，保留原始行号",async()=>{
  execute.mockResolvedValueOnce({text:"@@ -1 +1,2101 @@\n-old\n"+Array.from({length:2101},(_,i)=>"+line"+i).join("\n"),head:"abc",token:"long",remoteOid:""})
  fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"big"}})
  fireEvent.click(screen.getByText("预览所选变更"))
- fireEvent.click(await screen.findByText("@@ -1 +1,2101 @@"))
+ fireEvent.click(await screen.findByLabelText("选择变更块 0"))
  fireEvent.click(screen.getByText("末页"))
- fireEvent.click(screen.getByText("+line2100"))
+ fireEvent.click(screen.getByLabelText("选择行 2102"))
  fireEvent.click(screen.getByText("提交并推送"))
  await waitFor(()=>expect(execute).toHaveBeenCalledWith(expect.objectContaining({kind:"commit",files:[{path:"a.ts",staged:false,lines:[2102]}]})))
 })
@@ -699,7 +700,7 @@ it("提交中取消在安全点停止，不进入推送也不回滚提交",async
  for(const name of ["提交","M · a.ts"])fireEvent.click(screen.getByText(name))
  fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"keep"}})
  fireEvent.click(screen.getByText("预览所选变更"))
- await screen.findByText("+new")
+ await screen.findByLabelText("选择行 2")
  let done!:()=>void
  execute.mockImplementationOnce(()=>new Promise(resolve=>{done=()=>resolve({text:"本地已提交",head:"abc",remoteOid:"",token:""})}))
  fireEvent.click(screen.getByText("提交并推送"))
@@ -722,7 +723,7 @@ it("获取错误详情可从通知重试，已关闭面板的旧通知不会发�
  await screen.findByText("重试获取")
  const action=notify.mock.calls[0]![2] as {label:string;run:()=>void}
  expect(action?.label).toBe("重试获取")
- fireEvent.click(screen.getByText("关闭"))
+ fireEvent.click(screen.getByRole("button",{name:"关闭"}))
  action.run()
  expect(execute.mock.calls.filter(([a])=>a.kind==="fetch")).toHaveLength(1)
 })
@@ -754,8 +755,8 @@ it("拉取只能选当前远程的已知分支，策略随确认一起提交",as
  fireEvent.click(screen.getByRole("button",{name:"拉取分支"}))
  fireEvent.click(await screen.findByText("feature/ui"))
  expect(screen.queryByText("topic")).toBeNull()
- expect(screen.getByText("origin/feature/ui → main")).toBeVisible()
- fireEvent.click(screen.getByText("修改选项"))
+ expect(screen.getByText("当前分支")).toBeVisible()
+ fireEvent.click(screen.getByText("高级选项"))
  fireEvent.click(screen.getByRole("checkbox",{name:"不自动提交"}))
  fireEvent.click(screen.getByText("拉取更新"))
  expect(execute).toHaveBeenCalledWith({kind:"pull",branch:"feature/ui",remote:"origin",strategy:"default",noCommit:true,noVerify:false})
@@ -814,7 +815,7 @@ it.each(["local", "remote"] as const)(
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "选择分支 topic" }));
-    fireEvent.change(await screen.findByLabelText("搜索全部分支"), {
+    fireEvent.change(await screen.findByLabelText("搜索分支"), {
       target: { value: "origin/main" },
     });
     const local = await screen.findByText("origin/main · 本地");
@@ -934,4 +935,27 @@ it("工作台重建后同一 Git 查询恢复已编辑草稿", async () => {
   view.unmount()
   mount()
   expect(await open()).toHaveProperty("value","manual draft")
+})
+
+it("单远程获取等待用户确认并传递清理选项", async()=>{
+ const execute=setup()
+ fireEvent.click(screen.getByText("获取"))
+ await screen.findByText("origin")
+ expect(execute.mock.calls.map(([a])=>a.kind)).toEqual(["remotes"])
+ fireEvent.click(screen.getByLabelText("清理远程已删除分支的本地跟踪记录"))
+ fireEvent.click(screen.getByText("获取远程更新"))
+ await vi.waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"fetch",remote:"origin",prune:true}))
+})
+it("返回修改推送目标时必须再次预览",async()=>{
+ const execute=setup()
+ fireEvent.click(screen.getByText("推送"))
+ await screen.findByText("origin")
+ fireEvent.click(screen.getByText("预览推送"))
+ fireEvent.click(await screen.findByText("上一步"))
+ expect(screen.queryByText("确认推送")).toBeNull()
+ fireEvent.change(screen.getByLabelText("新远程分支"),{target:{value:"new-topic"}})
+ fireEvent.click(screen.getByText("预览推送"))
+ await screen.findByText("确认推送")
+ expect(execute.mock.calls.map(([a])=>a.kind)).toEqual(["remotes","previewPush","previewPush"])
+ expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({branch:"new-topic"})
 })

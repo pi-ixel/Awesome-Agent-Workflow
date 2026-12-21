@@ -561,7 +561,7 @@ it("从提交右键拣选需要确认目标，写入后可以查看操作日志"
   await screen.findByText(/cherry-pick.*成功.*完成/);
 });
 
-it("临时保存独立页签按需读取临时保存记录", async () => {
+it("临时保存从更多进入后按需读取临时保存记录", async () => {
   const user = userEvent.setup();
   vi.spyOn(panelService, "gitAction").mockResolvedValue({
     text: "d".repeat(40) + " note",
@@ -571,7 +571,9 @@ it("临时保存独立页签按需读取临时保存记录", async () => {
   });
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
   const tabs = await screen.findByLabelText("Git 工作区");
-  await user.click(within(tabs).getByText("临时保存"));
+  expect(within(tabs).getAllByRole("button")).toHaveLength(2);
+  await user.click(await screen.findByRole("button",{name:"更多"}));
+  await user.click(await screen.findByText("临时保存",{exact:true}));
   await screen.findByText("note");
   expect(screen.queryByLabelText("Git 文件导航")).toBeNull();
 });
@@ -711,8 +713,8 @@ it("分块原始补丁按需读取并可返回上一块", async () => {
     .mockImplementation((_, change) =>
       Promise.resolve(
         change.cursor?.[0]
-          ? { patch: "后半行", notice: "分块" }
-          : { patch: "前半行", notice: "分块", next: [9, "rev"] },
+          ? { patch: "+后半行", notice: "分块" }
+          : { patch: "diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-前半行", notice: "分块", next: [9, "rev"] },
       ),
     );
   render(<GitPanel git={fixture.git} project="D:/repo" />);
@@ -720,6 +722,7 @@ it("分块原始补丁按需读取并可返回上一块", async () => {
     await screen.findByRole("button", { name: "展开 src/a.txt" }),
   );
   await screen.findByText("前半行");
+  expect(screen.queryByText(/diff --git|@@ -/)).toBeNull();
   expect(read).toHaveBeenCalledOnce();
   await userEvent.click(screen.getByText("下一块"));
   await screen.findByText("后半行");
@@ -825,7 +828,8 @@ it("刷新时保留原差异的行选择列和变更块，读取完成后恢复�
   await screen.findByText("new version");
   expect(line).toBeEnabled();
   expect(block).toBeEnabled();
-  await user.click(screen.getByText("分支", { exact: true }));
+  await user.click(await screen.findByRole("button",{name:/^选择分支 /}));
+  await user.click(await screen.findByText("查看全部分支",{exact:true}));
   await user.click(screen.getByText("变更", { exact: true }));
   expect(screen.getByRole("button", { name: "展开 src/a.txt" })).toBeVisible();
   expect(panelService.gitDiff).toHaveBeenCalledTimes(2);
@@ -869,7 +873,8 @@ it("变更默认全部收起且不获取差异，选择文件独立于勾选，�
     kind: "preview",
     files: [{ path: b.path, staged: false }],
   });
-  await user.click(screen.getByText("分支", { exact: true }));
+  await user.click(await screen.findByRole("button",{name:/^选择分支 /}));
+  await user.click(await screen.findByText("查看全部分支",{exact:true}));
   await user.click(screen.getByText("变更", { exact: true }));
   expect(screen.getByLabelText("提交信息")).toHaveValue("保留草稿");
   expect(screen.getByRole("button", { name: "提交" })).toBeEnabled();
@@ -941,7 +946,8 @@ it("远程和临时保存先展示记录，编辑与创建表单按需展开，�
     }),
   );
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
-  await user.click(await screen.findByText("远程仓库", { exact: true }));
+  await user.click(await screen.findByRole("button",{name:"更多"}));
+  await user.click(await screen.findByText("远程仓库",{exact:true}));
   await screen.findByText("git@example.org:team/repo.git");
   expect(screen.queryByLabelText("远程名称")).toBeNull();
   expect(screen.getByText("部分克隆配置")).toBeVisible();
@@ -953,7 +959,8 @@ it("远程和临时保存先展示记录，编辑与创建表单按需展开，�
   await user.click(screen.getByLabelText("origin 更多操作"));
   await user.click(await screen.findByText("移除远程"));
   expect(screen.getByText("移除远程仓库？")).toBeVisible();
-  await user.click(screen.getByText("临时保存", { exact: true }));
+  await user.click(await screen.findByRole("button",{name:"更多"}));
+  await user.click(await screen.findByText("临时保存",{exact:true}));
   await screen.findByText("修复分支选择");
   expect(screen.queryByText("移除远程仓库？")).toBeNull();
   expect(screen.queryByLabelText("临时保存备注")).toBeNull();
@@ -1055,7 +1062,8 @@ it("切换页签不会丢弃或重复执行同一选择的在途预览", async (
   );
   await user.type(screen.getByLabelText("提交信息"), "test");
   await waitFor(() => expect(action).toHaveBeenCalledOnce());
-  await user.click(screen.getByText("分支", { exact: true }));
+  await user.click(await screen.findByRole("button",{name:/^选择分支 /}));
+  await user.click(await screen.findByText("查看全部分支",{exact:true}));
   await act(async () => {
     finish({ text: "patch", head: "main", token: "verified", remoteOid: "" });
     await slow;
@@ -1127,7 +1135,7 @@ it("历史把分支和标签分开显示，按真实文件状态展示统计，�
   await user.click(panel.getByLabelText("平铺文件"));
   await user.click(panel.getByText("a b.ts"));
   expect(panelService.gitInspect).toHaveBeenLastCalledWith("D:/repo",{kind:"filePatch",hash,path:"项目/a\tb.ts"});
-  await user.click(screen.getByText("提交列表"));
+  await user.click(screen.getByText("返回提交列表"));
   await user.click(screen.getByRole("button", { name: "关闭提交详情" }));
   expect(screen.queryByLabelText("提交详情")).toBeNull();
 });
@@ -1150,7 +1158,8 @@ it("远程按名称和地址独立筛选，输入和清除都不重新读取 Git
       }),
     );
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
-  await user.click(await screen.findByText("远程仓库", { exact: true }));
+  await user.click(await screen.findByRole("button",{name:"更多"}));
+  await user.click(await screen.findByText("远程仓库",{exact:true}));
   await screen.findByText("https://example.org/mine");
   const count = action.mock.calls.length;
   await user.click(screen.getByLabelText("筛选名称"));
@@ -1172,7 +1181,8 @@ it("远程按名称和地址独立筛选，输入和清除都不重新读取 Git
   );
   expect(screen.getByLabelText("清除仓库地址筛选")).toBeVisible();
   await user.click(screen.getByText("变更", { exact: true }));
-  await user.click(screen.getByText("远程仓库", { exact: true }));
+  await user.click(await screen.findByRole("button",{name:"更多"}));
+  await user.click(await screen.findByText("远程仓库",{exact:true}));
   expect(await screen.findByLabelText("编辑 fork")).toBeVisible();
   expect(screen.queryByLabelText("编辑 origin")).toBeNull();
   await user.click(screen.getByLabelText("清除仓库地址筛选"));

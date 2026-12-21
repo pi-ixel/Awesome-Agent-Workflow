@@ -6,6 +6,7 @@ export function ConfirmationDialog({
   label,
   role,
   title,
+  header,
   cancelLabel = "取消",
   confirmLabel,
   tone = "danger",
@@ -18,6 +19,7 @@ export function ConfirmationDialog({
   readonly label: string;
   readonly role?: "dialog" | "alertdialog";
   readonly title: string;
+  readonly header?: ReactNode;
   readonly cancelLabel?: string;
   readonly confirmLabel: string;
   readonly tone?: "danger" | "neutral";
@@ -28,18 +30,30 @@ export function ConfirmationDialog({
   readonly children: ReactNode;
 }) {
   const descriptionId = useId();
+  const buttonStyle = header
+    ? { size: "dialog" as const }
+    : { className: "px-3 py-1.5 text-sm whitespace-nowrap" };
   return (
     <ModalShell
       label={label}
       role={role}
       descriptionId={descriptionId}
-      onDismiss={onCancel}
+      size={header ? "dialog" : "default"}
+      onDismiss={() => {
+        if (!cancelDisabled) onCancel();
+      }}
     >
       <div className="flex flex-col gap-4 p-5">
-        <h2 className="text-ui-lg font-semibold text-ink">{title}</h2>
+        {header ?? (
+          <h2 className="text-ui-lg font-semibold text-ink">{title}</h2>
+        )}
         <div
           id={descriptionId}
-          className="space-y-3 text-sm leading-relaxed text-ink-soft"
+          className={
+            header
+              ? "space-y-3 break-all text-ui-sm text-ink-soft"
+              : "space-y-3 text-sm leading-relaxed text-ink-soft"
+          }
         >
           {children}
         </div>
@@ -50,7 +64,7 @@ export function ConfirmationDialog({
             autoFocus
             disabled={cancelDisabled}
             onClick={onCancel}
-            className="px-3 py-1.5 text-sm whitespace-nowrap"
+            {...buttonStyle}
           >
             {cancelLabel}
           </ActionButton>
@@ -58,7 +72,7 @@ export function ConfirmationDialog({
             tone={tone === "danger" ? "danger" : "primary"}
             onClick={onConfirm}
             disabled={confirmDisabled}
-            className="px-3 py-1.5 text-sm whitespace-nowrap"
+            {...buttonStyle}
           >
             {confirmLabel}
           </ActionButton>

@@ -1,3 +1,5 @@
+import {PatchBody} from "./GitOutput.tsx";
+import { ArrowLeftIcon } from "../../../shared/ui/icons.tsx";
 import { GitListProvider } from "./GitList.tsx";
 import type { ReviewSelection } from "./useReviewCommit.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -164,33 +166,32 @@ export function GitPanel({
   const historyFile = current?.source === "history" && current.file
     ? [relative, normalizePath(current.file)].filter(Boolean).join("/")
     : undefined;
+  const [main, rememberMain] = useState<"changes" | "history">("changes");
+  if ((section === "changes" || section === "history") && main !== section) rememberMain(section);
+  const navigation = query.branches && (
+    <SegmentedControl
+      groupLabel="Git 工作区"
+      appearance="sliding-underline"
+      value={full ? main : section}
+      onChange={tab}
+      options={[
+        { value: "changes", label: "变更" },
+        ...(query.history
+          ? [{ value: "history" as const, label: "提交历史" }]
+          : []),
+        ...(!full ? [{ value: "branches" as const, label: "分支" }] : []),
+      ]}
+    />
+  );
+  const secondary = {
+    branches: "分支", trees: "工作树", remote: "远程仓库", stash: "临时保存",
+  };
   return (
     <GitListProvider project={project}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {(projectSelector || (query.branches && result.data?.repoRoot)) && (
+        {!full && (projectSelector || (query.branches && result.data?.repoRoot)) && (
           <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-line px-2 [&>*]:shrink-0 @max-[450px]:[&>[role=group]]:gap-2 @max-[365px]:[&>[role=group]]:gap-0 @max-[365px]:px-0">
-            {query.branches && (
-              <SegmentedControl
-                groupLabel="Git 工作区"
-                appearance="sliding-underline"
-                value={section}
-                onChange={tab}
-                options={[
-                  { value: "changes", label: "变更" },
-                  ...(query.history
-                    ? [{ value: "history" as const, label: "提交历史" }]
-                    : []),
-                  { value: "branches", label: "分支" },
-                  ...(full
-                    ? [
-                        { value: "stash" as const, label: "临时保存" },
-                        { value: "trees" as const, label: "工作树" },
-                        { value: "remote" as const, label: "远程仓库" },
-                      ]
-                    : []),
-                ]}
-              />
-            )}
+            {navigation}
             {!full && projectSelector}
           </div>
         )}
@@ -216,6 +217,13 @@ export function GitPanel({
               assist={assist}
               section={full ? section : undefined}
               navigate={tab}
+              navigation={full ? navigation : undefined}
+              contextBar={full && section !== "changes" && section !== "history" && (
+                <div className="flex shrink-0 items-center gap-2 border-b border-line px-2 py-1 text-ui-sm">
+                  <ActionButton size="compact" tone="ghost" leadingIcon={<ArrowLeftIcon className="ui-icon-14" />} aria-label={main==="changes"?"返回变更":"返回提交历史页"} onClick={()=>tab(main)}>返回</ActionButton>
+                  <strong>{secondary[section]}</strong>
+                </div>
+              )}
               directories={directories}
               workspace={
                 workspace
@@ -608,12 +616,7 @@ function GitReview({
                     </ActionButton>
                   </div>
                 )}
-                <pre
-                  key={entry.offsets.length}
-                  className="max-h-96 overflow-auto font-mono"
-                >
-                  {entry.data.patch}
-                </pre>
+                <PatchBody fragment patch={entry.data.patch}/>
               </div>
             )}
             {entry?.data &&
@@ -779,7 +782,7 @@ function GitReview({
                       <XIcon className="ui-icon-14" />
                     </IconButton>
                   )}
-                  <RefreshButton key={project} onRefresh={onRefresh} />
+                  {!controls && <RefreshButton key={project} onRefresh={onRefresh} />}
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-auto">

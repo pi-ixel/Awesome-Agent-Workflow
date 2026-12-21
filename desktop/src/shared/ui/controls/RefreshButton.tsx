@@ -10,6 +10,7 @@ export function RefreshButton({
   label = "刷新",
   disabled = false,
   showLabel = false,
+  iconSize = "standard",
   role,
   className = showLabel
     ? ""
@@ -22,6 +23,7 @@ export function RefreshButton({
   className?: string;
   iconClassName?: string;
   showLabel?: boolean;
+  iconSize?: "compact" | "standard";
   role?: "menuitem";
 }) {
   const [phase, setPhase] = useState<"idle" | "busy" | "done" | "error">(
@@ -108,6 +110,7 @@ export function RefreshButton({
         </ActionButton>
       ) : (
         <IconButton
+          iconSize={iconSize}
           {...buttonProps}
           className={buttonClass}
           onClick={handleClick}

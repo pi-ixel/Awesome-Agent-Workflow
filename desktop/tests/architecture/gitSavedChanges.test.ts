@@ -8,15 +8,24 @@ it("Git 临时保存与工作树、远程仓库共用工具栏、筛选和行级
     "GitListActions",
     "GitListHeader",
     "GitRowMenu",
-    "ConfirmationDialog",
+    "GitConfirmationDialog",
     "NavigationRow",
   ])
     expect(panel).toContain("<" + component);
   expect(panel).toMatch(/useGitFilters\("stash",/);
   expect(panel).not.toMatch(/<(?:button|select|dialog)\b|createPortal\(/);
   const tabs = read("src/plugins/git/ui/GitPanel.tsx");
-  expect(tabs).toMatch(/value:\s*"remote"[^}]*label:\s*"远程仓库"/);
-  expect(tabs).toMatch(/value:\s*"stash"[^}]*label:\s*"临时保存"/);
+  const toolbar = read("src/plugins/git/ui/GitToolbar.tsx");
+  expect(tabs).not.toMatch(/value:\s*"(remote|stash|trees)"/);
+  expect(tabs).toContain('appearance="sliding-underline"');
+  for (const label of [
+    "查看全部分支",
+    "查看全部工作树",
+    "临时保存",
+    "远程仓库",
+  ])
+    expect(toolbar).toContain(label);
+  expect(tabs).toMatch(/tab\(main\)/);
   expect(
     tabs + panel + read("src/plugins/git/ui/GitActions.tsx"),
   ).not.toContain("搁置");

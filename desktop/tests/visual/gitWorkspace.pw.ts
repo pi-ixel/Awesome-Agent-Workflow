@@ -1,3 +1,4 @@
+import { openGitPage } from "./gitOpenPage.ts";
 import { test, expect } from "@playwright/test";
 for (const warm of [true, false])
   for (const glass of [true, false]) {
@@ -46,19 +47,11 @@ for (const warm of [true, false])
       ).toBeVisible();
       await page.keyboard.press("Escape");
       await branch.click();
-      const all = page.getByRole("button", { name: "查看全部分支" });
       const list = page.getByRole("listbox", { name: "切换分支" });
-      await expect(all).toBeVisible();
-      const listRect = (await list.boundingBox())!;
-      expect((await all.boundingBox())!.y).toBeGreaterThanOrEqual(
-        listRect.y + listRect.height - 1,
-      );
-      await expect(list.getByText("origin/feature")).toHaveCount(0);
-      await all.click();
       await expect(list.getByText("origin/feature")).toBeVisible();
-      await expect(fileButton).toBeVisible();
-      await expect(all).toHaveCount(0);
-      await page.getByRole("combobox", { name: "搜索全部分支" }).fill("dev");
+      await expect(list.getByText("main", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("当前分支", { exact: true })).toBeVisible();
+      await page.getByRole("combobox", { name: "搜索分支" }).fill("dev");
       await expect(page.getByText("develop", { exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
       const tree = panel.getByLabel("变更与提交");
@@ -146,7 +139,7 @@ for (const warm of [true, false])
       await expect(panel.getByLabel("Git 统一差异")).toBeVisible();
       await size(1114);
       await expect(panel.getByLabel("Git 左右差异")).toBeVisible();
-      await panel.getByText("分支", { exact: true }).click();
+      await openGitPage(panel, "分支");
       const last = panel.getByLabel("分支操作 topic");
       await expect(last).toBeVisible();
       const before = await last.boundingBox();
@@ -196,7 +189,7 @@ test("Git 页签共用一条随宽度滑动的墨色选中条，快速切换不�
     animation.currentTime = 70;
     const mid = line.getBoundingClientRect();
     const end = target.getBoundingClientRect();
-    buttons[4]!.click();
+    buttons[0]!.click();
     await Promise.resolve();
     const next = line.getAnimations()[0]!;
     next.pause();
@@ -235,7 +228,7 @@ test("Git 页签共用一条随宽度滑动的墨色选中条，快速切换不�
       "border-bottom-color",
       warm ? "rgb(38, 38, 38)" : "rgb(212, 212, 212)",
     );
-    for (const name of ["变更", "提交历史", "分支", "临时保存", "工作树", "远程仓库"]) {
+    for (const name of ["变更", "提交历史"]) {
       const tab = tabs.getByRole("button", { name, exact: true });
       await tab.click();
       await expect(tab).toHaveAttribute("aria-pressed", "true");
@@ -245,12 +238,19 @@ test("Git 页签共用一条随宽度滑动的墨色选中条，快速切换不�
   }
 });
 
-test("Git 六页签的操作日志固定在底栏，长内容独立滚动", async ({ page }) => {
+test("Git 六个页面的操作日志固定在底栏，长内容独立滚动", async ({ page }) => {
   await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
   const panel = page.getByLabel("工作区示例");
   const log = panel.getByText("操作日志", { exact: true });
-  for (const tab of ["分支", "提交历史", "临时保存", "工作树", "远程仓库", "变更"]) {
-    await panel.getByText(tab, { exact: true }).first().click();
+  for (const tab of [
+    "分支",
+    "提交历史",
+    "临时保存",
+    "工作树",
+    "远程仓库",
+    "变更",
+  ]) {
+    await openGitPage(panel, tab);
     if (tab === "分支") {
       await expect(panel.getByLabel("分支操作 develop")).toBeVisible();
       await panel.evaluate((el) => {
@@ -274,7 +274,7 @@ test("Git 六页签的操作日志固定在底栏，长内容独立滚动", asyn
   }
   await log.click();
   await expect(panel.getByText(/git remote · 成功/)).toBeVisible();
-  await panel.getByText("分支", { exact: true }).first().click();
+  await openGitPage(panel, "分支");
   await expect(panel.getByText(/git remote · 成功/)).toBeVisible();
 });
 
@@ -321,29 +321,76 @@ test("Git 后台刷新时双栏行号、勾选列和正文保持原位，增删�
   expect(await measure()).toEqual(before);
 });
 
-test("Git 分支预览能直接搜索完整列表，键盘展开后保持原页与焦点", async ({
+test("Git 分支预览能直接搜索完整列表，固定操作区和当前分支，键盘可达", async ({
   page,
 }) => {
   await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
   const panel = page.getByLabel("工作区示例");
-  await panel.getByText("分支", { exact: true }).click();
+  await page.getByRole("button", { name: "暖白", exact: true }).click();
+  await openGitPage(panel, "分支");
+  await panel.getByRole("button", { name: /^目录 / }).click();
+  const reference = page.getByText("查看全部工作树", { exact: true });
+  await expect(reference).toBeVisible();
+  const metrics = (el: Element) => {
+    const {fontSize, fontWeight, lineHeight} = getComputedStyle(el);
+    return [fontSize, fontWeight, lineHeight];
+  };
+  const standard = await reference.evaluate(metrics);
+  const ink = await reference.evaluate((el) => getComputedStyle(el).color);
+  await page.keyboard.press("Escape");
   await panel.getByRole("button", { name: /^选择分支 / }).click();
-  const search = page.getByRole("combobox", { name: "搜索全部分支" });
-  const all = page.getByRole("button", { name: "查看全部分支" });
-  const remote = page
-    .getByRole("listbox", { name: "切换分支" })
-    .getByText("origin/feature");
-  await expect(all).toBeVisible();
+  const search = page.getByRole("combobox", { name: "搜索分支" });
+  await expect(search).toHaveAttribute("placeholder","搜索分支…");
+  await expect(search.locator("..").locator("svg")).toBeVisible();
+  await expect(search).toHaveCSS("height","28px");
+  const list = page.getByRole("listbox", { name: "切换分支" });
+  await expect(list.getByText("origin/feature")).toBeVisible();
+  await search.evaluate(async (el) => {
+    await Promise.all(
+      el
+        .closest('[role="dialog"]')!
+        .getAnimations()
+        .map((animation) => animation.finished),
+    );
+  });
+  const top = (await search.boundingBox())!.y;
+  await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect((await search.boundingBox())!.y).toBe(top);
   await search.fill("origin/feature");
-  await expect(remote).toBeVisible();
-  await expect(all).toHaveCount(0);
+  await expect(list.getByRole("option")).toHaveCount(1);
   await search.clear();
-  await expect(remote).toHaveCount(0);
+  await expect(list.getByText("develop")).toBeVisible();
+  const menu = page.getByRole("dialog", { name: "切换分支" });
+  const createRow = menu.getByRole("button", { name: "新建分支" });
+  const allRow = menu.getByRole("button", { name: "查看全部分支" });
+  const actual = await Promise.all([
+    createRow.locator("span").first().evaluate(metrics),
+    allRow.locator("span").first().evaluate(metrics),
+    menu.getByText("main", {exact:true}).evaluate(metrics),
+    list.getByText("develop",{exact:true}).evaluate(metrics),
+  ]);
+  for(const value of actual) expect(value).toEqual(standard);
+  for (const row of [createRow, allRow]) {
+    await expect(row.locator("span").first()).toHaveCSS("color", ink);
+    await expect(row.locator("svg")).toHaveCSS("color", ink);
+  }
+  const a = (await createRow.boundingBox())!,
+    b = (await allRow.boundingBox())!;
+  expect(b.y).toBeGreaterThanOrEqual(a.y + a.height - 1);
+  expect(Math.abs(a.x - b.x)).toBeLessThan(1);
+  await menu.screenshot({ path: "out/git-agent-nav/branch-menu.png" });
   await search.press("Tab");
-  await expect(all).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(search).toBeFocused();
-  await expect(remote).toBeVisible();
+  const create = page
+    .getByRole("button", { name: "新建分支", exact: true })
+    .last();
+  await expect(create).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("button", { name: "查看全部分支", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveCount(0);
   await expect(panel.getByLabel("分支操作 develop")).toBeVisible();
 });
 
@@ -382,7 +429,7 @@ test("Git 预览未返回时已选统计立即显示，刷新及切换页签不�
   ).toBeEnabled();
   await expect(summary).toContainText("+1−1");
   expect(await page.locator("body").getAttribute("data-lost-stats")).toBeNull();
-  await panel.getByText("分支", { exact: true }).click();
+  await openGitPage(panel, "分支");
   await panel.getByText("变更", { exact: true }).click();
   await expect(summary).toContainText("+1−1");
   await expect(checkbox).toBeChecked();
@@ -399,7 +446,7 @@ for (const theme of ["暖白", "暗夜"]) {
       await page.getByRole("button", { name: theme, exact: true }).click();
       const panel = page.getByLabel("工作区示例");
       for (const name of ["远程仓库", "工作树"]) {
-        await panel.getByText(name, { exact: true }).first().click();
+        await openGitPage(panel, name);
         await expect(
           panel.getByText(name === "远程仓库" ? "当前跟踪" : "当前", {
             exact: true,
@@ -433,7 +480,7 @@ for (const theme of ["暖白", "暗夜"]) {
             .poll(async () => {
               const rect = (await marker.boundingBox())!;
               const target = (await tabs
-                .getByRole("button", { name, exact: true })
+                .getByRole("button", { name: "变更", exact: true })
                 .boundingBox())!;
               return (
                 Math.abs(rect.x - target.x) +
@@ -465,7 +512,10 @@ for (const theme of ["暖白", "暗夜"]) {
           }
           const before = (await filter.boundingBox())!;
           const firstTop = (await first.boundingBox())!.y;
-          for (const column of [name === "远程仓库" ? "仓库地址" : "目录", col]) {
+          for (const column of [
+            name === "远程仓库" ? "仓库地址" : "目录",
+            col,
+          ]) {
             const trigger = panel.getByLabel("筛选" + column, { exact: true });
             await trigger.click();
             const popover = panel.getByRole("search", {
@@ -553,3 +603,48 @@ for (const theme of ["暖白", "暗夜"]) {
     },
   );
 }
+
+test("Git 双主导航同排，二级页返回来源并保留提交草稿", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
+  const panel = page.getByLabel("工作区示例");
+  const tabs = panel.getByLabel("Git 工作区", { exact: true });
+  await expect(tabs.getByRole("button")).toHaveCount(2);
+  await page.getByRole("button", { name: "暖白", exact: true }).click();
+  for (const width of [320, 540, 960]) {
+    await panel.evaluate((el, w) => {
+      el.style.maxWidth = "none";
+      el.style.width = w + "px";
+    }, width);
+    await expect
+      .poll(async () => {
+        const a = (await tabs.boundingBox())!,
+          b = (await panel
+            .getByRole("button", { name: "更多", exact: true })
+            .boundingBox())!,
+          c = (await panel.boundingBox())!;
+        return (
+          Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 2 &&
+          b.x + b.width <= c.x + c.width + 1
+        );
+      })
+      .toBe(true);
+    await panel.screenshot({
+      path: "out/git-agent-nav/changes-" + width + ".png",
+    });
+  }
+  await panel.getByLabel("提交信息").fill("保留草稿");
+  await openGitPage(panel, "工作树");
+  await panel.getByRole("button", { name: "返回变更", exact: true }).click();
+  await expect(panel.getByLabel("提交信息")).toHaveValue("保留草稿");
+  await openGitPage(panel, "提交历史");
+  for (const name of ["分支", "临时保存", "远程仓库"]) {
+    await openGitPage(panel, name);
+    const back = panel.getByRole("button", { name: "返回提交历史页" });
+    await expect(back).toBeVisible();
+    await panel.screenshot({ path: "out/git-agent-nav/" + name + ".png" });
+    await back.click();
+    await expect(
+      tabs.getByRole("button", { name: "提交历史" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
+});

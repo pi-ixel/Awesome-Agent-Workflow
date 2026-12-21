@@ -58,3 +58,11 @@ it("历史文件只按需请求指定提交和路径，本地与 SSH 保持同�
   expect(native).toContain("safe_relative(path)");
   expect(remote).toContain("file(q.path)");
 });
+
+it("历史分支范围只筛选提交，不再维护独立分支侧栏", () => {
+  const history = ui("GitHistory");
+  expect(history).not.toMatch(/BranchList|setBranches|git-history-branches|历史分支导航|展开分支导航|调整历史分支栏/);
+  expect(history).toContain('label="历史分支筛选"');
+  expect(history).toContain("choose(branchRef(row))");
+  expect(history).toContain("search({ ...filters, branch })");
+});

@@ -1,8 +1,9 @@
+import {GitConfirmationDialog} from "./GitDialog.tsx";
 import { useGitFilters } from "./useGitFilters.ts";
 import { sessionArchiveKey } from "../../project/service.ts";
 import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { GitListActions, GitListHeader } from "./GitList.tsx";
-import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
+
 import { WorktreeDialog } from "./WorktreeDialog.tsx";
 import { GitRowMenu } from "./GitRowMenu.tsx";
 import { useEffect, useState, useEffectEvent, useMemo, useRef } from "react";
@@ -444,7 +445,7 @@ export function WorktreePicker({
             />
           )}
           {confirm && (
-            <ConfirmationDialog
+            <GitConfirmationDialog
               label="移除工作树"
               title="移除工作树？"
               confirmLabel="确认移除"
@@ -454,7 +455,7 @@ export function WorktreePicker({
               <p className="break-all">
                 将删除目录 {confirm}，保留分支和会话记录。
               </p>
-            </ConfirmationDialog>
+            </GitConfirmationDialog>
           )}
         </div>
       )}

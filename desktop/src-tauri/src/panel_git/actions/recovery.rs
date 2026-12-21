@@ -188,11 +188,29 @@ pub(super) async fn reset(
         &cached,
     ]);
     if expected.is_empty() {
-        let log = run(root, &["log", "--oneline", &format!("{dest}..HEAD"), "--"]).await?;
-        let files = run(root, &["diff", "--name-status", dest, "HEAD", "--"]).await?;
+        // 文件清单和按需读取的差异都从预览时的 HEAD 指向目标提交。
+        let old = old.trim();
+        let log = run(root, &["log", "--oneline", &format!("{dest}..{old}"), "--"]).await?;
+        let files = run(
+            root,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--raw",
+                "--numstat",
+                "-z",
+                "--no-renames",
+                old,
+                dest,
+                "--",
+            ],
+        )
+        .await?;
         return Ok(Reply {
             token,
-            text: format!("{branch} {} → {dest}\n{log}{files}{status}", old.trim()),
+            text: format!("reset-v1\0{old}\0{dest}\0{log}\0{status}\0{files}"),
             ..Reply::default()
         });
     }

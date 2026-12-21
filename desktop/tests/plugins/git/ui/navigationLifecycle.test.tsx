@@ -1,4 +1,4 @@
-import { fireEvent, waitFor } from "@testing-library/react";
+import { waitFor } from "@testing-library/react";
 import type {
   GitChange,
   GitDiff,
@@ -100,10 +100,8 @@ for (const [source, mode] of [
       </PanelWorkspace>,
       { wrapper: fixture.Wrapper },
     );
-    const close = mode === "worktree" ? "取消" : "关闭";
-    await screen.findByText(close);
-    const count = () => screen.queryAllByText(close).length;
-    fireEvent.click(screen.getByText(close));
+    const count = () => screen.queryAllByRole("dialog").length;
+    await userEvent.click(await screen.findByRole("button",{name:"关闭"}));
     const closed = count();
     for (let i = 0; i < 2; i++) {
       act(() => {
@@ -128,7 +126,7 @@ it("从工作树查看变更仅切换 Git 目录，下一次普通导航回到�
  vi.mocked(panelService.gitStatus).mockImplementation(path=>Promise.resolve({...snapshot,repoRoot:path}));
  const view=render(<PanelWorkspace project={project} enabled>原会话</PanelWorkspace>,{wrapper:fixture.Wrapper});
  act(()=>fixture.review.navigation.open(project,"changes"));
- await screen.findByText("工作树",{exact:true});
+ await screen.findByRole("button",{name:/^目录 /});
  act(()=>fixture.review.navigation.openWorktree?.(tree));
  await waitFor(()=>expect(vi.mocked(panelService.gitStatus).mock.calls.some(([path])=>path===tree)).toBe(true));
  await screen.findByLabelText("目录 feature");
@@ -155,21 +153,22 @@ for (const fromPull of [false, true])
         revealRequest={fromPull ? { source: "pull", revision: 1 } : undefined}
       />,
     );
-    if (fromPull) await userEvent.click(await screen.findByText("关闭"));
+    if (fromPull) await userEvent.click(await screen.findByRole("button",{name:"关闭"}));
     for (let i = 0; i < 2; i++) {
-      await userEvent.click(await screen.findByText("分支", { exact: true }));
+      await userEvent.click(await screen.findByRole("button",{name:/^选择分支 /}));
+  await userEvent.click(await screen.findByText("查看全部分支",{exact:true}));
       await userEvent.click(await screen.findByLabelText("分支操作 topic"));
       await userEvent.click(screen.getByText("重命名"));
       expect(screen.getByLabelText("新分支名称")).toBeVisible();
-      if (screen.queryByText("关闭"))
-        await userEvent.click(screen.getByText("关闭"));
+      if (screen.queryByRole("button",{name:"关闭"}))
+        await userEvent.click(screen.getByRole("button",{name:"关闭"}));
       await userEvent.click(await screen.findByText("变更", { exact: true }));
       expect(screen.queryByText("拉取更新")).toBeNull();
-      if (screen.queryByText("关闭"))
-        await userEvent.click(screen.getByText("关闭"));
+      if (screen.queryByRole("button",{name:"关闭"}))
+        await userEvent.click(screen.getByRole("button",{name:"关闭"}));
     }
   });
-it("单远程直接获取，切换页签和关闭重开不重放，新点击仍有效", async () => {
+it("单远程确认后获取，切换页签和关闭重开不重放，新点击仍有效", async () => {
   const project = "D:/repo";
   const execute = vi.fn((a: { kind: string }) =>
     Promise.resolve({
@@ -188,8 +187,10 @@ it("单远程直接获取，切换页签和关闭重开不重放，新点击仍�
     { wrapper: fixture.Wrapper },
   );
   const kinds = () => execute.mock.calls.map(([a]) => a.kind);
+  await waitFor(()=>expect(kinds().at(-1)).toBe("remotes"));
+  await userEvent.click(await screen.findByRole("button",{name:"获取远程更新"}));
   await waitFor(() => expect(kinds()).toEqual(["remotes", "fetch"]));
-  expect(screen.queryByText("关闭")).toBeNull();
+  expect(screen.queryByRole("button",{name:"关闭"})).toBeNull();
   act(() => {
     panels.openNewTab(project);
   });
@@ -204,6 +205,8 @@ it("单远程直接获取，切换页签和关闭重开不重放，新点击仍�
   });
   expect(kinds()).toEqual(["remotes", "fetch"]);
   fetch();
+  await waitFor(()=>expect(kinds().at(-1)).toBe("remotes"));
+  await userEvent.click(await screen.findByRole("button",{name:"获取远程更新"}));
   await waitFor(() =>
     expect(kinds()).toEqual(["remotes", "fetch", "remotes", "fetch"]),
   );

@@ -28,7 +28,7 @@ it("显式选择两个仓库，部分失败后仅重试失败仓库", async () =
   fireEvent.click(screen.getByText("批量操作"));
   for (const path of ["a", "b"])
     fireEvent.click(await screen.findByLabelText(path));
-  fireEvent.click(screen.getByText("执行 Fetch"));
+  fireEvent.click(screen.getByText("批量获取"));
   fireEvent.click(await screen.findByText("重试失败项"));
   await vi.waitFor(() => expect(second).toHaveBeenCalledTimes(2));
   expect(first).toHaveBeenCalledTimes(1);
@@ -59,10 +59,11 @@ it("批量推送需要逐仓库预览，再显式确认，忙碌时拒绝切换"
   render(<GitBatch paths={["repo"]} query={query} busy={() => true} />);
   fireEvent.click(screen.getAllByText("批量操作").at(-1)!);
   fireEvent.click(await screen.findByLabelText("repo"));
-  fireEvent.click(screen.getByText("预览 Push"));
+  fireEvent.click(screen.getByText("推送"));
+  fireEvent.click(screen.getByText("预览推送"));
   await screen.findByText("2 commits");
   expect(execute).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByText("确认 Push"));
+  fireEvent.click(screen.getByText("确认推送"));
   await vi.waitFor(() =>
     expect(execute).toHaveBeenCalledWith({
       kind: "push",
@@ -72,10 +73,12 @@ it("批量推送需要逐仓库预览，再显式确认，忙碌时拒绝切换"
       force: false,
     }),
   );
+  await screen.findByText("成功");
+  fireEvent.click(screen.getByText("切换分支"));
   fireEvent.change(screen.getByLabelText("目标分支"), {
     target: { value: "dev" },
   });
-  fireEvent.click(screen.getByText("切换分支"));
+  fireEvent.click(screen.getByText("预览切换"));
   fireEvent.click(screen.getByText("确认切换分支"));
   await screen.findByText(/运行中的会话/);
   expect(execute).toHaveBeenCalledTimes(2);
@@ -135,9 +138,10 @@ it("部分预览失败后保留成功令牌，重试后再统一确认", async (
   fireEvent.click(screen.getAllByText("批量操作").at(-1)!);
   for (const path of ["left", "right"])
     fireEvent.click(await screen.findByLabelText(path));
-  fireEvent.click(screen.getByText("预览 Push"));
+  fireEvent.click(screen.getByText("推送"));
+  fireEvent.click(screen.getByText("预览推送"));
   fireEvent.click(await screen.findByText("重试失败项"));
-  fireEvent.click(await screen.findByText("确认 Push"));
+  fireEvent.click(await screen.findByText("确认推送"));
   await vi.waitFor(() => expect(a).toHaveBeenCalledTimes(2));
   expect(b).toHaveBeenCalledTimes(3);
 });
@@ -214,7 +218,7 @@ it("批量取消等待在途写入，保留成功并标明未执行仓库", asyn
     }),
   });
   render(<GitBatch paths={["a", "b", "c"]} query={query} />);
-  for (const label of ["批量操作", "a", "b", "c", "执行 Fetch"])
+  for (const label of ["批量操作", "a", "b", "c", "批量获取"])
     fireEvent.click(screen.queryByText(label) ?? screen.getByLabelText(label));
   await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByText("取消后续操作"));
@@ -244,8 +248,9 @@ it("批量 SSH 写入结果未知时单独标记，不能作为失败项重试",
   render(<GitBatch paths={[path]} query={query} busy={() => false} />);
   fireEvent.click(screen.getByText("批量操作"));
   fireEvent.click(await screen.findByLabelText(path));
-  fireEvent.click(screen.getByText("Pull"));
-  fireEvent.click(screen.getByText("确认 Pull"));
+  fireEvent.click(screen.getByText("拉取"));
+  fireEvent.click(screen.getByText("预览拉取"));
+  fireEvent.click(screen.getByText("确认拉取"));
   await screen.findByText(/结果未知/);
   expect(screen.queryByText("重试失败项")).toBeNull();
   expect(execute).toHaveBeenCalledOnce();
@@ -294,7 +299,7 @@ it("同仓库批量操作期间，其他入口不能重复提交写入，结束�
   }
 });
 
-it("确认 Pull 后预检发现上游变化，不拉取未确认的目标", async () => {
+it("确认拉取 后预检发现上游变化，不拉取未确认的目标", async () => {
   let upstream = "origin/main";
   const execute = vi.fn();
   const query = () => ({
@@ -319,8 +324,9 @@ it("确认 Pull 后预检发现上游变化，不拉取未确认的目标", asyn
   render(<GitBatch paths={["repo"]} query={query} busy={() => false} />);
   fireEvent.click(screen.getByText("批量操作"));
   fireEvent.click(await screen.findByLabelText("repo"));
-  fireEvent.click(screen.getByText("Pull"));
-  fireEvent.click(screen.getByText("确认 Pull"));
+  fireEvent.click(screen.getByText("拉取"));
+  fireEvent.click(screen.getByText("预览拉取"));
+  fireEvent.click(screen.getByText("确认拉取"));
   await screen.findByText(/目标已变化/);
   expect(execute).not.toHaveBeenCalled();
   expect(screen.queryByText("重试失败项")).toBeNull();

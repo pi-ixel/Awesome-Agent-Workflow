@@ -1,4 +1,11 @@
-import {ConfirmationDialog} from "../../../shared/ui/ConfirmationDialog.tsx";
+import {GitOutput} from "./GitOutput.tsx";
+import {reviewModel} from "../review/review.ts";
+import {GitReviewDiff} from "./GitReviewDiff.tsx";
+import {PruneChoice,PushTarget,PushSummary} from "./RemoteFields.tsx";
+import {GitDialogHeader,GitConfirmationDialog,GitField,GitFooter,RepositoryHeading} from "./GitDialog.tsx";
+
+import {CloudIcon} from "../../../shared/ui/icons.tsx";
+
 import {MergeEditor,type Draft} from "./MergeEditor.tsx";
 import { branchRef } from "./useBranches.ts";
 import { fileStats, type FileStat } from "../review/historyPresentation.ts";
@@ -50,6 +57,25 @@ import { describeUnknownError } from "../../../shared/errors.ts";
 import { BranchList } from "./GitEntry.tsx";
 import type { GitReviewReveal } from "./reviewNavigation.ts";
 
+const integrateNames={merge:"合并",rebase:"变基","cherry-pick":"拣选",revert:"撤销提交"} as const;
+function confirmationTitle(a:GitAction){
+ switch(a.kind){
+ case "integrate":return "确认"+integrateNames[a.mode];
+ case "reset":return "确认回退";
+ case "switch":return "确认切换分支";
+ case "delete":return "确认删除本地分支";
+ case "push":return "确认带租约强推";
+ case "pull":return "确认仅快进拉取";
+ case "resume":return a.step==="abort"?"确认中止操作":"确认跳过提交";
+ case "fromCommit":return "确认检出提交";
+ case "fileChange":return "确认撤销修改";
+ case "removeRemote":return "确认移除远程仓库";
+ case "remoteAddress":return "确认移除地址";
+ default:return "确认 Git 操作";
+ }
+}
+const resetNames={soft:"保留暂存",mixed:"取消暂存",hard:"丢弃修改"} as const;
+const branchNames={switch:"切换",merge:"合并",rebase:"变基",rename:"重命名",delete:"删除",upstream:"设置上游",create:"新建分支",compare:"比较分支",worktree:"创建工作树"} as const;
 const labels = {
   reset: "回退",
   stash: "临时保存",
@@ -193,6 +219,8 @@ export function GitActions({
   stashTab,
   workspace,
   section,
+  navigation,
+  contextBar,
   navigate,
   directories,
 }: {
@@ -211,9 +239,11 @@ export function GitActions({
   stashTab?: boolean;
   workspace?: WorkspaceView;
   section?: string;
+  navigation?: ReactNode;
+  contextBar?: ReactNode;
   onTreeCreated?:()=>void;
   openTree?:(path:string)=>void;
-  navigate?: (tab: "changes" | "remote" | "branches") => void;
+  navigate?: (tab: "changes" | "remote" | "branches" | "trees" | "stash") => void;
   directories?: GitDirectories;
   command?: HistoryCommand;
   consumed?: (cmd: undefined) => void;
@@ -392,8 +422,6 @@ export function GitActions({
   const [readingRemotes, setReadingRemotes] = useState(false);
 
   const [prune,setPrune]=useState(false)
-  const directFetch=useRef(false)
-  const [chooseRemote,setChooseRemote]=useState(false)
   const [confirm, setConfirm] = useState<GitAction>();
   const alive = useRef(true);
   useEffect(() => {
@@ -439,10 +467,8 @@ export function GitActions({
     setForce(false);
   }
   const start = useCallback(
-    (next?: GitOperation, clean=false) => {
-      directFetch.current=next==="fetch"&&!limited
-      setChooseRemote(false)
-      setPrune(clean)
+    (next?: GitOperation) => {
+      setPrune(false)
       setRemoteList(undefined)
       reset();
       setRetryFetch(undefined);
@@ -474,7 +500,7 @@ export function GitActions({
           : data.upstream?.split("/").slice(1).join("/") || data.branch,
       );
     },
-    [data.branch, data.upstream, navigate, section,limited],
+    [data.branch, data.upstream, navigate, section],
   );
   const compareBranch = useEffectEvent((target: string) => {
     void run({ kind: "compare", branch: target });
@@ -491,6 +517,7 @@ export function GitActions({
         command.mode === "worktree"
       ) {
         start("branch");
+        fromCommit(command);
         if (command.mode === "detach")
           setConfirm({
             kind: "fromCommit",
@@ -499,9 +526,10 @@ export function GitActions({
             name: "",
             root: "",
           });
-        else fromCommit(command);
+
       } else {
         start("branch");
+        fromCommit(command);
         setConfirm({
           kind: "integrate",
           mode: command.mode,
@@ -538,14 +566,6 @@ export function GitActions({
       }
     }
   }, [request, visible, pending, start, command, consumed]);
-  // 仅用户发出的获取命令可发起一次写操作。后台刷新远程列表不能再次触发。
-  const onRemoteRead=useEffectEvent((names:string[])=>{
-    if(op!=="fetch"||!directFetch.current)return
-    directFetch.current=false
-    const only=names[0]
-    if(names.length===1&&only)void run({kind:"fetch",remote:only,prune})
-    else setChooseRemote(true)
-  })
   useEffect(() => {
     if (
       !execute ||
@@ -568,11 +588,9 @@ export function GitActions({
             names: list,
             partial: result.partialRemotes,
           });
-          onRemoteRead(list);
           setRemote((r) => (list.includes(r) ? r : list[0] || "origin"));
         },
         (e) => {
-          if (active) setChooseRemote(true);
           if (active)
             setRemoteList({
               op,
@@ -755,7 +773,6 @@ export function GitActions({
             }
           : undefined,
       );
-      if(action.kind==="fetch")setChooseRemote(true);
       if (retryable) setRetryFetch(action);
       setBlocked(
         action.kind === "switch" &&
@@ -772,11 +789,12 @@ export function GitActions({
     a: GitAction,
     danger = false,
     disabled = false,
+    primary = false,
   ) {
     return (
       <ActionButton
-        size="compact"
-        tone={danger ? "danger" : "secondary"}
+        size={primary?"dialog":"compact"}
+        tone={danger ? "danger" : primary?"primary":"secondary"}
         disabled={pending || disabled}
         onClick={() =>
           (danger || (ssh && a.kind === "switch")) && a.kind !== "delete"
@@ -788,12 +806,14 @@ export function GitActions({
       </ActionButton>
     );
   }
+  function submitAction(title:string,a:GitAction,danger=false,disabled=false){
+    return <GitFooter cancel={()=>start()}>{action(title,a,danger,disabled,true)}</GitFooter>
+  }
   const source = intent?.source ?? chosenSource;
   const selectedRef = source ? (source === "remote" ? "refs/remotes/" : "refs/heads/") + branch : branch;
   const input = (title: string, value: string, set: (v: string) => void) => (
-    <label className="grid gap-1.5 min-w-0 flex-1 text-ui-sm">
-      {title}
-      <input
+    <GitField label={title}>
+      <input aria-label={title}
         className={dialogInputClass}
         value={value}
         onChange={(e) => {
@@ -801,7 +821,7 @@ export function GitActions({
           set(e.target.value);
         }}
       />
-    </label>
+    </GitField>
   );
   const ops: GitOperation[] = limited
     ? ["fetch", "pull", "push", "branch"]
@@ -837,38 +857,30 @@ export function GitActions({
   ) : (
     <span className="text-ink-mute">未配置远程仓库</span>
   );
-  const remoteSelect = (
-    <div className="flex flex-wrap items-center gap-2">
-      <span>远程</span>
-      {remotes.length ? (
-        <Listbox
-          label="远程仓库"
-          value={remote}
-          options={remotes.map((r) => ({ value: r, label: r }))}
-          onChange={(v) => {
-            reset();
-            setRemote(v);
-          }}
-        />
-      ) : (
-        remoteStatus
-      )}
-      <ActionButton size="compact" tone="ghost" onClick={() => start("remote")}>
-        管理远程
-      </ActionButton>
-    </div>
-  );
+
+  const remoteSelect = <GitField label="远程仓库">
+    <div className="min-w-0 flex-1">{remotes.length ? (
+      <Listbox label="远程仓库" fullWidth className="min-h-[34px] text-ui-base" triggerLabel={<span className="flex items-center gap-2"><CloudIcon className="ui-icon-14 shrink-0"/><span className="truncate">{remote}</span></span>}
+        value={remote} options={remotes.map(r=>({value:r,label:r}))}
+        onChange={v=>{
+          reset();
+          setRemote(v);
+          if(op==="push") setBranch(data.upstream?.startsWith(v+"/") ? data.upstream.slice(v.length+1) : data.branch);
+        }}/>
+    ):remoteStatus}</div>
+    <ActionButton size="compact" tone="ghost" onClick={()=>start("remote")}>管理远程</ActionButton>
+  </GitField>;
   let body: ReactNode;
 
   if (confirm)
     body = (
       <>
-        <p className="text-danger-ink">确认执行此操作？</p>
-        <div className="break-all">
+
+        <div className="break-all rounded-control bg-surface-subtle p-3">
           {confirm.kind === "fileChange" ? (
             <>
               <span>撤销 {confirm.path} 的未暂存修改？已暂存内容保留。</span>
-              <pre className="max-h-64 overflow-auto">{preview?.text}</pre>
+              <GitOutput query={query} text={preview?.text??""}/>
             </>
           ) : confirm.kind === "fromCommit" ? (
             "将检出 " +
@@ -882,15 +894,16 @@ export function GitActions({
             "地址 " +
             confirm.url
           ) : confirm.kind === "integrate" ? (
-            data.branch + " · " + confirm.mode + " " + confirm.target
+            confirm.mode==="merge" ? "将 "+confirm.target+" 合并到 "+data.branch :
+            confirm.mode==="rebase" ? "将 "+data.branch+" 变基到 "+confirm.target :
+            integrateNames[confirm.mode]+" "+confirm.target+" · 当前分支 "+data.branch
           ) : confirm.kind === "reset" ? (
-            confirm.mode +
-            " 回退至 " +
+            resetNames[confirm.mode] + " (" + confirm.mode + ") 回退至 " +
             confirm.target +
             (confirm.mode === "hard"
               ? confirm.backup
-                ? " 创建备份后覆盖工作区"
-                : " 不备份，工作区修改将丢失"
+                ? "。将创建备份分支、临时保存修改，再覆盖暂存区和工作区。"
+                : "。不创建备份，未保存的修改将丢失。"
               : "")
           ) : confirm.kind === "resume" ? (
             confirm.step === "abort" ? (
@@ -901,9 +914,11 @@ export function GitActions({
           ) : confirm.kind === "push" ? (
             `带租约强推到 ${confirm.remote}/${confirm.branch}，覆盖预览时的远程历史 ${preview?.remoteOid || "新分支"}`
           ) : confirm.kind === "delete" ? (
-            "删除本地分支 " + confirm.branch
+            "删除本地分支 " + confirm.branch+"，远程分支不受影响。"
           ) : confirm.kind === "removeRemote" ? (
             "删除远程配置 " + confirm.remote
+          ) : confirm.kind === "pull" ? (
+            "将 "+confirm.remote+"/"+confirm.branch+" 仅快进拉取到 "+data.branch
           ) : confirm.kind === "switch" ? (
             "切换远程工作区至 " + confirm.branch
           ) : (
@@ -911,26 +926,11 @@ export function GitActions({
           )}
         </div>
         {["delete", "reset", "push"].includes(confirm.kind) && preview && (
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">
-            {preview.text}
-          </pre>
+          <GitOutput query={query} text={preview.text??""}/>
         )}
-        <div className="flex gap-2">
-          <ActionButton
-            size="compact"
-            tone="secondary"
-            onClick={() => setConfirm(undefined)}
-          >
-            返回
-          </ActionButton>
-          <ActionButton
-            size="compact"
-            tone="danger"
-            onClick={() => void run(confirm)}
-          >
-            确认执行
-          </ActionButton>
-        </div>
+        <GitFooter cancel={()=>origin ? start() : setConfirm(undefined)} cancelLabel="返回">
+          <ActionButton size="dialog" tone="danger" onClick={()=>void run(confirm)}>确认执行</ActionButton>
+        </GitFooter>
       </>
     );
   else if (limited)
@@ -938,7 +938,7 @@ export function GitActions({
       op === "branch" ? (
         <>
           {input("目标分支", branch, setBranch)}
-          {action(
+          {submitAction(
             "切换",
             { kind: "switch", branch, source, carry: "safe" },
             true,
@@ -949,9 +949,9 @@ export function GitActions({
         <>
           {input("远程名称", remote, setRemote)}
           {op==="push"&&input("目标分支",branch,setBranch)}
-          {op==="pull"&&<span>{branch}</span>}
+          {op==="pull"&&<GitField label="来源分支"><span className="break-all">{branch}</span></GitField>}
           {op === "pull" ? (
-            action(
+            submitAction(
               "仅快进拉取",
               { kind: "pull", remote, branch, strategy: "ff-only" },
               true,
@@ -963,8 +963,8 @@ export function GitActions({
                 <p>
                   {remote}/{branch}
                 </p>
-                <pre className="overflow-auto">{preview.text}</pre>
-                {action("确认推送", {
+                <GitOutput query={query} text={preview.text??""}/>
+                {submitAction("确认推送", {
                   kind: "push",
                   remote,
                   branch,
@@ -973,7 +973,7 @@ export function GitActions({
                 })}
               </>
             ) : (
-              action(
+              submitAction(
                 "预览推送",
                 { kind: "previewPush", remote, branch },
                 false,
@@ -981,8 +981,8 @@ export function GitActions({
               )
             )
           ) : (
-            action(
-              "执行 Fetch",
+            submitAction(
+              "获取远程更新",
               { kind: "fetch", remote, prune: false },
               false,
               !remote,
@@ -1000,21 +1000,11 @@ export function GitActions({
     body = (
       <>
         {input("目标提交", target, setTarget)}
-        <div className="flex gap-2">
-          {(["soft", "mixed", "hard"] as const).map((v) => (
-            <ActionButton
-              size="compact"
-              key={v}
-              tone={mode === v ? "primary" : "secondary"}
-              onClick={() => {
-                reset();
-                setMode(v);
-              }}
-            >
-              {v}
-            </ActionButton>
-          ))}
-        </div>
+        <GitField label="回退方式">
+          <Listbox fullWidth className="min-h-[34px] text-ui-base" label="回退方式" value={mode}
+            options={Object.entries(resetNames).map(([value,name])=>({value,label:name+" ("+value+")"}))}
+            onChange={v=>{reset();setMode(v as typeof mode)}}/>
+        </GitField>
         <p>
           {
             {
@@ -1026,7 +1016,7 @@ export function GitActions({
         </p>
         {mode === "hard" && (
           <Checkbox
-            label="创建备份分支并临时保存修改"
+            appearance="square" label="创建备份分支并临时保存修改"
             checked={backup}
             onChange={(v) => {
               reset();
@@ -1034,13 +1024,8 @@ export function GitActions({
             }}
           />
         )}
-        {action("预览回退", { ...cmd, token: "" }, false, !target.trim())}
-        {preview && (
-          <>
-            <pre className="overflow-auto">{preview.text}</pre>
-            {action("执行回退", { ...cmd, token: preview.token }, true)}
-          </>
-        )}
+        {preview&&<GitOutput query={query} text={preview.text??""}/>}
+        {preview?<GitFooter back cancel={reset}>{action("执行回退",{...cmd, token:preview.token},true,false,true)}</GitFooter>:submitAction("预览回退",{...cmd,token:""},false,!target.trim())}
       </>
     );
   } else if (op === "stash") {
@@ -1061,19 +1046,14 @@ export function GitActions({
     body = (
       <>
         <p>
-          {operation} · 剩余 {conflicts.length} 个冲突文件
+          {({merge:"合并",rebase:"变基","cherry-pick":"拣选",revert:"撤销提交"} as Record<string,string>)[operation]??operation} · 剩余 {conflicts.length} 个冲突文件
         </p>
-        <div className="flex gap-2">
-          {action(
-            "继续",
-            { kind: "resume", operation, step: "continue" },
-            false,
-            !!conflicts.length,
-          )}
+        <GitFooter cancel={()=>start()}>
           {operation !== "merge" &&
-            action("跳过", { kind: "resume", operation, step: "skip" }, true)}
-          {action("中止", { kind: "resume", operation, step: "abort" }, true)}
-        </div>
+            action("跳过", { kind: "resume", operation, step: "skip" }, true,false,true)}
+          {action("中止", { kind: "resume", operation, step: "abort" }, true,false,true)}
+          {action("继续",{kind:"resume",operation,step:"continue"},false,!!conflicts.length,true)}
+        </GitFooter>
       </>
     );
   } else if (op === "conflicts") {
@@ -1088,7 +1068,7 @@ export function GitActions({
     <span className="min-w-0 flex-1 truncate text-ok-ink">{path}</span>
     <ActionButton size="compact" tone="ghost" onClick={()=>setViewResult(r.content)}>查看结果</ActionButton>
     <ActionButton size="compact" tone="secondary" disabled={!r.token} onClick={()=>void run({kind:"unresolve",path,token:r.token})}>撤销解决</ActionButton></div>)}
-    {viewResult!==undefined&&<ModalShell label="查看结果" size="preview" onDismiss={()=>setViewResult(undefined)}><ActionButton size="compact" tone="ghost" onClick={()=>setViewResult(undefined)}>返回文件列表</ActionButton><pre className="overflow-auto p-3">{viewResult}</pre></ModalShell>}
+    {viewResult!==undefined&&<ModalShell label="查看结果" size="preview" onDismiss={()=>setViewResult(undefined)}><div className="p-3"><GitDialogHeader title="查看结果" close={()=>setViewResult(undefined)}><ActionButton size="compact" tone="ghost" onClick={()=>setViewResult(undefined)}>返回文件列表</ActionButton></GitDialogHeader></div><pre className="overflow-auto p-3">{viewResult}</pre></ModalShell>}
     {pages>1&&<div className="sticky top-0 flex items-center gap-2 bg-surface">
     <ActionButton tone="ghost" size="compact" disabled={!page} onClick={()=>setFilePage(page-1)}>上一页</ActionButton>
     {page+1} / {pages}
@@ -1100,10 +1080,10 @@ export function GitActions({
     <ActionButton size="compact" tone="secondary" onClick={()=>choose(c.path)}>手动合并</ActionButton></div>)}
     {!remaining.length&&<ActionButton size="compact" disabled={!!conflicts.length} tone="primary" onClick={()=>start(data.operation?"resume":undefined)}>接受并完成</ActionButton>}
     </div>:error&&!merge?<div><p className="break-all">{file} · 如遇二进制、删除、重命名或超限冲突，请在仓库中处理后刷新。</p>
-    <ActionButton tone="secondary" size="compact" onClick={()=>{back();void query.refresh().catch(e=>fail(describeUnknownError(e)))}}>外部处理后刷新</ActionButton><ActionButton size="compact" tone="secondary" onClick={()=>{fail("");retry(v=>v+1)}}>重新读取</ActionButton><ActionButton size="compact" tone="ghost" onClick={back}>文件列表</ActionButton></div>:merge&&merge.path===file?whole?<ConfirmationDialog label="确认替换文件" title="替换整个文件？" confirmLabel="确认替换" confirmDisabled={pending} cancelDisabled={pending} onCancel={back} onConfirm={()=>void run({kind:"resolve",path:file,token:merge.token,content:merge[whole]})}>
+    <ActionButton tone="secondary" size="compact" onClick={()=>{back();void query.refresh().catch(e=>fail(describeUnknownError(e)))}}>外部处理后刷新</ActionButton><ActionButton size="compact" tone="secondary" onClick={()=>{fail("");retry(v=>v+1)}}>重新读取</ActionButton><ActionButton size="compact" tone="ghost" onClick={back}>文件列表</ActionButton></div>:merge&&merge.path===file?whole?<GitConfirmationDialog label="确认替换文件" title="替换整个文件？" confirmLabel="确认替换" confirmDisabled={pending} cancelDisabled={pending} onCancel={back} onConfirm={()=>void run({kind:"resolve",path:file,token:merge.token,content:merge[whole]})}>
     {file} 将保留{whole==="left"?"当前":"传入"}版本，舍弃{whole==="left"?"传入":"当前"}版本及文件中的手动修改。{error}
-    </ConfirmationDialog>:<MergeEditor key={id} id={id} drafts={drafts} src={merge} pending={pending} assist={assist} Suggestion={Suggest} branch={data.branch} rebase={data.operation==="rebase"} back={back} apply={content=>void run({kind:"resolve",path:file,token:merge.token,content})}/>:<p>正在读取冲突文件…</p>
-  } else if (op === "init") body = action("初始化 Git 仓库", { kind: "init" });
+    </GitConfirmationDialog>:<MergeEditor key={id} id={id} drafts={drafts} src={merge} pending={pending} assist={assist} Suggestion={Suggest} branch={data.branch} rebase={data.operation==="rebase"} back={back} apply={content=>void run({kind:"resolve",path:file,token:merge.token,content})}/>:<p>正在读取冲突文件…</p>
+  } else if (op === "init") body = submitAction("初始化 Git 仓库", { kind: "init" });
   else if (embedded) {
     const signature = JSON.stringify([
       review.preview?.token,
@@ -1192,6 +1172,8 @@ export function GitActions({
         }
         if (rows.length) selectable.set(paths[n]!, rows);
       });
+    const blocks = new Map<number,number>();
+    for(const [header,keys] of hunks)if(keys.length)blocks.set(keys[0]!,header);
     const allowed = new Set(indices);
     const eligible = (k: number) => allowed.has(k);
     const toggle = (keys: number[], v: boolean) => {
@@ -1341,37 +1323,20 @@ export function GitActions({
             </ActionButton>
           </div>
         )}
-        {patch
-          .slice(patchPage * pageSize, (patchPage + 1) * pageSize)
-          .map((l, index) => {
-            const k = index + patchPage * pageSize;
-            const hunk = hunks.get(k);
-            const keys = hunk ?? [k];
-            const label = <span className="whitespace-pre font-mono">{l}</span>;
-            return (
-              <div
-                key={k}
-                className={
-                  eligible(k)
-                    ? l.startsWith("+")
-                      ? "text-success-ink"
-                      : "text-danger-ink"
-                    : "text-ink-mute"
-                }
-              >
-                {hunk || eligible(k) ? (
-                  <Checkbox
-                    disabled={pending}
-                    label={label}
-                    checked={!lines || keys.every((j) => lines.has(j))}
-                    onChange={(v) => toggle(keys, v)}
-                  />
-                ) : (
-                  label
-                )}
-              </div>
-            );
-          })}
+        {starts.map((start,n)=>{
+          const from=Math.max(start,patchPage*pageSize);
+          const to=Math.min(starts[n+1]??patch.length,(patchPage+1)*pageSize);
+          if(from>=to)return null;
+          const model=reviewModel({patch:patch.slice(start,starts[n+1]).join("\n"),notice:null});
+          model.rows=model.rows.slice(from-start,to-start);
+          return <section key={from}><div className="truncate py-1">{paths[n]}</div>
+          <GitReviewDiff responsive model={model} renderSelection={(i,chunk)=>{
+            const k=from+i;
+            const header=blocks.get(k);
+            const keys=chunk?(header===undefined?undefined:hunks.get(header)):eligible(k)?[k]:undefined;
+            return keys?.length?<Checkbox appearance="tree" disabled={pending} label="" accessibleName={chunk?"选择变更块 "+header:"选择行 "+k} checked={!lines||keys.every(j=>lines.has(j))} onChange={v=>toggle(keys,v)}/>:null;
+          }}/></section>
+        })}
       </div>
     );
     body = (
@@ -1421,33 +1386,29 @@ export function GitActions({
     };
     body = (
       <>
-        {remoteSelect}
-        {input("目标分支", branch, setBranch)}
-        {!preview ? (
-          action(
-            "预览推送",
-            { kind: "previewPush", remote, branch },
-            false,
-            !remotes.length,
-          )
-        ) : (
+        {!preview ? <>
+          {remoteSelect}
+          <PushTarget key={remote} query={query} remote={remote} value={branch} change={v=>{reset();setBranch(v)}} disabled={!remotes.includes(remote)}/>
+          <p className="text-ink-mute">先检查待推送的提交和变更文件。</p>
+          <GitFooter cancel={()=>start()}>
+            <ActionButton size="dialog" tone="primary" disabled={!remotes.includes(remote)||!branch.trim()} onClick={()=>void run({kind:"previewPush",remote,branch})}>预览推送</ActionButton>
+          </GitFooter>
+        </> : (
           <>
-            <p>
-              {preview.head} → {remote}/{branch}{" "}
+            <p className="break-all">
+              推送到 {remote}/{branch} · {preview.head}{" "}
               {!preview.remoteOid && "· 创建远程分支"}
               {preview.setUpstream && " · 设置上游"}
             </p>
-            <pre className="max-h-60 overflow-auto">
-              {preview.text || "没有待推送的提交"}
-            </pre>
+            <strong>待推送的提交</strong><PushSummary text={preview.text||""}/>
             <Disclosure summary="更多选项">
               <Checkbox
-                label="带租约强推"
+                appearance="square" label="带租约强推"
                 checked={force}
                 onChange={setForce}
               />
             </Disclosure>
-            {action(force ? "强制推送…" : "推送", push, force)}
+            <GitFooter back cancel={reset}><ActionButton size="dialog" tone="primary" onClick={()=>force?setConfirm(push):void run(push)}>{force?"强制推送…":"确认推送"}</ActionButton></GitFooter>
           </>
         )}
       </>
@@ -1457,7 +1418,11 @@ export function GitActions({
     select={remoteSelect} current={data.branch} upstream={data.upstream}
     cancel={()=>start()} submit={a=>void run(a)}/>
   else if(op==="fetch")body=<>{remoteSelect}
-    {action(prune?"获取并清理失效引用":"获取远程更新",{kind:"fetch",remote,prune},false,!remotes.includes(remote))}
+    <p className="text-ink-mute">更新远程分支信息，当前分支和工作区文件保持不变。</p>
+    <PruneChoice checked={prune} onChange={v=>{reset();setRetryFetch(undefined);setPrune(v)}}/>
+    <GitFooter cancel={()=>start()}>
+      <ActionButton size="dialog" tone="primary" disabled={!remotes.includes(remote)} onClick={()=>void run({kind:"fetch",remote,prune})}>获取远程更新</ActionButton>
+    </GitFooter>
   </>
   else if (op === "remote")
     body = execute && (
@@ -1485,7 +1450,7 @@ export function GitActions({
         <p className="break-all">{fileTask.file}</p>
         {(mode === "branch" || mode === "commit") &&
           input(mode === "branch" ? "分支名称" : "完整提交哈希", name, setName)}
-        {action(
+        {submitAction(
           mode === "discard"
             ? "预览撤销"
             : mode === "head"
@@ -1512,15 +1477,13 @@ export function GitActions({
     const label = origin.mode === "tag" ? "创建标签" : "新建分支";
     body = (
       <>
-        <p className="break-all">
-          {label} · {origin.target}
-        </p>
+        <GitField label="起始提交"><span className="break-all">{origin.target}</span></GitField>
         {input(
           origin.mode === "tag" ? "标签名称" : "新分支名称",
           name,
           setName,
         )}
-        {action(
+        {submitAction(
           label,
           {
             kind: "fromCommit",
@@ -1545,15 +1508,7 @@ export function GitActions({
     );
   } else if (op === "branch" && intent && intent.mode !== "worktree" && intent.mode !== "compare") {
     const { mode } = intent;
-    const title = {
-      switch: "切换",
-      merge: "合并",
-      rebase: "变基",
-      rename: "重命名",
-      delete: "删除",
-      upstream: "设置上游",
-      create: "新建分支",
-    }[mode];
+    const title=branchNames[mode];
     const operation: GitAction =
       mode === "switch"
         ? { kind: "switch", branch, source, carry: "safe" }
@@ -1571,15 +1526,12 @@ export function GitActions({
     );
     body = (
       <>
-        <p className="break-all">
-          {title}
-          {branch ? " · " + branch : ""}
-        </p>
+        {branch&&mode!=="create"&&<GitField label={mode==="merge"?"来源分支":mode==="rebase"?"变基起点":mode==="switch"?"目标分支":"分支名称"}><span className="break-all">{branch}</span></GitField>}
         {mode === "create" && <BranchStart query={query} value={target} current={data.branch} change={setTarget} />}
         {mode === "upstream" ? (
           <BranchStart query={query} value={name} current={data.branch} change={setName} upstream />
         ) : requiresName && input("新分支名称", name, setName)}
-        {action(
+        {submitAction(
           title,
           operation,
           ["delete", "rebase", "merge"].includes(mode),
@@ -1655,7 +1607,11 @@ export function GitActions({
     );
   const treeDialog = op === "branch" &&
     (origin?.mode === "worktree" || intent?.mode === "worktree");
-  const comparing = op === "branch" && intent?.mode === "compare";
+
+  const dialogTitle=confirm?confirmationTitle(confirm):op==="push"&&preview&&!confirm?"推送预览":op==="branch"&&intent?branchNames[intent.mode]:
+    op==="branch"&&origin?(origin.mode==="tag"?"创建标签":"新建分支"):
+    op==="branch"&&fileTask?.fileAction?(fileTask.fileAction==="discard"?"撤销文件修改":"比较文件"):
+    op?labels[op]:"";
   const content = op && (
     <div
       className={
@@ -1667,10 +1623,7 @@ export function GitActions({
       }
     >
       {!embedded && ((op !== "remote" && op !== "stash") || activeOp) && (
-        <div className="flex items-center gap-2">
-          <b className="min-w-0 flex-1 truncate text-ui-lg font-semibold">
-            {comparing ? "比较分支" : (op === "pull" ? "拉取到 " : labels[op] + " · ") + (data.branch || project)}
-          </b>
+        <GitDialogHeader title={dialogTitle} close={activeOp?()=>start():undefined} pending={pending}>
           {op === "commit" && (
             <ActionButton
               size="compact"
@@ -1681,18 +1634,9 @@ export function GitActions({
               {expanded ? "还原" : "放大"}
             </ActionButton>
           )}
-          {activeOp && (
-            <ActionButton
-              size="compact"
-              tone="ghost"
-              disabled={pending}
-              onClick={() => start()}
-            >
-              关闭
-            </ActionButton>
-          )}
-        </div>
+        </GitDialogHeader>
       )}
+      {!embedded && (op==="pull"||op==="push"||op==="fetch"||op==="reset"||op==="branch"||op==="resume") && <RepositoryHeading project={project} branch={data.branch}/>}
       <fieldset disabled={pending} className={op==="conflicts"?"flex min-h-0 min-w-0 flex-1 flex-col gap-2":embedded ? "min-w-0 space-y-2" : "min-w-0 space-y-4"}>
         {body}
       </fieldset>
@@ -1759,7 +1703,7 @@ export function GitActions({
         </div>
       )}
       {op === "branch" && comparison && <BranchComparison files={comparison.files} />}
-      {op !== "remote" && info && <pre className="overflow-auto">{info}</pre>}
+      {op !== "remote" && info && <GitOutput query={query} text={info??""}/>}
       {op !== "remote" && op !== "stash" && error && (
         <p
           className="whitespace-pre-wrap break-all text-danger-ink"
@@ -1784,11 +1728,14 @@ export function GitActions({
     <>
       <div
         ref={toolbar.ref}
-        className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-1"
+        className={section ? "flex shrink-0 items-center gap-2 border-b border-line px-2 [&>[role=group]]:shrink-0 @max-[450px]:gap-1 @max-[450px]:px-1 @max-[450px]:[&>[role=group]]:gap-0" : "flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-1"}
       >
+        {navigation}
+        {navigation && <span className="h-4 w-px shrink-0 bg-line" />}
         {section ? (
           <GitToolbar
             key={section}
+            navigate={navigate}
             directories={directories}
             project={project}
             data={data}
@@ -1797,7 +1744,6 @@ export function GitActions({
             pending={pending}
             drawer={workspace ? drawer : undefined}
             toggle={() => toggle(!drawer)}
-            prune={()=>start("fetch",true)}
             start={(next, action) => {
               start(next);
               if (action) {
@@ -1849,28 +1795,28 @@ export function GitActions({
           </>
         )}
       </div>
+      {contextBar}
       {visible && embedded && zoomed ? (
         <ModalShell
           label="放大提交工作区"
           size="preview"
           onDismiss={() => zoom(false)}
         >
-          <div className="flex shrink-0 items-center gap-2 border-b border-line p-2">
-            <b className="min-w-0 flex-1 truncate">变更 · {data.branch}</b>
+          <div className="shrink-0 border-b border-line p-2">
+            <GitDialogHeader title={"变更 · "+data.branch} close={()=>zoom(false)}>
             <ActionButton
               size="compact"
               tone="secondary"
               onClick={() => zoom(false)}
             >
               还原
-            </ActionButton>
+            </ActionButton></GitDialogHeader>
           </div>
           {filesPanel}
         </ModalShell>
       ) : (
         filesPanel
       )}
-      {op==="fetch"&&!limited&&!chooseRemote&&<p role="status" className="px-3 py-1 text-ui-sm text-ink-mute">{pending?"正在获取远程更新…":"正在读取远程仓库…"}</p>}
       {treeDialog && visible ? (
         <WorktreeDialog
           active={query}
@@ -1884,14 +1830,14 @@ export function GitActions({
         />
       ) : inline
         ? content
-        : visible && op && (op!=="fetch"||limited||chooseRemote) &&
+        : visible && op &&
           !embedded &&
           (expanded || section ? (
             <ModalShell
               size={
                 op === "commit" || op === "conflicts" ? "preview" : "dialog"
               }
-              label={comparing ? "比较分支" : labels[op]}
+              label={dialogTitle}
               onDismiss={() => {
                 if (!pending) start();
               }}

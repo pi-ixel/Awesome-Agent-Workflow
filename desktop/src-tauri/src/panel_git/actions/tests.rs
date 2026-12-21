@@ -828,7 +828,9 @@ async fn hard_reset_respects_foreign_lock_and_preserves_backup() {
         )
     };
     let preview = act(String::new()).await.unwrap();
+    assert!(preview.text.starts_with("reset-v1\0"));
     assert!(preview.text.contains("a.txt"));
+    assert!(preview.text.ends_with('\0'));
     let lock = p.join(".git/index.lock");
     fs::write(&lock, "foreign").unwrap();
     assert!(act(preview.token.clone()).await.is_err());

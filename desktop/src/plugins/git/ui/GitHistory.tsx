@@ -1,3 +1,5 @@
+import {GitOutput} from "./GitOutput.tsx";
+import {GitDialogHeader,GitFooter} from "./GitDialog.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { branchRef, useBranches } from "./useBranches.ts";
 import { blameRows } from "../repository/blame.ts";
@@ -11,13 +13,13 @@ import {
   EllipsisIcon,
   CloudIcon,
   GitBranchIcon,
+  FunnelIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
-import { BranchList } from "./GitEntry.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import type {
@@ -133,10 +135,9 @@ export function GitHistory({
         : {},
   );
   const [chosen, setHash] = useState(commit);
-  const [branches, setBranches] = useState(false);
   const sideBySide = width >= 695;
   const hash = chosen ?? (sideBySide ? page?.rows[0]?.hash : undefined);
-  const showDetail = !!hash && !hidden && !branches && (sideBySide || !patch);
+  const showDetail = !!hash && !hidden && (sideBySide || !patch);
   const [base, setBase] = useState("");
   const [request, setRequest] = useState<GitInspect | undefined>(
     commit ? { kind: "detail", hash: commit } : undefined,
@@ -146,7 +147,6 @@ export function GitHistory({
     [request, hash],
   );
   function inspect(next?: GitInspect) {
-    setBranches(false);
     hide(false);
     openPatch(undefined);
     fail("");
@@ -252,7 +252,9 @@ export function GitHistory({
   }, [query, current, hidden]);
   function showMenu(e: React.MouseEvent<HTMLElement>, value: string) {
     e.preventDefault();
-    if (value !== hash || branches || hidden) select(value);
+    if (value !== hash || hidden) select(value);
+    // 显式操作宽栏默认预览的首条提交后，窄栏也保留这次选择。
+    else if (!chosen) setHash(value);
     open(
       value,
       "提交操作",
@@ -337,7 +339,7 @@ export function GitHistory({
   // One scale for every row, including virtualized and paginated lanes.
   // Leave room for the widest resizable sidebar and the row menu.
   const available =
-    width - (sideBySide && (branches || showDetail) ? 384 : 0) - 48;
+    width - (sideBySide && showDetail ? 384 : 0) - 48;
   const step = Math.min(
     23,
     Math.max(1, available * 0.32 - 24) / Math.max(1, graphWidth - 1),
@@ -356,7 +358,6 @@ export function GitHistory({
   const count = Math.ceil(height / size) + 14;
   const closeDetail = () => {
     hide(true);
-    setBranches(false);
   };
   const back = () => {
     openPatch(undefined);
@@ -460,9 +461,8 @@ export function GitHistory({
           if (patch) {
             e.stopPropagation();
             back();
-          } else if (!sideBySide && (branches || showDetail)) {
+          } else if (!sideBySide && showDetail) {
             e.stopPropagation();
-            setBranches(false);
             hide(true);
           }
         }
@@ -496,26 +496,16 @@ export function GitHistory({
                 tone="ghost"
                 className="min-w-0 max-w-[30%] shrink!"
                 labelOverflow="truncate"
-                leadingIcon={
-                  filters.branch?.startsWith("refs/remotes/") ? (
-                    <CloudIcon className="ui-icon-14" />
-                  ) : (
-                    <GitBranchIcon className="ui-icon-14" />
-                  )
-                }
+                leadingIcon={<FunnelIcon className="ui-icon-14" />}
                 trailingIcon={<ChevronDownIcon className="ui-icon-12" />}
                 aria-label="筛选分支"
-                aria-expanded={!!branchAnchor || branches}
-                data-hint={branchLabel}
+                aria-expanded={!!branchAnchor}
+                data-hint={"历史范围："+branchLabel+"（仅筛选提交记录）"}
                 onClick={(e) =>
-                  inline
-                    ? setBranchAnchor(
-                        branchAnchor ? undefined : e.currentTarget,
-                      )
-                    : setBranches(!branches)
+                  setBranchAnchor(branchAnchor ? undefined : e.currentTarget)
                 }
               >
-                {branchLabel}
+                {filters.branch ? branchLabel : "历史范围"}
               </ActionButton>
             )}
           </>
@@ -536,7 +526,6 @@ export function GitHistory({
             onClick={() => {
               if (showDetail) closeDetail();
               else if (hash) {
-                setBranches(false);
                 back();
               } else if (page?.rows[0]) select(page.rows[0].hash);
             }}
@@ -557,10 +546,6 @@ export function GitHistory({
           value={filters.branch}
           choose={fromBranch}
           dismiss={() => setBranchAnchor(undefined)}
-          expand={() => {
-            setBranchAnchor(undefined);
-            setBranches(true);
-          }}
         />
       )}
       {criterion && (
@@ -582,7 +567,7 @@ export function GitHistory({
       <div className="relative flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           <div
-            inert={!!patch || (!sideBySide && (branches || showDetail))}
+            inert={!!patch || (!sideBySide && showDetail)}
             ref={list}
             className="@container/history h-full min-w-0 overflow-auto"
             aria-label="提交记录列表"
@@ -645,7 +630,7 @@ export function GitHistory({
                 const incoming = previous?.edges.some(
                   ([, to]) => to === node.col,
                 );
-                const active = !branches && hash === row.hash;
+                const active = hash === row.hash;
                 const refs = decorations(row.refs);
                 return (
                   <div
@@ -812,41 +797,35 @@ export function GitHistory({
             />
           )}
         </div>
-        {!sideBySide && (branches || showDetail) && (
+        {!sideBySide && showDetail && (
           <div
             className="absolute inset-0 z-20 bg-overlay-shade/20"
             onClick={() => {
-              setBranches(false);
               hide(true);
             }}
           />
         )}
-        {sideBySide && (branches || showDetail) && (
+        {sideBySide && showDetail && (
           <ColumnResizer
-            key={branches ? "branch-resizer" : "detail-resizer"}
-            label={branches ? "调整历史分支栏" : "调整历史详情栏"}
+            label="调整历史详情栏"
             rootRef={root}
-            cssVarName={
-              branches ? "--git-history-branches" : "--git-history-right"
-            }
+            cssVarName="--git-history-right"
             minPx={210}
             maxPx={380}
             defaultWidthPx={
-              branches ? 260 : Math.min(380, Math.max(236, width * 0.29))
+              Math.min(380, Math.max(236, width * 0.29))
             }
             growDirection="start"
           />
         )}
-        {(branches || showDetail) && (
+        {showDetail && (
           <aside
-            key={branches ? "branches" : hash}
-            aria-label={branches ? "历史分支导航" : "提交详情"}
+            key={hash}
+            aria-label="提交详情"
             style={
               sideBySide
                 ? {
-                    width: branches
-                      ? "var(--git-history-branches,260px)"
-                      : "var(--git-history-right,clamp(236px,29%,380px))",
+                    width: "var(--git-history-right,clamp(236px,29%,380px))",
                   }
                 : undefined
             }
@@ -857,34 +836,7 @@ export function GitHistory({
                 : "absolute inset-y-0 right-0 z-30 w-[min(95%,330px)] bg-base shadow-floating")
             }
           >
-            {branches ? (
-              <div className="p-2">
-                <div className="flex items-center">
-                  <NavigationRow
-                    onClick={() => search({ ...filters, branch: "" })}
-                  >
-                    全部分支
-                  </NavigationRow>
-                  <IconButton
-                    aria-label="关闭分支筛选"
-                    onClick={() => setBranches(false)}
-                  >
-                    <XIcon className="ui-icon-14" />
-                  </IconButton>
-                </div>
-                <BranchList
-                  query={query}
-                  revision={revision}
-                  choose={(name, source) =>
-                    search({
-                      ...filters,
-                      branch: branchRef({ name, remote: source === "remote" }),
-                    })
-                  }
-                />
-              </div>
-            ) : (
-              hash && (
+            {hash && (
                 <>
                   {current?.kind === "detail" && (
                     <HistoryFiles
@@ -926,9 +878,7 @@ export function GitHistory({
                         </NavigationRow>
                       ))}
                     {current?.kind === "compare" && (
-                      <pre className="whitespace-pre-wrap break-all">
-                        {detail}
-                      </pre>
+                      <GitOutput text={detail}/>
                     )}
                     <div className="flex flex-wrap items-center gap-1">
                       {filters.path && (
@@ -970,7 +920,6 @@ export function GitHistory({
                     </div>
                   </div>
                 </>
-              )
             )}
           </aside>
         )}
@@ -1047,9 +996,7 @@ function CommitSummary({
         </div>
       )}
       {!parsed && detail && (
-        <pre className="mt-2 whitespace-pre-wrap break-all">
-          {detail.replaceAll("\0", "\n")}
-        </pre>
+        <GitOutput text={detail}/>
       )}
     </>
   );
@@ -1062,7 +1009,6 @@ function HistoryBranches({
   value,
   choose,
   dismiss,
-  expand,
 }: {
   anchor: HTMLElement;
   query: ProjectGitQuery;
@@ -1070,12 +1016,12 @@ function HistoryBranches({
   value?: string;
   choose: (branch: string) => void;
   dismiss: () => void;
-  expand: () => void;
 }) {
   const { rows, error } = useBranches(query, revision);
   const rect = anchor.getBoundingClientRect();
   return (
     <ContextMenu
+      variant="grouped"
       label="历史分支筛选"
       trigger={anchor}
       closing={false}
@@ -1088,6 +1034,7 @@ function HistoryBranches({
       }}
       search={{
         label: "搜索分支",
+        loading: !rows && !error,
         emptyLabel: "暂无分支",
         noMatchesLabel: "没有匹配的分支",
       }}
@@ -1099,11 +1046,13 @@ function HistoryBranches({
           radio: true,
           onSelect: () => choose(""),
         },
-        { id: "nav", label: "展开分支导航", onSelect: expand },
-        { type: "separator" },
-        ...(rows ?? []).map((row) => ({
+        ...[...(rows ?? [])]
+          .sort((a,b) => Number(b.current)-Number(a.current) || Number(a.remote)-Number(b.remote))
+          .map((row) => ({
+          groupLabel: row.current ? undefined : row.remote ? "远程分支" : "本地分支",
+          searchText: row.name,
           id: branchRef(row),
-          label: row.name,
+          label: row.current ? "当前分支 · " + row.name : row.name,
           radio: true,
           selected: value === branchRef(row),
           isLabelSingleLine: true,
@@ -1136,9 +1085,9 @@ function HistoryCriterion({
   const [text, edit] = useState(value);
   const submit = () => apply(text.trim());
   return (
-    <ModalShell label={"筛选" + label} onDismiss={close}>
+    <ModalShell size="dialog" label={"筛选" + label} onDismiss={close}>
       <div
-        className="space-y-3 p-4 text-ui-sm"
+        className="space-y-4 p-5 text-ui-sm"
         onKeyDown={(e) => {
           if (
             e.key === "Enter" &&
@@ -1150,7 +1099,7 @@ function HistoryCriterion({
           }
         }}
       >
-        <h3 className="font-semibold">筛选{label}</h3>
+        <GitDialogHeader title={"筛选"+label} close={close}/>
         <PageFilterSearch
           className="w-full"
           label={label}
@@ -1158,14 +1107,7 @@ function HistoryCriterion({
           value={text}
           onChange={edit}
         />
-        <div className="flex justify-end gap-2">
-          <ActionButton tone="ghost" size="compact" onClick={close}>
-            取消
-          </ActionButton>
-          <ActionButton size="compact" tone="secondary" onClick={submit}>
-            应用
-          </ActionButton>
-        </div>
+        <GitFooter cancel={close}><ActionButton size="dialog" tone="primary" onClick={submit}>应用</ActionButton></GitFooter>
       </div>
     </ModalShell>
   );

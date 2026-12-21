@@ -306,6 +306,8 @@ it("远程临时保存预览和恢复并移除后 Hard 回退先核对并保留�
     act({ kind: "reset", mode: "hard", backup: true, target, token });
   const preview = await reset();
   expect(preview.text).toContain("second");
+  expect(preview.text.split("\0").slice(0,3)).toEqual(["reset-v1",expect.stringMatching(/^[a-f0-9]{40,64}$/),target]);
+  expect(preview.text).toMatch(/\d+\t\d+\t[^\0]+\0/);
   write("a.txt", "new");
   await expect(reset(preview.token)).rejects.toThrow();
   await reset((await reset()).token);

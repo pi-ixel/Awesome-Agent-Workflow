@@ -1,3 +1,4 @@
+import {openGitPage} from "./gitOpenPage.ts";
 import { expect, test } from "@playwright/test";
 for (const warm of [true, false])
   for (const glass of [false, true]) {
@@ -11,7 +12,7 @@ for (const warm of [true, false])
           "/tests/visual/uiScaleFixture.html?git-navigation&workspace&branch-design",
         );
         const panel = page.getByLabel("工作区示例");
-        await panel.getByRole("button", { name: "分支", exact: true }).click();
+        await openGitPage(panel,"分支");
         await panel.evaluate(
           (el, { warm, glass }) => {
             const root = document.documentElement;
@@ -79,10 +80,8 @@ for (const warm of [true, false])
         }
         await expect(rows.getByLabel(/^分支操作 /)).toHaveCount(1);
         await expect(row("fix/session-resume")).toBeVisible();
-        await panel
-          .getByRole("button", { name: "远程仓库", exact: true })
-          .click();
-        await panel.getByRole("button", { name: "分支", exact: true }).click();
+        await openGitPage(panel,"远程仓库");
+        await openGitPage(panel,"分支");
         await expect(
           panel.getByLabel("分支列表").getByLabel(/^分支操作 /),
         ).toHaveCount(1);
@@ -108,7 +107,7 @@ test("分支操作菜单靠右打开时位置稳定，比较直接展示可滚�
       zIndex: "10",
     }),
   );
-  await panel.getByRole("button", { name: "分支", exact: true }).click();
+  await openGitPage(panel,"分支");
   const trigger = panel.getByRole("button", {
     name: "分支操作 develop",
     exact: true,
