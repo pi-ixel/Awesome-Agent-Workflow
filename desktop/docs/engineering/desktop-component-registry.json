@@ -396,7 +396,7 @@
   },
   "plugins/git/ui/GitReviewDiff.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GitReviewDiff", "GitReviewDiff/cell", "GitReviewDiff/spacer","useLineControls/(returned)"]
+      "内容与专用绘制": ["GitImageDiff", "GitReviewDiff", "GitReviewDiff/cell", "GitReviewDiff/spacer","useLineControls/(returned)"]
     },
     "targets": []
   },

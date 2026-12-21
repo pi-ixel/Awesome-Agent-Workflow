@@ -1110,6 +1110,26 @@ async fn linked_branch_is_occupied() {
 }
 
 #[tokio::test]
+async fn history_image_reads_commit_and_parent_only() {
+    use crate::panel_git::history::*;
+    let tmp = repo().await;
+    let p = tmp.path();
+    let project = crate::panel_files::display_path(p);
+    for version in ["one", "two"] {
+        fs::write(p.join("icon.webp"), format!("RIFF0000WEBP{version}")).unwrap();
+        run(p, &["add", "icon.webp"]).await.unwrap();
+        run(p, &["commit", "-m", version]).await.unwrap();
+    }
+    fs::write(p.join("icon.webp"), "different").unwrap();
+    let hash = run(p, &["rev-parse", "HEAD"]).await.unwrap().trim().to_owned();
+    for (parent, version) in [(true, "one"), (false, "two")] {
+        let request = Inspect::FileImage { hash: hash.clone(), path: "icon.webp".into(), parent };
+        let actual = panel_git_inspect(project.clone(), request).await.unwrap();
+        assert_eq!(actual, crate::panel_git_runtime::image_url(format!("RIFF0000WEBP{version}").as_bytes()).unwrap());
+    }
+}
+
+#[tokio::test]
 async fn history_targets_selected_commit() {
     let tmp = repo().await;
     let dir = tmp.path();

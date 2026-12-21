@@ -324,6 +324,7 @@ export type GitHistoryPage = {
   more: boolean;
 };
 export type GitInspect =
+  | { kind: "fileImage"; hash: string; path: string; parent: boolean }
   | { kind: "filePatch"; hash: string; path: string }
   | { kind: "detail"; hash: string }
   | { kind: "blame"; path: string; hash: string }

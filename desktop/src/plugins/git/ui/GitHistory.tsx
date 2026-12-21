@@ -806,6 +806,7 @@ export function GitHistory({
               key={JSON.stringify([hash, patch])}
               hash={hash}
               path={patch}
+              file={parsed?.files.find(f => f.path === patch)}
               query={query}
               back={back}
             />

@@ -226,6 +226,42 @@ export function GitReviewDiff({
       ?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }, [location, ref, narrow]);
   const rows = model.rows;
+  // 仅折叠整段共有的空格，保留源码文本、行内偏移和相对缩进。
+  const indent = useMemo(()=>{
+    if (!hasWrap || large || needle) return 0;
+    let min=Infinity;
+    for(const row of rows){
+      if(row.kind==="meta")continue;
+      const value=row.text.slice(1);
+      const count=value.search(/[^ ]/);
+      if(count<0)continue;
+      min=Math.min(min,count);
+      if(min<8)return 0;
+    }
+    return Number.isFinite(min)?min:0;
+  },[rows,large,hasWrap,needle]);
+  const edits = useMemo(() => {
+    const ranges = new Map<number,[number, number]>();
+    if (large || needle) return ranges;
+    for(let n=0;n<rows.length;){
+      if(rows[n]?.kind!=="del"){n++;continue}
+      const start=n;
+      while(rows[n]?.kind==="del")n++;
+      const add=n;
+      while(rows[n]?.kind==="add")n++;
+      for(let k=0;k<Math.min(add-start,n-add);k++){
+        const a=rows[start+k]!.text.slice(1),b=rows[add+k]!.text.slice(1);
+        let l=0,r=0;
+        const end=Math.min(a.length,b.length);
+        while(l<end&&a[l]===b[l])l++;
+        while(r<end-l&&a[a.length-1-r]===b[b.length-1-r])r++;
+        if(l+r<2)continue;
+        if(l+r<a.length)ranges.set(start+k,[l,a.length-r]);
+        if(l+r<b.length)ranges.set(add+k,[l,b.length-r]);
+      }
+    }
+    return ranges;
+  }, [rows,large,needle]);
   const displayed: [ReactNode[], ReactNode[]] = [[], []];
   const pushPair = (old: ReactNode, next: ReactNode) => {
     displayed[0].push(old);
@@ -335,6 +371,15 @@ export function GitReviewDiff({
           );
           from = start + needle.length;
         }
+      }
+      const edit=present && index!==undefined ? edits.get(index) : undefined;
+      if(indent && present && text.length>=indent){
+        parts.push(<span key="indent" className="inline-block w-0 overflow-hidden align-bottom whitespace-pre">{text.slice(0,indent)}</span>);
+        from=indent;
+      }
+      if(edit && item){
+        parts.push(text.slice(from,edit[0]),<span key="edit" data-edit-range="" className={item.kind==="add"?"bg-ok-ink/20":"bg-danger-ink/20"}>{text.slice(edit[0],edit[1])}</span>);
+        from=edit[1];
       }
       parts.push(text.slice(from));
       return (
@@ -587,4 +632,29 @@ function useLineControls(model: ReviewModel, pick?: LinePick) {
       />
     );
   };
+}
+
+export function GitImageDiff({before, after}: {before?: string | null; after?: string | null}) {
+  const [zoom, setZoom] = useState(0);
+  const [failed, setFailed] = useState(new Set<string>());
+  const both = before != null && after != null;
+  return <div className="text-ui-sm">
+    <div className="flex h-9 items-center justify-end gap-1 border-b border-line px-2">
+      {[0,1,2].map(scale => <ActionButton key={scale} tone={zoom===scale?"secondary":"ghost"} size="compact" aria-pressed={zoom===scale} onClick={()=>setZoom(scale)}>{scale?scale*100+"%":"适应窗口"}</ActionButton>)}
+    </div>
+    <div className={both?"grid grid-cols-2 divide-x divide-line":"grid"}>
+      {[before,after].map((src,i)=>{
+        if(src==null)return null;
+        const label=i?"修改后":"修改前";
+        return <figure key={label} className="min-w-0 p-3 text-center">
+          <figcaption className="mb-3 text-ink-mute">{both?label:i?"新增图片":"删除图片"}</figcaption>
+          <div className="flex min-h-56 max-h-96 overflow-auto rounded-control border border-line bg-surface-subtle">
+            {/^data:image\/(png|gif|jpeg|webp);base64,/.test(src)&&!failed.has(src)?
+              <div className={zoom?"m-auto shrink-0":"m-auto min-w-0"} style={{zoom:zoom||1}}><img alt={label} src={src} className={zoom?"max-w-none":"max-h-80 max-w-full object-contain"} onError={()=>setFailed(prev=>new Set(prev).add(src))}/></div>:
+              <span className="m-auto text-ink-mute">图片不可用或超出预览限制</span>}
+          </div>
+        </figure>
+      })}
+    </div>
+  </div>
 }

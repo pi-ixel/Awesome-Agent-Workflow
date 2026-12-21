@@ -794,3 +794,19 @@ it("SSH 同名本地和远程分支分别切换，过期选择不能变成创建
   expect(git("branch", "--show-current")).toBe("修复/一");
   expect(read("a.txt")).toBe("mine\n");
 }, 30000);
+
+it("SSH 图片按提交与首父读取，忽略工作区和非图片",async()=>{
+  const {host,git,write}=setup();
+  const path="my icon.webp";
+  for(const v of ["one","two"]){
+    write(path,"RIFF0000WEBP"+v);
+    git("add",path);
+    git("commit","-m",v);
+  }
+  const hash=git("rev-parse","HEAD");
+  write(path,"different");
+  for(const parent of [true,false]){
+    expect(await host.inspect!(project,{kind:"fileImage",path,hash,parent})).toBe("data:image/webp;base64,"+btoa("RIFF0000WEBP"+(parent?"one":"two")));
+  }
+  expect(await host.inspect!(project,{kind:"fileImage",path:"a.txt",hash,parent:false})).toBe("");
+});

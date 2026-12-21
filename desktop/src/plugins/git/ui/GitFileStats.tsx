@@ -48,7 +48,7 @@ export function GitFileStats({
                   </span>
                 </span>
                 {binary ? (
-                  <span className="text-ink-mute">二进制</span>
+                  <span className="shrink-0 text-ink-mute">{open && /\.(webp|png|gif|jpe?g)$/i.test(path) ? "图片" : "二进制"}</span>
                 ) : (
                   added !== undefined &&
                   removed !== undefined && (
