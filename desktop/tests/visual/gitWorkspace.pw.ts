@@ -235,7 +235,7 @@ test("Git 页签共用一条随宽度滑动的墨色选中条，快速切换不�
       "border-bottom-color",
       warm ? "rgb(38, 38, 38)" : "rgb(212, 212, 212)",
     );
-    for (const name of ["变更", "提交历史", "分支", "搁置", "工作树", "远程"]) {
+    for (const name of ["变更", "提交历史", "分支", "临时保存", "工作树", "远程仓库"]) {
       const tab = tabs.getByRole("button", { name, exact: true });
       await tab.click();
       await expect(tab).toHaveAttribute("aria-pressed", "true");
@@ -249,7 +249,7 @@ test("Git 六页签的操作日志固定在底栏，长内容独立滚动", asyn
   await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
   const panel = page.getByLabel("工作区示例");
   const log = panel.getByText("操作日志", { exact: true });
-  for (const tab of ["分支", "提交历史", "搁置", "工作树", "远程", "变更"]) {
+  for (const tab of ["分支", "提交历史", "临时保存", "工作树", "远程仓库", "变更"]) {
     await panel.getByText(tab, { exact: true }).first().click();
     if (tab === "分支") {
       await expect(panel.getByLabel("分支操作 develop")).toBeVisible();
@@ -398,10 +398,10 @@ for (const theme of ["暖白", "暗夜"]) {
       );
       await page.getByRole("button", { name: theme, exact: true }).click();
       const panel = page.getByLabel("工作区示例");
-      for (const name of ["远程", "工作树"]) {
+      for (const name of ["远程仓库", "工作树"]) {
         await panel.getByText(name, { exact: true }).first().click();
         await expect(
-          panel.getByText(name === "远程" ? "当前跟踪" : "当前", {
+          panel.getByText(name === "远程仓库" ? "当前跟踪" : "当前", {
             exact: true,
           }),
         ).toBeVisible();
@@ -410,15 +410,15 @@ for (const theme of ["暖白", "暗夜"]) {
             el.style.width = w + "px";
           }, width);
           const first = panel
-            .getByText(name === "远程" ? "origin" : "main", { exact: true })
+            .getByText(name === "远程仓库" ? "origin" : "main", { exact: true })
             .last();
           await expect(first).toBeVisible();
-          if (name === "远程")
+          if (name === "远程仓库")
             expect(
               await first.evaluate((el) => el.scrollWidth - el.clientWidth),
             ).toBeLessThanOrEqual(1);
           const action = panel.getByLabel(
-            name === "远程" ? "origin 更多操作" : "main 更多操作",
+            name === "远程仓库" ? "origin 更多操作" : "main 更多操作",
           );
           await expect(action).toBeVisible();
           expect(
@@ -444,10 +444,10 @@ for (const theme of ["暖白", "暗夜"]) {
           await panel.screenshot({
             path: testInfo.outputPath(name + "-" + width + ".png"),
           });
-          const col = name === "远程" ? "名称" : "分支";
+          const col = name === "远程仓库" ? "名称" : "分支";
           const filter = panel.getByLabel("筛选" + col, { exact: true });
           const create = panel.getByLabel(
-            name === "远程" ? "新增远程" : "创建工作树",
+            name === "远程仓库" ? "新增远程" : "创建工作树",
             { exact: true },
           );
           const refresh = panel.getByRole("button", {
@@ -465,7 +465,7 @@ for (const theme of ["暖白", "暗夜"]) {
           }
           const before = (await filter.boundingBox())!;
           const firstTop = (await first.boundingBox())!.y;
-          for (const column of [name === "远程" ? "仓库地址" : "目录", col]) {
+          for (const column of [name === "远程仓库" ? "仓库地址" : "目录", col]) {
             const trigger = panel.getByLabel("筛选" + column, { exact: true });
             await trigger.click();
             const popover = panel.getByRole("search", {
@@ -519,7 +519,7 @@ for (const theme of ["暖白", "暗夜"]) {
           await filter.click();
           const input = panel.getByLabel("按" + col + "筛选");
           await expect(input).toBeFocused();
-          await input.fill(name === "远程" ? "orig" : "main");
+          await input.fill(name === "远程仓库" ? "orig" : "main");
           await input.press("Escape");
           await expect(filter).toBeFocused();
           const after = (await filter.boundingBox())!;
@@ -529,7 +529,7 @@ for (const theme of ["暖白", "暗夜"]) {
           expect((await first.boundingBox())!.y).toBe(firstTop);
           await panel.getByLabel("清除" + col + "筛选").click();
         }
-        if (name === "远程") {
+        if (name === "远程仓库") {
           await expect(panel.getByText("部分克隆配置")).toBeVisible();
           await panel.getByLabel("编辑 origin").click();
           await expect(

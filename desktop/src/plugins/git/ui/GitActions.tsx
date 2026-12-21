@@ -5,7 +5,7 @@ import { useReviewCommit } from "./useReviewCommit.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { GitToolbar, type GitDirectories } from "./GitToolbar.tsx";
 import { useNarrowPanel } from "./useNarrowPanel.ts";
-import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import { StashPanel } from "./StashPanel.tsx";
 import { CommitForm, type WorkspaceView } from "./GitWorkspace.tsx";
 import {RemotePanel} from "./RemotePanel.tsx";
 import { SparklesIcon } from "../../../shared/ui/icons.tsx";
@@ -46,7 +46,7 @@ import type { GitReviewReveal } from "./reviewNavigation.ts";
 
 const labels = {
   reset: "回退",
-  stash: "搁置",
+  stash: "临时保存",
   resume: "恢复操作",
   conflicts: "解决冲突",
   commit: "提交",
@@ -234,7 +234,6 @@ export function GitActions({
             ? "commit"
             : undefined));
   const embedded = !!workspace && op === "commit";
-  const [creating, create] = useState(false);
   const [overlayOpen, showOverlay] = useState(false);
   const [railOpen, showRail] = useState(true);
   const drawer = toolbar.narrow ? overlayOpen : railOpen;
@@ -243,8 +242,6 @@ export function GitActions({
   const [focusRequest, focus] = useState(0);
   const [epoch, reload] = useState(0);
   const [lastSection, remember] = useState(section);
-
-
   const [zoomed, zoom] = useState(false);
 
   const [expanded, expand] = useState(false);
@@ -357,25 +354,6 @@ export function GitActions({
   const [target, setTarget] = useState("");
   const [mode, setMode] = useState<"mixed" | "soft" | "hard">("mixed");
   const [backup, protect] = useState(true);
-  const [stashRows, loadStash] = useState<string[]>([]);
-
-  const [note, setNote] = useState("");
-  const [untracked, include] = useState(false);
-  useEffect(() => {
-    if (op !== "stash" || !query.execute) return;
-    let live = true;
-    void query.execute({ kind: "stashes" }).then(
-      (r) => {
-        if (live) loadStash(r.text.trim().split("\n").filter(Boolean));
-      },
-      (e) => {
-        if (live) fail(describeUnknownError(e));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [op, query, data, epoch]);
   const [blocked, setBlocked] = useState(false);
   const [remoteList, setRemoteList] = useState<{
     op: typeof op;
@@ -456,7 +434,6 @@ export function GitActions({
       edit(undefined);
       zoom(false);
 
-      create(false);
       setOp(
         navigate && section && (next === "commit" || next === "remote")
           ? undefined
@@ -468,7 +445,6 @@ export function GitActions({
       protect(true);
       setTarget("");
 
-      loadStash([]);
       expand(next !== "commit");
       setName("");
       setBranch(
@@ -589,8 +565,6 @@ export function GitActions({
     zoom(false);
     remember(section);
     setConfirm(undefined);
-    create(false);
-
     fail("");
     show("");
     setRetryFetch(undefined);
@@ -640,8 +614,7 @@ export function GitActions({
           ["compare", "preview", "previewPush", "remotes"].includes(
             action.kind,
           ) ||
-          ("token" in action && !action.token) ||
-          (action.kind === "stash" && action.step === "preview");
+          ("token" in action && !action.token);
         if (action.kind === "commit") {
           setMessage("");
           setGenerated(undefined);
@@ -687,8 +660,7 @@ export function GitActions({
         (action.kind === "remoteAddress" &&
           (action.step === "list" || action.step === "test")) ||
         (action.kind === "fileChange" && !action.token) ||
-        action.kind === "compare" ||
-        (action.kind === "stash" && action.step === "preview")
+        action.kind === "compare"
       ) {
         if (action.kind === "fileChange" && result.token) {
           setPreview(result);
@@ -873,10 +845,6 @@ export function GitActions({
                 ? " 创建备份后覆盖工作区"
                 : " 不备份，工作区修改将丢失"
               : "")
-          ) : confirm.kind === "stash" ? (
-            (confirm.step === "drop"
-              ? "永久删除搁置 "
-              : "应用成功后移除搁置 ") + confirm.id.slice(0, 10)
           ) : confirm.kind === "resume" ? (
             confirm.step === "abort" ? (
               "中止操作，将丢弃本次冲突解决结果"
@@ -1011,7 +979,7 @@ export function GitActions({
         </p>
         {mode === "hard" && (
           <Checkbox
-            label="创建备份分支并搁置修改"
+            label="创建备份分支并临时保存修改"
             checked={backup}
             onChange={(v) => {
               reset();
@@ -1030,57 +998,16 @@ export function GitActions({
     );
   } else if (op === "stash") {
     body = (
-      <>
-        <ActionButton
-          tone="secondary"
-          size="compact"
-          onClick={() => create(!creating)}
-        >
-          {creating ? "取消新建" : "新建搁置"}
-        </ActionButton>
-        {(creating || !section) && (
-          <div className="space-y-2 rounded-control border border-line p-3">
-            {input("搁置备注", note, setNote)}
-            <Checkbox
-              label="包含未跟踪文件"
-              checked={untracked}
-              onChange={include}
-            />
-            {action("搁置当前修改", {
-              kind: "stashSave",
-              message: note,
-              untracked,
-            })}
-          </div>
-        )}
-        {!stashRows.length && !error && (
-          <p className="py-4 text-ink-mute">暂无搁置记录</p>
-        )}
-        {stashRows.map((row, index) => {
-          const id = row.split(" ")[0]!;
-          const summary = row.slice(id.length + 1);
-          const inspect = () =>
-            void run({ kind: "stash", step: "preview", id });
-          return (
-            <div
-              key={id + index}
-              className="flex flex-wrap items-center gap-1 border-b border-line py-2"
-            >
-              <NavigationRow className="min-w-32 flex-1" onClick={inspect}>
-                <span className="truncate" data-hint={summary}>
-                  {summary || id}
-                </span>
-              </NavigationRow>
-              <ActionButton size="compact" tone="ghost" onClick={inspect}>
-                预览
-              </ActionButton>
-              {action("应用", { kind: "stash", id, step: "apply" })}
-              {action("弹出", { kind: "stash", id, step: "pop" }, true)}
-              {action("删除搁置", { kind: "stash", id, step: "drop" }, true)}
-            </div>
-          );
-        })}
-      </>
+      <StashPanel
+        key={epoch}
+        inline={!!section && !activeOp}
+        execute={execute}
+        branch={data.branch ?? ""}
+        pending={pending}
+        run={(a) => void run(a)}
+        error={error}
+        reset={reset}
+      />
     );
   } else if (op === "resume" && data.operation) {
     const operation = data.operation;
@@ -1758,7 +1685,7 @@ export function GitActions({
         )}
         {blocked && !limited && (
           <>
-            {action("搁置后切换", { kind: "switch", branch, carry: "stash" })}
+            {action("临时保存后切换", { kind: "switch", branch, carry: "stash" })}
             {action("智能携带修改", { kind: "switch", branch, carry: "smart" })}
           </>
         )}
@@ -1801,7 +1728,7 @@ export function GitActions({
         </div>
         {blocked && (
           <div className="flex flex-wrap gap-2">
-            {action("搁置后切换", { kind: "switch", branch, carry: "stash" })}
+            {action("临时保存后切换", { kind: "switch", branch, carry: "stash" })}
             {action("智能携带修改", { kind: "switch", branch, carry: "smart" })}
           </div>
         )}
@@ -1830,12 +1757,12 @@ export function GitActions({
       className={
         embedded
           ? "shrink-0 max-h-[70%] overflow-auto text-ui-sm"
-          : op === "remote" && !activeOp
+          : (op === "remote" || op === "stash") && !activeOp
             ? "flex min-h-0 flex-1 flex-col overflow-auto [scrollbar-gutter:stable] px-3 text-ui-sm"
             : "flex min-h-0 flex-col gap-4 overflow-auto p-5 text-ui-sm"
       }
     >
-      {!embedded && (op !== "remote" || activeOp) && (
+      {!embedded && ((op !== "remote" && op !== "stash") || activeOp) && (
         <div className="flex items-center gap-2">
           <b className="min-w-0 flex-1 truncate text-ui-lg font-semibold">
             {op==="pull"?"拉取到 ":labels[op]+" · "}{data.branch || project}
@@ -1928,7 +1855,7 @@ export function GitActions({
         </div>
       )}
       {op !== "remote" && info && <pre className="overflow-auto">{info}</pre>}
-      {op !== "remote" && error && (
+      {op !== "remote" && op !== "stash" && error && (
         <p
           className="whitespace-pre-wrap break-all text-danger-ink"
           role="alert"

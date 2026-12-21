@@ -697,7 +697,10 @@ async fn stash_pop_conflict_keeps_the_record() {
     .unwrap();
     assert!(!p.join("new.txt").exists());
     let list = act(Stashes).await.unwrap();
-    assert!(list.text.contains("note"));
+    let mut fields = list.text.trim_end().splitn(3, ' ');
+    assert_eq!(fields.next().unwrap().len(), 40);
+    assert!(fields.next().unwrap().parse::<u64>().unwrap() > 0);
+    assert!(fields.next().unwrap().ends_with(": note"));
     let id = list.text.split_whitespace().next().unwrap().to_string();
     let op = |step: &str| {
         act(Stash {

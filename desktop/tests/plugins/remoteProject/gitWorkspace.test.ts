@@ -265,14 +265,16 @@ it("远端冲突三方读取、拒绝覆盖外部编辑并继续合并", async (
   expect(git("show", "HEAD:a.txt")).toBe("both");
 }, 30000);
 
-it("远程搁置预览和弹出后 Hard 回退先核对并保留备份", async () => {
+it("远程临时保存预览和恢复并移除后 Hard 回退先核对并保留备份", async () => {
   const { act, git, write, read } = setup();
   const target = git("rev-parse", "HEAD");
   write("a.txt", "two");
   git("commit", "-am", "second");
   write("a.txt", "dirty");
   await act({ kind: "stashSave", message: "test", untracked: false });
-  const id = (await act({ kind: "stashes" })).text.split(" ")[0]!;
+  const list = (await act({ kind: "stashes" })).text;
+  expect(list).toMatch(/^[a-f0-9]{40} \d+ On .+: test/m);
+  const id = list.split(" ")[0]!;
   expect((await act({ kind: "stash", step: "preview", id })).text).toContain(
     "dirty",
   );

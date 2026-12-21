@@ -2,6 +2,7 @@ import {
   render,
   fireEvent,
   screen,
+  within,
   waitFor,
   cleanup,
 } from "@testing-library/react";
@@ -14,7 +15,7 @@ it("SSH 工作区开放完整入口并保留切换确认",()=>{
 const path=formatRemoteProjectPath("full","/repo")
 const execute=vi.fn().mockResolvedValue({text:"origin",token:"",head:"",remoteOid:""})
 render(<GitActions project={path} busy={()=>false} data={{repoRoot:path,changes:[],branch:"main",operation:"merge",watchPaths:[]}} query={{history:vi.fn(),execute,refresh:()=>Promise.resolve(),subscribe:()=>()=>{},invalidate:()=>{},getSnapshot:()=>({loading:false})}}/>)
-for(const label of ["合并中","提交","搁置","回退","分支管理"])expect(screen.getByText(label)).toBeVisible()
+for(const label of ["合并中","提交","临时保存","回退","分支管理"])expect(screen.getByText(label)).toBeVisible()
 fireEvent.click(screen.getByText("分支管理"))
 fireEvent.change(screen.getByLabelText("目标分支"),{target:{value:"topic"}})
 fireEvent.click(screen.getByText("切换"))
@@ -155,7 +156,7 @@ it("合并冲突按区块接受传入内容，确认解决后才写入", async (
   );
 });
 
-function recovery(operation?: "merge" | "rebase") {
+function recovery(operation?: "merge" | "rebase", busy=false) {
   const id = "d".repeat(40);
   const execute = vi.fn((a: GitAction) =>
     Promise.resolve({
@@ -181,7 +182,7 @@ function recovery(operation?: "merge" | "rebase") {
     <GitActions
       query={query}
       project="D:/repo"
-      busy={() => false}
+      busy={() => busy}
       data={{
         repoRoot: "D:/repo",
         branch: "main",
@@ -211,13 +212,14 @@ it("合并不能跳过，中止需要确认，取消不会执行", async () => {
   );
 });
 
-it("搁置可先预览再弹出，确认指向原记录", async () => {
+it("临时保存可先预览再弹出，确认指向原记录", async () => {
   const { execute, id } = recovery();
-  fireEvent.click(screen.getByText("搁置"));
-  fireEvent.click(await screen.findByText("note"));
+  fireEvent.click(screen.getByText("临时保存"));
   await screen.findByText("preview");
-  fireEvent.click(screen.getByText("弹出"));
-  fireEvent.click(screen.getByText("确认执行"));
+  fireEvent.click(screen.getByLabelText("note 更多操作"));
+  fireEvent.click(await screen.findByText("恢复并移除"));
+  expect(execute).not.toHaveBeenCalledWith({ kind: "stash", id, step: "pop" });
+  fireEvent.click(screen.getByRole("button", { name: "恢复并移除" }));
   await waitFor(() =>
     expect(execute).toHaveBeenCalledWith({ kind: "stash", id, step: "pop" }),
   );
@@ -751,3 +753,16 @@ it("拉取只能选当前远程的已知分支，策略随确认一起提交",as
  fireEvent.click(screen.getByText("拉取更新"))
  expect(execute).toHaveBeenCalledWith({kind:"pull",branch:"feature/ui",remote:"origin",strategy:"default",noCommit:true,noVerify:false})
 })
+
+it("运行中会话仍可读取临时保存的差异，确认恢复时重新检查占用", async () => {
+  const { execute } = recovery(undefined, true);
+  fireEvent.click(screen.getByText("临时保存"));
+  await screen.findByText("preview");
+  fireEvent.click(screen.getByLabelText("note 更多操作"));
+  const menu=await screen.findByRole("menu");
+  fireEvent.click(within(menu).getByText("恢复并保留"));
+  const dialog=screen.getByRole("dialog",{name:"恢复并保留"});
+  fireEvent.click(within(dialog).getByRole("button",{name:"恢复并保留"}));
+  expect(await within(dialog).findByText(/当前目录有运行中的会话/)).toBeVisible();
+  expect(execute).toHaveBeenCalledTimes(2);
+});
