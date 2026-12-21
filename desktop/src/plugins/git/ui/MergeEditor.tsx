@@ -227,7 +227,7 @@ export function MergeEditor({
                   {(j ? [true, false] : [false, true]).map((take) => (
                     <IconButton iconSize="compact"
                       key={String(take)}
-                      className={"flex items-center justify-center rounded-control enabled:hover:bg-ink/10 " + (take ? "!text-accent-ink" : "text-ink-mute")}
+                      className="flex items-center justify-center rounded-control text-ink-mute enabled:hover:bg-ink/10"
                       disabled={pending}
                       appearance="toolbar"
                       aria-label={
@@ -245,9 +245,9 @@ export function MergeEditor({
                       {!take ? (
                         <XIcon />
                       ) : j ? (
-                        <ChevronsDownIcon className="rotate-90" />
+                        <ChevronsDownIcon className="rotate-90 text-accent-ink" />
                       ) : (
-                        <ChevronsDownIcon className="-rotate-90" />
+                        <ChevronsDownIcon className="-rotate-90 text-accent-ink" />
                       )}
                     </IconButton>
                   ))}
