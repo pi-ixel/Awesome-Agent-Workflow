@@ -214,6 +214,7 @@ export function GitActions({
   const toolbar = useNarrowPanel(680);
   const [fileTask, setFileTask] = useState<GitReviewReveal>();
   const [origin, fromCommit] = useState<HistoryCommand>();
+  const [chosenSource, chooseSource] = useState<"local" | "remote">();
   const [intent, route] = useState<GitReviewReveal["intent"]>();
   const [activeOp, setOp] = useState<GitOperation>();
   const ssh = isRemoteProjectPath(project);
@@ -430,6 +431,9 @@ export function GitActions({
       setRetryFetch(undefined);
       setFileTask(undefined);
       route(undefined);
+      chooseSource(undefined);
+      if (next === "push" || next === "pull" || next === "fetch")
+        setRemote(data.upstream?.split("/")[0] || "origin");
       fromCommit(undefined);
       edit(undefined);
       zoom(false);
@@ -743,6 +747,8 @@ export function GitActions({
       </ActionButton>
     );
   }
+  const source = intent?.source ?? chosenSource;
+  const selectedRef = source ? (source === "remote" ? "refs/remotes/" : "refs/heads/") + branch : branch;
   const input = (title: string, value: string, set: (v: string) => void) => (
     <label className="grid gap-1.5 min-w-0 flex-1 text-ui-sm">
       {title}
@@ -893,7 +899,7 @@ export function GitActions({
           {input("目标分支", branch, setBranch)}
           {action(
             "切换",
-            { kind: "switch", branch, carry: "safe" },
+            { kind: "switch", branch, source, carry: "safe" },
             true,
             !branch || branch === data.branch,
           )}
@@ -1543,7 +1549,8 @@ export function GitActions({
           <>
             <p>
               {preview.head} → {remote}/{branch}{" "}
-              {preview.remoteOid ? "" : "· 创建并设置上游"}
+              {!preview.remoteOid && "· 创建远程分支"}
+              {preview.setUpstream && " · 设置上游"}
             </p>
             <pre className="max-h-60 overflow-auto">
               {preview.text || "没有待推送的提交"}
@@ -1656,16 +1663,16 @@ export function GitActions({
     }[mode];
     const operation: GitAction =
       mode === "switch"
-        ? { kind: "switch", branch, carry: "safe" }
+        ? { kind: "switch", branch, source, carry: "safe" }
         : mode === "merge" || mode === "rebase"
-          ? { kind: "integrate", mode, target: branch }
+          ? { kind: "integrate", mode, target: selectedRef }
           : mode === "rename"
             ? { kind: "rename", branch, name }
             : mode === "upstream"
               ? { kind: "upstream", branch, upstream: name }
               : mode === "create"
                 ? { kind: "create", branch: name }
-                : { kind: mode, branch };
+                : { kind: mode, branch: mode === "compare" ? selectedRef : branch };
     const requiresName = ["rename", "upstream", "create"].includes(
       mode,
     );
@@ -1685,8 +1692,8 @@ export function GitActions({
         )}
         {blocked && !limited && (
           <>
-            {action("临时保存后切换", { kind: "switch", branch, carry: "stash" })}
-            {action("智能携带修改", { kind: "switch", branch, carry: "smart" })}
+            {action("临时保存后切换", { kind: "switch", branch, source, carry: "stash" })}
+            {action("智能携带修改", { kind: "switch", branch, source, carry: "smart" })}
           </>
         )}
       </>
@@ -1697,25 +1704,26 @@ export function GitActions({
         <div className="max-h-52 overflow-auto">
           <BranchList
             query={query}
-            choose={(v) => {
+            choose={(v, kind) => {
               reset();
+              chooseSource(kind);
               setBranch(v);
             }}
           />
         </div>
-        {input("目标分支", branch, setBranch)}
+        {input("目标分支", branch, v => { chooseSource(undefined); setBranch(v); })}
         <div className="flex flex-wrap gap-2">
-          {action("切换", { kind: "switch", branch, carry: "safe" })}
-          {action("比较", { kind: "compare", branch })}
+          {action("切换", { kind: "switch", branch, source, carry: "safe" })}
+          {action("比较", { kind: "compare", branch: selectedRef })}
           {action(
             "合并",
-            { kind: "integrate", mode: "merge", target: branch },
+            { kind: "integrate", mode: "merge", target: selectedRef },
             true,
             branch === data.branch,
           )}
           {action(
             "变基",
-            { kind: "integrate", mode: "rebase", target: branch },
+            { kind: "integrate", mode: "rebase", target: selectedRef },
             true,
             branch === data.branch,
           )}
@@ -1728,8 +1736,8 @@ export function GitActions({
         </div>
         {blocked && (
           <div className="flex flex-wrap gap-2">
-            {action("临时保存后切换", { kind: "switch", branch, carry: "stash" })}
-            {action("智能携带修改", { kind: "switch", branch, carry: "smart" })}
+            {action("临时保存后切换", { kind: "switch", branch, source, carry: "stash" })}
+            {action("智能携带修改", { kind: "switch", branch, source, carry: "smart" })}
           </div>
         )}
         {input("新名称或上游分支", name, setName)}

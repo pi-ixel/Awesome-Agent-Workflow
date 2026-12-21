@@ -300,7 +300,7 @@ export function createProjectGitQuery(
           !(action.kind === "reset" && !action.token) &&
           !(action.kind === "fileChange" && !action.token) &&
           !(action.kind === "stash" && action.step === "preview") &&
-          !(action.kind === "remoteAddress" && action.step === "list") &&
+          !(action.kind === "remoteAddress" && (action.step === "list" || action.step === "test")) &&
           ![
             "cloneStatus",
             "cloneBranches",

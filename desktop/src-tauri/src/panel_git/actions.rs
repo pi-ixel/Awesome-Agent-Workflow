@@ -147,6 +147,7 @@ pub enum Action {
     },
     Switch {
         branch: String,
+        source: Option<String>,
         carry: String,
     },
     Rename {
@@ -210,6 +211,7 @@ pub struct Reply {
     token: String,
     head: String,
     remote_oid: String,
+    set_upstream: bool,
 }
 fn reply(text: impl Into<String>) -> Reply {
     Reply {
@@ -332,14 +334,83 @@ async fn run(root: &Path, args: &[&str]) -> Result<String, String> {
     invoke(root, args, None).await
 }
 async fn head(root: &Path) -> Result<String, String> {
-    let branch = run(root, &["symbolic-ref", "--short", "HEAD"]).await?;
-    valid(branch.trim())?;
-    Ok(branch.trim().to_owned())
+    let branch = run(root, &["symbolic-ref", "HEAD"]).await?;
+    let name = branch
+        .trim()
+        .strip_prefix("refs/heads/")
+        .ok_or("请先切换到本地分支")?;
+    valid(name)?;
+    Ok(name.to_owned())
 }
+// 临时保存前先确认目标。仅在本地分支不存在时使用 --track 创建跟踪分支。
+async fn switch_args<'a>(
+    root: &Path,
+    branch: &'a str,
+    remote: &'a str,
+    source: Option<&str>,
+) -> Result<Vec<&'a str>, String> {
+    let short = branch.split_once('/').map_or(branch, |(_, name)| name);
+    let exact = format!("refs/heads/{branch}");
+    let local = format!("refs/heads/{short}");
+    let refs = run(root, &[
+        "for-each-ref",
+        "--format=%(refname)%09%(upstream)%09%(HEAD)%09%(if)%(worktreepath)%(then)busy%(end)%09%(symref)",
+        &exact, remote, &local,
+    ]).await?;
+    let find = |name: &str| {
+        refs.lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[0] == name)
+    };
+    let exact_row = find(&exact);
+    if source.is_none() && exact_row.is_some() && find(remote).is_some() {
+        return Err("存在同名本地和远程分支，请在分支列表中选择".into());
+    }
+    let (name, fields) = if let Some(fields) = exact_row.filter(|_| source != Some("remote")) {
+        (branch, fields)
+    } else {
+        if source == Some("local")
+            || short == branch
+            || find(remote).is_none_or(|row| row.get(4) != Some(&""))
+        {
+            return Err("未找到目标分支，请刷新分支列表".into());
+        }
+        valid(short)?;
+        let Some(fields) = find(&local) else {
+            return Ok(vec!["switch", "--track", "-c", short, remote]);
+        };
+        if !fields[1].is_empty() && fields[1] != remote {
+            return Err(format!(
+                "本地分支 {short} 已跟踪其他分支，请直接选择本地分支或另建分支"
+            ));
+        }
+        (short, fields)
+    };
+    if fields[2] == "*" {
+        return Ok(Vec::new());
+    }
+    if fields[3] == "busy" {
+        return Err(format!(
+            "分支 {name} 已在其他工作树中使用，请打开对应工作树"
+        ));
+    }
+    Ok(vec!["switch", "--no-guess", name])
+}
+
 async fn push_preview(root: &Path, remote: &str, branch: &str) -> Result<Reply, String> {
     valid(remote)?;
     valid(branch)?;
     let local = head(root).await?;
+    // 远程跟踪引用被清理后，上游配置仍可能存在。
+    let tracking = run(
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(upstream)",
+            &format!("refs/heads/{local}"),
+        ],
+    )
+    .await?;
     let oid = run(root, &["rev-parse", "--verify", "HEAD"]).await?;
     let url = run(root, &["remote", "get-url", "--push", "--all", remote]).await?;
     if url.lines().count() != 1 || url.trim().starts_with('-') {
@@ -370,14 +441,15 @@ async fn push_preview(root: &Path, remote: &str, branch: &str) -> Result<Reply, 
     }
     Ok(Reply {
         text,
-        token: digest(&[&local, &oid, remote, &url, &dest, remote_oid]),
+        token: digest(&[&local, &oid, remote, &url, &dest, remote_oid, &tracking]),
+        set_upstream: tracking.trim().is_empty(),
         head: local,
         remote_oid: remote_oid.to_owned(),
         ..Reply::default()
     })
 }
 
-async fn lock(root: &Path, preview: bool) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+async fn lock(root: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
     type Locks = HashMap<PathBuf, Weak<Mutex<()>>>;
     static LOCKS: std::sync::LazyLock<Mutex<Locks>> = std::sync::LazyLock::new(Mutex::default);
     let dir = run(root, &["rev-parse", "--git-common-dir"]).await?;
@@ -389,13 +461,7 @@ async fn lock(root: &Path, preview: bool) -> Result<tokio::sync::OwnedMutexGuard
     let guard = locks.get(&key).and_then(Weak::upgrade).unwrap_or_default();
     locks.insert(key, Arc::downgrade(&guard));
     drop(locks);
-    // Separate panels and linked worktrees may request previews concurrently.
-    // Only automatic reads may wait. Never enqueue a user mutation for later.
-    if preview {
-        return tokio::time::timeout(std::time::Duration::from_secs(30), guard.lock_owned())
-            .await
-            .map_err(|_| "等待 Git 操作结束超时，请重新预览".into());
-    }
+    // 写操作遇到冲突就立即返回，避免稍后执行过期请求。
     guard
         .try_lock_owned()
         .map_err(|_| "仓库正在执行另一项 Git 操作，请稍后重试".into())
@@ -514,13 +580,20 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
     }
     let (root, prefix) = resolve(&project).await?.ok_or("当前项目不是 Git 仓库")?;
     use Action::*;
-    // Panel metadata is a snapshot, not a mutation or a commit preflight.
+    // 提交预览使用独立的索引和对象库，写入前会重新校验预览令牌。
     // Automatic reads from one view must not take the shared repository write lock.
     let _guard = match &action {
         Worktrees | WorktreeTarget { .. } | WorktreeInfo { .. } | Stashes | Remotes => None,
-        RemoteAddress { step, .. } if step == "list" => None,
-        Preview { .. } => Some(lock(&root, true).await?),
-        _ => Some(lock(&root, false).await?),
+        RemoteAddress { step, .. } if matches!(step.as_str(), "list" | "test") => None,
+        Stash { step, .. } if step == "preview" => None,
+        Compare { .. } | Conflict { .. } | PreviewPush { .. } => None,
+        Delete { token, .. } | Reset { token, .. } | FileChange { token, .. }
+            if token.is_empty() =>
+        {
+            None
+        }
+        Preview { .. } => None,
+        _ => Some(lock(&root).await?),
     };
     let preview_tree = matches!(&action, WorktreeTarget { .. });
     let action = if let FromCommit {
@@ -671,6 +744,11 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             };
             valid(&branch)?;
             run(&root, &["check-ref-format", "--branch", &branch]).await?;
+            let target = format!("refs/heads/{branch}");
+            let exists = run(&root, &["for-each-ref", "--format=%(refname)", &target]).await?;
+            if exists.lines().any(|name| name == target) {
+                return Err("本地分支已存在，请填写新分支名称或打开已有工作树".into());
+            }
             let base = if base.is_empty() {
                 let path = dirs::data_local_dir()
                     .ok_or("找不到本地数据目录")?
@@ -856,6 +934,9 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
                 }
                 "add" => {
                     url_ok(&url)?;
+                    if urls.lines().any(|entry| entry == url) {
+                        return Err("远程地址已存在".into());
+                    }
                     run(&root, &["config", "--local", "--add", &key, &url]).await?;
                 }
                 "remove" => {
@@ -966,7 +1047,7 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             let spec = format!("refs/heads/{}:{dest}", preview.head);
             let lease = format!("--force-with-lease={dest}:{}", preview.remote_oid);
             let mut args = vec!["push"];
-            if super::upstream(&root).await.is_none() {
+            if preview.set_upstream {
                 args.push("--set-upstream");
             }
             if force {
@@ -979,10 +1060,22 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             valid(&branch)?;
             run(&root, &["branch", &branch]).await?;
         }
-        Switch { branch, carry } => {
+        Switch {
+            branch,
+            carry,
+            source,
+        } => {
             valid(&branch)?;
             if !["safe", "smart", "stash"].contains(&carry.as_str()) || branch == "-" {
                 return Err("无效的切换参数".into());
+            }
+            let remote = format!("refs/remotes/{branch}");
+            if !matches!(source.as_deref(), None | Some("local" | "remote")) {
+                return Err("无效的分支来源".into());
+            }
+            let args = switch_args(&root, &branch, &remote, source.as_deref()).await?;
+            if args.is_empty() {
+                return Ok(reply("已在目标分支"));
             }
             let mut saved = None;
             if carry == "stash" || carry == "smart" {
@@ -993,16 +1086,6 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
                     saved = Some(after)
                 }
             }
-            let target = format!("refs/remotes/{branch}");
-            let tracking = operation(&root, &["show-ref", "--verify", "--quiet", &target], None)
-                .await?
-                .code
-                == 0;
-            let mut args = vec!["switch"];
-            if tracking {
-                args.push("--track")
-            }
-            args.push(&branch);
             if let Err(e) = run(&root, &args).await {
                 return Err(if saved.is_some() {
                     format!("{e}；修改已临时保存")

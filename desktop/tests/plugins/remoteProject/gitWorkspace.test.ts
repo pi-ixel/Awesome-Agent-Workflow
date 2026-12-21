@@ -323,6 +323,10 @@ it("远程地址、上游、强推租约和拉取策略", async () => {
       })
     ).text,
   ).toContain("publish");
+  await expect(act({
+    kind:"remoteAddress", remote:"team", step:"add", push:true,
+    url:"ssh://git@example.org/publish",
+  })).rejects.toThrow("已存在");
   await act({ kind: "removeRemote", remote: "team" });
   git("remote", "add", "team", ".");
   git("branch", "review");
@@ -400,6 +404,7 @@ it("远端工作树按真实清单核对，禁止移除含未保存文件的目�
   const root = git("rev-parse", "--show-toplevel") + "/managed";
   git("branch","start");
   git("commit","--allow-empty","-m","later");
+  await expect(act({kind:"worktreeTarget",root,branch:"main"})).rejects.toThrow("已存在");
   const preview=await act({kind:"worktreeTarget",root,branch:"feature/demo"});
   expect((await act({kind:"worktrees"})).text).not.toContain(preview.text);
   const { text: path } = await act({
@@ -703,4 +708,67 @@ it("远端新文件支持分页并保留带空格和单引号的文件名", asyn
   expect(page.patch.includes("--- /dev/null")).toBe(true);
   expect(page.patch.includes("+Hello")).toBe(true);
   expect(page.untrackedLines).toBe(40000);
+}, 30000);
+
+it("SSH 切换远程分支首次建立跟踪，再次使用原本地分支，目标错误时不动文件", async () => {
+  const { act, git, write, read } = setup();
+  git("remote", "add", "origin", ".");
+  git("update-ref", "refs/remotes/origin/feature/ui", "HEAD");
+  const pick = {
+    kind: "switch",
+    branch: "origin/feature/ui",
+    carry: "safe",
+  } as const;
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  await act({ ...pick, branch: "origin/main" });
+  await act(pick);
+  expect(git("branch", "--show-current")).toBe("feature/ui");
+  git("commit", "--allow-empty", "-m", "local");
+  const tip = git("rev-parse", "HEAD");
+  await act({ ...pick, branch: "origin/main" });
+  expect(git("branch", "--show-current")).toBe("main");
+  expect(git("for-each-ref", "--format=%(upstream)", "refs/heads/main")).toBe(
+    "",
+  );
+  await act(pick);
+  expect(git("rev-parse", "HEAD")).toBe(tip);
+  git("update-ref", "refs/remotes/other/feature/ui", "HEAD");
+  write("a.txt", "mine");
+  await expect(
+    act({ ...pick, branch: "other/feature/ui", carry: "stash" }),
+  ).rejects.toThrow();
+  await expect(
+    act({ ...pick, branch: "origin/gone", carry: "smart" }),
+  ).rejects.toThrow();
+  expect(read("a.txt")).toBe("mine");
+  expect(git("stash", "list")).toBe("");
+}, 30000);
+
+it("SSH 同名本地和远程分支分别切换，过期选择不能变成创建", async () => {
+  const { act, git, write, read } = setup();
+  git("remote", "add", "origin", ".");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("branch", "origin/main");
+  const pick = {
+    kind: "switch",
+    branch: "origin/main",
+    carry: "safe",
+  } as const;
+  await expect(act(pick)).rejects.toThrow("同名");
+  await act({ ...pick, source: "local" });
+  expect(git("branch", "--show-current")).toBe("origin/main");
+  await act({ ...pick, source: "remote" });
+  expect(git("branch", "--show-current")).toBe("main");
+  git("branch", "-d", "origin/main");
+  await expect(act({ ...pick, source: "local" })).rejects.toThrow("目标分支");
+  git("update-ref", "refs/remotes/origin/修复/一", "HEAD");
+  write("a.txt", "mine\n");
+  await act({
+    ...pick,
+    branch: "origin/修复/一",
+    carry: "smart",
+    source: "remote",
+  });
+  expect(git("branch", "--show-current")).toBe("修复/一");
+  expect(read("a.txt")).toBe("mine\n");
 }, 30000);

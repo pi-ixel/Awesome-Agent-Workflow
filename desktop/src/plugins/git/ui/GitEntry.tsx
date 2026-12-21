@@ -34,7 +34,7 @@ export function BranchList({
   onBranch,
 }: {
   onBranch?: (value: BranchIntent) => void;
-  choose?: (name: string) => void;
+  choose?: (name: string, source: "local" | "remote") => void;
   query: ProjectGitQuery;
   revision?: unknown;
 }) {
@@ -185,7 +185,7 @@ export function BranchList({
             </h3>
             {group.map((row) => (
               <div
-                key={row.name}
+                key={(row.remote ? "remote:" : "local:") + row.name}
                 className={
                   "flex min-w-0 items-center gap-1 rounded-control px-2 py-1 hover:bg-surface-hover " +
                   (row.current ? "bg-surface-hover font-medium" : "")
@@ -197,7 +197,7 @@ export function BranchList({
                     <NavigationRow
                       data-hint={row.name}
                       className="min-w-0 px-0!"
-                      onClick={() => choose(row.name)}
+                      onClick={() => choose(row.name, row.remote ? "remote" : "local")}
                     >
                       <span className="truncate">{row.name}</span>
                     </NavigationRow>
@@ -309,7 +309,7 @@ export function BranchList({
                           onClick={() => {
                             select(undefined);
                             query.visitBranch?.(row.name);
-                            onBranch?.({ mode, branch: row.name });
+                            onBranch?.({ mode, branch: row.name, source: row.remote ? "remote" : "local" });
                           }}
                         >
                           <span className="min-w-0 whitespace-normal break-all text-left">

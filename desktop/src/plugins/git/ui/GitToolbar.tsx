@@ -121,31 +121,31 @@ function Toolbar({
         onSelect: () => directories?.select(path),
       });
   } else if (menu?.kind === "refs") {
-    const byName = new Map(refs?.map((r) => [r.name, r]));
-    const quick = new Set([
-      data.branch,
-      ...(query.branchGroups?.().recent ?? []),
-    ]);
-    const names = new Set([...quick, ...byName.keys()]);
-    for (const name of names) {
-      const r = byName.get(name);
-      if (!r) continue;
+    const branches = refs ?? [];
+    const locals = new Set(branches.filter((r) => !r.remote).map((r) => r.name));
+    const duplicate = new Set(
+      branches.filter((r) => r.remote && locals.has(r.name)).map((r) => r.name),
+    );
+    const quick = new Set([data.branch, ...(query.branchGroups?.().recent ?? [])]);
+    const ranks = new Map([...quick].map((name, index) => [name, index]));
+    const rank = (r: GitBranch) => ranks.get(r.name) ?? quick.size;
+    for (const r of [...branches].sort((a, b) => rank(a) - rank(b))) {
+      const { name } = r;
+      const source = r.remote ? "remote" : "local";
       if (quick.has(name)) previewCount++;
       entries.push({
-        id: name,
-        label: name,
+        id: source + ":" + name,
+        label: duplicate.has(name)
+          ? name + (r.remote ? " · 远程" : " · 本地")
+          : name,
         isLabelSingleLine: true,
         selected: r.current,
         disabled: !!r.occupied && !r.current,
-        description: r.current
-          ? "当前分支"
-          : r.occupied
-            ? "工作树占用"
-            : undefined,
+        description: r.current ? "当前分支" : r.occupied ? "工作树占用" : undefined,
         onSelect: () => {
           if (!r.current) {
             query.visitBranch?.(name);
-            start("branch", { mode: "switch", branch: name });
+            start("branch", { mode: "switch", branch: name, source });
           }
         },
       });

@@ -10,7 +10,7 @@ export interface ProjectGitState {
   readonly watchError?: string;
 }
 
-export type BranchIntent={mode:"switch"|"compare"|"merge"|"rebase"|"rename"|"delete"|"upstream"|"create"|"worktree";branch:string}
+export type BranchIntent={mode:"switch"|"compare"|"merge"|"rebase"|"rename"|"delete"|"upstream"|"create"|"worktree";branch:string;source?:"local"|"remote"}
 export type HistoryCommand={mode:"branch"|"worktree"|"tag"|"detach"|"rebase"|"cherry-pick"|"revert"|"reset";target:string};
 export type GitOperation = "reset"|"stash"|"resume"|"conflicts"| "commit"|"push"|"pull"|"fetch"|"branch"|"remote"|"init";
 export interface ProjectGitQuery {
