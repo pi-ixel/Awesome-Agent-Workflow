@@ -439,8 +439,7 @@ export function createCodeAgentDialect(): AcpDialect {
     if (!name) return presented;
     if (!spawner.test(name)) {
       // session/load 的标题可能是路径或命令，只认结构化工具名。
-      const fallback =
-        merged.kind == null ? builtinToolKinds.get(name) : undefined;
+      const fallback = merged.kind == null ? builtinToolKinds.get(name) : undefined;
       const change =
         merged.status === "completed" &&
         !owners.has(id) &&
@@ -450,20 +449,6 @@ export function createCodeAgentDialect(): AcpDialect {
           : undefined;
       return {
         ...presented,
-        // CodeAgent 的简版通知常从 pending 直接到终态。仅匹配已知起始
-        // 报文，附加调度信息、普通 ACP 和孤立 update 均不推测为执行中。
-        ...(merged.status === "pending" &&
-          (event.status !== undefined || event._meta !== undefined) && {
-            pendingActivity:
-              event.type === "tool_call" &&
-              event.status === "pending" &&
-              event.title === name &&
-              !!toolNameOf(event) &&
-              !hasInput(event.rawInput) &&
-              Object.keys(event._meta ?? {}).length === 1 &&
-              Object.keys(asRecord(event._meta?.codeAgentCLI) ?? {}).length ===
-                1,
-          }),
         toolName: name,
         ...(fallback && { kind: fallback }),
         ...(change && { taskChange: change }),

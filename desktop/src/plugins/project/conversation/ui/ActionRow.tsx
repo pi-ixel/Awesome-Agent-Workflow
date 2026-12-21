@@ -51,8 +51,8 @@ export function ActionRow({
           !suppressMotion &&
           (typeof item === "string"
             ? streamingThought
-            : (item.status === "in_progress" ||
-                (item.status === "pending" && !!item.pendingActivity)) &&
+            : item.status !== "completed" &&
+              item.status !== "failed" &&
               !item.cancelled &&
               (!item.subagent?.phase || item.subagent.phase === "running"))
         }

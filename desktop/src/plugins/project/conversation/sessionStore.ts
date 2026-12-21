@@ -1393,11 +1393,6 @@ export const createSessionStore = (
         id: existing?.id ?? nextItemId("tool"),
         toolCallId: event.toolCallId,
         updateOrder: ++toolOrder,
-        ...((event.pendingActivity || existing?.pendingActivity) && {
-          pendingActivity: historyReplaySessionId === null &&
-            status === "pending" &&
-            (event.pendingActivity ?? existing?.pendingActivity),
-        }),
         taskSummary,
         title,
         toolKind: event.kind ?? existing?.toolKind ?? null,

@@ -54,8 +54,6 @@ export type SessionEvent =
       readonly toolCallId: string;
       readonly title?: string;
       readonly toolName?: string;
-      /** 活动提示，不改变协议状态或作为执行凭据。 */
-      readonly pendingActivity?: boolean;
       readonly locations?: readonly ToolLocation[];
       readonly kind?: ToolKind;
       readonly status?: ToolCallStatus;

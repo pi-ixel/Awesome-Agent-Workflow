@@ -142,14 +142,14 @@ test("窄窗口只压缩文件名，保留动作、增删数、末尾箭头及�
     "true",
   );
 });
-test("运行图标在摘要与明细间只播放一次", async ({ page }) => {
+test("带描述的 pending 命令在摘要与明细间只播放一次", async ({ page }) => {
   let requests = 0;
   page.on("request", (req) => {
     if (req.url().includes("/motion/terminal-32.webp")) requests++;
   });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(
-    "/tests/visual/sessionStatusOverlayFixture.html?process-rows&stream-playback",
+    "/tests/visual/sessionStatusOverlayFixture.html?process-rows&stream-playback&pending-command",
   );
   const group = page.locator("[data-work-group]").last();
   const row = group.locator(":scope > button");
