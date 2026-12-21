@@ -66,7 +66,7 @@ pub(super) async fn stash(root: &Path, step: &str, id: &str) -> Result<Reply, St
         list.lines()
             .position(|s| s == id)
             .map(|n| format!("stash@{{{n}}}"))
-            .ok_or_else(|| "搁置记录已变化，请刷新".to_string())
+            .ok_or_else(|| "临时保存记录已变化，请刷新".to_string())
     };
     locate().await?;
     match step {
@@ -79,6 +79,8 @@ pub(super) async fn stash(root: &Path, step: &str, id: &str) -> Result<Reply, St
                         "show",
                         "-p",
                         "--include-untracked",
+                        "--src-prefix=a/",
+                        "--dst-prefix=b/",
                         "--no-ext-diff",
                         "--no-textconv",
                         id,
@@ -91,13 +93,13 @@ pub(super) async fn stash(root: &Path, step: &str, id: &str) -> Result<Reply, St
             run(root, &["stash", "apply", id]).await?;
         }
         "drop" => {}
-        _ => return Err("未知搁置操作".into()),
+        _ => return Err("未知临时保存操作".into()),
     }
     if step != "apply" {
         let entry = locate().await?;
         run(root, &["stash", "drop", &entry]).await?;
     }
-    Ok(reply("搁置操作完成"))
+    Ok(reply("临时保存操作完成"))
 }
 
 pub(super) async fn reset(
@@ -197,7 +199,7 @@ pub(super) async fn reset(
             {
                 return Err(format!("工作区仍有修改，未回退。已创建备份 {name}"));
             }
-            note.push_str("，本地修改已搁置");
+            note.push_str("，已临时保存本地修改");
         }
     }
     if run(root, &["rev-parse", "HEAD"]).await? != old || head(root).await? != branch {

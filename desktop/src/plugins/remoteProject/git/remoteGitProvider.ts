@@ -158,7 +158,7 @@ export function createRemoteGitProvider(
           result.exitCode !== 0 &&
           /overwritten|local changes|would be lost|覆盖/i.test(result.stderr)
         )
-          throw new Error("未提交的更改可能被覆盖，请先搁置或提交");
+          throw new Error("未提交的更改可能被覆盖，请先临时保存或提交");
         if (
           result.exitCode === 79 &&
           result.stderr.includes("AAW_INDEX_CHANGED")

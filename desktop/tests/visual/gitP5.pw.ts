@@ -73,7 +73,7 @@ for (const theme of ["暖白", "暗夜"])
     ).toBeVisible();
     await panel.getByRole("button", { name: /^选择分支 / }).click();
     await expect(panel.getByText("提交历史", { exact: true })).toBeVisible();
-    await expect(panel.getByText("搁置", { exact: true })).toBeVisible();
+    await expect(panel.getByText("临时保存", { exact: true })).toBeVisible();
     await page.getByText("feature/ssh", { exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "分支管理" });
     await expect(dialog.getByText("切换 · feature/ssh")).toBeVisible();

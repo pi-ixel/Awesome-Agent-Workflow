@@ -27,7 +27,7 @@ import {
 import { useAnchoredPopover } from "../../../shared/ui/controls/useAnchoredPopover.ts";
 import { dialogInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
 
-// 只保存当前仓库的两组筛选条件。操作仍由持有读取和弹窗状态的列表负责。
+// 只保存当前仓库的各页筛选条件。操作仍由持有读取和弹窗状态的列表负责。
 export function GitListProvider({
   project,
   children,
@@ -37,9 +37,14 @@ export function GitListProvider({
 }) {
   const { ref, narrow: compact } = useNarrowPanel(540);
   const [host, attach] = useState<HTMLDivElement | null>(null);
-  const [filters, save] = useState({ project, trees: empty, remote: empty });
+  const [filters, save] = useState({
+    project,
+    trees: empty,
+    remote: empty,
+    stash: empty,
+  });
   if (filters.project !== project)
-    save({ project, trees: empty, remote: empty });
+    save({ project, trees: empty, remote: empty, stash: empty });
   return (
     <ListContext.Provider
       value={{
@@ -130,9 +135,11 @@ export function GitListHeader({
   count,
   total,
   values,
+  beforeActions,
   actionsLabel = "操作",
 }: {
   labels: Pair;
+  beforeActions?: ReactNode;
   actionsLabel?: string;
   columns: string;
   filter: ReturnType<typeof useGitFilters>;
@@ -147,7 +154,8 @@ export function GitListHeader({
       ref={header}
       className={
         columns +
-        " sticky top-0 z-10 h-8 border-b border-line bg-surface-subtle text-ink-mute @max-[400px]:grid-cols-2"
+        " sticky top-0 z-10 h-8 border-b border-line bg-surface-subtle text-ink-mute" +
+        (beforeActions ? "" : " @max-[400px]:grid-cols-2")
       }
     >
       {labels.map((label, index) => (
@@ -169,7 +177,12 @@ export function GitListHeader({
           values={opened === index ? values(index) : []}
         />
       ))}
-      <span className="pr-1 text-right @max-[400px]:hidden">
+      {beforeActions}
+      <span
+        className={
+          "pr-1 text-right" + (beforeActions ? "" : " @max-[400px]:hidden")
+        }
+      >
         {actionsLabel}
       </span>
     </div>
@@ -232,13 +245,15 @@ function Column({
   const term = value.trim().toLowerCase();
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <span className="shrink-0">{label}</span>
+      <span className="truncate" data-hint={label}>
+        {label}
+      </span>
       {count !== undefined && (
         <span className="shrink-0 tabular-nums">{count}</span>
       )}
       {term && (
-        <div className="flex min-w-0 items-center rounded-control bg-accent-ink/10 text-accent-ink">
-          <span className="truncate pl-1" data-hint={value}>
+        <div className="flex min-w-6 items-center rounded-control bg-accent-ink/10 text-accent-ink">
+          <span className="truncate pl-1 @max-[450px]:hidden" data-hint={value}>
             {value}
           </span>
           <IconButton

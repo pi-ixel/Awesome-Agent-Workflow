@@ -200,17 +200,16 @@ stamp="$idx:$(git hash-object --no-filters -- ${path})"
       return write(
         "git stash push " +
           (a.untracked ? "-u " : "") +
-          "-m " +
-          quote(a.message),
+          (a.message.trim() ? "-m " + quote(a.message.trim()) : ""),
       );
     case "stashes":
-      return reply(await run("git stash list --format='%H %s'"));
+      return reply(await run("git stash list --format='%H %ct %gs'"));
     case "stash": {
-      if (!/^[a-f0-9]{40,64}$/.test(a.id)) throw new Error("无效搁置");
+      if (!/^[a-f0-9]{40,64}$/.test(a.id)) throw new Error("无效的临时保存记录");
       if (a.step === "preview")
-        return reply(await run("git stash show --no-ext-diff -p -u " + a.id));
+        return reply(await run("git stash show --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ -p -u " + a.id));
       if (!["drop", "pop", "apply"].includes(a.step))
-        throw new Error("无效搁置操作");
+        throw new Error("无效临时保存操作");
       return write(`set -e
 slot=$(git stash list --format='%H %gd' | awk '$1 == "${a.id}" {print $2;exit}')
 test -n "$slot"

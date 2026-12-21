@@ -534,7 +534,7 @@ it("从提交右键拣选需要确认目标，写入后可以查看操作日志"
   await screen.findByText(/cherry-pick.*成功.*完成/);
 });
 
-it("搁置独立页签按需读取搁置记录", async () => {
+it("临时保存独立页签按需读取临时保存记录", async () => {
   const user = userEvent.setup();
   vi.spyOn(panelService, "gitAction").mockResolvedValue({
     text: "d".repeat(40) + " note",
@@ -544,7 +544,7 @@ it("搁置独立页签按需读取搁置记录", async () => {
   });
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
   const tabs = await screen.findByLabelText("Git 工作区");
-  await user.click(within(tabs).getByText("搁置"));
+  await user.click(within(tabs).getByText("临时保存"));
   await screen.findByText("note");
   expect(screen.queryByLabelText("Git 文件导航")).toBeNull();
 });
@@ -897,7 +897,7 @@ it("同路径的两个版本独立，勾选行联动目录并按实际预览偏�
   );
 });
 
-it("远程和搁置先展示记录，编辑与创建表单按需展开，切换页签不带走危险确认", async () => {
+it("远程和临时保存先展示记录，编辑与创建表单按需展开，切换页签不带走危险确认", async () => {
   const user = userEvent.setup();
   vi.spyOn(panelService, "gitAction").mockImplementation((_project, action) =>
     Promise.resolve({
@@ -914,7 +914,7 @@ it("远程和搁置先展示记录，编辑与创建表单按需展开，切换�
     }),
   );
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
-  await user.click(await screen.findByText("远程", { exact: true }));
+  await user.click(await screen.findByText("远程仓库", { exact: true }));
   await screen.findByText("git@example.org:team/repo.git");
   expect(screen.queryByLabelText("远程名称")).toBeNull();
   expect(screen.getByText("部分克隆配置")).toBeVisible();
@@ -926,12 +926,12 @@ it("远程和搁置先展示记录，编辑与创建表单按需展开，切换�
   await user.click(screen.getByLabelText("origin 更多操作"));
   await user.click(await screen.findByText("移除远程"));
   expect(screen.getByText("移除远程仓库？")).toBeVisible();
-  await user.click(screen.getByText("搁置", { exact: true }));
+  await user.click(screen.getByText("临时保存", { exact: true }));
   await screen.findByText("修复分支选择");
   expect(screen.queryByText("移除远程仓库？")).toBeNull();
-  expect(screen.queryByLabelText("搁置备注")).toBeNull();
-  await user.click(screen.getByText("新建搁置"));
-  expect(screen.getByLabelText("搁置备注")).toBeVisible();
+  expect(screen.queryByLabelText("临时保存备注")).toBeNull();
+  await user.click(screen.getByText("保存当前修改"));
+  expect(screen.getByLabelText("临时保存备注")).toBeVisible();
 });
 
 it("自动刷新期间只允许一个在途提交预览，跳过被替代的预览并保留最新选择", async () => {
@@ -1116,7 +1116,7 @@ it("远程按名称和地址独立筛选，输入和清除都不重新读取 Git
       }),
     );
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
-  await user.click(await screen.findByText("远程", { exact: true }));
+  await user.click(await screen.findByText("远程仓库", { exact: true }));
   await screen.findByText("https://example.org/mine");
   const count = action.mock.calls.length;
   await user.click(screen.getByLabelText("筛选名称"));
@@ -1138,7 +1138,7 @@ it("远程按名称和地址独立筛选，输入和清除都不重新读取 Git
   );
   expect(screen.getByLabelText("清除仓库地址筛选")).toBeVisible();
   await user.click(screen.getByText("变更", { exact: true }));
-  await user.click(screen.getByText("远程", { exact: true }));
+  await user.click(screen.getByText("远程仓库", { exact: true }));
   expect(await screen.findByLabelText("编辑 fork")).toBeVisible();
   expect(screen.queryByLabelText("编辑 origin")).toBeNull();
   await user.click(screen.getByLabelText("清除仓库地址筛选"));

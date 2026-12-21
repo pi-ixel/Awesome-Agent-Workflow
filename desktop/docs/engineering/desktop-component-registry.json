@@ -855,6 +855,7 @@
   },
   "plugins/project/ui/CloneProject.tsx": {"definitions":{"布局与操纵":["CloneProject"]},"targets":[]},
   "plugins/git/ui/GitRowMenu.tsx": {"definitions":{"布局与操纵":["GitRowMenu"]},"targets":[]},
+  "plugins/git/ui/StashPanel.tsx": {"definitions":{"布局与操纵":["StashPanel","StashPanel/actions","SavedFiles","SavedDiff"]},"targets":[]},
   "plugins/git/ui/RemotePanel.tsx": {"definitions":{"布局与操纵":["RemotePanel","RemoteLine","EditorDialog"]},"targets":[]},
   "plugins/git/ui/WorktreeDialog.tsx": {"definitions":{"布局与操纵":["WorktreeDialog"]},"targets":[]},
   "plugins/git/ui/WorktreePicker.tsx": {"definitions":{"布局与操纵":["WorktreePicker"]},"targets":[]},

@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 
-type Page = "trees" | "remote";
+type Page = "trees" | "remote" | "stash";
 export type Pair = readonly [string, string];
 export const empty: Pair = ["", ""];
 export const ListContext = createContext<{

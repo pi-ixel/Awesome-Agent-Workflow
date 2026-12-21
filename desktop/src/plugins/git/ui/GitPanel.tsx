@@ -168,7 +168,7 @@ export function GitPanel({
     <GitListProvider project={project}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {(projectSelector || (query.branches && result.data?.repoRoot)) && (
-          <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-line px-2 [&>*]:shrink-0 @max-[400px]:[&>[role=group]]:gap-2">
+          <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-line px-2 [&>*]:shrink-0 @max-[450px]:[&>[role=group]]:gap-2 @max-[365px]:[&>[role=group]]:gap-0 @max-[365px]:px-0">
             {query.branches && (
               <SegmentedControl
                 groupLabel="Git 工作区"
@@ -183,9 +183,9 @@ export function GitPanel({
                   { value: "branches", label: "分支" },
                   ...(full
                     ? [
-                        { value: "stash" as const, label: "搁置" },
+                        { value: "stash" as const, label: "临时保存" },
                         { value: "trees" as const, label: "工作树" },
-                        { value: "remote" as const, label: "远程" },
+                        { value: "remote" as const, label: "远程仓库" },
                       ]
                     : []),
                 ]}

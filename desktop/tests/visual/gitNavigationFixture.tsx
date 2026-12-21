@@ -122,6 +122,27 @@ function createWorkspace(): GitService {
     },
     execute: async (action:{kind:string;remote?:string}) => {
       const reply={token:"",head:"",remoteOid:""};
+      if (action.kind === "stashes") {
+        const entries = [
+          ["feature/git-panel","远程仓库筛选与对齐",12],
+          ["fix/session-resume","恢复会话时保留工作区",60],
+          ["main","工具栏间距调整",180],
+          ["feature/trace","轨迹轮次默认折叠",1440],
+          ["main","补充 Git 工作区文档",1690],
+          ["feature/git-panel","窄栏下的分支选择器",4320],
+          ["release/0.1.120","发布前的界面调整",7200],
+          ["fix/session-resume","新建项目弹窗尺寸",10080],
+        ] as const;
+        return {...reply,text:entries.map(([branch, title,minutes],i)=>
+          String(i+1).repeat(40)+" "+(Math.floor(Date.now()/1000)-minutes*60)+" On "+branch+": "+title
+        ).join("\n")};
+      }
+      if (action.kind === "stash") {
+        return {...reply,text:["desktop/src/plugins/git/ui/GitList.tsx","desktop/src/plugins/git/ui/RemotePanel.tsx","desktop/tests/visual/gitWorkspace.pw.ts"].map((p,i)=>
+          "diff --git a/"+p+" b/"+p+"\n"+(i===2?"new file mode 100644\n--- /dev/null":"--- a/"+p)+"\n+++ b/"+p+"\n"+
+          (i===2?"@@ -0,0 +1 @@\n+await expect(panel).toBeVisible();":"@@ -16,5 +16,5 @@\n const columnAction = {\n   size: 'compact',\n   tone: 'ghost',\n-  align: 'center',\n+  align: 'start',\n   labelOverflow: 'truncate',")
+        ).join("\n")};
+      }
       if(action.kind==="remotes")return {...reply,text:"origin\nmyfork",partialRemotes:["ssh://git@ssh.github.com:443/pi-ixel/Awesome-Agent-Workflow.git"]};
       if(action.kind==="remoteAddress")return {...reply,text:"https://github.com/"+(action.remote==="origin"?"pi-ixel":"Hok1")+"/Awesome-Agent-Workflow.git"};
       if(action.kind==="worktrees")return {...reply,text:["main","codex/git-worktree-read","feature/search","docs/quick-start"].map((name,i)=>"worktree "+(i?"D:/worktrees/"+name+"/Awesome-Agent-Workflow":project)+"\0branch refs/heads/"+name+"\0"+(i===2?"locked\0":"")+"\0").join("")};

@@ -762,7 +762,7 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
         } => return recovery::reset(&root, &mode, &target, backup, &token).await,
         Stashes => {
             return Ok(reply(
-                run(&root, &["stash", "list", "--format=%H %gs"]).await?,
+                run(&root, &["stash", "list", "--format=%H %ct %gs"]).await?,
             ));
         }
         StashSave { message, untracked } => {
@@ -1005,7 +1005,7 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             args.push(&branch);
             if let Err(e) = run(&root, &args).await {
                 return Err(if saved.is_some() {
-                    format!("{e}；修改已保存于 Git 搁置记录")
+                    format!("{e}；修改已临时保存")
                 } else {
                     e
                 });
@@ -1013,8 +1013,8 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             if let Some(id) = saved.filter(|_| carry == "smart") {
                 run(&root, &["stash", "apply", "--index", id.trim()])
                     .await
-                    .map_err(|e| format!("切换成功，恢复失败，已保留搁置记录。{e}"))?;
-                return Ok(reply("已切换并恢复修改，保留搁置备份"));
+                    .map_err(|e| format!("切换成功，恢复失败，已保留临时保存记录。{e}"))?;
+                return Ok(reply("已切换并恢复修改，临时记录已保留"));
             }
         }
         Rename { branch, name } => {
