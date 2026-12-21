@@ -209,69 +209,63 @@ test("选中的活动栏入口使用各自的磨砂图标，打开设置时同�
   await expect(scheduled.locator("img")).toBeVisible();
 });
 
-test("悬停活动栏时显示磨砂图标，任务看板的图形与线稿同尺寸", async ({ page }) => {
+test("悬停活动栏时显示磨砂图标，任务看板和代码审查的图形与线稿同尺寸", async ({ page }) => {
   await page.goto(`${fixture}&activity-rail&activity-rail-icons`);
   const rail = page.getByRole("navigation", { name: "工作台导航" });
-  const board = rail.getByRole("button", { name: "任务看板" });
-  const outline = board.locator("svg");
-  const icon = board.locator("img");
-  await expect(outline).toBeVisible();
-  await expect(icon).toBeHidden();
-  const clickArea = await board.boundingBox();
-  const outlineSize = await outline.evaluate((svg: SVGSVGElement) => {
-    const { width, height } = svg.getBBox();
-    const stroke = Number(svg.getAttribute("stroke-width"));
-    return [(width + stroke) / 24, (height + stroke) / 24];
-  });
+  for (const name of ["任务看板", "代码审查"]) {
+    const entry = rail.getByRole("button", { name, exact: true });
+    const outline = entry.locator("svg");
+    const icon = entry.locator("img");
+    await expect(outline).toBeVisible();
+    await expect(icon).toBeHidden();
+    const clickArea = await entry.boundingBox();
+    const outlineSize = await outline.evaluate((svg: SVGSVGElement) => {
+      const { width, height } = svg.getBBox();
+      const stroke = Number(svg.getAttribute("stroke-width"));
+      return [(width + stroke) / 24, (height + stroke) / 24];
+    });
 
-  await board.hover();
-  await expect(outline).toBeHidden();
-  await expect(icon).toBeVisible();
-  await expect(board).not.toHaveAttribute("aria-current", "location");
-  await expect
-    .poll(() =>
-      board
-        .locator(".icon-hover-glyph")
-        .evaluate((el) => parseFloat(getComputedStyle(el).scale)),
-    )
-    .toBeGreaterThan(1);
-  expect(await board.boundingBox()).toEqual(clickArea);
-  const iconSize = await icon.evaluate(async (img: HTMLImageElement) => {
-    await img.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = img.naturalWidth;
-    canvas.height = img.naturalHeight;
-    const context = canvas.getContext("2d")!;
-    context.drawImage(img, 0, 0);
-    const { width, height } = canvas;
-    const { data } = context.getImageData(0, 0, width, height);
-    const columns = new Set<number>();
-    const rows = new Set<number>();
-    for (let pixel = 0; pixel < width * height; pixel++) {
-      if (data[pixel * 4 + 3]! < 128) continue;
-      columns.add(pixel % width);
-      rows.add(Math.floor(pixel / width));
-    }
-    return [columns.size / width, rows.size / height];
-  });
-  expect(iconSize[0]).toBeCloseTo(outlineSize[0]!, 1);
-  expect(iconSize[1]).toBeCloseTo(outlineSize[1]!, 1);
+    await entry.hover();
+    await expect(outline).toBeHidden();
+    await expect(icon).toBeVisible();
+    await expect(entry).not.toHaveAttribute("aria-current", "location");
+    await expect
+      .poll(() =>
+        entry
+          .locator(".icon-hover-glyph")
+          .evaluate((el) => parseFloat(getComputedStyle(el).scale)),
+      )
+      .toBeGreaterThan(1);
+    expect(await entry.boundingBox()).toEqual(clickArea);
+    const iconSize = await icon.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(img, 0, 0);
+      const { width, height } = canvas;
+      const { data } = context.getImageData(0, 0, width, height);
+      const columns = new Set<number>();
+      const rows = new Set<number>();
+      for (let pixel = 0; pixel < width * height; pixel++) {
+        if (data[pixel * 4 + 3]! < 128) continue;
+        columns.add(pixel % width);
+        rows.add(Math.floor(pixel / width));
+      }
+      return [columns.size / width, rows.size / height];
+    });
+    expect(iconSize[0]).toBeCloseTo(outlineSize[0]!, 1);
+    expect(iconSize[1]).toBeCloseTo(outlineSize[1]!, 1);
 
-  await page.mouse.move(600, 520);
-  await expect(outline).toBeVisible();
-  await expect(icon).toBeHidden();
-  await board.click();
-  await page.mouse.move(600, 520);
-  await expect(board).toHaveAttribute("aria-current", "location");
-  await expect(icon).toBeVisible();
-
-  const review = rail.getByRole("button", { name: "代码审查", exact: true });
-  await expect(review.locator("svg")).toBeVisible();
-  await review.hover();
-  await expect(review.locator("img")).toBeVisible();
-  await expect(review).not.toHaveAttribute("aria-current", "location");
-  await page.mouse.move(600, 520);
-  await expect(review.locator("svg")).toBeVisible();
+    await page.mouse.move(600, 520);
+    await expect(outline).toBeVisible();
+    await expect(icon).toBeHidden();
+    await entry.click();
+    await page.mouse.move(600, 520);
+    await expect(entry).toHaveAttribute("aria-current", "location");
+    await expect(icon).toBeVisible();
+  }
 
   const settings = rail.getByTestId("task-settings-button");
   await settings.hover();

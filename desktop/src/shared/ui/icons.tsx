@@ -25,9 +25,9 @@ export function CloudIcon(props: IconProps) {
 export function FileSearchIcon(props: IconProps) {
   return (
     <Svg {...props}>
-      <path d="M10 22H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9l5 5v3M14 2v5h5M7 8h3" />
-      <circle cx="15" cy="15" r="4.5" />
-      <path d="m18.3 18.3 3.7 3.7" />
+      <path d="M10 21H5.5A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3H14l5 5v2M14 3v5h5M7 8h3" />
+      <circle cx="15" cy="15" r="4.25" />
+      <path d="m18 18 3 3" />
     </Svg>
   );
 }
