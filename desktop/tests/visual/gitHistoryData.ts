@@ -113,6 +113,15 @@ const sample = new URLSearchParams(location.search).has("long")
 export const historyDesign = {
   history: () => Promise.resolve(sample),
   inspect: (q: GitInspect) => {
+    if (q.kind === "filePatch")
+      return Promise.resolve(
+        [
+          "diff --git a/" + q.path + " b/" + q.path,
+          "@@ -1 +1 @@",
+          "-const selected = false;",
+          "+const selected = true;",
+        ].join("\n"),
+      );
     if (q.kind !== "detail") return Promise.resolve("比较内容");
     const r = sample.rows.find((row) => row.hash === q.hash)!;
     const files = ["GitPanel.tsx", "BranchDialog.tsx", "BranchSearch.tsx"];
@@ -123,7 +132,7 @@ export const historyDesign = {
         r.author,
         r.time,
         r.subject,
-        "",
+        "统一分支列表与工作树的操作方式，保留本地和远程分支的关联信息。",
         ...files.flatMap((f, i) => [
           (i === 0 ? "\n" : "") + ":100644 100644 123 456 M",
           f,

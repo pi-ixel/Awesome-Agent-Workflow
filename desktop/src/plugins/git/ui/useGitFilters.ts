@@ -1,3 +1,4 @@
+import type { ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
 import { createContext, useContext, useState } from "react";
 
 type Page = "branches" | "trees" | "remote" | "stash";
@@ -5,6 +6,8 @@ export type Pair = readonly [string, string];
 export const empty: Pair = ["", ""];
 export const ListContext = createContext<{
   host: HTMLDivElement | null;
+  extra: readonly ContextMenuEntry[];
+  setExtra: (entries: readonly ContextMenuEntry[]) => void;
   compact: boolean;
   attach: (node: HTMLDivElement | null) => void;
   filters: Record<Page, Pair>;

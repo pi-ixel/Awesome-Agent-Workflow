@@ -591,6 +591,27 @@ async fn trace_line_to_change() {
     assert!(detail.starts_with(&format!("{hash}\0{old}\0")));
     assert!(detail.contains(" M\0a.txt\0"));
     assert!(detail.contains("\ta.txt\0"));
+    let initial = panel_git_inspect(
+        project.clone(),
+        Inspect::FilePatch {
+            path: "a.txt".into(),
+            hash: old.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(initial.contains("+two"));
+    assert!(!initial.contains("b/b.txt"));
+    let change = panel_git_inspect(
+        project.clone(),
+        Inspect::FilePatch {
+            path: "a.txt".into(),
+            hash: hash.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(change.contains("-two\n+changed"));
     let patch = panel_git_inspect(
         project,
         Inspect::Compare {

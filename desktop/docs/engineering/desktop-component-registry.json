@@ -349,8 +349,9 @@
     "targets": []
   },
   "plugins/git/ui/GitFileStats.tsx": {"definitions":{"导航与列表":["GitFileStats","BranchComparison"]},"targets":[]},
+  "plugins/git/ui/HistoryFiles.tsx": {"definitions":{"导航与列表":["HistoryFiles","HistoryPatch"]},"targets":[]},
   "plugins/git/ui/GitHistory.tsx": {
-    "definitions": { "内容与专用绘制": ["GitHistory", "CommitSummary"] },
+    "definitions": { "内容与专用绘制": ["GitHistory", "CommitSummary", "HistoryBranches", "HistoryCriterion", "GitHistory/field"] },
     "targets": []
   },
   "plugins/git/ui/GitLineStats.tsx": {

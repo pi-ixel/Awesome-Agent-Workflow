@@ -900,10 +900,11 @@ test("Git 历史筛选排除的父提交不能让图形无限增宽",async({page
  const cdp=await page.context().newCDPSession(page);
  await cdp.send("Performance.enable");
  const metrics=async()=>Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
- await page.getByLabel("提交信息").fill("记录");
+ await page.getByLabel("筛选提交",{exact:true}).click();
+ await page.getByLabel("按提交筛选").fill("记录");
  const before=await metrics();
  const start=performance.now();
- await page.getByText("查询",{exact:true}).click();
+ await page.getByText("应用",{exact:true}).click();
  const list=page.getByLabel("提交记录列表");
  await expect(list.getByLabel("提交节点").first()).toBeVisible();
  await list.evaluate(el=>el.scrollTop=el.scrollHeight);
@@ -913,8 +914,9 @@ test("Git 历史筛选排除的父提交不能让图形无限增宽",async({page
  console.log("history filter + scroll",performance.now()-start,"ms, task ms",1000*(after.TaskDuration!-before.TaskDuration!),"heap delta bytes",after.JSHeapUsedSize!-before.JSHeapUsedSize!);
  await cdp.detach();
  expect(await list.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
- await page.getByLabel("提交信息").fill("none");
- await page.getByText("查询",{exact:true}).click();
+ await page.getByLabel("筛选提交",{exact:true}).click();
+ await page.getByLabel("按提交筛选").fill("none");
+ await page.getByText("应用",{exact:true}).click();
  await expect(page.getByText("没有匹配的提交")).toBeVisible();
 });
 

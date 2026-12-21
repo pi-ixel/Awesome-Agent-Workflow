@@ -80,6 +80,14 @@ export function remoteReads(
       return read(project, args.join(" "));
     },
     inspect(project, q) {
+      if (q.kind === "filePatch")
+        return read(
+          project,
+          "git --literal-pathspecs show --root --first-parent --diff-merges=first-parent --format= --patch --no-renames --no-ext-diff --no-textconv --no-color " +
+            oid(q.hash) +
+            " -- " +
+            file(q.path),
+        );
       const cmd =
         q.kind === "detail"
           ? "show --no-ext-diff --no-textconv --no-color --format=%H%x00%P%x00%an%x00%ct%x00%s%x00%b --raw --numstat -z --first-parent --no-renames " +

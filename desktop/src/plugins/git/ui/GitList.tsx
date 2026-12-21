@@ -1,3 +1,5 @@
+import type { ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
+import { GitRowMenu } from "./GitRowMenu.tsx";
 import {
   ListContext,
   empty,
@@ -36,6 +38,7 @@ export function GitListProvider({
   children: ReactNode;
 }) {
   const { ref, narrow: compact } = useNarrowPanel(540);
+  const [extra, setExtra] = useState<readonly ContextMenuEntry[]>([]);
   const [host, attach] = useState<HTMLDivElement | null>(null);
   const [filters, save] = useState({
     project,
@@ -56,6 +59,8 @@ export function GitListProvider({
     <ListContext.Provider
       value={{
         host,
+        extra,
+        setExtra,
         compact,
         attach,
         filters,
@@ -83,7 +88,13 @@ export function GitListActions({
   add,
   disabled,
   inline = true,
+  extra,
+  before,
+  after,
 }: {
+  extra?: readonly ContextMenuEntry[];
+  before?: ReactNode;
+  after?: ReactNode;
   label: string;
   refresh: () => void;
   add?: () => void;
@@ -91,8 +102,15 @@ export function GitListActions({
   inline?: boolean;
 }) {
   const scope = useContext(ListContext);
+  const setExtra = inline ? scope?.setExtra : undefined;
+  useLayoutEffect(() => {
+    if (!extra || !setExtra) return;
+    setExtra(extra);
+    return () => setExtra([]);
+  }, [setExtra, extra]);
   const actions = (
     <>
+      {before}
       <IconButton
         appearance="toolbar"
         iconSize="compact"
@@ -128,6 +146,10 @@ export function GitListActions({
             {label}
           </ActionButton>
         ))}
+      {after}
+      {!setExtra && extra && (
+        <GitRowMenu label="更多历史操作" entries={extra} />
+      )}
     </>
   );
   if (scope && inline)
@@ -196,7 +218,9 @@ export function GitListHeader({
   );
 }
 
-function Column({
+export function Column({
+  placeholder,
+  deferred = false,
   header,
   label,
   value,
@@ -206,6 +230,8 @@ function Column({
   open,
   toggle,
 }: {
+  placeholder?: string;
+  deferred?: boolean;
   header: RefObject<HTMLDivElement | null>;
   label: string;
   value: string;
@@ -249,7 +275,8 @@ function Column({
     toggle(false);
     trigger.current?.focus({ preventScroll: true });
   }
-  const term = value.trim().toLowerCase();
+  const [draft, edit] = useState(value);
+  const term = (deferred && open ? draft : value).trim().toLowerCase();
   return (
     <div className="flex min-w-0 items-center gap-1">
       <span className="truncate" data-hint={label}>
@@ -258,7 +285,7 @@ function Column({
       {count !== undefined && (
         <span className="shrink-0 tabular-nums">{count}</span>
       )}
-      {term && (
+      {!deferred && term && (
         <div className="flex min-w-6 items-center rounded-control bg-accent-ink/10 text-accent-ink">
           <span className="truncate pl-1 @max-[450px]:hidden" data-hint={value}>
             {value}
@@ -276,14 +303,17 @@ function Column({
         ref={trigger}
         className={
           "ml-auto flex shrink-0 items-center justify-center rounded-control hover:bg-hover " +
-          (term || open ? "bg-selected text-ink" : "text-ink-mute")
+          (value.trim() || open ? "bg-selected text-ink" : "text-ink-mute")
         }
         iconSize="compact"
         aria-label={"筛选" + label}
-        data-hint={"筛选" + label}
+        data-hint={deferred && value ? label + " · " + value : "筛选" + label}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => toggle(!open)}
+        onClick={() => {
+          if (deferred && !open) edit(value);
+          toggle(!open);
+        }}
       >
         <FunnelIcon className="ui-icon-14" />
       </IconButton>
@@ -303,6 +333,7 @@ function Column({
             ) {
               e.stopPropagation();
               e.preventDefault();
+              if (deferred && e.key === "Enter") set(draft.trim());
               done();
             }
           }}
@@ -310,10 +341,10 @@ function Column({
           <input
             ref={input}
             aria-label={"按" + label + "筛选"}
-            placeholder={"筛选" + label}
+            placeholder={placeholder ?? "筛选" + label}
             className={dialogInputClass}
-            value={value}
-            onChange={(e) => set(e.target.value)}
+            value={deferred ? draft : value}
+            onChange={(e) => (deferred ? edit : set)(e.target.value)}
           />
           <div className="min-h-0 overflow-y-auto">
             {[...new Set(values)]
@@ -348,8 +379,15 @@ function Column({
             >
               清除本列
             </ActionButton>
-            <ActionButton size="compact" tone="secondary" onClick={done}>
-              完成
+            <ActionButton
+              size="compact"
+              tone="secondary"
+              onClick={() => {
+                if (deferred) set(draft.trim());
+                done();
+              }}
+            >
+              {deferred ? "应用" : "完成"}
             </ActionButton>
           </div>
         </div>
