@@ -1,3 +1,12 @@
+import {GitOutput} from "./GitOutput.tsx";
+import { PruneChoice } from "./RemoteFields.tsx";
+import { GitDialogHeader, GitField } from "./GitDialog.tsx";
+import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
+
+import { FolderGlyph } from "../../../shared/ui/icons.tsx";
+import { pathName } from "../../../shared/panelPaths.ts";
+import { BranchSelect } from "../../../shared/ui/BranchSelect.tsx";
+
 import { dialogInputClass } from "../../../shared/ui/inputStyles.ts";
 import { type ReactNode, useState, useRef, useEffect } from "react";
 import { ActionButton, Checkbox } from "../../../shared/ui/controls.tsx";
@@ -15,6 +24,39 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
   const [results, update] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   type Mode = "Fetch" | "Push" | "预览" | "Pull" | "切换分支";
+  const [mode, setMode] = useState<Exclude<Mode, "预览">>("Fetch");
+  const [prune, setPrune] = useState(false);
+  const [choices, setChoices] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  useEffect(() => {
+    if (mode !== "切换分支" || !rows || !selected.length) return;
+    let active = true;
+    setLoading(true);
+    setChoices([]);
+    setLoadError("");
+    Promise.all(
+      selected.map(async (path) => {
+        const list = await rows.get(path)?.branches?.();
+        return new Set(list?.filter((b) => !b.remote).map((b) => b.name));
+      }),
+    )
+      .then((sets) => {
+        if (active)
+          setChoices(
+            [...sets[0]!].filter((name) => sets.every((set) => set.has(name))),
+          );
+      })
+      .catch(() => {
+        if (active) setLoadError("读取分支失败");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, rows, selected]);
   const [confirm, setConfirm] = useState<Mode>();
   const [last, setLast] = useState<Mode>("Fetch");
   const [branch, setBranch] = useState("");
@@ -114,7 +156,7 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
             force: false,
           });
         } else if (mode === "Fetch")
-          await q.execute({ kind: "fetch", remote, prune: false });
+          await q.execute({ kind: "fetch", remote, prune });
         else {
           if (!busy || busy(path) || busy(data.repoRoot))
             throw new Error("存在运行中的会话或状态不可用");
@@ -151,6 +193,9 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
       cancel.current = true;
       return;
     }
+    setMode("Fetch");
+    setPrune(false);
+    setBranch("");
     setRows(undefined);
     select([]);
     reset();
@@ -175,118 +220,213 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
       {rows && (
         <ModalShell label="批量 Git 操作" size="dialog" onDismiss={close}>
           <div className="flex flex-col gap-3 p-5 text-ui-sm">
-            <h2 className="text-ui-lg font-semibold">批量 Git 操作</h2>
-            {Object.keys(results).length > 0 && (
-              <span role="status">
-                已处理{" "}
-                {
-                  selected.filter(
-                    (p) =>
-                      results[p] && !["执行中", "等待中"].includes(results[p]),
-                  ).length
-                }{" "}
-                / {selected.length}
-              </span>
-            )}
-            {Array.from(rows, ([path, q]) => {
-              const data = q.getSnapshot().data;
-              return (
-                <div key={path} className="flex min-w-0 items-center gap-2">
-                  <Checkbox
-                    label=""
-                    accessibleName={path}
-                    disabled={pending}
-                    checked={selected.includes(path)}
-                    onChange={(e) => {
-                      reset();
-                      select(
-                        e
-                          ? [...selected, path]
-                          : selected.filter((p) => p !== path),
-                      );
-                    }}
-                  />
-                  <span className="min-w-0 flex-1 break-all">
-                    {path} · {data?.branch} →{" "}
-                    {selected.includes(path) &&
-                    (confirm === "切换分支" ||
-                      (!confirm && last === "切换分支" && results[path]))
-                      ? branch.trim()
-                      : data?.upstream || "origin/" + (data?.branch || "—")}
-                  </span>
-                  <span className="min-w-0 max-w-[45%] break-all">
-                    {results[path]}
-                  </span>
-                </div>
-              );
-            })}
-            <div className="flex flex-wrap items-end justify-end gap-2">
-              <ActionButton size="dialog" tone="secondary" onClick={close}>
-                {pending ? "取消后续操作" : "关闭"}
-              </ActionButton>
-              <label className="grid min-w-0 gap-1.5">
-                目标分支
-                <input
-                  className={dialogInputClass}
-                  disabled={pending}
-                  value={branch}
-                  onChange={(e) => {
+            <GitDialogHeader
+              title={confirm ? "确认批量操作" : "批量 Git 操作"}
+              close={close}
+              pending={pending}
+            />
+            <fieldset
+              disabled={pending}
+              className="min-w-0 [&_button]:px-1 [&_button]:whitespace-nowrap"
+            >
+              <SegmentedControl
+                appearance="inset"
+                fullWidth
+                groupLabel="批量操作类型"
+                value={mode}
+                options={
+                  [
+                    { value: "Fetch", label: "获取" },
+                    { value: "Pull", label: "拉取" },
+                    { value: "Push", label: "推送" },
+                    { value: "切换分支", label: "切换分支" },
+                  ] as const
+                }
+                onChange={(v) => {
+                  if (v !== mode && !pending) {
                     reset();
-                    setBranch(e.target.value);
+                    setMode(v);
+                    setBranch("");
+                    setPrune(false);
+                  }
+                }}
+              />
+            </fieldset>
+            <div className="flex items-center justify-between">
+              <Checkbox
+                appearance="square"
+                className="flex items-center gap-2"
+                label={"全选仓库 · " + selected.length + " / " + rows.size}
+                disabled={pending || !!confirm}
+                checked={!!rows.size && selected.length === rows.size}
+                mixed={!!selected.length && selected.length < rows.size}
+                onChange={(v) => {
+                  reset();
+                  setBranch("");
+                  select(v ? [...rows.keys()] : []);
+                }}
+              />
+              {Object.keys(results).length > 0 && (
+                <span role="status">
+                  已处理{" "}
+                  {
+                    selected.filter(
+                      (p) =>
+                        results[p] &&
+                        !["执行中", "等待中"].includes(results[p]),
+                    ).length
+                  }{" "}
+                  / {selected.length}
+                </span>
+              )}
+            </div>
+            <div className="max-h-[40dvh] divide-y divide-line overflow-auto rounded-control border border-line">
+              {Array.from(rows, ([path, q]) => {
+                const d = q.getSnapshot().data;
+                const local = d?.branch || "—",
+                  upstream = d?.upstream || "origin/" + local;
+                const direction =
+                  mode === "切换分支"
+                    ? selected.includes(path)
+                      ? local + " → " + (branch || "请选择目标分支")
+                      : local
+                    : mode === "Pull"
+                      ? upstream + " → " + local
+                      : mode === "Push"
+                        ? local + " → " + upstream
+                        : upstream.split("/")[0] + " · " + local;
+                return (
+                  <div key={path} className="p-2">
+                    <Checkbox
+                      appearance="square"
+                      className="flex min-w-0 items-center gap-2"
+                      accessibleName={path}
+                      checked={selected.includes(path)}
+                      disabled={pending || !!confirm}
+                      onChange={(v) => {
+                        reset();
+                        setBranch("");
+                        select(
+                          v
+                            ? [...selected, path]
+                            : selected.filter((p) => p !== path),
+                        );
+                      }}
+                      label={
+                        <span className="grid min-w-0 gap-1" data-hint={path}>
+                          <span className="flex items-center gap-2">
+                            <FolderGlyph className="ui-icon-14 shrink-0" />
+                            <strong className="truncate">
+                              {pathName(path) || path}
+                            </strong>
+                          </span>
+                          <span
+                            className="truncate text-ink-mute"
+                            data-hint={direction}
+                          >
+                            {direction}
+                          </span>
+                        </span>
+                      }
+                    />
+                    {results[path] && (
+                      <div className="whitespace-pre-wrap break-all pl-6">
+                        <GitOutput text={results[path]!}/>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {mode === "Fetch" && (
+              <fieldset disabled={pending}>
+                <PruneChoice
+                  checked={prune}
+                  onChange={(v) => {
+                    reset();
+                    setPrune(v);
                   }}
                 />
-              </label>
-              {confirm ? (
-                <ActionButton size="dialog"
-                  tone="primary"
-                  onClick={() => void run(selected, confirm)}
+              </fieldset>
+            )}
+            {mode === "切换分支" && (
+              <GitField label="目标分支">
+                {selected.every((p) => rows.get(p)?.branches) ? (
+                  <BranchSelect
+                    label="目标分支"
+                    disabled={pending || !!confirm || !selected.length}
+                    placeholder="选择共同分支"
+                    mixed
+                    options={choices}
+                    value={branch}
+                    loading={loading}
+                    empty={loadError || "没有共同分支"}
+                    onChange={(v) => {
+                      reset();
+                      setBranch(v);
+                    }}
+                  />
+                ) : (
+                  <input
+                    aria-label="目标分支"
+                    className={dialogInputClass}
+                    disabled={pending || !!confirm}
+                    value={branch}
+                    onChange={(e) => {
+                      reset();
+                      setBranch(e.target.value);
+                    }}
+                  />
+                )}
+              </GitField>
+            )}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {failed.length > 0 && !confirm && (
+                <ActionButton
+                  size="dialog"
+                  tone="secondary"
+                  disabled={pending}
+                  onClick={() => void run(failed, last)}
                 >
-                  确认{confirm === "切换分支" ? "" : " "}
-                  {confirm}
+                  重试失败项
                 </ActionButton>
-              ) : (
-                <>
-                  <ActionButton size="dialog"
-                    tone="secondary"
-                    disabled={pending || !selected.length || !branch.trim()}
-                    onClick={() => plan("切换分支")}
-                  >
-                    切换分支
-                  </ActionButton>
-                  <ActionButton size="dialog"
-                    tone="secondary"
-                    disabled={pending || !selected.length}
-                    onClick={() => plan("Pull")}
-                  >
-                    Pull
-                  </ActionButton>
-                  <ActionButton size="dialog"
-                    tone="secondary"
-                    disabled={pending || !selected.length}
-                    onClick={() => void run(selected, "预览")}
-                  >
-                    预览 Push
-                  </ActionButton>
-                  {failed.length > 0 && (
-                    <ActionButton size="dialog"
-                      tone="secondary"
-                      disabled={pending}
-                      onClick={() =>
-                        void run(failed, last === "预览" ? "预览" : last)
-                      }
-                    >
-                      重试失败项
-                    </ActionButton>
-                  )}
-                  <ActionButton size="dialog"
-                    tone="primary"
-                    disabled={pending || !selected.length}
-                    onClick={() => void run(selected)}
-                  >
-                    执行 Fetch
-                  </ActionButton>
-                </>
               )}
+              <ActionButton
+                size="dialog"
+                tone="secondary"
+                onClick={confirm ? reset : close}
+              >
+                {pending ? "取消后续操作" : confirm ? "上一步" : "取消"}
+              </ActionButton>
+              <ActionButton
+                size="dialog"
+                tone="primary"
+                disabled={
+                  pending ||
+                  !selected.length ||
+                  (mode === "切换分支" && !branch.trim())
+                }
+                onClick={() => {
+                  if (confirm) void run(selected, confirm);
+                  else if (mode === "Fetch") void run(selected);
+                  else if (mode === "Push") void run(selected, "预览");
+                  else plan(mode);
+                }}
+              >
+                {confirm
+                  ? confirm === "Push"
+                    ? "确认推送"
+                    : confirm === "Pull"
+                      ? "确认拉取"
+                      : "确认切换分支"
+                  : mode === "Fetch"
+                    ? "批量获取"
+                    : mode === "Push"
+                      ? "预览推送"
+                      : mode === "Pull"
+                        ? "预览拉取"
+                        : "预览切换"}
+              </ActionButton>
             </div>
           </div>
         </ModalShell>

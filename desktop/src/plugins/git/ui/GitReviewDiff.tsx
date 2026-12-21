@@ -33,6 +33,7 @@ import {
 export function GitReviewDiff({
   model,
   pick,
+  renderSelection,
   responsive = false,
   query = "",
   match,
@@ -41,6 +42,7 @@ export function GitReviewDiff({
   annotations,
   location,
 }: {
+  renderSelection?: (index:number,chunk:boolean)=>ReactNode;
   pick?: LinePick;
   responsive?: boolean;
   model: ReviewModel;
@@ -51,7 +53,8 @@ export function GitReviewDiff({
   annotations?: DiffAnnotationBinding<AnnotationDraftTarget>;
   location?: DiffLineRange;
 }) {
-  const controls = useLineControls(model, pick);
+  const pickControls = useLineControls(model, pick);
+  const controls = renderSelection ?? pickControls;
   const large = model.rows.length > 20000;
   const [hasWrap, setWrap] = useState(!large);
   const { ref, narrow } = useNarrowPanel(responsive ? 540 : 0);
@@ -226,6 +229,7 @@ export function GitReviewDiff({
       ?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }, [location, ref, narrow]);
   const rows = model.rows;
+  const firstContent=rows.findIndex(r=>r.kind!=="meta");
   // 仅折叠整段共有的空格，保留源码文本、行内偏移和相对缩进。
   const indent = useMemo(()=>{
     if (!hasWrap || large || needle) return 0;
@@ -410,7 +414,7 @@ export function GitReviewDiff({
           )}
           <DiffLineNumber
             className={`sticky ${controls ? (virtual ? "left-14" : "left-8") : "left-0"} z-[1] ${annotations ? "w-[max(56px,8ch)]" : "w-[max(48px,6ch)]"} shrink-0 select-none border-r border-line px-2 text-right tabular-nums ${numberGutter}`}
-            line={line}
+            line={line || null}
             side={annotationSide}
             text={text}
             onAdd={annotation.add}
@@ -448,13 +452,15 @@ export function GitReviewDiff({
         pushPair(cell(old[n], "old"), cell(next[n], "next"));
       }
     } else if (row.kind === "meta") {
+      if (!row.text.startsWith("@@ ") && row.text !== "···") continue;
+      if (!i || i<=firstContent) continue;
       const meta = (
         <div
           key={i}
           style={virtual ? { height: 28, whiteSpace: "nowrap" } : undefined}
           className="min-w-0 wrap-anywhere px-3 text-ink-soft"
         >
-          {row.text}
+          ···
         </div>
       );
       pushPair(meta, meta);

@@ -1,3 +1,4 @@
+import {openGitPage} from "./gitOpenPage.ts";
 import { test, expect } from "@playwright/test";
 
 for (const theme of ["暖白", "暗夜"]) {
@@ -12,7 +13,7 @@ for (const theme of ["暖白", "暗夜"]) {
       const panel = page.getByLabel("工作区示例");
       const button = (name: string) =>
         panel.getByRole("button", { name, exact: true });
-      await button("临时保存").click();
+      await openGitPage(panel,"临时保存");
       const first = button("远程仓库筛选与对齐");
       const firstFile = panel.getByText("GitList.tsx", { exact: true });
       await expect(firstFile).toBeVisible();
@@ -22,7 +23,7 @@ for (const theme of ["暖白", "暗夜"]) {
           el.style.height = "551px";
         }, width);
         await panel.scrollIntoViewIfNeeded();
-        await expect(button("远程仓库")).toBeVisible();
+        await expect(button("提交历史")).toBeVisible();
         await expect(first).toHaveAttribute("aria-expanded", "true");
         await page.mouse.move(0, 0);
         const save = button("保存当前修改");
@@ -39,7 +40,7 @@ for (const theme of ["暖白", "暗夜"]) {
         const rowTwo = (await button("恢复会话时保留工作区").boundingBox())!;
         const rowThree = (await button("工具栏间距调整").boundingBox())!;
         expect(rowThree.y - rowTwo.y).toBeLessThanOrEqual(40);
-        const tabBounds = (await button("远程仓库").boundingBox())!;
+        const tabBounds = (await button("提交历史").boundingBox())!;
         const bounds = (await panel.boundingBox())!;
         expect(tabBounds.x + tabBounds.width).toBeLessThanOrEqual(
           bounds.x + bounds.width,
@@ -58,9 +59,8 @@ for (const theme of ["暖白", "暗夜"]) {
           animations: "disabled",
         });
         await firstFile.click();
-        await expect(
-          panel.getByText("+  align: 'start',", { exact: true }),
-        ).toBeVisible();
+        await expect(panel).toContainText("align: 'start',");
+        await expect(panel).not.toContainText(/diff --git|@@ -|\+  align:/);
         await panel.screenshot({
           path: info.outputPath("diff-" + width + ".png"),
           animations: "disabled",

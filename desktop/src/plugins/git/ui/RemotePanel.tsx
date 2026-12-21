@@ -1,3 +1,8 @@
+import {
+  GitDialogHeader,
+  GitConfirmationDialog,
+  GitField,
+} from "./GitDialog.tsx";
 import { useGitFilters } from "./useGitFilters.ts";
 import { GitListHeader, GitListActions } from "./GitList.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
@@ -11,7 +16,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { dialogInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
-import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
+
 import type { GitAction } from "../../host/types.ts";
 import type { ProjectGitQuery } from "../types.ts";
 import { GitRowMenu } from "./GitRowMenu.tsx";
@@ -182,7 +187,7 @@ export function RemotePanel({
         />
       )}
       {remove && (
-        <ConfirmationDialog
+        <GitConfirmationDialog
           label="移除远程配置"
           title={
             remove.kind === "removeRemote" ? "移除远程仓库？" : "移除地址？"
@@ -199,7 +204,7 @@ export function RemotePanel({
               ? `将移除本地的 ${remove.remote} 配置和对应的远程跟踪分支。服务器上的仓库不受影响。`
               : `将移除 ${remove.remote} 的${remove.push ? "推送" : "拉取"}地址 ${remove.url}`}
           </p>
-        </ConfirmationDialog>
+        </GitConfirmationDialog>
       )}
     </div>
   );
@@ -309,38 +314,39 @@ function EditorDialog({
     !remote || duplicate || pending || (pushOnly ? !separatePush : !url);
   return (
     <ModalShell
+      size="dialog"
       label={title}
       onDismiss={() => {
         if (!pending) close();
       }}
     >
       <div className="space-y-4 overflow-auto p-5 text-ui-sm">
-        <h2 className="text-ui-lg font-semibold">{title}</h2>
+        <GitDialogHeader title={title} close={close} pending={pending} />
         <fieldset disabled={pending} className="grid min-w-0 gap-3">
-          <label className="grid gap-1.5">
-            远程名称
+          <GitField label="远程名称">
             <input
+              aria-label="远程名称"
               className={dialogInputClass}
               value={name}
               readOnly={draft.existing}
               onChange={(e) => setName(e.target.value)}
               placeholder="例如 upstream"
             />
-          </label>
-          <label className="grid gap-1.5">
-            仓库地址
+          </GitField>
+          <GitField label="仓库地址">
             <input
+              aria-label="仓库地址"
               className={dialogInputClass}
               value={address}
               onChange={(e) => setAddress(e.target.value)}
               placeholder="HTTPS 或 SSH 地址"
             />
-          </label>
+          </GitField>
           {duplicate && <p className="text-danger">远程名称已存在</p>}
           <Disclosure summary="高级选项" layout="row" className="space-y-2">
-            <label className="grid gap-1.5">
-              独立推送地址
+            <GitField label="独立推送地址">
               <input
+                aria-label="独立推送地址"
                 className={dialogInputClass}
                 value={pushAddress}
                 onChange={(e) => setPushAddress(e.target.value)}
@@ -348,18 +354,18 @@ function EditorDialog({
                   draft.existing ? "留空保留原推送配置" : "留空使用仓库地址"
                 }
               />
-            </label>
+            </GitField>
             {draft.existing && (
               <>
-                <label className="grid gap-1.5">
-                  其他地址
+                <GitField label="其他地址">
                   <input
+                    aria-label="其他地址"
                     className={dialogInputClass}
                     value={extra}
                     onChange={(e) => change(e.target.value)}
                     placeholder="填写需要单独管理的完整地址"
                   />
-                </label>
+                </GitField>
                 {[false, true].map((push) => {
                   const type = push ? "推送" : "拉取";
                   const a = {

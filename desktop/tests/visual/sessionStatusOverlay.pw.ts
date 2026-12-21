@@ -802,6 +802,32 @@ test("Git 悬停仅显示查看全部分支，Esc 返回仓库行，分支在右
   await expect(page.getByLabel("Git 文件导航")).toBeVisible();
 });
 
+for(const operation of ["获取远程更新","推送"]) {
+test("Git 远程操作布局 "+operation, async ({page})=>{
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=changed&git-actions");
+  await page.getByRole("button", { name: /^展开会话状态/ }).click();
+  await page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ }).hover();
+  const menu = page.getByRole("region", { name: "Git 操作" });
+  await menu.getByRole("button",{name:operation,exact:true}).click();
+  const dialog=page.getByRole("dialog");
+  await expect(dialog.getByText("origin",{exact:true})).toBeVisible();
+  if(operation==="推送"){
+    await expect(dialog.getByRole("button",{name:"目标分支"})).toBeVisible();
+  } else {
+    await expect(dialog.getByText("清理远程已删除分支的本地跟踪记录")).toBeVisible();
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+  }
+  const primary=dialog.getByRole("button",{name:operation==="推送"?"预览推送":operation});
+  const cancel=dialog.getByRole("button",{name:"取消"});
+  await expect(primary).toBeEnabled();
+  expect((await primary.boundingBox())!.y).toBe((await cancel.boundingBox())!.y);
+  await dialog.screenshot({path:operation==="推送"?"out/operation-push.png":"out/operation-fetch.png"});
+  await cancel.click();
+  await expect(dialog).toBeHidden();
+});
+}
+
 test("Git 首次打开拉取弹窗直接显示远程仓库", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 760 });
   await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=changed&git-actions");
@@ -817,7 +843,26 @@ test("Git 首次打开拉取弹窗直接显示远程仓库", async ({ page }) =>
   await expect(pull).toBeDisabled();
   await dialog.getByRole("button", { name: "拉取分支" }).click();
   await page.getByRole("option", { name: "demo", exact: true }).click();
-  await expect(dialog.getByText("origin/demo → codex/session-status-and-repository-review")).toBeVisible();
+  const target=dialog.getByText("当前分支").locator("..");
+  const icon=target.locator("svg");
+  const gap=await icon.evaluate(el=>el.nextElementSibling!.getBoundingClientRect().left-el.getBoundingClientRect().right);
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(10);
+  const advanced=dialog.locator("summary").filter({hasText:"高级选项"});
+  await expect(advanced.locator("svg")).toBeVisible();
+  await advanced.click();
+  const strategy=dialog.getByLabel("拉取策略");
+  await expect(strategy).toBeVisible();
+  const sourceSize=await dialog.getByRole("button",{name:"拉取分支"}).evaluate(el=>getComputedStyle(el).fontSize);
+  await expect(strategy).toHaveCSS("font-size",sourceSize);
+  await expect(dialog.getByLabel("远程仓库",{exact:true})).toHaveCSS("font-size",sourceSize);
+  const box=await strategy.boundingBox();
+  const source=await dialog.getByRole("button",{name:"拉取分支"}).boundingBox();
+  expect(Math.abs(box!.x-source!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(box!.height-source!.height)).toBeLessThanOrEqual(1);
+  await dialog.screenshot({path:"out/operation-pull.png"});
+  await advanced.click();
+  await expect(strategy).toBeHidden();
   await expect(pull).toBeEnabled();
 });
 
@@ -858,16 +903,19 @@ test("Git 历史从悬浮菜单打开，绘制合并节点并滚动至第 201 �
  await expect(list.getByText("提交记录 1",{exact:true})).toBeAttached();
 });
 
-test("Git 历史右栏在分支与详情之间切换，保留窄屏与右键菜单",async({page})=>{
+test("Git 历史分支筛选使用浮层且保留详情，保留窄屏与右键菜单",async({page})=>{
  await page.setViewportSize({width:1260,height:720});
  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?git=clean&history&history-wide");
  const rail=page.getByLabel("历史分支导航");
  await expect(rail).toBeHidden();
  await page.getByLabel("筛选分支").click();
- await expect(rail).toBeVisible({timeout:2000});
- await expect(page.getByLabel("调整历史分支栏")).toBeAttached();
- expect((await rail.boundingBox())!.x).toBeGreaterThan((await page.getByLabel("提交记录列表").boundingBox())!.x);
- await page.getByText("提交记录 201",{exact:true}).click({button:"right"});
+ const popup=page.getByRole("listbox",{name:"历史分支筛选"});
+ await expect(popup).toBeVisible();
+ await expect(rail).toHaveCount(0);
+ await expect(page.getByLabel("调整历史分支栏")).toHaveCount(0);
+ await page.keyboard.press("Escape");
+ await expect(popup).toBeHidden();
+ await page.getByLabel("提交记录列表").getByText("提交记录 201",{exact:true}).click({button:"right"});
  await expect(page.getByText("复制 Hash")).toBeVisible();
  await page.keyboard.press("Escape");
  await page.getByLabel("更多提交操作").first().click({timeout:2000});

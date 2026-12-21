@@ -1,3 +1,4 @@
+import { RefreshButton } from "../../../shared/ui/controls/RefreshButton.tsx";
 import { ListContext } from "./useGitFilters.ts";
 import { GitListSlot } from "./GitList.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -20,6 +21,7 @@ import {
   PlusIcon,
   ForkArrowIcon,
   CloudIcon,
+  CheckIcon,
   RefreshIcon,
   PanelRightOpenIcon,
   PanelRightCloseIcon,
@@ -36,13 +38,14 @@ export type GitDirectories = {
   query: (path: string) => ProjectGitQuery;
 };
 type Props = {
+  navigate?: (page: "branches" | "trees" | "remote" | "stash") => void;
   directories?: GitDirectories;
   project: string;
   data: GitSnapshot;
   query: ProjectGitQuery;
   pending: boolean;
   busy?: (p: string) => boolean;
-  prune?: () => void;
+
   start: (op: GitOperation, intent?: BranchIntent) => void;
   drawer?: boolean;
   toggle: () => void;
@@ -61,18 +64,19 @@ export function GitToolbar(props: Props) {
   );
 }
 function Toolbar({
+  navigate,
   directories,
   project,
   data,
   query,
   pending,
   start,
-  prune,
+
   drawer,
   toggle,
   batch,
 }: Props & { batch?: () => void }) {
-  const extra = useContext(ListContext)?.extra;
+  const { extra, compact } = useContext(ListContext) ?? {};
   const [menu, set] = useState<{
     kind: "dir" | "refs" | "more";
     anchor: HTMLElement;
@@ -109,7 +113,7 @@ function Toolbar({
   const folder = (p: string) =>
     pathName(projectFolderPath(p)) || projectFolderPath(p);
   const entries: ContextMenuEntry[] = [];
-  let previewCount = 0;
+
   const sep = () => entries.push({ type: "separator" });
   const icon = "ui-icon-16";
   if (menu?.kind === "dir") {
@@ -122,6 +126,28 @@ function Toolbar({
         selected: path === project,
         onSelect: () => directories?.select(path),
       });
+    if (navigate) {
+      sep();
+      entries.push({
+        id: "trees",
+        label: "查看全部工作树",
+        icon: <ForkArrowIcon className={icon} />,
+        onSelect: () => navigate("trees"),
+      });
+      if (query.treeSettings)
+        entries.push({
+          id: "tree",
+          label: "创建工作树",
+          icon: <PlusIcon className={icon} />,
+          onSelect: () => start("branch", { mode: "worktree", branch: "" }),
+        });
+      entries.push({
+        id: "remote",
+        label: "远程仓库",
+        icon: <CloudIcon className={icon} />,
+        onSelect: () => navigate("remote"),
+      });
+    }
   } else if (menu?.kind === "refs") {
     const branches = refs ?? [];
     const locals = new Set(
@@ -139,7 +165,7 @@ function Toolbar({
     for (const r of [...branches].sort((a, b) => rank(a) - rank(b))) {
       const { name } = r;
       const source = r.remote ? "remote" : "local";
-      if (quick.has(name)) previewCount++;
+      if (r.current && navigate) continue;
       entries.push({
         id: source + ":" + name,
         icon: r.remote ? (
@@ -182,12 +208,6 @@ function Toolbar({
     op("push", "推送", ArrowUpIcon);
     op("pull", "拉取", ArrowDownIcon);
     op("fetch", "获取远程更新", ArrowDownToLineIcon);
-    if (prune)
-      entries.push({
-        id: "prune",
-        label: "获取并清理失效引用",
-        onSelect: prune,
-      });
     sep();
     entries.push({
       id: "new",
@@ -210,6 +230,13 @@ function Toolbar({
         icon: <WorkflowIcon className={icon} />,
         onSelect: batch,
       });
+    if (navigate)
+      entries.push({
+        id: "stash",
+        label: "临时保存",
+        icon: <ArchiveRestoreIcon className={icon} />,
+        onSelect: () => navigate("stash"),
+      });
     op("remote", "远程仓库", CloudIcon);
     sep();
     op("reset", "回退", ArchiveRestoreIcon);
@@ -222,39 +249,77 @@ function Toolbar({
   }
   const r = menu?.anchor.getBoundingClientRect();
   return (
-    <div className="flex w-full min-w-0 items-center gap-1 text-ui-sm">
-      <ActionButton
-        tone="ghost"
-        size="compact"
-        labelOverflow="truncate"
-        className="min-w-0 max-w-[43%] shrink!"
-        data-hint={projectFolderPath(project)}
-        aria-label={"目录 " + folder(project)}
-        aria-expanded={menu?.kind === "dir"}
-        disabled={pending}
-        leadingIcon={<FolderGlyph className="ui-icon-16" />}
-        trailingIcon={<ChevronDownIcon className="ui-icon-12" />}
-        onClick={(e) => open("dir", e.currentTarget)}
-      >
-        {folder(project)}
-      </ActionButton>
-      <span className="h-4 w-px shrink-0 bg-line" />
-      <ActionButton
-        tone="ghost"
-        size="compact"
-        labelOverflow="truncate"
-        className="mr-auto min-w-0 shrink!"
-        data-hint={[data.branch, data.upstream].filter(Boolean).join(" → ")}
-        aria-label={"选择分支 " + data.branch}
-        aria-expanded={menu?.kind === "refs"}
-        disabled={pending}
-        leadingIcon={<GitBranchIcon className="ui-icon-14" />}
-        trailingIcon={<ChevronDownIcon className="ui-icon-12" />}
-        onClick={(e) => open("refs", e.currentTarget)}
-      >
-        {data.branch || "分离 HEAD"}
-      </ActionButton>
+    <div className="flex flex-1 min-w-0 items-center gap-1 text-ui-sm @max-[380px]:gap-0">
+      {compact ? (
+        <>
+          <IconButton
+            appearance="toolbar"
+            iconSize="compact"
+            aria-label={"目录 " + folder(project)}
+            data-hint={projectFolderPath(project)}
+            aria-expanded={menu?.kind === "dir"}
+            disabled={pending}
+            onClick={(e) => open("dir", e.currentTarget)}
+          >
+            <FolderGlyph className="ui-icon-16" />
+          </IconButton>
+          <IconButton
+            appearance="toolbar"
+            iconSize="compact"
+            aria-label={"选择分支 " + data.branch}
+            data-hint={data.branch || "分离 HEAD"}
+            aria-expanded={menu?.kind === "refs"}
+            disabled={pending}
+            onClick={(e) => open("refs", e.currentTarget)}
+          >
+            <GitBranchIcon className="ui-icon-16" />
+          </IconButton>
+          <span className="flex-1" />
+        </>
+      ) : (
+        <>
+          <ActionButton
+            tone="ghost"
+            size="compact"
+            labelOverflow="truncate"
+            className="min-w-0 max-w-[43%] shrink!"
+            data-hint={projectFolderPath(project)}
+            aria-label={"目录 " + folder(project)}
+            aria-expanded={menu?.kind === "dir"}
+            disabled={pending}
+            leadingIcon={<FolderGlyph className="ui-icon-16" />}
+            trailingIcon={<ChevronDownIcon className="ui-icon-12" />}
+            onClick={(e) => open("dir", e.currentTarget)}
+          >
+            {folder(project)}
+          </ActionButton>
+          <span className="h-4 w-px shrink-0 bg-line" />
+          <ActionButton
+            tone="ghost"
+            size="compact"
+            labelOverflow="truncate"
+            className="mr-auto min-w-0 shrink!"
+            data-hint={[data.branch, data.upstream].filter(Boolean).join(" → ")}
+            aria-label={"选择分支 " + data.branch}
+            aria-expanded={menu?.kind === "refs"}
+            disabled={pending}
+            leadingIcon={<GitBranchIcon className="ui-icon-14" />}
+            trailingIcon={<ChevronDownIcon className="ui-icon-12" />}
+            onClick={(e) => open("refs", e.currentTarget)}
+          >
+            {data.branch || "分离 HEAD"}
+          </ActionButton>
+        </>
+      )}
       <GitListSlot />
+      {drawer !== undefined && (
+        <RefreshButton
+          iconSize="compact"
+          key={project}
+          disabled={pending}
+          onRefresh={() => query.refresh()}
+        />
+      )}
       {drawer !== undefined && (
         <IconButton
           appearance="toolbar"
@@ -290,6 +355,7 @@ function Toolbar({
                 ? "选择目录"
                 : "更多 Git 操作"
           }
+          variant={menu.kind === "refs" && navigate ? "grouped" : "menu"}
           entries={entries}
           closing={false}
           trigger={menu.anchor}
@@ -300,14 +366,51 @@ function Toolbar({
             align: menu.kind === "more" ? "end" : "start",
           }}
           onDismiss={dismiss}
+          header={
+            menu.kind === "refs" && navigate ? (
+              <div className="flex flex-col text-ui-sm">
+                <ActionButton
+                  align="start"
+                  tone="menu"
+                  size="compact"
+                  leadingIcon={<PlusIcon className={icon} />}
+                  onClick={() => {
+                    dismiss();
+                    start("branch", { mode: "create", branch: "" });
+                  }}
+                >
+                  新建分支
+                </ActionButton>
+                <ActionButton
+                  align="start"
+                  leadingIcon={<GitBranchIcon className={icon} />}
+                  tone="menu"
+                  size="compact"
+                  onClick={() => {
+                    dismiss();
+                    navigate("branches");
+                  }}
+                >
+                  查看全部分支
+                </ActionButton>
+                <div className="mt-1 border-t border-border px-2 pt-2 pb-1 text-ink-mute">
+                  当前分支
+                </div>
+                <div className="flex min-h-8 items-center gap-2 px-2 text-ui-base/relaxed">
+                  <CheckIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+                  <span className="truncate" data-hint={data.branch}>
+                    {data.branch || "分离 HEAD"}
+                  </span>
+                </div>
+                <div className="px-2 py-1 text-ink-mute">其他分支</div>
+              </div>
+            ) : undefined
+          }
           search={
             menu.kind === "refs"
               ? {
-                  label: "搜索全部分支",
-                  preview: {
-                    limit: Math.max(1, Math.min(6, previewCount)),
-                    moreLabel: "查看全部分支",
-                  },
+                  label: "搜索分支",
+                  loading: !refs && !error,
                   emptyLabel: error || (refs ? "暂无分支" : "正在读取分支…"),
                   noMatchesLabel: "没有匹配的分支",
                 }

@@ -1,3 +1,4 @@
+import {openGitPage} from "./gitOpenPage.ts";
 import { expect, test, type Page } from "@playwright/test";
 
 async function openHistory(
@@ -213,11 +214,29 @@ test("Git 历史长标题和远程引用不挤压列，窄屏详情可关闭，�
   }
   await panel.getByLabel("关闭提交详情").click();
   await expect(detail).toBeHidden();
+  await expect(panel.getByLabel("筛选分支")).toHaveText("历史范围");
   await panel.getByLabel("筛选分支").click();
   const nav = page.getByRole("listbox", { name: "历史分支筛选" });
+  const popup=page.getByRole("dialog",{name:"历史分支筛选"});
+  await expect(nav.getByText("当前分支 · main")).toBeVisible();
+  await expect(nav.getByText("本地分支")).toBeVisible();
+  await expect(nav.getByText("远程分支")).toBeVisible();
+  await expect(nav.getByText("展开分支导航")).toHaveCount(0);
+  await expect(nav.getByRole("option",{name:"main",exact:true})).toHaveCount(0);
+  await popup.screenshot({path:"out/git-agent-nav/history-scope.png"});
+  await popup.getByRole("combobox").fill("origin/feature");
+  await expect(nav.getByText("本地分支")).toHaveCount(0);
+  await expect(nav.getByText("远程分支")).toBeVisible();
   await nav.getByText("origin/feature", { exact: true }).click();
   await expect(nav).toBeHidden();
   await expect(panel.getByLabel("筛选分支")).toContainText("origin/feature");
+  await expect(panel.getByRole("button",{name:"选择分支 main",exact:true})).toBeVisible();
+  await panel.getByLabel("筛选分支").click();
+  await nav.getByText("当前分支 · main").click();
+  await expect(panel.getByLabel("筛选分支")).toContainText("main");
+  await panel.getByLabel("筛选分支").click();
+  await nav.getByText("全部分支",{exact:true}).click();
+  await expect(panel.getByLabel("筛选分支")).toHaveText("历史范围");
 });
 
 test("Git 历史仅保留列头筛选，切换拓扑及文件差异时列表位置稳定", async ({
@@ -277,7 +296,7 @@ test("Git 历史仅保留列头筛选，切换拓扑及文件差异时列表位�
   await more.click();
   await expect(page.getByText("筛选文件路径…")).toBeVisible();
   await page.keyboard.press("Escape");
-  await panel.getByText("分支", { exact: true }).first().click();
+  await openGitPage(panel, "分支");
   await more.click();
   await expect(page.getByText("筛选文件路径…")).toHaveCount(0);
 });
@@ -290,6 +309,14 @@ test("历史复用变更差异、隐藏补丁头并按新增修改删除显示�
   const patch = panel.getByLabel("提交文件差异");
   const open = async (name: string) =>
     panel.getByRole("button", { name, exact: true }).click();
+  await open("GitPanel.tsx");
+  await expect(patch.getByLabel("Git 左右差异")).toBeVisible();
+  const back = patch.getByRole("button",{name:"返回提交列表"});
+  await expect(back).toBeVisible();
+  await expect(back).toHaveCSS("border-top-width","1px");
+  await panel.screenshot({path:"out/git-agent-nav/history-return.png"});
+  await back.click();
+  await expect(patch).toHaveCount(0);
   await open("GitPanel.tsx");
   await expect(patch.getByLabel("Git 左右差异")).toBeVisible();
   await expect(patch).not.toContainText("diff --git");
@@ -339,4 +366,28 @@ test("历史复用变更差异、隐藏补丁头并按新增修改删除显示�
   await open("GitPanel.tsx");
   await panel.evaluate((el) => (el.style.width = "380px"));
   await expect(patch.getByLabel("Git 统一差异")).toBeVisible();
+});
+
+test("变更与历史刷新同尺寸，历史范围沿用分支菜单动效",async({page})=>{
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  const panel=await openHistory(page,820);
+  const refresh=panel.getByRole("button",{name:"刷新",exact:true});
+  const size=()=>refresh.evaluate(el=>[el.getBoundingClientRect().width,el.getBoundingClientRect().height,el.querySelector("svg")!.getBoundingClientRect().width]);
+  const historySize=await size();
+  await openGitPage(panel,"变更");
+  await expect(panel.getByLabel("文件与提交")).toBeVisible();
+  expect(await size()).toEqual(historySize);
+  await openGitPage(panel,"提交历史");
+  for(const name of [/^选择分支 /,/^筛选分支$/]){
+    await panel.getByRole("button",{name}).click();
+    const menu=page.getByRole("dialog",{name:/^(切换分支|历史分支筛选)$/});
+    await expect(menu).toHaveCSS("animation-duration","0.16s");
+    await expect(menu).toHaveCSS("animation-name",/^context-menu-in-(top|bottom)$/);
+    await expect(menu.getByRole("listbox")).toHaveCSS("transition-property","max-height");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await panel.getByLabel("筛选分支").click();
+  await expect(page.getByRole("dialog",{name:"历史分支筛选"})).toHaveCSS("animation-name","none");
 });

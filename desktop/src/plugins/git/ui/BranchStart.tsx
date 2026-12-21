@@ -1,3 +1,4 @@
+import { GitField } from "./GitDialog.tsx";
 import { useBranches, branchRef } from "./useBranches.ts";
 import { BranchSelect } from "../../../shared/ui/BranchSelect.tsx";
 import type { ProjectGitQuery } from "../types.ts";
@@ -23,22 +24,23 @@ export function BranchStart({
   const label = upstream ? "上游分支" : "起始分支";
   if (!query.branches) return null;
   return (
-    <div className="grid min-w-0 gap-1.5">
-      <span>{label}</span>
-      <BranchSelect
-        mixed
-        label={label}
-        placeholder={upstream ? "选择远程分支" : current || "HEAD"}
-        options={options}
-        value={value}
-        disabled={!rows}
-        onChange={change}
-      />
-      {error && (
-        <span role="alert" className="text-danger-ink">
-          {error}
-        </span>
-      )}
-    </div>
+    <GitField label={label}>
+      <div className="min-w-0 flex-1">
+        <BranchSelect
+          mixed
+          label={label}
+          placeholder={upstream ? "选择远程分支" : current || "HEAD"}
+          options={options}
+          value={value}
+          disabled={!rows}
+          onChange={change}
+        />
+        {error && (
+          <span role="alert" className="text-danger-ink">
+            {error}
+          </span>
+        )}
+      </div>
+    </GitField>
   );
 }

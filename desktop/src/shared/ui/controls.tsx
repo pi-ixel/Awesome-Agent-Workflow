@@ -66,6 +66,7 @@ const actionTones = {
   primary: btnPrimary,
   secondary: btnSecondary,
   ghost: btnGhost,
+  menu: `press rounded-control text-ink font-normal enabled:hover:bg-menu-hover ${keyboardFocusClass}`,
   danger: btnDanger,
   "danger-solid": `${btnBase} bg-danger-solid text-danger-solid-ink enabled:hover:bg-danger-solid-hover focus-visible:[--keyboard-focus-color:var(--color-danger-solid-ink)]`,
   media: `${btnBase} border border-media-ink/30 text-media-ink enabled:hover:bg-media-ink/10`,
@@ -85,7 +86,9 @@ export const ActionButton = forwardRef<HTMLButtonElement, ActionButtonProps>(fun
   ref,
 ) {
   const standard = contentLayout !== "custom";
-  const dimensions = size === "field"
+  const dimensions = tone === "menu"
+    ? "min-h-8 shrink-0 px-2 py-1 text-ui-base/relaxed whitespace-nowrap"
+    : size === "field"
     ? "min-h-[34px] w-full min-w-0 px-2.5 text-ui-base aria-expanded:bg-surface-hover aria-expanded:border-focus-ring"
     : size === "dialog"
       ? "min-h-[30px] px-[17px] text-ui-caption whitespace-nowrap"
@@ -226,13 +229,13 @@ export function Checkbox({
   readonly label: ReactNode;
   readonly accessibleName?: string;
   readonly mixed?: boolean;
-  readonly appearance?: "label" | "pill" | "tree";
+  readonly appearance?: "label" | "pill" | "tree" | "square";
   readonly checked: boolean;
   readonly disabled?: boolean;
   readonly onChange: (checked: boolean) => void;
   readonly className?: string;
 }) {
-  const tree = appearance === "tree";
+  const tree = appearance === "tree" || appearance === "square";
   const marked = checked || mixed;
   // 将视觉隐藏的原生输入定位在标签内，避免聚焦时滚动外层弹窗。
   return (
@@ -316,7 +319,7 @@ export function Checkbox({
               )}
             </UiIcon>
           </span>
-          {!tree && <span className="min-w-0 flex-1">{label}</span>}
+          {appearance !== "tree" && <span className="min-w-0 flex-1">{label}</span>}
         </>
       )}
     </label>
@@ -557,7 +560,7 @@ export interface ListboxOption {
 
 export interface ListboxProps {
   readonly appearance?: "default" | "quiet";
-  readonly triggerLabel?: string;
+  readonly triggerLabel?: ReactNode;
   readonly showSelectionMark?: boolean;
   /** 可访问名称（触发按钮的 aria-label）。 */
   readonly label: string;

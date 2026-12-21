@@ -46,19 +46,21 @@ for (const theme of ["暖白", "暗夜"])
       .first()
       .click({ timeout: 6000 });
     const dialog = page.getByRole("dialog", { name: "批量 Git 操作" });
-    await expect(dialog.getByRole("checkbox")).toHaveCount(100);
+    await expect(dialog.getByRole("checkbox")).toHaveCount(102);
+    await expect(dialog.getByText("long-name-0",{exact:true})).toBeVisible();
+    await expect(dialog.getByText("清理远程已删除分支的本地跟踪记录")).toBeVisible();
     console.log("100 repos ms", Date.now() - start);
     expect(
       await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
-    const checkbox = dialog.getByRole("checkbox").first();
+    const checkbox = dialog.getByRole("checkbox").nth(1);
     await dialog
       .locator("label")
       .filter({ has: page.getByRole("checkbox") })
-      .first()
+      .nth(1)
       .click();
     await expect(checkbox).toBeChecked();
-    await dialog.getByText("执行 Fetch").click();
+    await dialog.getByText("批量获取").click();
     await expect(dialog.getByText("成功")).toBeVisible();
   });
 
@@ -73,11 +75,11 @@ for (const theme of ["暖白", "暗夜"])
     ).toBeVisible();
     await panel.getByRole("button", { name: /^选择分支 / }).click();
     await expect(panel.getByText("提交历史", { exact: true })).toBeVisible();
-    await expect(panel.getByText("临时保存", { exact: true })).toBeVisible();
+    await expect(panel.getByText("临时保存", { exact: true })).toHaveCount(0);
     await page.getByText("feature/ssh", { exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "分支管理" });
-    await expect(dialog.getByText("切换 · feature/ssh")).toBeVisible();
-    await dialog.getByText("切换", { exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: /^(切换|确认切换分支)$/ });
+    await expect(dialog.getByText("feature/ssh",{exact:true})).toBeVisible();
+    await dialog.getByRole("button",{name:"切换",exact:true}).click();
     await expect(
       dialog.getByText("切换远程工作区至 feature/ssh"),
     ).toBeVisible();
@@ -106,8 +108,13 @@ for (const theme of ["暖白", "暗夜"])
     await expect(panel.getByText(/21 B/)).toBeVisible();
     await panel.getByText("创建工作树").click();
     await page.getByLabel("新分支").fill("topic");
+    const treeDialog=page.getByRole("dialog",{name:"创建工作树"});
+    await expect(treeDialog.getByRole("heading",{name:"创建工作树"})).toBeVisible();
+    await expect(treeDialog.getByText("D:/topic",{exact:true})).toBeVisible();
+    await treeDialog.screenshot({path:"out/git-dialogs/创建工作树-"+theme+".png",animations:"disabled"});
     await page.getByText("创建并打开").click();
     await expect(page.getByText("授权执行一次")).toBeVisible();
+    await treeDialog.screenshot({path:"out/git-dialogs/脚本授权-"+theme+".png",animations:"disabled"});
     await page.keyboard.press("Escape");
 
     await panel.getByLabel("仓库地址").fill("https://example.org/repo.git");

@@ -21,6 +21,7 @@
  *   左右方向键切换层级，Esc 逐层返回。
  */
 import {
+  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
@@ -36,6 +37,7 @@ import { ActionButton } from "./controls.tsx";
 import { PageFilterSearch } from "./PageFilterControls.tsx";
 
 export interface ContextMenuItemSpec {
+  groupLabel?: string;
   searchText?: string;
   id: string;
   label: string;
@@ -73,6 +75,7 @@ interface MenuTree {
 }
 
 export interface ContextMenuSearch {
+  readonly loading?: boolean;
   readonly preview?: { readonly limit: number; readonly moreLabel: string };
   readonly label: string;
   readonly emptyLabel: string;
@@ -127,13 +130,14 @@ export function ContextMenu({
   readonly onDismiss: () => void;
   readonly portalContainer?: HTMLElement;
   readonly trigger?: HTMLElement;
-  readonly variant?: "menu" | "selection" | "field";
+  readonly variant?: "menu" | "selection" | "field" | "grouped";
   readonly header?: ReactNode;
   readonly search?: ContextMenuSearch;
   /** 仅供递归子菜单共享浮层边界与根关闭入口。 */
   readonly parentTree?: MenuTree;
   readonly id?: string;
 }) {
+  const grouped = variant === "grouped";
   const isField = variant === "field";
   const isSelection = variant === "selection";
   const isSearchable = search !== undefined;
@@ -426,6 +430,22 @@ export function ContextMenu({
       return;
     }
     if (event.key === "Tab") {
+      if (search && header && searchRef.current) {
+        // 搜索、标题操作和列表末尾的展开按钮按文档顺序可达，列表项仍由方向键控制。
+        const stops: HTMLElement[] = [
+          searchRef.current,
+          ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+            "button:enabled:not([tabindex='-1'])",
+          ),
+        ];
+        const index = stops.indexOf(event.target as HTMLElement);
+        const next = stops[index + (event.shiftKey ? -1 : 1)];
+        if (index >= 0 && next) {
+          event.preventDefault();
+          next.focus();
+          return;
+        }
+      }
       if (
         (search?.action || preview) &&
         event.target === searchRef.current &&
@@ -552,6 +572,10 @@ export function ContextMenu({
     tree.dismiss();
   }
 
+  function startsGroup(index: number, label: string) {
+    const previous = visibleEntries[index - 1];
+    return !previous || "type" in previous || previous.groupLabel !== label;
+  }
   const renderedEntries = visibleEntries.map((entry, index) =>
     "type" in entry ? (
       <div
@@ -560,8 +584,13 @@ export function ContextMenu({
         className="-mx-1 my-1 h-px bg-border"
       />
     ) : (
+      <Fragment key={entry.id}>
+      {entry.groupLabel && startsGroup(index, entry.groupLabel) && (
+        <div role="presentation" className="mt-1 shrink-0 border-t border-border px-2 pt-2 pb-1 text-ui-sm text-ink-mute">
+          {entry.groupLabel}
+        </div>
+      )}
       <button
-        key={entry.id}
         type="button"
         id={search ? `${listId}-${index}` : undefined}
         role={
@@ -596,7 +625,7 @@ export function ContextMenu({
           if (expanded && expanded.id !== entry.id) setExpanded(null);
         }}
         onClick={(event) => selectEntry(entry, event.currentTarget)}
-        className={`relative flex ${isField ? "min-h-[30px] text-ui-sm aria-selected:font-semibold" : "min-h-7 text-ui-base/relaxed"} w-full shrink-0 cursor-default items-center gap-2 rounded-control text-left text-ink outline-none select-none hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:text-ink disabled:pointer-events-none disabled:text-ink-subtlest [&_svg]:pointer-events-none [&_svg]:ui-icon-16 [&_svg]:shrink-0 ${
+        className={`relative flex ${grouped ? "min-h-8 text-ui-base/relaxed" : isField ? "min-h-[30px] text-ui-sm aria-selected:font-semibold" : "min-h-7 text-ui-base/relaxed"} w-full shrink-0 cursor-default items-center gap-2 rounded-control text-left text-ink outline-none select-none hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:text-ink disabled:pointer-events-none disabled:text-ink-subtlest [&_svg]:pointer-events-none [&_svg]:ui-icon-16 [&_svg]:shrink-0 ${
           // radio 行对照 ZCode DropdownMenuRadioItem（dropdown-menu.tsx:149）：
           // py-1.5 pr-8 pl-2，右侧留出指示位；普通项维持 ContextMenuItem 的 px-2 py-1
           entry.radio || entry.checked !== undefined
@@ -649,6 +678,7 @@ export function ContextMenu({
           </span>
         ) : null}
       </button>
+      </Fragment>
     ),
   );
 
@@ -669,18 +699,22 @@ export function ContextMenu({
             position: "fixed",
             left: pos.x,
             top: pos.y,
+            ...(grouped && measured && !closing ? {
+              animationDuration: "160ms",
+              transformOrigin: (placement.align === "end" ? "right " : "left ") + (pos.side === "top" ? "bottom" : "top"),
+            } : {}),
             visibility: measured ? "visible" : "hidden",
           }}
-          className={`z-[60] flex ${isField || isSelection ? "" : "w-max"} ${isField ? "min-w-0" : "min-w-[min(11rem,calc(100vw-1rem))]"} ${parentTree ? "max-w-[min(24rem,calc(100vw-1rem))]" : "max-w-[calc(100vw-1rem)]"} flex-col gap-0.5 overscroll-contain rounded-popover border border-border bg-menu p-1 text-ink shadow-floating outline-none ${
+          className={`z-[60] flex ${grouped ? "w-[270px]" : isField || isSelection ? "" : "w-max"} ${isField ? "min-w-0" : "min-w-[min(11rem,calc(100vw-1rem))]"} ${parentTree ? "max-w-[min(24rem,calc(100vw-1rem))]" : "max-w-[calc(100vw-1rem)]"} flex-col gap-0.5 overscroll-contain rounded-popover border border-border bg-menu p-1 text-ink shadow-floating outline-none ${
             hasHeader ? "overflow-hidden" : "overflow-y-auto"
           } ${
-            isSelection
+            grouped ? "max-h-[min(430px,calc(100dvh-1rem))]" : isSelection
               ? "w-64 max-h-[min(13rem,calc(100dvh-1rem))]"
               : "max-h-[calc(100dvh-1rem)]"
           } ${
             closing
               ? "context-menu-out"
-              : isSelection
+              : grouped && !measured ? "" : isSelection
                 ? "selection-popup"
                 : pos.side === "top"
                   ? "context-menu-in-top"
@@ -688,7 +722,7 @@ export function ContextMenu({
           }`}
         >
           {hasHeader && (
-            <div className={isField ? "shrink-0 [&_input:focus]:border-focus-ring" : "shrink-0 border-b border-border"}>
+            <div className={grouped ? "shrink-0 overflow-y-auto max-h-[60dvh]" : isField ? "shrink-0 [&_input:focus]:border-focus-ring" : "shrink-0 border-b border-border"}>
               {search && (
                 <div className="flex items-center gap-1 p-1">
                   <PageFilterSearch
@@ -719,7 +753,9 @@ export function ContextMenu({
           )}
           {hasHeader ? (
             <div
-              className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain"
+              className={`flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain ${grouped ? "motion-safe:transition-[max-height] motion-safe:duration-200 motion-safe:ease-out" : ""}`}
+              style={grouped ? {maxHeight: search?.loading ? "80px" : "430px"} : undefined}
+              aria-busy={search?.loading}
               ref={search ? listRef : undefined}
               id={search ? listId : undefined}
               role={search ? "listbox" : undefined}

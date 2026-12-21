@@ -2,6 +2,7 @@
   "plugins/git/ui/WorktreeDialog.tsx": ["WorktreeDialog · <input>","WorktreeDialog · <input>","WorktreeDialog · <input>"],
   "plugins/git/ui/GitList.tsx": ["Column · <input>"],
   "plugins/git/ui/StashPanel.tsx": ["StashPanel · <input>"],
+  "plugins/git/ui/RemoteFields.tsx": ["PushTarget · <input>"],
   "plugins/git/ui/RemotePanel.tsx": ["EditorDialog · <input>","EditorDialog · <input>","EditorDialog · <input>","EditorDialog · <input>"],
   "plugins/project/ui/CloneProject.tsx": ["CloneProject · <input>","CloneProject · <input>"],
   "plugins/git/ui/MergeEditor.tsx": ["MergeEditor/pane · <textarea>", "专用渲染依赖 · @streamdown/code", "专用渲染依赖 · @streamdown/code"],

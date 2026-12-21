@@ -1,8 +1,10 @@
+import {GitOutput,PatchBody} from "./GitOutput.tsx";
+import {GitConfirmationDialog} from "./GitDialog.tsx";
 import { useState, useEffect, useMemo, Fragment } from "react";
 import type { GitAction, GitReply } from "../../host/types.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { ActionButton, Checkbox } from "../../../shared/ui/controls.tsx";
-import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
+
 import { dialogInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -19,7 +21,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import {
   diffAppearance,
-  diffSurfaceClass,
+
 } from "../../../shared/ui/diffStyles.ts";
 import { GitListActions, GitListHeader } from "./GitList.tsx";
 import { GitRowMenu } from "./GitRowMenu.tsx";
@@ -202,9 +204,7 @@ export function StashPanel({
       {current.error}
     </p>
   ) : !current.files.length ? (
-    <pre className="p-3 whitespace-pre-wrap break-all">
-      {current.raw || "没有可显示的差异"}
-    </pre>
+    <GitOutput text={current.raw}/>
   ) : null;
   const [now, tick] = useState(Date.now);
   useEffect(() => {
@@ -375,7 +375,7 @@ export function StashPanel({
         </>
       )}
       {dialog === "save" ? (
-        <ConfirmationDialog
+        <GitConfirmationDialog
           label="保存当前修改"
           title="保存当前修改"
           tone="neutral"
@@ -403,17 +403,17 @@ export function StashPanel({
             disabled={pending}
             onChange={(e) => setNote(e.target.value)}
           />
-          <Checkbox
+          <Checkbox appearance="square"
             label="包含未跟踪文件"
             checked={untracked}
             onChange={include}
             disabled={pending}
           />
           {alert}
-        </ConfirmationDialog>
+        </GitConfirmationDialog>
       ) : (
         dialog && (
-          <ConfirmationDialog
+          <GitConfirmationDialog
             label={labels[dialog.step]}
             title={labels[dialog.step]}
             confirmLabel={labels[dialog.step]}
@@ -444,7 +444,7 @@ export function StashPanel({
                     : "，仅在恢复成功后移除这条记录。")}
             </p>
             {alert}
-          </ConfirmationDialog>
+          </GitConfirmationDialog>
         )
       )}
     </div>
@@ -502,7 +502,7 @@ function SavedDiff({
   inspect: (i: number) => void;
 }) {
   const file = files[index]!;
-  const [limit, more] = useState(500);
+
   return (
     <>
       <div className="flex min-h-10 items-center gap-1">
@@ -529,40 +529,7 @@ function SavedDiff({
       <p className="break-all border-y border-line bg-surface-subtle p-2 text-ink-soft">
         {file.path}
       </p>
-      <div
-        key={file.path}
-        className={diffSurfaceClass + " max-h-80 shrink-0 overflow-auto py-1"}
-      >
-        {file.rows.length ? (
-          <div className="min-w-max">
-            {file.rows.slice(0, limit).map((row, i) => (
-              <div
-                key={i}
-                className={"flex gap-2 px-2 " + diffAppearance[row.kind].row}
-              >
-                <span className="w-8 select-none text-right text-ink-mute">
-                  {row.old}
-                </span>
-                <span className="w-8 select-none text-right text-ink-mute">
-                  {row.next}
-                </span>
-                <span className="whitespace-pre">{row.text}</span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <pre>{file.raw}</pre>
-        )}
-        {file.rows.length > limit && (
-          <ActionButton
-            size="compact"
-            tone="secondary"
-            onClick={() => more(limit + 500)}
-          >
-            继续显示
-          </ActionButton>
-        )}
-      </div>
+      <PatchBody key={file.path} patch={file.raw}/>
       <p className="mt-3 border-y border-line bg-surface-subtle p-2 text-ink-mute">
         变更文件 {files.length}
       </p>
