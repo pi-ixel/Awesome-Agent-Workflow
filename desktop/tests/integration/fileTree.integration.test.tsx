@@ -243,10 +243,10 @@ describe("文件树仓库根集成", () => {
     const page = vi.fn<FileSearchSession["page"]>().mockReturnValueOnce(pending);
     page.mockResolvedValue({
       entries: [],
-      next: 20_000,
+      next: 21_000,
       more: false,
       done: true,
-      notice: "搜索达到 20000 项上限，结果不完整。",
+      notice: "部分目录超过 24 层，搜索结果不完整。",
     });
     const open = vi.fn().mockResolvedValue({ page, close });
     documents.openFileSearch = open;
@@ -262,7 +262,7 @@ describe("文件树仓库根集成", () => {
     });
     expect(screen.getByText("没有匹配的文件。")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "刷新文件树" }));
-    expect(await screen.findByText("搜索达到 20000 项上限，结果不完整。")).toBeVisible();
+    expect(await screen.findByText("部分目录超过 24 层，搜索结果不完整。")).toBeVisible();
     expect(open).toHaveBeenCalledTimes(2);
     expect(close).toHaveBeenCalledTimes(1);
     unmount();

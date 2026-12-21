@@ -13,8 +13,9 @@ use std::{
 };
 use tauri::{Manager, Resource, ResourceId, Webview};
 
-const MAX_ENTRIES: usize = 20_000;
-const MAX_DIRECTORY_ENTRIES: usize = 10_000;
+// 分批排序超大目录，限制临时内存；批次和读取游标都不是搜索上限。
+const MAX_DIRECTORY_BATCH: usize = 10_000;
+const SCAN_SLICE: usize = 8192;
 const MAX_DEPTH: usize = 24;
 const PAGE_SIZE: usize = 256;
 const SKIP: &[&str] = &[
@@ -37,16 +38,15 @@ const SKIP: &[&str] = &[
 ];
 
 struct IndexedEntry {
-    relative: PathBuf,
-    folded: String,
+    relative: Box<str>,
+    // 全小写路径直接复用原文。
+    folded: Option<Box<str>>,
     directory: bool,
 }
 
 #[derive(Default)]
 struct Notices {
     unreadable: bool,
-    directory_limit: bool,
-    entry_limit: bool,
     depth_limit: bool,
 }
 
@@ -54,11 +54,6 @@ impl Notices {
     fn message(&self) -> Option<String> {
         let messages: Vec<_> = [
             (self.unreadable, "部分目录读取失败，搜索结果不完整。"),
-            (
-                self.directory_limit,
-                "部分目录超过 10000 项，搜索结果不完整。",
-            ),
-            (self.entry_limit, "搜索达到 20000 项上限，结果不完整。"),
             (self.depth_limit, "部分目录超过 24 层，搜索结果不完整。"),
         ]
         .into_iter()
@@ -139,12 +134,11 @@ fn publish(search: &Search, pending: &mut Vec<IndexedEntry>) {
     }
 }
 
-fn scan(search: &Search, root: &Path, max_entries: usize) -> Result<Notices, String> {
+fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
     let root = absolute(&display_path(root))?;
     let mut queue = VecDeque::from([(PathBuf::new(), 0)]);
     let mut pending = Vec::new();
     let mut last_publish = Instant::now();
-    let mut seen = 0;
     let mut notices = Notices::default();
     while let Some((dir, depth)) = queue.pop_front() {
         if search.cancelled.load(Ordering::Relaxed) {
@@ -158,61 +152,64 @@ fn scan(search: &Search, root: &Path, max_entries: usize) -> Result<Notices, Str
                 continue;
             }
         };
-        let remaining = max_entries - seen;
-        let limit = remaining.min(MAX_DIRECTORY_ENTRIES);
-        let mut entries = Vec::new();
-        for (position, entry) in listing.enumerate() {
+        let mut listing = listing.peekable();
+        let mut prefix = relative_label(&dir);
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        let folded_prefix = prefix.to_lowercase();
+        while listing.peek().is_some() {
+            let mut entries = Vec::new();
+            for entry in listing.by_ref().take(MAX_DIRECTORY_BATCH) {
+                if search.cancelled.load(Ordering::Relaxed) {
+                    return Ok(notices);
+                }
+                let entry = entry.and_then(|entry| {
+                    let kind = entry.file_type()?;
+                    let link = is_link(&entry, kind)?;
+                    let directory = kind.is_dir() || (link && entry.path().is_dir());
+                    let name = entry.file_name();
+                    let folded_name = name.to_string_lossy().to_lowercase();
+                    Ok((name, folded_name, directory, link))
+                });
+                match entry {
+                    Ok(entry) => entries.push(entry),
+                    Err(_) => notices.unreadable = true,
+                }
+            }
+            // 普通目录保持文件树顺序，超大目录按批次增量发布。
+            entries.sort_unstable_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
             if search.cancelled.load(Ordering::Relaxed) {
                 return Ok(notices);
             }
-            if position == MAX_DIRECTORY_ENTRIES {
-                notices.directory_limit = true;
-                break;
-            }
-            let entry = entry.and_then(|entry| {
-                let kind = entry.file_type()?;
-                let link = is_link(&entry, kind)?;
-                let directory = kind.is_dir() || (link && entry.path().is_dir());
-                let name = entry.file_name();
-                let folded_name = name.to_string_lossy().to_lowercase();
-                Ok((name, folded_name, directory, link))
-            });
-            match entry {
-                Ok(entry) => entries.push(entry),
-                Err(_) => notices.unreadable = true,
-            }
-        }
-        // 和普通文件树一致，同一目录内先列目录，再按名称排序。
-        entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
-        if entries.len() > limit {
-            notices.entry_limit = true;
-        }
-        for (name, folded_name, directory, link) in entries.into_iter().take(limit) {
-            let relative = dir.join(name);
-            if directory && !link && !SKIP.contains(&folded_name.as_str()) {
-                if depth + 1 < MAX_DEPTH {
-                    queue.push_back((relative.clone(), depth + 1));
-                } else {
-                    notices.depth_limit = true;
+            for (name, folded_name, directory, link) in entries {
+                if directory && !link && !SKIP.contains(&folded_name.as_str()) {
+                    if depth + 1 < MAX_DEPTH {
+                        queue.push_back((dir.join(&name), depth + 1));
+                    } else {
+                        notices.depth_limit = true;
+                    }
+                }
+                let name = name.to_string_lossy();
+                let folded = (prefix != folded_prefix || *name != folded_name).then(|| {
+                    [folded_prefix.as_str(), &folded_name]
+                        .concat()
+                        .into_boxed_str()
+                });
+                pending.push(IndexedEntry {
+                    relative: [prefix.as_str(), &name].concat().into_boxed_str(),
+                    folded,
+                    directory,
+                });
+                if pending.len() >= PAGE_SIZE {
+                    publish(search, &mut pending);
+                    last_publish = Instant::now();
                 }
             }
-            pending.push(IndexedEntry {
-                folded: relative_label(&relative).to_lowercase(),
-                relative,
-                directory,
-            });
-            seen += 1;
-        }
-        if seen == max_entries {
-            notices.entry_limit |= !queue.is_empty();
-            break;
-        }
-        if depth == 0
-            || pending.len() >= PAGE_SIZE
-            || last_publish.elapsed() >= Duration::from_millis(8)
-        {
-            publish(search, &mut pending);
-            last_publish = Instant::now();
+            if depth == 0 || last_publish.elapsed() >= Duration::from_millis(8) {
+                publish(search, &mut pending);
+                last_publish = Instant::now();
+            }
         }
     }
     publish(search, &mut pending);
@@ -220,7 +217,7 @@ fn scan(search: &Search, root: &Path, max_entries: usize) -> Result<Notices, Str
 }
 
 fn finish_scan(search: &Search, root: &Path) {
-    let result = scan(search, root, MAX_ENTRIES);
+    let result = scan(search, root);
     let mut index = search.index.lock().unwrap();
     match result {
         Ok(notices) => index.notice = notices.message(),
@@ -235,12 +232,20 @@ fn page(index: &Index, root: &Path, query: &str, cursor: usize) -> Result<Search
     }
     let mut next = cursor.min(index.entries.len());
     let mut entries = Vec::new();
-    for entry in &index.entries[next..] {
+    // 稀疏查询也按游标分片，避免长时间持锁阻塞索引发布和取消。
+    for entry in index.entries[next..].iter().take(SCAN_SLICE) {
         next += 1;
-        if entry.folded.contains(query) {
+        if entry
+            .folded
+            .as_deref()
+            .unwrap_or(&entry.relative)
+            .contains(query)
+        {
             entries.push(Match {
-                path: display_path(&root.join(&entry.relative)),
-                relative_path: relative_label(&entry.relative),
+                path: display_path(
+                    &root.join(entry.relative.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                ),
+                relative_path: entry.relative.to_string(),
                 directory: entry.directory,
             });
             if entries.len() == PAGE_SIZE {
@@ -337,8 +342,8 @@ mod tests {
         let search = Search::default();
         let root = Path::new(".");
         let sample = |name: &str| IndexedEntry {
-            relative: PathBuf::from(name),
-            folded: name.to_lowercase(),
+            relative: name.into(),
+            folded: None,
             directory: false,
         };
         publish(&search, &mut vec![sample("a.html"), sample("b.ts")]);
@@ -366,23 +371,41 @@ mod tests {
     }
 
     #[test]
-    fn bounds_results_and_releases_cancelled_resources() {
+    fn beyond_twenty_thousand_entries_and_cancel() {
         let root = tempfile::tempdir().unwrap();
-        for name in ["a.html", "b.html", "c.html"] {
-            fs::write(root.path().join(name), "").unwrap();
-        }
         let search = Arc::new(Search::default());
-        let notice = scan(&search, root.path(), 2).unwrap().message().unwrap();
-        assert!(notice.contains("上限"));
-        assert_eq!(search.index.lock().unwrap().entries.len(), 2);
+        let mut entries = (0..20_001)
+            .map(|i| IndexedEntry {
+                relative: format!("{i}.ts").into_boxed_str(),
+                folded: None,
+                directory: false,
+            })
+            .collect();
+        publish(&search, &mut entries);
+        finish_scan(&search, root.path());
+        let index = search.index.lock().unwrap();
+        let mut cursor = 0;
+        loop {
+            let result = page(&index, root.path(), "20000.ts", cursor).unwrap();
+            assert!(result.next > cursor && result.next - cursor <= SCAN_SLICE);
+            cursor = result.next;
+            if result.done {
+                assert_eq!(result.entries[0].relative_path, "20000.ts");
+                assert!(result.notice.is_none());
+                break;
+            }
+            assert!(result.more && result.entries.is_empty());
+        }
+        drop(index);
         let resource = SearchResource {
             root: root.path().into(),
             search: search.clone(),
         };
         drop(resource);
         assert!(search.cancelled.load(Ordering::Relaxed));
-        scan(&search, root.path(), 2).unwrap();
-        assert_eq!(search.index.lock().unwrap().entries.len(), 2);
+        fs::write(root.path().join("later.ts"), "").unwrap();
+        scan(&search, root.path()).unwrap();
+        assert_eq!(search.index.lock().unwrap().entries.len(), 20_001);
     }
 
     #[test]
