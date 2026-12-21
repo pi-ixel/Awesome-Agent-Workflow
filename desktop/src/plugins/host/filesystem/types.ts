@@ -323,6 +323,7 @@ export type GitHistoryPage = {
   more: boolean;
 };
 export type GitInspect =
+  | { kind: "filePatch"; hash: string; path: string }
   | { kind: "detail"; hash: string }
   | { kind: "blame"; path: string; hash: string }
   | { kind: "compare"; base: string; target: string | null; path: string };

@@ -1,3 +1,4 @@
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { useState } from "react";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { diffAppearance } from "../../../shared/ui/diffStyles.ts";
@@ -7,7 +8,11 @@ export function GitFileStats({
   files,
   limit,
   more,
+  open,
+  active,
 }: {
+  open?: (path: string) => void;
+  active?: string;
   files: FileStat[];
   limit: number;
   more: () => void;
@@ -17,45 +22,64 @@ export function GitFileStats({
       <ul>
         {files
           .slice(0, limit)
-          .map(({ path, status, added, removed, binary }) => (
-            <li
-              key={path}
-              data-hint={path}
-              className="flex min-h-8 items-center gap-2 text-ui-sm"
-            >
-              <span
-                className={
-                  "w-3 shrink-0 font-semibold " +
-                  (status === "A"
-                    ? diffAppearance.add.ink
-                    : status === "D"
-                      ? diffAppearance.del.ink
-                      : "text-accent-ink")
-                }
-              >
-                {status}
-              </span>
-              <span className="flex min-w-0 flex-1">
-                <span className="truncate text-ink-mute">
-                  {path.slice(0, path.lastIndexOf("/") + 1)}
+          .map(({ path, status, added, removed, binary }) => {
+            const content = (
+              <>
+                <span
+                  className={
+                    "w-3 shrink-0 font-semibold " +
+                    (status === "A"
+                      ? diffAppearance.add.ink
+                      : status === "D"
+                        ? diffAppearance.del.ink
+                        : "text-accent-ink")
+                  }
+                >
+                  {status}
                 </span>
-                <span className="max-w-full shrink-0 truncate">
-                  {path.slice(path.lastIndexOf("/") + 1)}
-                </span>
-              </span>
-              {binary ? (
-                <span className="text-ink-mute">二进制</span>
-              ) : (
-                added !== undefined &&
-                removed !== undefined && (
-                  <span className="flex shrink-0 gap-2 tabular-nums">
-                    <span className={diffAppearance.add.ink}>+{added}</span>
-                    <span className={diffAppearance.del.ink}>−{removed}</span>
+                <span className="flex min-w-0 flex-1">
+                  {!open && (
+                    <span className="truncate text-ink-mute">
+                      {path.slice(0, path.lastIndexOf("/") + 1)}
+                    </span>
+                  )}
+                  <span className="max-w-full shrink-0 truncate">
+                    {path.slice(path.lastIndexOf("/") + 1)}
                   </span>
-                )
-              )}
-            </li>
-          ))}
+                </span>
+                {binary ? (
+                  <span className="text-ink-mute">二进制</span>
+                ) : (
+                  added !== undefined &&
+                  removed !== undefined && (
+                    <span className="flex shrink-0 gap-2 tabular-nums">
+                      <span className={diffAppearance.add.ink}>+{added}</span>
+                      <span className={diffAppearance.del.ink}>−{removed}</span>
+                    </span>
+                  )
+                )}
+              </>
+            );
+            return (
+              <li
+                key={path}
+                data-hint={path}
+                className="flex min-h-8 items-center gap-2 text-ui-sm"
+              >
+                {open ? (
+                  <NavigationRow
+                    aria-label={path}
+                    aria-current={active === path}
+                    onClick={() => open(path)}
+                  >
+                    {content}
+                  </NavigationRow>
+                ) : (
+                  content
+                )}
+              </li>
+            );
+          })}
       </ul>
       {limit < files.length && (
         <ActionButton tone="ghost" size="compact" onClick={more}>

@@ -277,6 +277,7 @@ export function GitPanel({
           root &&
           query.history ? (
           <GitHistory
+            inline={full}
             onCommand={query.execute ? send : undefined}
             key={JSON.stringify([project, current?.revision])}
             initialBranch={current?.historyBranch}

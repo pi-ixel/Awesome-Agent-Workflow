@@ -322,6 +322,32 @@ it("进入历史才读取提交，选中后展示提交详情和文件", async (
   expect(inspect).toHaveBeenCalledWith("D:/repo", { kind: "detail", hash });
 });
 
+it("历史列头只在确认时查询，取消保留已应用的条件，清除时重置分页", async () => {
+  const user = userEvent.setup();
+  const history = vi.spyOn(panelService, "gitHistory").mockResolvedValue({
+    rows: [],
+    more: false,
+  });
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  await user.click(await screen.findByText("提交历史"));
+  await waitFor(() => expect(history).toHaveBeenCalled());
+  const count = history.mock.calls.length;
+  await user.click(screen.getByLabelText("筛选提交"));
+  await user.type(screen.getByLabelText("按提交筛选"), "修复");
+  expect(history.mock.calls).toHaveLength(count);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(history).toHaveBeenLastCalledWith("D:/repo", { search: "修复", offset: 0 }));
+  await user.click(screen.getByLabelText("筛选作者"));
+  await user.type(screen.getByLabelText("按作者筛选"), "Alice{Escape}");
+  expect(history.mock.calls).toHaveLength(count + 1);
+  await user.click(screen.getByLabelText("筛选作者"));
+  expect(screen.getByLabelText("按作者筛选")).toHaveValue("");
+  await user.type(screen.getByLabelText("按作者筛选"), "Bob{Enter}");
+  await waitFor(() => expect(history).toHaveBeenLastCalledWith("D:/repo", { search: "修复", author: "Bob", offset: 0 }));
+  await user.click(screen.getByLabelText("清除所有筛选"));
+  await waitFor(() => expect(history).toHaveBeenLastCalledWith("D:/repo", { offset: 0 }));
+});
+
 it("历史按文件过滤后能逐行追溯并比较两条提交", async () => {
   const user = userEvent.setup();
   const a = "a".repeat(40),
@@ -351,9 +377,10 @@ it("历史按文件过滤后能逐行追溯并比较两条提交", async () => {
   vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
   render(<GitPanel project="D:/repo" git={fixture.git} />);
   await user.click(await screen.findByText("提交历史"));
-  await user.click(screen.getByText("高级筛选"));
+  await user.click(screen.getByLabelText("更多"));
+  await user.click(await screen.findByText("筛选文件路径…"));
   await user.type(screen.getByLabelText("文件路径"), "a.md");
-  await user.click(screen.getByText("查询"));
+  await user.click(screen.getByText("应用"));
   await waitFor(() =>
     expect(history).toHaveBeenCalledWith(
       "D:/repo",
@@ -1086,15 +1113,22 @@ it("历史把分支和标签分开显示，按真实文件状态展示统计，�
   expect(list).not.toHaveTextContent("HEAD ->");
   const panel = within(screen.getByLabelText("提交详情"));
   expect(await panel.findByText("变更文件")).toBeVisible();
-  expect(panel.getByText("a b.ts").closest("li")).toHaveTextContent(
-    "M项目/a b.ts+14−6",
-  );
+  const item=panel.getByText("a b.ts");
+  expect(item.closest("li")).toHaveTextContent("Ma b.ts+14−6");
+  expect(item.closest("button")).toHaveAttribute("aria-label","项目/a\tb.ts");
   expect(panel.getByText("logo.png").closest("li")).toHaveTextContent(
     "Alogo.png二进制",
   );
   expect(panel.getByText("bbbbbbb")).toBeVisible();
   expect(panel.getByText(/第二段/)).toBeVisible();
-  await user.click(panel.getByRole("button", { name: "关闭提交详情" }));
+  await user.click(panel.getByLabelText("按目录分组"));
+  await user.click(panel.getByText("项目"));
+  expect(panel.queryByText("a b.ts")).toBeNull();
+  await user.click(panel.getByLabelText("平铺文件"));
+  await user.click(panel.getByText("a b.ts"));
+  expect(panelService.gitInspect).toHaveBeenLastCalledWith("D:/repo",{kind:"filePatch",hash,path:"项目/a\tb.ts"});
+  await user.click(screen.getByText("提交列表"));
+  await user.click(screen.getByRole("button", { name: "关闭提交详情" }));
   expect(screen.queryByLabelText("提交详情")).toBeNull();
 });
 

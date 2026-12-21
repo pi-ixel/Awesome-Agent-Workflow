@@ -55,15 +55,28 @@ for (const warm of [true, false])
         ]);
         const op = detail.getByRole("button", { name: "提交操作" });
         await expect(op).toBeVisible();
-        const icon = await op.locator("svg").boundingBox(),
-          label = await op.getByText("提交操作").boundingBox();
-        expect(
-          Math.abs(icon!.y + icon!.height / 2 - label!.y - label!.height / 2),
-        ).toBeLessThan(2);
+        await expect(panel.getByLabel("提交信息", { exact: true })).toHaveCount(
+          0,
+        );
+        await expect(detail.getByText("+32", { exact: true })).toBeVisible();
+        await expect(detail.getByText("−13", { exact: true })).toBeVisible();
+        const files = await detail.getByLabel("提交变更文件").boundingBox();
+        const heading = await detail
+          .getByRole("heading", { name: "合并 feature/git 到 main" })
+          .boundingBox();
+        expect(files!.y + files!.height).toBeLessThanOrEqual(heading!.y);
+        const head = await list.getByLabel("提交历史列头").boundingBox();
+        const toolbar = await panel.getByLabel("筛选分支").boundingBox();
+        const folder = await panel
+          .getByLabel(/^目录 /)
+          .first()
+          .boundingBox();
+        expect(Math.abs(toolbar!.y - folder!.y)).toBeLessThan(3);
+        expect(head!.height).toBeCloseTo(32, 0);
         const l = await list.boundingBox(),
           d = await detail.boundingBox();
         expect(d!.x).toBeGreaterThanOrEqual(l!.x + l!.width - 1);
-        expect(Math.abs(d!.width - 260)).toBeLessThan(3);
+        expect(Math.abs(d!.width - 942 * 0.29)).toBeLessThan(3);
         expect(Math.abs(d!.y - l!.y)).toBeLessThan(1);
         await expect(list.locator("[aria-current=true]")).toHaveCount(1);
         await page.mouse.move(0, 0);
@@ -132,8 +145,8 @@ for (const warm of [true, false])
         expect(merge.edges).toHaveLength(3);
         expect(rows[8]!.edges).toHaveLength(1);
         for (const [i, row] of rows.entries()) {
-          expect(row.h).toBeGreaterThanOrEqual(44);
-          expect(row.h).toBeLessThanOrEqual(50);
+          expect(row.h).toBeGreaterThanOrEqual(36);
+          expect(row.h).toBeLessThanOrEqual(40);
           expect(Math.abs(row.dotWidth - row.dotHeight)).toBeLessThan(0.5);
           expect(row.columns).toEqual(top.columns);
           expect(Math.max(...row.center.map(Math.abs))).toBeLessThan(1.6);
@@ -142,6 +155,7 @@ for (const warm of [true, false])
               Math.abs(row.graph[0]! - rows[i - 1]!.graph[1]!),
             ).toBeLessThan(0.5);
         }
+        await panel.screenshot({ path: testInfo.outputPath("history.png") });
         await testInfo.attach("提交历史", {
           body: await panel.screenshot({ animations: "disabled" }),
           contentType: "image/png",
@@ -176,23 +190,88 @@ test("Git 历史长标题和远程引用不挤压列，窄屏详情可关闭，�
     await panel.evaluate((el, w) => {
       el.style.width = w + "px";
     }, width);
-    if (width < 760) await expect(detail).toHaveClass(/border-t/);
+    if (width < 695) await expect(detail).toHaveClass(/absolute/);
     const d = await detail.boundingBox(),
       l = await list.boundingBox();
-    if (width < 760) expect(d!.y).toBeGreaterThanOrEqual(l!.y + l!.height - 1);
+    if (width < 695) {
+      expect(Math.abs(d!.y - l!.y)).toBeLessThan(1);
+      expect(d!.x).toBeGreaterThanOrEqual(l!.x - 1);
+    }
     expect(
       await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
     expect(
       await list.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
-    await expect(first.locator("code")).toBeVisible();
+    if (width < 695) await expect(first.locator("code")).toBeHidden();
   }
   await panel.getByLabel("关闭提交详情").click();
   await expect(detail).toBeHidden();
   await panel.getByLabel("筛选分支").click();
-  const nav = panel.getByLabel("历史分支导航");
+  const nav = page.getByRole("listbox", { name: "历史分支筛选" });
   await nav.getByText("origin/feature", { exact: true }).click();
   await expect(nav).toBeHidden();
   await expect(panel.getByLabel("筛选分支")).toContainText("origin/feature");
+});
+
+test("Git 历史仅保留列头筛选，切换拓扑及文件差异时列表位置稳定", async ({
+  page,
+}, testInfo) => {
+  const panel = await openHistory(page, 992);
+  await panel.evaluate((el) => {
+    el.style.height = "640px";
+    document.documentElement.classList.add("theme-warm");
+  });
+  const list = panel.getByLabel("提交记录列表");
+  const header = list.getByLabel("提交历史列头");
+  const detail = panel.getByLabel("提交详情", { exact: true });
+  await list.getByText("合并 feature/git 到 main").click();
+  const more = panel.getByRole("button", { name: "更多", exact: true });
+  await expect(panel.getByText("高级筛选")).toHaveCount(0);
+  await expect(header.getByRole("button")).toHaveCount(4);
+  const y = async () => (await header.boundingBox())!.y;
+  const top = await y();
+  await header.getByLabel("筛选提交", { exact: true }).click();
+  await page.getByLabel("按提交筛选").fill("合并");
+  await page.keyboard.press("Escape");
+  expect(await y()).toBe(top);
+  await more.click();
+  await page.getByText("隐藏拓扑图", { exact: true }).click();
+  await expect(
+    list.locator("[data-commit] svg[aria-label] circle"),
+  ).toHaveCount(0);
+  expect(await y()).toBe(top);
+  await more.click();
+  await page.getByText("显示拓扑图", { exact: true }).click();
+  await expect(
+    list.locator("[data-commit] svg[aria-label] circle").first(),
+  ).toBeVisible();
+  await page.mouse.move(0, 0);
+  await panel.screenshot({ path: testInfo.outputPath("compact.png") });
+  await detail
+    .getByRole("button", { name: "GitPanel.tsx", exact: true })
+    .click();
+  const patch = panel.getByLabel("提交文件差异");
+  await expect(
+    patch.getByText("const selected = true;", { exact: false }),
+  ).toBeVisible();
+  await panel.evaluate((el) => {
+    el.style.width = "380px";
+  });
+  await expect(detail).toBeHidden();
+  await expect(patch).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(patch).toBeHidden();
+  await expect(
+    detail.getByRole("heading", { name: "合并 feature/git 到 main" }),
+  ).toBeVisible();
+  await detail.getByLabel("关闭提交详情").click();
+  await expect(list.locator("[aria-current=true]")).toHaveCount(1);
+  await panel.screenshot({ path: testInfo.outputPath("narrow.png") });
+  await more.click();
+  await expect(page.getByText("筛选文件路径…")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await panel.getByText("分支", { exact: true }).first().click();
+  await more.click();
+  await expect(page.getByText("筛选文件路径…")).toHaveCount(0);
 });

@@ -1,6 +1,7 @@
+import { ListContext } from "./useGitFilters.ts";
 import { GitListSlot } from "./GitList.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useContext } from "react";
 import type { ProjectGitQuery, GitOperation, BranchIntent } from "../types.ts";
 import type { GitBranch, GitSnapshot } from "../../host/types.ts";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
@@ -71,6 +72,7 @@ function Toolbar({
   toggle,
   batch,
 }: Props & { batch?: () => void }) {
+  const extra = useContext(ListContext)?.extra;
   const [menu, set] = useState<{
     kind: "dir" | "refs" | "more";
     anchor: HTMLElement;
@@ -165,6 +167,7 @@ function Toolbar({
       });
     }
   } else if (menu) {
+    if (extra?.length) entries.push(...extra, { type: "separator" });
     const op = (id: GitOperation, label: string, Icon: typeof ArrowUpIcon) =>
       entries.push({
         id,

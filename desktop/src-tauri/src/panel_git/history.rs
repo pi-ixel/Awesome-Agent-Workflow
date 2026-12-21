@@ -199,6 +199,10 @@ fn graph_page(log: &str, query: Query) -> Result<Page, String> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Inspect {
+    FilePatch {
+        hash: String,
+        path: String,
+    },
     Detail {
         hash: String,
     },
@@ -223,6 +227,25 @@ pub(super) fn oid(s: &str) -> Result<&str, String> {
 pub async fn panel_git_inspect(project: String, request: Inspect) -> Result<String, String> {
     let (root, _) = resolve(&project).await?.ok_or("非 Git 仓库")?;
     let args = match &request {
+        Inspect::FilePatch { hash, path } => {
+            super::safe_relative(path)?;
+            // 与详情的首父统计保持一致。初始提交直接对空树展示补丁。
+            vec![
+                "show",
+                "--root",
+                "--first-parent",
+                "--diff-merges=first-parent",
+                "--format=",
+                "--patch",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                oid(hash)?,
+                "--",
+                path,
+            ]
+        }
         Inspect::Detail { hash } => vec![
             "show",
             "--no-ext-diff",

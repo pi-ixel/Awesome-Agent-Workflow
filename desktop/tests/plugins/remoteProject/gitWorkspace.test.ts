@@ -175,6 +175,13 @@ it("SSH 历史、详情和行追溯使用同一个远端仓库", async () => {
     author: "tester",
     graph: { col: 0 },
   });
+  const patch = await host.inspect!(project, {
+    kind: "filePatch",
+    path: "a.txt",
+    hash,
+  });
+  expect(patch).toContain("+++ b/a.txt");
+  expect(patch).not.toContain("b/b.txt");
   const detail = await host.inspect!(project, { kind: "detail", hash });
   expect(detail).toContain(hash + "\0\0tester\0");
   expect(detail).toContain(" A\0a.txt\0");
