@@ -115,6 +115,8 @@ export interface ToolCallItem {
   readonly taskSummary?: TaskSummary;
   readonly locations?: readonly ToolLocation[];
   readonly toolName?: string;
+  /** 活动提示，不改变协议状态或作为执行凭据。 */
+  readonly pendingActivity?: boolean;
   readonly subagent?: SubagentToolPresentation | null;
   readonly edit?: EditPayload;
   readonly kind: "tool";

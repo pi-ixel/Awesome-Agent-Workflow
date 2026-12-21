@@ -136,6 +136,27 @@ for (const [id, rows] of [
       const latest = () => workTitle(groups(state().items).at(-1)!.items);
       for (const [index, { message }] of rows.entries()) {
         peer.send(message);
+        const update = message.params.update;
+        if ("toolCallId" in update && update.toolCallId) {
+          const tool = () =>
+            state().items.find(
+              (i): i is ToolCallItem =>
+                i.kind === "tool" && i.toolCallId === update.toolCallId,
+            );
+          await vi.waitFor(() => expect(tool()?.status).toBe(update.status), {
+            interval: 5,
+          });
+          const view = render(
+            <ConversationTurnView
+              turn={{ id: "live", history: [tool()!], running: true }}
+              renderItem={() => null}
+            />,
+          );
+          expect(!!view.container.querySelector("[data-motion-icon]")).toBe(
+            update.status === "pending",
+          );
+          view.unmount();
+        }
         if (index === 21 || index === 22) {
           await vi.waitFor(() =>
             expect(latest()).toBe(
@@ -236,6 +257,51 @@ for (const [id, rows] of [
     },
   );
 }
+
+it("CodeAgent 的排队、孤立更新和历史 pending 不启用活动提示", () => {
+  const enhance = createCodeAgentDialect().enhanceEvent!;
+  const store = createSessionStore();
+  const { handleEvent, setHistoryReplaySession } = store.getState();
+  const start = (id: string) => ({
+    ...call(id),
+    title: "Bash",
+    rawInput: {},
+    _meta: { codeAgentCLI: { toolName: "Bash" } },
+  });
+  const active = () =>
+    store
+      .getState()
+      .items.filter((i) => i.kind === "tool" && i.pendingActivity);
+  handleEvent(
+    enhance({
+      ...start("queue"),
+      _meta: { codeAgentCLI: { toolName: "Bash", queued: true } },
+    }),
+  );
+  handleEvent(enhance({ ...start("orphan"), type: "tool_call_update" }));
+  setHistoryReplaySession("s");
+  handleEvent(enhance(start("history")));
+  setHistoryReplaySession(null);
+  expect(active()).toHaveLength(0);
+  handleEvent(enhance(start("live")));
+  handleEvent(
+    enhance({
+      type: "tool_call_update",
+      sessionId: "s",
+      toolCallId: "live",
+      rawInput: { command: "pwd" },
+    }),
+  );
+  expect(active()).toHaveLength(1);
+  handleEvent(
+    enhance({
+      ...start("live"),
+      type: "tool_call_update",
+      _meta: { codeAgentCLI: { toolName: "Bash", queued: true } },
+    }),
+  );
+  expect(active()).toHaveLength(0);
+});
 
 it("标题与左侧图标按同一条有效更新切换，思考结束后一起恢复", () => {
   const store = createSessionStore();

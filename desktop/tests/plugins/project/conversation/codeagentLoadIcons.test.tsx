@@ -73,6 +73,7 @@ it("#799 无本地缓存时 session/load 恢复折叠行和展开明细的工具
     icons.container.querySelectorAll("svg"),
     (svg) => svg.innerHTML,
   );
+  expect(container.querySelector("[data-motion-icon]")).toBeNull();
   const header = container.querySelector<HTMLButtonElement>(
     "[data-work-group] button",
   )!;
