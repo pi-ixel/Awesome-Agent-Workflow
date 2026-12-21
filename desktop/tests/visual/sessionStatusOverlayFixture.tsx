@@ -189,7 +189,7 @@ if (params.has("process-rows")) {
     send({ ...tool, toolCallId: "file", kind: "edit", toolName: "Edit", status: "completed",
       rawInput: { file_path: "src/a-long-file-name-for-testing-the-narrow-layout.ts" },
       rawOutput: "@@ -96,4 +96,4 @@\n a\n b\n c\n-old\n+new" });
-  } else send({ ...tool, toolCallId: "last", status: "in_progress",
+  } else send({ ...tool, toolCallId: "last", status: params.has("pending-command") ? "pending" : "in_progress",
     rawInput: { description: "核对文件内容".repeat(30) } });
 }
 if (params.has("stream-playback")) {

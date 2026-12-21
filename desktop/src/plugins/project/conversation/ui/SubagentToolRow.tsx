@@ -66,10 +66,7 @@ export function SubagentToolRow({
   const headerContent = (
     <>
       <span className="inline-flex min-w-0 max-w-[45%] items-center gap-2">
-        <WorkIcon
-          name="subagent"
-          active={running && item.status === "in_progress" && !item.cancelled}
-        />
+        <WorkIcon name="subagent" active={running && !item.cancelled} />
         {agent.name && (
           <span className="min-w-0 truncate font-mono text-ui-base font-medium leading-[1.5]">
             {agent.name}
