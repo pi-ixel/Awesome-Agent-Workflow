@@ -524,7 +524,11 @@ export function GitHistory({
           <IconButton
             appearance="toolbar"
             iconSize="compact"
-            className={showDetail ? "bg-info-bg text-accent-ink" : undefined}
+            className={
+              showDetail
+                ? "flex shrink-0 items-center justify-center rounded-control bg-selected text-ink hover:bg-raised"
+                : undefined
+            }
             aria-label="切换提交详情"
             aria-expanded={showDetail}
             data-hint={showDetail ? "收起提交详情" : "展开提交详情"}
