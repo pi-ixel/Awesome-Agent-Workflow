@@ -58,7 +58,6 @@ export function Dictation({
   latest.current = field;
   const [phase, setPhase] = useState("");
   const [message, setMessage] = useState("");
-  const [undo, setUndo] = useState<Session | null>(null);
   const [menu, setMenu] = useState<{
     devices: Awaited<ReturnType<VoiceHost["devices"]>>;
     trigger: HTMLButtonElement;
@@ -94,11 +93,6 @@ export function Dictation({
     const timer = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [phase, levels.length]);
-  useEffect(() => {
-    if (!undo) return;
-    const timer = setTimeout(() => setUndo(null), 10000);
-    return () => clearTimeout(timer);
-  }, [undo]);
   useEffect(() => {
     if (phase !== "ending") return;
     const timer = setTimeout(() => setSlow(true), 1000);
@@ -249,7 +243,6 @@ export function Dictation({
       since: Date.now(),
     };
     f.lock(true);
-    setUndo(null);
     setMessage("");
     enterHeld.current = false;
     setPermission(false);
@@ -302,9 +295,6 @@ export function Dictation({
       latest.current.lock(false);
       if (unchanged(s)) {
         if (s.saved !== s.original) latest.current.checkpoint?.(s.original);
-        s.saved = s.original;
-        s.previous = undefined;
-        if (s.final || s.temp) setUndo(s);
         const input = latest.current.input;
         requestAnimationFrame(() => {
           if (input?.isConnected && input.value === s.original) {
@@ -312,7 +302,7 @@ export function Dictation({
             input.setSelectionRange(s.start, s.end);
           }
         });
-      } else if (s.final || s.temp) setUndo(s);
+      }
     } else {
       if (!s.temp && !s.final) latest.current.preview?.(null);
       setPhase("ending");
@@ -387,7 +377,6 @@ export function Dictation({
       setPhase("");
       void host.control("cancel", current.task).catch(() => {});
     }
-    setUndo(null);
   });
   useEffect(() => {
     if (!prefs.enabled) {
@@ -601,24 +590,6 @@ export function Dictation({
           </IconButton>
         </div>
       )}
-      {undo && (
-        <ActionButton
-          tone="ghost"
-          className="rounded-control px-2 py-1 text-ui-sm text-ink hover:bg-hover"
-          type="button"
-          onClick={() => {
-            if (field.text === undo.original)
-              write(undo, undo.final + undo.temp);
-            else
-              void navigator.clipboard
-                .writeText(undo.final + undo.temp)
-                .catch(() => setMessage("复制失败，请检查剪贴板权限"));
-            setUndo(null);
-          }}
-        >
-          {field.text === undo.original ? "撤销取消" : "复制听写文字"}
-        </ActionButton>
-      )}
       {menu && (
         <ContextMenu
           label="语音输入"
@@ -658,7 +629,7 @@ export function Dictation({
           prefs.shortcut ? `语音输入（${prefs.shortcut}）` : "语音输入"
         }
         disabled={field.disabled}
-        className="flex shrink-0 items-center justify-center text-ink-mute hover:text-ink"
+        className="flex shrink-0 items-center justify-center rounded-pill text-ink transition-colors enabled:hover:bg-hover"
         onContextMenu={(e) => {
           e.preventDefault();
           const trigger = e.currentTarget;

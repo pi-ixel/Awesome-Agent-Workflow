@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { it, expect, vi } from "vitest";
 import { render, fireEvent, act } from "@testing-library/react";
+import type { VoiceHost } from "../../../src/contracts/voiceInput/types.ts";
 import { Dictation } from "../../../src/plugins/voiceInput/ui/Dictation.tsx";
 it("inserts only final text at selection and ignores stale callbacks", () => {
   let deliver = (e: unknown) => {
@@ -50,7 +51,19 @@ it("Escape cancels and Enter only stops recording", () => {
   const host = {
     control: vi.fn(async () => {}),
     devices: () => Promise.resolve([]),
-    start: vi.fn(async () => {}),
+    start: vi.fn<VoiceHost["start"]>((options, receive) => {
+      receive({
+        task: String(options.task),
+        draft: String(options.draft),
+        segment: 0,
+        rev: 1,
+        kind: "preview",
+        level: 0,
+        code: "",
+        text: "临时听写",
+      });
+      return Promise.resolve();
+    }),
   };
   const app = render(
     <Dictation
@@ -68,6 +81,7 @@ it("Escape cancels and Enter only stops recording", () => {
   fireEvent.click(app.getByRole("button", { name: "语音输入" }));
   fireEvent.keyDown(window, { key: "Escape" });
   expect(host.control).toHaveBeenCalledWith("cancel", expect.any(String));
+  expect(app.queryByText(/撤销取消|复制听写文字/)).toBeNull();
   fireEvent.click(app.getByRole("button", { name: "语音输入" }));
   fireEvent.keyDown(window, { key: "Enter" });
   expect(host.control).toHaveBeenLastCalledWith("stop", expect.any(String));

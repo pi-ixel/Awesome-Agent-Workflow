@@ -1,3 +1,4 @@
+mod terminology;
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
 use std::{
@@ -63,6 +64,7 @@ fn rx(s: &str) -> Regex {
     Regex::new(s).unwrap()
 }
 struct Lex {
+    terms: terminology::Terms,
     rules: Vec<(String, Regex, Regex, Regex)>,
     guard: Regex,
     lang: Regex,
@@ -75,6 +77,7 @@ impl Lex {
         let terms: Vec<[String; 4]> =
             serde_json::from_slice(&include_bytes!("../terms.json")[..]).unwrap();
         Self {
+            terms: terminology::Terms::new(),
             rules: terms
                 .into_iter()
                 .map(|[t, a, c, v]| (t, rx(&a), rx(&format!("(?i){c}")), rx(&format!("(?i){v}"))))
@@ -122,7 +125,11 @@ impl Lex {
     }
 }
 fn corrected(lex: &Lex, raw: &str, opts: &Value) -> String {
-    if opts["correct"] == false || lex.guard.is_match(raw) || raw.is_ascii() {
+    if opts["correct"] == false
+        || lex.guard.is_match(raw)
+        || raw.is_ascii()
+        || lex.terms.protected(raw)
+    {
         return raw.into();
     }
     for rule in opts["rules"].as_array().into_iter().flatten() {
@@ -138,7 +145,7 @@ fn corrected(lex: &Lex, raw: &str, opts: &Value) -> String {
             }
         }
     }
-    lex.correct(raw)
+    lex.terms.fix(&lex.correct(raw))
 }
 
 #[derive(Default)]
