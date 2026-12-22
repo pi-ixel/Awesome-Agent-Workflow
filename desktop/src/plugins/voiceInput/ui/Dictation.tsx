@@ -17,10 +17,38 @@ import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import {
   MicIcon,
+  RefreshIcon,
   XIcon,
   SettingsIcon,
 } from "../../../shared/ui/icons.tsx";
 import { usePrefs, aliases, conflict, changeDevice } from "./preferences.ts";
+function failureCode(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function serviceMessage(code: string) {
+  const [kind, stage, number] = code.split(":");
+  const detail =
+    number && /^\d{1,10}$/.test(number)
+      ? `（${stage?.endsWith("_exit") ? "退出码" : "系统错误"} ${number}）`
+      : "";
+  switch (kind) {
+    case "resource":
+      return "语音组件缺失，请重新安装应用" + detail;
+    case "denied":
+      return "系统拒绝启动语音服务，请检查权限" + detail;
+    case "occupied":
+      return "其他窗口正在听写";
+    case "communication":
+      return "语音服务通信异常，请右键话筒重启语音服务" + detail;
+    case "process":
+    case "crash":
+      return "语音服务运行失败，请右键话筒重启语音服务" + detail;
+    default:
+      return "语音暂不可用，请右键话筒重启语音服务";
+  }
+}
+
 type Session = {
   task: string;
   draft: string;
@@ -61,6 +89,7 @@ export function Dictation({
   const [message, setMessage] = useState("");
   const [menu, setMenu] = useState<{
     devices: Awaited<ReturnType<VoiceHost["devices"]>>;
+    status: string;
     trigger: HTMLButtonElement;
     rect: DOMRect;
   } | null>(null);
@@ -72,11 +101,15 @@ export function Dictation({
     if (document.hidden || !Number.isFinite(peak)) return;
     const target = Math.min(1, Math.pow(Math.max(0, peak) * 1.7, 0.78));
     const old = level.current;
-    const next = target < 0.01 && old < 0.015 ? 0 : old + (target - old) * (target > old ? 0.85 : 0.55);
+    const next =
+      target < 0.01 && old < 0.015
+        ? 0
+        : old + (target - old) * (target > old ? 0.85 : 0.55);
     if (next === old) return;
     level.current = next;
     fog.current?.style.setProperty("--voice-power", String(next));
-    if (bars.current) bars.current.style.transform = "scaleY(" + (1 + next * 1.65) + ")";
+    if (bars.current)
+      bars.current.style.transform = "scaleY(" + (1 + next * 1.65) + ")";
   }
   const enterHeld = useRef(false);
   const [permission, setPermission] = useState(false);
@@ -110,13 +143,30 @@ export function Dictation({
     if (!unchanged(s) || !text) return;
     f.commit(s.prefix + text + s.suffix, s.prefix.length + text.length);
   }
+  async function restartService() {
+    setPermission(false);
+    setMessage("正在重启语音服务…");
+    try {
+      await host.control("restart", "");
+      const devices = await host.devices();
+      if (!session.current)
+        setMessage(
+          devices.length
+            ? "语音服务已重启，麦克风列表已刷新"
+            : "语音服务已重启，未找到麦克风",
+        );
+    } catch (error) {
+      if (!session.current) setMessage(serviceMessage(failureCode(error)));
+    }
+  }
+
   function receive(event: VoiceEvent) {
     const s = session.current;
     if (!s || event.task !== s.task || event.draft !== s.draft) return;
     if (
       event.kind === "error" &&
-      event.code === "crash" &&
-      s.started &&
+      /^(crash|process|communication)(:|$)/.test(event.code) &&
+      !s.detached &&
       !s.retried &&
       !s.ending &&
       !document.hidden
@@ -130,14 +180,16 @@ export function Dictation({
       s.task = crypto.randomUUID();
       const task = s.task;
       present(s);
-      setMessage("识别曾中断，部分文字可能丢失");
+      setMessage(
+        s.started ? "识别曾中断，部分文字可能丢失" : "正在重试语音服务…",
+      );
       setPhase("starting");
-      void host.start({ ...s.options, task }, receive).catch(() =>
+      void host.start({ ...s.options, task }, receive).catch((error) =>
         receive({
           task,
           draft: s.draft,
           kind: "error",
-          code: "crash",
+          code: failureCode(error),
         } as VoiceEvent),
       );
       return;
@@ -169,14 +221,17 @@ export function Dictation({
               noDevice: "找不到麦克风，请连接设备或右键选择其他麦克风",
               disconnected: "麦克风已断开，请重新连接后继续听写",
               occupied: "其他窗口正在听写",
-              crash: "识别中断，末段可能丢失",
+              crash: s.started
+                ? "识别中断，末段可能丢失"
+                : serviceMessage(event.code),
             } as Record<string, string>
-          )[event.code] ?? "语音不可用，请修复完整离线版",
+          )[event.code] ?? serviceMessage(event.code),
         );
       return;
     }
     if (s.detached && event.kind !== "final") return;
     if (event.kind === "recording" && !s.ending) {
+      if (!s.started && s.retried) setMessage("");
       s.started = true;
       if (!s.original && !s.final)
         latest.current.preview?.({
@@ -286,7 +341,12 @@ export function Dictation({
     void host
       .start(session.current.options, receive)
       .catch((e) =>
-        receive({ task, draft, kind: "error", code: String(e) } as VoiceEvent),
+        receive({
+          task,
+          draft,
+          kind: "error",
+          code: failureCode(e),
+        } as VoiceEvent),
       );
   }
   function end(cancel = false) {
@@ -391,7 +451,14 @@ export function Dictation({
       return;
     }
     function key(e: KeyboardEvent) {
-      if (e.isComposing || e.defaultPrevented || e.metaKey || document.hidden || (e.target instanceof Element && e.target.closest("[data-voice-shortcut]")))
+      if (
+        e.isComposing ||
+        e.defaultPrevented ||
+        e.metaKey ||
+        document.hidden ||
+        (e.target instanceof Element &&
+          e.target.closest("[data-voice-shortcut]"))
+      )
         return;
       if (
         (session.current || e.ctrlKey || e.altKey) &&
@@ -440,7 +507,12 @@ export function Dictation({
     function up(e: KeyboardEvent) {
       if (e.key === "Enter") enterHeld.current = false;
       if (pointer.current !== null || down.current === null) return;
-      const released = e.key === "Control" ? "Ctrl" : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+      const released =
+        e.key === "Control"
+          ? "Ctrl"
+          : e.key.length === 1
+            ? e.key.toUpperCase()
+            : e.key;
       if (prefs.shortcut.split(/\+(?=.)/).includes(released)) onRelease();
     }
     function pointerUp(e: PointerEvent) {
@@ -487,16 +559,36 @@ export function Dictation({
   const s = session.current;
   if (s) {
     const active = phase === "recording";
-    const hint = active ? "确认听写（Enter" + (prefs.shortcut ? " 或 " + prefs.shortcut : "") + "），右键或 Esc 取消" :
-      phase === "starting" ? "正在准备麦克风… 点击结束" : "正在整理最后一段…";
+    const hint = active
+      ? "确认听写（Enter" +
+        (prefs.shortcut ? " 或 " + prefs.shortcut : "") +
+        "），右键或 Esc 取消"
+      : phase === "starting"
+        ? "正在准备麦克风… 点击结束"
+        : "正在整理最后一段…";
     return (
       <>
-        {active && s.card && createPortal(
-          <div aria-hidden="true" ref={fog} className="voice-fog"><span /></div>, s.card
+        {active &&
+          s.card &&
+          createPortal(
+            <div aria-hidden="true" ref={fog} className="voice-fog">
+              <span />
+            </div>,
+            s.card,
+          )}
+        {message && (
+          <span className="truncate text-ui-sm" role="status">
+            {message}
+          </span>
         )}
-        {message && <span className="truncate text-ui-sm" role="status">{message}</span>}
         <span className="sr-only" role="status">
-          {phase === "starting" ? "正在准备麦克风…" : active ? "正在听写" : slow ? "正在整理最后一段…" : ""}
+          {phase === "starting"
+            ? "正在准备麦克风…"
+            : active
+              ? "正在听写"
+              : slow
+                ? "正在整理最后一段…"
+                : ""}
         </span>
         <IconButton
           aria-label={phase === "starting" ? "结束准备" : "确认听写"}
@@ -511,9 +603,15 @@ export function Dictation({
         >
           {active ? (
             <span ref={bars} className="voice-bars" aria-hidden="true">
-              <i /><i /><i /><i /><i />
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
             </span>
-          ) : <Spinner />}
+          ) : (
+            <Spinner />
+          )}
         </IconButton>
       </>
     );
@@ -570,7 +668,23 @@ export function Dictation({
               selected: prefs.device === d.id,
               onSelect: () => void changeDevice(host, d.id, setMessage),
             })),
+            ...(menu.status
+              ? [
+                  {
+                    id: "status",
+                    label: menu.status,
+                    disabled: true,
+                    onSelect: () => {},
+                  },
+                ]
+              : []),
             { type: "separator" },
+            {
+              id: "restart",
+              label: "重启语音服务",
+              icon: <RefreshIcon />,
+              onSelect: () => void restartService(),
+            },
             {
               id: "settings",
               label: "语音输入设置",
@@ -591,17 +705,38 @@ export function Dictation({
         onContextMenu={(e) => {
           e.preventDefault();
           const trigger = e.currentTarget;
-          void host
-            .devices()
-            .then((devices) => {
-              if (trigger.isConnected)
-                setMenu({
-                  devices,
-                  trigger,
-                  rect: trigger.getBoundingClientRect(),
-                });
-            })
-            .catch(() => setMessage("无法枚举麦克风"));
+          const pending = {
+            trigger,
+            rect: trigger.getBoundingClientRect(),
+            devices: [],
+            status: "正在获取麦克风…",
+          };
+          setMenu(pending);
+          void host.devices().then(
+            (devices) =>
+              setMenu((current) =>
+                current === pending
+                  ? {
+                      ...pending,
+                      devices,
+                      status: devices.length ? "" : "未找到麦克风",
+                    }
+                  : current,
+              ),
+            (error) =>
+              setMenu((current) =>
+                current === pending
+                  ? {
+                      ...pending,
+                      status:
+                        "无法获取麦克风列表" +
+                        (failureCode(error).startsWith("resource")
+                          ? "，语音组件缺失"
+                          : ""),
+                    }
+                  : current,
+              ),
+          );
         }}
         onPointerDown={(e) => {
           if (e.button !== 0 || down.current !== null) return;

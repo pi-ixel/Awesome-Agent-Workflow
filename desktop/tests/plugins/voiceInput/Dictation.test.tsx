@@ -523,3 +523,56 @@ it.each(["mic", "shortcut"])(
     );
   },
 );
+
+function recoveryApp(host: VoiceHost) {
+  return render(
+    <Dictation
+      host={host}
+      field={{
+        input: document.createElement("textarea"),
+        draft: "recover",
+        text: "",
+        commit: vi.fn(),
+        lock: vi.fn(),
+        disabled: false,
+      }}
+    />,
+  );
+}
+
+it("keeps restart available after enumeration failure and probes without recording", async () => {
+  const host = {
+    devices: vi
+      .fn()
+      .mockRejectedValueOnce("process:devices_exit:1")
+      .mockResolvedValue([{ id: 0, name: "Mic" }]),
+    start: vi.fn(),
+    control: vi.fn(async () => {}),
+  };
+  const app = recoveryApp(host);
+  fireEvent.contextMenu(app.getByRole("button", { name: "语音输入" }));
+  await app.findByText("无法获取麦克风列表");
+  fireEvent.click(app.getByText("重启语音服务"));
+  await app.findByText("语音服务已重启，麦克风列表已刷新");
+  expect(host.control).toHaveBeenCalledExactlyOnceWith("restart", "");
+  expect(host.devices).toHaveBeenCalledTimes(2);
+  expect(host.start).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["process:start_spawn:1450", 2, "系统错误 1450"],
+  ["communication:start_write:232", 2, "系统错误 232"],
+  ["resource:start_spawn:2", 1, "语音组件缺失"],
+  ["denied:start_spawn:5", 1, "系统拒绝启动"],
+  ["occupied", 1, "其他窗口正在听写"],
+] as const)("limits recovery for %s", async (code, count, message) => {
+  const host = {
+    devices: vi.fn(),
+    control: vi.fn(),
+    start: vi.fn().mockRejectedValue(new Error(code)),
+  };
+  const app = recoveryApp(host);
+  fireEvent.click(app.getByRole("button", { name: "语音输入" }));
+  await app.findByText(new RegExp(message));
+  expect(host.start).toHaveBeenCalledTimes(count);
+});
