@@ -830,7 +830,7 @@ html.theme-warm {
   --color-voice-sky: #32d4ef;
   --color-voice-record: #36495f;
   --color-voice-bars: #add3ff;
-  --voice-strength: 0.30;
+  --voice-strength: 0.35;
   --voice-brightness: 0.82;
   --color-flowchart-ink: #e3e9f3;
   --color-flowchart-muted: #a8b6ca;
@@ -995,7 +995,7 @@ html.theme-warm {
   --color-foreground-inverse: #ffffff;
   --color-voice-record: #e2edfa;
   --color-voice-bars: #395e89;
-  --voice-strength: 0.19;
+  --voice-strength: 0.24;
   --voice-brightness: 1;
   --color-conversation-send: #3b526e;
   --color-conversation-send-ink: #faf8f3;

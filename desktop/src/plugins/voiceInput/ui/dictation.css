@@ -15,11 +15,20 @@
   filter: blur(12px) brightness(var(--voice-brightness));
 }
 .voice-fog > span::before {
-  content: "";
-  position: absolute;
   inset: -19px;
   border-radius: var(--radius-panel);
   padding: 25px;
+}
+.voice-fog::after {
+  inset: 0;
+  border-radius: inherit;
+  padding: 2px;
+  opacity: 0.72;
+}
+.voice-fog::after,
+.voice-fog > span::before {
+  content: "";
+  position: absolute;
   background: linear-gradient(112deg, var(--color-voice-cyan), var(--color-voice-blue) 23%, var(--color-voice-violet) 48%, var(--color-voice-lilac) 60%, var(--color-voice-indigo) 79%, var(--color-voice-sky));
   mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
   mask-composite: exclude;
