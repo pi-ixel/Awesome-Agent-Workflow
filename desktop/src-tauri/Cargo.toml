@@ -95,6 +95,7 @@ default-features = false
 features = ["rustls-tls"]
 
 [dev-dependencies]
+tauri = { version = "2.13.0", features = ["test"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [features]

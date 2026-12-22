@@ -136,7 +136,12 @@ pub async fn notification_show(
     }
     #[cfg(windows)]
     {
+        // 没有注册链接的实例发出这种通知，点击只会得到系统的“找不到应用”提示。
+        if !windows_impl::owns_links() {
+            return Ok(false);
+        }
         let identifier = app.config().identifier.clone();
+        let product = app.config().product_name.clone();
         let route = app
             .state::<NotificationRoutes>()
             .relay
@@ -144,6 +149,8 @@ pub async fn notification_show(
             .map(|relay| relay.addressed_route(&route))
             .unwrap_or(route);
         tauri::async_runtime::spawn_blocking(move || {
+            // 启动后注册项可能被卸载程序删除，或被已不存在的其他副本占用，发送前重新登记。
+            windows_impl::register(&identifier, product.as_deref())?;
             windows_impl::show(&identifier, &toast_xml(&title, &body, &route), &short_tag(&tag))
         })
         .await
@@ -219,7 +226,9 @@ pub fn start(app: &AppHandle) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        if let Err(error) = windows_impl::register(&app.config().identifier, app.config().product_name.as_deref()) {
+        if windows_impl::owns_links()
+            && let Err(error) = windows_impl::register(&app.config().identifier, app.config().product_name.as_deref())
+        {
             eprintln!("通知链接注册失败: {error}");
         }
         let handle = app.clone();
@@ -281,19 +290,22 @@ mod windows_impl {
             .map_err(|error| format!("NOTIFICATION_REMOVE_FAILED: {error}"))
     }
 
+    /// 独立调试实例只接收自己的通知，不接管用户全局 aaw:// 链接。
+    pub fn owns_links() -> bool {
+        !(cfg!(debug_assertions) && std::env::var_os("AAW_DEV_INSTANCE_DIR").is_some())
+    }
+
     /// 注册 `aaw://` 链接指向当前程序。开发版没有安装时建的快捷方式，另外登记通知用的应用标识。
     pub fn register(identifier: &str, product: Option<&str>) -> Result<(), String> {
-        // 独立调试实例只接收自己的通知，不接管用户全局 aaw:// 链接。
-        #[cfg(debug_assertions)]
-        if std::env::var_os("AAW_DEV_INSTANCE_DIR").is_some() {
-            return Ok(());
-        }
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-        let exe = exe.display().to_string();
         let classes = RegKey::predef(HKEY_CURRENT_USER)
             .create_subkey("Software\\Classes")
             .map_err(|error| error.to_string())?
             .0;
+        register_in(&classes, &exe.display().to_string(), identifier, product)
+    }
+
+    fn register_in(classes: &RegKey, exe: &str, identifier: &str, product: Option<&str>) -> Result<(), String> {
         let (scheme, _) = classes.create_subkey("aaw").map_err(|error| error.to_string())?;
         let name = product.unwrap_or("AAW Desktop");
         scheme.set_value("", &format!("URL:{name}")).map_err(|error| error.to_string())?;
@@ -315,6 +327,37 @@ mod windows_impl {
         Ok(())
     }
 
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn registration_is_restored_after_removal_and_replaces_a_stale_program() {
+            let path = format!("Software\\AAW-Test-{}", std::process::id());
+            let user = RegKey::predef(HKEY_CURRENT_USER);
+            let (classes, _) = user.create_subkey(&path).unwrap();
+            let register = |exe: &str| register_in(&classes, exe, "com.aaw.test", None).unwrap();
+            let command = || {
+                classes
+                    .open_subkey("aaw\\shell\\open\\command")
+                    .and_then(|key| key.get_value::<String, _>(""))
+                    .ok()
+            };
+            register(r"C:\old\desktop.exe");
+            register(r"C:\new\desktop.exe");
+            let replaced = command();
+            classes.delete_subkey_all("aaw").unwrap();
+            let removed = command();
+            register(r"C:\new\desktop.exe");
+            let restored = command();
+            user.delete_subkey_all(&path).unwrap();
+
+            let expected = Some(r#""C:\new\desktop.exe" "%1""#.to_owned());
+            assert_eq!(replaced, expected);
+            assert_eq!(removed, None);
+            assert_eq!(restored, expected);
+        }
+    }
 }
 
 #[cfg(test)]
