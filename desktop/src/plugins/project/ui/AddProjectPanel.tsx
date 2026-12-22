@@ -323,7 +323,7 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
   }
 
   return (
-    <ModalShell onDismiss={onClose} label={ADD_PANEL_LABEL} size="dialog">
+    <ModalShell onDismiss={onClose} label={ADD_PANEL_LABEL} size="anchoredDialog">
       {/* 顶部标题栏：与创建项目弹窗视觉一致 */}
       <div className="flex items-center justify-between px-[22px] pt-5 pb-4">
         <h2 className="text-ui-lg font-semibold text-ink">
