@@ -560,15 +560,17 @@ fieldset {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 24px;
-  padding: 16px 18px;
+  padding: 12px 18px;
 }
 .dock-guide {
   display: grid;
+  min-width: 0;
   align-content: center;
-  gap: 11px;
+  gap: 8px;
 }
 .dock-opacity,
-.dock-names-option {
+.dock-names-option,
+.dock-color-option {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -576,8 +578,71 @@ fieldset {
 .dock-names-option {
   justify-content: space-between;
   cursor: pointer;
+}
+.dock-color-option {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
   border-bottom: 1px solid var(--line);
-  padding-bottom: 10px;
+  padding-bottom: 8px;
+}
+.cue-palette {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cue-palette button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+}
+.cue-palette button:not([data-cue-color=""])::before {
+  content: "";
+  width: 17px;
+  height: 17px;
+  background: var(--swatch);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.cue-palette button[data-cue-color=""] {
+  width: auto;
+  padding-inline: 9px;
+  margin-right: 3px;
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--input-bg);
+  font-size: var(--launcher-meta-size);
+}
+.cue-palette button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--swatch, var(--selected-ring));
+  color: var(--accent);
+}
+.cue-palette button:hover {
+  background: var(--hover);
+}
+#dock-color {
+  width: 80px;
+  height: 26px;
+  font:
+    12px Consolas,
+    monospace;
+  color: var(--ink);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 7px;
+  text-align: center;
+  text-transform: uppercase;
+}
+#dock-color[aria-invalid="true"] {
+  border-color: var(--notice-ink);
+}
+.cue-palette :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 #dock-show-names {
   appearance: none;
@@ -715,13 +780,12 @@ fieldset {
   --lift: #02091b52;
   --ring: #83caff;
   --app-size: 38px;
-  --dock-face: color-mix(in srgb, var(--panel) var(--dock-alpha), transparent);
-  /* 跨窗口没有网页背景可模糊，低不透明度下用同色衬层保证名称对比度。 */
-  --underlay: color-mix(in srgb, var(--panel) 57%, transparent);
+  /* 直接在同一个圆角面上混色，低不透明度时也保证图标与桌面有足够对比。 */
+  --face-alpha: calc(64% + var(--dock-alpha) * 0.36);
 }
 :root[data-theme="warm"] :is(.dock-preview-bar, #dock) {
   --panel: #f7f8fc;
-  --underlay: color-mix(in srgb, var(--panel) 40%, transparent);
+  --face-alpha: calc(52% + var(--dock-alpha) * 0.48);
   --panel-ink: #191c26;
   --panel-secondary: #505664;
   --glint: #fffffffa;
@@ -737,16 +801,14 @@ fieldset {
   color: var(--panel-ink);
   background:
     radial-gradient(ellipse at 20% 0%, var(--tone-wash), transparent 70%),
-    linear-gradient(var(--underlay), var(--underlay)), var(--dock-face);
+    color-mix(in srgb, var(--panel) var(--face-alpha), transparent);
   border: 1px solid var(--edge);
   box-shadow:
     inset 0 1px 0 var(--glint),
-    inset 0 -1px 0 #111b3220,
-    0 2px 8px var(--lift),
-    0 0 0 0.5px #14203522;
-  backdrop-filter: blur(28px) saturate(155%);
+    inset 0 -1px 0 #111b3220;
 }
 .dock-preview-bar {
+  box-shadow: 0 3px 10px var(--lift);
   --app-size: 22px;
   position: absolute;
   display: grid;
@@ -787,7 +849,10 @@ fieldset {
 .dock-preview-cue {
   position: absolute;
   border-radius: 6px;
-  background: #85aea3;
+  background: var(--cue-color, #709b93);
+}
+:root[data-theme="warm"] .dock-preview-cue {
+  background: var(--cue-color, #4d8177);
 }
 .dock-preview-screen:is([data-side="left"], [data-side="right"])
   > :is(.dock-preview-cue, .dock-preview-bar) {
@@ -884,19 +949,19 @@ fieldset {
   user-select: none;
 }
 #dock[data-side="left"] {
-  --dock-slide-x: -12px;
+  --dock-slide-x: -3px;
   --dock-origin: center left;
 }
 #dock[data-side="right"] {
-  --dock-slide-x: 12px;
+  --dock-slide-x: 3px;
   --dock-origin: center right;
 }
 #dock[data-side="top"] {
-  --dock-slide-y: -10px;
+  --dock-slide-y: -3px;
   --dock-origin: top center;
 }
 #dock[data-side="bottom"] {
-  --dock-slide-y: 10px;
+  --dock-slide-y: 3px;
   --dock-origin: bottom center;
 }
 #dock-items {
@@ -1244,8 +1309,12 @@ fieldset {
     padding: 14px;
   }
   .dock-preview-screen,
-  .surface-option small {
+  .surface-option small,
+  .dock-tip strong {
     display: none;
+  }
+  .dock-tip {
+    gap: 8px;
   }
   .surface-option {
     gap: 6px;

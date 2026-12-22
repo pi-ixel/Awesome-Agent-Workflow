@@ -40,6 +40,20 @@ pub struct Preference {
     pub monitor: Option<String>,
     pub opacity: u8,
     pub show_names: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_cue_color"
+    )]
+    pub cue_color: Option<String>,
+}
+
+// 单个颜色字段损坏时沿用自动配色，其他启动设置仍可正常读取。
+fn read_cue_color<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(input)? {
+        serde_json::Value::String(color) => Some(color),
+        _ => None,
+    })
 }
 
 impl Default for Preference {
@@ -52,6 +66,7 @@ impl Default for Preference {
             monitor: None,
             opacity: 88,
             show_names: false,
+            cue_color: None,
         }
     }
 }
@@ -67,6 +82,10 @@ impl Preference {
             length: self.length.max(MIN_LENGTH),
             monitor,
             opacity: self.opacity.clamp(20, 100),
+            cue_color: self
+                .cue_color
+                .filter(|color| cue::parse_color(color).is_some())
+                .map(|color| color.to_ascii_lowercase()),
             ..self
         }
     }
@@ -77,6 +96,7 @@ impl Preference {
             enabled: settings.enabled,
             opacity: settings.opacity,
             show_names: settings.show_names,
+            cue_color: settings.cue_color.clone(),
             ..self
         }
     }
@@ -311,7 +331,7 @@ fn dragged(
 }
 
 const LEAVE_DELAY: Duration = Duration::from_millis(65);
-const EXIT_DURATION: Duration = Duration::from_millis(180);
+const EXIT_DURATION: Duration = Duration::from_millis(125);
 const EXIT_TIMEOUT: Duration = Duration::from_millis(340);
 #[cfg(windows)]
 const IDLE_POLL: Duration = Duration::from_millis(300);
@@ -429,28 +449,9 @@ pub(super) fn hide_inactive(window: &tauri::WebviewWindow) -> tauri::Result<()> 
 
 #[cfg(windows)]
 pub(super) fn show_at(window: &tauri::WebviewWindow, dock: Dock) -> Result<(), String> {
-    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
-    let Dock {
-        position,
-        size,
-        scale,
-        ..
-    } = dock;
+    // 原生窗口始终透明，面板与内容共用页面内唯一的圆角轮廓和动画。
+    let Dock { position, size, .. } = dock;
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    // 与页面的面板留白、圆角同步，避免系统亚克力在四角留下矩形色块。
-    // 按目标屏幕缩放换算，跨屏显示时窗口当前的 DPI 仍可能来自上一块屏幕。
-    let inset = (4.0 * scale).round() as i32;
-    let diameter = (44.0 * scale).round() as i32;
-    let right = size.width as i32 - inset;
-    let bottom = size.height as i32 - inset;
-    // 设置成功后区域由系统持有。失败时调用方仍负责释放。
-    unsafe {
-        let clip = CreateRoundRectRgn(inset, inset, right + 1, bottom + 1, diameter, diameter);
-        let native = windows::Win32::Foundation::HWND(hwnd.0);
-        if !clip.is_invalid() && SetWindowRgn(native, Some(clip), false) == 0 {
-            let _ = DeleteObject(clip.into());
-        }
-    }
     // 无边框窗口按物理像素一次设置位置、尺寸及可见性。
     let shown = unsafe {
         SetWindowPos(
@@ -540,6 +541,14 @@ fn save_position(app: &AppHandle, revision: u64, preference: &Preference) -> Res
 pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: u64) {
     use std::sync::atomic::Ordering;
     let state = app.state::<LauncherState>();
+    // 仅启用贴边时预建透明窗口，首次命中无需等待 WebView 初始化。失败可在唤出时重试。
+    if state.edge_revision.load(Ordering::Acquire) != revision {
+        return;
+    }
+    if let Err(error) = super::launcher_window(&app, EDGE_LABEL) {
+        eprintln!("[aaw-tools] 贴边栏预热失败：{error}");
+    }
+    let mut cache = super::snapshot::Cache::default();
     let mut monitors = app.available_monitors().unwrap_or_default();
     let mut screens = screen_specs_of(&monitors);
     let mut dark = resolve_dark(&app);
@@ -704,7 +713,7 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         // 其他应用拖动窗口、滚动条或正在显示菜单时，经过绿条也不触发。
         if !left_is_down() && !foreground_blocks(&monitors[index], true) && dwell.reveal(true) {
             let dock = screens[index].dock(spec);
-            if let Err(error) = super::reveal_edge(&app, dock, revision) {
+            if let Err(error) = super::reveal_edge(&app, dock, revision, &mut cache) {
                 eprintln!("[aaw-tools] 贴边栏显示失败：{error}");
             }
         }
@@ -989,6 +998,51 @@ mod tests {
                     assert_eq!(open.part(here(cue.length() - 8)), Some(Part::End));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn cue_color_survives_settings_and_drag_until_reset() {
+        let settings: Preference = serde_json::from_value(serde_json::json!({
+            "enabled": true, "cueColor": "#CE06aB"
+        }))
+        .unwrap();
+        let saved = Preference::default().with_settings(&settings.normalized());
+        let screens = [screen()];
+        let grab = press(screens[0].cue(&saved, true), (999, 450));
+        let moved = dragged(&screens, &saved, grab, (400, 0)).unwrap();
+        assert_eq!(serde_json::to_value(&moved).unwrap()["cueColor"], "#ce06ab");
+        let reset = moved.with_settings(&Preference::default());
+        assert_eq!(reset.side, Side::Top);
+        assert!(
+            serde_json::to_value(reset)
+                .unwrap()
+                .get("cueColor")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn invalid_colors_fall_back_to_theme_without_losing_other_settings() {
+        use serde_json::json;
+        for color in [
+            json!(null),
+            json!(123),
+            json!("#abc"),
+            json!("123456"),
+            json!("#+12345"),
+            json!("#f0aaz0"),
+            json!("#aabbccdd"),
+            json!(" #112233"),
+        ] {
+            let pref: Preference = serde_json::from_value(json!({
+                "enabled": true, "length": 416, "cueColor": color
+            }))
+            .unwrap();
+            let pref = pref.normalized();
+            assert_eq!(pref.cue_color, None);
+            assert!(pref.enabled);
+            assert_eq!(pref.length, 416.0);
         }
     }
 

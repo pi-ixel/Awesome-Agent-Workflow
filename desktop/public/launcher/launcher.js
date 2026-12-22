@@ -176,8 +176,15 @@ function visibleRows(columns, pinnedCount) {
   const reserved = labelHeight * 2 + pinnedRows * rowHeight + 16;
   return Math.max(1, Math.min(3, Math.floor((height - reserved) / rowHeight)));
 }
+function normalizeCueColor(value) {
+  const match =
+    typeof value === "string" && /^#?([\da-f]{6})$/i.exec(value.trim());
+  return match ? "#" + match[1].toLowerCase() : "";
+}
+
 function normalizeEdge(edge) {
   const opacity = Number(edge.opacity ?? 88);
+  const cueColor = normalizeCueColor(edge.cueColor);
   return {
     enabled: edge.enabled === true,
     side: edge.side ?? "right",
@@ -185,6 +192,7 @@ function normalizeEdge(edge) {
     position: edge.position ?? 50,
     length: edge.length ?? 320,
     showNames: edge.showNames === true,
+    ...(cueColor ? { cueColor } : {}),
     opacity: Number.isFinite(opacity)
       ? Math.max(20, Math.min(100, Math.round(opacity)))
       : 88,
@@ -195,6 +203,9 @@ const surfaceForm = $("surface-form");
 const edgeOption = surfaceForm.querySelector('input[value="edge"]');
 const opacityInput = $("dock-opacity");
 const showNamesInput = $("dock-show-names");
+const colorInput = $("dock-color");
+const swatches = surfaceForm.querySelectorAll("[data-cue-color]");
+let selectedCueColor = "";
 const previewScreen = $("dock-preview-screen");
 
 function readDraftEdge() {
@@ -202,6 +213,7 @@ function readDraftEdge() {
     ...committedEdge,
     enabled: edgeOption.checked,
     showNames: showNamesInput.checked,
+    cueColor: selectedCueColor || undefined,
     opacity: opacityInput.valueAsNumber,
   };
 }
@@ -388,6 +400,7 @@ function updateDockSettings() {
   const edgeSelected = !surfaceForm.hidden && edgeOption.checked;
   opacityInput.disabled = !edgeSelected;
   showNamesInput.disabled = !edgeSelected;
+  colorInput.disabled = !edgeSelected;
   $("dock-location").hidden = !edgeSelected;
   $("test-edge-now").hidden = !edgeSelected;
   $("keyboard-settings").hidden = edgeSelected;
@@ -398,6 +411,23 @@ function updateDockSettings() {
   previewScreen.dataset.side = dockSide;
   previewScreen.dataset.showNames = String(showNamesInput.checked);
 }
+
+function previewCueColor(color) {
+  previewScreen.style.setProperty("--cue-color", color);
+  for (const swatch of swatches)
+    swatch.setAttribute(
+      "aria-pressed",
+      String(swatch.dataset.cueColor === color),
+    );
+}
+
+function setCueColor(color) {
+  selectedCueColor = color;
+  colorInput.value = color;
+  colorInput.removeAttribute("aria-invalid");
+  previewCueColor(color);
+}
+
 function applyEdgePreference(preference) {
   surfaceForm.querySelector(
     preference.enabled ? 'input[value="edge"]' : 'input[value="keyboard"]',
@@ -405,6 +435,15 @@ function applyEdgePreference(preference) {
   dockSide = preference.side;
   opacityInput.value = String(preference.opacity);
   showNamesInput.checked = preference.showNames;
+  // 其他设置的保存回包可能在用户输入色值的中途到达。
+  if (
+    document.activeElement === colorInput &&
+    colorInput.value !== selectedCueColor
+  ) {
+    selectedCueColor = preference.cueColor ?? "";
+  } else {
+    setCueColor(preference.cueColor ?? "");
+  }
   updateDockSettings();
 }
 function surfaceStatus(text, tone = "muted") {
@@ -475,7 +514,42 @@ function scheduleEdgeSave(debounceMs = 0) {
   return flushEdgeSave();
 }
 
-surfaceForm.addEventListener("change", () => void scheduleEdgeSave());
+// 启动器失焦会收起，直接在面板里挑选颜色，避免弹出系统取色窗口。
+function chooseCueColor(color) {
+  const changed = color !== selectedCueColor;
+  setCueColor(color);
+  if (changed) void scheduleEdgeSave();
+}
+for (const swatch of swatches) {
+  const color = swatch.dataset.cueColor;
+  if (color) swatch.style.setProperty("--swatch", color);
+  swatch.addEventListener("click", () => chooseCueColor(color));
+}
+colorInput.addEventListener("input", () => {
+  const color = normalizeCueColor(colorInput.value);
+  const invalid = !color && Boolean(colorInput.value.trim());
+  colorInput.setAttribute("aria-invalid", String(invalid));
+  previewCueColor(invalid ? selectedCueColor : color);
+});
+function commitCueColor() {
+  const value = colorInput.value.trim();
+  chooseCueColor(value ? normalizeCueColor(value) || selectedCueColor : "");
+}
+colorInput.addEventListener("blur", commitCueColor);
+colorInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    setCueColor(selectedCueColor);
+    colorInput.blur();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    colorInput.blur();
+  }
+});
+surfaceForm.addEventListener("change", (event) => {
+  if (event.target === colorInput) commitCueColor();
+  else void scheduleEdgeSave();
+});
 opacityInput.addEventListener("input", () => void scheduleEdgeSave(120));
 surfaceForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -524,7 +598,7 @@ function applyEntriesResult(result, reset = true) {
   }
   render();
   if (settingsOpen) renderPreviewIcons();
-  if (reset && surface === surfaces.edge) dock.enter();
+  if (reset && surface === surfaces.edge && !result.parked) dock.enter();
   if (
     reset &&
     result.openSettings &&

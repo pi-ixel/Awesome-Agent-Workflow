@@ -37,7 +37,7 @@ async function openLauncher(
               id?: string;
               ids?: string[];
               pinnedCount?: number;
-              edge?: typeof edge;
+              edge?: typeof edge & { cueColor?: string };
               dockDrag?: boolean;
               openSettings?: boolean;
               edgeExit?: number;
@@ -246,6 +246,54 @@ test("贴边栏在重复刷新和尺寸变化时只入场一次", async ({ page 
   await expect(root).toHaveAttribute("data-show-center", "settings");
 });
 
+test("预热时不展示底板，唤出直接复用已排好的图标", async ({ page }) => {
+  await openLauncher(page, "edge", "top", 5);
+  const warmed = await page.evaluate(async () => {
+    const refresh = Reflect.get(window, "__launcherRefresh") as (
+      data: object,
+    ) => void;
+    const park = Reflect.get(window, "__launcherParkEdge") as () => void;
+    const bridge = Reflect.get(window, "launcher") as {
+      entries(): Promise<object>;
+    };
+    const payload = await bridge.entries();
+    park();
+    refresh({ ...payload, parked: true });
+    const panel = document.getElementById("dock-items")!;
+    const icon = panel.querySelector(".item-mark")!;
+    const invisible =
+      getComputedStyle(panel).opacity === "0" && !panel.getAnimations().length;
+    const shells = [
+      document.documentElement,
+      document.body,
+      document.getElementById("dock")!,
+    ];
+    const transparent = shells.every((el) => {
+      const style = getComputedStyle(el);
+      return (
+        style.backgroundColor === "rgba(0, 0, 0, 0)" &&
+        style.backgroundImage === "none"
+      );
+    });
+    const loads = document.documentElement.dataset.loads;
+    refresh(payload);
+    return {
+      invisible,
+      transparent,
+      firstFrame: getComputedStyle(panel).opacity,
+      retained: icon === panel.querySelector(".item-mark"),
+      sameLoad: document.documentElement.dataset.loads === loads,
+    };
+  });
+  expect(warmed).toEqual({
+    invisible: true,
+    transparent: true,
+    firstFrame: "1",
+    retained: true,
+    sameLoad: true,
+  });
+});
+
 for (const side of ["left", "right", "top", "bottom"] as const) {
   test(`贴边栏从 ${side} 展开后轻微回弹，不裁切两端图标`, async ({ page }) => {
     await page.addInitScript(() => {
@@ -266,7 +314,7 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
       .toBe(1);
 
     const vertical = side === "left" || side === "right";
-    const { start, peak, rest, viewport } = await items.evaluate(
+    const { start, peak, rest, viewport, duration } = await items.evaluate(
       (element, vertical) => {
         const animation = element.getAnimations()[0]!;
         const duration = animation.effect?.getComputedTiming().activeDuration;
@@ -291,6 +339,7 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
           };
         };
         return {
+          duration,
           start: sample(0),
           peak: sample(0.64),
           rest: sample(1),
@@ -301,8 +350,9 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
     );
     const direction = side === "left" || side === "top" ? -1 : 1;
     expect((start.center - rest.center) * direction).toBeGreaterThan(0);
-    expect(start.length / rest.length).toBeCloseTo(0.84);
-    expect(start.opacity).toBe(0);
+    expect(start.length / rest.length).toBeCloseTo(0.965, 3);
+    expect(start.opacity).toBe(1);
+    expect(duration).toBeLessThanOrEqual(150);
     expect(peak.length).toBeGreaterThan(rest.length);
     // 面板留出回弹空间，圆角和边框也应完整可见。
     expect(peak.length - rest.length).toBeLessThanOrEqual(4.01);
@@ -392,7 +442,7 @@ test("贴边栏连续折返沿用当前画面，只回报完整退出", async ({
   const closedScale = await items.evaluate(
     (element) => new DOMMatrixReadOnly(getComputedStyle(element).transform).a,
   );
-  expect(closedScale).toBeCloseTo(0.84);
+  expect(closedScale).toBeCloseTo(0.965, 3);
 });
 
 test("刚唤出尚未走完入场动画时鼠标立刻移开，直接从半途帧丝滑收起且无停顿", async ({
@@ -441,7 +491,7 @@ test("刚唤出尚未走完入场动画时鼠标立刻移开，直接从半途�
   });
 
   expect(transition.exitStartScale).toBeCloseTo(transition.midEnterScale, 4);
-  const travel = transition.exitStartScale - 0.84;
+  const travel = transition.exitStartScale - 0.965;
   expect(travel).toBeGreaterThan(0);
   expect(
     transition.exitStartScale - transition.earlyRetractScale,
@@ -525,6 +575,52 @@ test("名称开关默认关闭，切换即保存并更新预览，保存失败�
   await expect(root).not.toHaveAttribute("data-hide-count");
 });
 
+test("贴边条自定色重开后保留，换色失败回滚，恢复自动清除预览色", async ({
+  page,
+}) => {
+  await openLauncher(page, "center");
+  const root = page.locator("html");
+  const settings = page.getByRole("button", { name: "启动器设置" });
+  const color = page.getByRole("textbox", { name: "自定义贴边条颜色" });
+  const preview = () =>
+    page
+      .locator("#dock-preview-screen")
+      .evaluate((screen) =>
+        screen.style.getPropertyValue("--cue-color").toLowerCase(),
+      );
+  await settings.click();
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  await expect.poll(preview).toBe("");
+  await color.fill("ABC123");
+  await expect.poll(preview).toBe("#abc123");
+  await expect(root).not.toHaveAttribute("data-edge-saved", /"cueColor"/);
+  await color.press("Tab");
+  await expect(root).toHaveAttribute("data-edge-saved", /"cueColor":"#abc123"/);
+
+  await page.getByRole("button", { name: "返回" }).click();
+  const loads = Number(await root.getAttribute("data-loads"));
+  await page.evaluate(() => {
+    (Reflect.get(window, "__launcherRefresh") as () => void)();
+  });
+  await expect(root).toHaveAttribute("data-loads", String(loads + 1));
+  await settings.click();
+  await expect(color).toHaveValue(/^#?abc123$/i);
+  await expect.poll(preview).toBe("#abc123");
+
+  await root.evaluate((html) => (html.dataset.rejectEdgeSave = "true"));
+  await page.locator('button[data-cue-color="#3784ea"]').click();
+  await expect(page.locator("#surface-status")).toContainText(
+    "保存启动方式失败",
+  );
+  await expect(color).toHaveValue(/^#?abc123$/i);
+  await expect.poll(preview).toBe("#abc123");
+  await root.evaluate((html) => delete html.dataset.rejectEdgeSave);
+  await page.locator('button[data-cue-color=""]').click();
+  await expect(root).not.toHaveAttribute("data-edge-saved", /"cueColor"/);
+  await expect.poll(preview).toBe("");
+  await expect(root).not.toHaveAttribute("data-hide-count");
+});
+
 test("贴边模式保存失败时原地提示并无损回滚，恢复后可直接重试", async ({
   page,
 }) => {
@@ -562,6 +658,15 @@ test("窄窗口浅色设置页保留键盘焦点且无横向溢出", async ({ pa
   await expect(toggle).toBeFocused();
   await page.keyboard.press("Space");
   await expect(toggle).toBeChecked();
+  const color = page.getByRole("textbox", { name: "自定义贴边条颜色" });
+  await color.fill("#ABC123");
+  await color.press("Tab");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-edge-saved",
+    /"cueColor":"#abc123"/,
+  );
+  await expect(color).toBeVisible();
+  await expect(page.locator('button[data-cue-color="#3784ea"]')).toBeVisible();
   const settings = page.getByRole("region", { name: "启动器设置" });
   expect(
     await settings.evaluate((view) => view.scrollWidth - view.clientWidth),

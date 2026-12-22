@@ -73,6 +73,7 @@ type EdgePayload = {
   length?: number;
   opacity?: number;
   showNames?: boolean;
+  cueColor?: string;
 };
 
 const defaultEdge = {
@@ -626,8 +627,14 @@ async function openEdgeSettings(edge: EdgePayload = defaultEdge) {
 
 const showNamesInput = () =>
   document.querySelector<HTMLInputElement>("#dock-show-names")!;
+const cueColorInput = () =>
+  document.querySelector<HTMLInputElement>("#dock-color")!;
+const previewCueColor = () =>
+  document
+    .getElementById("dock-preview-screen")!
+    .style.getPropertyValue("--cue-color");
 
-it("启用贴边后只提供不透明度和名称开关，即改即预览，点击试用才收起", async () => {
+it("启用贴边后提供不透明度、名称和贴边条颜色，即改即预览，点击试用才收起", async () => {
   const { launcher } = await openEdgeSettings({
     enabled: false,
     side: "right",
@@ -642,7 +649,8 @@ it("启用贴边后只提供不透明度和名称开关，即改即预览，点�
     ...document.querySelectorAll(
       "#surface-form input:not([name=surface]), #surface-form select",
     ),
-  ]).toEqual([opacityInput(), showNamesInput()]);
+  ]).toEqual([opacityInput(), showNamesInput(), cueColorInput()]);
+  expect(previewCueColor()).toBe("");
   expect(showNamesInput().checked).toBe(false);
   expect(preview.dataset.showNames).toBe("false");
   expect(opacityInput().min).toBe("20");
@@ -662,6 +670,61 @@ it("启用贴边后只提供不透明度和名称开关，即改即预览，点�
     ...defaultEdge,
     opacity: 52,
   });
+});
+
+it.each(["#ABC123", "ABC123"])(
+  "输入贴边条颜色 %s 即时预览，提交后保存规范色值，非法输入失焦后还原",
+  async (value) => {
+    const { launcher } = await openEdgeSettings();
+    const input = cueColorInput();
+    const typeColor = (text: string) => {
+      input.focus();
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    typeColor(value);
+    expect(previewCueColor().toLowerCase()).toBe("#abc123");
+    expect(launcher.configureEdge).not.toHaveBeenCalled();
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.blur();
+    await vi.waitFor(() =>
+      expect(launcher.configureEdge).toHaveBeenCalledWith({
+        ...defaultEdge,
+        cueColor: "#abc123",
+      }),
+    );
+    const savedText = input.value;
+    typeColor("#12GG56");
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.blur();
+    window.dispatchEvent(new Event("blur"));
+    expect(launcher.configureEdge).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe(savedText);
+    expect(previewCueColor().toLowerCase()).toBe("#abc123");
+  },
+);
+
+it("读取旧设置时使用自动色，色板保存后可切回自动且不保留自定色", async () => {
+  const { launcher } = await openEdgeSettings({ enabled: true, side: "right" });
+  expect(previewCueColor()).toBe("");
+  document
+    .querySelector<HTMLButtonElement>('button[data-cue-color="#3784ea"]')!
+    .click();
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      ...defaultEdge,
+      cueColor: "#3784ea",
+    }),
+  );
+  expect(previewCueColor()).toBe("#3784ea");
+  document
+    .querySelector<HTMLButtonElement>('button[data-cue-color=""]')!
+    .click();
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith(defaultEdge),
+  );
+  expect(previewCueColor()).toBe("");
+  expect(launcher.hide).not.toHaveBeenCalled();
 });
 
 it("显示名称开关即时保存，失败时恢复已生效的开关和预览", async () => {
@@ -735,8 +798,10 @@ it("保存不透明度时保留小绿条拖到副屏后的位置和长度，保�
     length: 417,
     opacity: 70,
     showNames: true,
+    cueColor: "#be2675",
   } as const;
   const { launcher } = await openEdgeSettings(edge);
+  expect(previewCueColor()).toBe(edge.cueColor);
   previewOpacity(20);
   window.dispatchEvent(new Event("blur"));
   await vi.waitFor(() =>
@@ -755,6 +820,7 @@ it("保存不透明度时保留小绿条拖到副屏后的位置和长度，保�
   );
   expect(launcher.hide).not.toHaveBeenCalled();
   expect(opacityInput().valueAsNumber).toBe(20);
+  expect(previewCueColor()).toBe(edge.cueColor);
   expect(
     document
       .getElementById("dock-preview-screen")!

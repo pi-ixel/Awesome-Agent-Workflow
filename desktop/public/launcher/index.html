@@ -130,7 +130,7 @@
               </svg>
               <span>
                 <strong>贴边工具栏</strong>
-                <small>鼠标移到绿条上立即展开</small>
+                <small>鼠标移到贴边条上立即展开</small>
               </span>
               <input type="radio" name="surface" value="edge" />
             </label>
@@ -163,6 +163,46 @@
                 aria-label="显示工具名称"
               />
             </label>
+            <div class="dock-color-option">
+              <label for="dock-color">贴边条颜色</label>
+              <div class="cue-palette" role="group" aria-label="贴边条颜色">
+                <button type="button" data-cue-color="">自动</button>
+                <button
+                  type="button"
+                  data-cue-color="#20a782"
+                  aria-label="绿色"
+                ></button>
+                <button
+                  type="button"
+                  data-cue-color="#3784ea"
+                  aria-label="蓝色"
+                ></button>
+                <button
+                  type="button"
+                  data-cue-color="#9366e8"
+                  aria-label="紫色"
+                ></button>
+                <button
+                  type="button"
+                  data-cue-color="#ed6585"
+                  aria-label="粉色"
+                ></button>
+                <button
+                  type="button"
+                  data-cue-color="#e68a30"
+                  aria-label="橙色"
+                ></button>
+                <input
+                  id="dock-color"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-label="自定义贴边条颜色"
+                  title="输入六位十六进制色值，例如 #3784EA"
+                  placeholder="#RRGGBB"
+                />
+              </div>
+            </div>
             <div class="dock-tip">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -171,7 +211,7 @@
               </svg>
               <div>
                 <strong>移动与拉伸</strong>
-                <p>拖动屏幕上的绿条换位置，拖动两端调长度。</p>
+                <p>拖动贴边条换位置，拖动两端调长度。</p>
               </div>
             </div>
             <div class="dock-tip">

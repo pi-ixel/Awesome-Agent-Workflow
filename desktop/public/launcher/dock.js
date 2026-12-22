@@ -17,7 +17,7 @@ function createDock({
   const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   let transition;
   let exiting = false;
-  const closedScale = 0.84;
+  const closedScale = 0.965;
   const openFrame = { opacity: 1, transform: "none" };
   const closedFrame = {
     opacity: 0,
@@ -471,7 +471,7 @@ function createDock({
         },
         openFrame,
       ],
-      { duration: 100 + 175 * Math.sqrt(distance), fill: "backwards" },
+      { duration: 70 + 70 * Math.sqrt(distance), fill: "backwards" },
     );
   }
 
@@ -524,7 +524,8 @@ function createDock({
       // 完全收起后再次打开，先显示置顶工具。退出动画中途折返则保持滚动位置。
       list.scrollTop = 0;
       delete root.dataset.parked;
-      expand(closedFrame, 1);
+      // 第一帧就显示图标和面板，只有收起时才完全淡出。
+      expand({ ...closedFrame, opacity: 1 }, 1);
     },
     async exit(duration) {
       if (exiting || root.dataset.parked === "true") return false;

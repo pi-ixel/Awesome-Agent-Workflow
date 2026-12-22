@@ -7,6 +7,15 @@ const THICKNESS: f64 = 5.0;
 const HANDLE: f32 = 40.0;
 const GRIP: f64 = 24.0;
 
+pub(super) fn parse_color(value: &str) -> Option<(u32, u32, u32)> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    Some((rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CueSpec {
     pub position: PhysicalPosition<i32>,
@@ -14,6 +23,7 @@ pub(super) struct CueSpec {
     pub side: Side,
     grip: u32,
     dark: bool,
+    color: Option<(u32, u32, u32)>,
     opacity: u8,
     expansion: u8,
     handle_offset: i32,
@@ -124,6 +134,7 @@ pub(super) fn spec_for(
         side,
         grip: ((GRIP * scale).round() as u32).min(length / 3),
         dark,
+        color: preference.cue_color.as_deref().and_then(parse_color),
         opacity: preference.opacity,
         expansion: 0,
         handle_offset: 0,
@@ -182,11 +193,11 @@ impl CueSpec {
             full * idle * (1.0 - fade) + (center * grip).max(endpoint) * fade
         };
         let alpha = alpha.round() as u32;
-        let (r, g, b): (u32, u32, u32) = match (self.is_pressed, self.dark) {
+        let (r, g, b) = self.color.unwrap_or(match (self.is_pressed, self.dark) {
             (true, _) => (58, 165, 137),
             (false, true) => (112, 155, 147),
             (false, false) => (77, 129, 119),
-        };
+        });
         (alpha << 24) | ((r * alpha / 255) << 16) | ((g * alpha / 255) << 8) | (b * alpha / 255)
     }
 }
@@ -652,6 +663,46 @@ mod tests {
         }
         assert_eq!(open.part((160, 0)), Some(Part::Move));
         assert!(pressed.pixel(100, 1) >> 24 > idle.pixel(100, 1) >> 24);
+    }
+
+    #[test]
+    fn custom_color_applies_to_all_grips_without_changing_alpha_or_hits() {
+        for is_dark in [false, true] {
+            let cue = |cue_color| {
+                spec_for(
+                    PhysicalPosition::new(0, 0),
+                    PhysicalSize::new(320, 800),
+                    1.0,
+                    &Preference {
+                        side: Side::Top,
+                        cue_color,
+                        ..Preference::default()
+                    },
+                    is_dark,
+                )
+            };
+            let auto = cue(None);
+            let custom = cue(Some("#ff0080".into()));
+            for (expansion, point, is_pressed) in [
+                (0, (100, 0), false),
+                (255, (160, 0), false),
+                (255, (12, 0), false),
+                (255, (308, 0), false),
+                (0, (100, 0), true),
+            ] {
+                let base = auto.with_view(expansion, point, is_pressed);
+                let tinted = custom.with_view(expansion, point, is_pressed);
+                for y in 0..base.size.height {
+                    for x in 0..base.size.width {
+                        let alpha = base.pixel(x, y) >> 24;
+                        let expected = (alpha << 24) | (alpha << 16) | (128 * alpha / 255);
+                        assert_eq!(tinted.pixel(x, y), expected);
+                        let pos = (x as i32, y as i32);
+                        assert_eq!(tinted.part(pos), base.part(pos));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

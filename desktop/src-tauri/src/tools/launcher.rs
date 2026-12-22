@@ -31,6 +31,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 mod cue;
 mod edge;
+#[cfg(any(windows, test))]
+mod snapshot;
 pub use edge::Preference as EdgePreference;
 
 use super::catalog::{self, LauncherStore};
@@ -259,12 +261,6 @@ fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow,
             .visible(false);
             if label == EDGE_LABEL {
                 builder = builder.initialization_script("window.__aawLauncherSurface = 'edge'");
-                #[cfg(windows)]
-                {
-                    // 网页滤镜无法模糊其他应用的窗口内容。只为贴边面板启用系统材质。
-                    use tauri::window::{Effect, EffectsBuilder};
-                    builder = builder.effects(EffectsBuilder::new().effect(Effect::Acrylic).build());
-                }
             }
             let window = builder.build()
             .map_err(|error| format!("建启动器窗口失败：{error}"))?;
@@ -306,11 +302,6 @@ fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow,
     }
 }
 
-fn refresh(window: &tauri::WebviewWindow, snapshot: Option<&Value>) {
-    let payload = snapshot.map_or_else(|| "undefined".to_owned(), Value::to_string);
-    let _ = window.eval(format!("window.__launcherRefresh?.({payload})"));
-}
-
 fn surface_label(window: &tauri::WebviewWindow) -> &str {
     if window.label() == EDGE_LABEL { "edge" } else { "center" }
 }
@@ -343,7 +334,7 @@ fn show(app: &AppHandle, toggle: bool, open_settings: bool) -> Result<(), String
     window.center().ok();
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().ok();
-    refresh(&window, None);
+    let _ = window.eval("window.__launcherRefresh?.()");
     Ok(())
 }
 
@@ -352,6 +343,7 @@ fn reveal_edge(
     app: &AppHandle,
     dock: edge::Dock,
     revision: u64,
+    cache: &mut snapshot::Cache,
 ) -> Result<(), String> {
     let state = app.state::<LauncherState>();
     let Some(_guard) = state.begin_presentation() else { return Ok(()) };
@@ -365,7 +357,7 @@ fn reveal_edge(
     if window.is_visible().unwrap_or(false) {
         return Ok(());
     }
-    let snapshot = entries_of(app, "edge")?;
+    let snapshot = cache.get(&store_of(app)?, || entries_of(app, "edge"))?;
     if !state.edge_enabled.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -377,14 +369,12 @@ fn reveal_edge(
     {
         return Ok(());
     }
-    let count = snapshot["entries"].as_array().map_or(0, Vec::len);
-    let show_names = snapshot["edge"]["showNames"].as_bool().unwrap_or(false);
-    edge::show_at(&window, dock.fit_grid(count, show_names, point))?;
+    edge::show_at(&window, dock.fit_grid(snapshot.count, snapshot.show_names, point))?;
     if state.edge_revision.load(Ordering::Acquire) != revision {
         let _ = conceal(&window);
         return Ok(());
     }
-    refresh(&window, Some(&snapshot));
+    window.eval(&snapshot.script).map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -427,7 +417,12 @@ fn ensure_launcher(window: &tauri::WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 pub fn launcher_entries(window: tauri::WebviewWindow, app: AppHandle) -> Result<Value, String> {
     ensure_launcher(&window)?;
-    entries_of(&app, surface_label(&window))
+    let mut snapshot = entries_of(&app, surface_label(&window))?;
+    // 预热只准备网格，等用户真正碰到贴边条再入场。首开时页面尚未加载也能补上显示。
+    if window.label() == EDGE_LABEL && !window.is_visible().unwrap_or(false) {
+        snapshot["parked"] = Value::Bool(true);
+    }
+    Ok(snapshot)
 }
 
 /// 从启动器打开条目。`async` 的理由同 `tools_guide_open`：`personal:*`
