@@ -36,8 +36,15 @@ type Intent = {
   timer?: ReturnType<typeof setTimeout>;
   /** 认领已有的排队消息：发送前保持普通排队消息的身份，中断后留在原位。 */
   adopted?: true;
+  /** 作为独立的一轮发出，信息流里不标「补充」：立即发送的两个入口。 */
+  ownTurn?: true;
 };
-type InterruptedSteer = Pick<Intent, "id" | "sessionId" | "scope" | "adopted">;
+type TurnFlags = Pick<Intent, "adopted" | "ownTurn">;
+type InterruptedSteer = Pick<Intent, "id" | "sessionId" | "scope"> & TurnFlags;
+const turnFlags = (intent: TurnFlags): TurnFlags => ({
+  ...(intent.adopted ? { adopted: intent.adopted } : {}),
+  ...(intent.ownTurn ? { ownTurn: intent.ownTurn } : {}),
+});
 
 /** Durable outbox plus an operation identity independent of turnGeneration. */
 export function createSteering(context: {
@@ -47,6 +54,8 @@ export function createSteering(context: {
   cancel: () => void;
   persist: () => Promise<void>;
   hasProgress: () => boolean;
+  /** 立即发送前的模型准备：先应用待生效的模型选择；返回 false 表示失败，消息保留并暂停队列。 */
+  prepareModel?: () => Promise<boolean>;
   original: () => {
     text: string;
     attachments?: readonly ContentBlock[];
@@ -88,21 +97,29 @@ export function createSteering(context: {
           : item.id === originalId ? []
             : item.id === id ? [{ ...item, steerQuiet: true as const }] : item)
         // 认领的消息仍是普通排队消息；加上引导专用标记会让它通不过落盘校验。
-        : unsentQueue(id).map((item) => keepQueued && !adopted && typeof item !== "string" && item.id === id
+        : unsentQueue(id).map((item) => keepQueued && !adopted && typeof item !== "string" && item.id === id && item.steerDelivery === "pending"
           ? { ...item, steerPaused: true as const } : item),
     });
   }
-  function unsentQueue(id: string) {
+  /** 去掉发送前加上的投递状态，ID、内容和位置都不变。 */
+  const toOrdinary = (item: Exclude<QueuedPrompt, string>): Exclude<QueuedPrompt, string> => {
+    const ordinary: Record<string, unknown> = { ...item };
+    delete ordinary.steerDelivery;
+    return ordinary as Exclude<QueuedPrompt, string>;
+  };
+  /** 发送没有进行的条目回到待发状态；被认领的排队消息则恢复成普通排队消息，留在原位。 */
+  function unsentQueue(id: string, adopted?: true) {
     const queue = get().queuedPrompts;
-    return queue.map((item) =>
-      typeof item !== "string" && item.id === id && item.steerDelivery === "unknown"
-        ? { ...item, steerDelivery: "pending" as const }
-        : item);
+    return queue.map((item) => {
+      if (typeof item === "string" || item.id !== id || item.steerDelivery !== "unknown")
+        return item;
+      return adopted ? toOrdinary(item) : { ...item, steerDelivery: "pending" as const };
+    });
   }
-  function remember(id: string, adopted?: true) {
+  function remember(id: string, flags: TurnFlags) {
     const { activeSessionId, queueStorageScope } = get();
     if (!activeSessionId || !queueStorageScope) return;
-    interrupted = { id, sessionId: activeSessionId, scope: queueStorageScope, ...(adopted ? { adopted } : {}) };
+    interrupted = { id, sessionId: activeSessionId, scope: queueStorageScope, ...turnFlags(flags) };
   }
   function discardRetry() {
     if (!interrupted) return;
@@ -140,6 +157,19 @@ export function createSteering(context: {
     if (!current(intent)) return;
     try {
       if (!(await save(intent))) return;
+      // 立即发送的是一条独立消息：待生效的模型选择要先落在它身上，和正常出队时一致。
+      if (intent.ownTurn && context.prepareModel && !(await context.prepareModel())) {
+        // 输入框里的立即发送原本是待发的引导条目；切换失败后回到普通队列，
+        // 继续队列时会重新切换模型并发送。
+        if (!intent.adopted)
+          set({
+            queuedPrompts: get().queuedPrompts.map((item) =>
+              typeof item !== "string" && item.id === intent.id ? toOrdinary(item) : item),
+          });
+        abort(false, true);
+        return;
+      }
+      if (!current(intent)) return;
       // Write uncertainty BEFORE dispatch, so a crash can never automatically replay it.
       set({
         queuedPrompts: get().queuedPrompts.map((item) =>
@@ -164,7 +194,7 @@ export function createSteering(context: {
       if (!accepted) {
         deliveries.delete(intent);
         set({
-          queuePaused: true, activeSteerIds: activeIds(), queuedPrompts: unsentQueue(intent.id),
+          queuePaused: true, activeSteerIds: activeIds(), queuedPrompts: unsentQueue(intent.id, intent.adopted),
         });
       }
     } catch {
@@ -211,7 +241,7 @@ export function createSteering(context: {
         ? state.queuedPrompts.filter(
             (item) => typeof item === "string" || item.id !== intent.id,
           )
-        : unsentQueue(intent.id),
+        : unsentQueue(intent.id, intent.adopted),
       queuePaused: reason === null || !!pending || intent.paused ||
         (!!state.directSteering &&
           state.queuedPrompts.some((item) => !isSteerOutboxEntry(item))),
@@ -223,7 +253,7 @@ export function createSteering(context: {
     entry: Exclude<QueuedPrompt, string> & { readonly id: string },
     binding: SessionBinding | null,
     state: SessionStoreState,
-    adopted: boolean,
+    flags: TurnFlags,
   ): boolean => {
     if (
       !binding?.supportsSteer ||
@@ -246,7 +276,7 @@ export function createSteering(context: {
       revision: 0,
       ready: false,
       finishing: false,
-      ...(adopted ? { adopted: true as const } : {}),
+      ...turnFlags(flags),
     };
     const original = context.original();
     if (original && !deliveries.size) intent.originalId = crypto.randomUUID();
@@ -271,7 +301,7 @@ export function createSteering(context: {
       activeSteerIds: activeIds(),
       steerPhase: "saving",
       steerEditableId: intent.id,
-      queuedPrompts: adopted
+      queuedPrompts: flags.adopted
         ? [...originalEntry, ...state.queuedPrompts]
         : [entry, ...originalEntry, ...state.queuedPrompts],
     });
@@ -323,7 +353,7 @@ export function createSteering(context: {
     },
     suspend() {
       const cancelRequested = pending?.cancelRequestedAt !== undefined;
-      if (pending && cancelRequested && !pending.retried) remember(pending.id, pending.adopted);
+      if (pending && cancelRequested && !pending.retried) remember(pending.id, pending);
       abort(false, !cancelRequested);
     },
     recover() {
@@ -405,7 +435,8 @@ export function createSteering(context: {
       )
         return false;
       if (pending) {
-        if (!current(pending)) return false;
+        // 新输入不并入已被立即发送认领的排队消息，否则会改写用户排好的那条内容。
+        if (!current(pending) || pending.adopted) return false;
         const id = pending.id;
         pending.revision++;
         set({
@@ -439,7 +470,8 @@ export function createSteering(context: {
         },
         binding,
         state,
-        false,
+        // 输入框里的立即发送：作为独立的一轮发出，不标「补充」。
+        options?.sendNow ? { ownTurn: true } : {},
       );
     },
     /** 立即发送：原位认领一条普通排队消息，当前轮取消后优先发出；不与进行中的引导合并。 */
@@ -458,7 +490,7 @@ export function createSteering(context: {
         state.activeSteerIds?.includes(id)
       )
         return false;
-      return begin(entry, context.binding(), state, true);
+      return begin(entry, context.binding(), state, { adopted: true, ownTurn: true });
     },
     originalFinished(reason: StopReason | null) {
       if (!pending) return;

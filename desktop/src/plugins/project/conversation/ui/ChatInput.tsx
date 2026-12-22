@@ -1262,10 +1262,18 @@ export function ChatInput({
       const attachments = images.length
         ? images.map((image) => image.block)
         : undefined;
+      // 立即发送和按钮入口一样，作为独立的一轮发出，不标「补充」。
+      const sendNowOption =
+        running && sendNow && sendNowReady
+          ? { sendNow: true as const }
+          : undefined;
       const send = () =>
-        message.skillReferences.length
+        message.skillReferences.length || sendNowOption
           ? dispatch(prompt, attachments, {
-              skillReferences: message.skillReferences,
+              ...(message.skillReferences.length
+                ? { skillReferences: message.skillReferences }
+                : {}),
+              ...sendNowOption,
             })
           : attachments
             ? dispatch(prompt, attachments)

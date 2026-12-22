@@ -112,6 +112,7 @@ export function createSessionActions(
     hasProgress: () => activePrompt?.generation === context.turnGeneration &&
       activePrompt.binding === context.activeBinding && activePrompt.progress,
     original: () => context.interruptedPrompt,
+    prepareModel: () => prepareSteerModel(),
   });
   /** 正在被引导流程认领的排队消息：清空、删除、重排都要绕开它。 */
   const isActiveQueued = (prompt: QueuedPrompt): boolean =>
@@ -277,6 +278,63 @@ export function createSessionActions(
       }
       if (canApply()) send();
     })();
+  };
+  /**
+   * 立即发送前的模型准备：待生效的模型选择先应用在这条独立消息上，和正常出队时一致。
+   * 此时队列是因引导流程而暂停的，所以不看 queuePaused；失败时返回 false，由调用方保留消息并暂停队列。
+   */
+  const prepareSteerModel = async (): Promise<boolean> => {
+    if (get().pendingModelId === null) return true;
+    const binding = context.activeBinding;
+    const revision = ++modelChangeGeneration;
+    const generation = context.turnGeneration;
+    const owns = () =>
+      revision === modelChangeGeneration &&
+      binding === context.activeBinding &&
+      generation === context.turnGeneration;
+    if (!binding?.setModel) {
+      set({ modelSelectionError: "当前会话不支持切换模型", queuePaused: true });
+      return false;
+    }
+    set({ isApplyingModel: true, modelSelectionError: null });
+    try {
+      // 用户可在切换期间改选，发送前应用最后一次选择。
+      while (owns()) {
+        const { pendingModelId: modelId, currentModelId, refreshedModels } = get();
+        if (modelId === null) return true;
+        if (currentModelId !== modelId) {
+          const fromRefresh = refreshedModels?.some(
+            (model) => model.modelId === modelId,
+          );
+          try {
+            await binding.setModel(
+              modelId,
+              fromRefresh ? { fromRefresh } : undefined,
+            );
+          } catch (error) {
+            if (owns() && get().pendingModelId !== modelId) continue;
+            throw error;
+          }
+        }
+        if (!owns()) return false;
+        set({
+          currentModelId: modelId,
+          ...(get().pendingModelId === modelId
+            ? { pendingModelId: null }
+            : {}),
+        });
+      }
+      return false;
+    } catch (error) {
+      if (owns()) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn("模型切换失败", { reason: message });
+        set({ modelSelectionError: message, queuePaused: true });
+      }
+      return false;
+    } finally {
+      if (owns()) set({ isApplyingModel: false });
+    }
   };
   const drainNextQueued = (allowInSteerMode = false): void => {
     const state = get();
@@ -678,8 +736,8 @@ export function createSessionActions(
         });
       };
       beginTurn(trimmed, options);
-      // 引导发出的消息标记为「补充」；立即发送的排队消息是独立的一轮，不标。
-      if (delivery && !delivery.adopted)
+      // 引导发出的消息标记为「补充」；立即发送的消息是独立的一轮，不标。
+      if (delivery && !delivery.ownTurn)
         set({
           items: get().items.map((item, i, items) =>
             i === items.length - 1 && item.kind === "user"

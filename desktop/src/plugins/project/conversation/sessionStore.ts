@@ -304,6 +304,8 @@ export interface SendOptions {
   /** 插件替用户发的消息：会话里怎么显示（见 shared/messageDisplay.ts）。 */
   readonly display?: MessageDisplay;
   readonly skillReferences?: readonly PromptSkillReference[];
+  /** 仅用于 steerPrompt：立即发送，作为独立的一轮发出，不标「补充」。 */
+  readonly sendNow?: true;
 }
 
 export interface SessionStoreState extends ConversationViewState {

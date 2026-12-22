@@ -189,11 +189,14 @@ describe("ChatInput", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it("运行中排队模式：Ctrl+Enter 立即发送（走引导流程），Enter 仍加入队列", async () => {
+  it("运行中排队模式：Ctrl+Enter 立即发送，作为独立的一轮发出；Enter 仍加入队列", async () => {
     useSessionStore.setState({ supportsSteer: true, turnState: "running" });
     const { onSend, onEnqueue, onSteer } = setup({ isAgentRunning: true });
     await userEvent.type(getTextarea(), "马上处理{Control>}{Enter}{/Control}");
-    expect(onSteer).toHaveBeenCalledWith("马上处理");
+    // 与「立即发送」按钮入口一致：不标「补充」。
+    expect(onSteer).toHaveBeenCalledWith("马上处理", undefined, {
+      sendNow: true,
+    });
     expect(onEnqueue).not.toHaveBeenCalled();
     expect(onSend).not.toHaveBeenCalled();
     expect(getTextarea()).toHaveValue("");
