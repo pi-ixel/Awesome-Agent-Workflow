@@ -1,3 +1,4 @@
+import { useFeedback } from "../../../../shared/ui/feedback.ts";
 import { useSlidingSelection } from "../../../../shared/ui/controls/useSlidingSelection.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
@@ -124,6 +125,7 @@ function PanelTabTrigger({
   readonly suppressClickRef: RefObject<boolean>;
 }) {
   const workbenchLayout = useWorkbenchLayout();
+  const notify = useFeedback();
   const { menu, closing, open, dismiss } = useContextMenuState();
   const { title, tooltip, badge } = presentation;
   const activate = (): void => {
@@ -239,6 +241,7 @@ function PanelTabTrigger({
                 onSelect: () =>
                   readRightPanel(workbenchLayout).closeAll(project),
               },
+              ...(presentation.menuActions?.(project, notify) ?? []),
             ] satisfies ContextMenuEntry[]
           }
           placement={{ x: menu.x, y: menu.y, side: "bottom" }}
