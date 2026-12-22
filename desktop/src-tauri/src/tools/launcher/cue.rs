@@ -1,11 +1,13 @@
 //! 贴边工具栏的原生手柄。绘制和命中共用轮廓，圆角与透明留白不拦截鼠标。
 
 use super::edge::{Preference, Side};
+use std::time::Duration;
 use tauri::{PhysicalPosition, PhysicalSize};
 
 const THICKNESS: f64 = 5.0;
 const HANDLE: f32 = 40.0;
 const GRIP: f64 = 24.0;
+pub(super) const CUE_DURATION: Duration = Duration::from_millis(96);
 
 pub(super) fn parse_color(value: &str) -> Option<(u32, u32, u32)> {
     let hex = value.strip_prefix('#')?;
@@ -25,7 +27,7 @@ pub(super) struct CueSpec {
     dark: bool,
     color: Option<(u32, u32, u32)>,
     opacity: u8,
-    expansion: u8,
+    compact_for: Duration,
     handle_offset: i32,
     is_pressed: bool,
 }
@@ -76,19 +78,24 @@ impl CueSpec {
         self
     }
 
-    pub fn with_view(mut self, expansion: u8, point: (i32, i32), is_pressed: bool) -> Self {
+    pub fn with_view(mut self, compact_for: Duration, point: (i32, i32), is_pressed: bool) -> Self {
         // 鼠标还在贴边条上时整条都要可拖动，只有移入面板后才收成单个短柄。
-        self.expansion = if is_pressed || self.contains(point) {
-            0
+        self.compact_for = if is_pressed || self.contains(point) {
+            Duration::ZERO
         } else {
-            expansion
+            compact_for.min(CUE_DURATION)
         };
         self.is_pressed = is_pressed;
         self
     }
 
-    pub fn expansion(self) -> u8 {
-        self.expansion
+    // 从上一帧按实际用时双向推进，移出面板就开始恢复，不等待窗口退场。
+    pub fn advance(self, elapsed: Duration, is_over_panel: bool) -> Duration {
+        if is_over_panel {
+            self.compact_for.saturating_add(elapsed).min(CUE_DURATION)
+        } else {
+            self.compact_for.saturating_sub(elapsed)
+        }
     }
 
     fn section(self, point: (i32, i32)) -> Part {
@@ -137,7 +144,7 @@ pub(super) fn spec_for(
         dark,
         color: preference.cue_color.as_deref().and_then(parse_color),
         opacity: preference.opacity,
-        expansion: 0,
+        compact_for: Duration::ZERO,
         handle_offset: 0,
         is_pressed: false,
     }
@@ -164,7 +171,7 @@ impl CueSpec {
             (radius + 0.5 - (depth - radius).hypot(dx)).clamp(0.0, 1.0)
         };
         // 长度、厚度和中心共用同一段插值，切换方向或折返时都只有一条连续轮廓。
-        let progress = f32::from(self.expansion) / 255.0;
+        let progress = self.compact_for.div_duration_f32(CUE_DURATION);
         let t = progress * progress * (3.0 - 2.0 * progress);
         let length = half * 2.0;
         let span = length - (length - (HANDLE * scale).min(length)) * t;
@@ -575,7 +582,7 @@ mod tests {
         assert_eq!(cue.part((-333, -100)), Some(Part::Move));
         assert_eq!(cue.part((-333, -92)), None);
         assert_eq!(cue.part((-333, -93)), Some(Part::Move));
-        let open = cue.with_view(255, (0, 0), false);
+        let open = cue.with_view(CUE_DURATION, (0, 0), false);
         assert_eq!(open.part((-333, -100)), None);
         assert!(
             open.contains((-333, -100)),
@@ -598,9 +605,9 @@ mod tests {
                     true,
                 );
                 let idle = cue;
-                for expansion in [0, 64, 128, 192, 255] {
+                for step in 0..=4 {
                     cue = idle.with_view(
-                        expansion,
+                        CUE_DURATION * step / 4,
                         (idle.position.x - 1, idle.position.y - 1),
                         false,
                     );
@@ -642,10 +649,10 @@ mod tests {
             },
             true,
         );
-        let open = idle.with_view(255, (160, 50), false);
-        let start = idle.with_view(255, (12, 0), false);
-        let end = idle.with_view(255, (308, 0), false);
-        let pressed = idle.with_view(0, (160, 0), true);
+        let open = idle.with_view(CUE_DURATION, (160, 50), false);
+        let start = idle.with_view(CUE_DURATION, (12, 0), false);
+        let end = idle.with_view(CUE_DURATION, (308, 0), false);
+        let pressed = idle.with_view(CUE_DURATION, (160, 0), true);
         assert_eq!(open.part((12, 0)), None);
         assert_eq!(open.part((308, 0)), None);
         assert_eq!(start.part((12, 0)), Some(Part::Start));
@@ -682,16 +689,16 @@ mod tests {
             };
             let auto = cue(None);
             let custom = cue(Some("#ff0080".into()));
-            for (expansion, point, is_pressed) in [
-                (0, (100, 0), false),
-                (255, (160, 50), false),
-                (255, (160, 0), false),
-                (255, (12, 0), false),
-                (255, (308, 0), false),
-                (0, (100, 0), true),
+            for (compact_for, point, is_pressed) in [
+                (Duration::ZERO, (100, 0), false),
+                (CUE_DURATION, (160, 50), false),
+                (CUE_DURATION, (160, 0), false),
+                (CUE_DURATION, (12, 0), false),
+                (CUE_DURATION, (308, 0), false),
+                (Duration::ZERO, (100, 0), true),
             ] {
-                let base = auto.with_view(expansion, point, is_pressed);
-                let tinted = custom.with_view(expansion, point, is_pressed);
+                let base = auto.with_view(compact_for, point, is_pressed);
+                let tinted = custom.with_view(compact_for, point, is_pressed);
                 for y in 0..base.size.height {
                     for x in 0..base.size.width {
                         let alpha = base.pixel(x, y) >> 24;
