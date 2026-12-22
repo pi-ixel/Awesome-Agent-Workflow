@@ -568,7 +568,7 @@ function VoiceShortcut({ value }: { value: string }) {
         aria-pressed={recording}
         aria-description={error || value || "未设置"}
         data-hint={recording ? undefined : "点击更改快捷键，右键清除或恢复默认"}
-        className="flex min-h-8 min-w-[150px] items-center justify-center whitespace-nowrap rounded-control border border-line-strong bg-raised px-3 text-ui-sm text-ink aria-pressed:border-accent-ink aria-pressed:bg-accent-ink/10 aria-pressed:text-accent-ink"
+        className="flex min-h-8 min-w-[150px] items-center justify-center whitespace-nowrap rounded-control border border-line-strong bg-raised px-3 text-ui-sm text-ink aria-pressed:border-accent-ink aria-pressed:bg-surface-hover"
         onClick={() => {
           setError("");
           setPending("");
@@ -603,10 +603,7 @@ function VoiceShortcut({ value }: { value: string }) {
           else finish(shortcut);
         }}
       >
-        <span
-          role="status"
-          className={recording ? "text-accent-ink" : "text-ink"}
-        >
+        <span role="status" className="text-ink">
           {recording
             ? display
               ? display + " +"
