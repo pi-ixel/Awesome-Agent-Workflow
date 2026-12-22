@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitReviewDiff } from "../../../../src/plugins/git/ui/GitReviewDiff.tsx";
 import { reviewModel } from "../../../../src/plugins/git/review/review.ts";
+import { GitDrawer } from "../../../../src/plugins/git/ui/GitDrawer.tsx";
 import { GitPanel } from "../../../../src/plugins/git/ui/GitPanel.tsx";
 import { panelService } from "../../../../src/plugins/host/filesystem/panelService.ts";
 
@@ -45,6 +46,34 @@ const diff = (text: string): GitDiff => ({
 let fixture: ReturnType<typeof createGitWorkbench>;
 
 afterEach(() => fixture.dispose());
+
+it("文件栏在收起动画期间禁用交互，快速重新展开后保持可见", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  try {
+    const drawer = (open: boolean) => (
+      <GitDrawer open={open} overlay={false} width="300px" label="文件栏">
+        文件
+      </GitDrawer>
+    );
+    const view = render(drawer(true));
+    const rail = screen.getByLabelText("文件栏");
+    expect(rail).not.toHaveAttribute("data-edge-drawer-sliding");
+    view.rerender(drawer(false));
+    expect(rail).toHaveAttribute("inert");
+    expect(rail).toHaveAttribute("data-edge-drawer-sliding", "true");
+    view.rerender(drawer(true));
+    act(() => { vi.advanceTimersByTime(250); });
+    expect(rail).toBeVisible();
+    expect(rail).not.toHaveAttribute("inert");
+    view.rerender(drawer(false));
+    act(() => { vi.advanceTimersByTime(250); });
+    expect(rail).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 beforeEach(() => {
   fixture = createGitWorkbench();
   vi.restoreAllMocks();
@@ -894,6 +923,10 @@ it("同路径的两个版本独立，勾选行联动目录并按实际预览偏�
   });
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
   const tree = await screen.findByLabelText("变更与提交");
+  await user.click(within(tree).getByLabelText("平铺文件"))
+  expect(within(tree).getAllByText("src/a.txt")).toHaveLength(2)
+  await user.click(within(tree).getByLabelText("按目录分组"))
+  expect(within(tree).getAllByText("a.txt")).toHaveLength(2)
   const stagedRow = within(tree).getByRole("checkbox", {
     name: "选择已暂存 src/a.txt",
   });
