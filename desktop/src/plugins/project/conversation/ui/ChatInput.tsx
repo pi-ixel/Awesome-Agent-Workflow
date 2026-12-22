@@ -1709,7 +1709,7 @@ export function ChatInput({
         className={
           compact
             ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core]):not([data-file-references])]:hidden" : ""}`
-            : `composer-card @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`
+            : `composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`
         }
       >
         {header}
@@ -1959,7 +1959,7 @@ export function ChatInput({
             })}
           />
           <span aria-hidden={true} className="flex-1" />
-          {!locked && <InputStatusRight />}
+          <div className="contents" inert={locked}><InputStatusRight /></div>
           </>}
           {/* 按钮形态（评审确认）：运行中「有草稿=发送（入队），无草稿=停止」；
               空闲时恒为发送。Esc 仍可全局停止（SessionView）。 */}
@@ -1994,7 +1994,7 @@ export function ChatInput({
               }
             }}/>
           )}
-          {locked ? null : running && !hasContent ? (
+          {running && !hasContent ? (
             /* 停止：ZCode variant=secondary 次级钮（raised 即 zai secondary
                #363636 同档），非圆形危险钮；Esc 提示挂在自绘 tooltip 上 */
             <ComposerActionHint
@@ -2008,7 +2008,7 @@ export function ChatInput({
               <IconButton
                 type="button"
                 onClick={onCancel}
-                disabled={!steering && turnState === "cancelling"}
+                disabled={locked || (!steering && turnState === "cancelling")}
                 aria-label={
                   !steering && turnState === "cancelling" ? "正在取消" : "停止"
                 }
@@ -2030,6 +2030,7 @@ export function ChatInput({
                 ref={sendButtonRef}
                 onClick={submit}
                 disabled={
+                  locked ||
                   disabled ||
                   sendDisabled ||
                   steerDisabled ||

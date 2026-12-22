@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import "./dictation.css";
 import {
   useEffectEvent,
   useEffect,
@@ -15,7 +17,6 @@ import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import {
   MicIcon,
-  CheckIcon,
   XIcon,
   SettingsIcon,
 } from "../../../shared/ui/icons.tsx";
@@ -35,7 +36,7 @@ type Session = {
   start: number;
   end: number;
   original: string;
-  since: number;
+  card: HTMLElement | null;
   detached?: boolean;
   retried?: boolean;
   started?: boolean;
@@ -63,7 +64,20 @@ export function Dictation({
     trigger: HTMLButtonElement;
     rect: DOMRect;
   } | null>(null);
-  const [levels, setLevels] = useState<number[]>([]);
+  const fog = useRef<HTMLDivElement>(null);
+  const bars = useRef<HTMLSpanElement>(null);
+  const level = useRef(0);
+  // Interpolate on the compositor between native samples, without a React frame loop.
+  function meter(peak: number) {
+    if (document.hidden || !Number.isFinite(peak)) return;
+    const target = Math.min(1, Math.pow(Math.max(0, peak) * 1.7, 0.78));
+    const old = level.current;
+    const next = target < 0.01 && old < 0.015 ? 0 : old + (target - old) * (target > old ? 0.85 : 0.55);
+    if (next === old) return;
+    level.current = next;
+    fog.current?.style.setProperty("--voice-power", String(next));
+    if (bars.current) bars.current.style.transform = "scaleY(" + (1 + next * 1.65) + ")";
+  }
   const enterHeld = useRef(false);
   const [permission, setPermission] = useState(false);
   function present(s: Session) {
@@ -86,13 +100,6 @@ export function Dictation({
   const pointer = useRef(false);
   const down = useRef<number | null>(null);
   const [slow, setSlow] = useState(false);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    // Volume events normally drive the clock. Cold model loading may delay them.
-    if (phase !== "recording" || levels.length > 0) return;
-    const timer = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(timer);
-  }, [phase, levels.length]);
   useEffect(() => {
     if (phase !== "ending") return;
     const timer = setTimeout(() => setSlow(true), 1000);
@@ -118,7 +125,7 @@ export function Dictation({
       s.rev = 0;
       s.segment = 0;
       s.ready = false;
-      setLevels([]);
+      level.current = 0;
       s.temp = "";
       s.task = crypto.randomUUID();
       const task = s.task;
@@ -171,7 +178,6 @@ export function Dictation({
     if (s.detached && event.kind !== "final") return;
     if (event.kind === "recording" && !s.ending) {
       s.started = true;
-      if (!s.retried) s.since = Date.now();
       if (!s.original && !s.final)
         latest.current.preview?.({
           before: "",
@@ -188,7 +194,8 @@ export function Dictation({
           after: "",
         });
       s.ready = true;
-      setLevels((a) => [...a.slice(-19), event.level]);
+      meter(event.level);
+      return;
     }
     if (event.rev <= s.rev) return;
     if (event.kind === "preview" || event.kind === "final") {
@@ -240,7 +247,7 @@ export function Dictation({
       start: el.selectionStart,
       end: el.selectionEnd,
       ending: false,
-      since: Date.now(),
+      card: el.closest<HTMLElement>(".composer-card"),
     };
     f.lock(true);
     setMessage("");
@@ -248,7 +255,7 @@ export function Dictation({
     setPermission(false);
     setSlow(false);
     setPhase("starting");
-    setLevels([]);
+    level.current = 0;
     setMenu(null);
     const rules = [
       ...prefs.rules.filter((r) => r.project && r.project === f.project),
@@ -484,80 +491,37 @@ export function Dictation({
   }, [prefs, field.draft]);
   if (!prefs.enabled) return null;
   const s = session.current;
-  const time = Math.floor((Date.now() - (s?.since ?? Date.now())) / 1000);
   if (s) {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const clock =
-      (time >= 3600 ? Math.floor(time / 3600) + ":" : "") +
-      pad(Math.floor(time / 60) % 60) +
-      ":" +
-      pad(time % 60);
+    const active = phase === "recording";
+    const hint = active ? "确认听写（Enter），右键或 Esc 取消" :
+      phase === "starting" ? "正在准备麦克风… 点击取消" : "正在整理最后一段…";
     return (
-      <div className="flex min-w-0 items-center gap-2 text-ui-sm text-ink-mute">
-        {phase === "recording" &&
-          s.original &&
-          !s.ready &&
-          !s.final &&
-          !s.temp && (
-            <span className="truncate" role="status">
-              可以开始说话…
+      <>
+        {active && s.card && createPortal(
+          <div aria-hidden="true" ref={fog} className="voice-fog"><span /></div>, s.card
+        )}
+        {message && <span className="truncate text-ui-sm" role="status">{message}</span>}
+        <span className="sr-only" role="status">
+          {phase === "starting" ? "正在准备麦克风…" : active ? "正在听写" : slow ? "正在整理最后一段…" : ""}
+        </span>
+        <IconButton
+          aria-label={phase === "starting" ? "取消听写" : "确认听写"}
+          data-hint={hint}
+          disabled={s.ending}
+          className="voice-record flex shrink-0 items-center justify-center rounded-pill"
+          onClick={() => end(phase === "starting")}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            if (!s.ending) end(true);
+          }}
+        >
+          {active ? (
+            <span ref={bars} className="voice-bars" aria-hidden="true">
+              <i /><i /><i /><i /><i />
             </span>
-          )}
-        {message && (
-          <span role="status" className="truncate">
-            {message}
-          </span>
-        )}
-        {phase !== "starting" && (
-          <IconButton
-            type="button"
-            aria-label="取消听写"
-            data-hint="取消听写（Esc）"
-            className="flex shrink-0 items-center justify-center rounded-control hover:bg-hover"
-            onClick={() => end(true)}
-          >
-            <XIcon className="ui-icon-16" />
-          </IconButton>
-        )}
-        {phase === "starting" ? (
-          <span role="status" className="flex items-center gap-2">
-            <Spinner />
-            正在准备麦克风…
-          </span>
-        ) : phase === "ending" ? (
-          slow && <span role="status">正在整理最后一段…</span>
-        ) : (
-          <>
-            <span
-              aria-hidden="true"
-              className="flex h-6 min-w-0 items-center gap-px overflow-hidden"
-            >
-              {Array.from({ length: 20 }, (_, i) => (
-                <i
-                  key={i}
-                  className="w-0.5 shrink-0 rounded-pill bg-conversation-send"
-                  style={{
-                    height: Math.max(2, Math.min(20, (levels[i] ?? 0) * 100)),
-                  }}
-                />
-              ))}
-            </span>
-            <span className="shrink-0 tabular-nums text-ink">{clock}</span>
-          </>
-        )}
-        {phase !== "starting" && (
-          <IconButton
-            type="button"
-            aria-label="确认听写"
-            data-hint="确认听写（Enter）"
-            className="flex shrink-0 items-center justify-center rounded-pill bg-conversation-send text-conversation-send-ink"
-            disabled={s.ending}
-            onClick={() => end()}
-          >
-            {s.ending ? <Spinner /> : <CheckIcon className="ui-icon-16" />}
-          </IconButton>
-        )}
-      </div>
+          ) : <Spinner />}
+        </IconButton>
+      </>
     );
   }
   return (

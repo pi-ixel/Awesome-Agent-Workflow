@@ -1639,6 +1639,12 @@ it("输入栏扩展在 Agent 执行时只回填选区，Enter 和 Esc 均不发�
  expect(el.readOnly).toBe(true)
  const first=host.start.mock.calls[0]![0] as object
  act(()=>respond({...first,kind:"recording"}))
+ const card=el.closest(".composer-card")!
+ const fog=card.querySelector<HTMLElement>(".voice-fog")!
+ expect(fog).toBeTruthy()
+ act(()=>respond({...first,kind:"level",level:0.6}))
+ expect(Number(fog.style.getPropertyValue("--voice-power"))).toBeGreaterThan(0)
+ expect(screen.getByLabelText("确认听写").querySelectorAll("i")).toHaveLength(5)
  act(()=>respond({...first,kind:"preview",segment:0,rev:1,text:"预览"}))
  expect(screen.getByText("预览").closest("[data-composer-preview]")?.textContent).toBe("甲预览丙")
  expect(el.value).toBe("甲乙丙")
@@ -1650,6 +1656,7 @@ it("输入栏扩展在 Agent 执行时只回填选区，Enter 和 Esc 均不发�
  const opts=host.start.mock.calls[0]![0] as object
  act(()=>{respond({...opts,kind:"final",rev:1,text:"测试"});respond({...opts,kind:"done"})})
  expect(el.value).toBe("甲测试丙")
+ expect(card.querySelector(".voice-fog")).toBeNull()
  expect(el.readOnly).toBe(false)
  fireEvent.click(screen.getByLabelText("语音输入"))
  const second=host.start.mock.calls[1]![0] as object

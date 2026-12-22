@@ -72,6 +72,7 @@ pub fn record(
     stop: &AtomicU8,
     timeout: u64,
     gate: f32,
+    levels: Option<SyncSender<f32>>,
 ) -> Result<(), &'static str> {
     unsafe {
         let fmt = Format {
@@ -125,6 +126,7 @@ pub fn record(
             let mut k = 0;
             let mut tick = Instant::now();
             let mut quiet = 0;
+            let mut meter = PeakMeter::default();
             while stop.load(Ordering::Acquire) == 0 {
                 let q = &raw mut hdrs[k];
                 if std::ptr::read_volatile(&raw const (*q).flags) & 1 == 0 {
@@ -147,7 +149,11 @@ pub fn record(
                 if rms < gate {
                     frame.fill(0.)
                 }
-                if frame.iter().any(|v| v.abs() > 0.009) {
+                let peak = frame.iter().fold(0f32, |m, x| m.max(x.abs()));
+                if let Some(ref levels) = levels {
+                    meter.push(peak, levels);
+                }
+                if peak > 0.009 {
                     quiet = 0
                 } else {
                     quiet += 20
@@ -166,4 +172,42 @@ pub fn record(
         waveInClose(h);
         result
     }
+}
+
+// Five 20 ms capture frames per update. Recognition can stall for hundreds
+// of milliseconds, so neither decoding nor stdout may block this path.
+#[derive(Default)]
+struct PeakMeter {
+    frames: u8,
+    peak: f32,
+}
+
+impl PeakMeter {
+    fn push(&mut self, peak: f32, levels: &SyncSender<f32>) {
+        self.peak = self.peak.max(peak);
+        self.frames += 1;
+        if self.frames == 5 {
+            let _ = levels.try_send(self.peak);
+            *self = Self::default();
+        }
+    }
+}
+
+#[test]
+fn meter_reports_window_peak_and_drops_backlog() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let mut meter = PeakMeter::default();
+    for peak in [0.1, 0.8, 0.2, 0.4] {
+        meter.push(peak, &tx);
+    }
+    assert!(rx.try_recv().is_err());
+    for peak in [0.2, 0.9, 0.4, 0.2, 0.3, 0.1] {
+        meter.push(peak, &tx);
+    }
+    assert_eq!(rx.try_recv().unwrap(), 0.8);
+    assert!(rx.try_recv().is_err());
+    for _ in 0..5 {
+        meter.push(0., &tx);
+    }
+    assert_eq!(rx.try_recv().unwrap(), 0.);
 }
