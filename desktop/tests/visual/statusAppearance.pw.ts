@@ -79,6 +79,21 @@ test("状态徽标、安装进度和额度在双主题三档字号下同步，�
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true,
     );
+    const taskToggle = panel.getByRole("button", { name: /^任务进度/ });
+    if ((await taskToggle.getAttribute("aria-expanded")) === "false") {
+      await taskToggle.press("Enter");
+      const completed = panel.getByRole("button", { name: /已完成 1 项/ });
+      if ((await completed.getAttribute("aria-expanded")) === "false")
+        await completed.press("Enter");
+    }
+    await expect
+      .poll(() =>
+        panel
+          .locator("[data-task-row]")
+          .first()
+          .evaluate((el) => el.getAnimations().length),
+      )
+      .toBe(0);
     for (const name of ["消息流清单", "状态卡清单"]) {
       const plan = panel.getByRole("region", { name });
       const complete = plan.getByRole("img", { name: "已完成" }).locator("svg");

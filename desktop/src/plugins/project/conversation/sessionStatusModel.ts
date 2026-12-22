@@ -37,18 +37,12 @@ export function taskProgressSummary(entries: readonly PlanEntry[]) {
   let index = entries.findIndex((entry) => entry.status === "in_progress");
   if (index < 0)
     index = entries.findIndex((entry) => entry.status !== "completed");
-  const start =
-    entries.length <= 6
-      ? 0
-      : Math.min(index < 0 ? entries.length - 3 : index, entries.length - 3);
   return {
     entries,
     done,
     total: entries.length,
     current: index < 0 ? null : (entries[index] ?? null),
     completed: done === entries.length,
-    start,
-    end: entries.length <= 6 ? entries.length : start + 3,
   };
 }
 export type TaskProgressSummary = NonNullable<

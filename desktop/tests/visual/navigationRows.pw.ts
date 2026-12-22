@@ -646,9 +646,10 @@ test("任务、会话状态和差异行随外观更新，保留折叠、阅读�
   await agent.press("Enter");
   await expect(agent).not.toHaveCSS("box-shadow", "none");
   await expect(detail.getByText("已核对回滚记录。")).toBeVisible();
+  await detail.getByRole("button", { name: /^任务进度/ }).press("Enter");
   const hidden = detail.getByRole("button", { name: /已完成 3 项/ });
-  await hidden.press("Shift");
-  const popup = detail.getByLabel("隐藏任务步骤");
+  await hidden.press("Enter");
+  const popup = detail.getByRole("region", { name: "任务步骤" });
   const row = popup.getByText("核对发布事项 1", { exact: true });
   await expect(row).toBeVisible();
   for (const [theme, size] of appearanceSteps) {
@@ -690,8 +691,8 @@ test("任务、会话状态和差异行随外观更新，保留折叠、阅读�
       4.5,
     );
   }
-  await hidden.press("Escape");
-  await expect(popup).toBeHidden();
+  await hidden.press("Enter");
+  await expect(row).toBeHidden();
   await expect(hidden).toBeFocused();
 });
 
