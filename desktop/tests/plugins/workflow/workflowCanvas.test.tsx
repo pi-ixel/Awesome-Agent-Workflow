@@ -87,7 +87,12 @@ it("folds every abnormal state into one banner with the error code collapsed", a
   const hint = within(banner).getByText(/可以在节点上点「处置…」/);
   expect(reason.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(banner).getByText("详情").closest("details")).not.toHaveAttribute("open");
-  expect(within(banner).getAllByRole("button")).toHaveLength(1);
+  const buttons = within(banner).getAllByRole("button");
+  expect(buttons.filter((button) => !button.closest("details"))).toHaveLength(1);
+  const copy = within(banner).getByRole("button", { name: "复制详情" });
+  expect(copy).not.toBeVisible();
+  fireEvent.click(within(banner).getByText("详情"));
+  expect(copy).toBeVisible();
 });
 
 it("previews a rerun, then intervenes and continues the run", async () => {
