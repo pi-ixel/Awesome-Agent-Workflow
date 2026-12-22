@@ -1,7 +1,10 @@
 import {modelDisplay} from "../modelDisplay.ts";
+import { BrandIcon } from "../../../../shared/ui/BrandIcon.tsx";
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
 import { isVisibleQueuedPrompt } from "../queuedPrompt.ts";
 import { BotIcon } from "../../../../shared/ui/icons.tsx";
+import { SegmentedControl } from "../../../../shared/ui/controls/SegmentedControl.tsx";
+import type { ThoughtLevel } from "../../../agentRuntime/service.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { SessionPerformanceBadge } from "./SessionPerformanceBadge.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
@@ -37,20 +40,66 @@ function shortModelLabel(label: string): string {
 }
 
 // 品牌图标来自 Lobe Icons 和 ZCode，许可证与资源一起保留。
-const modelBrandIcons = [
+const modelBrandIcons: readonly (readonly [string, string, "mono"?])[] = [
   ["claude", "/model-icons/claude-color.svg"],
   ["glm", "/model-icons/zcode.png"],
   ["deepseek", "/model-icons/deepseek-color.svg"],
-] as const;
+  ["gemini", "/model-icons/gemini-color.svg"],
+  ["gpt", "/model-icons/openai.svg", "mono"],
+];
+
+// Agent 报的档位名有英文也有中文，常见档位统一成中文。
+const thoughtLevelNames: Readonly<Record<string, string>> = {
+  minimal: "最低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最高",
+  ultra: "超高",
+  persistent: "持续",
+};
+
+function thoughtLevelName(level: ThoughtLevel, value: string): string {
+  return (
+    thoughtLevelNames[value] ??
+    level.options.find((option) => option.value === value)?.name ??
+    value
+  );
+}
+
+function ThoughtLevelPicker({
+  level,
+  onChange,
+}: {
+  readonly level: ThoughtLevel;
+  readonly onChange: (value: string) => void;
+}): React.JSX.Element {
+  return (
+    // 菜单窄，标签放上面；档位排不下时整档换行，「极高」这类名字不断开。
+    <div className="flex flex-col gap-1 px-2 pb-1.5 whitespace-nowrap">
+      <span className="text-ui-sm text-ink-mute">推理强度</span>
+      <SegmentedControl
+        groupLabel="推理强度"
+        value={level.current}
+        fullWidth
+        options={level.options.map(({ value }) => ({
+          value,
+          label: thoughtLevelName(level, value),
+        }))}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
 
 function ModelIcon({ label }: { readonly label: string }) {
   const name = label.toLowerCase();
-  const icon = modelBrandIcons.find(([identifier]) => name.includes(identifier))?.[1];
-  return icon ? (
-    <img src={icon} alt="" className="ui-icon-16 shrink-0 object-contain" draggable={false} />
-  ) : (
-    <BotIcon className="ui-icon-16 shrink-0 text-ink-mute" aria-hidden={true} />
-  );
+  const brand = modelBrandIcons.find(([identifier]) => name.includes(identifier));
+  if (!brand)
+    return <BotIcon className="ui-icon-16 shrink-0 text-ink-mute" aria-hidden={true} />;
+  const [, icon, mono] = brand;
+  return <BrandIcon src={icon} mono={mono === "mono"} />;
 }
 
 /** 悬停明细的多行文本。 */
@@ -331,7 +380,8 @@ export function ModelTag(): React.JSX.Element {
   const refreshedModels = useSessionValue((state) => state.refreshedModels);
   const availableModels = refreshedModels ?? sessionModels;
   const currentModelId = useSessionValue((state) => state.currentModelId);
-  const { switchModel, refreshModels } = useSessionCommands();
+  const { switchModel, switchThoughtLevel, refreshModels } = useSessionCommands();
+  const thoughtLevel = useSessionValue((state) => state.thoughtLevel);
   const pendingModelId = useSessionValue((state) => state.pendingModelId);
   const isBound = useSessionValue((state) => state.isBound);
   const modelSelectionError = useSessionValue(
@@ -385,6 +435,9 @@ export function ModelTag(): React.JSX.Element {
           ? `模型切换失败：${modelSelectionError}`
           : hoverLines([
               `模型：${label ?? "—"}（仅本会话生效）`,
+              thoughtLevel
+                ? `推理强度：${thoughtLevelName(thoughtLevel, thoughtLevel.current)}`
+                : "",
               selectedModelId && selectedModelId !== label ? selectedModelId : "",
               catalogState === "failed" ? "模型清单未刷新" : "",
             ])
@@ -400,14 +453,23 @@ export function ModelTag(): React.JSX.Element {
         action: isBound ? <RefreshButton label="刷新模型" onRefresh={refreshModels} /> : undefined,
       }}
       header={
-        modelSelectionError ? (
-          <p role="status" className="px-2 pb-1 text-ui-sm text-danger-ink">
-            模型切换失败：{modelSelectionError}
-          </p>
-        ) : catalogState === "failed" && availableModels.length > 0 ? (
-          <p role="status" className="px-2 pb-1 text-ui-sm text-ink-mute">
-            模型清单未刷新，显示上次结果
-          </p>
+        modelSelectionError ||
+        (catalogState === "failed" && availableModels.length > 0) ||
+        thoughtLevel ? (
+          <>
+            {modelSelectionError ? (
+              <p role="status" className="px-2 pb-1 text-ui-sm text-danger-ink">
+                模型切换失败：{modelSelectionError}
+              </p>
+            ) : catalogState === "failed" && availableModels.length > 0 ? (
+              <p role="status" className="px-2 pb-1 text-ui-sm text-ink-mute">
+                模型清单未刷新，显示上次结果
+              </p>
+            ) : null}
+            {thoughtLevel && (
+              <ThoughtLevelPicker level={thoughtLevel} onChange={switchThoughtLevel} />
+            )}
+          </>
         ) : undefined
       }
       label={

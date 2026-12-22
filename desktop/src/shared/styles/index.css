@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* 只从界面代码里收集类名；默认会扫描整个目录，把文档、原型和 Rust 源码也算进去。范围见下方 @source。 */
+@import "tailwindcss" source(none);
 /* highlight.js 提供基础排版，语法颜色由共享主题变量控制。 */
 @import "highlight.js/styles/github-dark.css";
 /* streamdown 渲染基座与 KaTeX 公式样式(ZCode 同款接线;KaTeX 缺 CSS 会
@@ -8,6 +9,9 @@
 @import "./radii.css";
 /* Tailwind 扫描 streamdown 产物里的类名(data-streamdown 结构使用工具类) */
 @source "../../../node_modules/streamdown/dist";
+@source "../../../index.html";
+@source "../../../src";
+@source "../../../tests/visual";
 
 @import "./glass.css";
 

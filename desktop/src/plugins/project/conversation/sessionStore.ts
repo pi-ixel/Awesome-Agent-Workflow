@@ -9,7 +9,7 @@ import type {
   SessionItem,
   ConversationViewState,
 } from "./types.ts";
-import type { SessionPort } from "../../agentRuntime/types.ts";
+import type { SessionConfigOption, SessionPort } from "../../agentRuntime/types.ts";
 import { createTaskHistory, isTaskEvent, readTasks, readTaskSummary, summarizeTaskChange, type TaskSnapshot } from "./sessionTasks.ts";
 import { isUnchangedTool } from "./toolUpdates.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
@@ -39,7 +39,7 @@ import { nonTextContent } from "../../../contracts/agent/content.ts";
 import { parseToolLocations } from "../../../contracts/agent/toolLocations.ts";
 import { parseEditPayload } from "./editPayload.ts";
 import { parseSubagentPresentation } from "./subagentPresentation.ts";
-import { configModels, configModes } from "../../agentRuntime/service.ts";
+import { configModels, configModes, configThoughtLevel } from "../../agentRuntime/service.ts";
 import type { AnnotationDraftService } from "../composer/annotationTypes.ts";
 import { emptySession } from "./viewState.ts";
 /**
@@ -143,6 +143,8 @@ export interface SessionBinding {
     options?: { fromRefresh?: boolean },
   ): Promise<void>;
   setMode?(modeId: string): Promise<void>;
+  /** 可选能力：改会话配置项（session/set_config_option），如推理强度。 */
+  setOption?(configId: string, value: string): Promise<void>;
   /**
    * 可选能力：草稿态转正。runtime 允许「已连接、未创建会话」的草稿态
    * （新建会话不立即 session/new），首条消息发送前调用一次真正创建
@@ -384,6 +386,10 @@ export interface SessionStoreState extends ConversationViewState {
   ) => void;
   /** 切换会话模型（session/set_model；乐观更新，失败回滚并提示）。 */
   readonly switchModel: (modelId: string) => void;
+  /** 会话建立后灌入 Agent 提供的配置项（目前只取推理强度）。 */
+  readonly setSessionConfig: (configOptions: readonly SessionConfigOption[]) => void;
+  /** 切换推理强度（立即生效；失败回滚并提示）。 */
+  readonly switchThoughtLevel: (value: string) => void;
   /** 发送一轮用户消息（无绑定时如实提示，不伪造轮次）。 */
   readonly steerPrompt: (
     text: string,
@@ -1977,6 +1983,7 @@ export const createSessionStore = (
           case "config_options": {
             const models = configModels(event.configOptions);
             if (models) set(models);
+            set({ thoughtLevel: configThoughtLevel(event.configOptions) });
             const modes = configModes(event.configOptions);
             if (modes)
               set({
@@ -2232,6 +2239,11 @@ export const createSessionStore = (
       },
 
       switchModel: actions.switchModel,
+
+      setSessionConfig: (configOptions) => {
+        set({ thoughtLevel: configThoughtLevel(configOptions) });
+      },
+      switchThoughtLevel: actions.switchThoughtLevel,
 
       enqueuePrompt: actions.enqueuePrompt,
 
@@ -2563,6 +2575,7 @@ export function attachSession(
       acp.models?.availableModels ?? [],
       acp.models?.currentModelId ?? null,
     );
+  store.getState().setSessionConfig(acp.configOptions ?? []);
   logger.info("会话视图已挂接 ACP 会话");
   return () => {
     offModels?.();

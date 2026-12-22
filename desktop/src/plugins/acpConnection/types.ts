@@ -82,6 +82,8 @@ export interface AcpConnectionPort {
   readonly idleRequestRevision: number | undefined;
   canAdmit(background: boolean): boolean;
   whenIdle(): Promise<void>;
+  /** 下一次有请求结束、排队请求撤走或连接关闭时兑现。 */
+  whenReleased(): Promise<void>;
   readonly boundSessions: number;
   configureDiagnosticProbe(plan: AcpDiagnosticProbePlan): void;
   onUnavailable(listener: (reason: Error) => void): () => void;

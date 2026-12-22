@@ -331,10 +331,12 @@ export interface ProjectSessions extends Pick<
   ): Promise<OpenSessionResult>;
   recoverSession(target: SessionTarget): Promise<void>;
   stopRecovery(target: SessionTarget): Promise<void>;
+  /** signal 可在提交前取消切换；提交后切换原子完成。 */
   switchAgent(
     agentId: string,
     onProgress?: AgentSwitchProgressListener,
     runtime?: AgentRuntimeSwitch,
+    signal?: AbortSignal,
   ): Promise<void>;
   subscribeSessionActivity(listener: ForegroundSessionListener): () => void;
   hasRunningSessions(includePending?: boolean): boolean;
@@ -413,6 +415,7 @@ export interface ProjectConversation {
   /** 立即发送一条排队消息：停止当前轮后优先发出，其余队列保持原顺序。 */
   promoteQueuedPrompt(target: SessionTarget, id: string): boolean;
   switchModel(target: SessionTarget, modelId: string): void;
+  switchThoughtLevel(target: SessionTarget, value: string): void;
   refreshModels(target: SessionTarget): Promise<void>;
   switchMode(target: SessionTarget, modeId: string): void;
   cancel(target: SessionTarget): void;

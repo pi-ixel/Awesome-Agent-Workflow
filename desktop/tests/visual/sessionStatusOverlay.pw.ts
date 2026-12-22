@@ -28,6 +28,7 @@ test("窄窗中的模型名称单行截断，图标和选中勾各自保留空�
   for (const [name, icon] of [
     ["Claude-opus-5", "claude-color.svg"],
     ["GLM-5.3-flash", "zcode.png"],
+    ["Gemini Neon", "gemini-color.svg"],
   ]) {
     const image = menu.getByRole("option", { name }).locator("img");
     await expect(image).toHaveAttribute("src", `/model-icons/${icon}`);
@@ -35,6 +36,12 @@ test("窄窗中的模型名称单行截断，图标和选中勾各自保留空�
       node instanceof HTMLImageElement ? node.naturalWidth : 0,
     )).toBeGreaterThan(0);
   }
+  // 单色的 OpenAI 图标按文字颜色着色，深色主题下也看得见。
+  const gpt = menu.getByRole("option", { name: "GPT-6.3-Astra" }).locator("[data-model-icon]");
+  await expect(gpt).toHaveAttribute("data-model-icon", "/model-icons/openai.svg");
+  const tint = await gpt.evaluate((node) => getComputedStyle(node).backgroundColor);
+  expect(tint).not.toBe("rgba(0, 0, 0, 0)");
+  expect(tint).not.toBe("rgb(0, 0, 0)");
   const profile = menu.getByRole("option", { name: "Profile 1" });
   await expect(profile.locator("img")).toHaveCount(0);
   await expect(profile.locator("svg")).toBeVisible();
@@ -70,6 +77,57 @@ test("窄窗中的模型名称单行截断，图标和选中勾各自保留空�
   await expect(fullName).toHaveCount(0);
   await menu.getByRole("option", { name: "GLM-5.3-flash" }).click();
   await expect(trigger.locator("img")).toHaveAttribute("src", "/model-icons/zcode.png");
+});
+
+test("Agent 提供推理强度时，模型菜单顶部可以选，档位名统一成中文", async ({ page }) => {
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?model-brand-icons&thought-level");
+  const trigger = page.getByRole("button", { name: "模型选择" });
+  await expect(trigger).toHaveAttribute("data-hint", /推理强度：高/);
+  await trigger.click();
+  const menu = page.getByRole("dialog", { name: "模型选择" });
+  const group = menu.getByRole("group", { name: "推理强度" });
+  await expect(group).toBeVisible();
+  for (const name of ["低", "中", "高", "极高"])
+    await expect(group.getByRole("button", { name, exact: true })).toBeVisible();
+  await expect(group.getByRole("button", { name: "高", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+for (const width of [900, 330]) {
+  test(`档位多到 7 个时名字完整不断开（窗口宽 ${width}）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 440 });
+    await page.goto("/tests/visual/sessionStatusOverlayFixture.html?model-brand-icons&thought-level&many-thought-levels");
+    await page.getByRole("button", { name: "模型选择" }).click();
+    const group = page.getByRole("dialog", { name: "模型选择" }).getByRole("group", { name: "推理强度" });
+    for (const name of ["低", "中", "高", "极高", "最高", "超高", "持续"])
+      await expect(group.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    const boxes = await group.getByRole("button").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { height: rect.height };
+      }),
+    );
+    // 排不下时整档换行：每档只有一行字高，名字不断开。
+    expect(Math.max(...boxes.map(({ height }) => height))).toBeLessThan(30);
+    if (process.env.AAW_SHOT) await page.screenshot({ path: process.env.AAW_SHOT.replace(".png", `-${width}.png`) });
+  });
+}
+
+test("审批弹窗完整列出参数，多行差异原样显示，没有工具名时写工具类型的中文名", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?approval");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("修改文件", { exact: true })).toBeVisible();
+  const input = dialog.locator("pre");
+  await expect(input).toContainText("path: D:\\dev\\demo\\src\\a.ts");
+  await expect(input).toContainText("+const name = 1;");
+  await expect(dialog.getByText("edit", { exact: true })).toHaveCount(0);
+  if (process.env.AAW_SHOT) await page.screenshot({ path: process.env.AAW_SHOT.replace(".png", "-approval.png") });
+});
+
+test("Agent 不提供推理强度时不显示这一行", async ({ page }) => {
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?model-brand-icons");
+  await page.getByRole("button", { name: "模型选择" }).click();
+  await expect(page.getByRole("group", { name: "推理强度" })).toHaveCount(0);
 });
 
 test("超长模型全名可用键盘滚动，菜单保留高亮选项", async ({ page }) => {

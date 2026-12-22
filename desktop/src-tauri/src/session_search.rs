@@ -6,6 +6,7 @@
 //! - 没有消息记录的会话只按标题匹配；已删除的不出现；
 //! - Supervisor 自己的对话也在内，标明是它自己的：它过去和用户说过什么，只记在那里。
 use crate::{
+    external_sessions::{ExternalRoots, scan_external_sessions},
     session_inspect::{
         RawTurn, TimeRange, is_supervisor_chat, parse_turns, single_line_preview, truncate_chars,
     },
@@ -14,7 +15,7 @@ use crate::{
     storage_location::data_dir,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use tauri::Manager;
 
@@ -53,6 +54,8 @@ pub struct SessionSearchResult {
     /// 一共符合多少个。
     total: usize,
     hits: Vec<SessionSearchHit>,
+    /// 外部历史太多，这次没有看全，可能漏掉会话。
+    is_incomplete: bool,
 }
 
 /// 指定的时间段里做了什么。
@@ -88,6 +91,12 @@ pub struct SessionSearchHit {
     span: Option<SessionActivitySpan>,
     /// Supervisor 自己的对话。
     is_supervisor: bool,
+    /// 外部历史记录里读取到的上下文占用百分比（AAW SQLite 无记录时回退使用）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_percent: Option<u8>,
+    /// 来自外部历史时，来源给人看的名字（如 Codex、Claude Code）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_name: Option<&'static str>,
 }
 
 fn terms_of(query: &str) -> Vec<String> {
@@ -180,9 +189,20 @@ fn title_of(record: &SessionRecord, turns: &[RawTurn]) -> String {
         .unwrap_or_else(|| "会话".into())
 }
 
+/// 只看 AAW 自己的会话（测试用）。
+#[cfg(test)]
 pub(crate) fn search_in_dir(
     data: &Path,
     history: Option<&Path>,
+    request: &SessionSearchRequest,
+) -> Result<SessionSearchResult, String> {
+    search_in_dir_with_external(data, history, &ExternalRoots::default(), request)
+}
+
+pub(crate) fn search_in_dir_with_external(
+    data: &Path,
+    history: Option<&Path>,
+    external: &ExternalRoots,
     request: &SessionSearchRequest,
 ) -> Result<SessionSearchResult, String> {
     let set_of = |values: &Option<Vec<String>>| -> Option<HashSet<String>> {
@@ -195,7 +215,16 @@ pub(crate) fn search_in_dir(
     let excluded: HashSet<&str> = request.excluded.iter().map(String::as_str).collect();
     let terms = terms_of(&request.query);
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let mut found = Vec::new();
+    let mut found: Vec<(usize, SessionSearchHit)> = Vec::new();
+    // 预登记全部 AAW 会话元数据（无论是否已命中关键词），确保双源合并时绝不丢失手动标题、归档与 is_supervisor。
+    struct AawMeta {
+        title: Option<String>,
+        is_archived: bool,
+        is_supervisor: bool,
+        cwd: Option<String>,
+        hit_idx: Option<usize>,
+    }
+    let mut aaw_meta: HashMap<(String, String, String), AawMeta> = HashMap::new();
     for record in read_session_records(data, history)?.into_records() {
         let Some(session_id) = record.owner.session_id.clone() else {
             continue;
@@ -220,6 +249,21 @@ pub(crate) fn search_in_dir(
         let is_supervisor = raw.as_deref().is_some_and(is_supervisor_chat);
         let turns = raw.as_deref().map(parse_turns).unwrap_or_default();
         let title = title_of(&record, &turns);
+        let meta_key = (
+            record.owner.agent_id.clone(),
+            record.owner.project.clone(),
+            session_id.clone(),
+        );
+        aaw_meta.insert(
+            meta_key.clone(),
+            AawMeta {
+                title: record.display_title(),
+                is_archived: record.metadata.archive.is_some(),
+                is_supervisor,
+                cwd: record.metadata.cwd.clone(),
+                hit_idx: None,
+            },
+        );
         let last_spoken = turns
             .iter()
             .rev()
@@ -275,6 +319,10 @@ pub(crate) fn search_in_dir(
                     .collect(),
             }
         });
+        let idx = found.len();
+        if let Some(entry) = aaw_meta.get_mut(&meta_key) {
+            entry.hit_idx = Some(idx);
+        }
         found.push((
             matched.score,
             SessionSearchHit {
@@ -291,6 +339,152 @@ pub(crate) fn search_in_dir(
                 edited_files: edited_files.into_iter().collect(),
                 span,
                 is_supervisor,
+                context_percent: None,
+                source_name: None,
+            },
+        ));
+    }
+
+    // 合并外部 CLI（Codex / Claude Code）的本地明文会话记录（不启动任何 Agent 进程）。
+    let need_turns = !terms.is_empty() || !request.range.is_open();
+    let scan = scan_external_sessions(
+        data,
+        external,
+        projects.as_ref(),
+        session_ids.as_ref(),
+        &excluded,
+        need_turns,
+    );
+    for ext in scan.hits {
+        let key = (
+            ext.agent_id.clone(),
+            ext.project.clone(),
+            ext.session_id.clone(),
+        );
+        let aaw_entry = aaw_meta.get(&key);
+        let effective_title = aaw_entry
+            .and_then(|m| m.title.clone())
+            .unwrap_or_else(|| ext.title.clone());
+        let effective_archived = aaw_entry.is_some_and(|m| m.is_archived);
+        let effective_supervisor = aaw_entry.is_some_and(|m| m.is_supervisor);
+
+        let turns = ext.turns.unwrap_or_default();
+        let active: Vec<&RawTurn> = turns
+            .iter()
+            .filter(|turn| turn.is_within(&request.range))
+            .collect();
+        let is_touched = turns.is_empty()
+            && ext
+                .updated_at
+                .as_deref()
+                .is_some_and(|at| request.range.overlaps(at, at));
+        let ext_edited_files: Vec<String> = if !request.range.is_open() && !active.is_empty() {
+            let mut set = BTreeSet::new();
+            for file in active.iter().rev().flat_map(|turn| &turn.edited_files) {
+                if set.len() >= MAX_FILES {
+                    break;
+                }
+                set.insert(file.clone());
+            }
+            set.into_iter().collect()
+        } else {
+            ext.edited_files
+        };
+
+        if let Some(existing_idx) = aaw_entry.and_then(|m| m.hit_idx) {
+            // 已有 AAW 命中：保留手动标题/归档/is_supervisor，合并外部更新内容、改过的文件与上下文占比。
+            let (existing_score, existing) = &mut found[existing_idx];
+            if existing.context_percent.is_none() {
+                existing.context_percent = ext.context_percent;
+            }
+            if existing.cwd.is_none() {
+                existing.cwd = Some(ext.cwd);
+            }
+            if ext.total_turns > existing.total_turns {
+                existing.total_turns = ext.total_turns;
+                if !ext_edited_files.is_empty() {
+                    let mut merged: BTreeSet<String> =
+                        existing.edited_files.iter().cloned().collect();
+                    for f in ext_edited_files {
+                        if merged.len() >= MAX_FILES {
+                            break;
+                        }
+                        merged.insert(f);
+                    }
+                    existing.edited_files = merged.into_iter().collect();
+                }
+            }
+            if ext.updated_at > existing.updated_at {
+                existing.updated_at = ext.updated_at;
+            }
+            if !terms.is_empty() {
+                if let Some(m) = match_terms(&effective_title, &active, &terms) {
+                    if m.score > *existing_score {
+                        *existing_score = m.score;
+                        if let Some((t, s)) = m.snippet {
+                            existing.turn = Some(t);
+                            existing.snippet = Some(s);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        if !request.range.is_open() && active.is_empty() && !is_touched {
+            continue;
+        }
+        let matched = if terms.is_empty() {
+            Match {
+                score: 0,
+                snippet: None,
+            }
+        } else if let Some(matched) = match_terms(&effective_title, &active, &terms) {
+            matched
+        } else {
+            continue;
+        };
+        let (turn, snippet) = match matched.snippet {
+            Some((turn, text)) => (Some(turn), Some(text)),
+            None => (None, None),
+        };
+        let span = (!request.range.is_open()).then(|| {
+            let spoken: Vec<_> = active
+                .iter()
+                .filter(|turn| !turn.user_parts.is_empty())
+                .collect();
+            SessionActivitySpan {
+                turns: active.len(),
+                first_turn: active.first().map_or(0, |turn| turn.turn),
+                last_turn: active.last().map_or(0, |turn| turn.turn),
+                asks: spoken[spoken.len().saturating_sub(MAX_ASKS)..]
+                    .iter()
+                    .map(|turn| single_line_preview(&turn.user_parts, ASK_CHARS))
+                    .collect(),
+            }
+        });
+        found.push((
+            matched.score,
+            SessionSearchHit {
+                // AAW 登记过的会话是在 AAW 里开的，不算外部来源。
+                source_name: aaw_entry
+                    .is_none()
+                    .then(|| crate::external_sessions::source_name(&ext.agent_id))
+                    .flatten(),
+                agent_id: ext.agent_id,
+                project: ext.project,
+                session_id: ext.session_id,
+                title: effective_title,
+                is_archived: effective_archived,
+                updated_at: ext.updated_at,
+                cwd: aaw_entry.and_then(|m| m.cwd.clone()).or(Some(ext.cwd)),
+                total_turns: ext.total_turns,
+                snippet,
+                turn,
+                edited_files: ext_edited_files,
+                span,
+                is_supervisor: effective_supervisor,
+                context_percent: ext.context_percent,
             },
         ));
     }
@@ -307,6 +501,7 @@ pub(crate) fn search_in_dir(
             .take(limit)
             .map(|(_, hit)| hit)
             .collect(),
+        is_incomplete: scan.is_incomplete,
     })
 }
 
@@ -316,14 +511,17 @@ pub async fn session_search(
     request: SessionSearchRequest,
 ) -> Result<SessionSearchResult, String> {
     let data = data_dir(&app)?;
-    let history = app
-        .path()
-        .home_dir()
-        .ok()
-        .map(|home| home.join(".cac/projects"));
-    tauri::async_runtime::spawn_blocking(move || search_in_dir(&data, history.as_deref(), &request))
-        .await
-        .map_err(|error| error.to_string())?
+    let home = app.path().home_dir().ok();
+    let history = home.as_ref().map(|h| h.join(".cac/projects"));
+    let external = home
+        .as_deref()
+        .map(ExternalRoots::from_home)
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        search_in_dir_with_external(&data, history.as_deref(), &external, &request)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
@@ -544,3 +742,4 @@ mod tests {
         assert_eq!((search("测试"), search("校验"), search("限流")), (1, 0, 0));
     }
 }
+

@@ -4,7 +4,11 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 /** Follow imports, re-exports and literal dynamic imports, including type imports. */
-function dependencies(file: string, source: string): string[] {
+const parsed = new Map<string, readonly string[]>();
+function dependencies(file: string, source: string): readonly string[] {
+  // 同一份源码会从多个起点走到，只解析一次。
+  const known = parsed.get(source);
+  if (known) return known;
   const result: string[] = [];
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const visit = (node: ts.Node) => {
@@ -23,10 +27,12 @@ function dependencies(file: string, source: string): string[] {
     ts.forEachChild(node, visit);
   };
   visit(ast);
+  parsed.set(source, result);
   return result;
 }
 
-const enhancementPath = /^plugins\/agents\/enhancements\/(icode|codeagent)\//;
+const enhancementPath =
+  /^plugins\/agents\/enhancements\/(icode|codeagent|antigravity|codex)\//;
 
 function violations(
   files: Map<string, string>,
@@ -135,7 +141,7 @@ describe("enhancement dependency boundary", () => {
       (file) => !enhancementPath.test(file),
     );
     expect(violations(files, roots)).toEqual([]);
-    for (const vendor of ["icode", "codeagent"])
+    for (const vendor of ["icode", "codeagent", "antigravity", "codex"])
       expect(
         violations(
           files,
@@ -256,7 +262,7 @@ describe("enhancement dependency boundary", () => {
             !runtimeAssembly &&
             !vendorHostAdapter &&
             (ts.isIdentifier(node) || ts.isStringLiteral(node)) &&
-            /chrys|icode|codeagent/i.test(node.text)
+            /chrys|icode|codeagent|antigravity|codex/i.test(node.text)
           )
             bad.push(
               `${relative(resolve("src"), path)}: ${node.getText(ast)}`,
@@ -274,6 +280,7 @@ describe("enhancement dependency boundary", () => {
       "plugins/acpConnection",
       "plugins/acpRuntime",
       "plugins/project",
+      "plugins/supervisor",
       "plugins/workbench",
       "plugins/diagnostics",
       "plugins/host",

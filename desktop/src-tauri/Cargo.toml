@@ -46,6 +46,9 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 ring = "0.17"
 sha2 = "0.10"
+# 解开 Codex 官方安装包（agent_install.rs）
+tar = { version = "0.4", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 semver = "1"
 regex = "1"
 tokio-util = { version = "0.7", features = ["io"] }

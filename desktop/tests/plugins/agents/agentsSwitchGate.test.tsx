@@ -88,7 +88,7 @@ describe("切换 Agent 的工作流确认闸", () => {
   it("B4 未装配 workflow（无闸）：确认后直接切换，无运行警示", async () => {
     const log: string[] = [];
     renderSection({ switchAgent: () => { log.push("switch"); return Promise.resolve(); } });
-    fireEvent.click(await screen.findByText("Agent B"));
+    fireEvent.click(await screen.findByRole("button", { name: "切换到 Agent B" }));
     expect(await screen.findByRole("dialog", { name: "切换 Agent 确认" })).toBeDefined();
     expect(screen.queryByText(/工作流正在运行/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认切换" }));
@@ -103,7 +103,7 @@ describe("切换 Agent 的工作流确认闸", () => {
     guard.stopAll.mockImplementationOnce(() => stopped.then(() => { log.push("stop"); }));
     const switchAgent = vi.fn(() => { log.push("switch"); return Promise.resolve(); });
     renderSection({ switchAgent, switchGuard: guard });
-    fireEvent.click(await screen.findByText("Agent B"));
+    fireEvent.click(await screen.findByRole("button", { name: "切换到 Agent B" }));
     expect(await screen.findByRole("dialog", { name: "切换 Agent 确认" })).toBeDefined();
     expect(await screen.findByText(/有 2 个工作流正在运行/)).toHaveTextContent("发布官网、整理数据");
     fireEvent.click(screen.getByRole("button", { name: "确认切换" }));
@@ -116,7 +116,12 @@ describe("切换 Agent 的工作流确认闸", () => {
       { id: "r1", title: "发布官网" },
       { id: "r2", title: "整理数据" },
     ]);
-    expect(switchAgent).toHaveBeenCalledWith("b", expect.any(Function));
+    expect(switchAgent).toHaveBeenCalledWith(
+      "b",
+      expect.any(Function),
+      undefined,
+      expect.any(AbortSignal),
+    );
   });
 
   it("B3 取消切换：不停止运行，也不切换", async () => {
@@ -124,7 +129,7 @@ describe("切换 Agent 的工作流确认闸", () => {
     const guard = fakeGuard([{ id: "r1", title: "发布官网" }], log);
     const switchAgent = vi.fn(() => { log.push("switch"); return Promise.resolve(); });
     renderSection({ switchAgent, switchGuard: guard });
-    fireEvent.click(await screen.findByText("Agent B"));
+    fireEvent.click(await screen.findByRole("button", { name: "切换到 Agent B" }));
     fireEvent.click(await screen.findByRole("button", { name: "取消" }));
     expect(await screen.findByText("Agent B")).toBeDefined();
     expect(log).toEqual([]);

@@ -173,7 +173,8 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     try {
       return await this.create(config, minimumProcessRevision);
     } catch (error) {
-      if (isAcpCapacityError(error)) return undefined;
+      // 账面有余量却被底座拒绝时，等待只会被本次失败自身的回收唤醒而空转重启进程。
+      if (isAcpCapacityError(error) && this.room() <= 0) return undefined;
       throw error;
     }
   }
@@ -384,13 +385,29 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
           slot.pool.canAdmit(options?.background === true),
       );
     };
+    const newest = (slots: Slot[]) => {
+      const revision = newestRevision(slots);
+      return slots.filter((slot) => slot.processRevision === revision);
+    };
+    // 连接全忙且不能扩容时，等任一连接腾出一个位置再重新分配：直接排队可能落在一轮
+    // 长回复之后，打开会话会一直等到那轮回复结束。指定进程版本的调用方仍按原方式排队。
+    const saturated = (slots: Slot[]) =>
+      minimum === undefined && !canAdmit(slots) && this.room() <= 0;
     const ready = this.readySlots(config, minimum);
-    if (ready.length && (this.room() <= 0 || canAdmit(ready)))
+    if (ready.length && !saturated(ready) && (this.room() <= 0 || canAdmit(ready)))
       return this.lease(config, options);
     for (;;) {
       const version = this.changed;
+      let released: Promise<unknown> | undefined;
       const lease = await this.enqueue(async () => {
         const matches = this.readySlots(config, minimum);
+        if (matches.length && saturated(matches)) {
+          // 判定全忙的同时就开始等：晚一步的话，位置恰好在中间空出来会没人叫醒。
+          released = Promise.race(
+            newest(matches).map((slot) => slot.pool.whenReleased()),
+          );
+          return undefined;
+        }
         if (matches.length) {
           if (!canAdmit(matches) && this.room() > 0) {
             try {
@@ -405,6 +422,11 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
         return this.lease(config, options);
       });
       if (lease) return lease;
+      if (released) {
+        await Promise.race([this.wait(version), released]);
+        if (this.isStopping) throw new Error("ACP pool is stopping");
+        continue;
+      }
       if (minimum)
         throw new Error(
           "新配置需要新的 ACP 进程，当前连接均在使用中，请稍后重试",
@@ -521,6 +543,8 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
         await this.fill(previous).catch(() => {});
       throw error;
     }
+    // 准备期间已被后一次切换取代：之后按版本号中止不到它，在这里收回它的连接。
+    if (this.candidate?.revision !== revision) await this.retire(config);
     return revision;
   }
 
@@ -528,11 +552,17 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     if (this.candidate?.revision !== revision) return;
     const { config } = this.candidate;
     this.candidate = undefined;
-    await this.enqueue(async () => {
+    await this.retire(config);
+  }
+
+  /** 收回一个配置的空闲连接；它正在使用或又成了切换目标时不动。 */
+  private retire(config: Configuration): Promise<void> {
+    return this.enqueue(async () => {
       for (const slot of [...this.slots])
         if (
           slot.config === config &&
           slot.config !== this.current &&
+          slot.config !== this.candidate?.config &&
           slot.users === 0
         )
           await this.remove(slot);

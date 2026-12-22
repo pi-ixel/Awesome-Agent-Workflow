@@ -126,6 +126,9 @@ export function createSessionTools(deps: {
         ? `最后活动 ${clock(new Date(session.updatedAt))}`
         : "最后活动时间未知",
       session.agentName,
+      ...(session.externalSource
+        ? [`不是在 AAW 里开的，来自本机 ${session.externalSource} 的历史记录`]
+        : []),
       ...(session.state ? [session.state] : []),
       ...(session.isArchived ? ["已归档"] : []),
     ].join(" · "),
@@ -181,7 +184,7 @@ export function createSessionTools(deps: {
   async function find(args: ToolArgs): Promise<string> {
     const range = rangeOf(args);
     const offset = whole(args.offset, 0, 10_000) ?? 0;
-    const { total, sessions } = await finder.find({
+    const { total, sessions, isIncomplete } = await finder.find({
       query: text(args.query),
       project: deps.resolveProject(text(args.project)),
       range,
@@ -191,8 +194,11 @@ export function createSessionTools(deps: {
     });
     const now = deps.now?.() ?? new Date();
     const head = `现在是 ${clock(now)} ${weekday(now)}。`;
+    const incomplete = isIncomplete
+      ? "本机的外部会话历史较多，这次没有搜完，可能漏掉较早的会话。指定项目再搜一次会更全。"
+      : "";
     if (!sessions.length)
-      return `${head}${total ? `一共 ${total} 个，后面没有了。` : "没有找到会话。"}`;
+      return `${head}${total ? `一共 ${total} 个，后面没有了。` : "没有找到会话。"}${incomplete}`;
     const shown = offset + sessions.length;
     return [
       `${head}找到 ${total} 个会话${total > sessions.length ? `，这是第 ${offset + 1}～${shown} 个` : ""}${text(args.query) ? "，越靠前越相关" : "，最近的在前"}：`,
@@ -211,6 +217,7 @@ export function createSessionTools(deps: {
       ...(shown < total
         ? [`还有 ${total - shown} 个，用 offset 往下翻。`]
         : []),
+      ...(incomplete ? [incomplete] : []),
     ].join("\n");
   }
 

@@ -21,12 +21,11 @@
   "plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx": [
     "CreditIcon · 内嵌图形"
   ],
-  "plugins/agents/ui/AgentsSettings.tsx": [
-    "AgentListCard · <input>",
-    "AgentListCard · <input>",
-    "AgentListCard · <input>",
-    "AgentListCard · <input>",
-    "AgentListCard · <input>"
+  "plugins/agents/ui/AgentDetail.tsx": ["PathRow · <input>"],
+  "plugins/agents/ui/CustomAgentForm.tsx": [
+    "CustomAgentForm · <input>",
+    "CustomAgentForm · <input>",
+    "CustomAgentForm · <input>"
   ],
   "plugins/browser/ui/BrowserPanel.tsx": [
     "BrowserPanelSession · <input>",

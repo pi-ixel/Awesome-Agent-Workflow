@@ -24,6 +24,7 @@ interface WaitingRequest {
 /** Per-connection admission for list/new/load/prompt. Control traffic bypasses it. */
 export class RequestScheduler {
   private readonly idleWaiters = new Set<() => void>();
+  private readonly releaseWaiters = new Set<() => void>();
   private readonly waiting: WaitingRequest[] = [];
   private running = 0;
   private revision = 0;
@@ -57,6 +58,12 @@ export class RequestScheduler {
     if (this.running === 0 && this.waiting.length === 0)
       return Promise.resolve();
     return new Promise((resolve) => this.idleWaiters.add(resolve));
+  }
+
+  /** 下一次有请求结束、排队请求撤走或调度器关闭时兑现：调用方据此重新判断能否接新请求。 */
+  whenReleased(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    return new Promise((resolve) => this.releaseWaiters.add(resolve));
   }
 
   /** Reserve an idle connection synchronously; never queue diagnostic work. */
@@ -96,6 +103,7 @@ export class RequestScheduler {
         reject(abortError(options.signal));
         this.drain();
         this.notifyIdle();
+        this.notifyReleased();
       };
       entry.cleanup = () => options.signal?.removeEventListener("abort", abort);
       options.signal?.addEventListener("abort", abort, { once: true });
@@ -125,6 +133,7 @@ export class RequestScheduler {
       entry.reject(reason);
     }
     this.notifyIdle();
+    this.notifyReleased();
   }
 
   private drain(immediate?: WaitingRequest): void {
@@ -157,6 +166,11 @@ export class RequestScheduler {
     this.idleWaiters.clear();
   }
 
+  private notifyReleased(): void {
+    for (const resolve of this.releaseWaiters) resolve();
+    this.releaseWaiters.clear();
+  }
+
   private finish(
     entry: WaitingRequest,
     succeeded: boolean,
@@ -166,6 +180,7 @@ export class RequestScheduler {
     if (entry.background) this.backgroundRunning--;
     this.drain();
     this.notifyIdle();
+    this.notifyReleased();
     if (succeeded) entry.resolve(value);
     else entry.reject(value);
   }

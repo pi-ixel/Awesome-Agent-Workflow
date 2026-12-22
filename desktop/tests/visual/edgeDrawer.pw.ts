@@ -382,19 +382,30 @@ async function sampleTrajectory(trigger: Locator, side: "left" | "right") {
       `[data-edge-drawer="${side}"]`,
     )!;
     const parent = drawer.parentElement!;
-    const nextFrame = () =>
-      new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    (button as HTMLButtonElement).click();
-    await nextFrame();
-    // Force style calculation before inspecting the generated CSS transition.
-    drawer.getBoundingClientRect();
-    const transition = drawer
-      .getAnimations()
-      .find(
-        (animation) =>
-          animation instanceof CSSTransition &&
-          animation.transitionProperty === "translate",
-      );
+    // 过渡只有 200ms，机器忙时一帧就可能超过它；在滑动状态写入的当下取样，不等下一帧。
+    const transition = await new Promise<Animation | undefined>((resolve) => {
+      const observer = new MutationObserver(() => {
+        // Force style calculation before inspecting the generated CSS transition.
+        drawer.getBoundingClientRect();
+        const found = drawer
+          .getAnimations()
+          .find(
+            (animation) =>
+              animation instanceof CSSTransition &&
+              animation.transitionProperty === "translate",
+          );
+        if (!found) return;
+        found.pause();
+        observer.disconnect();
+        resolve(found);
+      });
+      observer.observe(drawer, { attributes: true });
+      setTimeout(() => {
+        observer.disconnect();
+        resolve(undefined);
+      }, 5_000);
+      (button as HTMLButtonElement).click();
+    });
     if (!transition?.effect)
       throw new Error("Expected the shared drawer transition");
     transition.pause();

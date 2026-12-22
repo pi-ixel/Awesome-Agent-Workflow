@@ -18,6 +18,8 @@ describe("agentAdapters 注册表", () => {
     expect(agentAdapters.map((adapter) => adapter.id)).toEqual([
       "chrys",
       "codeagent",
+      "antigravity",
+      "codex",
     ]);
   });
 

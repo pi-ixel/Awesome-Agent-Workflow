@@ -405,6 +405,7 @@ export class DesktopProject {
         moveQueuedPrompt: this.moveQueuedPrompt.bind(this),
         promoteQueuedPrompt: this.promoteQueuedPrompt.bind(this),
         switchModel: this.switchModel.bind(this),
+        switchThoughtLevel: this.switchThoughtLevel.bind(this),
         refreshModels: (target) =>
           this.operations.refreshModels?.(target) ??
           Promise.reject(new Error("当前会话无法刷新模型")),
@@ -764,9 +765,10 @@ export class DesktopProject {
     agentId: string,
     onProgress?: AgentSwitchProgressListener,
     runtime?: AgentRuntimeSwitch,
+    signal?: AbortSignal,
   ): Promise<void> {
     this.assertOpen();
-    return this.operations.switchAgent(agentId, onProgress, runtime);
+    return this.operations.switchAgent(agentId, onProgress, runtime, signal);
   }
   removeProject(path: string, isCurrent = () => true): Promise<boolean> {
     this.assertOpen();
@@ -1017,6 +1019,11 @@ export class DesktopProject {
     const session = this.session(target);
     if (!session.disposed && !session.store.getState().operationsBlocked)
       session.store.getState().switchModel(modelId);
+  }
+  switchThoughtLevel(target: SessionTarget, value: string): void {
+    const session = this.session(target);
+    if (!session.disposed && !session.store.getState().operationsBlocked)
+      session.store.getState().switchThoughtLevel(value);
   }
   switchMode(target: SessionTarget, modeId: string): void {
     const session = this.session(target);

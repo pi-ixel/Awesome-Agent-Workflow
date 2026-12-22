@@ -38,9 +38,9 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ### ACP 与 Agent 方言
 
-默认通过标准 ACP（JSON-RPC over stdio）连接 Agent。ACP 方言给选中的 Agent 增加专有消息支持。CodeAgent 也可在设置中选择 SDK 模式，共享会话数据放在 `src/contracts/agent/`。详见 [多运行方式架构](docs/architecture/agent-runtime-codeagent-sdk.md)。内置宿主为 iCode（适配器 ID 为 `chrys`，配置目录 `%APPDATA%/chrys`），ACP 启动命令为 `icode acp`。Rust 侧 `src-tauri/src/acp_process.rs` 管理 Agent 子进程，Windows 用 Job Object 管理进程树。
+默认通过标准 ACP（JSON-RPC over stdio）连接 Agent。ACP 方言给选中的 Agent 增加专有消息支持。CodeAgent 也可在设置中选择 SDK 模式，共享会话数据放在 `src/contracts/agent/`。详见 [多运行方式架构](docs/architecture/agent-runtime-codeagent-sdk.md)。内置宿主为 iCode（适配器 ID 为 `chrys`，配置目录 `%APPDATA%/chrys`），ACP 启动命令为 `icode acp`。另内置 Antigravity（`agy acp`）与 Codex（`codex app-server`，由增强层把原生协议桥接成 ACP），见 `src/plugins/agents/enhancements/` 下各自 README。Rust 侧 `src-tauri/src/acp_process.rs` 管理 Agent 子进程，Windows 用 Job Object 管理进程树。
 
-接入新 Agent 三步：先跑标准连接 → 有专有能力时在 `src/plugins/agents/enhancements/<厂商>/` 写方言（`translateNotification` / `serverRequestHandlers` / `enhanceEvent`）→ 注册适配器并做对照验证。详见 [ACP 架构与方言扩展](docs/architecture/acp-architecture.md)。
+接入新 Agent 三步：先跑标准连接（不说 ACP 的用适配器 `createTransport` 桥接）→ 有专有能力时在 `src/plugins/agents/enhancements/<厂商>/` 写方言（`translateNotification` / `serverRequestHandlers` / `enhanceEvent`）→ 注册适配器并做对照验证。详见 [ACP 架构与方言扩展](docs/architecture/acp-architecture.md)。
 
 语言边界：前端 TypeScript 在 `src/plugins/`；桌面壳与原生能力 Rust 在 `src-tauri/`；工作流引擎是独立 Rust 服务，在 `workflow-engine-rs/`，与 Desktop 经 NDJSON over stdio 通信（`src-tauri/src/workflow_service.rs`）。
 
@@ -48,6 +48,7 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 | 命令                     | 作用                                                    |
 | ------------------------ | ------------------------------------------------------- |
+| `npm run check`          | 改动后的快速检查：类型、lint、受影响的测试同时跑        |
 | `npm run typecheck`      | TypeScript 类型检查（主项目 + node 配置）               |
 | `npm run lint`           | ESLint（含禁 `any` 的类型感知规则）                     |
 | `npm run format:check`   | Prettier 校验                                           |
@@ -56,7 +57,9 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 | `npm run workflow:build` | 构建工作流引擎服务二进制                                |
 | `cargo test`             | Rust 测试（`src-tauri/`、`workflow-engine-rs/` 内执行） |
 
-改什么必须跑什么：
+开发中每次改动跑 `npm run check`（`npm run check -- <提交>` 检查相对该提交的全部改动）；界面用例只跑相关的，如 `npm run test:visual -- agentRuntime`。下面的全量检查在提交前跑。
+
+提交前改什么必须跑什么：
 
 - 改前端代码 → `typecheck` + `lint` + `format:check` + `test`
 - 改插件装配或依赖 → 同步 `.mmd` 与依赖文档，跑架构测试

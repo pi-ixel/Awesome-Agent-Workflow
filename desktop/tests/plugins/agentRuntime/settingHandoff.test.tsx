@@ -163,7 +163,7 @@ it.each(["空闲", "回复中", "等待时取消", "多目录旧会话", "多目
         prepare.mockClear();
         acp.mockClear();
         const row = within(screen.getByLabelText("agent-CodeAgent · " + mode));
-        const button = row.getByRole("button", { name: /CodeAgent.*内置/ });
+        const button = row.getByRole("button", { name: /^(切换到|当前使用)/ });
         await userEvent.click(button);
         expect(probe).not.toHaveBeenCalled();
         expect(prepare).not.toHaveBeenCalled();

@@ -9,7 +9,8 @@ import { SessionMessages } from "../../src/plugins/codeagentSdk/sessions/session
 import { StrictMode, cloneElement, useEffect, useState } from "react";
 import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
-import { createStore } from "zustand";
+import { createStore, useStore } from "zustand";
+import { ApprovalModal } from "../../src/plugins/project/interactions/ui/ApprovalModal.tsx";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
 import type { SessionItem } from "../../src/plugins/project/conversation/types.ts";
 import type { QuestionDraft } from "../../src/plugins/project/interactions/types.ts";
@@ -289,8 +290,23 @@ if (params.has("model-brand-icons")) {
           ? `hw-DeepSeek-${"reasoning-long-context-preview-".repeat(10)}model-end`
           : "hw-DeEpSeEk-v4.1-flash-long-context-full-name",
       },
+      { modelId: "model-d", name: "Gemini Neon" },
+      { modelId: "model-e", name: "GPT-6.3-Astra" },
     ],
     currentModelId: "model-c",
+    ...(params.has("thought-level")
+      ? {
+          thoughtLevel: {
+            configId: "thought_level",
+            current: "high",
+            // Codex 0.179 的一个模型给出 7 档。
+            options: (params.has("many-thought-levels")
+              ? ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+              : ["low", "medium", "high", "xhigh"]
+            ).map((value) => ({ value, name: value })),
+          },
+        }
+      : {}),
   });
 }
 const statusView = createStore<SessionStatusViewState>(() => ({
@@ -467,6 +483,34 @@ function openPetQuestion() {
       },
     ],
   });
+}
+
+/** Codex 改文件审批：没有工具名，参数里有多行差异。 */
+function ApprovalFixture() {
+  const item = useStore(foreground.view.approval, (state) => state.pending[0]);
+  useEffect(() => {
+    void foreground.view.approval.getState().offerPermission({
+      sessionId: "sample",
+      toolCall: {
+        toolCallId: "item_9",
+        title: "修正拼写",
+        kind: "edit",
+        rawInput: {
+          reason: "修正拼写",
+          changes: [
+            { path: "D:\\dev\\demo\\src\\a.ts", diff: "@@ -1,2 +1,2 @@\n-const nmae = 1;\n+const name = 1;\n export {};" },
+            { path: "D:\\dev\\demo\\README.md", diff: "@@ -3 +3 @@\n-recieve\n+receive" },
+          ],
+        },
+      },
+      options: [
+        { optionId: "allow_once", name: "本次允许", kind: "allow_once" },
+        { optionId: "allow_always", name: "本会话允许", kind: "allow_always" },
+        { optionId: "reject_once", name: "拒绝", kind: "reject_once" },
+      ],
+    });
+  }, []);
+  return item?.kind === "permission" ? <ApprovalModal item={item} /> : null;
 }
 
 function PetPreview() {
@@ -784,6 +828,7 @@ createRoot(document.getElementById("root")!).render(
   <ProjectViewContext.Provider value={binding}>
     <ProjectPreferencesContext.Provider value={preferences}>
       {(params.has("model-brand-icons") || params.has("native-tasks")) && <HintTooltip />}
+      {params.has("approval") && <ApprovalFixture />}
       {NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
         <RightPanelFixture />
       ) : isPetPreview ? (

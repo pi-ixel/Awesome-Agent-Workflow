@@ -244,8 +244,43 @@ export interface HostRuntime {
 
 export type HostCommands = Pick<HostRuntime, "runCommand" | "pathExists">;
 
+/** 找本机程序用：PATH 之外还要看用户目录下的常见安装位置。宿主不提供时只查 PATH。 */
+export type HostDiscoveryCommands = HostCommands &
+  Partial<Pick<HostRuntime, "homeDir" | "listDirNames">> & {
+    readonly agentInstalls?: Pick<AgentInstallHost, "read">;
+  };
+
+export interface InstalledAgent {
+  readonly path: string;
+  readonly version: string;
+}
+
+export interface AgentInstallProgress {
+  readonly phase: "downloading" | "unpacking" | "verifying";
+  readonly downloaded: number;
+  readonly total: number | null;
+}
+
+/** 代用户从厂商官方地址安装命令行 Agent。仅桌面端提供。 */
+export interface AgentInstallHost {
+  /** 本应用装好的程序；没装返回 null。 */
+  read(agent: string): Promise<InstalledAgent | null>;
+  /** 装官方最新版；已是最新时直接返回。取消时以 `cancelled` 拒绝。 */
+  start(
+    agent: string,
+    onProgress: (progress: AgentInstallProgress) => void,
+  ): Promise<InstalledAgent>;
+  cancel(agent: string): Promise<void>;
+  remove(agent: string): Promise<void>;
+  /** 在单独的终端窗口里运行厂商的登录流程，窗口关闭后返回。 */
+  login(program: string, args: readonly string[]): Promise<void>;
+}
+
 export type HostAgentCommands = HostCommands &
-  Pick<HostRuntime, "homeDir" | "userDataDir">;
+  Pick<HostRuntime, "homeDir" | "userDataDir"> &
+  Partial<Pick<HostRuntime, "listDirNames">> & {
+    readonly agentInstalls?: AgentInstallHost;
+  };
 
 export type HostArchiveFiles = Pick<
   HostRuntime,
@@ -618,6 +653,8 @@ export interface SessionSearchRequest extends SessionTimeRange {
 export interface SessionSearchResult {
   readonly total: number;
   readonly hits: readonly SessionSearchHit[];
+  /** 外部历史太多，这次没有看全，可能漏掉会话。 */
+  readonly isIncomplete?: boolean;
 }
 
 export interface SessionSearchHit {
@@ -631,6 +668,10 @@ export interface SessionSearchHit {
   readonly totalTurns: number;
   /** Supervisor 自己的对话。 */
   readonly isSupervisor?: boolean;
+  /** 外部历史记录里解析出的上下文占用百分比（SQLite 无记录时回退使用）。 */
+  readonly contextPercent?: number;
+  /** 只在外部历史里、AAW 没登记的会话才有：来源给人看的名字（AAW 里可能没有对应的 Agent）。 */
+  readonly sourceName?: string;
   readonly snippet: string | null;
   readonly turn: number | null;
   /** 给了时间段时只算那段时间的。 */

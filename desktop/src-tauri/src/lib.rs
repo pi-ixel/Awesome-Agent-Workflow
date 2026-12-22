@@ -4,6 +4,7 @@ mod acp_process;
 #[cfg(windows)]
 mod acp_proxy;
 pub mod browser;
+mod agent_install;
 mod commands;
 mod file_clipboard;
 mod turn_changes;
@@ -19,7 +20,7 @@ mod codeagent_sdk;
 mod codeagent_history;
 mod codeagent_trace;
 mod chrys_trace;
-mod codeagent_delete;
+mod session_delete;
 mod codeagent_credit;
 mod codehub;
 mod desktop_update;
@@ -37,6 +38,7 @@ mod session_metadata;
 mod session_runtime_store;
 mod session_recovery;
 mod session_image_drafts;
+mod external_sessions;
 mod session_inspect;
 mod session_search;
 mod session_snapshots;
@@ -120,6 +122,7 @@ pub fn run() {
         .manage(visual_guide::VisualGuideHost::default())
         .manage(task_board_tools::TaskBoardToolsHost::default())
         .manage(desktop_update::Updates::new(&context.package_info().name))
+        .manage(agent_install::AgentInstalls::default())
         .manage(notification_links::NotificationRoutes::default())
         .manage(tray::TrayPreference::default())
         .manage(tray::SchedulerLease::default())
@@ -330,7 +333,7 @@ pub fn run() {
             codeagent_history::agent_history_evidence,
             codeagent_trace::codeagent_trace,
             chrys_trace::chrys_trace,
-            codeagent_delete::agent_delete_session,
+            session_delete::agent_delete_session,
             codeagent_credit::codeagent_credit_quota,
             codeagent_credit::codeagent_token_quota,
             usage_statistics::usage_initialize,
@@ -386,6 +389,11 @@ pub fn run() {
             session_snapshots::session_data_delete,
             session_snapshots::session_data_list,
             session_snapshots::session_data_remove,
+            agent_install::agent_install_read,
+            agent_install::agent_install_start,
+            agent_install::agent_install_cancel,
+            agent_install::agent_install_remove,
+            agent_install::agent_login,
             desktop_update::update_status,
             desktop_update::update_check,
             desktop_update::update_download,
