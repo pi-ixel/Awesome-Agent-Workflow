@@ -300,10 +300,10 @@ export function renderProjectTree(
         renderAddProjectForm(onClose: () => void, history: React.ReactNode) {
           return <CreateProjectFormBody
             embedded
-            service={{ listConnections: async () => [] } as unknown as AddRemoteProjectModalProps["service"]}
+            service={{ listConnections: () => Promise.resolve([]) } as unknown as AddRemoteProjectModalProps["service"]}
             onClose={onClose}
             onSave={() => false}
-            onPickLocalDirectory={async () => null}
+            onPickLocalDirectory={() => Promise.resolve(null)}
             history={history}
           />;
         },
