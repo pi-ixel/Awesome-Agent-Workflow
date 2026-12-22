@@ -1,4 +1,5 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod voice_input;
 mod acp_process;
 #[cfg(windows)]
 mod acp_proxy;
@@ -212,6 +213,7 @@ pub fn run() {
         // 工作区目录选择（@tauri-apps/plugin-dialog）
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            voice_input::voice_devices,voice_input::voice_start,voice_input::voice_control,
             file_clipboard::read_file_clipboard,
             file_clipboard::write_file_clipboard,
             ops_service::ops_service_running,
@@ -520,6 +522,7 @@ pub fn run() {
             // 进程树变成孤儿，抱着 chrys 的锁拖慢下一次启动（Job Object
             // 是它死透时的兜底，不是许可）。
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                voice_input::close(Some(window.label()));
                 if window.label() == "main" {
                     window.state::<codeagent_sdk::CodeAgentHost>().retire();
                     if let Some(diagnostics) = window.app_handle().get_webview_window("diagnostics")
@@ -571,6 +574,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             app_handle.state::<codeagent_sdk::CodeAgentHost>().retire();
+            voice_input::close(None);
             tools::shutdown_all_processes(app_handle);
         }
     });

@@ -1,0 +1,350 @@
+use regex::{Captures, Regex};
+use serde_json::{Value, json};
+use std::{
+    ffi::{CStr, c_char, c_void},
+    io::{self, BufRead},
+    time::{Duration, Instant},
+};
+type P = *const c_void;
+unsafe extern "C" {
+    fn init() -> P;
+    fn SherpaOnnxCreateOfflineStream(r: P) -> P;
+    fn SherpaOnnxAcceptWaveformOffline(s: P, rate: i32, x: *const f32, n: i32);
+    fn SherpaOnnxDecodeOfflineStream(r: P, s: P);
+    fn SherpaOnnxGetOfflineStreamResult(s: P) -> *const *const c_char;
+    fn SherpaOnnxDestroyOfflineRecognizerResult(v: *const *const c_char);
+    fn SherpaOnnxDestroyOfflineStream(s: P);
+    fn SherpaOnnxDestroyOfflineRecognizer(r: P);
+}
+struct Engine(P);
+impl Drop for Engine {
+    fn drop(&mut self) {
+        unsafe { SherpaOnnxDestroyOfflineRecognizer(self.0) }
+    }
+}
+impl Engine {
+    fn decode(&self, x: &[f32]) -> String {
+        unsafe {
+            let s = SherpaOnnxCreateOfflineStream(self.0);
+            assert!(!s.is_null());
+            SherpaOnnxAcceptWaveformOffline(s, 16000, x.as_ptr(), x.len().try_into().unwrap());
+            SherpaOnnxDecodeOfflineStream(self.0, s);
+            let result = SherpaOnnxGetOfflineStreamResult(s);
+            assert!(!result.is_null());
+            let text = CStr::from_ptr(*result).to_string_lossy().into_owned();
+            SherpaOnnxDestroyOfflineRecognizerResult(result);
+            SherpaOnnxDestroyOfflineStream(s);
+            text
+        }
+    }
+}
+fn clean(s: &str) -> String {
+    s.to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ('一'..='鿿').contains(c))
+        .collect()
+}
+fn wav(path: &str) -> Vec<f32> {
+    let b = std::fs::read(path).unwrap();
+    assert_eq!(&b[8..12], b"WAVE");
+    let mut k = 12;
+    loop {
+        let n = u32::from_le_bytes(b[k + 4..k + 8].try_into().unwrap()) as usize;
+        if &b[k..k + 4] == b"data" {
+            return b[k + 8..k + 8 + n]
+                .chunks_exact(2)
+                .map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.)
+                .collect();
+        }
+        k += 8 + n + (n % 2);
+    }
+}
+fn rx(s: &str) -> Regex {
+    Regex::new(s).unwrap()
+}
+struct Lex {
+    rules: Vec<(String, Regex, Regex, Regex)>,
+    guard: Regex,
+    lang: Regex,
+    veto: Regex,
+    tail: Regex,
+    partial: Regex,
+}
+impl Lex {
+    fn new() -> Self {
+        let terms: Vec<[String; 4]> =
+            serde_json::from_slice(&include_bytes!("../terms.json")[..]).unwrap();
+        Self {
+            rules: terms
+                .into_iter()
+                .map(|[t, a, c, v]| (t, rx(&a), rx(&format!("(?i){c}")), rx(&format!("(?i){v}"))))
+                .collect(),
+            guard: rx(
+                r"(?i)执行|运行|命令|终端输入|敲入|键入|参数|路径|原样|字面|变量名|函数名|文件名|脚本|别名|快捷键|指令|[{}$<>;:=@#%&*/\\|_\x22\x27\x60\[\]~-]|[a-z0-9]\.[a-z0-9]|(?:^|[^a-z])(?:git|npm|pnpm|cargo|curl|pip|python|node|docker|bash|cmd|powershell|cd|grep|echo|ls|rm|cat|make|go|ssh-keygen)(?:$|[^a-z])",
+            ),
+            lang: rx(
+                r"(?i)(使用|用|采用|基于|改用)\s*(rt|ret|rst|ruts|rust|rest)\s*(实现|重构|重写|开发|编写|修复|构建|语言|封装|写一个)",
+            ),
+            veto: rx(
+                "(?i)接口|协议|API|(?-i:REST)|rest.{0,6}服务|架构|风格|格式|文档|请求|实时|变量|返回值|寄存器",
+            ),
+            tail: rx("[a-zA-Z0-9]+$"),
+            partial: rx("(?i)(ACP|MCP|SSH)绘画.*$"),
+        }
+    }
+    fn correct(&self, raw: &str) -> String {
+        if self.guard.is_match(raw) {
+            return raw.into();
+        }
+        let mut s = raw.to_owned();
+        for (t, a, c, v) in &self.rules {
+            s = a
+                .replace_all(&s, |cap: &Captures| {
+                    let m = cap.get(0).unwrap();
+                    let l = &s[..m.start()];
+                    let l = &l[l.char_indices().rev().nth(8).map_or(0, |x| x.0)..];
+                    let r: String = s[m.end()..].chars().take(9).collect();
+                    if !v.is_match(&format!("{l}{}{r}", m.as_str()))
+                        && c.is_match(&format!("{l}{t}{r}"))
+                    {
+                        t.clone()
+                    } else {
+                        m.as_str().to_string()
+                    }
+                })
+                .into_owned();
+        }
+        if self.veto.is_match(&s) {
+            s
+        } else {
+            self.lang.replace_all(&s, "$1 Rust $3").into_owned()
+        }
+    }
+}
+fn corrected(lex: &Lex, raw: &str, opts: &Value) -> String {
+    if opts["correct"] == false || lex.guard.is_match(raw) || raw.is_ascii() {
+        return raw.into();
+    }
+    for rule in opts["rules"].as_array().into_iter().flatten() {
+        if let (Some(a), Some(b)) = (rule["from"].as_str(), rule["to"].as_str()) {
+            if !a.is_empty()
+                && raw.contains(a)
+                && raw.contains(rule["context"].as_str().unwrap_or(""))
+                && !rule["exclude"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty() && raw.contains(s))
+            {
+                return raw.replace(a, b);
+            }
+        }
+    }
+    lex.correct(raw)
+}
+
+#[derive(Default)]
+struct Segment {
+    audio: Vec<f32>,
+    last: usize,
+    next: usize,
+    pending: Option<String>,
+    prev: String,
+    id: u64,
+    rev: u64,
+}
+impl Segment {
+    fn push(&mut self, frame: &[f32], engine: &Engine, lex: &Lex, opt: &Value) {
+        let end = frame.is_empty();
+        if frame.iter().any(|v| v.abs() > 0.009) {
+            self.last = self.audio.len() + frame.len();
+            self.pending = None;
+            if self.next == 0 {
+                self.next = self.audio.len() + 8000
+            }
+        }
+        if self.next == 0 && self.audio.len() >= 3200 {
+            self.audio.drain(..320);
+        }
+        self.audio.extend_from_slice(frame);
+        if self.next == 0 {
+            return;
+        }
+        let n = self.audio.len();
+        let gap = n - self.last;
+        let done = end || gap >= 6400 || n >= 128000;
+        if self.pending.is_none() && (gap >= 2240 || done) {
+            let mut y = self.audio.clone();
+            if !done {
+                y.resize(self.last + 6400, 0.)
+            }
+            self.pending = Some(engine.decode(&y));
+        }
+        let raw = if done {
+            self.pending.take().unwrap()
+        } else if gap < 960 && n >= self.next {
+            self.next = n + 16000;
+            engine.decode(&self.audio)
+        } else {
+            return;
+        };
+        let mut text = corrected(lex, &raw, opt);
+        if !done {
+            text = lex
+                .tail
+                .replace(
+                    text.trim_end_matches(['。', '，', '、', '！', '？', '.', ' ']),
+                    "",
+                )
+                .into_owned();
+            text = lex.partial.replace(text.trim(), "$1").into_owned();
+            if !clean(&text).starts_with(&clean(&self.prev)) || text == self.prev {
+                return;
+            }
+            self.prev = text.clone()
+        }
+        self.rev += 1;
+        println!(
+            "{}",
+            json!({"kind":if done{"final"}else{"preview"},"text":text,"segment":self.id,"rev":self.rev,"task":opt["task"],"draft":opt["draft"]})
+        );
+        if done {
+            *self = Self {
+                id: self.id + 1,
+                rev: self.rev,
+                ..Default::default()
+            }
+        }
+    }
+}
+mod device;
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--devices") {
+        println!("{}", json!(device::devices()));
+        return;
+    }
+    let lex = Lex::new();
+    if std::env::args().nth(1).as_deref() == Some("--serve") {
+        return serve(lex);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--replay") {
+        let engine = Engine(unsafe { init() });
+        assert!(!engine.0.is_null());
+        println!("ready");
+        for file in std::env::args().skip(2) {
+            let mut seg = Segment::default();
+            let audio = wav(&file);
+            let start = Instant::now();
+            for (i, f) in audio.chunks(320).enumerate() {
+                std::thread::sleep(
+                    Duration::from_millis((i + 1) as u64 * 20).saturating_sub(start.elapsed()),
+                );
+                seg.push(f, &engine, &lex, &Value::Null);
+            }
+            seg.push(&[], &engine, &lex, &Value::Null);
+            println!("done")
+        }
+        return;
+    }
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        println!(
+            "{}",
+            json!({"text":corrected(&lex,v["text"].as_str().unwrap_or(""),&v)})
+        );
+    }
+}
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
+    mpsc,
+};
+fn serve(lex: Lex) {
+    let (tx, rx) = mpsc::channel();
+    let stop = Arc::new(AtomicU8::new(0));
+    let signal = stop.clone();
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            match v["op"].as_str() {
+                Some("stop") => signal.store(1, Ordering::Release),
+                Some("cancel") => signal.store(2, Ordering::Release),
+                Some("start") => {
+                    signal.store(0, Ordering::Release);
+                    if tx.send(v).is_err() {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        signal.store(2, Ordering::Release);
+    });
+    let mut engine = None;
+    while let Ok(opt) = rx.recv() {
+        let emit = |kind: &str, code: &str, level: f32| {
+            println!(
+                "{}",
+                json!({"kind":kind,"code":code,"level":level,"task":opt["task"],"draft":opt["draft"]})
+            )
+        };
+        let id = opt["device"].as_u64().map_or(u32::MAX, |v| v as u32);
+        let timeout = opt["silence"].as_u64().unwrap_or(60).min(86400);
+        let calibrate = opt["calibrate"] == true;
+        let gate = if calibrate || opt["noise"] == false {
+            0.
+        } else {
+            opt["gate"].as_f64().unwrap_or(0.001) as f32
+        };
+        let (frames, audio) = mpsc::sync_channel(200);
+        let flag = stop.clone();
+        let capture = std::thread::spawn(move || device::record(id, frames, &flag, timeout, gate));
+        if audio.recv().is_ok() {
+            emit("recording", "", 0.);
+            if calibrate {
+                let mut energy = 0.0f64;
+                let mut samples = 0;
+                for frame in audio.iter().take(150) {
+                    samples += frame.len();
+                    energy += frame.iter().map(|x| (*x as f64).powi(2)).sum::<f64>()
+                }
+                stop.store(1, Ordering::Release);
+                if samples >= 48000 {
+                    emit(
+                        "calibrated",
+                        "",
+                        (10. * (energy / samples as f64).max(1e-10).log10()) as f32,
+                    )
+                }
+            } else {
+                let model = engine.get_or_insert_with(|| {
+                    let p = unsafe { init() };
+                    assert!(!p.is_null());
+                    Engine(p)
+                });
+                let mut seg = Segment::default();
+                let mut last = Instant::now();
+                for f in audio {
+                    if stop.load(Ordering::Acquire) == 2 {
+                        break;
+                    }
+                    if last.elapsed().as_millis() >= 60 {
+                        emit("level", "", f.iter().fold(0f32, |m, x| m.max(x.abs())));
+                        last = Instant::now()
+                    }
+                    seg.push(&f, model, &lex, &opt);
+                }
+                if stop.load(Ordering::Acquire) != 2 {
+                    seg.push(&[], model, &lex, &opt)
+                }
+            }
+        }
+        match capture.join().unwrap_or(Err("device")) {
+            Ok(()) => emit("done", "", 0.),
+            Err(e) => emit("error", e, 0.),
+        }
+    }
+}

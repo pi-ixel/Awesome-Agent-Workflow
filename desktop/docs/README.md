@@ -15,6 +15,7 @@
 - [agentRuntime 十领域重构方案](architecture/agent-runtime-design.md)包含 ACP 与 SDK 接入、历史会话切换、测试与性能验收计划。
 - [CodeAgent SDK 需求单 002](需求单/002-CodeAgent-SDK-740.md)定义模型选择、每轮用量、MCP 与技能恢复、会话分支及候选包验收要求。
 - [CodeAgent ACP 信息流需求单 003](需求单/003-CodeAgent-ACP-781.md)定义工作组标题、任务明细、整轮统计及两种信息流模式的验收条件。
+- [Desktop 本地语音输入需求单 006](需求单/006-Desktop-本地语音输入.md)定义双版本分发、听写交互和安装版验收要求。
 
 ## 开发与维护
 

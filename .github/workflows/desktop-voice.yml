@@ -1,0 +1,38 @@
+name: Desktop voice regression
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - desktop/voice-input/**
+      - desktop/src/plugins/voiceInput/**
+      - desktop/src/plugins/host/adapters/voice.ts
+      - desktop/src/plugins/project/conversation/ui/ChatInput.tsx
+      - desktop/src/contracts/composer/**
+      - desktop/src/contracts/voiceInput/**
+      - desktop/src-tauri/src/voice_input.rs
+      - desktop/src-tauri/tauri.full-offline.conf.json
+      - desktop/scripts/build-voice-edition.ps1
+      - desktop/scripts/test-package-contents.ps1
+      - .github/workflows/desktop-voice.yml
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: desktop/voice-input/target/model-cache
+          key: sensevoice-C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51
+      - name: Check native protocol and replay synthetic speech
+        run: |
+          ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+          cargo test --release --locked --manifest-path voice-input/Cargo.toml -- --include-ignored --skip calibration_without_model
+          if ($LASTEXITCODE) { throw "Native speech tests failed" }
+          python voice-input/tests/measure.py voice-input/dist/aaw-voice.exe $env:VOICE_FIXTURES

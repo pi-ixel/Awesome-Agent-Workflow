@@ -674,10 +674,17 @@ jobs:
         if: env.CACHE_ONLY != 'true'
         run: node scripts/test-update-command-ipc.mjs
 
+      - name: Cache verified speech resources
+        if: env.CACHE_ONLY != 'true' && vars.AAW_FULL_OFFLINE == 'true'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: desktop/voice-input/target/model-cache
+          key: sensevoice-C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51
       - name: Stage downloads and SHA256 checksums
         id: package
         if: env.CACHE_ONLY != 'true'
         env:
+          AAW_FULL_OFFLINE: ${{ vars.AAW_FULL_OFFLINE }}
           DESKTOP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           $output = Join-Path $PWD 'artifacts'
@@ -697,6 +704,13 @@ jobs:
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation", "$portable/agent-browser" -DestinationPath "$output/$stem-portable.zip"
           ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Portable "$output/$stem-portable.zip" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
+          if ($env:AAW_FULL_OFFLINE -eq 'true') {
+            ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+            ./scripts/build-voice-edition.ps1 -Edition full-offline -Output "$env:RUNNER_TEMP/voice-package" -Model $env:VOICE_MODEL -Sherpa $env:SHERPA_ROOT -Prepared
+            $full = "$stem-full-offline"
+            Copy-Item "$env:RUNNER_TEMP/voice-package/$full-setup.exe","$env:RUNNER_TEMP/voice-package/$full-portable.zip" $output
+            ./scripts/test-package-contents.ps1 -FullOffline -Installer "$output/$full-setup.exe" -Portable "$output/$full-portable.zip" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
+          }
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
@@ -835,6 +849,11 @@ jobs:
           notes="desktop/release-notes/$DESKTOP_VERSION.md"
           "$RUNNER_TEMP/desktop-signing/bin/python" desktop/scripts/sign-update.py \
             --version "$DESKTOP_VERSION" --directory artifacts --notes-file "$notes"
+          if [[ -f "artifacts/AAW-Desktop-$DESKTOP_VERSION-windows-x64-full-offline-setup.exe" ]]; then
+            "$RUNNER_TEMP/desktop-signing/bin/python" desktop/scripts/sign-update.py \
+              --full-offline --version "$DESKTOP_VERSION" --directory artifacts --notes-file "$notes"
+            (cd artifacts && sha256sum -- desktop-update-full-offline.json >> SHA256SUMS)
+          fi
           cp "$notes" artifacts/RELEASE_NOTES.md
           cd artifacts
           sha256sum -- desktop-update.json RELEASE_NOTES.md >> SHA256SUMS

@@ -36,6 +36,7 @@ const plugins = [
   "taskBoard",
   "experiments",
   "supervisor",
+  "voiceInput",
   "visual",
 ] as const;
 const uiOwners = [
@@ -650,6 +651,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       await installDesktopWorkbench(context);
       for (const name of plugins.filter(
         (item) =>
+          (item !== "voiceInput" || !!context.host.voice) &&
           item !== "scheduledTasks" &&
           item !== "taskBoard" &&
           item !== "experiments" &&
@@ -1132,11 +1134,13 @@ it("keeps public models and shared utilities independent of plugin implementatio
     "acp",
     "agent",
     "browser",
+    "composer",
     "marketplace",
     "mcp",
     "optimization",
     "trace",
     "turnChanges",
+    "voiceInput",
   ]);
   expect(readdirSync(resolve("src/shared"))).not.toContain("diagnosticEvents");
   const forbidden = {

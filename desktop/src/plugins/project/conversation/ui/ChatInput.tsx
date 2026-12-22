@@ -1,3 +1,4 @@
+import { ComposerAction, type ComposerPreview } from "../../../../contracts/composer/action.ts";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
@@ -270,6 +271,18 @@ export function ChatInput({
   onCancel,
 }: ChatInputProps) {
   const isSingleLine = compact && hideDetails;
+  const [locked, setLocked] = useState(false);
+  const [preview, setPreview] = useState<ComposerPreview | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const followPreview = useRef(true);
+  useLayoutEffect(() => {
+    const view = previewRef.current;
+    if (!view) { followPreview.current = true; return; }
+    if (followPreview.current) {
+      const cursor = view.querySelector("span");
+      if (cursor) view.scrollTop = cursor.offsetTop + cursor.offsetHeight - view.clientHeight;
+    }
+  }, [preview]);
   const [draft, setDraft] = useState("");
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const supportsSteer =
@@ -390,6 +403,8 @@ export function ChatInput({
       ? null
       : draftScopeKey(activePath, activeSessionId, agentKey);
   const imageScope = draftKey ?? "unbound";
+  const draftTarget = useMemo(() => ({key:draftKey, prefix:""}), [draftKey]);
+  const previousTarget = useRef(draftTarget);
   const draftKeyRef = useRef<string | null>(null);
   const agentInteraction = steerAgentId
     ? interactionByAgent[steerAgentId]
@@ -698,6 +713,8 @@ export function ChatInput({
 
   // 草稿 scope 切换（工作区 × 会话变化）：旧 scope 先落盘，新 scope 载入存稿
   useEffect(() => {
+    const formerTarget = previousTarget.current;
+    previousTarget.current = draftTarget;
     const previousKey = draftKeyRef.current;
     draftKeyRef.current = draftKey;
     // 发送对象属于这一份草稿：换了会话就不带过去；新会话刚建好（草稿从「新会话」
@@ -716,7 +733,10 @@ export function ChatInput({
       previousKey !== null &&
       annotationDrafts?.consumeMigration(previousKey, draftKey)
     ) {
-      const nextText = [readDraft(draftKey), draftTextRef.current]
+      formerTarget.key = draftKey;
+      const existing = readDraft(draftKey);
+      formerTarget.prefix = existing ? existing + (draftTextRef.current ? "\n\n" : "") : "";
+      const nextText = [existing, draftTextRef.current]
         .filter(Boolean)
         .join("\n\n");
       writeDraft(draftKey, nextText);
@@ -731,7 +751,7 @@ export function ChatInput({
     if (draftKey.endsWith("/__new__"))
       annotationDrafts?.consumeMigration(draftKey, "");
     historyIndexRef.current = null;
-  }, [draftKey, activePath, activeSessionId, agentKey, annotationDrafts]);
+  }, [draftKey, activePath, activeSessionId, agentKey, annotationDrafts, draftTarget]);
 
   useEffect(() => {
     if (!annotationDrafts || !imageStorage || !imagesLoaded || !draftKey)
@@ -759,7 +779,7 @@ export function ChatInput({
   useEffect(() => {
     return composer?.subscribePrefill((text, attachments, options) => {
       // 被别的页面盖住（隐藏）的输入框不接，归正在显示的那个
-      if (textareaRef.current?.closest("[hidden]")) return false;
+      if (textareaRef.current?.readOnly || textareaRef.current?.closest("[hidden]")) return false;
       const attachmentScope = draftKeyRef.current ?? "unbound";
       const target = options?.target
         ? extensionEntriesRef.current?.find((entry) => entry.id === options.target && entry.submit)
@@ -1165,7 +1185,7 @@ export function ChatInput({
   };
 
   const submit = (): void => {
-    if (steerDisabled) return;
+    if (locked || steerDisabled) return;
     if (sendTarget) {
       submitToTarget(sendTarget);
       return;
@@ -1617,9 +1637,10 @@ export function ChatInput({
       ) : null}
       <div
         ref={cardRef}
-        data-workspace-file-drop={!disabled && imagesLoaded ? "" : undefined}
+        data-workspace-file-drop={!locked && !disabled && imagesLoaded ? "" : undefined}
         data-file-drag-over={isFileDragOver && !disabled ? "" : undefined}
         onPaste={(event) => {
+          if (locked) {event.preventDefault();return;}
           if (disabled) return;
           const files = Array.from(event.clipboardData.files);
           const text = event.clipboardData.getData?.("text/plain") ?? "";
@@ -1674,6 +1695,7 @@ export function ChatInput({
             setIsFileDragOver(false);
         }}
         onDrop={(event) => {
+          if (locked) {event.preventDefault();return;}
           setIsFileDragOver(false);
           if (disabled) return;
           const files = Array.from(event.dataTransfer.files);
@@ -1692,6 +1714,7 @@ export function ChatInput({
       >
         {header}
         {queue}
+        <div className="contents" inert={locked}>
         {fileReferences.length > 0 && (
           <div
             data-file-references=""
@@ -1830,6 +1853,7 @@ export function ChatInput({
               "当前 Agent 不支持图片，请移除图片或切换到支持图片的 Agent"}
           </p>
         )}
+        </div>
         {/* 左侧内距对齐审批按钮的盾牌描边，包含按钮内距和 SVG 留白。 */}
         <div
           data-composer-core=""
@@ -1844,16 +1868,26 @@ export function ChatInput({
             railRef={skillRailRef}
             target={sendTarget}
           />}
+          {locked && preview && (
+            <div data-composer-preview="" ref={previewRef}
+              className={composerFieldClass + " relative min-h-10 max-h-60 w-full overflow-y-auto whitespace-pre-wrap wrap-anywhere leading-[var(--composer-line-height)]"}
+              style={hasSkillReferences && skillRailWidth > 0 ? {textIndent: "calc("+skillRailWidth+"px + var(--spacing) * 2)"} : undefined}
+              onScroll={({currentTarget:v})=>{followPreview.current=v.scrollHeight-v.scrollTop-v.clientHeight<24;}}
+            >{preview.before}<span className="text-ink-mute">{preview.temporary}</span>{preview.after}</div>
+          )}
           <textarea
             ref={textareaRef}
+            hidden={locked && !!preview}
             value={draftText}
+            readOnly={locked}
             onChange={(event) => {
+              if (locked) return;
               handleChange(
                 event.target.value,
                 event.target.selectionStart ?? 0,
               );
             }}
-            onKeyDown={handleKeyDown}
+            onKeyDown={locked ? undefined : handleKeyDown}
             onScroll={(event) => {
               if (skillRailRef.current) {
                 skillRailRef.current.style.visibility =
@@ -1925,11 +1959,42 @@ export function ChatInput({
             })}
           />
           <span aria-hidden={true} className="flex-1" />
-          <InputStatusRight />
+          {!locked && <InputStatusRight />}
           </>}
           {/* 按钮形态（评审确认）：运行中「有草稿=发送（入队），无草稿=停止」；
               空闲时恒为发送。Esc 仍可全局停止（SessionView）。 */}
-          {running && !hasContent ? (
+          {!compact && ComposerAction && (
+            <ComposerAction key={imageScope} field={{
+              get input(){return textareaRef.current},
+              draft:imageScope, project:activePath??undefined, text:draftText, disabled:!!disabled,
+              lock:setLocked, preview:setPreview,
+              checkpoint:(value)=> {
+                const next=writeFileReferenceDraft(withSkillReferences(value,skillReferences),fileReferences);
+                draftTextRef.current=next;
+                setDraft(next);
+              },
+              background:(value,expected)=>{
+                const target=draftTarget.key;
+                if (!target) return;
+                const serialize=(text:string)=>writeFileReferenceDraft(withSkillReferences(text,skillReferences),fileReferences);
+                const prior=draftTarget.prefix+serialize(expected);
+                if(readDraft(target)!==prior) return;
+                const next=(draftTarget.prefix && !prior.endsWith("\n\n") && !expected ? draftTarget.prefix+"\n\n" : draftTarget.prefix)+serialize(value);
+                if(draftKeyRef.current===target){
+                  if(draftTextRef.current!==prior)return;
+                  setDraft(next);
+                }
+                writeDraft(target,next);
+              },
+              commit:(value,caret)=>{
+                setDraft(writeFileReferenceDraft(withSkillReferences(value,skillReferences),fileReferences));
+                requestAnimationFrame(()=>{if(draftKeyRef.current===draftKey && textareaRef.current?.value===value && !textareaRef.current.readOnly){
+                  textareaRef.current?.focus();textareaRef.current?.setSelectionRange(caret,caret)
+                }})
+              }
+            }}/>
+          )}
+          {locked ? null : running && !hasContent ? (
             /* 停止：ZCode variant=secondary 次级钮（raised 即 zai secondary
                #363636 同档），非圆形危险钮；Esc 提示挂在自绘 tooltip 上 */
             <ComposerActionHint

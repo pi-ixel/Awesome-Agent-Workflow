@@ -14,6 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const REPO: &str = "https://github.com/pi-ixel/Awesome-Agent-Workflow";
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
+const EDITION: &str = if cfg!(feature = "full-offline") { "-full-offline" } else { "" };
 const MAX_METADATA: usize = 96 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -159,7 +160,7 @@ fn verify(envelope: &Envelope, key: &str) -> Result<Manifest, String> {
         || data.schema != 1
         || data.platform != "windows-x86_64"
         || data.kind != "nsis"
-        || data.file_name != format!("AAW-Desktop-{}-windows-x64-setup.exe", data.version)
+        || data.file_name != format!("AAW-Desktop-{}-windows-x64{EDITION}-setup.exe", data.version)
         || data.size == 0
         || data.size > MAX_PACKAGE
         || data.sha256.len() != 64
@@ -307,10 +308,10 @@ async fn github(http: &reqwest::Client) -> Result<Option<(Envelope, String)>, St
             continue;
         }
         if let (Some(manifest_id), Some(installer_id)) = (
-            release_asset_id(&release, "desktop-update.json"),
+            release_asset_id(&release, &format!("desktop-update{EDITION}.json")),
             release_asset_id(
                 &release,
-                &format!("AAW-Desktop-{version}-windows-x64-setup.exe"),
+                &format!("AAW-Desktop-{version}-windows-x64{EDITION}-setup.exe"),
             ),
         ) {
             candidates.push((version, manifest_id, installer_id));
@@ -1131,10 +1132,10 @@ mod tests {
     #[test]
     fn github_assets_use_numeric_ids_on_the_official_api() {
         let release = serde_json::json!({"assets":[
-            {"name":"desktop-update.json","id":123,"url":"https://untrusted.invalid"},
+            {"name":format!("desktop-update{EDITION}.json"),"id":123,"url":"https://untrusted.invalid"},
             {"name":"bad.exe","id":"not-a-number"}
         ]});
-        assert_eq!(release_asset_id(&release, "desktop-update.json"), Some(123));
+        assert_eq!(release_asset_id(&release, &format!("desktop-update{EDITION}.json")), Some(123));
         assert_eq!(release_asset_id(&release, "missing.exe"), None);
         assert_eq!(release_asset_id(&release, "bad.exe"), None);
         assert_eq!(
@@ -1287,7 +1288,7 @@ mod tests {
     fn signed() -> (Envelope, String) {
         let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
         let payload = serde_json::json!({"schema":1,"version":"0.2.0","platform":"windows-x86_64",
-            "kind":"nsis","file_name":"AAW-Desktop-0.2.0-windows-x64-setup.exe","size":3,
+            "kind":"nsis","file_name":format!("AAW-Desktop-0.2.0-windows-x64{EDITION}-setup.exe"),"size":3,
             "sha256":format!("{:x}",Sha256::digest(b"abc")),"notes":"hello"});
         let bytes = serde_json::to_vec(&payload).unwrap();
         (

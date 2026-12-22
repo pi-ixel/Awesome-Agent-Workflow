@@ -1,10 +1,10 @@
 # Desktop 完整插件依赖图
 
-生产目录包含 30 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现。
+生产目录包含 31 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现。
 
 - 箭头指向被依赖或被注册的服务，不表示启动顺序或事件流向。
 - 实线表示必需服务依赖。虚线标签区分启动注入、可选业务接入、UI 注册、界面调用、界面订阅、安装退出调用、关闭参与者注册和导航检查注册。
-- 全图共 **151 条唯一关系**，包括 84 条必需服务依赖，以及 67 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
+- 全图共 **154 条唯一关系**，包括 87 条必需服务依赖，以及 67 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
 - 同一对插件间的不同关系保留为独立边，例如 updates → workbench 的 UI 注册和安装退出调用。
 - UI 和关闭参与者由子模块/装配层注册，不将其变为业务核心的强制依赖。documents → project 的关闭注册与 project → documents 的可选上下文接入，不代表核心服务循环注入。
 - 公共基础依赖逐条绘制，不合并节点、不省略公共连线。通过中间插件形成的间接依赖不新增为直接边。
@@ -42,12 +42,16 @@ flowchart TB
     taskBoard["taskBoard<br/>任务看板"]
     experiments["experiments<br/>实验性功能"]
     supervisor["supervisor<br/>Supervisor"]
+    voiceInput["voiceInput<br/>本地听写"]
     visual["visual<br/>讲解图"]
   end
   rust["Rust / Tauri<br/>非插件"]
 
   %% 必需服务依赖，每条直接依赖单独列出
   host --> rust
+  voiceInput --> host
+  voiceInput --> workbench
+  voiceInput --> project
   scheduledTasks --> host
   scheduledTasks --> project
   scheduledTasks --> agents
@@ -211,7 +215,7 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,visual product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual product
   class rust external
 ```
 
@@ -248,6 +252,7 @@ flowchart TB
 | experiments    | host、workbench                                                                                                                                                                  | —                                                                                                                        | —                                                                       | —                                                                                      |
 | supervisor     | host、project、agents、workbench、taskBoard、scheduledTasks                                                                                                                      | workflow（可用的工作流、启动运行和运行状态）、projectViews（主会话视图）                                                 | —                                                                       | —                                                                                      |
 | browser        | host                                                                                                                                                                             | —                                                                                                                        | workbench、project、account（浏览器面板、设置、全局清理后退出账号）     | —                                                                                      |
+| voiceInput | host、workbench、project | — | 输入栏与设置 | — |
 | visual         | —                                                                                                                                                                                | host（可视化演示 MCP 端点）                                                                                              | workbench（Markdown 代码块渲染器：```visual 讲解图）                    | project（登记会话附加工具：可视化演示 MCP）                                            |
 
 配置注册、诊断记录等能力已包含在对应必需依赖中，不重复计边。待后续明确的其他关闭参与者不凭空补入本图。

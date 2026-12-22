@@ -4,6 +4,8 @@
 
 状态：本轮 Cordis 迁移已验收。公开接口见各插件的 `service.ts`，验证依据见[项目移除与服务验收](../history/cordis-plugin-migration.md#项目移除与服务验收)。
 
+完整离线版按构建标志装配 voiceInput，详见[本地语音输入需求单 006](../需求单/006-Desktop-本地语音输入.md)。
+
 保留现有 Cordis、连接池、工厂和运行时重构成果，按职责逐步归位，不因插件改名重写已有机制。本文定义目标边界；[现有 ACP 运行时设计](../history/acp-runtime-design.md)用于核对当前实现和迁移进度。
 
 ## 1. 架构原则
@@ -27,7 +29,7 @@ project、optimization → agentRuntime ← acpRuntime → acpConnection → hos
 
 ## 2. 插件与目录
 
-生产目录包含 30 个插件。
+生产目录包含 31 个插件。
 
 ```text
 src/
@@ -65,6 +67,7 @@ src/
     taskBoard/
     experiments/
     supervisor/
+    voiceInput/
     visual/
     workbench/
   shared/                     # 通用工具、展示组件、无状态日志接口
@@ -154,6 +157,7 @@ Project 的 `ProjectFactory` 和 `ProjectContext` 管理项目归属、历史目
 | **git**       | 仓库发现、状态查询、差异、统计、审阅上下文、缓存失效                                            | `git`：查询仓库/变更/差异、生成审阅上下文、订阅失效                                                 | host、configuration、diagnostics；UI 使用 agents、agentRuntime 执行独立建议；仓库路径作为入参                                         | 查询缓存、刷新任务、仓库订阅与面板选择；不拥有文件内容或会话消息                                                | Git 面板、差异视图、审阅操作                                      | 取消查询与相关进程，停止监听和刷新，清理缓存及 UI 注册                         |
 | **terminal**  | PTY 会话、输出缓冲、输入、尺寸、标签、链接处理                                                  | `terminal`：创建/关闭终端、写入、调整尺寸、订阅输出                                                 | host、configuration、diagnostics；工作目录作为入参                                         | 每个实例的标签、连接错误、PTY 句柄、路由和输出缓冲                                                              | Dock、顶栏与新标签页终端入口、项目关闭及窗口退出                  | 撤销 Dock，清除旧标签和错误，解除原生监听，等待迟到启动并回收 PTY              |
 | **workflow**  | 引擎客户端、节点会话宿主、问题池中继、画布快照、工作流健康检查                                  | `workflow`：工作流库、运行控制、干预、运行列表与画布快照                                            | host、project、agents、configuration、diagnostics                              | 运行列表、画布快照、会话与运行的关联；节点会话及其历史由 Project 呈现和管理                                     | 工作流面板、入口、侧栏会话分组、工作区健康检查                    | 结束引擎客户端与宿主装配，解除广播、健康检查和退出参与注册                     |
+| **voiceInput** | 完整离线版本地听写 | voiceInput | host、workbench、project | 本机偏好与词典 | 输入栏动作与设置 | 停止采集并回收进程 |
 | **visual**    | 讲解图分流（Shadow DOM 内联 / 沙箱 iframe）、v-* 设计套件、高度缓存 | `visual`：接管的围栏语言 | 无必需依赖；可选 host、project；UI 部分依赖 workbench | 解析与高度缓存（仅内存） | 向 workbench 的 `markdownCodeRenderers` 登记 ```visual 渲染器；向 project 登记会话附加工具，随会话下发可视化演示 MCP（只返回写法） | 撤销渲染器与会话附加工具登记；已注册的 v-* 自定义元素随窗口存续。详见 [讲解图插件](../../src/plugins/visual/docs/visual-explain.md) |
 
 > 2026-11-11（ADR 024 批次一）：workflow 插件由「AAW CLI 状态查询」重写为

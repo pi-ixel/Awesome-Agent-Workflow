@@ -1,0 +1,390 @@
+// @vitest-environment jsdom
+import { it, expect, vi } from "vitest";
+import { render, fireEvent, act } from "@testing-library/react";
+import { Dictation } from "../../../src/plugins/voiceInput/ui/Dictation.tsx";
+it("inserts only final text at selection and ignores stale callbacks", () => {
+  let deliver = (e: unknown) => {
+    void e;
+  };
+  const commit = vi.fn();
+  const input = document.createElement("textarea");
+  input.value = "甲乙丙";
+  input.setSelectionRange(1, 2);
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn((_: unknown, receive: typeof deliver) => {
+      deliver = receive;
+      return Promise.resolve();
+    }),
+  };
+  const app = render(
+    <Dictation
+      host={host}
+      field={{
+        input,
+        draft: "a",
+        text: input.value,
+        commit,
+        lock: vi.fn(),
+        disabled: false,
+      }}
+    />,
+  );
+  fireEvent.click(app.getByRole("button", { name: "语音输入" }));
+  const options = host.start.mock.calls[0]![0] as { task: string };
+  act(() => {
+    deliver({ ...options, draft: "b", rev: 1, kind: "final", text: "错" });
+    deliver({ ...options, rev: 2, kind: "preview", text: "临时" });
+  });
+  expect(commit).not.toHaveBeenCalled();
+  act(() => {
+    deliver({ ...options, rev: 3, kind: "final", text: "正确" });
+    deliver({ ...options, rev: 3, kind: "final", text: "正确" });
+    deliver({ ...options, kind: "done" });
+  });
+  expect(commit).toHaveBeenCalledExactlyOnceWith("甲正确丙", 3);
+});
+it("Escape cancels and Enter only stops recording", () => {
+  const input = document.createElement("textarea");
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn(async () => {}),
+  };
+  const app = render(
+    <Dictation
+      host={host}
+      field={{
+        input,
+        draft: "test",
+        text: "",
+        commit: vi.fn(),
+        lock: vi.fn(),
+        disabled: false,
+      }}
+    />,
+  );
+  fireEvent.click(app.getByRole("button", { name: "语音输入" }));
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(host.control).toHaveBeenCalledWith("cancel", expect.any(String));
+  fireEvent.click(app.getByRole("button", { name: "语音输入" }));
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(host.control).toHaveBeenLastCalledWith("stop", expect.any(String));
+});
+it("disabling dictation removes the microphone and keeps settings available", async () => {
+  const { Settings } =
+    await import("../../../src/plugins/voiceInput/ui/Settings.tsx");
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn(async () => {}),
+  };
+  const app = render(
+    <>
+      <Settings host={host} />
+      <Dictation
+        host={host}
+        field={{
+          input: null,
+          draft: "test",
+          text: "",
+          commit: vi.fn(),
+          lock: vi.fn(),
+          disabled: false,
+        }}
+      />
+    </>,
+  );
+  const hint = () =>
+    app.getByRole("button", { name: "语音输入" }).getAttribute("data-hint");
+  expect(hint()).toBe("语音输入（Ctrl+Shift+D）");
+  const shortcut = app.getByLabelText("快捷键");
+  expect(app.getAllByRole("switch")).toHaveLength(3);
+  expect(app.getByRole("button", { name: "测量底噪" })).toBeTruthy();
+  expect(app.queryByText("恢复默认")).toBeNull();
+  expect(shortcut.querySelectorAll("kbd")).toHaveLength(3);
+  fireEvent.keyDown(shortcut, { key: "k", altKey: true });
+  expect(hint()).toBe("语音输入（Alt+K）");
+  fireEvent.keyDown(shortcut, { key: "Backspace" });
+  expect(hint()).toBe("语音输入");
+  fireEvent.keyDown(shortcut, { key: "d", ctrlKey: true, shiftKey: true });
+  fireEvent.contextMenu(app.getByRole("button", { name: "语音输入" }));
+  const system = await app.findByRole("menuitemradio", { name: "跟随系统" });
+  expect(system.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(system);
+  fireEvent.click(app.getByLabelText("启用语音输入"));
+  expect(app.queryByRole("button", { name: "语音输入" })).toBeNull();
+  fireEvent.click(app.getByLabelText("启用语音输入"));
+  expect(app.getByRole("button", { name: "语音输入" })).toBeTruthy();
+});
+it("starts capture on pointer down and stops at the 300 ms threshold", () => {
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn(async () => {}),
+  };
+  const app = render(
+    <Dictation
+      host={host}
+      field={{
+        input: document.createElement("textarea"),
+        draft: "test",
+        text: "",
+        commit: vi.fn(),
+        lock: vi.fn(),
+        disabled: false,
+      }}
+    />,
+  );
+  const now = vi.spyOn(performance, "now").mockReturnValue(20);
+  try {
+    fireEvent.pointerDown(app.getByRole("button", { name: "语音输入" }), {
+      button: 0,
+    });
+    expect(host.start).toHaveBeenCalledOnce();
+    now.mockReturnValue(320);
+    fireEvent.pointerUp(window, { button: 0 });
+    expect(host.control).toHaveBeenCalledWith("stop", expect.any(String));
+  } finally {
+    now.mockRestore();
+  }
+});
+it("keeps project entries separate from global entries", async () => {
+  const { Settings } =
+    await import("../../../src/plugins/voiceInput/ui/Settings.tsx");
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn(async () => {}),
+  };
+  const app = render(<Settings host={host} project="demo" />);
+  fireEvent.click(app.getByText("管理词典"));
+  fireEvent.click(app.getByText("当前项目"));
+  fireEvent.click(app.getByText("新增词条"));
+  fireEvent.change(app.getByLabelText("标准术语"), {
+    target: { value: "WebView2" },
+  });
+  fireEvent.change(app.getByLabelText("易混词"), {
+    target: { value: "网页二" },
+  });
+  fireEvent.click(app.getByText("保存"));
+  expect(app.getByText(/WebView2/)).toBeTruthy();
+  fireEvent.click(app.getByText("全局"));
+  expect(app.queryByText(/WebView2/)).toBeNull();
+});
+it("releases a resident idle engine when dictation is disabled", async () => {
+  const { Settings } =
+    await import("../../../src/plugins/voiceInput/ui/Settings.tsx");
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn(async () => {}),
+  };
+  const app = render(<Settings host={host} />);
+  fireEvent.click(app.getByLabelText("启用语音输入"));
+  expect(host.control).toHaveBeenCalledWith("shutdown", "");
+  fireEvent.click(app.getByLabelText("启用语音输入"));
+});
+it("finishes into the original draft when its input unmounts", () => {
+  let deliver: (v: unknown) => void = () => {};
+  const background = vi.fn();
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn((_: unknown, f: typeof deliver) => {
+      deliver = f;
+      return Promise.resolve();
+    }),
+  };
+  const app = render(
+    <Dictation
+      host={host}
+      field={{
+        input: document.createElement("textarea"),
+        draft: "old",
+        text: "",
+        commit: vi.fn(),
+        background,
+        lock: vi.fn(),
+        disabled: false,
+      }}
+    />,
+  );
+  fireEvent.click(app.getByRole("button", { name: "语音输入" }));
+  const opt = host.start.mock.calls[0]![0] as { task: string };
+  app.unmount();
+  expect(host.control).toHaveBeenCalledWith("stop", opt.task);
+  deliver({ ...opt, rev: 1, kind: "final", text: "原会话" });
+  deliver({ ...opt, kind: "done" });
+  expect(background).toHaveBeenCalledExactlyOnceWith("原会话", "");
+});
+it("retries an interrupted engine once, warns about missing speech and keeps finals", () => {
+  const callbacks: ((event: unknown) => void)[] = [];
+  const commit = vi.fn();
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn((_: unknown, f: (v: unknown) => void) => {
+      callbacks.push(f);
+      return Promise.resolve();
+    }),
+  };
+  const app = render(
+    <Dictation
+      host={host}
+      field={{
+        input: document.createElement("textarea"),
+        draft: "old",
+        text: "",
+        commit,
+        lock: vi.fn(),
+        disabled: false,
+      }}
+    />,
+  );
+  fireEvent.click(app.getByRole("button", { name: "语音输入" }));
+  const event = (i: number, kind: string) =>
+    callbacks[i]!({
+      ...(host.start.mock.calls[i]![0] as object),
+      kind,
+      rev: 1,
+      text: "已定稿",
+      code: "crash",
+    });
+  act(() => {
+    event(0, "recording");
+    event(0, "final");
+    event(0, "error");
+  });
+  expect(host.start).toHaveBeenCalledTimes(2);
+  act(() => {
+    event(0, "final");
+    event(1, "error");
+  });
+  expect(host.start).toHaveBeenCalledTimes(2);
+  expect(commit).toHaveBeenCalledExactlyOnceWith("已定稿", 3);
+  expect(app.getByText(/可能丢失/)).toBeTruthy();
+});
+it("does not trigger dictation during shortcut editing or composition", () => {
+  const host = {
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn(async () => {}),
+  };
+  const app = render(
+    <>
+      <input aria-label="快捷键" />
+      <Dictation
+        host={host}
+        field={{
+          input: document.createElement("textarea"),
+          draft: "old",
+          text: "",
+          commit: vi.fn(),
+          lock: vi.fn(),
+          disabled: false,
+        }}
+      />
+    </>,
+  );
+  fireEvent.keyDown(app.getByLabelText("快捷键"), {
+    ctrlKey: true,
+    shiftKey: true,
+    key: "D",
+  });
+  fireEvent.keyDown(window, {
+    ctrlKey: true,
+    shiftKey: true,
+    key: "D",
+    isComposing: true,
+  });
+  expect(host.start).not.toHaveBeenCalled();
+});
+it("keeps preparation separate, rejects reordered segments, and suppresses held Enter after done", () => {
+  vi.useFakeTimers();
+  try {
+    let receive: (event: unknown) => void = () => {};
+    const input = document.createElement("textarea");
+    const preview = vi.fn(),
+      checkpoint = vi.fn(),
+      commit = vi.fn();
+    const host = {
+      devices: () => Promise.resolve([]),
+      start: vi.fn((_: unknown, cb: typeof receive) => {
+        receive = cb;
+        return Promise.resolve();
+      }),
+      control: vi.fn(async () => {}),
+    };
+    const app = render(
+      <Dictation
+        host={host}
+        field={{
+          input,
+          draft: "a",
+          text: "",
+          preview,
+          checkpoint,
+          commit,
+          lock: vi.fn(),
+          disabled: false,
+        }}
+      />,
+    );
+    fireEvent.click(app.getByLabelText("语音输入"));
+    expect(app.queryByLabelText("确认听写")).toBeNull();
+    const options = host.start.mock.calls[0]![0] as object;
+    const emit = (e: object) => act(() => receive({ ...options, ...e }));
+    emit({ kind: "recording" });
+    expect(app.getByText("00:00")).toBeTruthy();
+    emit({ kind: "final", rev: 1, segment: 1, text: "乱序" });
+    emit({ kind: "final", rev: 2, segment: 0, text: "甲" });
+    emit({ kind: "final", rev: 3, segment: 0, text: "重复" });
+    emit({ kind: "preview", rev: 4, segment: 1, text: "乙" });
+    expect(checkpoint).toHaveBeenCalledExactlyOnceWith("甲");
+    expect(preview).toHaveBeenLastCalledWith({
+      before: "甲",
+      temporary: "乙",
+      after: "",
+    });
+    fireEvent.keyDown(window, { key: "Enter" });
+    act(() => {
+      vi.advanceTimersByTime(999);
+    });
+    expect(app.queryByText("正在整理最后一段…")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(app.getByText("正在整理最后一段…")).toBeTruthy();
+    emit({ kind: "final", rev: 5, segment: 1, text: "丙" });
+    emit({ kind: "done" });
+    expect(commit).toHaveBeenCalledExactlyOnceWith("甲丙", 2);
+    expect(fireEvent.keyDown(window, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    fireEvent.keyUp(window, { key: "Enter" });
+    expect(fireEvent.keyDown(window, { key: "Enter" })).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("protects editing shortcuts and microphone choices during recording", async () => {
+  const { Settings } =
+    await import("../../../src/plugins/voiceInput/ui/Settings.tsx");
+  const host = {
+    devices: () => Promise.resolve([{ id: 5, name: "外接麦克风" }]),
+    start: vi.fn(async () => {}),
+    control: vi.fn(() => Promise.reject(Error("occupied"))),
+  };
+  const app = render(<Settings host={host} />);
+  const keys = app.getByLabelText("快捷键");
+  const old = keys.textContent;
+  fireEvent.keyDown(keys, { ctrlKey: true, key: "v" });
+  expect(keys.textContent).toBe(old);
+  expect(app.getByText(/与现有快捷键冲突/)).toBeTruthy();
+  fireEvent.click(app.getByLabelText("麦克风"));
+  fireEvent.click(await app.findByText("外接麦克风"));
+  expect(await app.findByText(/请先结束听写/)).toBeTruthy();
+  expect(app.getByText("跟随系统")).toBeTruthy();
+});

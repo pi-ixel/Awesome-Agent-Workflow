@@ -29,12 +29,16 @@ flowchart TB
     taskBoard["taskBoard<br/>任务看板"]
     experiments["experiments<br/>实验性功能"]
     supervisor["supervisor<br/>Supervisor"]
+    voiceInput["voiceInput<br/>本地听写"]
     visual["visual<br/>讲解图"]
   end
   rust["Rust / Tauri<br/>非插件"]
 
   %% 必需服务依赖，每条直接依赖单独列出
   host --> rust
+  voiceInput --> host
+  voiceInput --> workbench
+  voiceInput --> project
   scheduledTasks --> host
   scheduledTasks --> project
   scheduledTasks --> agents
@@ -198,5 +202,5 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,visual product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual product
   class rust external

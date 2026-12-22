@@ -1082,3 +1082,4 @@ export function StethoscopeIcon(props: IconProps) {
     </Svg>
   );
 }
+export function MicIcon(props:IconProps){return <Svg {...props}><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/></Svg>}
