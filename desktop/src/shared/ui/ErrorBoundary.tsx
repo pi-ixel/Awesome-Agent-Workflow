@@ -1,3 +1,4 @@
+import { CopyButton } from "./CopyButton.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 import { ActionButton } from "./controls.tsx";
 /**
@@ -29,6 +30,7 @@ function StackDetails({ error }: { readonly error: Error }) {
       <pre className="mt-1 max-h-48 overflow-auto rounded-control bg-content-inset p-2 text-left font-mono text-2xs whitespace-pre-wrap break-words text-ink-ghost">
         {error.stack ?? error.message}
       </pre>
+      <CopyButton label="复制详情" getText={() => error.stack ?? error.message} />
     </Disclosure>
   );
 }

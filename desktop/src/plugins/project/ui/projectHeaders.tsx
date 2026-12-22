@@ -1,10 +1,8 @@
-import { TextLink } from "../../../shared/ui/TextLink.tsx";
-import { Callout } from "../../../shared/ui/Callout.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { projectConversationPageId, projectOverviewPageId } from "../workspace/pageIds.ts";
-import { useState } from "react";
-import type { ProjectViewProps, WorkbenchContributions } from "../../workbench/types.ts";
+import { useEffect } from "react";
+import type { HeaderBannerProps, ProjectViewProps, WorkbenchContributions } from "../../workbench/types.ts";
 import { useSessionValue, useConversation } from "./bindings/conversationView.ts";
 import { useProjectName, useWorkspaceCommands, useWorkspaceService, useWorkspaceValue } from "./bindings/workspaceView.ts";
 import { useProjectNavigation, useProjectView } from "./bindings/projectView.tsx";
@@ -280,47 +278,33 @@ function OverviewBar({ project: path }: { readonly project: string }) {
   );
 }
 
-/**
- * 连接失败横幅（P0-1）：lastConnectError 匹配当前项目时展示，destructive
- * 语义 token，带「打开设置」快捷入口；可关闭（仅收起本次提示，失败态
- * 由 store 管理）。连接态与总览态共用，向导 / 全屏页不显示。
- */
-function ConnectErrorBanner({ project: path }: { readonly project: string }) {
+/** 仅在当前项目可见时投递，离开或恢复后撤下。 */
+function ConnectErrorBanner({ project: path, feedback }: HeaderBannerProps) {
   const error = useWorkspaceValue((state) => state.lastConnectError);
+  const localFailure = useSessionValue(state =>
+    (state.isDraftPreparing && !!state.lastError) || !!state.connectionFailure || !!state.agentCrashed);
+  const activePath = useWorkspaceValue(state => state.activePath);
   const dismissConnectError = useWorkspaceCommands()?.dismissConnectError;
   const openSettings = useProjectNavigation()?.openSettings;
-  // 本次已关闭的提示（按 path + message 记忆，新错误仍会弹出）
-  const [dismissed, setDismissed] = useState<{
-    readonly path: string;
-    readonly message: string;
-  } | null>(null);
-
-  if (
-    error === null ||
-    error.path !== path ||
-    (dismissed !== null &&
-      dismissed.path === error.path &&
-      dismissed.message === error.message)
-  ) {
-    return null;
-  }
-  return (
-    <Callout
-      tone="danger"
-      title={`连接失败：${error.message}`}
-      className="mx-2 my-1"
-      dismissLabel="关闭错误提示"
-      onDismiss={() => {
-        setDismissed({ path: error.path, message: error.message });
-        dismissConnectError?.(path);
-      }}
-      actions={
-        <TextLink type="button" onClick={() => openSettings?.()}>
-          打开设置
-        </TextLink>
-      }
-    />
-  );
+  useEffect(() => {
+    if (!feedback || error?.path !== path || (activePath === path && localFailure)) return;
+    const key = "agent-connect:" + path;
+    const timeout = /timeout|timed out|超时/i.test(error.message);
+    const clear = () => dismissConnectError?.(path);
+    feedback.showToast({
+      dedupeKey: key,
+      variant: "danger",
+      message: timeout ? "Agent 连接超时" : "Agent 连接失败",
+      summary: timeout ? "请检查网络和代理设置后重试。" : /ENOENT|不存在|找不到|可执行文件路径/.test(error.message) ? "请检查设置中的 Agent 可执行路径。" : "请检查 Agent 设置，或展开详情查看原因。",
+      details: error.message,
+      dismissLabel: "关闭错误提示",
+      onDismiss: clear,
+      action: {label: "打开设置", run: () => {clear(); openSettings?.();}},
+    });
+    const item = feedback.toasts.getState().items.find(i => i.dedupeKey === key);
+    return () => {if (item) feedback.dismissToast(item.id);};
+  }, [error, path, feedback, dismissConnectError, openSettings, localFailure, activePath]);
+  return null;
 }
 
 export const projectHeaders: readonly WorkbenchContributions["headers"][] = [

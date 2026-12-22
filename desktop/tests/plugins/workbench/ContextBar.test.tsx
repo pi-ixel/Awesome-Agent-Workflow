@@ -1,3 +1,4 @@
+import { ToastHost } from "../../../src/plugins/workbench/ui/ToastHost.tsx";
 import { getByHint } from "../../helpers/hintQueries.ts";
 import { HintTooltip } from "../../../src/shared/ui/controls/HintTooltip.tsx";
 import { bindTestLayout, useRightPanelStore, useWorkbenchUiStore } from "../../helpers/layout.ts";
@@ -93,7 +94,7 @@ function renderContentArea(includeSidebar = false) {
   return render(<><ContentArea />{Sidebar && <Sidebar project={null} />}</>, {
     wrapper: ({ children }) => (
       <WorkbenchContext.Provider value={registeredWorkbench}>
-        {children}
+        {children}<ToastHost />
       </WorkbenchContext.Provider>
     ),
   });
@@ -457,7 +458,8 @@ describe("ContextBar 连接失败横幅与徽标（P0-1）", () => {
     renderContentArea();
 
     const banner = screen.getByRole("alert");
-    expect(banner).toHaveTextContent(/连接失败：连接 agent 失败/);
+    expect(banner.closest("[data-toast-host]")).not.toBeNull();
+    expect(banner).toHaveTextContent("Agent 连接失败");
     expect(banner).toHaveTextContent(/请在设置中检查 agent 可执行路径/);
     // 连接徽标进入失败态（badge 文字）
     expect(screen.queryByText("失败")).not.toBeInTheDocument();

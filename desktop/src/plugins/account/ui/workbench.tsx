@@ -74,7 +74,7 @@ export function apply(ctx: Context): void {
               icon: <LogOutIcon className="ui-icon-16" />,
               onSelect: () => {
                 void account.logout().catch((error: unknown) => {
-                  workbench.showToast({ message: `退出登录失败：${String(error)}`, variant: "danger" });
+                  workbench.showToast({ message: "退出登录失败", details: String(error), variant: "danger" });
                 });
               },
             }]}

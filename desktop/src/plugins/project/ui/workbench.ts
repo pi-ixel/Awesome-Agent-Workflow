@@ -286,7 +286,7 @@ export function apply(ctx: Context): void {
     documentView,
     watchActivity: project.projects.subscribeWorkspaceActivity,
     openDiagnostics: () => {
-      if (projectView.isActive()) diagnostics.open();
+      if (projectView.isActive()) diagnostics.open((details) => workbench.showToast({message:"无法打开诊断",details,variant:"danger",dedupeKey:"diagnostics-open"}));
     },
     openArchiveSettings: () => {
       workbench.navigation.getState().openSettingsTab("archive", projectView.isActive);

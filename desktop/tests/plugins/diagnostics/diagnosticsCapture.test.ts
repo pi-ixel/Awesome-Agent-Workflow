@@ -328,6 +328,12 @@ it("reinstalls main capture on the same root while the independent reader keeps 
     expect(readerCapture.memory.samples.getState()).toEqual([]);
     expect(invoke).toHaveBeenCalledWith("diagnostics_open");
     expect(snapshot).toHaveBeenCalledOnce();
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("diagnostics unavailable"));
+    action.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(root.workbench.toasts.getState().items).toContainEqual(
+      expect.objectContaining({variant:"danger",message:"无法打开诊断",details:"Error: diagnostics unavailable"}),
+    );
 
     previousCapture.selectTab("perf");
     previous.createLogger("test").info("acknowledged-before-diagnostics-reload");

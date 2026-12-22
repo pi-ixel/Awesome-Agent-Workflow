@@ -270,7 +270,7 @@ test("窄窗归档提示居中或整组换行，换肤时保留操作焦点", as
   await expect(archive).toBeHidden();
   await settings.press("Enter");
   await expect(session.locator("html")).toHaveAttribute("data-opened-agent-settings", "true");
-  await error.getByRole("button", { name: "关闭错误提示" }).press("Enter");
+
   await expect(error).toBeHidden();
 });
 
@@ -1030,4 +1030,22 @@ test("Git 冲突恢复入口和大列表按需展示",async({page})=>{
  await expect(result).toBeInViewport();
  expect((await result.boundingBox())!.width).toBeGreaterThan(240);
  }
+});
+
+test("连接报错置于会话标题下，展开原文不改变工作台位置",async({page})=>{
+ await page.setViewportSize({width:1080,height:700});
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&conversation-header&connection-error&workbench");
+ const host=page.locator("[data-toast-host]");
+ await expect(host).toBeVisible();
+ await host.hover();
+ const bounds=(await host.boundingBox())!;
+ expect(bounds.x).toBe(300);
+ await page.mouse.move(10,350);
+ await page.screenshot({path:"out/acp-compact.png",animations:"disabled"});
+ await host.getByText("查看详情").click();
+ await page.mouse.move(10,350);
+ await expect(host.getByText(/Agent 暂时无法连接/)).toBeVisible();
+ await page.screenshot({path:"out/acp-session.png",animations:"disabled"});
+ await host.getByRole("button",{name:"关闭错误提示"}).click();
+ await expect(host).toBeHidden();
 });

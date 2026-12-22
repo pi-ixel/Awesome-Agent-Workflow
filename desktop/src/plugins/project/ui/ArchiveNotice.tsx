@@ -31,7 +31,7 @@ export function ArchiveNotice({ openSettings }: { readonly openSettings?: () => 
       icon={<ArchiveIcon className="ui-icon-16 shrink-0 text-ink-mute" />}
       dismissLabel="关闭归档提示"
       onDismiss={dismiss}
-      className="toast-in absolute left-1/2 top-4 z-40 w-max max-w-[calc(100%-24px)] -translate-x-1/2 shadow-floating"
+      className="archive-notice toast-in absolute left-1/2 top-4 z-40 w-max max-w-[calc(100%-24px)] -translate-x-1/2 shadow-floating"
       actions={
         <>
           <ActionButton

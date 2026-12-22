@@ -1,13 +1,3 @@
-/**
- * Workbench 的轻量 toast 通知：复制成功 / 配置保存这类「做了什么、
- * 成了没有」的一过性反馈，不值得弹窗，也不该毫无表示——toast 是中间层。
- *
- * 语义（对齐 ZCode 的自研 toast，按我们的体量裁剪）：
- * - 默认 3 秒自动消失，`durationMs: 0` 表示持续到显式关闭（进度态）；
- * - `dedupeKey`：同业务键的新 toast **替换**旧条目（如「已复制」连点
- *   不堆叠），无键的各自独立堆叠；
- * - 退场由 ToastHost 的定时器驱动，卸载 Workbench 清空待显示条目。
- */
 import { createStore } from "zustand";
 import type { ToastInput, ToastItem, ToastSnapshot } from "./types.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
@@ -23,28 +13,65 @@ export function createToastStore(logger = createLogger("ui")) {
     view: view.snapshot,
     push: (input: ToastInput) => {
       if (!active) return;
+      const variant = input.variant ?? "info";
+      const long = input.message.length > 72 || /[\r\n]/.test(input.message);
+      const message = long
+        ? {
+            danger: "操作失败",
+            warn: "请注意",
+            ok: "操作已完成",
+            info: "提示",
+          }[variant]
+        : input.message;
+      const details = long
+        ? [input.message, input.details].filter(Boolean).join("\n")
+        : input.details;
+      const summary =
+        input.summary ??
+        (long ? input.message.split(/\r?\n/)[0]?.slice(0, 72) : undefined);
+      const key = input.dedupeKey ?? null;
+      const items = store.getState().items;
+      const previous = items.find((i) =>
+        key !== null
+          ? i.dedupeKey === key
+          : !i.dedupeKey &&
+            (variant === "warn" || variant === "danger") &&
+            i.variant === variant &&
+            i.message === message &&
+            i.details === details &&
+            i.summary === summary &&
+            i.action?.run === input.action?.run,
+      );
+      const repeated =
+        previous &&
+        previous.variant === variant &&
+        previous.message === message &&
+        previous.details === details &&
+        previous.summary === summary;
+      const id = nextId++;
       const item: ToastItem = {
-        id: nextId++,
-        message: input.message,
-        details: input.details,
-        action: input.action,
-        variant: input.variant ?? "info",
-        durationMs: input.durationMs ?? 3000,
-        dedupeKey: input.dedupeKey ?? null,
+        ...input,
+        message,
+        details,
+        summary,
+        variant,
+        id,
+        renderId: repeated ? previous.renderId : id,
+        dedupeKey: key,
+        count: repeated ? previous.count + 1 : 1,
+        durationMs:
+          input.durationMs ??
+          { danger: 8000, warn: 5000, info: 3000, ok: 3000 }[variant],
       };
-      store.setState((state) => ({
-        // 同 dedupeKey 的旧条目被本条替换；无键的各自追加（不能把别的不带键
-        // 条目也滤掉——null !== null 恒 false 的反直觉陷阱）
-        items: [
-          ...(item.dedupeKey === null
-            ? state.items
-            : state.items.filter(
-                (existing) => existing.dedupeKey !== item.dedupeKey,
-              )),
-          item,
-        ].slice(-5),
-      }));
-      logger.debug("toast", { message: item.message, variant: item.variant });
+      const next = items.filter((i) => i !== previous);
+      if (repeated) next.splice(items.indexOf(previous), 0, item);
+      else next.push(item);
+      if (next.length > 3) {
+        const oldest = next.findIndex((i) => i.durationMs !== 0 && i !== item);
+        next.splice(oldest < 0 ? 0 : oldest, 1);
+      }
+      store.setState({ items: next });
+      logger.debug("toast", { variant, count: item.count });
     },
 
     dismiss: (id: number) => {

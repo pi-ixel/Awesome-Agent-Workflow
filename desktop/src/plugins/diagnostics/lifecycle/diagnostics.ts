@@ -86,7 +86,7 @@ export class DesktopDiagnostics {
       recordAcpRaw: this.recordAcpRaw,
       reader: this.reader,
       registerStorage: (category) => this.storage.register(category),
-      open: () => this.open(),
+      open: (onFailure) => this.open(onFailure),
       startupTheme: () => this.startupTheme(),
     };
   }
@@ -117,7 +117,7 @@ export class DesktopDiagnostics {
     if (!this.disposed) this.tab.setState({ value: tab });
   }
 
-  open(): void {
+  open(onFailure?: (reason:string) => void): void {
     if (this.disposed || this.opening) return;
     if (!this.host.isNative()) {
       window.open(
@@ -132,7 +132,7 @@ export class DesktopDiagnostics {
       .catch((error: unknown) => {
         if (this.disposed) return;
         this.createLogger("diagnostics").error("打开诊断窗口失败", { error: String(error) });
-        window.alert(`无法打开诊断：${String(error)}`);
+        onFailure?.(String(error));
       })
       .finally(() => {
         this.opening = undefined;

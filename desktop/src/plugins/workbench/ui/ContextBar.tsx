@@ -135,6 +135,7 @@ function SidePaneToggle({ project }: { readonly project: string }) {
  * 空态（未选中项目的总览）左段留空。
  */
 export function ContextBar() {
+  const feedback = useContext(WorkbenchContext);
   const basePage = useWorkbenchBasePage();
   const overlay = useWorkbenchUiValue((state) => state.overlay === "settings" ? null : state.overlay);
   const sidebarCollapsed = useWorkbenchUiValue(
@@ -193,7 +194,7 @@ export function ContextBar() {
         </div>
       </div>
       {overlay === null && !sidebarPage && Banner && contextPath !== null && (
-        <Banner project={contextPath} />
+        <Banner project={contextPath} feedback={feedback ?? undefined} />
       )}
     </header>
   );
