@@ -83,6 +83,7 @@ export function createSessionActions(
   | "removeQueuedPrompt"
   | "removeQueuedPromptById"
   | "moveQueuedPrompt"
+  | "promoteQueuedPrompt"
   | "requestCancel"
   | "retryLastPrompt"
   | "suspendForRecovery"
@@ -112,6 +113,11 @@ export function createSessionActions(
       activePrompt.binding === context.activeBinding && activePrompt.progress,
     original: () => context.interruptedPrompt,
   });
+  /** 正在被引导流程认领的排队消息：清空、删除、重排都要绕开它。 */
+  const isActiveQueued = (prompt: QueuedPrompt): boolean =>
+    typeof prompt !== "string" &&
+    !!prompt.id &&
+    !!get().activeSteerIds?.includes(prompt.id);
   type HeldSteer = {
     readonly id: string;
     readonly originalId: string;
@@ -672,7 +678,8 @@ export function createSessionActions(
         });
       };
       beginTurn(trimmed, options);
-      if (delivery)
+      // 引导发出的消息标记为「补充」；立即发送的排队消息是独立的一轮，不标。
+      if (delivery && !delivery.adopted)
         set({
           items: get().items.map((item, i, items) =>
             i === items.length - 1 && item.kind === "user"
@@ -858,10 +865,12 @@ export function createSessionActions(
     },
     clearQueue: () => {
       const { queuedPrompts, queuePaused } = get();
+      const kept = (prompt: QueuedPrompt) =>
+        isSteerOutboxEntry(prompt) || isActiveQueued(prompt);
       queuedPrompts.forEach((prompt) => {
-        if (!isSteerOutboxEntry(prompt)) settleAnnotation(queuedText(prompt), true);
+        if (!kept(prompt)) settleAnnotation(queuedText(prompt), true);
       });
-      set({ queuedPrompts: queuedPrompts.filter(isSteerOutboxEntry), queuePaused: steering.active || (queuePaused && !!get().directSteering) });
+      set({ queuedPrompts: queuedPrompts.filter(kept), queuePaused: steering.active || (queuePaused && !!get().directSteering) });
     },
     removeQueuedPrompt: (index) => {
       const current = get().queuedPrompts;
@@ -869,7 +878,7 @@ export function createSessionActions(
         return;
       }
       const item = current[index]!;
-      if (isSteerOutboxEntry(item) && item.id && get().activeSteerIds?.includes(item.id)) return;
+      if (isActiveQueued(item)) return;
       settleAnnotation(queuedText(item), !isSteerOutboxEntry(item));
       const next = current.filter((_, position) => position !== index);
       set({
@@ -910,7 +919,7 @@ export function createSessionActions(
       const target = queue.findIndex(
         (prompt) => typeof prompt !== "string" && prompt.id === targetId,
       );
-      if (from < 0 || target < 0 || from === target || isSteerOutboxEntry(queue[from]!) || isSteerOutboxEntry(queue[target]!)) return false;
+      if (from < 0 || target < 0 || from === target || isSteerOutboxEntry(queue[from]!) || isSteerOutboxEntry(queue[target]!) || isActiveQueued(queue[from]!) || isActiveQueued(queue[target]!)) return false;
       const next = [...queue];
       const [item] = next.splice(from, 1);
       const targetIndex = next.findIndex(
@@ -919,6 +928,12 @@ export function createSessionActions(
       next.splice(targetIndex + (position === "after" ? 1 : 0), 0, item!);
       set({ queuedPrompts: next });
       return true;
+    },
+    promoteQueuedPrompt: (id) => {
+      // 首条消息还在建会话：没有可停止的当前轮。
+      if (isRelatedScopeBlocked(get().relatedProjects) || firstPrompt)
+        return false;
+      return steering.steerQueued(id);
     },
     requestCancel: () => {
       steering.pause();

@@ -34,8 +34,10 @@ type Intent = {
   firstProgress?: true;
   outcome?: StopReason;
   timer?: ReturnType<typeof setTimeout>;
+  /** 认领已有的排队消息：发送前保持普通排队消息的身份，中断后留在原位。 */
+  adopted?: true;
 };
-type InterruptedSteer = Pick<Intent, "id" | "sessionId" | "scope">;
+type InterruptedSteer = Pick<Intent, "id" | "sessionId" | "scope" | "adopted">;
 
 /** Durable outbox plus an operation identity independent of turnGeneration. */
 export function createSteering(context: {
@@ -76,7 +78,7 @@ export function createSteering(context: {
     !!entry(intent);
   function abort(approval = false, keepQueued = false) {
     if (!pending) return;
-    const { id, timer, originalId, firstProgress } = pending;
+    const { id, timer, originalId, firstProgress, adopted } = pending;
     pending = undefined;
     clearTimeout(timer);
     set({
@@ -84,8 +86,9 @@ export function createSteering(context: {
       queuedPrompts: approval && firstProgress
         ? unsentQueue(id).flatMap<QueuedPrompt>((item) => typeof item === "string" ? [item]
           : item.id === originalId ? []
-            : item.id === id ? [{ ...item, steerQuiet: true as const }] : [item])
-        : unsentQueue(id).map((item) => keepQueued && typeof item !== "string" && item.id === id
+            : item.id === id ? [{ ...item, steerQuiet: true as const }] : item)
+        // 认领的消息仍是普通排队消息；加上引导专用标记会让它通不过落盘校验。
+        : unsentQueue(id).map((item) => keepQueued && !adopted && typeof item !== "string" && item.id === id
           ? { ...item, steerPaused: true as const } : item),
     });
   }
@@ -96,10 +99,10 @@ export function createSteering(context: {
         ? { ...item, steerDelivery: "pending" as const }
         : item);
   }
-  function remember(id: string) {
+  function remember(id: string, adopted?: true) {
     const { activeSessionId, queueStorageScope } = get();
     if (!activeSessionId || !queueStorageScope) return;
-    interrupted = { id, sessionId: activeSessionId, scope: queueStorageScope };
+    interrupted = { id, sessionId: activeSessionId, scope: queueStorageScope, ...(adopted ? { adopted } : {}) };
   }
   function discardRetry() {
     if (!interrupted) return;
@@ -215,6 +218,66 @@ export function createSteering(context: {
       activeSteerIds: activeIds(),
     });
   }
+  /** 为一条消息取得发送名额：新建的引导排在队首，认领的排队消息留在原位。 */
+  const begin = (
+    entry: Exclude<QueuedPrompt, string> & { readonly id: string },
+    binding: SessionBinding | null,
+    state: SessionStoreState,
+    adopted: boolean,
+  ): boolean => {
+    if (
+      !binding?.supportsSteer ||
+      !state.activeSessionId ||
+      !state.queueStorageScope ||
+      state.operationsBlocked ||
+      state.isConnecting ||
+      state.isAwaitingUser ||
+      pending ||
+      !state.isAgentRunning ||
+      state.turnState !== "running"
+    )
+      return false;
+    const intent: Intent = {
+      id: entry.id,
+      binding,
+      sessionId: state.activeSessionId,
+      scope: state.queueStorageScope,
+      paused: [...deliveries].at(-1)?.paused ?? state.queuePaused,
+      revision: 0,
+      ready: false,
+      finishing: false,
+      ...(adopted ? { adopted: true as const } : {}),
+    };
+    const original = context.original();
+    if (original && !deliveries.size) intent.originalId = crypto.randomUUID();
+    const originalEntry: QueuedPrompt[] =
+      intent.originalId && original
+        ? [
+            {
+              id: intent.originalId,
+              text: original.text,
+              attachments: original.attachments ?? [],
+              ...(original.skillReferences
+                ? { skillReferences: original.skillReferences }
+                : {}),
+              steerDelivery: "unknown" as const,
+              steerOriginal: true as const,
+            },
+          ]
+        : [];
+    pending = intent;
+    set({
+      queuePaused: true,
+      activeSteerIds: activeIds(),
+      steerPhase: "saving",
+      steerEditableId: intent.id,
+      queuedPrompts: adopted
+        ? [...originalEntry, ...state.queuedPrompts]
+        : [entry, ...originalEntry, ...state.queuedPrompts],
+    });
+    void start(intent);
+    return true;
+  };
   return {
     abort,
     agentProgress() {
@@ -260,7 +323,7 @@ export function createSteering(context: {
     },
     suspend() {
       const cancelRequested = pending?.cancelRequestedAt !== undefined;
-      if (pending && cancelRequested && !pending.retried) remember(pending.id);
+      if (pending && cancelRequested && !pending.retried) remember(pending.id, pending.adopted);
       abort(false, !cancelRequested);
     },
     recover() {
@@ -334,8 +397,6 @@ export function createSteering(context: {
         state.operationsBlocked ||
         state.isConnecting ||
         state.isAwaitingUser ||
-        (!pending &&
-          (!state.isAgentRunning || state.turnState !== "running")) ||
         (!text.trim() && !attachments.length) ||
         (attachments.length &&
           (!binding.supportsImages ||
@@ -366,54 +427,38 @@ export function createSteering(context: {
         });
         return true;
       }
-      const intent: Intent = {
-        id: crypto.randomUUID(),
+      return begin(
+        {
+          id: crypto.randomUUID(),
+          text: text.trim(),
+          attachments,
+          ...(options?.skillReferences?.length
+            ? { skillReferences: options.skillReferences }
+            : {}),
+          steerDelivery: "pending" as const,
+        },
         binding,
-        sessionId: state.activeSessionId,
-        scope: state.queueStorageScope,
-        paused: [...deliveries].at(-1)?.paused ?? state.queuePaused,
-        revision: 0,
-        ready: false,
-        finishing: false,
-      };
-      const original = context.original();
-      if (original && !deliveries.size)
-        intent.originalId = crypto.randomUUID();
-      pending = intent;
-      set({
-        queuePaused: true,
-        activeSteerIds: activeIds(),
-        steerPhase: "saving",
-        steerEditableId: intent.id,
-        queuedPrompts: [
-          {
-            id: intent.id,
-            text: text.trim(),
-            attachments,
-            ...(options?.skillReferences?.length
-              ? { skillReferences: options.skillReferences }
-              : {}),
-            steerDelivery: "pending",
-          },
-          ...(intent.originalId && original
-            ? [
-                {
-                  id: intent.originalId,
-                  text: original.text,
-                  attachments: original.attachments ?? [],
-                  ...(original.skillReferences
-                    ? { skillReferences: original.skillReferences }
-                    : {}),
-                  steerDelivery: "unknown" as const,
-                  steerOriginal: true as const,
-                },
-              ]
-            : []),
-          ...state.queuedPrompts,
-        ],
-      });
-      void start(intent);
-      return true;
+        state,
+        false,
+      );
+    },
+    /** 立即发送：原位认领一条普通排队消息，当前轮取消后优先发出；不与进行中的引导合并。 */
+    steerQueued(this: void, id: string): boolean {
+      const state = get();
+      const entry = state.queuedPrompts.find(
+        (
+          item,
+        ): item is Exclude<QueuedPrompt, string> & { readonly id: string } =>
+          typeof item !== "string" && item.id === id,
+      );
+      if (
+        !entry ||
+        isSteerOutboxEntry(entry) ||
+        entry.waitsForModel ||
+        state.activeSteerIds?.includes(id)
+      )
+        return false;
+      return begin(entry, context.binding(), state, true);
     },
     originalFinished(reason: StopReason | null) {
       if (!pending) return;
