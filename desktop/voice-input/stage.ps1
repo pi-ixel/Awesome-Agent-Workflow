@@ -14,3 +14,5 @@ Copy-VerifiedVoiceAsset "$Sherpa/lib/sherpa-onnx-c-api.dll" ED3560D8ABD22766F97C
 cargo build --manifest-path "$PSScriptRoot/Cargo.toml" --locked --release --target-dir "$PSScriptRoot/target"
 if($LASTEXITCODE){throw "Voice build failed"}
 Copy-Item "$PSScriptRoot/target/release/aaw-voice.exe" $target
+
+Copy-Item "$PSScriptRoot/LICENSE.pinyin" $target

@@ -148,3 +148,56 @@ fn calibration_without_model() {
     let _ = c.wait();
     assert!(found)
 }
+
+#[test]
+fn terminology_preserves_names_commands_and_user_choices() {
+    let cases = [
+        ("让后台县程处理大文件", "让后台线程处理大文件"),
+        ("启动两个携程读取数据", "启动两个协程读取数据"),
+        ("用dcker构建镜像", "用Docker构建镜像"),
+        ("检查web view2的内存占用", "检查WebView2的内存占用"),
+        ("导出携程订单数据", "导出携程订单数据"),
+        ("分析这个接口返回的借口列表", "分析这个接口返回的借口列表"),
+        ("重构Doker服务", "重构Doker服务"),
+        (
+            "git commit -m \"更新dcker镜像\"",
+            "git commit -m \"更新dcker镜像\"",
+        ),
+    ];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for (s, _) in cases {
+        writeln!(input, "{}", serde_json::json!({"op":"correct","text":s})).unwrap();
+    }
+    writeln!(
+        input,
+        "{}",
+        serde_json::json!({"op":"correct","text":"用dcker构建镜像","correct":false})
+    )
+    .unwrap();
+    writeln!(input,"{}",serde_json::json!({"op":"correct","text":"用dcker构建镜像","rules":[{"from":"dcker","to":"MyTool"}]})).unwrap();
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    let lines = String::from_utf8(out.stdout).unwrap();
+    let actual: Vec<_> = lines
+        .lines()
+        .map(|s| {
+            serde_json::from_str::<serde_json::Value>(s).unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        cases
+            .into_iter()
+            .map(|(_, t)| t)
+            .chain(["用dcker构建镜像", "用MyTool构建镜像"])
+            .collect::<Vec<_>>()
+    );
+}
