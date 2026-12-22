@@ -203,7 +203,8 @@ impl ScreenSpec {
                 -(size.height as i32)
             };
         } else {
-            size.width = ((312.0 * self.scale).round() as u32)
+            // 竖向贴边时用三列，沿用户拉出的高度排列；横向则由贴边条长度决定列数。
+            size.width = ((246.0 * self.scale).round() as u32)
                 .min(self.work_size.width.saturating_sub(cue.size.width))
                 .max(1);
             position.x += if cue.side == Side::Left {
@@ -247,7 +248,14 @@ impl Dock {
         } else {
             rows
         };
-        let row_height = if show_names { 80.0 } else { 66.0 };
+        let row_height = if !self.side.is_horizontal() && rows > 1 {
+            // 竖排可用高度大于紧凑行高时均分余量，避免长条旁留下大块空隙。
+            84.0
+        } else if show_names {
+            80.0
+        } else {
+            66.0
+        };
         self.size.height = limit.height.min(physical(70.0 + row_height * rows as f64));
 
         // 常用位置居中。若从长手柄两端唤出，只平移到鼠标能直接进入面板的位置。
@@ -554,7 +562,6 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
     let mut dark = resolve_dark(&app);
     let mut checked_at = Instant::now();
     let mut last_cue: Option<CueSpec> = None;
-    let mut expansion = 0.0_f32;
     let mut frame_time = Instant::now();
     let mut dwell = Dwell::default();
     let mut exit_sequence = None;
@@ -629,21 +636,19 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
             last_cue.is_some_and(|cue| cue.part(point).is_some()) && state.cue.is_hit(point);
         let elapsed = now.duration_since(frame_time).as_secs_f32().min(0.032);
         frame_time = now;
-        // 开始显示面板后才淡出长线，确保首次命中和窗口就绪之间仍可按下。
+        // 从上次实际绘制的长度继续，鼠标移回贴边条时立即恢复整条操作区。
         let is_pressed = press.is_some_and(|press| press.released.is_none());
-        expansion = if edge_visible && !is_editing && !is_pressed {
-            (expansion + elapsed / 0.12).min(1.0)
+        let expansion = if edge_visible && !is_editing {
+            let previous = last_cue.map_or(0, CueSpec::expansion);
+            previous.saturating_add((elapsed * 255.0 / 0.12).round() as u8)
         } else {
-            0.0
+            0
         };
-        if expansion > 0.0 && expansion < 1.0 {
-            interval = ACTIVE_POLL;
-        }
         let desired = target.map(|index| {
             screens[index]
                 .cue(current, dark)
                 .aligned_to(panel)
-                .with_view((expansion * 255.0).round() as u8, point, is_pressed)
+                .with_view(expansion, point, is_pressed)
         });
         let geometry_changed = last_cue.zip(desired).is_some_and(|(old, new)| {
             old.position != new.position || old.size != new.size || old.side != new.side
@@ -805,8 +810,8 @@ mod tests {
     fn cue_and_dock_share_an_edge_without_overlap_or_gap() {
         let screen = screen();
         for (side, start, dock, size) in [
-            (Side::Left, (0, 290), (5, 290), (312, 320)),
-            (Side::Right, (995, 290), (683, 290), (312, 320)),
+            (Side::Left, (0, 290), (5, 290), (246, 320)),
+            (Side::Right, (995, 290), (749, 290), (246, 320)),
             (Side::Top, (340, 0), (340, 5), (320, 308)),
             (Side::Bottom, (340, 895), (340, 587), (320, 308)),
         ] {
@@ -874,6 +879,56 @@ mod tests {
             assert!(dock.position.x + dock.size.width as i32 <= 0);
             assert!(dock.position.y + dock.size.height as i32 <= 600);
         }
+    }
+
+    #[test]
+    fn dragging_from_top_to_right_rotates_hit_area_and_grid_together() {
+        let screen = ScreenSpec {
+            screen_size: PhysicalSize::new(1920, 1080),
+            work_size: PhysicalSize::new(1920, 1020),
+            scale: 1.25,
+            ..screen()
+        };
+        let screens = std::slice::from_ref(&screen);
+        let pref = Preference {
+            side: Side::Top,
+            cue_color: Some("#e68a30".into()),
+            opacity: 91,
+            ..Preference::default()
+        };
+        let top = screen.cue(&pref, true);
+        let origin = (960, 2);
+        let target = (1919, 574);
+        assert_eq!(top.size, PhysicalSize::new(400, 6));
+        let moved = dragged(screens, &pref, press(top, origin), target).unwrap();
+        let right = screen.cue(&moved, true);
+        assert_eq!(right.side, Side::Right);
+        assert_eq!(right.size, PhysicalSize::new(6, 400));
+        assert_eq!(right.position, PhysicalPosition::new(1914, 374));
+        assert_eq!(right.part(origin), None);
+        for (point, part) in [
+            ((1919, 373), None),
+            ((1919, 390), Some(Part::Start)),
+            (target, Some(Part::Move)),
+            ((1919, 752), Some(Part::End)),
+            ((1919, 774), None),
+            ((1913, 574), None),
+        ] {
+            assert_eq!(right.part(point), part);
+            // 即使工具箱已展开，移回竖条后整段都能操作，不能只剩几截。
+            let hovered = right.with_view(255, point, false);
+            assert_eq!(hovered.part(point), part);
+        }
+        let panel = screen.dock(right).fit_grid(7, false, (1919, 390));
+        assert_eq!(panel.size, PhysicalSize::new(308, 400));
+        assert_eq!(panel.position, PhysicalPosition::new(1606, 374));
+        let handle = right
+            .aligned_to(Some((panel.position, panel.size)))
+            .with_view(255, (1760, 495), false);
+        assert_eq!(handle.part((1919, 390)), None);
+        assert_eq!(handle.part(target), Some(Part::Move));
+        let back = dragged(screens, &moved, press(handle, target), origin).unwrap();
+        assert_eq!(screen.cue(&back, true), top);
     }
 
     #[test]
@@ -948,7 +1003,7 @@ mod tests {
             };
             let cue = screen.cue(&pref, true);
             let dock = screen.dock(cue);
-            // 端点收起后只占靠屏幕外侧的两个逻辑像素。
+            // 取靠屏幕外侧的像素，同时验证原长条和收短后的手柄。
             let here = |along| match side {
                 Side::Top => (cue.position.x + along, cue.position.y + 1),
                 Side::Bottom => (
@@ -966,7 +1021,7 @@ mod tests {
                 (2, false, 250, 170),
                 (3, false, 308, 170),
                 (3, true, 308, 188),
-                (7, false, 390, 253),
+                (7, false, 308, 403),
             ] {
                 for offset in [6, cue.length() / 2, cue.length() - 7] {
                     let point = here(offset);
@@ -990,12 +1045,14 @@ mod tests {
                         Side::Bottom => assert_eq!(pos.y + size.height as i32, cue.position.y),
                     }
                     let center = here(start + span / 2);
-                    let open = cue
-                        .aligned_to(Some((pos, size)))
-                        .with_view(255, point, false);
+                    let aligned = cue.aligned_to(Some((pos, size)));
+                    let open = aligned.with_view(255, (pos.x + 20, pos.y + 20), false);
                     assert_eq!(open.part(center), Some(Part::Move));
-                    assert_eq!(open.part(here(8)), Some(Part::Start));
-                    assert_eq!(open.part(here(cue.length() - 8)), Some(Part::End));
+                    assert_eq!(open.part(here(8)), None);
+                    assert_eq!(open.part(here(cue.length() - 8)), None);
+                    let hovered = aligned.with_view(255, point, false);
+                    assert_eq!(hovered.part(here(8)), Some(Part::Start));
+                    assert_eq!(hovered.part(here(cue.length() - 8)), Some(Part::End));
                 }
             }
         }

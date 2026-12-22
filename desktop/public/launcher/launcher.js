@@ -230,9 +230,10 @@ function dockEntries() {
 
 function renderPreviewIcons() {
   const bar = $("dock-preview-bar");
+  const vertical = dockSide === "left" || dockSide === "right";
   bar.style.setProperty(
     "--preview-columns",
-    String(Math.min(4, Math.max(1, entries.length))),
+    String(Math.min(vertical ? 3 : 4, Math.max(1, entries.length))),
   );
   bar.replaceChildren(
     ...dockEntries()

@@ -831,6 +831,12 @@ fieldset {
   line-height: 9px;
 }
 .dock-preview-screen:not([data-show-names="true"]) .preview-tool-name,
+.dock-preview-screen:is(
+    [data-side="left"],
+    [data-side="right"]
+  )[data-show-names="true"]
+  .dock-preview-bar
+  > span:nth-child(n + 10),
 #dock:not([data-show-names="true"]) .dock-name {
   display: none;
 }

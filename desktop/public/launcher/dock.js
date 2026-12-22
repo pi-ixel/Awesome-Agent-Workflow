@@ -109,7 +109,8 @@ function createDock({
   function sizeRows() {
     const height = list.clientHeight;
     if (!height) return;
-    const minRow = root.dataset.showNames === "true" ? 76 : 64;
+    // 与网格最小列宽一致，320px 高的侧栏减去标题和内边距后可完整放下四行。
+    const minRow = root.dataset.showNames === "true" ? 76 : 62;
     const capacity = Math.max(1, Math.floor(height / minRow));
     const needed = Math.max(1, Math.ceil(list.childElementCount / columns()));
     const rows = Math.min(capacity, needed);

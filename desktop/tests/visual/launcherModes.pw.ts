@@ -2,6 +2,15 @@ import { expect, test, type Page } from "@playwright/test";
 
 type Side = "left" | "right" | "top" | "bottom";
 
+function edgeViewport(side: Side, count: number, showNames: boolean) {
+  if (count <= 3) {
+    return { width: count === 2 ? 200 : 246, height: showNames ? 150 : 136 };
+  }
+  return side === "top" || side === "bottom"
+    ? { width: 320, height: showNames ? 308 : 268 }
+    : { width: 246, height: 320 };
+}
+
 async function openLauncher(
   page: Page,
   surface: "center" | "edge",
@@ -13,9 +22,7 @@ async function openLauncher(
   await page.setViewportSize(
     surface === "center"
       ? { width: 800, height: 416 }
-      : side === "top" || side === "bottom"
-        ? { width: 320, height: 308 }
-        : { width: 312, height: 320 },
+      : edgeViewport(side, extra + 2, showNames),
   );
   await page.addInitScript(
     ({ initialSurface, initialSide, extraEntries, theme, showNames }) => {
@@ -226,7 +233,7 @@ test("贴边栏在重复刷新和尺寸变化时只入场一次", async ({ page 
   await expect(root).toHaveAttribute("data-dock-enters", "1");
   const button = page.getByRole("button", { name: "JSON 格式化", exact: true });
   await button.evaluate((item) => item.setAttribute("data-retained", "true"));
-  await page.setViewportSize({ width: 312, height: 460 });
+  await page.setViewportSize({ width: 246, height: 460 });
   await page.evaluate(() => {
     const refresh = Reflect.get(window, "__launcherRefresh") as () => void;
     refresh();
@@ -723,8 +730,77 @@ async function dragTo(page: Page, source: string, target: string) {
   await expect(page.locator("#dock-hint")).toHaveText("");
 }
 
+async function expectGridFits(page: Page, columns: number, rows: number) {
+  await expect
+    .poll(() =>
+      page.locator("#dock-scroll").evaluate((grid) => {
+        const tiles = [...grid.querySelectorAll<HTMLElement>(".dock-tile")];
+        return {
+          columns: new Set(tiles.map((tile) => tile.offsetLeft)).size,
+          rows: new Set(tiles.map((tile) => tile.offsetTop)).size,
+          overflowX: grid.scrollWidth - grid.clientWidth,
+          overflowY: grid.scrollHeight - grid.clientHeight,
+          scrollLeft: grid.scrollLeft,
+          scrollTop: grid.scrollTop,
+        };
+      }),
+    )
+    .toEqual({
+      columns,
+      rows,
+      overflowX: 0,
+      overflowY: 0,
+      scrollLeft: 0,
+      scrollTop: 0,
+    });
+}
+
+test("从顶部拖到右侧时同一面板复用七个工具，横向两行改为纵向三行", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openLauncher(page, "edge", "top", 5);
+  await page.setViewportSize({ width: 320, height: 202 });
+  const dock = page.locator("#dock");
+  await expect(dock).toHaveAttribute("data-side", "top");
+  await expect(page.locator(tileSelector)).toHaveCount(7);
+  await expectGridFits(page, 4, 2);
+  const buttons = await page.evaluateHandle(() => [
+    ...document.querySelectorAll("#dock-scroll .dock-button"),
+  ]);
+
+  // 宿主调整窗口尺寸后直接推送新方向，不收起面板也不重新加载页面。
+  await page.setViewportSize({ width: 246, height: 320 });
+  await page.evaluate(async () => {
+    const bridge = Reflect.get(window, "launcher") as {
+      entries(): Promise<{ edge: object }>;
+    };
+    const refresh = Reflect.get(window, "__launcherRefresh") as (
+      data: object,
+    ) => void;
+    const payload = await bridge.entries();
+    refresh({ ...payload, edge: { ...payload.edge, side: "right" } });
+  });
+  await expect(dock).toHaveAttribute("data-side", "right");
+  await expectGridFits(page, 3, 3);
+  expect(
+    await page.evaluate((original) => {
+      const current = document.querySelectorAll("#dock-scroll .dock-button");
+      return (
+        current.length === 7 &&
+        original.every((button, index) => button === current[index])
+      );
+    }, buttons),
+  ).toBe(true);
+  await buttons.dispose();
+  await expect(button(page, "个人工具 5")).toBeInViewport({ ratio: 1 });
+});
+
 for (const side of ["left", "right", "top", "bottom"] as const) {
-  test(`贴边栏在 ${side} 默认展示四列三行，搜索、设置和打开入口可用`, async ({
+  const vertical = side === "left" || side === "right";
+  const columns = vertical ? 3 : 4;
+  const rows = vertical ? 4 : 3;
+  test(`贴边栏在 ${side} 默认展示 ${columns} 列 ${rows} 行，搜索、设置和打开入口可用`, async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -732,14 +808,7 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
     await expect(page.locator("#dock")).toHaveAttribute("data-side", side);
     const tiles = page.locator(tileSelector);
     await expect(tiles).toHaveCount(12);
-    const geometry = await tiles.evaluateAll((list) =>
-      list.map((tile) => {
-        const { left, top } = tile.getBoundingClientRect();
-        return { left, top };
-      }),
-    );
-    expect(new Set(geometry.map((item) => item.left)).size).toBe(4);
-    expect(new Set(geometry.map((item) => item.top)).size).toBe(3);
+    await expectGridFits(page, columns, rows);
     await expect(tiles.last()).toBeInViewport({ ratio: 1 });
     await expect(button(page, "搜索全部功能")).toBeInViewport({ ratio: 1 });
     const root = page.locator("html");
@@ -774,7 +843,6 @@ for (const [side, count, showNames] of [
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openLauncher(page, "edge", side, count - 2, "dark", showNames);
     const width = count === 2 ? 200 : 246;
-    await page.setViewportSize({ width, height: showNames ? 150 : 136 });
     const icons = page.locator(tileSelector + " .item-mark");
     await expect(icons).toHaveCount(count);
     await expect(icons.last()).toBeInViewport({ ratio: 1 });
@@ -900,7 +968,7 @@ test("横向边栏随宽度增减列数，最短长度下不出现横向滚动",
     });
   await expect.poll(columns).toBe(4);
   for (const width of [216, 560, 320]) {
-    await page.setViewportSize({ width, height: 308 });
+    await page.setViewportSize({ width, height: 268 });
     if (width === 216) await expect.poll(columns).toBeLessThan(4);
     else if (width === 560) await expect.poll(columns).toBeGreaterThan(4);
     else await expect.poll(columns).toBe(4);
