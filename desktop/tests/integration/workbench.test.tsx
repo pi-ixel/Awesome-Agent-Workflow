@@ -266,6 +266,35 @@ function treeSession(name: RegExp | string): HTMLElement {
   });
 }
 describe("项目树 → 项目总览", () => {
+  it("恢复空白会话时也在首发前准备模型", async () => {
+    seedProjectWithSessions();
+    services.workbench.navigation
+      .getState()
+      .restoreContextView({ contextPath: null, viewId: null });
+    localStorage.setItem(
+      "aaw-desktop/layout/workbench-resume.v1",
+      JSON.stringify({
+        contextPath: PATH,
+        viewId: "session",
+        draft: true,
+      }),
+    );
+    vi.mocked(openRealWorkspace).mockResolvedValue({
+      sessionId: "new",
+      draft: false,
+    });
+    const dispose = bindWorkbenchResume(resumeContext);
+    try {
+      await waitFor(() =>
+        expect(openRealWorkspace).toHaveBeenCalledWith(
+          PATH,
+          expect.objectContaining({ forceNew: true, createFromDraft: true }),
+        ),
+      );
+    } finally {
+      dispose();
+    }
+  });
   it("使用另一份 W3 账号留下的本机工作台记录恢复项目", () => {
     seedProjectWithSessions();
     const navigation = services.workbench.navigation.getState();

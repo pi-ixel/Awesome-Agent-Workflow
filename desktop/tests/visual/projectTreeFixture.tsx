@@ -1,3 +1,4 @@
+import { CreateProjectFormBody, type AddRemoteProjectModalProps } from "../../src/plugins/remoteProject/ui/AddRemoteProjectModal.tsx";
 import type { Root } from "react-dom/client";
 import { createStore } from "zustand";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
@@ -295,6 +296,18 @@ export function renderProjectTree(
     isActive: () => true,
     navigation: {
       page,
+      ...(new URLSearchParams(location.search).has("create-form") && {
+        renderAddProjectForm(onClose: () => void, history: React.ReactNode) {
+          return <CreateProjectFormBody
+            embedded
+            service={{ listConnections: () => Promise.resolve([]) } as unknown as AddRemoteProjectModalProps["service"]}
+            onClose={onClose}
+            onSave={() => false}
+            onPickLocalDirectory={() => Promise.resolve(null)}
+            history={history}
+          />;
+        },
+      }),
       ...(folders && {
         renderEditProjectForm() {
           return <p role="status">已打开编辑项目</p>;

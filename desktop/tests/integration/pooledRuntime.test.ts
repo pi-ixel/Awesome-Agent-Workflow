@@ -736,39 +736,104 @@ it("Service commands address the background owner and never act on the foregroun
   ).toThrow("not open");
 });
 
-it("creates the ACP session and publishes model choices before sending a prompt", async () => {
-  await preloadSessionList("/new");
-  const models = {
-    currentModelId: "default",
-    availableModels: [
-      { modelId: "default", name: "Default model" },
-      { modelId: "alternate", name: "Alternate model" },
-    ],
-  };
-  for (const peer of peers)
-    peer.handlers.set("session/new", () => ({ sessionId: "new", models }));
+it.each([
+  ["chrys", false],
+  ["chrys", true],
+  ["codeagent", false],
+  ["codeagent", true],
+] as const)(
+  "%s ACP selects a model before first input (reuse draft: %s)",
+  async (agent, reuse) => {
+    const { project } = await startDesktopRuntime().ready;
+    agentService.select(agent);
+    if (reuse) await openRealWorkspace("/new", { forceNew: true, draft: true });
+    else await preloadSessionList("/new");
+    const models = {
+      currentModelId: "default",
+      availableModels: [
+        { modelId: "default", name: "Default model" },
+        { modelId: "alternate", name: "Alternate model" },
+      ],
+    };
+    const configOptions = (currentValue: string) => [
+      {
+        id: "model",
+        type: "select",
+        currentValue,
+        options: models.availableModels.map(({ modelId, name }) => ({
+          value: modelId,
+          name,
+        })),
+      },
+    ];
+    for (const peer of peers) {
+      peer.handlers.set("session/new", () => ({
+        sessionId: "new",
+        ...(agent === "codeagent"
+          ? { configOptions: configOptions("default") }
+          : { models }),
+      }));
+      peer.handlers.set("session/set_config_option", (wire) => ({
+        configOptions: configOptions(String(wire.params?.value)),
+      }));
+      peer.handlers.set("session/set_model", () => ({}));
+    }
+    expect(
+      await openRealWorkspace("/new", {
+        forceNew: true,
+        createFromDraft: true,
+        shouldFocus: () => true,
+      }),
+    ).toEqual({ sessionId: "new", draft: false });
 
-  expect(
-    await openRealWorkspace("/new", {
-      forceNew: true,
-      createFromDraft: true,
-      shouldFocus: () => true,
-    }),
-  ).toEqual({ sessionId: "new", draft: false });
-
-  const [runtime] = projectFactory.sessions();
-  expect(runtime?.store.getState()).toMatchObject({
-    activeSessionId: "new",
-    currentModelId: "default",
-    availableModels: models.availableModels,
-  });
-  expect(
-    peers
-      .flatMap((peer) => peer.received)
-      .some((request) => request.method === "session/prompt"),
-  ).toBe(false);
-});
-
+    const [runtime] = projectFactory.sessions();
+    expect(runtime!.adapter.id).toBe(agent);
+    expect(runtime!.store.getState()).toMatchObject({
+      activeSessionId: "new",
+      currentModelId: "default",
+      availableModels: models.availableModels,
+    });
+    const owner = {
+      workspacePath: "/new",
+      agentKey: runtime!.agentKey,
+      sessionId: "new",
+    };
+    project.conversation.switchModel(owner, "alternate");
+    expect(runtime!.store.getState().pendingModelId).toBe("alternate");
+    const requests = () =>
+      peers
+        .flatMap((peer) => peer.received)
+        .filter((request) =>
+          [
+            "session/new",
+            "session/set_model",
+            "session/set_config_option",
+            "session/prompt",
+          ].includes(request.method ?? ""),
+        );
+    expect(requests()).toMatchObject([{ method: "session/new" }]);
+    expect(project.conversation.send(owner, "first")).toBe(true);
+    await vi.waitFor(() =>
+      expect(requests()).toMatchObject([
+        { method: "session/new" },
+        agent === "codeagent"
+          ? {
+              method: "session/set_config_option",
+              params: {
+                sessionId: "new",
+                configId: "model",
+                value: "alternate",
+              },
+            }
+          : {
+              method: "session/set_model",
+              params: { sessionId: "new", modelId: "alternate" },
+            },
+        { method: "session/prompt", params: { sessionId: "new" } },
+      ]),
+    );
+  },
+);
 it("Service sends the first draft message once and rejects its stale null-session identity afterward", async () => {
   const { project } = await startDesktopRuntime().ready;
   await openRealWorkspace("/draft", { forceNew: true, draft: true });

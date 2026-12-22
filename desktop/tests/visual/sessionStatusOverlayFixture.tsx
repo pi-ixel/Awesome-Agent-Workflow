@@ -246,6 +246,14 @@ if (params.has("stream-playback")) {
       displayed.setState(event.detail);
   });
 }
+if (params.has("draft-handoff")) {
+  const session = foreground.view.session;
+  session.setState({ isDraftPreparing: true, isConnecting: true, activeSessionId: null });
+  window.addEventListener("fixture-models-ready", () => session.setState({
+    isDraftPreparing: false, isConnecting: false, activeSessionId: "sample",
+    currentModelId: "quick", availableModels: [{ modelId: "quick", name: "快速模型" }],
+  }), { once: true });
+}
 if (params.has("composer-selection")) {
   foreground.view.session.setState({
     agentKey: "preview",

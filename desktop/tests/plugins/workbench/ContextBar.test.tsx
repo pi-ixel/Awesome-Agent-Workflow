@@ -548,6 +548,12 @@ describe("ContextBar 收起态顶栏新建入口（ZCode DesktopTopOverlay 强�
     expect(ui.sidebarCollapsed).toBe(false);
     expect(screen.getAllByRole("button", { name: "新建会话或添加项目" }).length).toBeGreaterThan(0);
     expect(screen.getByLabelText("新建会话面板")).toBeInTheDocument();
+    const panel = within(screen.getByLabelText("新建会话面板"));
+    await userEvent.click(panel.getByRole("tab", { name: "新建项目" }));
+    const body = panel.getByRole("tabpanel", { name: "新建项目" });
+    expect(body).toHaveClass("overflow-y-auto");
+    expect(body.className).toMatch(/\bmax-h-\[/);
+    expect(body.className).not.toMatch(/(?:^|\s)h-\[/);
   });
 
   it("侧栏展开时不渲染（ZCode isNewTaskButtonVisible = !isSidebarVisible 同款）", () => {
