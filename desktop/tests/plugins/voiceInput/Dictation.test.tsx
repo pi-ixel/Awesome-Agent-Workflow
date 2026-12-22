@@ -117,12 +117,22 @@ it("disabling dictation removes the microphone and keeps settings available", as
   expect(app.getAllByRole("switch")).toHaveLength(3);
   expect(app.getByRole("button", { name: "测量底噪" })).toBeTruthy();
   expect(app.queryByText("恢复默认")).toBeNull();
-  expect(shortcut.querySelectorAll("kbd")).toHaveLength(3);
+  expect(shortcut.textContent).toBe("Ctrl + Shift + D");
+  fireEvent.click(shortcut);
   fireEvent.keyDown(shortcut, { key: "k", altKey: true });
   expect(hint()).toBe("语音输入（Alt+K）");
+  fireEvent.click(shortcut);
   fireEvent.keyDown(shortcut, { key: "Backspace" });
   expect(hint()).toBe("语音输入");
+  fireEvent.click(shortcut);
   fireEvent.keyDown(shortcut, { key: "d", ctrlKey: true, shiftKey: true });
+  expect(host.start).not.toHaveBeenCalled();
+  fireEvent.contextMenu(shortcut);
+  fireEvent.click(await app.findByRole("menuitem", { name: "清除快捷键" }));
+  expect(hint()).toBe("语音输入");
+  fireEvent.contextMenu(shortcut);
+  fireEvent.click(await app.findByRole("menuitem", { name: "恢复默认快捷键" }));
+  expect(hint()).toBe("语音输入（Ctrl+Shift+D）");
   fireEvent.contextMenu(app.getByRole("button", { name: "语音输入" }));
   const system = await app.findByRole("menuitemradio", { name: "跟随系统" });
   expect(system.getAttribute("aria-checked")).toBe("true");
@@ -354,7 +364,9 @@ it("keeps preparation separate, rejects reordered segments, and suppresses held 
     const button = app.getByLabelText("确认听写");
     expect(button.querySelectorAll(".voice-bars i")).toHaveLength(5);
     emit({ kind: "level", level: 0.5 });
-    expect(button.querySelector(".voice-bars")?.getAttribute("style")).toContain("scaleY");
+    expect(
+      button.querySelector(".voice-bars")?.getAttribute("style"),
+    ).toContain("scaleY");
     emit({ kind: "final", rev: 1, segment: 1, text: "乱序" });
     emit({ kind: "final", rev: 2, segment: 0, text: "甲" });
     emit({ kind: "final", rev: 3, segment: 0, text: "重复" });
@@ -397,11 +409,117 @@ it("protects editing shortcuts and microphone choices during recording", async (
   const app = render(<Settings host={host} />);
   const keys = app.getByLabelText("快捷键");
   const old = keys.textContent;
-  fireEvent.keyDown(keys, { ctrlKey: true, key: "v" });
+  fireEvent.click(keys);
+  expect(app.getByText("请按下组合键…")).toBeTruthy();
+  fireEvent.keyDown(keys, { key: "Control", ctrlKey: true });
+  fireEvent.keyDown(keys, { key: "Shift", ctrlKey: true, shiftKey: true });
+  expect(keys.textContent).toContain("Ctrl + Shift +");
+  fireEvent.keyUp(keys, { key: "Shift", ctrlKey: true });
+  expect(keys.textContent).not.toContain("Shift");
+  fireEvent.keyDown(keys, { key: "Escape" });
   expect(keys.textContent).toBe(old);
+  fireEvent.click(keys);
+  fireEvent.keyDown(keys, { ctrlKey: true, key: "v" });
   expect(app.getByText(/与现有快捷键冲突/)).toBeTruthy();
+  fireEvent.blur(keys);
+  expect(keys.textContent).toBe(old);
   fireEvent.click(app.getByLabelText("麦克风"));
   fireEvent.click(await app.findByText("外接麦克风"));
   expect(await app.findByText(/请先结束听写/)).toBeTruthy();
   expect(app.getByText("跟随系统")).toBeTruthy();
 });
+
+it("only releases hold dictation on a member of the captured chord", async () => {
+  const { save, defaults } =
+    await import("../../../src/plugins/voiceInput/ui/preferences.ts");
+  save({ mode: "hold" });
+  const host = {
+    start: vi.fn(async () => {}),
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+  };
+  const app = render(
+    <Dictation
+      host={host}
+      field={{
+        input: document.createElement("textarea"),
+        draft: "d",
+        text: "",
+        commit: vi.fn(),
+        lock: vi.fn(),
+        disabled: false,
+      }}
+    />,
+  );
+  try {
+    fireEvent.keyDown(window, { key: "D", ctrlKey: true, shiftKey: true });
+    expect(host.start).toHaveBeenCalledOnce();
+    fireEvent.keyUp(window, { key: "Alt" });
+    expect(host.control).not.toHaveBeenCalled();
+    fireEvent.keyUp(window, { key: "Shift" });
+    fireEvent.keyUp(window, { key: "d" });
+    expect(host.control).toHaveBeenCalledExactlyOnceWith(
+      "stop",
+      expect.any(String),
+    );
+  } finally {
+    app.unmount();
+    save(defaults);
+  }
+});
+
+it.each(["mic", "shortcut"])(
+  "switches from %s to the other control once",
+  (first) => {
+    const host = {
+      start: vi.fn<VoiceHost["start"]>((opts, receive) => {
+        receive({
+          task: String(opts.task),
+          draft: String(opts.draft),
+          kind: "recording",
+          rev: 1,
+          level: 0,
+          text: "",
+          code: "",
+        });
+        return Promise.resolve();
+      }),
+      control: vi.fn(async () => {}),
+      devices: () => Promise.resolve([]),
+    };
+    const app = render(
+      <Dictation
+        host={host}
+        field={{
+          input: document.createElement("textarea"),
+          draft: "d",
+          text: "",
+          commit: vi.fn(),
+          lock: vi.fn(),
+          disabled: false,
+        }}
+      />,
+    );
+    const chord = { key: "D", ctrlKey: true, shiftKey: true };
+    const shortcut = () => {
+      fireEvent.keyDown(window, chord);
+      fireEvent.keyDown(window, { ...chord, repeat: true });
+      fireEvent.keyUp(window, chord);
+    };
+    if (first === "mic") {
+      fireEvent.pointerDown(app.getByLabelText("语音输入"), {
+        button: 0,
+        pointerId: 1,
+      });
+      fireEvent.pointerUp(window, { pointerId: 1 });
+    } else shortcut();
+    expect(host.control).not.toHaveBeenCalled();
+    if (first === "mic") shortcut();
+    else fireEvent.click(app.getByLabelText("确认听写"));
+    expect(host.start).toHaveBeenCalledOnce();
+    expect(host.control).toHaveBeenCalledExactlyOnceWith(
+      "stop",
+      expect.any(String),
+    );
+  },
+);

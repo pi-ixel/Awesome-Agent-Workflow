@@ -1802,7 +1802,8 @@
     "targets": []
   },
   "plugins/voiceInput/ui/Settings.tsx": {
-    "definitions": {"布局与操纵": ["Settings"]},
+    "definitions": {"布局与操纵": ["Settings",
+      "VoiceShortcut"]},
     "targets": []
   },
   "plugins/workbench/composition/workbench.ts": {
