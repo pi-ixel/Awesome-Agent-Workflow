@@ -10,7 +10,8 @@ import type {
   VoiceEvent,
 } from "../../../contracts/voiceInput/types.ts";
 import type { Field } from "../../../contracts/composer/action.ts";
-import { Spinner } from "../../../shared/ui/controls.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import {
   MicIcon,
@@ -519,15 +520,15 @@ export function Dictation({
           </span>
         )}
         {phase !== "starting" && (
-          <button
+          <IconButton
             type="button"
             aria-label="取消听写"
             data-hint="取消听写（Esc）"
-            className="flex size-7 shrink-0 items-center justify-center rounded-control hover:bg-hover"
+            className="flex shrink-0 items-center justify-center rounded-control hover:bg-hover"
             onClick={() => end(true)}
           >
             <XIcon className="ui-icon-16" />
-          </button>
+          </IconButton>
         )}
         {phase === "starting" ? (
           <span role="status" className="flex items-center gap-2">
@@ -556,16 +557,16 @@ export function Dictation({
           </>
         )}
         {phase !== "starting" && (
-          <button
+          <IconButton
             type="button"
             aria-label="确认听写"
             data-hint="确认听写（Enter）"
-            className="flex size-7 shrink-0 items-center justify-center rounded-pill bg-conversation-send text-conversation-send-ink"
+            className="flex shrink-0 items-center justify-center rounded-pill bg-conversation-send text-conversation-send-ink"
             disabled={s.ending}
             onClick={() => end()}
           >
             {s.ending ? <Spinner /> : <CheckIcon className="ui-icon-16" />}
-          </button>
+          </IconButton>
         )}
       </div>
     );
@@ -578,7 +579,8 @@ export function Dictation({
             {message}
           </span>
           {permission && (
-            <button
+            <ActionButton
+              tone="ghost"
               type="button"
               className="shrink-0 text-ink"
               onClick={() =>
@@ -588,19 +590,20 @@ export function Dictation({
               }
             >
               打开系统设置
-            </button>
+            </ActionButton>
           )}
-          <button
+          <IconButton
             type="button"
             aria-label="关闭提示"
             onClick={() => setMessage("")}
           >
             <XIcon className="ui-icon-16" />
-          </button>
+          </IconButton>
         </div>
       )}
       {undo && (
-        <button
+        <ActionButton
+          tone="ghost"
           className="rounded-control px-2 py-1 text-ui-sm text-ink hover:bg-hover"
           type="button"
           onClick={() => {
@@ -614,7 +617,7 @@ export function Dictation({
           }}
         >
           {field.text === undo.original ? "撤销取消" : "复制听写文字"}
-        </button>
+        </ActionButton>
       )}
       {menu && (
         <ContextMenu
@@ -648,14 +651,14 @@ export function Dictation({
           ]}
         />
       )}
-      <button
+      <IconButton
         type="button"
         aria-label="语音输入"
         data-hint={
           prefs.shortcut ? `语音输入（${prefs.shortcut}）` : "语音输入"
         }
         disabled={field.disabled}
-        className="flex size-7 shrink-0 items-center justify-center text-ink-mute hover:text-ink"
+        className="flex shrink-0 items-center justify-center text-ink-mute hover:text-ink"
         onContextMenu={(e) => {
           e.preventDefault();
           const trigger = e.currentTarget;
@@ -684,7 +687,7 @@ export function Dictation({
         }}
       >
         <MicIcon className="ui-icon-16" />
-      </button>
+      </IconButton>
     </>
   );
 }

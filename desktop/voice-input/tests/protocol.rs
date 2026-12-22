@@ -40,13 +40,20 @@ fn commands_survive_custom_dictionary() {
 #[ignore = "requires local model and corpus"]
 fn replay() {
     let root = std::env::var("VOICE_FIXTURES").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/dist"))
+    // 与安装版使用相同的程序目录，确保 Windows 优先加载已验证的同目录 DLL。
+    let dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
+    let out = Command::new(dist.join("aaw-voice.exe"))
+        .current_dir(&dist)
         .arg("--replay")
         .arg(std::path::Path::new(&root).join("terms4/test0.wav"))
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(
+        out.status.success(),
+        "回放失败 {:?}: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
     let events = String::from_utf8(out.stdout).unwrap();
     assert!(events.contains("\"preview\""));
     assert!(events.contains("\"final\""));

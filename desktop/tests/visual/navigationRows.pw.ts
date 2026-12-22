@@ -889,6 +889,10 @@ for (const deviceScaleFactor of [1, 1.25]) {
         await expectSameInk(name);
       }
 
+      await page.goto("/tests/visual/uiScaleFixture.html?secondary&voice-settings");
+      await applyAppearance();
+      for (const name of switchCoverage["plugins/voiceInput/ui/Settings.tsx"].flat()) await expectSameInk(name);
+
       await page.goto("/tests/visual/supervisorFixture.html?overseen");
       await applyAppearance();
       for (const name of switchCoverage["plugins/supervisor/ui/OversightControl.tsx"].flat()) await expectSameInk(name);

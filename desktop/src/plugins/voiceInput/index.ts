@@ -10,7 +10,7 @@ export const inject = ["host", "workbench", "project"];
 export function apply(ctx: Context) {
   const host = ctx.host.voice;
   if (!host) return;
-  ctx.provide(name, host);
+  ctx.provide(name, { ...host });
   ctx.effect(() =>
     ctx.workbench.register("settingsReset", {
       id: name,
@@ -18,15 +18,17 @@ export function apply(ctx: Context) {
       reset: resetVoicePreferences,
     }),
   );
-  ctx.effect(() =>
-    registerComposerAction(({ field }) =>
-      createElement(Dictation, {
-        field,
-        host,
-        settings: () =>
-          ctx.workbench.navigation.getState().openSettingsTab(name),
-      }),
-    ),
+  ctx.effect(
+    () =>
+      registerComposerAction(({ field }) =>
+        createElement(Dictation, {
+          field,
+          host,
+          settings: () =>
+            ctx.workbench.navigation.getState().openSettingsTab(name),
+        }),
+      ),
+    "voiceInput:resources",
   );
   ctx.effect(() =>
     ctx.workbench.register("settings", {

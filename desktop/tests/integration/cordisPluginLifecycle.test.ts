@@ -35,6 +35,12 @@ it.each(definitions)(
     try {
       await runtime.ready;
       if (!root) throw new Error("Desktop root was not installed");
+      if (definition.name === "voiceInput") {
+        // 标准版不装配语音插件，模拟完整离线版提供的原生接口再验证卸载和重装。
+        expect(root.get(definition.name)).toBeUndefined();
+        Object.assign(root.host, { voice: { devices: vi.fn(), control: vi.fn(), start: vi.fn() } });
+        await root.plugin(definition);
+      }
       const [fiber] = root.registry.get(definition)?.fibers ?? [];
       if (!fiber)
         throw new Error(`Missing production fiber for ${definition.name}`);

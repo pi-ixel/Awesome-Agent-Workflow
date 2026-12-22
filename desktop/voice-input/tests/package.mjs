@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {readFileSync,existsSync} from "node:fs"
+import {existsSync} from "node:fs"
 import {resolve} from "node:path"
 const base=resolve(process.argv[2])
 test("offline payload contains a complete native engine",()=>{

@@ -1,3 +1,4 @@
+import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { Fragment, useState, useEffect } from "react";
 import {
   ActionButton,
@@ -8,6 +9,7 @@ import {
 import {
   SettingCard,
   SegmentedControl,
+  fieldSurfaceClass,
   settingsInputClass,
   SettingRow,
   IntegerSettingInput,
@@ -202,13 +204,13 @@ export function Settings({
             <label
               className={
                 btnSecondary +
-                " cursor-pointer px-3 py-1.5 text-ui-sm focus-within:outline"
+                " cursor-pointer px-3 py-1.5 text-ui-sm focus-within:keyboard-focus-marker"
               }
             >
               导入 JSON
               <input
                 type="file"
-                className="sr-only"
+                className={`${fieldSurfaceClass} sr-only`}
                 accept=".json"
                 onChange={(e) => {
                   void (async () => {
@@ -302,7 +304,7 @@ export function Settings({
                 <label key={key} className={row}>
                   {["标准术语", "易混词"][i]}
                   <input
-                    className={settingsInputClass + " max-w-60"}
+                    className={`${settingsInputClass} max-w-60`}
                     placeholder={
                       key === "from" ? "多个易混词用顿号分隔" : undefined
                     }
@@ -318,13 +320,12 @@ export function Settings({
                   {error}
                 </p>
               )}
-              <details className="my-3 text-ui-sm">
-                <summary className="cursor-pointer">高级条件</summary>
+              <Disclosure summary="高级条件" className="my-3 text-ui-sm">
                 {(["context", "exclude"] as const).map((key) => (
                   <label key={key} className={row}>
                     {key === "context" ? "关联上下文" : "排除条件"}
                     <input
-                      className={settingsInputClass + " max-w-60"}
+                      className={`${settingsInputClass} max-w-60`}
                       value={editing[key] ?? ""}
                       onChange={(e) =>
                         edit({ ...editing, [key]: e.target.value })
@@ -332,7 +333,7 @@ export function Settings({
                     />
                   </label>
                 ))}
-              </details>
+              </Disclosure>
               <ActionButton
                 size="compact"
                 tone="ghost"
@@ -450,12 +451,14 @@ export function Settings({
               label="快捷键"
               desc={shortcutError || "点击右侧录入组合键，按 Backspace 清除"}
             >
-              <button
+              <ActionButton
+                tone="ghost"
+                contentLayout="custom"
                 type="button"
                 aria-label="快捷键"
                 aria-description={p.shortcut || "未设置"}
                 data-hint="按下新组合键，按 Backspace 清除"
-                className="flex items-center gap-1 rounded-control text-ui-sm text-ink-mute focus-visible:outline"
+                className="flex items-center gap-1 rounded-control text-ui-sm text-ink-mute"
                 onKeyDown={(e) => {
                   if (e.key === "Tab" || e.key === "Escape") return;
                   e.preventDefault();
@@ -490,7 +493,7 @@ export function Settings({
                       </Fragment>
                     ))
                   : "设置快捷键"}
-              </button>
+              </ActionButton>
             </SettingRow>
             <SettingRow
               label="触发方式"

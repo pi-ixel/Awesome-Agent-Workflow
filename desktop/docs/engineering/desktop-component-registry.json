@@ -1801,6 +1801,18 @@
       "apply/markdownCodeRenderers/\"visual\"/View → plugins/visual/ui/workbench.tsx#apply/VisualBlockView"
     ]
   },
+  "plugins/voiceInput/index.ts": {
+    "definitions": {"布局与操纵": ["apply/settings/name/View"]},
+    "targets": ["apply/settings/name/Icon → shared/ui/icons.tsx#MicIcon", "apply/settings/name/View → (inline)"]
+  },
+  "plugins/voiceInput/ui/Dictation.tsx": {
+    "definitions": {"布局与操纵": ["Dictation"]},
+    "targets": []
+  },
+  "plugins/voiceInput/ui/Settings.tsx": {
+    "definitions": {"布局与操纵": ["Settings"]},
+    "targets": []
+  },
   "plugins/workbench/composition/workbench.ts": {
     "definitions": {
       "选择控件": ["DesktopWorkbench/overlays/\"open-with\"/View"]
@@ -2618,6 +2630,7 @@
         "MaximizeIcon",
         "MessageCircleIcon",
         "MessageCirclePlusIcon",
+        "MicIcon",
         "Minimize2Icon",
         "MinusIcon",
         "MonitorIcon",
