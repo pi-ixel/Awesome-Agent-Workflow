@@ -4,13 +4,13 @@
 
 ## 自动检查与下载
 
-- Windows x64 安装包上限为 20 MiB。打包作业在计算校验和之前检查安装包、便携 ZIP 和嵌入的前端资源，发现旧 Office 编辑器或转换运行时即终止。
+- Windows x64 正式版仅发布内置本地语音模型的 NSIS 安装包，更新器上限 512 MiB。打包作业检查语音运行库、模型、编辑器及嵌入资源。
 - 指向 main 的 PR，以及 main 上涉及 `desktop/**` 或该工作流的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
 - TypeScript 和 ESLint 独立运行，ESLint 使用 Ubuntu。Vitest 在 Windows 上分 2 片，Edge 分 10 片，每片使用 2 个 worker，单个失败用例可重试一次。另有生产构建与安装检查。工作流引擎、Desktop 原生 Rust、aaw-slides 和 ops-sidecar 分别执行。发布前核验全部 15 个前端作业和 4 个原生作业。
 - 只有五个文件严格替换应用版本号并新增同版本说明的 PR 才走轻量检查。依赖版本、额外文件或其他内容的变化都会触发完整检查。
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<输入摘要>-<run_id>-<attempt>`，普通分支的测试包名为 `desktop-benchmark-<run_id>-<attempt>`，均保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。
-- 下载包含 `AAW-Desktop-<version>-windows-x64-setup.exe`、`AAW-Desktop-<version>-windows-x64-portable.zip` 和 `SHA256SUMS`。完整解压 ZIP 后运行 `desktop.exe`。同目录的 `workflow-engine/`、`ops-sidecar/` 和 `presentation/` 分别提供工作流、远程项目和 PPTX 编辑器。安装包和便携包都必须包含 `presentation/aaw-slides.exe`。
+- 使用原有文件名 `AAW-Desktop-<version>-windows-x64-setup.exe` 和签名清单 `desktop-update.json`。不另发便携 ZIP 或离线版。便携版用户需手动安装一次才能使用自动更新。
 - Windows 打包从 `ops-sidecar/version.json` 锁定的 OpsCopilot 提交构建运维服务，将远程 PPTX 所需的 SFTP 读取补丁应用于构建副本。产物检查会解包比较安装包、便携包内的运维服务与构建产物的 SHA256。开发时可运行 `npm run ops:fetch` 准备同一版本；已有本地 OpsCopilot Git 检出时可通过 `OPSCOPILOT_REPO` 复用其锁定提交。
 - 流水线不需要本机 iCode 或 AAW 配置；原生测试使用测试子进程。安装后的应用需用户自行配置 ACP agent、AAW 工具及 WebView2。
 

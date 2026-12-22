@@ -2,7 +2,6 @@ import hashlib
 import lzma
 import struct
 import sys
-import zipfile
 from pathlib import Path
 
 
@@ -10,7 +9,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-for path in Path(sys.argv[1]).glob("*setup.exe"):
+installers = list(Path(sys.argv[1]).glob("*setup.exe"))
+if len(installers) != 1 or not installers[0].name.endswith("-windows-x64-setup.exe"):
+    raise ValueError("Expected a single Windows installer")
+resources = Path(__file__).resolve().parents[1] / "dist"
+for path in installers:
     data = path.read_bytes()
     offset = data.index(b"\xef\xbe\xad\xdeNullsoftInst") + 24
     assert data[offset] == 0x5D
@@ -43,36 +46,10 @@ for path in Path(sys.argv[1]).glob("*setup.exe"):
                 )
             )
         i += 4 + n
-    with zipfile.ZipFile(
-        path.with_name(path.name.replace("setup.exe", "portable.zip"))
-    ) as archive:
-        files = {
-            name.replace("\\", "/"): digest(archive.read(name))
-            for name in archive.namelist()
-            if not name.endswith("/")
-        }
-        missing = [k for k, v in files.items() if v not in hashes]
-        print(
-            path.name,
-            len(files),
-            sum(i.file_size for i in archive.infolist()),
-            missing[:10],
-            flush=True,
-        )
-        assert not missing
-        voice = {k for k in files if k.startswith("voice-input/")}
-        assert voice == (
-            {
-                "voice-input/" + k
-                for k in [
-                    "aaw-voice.exe",
-                    "onnxruntime.dll",
-                    "sherpa-onnx-c-api.dll",
-                    "senseready/model.int8.onnx",
-                    "senseready/tokens.txt",
-                ]
-            }
-            if "full-offline" in path.name
-            else set()
-        )
-        assert ("voice-input".encode("utf-16le") in stream[:100000]) == bool(voice)
+    for name in (
+        "aaw-voice.exe", "onnxruntime.dll", "sherpa-onnx-c-api.dll",
+        "senseready/model.int8.onnx", "senseready/tokens.txt", "LICENSE.pinyin",
+    ):
+        assert digest((resources / name).read_bytes()) in hashes, name
+    assert "voice-input".encode("utf-16le") in stream[:100000]
+    print(path.name, "verified staged speech resources")
