@@ -4,7 +4,9 @@
 //! - `handle_spike`: runaway file/kernel handle growth or excessive handle count
 //! - `process_burst`: runaway child process spawning
 //! - `memory_pressure`: sustained high memory consumption
-//! - `idle_orphan_process`: non-root descendants lingering after session turns go idle
+//! - `idle_orphan_process`: processes started during a turn and still running long after it.
+//!   Agent connections stay resident, so the agent itself and whatever it starts outside a
+//!   turn (launcher chain, MCP servers) are expected to idle and never count.
 
 use super::GroupSample;
 use serde::Serialize;
@@ -28,6 +30,37 @@ pub const IDLE_ORPHAN_MIN_HANDLES: u64 = 2_000;
 pub const IDLE_ORPHAN_STREAK: u32 = 3; // 6s
 
 const RECOVERY_MISSES: u32 = 3; // 6s of clean samples clears an active anomaly
+
+/// `(started_at, ended_at)` in Unix ms for the turns run on one agent handle.
+#[derive(Clone, Debug, Default)]
+pub struct HandleTurns {
+    pub windows: Vec<(u64, Option<u64>)>,
+}
+
+impl HandleTurns {
+    /// When the handle went idle; `None` while a turn is running or before the first one.
+    fn idle_since(&self) -> Option<u64> {
+        self.windows
+            .iter()
+            .map(|&(_, ended_at)| ended_at)
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max()
+    }
+
+    fn contains(&self, at_ms: u64) -> bool {
+        self.windows
+            .iter()
+            .any(|&(started_at, ended_at)| {
+                at_ms >= started_at && ended_at.is_none_or(|end| at_ms <= end)
+            })
+    }
+}
+
+/// Windows FILETIME (100 ns since 1601) to Unix ms.
+fn filetime_to_unix_ms(filetime: u64) -> u64 {
+    (filetime / 10_000).saturating_sub(11_644_473_600_000)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,6 +191,7 @@ pub struct AnomalyDetector {
     streaks: HashMap<(AnomalyKind, u32), Streak>,
     prev_handles: HashMap<u32, (u64, u64)>, // handle -> (at_ms, total_handles)
     ignored: HashSet<(u32, u64)>,           // (pid, birth)
+    turn_born: HashSet<(u32, u64)>,         // (pid, birth) started during a turn
     active: Vec<ResourceAnomaly>,
     revision: u64,
 }
@@ -215,7 +249,7 @@ impl AnomalyDetector {
         groups: &[GroupSample],
         host: HostPressure,
         cpu_cores: u32,
-        handle_idle_states: &HashMap<u32, (bool, Option<u64>)>,
+        handle_turns: &HashMap<u32, HandleTurns>,
     ) -> bool {
         // Prune ignore entries for processes that no longer exist.
         let live_keys: HashSet<(u32, u64)> = groups
@@ -225,6 +259,7 @@ impl AnomalyDetector {
             .collect();
         if !live_keys.is_empty() {
             self.ignored.retain(|key| live_keys.contains(key));
+            self.turn_born.retain(|key| live_keys.contains(key));
         }
 
         let live_handles: HashSet<u32> = groups.iter().filter_map(|g| g.handle).collect();
@@ -369,14 +404,29 @@ impl AnomalyDetector {
             }
 
             // 4. idle_orphan_process: strictly per-handle turn idle state.
-            let idle_ms = match handle_idle_states.get(&handle) {
-                Some(&(false, Some(ended_at))) => Some(at_ms.saturating_sub(ended_at)),
-                _ => None,
-            };
+            // Only the latest turn of each session is kept, so remember its processes here.
+            let turns = handle_turns.get(&handle);
+            if let Some(turns) = turns {
+                for process in &non_root {
+                    if let Some(birth) = process.birth
+                        && turns.contains(filetime_to_unix_ms(birth))
+                    {
+                        self.turn_born.insert((process.pid, birth));
+                    }
+                }
+            }
+            let leftovers: Vec<_> = non_root
+                .iter()
+                .copied()
+                .filter(|p| p.birth.is_some_and(|birth| self.turn_born.contains(&(p.pid, birth))))
+                .collect();
+            let idle_ms = turns
+                .and_then(HandleTurns::idle_since)
+                .map(|ended_at| at_ms.saturating_sub(ended_at));
             let heavy_orphan = idle_ms
                 .filter(|&ms| ms >= IDLE_ORPHAN_MIN_IDLE_MS)
                 .and_then(|ms| {
-                    non_root
+                    leftovers
                         .iter()
                         .copied()
                         .filter(|p| {
@@ -393,7 +443,7 @@ impl AnomalyDetector {
                 at_ms,
             ) {
                 if let Some((primary, idle_secs)) = heavy_orphan {
-                    let orphan_mem: u64 = non_root
+                    let orphan_mem: u64 = leftovers
                         .iter()
                         .map(|p| p.memory_bytes.unwrap_or(0))
                         .sum();
@@ -406,7 +456,7 @@ impl AnomalyDetector {
                         group_handles,
                         None,
                         orphan_mem,
-                        child_count,
+                        leftovers.len(),
                         host,
                         duration_secs,
                         Some(idle_secs),
@@ -770,53 +820,79 @@ mod tests {
         assert!(!item.killable);
     }
 
-    #[test]
-    fn idle_orphan_detection_is_isolated_per_agent_handle() {
-        let mut detector = AnomalyDetector::default();
-        let host = HostPressure::default();
-        let group_a = sample_group(
-            1,
-            100,
-            vec![
-                sample_proc(100, 1, "acp-host.exe", 100, 50_000_000),
-                sample_proc(300, 100, "node.exe", 400, 350 * 1024 * 1024),
-            ],
-        );
-        let group_b = sample_group(
-            2,
-            101,
-            vec![
-                sample_proc(101, 1, "acp-host.exe", 100, 50_000_000),
-                sample_proc(301, 101, "node.exe", 400, 350 * 1024 * 1024),
-            ],
-        );
+    fn filetime(unix_ms: u64) -> u64 {
+        (unix_ms + 11_644_473_600_000) * 10_000
+    }
 
-        let ended_a = 1_000_000u64;
-        let now = ended_a + 16 * 60 * 1000;
-        // Session A has been idle for 16 minutes; Session B is actively running a turn.
-        let turns = HashMap::from([(1u32, (false, Some(ended_a))), (2u32, (true, None))]);
-
-        for i in 0..IDLE_ORPHAN_STREAK as u64 {
-            detector.observe(
-                now + i * 2_000,
-                &[group_a.clone(), group_b.clone()],
-                host,
-                8,
-                &turns,
-            );
+    fn turns(started_at: u64, ended_at: Option<u64>) -> HandleTurns {
+        HandleTurns {
+            windows: vec![(started_at, ended_at)],
         }
-        assert_eq!(detector.active().len(), 1);
-        assert_eq!(detector.active()[0].kind, AnomalyKind::IdleOrphanProcess);
-        assert_eq!(detector.active()[0].handle, 1);
-        assert_eq!(detector.active()[0].primary_pid, 300);
+    }
 
-        // Even when Session B just finished a turn 10s ago, Session A remains flagged and B is not.
-        let turns_b_recent = HashMap::from([
-            (1u32, (false, Some(ended_a))),
-            (2u32, (false, Some(now))),
+    const STARTED: u64 = 1_700_000_000_000;
+    const ENDED: u64 = STARTED + 60_000;
+    const LATER: u64 = ENDED + 16 * 60 * 1000;
+    const HEAVY: u64 = 350 * 1024 * 1024;
+
+    fn agent_group(handle: u32, extra: Vec<ProcessSample>) -> GroupSample {
+        let root = handle * 100;
+        let before = filetime(STARTED - 30_000);
+        let mut processes = vec![
+            sample_proc_with_birth(root, 1, before, "cmd.exe", 100, 5_000_000),
+            sample_proc_with_birth(root + 1, root, before, "opencode.exe", 4_000, HEAVY * 2),
+            sample_proc_with_birth(root + 2, root + 1, before, "node.exe", 400, HEAVY),
+        ];
+        processes.extend(extra);
+        sample_group(handle, root, processes)
+    }
+
+    fn observe_idle(detector: &mut AnomalyDetector, groups: &[GroupSample], turns: &HashMap<u32, HandleTurns>) {
+        for i in 0..IDLE_ORPHAN_STREAK as u64 {
+            detector.observe(LATER + i * 2_000, groups, HostPressure::default(), 8, turns);
+        }
+    }
+
+    #[test]
+    fn resident_agent_connection_never_counts_as_leftover() {
+        let mut detector = AnomalyDetector::default();
+        let turns = HashMap::from([(1u32, turns(STARTED, Some(ENDED)))]);
+        // Launcher chain and MCP servers from before the turn, plus one started after it.
+        let late = sample_proc_with_birth(150, 101, filetime(ENDED + 5_000), "node.exe", 400, HEAVY);
+        observe_idle(&mut detector, &[agent_group(1, vec![late])], &turns);
+        assert!(detector.active().is_empty());
+    }
+
+    #[test]
+    fn process_left_by_an_earlier_turn_is_flagged_per_handle() {
+        let mut detector = AnomalyDetector::default();
+        let left = |handle: u32| {
+            sample_proc_with_birth(
+                handle * 100 + 50,
+                handle * 100 + 1,
+                filetime(STARTED + 10_000),
+                "node.exe",
+                400,
+                HEAVY,
+            )
+        };
+        let groups = [agent_group(1, vec![left(1)]), agent_group(2, vec![left(2)])];
+        let running = HashMap::from([
+            (1u32, turns(STARTED, None)),
+            (2u32, turns(STARTED, None)),
         ]);
-        detector.observe(now + 10_000, &[group_a, group_b], host, 8, &turns_b_recent);
+        detector.observe(STARTED + 12_000, &groups, HostPressure::default(), 8, &running);
+
+        // Handle 1 ran a second turn since, which replaced the window the process started in.
+        let later = HashMap::from([
+            (1u32, turns(ENDED - 10_000, Some(ENDED))),
+            (2u32, turns(STARTED, None)),
+        ]);
+        observe_idle(&mut detector, &groups, &later);
         assert_eq!(detector.active().len(), 1);
-        assert_eq!(detector.active()[0].handle, 1);
+        let item = &detector.active()[0];
+        assert_eq!(item.kind, AnomalyKind::IdleOrphanProcess);
+        assert_eq!((item.handle, item.primary_pid), (1, 150));
+        assert_eq!((item.child_count, item.memory_bytes), (1, HEAVY));
     }
 }
