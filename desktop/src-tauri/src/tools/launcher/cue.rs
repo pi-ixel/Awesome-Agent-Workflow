@@ -1,6 +1,6 @@
 //! 贴边工具栏隐身时的轻量边缘锚点提示条（Win32 分层穿透窗口，零点击拦截）。
 
-use super::edge::Side;
+use super::edge::{Preference, Side};
 use tauri::{PhysicalPosition, PhysicalSize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,37 +16,25 @@ pub(super) fn spec_for(
     work_position: PhysicalPosition<i32>,
     work_size: PhysicalSize<u32>,
     scale: f64,
-    side: Side,
+    preference: &Preference,
     dark: bool,
-    opacity: u8,
 ) -> CueSpec {
+    let side = preference.side;
     let thickness = ((4.0 * scale).round() as u32).max(3);
-    let raw_length = ((56.0 * scale).round() as u32).max(32);
+    let length = ((56.0 * scale).round() as u32)
+        .max(32)
+        .min(preference.trigger_length(work_size));
     let size = if side.is_horizontal() {
-        PhysicalSize::new(
-            raw_length.min(work_size.width.max(1)),
-            thickness.min(work_size.height.max(1)),
-        )
+        PhysicalSize::new(length, thickness.min(work_size.height.max(1)))
     } else {
-        PhysicalSize::new(
-            thickness.min(work_size.width.max(1)),
-            raw_length.min(work_size.height.max(1)),
-        )
-    };
-    let spare_width = work_size.width.saturating_sub(size.width) as i32;
-    let spare_height = work_size.height.saturating_sub(size.height) as i32;
-    let (dx, dy) = match side {
-        Side::Left => (0, spare_height / 2),
-        Side::Right => (spare_width, spare_height / 2),
-        Side::Top => (spare_width / 2, 0),
-        Side::Bottom => (spare_width / 2, spare_height),
+        PhysicalSize::new(thickness.min(work_size.width.max(1)), length)
     };
     CueSpec {
-        position: PhysicalPosition::new(work_position.x + dx, work_position.y + dy),
+        position: preference.place(work_position, work_size, size, None),
         size,
         side,
         dark,
-        opacity: opacity.clamp(20, 100),
+        opacity: preference.opacity.clamp(20, 100),
     }
 }
 
@@ -326,25 +314,46 @@ mod tests {
     fn anchors_cue_flush_against_all_four_work_area_edges() {
         let origin = PhysicalPosition::new(100, 50);
         let work = PhysicalSize::new(1920, 1000);
-        let left = spec_for(origin, work, 1.0, Side::Left, true, 88);
+        let cue = |side| spec_for(origin, work, 1.0, &Preference { side, ..Preference::default() }, true);
+        let left = cue(Side::Left);
         assert_eq!(left.position, PhysicalPosition::new(100, 50 + (1000 - 56) / 2));
         assert_eq!(left.size, PhysicalSize::new(4, 56));
 
-        let right = spec_for(origin, work, 1.0, Side::Right, true, 88);
+        let right = cue(Side::Right);
         assert_eq!(
             right.position,
             PhysicalPosition::new(100 + 1920 - 4, 50 + (1000 - 56) / 2)
         );
 
-        let top = spec_for(origin, work, 1.0, Side::Top, false, 70);
+        let top = cue(Side::Top);
         assert_eq!(top.position, PhysicalPosition::new(100 + (1920 - 56) / 2, 50));
         assert_eq!(top.size, PhysicalSize::new(56, 4));
 
-        let bottom = spec_for(origin, work, 1.0, Side::Bottom, false, 70);
+        let bottom = cue(Side::Bottom);
         assert_eq!(
             bottom.position,
             PhysicalPosition::new(100 + (1920 - 56) / 2, 50 + 1000 - 4)
         );
+    }
+
+    #[test]
+    fn cue_follows_the_anchor_and_stays_within_a_short_trigger() {
+        let preference = Preference {
+            side: Side::Top,
+            position: 99,
+            trigger_span: 5,
+            follow_cursor: true,
+            ..Preference::default()
+        };
+        let cue = spec_for(
+            PhysicalPosition::new(-1000, -100),
+            PhysicalSize::new(1000, 700),
+            1.5,
+            &preference,
+            true,
+        );
+        assert_eq!(cue.position, PhysicalPosition::new(-50, -100));
+        assert_eq!(cue.size, PhysicalSize::new(50, 6));
     }
 
     #[test]
@@ -359,9 +368,8 @@ mod tests {
                 PhysicalPosition::new(0, 0),
                 PhysicalSize::new(1000, 800),
                 1.25,
-                side,
+                &Preference { side, opacity, ..Preference::default() },
                 dark,
-                opacity,
             );
             let pixels = render_pixels(spec);
             assert_eq!(pixels.len(), (spec.size.width * spec.size.height) as usize);

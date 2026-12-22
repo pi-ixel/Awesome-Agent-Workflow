@@ -136,7 +136,7 @@ fn store_of(app: &AppHandle) -> Result<ToolStore, String> {
 pub(super) fn record_tool_open(app: &AppHandle, tool_id: &str) {
     let result = (|| {
         let store = store_of(app)?;
-        let owner = catalog::read(&store)?.owner.unwrap_or_else(|| "guest".into());
+        let owner = catalog::owner_of(&store.preferences()?).unwrap_or_else(|| "guest".into());
         LauncherStore::new(&store).touch(&owner, &format!("personal:{tool_id}"))
     })();
     if let Err(error) = result {
@@ -150,21 +150,16 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
     let library = catalog::read(&store)?;
     let launcher = LauncherStore::new(&store);
     let owner = library.owner.clone().unwrap_or_else(|| "guest".into());
-    let pinned = launcher.pinned(&owner);
-    let recent = launcher
-        .read()
-        .get("users")
-        .and_then(|users| users.get(&owner))
-        .and_then(|user| user.get("recent"))
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let user = launcher.user(&owner);
+    let pinned = LauncherStore::pin_order(&user);
+    let recent = &user["recent"];
 
     let mut entries: Vec<Value> = library
         .entries
         .iter()
         .map(|entry| {
             let id = format!("personal:{}", entry.tool.id);
+            let rank = pinned.get(&id).copied().unwrap_or(-1);
             let recent_at = recent
                 .get(&id)
                 .and_then(Value::as_i64)
@@ -181,8 +176,8 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
                 "glyph": catalog::glyph_of(&entry.tool),
                 "tone": catalog::tone_of(&entry.tool.id),
                 "recent": recent_at,
-                "pinned": pinned.contains(&id),
-                "pinOrder": pinned.iter().position(|item| item == &id).map(|index| index as i64).unwrap_or(-1),
+                "pinned": rank >= 0,
+                "pinOrder": rank,
                 "trackRecent": true,
             })
         })
@@ -193,6 +188,7 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
         ("builtin:aaw", "AAW 工作流", "在主窗口打开当前项目的工作流", vec!["workflow", "工作流"], "aaw"),
         ("builtin:tools", "工具中心", "管理、导入和开发个人工具", vec!["工具", "插件", "管理", "开发"], "tools"),
     ] {
+        let rank = pinned.get(id).copied().unwrap_or(-1);
         entries.push(json!({
             "id": id,
             "name": name,
@@ -204,8 +200,8 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
             "glyph": (target == "aaw").then_some("W"),
             "tone": catalog::tone_of(id),
             "recent": 0,
-            "pinned": pinned.iter().any(|item| item == id),
-            "pinOrder": pinned.iter().position(|item| item == id).map(|index| index as i64).unwrap_or(-1),
+            "pinned": rank >= 0,
+            "pinOrder": rank,
             "trackRecent": false,
             "target": target,
         }));
@@ -335,7 +331,12 @@ fn show(app: &AppHandle, toggle: bool, open_settings: bool) -> Result<(), String
 }
 
 #[cfg(windows)]
-fn reveal_edge(app: &AppHandle, monitor: &tauri::Monitor, preference: &EdgePreference) -> Result<(), String> {
+fn reveal_edge(
+    app: &AppHandle,
+    monitor: &tauri::Monitor,
+    preference: &EdgePreference,
+    cursor: (i32, i32),
+) -> Result<(), String> {
     let state = app.state::<LauncherState>();
     let Some(_guard) = state.begin_presentation() else { return Ok(()) };
     if !state.edge_enabled.load(Ordering::Acquire) {
@@ -358,7 +359,7 @@ fn reveal_edge(app: &AppHandle, monitor: &tauri::Monitor, preference: &EdgePrefe
         return Ok(());
     }
     edge::hide_cue(app);
-    edge::show_at(&window, monitor, preference.side, count)?;
+    edge::show_at(&window, monitor, preference, cursor, count)?;
     if !state.edge_enabled.load(Ordering::Acquire) {
         let _ = conceal(&window);
         return Ok(());
@@ -484,7 +485,7 @@ pub fn launcher_hide(window: tauri::WebviewWindow, edge_exit: Option<u64>) -> Re
 pub fn launcher_pin(window: tauri::WebviewWindow, app: AppHandle, id: String, pinned: bool) -> Result<(), String> {
     ensure_launcher(&window)?;
     let store = store_of(&app)?;
-    let owner = catalog::read(&store)?.owner.unwrap_or_else(|| "guest".into());
+    let owner = catalog::owner_of(&store.preferences()?).unwrap_or_else(|| "guest".into());
     LauncherStore::new(&store).set_pinned(&owner, &id, pinned)
 }
 

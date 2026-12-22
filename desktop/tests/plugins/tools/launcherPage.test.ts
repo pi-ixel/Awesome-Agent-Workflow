@@ -69,6 +69,9 @@ type EdgePayload = {
   delayMs: number;
   side: "left" | "right" | "top" | "bottom";
   monitor?: string;
+  position?: number;
+  triggerSpan?: number;
+  followCursor?: boolean;
   appearance?: "auto" | "light" | "warm" | "dark";
   opacity?: number;
   cue?: boolean;
@@ -648,6 +651,9 @@ it("auto-applies edge appearance, side, delay, and opacity with live preview wit
   chooseRadio("surface", "edge");
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      position: 50,
+      triggerSpan: 20,
+      followCursor: false,
       enabled: true,
       delayMs: 350,
       side: "right",
@@ -731,6 +737,9 @@ it("auto-applies edge appearance, side, delay, and opacity with live preview wit
   document.getElementById("test-edge-now")!.click();
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      position: 50,
+      triggerSpan: 20,
+      followCursor: false,
       enabled: true,
       delayMs: 420,
       side: "left",
@@ -740,6 +749,120 @@ it("auto-applies edge appearance, side, delay, and opacity with live preview wit
     }),
   );
   await vi.waitFor(() => expect(launcher.hide).toHaveBeenCalledTimes(1));
+});
+
+it("可切换整边和局部感应，切换启动方式后保留位置，保存失败不收窗", async () => {
+  const { launcher } = boot({
+    surface: "center",
+    edgeSupported: true,
+    edge: {
+      enabled: true,
+      delayMs: 350,
+      side: "top",
+      position: 84,
+      triggerSpan: 15,
+      followCursor: true,
+    },
+  });
+  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
+  document.getElementById("settings-open")!.click();
+  const position = document.querySelector<HTMLInputElement>("#dock-position")!;
+  const span = document.querySelector<HTMLInputElement>("#dock-span")!;
+  const follow = document.querySelector<HTMLInputElement>("#dock-follow")!;
+  const whole = document.getElementById("dock-whole")!;
+  expect(position.valueAsNumber).toBe(84);
+  expect(span.valueAsNumber).toBe(15);
+  expect(follow.checked).toBe(true);
+  whole.click();
+  expect(span.valueAsNumber).toBe(100);
+  expect(whole.getAttribute("aria-pressed")).toBe("true");
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        position: 84,
+        triggerSpan: 100,
+        followCursor: true,
+      }),
+    ),
+  );
+  whole.click();
+  chooseRadio("surface", "keyboard");
+  chooseRadio("surface", "edge");
+  follow.click();
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        position: 84,
+        triggerSpan: 15,
+        followCursor: false,
+      }),
+    ),
+  );
+  launcher.configureEdge.mockRejectedValueOnce(new Error("位置保存失败"));
+  position.value = "1";
+  position.dispatchEvent(new Event("input", { bubbles: true }));
+  document.getElementById("test-edge-now")!.click();
+  await vi.waitFor(() =>
+    expect(document.getElementById("surface-status")!.textContent).toBe(
+      "位置保存失败",
+    ),
+  );
+  expect(position.valueAsNumber).toBe(84);
+  expect(launcher.hide).not.toHaveBeenCalled();
+});
+
+it("试用贴边设置时等到最新一轮保存完成，之后点搜索直接进入搜索框", async () => {
+  const edge = { enabled: true, delayMs: 350, side: "top" } as const;
+  const { launcher, wake } = boot({
+    surface: "center",
+    edgeSupported: true,
+    edge,
+  });
+  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
+  document.getElementById("settings-open")!.click();
+  let finishSave!: () => void;
+  launcher.configureEdge.mockImplementationOnce(
+    (payload) =>
+      new Promise((resolve) => {
+        finishSave = () =>
+          resolve({
+            edge: payload,
+            shortcut: "Alt+Space",
+            shortcutReady: false,
+          });
+      }),
+  );
+  chooseRadio("dock-side", "left");
+  const position = document.querySelector<HTMLInputElement>("#dock-position")!;
+  position.value = "15";
+  position.dispatchEvent(new Event("input", { bubbles: true }));
+  document.getElementById("test-edge-now")!.click();
+  await Promise.resolve();
+  expect(launcher.hide).not.toHaveBeenCalled();
+  finishSave();
+  await vi.waitFor(() => expect(launcher.hide).toHaveBeenCalledTimes(1));
+  expect(launcher.configureEdge).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      position: 15,
+      side: "left",
+      triggerSpan: 100,
+    }),
+  );
+  launcher.entries.mockResolvedValueOnce({
+    signedIn: true,
+    surface: "center",
+    openSettings: false,
+    edgeSupported: true,
+    edge,
+    shortcut: "Alt+Space",
+    shortcutReady: false,
+    entries,
+  });
+  wake();
+  await vi.waitFor(() =>
+    expect(document.activeElement).toBe(document.getElementById("query")),
+  );
 });
 
 it("immediately reveals shortcut settings when switching from edge mode back to keyboard mode", async () => {
@@ -891,6 +1014,9 @@ it("coalesces rapid concurrent setting switches without stale UI flashback and r
     expect(launcher.configureEdge).toHaveBeenCalledTimes(2),
   );
   expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+    position: 50,
+    triggerSpan: 100,
+    followCursor: false,
     enabled: true,
     delayMs: 350,
     side: "bottom",
@@ -1038,6 +1164,9 @@ it("lets dual-monitor users pin the edge dock to left-screen right edge or right
   chooseRadio("dock-side", "right");
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      position: 50,
+      triggerSpan: 100,
+      followCursor: false,
       enabled: true,
       delayMs: 350,
       side: "right",
@@ -1053,6 +1182,9 @@ it("lets dual-monitor users pin the edge dock to left-screen right edge or right
   chooseRadio("dock-side", "left");
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      position: 50,
+      triggerSpan: 100,
+      followCursor: false,
       enabled: true,
       delayMs: 350,
       side: "left",
@@ -1067,6 +1199,9 @@ it("lets dual-monitor users pin the edge dock to left-screen right edge or right
   chooseRadio("dock-monitor", "auto");
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      position: 50,
+      triggerSpan: 100,
+      followCursor: false,
       enabled: true,
       delayMs: 350,
       side: "left",

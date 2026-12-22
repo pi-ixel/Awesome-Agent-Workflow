@@ -22,6 +22,9 @@ async function openLauncher(
         enabled: boolean;
         delayMs: number;
         side: Side;
+        position?: number;
+        triggerSpan?: number;
+        followCursor?: boolean;
         appearance?: "auto" | "light" | "warm" | "dark";
         opacity?: number;
         cue?: boolean;
@@ -451,6 +454,9 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
       enabled: true,
       delayMs: 0,
       side: "bottom",
+      position: 50,
+      triggerSpan: 20,
+      followCursor: false,
       appearance: "light",
       opacity: 88,
       cue: true,
@@ -474,6 +480,9 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
       enabled: true,
       delayMs: 480,
       side: "bottom",
+      position: 50,
+      triggerSpan: 20,
+      followCursor: false,
       appearance: "light",
       opacity: 88,
       cue: true,
@@ -490,6 +499,76 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
   await page.getByRole("radio", { name: /贴边工具栏/ }).check();
   await page.getByRole("button", { name: "收起窗口去边缘试试" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-hide-count", "1");
+});
+
+test("局部感应随停靠位置平移，整边模式可在光标处展开且预览不改写设置", async ({
+  page,
+}) => {
+  await openLauncher(page, "center", "right", 300);
+  await page.getByRole("button", { name: "启动器设置" }).click();
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  const position = page.getByRole("slider", { name: "停靠位置" });
+  const span = page.getByRole("slider", { name: "感应范围" });
+  await expect(span).toHaveValue("20");
+  await span.fill("30");
+  const screen = page.locator("#dock-preview-screen");
+  const bar = page.locator("#dock-preview-bar");
+  const zone = page.locator(".dock-preview-zone");
+  for (const [side, horizontal] of [
+    ["上侧", true],
+    ["下侧", true],
+    ["左侧", false],
+    ["右侧", false],
+  ] as const) {
+    await page.getByRole("radio", { name: side, exact: true }).check();
+    const axis = horizontal ? "x" : "y";
+    const size = horizontal ? "width" : "height";
+    const bounds = (await screen.boundingBox())!;
+    await position.fill("0");
+    const start = (await zone.boundingBox())!;
+    const initialBar = (await bar.boundingBox())!;
+    expect(start[axis] - bounds[axis]).toBeCloseTo(1);
+    expect(start[size]).toBeCloseTo((bounds[size] - 2) * 0.3, 1);
+    await position.fill("100");
+    const end = (await zone.boundingBox())!;
+    const finalBar = (await bar.boundingBox())!;
+    expect(end[axis] + end[size]).toBeCloseTo(
+      bounds[axis] + bounds[size] - 1,
+      1,
+    );
+    expect(finalBar[axis]).toBeGreaterThan(initialBar[axis]);
+    expect(finalBar[axis] + finalBar[size]).toBeLessThan(
+      bounds[axis] + bounds[size],
+    );
+  }
+  await page.getByRole("button", { name: "居中", exact: true }).click();
+  await expect(position).toHaveValue("50");
+  await page.getByRole("button", { name: "整边", exact: true }).click();
+  await expect(span).toHaveValue("100");
+  await page.getByRole("checkbox", { name: "在光标处展开" }).check();
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-edge-saved", /"followCursor":true/);
+  const saved = await root.getAttribute("data-edge-saved");
+  const edge = (await zone.boundingBox())!;
+  await page.mouse.move(edge.x + 2, edge.y + 12);
+  const top = (await bar.boundingBox())!;
+  await page.mouse.move(edge.x + 2, edge.y + edge.height - 12);
+  expect((await bar.boundingBox())!.y).toBeGreaterThan(top.y);
+  expect(await root.getAttribute("data-edge-saved")).toBe(saved);
+  const cue = page.getByRole("checkbox", { name: "隐身边缘提示条" });
+  await cue.uncheck();
+  await expect(page.locator("#dock-position")).toBeDisabled();
+  await page.getByRole("button", { name: "整边", exact: true }).click();
+  await expect(span).toHaveValue("30");
+  await expect(page.locator("#dock-position")).toBeEnabled();
+  await cue.check();
+  await span.fill("5");
+  await page.getByRole("button", { name: "隐身态" }).click();
+  const marker = page.locator("#dock-preview-cue");
+  await expect(marker).toHaveCSS("opacity", "0.78");
+  expect((await marker.boundingBox())!.height).toBeLessThanOrEqual(
+    (await zone.boundingBox())!.height,
+  );
 });
 
 test("贴边模式保存失败时原地提示并无损回滚，恢复后可直接重试", async ({
@@ -595,7 +674,7 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
 for (const side of ["right", "bottom"] as const) {
   test(`在 ${side} 可用滚轮找到并打开远处的未固定工具`, async ({ page }) => {
     await openLauncher(page, "edge", side, 24);
-    const items = page.getByRole("navigation", { name: "快捷工具" });
+    const items = page.locator("#dock-scroll");
     await items.hover({ position: { x: 25, y: 25 } });
     const position = () =>
       items.evaluate(
@@ -648,4 +727,84 @@ test("减少动态效果时保留标签和点击，关闭入场和磁吸", async
     "data-last-entry",
     "personal:json",
   );
+});
+
+for (const side of ["left", "top"] as const) {
+  test(`在 ${side} 浏览数百个工具时可翻页和跳到末尾，搜索入口始终可用`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openLauncher(page, "edge", side, 300);
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const first = button("JSON 格式化");
+    const last = button("个人工具 300");
+    const search = button("搜索全部功能");
+    const prev = button("上一页工具");
+    const next = button("下一页工具");
+    await expect(first).toBeInViewport({ ratio: 1 });
+    // 572px 放得下两项固定工具和六项个人工具，下一项不应露出半个图标。
+    await expect(button("个人工具 6")).toBeInViewport({ ratio: 1 });
+    await expect(button("个人工具 7")).not.toBeInViewport();
+    await expect(last).not.toBeInViewport();
+    await expect(search).toBeInViewport({ ratio: 1 });
+    await expect(prev).toBeDisabled();
+    const anchor = await search.boundingBox();
+
+    // 换轴滚动时合并触控板的小增量，54 次 1px 应恰好滚动一格。
+    const movement = await page
+      .locator("#dock-scroll")
+      .evaluate((list, vertical) => {
+        const offset = () => (vertical ? list.scrollTop : list.scrollLeft);
+        const wheel = () =>
+          list.dispatchEvent(
+            new WheelEvent("wheel", {
+              bubbles: true,
+              cancelable: true,
+              [vertical ? "deltaX" : "deltaY"]: 1,
+            }),
+          );
+        wheel();
+        const firstStep = offset();
+        for (let i = 1; i < 54; i++) wheel();
+        return [firstStep, offset()];
+      }, side === "left");
+    expect(movement).toEqual([0, 54]);
+    await prev.click();
+    await next.click();
+    await expect(first).not.toBeInViewport();
+    await expect(button("个人工具 7")).toBeInViewport({ ratio: 1 });
+    await expect(prev).toBeEnabled();
+    expect(await search.boundingBox()).toEqual(anchor);
+    await prev.click();
+    await expect(first).toBeInViewport({ ratio: 1 });
+    await first.press("End");
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(next).toBeDisabled();
+    await last.press(side === "top" ? "ArrowLeft" : "ArrowUp");
+    await expect(button("个人工具 299")).toBeFocused();
+    expect(await search.boundingBox()).toEqual(anchor);
+    await search.click();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-show-center",
+      "search",
+    );
+  });
+}
+
+test("工具刚好放得下时隐藏翻页按钮，缩放窗口可重新计算", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openLauncher(page, "edge", "right", 6);
+  const next = page.getByRole("button", { name: "下一页工具" });
+  const height = 22 + 9 * 54;
+  await page.setViewportSize({ width: 248, height });
+  await expect(next).toBeHidden();
+  await page.setViewportSize({ width: 248, height: height - 10 });
+  await expect(next).toBeVisible();
+  await page.setViewportSize({ width: 248, height });
+  await expect(next).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "个人工具 6", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
 });

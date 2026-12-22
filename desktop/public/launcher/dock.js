@@ -13,6 +13,7 @@ function bindDrag(items, drag) {
     if (event.button !== 0) return;
     cancelHold();
     consumeClick = false;
+    if (event.target.closest(".dock-step")) return;
     origin = [event.clientX, event.clientY];
     hold = window.setTimeout(() => {
       cancelHold();
@@ -41,6 +42,26 @@ function bindDrag(items, drag) {
   );
 }
 
+function orderedEntries(entries) {
+  return entries
+    .slice()
+    .sort(
+      (left, right) =>
+        Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) ||
+        (left.pinned
+          ? left.pinOrder - right.pinOrder
+          : (right.recent ?? 0) - (left.recent ?? 0)),
+    );
+}
+function searchIcon() {
+  const more = document.createElement("span");
+  more.className = "item-mark dock-more";
+  more.setAttribute("aria-hidden", "true");
+  more.innerHTML =
+    '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/></svg>';
+  return more;
+}
+
 function createDock({
   root,
   items,
@@ -52,13 +73,14 @@ function createDock({
   drag,
   hide,
 }) {
-  let buttons = [];
+  const list = items.querySelector("#dock-scroll");
+  const prev = items.querySelector("#dock-prev");
+  const next = items.querySelector("#dock-next");
   let vertical = true;
   let current = null;
   const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   let pointer = null;
-  let targets = [];
-  let weights = [];
+  const weights = new Map();
   let needsSample = false;
   let frame;
   let previousTime;
@@ -72,6 +94,7 @@ function createDock({
   };
   let renderedSignature = "";
   root.dataset.parked = "true";
+  items.append(createButton("搜索全部功能", searchIcon(), showCenter));
   bindDrag(items, drag);
   root.addEventListener("pointerdown", (event) => {
     if (event.target === root) hide?.();
@@ -81,6 +104,44 @@ function createDock({
     openSettings?.();
   });
 
+  // 与原生 dock_length 对齐：首尾留白 22px，搜索占一格。将零头均分给
+  // 两个翻页按钮，滚动结束后两端都能显示完整图标。
+  const pitch = 54;
+  let pageSize = 0;
+  function syncLayout() {
+    const room = (vertical ? root.clientHeight : root.clientWidth) - 22 - pitch;
+    pageSize = Math.floor((room - 2 * 24) / pitch);
+    prev.hidden = next.hidden =
+      room >= list.childElementCount * pitch || pageSize < 1;
+    if (!prev.hidden) {
+      const step = (room - pageSize * pitch) / 2;
+      items.style.setProperty("--step-size", `${step}px`);
+    }
+    syncPaging();
+    positionCaption(current);
+  }
+
+  function syncPaging() {
+    if (prev.hidden) return;
+    const offset = vertical ? list.scrollTop : list.scrollLeft;
+    const limit = vertical
+      ? list.scrollHeight - list.clientHeight
+      : list.scrollWidth - list.clientWidth;
+    prev.disabled = offset <= 0.5;
+    next.disabled = limit - offset <= 0.5;
+  }
+
+  function turnPage(direction) {
+    list.scrollBy({
+      [vertical ? "top" : "left"]: direction * pageSize * pitch,
+      behavior: motion?.matches ? "instant" : "smooth",
+    });
+  }
+  prev.addEventListener("click", () => turnPage(-1));
+  next.addEventListener("click", () => turnPage(1));
+  if (window.ResizeObserver)
+    new window.ResizeObserver(syncLayout).observe(root);
+
   function positionCaption(button) {
     if (!button) return;
     const rootW = root.clientWidth;
@@ -89,17 +150,24 @@ function createDock({
     const btnH = button.offsetHeight;
     // 优先使用不受 CSS transform 入场缩放/位移影响的布局坐标，避免弹出动画期间标签跳动。
     if (rootW > 0 && rootH > 0 && btnW > 0 && btnH > 0) {
+      const isInList = button.parentElement === list;
       if (vertical) {
         const labelHeight = caption.offsetHeight || 26;
         const center =
-          items.offsetTop + button.offsetTop - items.scrollTop + btnH / 2;
+          items.offsetTop +
+          (isInList ? list.offsetTop - list.scrollTop : 0) +
+          button.offsetTop +
+          btnH / 2;
         const maxTop = Math.max(6, rootH - labelHeight - 6);
         const top = Math.max(6, Math.min(center - labelHeight / 2, maxTop));
         caption.style.setProperty("--caption-top", `${Math.round(top)}px`);
       } else {
         const labelWidth = caption.offsetWidth || 72;
         const center =
-          items.offsetLeft + button.offsetLeft - items.scrollLeft + btnW / 2;
+          items.offsetLeft +
+          (isInList ? list.offsetLeft - list.scrollLeft : 0) +
+          button.offsetLeft +
+          btnW / 2;
         const maxLeft = Math.max(6, rootW - labelWidth - 6);
         const left = Math.max(6, Math.min(center - labelWidth / 2, maxLeft));
         caption.style.setProperty("--caption-left", `${Math.round(left)}px`);
@@ -146,34 +214,48 @@ function createDock({
     previousTime = now;
     if (needsSample) {
       needsSample = false;
-      // 以等距的原始命中区为基准，图标跟随时不会推挤相邻按钮。
-      const centers = buttons.slice(0, 2).map((button) => {
-        const rect = button.getBoundingClientRect();
-        return vertical
-          ? rect.top + rect.height / 2
-          : rect.left + rect.width / 2;
-      });
-      const pitch = centers[1] - centers[0] || 54;
-      targets = buttons.map((_, index) => {
-        if (pointer === null || motion?.matches) return 0;
-        const distance = Math.abs(pointer - centers[0] - index * pitch);
-        const strength = Math.max(0, 1 - distance / (pitch * 1.8));
-        return strength * strength * (3 - 2 * strength);
-      });
+      // 只采样指针附近两格，已滑出的图标缓动归零后退出计算。
+      for (const weight of weights.values()) weight.target = 0;
+      if (pointer !== null && !motion?.matches) {
+        const { button, position } = pointer;
+        const before = button.previousElementSibling;
+        const after = button.nextElementSibling;
+        for (const item of [
+          before?.previousElementSibling,
+          before,
+          button,
+          after,
+          after?.nextElementSibling,
+        ]) {
+          if (!item?.matches(".dock-button")) continue;
+          const rect = item.getBoundingClientRect();
+          const size = vertical ? rect.height : rect.width;
+          const center = (vertical ? rect.top : rect.left) + size / 2;
+          const strength = Math.max(
+            0,
+            1 - Math.abs(position - center) / (size * 2),
+          );
+          if (!strength) continue;
+          weights.set(item, {
+            value: weights.get(item)?.value ?? 0,
+            target: strength * strength * (3 - 2 * strength),
+          });
+        }
+      }
     }
     // 以实际帧间隔计算阻尼，防止不同刷新率下手感不一致。
     const ease = motion?.matches ? 1 : 1 - Math.exp(-elapsed / 35);
     let moving = false;
-    buttons.forEach((button, index) => {
-      const previous = weights[index] ?? 0;
-      const target = targets[index] ?? 0;
+    for (const [button, weight] of weights) {
+      const { value: previous, target } = weight;
       const gap = target - previous;
       const value = Math.abs(gap) > 0.006 ? previous + gap * ease : target;
-      if (value === previous) return;
-      weights[index] = value;
+      if (value === previous) continue;
+      weight.value = value;
+      if (!value) weights.delete(button);
       button.style.setProperty("--dock-weight", String(value));
       moving ||= value !== target;
-    });
+    }
     if (moving) requestPaint();
     else previousTime = undefined;
   }
@@ -188,14 +270,27 @@ function createDock({
     const hovered = event.target.closest(".dock-button");
     showCaption(hovered);
     if (event.pointerType !== "touch" && !motion?.matches)
-      aim(hovered ? (vertical ? event.clientY : event.clientX) : null);
+      aim(
+        hovered
+          ? {
+              button: hovered,
+              position: vertical ? event.clientY : event.clientX,
+            }
+          : null,
+      );
   });
   function resetMagnification() {
     showCaption(null);
     aim(null);
   }
   items.addEventListener("pointerleave", resetMagnification);
-  items.addEventListener("scroll", resetMagnification);
+  list.addEventListener("scroll", () => {
+    syncPaging();
+    if (current?.matches(":focus-visible")) {
+      positionCaption(current);
+      aim(null);
+    } else resetMagnification();
+  });
   motion?.addEventListener("change", () => {
     if (motion.matches) {
       transition?.cancel();
@@ -203,24 +298,30 @@ function createDock({
       resetMagnification();
     }
   });
+  let wheelRemainder = 0;
+  let lastWheelAt = 0;
   items.addEventListener(
     "wheel",
     (event) => {
-      const horizontalOverflow = items.scrollWidth - items.clientWidth;
-      if (
-        vertical ||
-        horizontalOverflow <= 0 ||
-        Math.abs(event.deltaX) >= Math.abs(event.deltaY)
-      )
-        return;
+      if (event.ctrlKey) return;
+      const isHorizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      // 原生滚动方向相同时保留触控板惯性；箭头和搜索按钮上的滚轮也转给列表。
+      if (list.contains(event.target) && isHorizontal !== vertical) return;
+      const delta = isHorizontal ? event.deltaX : event.deltaY;
       event.preventDefault();
+      const length = vertical ? list.clientHeight : list.clientWidth;
       const scale =
-        event.deltaMode === 1
-          ? 24
-          : event.deltaMode === 2
-            ? items.clientWidth
-            : 1;
-      items.scrollLeft += event.deltaY * scale;
+        event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? length : 1;
+      // 对换轴滚动合并同一手势的小增量，否则强制吸附会让触控板每 1px 都翻一格。
+      if (event.timeStamp - lastWheelAt > 160) wheelRemainder = 0;
+      lastWheelAt = event.timeStamp;
+      wheelRemainder += delta * scale;
+      const distance = Math.round(wheelRemainder / pitch) * pitch;
+      if (!distance) return;
+      wheelRemainder -= distance;
+      list.scrollBy({
+        [vertical ? "top" : "left"]: distance,
+      });
     },
     { passive: false },
   );
@@ -230,6 +331,20 @@ function createDock({
   items.addEventListener("focusout", (event) =>
     showCaption(event.relatedTarget?.closest?.(".dock-button") ?? null),
   );
+  list.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const button = event.target.closest(".dock-button");
+    if (!button) return;
+    const target = {
+      Home: list.firstElementChild,
+      End: list.lastElementChild,
+      [vertical ? "ArrowUp" : "ArrowLeft"]: button.previousElementSibling,
+      [vertical ? "ArrowDown" : "ArrowRight"]: button.nextElementSibling,
+    }[event.key];
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+  });
 
   function createButton(name, icon, action) {
     const button = document.createElement("button");
@@ -289,16 +404,7 @@ function createDock({
     render(entries, side) {
       root.dataset.side = side;
       vertical = side === "left" || side === "right";
-      const scroll = vertical ? items.scrollTop : items.scrollLeft;
-      const ordered = entries
-        .slice()
-        .sort(
-          (left, right) =>
-            Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) ||
-            (left.pinned
-              ? left.pinOrder - right.pinOrder
-              : (right.recent ?? 0) - (left.recent ?? 0)),
-        );
+      const ordered = orderedEntries(entries);
       const signature = JSON.stringify([
         side,
         ordered.map(({ id, name, icon, glyph, tone }) => [
@@ -310,26 +416,22 @@ function createDock({
         ]),
       ]);
 
-      if (signature !== renderedSignature || buttons.length === 0) {
+      if (signature !== renderedSignature) {
+        const scroll = vertical ? list.scrollTop : list.scrollLeft;
         resetMagnification();
         renderedSignature = signature;
-        buttons = ordered.map((entry) => {
+        const buttons = ordered.map((entry) => {
           const button = createButton(entry.name, makeIcon(entry), () =>
             open(entry.id),
           );
           button.dataset.id = entry.id;
           return button;
         });
-        const more = document.createElement("span");
-        more.className = "item-mark dock-more";
-        more.setAttribute("aria-hidden", "true");
-        more.innerHTML =
-          '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/></svg>';
-        buttons.push(createButton("搜索全部功能", more, showCenter));
-        items.replaceChildren(...buttons);
-        if (vertical) items.scrollTop = scroll;
-        else items.scrollLeft = scroll;
-        weights = [];
+        list.replaceChildren(...buttons);
+        syncLayout();
+        if (vertical) list.scrollTop = scroll;
+        else list.scrollLeft = scroll;
+        syncPaging();
       }
     },
     enter() {
@@ -380,16 +482,12 @@ function createDock({
       needsSample = false;
       previousTime = undefined;
       showCaption(null);
-      buttons.forEach((button, index) => {
-        if ((weights[index] ?? 0) !== 0) {
-          weights[index] = 0;
-          button.style.setProperty("--dock-weight", "0");
-        }
-      });
-      targets = [];
+      for (const button of weights.keys())
+        button.style.setProperty("--dock-weight", "0");
+      weights.clear();
       root.dataset.parked = "true";
     },
   };
 }
 
-window.launcherDock = { create: createDock };
+window.launcherDock = { create: createDock, orderedEntries, searchIcon };

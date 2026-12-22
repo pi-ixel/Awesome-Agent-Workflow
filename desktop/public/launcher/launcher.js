@@ -23,18 +23,12 @@ let mainTheme = "dark";
 let dockAppearance = "auto";
 let dockOpacity = 88;
 let edgeMode = false;
-let committedEdge = {
-  enabled: false,
-  delayMs: 350,
-  side: "right",
-  monitor: undefined,
-  appearance: "auto",
-  opacity: 88,
-  cue: true,
-};
+const defaultSpan = 20;
+let lastPartialSpan = defaultSpan;
+let committedEdge = normalizeEdge({});
 let availableMonitors = [];
 let pendingSaveEdge = null;
-let edgeSaveInFlight = false;
+let edgeSaveInFlight = null;
 let rangeTimer;
 let stageBackdrop = "split";
 let stagePeek = false;
@@ -65,7 +59,7 @@ function choose(index) {
 function markBusy(id, isBusy) {
   const button =
     id &&
-    [...(surface === surfaces.edge ? $("dock-items").children : buttons)].find(
+    [...(surface === surfaces.edge ? $("dock-scroll").children : buttons)].find(
       (item) => item.dataset.id === id,
     );
   if (!button) return;
@@ -208,6 +202,10 @@ function formatDelay(delayMs) {
 // ── 设置面板：分段选择与实时效果预览台 ──────────────────────────────────────
 
 const surfaceForm = $("surface-form");
+const positionInput = $("dock-position");
+const spanInput = $("dock-span");
+const followInput = $("dock-follow");
+const wholeToggle = $("dock-whole");
 const delayInput = $("dock-delay");
 const delayValue = $("dock-delay-value");
 const opacityInput = $("dock-opacity");
@@ -267,6 +265,22 @@ function renderMonitorOptions(monitors, selectedMonitor) {
     }),
   );
 }
+function normalizeEdge(edge) {
+  // 兼容已启用贴边栏、尚未记录感应范围的旧配置。
+  const span = edge.triggerSpan ?? (edge.enabled ? 100 : defaultSpan);
+  return {
+    enabled: edge.enabled === true,
+    delayMs: clampDelay(edge.delayMs),
+    side: edge.side ?? "right",
+    monitor: edge.monitor,
+    position: Math.max(0, Math.min(100, Math.round(edge.position ?? 50))),
+    triggerSpan: Math.max(5, Math.min(100, Math.round(span))),
+    followCursor: edge.followCursor === true,
+    appearance: edge.appearance ?? "auto",
+    opacity: clampOpacity(edge.opacity ?? 88),
+    cue: edge.cue !== false,
+  };
+}
 function readDraftEdge() {
   const monitorChoice =
     availableMonitors.length > 1
@@ -279,22 +293,13 @@ function readDraftEdge() {
     ...(monitorChoice && monitorChoice !== "auto"
       ? { monitor: monitorChoice }
       : {}),
+    position: positionInput.valueAsNumber,
+    triggerSpan: spanInput.valueAsNumber,
+    followCursor: followInput.checked,
     appearance: getRadioValue("dock-appearance", "auto"),
     opacity: clampOpacity(opacityInput.value),
     cue: cueInput.checked,
   };
-}
-function orderedPreviewEntries() {
-  return entries
-    .slice()
-    .sort(
-      (left, right) =>
-        Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) ||
-        (left.pinned
-          ? left.pinOrder - right.pinOrder
-          : (right.recent ?? 0) - (left.recent ?? 0)),
-    )
-    .slice(0, 3);
 }
 function updatePreviewCaption(index = previewActiveIndex) {
   const nodes = [...previewBar.querySelectorAll(".preview-dock-btn")];
@@ -313,7 +318,7 @@ function updatePreviewCaption(index = previewActiveIndex) {
   previewScreen.style.setProperty("--preview-index", String(safeIndex));
 }
 function renderPreviewIcons() {
-  const sample = orderedPreviewEntries();
+  const sample = window.launcherDock.orderedEntries(entries).slice(0, 3);
   const nodes = sample.map((entry, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -328,22 +333,72 @@ function renderPreviewIcons() {
   moreBtn.type = "button";
   moreBtn.className = "preview-dock-btn";
   moreBtn.setAttribute("aria-label", "搜索全部功能");
-  const more = document.createElement("span");
-  more.className = "item-mark dock-more";
-  more.setAttribute("aria-hidden", "true");
-  more.innerHTML =
-    '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/></svg>';
-  moreBtn.append(more);
+  moreBtn.append(window.launcherDock.searchIcon());
   const moreIdx = nodes.length;
   moreBtn.addEventListener("pointerenter", () => updatePreviewCaption(moreIdx));
   moreBtn.addEventListener("focus", () => updatePreviewCaption(moreIdx));
   nodes.push(moreBtn);
   previewBar.replaceChildren(...nodes);
+  previewScreen.style.setProperty("--preview-count", String(nodes.length));
   previewActiveIndex = 0;
   updatePreviewCaption(0);
 }
+function syncDockPosition({
+  enabled,
+  side,
+  position,
+  triggerSpan,
+  followCursor,
+  cue,
+}) {
+  const horizontal = side === "top" || side === "bottom";
+  const origin = horizontal ? "距左" : "距上";
+  const isWhole = triggerSpan === 100;
+  if (!isWhole) lastPartialSpan = triggerSpan;
+  const positionText = `${origin} ${position}%`;
+  const hasPosition = !followCursor || !isWhole || cue;
+  positionInput.disabled = !enabled || !hasPosition;
+  $("dock-center").disabled = positionInput.disabled;
+  $("dock-position-label").textContent = followCursor
+    ? isWhole
+      ? "提示位置"
+      : "感应位置"
+    : "停靠位置";
+  $("dock-position-value").textContent = positionText;
+  positionInput.setAttribute("aria-valuetext", positionText);
+  $("dock-span-value").textContent = `${triggerSpan}%`;
+  spanInput.setAttribute(
+    "aria-valuetext",
+    isWhole ? "整边" : `${triggerSpan}%`,
+  );
+  wholeToggle.setAttribute("aria-pressed", String(isWhole));
+  wholeToggle.title = isWhole
+    ? `恢复局部感应（${lastPartialSpan}%）`
+    : "整条边都能唤出工具栏";
+
+  // 与原生窗口一致，靠近角落时整体平移感应区，保留所选长度。
+  const start = Math.max(
+    0,
+    Math.min(position - triggerSpan / 2, 100 - triggerSpan),
+  );
+  previewScreen.style.setProperty("--zone-start", `${start}%`);
+  previewScreen.style.setProperty("--zone-size", `${triggerSpan}%`);
+  previewScreen.style.setProperty("--anchor", `${position}%`);
+  previewScreen.style.removeProperty("--pointer");
+  const hint = $("dock-preview-hint");
+  if (stagePeek || hoveringCueField) {
+    hint.textContent = cue ? "收起后，短线标出感应位置" : "收起后不显示提示条";
+  } else if (followCursor) {
+    hint.textContent = "沿感应区亮线移动鼠标，预览展开位置";
+  } else {
+    hint.textContent = isWhole
+      ? "亮线覆盖整条边，任意位置停留均可唤出"
+      : `亮线为感应区 · ${origin} ${start}% – ${start + triggerSpan}%`;
+  }
+}
 function syncDockAppearance() {
   const draft = readDraftEdge();
+  syncDockPosition(draft);
   delayValue.textContent = formatDelay(draft.delayMs);
   delayInput.setAttribute(
     "aria-valuetext",
@@ -358,6 +413,7 @@ function syncDockAppearance() {
   previewScreen.dataset.backdrop = stageBackdrop;
   previewScreen.dataset.state =
     stagePeek || hoveringCueField ? "hidden" : "open";
+  previewBar.inert = previewScreen.dataset.state === "hidden";
   previewScreen.dataset.cue = draft.cue ? "on" : "off";
   previewScreen.style.setProperty("--dock-alpha", `${draft.opacity}%`);
   previewScreen.style.setProperty("--dock-tile-alpha", `${previewTileAlpha}%`);
@@ -400,7 +456,6 @@ function render() {
     dock.render(entries, dockSide);
     return;
   }
-  renderPreviewIcons();
   const term = query.value.trim().toLowerCase();
   const searching = Boolean(term) || showAll;
   const matches = entries.filter((entry) =>
@@ -558,6 +613,9 @@ function applyEdgePreference(preference) {
   );
   renderMonitorOptions(availableMonitors, preference.monitor);
   setDelayValue(preference.delayMs ?? 350);
+  positionInput.value = String(preference.position);
+  spanInput.value = String(preference.triggerSpan);
+  followInput.checked = preference.followCursor;
   setRadioValue("dock-side", preference.side ?? "right", "right");
   dockSide = preference.side ?? "right";
   dockAppearance = preference.appearance ?? "auto";
@@ -573,53 +631,55 @@ function surfaceStatus(text, tone = "muted") {
   node.dataset.tone = tone;
   node.textContent = text;
 }
-async function flushEdgeSave() {
+function flushEdgeSave() {
   if (rangeTimer !== undefined) {
     window.clearTimeout(rangeTimer);
     rangeTimer = undefined;
     pendingSaveEdge = readDraftEdge();
   }
-  if (edgeSaveInFlight || !pendingSaveEdge) return;
-  edgeSaveInFlight = true;
-  while (pendingSaveEdge) {
-    const payload = pendingSaveEdge;
-    pendingSaveEdge = null;
-    try {
-      const result = await window.launcher.configureEdge(payload);
-      const saved = result?.edge ?? payload;
-      committedEdge = {
-        enabled: Boolean(saved.enabled),
-        delayMs: clampDelay(saved.delayMs ?? payload.delayMs),
-        side: saved.side ?? payload.side,
-        monitor: saved.monitor ?? payload.monitor,
-        appearance: saved.appearance ?? payload.appearance,
-        opacity: clampOpacity(saved.opacity ?? payload.opacity),
-        cue: saved.cue !== false,
-      };
-      // 仅当用户在等待 IPC 期间没有继续操作更新的选项时，才落地确认态，避免旧回包倒覆盖新选择。
-      if (!pendingSaveEdge && rangeTimer === undefined) {
-        edgeMode = committedEdge.enabled;
-        dockSide = committedEdge.side;
-        dockAppearance = committedEdge.appearance;
-        dockOpacity = committedEdge.opacity;
-        if (result?.shortcut) shortcutState(result);
-        else $("shortcut").hidden = edgeMode;
-        applyEdgePreference(committedEdge);
-        surfaceStatus(
-          committedEdge.enabled
-            ? "已实时生效 · 窗口保持打开，可继续调整停留时间、配色或透明度"
-            : "已切回快捷键小窗唤起模式",
-          "ok",
-        );
-      }
-    } catch (error) {
+  if (edgeSaveInFlight) return edgeSaveInFlight;
+  if (!pendingSaveEdge) return Promise.resolve(true);
+  edgeSaveInFlight = saveEdgeDrafts();
+  return edgeSaveInFlight;
+}
+async function saveEdgeDrafts() {
+  try {
+    while (pendingSaveEdge && rangeTimer === undefined) {
+      const payload = pendingSaveEdge;
       pendingSaveEdge = null;
-      edgeMode = committedEdge.enabled;
-      applyEdgePreference(committedEdge);
-      surfaceStatus(error.message, "error");
+      try {
+        const result = await window.launcher.configureEdge(payload);
+        const saved = result?.edge ?? payload;
+        committedEdge = normalizeEdge({ ...payload, ...saved });
+        // 仅当用户在等待 IPC 期间没有继续操作更新的选项时，才落地确认态，避免旧回包倒覆盖新选择。
+        if (!pendingSaveEdge && rangeTimer === undefined) {
+          edgeMode = committedEdge.enabled;
+          dockSide = committedEdge.side;
+          dockAppearance = committedEdge.appearance;
+          dockOpacity = committedEdge.opacity;
+          if (result?.shortcut) shortcutState(result);
+          else $("shortcut").hidden = edgeMode;
+          applyEdgePreference(committedEdge);
+          surfaceStatus(
+            committedEdge.enabled
+              ? "已实时生效 · 工具较多时，可滚动、翻页或点末尾的搜索按钮"
+              : "已切回快捷键小窗唤起模式",
+            "ok",
+          );
+        }
+      } catch (error) {
+        if (pendingSaveEdge) continue;
+        edgeMode = committedEdge.enabled;
+        $("shortcut").hidden = edgeMode;
+        applyEdgePreference(committedEdge);
+        surfaceStatus(error.message, "error");
+        return false;
+      }
     }
+    return true;
+  } finally {
+    edgeSaveInFlight = null;
   }
-  edgeSaveInFlight = false;
 }
 function scheduleEdgeSave(debounceMs = 0, liveHint = "") {
   const draft = readDraftEdge();
@@ -644,6 +704,37 @@ function scheduleEdgeSave(debounceMs = 0, liveHint = "") {
   return flushEdgeSave();
 }
 
+for (const input of [positionInput, spanInput]) {
+  input.addEventListener("input", () => void scheduleEdgeSave(120));
+}
+$("dock-center").addEventListener("click", () => {
+  positionInput.value = "50";
+  void scheduleEdgeSave();
+});
+wholeToggle.addEventListener("click", () => {
+  spanInput.value =
+    spanInput.valueAsNumber === 100 ? String(lastPartialSpan) : "100";
+  void scheduleEdgeSave();
+});
+const previewZone = previewScreen.querySelector(".dock-preview-zone");
+previewZone.addEventListener("pointermove", (event) => {
+  if (!followInput.checked) return;
+  const bounds = previewScreen.getBoundingClientRect();
+  const side = previewScreen.dataset.side;
+  const zone = previewZone.getBoundingClientRect();
+  const fraction =
+    side === "top" || side === "bottom"
+      ? (Math.min(zone.right, Math.max(zone.left, event.clientX)) -
+          bounds.left) /
+        bounds.width
+      : (Math.min(zone.bottom, Math.max(zone.top, event.clientY)) -
+          bounds.top) /
+        bounds.height;
+  previewScreen.style.setProperty("--pointer", `${fraction * 100}%`);
+});
+previewScreen.addEventListener("pointerleave", () => {
+  previewScreen.style.removeProperty("--pointer");
+});
 surfaceForm.addEventListener("change", (event) => {
   if (event.target?.closest?.(".stage-pills")) return;
   void scheduleEdgeSave(0);
@@ -665,8 +756,7 @@ surfaceForm.addEventListener("submit", (event) => {
   void scheduleEdgeSave(0);
 });
 $("test-edge-now").addEventListener("click", async () => {
-  await flushEdgeSave();
-  await window.launcher.hide();
+  if (await flushEdgeSave()) await window.launcher.hide();
 });
 window.addEventListener("blur", () => {
   void flushEdgeSave();
@@ -683,15 +773,7 @@ function applyEntriesResult(result, reset = true) {
   const editingEdge =
     edgeSaveInFlight || pendingSaveEdge !== null || rangeTimer !== undefined;
   if (result.edge && !editingEdge) {
-    committedEdge = {
-      enabled: result.edge.enabled === true,
-      delayMs: clampDelay(result.edge.delayMs ?? 350),
-      side: result.edge.side ?? "right",
-      monitor: result.edge.monitor,
-      appearance: result.edge.appearance ?? "auto",
-      opacity: clampOpacity(result.edge.opacity ?? 88),
-      cue: result.edge.cue !== false,
-    };
+    committedEdge = normalizeEdge(result.edge);
     edgeMode = committedEdge.enabled;
     applyEdgePreference(committedEdge);
   } else {
@@ -709,7 +791,18 @@ function applyEntriesResult(result, reset = true) {
     expanded = false;
     status("");
   }
+  // 贴边栏的搜索按钮要直接回到搜索框，不能恢复上次右键打开的设置页。
+  if (
+    reset &&
+    surface === surfaces.center &&
+    edgeMode &&
+    result.openSettings === false &&
+    settingsOpen
+  ) {
+    settings(false, false);
+  }
   render();
+  if (settingsOpen) renderPreviewIcons();
   if (reset && surface === surfaces.edge) dock.enter();
   if (
     reset &&
@@ -750,6 +843,7 @@ function settings(visible, restoreFocus = true) {
   if (visible) {
     if (!acceleratorDirty) $("accelerator").value = savedShortcut;
     hint("");
+    renderPreviewIcons();
     syncDockAppearance();
     $("settings-close").focus();
   } else {
