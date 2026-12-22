@@ -304,6 +304,8 @@ export interface SendOptions {
   /** 插件替用户发的消息：会话里怎么显示（见 shared/messageDisplay.ts）。 */
   readonly display?: MessageDisplay;
   readonly skillReferences?: readonly PromptSkillReference[];
+  /** 仅用于 steerPrompt：立即发送，作为独立的一轮发出，不标「补充」。 */
+  readonly sendNow?: true;
 }
 
 export interface SessionStoreState extends ConversationViewState {
@@ -416,6 +418,8 @@ export interface SessionStoreState extends ConversationViewState {
     targetId: string,
     position: "before" | "after",
   ) => boolean;
+  /** 立即发送：原位认领一条普通排队消息，当前轮取消后优先发出。 */
+  readonly promoteQueuedPrompt: (id: string) => boolean;
   /** 请求取消当前轮（session/cancel）。 */
   readonly requestCancel: () => void;
   /**
@@ -2240,6 +2244,7 @@ export const createSessionStore = (
       removeQueuedPrompt: actions.removeQueuedPrompt,
       removeQueuedPromptById: actions.removeQueuedPromptById,
       moveQueuedPrompt: actions.moveQueuedPrompt,
+      promoteQueuedPrompt: actions.promoteQueuedPrompt,
 
       requestCancel: actions.requestCancel,
 

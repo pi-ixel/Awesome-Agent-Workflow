@@ -55,7 +55,14 @@ function deferred() {
   return { promise, resolve, reject };
 }
 const stores: ReturnType<typeof createSessionStore>[] = [];
-function setup(autoProgress = true) {
+function setup(
+  autoProgress = true,
+  onCancel = () => {
+    expect(readPromptQueue("scope")[0]).toMatchObject({
+      steerDelivery: "pending",
+    });
+  },
+) {
   const store = createSessionStore();
   stores.push(store);
   const original = deferred();
@@ -76,11 +83,8 @@ function setup(autoProgress = true) {
     }
     return prompt(payload) as Promise<PromptResult>;
   };
-  const cancel = vi.fn(() => {
-    expect(readPromptQueue("scope")[0]).toMatchObject({
-      steerDelivery: "pending",
-    });
-  });
+  const cancel = vi.fn(onCancel);
+  const setModel = vi.fn(async () => {});
   void store.getState().setSessionLogTarget("scope");
   store.setState({ activeSessionId: "session" });
   store
@@ -91,9 +95,10 @@ function setup(autoProgress = true) {
       prompt: send,
       promptBlocks: send,
       cancel,
+      setModel,
     });
   store.getState().sendPrompt("original");
-  return { store, original, next, prompt, cancel, dispatch: () => dispatch?.(), respond, state: store.getState };
+  return { store, original, next, prompt, cancel, setModel, dispatch: () => dispatch?.(), respond, state: store.getState };
 }
 beforeEach(() => {
   localStorage.clear();
@@ -709,4 +714,307 @@ it("keeps an unsent supplement paused after a pre-progress disconnect", async ()
     text: "supplement", steerDelivery: "pending", steerPaused: true,
   });
   expect(readPromptQueue("scope")[0]).toMatchObject({ steerPaused: true });
+});
+
+const textsOf = (items: readonly (string | { readonly text: string })[]) =>
+  items.map((item) => (typeof item === "string" ? item : item.text));
+function chosenAt(index: number): string {
+  const chosen = stores.at(-1)!.getState().queuedPrompts[index];
+  if (!chosen || typeof chosen === "string" || !chosen.id)
+    throw new Error("Missing queued message");
+  return chosen.id;
+}
+
+it("send now keeps the chosen message in place, sends it as its own turn and lets the queue continue", async () => {
+  // 取消发出前已落盘：队首是被中断的当前轮（投递状态未知），其后两条仍是普通排队消息。
+  const { state, original, next, prompt, cancel, dispatch, respond } = setup(
+    false,
+    () => {
+      const stored = readPromptQueue("scope");
+      expect(textsOf(stored)).toEqual(["original", "first", "second"]);
+      expect(stored[1]).not.toHaveProperty("steerDelivery");
+      expect(stored[2]).not.toHaveProperty("steerDelivery");
+    },
+  );
+  dispatch();
+  respond();
+  state().enqueuePrompt("first");
+  state().enqueuePrompt("second");
+  const chosen = chosenAt(1);
+  expect(state().promoteQueuedPrompt(chosen)).toBe(true);
+  await tick();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(state().activeSteerIds).toContain(chosen);
+  expect(textsOf(state().queuedPrompts)).toEqual([
+    "original",
+    "first",
+    "second",
+  ]);
+  original.resolve({ stopReason: "cancelled" });
+  await tick(1_000);
+  expect(prompt).toHaveBeenNthCalledWith(2, "second");
+  dispatch();
+  respond();
+  const sent = [...state().items]
+    .reverse()
+    .find((item) => item.kind === "user");
+  // 立即发送是独立的一轮普通用户消息，不标「补充」。
+  expect(sent).toMatchObject({ kind: "user", text: "second" });
+  expect(sent).not.toHaveProperty("steer");
+  next.resolve({ stopReason: "end_turn" });
+  await tick();
+  expect(prompt).toHaveBeenNthCalledWith(3, "first");
+});
+
+it("send now leaves the message ordinary and in place when an approval interrupts the cancel", async () => {
+  const { state, original, next, prompt, dispatch, respond } = setup(
+    true,
+    () => {},
+  );
+  state().enqueuePrompt("first");
+  state().enqueuePrompt("second");
+  const chosen = chosenAt(1);
+  expect(state().promoteQueuedPrompt(chosen)).toBe(true);
+  await tick();
+  state().setAwaitingUser(true);
+  expect(state().steerPhase).toBeUndefined();
+  expect(state().activeSteerIds).toEqual([]);
+  expect(textsOf(readPromptQueue("scope"))).toEqual([
+    "original",
+    "first",
+    "second",
+  ]);
+  original.resolve({ stopReason: "cancelled" });
+  await tick(2_000);
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(state().queuePaused).toBe(true);
+  // 审批结束后放行队列：被点的消息没有插到队首，仍按原顺序发出。
+  state().setAwaitingUser(false);
+  state().resumeQueue();
+  expect(prompt).toHaveBeenNthCalledWith(2, "first");
+  dispatch();
+  respond();
+  next.resolve({ stopReason: "end_turn" });
+  await tick();
+  expect(prompt).toHaveBeenNthCalledWith(3, "second");
+});
+
+it("send now keeps the message as an ordinary queue item when the cancel times out", async () => {
+  const { state, dispatch, respond } = setup(false, () => {});
+  dispatch();
+  respond();
+  state().enqueuePrompt("first");
+  state().enqueuePrompt("second");
+  expect(state().promoteQueuedPrompt(chosenAt(1))).toBe(true);
+  await tick();
+  await tick(30_000);
+  expect(state().steerPhase).toBeUndefined();
+  expect(state().queuePaused).toBe(true);
+  const stored = readPromptQueue("scope");
+  expect(textsOf(stored)).toEqual(["original", "first", "second"]);
+  expect(stored[2]).not.toHaveProperty("steerPaused");
+});
+
+it("send now can be taken back into the draft before the cancel without touching the current turn", async () => {
+  const { state, original, cancel, prompt } = setup(false);
+  state().enqueuePrompt("first");
+  state().enqueuePrompt("second");
+  const chosen = chosenAt(1);
+  expect(state().promoteQueuedPrompt(chosen)).toBe(true);
+  await tick();
+  expect(state().steerPhase).toBe("awaiting-agent");
+  // 取回：消息离开队列，由输入面板把它回填成草稿。
+  expect(state().removeQueuedPromptById(chosen)).toBe(true);
+  expect(state().steerPhase).toBeUndefined();
+  expect(textsOf(state().queuedPrompts)).toEqual(["first"]);
+  expect(state().queuePaused).toBe(false);
+  original.resolve({ stopReason: "end_turn" });
+  await tick();
+  expect(cancel).not.toHaveBeenCalled();
+  expect(prompt).toHaveBeenNthCalledWith(2, "first");
+});
+
+it("send now refuses entries that are not idle ordinary queue items and never merges into a cancel in flight", async () => {
+  const { state, store } = setup(true, () => {});
+  state().enqueuePrompt("first");
+  state().enqueuePrompt("second");
+  const [first, second] = state().queuedPrompts;
+  if (
+    !first ||
+    !second ||
+    typeof first === "string" ||
+    typeof second === "string" ||
+    !first.id ||
+    !second.id
+  )
+    throw new Error("Missing queued message");
+  store.setState({
+    queuedPrompts: [
+      ...state().queuedPrompts,
+      { id: "waiting", text: "waiting", attachments: [], waitsForModel: true },
+      {
+        id: "outbox",
+        text: "outbox",
+        attachments: [],
+        steerDelivery: "pending",
+      },
+    ],
+  });
+  expect(state().promoteQueuedPrompt("missing")).toBe(false);
+  expect(state().promoteQueuedPrompt("waiting")).toBe(false);
+  expect(state().promoteQueuedPrompt("outbox")).toBe(false);
+  expect(state().steerPhase).toBeUndefined();
+  expect(state().promoteQueuedPrompt(second.id)).toBe(true);
+  await tick();
+  expect(state().promoteQueuedPrompt(first.id)).toBe(false);
+  expect(state().activeSteerIds).toContain(second.id);
+  expect(state().activeSteerIds).not.toContain(first.id);
+  expect(textsOf(state().queuedPrompts)).toEqual([
+    "original",
+    "first",
+    "second",
+    "waiting",
+    "outbox",
+  ]);
+});
+
+it("send now keeps the claimed message out of reach of clear, remove and reorder", async () => {
+  const { state, dispatch, respond } = setup(false, () => {});
+  dispatch();
+  respond();
+  state().enqueuePrompt("first");
+  state().enqueuePrompt("second");
+  const chosen = chosenAt(1);
+  expect(state().promoteQueuedPrompt(chosen)).toBe(true);
+  await tick();
+  state().clearQueue();
+  expect(textsOf(state().queuedPrompts)).toEqual(["original", "second"]);
+  state().removeQueuedPrompt(1);
+  expect(textsOf(state().queuedPrompts)).toEqual(["original", "second"]);
+  state().enqueuePrompt("third");
+  expect(state().moveQueuedPrompt(chosenAt(2), chosen, "before")).toBe(false);
+  expect(textsOf(state().queuedPrompts)).toEqual([
+    "original",
+    "second",
+    "third",
+  ]);
+});
+
+const models = [
+  { modelId: "a", name: "A" },
+  { modelId: "b", name: "B" },
+];
+
+it("send now applies the pending model selection first, as an ordinary queue item would", async () => {
+  const { state, original, prompt, setModel } = setup(false, () => {});
+  state().setSessionModels(models, "a");
+  state().enqueuePrompt("first");
+  state().switchModel("b");
+  expect(state().promoteQueuedPrompt(chosenAt(0))).toBe(true);
+  await tick();
+  expect(setModel).not.toHaveBeenCalled();
+  original.resolve({ stopReason: "cancelled" });
+  await tick(1_000);
+  expect(setModel).toHaveBeenCalledWith("b", undefined);
+  expect(state().currentModelId).toBe("b");
+  expect(state().pendingModelId).toBeNull();
+  expect(prompt).toHaveBeenNthCalledWith(2, "first");
+});
+
+it("send now keeps the message in place and pauses the queue when the pending model switch fails", async () => {
+  const { state, original, prompt, setModel } = setup(false, () => {});
+  state().setSessionModels(models, "a");
+  state().enqueuePrompt("first");
+  state().switchModel("b");
+  setModel.mockRejectedValueOnce(new Error("model unavailable"));
+  expect(state().promoteQueuedPrompt(chosenAt(0))).toBe(true);
+  await tick();
+  original.resolve({ stopReason: "cancelled" });
+  await tick(1_000);
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(state().modelSelectionError).toBe("model unavailable");
+  expect(state().queuePaused).toBe(true);
+  expect(state().steerPhase).toBeUndefined();
+  expect(textsOf(state().queuedPrompts)).toEqual(["first"]);
+  expect(state().queuedPrompts[0]).not.toHaveProperty("steerDelivery");
+  // 模型问题解决后继续队列：这条消息仍在原位，按正常出队流程先切换模型再发送。
+  state().resumeQueue();
+  await tick();
+  expect(prompt).toHaveBeenNthCalledWith(2, "first");
+  expect(state().currentModelId).toBe("b");
+});
+
+it("send now restores the ordinary queue item when the dispatch is rejected before it is attempted", async () => {
+  const { state, store, original, next, prompt, dispatch } = setup(false, () => {});
+  state().enqueuePrompt("chosen");
+  state().enqueuePrompt("later");
+  expect(state().promoteQueuedPrompt(chosenAt(0))).toBe(true);
+  await tick();
+  original.resolve({ stopReason: "cancelled" });
+  // 取消已确认、发送之前进入「正在应用模型」，这一步发送会被拒绝。
+  store.setState({ isApplyingModel: true });
+  await tick(1_000);
+  store.setState({ isApplyingModel: false });
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(textsOf(state().queuedPrompts)).toEqual(["chosen", "later"]);
+  expect(state().queuedPrompts[0]).not.toHaveProperty("steerDelivery");
+  expect(state().queuePaused).toBe(true);
+  state().resumeQueue();
+  expect(prompt).toHaveBeenNthCalledWith(2, "chosen");
+  dispatch();
+  next.resolve({ stopReason: "end_turn" });
+  await tick();
+  expect(prompt).toHaveBeenNthCalledWith(3, "later");
+});
+
+it("guide input never merges into a message claimed by send now", async () => {
+  const { state } = setup(true, () => {});
+  state().enqueuePrompt("A");
+  expect(state().promoteQueuedPrompt(chosenAt(0))).toBe(true);
+  await tick();
+  state().setDirectSteering(true);
+  expect(state().steerPrompt("B")).toBe(false);
+  expect(textsOf(state().queuedPrompts)).toEqual(["original", "A"]);
+});
+
+it("send now from the composer is sent as its own turn, without the supplement marker and with the pending model", async () => {
+  const { state, original, next, prompt, setModel, dispatch } = setup(false);
+  state().setSessionModels(models, "a");
+  state().switchModel("b");
+  expect(state().steerPrompt("right away", [], { sendNow: true })).toBe(true);
+  await tick();
+  expect(setModel).not.toHaveBeenCalled();
+  original.resolve({ stopReason: "cancelled" });
+  await tick(1_000);
+  expect(setModel).toHaveBeenCalledWith("b", undefined);
+  expect(prompt).toHaveBeenNthCalledWith(2, "right away");
+  dispatch();
+  const sent = [...state().items].reverse().find((item) => item.kind === "user");
+  expect(sent).toMatchObject({ kind: "user", text: "right away" });
+  expect(sent).not.toHaveProperty("steer");
+  next.resolve({ stopReason: "end_turn" });
+  await tick();
+  expect(state().queuedPrompts).toEqual([]);
+});
+
+it("send now from the composer returns to the queue as an ordinary item when the pending model switch fails", async () => {
+  const { state, original, next, prompt, setModel } = setup(false);
+  state().setSessionModels(models, "a");
+  state().switchModel("b");
+  setModel.mockRejectedValueOnce(new Error("model unavailable"));
+  expect(state().steerPrompt("right away", [], { sendNow: true })).toBe(true);
+  await tick();
+  original.resolve({ stopReason: "cancelled" });
+  await tick(1_000);
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(state().modelSelectionError).toBe("model unavailable");
+  expect(state().queuePaused).toBe(true);
+  expect(state().steerPhase).toBeUndefined();
+  expect(textsOf(state().queuedPrompts)).toEqual(["right away"]);
+  expect(state().queuedPrompts[0]).not.toHaveProperty("steerDelivery");
+  state().resumeQueue();
+  await tick();
+  expect(prompt).toHaveBeenNthCalledWith(2, "right away");
+  next.resolve({ stopReason: "end_turn" });
+  await tick();
 });

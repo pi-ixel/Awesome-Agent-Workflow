@@ -410,6 +410,8 @@ export interface ProjectConversation {
     targetId: string,
     position: "before" | "after",
   ): boolean;
+  /** 立即发送一条排队消息：停止当前轮后优先发出，其余队列保持原顺序。 */
+  promoteQueuedPrompt(target: SessionTarget, id: string): boolean;
   switchModel(target: SessionTarget, modelId: string): void;
   refreshModels(target: SessionTarget): Promise<void>;
   switchMode(target: SessionTarget, modeId: string): void;

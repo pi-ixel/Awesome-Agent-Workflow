@@ -403,6 +403,7 @@ export class DesktopProject {
         removeQueuedPrompt: this.removeQueuedPrompt.bind(this),
         removeQueuedPromptById: this.removeQueuedPromptById.bind(this),
         moveQueuedPrompt: this.moveQueuedPrompt.bind(this),
+        promoteQueuedPrompt: this.promoteQueuedPrompt.bind(this),
         switchModel: this.switchModel.bind(this),
         refreshModels: (target) =>
           this.operations.refreshModels?.(target) ??
@@ -1004,6 +1005,12 @@ export class DesktopProject {
     return (
       !session.disposed &&
       session.store.getState().moveQueuedPrompt(id, targetId, position)
+    );
+  }
+  promoteQueuedPrompt(target: SessionTarget, id: string): boolean {
+    const session = this.session(target);
+    return (
+      !session.disposed && session.store.getState().promoteQueuedPrompt(id)
     );
   }
   switchModel(target: SessionTarget, modelId: string): void {

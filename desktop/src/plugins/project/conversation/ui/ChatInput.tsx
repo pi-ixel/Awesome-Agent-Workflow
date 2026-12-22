@@ -1185,7 +1185,18 @@ export function ChatInput({
       .finally(() => setTargetBusy(false));
   };
 
-  const submit = (): void => {
+  // 排队模式下 Ctrl/⌘+Enter 只把当前这一条改为立即发送（停止当前轮后优先发出）；
+  // 引导流程接不了手时，照常加入队列。
+  const sendNowReady =
+    running &&
+    !steering &&
+    supportsSteer === true &&
+    !handoff &&
+    !steerPhase &&
+    !activeSteerIds?.length &&
+    !awaitingUser &&
+    turnState === "running";
+  const submit = (sendNow = false): void => {
     if (locked || steerDisabled) return;
     if (sendTarget) {
       submitToTarget(sendTarget);
@@ -1243,14 +1254,26 @@ export function ChatInput({
     };
     let accepted: boolean | void;
     try {
-      const dispatch = running ? (steering ? onSteer : onEnqueue) : onSend;
+      const dispatch = running
+        ? (sendNow && sendNowReady) || steering
+          ? onSteer
+          : onEnqueue
+        : onSend;
       const attachments = images.length
         ? images.map((image) => image.block)
         : undefined;
+      // 立即发送和按钮入口一样，作为独立的一轮发出，不标「补充」。
+      const sendNowOption =
+        running && sendNow && sendNowReady
+          ? { sendNow: true as const }
+          : undefined;
       const send = () =>
-        message.skillReferences.length
+        message.skillReferences.length || sendNowOption
           ? dispatch(prompt, attachments, {
-              skillReferences: message.skillReferences,
+              ...(message.skillReferences.length
+                ? { skillReferences: message.skillReferences }
+                : {}),
+              ...sendNowOption,
             })
           : attachments
             ? dispatch(prompt, attachments)
@@ -1457,7 +1480,7 @@ export function ChatInput({
       return;
     }
     event.preventDefault();
-    submit();
+    submit(event.ctrlKey || event.metaKey);
   };
 
   const handleChange = (value: string, caret: number): void => {
@@ -2033,7 +2056,7 @@ export function ChatInput({
               <IconButton
                 type="button"
                 ref={sendButtonRef}
-                onClick={submit}
+                onClick={() => submit()}
                 disabled={sendBlocked || transferKind !== null}
                 aria-busy={transferKind !== null || undefined}
                 aria-label={running && !steering ? "加入队列" : "发送"}

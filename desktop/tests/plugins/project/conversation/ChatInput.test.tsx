@@ -78,6 +78,7 @@ function setup(
 ) {
   const onSend = vi.fn<ChatInputProps["onSend"]>();
   const onEnqueue = vi.fn<ChatInputProps["onEnqueue"]>();
+  const onSteer = vi.fn<NonNullable<ChatInputProps["onSteer"]>>();
   const onCancel = vi.fn();
   const Workbench =
     options.skills?.Wrapper ?? options.documentsWorkbench?.Wrapper;
@@ -112,12 +113,13 @@ function setup(
         isAgentRunning={options.isAgentRunning ?? false}
         onSend={onSend}
         onEnqueue={onEnqueue}
+        onSteer={onSteer}
         onCancel={onCancel}
       />
     );
   }
   const view = render(<TestInput />, { wrapper: Wrapper });
-  return { onSend, onEnqueue, onCancel, unmount: view.unmount };
+  return { onSend, onEnqueue, onSteer, onCancel, unmount: view.unmount };
 }
 
 function getTextarea(): HTMLTextAreaElement {
@@ -128,6 +130,10 @@ function getTextarea(): HTMLTextAreaElement {
 // 不清仓会让前一个用例的草稿被下一个用例恢复，破坏 @ 触发等前置条件
 beforeEach(() => {
   window.localStorage.clear();
+});
+afterEach(() => {
+  // 引导能力与轮次状态由个别用例注入，收口避免影响其他用例。
+  useSessionStore.setState({ supportsSteer: false, turnState: "idle" });
 });
 
 describe("ChatInput", () => {
@@ -181,6 +187,39 @@ describe("ChatInput", () => {
     expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "停止" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("运行中排队模式：Ctrl+Enter 立即发送，作为独立的一轮发出；Enter 仍加入队列", async () => {
+    useSessionStore.setState({ supportsSteer: true, turnState: "running" });
+    const { onSend, onEnqueue, onSteer } = setup({ isAgentRunning: true });
+    await userEvent.type(getTextarea(), "马上处理{Control>}{Enter}{/Control}");
+    // 与「立即发送」按钮入口一致：不标「补充」。
+    expect(onSteer).toHaveBeenCalledWith("马上处理", undefined, {
+      sendNow: true,
+    });
+    expect(onEnqueue).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(getTextarea()).toHaveValue("");
+    await userEvent.type(getTextarea(), "稍后处理{Enter}");
+    expect(onEnqueue).toHaveBeenCalledWith("稍后处理");
+    expect(onSteer).toHaveBeenCalledTimes(1);
+  });
+
+  it("点击发送按钮仍是加入队列，不会被当成立即发送", async () => {
+    useSessionStore.setState({ supportsSteer: true, turnState: "running" });
+    const { onEnqueue, onSteer } = setup({ isAgentRunning: true });
+    await userEvent.type(getTextarea(), "排队消息");
+    await userEvent.click(screen.getByRole("button", { name: "加入队列" }));
+    expect(onEnqueue).toHaveBeenCalledWith("排队消息");
+    expect(onSteer).not.toHaveBeenCalled();
+  });
+
+  it("Agent 不支持引导时，Ctrl+Enter 与 Enter 一样加入队列", async () => {
+    useSessionStore.setState({ turnState: "running" });
+    const { onEnqueue, onSteer } = setup({ isAgentRunning: true });
+    await userEvent.type(getTextarea(), "排队消息{Control>}{Enter}{/Control}");
+    expect(onEnqueue).toHaveBeenCalledWith("排队消息");
+    expect(onSteer).not.toHaveBeenCalled();
   });
 });
 

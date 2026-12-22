@@ -167,6 +167,12 @@ export function useSessionCommands() {
             ),
           false,
         ),
+      promoteQueuedPrompt: (id: string) =>
+        run(
+          (service, owner) =>
+            service.conversation.promoteQueuedPrompt(owner, id),
+          false,
+        ),
       switchModel: (id: string) =>
         run(
           (service, owner) => service.conversation.switchModel(owner, id),
