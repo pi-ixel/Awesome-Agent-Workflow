@@ -234,3 +234,42 @@ fn terminology_preserves_names_commands_and_user_choices() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn dictionary_matches_original_spans_in_context_and_protects_commands() {
+    let rules = serde_json::json!([
+        {"from":"甲词","to":"乙词","context":"开发","exclude":"示范"},
+        {"from":"乙词","to":"组件"},
+        {"from":"甲词","to":"备用","context":"开发","exclude":"示范"},
+        {"from":"abc","to":"工具"}
+    ]);
+    let cases = [
+        ("开发甲词和乙词，甲词", "开发乙词和组件，乙词"),
+        ("开发甲词。另一个甲词", "开发乙词。另一个甲词"),
+        ("开发示范甲词", "开发示范甲词"),
+        (
+            "开发甲词并安装abc，保有myabc",
+            "开发乙词并安装工具，保有myabc",
+        ),
+        ("开发时用rg 乙词", "开发时用rg 乙词"),
+        ("查看分支叫乙词", "查看分支叫乙词"),
+        ("开发甲词并用dcker构建镜像", "开发乙词并用Docker构建镜像"),
+    ];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for (s, _) in cases {
+        writeln!(input, "{}", serde_json::json!({"text":s,"rules":rules})).unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    let actual = String::from_utf8(output.stdout).unwrap();
+    let got: Vec<_> = actual
+        .lines()
+        .map(|x| serde_json::from_str::<serde_json::Value>(x).unwrap()["text"].clone())
+        .collect();
+    assert_eq!(got, cases.map(|(_, expected)| expected));
+}
