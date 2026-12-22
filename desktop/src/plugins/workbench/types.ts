@@ -1,3 +1,4 @@
+import type { FeedbackMessage } from "../../shared/ui/feedback.ts";
 import type { WorkbenchService } from "./service.ts";
 import type { PanelTab, RightPanelState, WorkbenchUiState } from "./layout/types.ts";
 import type { ComponentType, ReactNode } from "react";
@@ -162,6 +163,10 @@ export interface PanelLauncher extends WorkbenchLauncher {
 }
 
 export interface PanelTabPresentation {
+  readonly menuActions?: (
+    project: string,
+    notify?: (message: FeedbackMessage) => void,
+  ) => readonly ContextMenuEntry[];
   readonly title: string;
   readonly tooltip?: string;
   readonly searchHint?: string;
