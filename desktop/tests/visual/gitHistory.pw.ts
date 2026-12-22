@@ -197,7 +197,14 @@ test("Git 历史长标题和远程引用不挤压列，窄屏详情可关闭，�
     await panel.evaluate((el, w) => {
       el.style.width = w + "px";
     }, width);
-    if (width < 695) await expect(detail).toHaveClass(/absolute/);
+    if (width < 695) {
+      await expect(detail).toHaveCSS("position", "absolute");
+      await expect.poll(async () => {
+        const d = await detail.boundingBox();
+        const l = await list.boundingBox();
+        return d && l ? Math.abs(d.x + d.width - l.x - l.width) : Infinity;
+      }).toBeLessThan(1);
+    }
     const d = await detail.boundingBox(),
       l = await list.boundingBox();
     if (width < 695) {

@@ -355,6 +355,8 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GitDrawer.tsx": {"definitions":{"布局与操纵":["GitDrawer"]},"targets":[]},
+  "plugins/git/ui/GitFileGrouping.tsx": {"definitions":{"布局与操纵":["GitFileGrouping"]},"targets":[]},
   "plugins/git/ui/GitFileStats.tsx": {"definitions":{"导航与列表":["GitFileStats","BranchComparison"]},"targets":[]},
   "plugins/git/ui/HistoryFiles.tsx": {"definitions":{"导航与列表":["HistoryFiles","HistoryPatch"]},"targets":[]},
   "plugins/git/ui/GitHistory.tsx": {

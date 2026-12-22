@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import { GitDrawer } from "./GitDrawer.tsx";
 import {GitOutput} from "./GitOutput.tsx";
 import {GitDialogHeader,GitFooter} from "./GitDialog.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
@@ -564,7 +566,7 @@ export function GitHistory({
         />
       )}
       {(error || historyError) && <p role="alert">{error || historyError}</p>}
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <div className="relative min-w-0 flex-1">
           <div
             inert={!!patch || (!sideBySide && showDetail)}
@@ -818,26 +820,14 @@ export function GitHistory({
             growDirection="start"
           />
         )}
-        {showDetail && (
-          <aside
-            key={hash}
-            aria-label="提交详情"
-            style={
-              sideBySide
-                ? {
-                    width: "var(--git-history-right,clamp(236px,29%,380px))",
-                  }
-                : undefined
-            }
-            className={
-              "flex min-h-0 min-w-0 flex-col overflow-auto border-l border-line text-ui-sm " +
-              (sideBySide
-                ? "shrink-0"
-                : "absolute inset-y-0 right-0 z-30 w-[min(95%,330px)] bg-base shadow-floating")
-            }
-          >
+        <GitDrawer
+          open={showDetail}
+          overlay={!sideBySide}
+          label="提交详情"
+          width={sideBySide ? "var(--git-history-right,clamp(236px,29%,380px))" : "min(95%,330px)"}
+        >
             {hash && (
-                <>
+                <Fragment key={hash}>
                   {current?.kind === "detail" && (
                     <HistoryFiles
                       key={hash}
@@ -919,10 +909,9 @@ export function GitHistory({
                       )}
                     </div>
                   </div>
-                </>
+                </Fragment>
             )}
-          </aside>
-        )}
+        </GitDrawer>
       </div>
     </div>
   );

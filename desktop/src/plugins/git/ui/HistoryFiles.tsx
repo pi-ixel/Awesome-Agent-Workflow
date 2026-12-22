@@ -1,3 +1,4 @@
+import { GitFileGrouping } from "./GitFileGrouping.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
@@ -6,9 +7,7 @@ import {
   ArrowLeftIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  FileTreeIcon,
   FolderGlyph,
-  TaskListIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
@@ -47,7 +46,6 @@ export function HistoryFiles({
     }
     return [...items];
   }, [files, grouped, limit]);
-  const label = grouped ? "平铺文件" : "按目录分组";
   return (
     <>
       <div className="flex h-8 shrink-0 items-center gap-1 border-b border-line bg-surface-subtle px-2">
@@ -55,18 +53,7 @@ export function HistoryFiles({
         <span className="mr-auto text-ink-mute tabular-nums">
           {files?.length}
         </span>
-        <IconButton
-          iconSize="compact"
-          aria-label={label}
-          data-hint={label}
-          onClick={toggle}
-        >
-          {grouped ? (
-            <TaskListIcon className="ui-icon-14" />
-          ) : (
-            <FileTreeIcon className="ui-icon-14" />
-          )}
-        </IconButton>
+        <GitFileGrouping grouped={grouped} toggle={toggle} />
         <IconButton
           iconSize="compact"
           aria-label="关闭提交详情"
