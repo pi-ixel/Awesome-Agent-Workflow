@@ -1,153 +1,287 @@
-//! 贴边工具栏隐身时的轻量边缘锚点提示条（Win32 分层穿透窗口，零点击拦截）。
+//! 贴边工具栏的原生手柄。绘制和命中共用轮廓，圆角与透明留白不拦截鼠标。
 
 use super::edge::{Preference, Side};
 use tauri::{PhysicalPosition, PhysicalSize};
+
+const THICKNESS: f64 = 10.0;
+const GRIP: f64 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CueSpec {
     pub position: PhysicalPosition<i32>,
     pub size: PhysicalSize<u32>,
     pub side: Side,
-    pub dark: bool,
-    pub opacity: u8,
+    grip: u32,
+    dark: bool,
+    opacity: u8,
+    pub expansion: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Part {
+    Start,
+    Move,
+    End,
+}
+
+impl CueSpec {
+    pub fn length(self) -> i32 {
+        self.side.along(self.size.width, self.size.height) as i32
+    }
+
+    pub fn offset(self, (x, y): (i32, i32)) -> i32 {
+        self.side.along(x - self.position.x, y - self.position.y)
+    }
+
+    pub fn part(self, point: (i32, i32)) -> Option<Part> {
+        let (x, y) = point;
+        if x < self.position.x
+            || x >= self.position.x + self.size.width as i32
+            || y < self.position.y
+            || y >= self.position.y + self.size.height as i32
+        {
+            return None;
+        }
+        let local = ((x - self.position.x) as u32, (y - self.position.y) as u32);
+        if self.sample(local.0, local.1).alpha == 0 {
+            return None;
+        }
+        let along = self.offset(point);
+        Some(if along < self.grip as i32 {
+            Part::Start
+        } else if along >= self.length() - self.grip as i32 {
+            Part::End
+        } else {
+            Part::Move
+        })
+    }
 }
 
 pub(super) fn spec_for(
-    work_position: PhysicalPosition<i32>,
-    work_size: PhysicalSize<u32>,
+    origin: PhysicalPosition<i32>,
+    work: PhysicalSize<u32>,
     scale: f64,
     preference: &Preference,
     dark: bool,
 ) -> CueSpec {
     let side = preference.side;
-    let thickness = ((4.0 * scale).round() as u32).max(3);
-    let length = ((56.0 * scale).round() as u32)
-        .max(32)
-        .min(preference.trigger_length(work_size));
-    let size = if side.is_horizontal() {
-        PhysicalSize::new(length, thickness.min(work_size.height.max(1)))
-    } else {
-        PhysicalSize::new(thickness.min(work_size.width.max(1)), length)
+    let axis = side.along(work.width, work.height).max(1);
+    let cross = side.along(work.height, work.width).max(1);
+    let thickness = ((THICKNESS * scale).round() as u32).clamp(1, cross);
+    let length = ((preference.length * scale).round() as u32).clamp(1, axis);
+    let center = f64::from(axis) * preference.position / 100.0;
+    let offset =
+        ((center - f64::from(length) * 0.5).round() as i32).clamp(0, (axis - length) as i32);
+    let far = (cross - thickness) as i32;
+    let (dx, dy) = match side {
+        Side::Left => (0, offset),
+        Side::Right => (far, offset),
+        Side::Top => (offset, 0),
+        Side::Bottom => (offset, far),
     };
     CueSpec {
-        position: preference.place(work_position, work_size, size, None),
-        size,
+        position: PhysicalPosition::new(origin.x + dx, origin.y + dy),
+        size: if side.is_horizontal() {
+            PhysicalSize::new(length, thickness)
+        } else {
+            PhysicalSize::new(thickness, length)
+        },
         side,
+        grip: ((GRIP * scale).round() as u32).min(length / 3),
         dark,
-        opacity: preference.opacity.clamp(20, 100),
+        opacity: preference.opacity,
+        expansion: 0,
     }
 }
 
-/// 生成 `UpdateLayeredWindow` 所需的预乘 BGRA（`0xAARRGGBB` 小端）像素。
-///
-/// 采用贴边平齐、内侧圆角胶囊造型，并带 1px 对比描边，确保在纯白与深色桌面上都能清晰感知停靠边。
-pub(super) fn render_pixels(spec: CueSpec) -> Vec<u32> {
-    let width = spec.size.width.max(1) as usize;
-    let height = spec.size.height.max(1) as usize;
-    let horizontal = spec.side.is_horizontal();
-    let length = if horizontal { width } else { height } as f32;
-    let thickness = if horizontal { height } else { width } as f32;
+// 所有方向都以屏幕外沿为起点。静止时为细胶囊，展开时只向内侧生长。
+struct Sample {
+    alpha: u32,
+    along: f32,
+    across: f32,
+    tip: f32,
+    inset: f32,
+    active: f32,
+}
 
-    // 随用户透明度温和缩放，但保底留出可辨识度，隐身时不刺眼也不消失。
-    let scale_alpha = 0.42 + (f32::from(spec.opacity.clamp(20, 100)) / 100.0) * 0.36;
-    let (core_rgb, rim_rgb): ((f32, f32, f32), (f32, f32, f32)) = if spec.dark {
-        // 深色风格：清透青绿内芯 + 深石墨描边（白底窗口前靠深边显形，暗底前靠青芯显形）。
-        ((126.0, 214.0, 198.0), (20.0, 27.0, 31.0))
-    } else {
-        // 浅色风格：沉稳墨青内芯 + 柔白描边。
-        ((32.0, 112.0, 92.0), (246.0, 249.0, 248.0))
-    };
+impl CueSpec {
+    fn sample(self, x: u32, y: u32) -> Sample {
+        let thickness = self.side.along(self.size.height, self.size.width);
+        let scale = thickness as f32 / THICKNESS as f32;
+        let depth = match self.side {
+            Side::Left => x,
+            Side::Right => thickness - 1 - x,
+            Side::Top => y,
+            Side::Bottom => thickness - 1 - y,
+        };
+        let progress = f32::from(self.expansion) / 255.0;
+        let active = progress * progress * (3.0 - 2.0 * progress);
+        let width = 6.0 + 4.0 * active;
+        let half = self.length() as f32 * 0.5;
+        let along = (self.side.along(x, y) as f32 + 0.5 - half).abs();
+        let tip = (half - along) / scale;
+        let across = ((depth as f32 + 0.5) / scale - width * 0.5).abs();
+        // 固定圆角半径，外沿不会在加宽时后退，避免指针停在端点时反复收放。
+        let dx = across - width * 0.5 + 3.0;
+        let dy = 3.0 - tip;
+        let inset = 3.0 - dx.max(0.0).hypot(dy.max(0.0)) - dx.max(dy).min(0.0);
+        let coverage = (inset * scale + 0.5).clamp(0.0, 1.0);
+        let base = 154.0 + f32::from(self.opacity) * 0.75;
+        let alpha = (coverage * (base + (246.0 - base) * active)).round() as u32;
+        Sample {
+            alpha,
+            along: along / scale,
+            across,
+            tip,
+            inset,
+            active,
+        }
+    }
+}
 
-    let mut pixels = vec![0u32; width * height];
-    let half_len = length * 0.5;
-    let radius = (thickness - 0.5).max(1.5);
-
-    for y in 0..height {
-        for x in 0..width {
-            // along: 沿边方向中心偏移；depth: 从屏幕外缘往屏幕内侧的距离（0 = 紧贴屏幕边缘）。
-            let (along, depth) = if horizontal {
+/// 预乘 BGRA。留一条短高光作为抓手，展开才浮现两端的调节提示。
+fn render_pixels(spec: CueSpec) -> Vec<u32> {
+    let mut pixels = Vec::with_capacity((spec.size.width * spec.size.height) as usize);
+    for y in 0..spec.size.height {
+        for x in 0..spec.size.width {
+            let Sample {
+                alpha,
+                along,
+                across,
+                tip,
+                inset,
+                active,
+            } = spec.sample(x, y);
+            if alpha == 0 {
+                pixels.push(0);
+                continue;
+            }
+            let center = tip / (tip + along);
+            let grip = (1.4 - across.hypot((along - 14.0).max(0.0))).clamp(0.0, 1.0);
+            let knob = (2.35 - across.hypot(tip - 12.0)).clamp(0.0, 1.0);
+            let rim = (1.0 - inset).clamp(0.0, 1.0);
+            let shine = 0.24 * rim + (0.50 + 0.24 * active) * grip + 0.86 * active * knob;
+            let channel = |edge: f32, mid: f32| {
+                let ink = edge + (mid - edge) * center;
+                let lit = ink + (255.0 - ink) * shine.min(1.0);
+                (lit * alpha as f32 / 255.0).round() as u32
+            };
+            let (r, g, b) = if spec.dark {
                 (
-                    (x as f32 + 0.5 - half_len).abs(),
-                    match spec.side {
-                        Side::Top => y as f32 + 0.5,
-                        _ => (height - 1 - y) as f32 + 0.5,
-                    },
+                    channel(41.0, 72.0),
+                    channel(161.0, 205.0),
+                    channel(140.0, 165.0),
                 )
             } else {
                 (
-                    (y as f32 + 0.5 - half_len).abs(),
-                    match spec.side {
-                        Side::Left => x as f32 + 0.5,
-                        _ => (width - 1 - x) as f32 + 0.5,
-                    },
+                    channel(16.0, 30.0),
+                    channel(126.0, 167.0),
+                    channel(108.0, 133.0),
                 )
             };
-
-            // 胶囊半高包络：两端做圆润收尖。
-            let cap_span = (half_len - radius).max(0.0);
-            let over = (along - cap_span).max(0.0);
-            if over >= radius + 0.8 {
-                continue;
-            }
-            let max_depth = if over > 0.0 {
-                (radius * radius - over * over).max(0.0).sqrt() + (thickness - radius)
-            } else {
-                thickness
-            };
-
-            let edge_dist = max_depth - depth;
-            if edge_dist <= -0.5 {
-                continue;
-            }
-            let coverage = (edge_dist + 0.5).clamp(0.0, 1.0);
-            // 首尾两端轻微渐隐，视觉更柔和克制。
-            let tip_fade = ((half_len - along) / (radius * 1.6).max(2.0)).clamp(0.25, 1.0);
-            // 距内侧外沿 1px 处混入对比描边，兼顾亮暗背景。
-            let rim_mix = (1.15 - edge_dist).clamp(0.0, 1.0) * 0.65;
-
-            let r = core_rgb.0 * (1.0 - rim_mix) + rim_rgb.0 * rim_mix;
-            let g = core_rgb.1 * (1.0 - rim_mix) + rim_rgb.1 * rim_mix;
-            let b = core_rgb.2 * (1.0 - rim_mix) + rim_rgb.2 * rim_mix;
-            let alpha = (coverage * tip_fade * scale_alpha).clamp(0.0, 0.85);
-
-            let a_u8 = (alpha * 255.0).round() as u32;
-            if a_u8 == 0 {
-                continue;
-            }
-            let pr = ((r * alpha).round() as u32).min(a_u8);
-            let pg = ((g * alpha).round() as u32).min(a_u8);
-            let pb = ((b * alpha).round() as u32).min(a_u8);
-            pixels[y * width + x] = (a_u8 << 24) | (pr << 16) | (pg << 8) | pb;
+            pixels.push((alpha << 24) | (r << 16) | (g << 8) | b);
         }
     }
     pixels
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Press {
+    pub cue: CueSpec,
+    pub origin: (i32, i32),
+    pub part: Part,
+    pub released: Option<(i32, i32)>,
+}
+
 #[cfg(windows)]
 mod win32 {
+    use std::cell::RefCell;
     use std::ffi::c_void;
-    use std::sync::atomic::Ordering;
-    use std::sync::OnceLock;
-
+    use std::sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicIsize, Ordering},
+    };
     use tauri::{AppHandle, Manager};
+    use tokio::sync::Notify;
     use windows::Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM},
         Graphics::Gdi::{
-            CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject,
-            AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-            DIB_RGB_COLORS, HGDIOBJ,
+            AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+            CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HGDIOBJ,
+            SelectObject,
         },
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, RegisterClassW, SetWindowPos, ShowWindow,
-            UpdateLayeredWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
-            ULW_ALPHA, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_SIZEALL, IDC_SIZENS,
+            IDC_SIZEWE, LoadCursorW, MA_NOACTIVATE, RegisterClassW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+            SetCursor, SetWindowPos, ULW_ALPHA, UpdateLayeredWindow, WM_CAPTURECHANGED,
+            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY,
+            WM_SETCURSOR, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
         },
     };
     use windows_core::w;
 
     use super::super::LauncherState;
-    use super::{render_pixels, CueSpec};
+    use super::super::edge::{cursor_pos, left_is_down};
+    use super::{CueSpec, Part, Press, render_pixels};
+
+    #[derive(Default)]
+    pub(in super::super) struct Input {
+        hwnd: AtomicIsize,
+        press: Mutex<Option<Press>>,
+        pub(in super::super) changed: Notify,
+    }
+
+    impl Input {
+        pub(in super::super) fn is_hit(&self, (x, y): (i32, i32)) -> bool {
+            let raw = self.hwnd.load(Ordering::Acquire);
+            // 只响应已经显示且位于指针下的绿条，避免隔着其他置顶窗口唤出。
+            raw != 0 && unsafe { WindowFromPoint(POINT { x, y }).0 as isize == raw }
+        }
+
+        pub(in super::super) fn sample(&self, app: &AppHandle, point: (i32, i32)) -> Option<Press> {
+            let mut slot = self.press.lock().ok()?;
+            let mut press = (*slot)?;
+            // 非前台窗口在指针离开后可能收不到抬键消息，此时用按键状态兜底。
+            if press.released.is_some() || !left_is_down() {
+                *slot = None;
+                drop(slot);
+                if press.released.is_none() {
+                    press.released = Some(point);
+                    let raw = self.hwnd.load(Ordering::Acquire);
+                    let _ = app.run_on_main_thread(move || {
+                        // 捕获只允许从持有它的窗口线程释放，避免影响后来按下的手势。
+                        if raw != 0 && !left_is_down() {
+                            unsafe {
+                                release_if_captured(HWND(raw as *mut c_void));
+                            }
+                        }
+                    });
+                }
+            }
+            Some(press)
+        }
+    }
+
+    // 窗口过程只在创建窗口的主线程执行。跨线程只传按下与抬起的快照。
+    thread_local! {
+        static TARGET: RefCell<Option<(CueSpec, Arc<Input>)>> = const { RefCell::new(None) };
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetCapture(hwnd: HWND) -> HWND;
+        fn ReleaseCapture() -> i32;
+        fn GetCapture() -> HWND;
+    }
+
+    unsafe fn release_if_captured(hwnd: HWND) {
+        unsafe {
+            if GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
+        }
+    }
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -155,7 +289,80 @@ mod win32 {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        // SAFETY: 原样转交系统默认窗口过程处理。
+        if msg == WM_MOUSEACTIVATE {
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
+        // 先释放线程局部借用和互斥锁，再调用可能同步重入窗口过程的系统函数。
+        if let Some((cue, input)) = TARGET.with_borrow(Clone::clone) {
+            match msg {
+                WM_SETCURSOR => {
+                    let cursor = match cursor_pos().and_then(|point| cue.part(point)) {
+                        Some(Part::Start | Part::End) if cue.side.is_horizontal() => IDC_SIZEWE,
+                        Some(Part::Start | Part::End) => IDC_SIZENS,
+                        _ => IDC_SIZEALL,
+                    };
+                    // 使用系统共享光标，无需释放。
+                    unsafe {
+                        if let Ok(handle) = LoadCursorW(None, cursor) {
+                            let _ = SetCursor(Some(handle));
+                            return LRESULT(1);
+                        }
+                    }
+                }
+                WM_MOUSEMOVE => {
+                    input.changed.notify_one();
+                    return LRESULT(0);
+                }
+                WM_LBUTTONDOWN => {
+                    // 使用按下消息中的客户区坐标，快速拖动也能锁定按下时的端点。
+                    let origin = (
+                        cue.position.x + lparam.0 as i16 as i32,
+                        cue.position.y + (lparam.0 >> 16) as i16 as i32,
+                    );
+                    if let Some(part) = cue.part(origin) {
+                        if let Ok(mut slot) = input.press.lock() {
+                            *slot = Some(Press {
+                                cue,
+                                origin,
+                                part,
+                                released: None,
+                            });
+                        }
+                        unsafe {
+                            let _ = SetCapture(hwnd);
+                        }
+                        input.changed.notify_one();
+                    }
+                    return LRESULT(0);
+                }
+                WM_LBUTTONUP => {
+                    if let Ok(mut slot) = input.press.lock() {
+                        if let Some(press) = slot.as_mut() {
+                            press.released = cursor_pos();
+                        }
+                    }
+                    unsafe {
+                        release_if_captured(hwnd);
+                    }
+                    input.changed.notify_one();
+                    return LRESULT(0);
+                }
+                WM_CAPTURECHANGED if left_is_down() => {
+                    if let Ok(mut slot) = input.press.lock() {
+                        *slot = None;
+                    }
+                    input.changed.notify_one();
+                }
+                WM_NCDESTROY => {
+                    let _ = TARGET.take();
+                    input.hwnd.store(0, Ordering::Release);
+                    if let Ok(mut slot) = input.press.lock() {
+                        *slot = None;
+                    }
+                }
+                _ => {}
+            }
+        }
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     }
 
@@ -174,20 +381,16 @@ mod win32 {
         });
     }
 
-    fn ensure_hwnd(state: &LauncherState) -> Option<HWND> {
-        let raw = state.cue_hwnd.load(Ordering::Acquire);
+    fn ensure_hwnd(input: &Input) -> Option<HWND> {
+        let raw = input.hwnd.load(Ordering::Acquire);
         if raw != 0 {
             return Some(HWND(raw as *mut c_void));
         }
         ensure_class();
-        // SAFETY: 在 Tauri 主线程创建无焦点、鼠标完全穿透的顶层分层工具小窗。
+        // SAFETY: 在 Tauri 主线程创建无焦点的顶层分层工具小窗。
         let created = unsafe {
             CreateWindowExW(
-                WS_EX_LAYERED
-                    | WS_EX_TRANSPARENT
-                    | WS_EX_TOPMOST
-                    | WS_EX_TOOLWINDOW
-                    | WS_EX_NOACTIVATE,
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 w!("AAWLauncherEdgeCue"),
                 w!(""),
                 WS_POPUP,
@@ -202,8 +405,24 @@ mod win32 {
             )
         }
         .ok()?;
-        state.cue_hwnd.store(created.0 as isize, Ordering::Release);
+        input.hwnd.store(created.0 as isize, Ordering::Release);
         Some(created)
+    }
+
+    fn position_window(hwnd: HWND, spec: CueSpec) -> bool {
+        // 只调整本线程创建的手柄，不激活窗口或改变前台焦点。
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                spec.position.x,
+                spec.position.y,
+                spec.size.width as i32,
+                spec.size.height as i32,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+            .is_ok()
+        }
     }
 
     fn paint_and_show(hwnd: HWND, spec: CueSpec) {
@@ -263,15 +482,7 @@ mod win32 {
                     Some(&blend),
                     ULW_ALPHA,
                 );
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    spec.position.x,
-                    spec.position.y,
-                    width,
-                    height,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
+                position_window(hwnd, spec);
                 let _ = SelectObject(mem_dc, old);
             }
             let _ = DeleteObject(HGDIOBJ(dib.0));
@@ -279,23 +490,34 @@ mod win32 {
         }
     }
 
-    pub(in super::super) fn sync(app: &AppHandle, spec: Option<CueSpec>) {
+    pub(in super::super) fn sync(app: &AppHandle, spec: Option<CueSpec>, revision: u64) {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             let state = handle.state::<LauncherState>();
-            match spec {
-                Some(spec) if state.edge_enabled.load(Ordering::Acquire) => {
-                    if let Some(hwnd) = ensure_hwnd(&state) {
+            if state.edge_revision.load(Ordering::Acquire) != revision {
+                return;
+            }
+            let input = &state.cue;
+            if let Some(spec) = spec.filter(|_| state.is_edge_mode()) {
+                if let Some(hwnd) = ensure_hwnd(input) {
+                    let previous = TARGET.replace(Some((spec, input.clone())));
+                    // 沿边移动只平移已有分层表面，调整长度或换边才重建位图。
+                    let can_reuse = previous.is_some_and(|(mut old, _)| {
+                        old.position = spec.position;
+                        old == spec
+                    });
+                    if !can_reuse || !position_window(hwnd, spec) {
                         paint_and_show(hwnd, spec);
                     }
                 }
-                _ => {
-                    let raw = state.cue_hwnd.load(Ordering::Acquire);
-                    if raw != 0 {
-                        // SAFETY: hwnd 由主线程创建并持久保存在 LauncherState。
-                        unsafe {
-                            let _ = ShowWindow(HWND(raw as *mut c_void), SW_HIDE);
-                        }
+            } else {
+                let raw = input.hwnd.load(Ordering::Acquire);
+                if raw != 0 {
+                    // 切换模式或进入全屏时释放鼠标捕获与句柄，避免遗留拦截区域。
+                    unsafe {
+                        let hwnd = HWND(raw as *mut c_void);
+                        release_if_captured(hwnd);
+                        let _ = DestroyWindow(hwnd);
                     }
                 }
             }
@@ -304,56 +526,81 @@ mod win32 {
 }
 
 #[cfg(windows)]
-pub(super) use win32::sync;
+pub(super) use win32::{Input, sync};
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn anchors_cue_flush_against_all_four_work_area_edges() {
-        let origin = PhysicalPosition::new(100, 50);
-        let work = PhysicalSize::new(1920, 1000);
-        let cue = |side| spec_for(origin, work, 1.0, &Preference { side, ..Preference::default() }, true);
-        let left = cue(Side::Left);
-        assert_eq!(left.position, PhysicalPosition::new(100, 50 + (1000 - 56) / 2));
-        assert_eq!(left.size, PhysicalSize::new(4, 56));
-
-        let right = cue(Side::Right);
-        assert_eq!(
-            right.position,
-            PhysicalPosition::new(100 + 1920 - 4, 50 + (1000 - 56) / 2)
-        );
-
-        let top = cue(Side::Top);
-        assert_eq!(top.position, PhysicalPosition::new(100 + (1920 - 56) / 2, 50));
-        assert_eq!(top.size, PhysicalSize::new(56, 4));
-
-        let bottom = cue(Side::Bottom);
-        assert_eq!(
-            bottom.position,
-            PhysicalPosition::new(100 + (1920 - 56) / 2, 50 + 1000 - 4)
-        );
-    }
-
-    #[test]
-    fn cue_follows_the_anchor_and_stays_within_a_short_trigger() {
-        let preference = Preference {
-            side: Side::Top,
-            position: 99,
-            trigger_span: 5,
-            follow_cursor: true,
-            ..Preference::default()
-        };
+    fn hit_area_is_the_visible_length_including_both_grips_and_no_pixels_outside() {
         let cue = spec_for(
             PhysicalPosition::new(-1000, -100),
             PhysicalSize::new(1000, 700),
             1.5,
-            &preference,
+            &Preference {
+                side: Side::Top,
+                position: 99.0,
+                ..Preference::default()
+            },
             true,
         );
-        assert_eq!(cue.position, PhysicalPosition::new(-50, -100));
-        assert_eq!(cue.size, PhysicalSize::new(50, 6));
+        assert_eq!(cue.position, PhysicalPosition::new(-480, -100));
+        assert_eq!(cue.size, PhysicalSize::new(480, 15));
+        for (x, part) in [
+            (-481, None),
+            (-480, Some(Part::Start)),
+            (-445, Some(Part::Start)),
+            (-444, Some(Part::Move)),
+            (-37, Some(Part::Move)),
+            (-36, Some(Part::End)),
+            (-1, Some(Part::End)),
+            (0, None),
+        ] {
+            assert_eq!(cue.part((x, -96)), part);
+        }
+        assert_eq!(cue.part((-333, -101)), None);
+        assert_eq!(cue.part((-480, -100)), None);
+        assert_eq!(cue.part((-333, -100)), Some(Part::Move));
+        assert_eq!(cue.part((-333, -91)), None);
+        assert_eq!(cue.part((-333, -92)), Some(Part::Move));
+        let wide = CueSpec {
+            expansion: 255,
+            ..cue
+        };
+        assert_eq!(wide.part((-333, -86)), Some(Part::Move));
+        assert_eq!(wide.part((-333, -85)), None);
+    }
+
+    #[test]
+    fn only_visible_pixels_are_interactive_throughout_expansion() {
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let mut cue = spec_for(
+                    PhysicalPosition::new(-1200, -90),
+                    PhysicalSize::new(1200, 800),
+                    scale,
+                    &Preference {
+                        side,
+                        ..Preference::default()
+                    },
+                    true,
+                );
+                let mut previous = vec![0; (cue.size.width * cue.size.height) as usize];
+                for expansion in [0, 64, 128, 192, 255] {
+                    cue.expansion = expansion;
+                    let pixels = render_pixels(cue);
+                    for (i, &pixel) in pixels.iter().enumerate() {
+                        let x = cue.position.x + (i as u32 % cue.size.width) as i32;
+                        let y = cue.position.y + (i as u32 / cue.size.width) as i32;
+                        let visible = pixel >> 24 > 0;
+                        assert_eq!(visible, cue.part((x, y)).is_some());
+                        assert!(visible || previous[i] == 0, "展开时不能丢失原本的悬停位置");
+                    }
+                    previous = pixels;
+                }
+            }
+        }
     }
 
     #[test]
@@ -368,13 +615,17 @@ mod tests {
                 PhysicalPosition::new(0, 0),
                 PhysicalSize::new(1000, 800),
                 1.25,
-                &Preference { side, opacity, ..Preference::default() },
+                &Preference {
+                    side,
+                    opacity,
+                    ..Preference::default()
+                },
                 dark,
             );
             let pixels = render_pixels(spec);
             assert_eq!(pixels.len(), (spec.size.width * spec.size.height) as usize);
             let non_zero = pixels.iter().copied().filter(|&px| (px >> 24) > 0).count();
-            assert!(non_zero > pixels.len() / 2, "提示条主体像素不应为空");
+            assert!(non_zero > pixels.len() / 2 && non_zero < pixels.len());
             for px in pixels {
                 let a = (px >> 24) & 0xff;
                 let r = (px >> 16) & 0xff;

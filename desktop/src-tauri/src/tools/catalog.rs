@@ -13,7 +13,7 @@
 //! 统一走 `decode()`，两种形态都认。
 
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use super::manifest::ToolManifest;
@@ -206,14 +206,9 @@ impl LauncherStore {
     }
 
     pub fn edge_preference(&self) -> super::launcher::EdgePreference {
-        let Some(mut value) = self.read().get("edge").cloned() else {
-            return Default::default();
-        };
-        // 已启用的旧版工具栏保持整边触发；首次启用使用较窄的默认感应区。
-        if value["enabled"] == true && value.get("triggerSpan").is_none() {
-            value["triggerSpan"] = json!(100);
-        }
-        serde_json::from_value::<super::launcher::EdgePreference>(value)
+        self.read()
+            .get("edge")
+            .and_then(|edge| serde_json::from_value::<super::launcher::EdgePreference>(edge.clone()).ok())
             .unwrap_or_default()
             .normalized()
     }
@@ -224,7 +219,7 @@ impl LauncherStore {
         })
     }
 
-    /// `users[owner] = { pinned: [...], recent: {...} }`
+    /// `users[owner] = { pinned: [...], dockOrder: [...], recent: {...} }`
     pub(super) fn user(&self, owner: &str) -> Value {
         self.read()
             .get("users")
@@ -243,13 +238,36 @@ impl LauncherStore {
         })
     }
 
-    pub(super) fn pin_order(user: &Value) -> HashMap<String, i64> {
-        // 预先索引，避免每个工具遍历一遍固定列表。重复项沿用首次固定的顺序。
+    fn index_order(ids: Vec<String>) -> HashMap<String, i64> {
         let mut order = HashMap::new();
-        for (index, id) in Self::pinned_ids(user.get("pinned")).into_iter().enumerate() {
+        for (index, id) in ids.into_iter().enumerate() {
             order.entry(id).or_insert(index as i64);
         }
         order
+    }
+
+    pub(super) fn pin_order(user: &Value) -> HashMap<String, i64> {
+        Self::index_order(Self::pinned_ids(user.get("pinned")))
+    }
+
+    pub(super) fn dock_order(user: &Value) -> HashMap<String, i64> {
+        let ids = user.get("dockOrder").and_then(Value::as_array);
+        Self::index_order(ids.into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())
+    }
+
+    /// 只接受当前目录的完整排列。置顶区和其余图标一起落盘，避免只保存半次拖动。
+    pub(super) fn set_dock_order(&self, library: &Library, ids: &[String], pinned_count: usize) -> Result<(), String> {
+        let mut remaining: HashSet<_> = library.entries.iter()
+            .map(|entry| format!("personal:{}", entry.tool.id))
+            .chain(["builtin:aaw".into(), "builtin:tools".into()])
+            .collect();
+        if pinned_count > ids.len() || ids.len() != remaining.len() || !ids.iter().all(|id| remaining.remove(id)) {
+            return Err("工具列表已变化，请重新打开工具栏后再排序。".into());
+        }
+        self.update_user(library.owner.as_deref().unwrap_or("guest"), |user| {
+            user.insert("pinned".into(), json!(&ids[..pinned_count]));
+            user.insert("dockOrder".into(), json!(ids));
+        })
     }
 
     fn pinned_ids(value: Option<&Value>) -> Vec<String> {
@@ -337,29 +355,54 @@ mod tests {
     }
 
     #[test]
-    fn launcher_preserves_existing_whole_edge_and_saves_custom_anchors() {
+    fn launcher_replaces_legacy_hot_zones_with_the_visible_handle() {
         let root = tempfile::tempdir().unwrap();
         let tools = ToolStore::new(root.path());
         let launcher = LauncherStore::new(&tools);
-        assert_eq!(launcher.edge_preference().trigger_span, 20);
-        for (enabled, span) in [(false, 20), (true, 100)] {
-            launcher.update(|prefs| {
-                prefs.insert("edge".into(), json!({ "enabled": enabled, "side": "top" }));
-            }).unwrap();
-            let preference = launcher.edge_preference();
-            assert_eq!(preference.position, 50);
-            assert_eq!(preference.trigger_span, span);
-            assert!(!preference.follow_cursor);
-        }
+        launcher.update(|prefs| {
+            prefs.insert("edge".into(), json!({
+                "enabled": true, "side": "top", "position": 65, "opacity": 72,
+                "triggerSpan": 100, "followCursor": true, "delayMs": 550, "cue": false,
+            }));
+        }).unwrap();
         let mut customized = launcher.edge_preference();
-        customized.position = 72;
-        customized.trigger_span = 15;
-        customized.follow_cursor = true;
+        assert!(customized.enabled);
+        assert_eq!(customized.position, 65.0);
+        assert_eq!(customized.opacity, 72);
+        assert_eq!(customized.length, 320.0);
+        customized.position = 72.5;
+        customized.length = 263.5;
         launcher.set_edge_preference(customized.clone()).unwrap();
         assert_eq!(launcher.edge_preference(), customized);
         let stored = launcher.read();
-        assert_eq!(stored["edge"]["triggerSpan"], 15);
-        assert_eq!(stored["edge"]["followCursor"], true);
+        for field in ["triggerSpan", "followCursor", "delayMs", "cue"] {
+            assert!(stored["edge"].get(field).is_none());
+        }
+    }
+
+    #[test]
+    fn dock_order_is_atomic_per_owner_and_independent_of_recency() {
+        let root = tempfile::tempdir().unwrap();
+        let tools = ToolStore::new(root.path());
+        let launcher = LauncherStore::new(&tools);
+        let mut library = read(&tools).unwrap();
+        library.owner = Some("alice".into());
+        let ids = vec!["builtin:tools".to_string(), "builtin:aaw".to_string()];
+        launcher.set_dock_order(&library, &ids, 1).unwrap();
+        launcher.touch("alice", &ids[1]).unwrap();
+        let saved = launcher.user("alice");
+        assert_eq!(LauncherStore::pin_order(&saved), HashMap::from([(ids[0].clone(), 0)]));
+        assert_eq!(LauncherStore::dock_order(&saved)[&ids[1]], 1);
+        assert!(LauncherStore::dock_order(&launcher.user("bob")).is_empty());
+        assert_eq!(LauncherStore::pin_order(&launcher.user("bob")).len(), 2);
+        assert!(launcher.set_dock_order(&library, &ids, 3).is_err());
+        assert!(launcher.set_dock_order(&library, &ids[..1], 1).is_err());
+        assert!(launcher.set_dock_order(&library, &[ids[1].clone(), ids[1].clone()], 2).is_err());
+        assert!(launcher.set_dock_order(&library, &[ids[0].clone(), "personal:stale".into()], 0).is_err());
+        assert_eq!(launcher.user("alice"), saved);
+        launcher.set_pinned("alice", &ids[1], true).unwrap();
+        assert_eq!(LauncherStore::pin_order(&launcher.user("alice"))[&ids[1]], 1);
+        assert_eq!(launcher.user("alice")["dockOrder"], json!(ids));
     }
 
     #[test]

@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 /**
  * 启动器小窗是纯静态 HTML + 普通 `<script>`，没有构建期检查，也没有组件测试
- * 能覆盖到它。这里用 jsdom 把真实页面跑起来，锁住三件用户会直接踩到的事：
- * 图标能区分、键盘选中态有标记、设置页不会被"隐藏再唤起"吞掉。
+ * 能覆盖到它。用 jsdom 验证图标、键盘选中态、设置和贴边工具的排序。
+ * 需要真实布局的拖动、滚动和动画交互在 launcherModes.pw.ts 中验证。
  *
  * 测试直接执行页面的展示脚本。通过模拟 `window.launcher` 来验证界面和宿主之间的调用。
  */
@@ -25,6 +25,7 @@ type Entry = {
   recent?: number;
   pinned?: boolean;
   pinOrder?: number;
+  dockOrder?: number;
 };
 
 const entries: Entry[] = [
@@ -66,21 +67,20 @@ const entries: Entry[] = [
 
 type EdgePayload = {
   enabled: boolean;
-  delayMs: number;
   side: "left" | "right" | "top" | "bottom";
   monitor?: string;
   position?: number;
-  triggerSpan?: number;
-  followCursor?: boolean;
-  appearance?: "auto" | "light" | "warm" | "dark";
+  length?: number;
   opacity?: number;
-  cue?: boolean;
 };
 
-type MonitorOption = {
-  id: string;
-  label: string;
-};
+const defaultEdge = {
+  enabled: true,
+  side: "right",
+  position: 50,
+  length: 320,
+  opacity: 88,
+} as const;
 
 type LauncherEntriesResult = {
   entries: Entry[];
@@ -89,7 +89,6 @@ type LauncherEntriesResult = {
   surface?: "center" | "edge";
   openSettings?: boolean;
   edgeSupported?: boolean;
-  monitors?: MonitorOption[];
   edge?: EdgePayload;
   shortcut: string;
   shortcutReady: boolean;
@@ -99,7 +98,6 @@ function boot(options?: {
   surface?: "center" | "edge";
   theme?: "dark" | "warm";
   edgeSupported?: boolean;
-  monitors?: MonitorOption[];
   edge?: EdgePayload;
 }) {
   delete document.documentElement.dataset.surface;
@@ -119,7 +117,6 @@ function boot(options?: {
         theme: options?.theme ?? "dark",
         surface: options?.surface ?? "center",
         edgeSupported: options?.edgeSupported ?? false,
-        monitors: options?.monitors,
         edge: options?.edge,
         shortcut: "Alt+Space",
         shortcutReady: true,
@@ -145,7 +142,8 @@ function boot(options?: {
       }),
     ),
     showCenter: vi.fn(() => Promise.resolve()),
-    dragDock: vi.fn(() => Promise.resolve()),
+    saveOrder: vi.fn(async () => {}),
+    sorting: vi.fn(async () => {}),
     capture: vi.fn((active: boolean) => Promise.resolve(active)),
     onShortcutPressed: (callback: (value: string) => void) => {
       shortcutPressed = callback;
@@ -499,328 +497,193 @@ it("records the Alt+Space forwarded by the host only while the field is focused"
   );
 });
 
-it("positions the edge dock caption adjacent to the active icon on vertical and horizontal sides", async () => {
+const dockTiles = () => [
+  ...document.querySelectorAll<HTMLElement>("#dock-scroll .dock-tile"),
+];
+const dockIds = () => dockTiles().map((tile) => tile.dataset.id);
+
+it("贴边优先按置顶顺序和手动顺序排列，新增工具接在末尾并按最近使用排序", async () => {
   const { launcher, wake } = boot({
     surface: "edge",
     edgeSupported: true,
-    edge: {
-      enabled: true,
-      delayMs: 350,
-      side: "left",
-      appearance: "light",
-      opacity: 65,
-      cue: true,
-    },
+    edge: { ...defaultEdge, side: "left", opacity: 65 },
   });
-  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
-
+  await vi.waitFor(() =>
+    expect(dockIds()).toEqual([
+      "personal:json-format",
+      "builtin:tools",
+      "personal:regex-lab",
+    ]),
+  );
   const dock = document.getElementById("dock")!;
-  const caption = document.getElementById("dock-caption")!;
   expect(dock.hidden).toBe(false);
   expect(dock.dataset.side).toBe("left");
-  expect(dock.dataset.dockTheme).toBe("light");
   expect(dock.style.getPropertyValue("--dock-alpha")).toBe("65%");
-
-  const makeRect = (
-    left: number,
-    top: number,
-    width: number,
-    height: number,
-  ) => ({
-    left,
-    top,
-    width,
-    height,
-    right: left + width,
-    bottom: top + height,
-    x: left,
-    y: top,
-    toJSON: () => ({}),
-  });
-
-  dock.getBoundingClientRect = () => makeRect(0, 100, 248, 420);
-  Object.defineProperty(caption, "offsetHeight", {
-    configurable: true,
-    value: 26,
-  });
-  Object.defineProperty(caption, "offsetWidth", {
-    configurable: true,
-    value: 96,
-  });
-
-  const dockButtons = [
-    ...document.querySelectorAll<HTMLButtonElement>("#dock-items .dock-button"),
-  ];
-  expect(dockButtons).toHaveLength(4); // 3 entries + 搜索全部功能
-  dockButtons.forEach((btn, idx) => {
-    btn.getBoundingClientRect = () => makeRect(14, 114 + idx * 54, 48, 48);
-  });
-
-  // 选中第 1 个与第 3 个图标时，悬浮标签的 --caption-top 随按钮中心动态对齐，而非固定压在最底部。
-  dockButtons[0]!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-  expect(caption.dataset.open).toBe("true");
-  expect(caption.textContent).toBe("JSON 格式化");
-  const firstTop = Number.parseInt(
-    caption.style.getPropertyValue("--caption-top"),
-    10,
-  );
-  expect(firstTop).toBe(25); // (14 + 24) - 13 = 25
-
-  dockButtons[2]!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-  expect(caption.textContent).toBe("正则试验台");
-  const thirdTop = Number.parseInt(
-    caption.style.getPropertyValue("--caption-top"),
-    10,
-  );
-  expect(thirdTop).toBe(133); // (122 + 24) - 13 = 133
-  expect(thirdTop).toBeGreaterThan(firstTop);
-
-  // 移开焦点后标签收起。
-  dockButtons[2]!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-  expect(caption.dataset.open).toBeUndefined();
-  expect(caption.textContent).toBe("");
-
-  // 点击工具栏外的透明留白区域会主动收起贴边栏。
-  dock.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-  expect(launcher.hide).toHaveBeenCalledTimes(1);
-
-  // 横向贴边（上侧）时，标签随按钮横向中心动态对齐。
+  // 刷新时服务端返回的顺序、使用频率和上次的手动排序故意互相冲突。
   launcher.entries.mockResolvedValueOnce({
-    entries,
+    entries: [
+      { id: "new:older", name: "新工具", recent: 15, dockOrder: -1 },
+      { ...entries[0]!, pinOrder: 1, dockOrder: 0 },
+      { ...entries[1]!, dockOrder: 3 },
+      { id: "new:latest", name: "最新工具", recent: 30 },
+      { ...entries[2]!, pinOrder: 0, dockOrder: 1 },
+      { id: "old", name: "原有工具", recent: 0, dockOrder: 2 },
+    ],
     signedIn: true,
-    theme: "dark",
     surface: "edge",
     edgeSupported: true,
-    edge: {
-      enabled: true,
-      delayMs: 350,
-      side: "top",
-      appearance: "dark",
-      opacity: 80,
-      cue: true,
-    },
+    edge: { ...defaultEdge, side: "top" },
     shortcut: "Alt+Space",
     shortcutReady: false,
   });
   wake();
-  await vi.waitFor(() => expect(dock.dataset.side).toBe("top"));
-  dock.getBoundingClientRect = () => makeRect(200, 0, 420, 128);
-  const topButtons = [
-    ...document.querySelectorAll<HTMLButtonElement>("#dock-items .dock-button"),
-  ];
-  topButtons.forEach((btn, idx) => {
-    btn.getBoundingClientRect = () => makeRect(214 + idx * 54, 14, 48, 48);
-  });
-  topButtons[2]!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(dockIds()).toEqual([
+      "builtin:tools",
+      "personal:json-format",
+      "old",
+      "personal:regex-lab",
+      "new:latest",
+      "new:older",
+    ]),
+  );
+  expect(dock.dataset.side).toBe("top");
   expect(
-    Number.parseInt(caption.style.getPropertyValue("--caption-left"), 10),
-  ).toBe(98); // (122 + 24) - 48 = 98
+    dockTiles()
+      .filter((tile) => tile.dataset.pinned === "true")
+      .map((tile) => tile.dataset.id),
+  ).toEqual(["builtin:tools", "personal:json-format"]);
+  expect(launcher.saveOrder).not.toHaveBeenCalled();
 });
 
-function chooseRadio(name: string, value: string) {
-  const input = [
-    ...document.querySelectorAll<HTMLInputElement>(
-      `#surface-form input[name="${name}"]`,
-    ),
-  ].find((item) => item.value === value)!;
-  input.checked = true;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+function chooseSurface(value: "keyboard" | "edge") {
+  document
+    .querySelector<HTMLInputElement>(
+      '#surface-form input[value="' + value + '"]',
+    )!
+    .click();
 }
 
-it("auto-applies edge appearance, side, delay, and opacity with live preview without closing settings", async () => {
-  const { launcher } = boot({
-    surface: "center",
-    theme: "warm",
-    edgeSupported: true,
-    edge: {
-      enabled: false,
-      delayMs: 350,
-      side: "right",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    },
-  });
-  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
+const opacityInput = () =>
+  document.querySelector<HTMLInputElement>("#dock-opacity")!;
+function previewOpacity(value: number) {
+  const input = opacityInput();
+  input.value = String(value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
 
+async function openEdgeSettings(edge: EdgePayload = defaultEdge) {
+  const state = boot({ surface: "center", edgeSupported: true, edge });
+  await vi.waitFor(() => expect(state.launcher.entries).toHaveBeenCalled());
   document.getElementById("settings-open")!.click();
+  return state;
+}
+
+it("启动方式以外只保留不透明度，启用后即改即预览，点击试用才收起", async () => {
+  const { launcher } = await openEdgeSettings({
+    enabled: false,
+    side: "right",
+  });
   const settings = document.getElementById("settings")!;
-  const previewScreen = document.getElementById("dock-preview-screen")!;
-  const previewCaption = document.getElementById("dock-preview-caption")!;
-
-  chooseRadio("surface", "edge");
+  const preview = document.getElementById("dock-preview-screen")!;
+  chooseSurface("edge");
   await vi.waitFor(() =>
-    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
-      position: 50,
-      triggerSpan: 20,
-      followCursor: false,
-      enabled: true,
-      delayMs: 350,
-      side: "right",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    }),
+    expect(launcher.configureEdge).toHaveBeenCalledWith(defaultEdge),
   );
-  // 核心体验：切换启动方式或配色后，设置窗口绝不自动消失，用户可连续对比所有方案。
-  expect(launcher.hide).not.toHaveBeenCalled();
+  expect([
+    ...document.querySelectorAll(
+      "#surface-form input:not([name=surface]), #surface-form select",
+    ),
+  ]).toEqual([opacityInput()]);
+  expect(opacityInput().min).toBe("20");
+  expect(opacityInput().max).toBe("100");
+  expect(opacityInput().valueAsNumber).toBe(88);
   expect(settings.hidden).toBe(false);
-  expect(previewScreen.dataset.dockTheme).toBe("warm");
+  expect(launcher.hide).not.toHaveBeenCalled();
 
-  // 预览台真实渲染用户的工具图标与名称浮标。
-  const previewButtons = [
-    ...document.querySelectorAll<HTMLButtonElement>(
-      "#dock-preview-bar .preview-dock-btn",
-    ),
-  ];
-  expect(previewButtons).toHaveLength(4);
-  expect(previewCaption.textContent).toBe("JSON 格式化");
-  previewButtons[2]!.dispatchEvent(new FocusEvent("focus"));
-  expect(previewCaption.textContent).toBe("正则试验台");
-
-  // 连续一键切换多种外观配色、方向、停留时间、背景底色与隐身态预览。
-  for (const theme of ["light", "dark", "warm"] as const) {
-    chooseRadio("dock-appearance", theme);
-    expect(previewScreen.dataset.dockTheme).toBe(theme);
-    await vi.waitFor(() =>
-      expect(launcher.configureEdge).toHaveBeenLastCalledWith(
-        expect.objectContaining({ appearance: theme }),
-      ),
-    );
-    expect(launcher.hide).not.toHaveBeenCalled();
-    expect(settings.hidden).toBe(false);
-  }
-
-  chooseRadio("dock-side", "left");
-  expect(previewScreen.dataset.side).toBe("left");
-  const delayInput = document.getElementById("dock-delay") as HTMLInputElement;
-  const delayOutput = document.getElementById("dock-delay-value")!;
-  expect(delayOutput.textContent).toBe("0.35s");
-  delayInput.value = "0";
-  delayInput.dispatchEvent(new Event("input", { bubbles: true }));
-  expect(delayOutput.textContent).toBe("0.00s");
-  expect(delayInput.getAttribute("aria-valuetext")).toBe("0.00 秒");
-  expect(document.getElementById("surface-status")!.textContent).toContain(
-    "0.00s（触边立即展开）",
-  );
-  delayInput.value = "420";
-  delayInput.dispatchEvent(new Event("input", { bubbles: true }));
-  expect(delayOutput.textContent).toBe("0.42s");
-  expect(delayInput.getAttribute("aria-valuetext")).toBe("0.42 秒");
-
-  // 预览台背景底色与隐身态切换不会误触发宿主保存。
-  await vi.waitFor(() =>
-    expect(launcher.configureEdge).toHaveBeenLastCalledWith(
-      expect.objectContaining({ delayMs: 420 }),
-    ),
-  );
-  const callsBeforeStage = launcher.configureEdge.mock.calls.length;
-  document
-    .querySelector<HTMLButtonElement>('.stage-pill[data-backdrop="light"]')!
-    .click();
-  expect(previewScreen.dataset.backdrop).toBe("light");
-  document.getElementById("stage-peek-toggle")!.click();
-  expect(previewScreen.dataset.state).toBe("hidden");
-  expect(launcher.configureEdge).toHaveBeenCalledTimes(callsBeforeStage);
-
-  // 拖动不透明度实时更新预览，点击“收起窗口去边缘试试”时立即 flush 挂起保存并主动收起。
-  const opacityInput = document.getElementById(
-    "dock-opacity",
-  ) as HTMLInputElement;
-  opacityInput.value = "52";
-  opacityInput.dispatchEvent(new Event("input", { bubbles: true }));
+  previewOpacity(52);
   expect(document.getElementById("dock-opacity-value")!.textContent).toBe(
     "52%",
   );
-  expect(previewScreen.style.getPropertyValue("--dock-alpha")).toBe("52%");
-
+  expect(preview.style.getPropertyValue("--dock-alpha")).toBe("52%");
   document.getElementById("test-edge-now")!.click();
+  await vi.waitFor(() => expect(launcher.hide).toHaveBeenCalledTimes(1));
+  expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+    ...defaultEdge,
+    opacity: 52,
+  });
+});
+
+it("旧版整边配置切换唤起方式后使用默认长度，保留停靠点并移除过时字段", async () => {
+  const legacy = {
+    enabled: true,
+    side: "top",
+    position: 84,
+    delayMs: 350,
+    triggerSpan: 100,
+    followCursor: true,
+    appearance: "warm",
+    cue: false,
+  } as const;
+  const { launcher } = await openEdgeSettings(legacy);
+  chooseSurface("keyboard");
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith({
-      position: 50,
-      triggerSpan: 20,
-      followCursor: false,
-      enabled: true,
-      delayMs: 420,
-      side: "left",
-      appearance: "warm",
-      opacity: 52,
-      cue: true,
+      ...defaultEdge,
+      side: "top",
+      enabled: false,
+      position: 84,
     }),
   );
-  await vi.waitFor(() => expect(launcher.hide).toHaveBeenCalledTimes(1));
-});
-
-it("可切换整边和局部感应，切换启动方式后保留位置，保存失败不收窗", async () => {
-  const { launcher } = boot({
-    surface: "center",
-    edgeSupported: true,
-    edge: {
-      enabled: true,
-      delayMs: 350,
+  chooseSurface("edge");
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      ...defaultEdge,
       side: "top",
       position: 84,
-      triggerSpan: 15,
-      followCursor: true,
-    },
-  });
-  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
-  document.getElementById("settings-open")!.click();
-  const position = document.querySelector<HTMLInputElement>("#dock-position")!;
-  const span = document.querySelector<HTMLInputElement>("#dock-span")!;
-  const follow = document.querySelector<HTMLInputElement>("#dock-follow")!;
-  const whole = document.getElementById("dock-whole")!;
-  expect(position.valueAsNumber).toBe(84);
-  expect(span.valueAsNumber).toBe(15);
-  expect(follow.checked).toBe(true);
-  whole.click();
-  expect(span.valueAsNumber).toBe(100);
-  expect(whole.getAttribute("aria-pressed")).toBe("true");
-  await vi.waitFor(() =>
-    expect(launcher.configureEdge).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        position: 84,
-        triggerSpan: 100,
-        followCursor: true,
-      }),
-    ),
+    }),
   );
-  whole.click();
-  chooseRadio("surface", "keyboard");
-  chooseRadio("surface", "edge");
-  follow.click();
-  await vi.waitFor(() =>
-    expect(launcher.configureEdge).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        enabled: true,
-        position: 84,
-        triggerSpan: 15,
-        followCursor: false,
-      }),
-    ),
-  );
-  launcher.configureEdge.mockRejectedValueOnce(new Error("位置保存失败"));
-  position.value = "1";
-  position.dispatchEvent(new Event("input", { bubbles: true }));
-  document.getElementById("test-edge-now")!.click();
-  await vi.waitFor(() =>
-    expect(document.getElementById("surface-status")!.textContent).toBe(
-      "位置保存失败",
-    ),
-  );
-  expect(position.valueAsNumber).toBe(84);
-  expect(launcher.hide).not.toHaveBeenCalled();
 });
 
-it("试用贴边设置时等到最新一轮保存完成，之后点搜索直接进入搜索框", async () => {
-  const edge = { enabled: true, delayMs: 350, side: "top" } as const;
-  const { launcher, wake } = boot({
-    surface: "center",
-    edgeSupported: true,
-    edge,
-  });
-  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
-  document.getElementById("settings-open")!.click();
+it("保存不透明度时保留小绿条拖到副屏后的位置和长度，保存失败也不收窗", async () => {
+  const edge = {
+    ...defaultEdge,
+    monitor: "\\\\.\\DISPLAY2",
+    side: "left",
+    position: 0,
+    length: 417,
+    opacity: 70,
+  } as const;
+  const { launcher } = await openEdgeSettings(edge);
+  previewOpacity(20);
+  window.dispatchEvent(new Event("blur"));
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      ...edge,
+      opacity: 20,
+    }),
+  );
+  launcher.configureEdge.mockRejectedValueOnce(new Error("保存失败"));
+  previewOpacity(100);
+  document.getElementById("test-edge-now")!.click();
+  await vi.waitFor(() =>
+    expect(document.getElementById("surface-status")!.textContent).toContain(
+      "保存失败",
+    ),
+  );
+  expect(launcher.hide).not.toHaveBeenCalled();
+  expect(opacityInput().valueAsNumber).toBe(20);
+  expect(
+    document
+      .getElementById("dock-preview-screen")!
+      .style.getPropertyValue("--dock-alpha"),
+  ).toBe("20%");
+  expect(document.getElementById("settings")!.hidden).toBe(false);
+});
+
+it("试用前等待正在保存的设置，合并期间的滑动，回到搜索时直接聚焦输入框", async () => {
+  const edge = { ...defaultEdge, side: "top" } as const;
+  const { launcher, wake } = await openEdgeSettings(edge);
   let finishSave!: () => void;
   launcher.configureEdge.mockImplementationOnce(
     (payload) =>
@@ -833,22 +696,25 @@ it("试用贴边设置时等到最新一轮保存完成，之后点搜索直接�
           });
       }),
   );
-  chooseRadio("dock-side", "left");
-  const position = document.querySelector<HTMLInputElement>("#dock-position")!;
-  position.value = "15";
-  position.dispatchEvent(new Event("input", { bubbles: true }));
+  previewOpacity(70);
+  opacityInput().dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenCalledTimes(1),
+  );
+  previewOpacity(40);
+  previewOpacity(60);
   document.getElementById("test-edge-now")!.click();
   await Promise.resolve();
   expect(launcher.hide).not.toHaveBeenCalled();
+  expect(launcher.configureEdge).toHaveBeenCalledTimes(1);
   finishSave();
   await vi.waitFor(() => expect(launcher.hide).toHaveBeenCalledTimes(1));
-  expect(launcher.configureEdge).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      position: 15,
-      side: "left",
-      triggerSpan: 100,
-    }),
-  );
+  expect(launcher.configureEdge).toHaveBeenCalledTimes(2);
+  expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+    ...edge,
+    opacity: 60,
+  });
+  expect(opacityInput().valueAsNumber).toBe(60);
   launcher.entries.mockResolvedValueOnce({
     signedIn: true,
     surface: "center",
@@ -869,24 +735,10 @@ it("immediately reveals shortcut settings when switching from edge mode back to 
   const { launcher } = boot({
     surface: "center",
     edgeSupported: true,
-    edge: {
-      enabled: true,
-      delayMs: 350,
-      side: "right",
-      appearance: "dark",
-      opacity: 88,
-      cue: true,
-    },
+    edge: defaultEdge,
   });
   launcher.configureEdge.mockResolvedValueOnce({
-    edge: {
-      enabled: false,
-      delayMs: 350,
-      side: "right",
-      appearance: "dark",
-      opacity: 88,
-      cue: true,
-    },
+    edge: { ...defaultEdge, enabled: false },
     shortcut: "Alt+Space",
     shortcutReady: false,
   });
@@ -899,7 +751,7 @@ it("immediately reveals shortcut settings when switching from edge mode back to 
   expect(keyboardSettings.hidden).toBe(true);
 
   // 切回快捷键小窗：当场展开快捷键设置框（无需二次提交），并直接提示热键占用状态。
-  chooseRadio("surface", "keyboard");
+  chooseSurface("keyboard");
   expect(dockLocation.hidden).toBe(true);
   expect(keyboardSettings.hidden).toBe(false);
   await vi.waitFor(() =>
@@ -913,14 +765,7 @@ it("opens launcher settings directly when right-clicking the edge dock and block
   const { launcher, wake } = boot({
     surface: "edge",
     edgeSupported: true,
-    edge: {
-      enabled: true,
-      delayMs: 350,
-      side: "right",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    },
+    edge: defaultEdge,
   });
   await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
 
@@ -942,14 +787,7 @@ it("opens launcher settings directly when right-clicking the edge dock and block
     surface: "center",
     openSettings: true,
     edgeSupported: true,
-    edge: {
-      enabled: true,
-      delayMs: 350,
-      side: "right",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    },
+    edge: defaultEdge,
     shortcut: "Alt+Space",
     shortcutReady: true,
   });
@@ -959,106 +797,9 @@ it("opens launcher settings directly when right-clicking the edge dock and block
   );
 });
 
-it("coalesces rapid concurrent setting switches without stale UI flashback and rolls back cleanly on save error", async () => {
-  let resolveFirst!: (value: {
-    edge: EdgePayload;
-    shortcut: string;
-    shortcutReady: boolean;
-  }) => void;
-  const { launcher } = boot({
-    surface: "center",
-    edgeSupported: true,
-    edge: {
-      enabled: true,
-      delayMs: 350,
-      side: "right",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    },
-  });
-  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
-  document.getElementById("settings-open")!.click();
-
-  // 第 1 次切换挂起在途时，用户又快速连切了外观配色与方向。
-  launcher.configureEdge.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        resolveFirst = resolve;
-      }),
-  );
-  chooseRadio("dock-appearance", "light");
-  chooseRadio("dock-appearance", "dark");
-  chooseRadio("dock-side", "bottom");
-
-  const previewScreen = document.getElementById("dock-preview-screen")!;
-  expect(previewScreen.dataset.dockTheme).toBe("dark");
-  expect(previewScreen.dataset.side).toBe("bottom");
-  expect(launcher.configureEdge).toHaveBeenCalledTimes(1);
-
-  // 第 1 次旧回包返回不应把界面倒覆写回 light/right，而是立即合并发出最新状态。
-  resolveFirst({
-    edge: {
-      enabled: true,
-      delayMs: 350,
-      side: "right",
-      appearance: "light",
-      opacity: 88,
-      cue: true,
-    },
-    shortcut: "Alt+Space",
-    shortcutReady: false,
-  });
-
-  await vi.waitFor(() =>
-    expect(launcher.configureEdge).toHaveBeenCalledTimes(2),
-  );
-  expect(launcher.configureEdge).toHaveBeenLastCalledWith({
-    position: 50,
-    triggerSpan: 100,
-    followCursor: false,
-    enabled: true,
-    delayMs: 350,
-    side: "bottom",
-    appearance: "dark",
-    opacity: 88,
-    cue: true,
-  });
-  expect(previewScreen.dataset.dockTheme).toBe("dark");
-  expect(previewScreen.dataset.side).toBe("bottom");
-
-  // 保存异常时：保留在设置页内提示错误，并将控件无损回滚到最后生效的 dark/bottom。
-  launcher.configureEdge.mockRejectedValueOnce(
-    new Error("配置写入繁忙，请重试。"),
-  );
-  chooseRadio("dock-appearance", "warm");
-  await vi.waitFor(() =>
-    expect(document.getElementById("surface-status")!.dataset.tone).toBe(
-      "error",
-    ),
-  );
-  expect(document.getElementById("surface-status")!.textContent).toContain(
-    "配置写入繁忙",
-  );
-  expect(previewScreen.dataset.dockTheme).toBe("dark");
-  expect(document.getElementById("settings")!.hidden).toBe(false);
-});
-
-it("survives a 120-step Monte Carlo rapid user interaction simulation with consistent final state", async () => {
-  let hostState: EdgePayload = {
-    enabled: true,
-    delayMs: 350,
-    side: "right",
-    appearance: "auto",
-    opacity: 88,
-    cue: true,
-  };
-  const { launcher } = boot({
-    surface: "center",
-    theme: "dark",
-    edgeSupported: true,
-    edge: { ...hostState },
-  });
+it("快速交替切换方式与滑动不透明度，最终状态与最后一次操作一致", async () => {
+  let hostState: EdgePayload = { ...defaultEdge };
+  const { launcher } = await openEdgeSettings(hostState);
   launcher.configureEdge.mockImplementation(async (next: EdgePayload) => {
     await Promise.resolve();
     hostState = { ...next };
@@ -1068,146 +809,31 @@ it("survives a 120-step Monte Carlo rapid user interaction simulation with consi
       shortcutReady: !hostState.enabled,
     };
   });
-  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
-  document.getElementById("settings-open")!.click();
 
   let seed = 20261201;
   const rand = (max: number) => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed % max;
   };
-  const sides = ["left", "right", "top", "bottom"] as const;
-  const appearances = ["auto", "light", "warm", "dark"] as const;
-  const backdrops = ["split", "light", "dark"] as const;
-  const delayInput = document.getElementById("dock-delay") as HTMLInputElement;
-  const opacityInput = document.getElementById(
-    "dock-opacity",
-  ) as HTMLInputElement;
-  const cueCheckbox = document.getElementById("dock-cue") as HTMLInputElement;
-
+  const expected: EdgePayload = { ...defaultEdge };
   for (let step = 0; step < 120; step += 1) {
-    const action = rand(7);
-    if (action === 0) {
-      chooseRadio("surface", rand(4) === 0 ? "keyboard" : "edge");
-    } else if (action === 1) {
-      chooseRadio("dock-side", sides[rand(sides.length)]!);
-    } else if (action === 2) {
-      chooseRadio("dock-appearance", appearances[rand(appearances.length)]!);
-    } else if (action === 3) {
-      delayInput.value = String(rand(101) * 10);
-      delayInput.dispatchEvent(new Event("input", { bubbles: true }));
-      if (rand(2) === 0) window.dispatchEvent(new Event("blur"));
-    } else if (action === 4) {
-      opacityInput.value = String(20 + rand(81));
-      opacityInput.dispatchEvent(new Event("input", { bubbles: true }));
-      if (rand(2) === 0) window.dispatchEvent(new Event("blur"));
-    } else if (action === 5) {
-      cueCheckbox.checked = !cueCheckbox.checked;
-      cueCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
+    if (!expected.enabled || rand(5) === 0) {
+      expected.enabled = !expected.enabled;
+      chooseSurface(expected.enabled ? "edge" : "keyboard");
     } else {
-      const bd = backdrops[rand(backdrops.length)]!;
-      document
-        .querySelector<HTMLButtonElement>(`.stage-pill[data-backdrop="${bd}"]`)!
-        .click();
+      expected.opacity = 20 + rand(81);
+      previewOpacity(expected.opacity);
+      if (rand(3) === 0) window.dispatchEvent(new Event("blur"));
     }
-    // 任意一步调参都不允许强行关掉设置窗口。
     expect(document.getElementById("settings")!.hidden).toBe(false);
     expect(launcher.hide).not.toHaveBeenCalled();
   }
-
-  // 触发 blur 确保任何最后一步滑杆防抖也立即落盘，并验证 UI 与宿主状态完全一致。
   window.dispatchEvent(new Event("blur"));
-  await vi.waitFor(() => {
-    const checkedSurface = document.querySelector<HTMLInputElement>(
+  await vi.waitFor(() => expect(hostState).toEqual(expected));
+  expect(
+    document.querySelector<HTMLInputElement>(
       '#surface-form input[name="surface"]:checked',
-    )!.value;
-    expect(hostState.enabled).toBe(checkedSurface === "edge");
-    expect(hostState.delayMs).toBe(Number(delayInput.value));
-    expect(hostState.opacity).toBe(Number(opacityInput.value));
-    expect(hostState.cue).toBe(cueCheckbox.checked);
-  });
-  expect(document.getElementById("dock-delay-value")!.textContent).toBe(
-    `${(hostState.delayMs / 1000).toFixed(2)}s`,
-  );
-  const previewScreen = document.getElementById("dock-preview-screen")!;
-  expect(previewScreen.dataset.side).toBe(hostState.side);
-  expect(previewScreen.style.getPropertyValue("--dock-alpha")).toBe(
-    `${hostState.opacity}%`,
-  );
-});
-
-it("lets dual-monitor users pin the edge dock to left-screen right edge or right-screen left edge", async () => {
-  const { launcher } = boot({
-    surface: "center",
-    edgeSupported: true,
-    monitors: [
-      { id: "\\\\.\\DISPLAY1", label: "左屏" },
-      { id: "\\\\.\\DISPLAY2", label: "右屏" },
-    ],
-    edge: {
-      enabled: true,
-      delayMs: 350,
-      side: "right",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    },
-  });
-  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
-
-  document.getElementById("settings-open")!.click();
-  const monitorRow = document.getElementById("dock-monitor-row")!;
-  expect(monitorRow.hidden).toBe(false);
-
-  // 停靠在 A（左屏）右侧接缝
-  chooseRadio("dock-monitor", "\\\\.\\DISPLAY1");
-  chooseRadio("dock-side", "right");
-  await vi.waitFor(() =>
-    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
-      position: 50,
-      triggerSpan: 100,
-      followCursor: false,
-      enabled: true,
-      delayMs: 350,
-      side: "right",
-      monitor: "\\\\.\\DISPLAY1",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    }),
-  );
-
-  // 停靠在 B（右屏）左侧接缝
-  chooseRadio("dock-monitor", "\\\\.\\DISPLAY2");
-  chooseRadio("dock-side", "left");
-  await vi.waitFor(() =>
-    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
-      position: 50,
-      triggerSpan: 100,
-      followCursor: false,
-      enabled: true,
-      delayMs: 350,
-      side: "left",
-      monitor: "\\\\.\\DISPLAY2",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    }),
-  );
-
-  // 切回“跟随光标”会清除固定屏幕绑定，允许两侧屏幕自动跟随光标触发
-  chooseRadio("dock-monitor", "auto");
-  await vi.waitFor(() =>
-    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
-      position: 50,
-      triggerSpan: 100,
-      followCursor: false,
-      enabled: true,
-      delayMs: 350,
-      side: "left",
-      appearance: "auto",
-      opacity: 88,
-      cue: true,
-    }),
-  );
+    )!.value,
+  ).toBe(expected.enabled ? "edge" : "keyboard");
+  expect(opacityInput().valueAsNumber).toBe(expected.opacity);
 });

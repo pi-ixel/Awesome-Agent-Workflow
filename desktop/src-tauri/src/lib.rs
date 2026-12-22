@@ -301,6 +301,7 @@ pub fn run() {
             tools::launcher::launcher_open,
             tools::launcher::launcher_hide,
             tools::launcher::launcher_pin,
+            tools::launcher::launcher_order,
             tools::launcher::launcher_theme,
             tools::launcher::launcher_shortcut,
             tools::launcher::launcher_capture,

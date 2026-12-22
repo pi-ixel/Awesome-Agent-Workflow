@@ -1,67 +1,5 @@
 /* global document, window */
 
-function bindDrag(items, drag) {
-  let hold;
-  let origin;
-  let consumeClick = false;
-  function cancelHold() {
-    window.clearTimeout(hold);
-    hold = undefined;
-    origin = undefined;
-  }
-  items.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    cancelHold();
-    consumeClick = false;
-    if (event.target.closest(".dock-step")) return;
-    origin = [event.clientX, event.clientY];
-    hold = window.setTimeout(() => {
-      cancelHold();
-      consumeClick = true;
-      drag();
-    }, 260);
-  });
-  items.addEventListener("pointermove", (event) => {
-    if (
-      origin &&
-      Math.hypot(event.clientX - origin[0], event.clientY - origin[1]) > 8
-    )
-      cancelHold();
-  });
-  for (const event of ["pointerup", "pointercancel", "pointerleave"])
-    items.addEventListener(event, cancelHold);
-  items.addEventListener(
-    "click",
-    (event) => {
-      if (!consumeClick || !event.detail) return;
-      consumeClick = false;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    },
-    true,
-  );
-}
-
-function orderedEntries(entries) {
-  return entries
-    .slice()
-    .sort(
-      (left, right) =>
-        Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) ||
-        (left.pinned
-          ? left.pinOrder - right.pinOrder
-          : (right.recent ?? 0) - (left.recent ?? 0)),
-    );
-}
-function searchIcon() {
-  const more = document.createElement("span");
-  more.className = "item-mark dock-more";
-  more.setAttribute("aria-hidden", "true");
-  more.innerHTML =
-    '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/></svg>';
-  return more;
-}
-
 function createDock({
   root,
   items,
@@ -70,20 +8,12 @@ function createDock({
   open,
   showCenter,
   openSettings,
-  drag,
   hide,
+  saveOrder,
+  sorting,
 }) {
   const list = items.querySelector("#dock-scroll");
-  const prev = items.querySelector("#dock-prev");
-  const next = items.querySelector("#dock-next");
-  let vertical = true;
-  let current = null;
   const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-  let pointer = null;
-  const weights = new Map();
-  let needsSample = false;
-  let frame;
-  let previousTime;
   let transition;
   let exiting = false;
   const closedScale = 0.38;
@@ -94,267 +24,386 @@ function createDock({
   };
   let renderedSignature = "";
   root.dataset.parked = "true";
-  items.append(createButton("搜索全部功能", searchIcon(), showCenter));
-  bindDrag(items, drag);
+
+  let pinnedCount = 0;
+  let isSaving = false;
+  let drag;
+  let consumeClick = false;
+  let noticeTimer;
+
+  items.querySelector("#dock-search").addEventListener("click", showCenter);
+  items.querySelector("#dock-settings").addEventListener("click", openSettings);
   root.addEventListener("pointerdown", (event) => {
+    consumeClick = false;
     if (event.target === root) hide?.();
   });
   root.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    openSettings?.();
+    if (!drag && !event.target.closest("button")) openSettings();
   });
 
-  // 与原生 dock_length 对齐：首尾留白 22px，搜索占一格。将零头均分给
-  // 两个翻页按钮，滚动结束后两端都能显示完整图标。
-  const pitch = 54;
-  let pageSize = 0;
-  function syncLayout() {
-    const room = (vertical ? root.clientHeight : root.clientWidth) - 22 - pitch;
-    pageSize = Math.floor((room - 2 * 24) / pitch);
-    prev.hidden = next.hidden =
-      room >= list.childElementCount * pitch || pageSize < 1;
-    if (!prev.hidden) {
-      const step = (room - pageSize * pitch) / 2;
-      items.style.setProperty("--step-size", `${step}px`);
-    }
-    syncPaging();
-    positionCaption(current);
-  }
-
-  function syncPaging() {
-    if (prev.hidden) return;
-    const offset = vertical ? list.scrollTop : list.scrollLeft;
-    const limit = vertical
-      ? list.scrollHeight - list.clientHeight
-      : list.scrollWidth - list.clientWidth;
-    prev.disabled = offset <= 0.5;
-    next.disabled = limit - offset <= 0.5;
-  }
-
-  function turnPage(direction) {
-    list.scrollBy({
-      [vertical ? "top" : "left"]: direction * pageSize * pitch,
-      behavior: motion?.matches ? "instant" : "smooth",
-    });
-  }
-  prev.addEventListener("click", () => turnPage(-1));
-  next.addEventListener("click", () => turnPage(1));
-  if (window.ResizeObserver)
-    new window.ResizeObserver(syncLayout).observe(root);
-
-  function positionCaption(button) {
-    if (!button) return;
-    const rootW = root.clientWidth;
-    const rootH = root.clientHeight;
-    const btnW = button.offsetWidth;
-    const btnH = button.offsetHeight;
-    // 优先使用不受 CSS transform 入场缩放/位移影响的布局坐标，避免弹出动画期间标签跳动。
-    if (rootW > 0 && rootH > 0 && btnW > 0 && btnH > 0) {
-      const isInList = button.parentElement === list;
-      if (vertical) {
-        const labelHeight = caption.offsetHeight || 26;
-        const center =
-          items.offsetTop +
-          (isInList ? list.offsetTop - list.scrollTop : 0) +
-          button.offsetTop +
-          btnH / 2;
-        const maxTop = Math.max(6, rootH - labelHeight - 6);
-        const top = Math.max(6, Math.min(center - labelHeight / 2, maxTop));
-        caption.style.setProperty("--caption-top", `${Math.round(top)}px`);
-      } else {
-        const labelWidth = caption.offsetWidth || 72;
-        const center =
-          items.offsetLeft +
-          (isInList ? list.offsetLeft - list.scrollLeft : 0) +
-          button.offsetLeft +
-          btnW / 2;
-        const maxLeft = Math.max(6, rootW - labelWidth - 6);
-        const left = Math.max(6, Math.min(center - labelWidth / 2, maxLeft));
-        caption.style.setProperty("--caption-left", `${Math.round(left)}px`);
-      }
-      return;
-    }
-    const bounds = root.getBoundingClientRect();
-    const anchor = button.getBoundingClientRect();
-    if (vertical) {
-      const labelHeight = caption.offsetHeight || 26;
-      const center = anchor.top - bounds.top + anchor.height / 2;
-      const maxTop = Math.max(6, bounds.height - labelHeight - 6);
-      const top = Math.max(6, Math.min(center - labelHeight / 2, maxTop));
-      caption.style.setProperty("--caption-top", `${Math.round(top)}px`);
-    } else {
-      const labelWidth = caption.offsetWidth || 72;
-      const center = anchor.left - bounds.left + anchor.width / 2;
-      const maxLeft = Math.max(6, bounds.width - labelWidth - 6);
-      const left = Math.max(6, Math.min(center - labelWidth / 2, maxLeft));
-      caption.style.setProperty("--caption-left", `${Math.round(left)}px`);
-    }
-  }
-
-  function showCaption(button) {
-    if (current === button) return;
-    current = button;
-    const text = button?.getAttribute("aria-label") ?? "";
+  function notice(text = "", isError = false) {
+    window.clearTimeout(noticeTimer);
     caption.textContent = text;
-    if (button && text) {
-      caption.dataset.open = "true";
-      positionCaption(button);
-    } else {
-      delete caption.dataset.open;
-    }
+    caption.toggleAttribute("data-error", isError);
+    if (text && !drag?.ghost)
+      noticeTimer = window.setTimeout(() => notice(), isError ? 2500 : 1000);
   }
 
-  function requestPaint() {
-    frame ??= window.requestAnimationFrame(paint);
+  function setPin(tile, isPinned) {
+    const pin = tile.querySelector(".dock-pin");
+    tile.dataset.pinned = String(isPinned);
+    pin.textContent = isPinned ? "★" : "☆";
+    pin.title = isPinned ? "取消置顶" : "置顶";
+    pin.setAttribute(
+      "aria-label",
+      `${pin.title} ${tile.querySelector(".dock-name").textContent}`,
+    );
+    pin.setAttribute("aria-pressed", String(isPinned));
   }
 
-  function paint(now) {
-    frame = undefined;
-    const elapsed = Math.min(40, now - (previousTime ?? now - 16));
-    previousTime = now;
-    if (needsSample) {
-      needsSample = false;
-      // 只采样指针附近两格，已滑出的图标缓动归零后退出计算。
-      for (const weight of weights.values()) weight.target = 0;
-      if (pointer !== null && !motion?.matches) {
-        const { button, position } = pointer;
-        const before = button.previousElementSibling;
-        const after = button.nextElementSibling;
-        for (const item of [
-          before?.previousElementSibling,
-          before,
-          button,
-          after,
-          after?.nextElementSibling,
-        ]) {
-          if (!item?.matches(".dock-button")) continue;
-          const rect = item.getBoundingClientRect();
-          const size = vertical ? rect.height : rect.width;
-          const center = (vertical ? rect.top : rect.left) + size / 2;
-          const strength = Math.max(
-            0,
-            1 - Math.abs(position - center) / (size * 2),
-          );
-          if (!strength) continue;
-          weights.set(item, {
-            value: weights.get(item)?.value ?? 0,
-            target: strength * strength * (3 - 2 * strength),
-          });
-        }
-      }
-    }
-    // 以实际帧间隔计算阻尼，防止不同刷新率下手感不一致。
-    const ease = motion?.matches ? 1 : 1 - Math.exp(-elapsed / 35);
-    let moving = false;
-    for (const [button, weight] of weights) {
-      const { value: previous, target } = weight;
-      const gap = target - previous;
-      const value = Math.abs(gap) > 0.006 ? previous + gap * ease : target;
-      if (value === previous) continue;
-      weight.value = value;
-      if (!value) weights.delete(button);
-      button.style.setProperty("--dock-weight", String(value));
-      moving ||= value !== target;
-    }
-    if (moving) requestPaint();
-    else previousTime = undefined;
-  }
-
-  function aim(next) {
-    pointer = next;
-    needsSample = true;
-    requestPaint();
-  }
-
-  items.addEventListener("pointermove", (event) => {
-    const hovered = event.target.closest(".dock-button");
-    showCaption(hovered);
-    if (event.pointerType !== "touch" && !motion?.matches)
-      aim(
-        hovered
-          ? {
-              button: hovered,
-              position: vertical ? event.clientY : event.clientX,
-            }
-          : null,
-      );
-  });
-  function resetMagnification() {
-    showCaption(null);
-    aim(null);
-  }
-  items.addEventListener("pointerleave", resetMagnification);
-  list.addEventListener("scroll", () => {
-    syncPaging();
-    if (current?.matches(":focus-visible")) {
-      positionCaption(current);
-      aim(null);
-    } else resetMagnification();
-  });
-  motion?.addEventListener("change", () => {
-    if (motion.matches) {
-      transition?.cancel();
-      transition = undefined;
-      resetMagnification();
-    }
-  });
-  let wheelRemainder = 0;
-  let lastWheelAt = 0;
-  items.addEventListener(
-    "wheel",
-    (event) => {
-      if (event.ctrlKey) return;
-      const isHorizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
-      // 原生滚动方向相同时保留触控板惯性；箭头和搜索按钮上的滚轮也转给列表。
-      if (list.contains(event.target) && isHorizontal !== vertical) return;
-      const delta = isHorizontal ? event.deltaX : event.deltaY;
-      event.preventDefault();
-      const length = vertical ? list.clientHeight : list.clientWidth;
-      const scale =
-        event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? length : 1;
-      // 对换轴滚动合并同一手势的小增量，否则强制吸附会让触控板每 1px 都翻一格。
-      if (event.timeStamp - lastWheelAt > 160) wheelRemainder = 0;
-      lastWheelAt = event.timeStamp;
-      wheelRemainder += delta * scale;
-      const distance = Math.round(wheelRemainder / pitch) * pitch;
-      if (!distance) return;
-      wheelRemainder -= distance;
-      list.scrollBy({
-        [vertical ? "top" : "left"]: distance,
-      });
-    },
-    { passive: false },
-  );
-  items.addEventListener("focusin", (event) =>
-    showCaption(event.target.closest(".dock-button")),
-  );
-  items.addEventListener("focusout", (event) =>
-    showCaption(event.relatedTarget?.closest?.(".dock-button") ?? null),
-  );
-  list.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const button = event.target.closest(".dock-button");
-    if (!button) return;
-    const target = {
-      Home: list.firstElementChild,
-      End: list.lastElementChild,
-      [vertical ? "ArrowUp" : "ArrowLeft"]: button.previousElementSibling,
-      [vertical ? "ArrowDown" : "ArrowRight"]: button.nextElementSibling,
-    }[event.key];
-    if (!target) return;
-    event.preventDefault();
-    target.focus();
-  });
-
-  function createButton(name, icon, action) {
+  function createTile(entry) {
+    const tile = document.createElement("div");
+    tile.className = "dock-tile";
+    tile.dataset.id = entry.id;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "dock-button";
-    button.setAttribute("aria-label", name);
-    button.append(icon);
-    button.addEventListener("click", action);
-    return button;
+    button.dataset.id = entry.id;
+    button.title = `${entry.name} · 拖动排序`;
+    button.setAttribute("aria-label", entry.name);
+    button.setAttribute("aria-description", "按住 Ctrl 再按方向键调整顺序");
+    const label = document.createElement("span");
+    label.className = "dock-name";
+    label.textContent = entry.name;
+    button.append(makeIcon(entry), label);
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "dock-pin";
+    tile.append(button, pin);
+    setPin(tile, Boolean(entry.pinned));
+    return tile;
   }
+
+  // 列数由 CSS 决定。让默认高度恰好容纳三整行，拉长侧栏后自然增加可见行数。
+  function sizeRows() {
+    const height = list.clientHeight;
+    if (!height) return;
+    const rows = Math.max(1, Math.floor(height / 78));
+    root.style.setProperty("--dock-row", `${Math.max(78, height / rows)}px`);
+  }
+  if (window.ResizeObserver) new window.ResizeObserver(sizeRows).observe(list);
+
+  function columns() {
+    return window.getComputedStyle(list).gridTemplateColumns.split(" ").length;
+  }
+
+  function animateFrom(tile, before) {
+    const after = tile.getBoundingClientRect();
+    const x = before.left - after.left;
+    const y = before.top - after.top;
+    if ((!x && !y) || Math.abs(y) > list.clientHeight) return;
+    tile.animate(
+      [{ transform: `translate3d(${x}px, ${y}px, 0)` }, { transform: "none" }],
+      { duration: 185, easing: "cubic-bezier(.2,.78,.24,1)" },
+    );
+  }
+
+  // 只对可见的、被挤动的邻居做 FLIP。连跨多格时先采样当前动画帧，避免回到上一格再启程。
+  function place(tile, from, to) {
+    if (from === to || list.children[to] === tile) return;
+    const frames = [];
+    if (!motion?.matches && tile.animate) {
+      const count = columns();
+      const height = parseFloat(window.getComputedStyle(list).gridAutoRows);
+      const start = Math.max(
+        Math.min(from, to),
+        Math.floor(list.scrollTop / height) * count,
+      );
+      const end = Math.min(
+        Math.max(from, to),
+        Math.ceil((list.scrollTop + list.clientHeight) / height) * count - 1,
+      );
+      for (let i = start; i <= end; i++) {
+        const neighbor = list.children[i];
+        if (neighbor !== tile || !drag?.ghost)
+          frames.push([neighbor, neighbor.getBoundingClientRect()]);
+      }
+      for (const [neighbor] of frames)
+        for (const animation of neighbor.getAnimations()) animation.cancel();
+    }
+    list.insertBefore(tile, list.children[to + Number(to > from)] ?? null);
+    for (const [neighbor, before] of frames) animateFrom(neighbor, before);
+  }
+
+  // 置顶项始终是连续前缀。把单个图标拖过边界，只改变它自己的置顶状态。
+  function countAfterMove(from, to) {
+    return pinnedCount + Number(to < pinnedCount) - Number(from < pinnedCount);
+  }
+  function describePosition(from, to) {
+    const prefix =
+      to < pinnedCount ? "置顶 · " : from < pinnedCount ? "取消置顶 · " : "";
+    return `${prefix}第 ${to + 1} 位`;
+  }
+
+  // 换位动画尚未结束时，scrollIntoView 读到的是旧位置。按最终布局露出整格。
+  function reveal(tile) {
+    const top = tile.offsetTop;
+    const bottom = top + tile.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight)
+      list.scrollTop = bottom - list.clientHeight;
+  }
+
+  async function commit(tile, from, to, count) {
+    if (isSaving || (to === from && count === pinnedCount)) return;
+    const previousCount = pinnedCount;
+    const focus = tile.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    place(tile, from, to);
+    pinnedCount = count;
+    setPin(tile, to < pinnedCount);
+    focus?.focus({ preventScroll: true });
+    reveal(tile);
+    isSaving = true;
+    try {
+      await saveOrder(
+        Array.from(list.children, (item) => item.dataset.id),
+        pinnedCount,
+      );
+      if (list.contains(tile)) renderedSignature = "";
+    } catch (error) {
+      if (!list.contains(tile)) return;
+      place(tile, to, from);
+      pinnedCount = previousCount;
+      setPin(tile, from < pinnedCount);
+      focus?.focus({ preventScroll: true });
+      reveal(tile);
+      notice(error?.message || "无法保存排序，已恢复原顺序", true);
+    } finally {
+      isSaving = false;
+    }
+  }
+
+  list.addEventListener("click", (event) => {
+    const tile = event.target.closest(".dock-tile");
+    if (!tile || drag?.ghost || (consumeClick && event.detail)) return;
+    if (event.target.closest(".dock-button")) {
+      open(tile.dataset.id);
+    } else if (event.target.closest(".dock-pin") && !isSaving) {
+      const from = [...list.children].indexOf(tile);
+      const isPinned = from < pinnedCount;
+      void commit(
+        tile,
+        from,
+        isPinned ? pinnedCount - 1 : 0,
+        pinnedCount + (isPinned ? -1 : 1),
+      );
+    }
+  });
+  list.addEventListener("keydown", (event) => {
+    const tile = event.target.closest(".dock-tile");
+    if (!tile || event.altKey || event.metaKey || drag) return;
+    const from = [...list.children].indexOf(tile);
+    const count = columns();
+    const last = list.childElementCount - 1;
+    const to = {
+      Home: 0,
+      End: last,
+      ArrowLeft: from - 1,
+      ArrowRight: from + 1,
+      ArrowUp: from - count,
+      ArrowDown: from + count,
+    }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    if (to < 0 || to > last || to === from) return;
+    if (event.ctrlKey && !isSaving) {
+      notice(describePosition(from, to));
+      void commit(tile, from, to, countAfterMove(from, to));
+    } else if (!event.ctrlKey) {
+      list.children[to].querySelector(".dock-button").focus();
+    }
+  });
+
+  function startDrag() {
+    const { tile, pointerId, originX, originY } = drag;
+    consumeClick = true;
+    transition?.cancel();
+    transition = undefined;
+    // 捕获到稳定的容器上，图标换位时会被移出再插回 DOM。
+    list.setPointerCapture?.(pointerId);
+    const bounds = tile.getBoundingClientRect();
+    drag.dx = originX - bounds.left;
+    drag.dy = originY - bounds.top;
+    const ghost = document.createElement("div");
+    ghost.className = "dock-ghost";
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.width = `${bounds.width}px`;
+    ghost.style.height = `${bounds.height}px`;
+    for (const child of tile.querySelector(".dock-button").children)
+      ghost.append(child.cloneNode(true));
+    drag.ghost = ghost;
+    tile.dataset.dragging = "true";
+    root.dataset.sorting = "true";
+    root.append(ghost);
+    sorting(true);
+    notice(describePosition(drag.from, drag.to));
+    paintDrag();
+    scheduleDrag();
+  }
+
+  function scheduleDrag() {
+    drag.frame ??= window.requestAnimationFrame((time) => {
+      drag.frame = undefined;
+      paintDrag(time);
+    });
+  }
+
+  function paintDrag(time) {
+    const { x, y, tile, ghost } = drag;
+    const bounds = list.getBoundingClientRect();
+    if (time !== undefined) {
+      // 距离上下边缘越近，滚动越快，按实际帧间隔积分。
+      const speed =
+        Math.min(1, Math.max(0, 1 - (bounds.bottom - y) / 28)) -
+        Math.min(1, Math.max(0, 1 - (y - bounds.top) / 28));
+      const elapsed = Math.min(32, time - (drag.time ?? time - 16));
+      const before = list.scrollTop;
+      list.scrollTop += speed * elapsed * 0.75;
+      if (list.scrollTop !== before) scheduleDrag();
+      drag.time = time;
+    }
+
+    // 用布局格坐标命中，邻居正在播放的动画不影响落点。
+    const count = columns();
+    const column = Math.min(
+      count - 1,
+      Math.max(
+        0,
+        Math.floor(
+          ((x - bounds.left - list.clientLeft) * count) / list.clientWidth,
+        ),
+      ),
+    );
+    const height = parseFloat(window.getComputedStyle(list).gridAutoRows);
+    const localY = Math.min(list.clientHeight - 1, Math.max(0, y - bounds.top));
+    const row = Math.floor((localY + list.scrollTop) / height);
+    const to = Math.min(list.childElementCount - 1, row * count + column);
+    if (to !== drag.to) {
+      place(tile, drag.to, to);
+      drag.to = to;
+      notice(describePosition(drag.from, to));
+    }
+    ghost.style.transform = `translate3d(${x - drag.dx}px, ${y - drag.dy}px, 0)${motion?.matches ? "" : " scale(1.06)"}`;
+  }
+
+  function finishDrag(shouldSave = false) {
+    if (!drag) return;
+    const { tile, ghost, pointerId, from, to, frame, hold } = drag;
+    window.clearTimeout(hold);
+    window.cancelAnimationFrame(frame);
+    if (!ghost) {
+      drag = undefined;
+      return;
+    }
+    if (!shouldSave) {
+      place(tile, to, from);
+      list.scrollTop = drag.scrollTop;
+    }
+    const before = ghost.getBoundingClientRect();
+    ghost.remove();
+    delete tile.dataset.dragging;
+    delete root.dataset.sorting;
+    drag = undefined;
+    if (list.hasPointerCapture?.(pointerId))
+      list.releasePointerCapture(pointerId);
+    sorting(false);
+    notice();
+    if (shouldSave) void commit(tile, from, to, countAfterMove(from, to));
+    if (!motion?.matches && tile.animate) animateFrom(tile, before);
+  }
+
+  list.addEventListener("pointerdown", (event) => {
+    const button = event.target.closest(".dock-button");
+    if (!button || event.button !== 0 || drag || isSaving || exiting) return;
+    const tile = button.parentElement;
+    const from = [...list.children].indexOf(tile);
+    drag = {
+      tile,
+      from,
+      scrollTop: list.scrollTop,
+      to: from,
+      pointerId: event.pointerId,
+      originX: event.clientX,
+      originY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+    };
+    // 触摸屏先允许正常纵向滚动，长按后才接管手势。
+    if (event.pointerType === "touch")
+      drag.hold = window.setTimeout(startDrag, 280);
+  });
+  list.addEventListener(
+    "touchmove",
+    (event) => {
+      if (drag?.ghost && event.cancelable) event.preventDefault();
+    },
+    { passive: false },
+  );
+  window.addEventListener("pointermove", (event) => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (event.pointerType === "mouse" && !(event.buttons & 1)) {
+      finishDrag();
+      return;
+    }
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (drag.ghost) {
+      scheduleDrag();
+    } else if (Math.hypot(drag.x - drag.originX, drag.y - drag.originY) >= 6) {
+      if (event.pointerType === "touch") finishDrag();
+      else startDrag();
+    }
+  });
+  window.addEventListener("pointerup", (event) => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.ghost) {
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      paintDrag();
+    }
+    finishDrag(true);
+  });
+  function cancelPointer(event) {
+    if (drag?.pointerId === event.pointerId) finishDrag();
+  }
+  window.addEventListener("pointercancel", cancelPointer);
+  list.addEventListener("lostpointercapture", (event) => {
+    if (event.target === list) cancelPointer(event);
+  });
+  window.addEventListener("blur", () => finishDrag());
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!drag || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      consumeClick = true;
+      finishDrag();
+    },
+    true,
+  );
+  motion?.addEventListener("change", () => {
+    if (!motion.matches) return;
+    if (exiting) {
+      transition?.finish();
+      return;
+    }
+    transition?.cancel();
+    transition = undefined;
+  });
 
   function currentFrame() {
     if (!transition) return openFrame;
@@ -371,7 +420,9 @@ function createDock({
   }
 
   function expand(from, distance) {
-    const length = vertical ? items.offsetHeight : items.offsetWidth;
+    const length = ["left", "right"].includes(root.dataset.side)
+      ? items.offsetHeight
+      : items.offsetWidth;
     // 长工具栏的回弹限制在窗口留白内，折返越早，回弹幅度越小。
     const peak = 1 + Math.min(0.034, 8 / Math.max(1, length)) * distance;
     move(
@@ -403,46 +454,37 @@ function createDock({
     },
     render(entries, side) {
       root.dataset.side = side;
-      vertical = side === "left" || side === "right";
-      const ordered = orderedEntries(entries);
-      const signature = JSON.stringify([
-        side,
-        ordered.map(({ id, name, icon, glyph, tone }) => [
+
+      const signature = JSON.stringify(
+        entries.map(({ id, name, icon, glyph, tone, pinned }) => [
           id,
           name,
           icon,
           glyph,
           tone,
+          pinned,
         ]),
-      ]);
-
-      if (signature !== renderedSignature) {
-        const scroll = vertical ? list.scrollTop : list.scrollLeft;
-        resetMagnification();
-        renderedSignature = signature;
-        const buttons = ordered.map((entry) => {
-          const button = createButton(entry.name, makeIcon(entry), () =>
-            open(entry.id),
-          );
-          button.dataset.id = entry.id;
-          return button;
-        });
-        list.replaceChildren(...buttons);
-        syncLayout();
-        if (vertical) list.scrollTop = scroll;
-        else list.scrollLeft = scroll;
-        syncPaging();
-      }
+      );
+      if (signature === renderedSignature) return;
+      finishDrag();
+      renderedSignature = signature;
+      const scroll = list.scrollTop;
+      pinnedCount = entries.filter((entry) => entry.pinned).length;
+      list.replaceChildren(...entries.map(createTile));
+      sizeRows();
+      list.scrollTop = scroll;
     },
     enter() {
       if (root.dataset.parked !== "true") return;
+      // 完全收起后再次打开，先显示置顶工具。退出动画中途折返则保持滚动位置。
+      list.scrollTop = 0;
       delete root.dataset.parked;
       expand(closedFrame, 1);
     },
     async exit(duration) {
       if (exiting || root.dataset.parked === "true") return false;
       exiting = true;
-      resetMagnification();
+      finishDrag();
       // 先采样再取消旧动画，即使刚弹出未走完就立即移开鼠标，也直接从当前帧丝滑折返收起。
       const from = currentFrame();
       move([{ ...from, easing: "cubic-bezier(.22,.68,.36,1)" }, closedFrame], {
@@ -473,21 +515,12 @@ function createDock({
     park() {
       transition?.cancel();
       transition = undefined;
-      if (frame !== undefined) {
-        window.cancelAnimationFrame(frame);
-        frame = undefined;
-      }
+      finishDrag();
+      notice();
       exiting = false;
-      pointer = null;
-      needsSample = false;
-      previousTime = undefined;
-      showCaption(null);
-      for (const button of weights.keys())
-        button.style.setProperty("--dock-weight", "0");
-      weights.clear();
       root.dataset.parked = "true";
     },
   };
 }
 
-window.launcherDock = { create: createDock, orderedEntries, searchIcon };
+window.launcherDock = { create: createDock };

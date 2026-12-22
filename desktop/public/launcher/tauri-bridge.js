@@ -59,8 +59,11 @@
     configureEdge: function (edge) {
       return invoke("launcher_shortcut", { edge: edge });
     },
-    dragDock: function () {
-      return invoke("launcher_shortcut", { dockDrag: true });
+    sorting: function (active) {
+      return invoke("launcher_shortcut", { dockDrag: active === true });
+    },
+    saveOrder: function (ids, pinnedCount) {
+      return invoke("launcher_order", { ids: ids, pinnedCount: pinnedCount });
     },
     capture: function (active) {
       return invoke("launcher_capture", { active: active === true });

@@ -1,10 +1,12 @@
-//! Windows 贴边触发、多显示器共享接缝停靠、悬停防误收起与隐身边缘锚点提示。
+//! 贴边工具栏共用绿条、命中测试与面板的几何数据，全部以显示器工作区物理像素定位。
 
 use std::time::{Duration, Instant};
 
+use super::cue::{self, CueSpec, Part, Press};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use tauri::{AppHandle, PhysicalPosition, PhysicalSize};
+use tauri::{PhysicalPosition, PhysicalSize};
+
+const MIN_LENGTH: f64 = 216.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -21,50 +23,33 @@ impl Side {
         matches!(self, Self::Top | Self::Bottom)
     }
 
-    fn along<T>(self, x: T, y: T) -> T {
+    pub(super) fn along<T>(self, x: T, y: T) -> T {
         if self.is_horizontal() { x } else { y }
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Appearance {
-    #[default]
-    Auto,
-    Light,
-    Warm,
-    Dark,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preference {
     pub enabled: bool,
-    pub delay_ms: u64,
     pub side: Side,
-    pub position: i32,
-    pub trigger_span: i32,
-    pub follow_cursor: bool,
+    // 保留小数，避免长屏幕上调整一端时固定端随整数百分比来回跳动。
+    pub position: f64,
+    pub length: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor: Option<String>,
-    pub appearance: Appearance,
     pub opacity: u8,
-    pub cue: bool,
 }
 
 impl Default for Preference {
     fn default() -> Self {
         Self {
             enabled: false,
-            delay_ms: 350,
             side: Side::Right,
-            position: 50,
-            trigger_span: 20,
-            follow_cursor: false,
+            position: 50.0,
+            length: 320.0,
             monitor: None,
-            appearance: Appearance::Auto,
             opacity: 88,
-            cue: true,
         }
     }
 }
@@ -76,51 +61,40 @@ impl Preference {
             .map(|item| item.trim().to_owned())
             .filter(|item| !item.is_empty() && item != "auto");
         Self {
-            delay_ms: self.delay_ms.min(1000),
-            position: self.position.clamp(0, 100),
-            trigger_span: self.trigger_span.clamp(5, 100),
+            position: self.position.clamp(0.0, 100.0),
+            length: self.length.max(MIN_LENGTH),
             monitor,
             opacity: self.opacity.clamp(20, 100),
             ..self
         }
     }
-}
 
-#[cfg(not(windows))]
-pub(super) fn describe_monitors(_app: &AppHandle) -> Vec<Value> {
-    Vec::new()
+    // 设置页只拥有开关和透明度。位置与长度以用户最近一次拖动为准。
+    pub(super) fn with_settings(self, settings: &Self) -> Self {
+        Self {
+            enabled: settings.enabled,
+            opacity: settings.opacity,
+            ..self
+        }
+    }
 }
 
 #[cfg(windows)]
-use tauri::{Manager, Monitor};
+use tauri::{AppHandle, Manager, Monitor};
 
 #[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
     UI::WindowsAndMessaging::{
-        GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetShellWindow, GetWindowRect,
-        IsWindowVisible, SetWindowPos, ShowWindow, GUITHREADINFO, GUI_INMENUMODE, GUI_INMOVESIZE,
-        HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+        GUI_INMENUMODE, GUI_INMOVESIZE, GUITHREADINFO, GetCursorPos, GetForegroundWindow,
+        GetGUIThreadInfo, GetShellWindow, GetWindowRect, HWND_TOPMOST, IsWindowVisible, SW_HIDE,
+        SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
     },
 };
 
 #[cfg(windows)]
-use super::{LauncherState, EDGE_LABEL};
+use super::{EDGE_LABEL, LauncherState};
 
-#[cfg(windows)]
-const VERTICAL_WINDOW_CROSS: f64 = 248.0;
-#[cfg(windows)]
-const HORIZONTAL_WINDOW_CROSS: f64 = 128.0;
-#[cfg(windows)]
-const DOCK_BAR_LOGICAL_CROSS: f64 = 84.0;
-#[cfg(windows)]
-const OUTER_TRIGGER_BAND: f64 = 3.0;
-#[cfg(windows)]
-const SEAM_TRIGGER_BAND: f64 = 8.0;
-#[cfg(windows)]
-const SEAM_STRADDLE_BAND: f64 = 6.0;
-
-#[cfg(windows)]
 #[derive(Clone, Debug, PartialEq)]
 struct ScreenSpec {
     id: String,
@@ -129,50 +103,6 @@ struct ScreenSpec {
     work_position: PhysicalPosition<i32>,
     work_size: PhysicalSize<u32>,
     scale: f64,
-}
-
-impl Preference {
-    pub(super) fn trigger_length(&self, work: PhysicalSize<u32>) -> u32 {
-        let axis = self.side.along(work.width, work.height);
-        ((f64::from(axis) * f64::from(self.trigger_span) / 100.0).round() as u32).max(1)
-    }
-
-    // 感应区、提示条和窗口共用同一锚点。靠近角落时平移整个区间，保留原长度。
-    fn start_along_edge(
-        &self,
-        origin: PhysicalPosition<i32>,
-        work: PhysicalSize<u32>,
-        length: u32,
-        cursor: Option<(i32, i32)>,
-    ) -> i32 {
-        let start = self.side.along(origin.x, origin.y);
-        let axis = self.side.along(work.width, work.height);
-        let center = match cursor {
-            Some((x, y)) if self.follow_cursor => f64::from(self.side.along(x, y) - start),
-            _ => f64::from(axis) * f64::from(self.position) / 100.0,
-        };
-        let offset = (center - f64::from(length) / 2.0).floor() as i32;
-        start + offset.clamp(0, axis.saturating_sub(length) as i32)
-    }
-
-    pub(super) fn place(
-        &self,
-        origin: PhysicalPosition<i32>,
-        work: PhysicalSize<u32>,
-        outer: PhysicalSize<u32>,
-        cursor: Option<(i32, i32)>,
-    ) -> PhysicalPosition<i32> {
-        let length = self.side.along(outer.width, outer.height);
-        let start = self.start_along_edge(origin, work, length, cursor);
-        let right = origin.x + work.width.saturating_sub(outer.width) as i32;
-        let bottom = origin.y + work.height.saturating_sub(outer.height) as i32;
-        match self.side {
-            Side::Left => PhysicalPosition::new(origin.x, start),
-            Side::Right => PhysicalPosition::new(right, start),
-            Side::Top => PhysicalPosition::new(start, origin.y),
-            Side::Bottom => PhysicalPosition::new(start, bottom),
-        }
-    }
 }
 
 #[cfg(windows)]
@@ -206,213 +136,131 @@ fn screen_specs_of(monitors: &[Monitor]) -> Vec<ScreenSpec> {
         .collect()
 }
 
-#[cfg(windows)]
-fn describe_screen_specs(screens: &[ScreenSpec]) -> Vec<Value> {
-    if screens.is_empty() {
-        return Vec::new();
+impl ScreenSpec {
+    fn cue(&self, preference: &Preference, is_dark: bool) -> CueSpec {
+        cue::spec_for(
+            self.work_position,
+            self.work_size,
+            self.scale,
+            preference,
+            is_dark,
+        )
     }
-    let mut order: Vec<usize> = (0..screens.len()).collect();
-    order.sort_by_key(|&idx| {
-        let pos = screens[idx].screen_position;
-        (pos.x, pos.y)
-    });
-    if order.len() == 1 {
-        let only = &screens[order[0]];
-        return vec![json!({ "id": only.id, "label": "主屏幕" })];
+
+    fn contains(&self, point: (i32, i32)) -> bool {
+        contains(self.screen_position, self.screen_size, point.0, point.1)
     }
-    if order.len() == 2 {
-        let first = &screens[order[0]];
-        let second = &screens[order[1]];
-        let dx = (second.screen_position.x + second.screen_size.width as i32 / 2)
-            - (first.screen_position.x + first.screen_size.width as i32 / 2);
-        let dy = (second.screen_position.y + second.screen_size.height as i32 / 2)
-            - (first.screen_position.y + first.screen_size.height as i32 / 2);
-        let (first_label, second_label) = if dx.abs() >= dy.abs() {
-            ("左屏", "右屏")
-        } else {
-            ("上屏", "下屏")
-        };
-        return vec![
-            json!({ "id": first.id, "label": first_label }),
-            json!({ "id": second.id, "label": second_label }),
+
+    fn nearest_side(&self, (x, y): (i32, i32)) -> Side {
+        let origin = self.work_position;
+        let size = self.work_size;
+        let candidates = [
+            (x.abs_diff(origin.x), Side::Left),
+            (x.abs_diff(origin.x + size.width as i32 - 1), Side::Right),
+            (y.abs_diff(origin.y), Side::Top),
+            (y.abs_diff(origin.y + size.height as i32 - 1), Side::Bottom),
         ];
+        candidates
+            .into_iter()
+            .min_by_key(|(distance, _)| *distance)
+            .unwrap()
+            .1
     }
-    order
-        .into_iter()
-        .enumerate()
-        .map(|(rank, idx)| {
-            json!({
-                "id": screens[idx].id,
-                "label": format!("屏幕 {}", rank + 1),
-            })
-        })
-        .collect()
-}
 
-#[cfg(windows)]
-pub(super) fn describe_monitors(app: &AppHandle) -> Vec<Value> {
-    let Ok(monitors) = app.available_monitors() else {
-        return Vec::new();
-    };
-    describe_screen_specs(&screen_specs_of(&monitors))
-}
-
-#[cfg(windows)]
-fn has_adjacent_screen(
-    screens: &[ScreenSpec],
-    index: usize,
-    side: Side,
-    x: i32,
-    y: i32,
-) -> bool {
-    let screen = &screens[index];
-    let origin = screen.screen_position;
-    let right = origin.x + screen.screen_size.width as i32;
-    let bottom = origin.y + screen.screen_size.height as i32;
-    let cx = x.clamp(origin.x, (right - 1).max(origin.x));
-    let cy = y.clamp(origin.y, (bottom - 1).max(origin.y));
-    let (outside_x, outside_y) = match side {
-        Side::Left => (origin.x - 1, cy),
-        Side::Right => (right, cy),
-        Side::Top => (cx, origin.y - 1),
-        Side::Bottom => (cx, bottom),
-    };
-    screens.iter().enumerate().any(|(other, candidate)| {
-        other != index
-            && contains(
-                candidate.screen_position,
-                candidate.screen_size,
-                outside_x,
-                outside_y,
-            )
-    })
-}
-
-/// 判断光标是否命中指定显示器的配置边缘（支持外边缘及双屏共享接缝边，如左屏 A 右侧与右屏 B 左侧）。
-#[cfg(windows)]
-fn matches_screen_edge(
-    screens: &[ScreenSpec],
-    index: usize,
-    preference: &Preference,
-    allow_straddle: bool,
-    x: i32,
-    y: i32,
-) -> bool {
-    let screen = &screens[index];
-    let side = preference.side;
-    let origin = screen.screen_position;
-    let right = origin.x + screen.screen_size.width as i32;
-    let bottom = origin.y + screen.screen_size.height as i32;
-    if side.is_horizontal() {
-        if x < origin.x || x >= right {
-            return false;
+    fn dock(&self, cue: CueSpec) -> Dock {
+        let mut position = cue.position;
+        let mut size = cue.size;
+        if cue.side.is_horizontal() {
+            size.height = ((308.0 * self.scale).round() as u32)
+                .min(self.work_size.height.saturating_sub(cue.size.height))
+                .max(1);
+            position.y += if cue.side == Side::Top {
+                cue.size.height as i32
+            } else {
+                -(size.height as i32)
+            };
+        } else {
+            size.width = ((312.0 * self.scale).round() as u32)
+                .min(self.work_size.width.saturating_sub(cue.size.width))
+                .max(1);
+            position.x += if cue.side == Side::Left {
+                cue.size.width as i32
+            } else {
+                -(size.width as i32)
+            };
         }
-    } else if y < origin.y || y >= bottom {
-        return false;
-    }
-    // 局部感应以工作区为准；整边仍可从任务栏两端、双屏接缝等所有物理边缘触发。
-    if preference.trigger_span < 100 {
-        let length = preference.trigger_length(screen.work_size);
-        let start = preference.start_along_edge(
-            screen.work_position,
-            screen.work_size,
-            length,
-            None,
-        );
-        if !(start..start + length as i32).contains(&side.along(x, y)) {
-            return false;
-        }
-    }
-    let seam = has_adjacent_screen(screens, index, side, x, y);
-    let inward = if seam {
-        (SEAM_TRIGGER_BAND * screen.scale).ceil() as i32
-    } else {
-        (OUTER_TRIGGER_BAND * screen.scale).ceil() as i32
-    }
-    .max(1);
-    let outward = if seam && allow_straddle {
-        (SEAM_STRADDLE_BAND * screen.scale).ceil() as i32
-    } else {
-        0
-    };
-    match side {
-        Side::Left => x >= origin.x - outward && x < origin.x + inward,
-        Side::Right => x >= right - inward && x < right + outward,
-        Side::Top => y >= origin.y - outward && y < origin.y + inward,
-        Side::Bottom => y >= bottom - inward && y < bottom + outward,
+        Dock { position, size }
     }
 }
 
-#[cfg(windows)]
-fn resolve_pinned_index(screens: &[ScreenSpec], monitor_pref: Option<&str>) -> Option<usize> {
-    monitor_pref.and_then(|id| screens.iter().position(|screen| screen.id == id))
-}
-
-#[cfg(windows)]
-fn hit_target_index(
-    screens: &[ScreenSpec],
-    preference: &Preference,
-    x: i32,
-    y: i32,
-) -> Option<usize> {
-    if let Some(pinned) = resolve_pinned_index(screens, preference.monitor.as_deref()) {
-        return matches_screen_edge(screens, pinned, preference, true, x, y).then_some(pinned);
-    }
-    screens.iter().enumerate().position(|(index, screen)| {
-        contains(screen.screen_position, screen.screen_size, x, y)
-            && matches_screen_edge(screens, index, preference, false, x, y)
-    })
-}
-
-#[cfg(windows)]
-fn cue_target_index(
-    screens: &[ScreenSpec],
-    preference: &Preference,
-    current_index: Option<usize>,
-) -> Option<usize> {
-    if !preference.cue || screens.is_empty() {
-        return None;
-    }
-    if let Some(pinned) = resolve_pinned_index(screens, preference.monitor.as_deref()) {
-        return Some(pinned);
-    }
-    current_index.or(Some(0))
-}
-
-#[cfg(windows)]
-fn distance_to_dock(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Dock {
     position: PhysicalPosition<i32>,
     size: PhysicalSize<u32>,
-    side: Side,
-    scale: f64,
-    x: i32,
-    y: i32,
-) -> Option<u32> {
-    // 同屏沿边移向工具栏时允许穿过任务栏；进入屏幕内侧的透明标签区则正常收起。
-    let bar = ((DOCK_BAR_LOGICAL_CROSS * scale).round() as u32).max(1);
-    let in_strip = match side {
-        Side::Left => x < position.x + bar.min(size.width) as i32,
-        Side::Right => x >= position.x + size.width.saturating_sub(bar) as i32,
-        Side::Top => y < position.y + bar.min(size.height) as i32,
-        Side::Bottom => y >= position.y + size.height.saturating_sub(bar) as i32,
+}
+
+fn target_index(screens: &[ScreenSpec], pref: &Preference) -> Option<usize> {
+    pref.monitor
+        .as_ref()
+        .and_then(|id| screens.iter().position(|screen| screen.id == *id))
+        // 默认固定在主屏；拔掉指定显示器时也有稳定的回退位置。
+        .or_else(|| screens.iter().position(|screen| screen.contains((0, 0))))
+        .or_else(|| (!screens.is_empty()).then_some(0))
+}
+
+fn dragged(
+    screens: &[ScreenSpec],
+    saved: &Preference,
+    press: Press,
+    point: (i32, i32),
+) -> Option<Preference> {
+    let cue = press.cue;
+    let (side, screen) = if press.part == Part::Move {
+        let screen = screens.iter().find(|s| s.contains(point))?;
+        (screen.nearest_side(point), screen)
+    } else {
+        (cue.side, screens.iter().find(|s| s.contains(press.origin))?)
     };
-    if !in_strip {
-        return None;
+    let origin = side.along(screen.work_position.x, screen.work_position.y);
+    let axis = side
+        .along(screen.work_size.width, screen.work_size.height)
+        .max(1) as i32;
+    let along = side.along(point.0, point.1);
+    let (start, length) = if press.part == Part::Move {
+        // 切换方向、缩放率或屏幕时，抓住的点仍保持在绿条的相同比例处。
+        let length = ((saved.length * screen.scale).round() as i32).clamp(1, axis);
+        let grab = f64::from(cue.offset(press.origin)) / f64::from(cue.length());
+        let start = along - origin - (f64::from(length) * grab).round() as i32;
+        (start.clamp(0, axis - length), length)
+    } else {
+        let delta = along - side.along(press.origin.0, press.origin.1);
+        let min = ((MIN_LENGTH * screen.scale).round() as i32).clamp(1, axis);
+        let start = (side.along(cue.position.x, cue.position.y) - origin).clamp(0, axis - min);
+        let end = (start + cue.length()).clamp(start + min, axis);
+        if press.part == Part::Start {
+            let moved = (start + delta).clamp(0, end - min);
+            (moved, end - moved)
+        } else {
+            (start, (end + delta).clamp(start + min, axis) - start)
+        }
+    };
+    let mut result = saved.clone();
+    result.monitor = Some(screen.id.clone());
+    result.side = side;
+    result.position = (f64::from(start) + f64::from(length) * 0.5) * 100.0 / f64::from(axis);
+    if press.part != Part::Move {
+        result.length = (f64::from(length) / screen.scale).max(MIN_LENGTH);
     }
-    let right = position.x + size.width.saturating_sub(1) as i32;
-    let bottom = position.y + size.height.saturating_sub(1) as i32;
-    let dx = x.abs_diff(x.clamp(position.x, right));
-    let dy = y.abs_diff(y.clamp(position.y, bottom));
-    Some(dx.saturating_add(dy))
+    Some(result)
 }
 
 const LEAVE_DELAY: Duration = Duration::from_millis(65);
 const EXIT_DURATION: Duration = Duration::from_millis(180);
 const EXIT_TIMEOUT: Duration = Duration::from_millis(340);
 #[cfg(windows)]
-const IDLE_POLL: Duration = Duration::from_millis(60);
+const IDLE_POLL: Duration = Duration::from_millis(300);
 #[cfg(windows)]
-const ACTIVE_POLL: Duration = Duration::from_millis(24);
+const ACTIVE_POLL: Duration = Duration::from_millis(16);
 
 #[derive(Default)]
 enum Leave {
@@ -432,41 +280,14 @@ enum Dismiss {
 
 #[derive(Default)]
 struct Dwell {
-    since: Option<(usize, Instant)>,
     leave: Leave,
     blocked: bool,
-    #[cfg(windows)]
-    last_distance: Option<u32>,
 }
 
 impl Dwell {
-    #[cfg(windows)]
-    fn inside_or_approaching(&mut self, distance: Option<u32>) -> bool {
-        let previous = std::mem::replace(&mut self.last_distance, distance);
-        distance == Some(0) || distance.zip(previous).is_some_and(|(now, last)| now < last)
-    }
-
-    fn reveal(&mut self, edge: Option<usize>, now: Instant, delay: Duration) -> bool {
-        let Some(edge) = edge else {
-            self.since = None;
-            self.blocked = false;
-            return false;
-        };
-        if self.blocked {
-            return false;
-        }
-        let since = match self.since {
-            Some((last, since)) if last == edge => since,
-            _ => {
-                self.since = Some((edge, now));
-                now
-            }
-        };
-        if now.duration_since(since) < delay {
-            return false;
-        }
-        self.blocked = true;
-        true
+    fn reveal(&mut self, on_cue: bool) -> bool {
+        let was_blocked = std::mem::replace(&mut self.blocked, on_cue);
+        on_cue && !was_blocked
     }
 
     fn dismiss(&mut self, inside: bool, now: Instant, animation_finished: bool) -> Dismiss {
@@ -490,7 +311,7 @@ impl Dwell {
                 if now.duration_since(since) >= EXIT_TIMEOUT
                     || animation_finished && now.duration_since(since) >= EXIT_DURATION =>
             {
-                // 此时指针已离开触发区，立即重新允许停留，避免下一帧折返被忽略。
+                // 此时指针已离开触发区，允许再次唤出，避免下一帧折返被忽略。
                 *self = Self::default();
                 Dismiss::Hide
             }
@@ -499,7 +320,6 @@ impl Dwell {
     }
 }
 
-#[cfg(windows)]
 fn contains(origin: PhysicalPosition<i32>, size: PhysicalSize<u32>, x: i32, y: i32) -> bool {
     x >= origin.x
         && x < origin.x + size.width as i32
@@ -552,17 +372,8 @@ pub(super) fn hide_inactive(window: &tauri::WebviewWindow) -> tauri::Result<()> 
 }
 
 #[cfg(windows)]
-pub(super) fn show_at(
-    window: &tauri::WebviewWindow,
-    monitor: &Monitor,
-    preference: &Preference,
-    cursor: (i32, i32),
-    entries: usize,
-) -> Result<(), String> {
-    let area = monitor.work_area();
-    let size = dock_size(area.size, monitor.scale_factor(), preference.side, entries);
-    // 仅在唤起时使用停留点，展开后移动光标不会让工具栏跟着跑。
-    let position = preference.place(area.position, area.size, size, Some(cursor));
+pub(super) fn show_at(window: &tauri::WebviewWindow, dock: Dock) -> Result<(), String> {
+    let Dock { position, size } = dock;
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     // 无边框窗口按物理像素一次设置位置、尺寸及可见性。
     let shown = unsafe {
@@ -583,49 +394,15 @@ pub(super) fn show_at(
 }
 
 #[cfg(windows)]
-pub(super) fn hide_cue(app: &AppHandle) {
-    super::cue::sync(app, None);
+fn resolve_dark(app: &AppHandle) -> bool {
+    super::store_of(app)
+        .and_then(|store| store.preferences())
+        .map(|prefs| super::catalog::theme_of(&prefs) != "warm")
+        .unwrap_or(true)
 }
 
 #[cfg(windows)]
-fn dock_length(axis: u32, scale: f64, entries: usize) -> u32 {
-    // 与工具栏的 48px 按钮、6px 间距及首尾留白对齐，最后一格用于打开全部功能。
-    let needed = ((22.0 + entries.saturating_add(1) as f64 * 54.0) * scale).ceil() as u32;
-    let max = (f64::from(axis) * 0.618).floor() as u32;
-    needed.min(max).max(1)
-}
-
-#[cfg(windows)]
-fn dock_size(work: PhysicalSize<u32>, scale: f64, side: Side, entries: usize) -> PhysicalSize<u32> {
-    if side.is_horizontal() {
-        let cross = (HORIZONTAL_WINDOW_CROSS * scale).round() as u32;
-        PhysicalSize::new(
-            dock_length(work.width, scale, entries),
-            cross.min(work.height),
-        )
-    } else {
-        let cross = (VERTICAL_WINDOW_CROSS * scale).round() as u32;
-        PhysicalSize::new(
-            cross.min(work.width),
-            dock_length(work.height, scale, entries),
-        )
-    }
-}
-
-#[cfg(windows)]
-fn resolve_dark(app: &AppHandle, appearance: Appearance) -> bool {
-    match appearance {
-        Appearance::Dark => true,
-        Appearance::Light | Appearance::Warm => false,
-        Appearance::Auto => super::store_of(app)
-            .and_then(|store| store.preferences())
-            .map(|prefs| super::catalog::theme_of(&prefs) != "warm")
-            .unwrap_or(true),
-    }
-}
-
-#[cfg(windows)]
-fn cursor_pos() -> Option<(i32, i32)> {
+pub(super) fn cursor_pos() -> Option<(i32, i32)> {
     let mut point = POINT::default();
     // SAFETY: POINT 为栈上值对象，GetCursorPos 为线程安全的无锁只读查询，无需唤醒主线程事件循环。
     (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
@@ -657,338 +434,233 @@ fn hwnd_outer_rect(raw: isize) -> Option<(PhysicalPosition<i32>, PhysicalSize<u3
 }
 
 #[cfg(windows)]
-pub(super) async fn watch(app: AppHandle, preference: Preference) {
-    use std::sync::atomic::Ordering;
-    let mut dwell = Dwell::default();
-    let delay = Duration::from_millis(preference.delay_ms);
-    let mut last_cue: Option<super::cue::CueSpec> = None;
-    let mut exit_sequence = None;
-    let mut dark = resolve_dark(&app, preference.appearance);
-    let mut theme_checked_at = Instant::now();
-    let mut monitors = app.available_monitors().unwrap_or_default();
-    let mut screens = screen_specs_of(&monitors);
-    let mut monitors_checked_at = Instant::now();
-    let mut last_idle_cursor: Option<(i32, i32)> = None;
-    let mut last_cue_check_at = Instant::now() - Duration::from_secs(1);
-    let mut active_poll = false;
-
-    loop {
-        tokio::time::sleep(if active_poll { ACTIVE_POLL } else { IDLE_POLL }).await;
-        let now = Instant::now();
-        if matches!(preference.appearance, Appearance::Auto)
-            && now.duration_since(theme_checked_at) >= Duration::from_secs(2)
-        {
-            dark = resolve_dark(&app, preference.appearance);
-            theme_checked_at = now;
-        }
-        let state = app.state::<LauncherState>();
-        if state.dock_dragging.load(Ordering::Acquire) {
-            if dwell.dismiss(true, now, false) == Dismiss::Resume {
-                if let Some(window) = app.get_webview_window(EDGE_LABEL) {
-                    let _ = window.eval("window.__launcherEdgeMotion?.(true)");
-                }
-            }
-            exit_sequence = None;
-            dwell = Dwell::default();
-            last_idle_cursor = None;
-            active_poll = true;
-            if last_cue.take().is_some() {
-                super::cue::sync(&app, None);
-            }
-            continue;
-        }
-        let edge_hwnd = state.edge_hwnd.load(Ordering::Acquire);
-        let center_hwnd = state.center_hwnd.load(Ordering::Acquire);
-        let edge_visible = hwnd_visible(edge_hwnd);
-        let center_visible = hwnd_visible(center_hwnd);
-        let Some((x, y)) = cursor_pos() else {
-            dwell.since = None;
-            active_poll = false;
-            continue;
-        };
-
-        // 静默快速路径：指针未移动、未处于触边计时且距上次全屏检查不足 500ms 时，零跨线程消息直接跳过。
-        if !edge_visible
-            && !center_visible
-            && dwell.since.is_none()
-            && last_idle_cursor == Some((x, y))
-            && now.duration_since(last_cue_check_at) < Duration::from_millis(500)
-        {
-            active_poll = false;
-            continue;
-        }
-
-        let mut current_index = screens
-            .iter()
-            .position(|screen| contains(screen.screen_position, screen.screen_size, x, y));
-        if screens.is_empty()
-            || current_index.is_none()
-            || now.duration_since(monitors_checked_at) >= Duration::from_secs(2)
-        {
-            if let Ok(fresh) = app.available_monitors() {
-                monitors = fresh;
-                screens = screen_specs_of(&monitors);
-                monitors_checked_at = now;
-                current_index = screens
-                    .iter()
-                    .position(|screen| contains(screen.screen_position, screen.screen_size, x, y));
-            }
-        }
-
-        if edge_visible {
-            active_poll = true;
-            last_idle_cursor = None;
-            if last_cue.take().is_some() {
-                super::cue::sync(&app, None);
-            }
-            dwell.since = None;
-            dwell.blocked = true;
-            let rect = hwnd_outer_rect(edge_hwnd);
-            let dock_index = rect.and_then(|(pos, size)| {
-                let cx = pos.x + size.width as i32 / 2;
-                let cy = pos.y + size.height as i32 / 2;
-                screens
-                    .iter()
-                    .position(|screen| contains(screen.screen_position, screen.screen_size, cx, cy))
-            });
-            let on_edge = dock_index.is_some()
-                && dock_index == hit_target_index(&screens, &preference, x, y);
-            let distance = rect.zip(dock_index).and_then(|((position, size), idx)| {
-                if current_index != Some(idx) {
-                    return None;
-                }
-                distance_to_dock(position, size, preference.side, screens[idx].scale, x, y)
-            });
-            let inside = dwell.inside_or_approaching(distance);
-            if current_index.is_some_and(|idx| foreground_blocks(&monitors[idx], false)) {
-                super::hide_edge(&app);
-                active_poll = false;
-            } else {
-                let finished = exit_sequence
-                    == Some(state.edge_exit_finished.load(Ordering::Acquire));
-                match dwell.dismiss(inside || on_edge, now, finished) {
-                    Dismiss::None => {}
-                    Dismiss::Start => {
-                        let sequence = state.edge_exit_sequence.fetch_add(1, Ordering::AcqRel) + 1;
-                        exit_sequence = Some(sequence);
-                        if let Some(window) = app.get_webview_window(EDGE_LABEL) {
-                            let _ = window.eval(format!(
-                                "window.__launcherEdgeMotion?.(false, {sequence}, {})",
-                                EXIT_DURATION.as_millis()
-                            ));
-                        }
-                    }
-                    Dismiss::Resume => {
-                        exit_sequence = None;
-                        if let Some(window) = app.get_webview_window(EDGE_LABEL) {
-                            let _ = window.eval("window.__launcherEdgeMotion?.(true)");
-                        }
-                    }
-                    Dismiss::Hide => {
-                        super::hide_edge(&app);
-                        active_poll = false;
-                    }
-                }
-            }
-            continue;
-        }
-
-        // 隐身态边缘提示条：支持外边缘与双屏接缝边（如左屏右侧、右屏左侧），固定屏幕时始终驻留在目标屏对应边。
-        let desired_cue = cue_target_index(&screens, &preference, current_index)
-            .filter(|&idx| !foreground_blocks(&monitors[idx], false))
-            .map(|idx| {
-                let screen = &screens[idx];
-                super::cue::spec_for(
-                    screen.work_position,
-                    screen.work_size,
-                    screen.scale,
-                    &preference,
-                    dark,
-                )
-            });
-        if desired_cue != last_cue {
-            super::cue::sync(&app, desired_cue);
-            last_cue = desired_cue;
-        }
-        last_idle_cursor = Some((x, y));
-        last_cue_check_at = now;
-
-        if center_visible {
-            dwell = Dwell::default();
-            active_poll = false;
-            continue;
-        }
-
-        dwell.leave = Leave::Inside;
-        dwell.last_distance = None;
-        exit_sequence = None;
-        if left_is_down() {
-            // 按住左键拖拽滚动条、调整分屏或跨屏拖动窗口时不触发边缘唤出。
-            dwell.since = None;
-            active_poll = false;
-            continue;
-        }
-        let active = hit_target_index(&screens, &preference, x, y).map(|idx| (idx, &monitors[idx]));
-        let target = active.filter(|(_, monitor)| !foreground_blocks(monitor, true));
-        if active.is_some() && target.is_none() {
-            dwell.since = None;
-            active_poll = false;
-            continue;
-        }
-        if dwell.reveal(target.map(|(index, _)| index), now, delay) {
-            if let Some((_, monitor)) = target {
-                if let Err(error) = super::reveal_edge(&app, monitor, &preference, (x, y)) {
-                    eprintln!("[aaw-tools] 贴边栏显示失败：{error}");
-                    active_poll = false;
-                } else {
-                    active_poll = true;
-                }
-            }
-        } else {
-            active_poll = dwell.since.is_some();
-        }
-    }
-}
-
-#[cfg(windows)]
-fn nearest_side(origin: PhysicalPosition<i32>, size: PhysicalSize<u32>, x: i32, y: i32) -> Side {
-    let candidates = [
-        (x.abs_diff(origin.x), Side::Left),
-        (x.abs_diff(origin.x + size.width as i32), Side::Right),
-        (y.abs_diff(origin.y), Side::Top),
-        (y.abs_diff(origin.y + size.height as i32), Side::Bottom),
-    ];
-    candidates
-        .into_iter()
-        .min_by_key(|(distance, _)| *distance)
-        .unwrap()
-        .1
-}
-
-#[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetAsyncKeyState(key: i32) -> i16;
 }
 
 #[cfg(windows)]
-fn left_is_down() -> bool {
+pub(super) fn left_is_down() -> bool {
     // SAFETY: VK_LBUTTON 只用于一次实际拖动的开始和结束判断。
     unsafe { GetAsyncKeyState(0x01) < 0 }
 }
 
 #[cfg(windows)]
-pub(super) fn start_drag(app: AppHandle, window: &tauri::WebviewWindow) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
+fn save_position(app: &AppHandle, revision: u64, preference: &Preference) -> Result<(), String> {
+    let store = super::store_of(app)?;
     let state = app.state::<LauncherState>();
-    if !left_is_down()
-        || state
-            .dock_dragging
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-            .is_err()
+    let _lock = state.edge_save.lock().map_err(|err| err.to_string())?;
+    if state
+        .edge_revision
+        .load(std::sync::atomic::Ordering::Acquire)
+        == revision
     {
-        return Ok(());
+        super::LauncherStore::new(&store).set_edge_preference(preference.clone())?;
     }
-    let hwnd = state.edge_hwnd.load(Ordering::Acquire);
-    let before = hwnd_outer_rect(hwnd).map(|(position, _)| position);
-    if let Err(error) = window.start_dragging() {
-        state.dock_dragging.store(false, Ordering::Release);
-        return Err(error.to_string());
-    }
-    tauri::async_runtime::spawn(async move {
-        let started = Instant::now();
-        while left_is_down()
-            && started.elapsed() < Duration::from_secs(30)
-            && app
-                .state::<LauncherState>()
-                .edge_enabled
-                .load(Ordering::Acquire)
-        {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-        }
-        let state = app.state::<LauncherState>();
-        // 长按后原地松手，或按 Esc 取消系统拖动时，保留原位置和光标跟随设置。
-        let has_moved = state.edge_hwnd.load(Ordering::Acquire) == hwnd
-            && before
-                .zip(hwnd_outer_rect(hwnd))
-                .is_some_and(|(start, (end, _))| start != end);
-        if has_moved && state.edge_enabled.load(Ordering::Acquire) {
-            if let Err(error) = snap_after_drag(&app) {
-                eprintln!("[aaw-tools] 工具栏停靠失败：{error}");
-            }
-        }
-        state.dock_dragging.store(false, Ordering::Release);
-    });
     Ok(())
 }
 
 #[cfg(windows)]
-fn anchor_after_drag(
-    preference: &mut Preference,
-    origin: PhysicalPosition<i32>,
-    work: PhysicalSize<u32>,
-    x: i32,
-    y: i32,
-) {
-    let side = nearest_side(origin, work, x, y);
-    let axis = side.along(work.width, work.height).max(1);
-    let offset = side.along(x - origin.x, y - origin.y).clamp(0, axis as i32);
-    preference.side = side;
-    preference.position = (f64::from(offset) * 100.0 / f64::from(axis)).round() as i32;
-    preference.follow_cursor = false;
-}
+pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: u64) {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<LauncherState>();
+    let mut monitors = app.available_monitors().unwrap_or_default();
+    let mut screens = screen_specs_of(&monitors);
+    let mut dark = resolve_dark(&app);
+    let mut checked_at = Instant::now();
+    let mut last_cue: Option<CueSpec> = None;
+    let mut expansion = 0.0_f32;
+    let mut frame_time = Instant::now();
+    let mut dwell = Dwell::default();
+    let mut exit_sequence = None;
+    let mut is_editing = false;
+    let mut interval = Duration::ZERO;
 
-#[cfg(windows)]
-fn snap_after_drag(app: &AppHandle) -> Result<(), String> {
-    let point = app.cursor_position().map_err(|error| error.to_string())?;
-    let (x, y) = (point.x as i32, point.y as i32);
-    let monitors = app
-        .available_monitors()
-        .map_err(|error| error.to_string())?;
-    let monitor = monitors
-        .iter()
-        .find(|monitor| contains(*monitor.position(), *monitor.size(), x, y))
-        .ok_or("找不到拖动结束时所在屏幕。")?;
-    let area = monitor.work_area();
-    let store = super::store_of(app)?;
-    let launcher = super::LauncherStore::new(&store);
-    let mut preference = launcher.edge_preference();
-    anchor_after_drag(&mut preference, area.position, area.size, x, y);
-    preference.monitor = if monitors.len() > 1 {
-        Some(monitor_id(monitor))
-    } else {
-        None
-    };
-    launcher.set_edge_preference(preference.clone())?;
-    super::hide_edge(app);
-    super::apply_edge_preference(app, preference.clone());
-    super::reveal_edge(app, monitor, &preference, (x, y))
+    loop {
+        // 绿条上的鼠标消息直接唤醒任务，空闲轮询只负责全屏、显示器变化等兜底。
+        if !interval.is_zero() {
+            let _ = tokio::time::timeout(interval, state.cue.changed.notified()).await;
+        }
+        if state.edge_revision.load(Ordering::Acquire) != revision {
+            return;
+        }
+        interval = IDLE_POLL;
+        let now = Instant::now();
+        if now.duration_since(checked_at) >= Duration::from_secs(2) {
+            if let Ok(fresh) = app.available_monitors() {
+                monitors = fresh;
+                screens = screen_specs_of(&monitors);
+            }
+            dark = resolve_dark(&app);
+            checked_at = now;
+        }
+
+        let Some(point) = cursor_pos() else {
+            continue;
+        };
+        let edge_hwnd = state.edge_hwnd.load(Ordering::Acquire);
+        let edge_visible = hwnd_visible(edge_hwnd);
+        let center_visible = hwnd_visible(state.center_hwnd.load(Ordering::Acquire));
+        let mut preview = None;
+        let press = state.cue.sample(&app, point);
+        if let Some(press) = press {
+            interval = ACTIVE_POLL;
+            let cursor = press.released.unwrap_or(point);
+            let moved = cursor
+                .0
+                .abs_diff(press.origin.0)
+                .max(cursor.1.abs_diff(press.origin.1));
+            if is_editing || moved >= 3 {
+                if edge_visible {
+                    super::hide_edge(&app);
+                }
+                dwell = Dwell::default();
+                exit_sequence = None;
+                preview = dragged(&screens, &preference, press, cursor);
+                if press.released.is_some() {
+                    if let Some(next) = preview.take() {
+                        match save_position(&app, revision, &next) {
+                            Ok(()) => preference = next,
+                            Err(error) => eprintln!("[aaw-tools] 保存贴边位置失败：{error}"),
+                        }
+                    }
+                }
+                is_editing = true;
+            }
+        } else {
+            is_editing = false;
+        }
+
+        let current = preview.as_ref().unwrap_or(&preference);
+        let target = target_index(&screens, current)
+            .filter(|&index| !foreground_blocks(&monitors[index], false));
+        // 用已绘制的手柄命中，透明部分不能提前唤出。只在过渡期间按帧重绘。
+        let on_cue =
+            last_cue.is_some_and(|cue| cue.part(point).is_some()) && state.cue.is_hit(point);
+        let expanded = on_cue || edge_visible || is_editing || press.is_some();
+        let elapsed = now.duration_since(frame_time).as_secs_f32().min(0.032);
+        frame_time = now;
+        let delta = if expanded {
+            elapsed / 0.14
+        } else {
+            -elapsed / 0.18
+        };
+        expansion = (expansion + delta).clamp(0.0, 1.0);
+        if expansion > 0.0 && expansion < 1.0 {
+            interval = ACTIVE_POLL;
+        }
+        let desired = target.map(|index| {
+            let mut cue = screens[index].cue(current, dark);
+            cue.expansion = (expansion * 255.0).round() as u8;
+            cue
+        });
+        let geometry_changed = last_cue.zip(desired).is_some_and(|(old, new)| {
+            old.position != new.position || old.size != new.size || old.side != new.side
+        });
+        if last_cue != desired {
+            cue::sync(&app, desired, revision);
+            last_cue = desired;
+        }
+        if is_editing {
+            continue;
+        }
+        if !left_is_down() {
+            state.dock_dragging.store(false, Ordering::Release);
+        }
+        let (Some(index), Some(spec)) = (target, desired) else {
+            if edge_visible {
+                super::hide_edge(&app);
+            }
+            dwell = Dwell::default();
+            continue;
+        };
+
+        let on_cue = on_cue && !geometry_changed;
+        if edge_visible {
+            interval = ACTIVE_POLL;
+            dwell.blocked = true;
+            if geometry_changed {
+                // 显示器改变后，旧面板与新绿条不再对齐，等待新位置命中。
+                super::hide_edge(&app);
+                dwell = Dwell::default();
+                continue;
+            }
+            let inside = state.dock_dragging.load(Ordering::Acquire)
+                || on_cue
+                || hwnd_outer_rect(edge_hwnd)
+                    .is_some_and(|(position, size)| contains(position, size, point.0, point.1));
+            let finished = exit_sequence == Some(state.edge_exit_finished.load(Ordering::Acquire));
+            match dwell.dismiss(inside, now, finished) {
+                Dismiss::None => {}
+                Dismiss::Start => {
+                    let sequence = state.edge_exit_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+                    exit_sequence = Some(sequence);
+                    if let Some(window) = app.get_webview_window(EDGE_LABEL) {
+                        let _ = window.eval(format!(
+                            "window.__launcherEdgeMotion?.(false, {sequence}, {})",
+                            EXIT_DURATION.as_millis()
+                        ));
+                    }
+                }
+                Dismiss::Resume => {
+                    exit_sequence = None;
+                    if let Some(window) = app.get_webview_window(EDGE_LABEL) {
+                        let _ = window.eval("window.__launcherEdgeMotion?.(true)");
+                    }
+                }
+                Dismiss::Hide => super::hide_edge(&app),
+            }
+            continue;
+        }
+
+        dwell.leave = Leave::Inside;
+        exit_sequence = None;
+        if !on_cue || center_visible {
+            dwell.reveal(false);
+            continue;
+        }
+        interval = ACTIVE_POLL;
+        // 其他应用拖动窗口、滚动条或正在显示菜单时，经过绿条也不触发。
+        if !left_is_down() && !foreground_blocks(&monitors[index], true) && dwell.reveal(true) {
+            let dock = screens[index].dock(spec);
+            if let Err(error) = super::reveal_edge(&app, dock, revision) {
+                eprintln!("[aaw-tools] 贴边栏显示失败：{error}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn dwell_requires_continuous_presence_and_rearms_after_leaving() {
-        let mut dwell = Dwell::default();
-        let now = Instant::now();
-        let delay = Duration::from_millis(350);
-        assert!(!dwell.reveal(Some(0), now, delay));
-        assert!(!dwell.reveal(None, now + delay, delay));
-        assert!(!dwell.reveal(Some(1), now + delay, delay));
-        assert!(dwell.reveal(Some(1), now + delay * 2, delay));
-        assert!(!dwell.reveal(Some(1), now + delay * 3, delay));
-        assert!(!dwell.reveal(None, now + delay * 3, delay));
-        assert!(!dwell.reveal(Some(1), now + delay * 4, delay));
-        assert!(dwell.reveal(Some(1), now + delay * 5, delay));
+    fn screen() -> ScreenSpec {
+        ScreenSpec {
+            id: "primary".into(),
+            screen_position: PhysicalPosition::new(0, 0),
+            screen_size: PhysicalSize::new(1000, 960),
+            work_position: PhysicalPosition::new(0, 0),
+            work_size: PhysicalSize::new(1000, 900),
+            scale: 1.0,
+        }
+    }
 
-        // 0s 停留设置：首次触边即刻触发，但未离开边缘前不会重复触发。
-        let mut instant_dwell = Dwell::default();
-        assert!(instant_dwell.reveal(Some(0), now, Duration::ZERO));
-        assert!(!instant_dwell.reveal(Some(0), now + Duration::from_millis(60), Duration::ZERO));
-        assert!(!instant_dwell.reveal(None, now + Duration::from_millis(120), Duration::ZERO));
-        assert!(instant_dwell.reveal(Some(0), now + Duration::from_millis(180), Duration::ZERO));
+    fn press(cue: CueSpec, origin: (i32, i32)) -> Press {
+        Press {
+            cue,
+            origin,
+            part: cue.part(origin).unwrap(),
+            released: None,
+        }
+    }
+
+    #[test]
+    fn reveals_immediately_once_and_rearms_after_leaving() {
+        let mut dwell = Dwell::default();
+        assert!(dwell.reveal(true));
+        assert!(!dwell.reveal(true));
+        assert!(!dwell.reveal(false));
+        assert!(dwell.reveal(true));
     }
 
     #[test]
@@ -1004,15 +676,20 @@ mod tests {
         let now = Instant::now();
         assert_eq!(dwell.dismiss(false, now, false), Dismiss::None);
         assert_eq!(dwell.dismiss(true, now + LEAVE_DELAY, false), Dismiss::None);
-        assert_eq!(dwell.dismiss(false, now + LEAVE_DELAY, false), Dismiss::None);
+        assert_eq!(
+            dwell.dismiss(false, now + LEAVE_DELAY, false),
+            Dismiss::None
+        );
         let start = now + LEAVE_DELAY * 2;
         assert_eq!(dwell.dismiss(false, start, false), Dismiss::Start);
-        assert_eq!(dwell.dismiss(false, start + EXIT_DURATION, false), Dismiss::None);
+        assert_eq!(
+            dwell.dismiss(false, start + EXIT_DURATION, false),
+            Dismiss::None
+        );
         let hidden = start + EXIT_DURATION;
         assert_eq!(dwell.dismiss(false, hidden, true), Dismiss::Hide);
         // 指针可能在收起后的第一次采样就已回到边缘。
-        assert!(!dwell.reveal(Some(0), hidden, LEAVE_DELAY));
-        assert!(dwell.reveal(Some(0), hidden + LEAVE_DELAY, LEAVE_DELAY));
+        assert!(dwell.reveal(true));
     }
 
     #[test]
@@ -1028,355 +705,127 @@ mod tests {
         assert_eq!(dwell.dismiss(false, next_leave, false), Dismiss::None);
         let next_start = next_leave + LEAVE_DELAY;
         assert_eq!(dwell.dismiss(false, next_start, false), Dismiss::Start);
-        assert_eq!(dwell.dismiss(false, next_start + EXIT_TIMEOUT, false), Dismiss::Hide);
-    }
-
-    #[test]
-    fn aligns_the_outer_frame_inside_a_negative_origin_work_area() {
         assert_eq!(
-            Preference::default().place(
-                PhysicalPosition::new(-1920, 0),
-                PhysicalSize::new(1920, 1000),
-                PhysicalSize::new(448, 703),
-                None,
-            ),
-            PhysicalPosition::new(-448, 148),
+            dwell.dismiss(false, next_start + EXIT_TIMEOUT, false),
+            Dismiss::Hide
         );
     }
 
-    #[cfg(windows)]
     #[test]
-    fn anchors_all_four_sides_and_triggers_along_the_entire_screen_edge() {
-        let screens = vec![ScreenSpec {
-            id: "DISPLAY1".into(),
-            screen_position: PhysicalPosition::new(0, 0),
-            screen_size: PhysicalSize::new(1000, 960),
-            work_position: PhysicalPosition::new(0, 0),
-            work_size: PhysicalSize::new(1000, 900),
-            scale: 1.0,
-        }];
-        for (side, x, y, hits, miss) in [
-            (Side::Left, 0, 350, [(0, 8), (2, 450), (1, 955)], (12, 450)),
-            (
-                Side::Right,
-                752,
-                350,
-                [(999, 8), (998, 450), (999, 955)],
-                (985, 450),
-            ),
-            (Side::Top, 400, 0, [(12, 0), (500, 2), (988, 1)], (500, 12)),
-            (
-                Side::Bottom,
-                400,
-                772,
-                [(12, 959), (500, 958), (988, 959)],
-                (500, 898),
-            ),
-        ] {
-            let size = if side.is_horizontal() {
-                PhysicalSize::new(200, 128)
-            } else {
-                PhysicalSize::new(248, 200)
-            };
-            let pref = Preference {
-                enabled: true,
-                side,
-                trigger_span: 100,
-                ..Preference::default()
-            };
-            let screen = &screens[0];
-            assert_eq!(
-                pref.place(screen.work_position, screen.work_size, size, None),
-                PhysicalPosition::new(x, y)
-            );
-            for (hx, hy) in hits {
-                assert_eq!(
-                    hit_target_index(&screens, &pref, hx, hy),
-                    Some(0),
-                    "{side:?} 应在 ({hx}, {hy}) 触发"
-                );
-            }
-            assert_eq!(
-                hit_target_index(&screens, &pref, miss.0, miss.1),
-                None,
-                "{side:?} 不应在内部点 {miss:?} 触发"
-            );
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn local_trigger_is_independent_of_dock_length_and_uses_the_work_area_axis() {
-        let screens = [ScreenSpec {
-            id: "DISPLAY1".into(),
-            screen_position: PhysicalPosition::new(-1000, -800),
-            screen_size: PhysicalSize::new(1000, 860),
-            work_position: PhysicalPosition::new(-1000, -800),
-            work_size: PhysicalSize::new(1000, 800),
-            scale: 1.5,
-        }];
-        let screen = &screens[0];
-        for (side, x, y, first, end) in [
-            (Side::Left, -1000, 0, -680, -520),
-            (Side::Right, -1, 0, -680, -520),
-            (Side::Top, 0, -800, -850, -650),
-            (Side::Bottom, 0, 59, -850, -650),
+    fn cue_and_dock_share_an_edge_without_overlap_or_gap() {
+        let screen = screen();
+        for (side, start, dock, size) in [
+            (Side::Left, (0, 290), (10, 290), (312, 320)),
+            (Side::Right, (990, 290), (678, 290), (312, 320)),
+            (Side::Top, (340, 0), (340, 10), (320, 308)),
+            (Side::Bottom, (340, 890), (340, 582), (320, 308)),
         ] {
             let pref = Preference {
                 side,
-                position: 25,
-                trigger_span: 20,
                 ..Preference::default()
             };
-            for (axis, expected) in [(first - 1, None), (first, Some(0)), (end - 1, Some(0)), (end, None)] {
-                let (px, py) = if side.is_horizontal() { (axis, y) } else { (x, axis) };
-                assert_eq!(hit_target_index(&screens, &pref, px, py), expected, "{side:?}");
+            let cue = screen.cue(&pref, true);
+            assert_eq!(cue.position, PhysicalPosition::new(start.0, start.1));
+            let popup = screen.dock(cue);
+            assert_eq!(popup.position, PhysicalPosition::new(dock.0, dock.1));
+            assert_eq!(popup.size, PhysicalSize::new(size.0, size.1));
+            for point in [
+                (0, 0),
+                (999, 0),
+                (999, 899),
+                (0, 899),
+                (500, 900),
+                (1000, 450),
+            ] {
+                assert!(cue.part(point).is_none(), "{side:?} {point:?}");
             }
-            for count in [2, 500] {
-                let size = dock_size(screen.work_size, screen.scale, side, count);
-                let pos = pref.place(screen.work_position, screen.work_size, size, Some((x, y)));
-                let center = (first + end) / 2;
-                let start = side.along(pos.x, pos.y);
-                let end = start + side.along(size.width, size.height) as i32;
-                assert!((start..end).contains(&center));
-                assert!(pos.x >= -1000 && pos.y >= -800);
-                assert!(pos.x + size.width as i32 <= 0 && pos.y + size.height as i32 <= 0);
-            }
+            assert!(contains(
+                popup.position,
+                popup.size,
+                dock.0 + size.0 as i32 - 1,
+                dock.1 + size.1 as i32 - 1
+            ));
         }
     }
 
     #[test]
-    fn fixed_and_cursor_placement_keep_the_entire_dock_visible_near_corners() {
-        let origin = PhysicalPosition::new(-1000, 100);
-        let work = PhysicalSize::new(1000, 800);
-        let size = PhysicalSize::new(300, 128);
-        let mut pref = Preference {
-            side: Side::Bottom,
-            position: 75,
-            ..Preference::default()
-        };
-        let position = |p: &Preference, x| p.place(origin, work, size, Some((x, 940)));
-        assert_eq!(position(&pref, -950), PhysicalPosition::new(-400, 772));
-        pref.follow_cursor = true;
-        assert_eq!(position(&pref, -950).x, -1000);
-        assert_eq!(position(&pref, -730).x, -880);
-        assert_eq!(position(&pref, -1).x, -300);
-        assert_eq!(pref.place(origin, work, size, None).x, -400);
-        for (percent, start) in [(0, -1000), (100, -200)] {
-            pref.position = percent;
-            assert_eq!(pref.start_along_edge(origin, work, pref.trigger_length(work), None), start);
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn dual_monitors_allow_docking_on_left_monitor_right_edge_and_right_monitor_left_edge() {
-        // 显示器 A 在左侧 (0..1920)，显示器 B 在右侧 (1920..3840)
-        let screens = vec![
+    fn moving_to_a_scaled_negative_monitor_preserves_grab_and_pins_the_screen() {
+        let screens = [
             ScreenSpec {
-                id: "\\\\.\\DISPLAY1".into(),
-                screen_position: PhysicalPosition::new(0, 0),
-                screen_size: PhysicalSize::new(1920, 1080),
-                work_position: PhysicalPosition::new(0, 0),
-                work_size: PhysicalSize::new(1920, 1032),
-                scale: 1.0,
+                id: "other".into(),
+                screen_position: PhysicalPosition::new(-1000, -300),
+                work_position: PhysicalPosition::new(-1000, -300),
+                scale: 1.5,
+                ..screen()
             },
-            ScreenSpec {
-                id: "\\\\.\\DISPLAY2".into(),
-                screen_position: PhysicalPosition::new(1920, 0),
-                screen_size: PhysicalSize::new(1920, 1080),
-                work_position: PhysicalPosition::new(1920, 0),
-                work_size: PhysicalSize::new(1920, 1032),
-                scale: 1.0,
-            },
+            screen(),
         ];
-
-        // 屏幕描述按左右空间顺序生成“左屏 / 右屏”
-        let described = describe_screen_specs(&screens);
-        assert_eq!(described[0]["label"], "左屏");
-        assert_eq!(described[1]["label"], "右屏");
-
-        // 1. 跟随光标模式（monitor = None）：A 右侧接缝 (1914) 与 B 右侧外缘 (3839) 均可独立触发各自屏幕！
-        let follow_right = Preference {
-            enabled: true,
-            side: Side::Right,
-            monitor: None,
-            ..Preference::default()
-        };
-        assert_eq!(hit_target_index(&screens, &follow_right, 1915, 500), Some(0));
-        assert_eq!(hit_target_index(&screens, &follow_right, 1922, 500), None);
-        assert_eq!(hit_target_index(&screens, &follow_right, 3839, 500), Some(1));
-        assert_eq!(cue_target_index(&screens, &follow_right, Some(0)), Some(0));
-        assert_eq!(cue_target_index(&screens, &follow_right, Some(1)), Some(1));
-
-        // 跟随光标模式（side = Left）：B 左侧接缝 (1924) 与 A 左侧外缘 (1) 均可独立触发！
-        let follow_left = Preference {
-            enabled: true,
-            side: Side::Left,
-            monitor: None,
-            ..Preference::default()
-        };
-        assert_eq!(hit_target_index(&screens, &follow_left, 1924, 500), Some(1));
-        assert_eq!(hit_target_index(&screens, &follow_left, 1918, 500), None);
-        assert_eq!(hit_target_index(&screens, &follow_left, 1, 500), Some(0));
-
-        // 2. 固定在 A 右侧（例如用户把工具栏拖到了 A 右侧，或在设置中选择“左屏 + 右侧”）：
-        // 即使光标在接缝线微越界几像素到 B (1923)，仍稳定唤出 A 右侧，且隐身提示条始终停留在 A 右侧！
-        let pinned_a_right = Preference {
-            enabled: true,
-            side: Side::Right,
-            position: 30,
-            trigger_span: 10,
-            monitor: Some("\\\\.\\DISPLAY1".into()),
-            ..Preference::default()
-        };
-        assert_eq!(hit_target_index(&screens, &pinned_a_right, 1915, 300), Some(0));
-        assert_eq!(hit_target_index(&screens, &pinned_a_right, 1924, 300), Some(0));
-        assert_eq!(hit_target_index(&screens, &pinned_a_right, 1924, 500), None);
-        assert_eq!(hit_target_index(&screens, &pinned_a_right, 3839, 300), None);
-        assert_eq!(cue_target_index(&screens, &pinned_a_right, Some(1)), Some(0));
-
-        // 3. 固定在 B 左侧（用户拖到 B 左侧，或选择“右屏 + 左侧”）：
-        let pinned_b_left = Preference {
-            enabled: true,
-            side: Side::Left,
-            monitor: Some("\\\\.\\DISPLAY2".into()),
-            ..Preference::default()
-        };
-        assert_eq!(hit_target_index(&screens, &pinned_b_left, 1924, 600), Some(1));
-        assert_eq!(hit_target_index(&screens, &pinned_b_left, 1916, 600), Some(1));
-        assert_eq!(hit_target_index(&screens, &pinned_b_left, 0, 600), None);
-        assert_eq!(cue_target_index(&screens, &pinned_b_left, Some(0)), Some(1));
-
-        // 4. 若绑定的外接显示器被拔掉，自动平滑回退到当前可用屏幕，不会失效。
-        let unplugged = Preference {
-            enabled: true,
-            side: Side::Right,
-            monitor: Some("\\\\.\\DISPLAY9".into()),
-            ..Preference::default()
-        };
-        assert_eq!(hit_target_index(&screens[..1], &unplugged, 1918, 500), Some(0));
-        assert_eq!(cue_target_index(&screens[..1], &unplugged, Some(0)), Some(0));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn dismiss_bar_check_ignores_transparent_caption_overhang() {
-        let left_pos = PhysicalPosition::new(0, 200);
-        let left_size = PhysicalSize::new(248, 400);
-        assert_eq!(distance_to_dock(left_pos, left_size, Side::Left, 1.0, 40, 320), Some(0));
-        assert_eq!(distance_to_dock(left_pos, left_size, Side::Left, 1.0, 120, 320), None);
-
-        let right_pos = PhysicalPosition::new(1672, 200);
-        let right_size = PhysicalSize::new(248, 400);
-        assert_eq!(distance_to_dock(right_pos, right_size, Side::Right, 1.0, 1890, 320), Some(0));
-        assert_eq!(distance_to_dock(right_pos, right_size, Side::Right, 1.0, 1740, 320), None);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn crossing_a_taskbar_and_approaching_a_distant_anchor_keeps_the_dock_open() {
-        let mut dwell = Dwell::default();
-        let mut moving = |x, y| {
-            dwell.inside_or_approaching(distance_to_dock(
-                PhysicalPosition::new(800, 772),
-                PhysicalSize::new(200, 128),
-                Side::Bottom,
-                1.0,
-                x,
-                y,
-            ))
-        };
-        assert!(!moving(20, 959));
-        assert!(moving(400, 945));
-        assert!(moving(750, 932));
-        assert!(!moving(750, 932));
-        assert!(moving(820, 915));
-        assert!(moving(820, 850));
-        assert!(moving(820, 850));
-        assert!(!moving(790, 850));
-        assert!(!moving(810, 800));
-    }
-
-    #[test]
-    fn reads_previous_settings_and_clamps_appearance_opacity_cue_and_monitor() {
-        let old: Preference = serde_json::from_str(r#"{"enabled":true,"delayMs":500}"#).unwrap();
-        assert!(old.enabled);
-        assert_eq!(old.delay_ms, 500);
-        assert!(matches!(old.side, Side::Right));
-        assert_eq!(old.monitor, None);
-        assert_eq!(old.appearance, Appearance::Auto);
-        assert_eq!(old.opacity, 88);
-        assert!(old.cue);
-        let bounded: Preference = serde_json::from_str(
-            r#"{"position":110,"triggerSpan":-15,"followCursor":true}"#,
-        ).unwrap();
-        let bounded = bounded.normalized();
-        assert_eq!((bounded.position, bounded.trigger_span), (100, 5));
-        assert!(bounded.follow_cursor);
-
-        let auto_mon = serde_json::from_str::<Preference>(
-            r#"{"enabled":true,"delayMs":50,"side":"left","monitor":"auto","appearance":"light","opacity":5,"cue":false}"#,
-        )
-        .unwrap()
-        .normalized();
-        assert_eq!(auto_mon.delay_ms, 50);
-        assert_eq!(auto_mon.side, Side::Left);
-        assert_eq!(auto_mon.monitor, None);
-        assert_eq!(auto_mon.appearance, Appearance::Light);
-        assert_eq!(auto_mon.opacity, 20);
-        assert!(!auto_mon.cue);
-
-        let zero_and_over = serde_json::from_str::<Preference>(
-            r#"{"enabled":true,"delayMs":0}"#,
-        )
-        .unwrap()
-        .normalized();
-        assert_eq!(zero_and_over.delay_ms, 0);
-        let over_max = serde_json::from_str::<Preference>(
-            r#"{"enabled":true,"delayMs":1500}"#,
-        )
-        .unwrap()
-        .normalized();
-        assert_eq!(over_max.delay_ms, 1000);
-
-        let pinned = serde_json::from_str::<Preference>(
-            r#"{"enabled":true,"delayMs":350,"side":"right","monitor":"\\\\.\\DISPLAY1"}"#,
-        )
-        .unwrap()
-        .normalized();
-        assert_eq!(pinned.monitor.as_deref(), Some("\\\\.\\DISPLAY1"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn grows_with_the_catalog_up_to_the_work_area_limit() {
-        assert!(dock_length(1000, 1.0, 2) < dock_length(1000, 1.0, 5));
-        assert_eq!(dock_length(1000, 1.0, 400), 618);
-        assert_eq!(dock_length(800, 1.25, 2), 230);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn dragging_selects_the_nearest_side_of_the_current_screen() {
-        let origin = PhysicalPosition::new(-1000, 0);
-        let size = PhysicalSize::new(1000, 800);
-        assert!(matches!(
-            nearest_side(origin, size, -500, 798),
-            Side::Bottom
-        ));
-        assert!(matches!(nearest_side(origin, size, -2, 500), Side::Right));
-        for (x, y, side, percent) in [
-            (-802, 1, Side::Top, 20),
-            (-2, 200, Side::Right, 25),
-            (-1000, 672, Side::Left, 84),
-            (-98, 840, Side::Bottom, 90),
+        let pref = Preference::default();
+        assert_eq!(target_index(&screens, &pref), Some(1));
+        let grab = press(screens[1].cue(&pref, true), (999, 370));
+        for (point, side, position) in [
+            ((-1000, 0), Side::Left, (-1000, -120)),
+            ((-1, 0), Side::Right, (-15, -120)),
+            ((-500, -300), Side::Top, (-620, -300)),
+            ((-500, 630), Side::Bottom, (-620, 585)),
         ] {
-            let mut pref = Preference { follow_cursor: true, ..Preference::default() };
-            anchor_after_drag(&mut pref, origin, size, x, y);
-            assert_eq!((pref.side, pref.position), (side, percent));
-            assert!(!pref.follow_cursor);
-            assert_eq!(pref.trigger_span, 20);
+            let next = dragged(&screens, &pref, grab, point).unwrap();
+            assert_eq!(next.side, side);
+            assert_eq!(target_index(&screens, &next), Some(0));
+            assert_eq!(target_index(&screens[1..], &next), Some(0));
+            let next_cue = screens[0].cue(&next, true);
+            assert_eq!(next_cue.length(), 480);
+            assert_eq!(
+                next_cue.position,
+                PhysicalPosition::new(position.0, position.1)
+            );
+            let dock = screens[0].dock(next_cue);
+            assert!(dock.position.x >= -1000 && dock.position.y >= -300);
+            assert!(dock.position.x + dock.size.width as i32 <= 0);
+            assert!(dock.position.y + dock.size.height as i32 <= 600);
         }
+    }
+
+    #[test]
+    fn resizing_keeps_the_other_end_fixed_at_fractional_scale_and_clamps_to_work_area() {
+        let screens = [ScreenSpec {
+            scale: 1.25,
+            ..screen()
+        }];
+        let pref = Preference::default();
+        let cue = screens[0].cue(&pref, true);
+        assert_eq!(cue.position.y, 250);
+        assert_eq!(cue.length(), 400);
+        for (origin, target, start, end) in [
+            (256, 109, 103, 650),
+            (256, -100, 0, 650),
+            (256, 800, 380, 650),
+            (644, 690, 250, 696),
+            (644, 1000, 250, 900),
+            (644, 120, 250, 520),
+        ] {
+            let grab = press(cue, (996, origin));
+            let next = dragged(&screens, &pref, grab, (996, target)).unwrap();
+            let result = screens[0].cue(&next, true);
+            assert_eq!(result.position.y, start);
+            assert_eq!(result.position.y + result.length(), end);
+        }
+    }
+
+    #[test]
+    fn old_fields_do_not_expand_the_hit_area_or_overwrite_dragged_geometry() {
+        let old = serde_json::from_str::<Preference>(
+            r#"{"enabled":true,"delayMs":1000,"position":70,"side":"bottom","monitor":"auto","triggerSpan":100,"cue":false,"opacity":3}"#
+        ).unwrap().normalized();
+        assert_eq!(old.monitor, None);
+        assert_eq!(old.length, 320.0);
+        assert_eq!(old.opacity, 20);
+        let updated = old.with_settings(&Preference::default());
+        assert_eq!(updated.side, Side::Bottom);
+        assert_eq!(updated.position, 70.0);
+        assert_eq!(updated.opacity, 88);
+        assert!(!updated.enabled);
+        let value = serde_json::to_value(&updated).unwrap();
+        assert!(value.get("delayMs").is_none() && value.get("triggerSpan").is_none());
     }
 }
