@@ -83,7 +83,7 @@ impl Lex {
                 .map(|[t, a, c, v]| (t, rx(&a), rx(&format!("(?i){c}")), rx(&format!("(?i){v}"))))
                 .collect(),
             guard: rx(
-                r"(?i)执行|运行|命令|终端输入|敲入|键入|参数|路径|原样|字面|变量名|函数名|文件名|脚本|别名|快捷键|指令|[{}$<>;:=@#%&*/\\|_\x22\x27\x60\[\]~-]|[a-z0-9]\.[a-z0-9]|(?:^|[^a-z])(?:codehub\s+cli\s+[a-z]+|(?:codehub|cli)\s+(?:mr|dts|list|login|help|version)|git|npm|pnpm|cargo|curl|pip|python|node|docker|bash|cmd|powershell|cd|grep|echo|ls|rm|cat|make|go|ssh-keygen)(?:$|[^a-z])",
+                r"(?i)执行|运行|命令|终端|引用|字段|分支叫|标签名|目录|日志原文|敲入|键入|参数|路径|原样|字面|变量名|函数名|文件名|脚本|别名|快捷键|指令|[{}$<>;:=@#%&*/\\|_\x22\x27\x60\[\]~-]|[a-z0-9]\.[a-z0-9]|(?:^|[^a-z])(?:rg|sed|awk|gh|glab|ssh\s+[a-z0-9.]+|scp|sh|zsh|wsl|findstr|iex|codehub\s+cli\s+[a-z]+|(?:codehub|cli)\s+(?:mr|dts|list|login|help|version)|git|npm|pnpm|cargo|curl|pip|python|node|docker|bash|cmd|powershell|cd|grep|echo|ls|rm|cat|make|go|ssh-keygen)(?:$|[^a-z])",
             ),
             lang: rx(
                 r"(?i)(使用|用|采用|基于|改用)\s*(rt|ret|rst|ruts|rust|rest)\s*(实现|重构|重写|开发|编写|修复|构建|语言|封装|写一个)",
@@ -132,20 +132,67 @@ fn corrected(lex: &Lex, raw: &str, opts: &Value) -> String {
     {
         return raw.into();
     }
-    for rule in opts["rules"].as_array().into_iter().flatten() {
-        if let (Some(a), Some(b)) = (rule["from"].as_str(), rule["to"].as_str()) {
-            if !a.is_empty()
-                && raw.contains(a)
-                && raw.contains(rule["context"].as_str().unwrap_or(""))
-                && !rule["exclude"]
-                    .as_str()
-                    .is_some_and(|s| !s.is_empty() && raw.contains(s))
+    let builtin = |text: &str| lex.terms.fix(&lex.correct(text));
+    let Some(rules) = opts["rules"].as_array().filter(|r| !r.is_empty()) else {
+        return builtin(raw);
+    };
+    // Reserve original spans in project/global priority order. Never rescan replacement text.
+    let mut occupied = vec![false; raw.len()];
+    let mut edits = Vec::new();
+    for rule in rules {
+        let (Some(from), Some(to)) = (rule["from"].as_str(), rule["to"].as_str()) else {
+            continue;
+        };
+        if from.is_empty() || to.is_empty() {
+            continue;
+        }
+        let context = rule["context"].as_str().unwrap_or("");
+        let exclude = rule["exclude"].as_str().unwrap_or("");
+        if !exclude.is_empty() && raw.contains(exclude) {
+            continue;
+        }
+        for (start, _) in raw.match_indices(from) {
+            let end = start + from.len();
+            let left = &raw[..start];
+            let right = &raw[end..];
+            let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+            if occupied[start..end].contains(&true)
+                || (from.as_bytes().first().is_some_and(word)
+                    && left.as_bytes().last().is_some_and(word))
+                || (from.as_bytes().last().is_some_and(word)
+                    && right.as_bytes().first().is_some_and(word))
             {
-                return raw.replace(a, b);
+                continue;
             }
+            if !context.is_empty() {
+                let boundary = ['。', '！', '？', '；', '!', '?', '\n'];
+                let lo = start - left.rsplit(boundary).next().unwrap_or("").len();
+                let hi = end + right.split(boundary).next().unwrap_or("").len();
+                if !raw[lo..hi].contains(context) {
+                    continue;
+                }
+            }
+            occupied[start..end].fill(true);
+            edits.push((start, end, to));
         }
     }
-    lex.terms.fix(&lex.correct(raw))
+    if edits.is_empty() {
+        return builtin(raw);
+    }
+    edits.sort_unstable_by_key(|e| e.0);
+    let mut result = String::with_capacity(raw.len());
+    let mut pos = 0;
+    for (start, end, to) in edits {
+        if start > pos {
+            result.push_str(&builtin(&raw[pos..start]));
+        }
+        result.push_str(to);
+        pos = end;
+    }
+    if pos < raw.len() {
+        result.push_str(&builtin(&raw[pos..]));
+    }
+    result
 }
 
 #[derive(Default)]
@@ -165,7 +212,8 @@ impl Segment {
             self.last = self.audio.len() + frame.len();
             self.pending = None;
             if self.next == 0 {
-                self.next = self.audio.len() + 8000
+                // Wait for 680 ms of speech before the first preview.
+                self.next = self.audio.len() + 10_880
             }
         }
         if self.next == 0 && self.audio.len() >= 3200 {
@@ -188,8 +236,19 @@ impl Segment {
         let raw = if done {
             self.pending.take().unwrap()
         } else if gap < 960 && n >= self.next {
-            self.next = n + 16000;
-            engine.decode(&self.audio)
+            // Pad only the preview by 150 ms. Keep the original PCM intact for finalization.
+            let started = Instant::now();
+            self.audio.resize(n + 2400, 0.0);
+            let preview = engine.decode(&self.audio);
+            self.audio.truncate(n);
+            // Retry an empty first preview sooner. Budget at most one third for decoding.
+            let step = if self.prev.is_empty() && n < 18_000 {
+                9600
+            } else {
+                25_600
+            };
+            self.next = n + step.max((started.elapsed().as_secs_f64() * 48_000.) as usize);
+            preview
         } else {
             return;
         };
