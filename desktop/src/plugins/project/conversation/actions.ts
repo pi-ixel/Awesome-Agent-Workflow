@@ -76,6 +76,7 @@ export function createSessionActions(
   | "sendPrompt"
   | "switchModel"
   | "switchMode"
+  | "switchThoughtLevel"
   | "enqueuePrompt"
   | "resumeQueue"
   | "setDirectSteering"
@@ -507,6 +508,23 @@ export function createSessionActions(
         .finally(() => {
           if (current()) set({ pendingModeId: null });
         });
+    },
+    switchThoughtLevel: (value) => {
+      const binding = context.activeBinding;
+      const level = get().thoughtLevel;
+      if (!binding?.setOption || !level || level.current === value) return;
+      if (!level.options.some((option) => option.value === value)) return;
+      set({ thoughtLevel: { ...level, current: value } });
+      void binding.setOption(level.configId, value).catch((error: unknown) => {
+        if (binding !== context.activeBinding) return;
+        const latest = get().thoughtLevel;
+        if (latest?.configId === level.configId && latest.current === value)
+          set({ thoughtLevel: { ...latest, current: level.current } });
+        pushSystemItem(
+          "error",
+          `推理强度切换失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
     },
     switchModel: (modelId) => {
       const binding = context.activeBinding;

@@ -961,6 +961,16 @@ export function ArrowUpFromLineIcon(props: IconProps) {
 }
 
 /** 退出登录（Lucide log-out）：侧栏 footer 身份菜单的登出入口。 */
+export function LogInIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m10 17 5-5-5-5" />
+      <path d="M15 12H3" />
+      <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+    </Svg>
+  );
+}
+
 export function LogOutIcon(props: IconProps) {
   return (
     <Svg {...props}>

@@ -51,6 +51,7 @@ import {
 } from "../../acpConnection/service.ts";
 
 import {
+  ACP_EPHEMERAL_META,
   ACP_METHOD,
   ACP_PROTOCOL_VERSION,
 } from "../../../contracts/acp/protocol.ts";
@@ -78,6 +79,8 @@ const DEFAULT_CLIENT_INFO = { name: "aaw-desktop", version: "0.1.0" } as const;
 // AcpSession
 // ---------------------------------------------------------------------------
 
+class PromptCancelledBeforeDispatch extends Error {}
+
 export class AcpSession implements AcpSessionPort {
   private loadingConfigurationSessionId: string | null = null;
   private latestConfigurationSessionId: string | null = null;
@@ -91,6 +94,8 @@ export class AcpSession implements AcpSessionPort {
   }
   private cancellationTimer: ReturnType<typeof setTimeout> | undefined;
   private pendingPrompts = 0;
+  /** 还没发给 Agent 的轮次：这时停止，Agent 那边还没有这一轮，得由这里拦下不发。 */
+  private readonly undispatchedPrompts = new Set<{ cancelled: boolean }>();
   private readonly cancellationGraceMs: number | undefined;
   private readonly onCancellationTimeout?: () => Promise<unknown>;
   private clearCancellation(): void {
@@ -408,12 +413,18 @@ export class AcpSession implements AcpSessionPort {
     options: SessionSetupOptions & {
       readonly cursorId?: string;
       readonly beforeDispatch?: () => void;
+      readonly ephemeral?: boolean;
     } = {},
   ): Promise<NewSessionResult> {
     if (!this.supportsFork)
       throw new Error("当前 Agent 不支持会话分支");
-    const { cursorId, mcpServers, additionalDirectories, ...requestOptions } =
-      options;
+    const {
+      cursorId,
+      mcpServers,
+      additionalDirectories,
+      ephemeral,
+      ...requestOptions
+    } = options;
     if (cursorId !== undefined && !this.supportsForkCursor)
       throw new Error("当前 Agent 未确认支持按回复分支");
     this.invalidateConfiguration();
@@ -426,6 +437,8 @@ export class AcpSession implements AcpSessionPort {
         mcpServers: this.mergeMcpServers(mcpServers),
         ...this.sessionDirectories(additionalDirectories),
         ...(cursorId === undefined ? {} : { cursorId }),
+        // 扩展字段：不认识的 Agent 会忽略，副本照常落盘后由调用方删除。
+        ...(ephemeral ? { _meta: { [ACP_EPHEMERAL_META]: true } } : {}),
       },
       { ...requestOptions, timeoutMs: requestOptions.timeoutMs ?? null },
     );
@@ -569,6 +582,8 @@ export class AcpSession implements AcpSessionPort {
     const browserTurn = this.retainBrowserTurn(sessionId);
     let result: PromptResult | null = null;
     let hasStarted = false;
+    const undispatched = { cancelled: false };
+    this.undispatchedPrompts.add(undispatched);
     try {
       if (browserTurn) await browserTurn;
       const context = this.onPromptContext
@@ -589,18 +604,29 @@ export class AcpSession implements AcpSessionPort {
           display: options.echo,
         });
       }
-      const raw = await this.connection
-        .request(
-          ACP_METHOD.sessionPrompt,
-          { sessionId: this.sessionId, prompt: blocks },
-          {
-            timeoutMs: options.timeoutMs ?? null,
-            beforeDispatch: options.beforeDispatch,
-          },
-        )
-        .finally(() => {
-          this.invalidateForms();
-        });
+      const raw = undispatched.cancelled
+        ? { stopReason: "cancelled" }
+        : await this.connection
+            .request(
+              ACP_METHOD.sessionPrompt,
+              { sessionId: this.sessionId, prompt: blocks },
+              {
+                timeoutMs: options.timeoutMs ?? null,
+                beforeDispatch: () => {
+                  options.beforeDispatch?.();
+                  if (undispatched.cancelled) throw new PromptCancelledBeforeDispatch();
+                  this.undispatchedPrompts.delete(undispatched);
+                },
+              },
+            )
+            .catch((error: unknown) => {
+              if (error instanceof PromptCancelledBeforeDispatch)
+                return { stopReason: "cancelled" };
+              throw error;
+            })
+            .finally(() => {
+              this.invalidateForms();
+            });
       result = asPromptResult(raw);
       if (result === null) {
         throw new AcpResponseError(
@@ -610,6 +636,7 @@ export class AcpSession implements AcpSessionPort {
         );
       }
     } finally {
+      this.undispatchedPrompts.delete(undispatched);
       if (browserTurn) this.releaseBrowserTurn(sessionId);
       if (hasStarted && --this.pendingPrompts === 0) {
         this.clearCancellation();
@@ -714,6 +741,7 @@ export class AcpSession implements AcpSessionPort {
     if (this.sessionId === null) {
       return;
     }
+    for (const prompt of this.undispatchedPrompts) prompt.cancelled = true;
     this.connection.notify(
       ACP_METHOD.sessionCancel,
       {

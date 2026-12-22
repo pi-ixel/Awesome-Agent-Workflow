@@ -239,6 +239,12 @@ export class AcpConnectionPool implements AcpConnectionPoolPort {
     return Promise.all(this.connections.map((connection) => connection.whenIdle()));
   }
 
+  /** 任一连接腾出位置（或关闭）时兑现；没有连接时不兑现，由调用方的其他信号唤醒，避免空转。 */
+  whenReleased(): Promise<unknown> {
+    if (!this.connections.length) return new Promise(() => undefined);
+    return Promise.race(this.connections.map((connection) => connection.whenReleased()));
+  }
+
   get runningRequests(): number {
     return this.connections.reduce(
       (sum, connection) => sum + connection.runningRequests,

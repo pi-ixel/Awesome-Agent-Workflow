@@ -29,6 +29,7 @@ import { createHostExitGate } from "./exitGate.ts";
 import { createTerminalHost } from "../process/terminal.ts";
 import { createHostProcessRunner } from "../process/processRunner.ts";
 import { createUpdatesHost } from "../adapters/updates.ts";
+import { createAgentInstallHost } from "../adapters/agentInstall.ts";
 import { createWorkflowEngineHost } from "../adapters/workflowEngine.ts";
 import { createOpsSidecarHost } from "../adapters/opsSidecar.ts";
 import { createInvoke, type NativeInvoke } from "../adapters/invoke.ts";
@@ -423,8 +424,15 @@ export class DesktopHost implements HostService {
       pathExists,
       userDataDir,
       homeDir: homeDir && (() => this.resources.run(homeDir)),
+      listDirNames: (path) =>
+        this.resources.run(() => backend.listDirNames(path)),
       runCommand: (program, args) =>
         this.resources.run(() => backend.runCommand(program, args)),
+      ...(isTauriEnv() && {
+        agentInstalls: createAgentInstallHost((command, args) =>
+          this.resources.run(() => this.invoke(command, args)),
+        ),
+      }),
     };
     this.archives = {
       deleteAgentSession:

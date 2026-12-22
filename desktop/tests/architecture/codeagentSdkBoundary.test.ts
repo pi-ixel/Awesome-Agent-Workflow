@@ -55,7 +55,7 @@ it("启动与用户级存储共用 CodeAgent 目录规则，代理和证书只�
     "codeagent_credit",
     "codeagent_history",
     "codeagent_trace",
-    "codeagent_delete",
+    "session_delete/codeagent",
     "session_metadata",
     "marketplace/credentials",
     "skill_library/mod",

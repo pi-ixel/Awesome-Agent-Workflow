@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { ACP_CONNECTION_POOL_SIZE } from "../../acpConnection/service.ts";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
@@ -6,6 +6,7 @@ import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import {
+  canCancelSwitch,
   stageNames,
   type AgentSwitchProgressController,
   type SwitchProgress,
@@ -81,6 +82,19 @@ function statusOf(progress: SwitchProgress): string {
         : progress.steps.at(-1)
           ? stageNames[progress.steps.at(-1)!.stage]
           : "准备切换";
+}
+
+/** 进度弹窗打开时焦点落在弹窗本身：一回车就取消切换太容易误触。 */
+function FocusDialogOnOpen() {
+  const marker = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    // 等弹窗外壳记下关闭后要还焦点的位置，再把焦点从首个按钮移到弹窗本身。
+    const timer = setTimeout(() =>
+      marker.current?.closest<HTMLElement>('[role="dialog"]')?.focus(),
+    );
+    return () => clearTimeout(timer);
+  }, []);
+  return <span ref={marker} hidden />;
 }
 
 export function AgentSwitchPanel({
@@ -187,6 +201,7 @@ export function AgentSwitchPanel({
       dismissOnBackdrop={false}
       onDismiss={() => {}}
     >
+      <FocusDialogOnOpen />
       <div className="flex max-h-[85vh] flex-col">
         <div className="shrink-0 border-b border-line px-4 py-3">
           <h2 className="text-ui-base font-medium text-ink">
@@ -280,16 +295,18 @@ export function AgentSwitchPanel({
             </div>
           )}
         </div>
-        {progress.status === "running" && currentStep?.stage === "idle" && (
+        {canCancelSwitch(progress) && (
           <div className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3">
-            <p className="mr-auto text-ui-sm text-ink-soft">
-              取消切换后，可回到原会话处理审批。当前回复会继续。
-            </p>
+            {currentStep?.stage === "idle" && (
+              <p className="text-ui-sm text-ink-soft">
+                取消切换后，可回到原会话处理审批。当前回复会继续。
+              </p>
+            )}
             <ActionButton
               tone="secondary"
               type="button"
-              className="shrink-0"
-              onClick={() => controller.cancelWait(progress.id)}
+              className="ml-auto shrink-0"
+              onClick={() => controller.cancel(progress.id)}
             >
               取消切换
             </ActionButton>

@@ -8,6 +8,8 @@
     "allowSyntheticDefaultImports": true,
     "isolatedModules": true,
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/node.tsbuildinfo",
     "strict": true,
     "types": ["node"],
     "allowImportingTsExtensions": true

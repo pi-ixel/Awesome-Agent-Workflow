@@ -52,6 +52,9 @@ export const ACP_METHOD = {
   sessionUpdate: "session/update",
 } as const;
 
+/** session/fork 的 `_meta` 扩展键：副本用完即弃，Agent 支持时不落盘。 */
+export const ACP_EPHEMERAL_META = "aaw/ephemeral";
+
 /** 客户端支持的最新协议版本。 */
 export const ACP_PROTOCOL_VERSION = 1;
 

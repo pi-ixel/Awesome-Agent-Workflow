@@ -14,8 +14,8 @@ export const agentSettings = {
     let switchGuard: AgentSwitchGuard | undefined;
     const progress = createAgentSwitchProgress(
       {
-        switchAgent: (id, onProgress, runtime) =>
-          project.sessions.switchAgent(id, onProgress, runtime),
+        switchAgent: (id, onProgress, runtime, signal) =>
+          project.sessions.switchAgent(id, onProgress, runtime, signal),
       },
       agents,
       () => switchGuard,

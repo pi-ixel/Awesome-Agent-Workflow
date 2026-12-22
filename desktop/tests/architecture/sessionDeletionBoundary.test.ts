@@ -3,6 +3,15 @@ import { join } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
+/** 原生删除模块（各家共用的护栏和每家的删除）去掉测试部分后的源码。 */
+function nativeDeletion(): string {
+  const dir = "src-tauri/src/session_delete";
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".rs"))
+    .map((name) => readFileSync(join(dir, name), "utf8").split("#[cfg(test)]")[0])
+    .join("\n");
+}
+
 it("keeps destructive agent filesystem calls behind the host and agent capability", () => {
   const violations: string[] = [];
   for (const relative of readdirSync("src", {
@@ -51,10 +60,7 @@ it("routes archives through the same session service without spawning the CodeAg
     "src/plugins/project/lifecycle/project.ts",
     "utf8",
   );
-  const native = readFileSync(
-    "src-tauri/src/codeagent_delete.rs",
-    "utf8",
-  ).split("#[cfg(test)]")[0];
+  const native = nativeDeletion();
   expect(ui).toMatch(/\.deleteArchivedSessions\?\.\(confirmBatch\)/);
   expect(ui).not.toMatch(
     /deleteAgentSession|agent_delete_session|deleteSession\(/,
@@ -76,6 +82,5 @@ it("deletes using the selected session directory without enumerating the library
   const deletion = coordinator.split("function deleteArchivedSession")[1]?.split("function closeSessionRuntime")[0];
   expect(deletion).toBeDefined();
   expect(deletion).not.toContain("await openQueue");
-  const native = readFileSync("src-tauri/src/codeagent_delete.rs", "utf8");
-  expect(native).not.toContain("DELETION.lock");
+  expect(nativeDeletion()).not.toContain("DELETION.lock");
 });

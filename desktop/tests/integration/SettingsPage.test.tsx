@@ -167,11 +167,11 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     expect(screen.queryByLabelText("uv 命令")).toBeNull();
     expect(screen.queryByLabelText("aaw 脚本路径")).toBeNull();
     await openTab("Agent");
-    expect(screen.getByLabelText("iCode 路径")).not.toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "编辑 iCode" }),
-    ).toHaveTextContent("");
-    await userEvent.click(screen.getByRole("button", { name: "编辑 iCode" }));
+    await userEvent.click(
+      within(screen.getByLabelText("agent-iCode")).getByRole("button", {
+        name: /^iCode/,
+      }),
+    );
     const input = screen.getByLabelText("iCode 路径");
     await userEvent.type(input, "X:/Program Files/icode.exe");
     expect(agentService.executableConfiguration("chrys")?.value).toBe(

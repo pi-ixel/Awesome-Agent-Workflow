@@ -257,7 +257,7 @@ describe("ApprovalModal 工具预览", () => {
     expect(diff).toHaveTextContent("const a = 2;");
   });
 
-  it("形状不认识的工具回落 key=value 摘要", () => {
+  it("形状不认识的工具逐项列出完整输入", () => {
     seedWith({
       toolCallId: "call-other",
       title: "web_fetch example.com",
@@ -270,8 +270,26 @@ describe("ApprovalModal 工具预览", () => {
     }
     render(<ApprovalModal item={item} />);
     expect(screen.getByText("工具输入")).toBeInTheDocument();
-    expect(screen.getByText(/url=/)).toBeInTheDocument();
+    expect(screen.getByText("url: https://example.com")).toBeInTheDocument();
     expect(screen.queryByText("改动预览")).not.toBeInTheDocument();
+  });
+
+  it("多行文本原样显示，路径不转义；没有工具名时显示工具类型的中文名", () => {
+    seedWith({
+      toolCallId: "call-multiline",
+      title: "运行脚本",
+      kind: "other",
+      rawInput: { path: "C:\\work\\a.txt", script: "第一行\n第二行" },
+    });
+    const item = useApprovalStore.getState().pending[0];
+    if (item === undefined || item.kind !== "permission") {
+      throw new Error("应挂起审批项");
+    }
+    render(<ApprovalModal item={item} />);
+    const input = screen.getByText(/path: /);
+    expect(input.textContent).toBe("path: C:\\work\\a.txt\nscript:\n  第一行\n  第二行");
+    expect(screen.getByText("其他工具")).toBeInTheDocument();
+    expect(screen.queryByText("other")).not.toBeInTheDocument();
   });
 });
 

@@ -250,6 +250,7 @@ export class SessionRuntime {
         models.availableModels,
         models.currentModelId ?? null,
       );
+    current.setSessionConfig(this.session.configOptions ?? []);
     const mode = this.session.modes;
     if (mode && current.approvalMode?.id !== mode.currentModeId)
       current.setSessionMeta({
@@ -431,6 +432,9 @@ export class SessionRuntime {
                 this.session.models?.availableModels ?? [],
                 this.session.models?.currentModelId ?? null,
               );
+            state
+              .getState()
+              .setSessionConfig(this.session.configOptions ?? []);
             if (this.session.modes) {
               const mode = this.session.modes;
               state.getState().setSessionMeta({

@@ -83,8 +83,15 @@ test("Agent 切换进度浮在设置上并阻塞输入，退出后保留 Agent �
     closeSettings!.y + closeSettings!.height / 2,
   );
   await page.keyboard.press("Escape");
+  // 焦点困在进度弹窗里：Tab 只在弹窗内的「取消切换」与弹窗之间移动，到不了背后的设置。
   await page.keyboard.press("Tab");
-  await expect(progress).toBeFocused();
+  await expect(
+    progress.getByRole("button", { name: "取消切换" }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    progress.getByRole("button", { name: "取消切换" }),
+  ).toBeFocused();
   await expect(settings).toBeVisible();
   await expect(progress.getByRole("button", { name: "最小化" })).toHaveCount(0);
 

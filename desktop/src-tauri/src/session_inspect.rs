@@ -4,7 +4,12 @@
 //! - 去掉思考、图片和工具的原始输出，按轮次给出；
 //! - 时间段、轮次区间和关键词可以一起用；都不给时取第 1 轮和最近几轮；
 //! - 篇幅有上限，放不下时说明一共有多少轮符合，调用方缩小范围再读。
-use crate::{session_snapshots::read_snapshot_raw, storage_location::data_dir};
+use crate::{
+    external_sessions::{ExternalRoots, read_external_turns_for_scope},
+    session_snapshots::read_snapshot_raw,
+    storage_location::data_dir,
+};
+use tauri::Manager;
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -101,8 +106,8 @@ pub(crate) struct RawTurn {
     pub user_parts: Vec<String>,
     pub assistant_parts: Vec<String>,
     pub edited_files: BTreeSet<String>,
-    failed_tools: usize,
-    tools: Vec<ToolDigest>,
+    pub(crate) failed_tools: usize,
+    pub(crate) tools: Vec<ToolDigest>,
 }
 
 /// 按码点截断：取够 `max_chars` 即停，不预先拼接或复制整段文本。
@@ -372,7 +377,7 @@ pub(crate) fn parse_turns(raw: &str) -> Vec<RawTurn> {
 
 /// 有的消息没有记下时间：跟前一轮算在一起。开头的留空，只知道发生得更早，
 /// 例如分出会话时从原会话复制来的历史，算进后一轮的时间就成了现在做的事。
-fn fill_spans(turns: &mut [RawTurn]) {
+pub(crate) fn fill_spans(turns: &mut [RawTurn]) {
     let mut last: Option<String> = None;
     for turn in turns {
         match &turn.span {
@@ -477,7 +482,17 @@ fn read_turns(
     (selected.len(), out)
 }
 
+/// 只看 AAW 自己的会话（测试用）。
+#[cfg(test)]
 pub(crate) fn read_in_dir(data: &Path, request: &SessionReadRequest) -> Vec<SessionReading> {
+    read_in_dir_with_external(data, &ExternalRoots::default(), request)
+}
+
+pub(crate) fn read_in_dir_with_external(
+    data: &Path,
+    external: &ExternalRoots,
+    request: &SessionReadRequest,
+) -> Vec<SessionReading> {
     let scopes = &request.scopes[..request.scopes.len().min(MAX_SCOPES)];
     let budget = MAX_TOTAL_CHARS / scopes.len().max(1);
     scopes
@@ -485,11 +500,18 @@ pub(crate) fn read_in_dir(data: &Path, request: &SessionReadRequest) -> Vec<Sess
         .map(|scope| {
             // 单个会话读不出来时只影响它自己。
             let raw = read_snapshot_raw(data, scope).ok().flatten();
-            let turns = raw.as_deref().map(parse_turns).unwrap_or_default();
+            let aaw_turns = raw.as_deref().map(parse_turns).unwrap_or_default();
+            let ext_turns = read_external_turns_for_scope(data, external, scope);
+            let (found, turns) = match (raw.is_some(), ext_turns) {
+                (true, Some(ext)) if ext.len() > aaw_turns.len() => (true, ext),
+                (true, _) => (true, aaw_turns),
+                (false, Some(ext)) => (true, ext),
+                (false, None) => (false, Vec::new()),
+            };
             let (matched_turns, digests) = read_turns(&turns, request, budget);
             SessionReading {
                 scope: scope.clone(),
-                found: raw.is_some(),
+                found,
                 total_turns: turns.len(),
                 matched_turns,
                 turns: digests,
@@ -504,9 +526,17 @@ pub async fn session_record_read(
     request: SessionReadRequest,
 ) -> Result<Vec<SessionReading>, String> {
     let data = data_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || read_in_dir(&data, &request))
-        .await
-        .map_err(|e| e.to_string())
+    let external = app
+        .path()
+        .home_dir()
+        .ok()
+        .map(|home| ExternalRoots::from_home(&home))
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        read_in_dir_with_external(&data, &external, &request)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -97,6 +97,8 @@ describe("Agent configuration", () => {
       agentSettings: {
         chrys: { executablePath: "X:/tools/chrys.exe" },
         codeagent: { executablePath: "", sdkExecutablePath: "" },
+        antigravity: { executablePath: "" },
+        codex: { executablePath: "" },
       },
       approvalMode: "auto-allow",
       language: "en-US",

@@ -392,6 +392,46 @@ describe("openRealWorkspace：会话恢复装配", () => {
     expect(old.store.getState().sendPrompt("stale A")).toBe(false);
   });
 
+  it("切换卡在等待会话打开时可取消，原 Agent 保持可用", async () => {
+    await openRealWorkspace(WORKSPACE, { forceNew: true });
+    const selected = agentService.selectedId;
+    let finishLoad!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finishLoad = resolve;
+    });
+    const load = vi
+      .spyOn(FakeAcpSession.prototype, "loadSession")
+      .mockImplementation(async () => {
+        await loading;
+        return { modes: null, models: null };
+      });
+    fakeSessionControl.listed = [
+      { sessionId: "slow", cwd: WORKSPACE, title: "slow" },
+    ];
+    const opening = openRealWorkspace(WORKSPACE, { sessionId: "slow" });
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    expect(agentService.addCustomAgent("B", "b acp")).toBeNull();
+    agentService.select(selected);
+    const controller = new AbortController();
+    const stages: string[] = [];
+    const switching = switchRuntimeAgent(
+      "custom-b",
+      (event) => {
+        if (event.type === "stage") stages.push(event.stage);
+      },
+      undefined,
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(stages.at(-1)).toBe("openQueue"));
+    controller.abort();
+    await expect(switching).rejects.toThrow("已取消切换");
+    expect(stages).not.toContain("commit");
+    expect(agentService.selectedId).toBe(selected);
+    finishLoad();
+    load.mockRestore();
+    await opening;
+  });
+
   it("切换后重命名只写入 B，清空恢复 B 原生名", async () => {
     fakeSessionControl.listed = [
       { sessionId: "same", cwd: WORKSPACE, title: "A native" },

@@ -54,7 +54,17 @@ Desktop 使用 Tailwind CSS v4 和双主题语义 token。颜色、字号、布�
 
 ## 4. 质量门槛
 
-提交前（CI 落地前靠自觉 + `npm run` 本地）：
+开发中每次改动只跑受影响的部分：
+
+```bash
+npm run check                        # 类型、lint、受影响的测试同时跑
+npm run check -- origin/main         # 相对某个提交的全部改动
+npm run test:visual -- agentRuntime  # 只跑相关的界面用例
+```
+
+受影响的测试按 import 关系查找；直接读源码文件的架构测试不在关系里，每次都跑。lint 用缓存，改了类型而使用处没改时可能漏报，由全量 lint 兜底。
+
+提交前跑一次全量：
 
 ```bash
 npm run typecheck   # tsc --noEmit（主项目 + node 配置）

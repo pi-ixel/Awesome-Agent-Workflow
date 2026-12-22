@@ -12,7 +12,7 @@ interface SessionIdentity {
   readonly recovering?: boolean;
   readonly session: Pick<
     SessionPort,
-    "sessionId" | "models" | "modes" | "prepareDraft"
+    "sessionId" | "models" | "modes" | "configOptions" | "prepareDraft"
   >;
   readonly store: ReturnType<typeof createSessionStore>;
 }
@@ -45,6 +45,7 @@ export function completeSessionIdentity(
     runtime.session.modes?.availableModes ?? [],
     runtime.session.modes?.currentModeId,
   );
+  state.setSessionConfig(runtime.session.configOptions ?? []);
   const scope = `${pathKey(runtime.workspacePath)}#${sessionId}`;
   const target = state.setSessionLogTarget(scope);
   const publish = () => {

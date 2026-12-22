@@ -19,6 +19,7 @@ import type {
   ToolKind,
 } from "../../../contracts/agent/session.ts";
 import type { EditPayload } from "../../agentRuntime/types.ts";
+import type { ThoughtLevel } from "../../agentRuntime/service.ts";
 import type { SessionSummary } from "../sessions/indexTypes.ts";
 import type { SubagentToolPresentation } from "../../agentRuntime/types.ts";
 import type { ToolLocation } from "../../../contracts/agent/toolLocations.ts";
@@ -265,6 +266,8 @@ export interface ConversationValues {
   readonly modelSelectionError: string | null;
   readonly availableModes: readonly SessionMode[];
   readonly pendingModeId: string | null;
+  /** Agent 提供的推理强度（没有则为 null）。 */
+  readonly thoughtLevel: ThoughtLevel | null;
   /** 当前审批模式。 */
   readonly approvalMode: { readonly id: string; readonly name: string } | null;
   /** 是否已绑定下行通道。 */

@@ -65,6 +65,8 @@ export interface PluginForkOptions {
   readonly agentId: string;
   /** 原会话；正在回复时等它这一轮结束再分。 */
   readonly sessionId: string;
+  /** 外部会话的实际工作目录（可选，用于多目录项目归属校验与分支 cwd）。 */
+  readonly cwd?: string;
   readonly title: string;
   /** 等待期间不再需要时返回 false，就不会分出来。 */
   readonly isWanted?: () => boolean;
@@ -78,6 +80,8 @@ export interface SessionCopyQuestion {
   readonly workspacePath: string;
   readonly agentId: string;
   readonly sessionId: string;
+  /** 外部会话的实际工作目录（可选，用于多目录项目归属校验与只读副本 cwd）。 */
+  readonly cwd?: string;
   readonly text: string;
   /** 不再等时停下并关闭副本。 */
   readonly signal: AbortSignal;

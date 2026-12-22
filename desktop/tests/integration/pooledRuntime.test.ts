@@ -712,6 +712,13 @@ it("Service commands address the background owner and never act on the foregroun
   expect(project.conversation.enqueue(owner, "later")).toBe(true);
   expect(background.store.getState().isAgentRunning).toBe(true);
   expect(foreground.store.getState().isAgentRunning).toBe(false);
+  await vi.waitFor(() =>
+    expect(
+      peers
+        .flatMap((peer) => peer.received)
+        .some((wire) => wire.method === "session/prompt"),
+    ).toBe(true),
+  );
   project.conversation.cancel(owner);
   await vi.waitFor(() =>
     expect(
@@ -1010,6 +1017,22 @@ describe("插件从会话分出新会话", () => {
     expect(forks()).toHaveLength(0);
   });
 
+  it("在项目目录以外（如工作树）工作的会话也能分支，分支沿用原目录", async () => {
+    supportFork(undefined, "worktree-child");
+    const source = await openPluginSessionRuntime({
+      workspacePath: "/project",
+      agentId: forkRequest.agentId,
+      cwd: "/project-worktree",
+    });
+    expect(
+      await forkPluginSession({
+        ...forkRequest,
+        sessionId: source.sessionId!,
+      }),
+    ).toMatchObject({ sessionId: "worktree-child" });
+    expect(forks()[0]?.params).toMatchObject({ cwd: "/project-worktree" });
+  });
+
   it("已经分出、没能载入时仍返回新会话，不会再分一次", async () => {
     // 前面的用例已把 child 登记到本项目，这里换一个新会话。
     supportFork(() => {
@@ -1058,7 +1081,7 @@ describe("插件从会话分出新会话", () => {
         .filter((wire) => wire.params?.sessionId === id)
         .map((wire) => wire.method);
 
-    it("取最后说的作为回答，答完关闭，不留下会话", async () => {
+    it("取最后说的作为回答，答完关闭，副本不落盘也不留下会话", async () => {
       let wasSeenRunning = true;
       onPrompt((peer) => {
         wasSeenRunning = Object.values(
@@ -1080,6 +1103,8 @@ describe("插件从会话分出新会话", () => {
       expect(copies).toEqual(["child"]);
       expect(methods("child")).toContain("session/close");
       expect(methods("source")).not.toContain("session/prompt");
+      // 副本用完即弃：请 Agent 不要落盘。
+      expect(forks()[0]?.params).toMatchObject({ _meta: { "aaw/ephemeral": true } });
       // 不算未读，也不算项目里有会话在跑。
       const { entries, unreadReplies } = projectIndexes.activity.getState();
       expect(

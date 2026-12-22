@@ -21,7 +21,9 @@ Desktop 通过 `acpRuntime/sessions/connections.ts` 唯一一次建池，`acpCon
 
 会话菜单的手动刷新在当前已握手的 ACP 连接上打开独立的后台通道，以会话工作目录调用 `session/new`。模型列表来自当前 Agent 进程，返回后立即更新菜单，随后关闭临时会话，探测记录从 AAW 会话目录隐藏。并发不足时探测遵循现有请求调度。探测超时或关闭失败只回收临时通道。下一条普通消息发出前，项目会话把用户选择的模型交给当前 Agent 确认。
 
-默认预热两条物理连接，全局上限仍是四条。新会话遇到同配置连接均无法立即接收请求，或不同配置需要独立连接时，按需申请额外额度。已绑定的会话继续在原连接上调度。额外连接在无租约、无排队和运行请求的状态下连续空闲 60 秒后回收。
+默认预热两条物理连接，全局上限仍是四条。新会话遇到同配置连接均无法立即接收请求，或不同配置需要独立连接时，按需申请额外额度。已绑定的会话继续在原连接上调度。额外连接在无租约、无排队和运行请求的状态下连续空闲 60 秒后回收。四条都已占用且同配置连接都在忙时，新会话等任一连接腾出位置再分配，不排到某一轮长回复之后；指定进程版本的调用方仍按原方式排队。
+
+协议层按行读取进程输出，不是 JSON 的行记警告后跳过，行首 BOM 去掉后再解析，Agent 无需为此包装通道。适配器用 `createTransport` 包装进程通道时，包装后的通道登记来源进程，额度按同一物理进程只计一次。包装过程出错或放弃时，已启动的进程当场回收。[来源登记](../../src/plugins/acpConnection/lifecycle/transportLineage.ts)
 
 同 Agent、同启动参数、环境变量、握手身份及并发配置的会话复用同一配置分区，远端会话和方言实例仍然独立。不同配置需要新槽时优先回收无租约的槽；全部占用时等待归还，不能增加第五个进程。临时模型读取使用同一准入入口，同项目及配置的并发读取合并为一次。
 
@@ -31,7 +33,7 @@ Desktop 通过 `acpRuntime/sessions/connections.ts` 唯一一次建池，`acpCon
 
 ## 方言怎么加载
 
-1. **开发时注册。** 每个内置 Agent 有一份适配器，描述它的 ID、启动命令和可选的方言创建函数 `createDialect`。ICode 的适配器以 `chrys` 为 ID，随应用编译，并登记在[内置注册表](../../src/plugins/agents/registry/builtins.ts)。
+1. **开发时注册。** 每个内置 Agent 有一份适配器，描述它的 ID、启动命令、可选的方言创建函数 `createDialect` 和可选的通道构造函数 `createTransport`。内置适配器随应用编译，登记在[内置注册表](../../src/plugins/agents/registry/builtins.ts)：ICode（ID `chrys`）、CodeAgent、Antigravity（`agy acp`，标准 ACP 直连）、Codex（`codex app-server`，通道把 Codex 原生协议桥接成标准 ACP）。[Antigravity](../../src/plugins/agents/enhancements/antigravity/README.md) · [Codex](../../src/plugins/agents/enhancements/codex/README.md)
 2. **连接时按选择查找。** 用户在设置里选好 Agent，AAW 建立连接时用所选 ID 查找对应适配器。选内置 ICode 会找到上述注册项；选本机发现的 OpenCode 或自定义命令，则得到只描述如何启动进程的通用适配器。即使自定义命令填写了 `icode acp`，启用的仍是自定义配置。[查找逻辑](../../src/plugins/agents/registry/registry.ts)
 3. **为会话创建方言实例。** 运行时通过 `AgentsService` 获取适配器与启动描述，创建 ACP 会话时调用 `adapter.createDialect?.(...)`。适配器提供这个函数时，该会话获得独立方言实例。双方通过 `initialize` 握手确认图片、历史加载等标准能力。[Agent 服务](../../src/plugins/agents/service.ts) · [连接装配](../../src/plugins/acpRuntime/sessions/connections.ts)
 
@@ -47,6 +49,6 @@ Desktop 通过 `acpRuntime/sessions/connections.ts` 唯一一次建池，`acpCon
 
 ## 下一个 Agent 怎么接
 
-1. **先跑标准连接。** 在设置中添加它的 ACP 启动命令，验证对话和所需的标准能力。如果这些能力已经够用，到这里就完成接入。
+1. **先跑标准连接。** 在设置中添加它的 ACP 启动命令，验证对话和所需的标准能力。如果这些能力已经够用，到这里就完成接入。Agent 不说 ACP 时，在适配器的 `createTransport` 里把它的原生协议桥接成标准 ACP 通道，上层照常使用，Codex 即此方式。
 2. **有专有能力时再写方言。** 取一条真实协议样本，在 `src/plugins/agents/enhancements/<厂商>/` 中实现翻译。私有通知用 `translateNotification`，需要答复的私有请求用 `serverRequestHandlers`，给标准事件补字段用 `enhanceEvent`。只认领本厂商定义的内容。[接口定义](../../src/plugins/agents/types.ts)
 3. **注册并做对照验证。** 为新 Agent 分配稳定 ID，在其适配器中提供 `createDialect`，加入内置注册表。分别以新适配器和通用自定义配置运行同一份样本：两边都应能完成标准对话，只有选中新适配器时才出现专有增强。[隔离测试](../../tests/plugins/agents/dialectWireIsolation.test.ts) · [能力覆盖矩阵](../../../docs/acp-coverage-matrix.md)

@@ -43,6 +43,7 @@ export const emptySession: ConversationValues = {
   modelSelectionError: null,
   availableModes: [],
   pendingModeId: null,
+  thoughtLevel: null,
   approvalMode: null,
   isBound: false,
   sessions: [],

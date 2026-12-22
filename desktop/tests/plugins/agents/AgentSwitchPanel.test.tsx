@@ -28,11 +28,17 @@ function fixture() {
     id: string;
     report?: AgentSwitchProgressListener;
     pending: ReturnType<typeof deferred>;
+    signal?: AbortSignal;
   }[] = [];
   const sessions = {
-    switchAgent: (id: string, report?: AgentSwitchProgressListener) => {
+    switchAgent: (
+      id: string,
+      report?: AgentSwitchProgressListener,
+      _runtime?: unknown,
+      signal?: AbortSignal,
+    ) => {
       const pending = deferred();
-      calls.push({ id, report, pending });
+      calls.push({ id, report, pending, signal });
       return pending.promise;
     },
   };
@@ -68,12 +74,18 @@ describe("Agent 切换进度", () => {
       switching = controller.start("new").catch(() => {});
     });
     const progress = screen.getByRole("dialog", { name: "Agent 切换进度" });
-    expect(progress).toHaveFocus();
+    expect(
+      within(progress).getByRole("button", { name: "取消切换" }),
+    ).toHaveFocus();
     fireEvent.keyDown(progress, { key: "Escape" });
     fireEvent.click(progress.parentElement!);
     expect(progress).toBeVisible();
     expect(closeSettings).not.toHaveBeenCalled();
-    expect(within(progress).queryByRole("button")).not.toBeInTheDocument();
+    expect(
+      within(progress)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["取消切换"]);
     await act(async () => {
       calls[0]!.pending.reject(new Error("连接失败"));
       await switching;
@@ -106,6 +118,37 @@ describe("Agent 切换进度", () => {
       calls[0]!.pending.resolve();
       await switching;
     });
+  });
+
+  it("提交前任一步骤都可取消，取消后关闭进度；提交后不再提供取消", async () => {
+    const { controller, calls } = fixture();
+    render(<AgentSwitchPanel controller={controller} />);
+    let switching!: Promise<void>;
+    act(() => {
+      switching = controller.start("new");
+      calls[0]!.report?.({ type: "stage", stage: "target" });
+      calls[0]!.report?.({ type: "stage", stage: "commit" });
+    });
+    expect(
+      screen.queryByRole("button", { name: "取消切换" }),
+    ).not.toBeInTheDocument();
+    await act(async () => {
+      calls[0]!.pending.resolve();
+      await switching;
+    });
+    act(() => {
+      switching = controller.start("other");
+      calls[1]!.report?.({ type: "stage", stage: "openQueue" });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "取消切换" }));
+    expect(calls[1]!.signal?.aborted).toBe(true);
+    await act(async () => {
+      calls[1]!.pending.reject(new Error("已取消切换"));
+      await switching;
+    });
+    expect(
+      screen.queryByRole("dialog", { name: "Agent 切换进度" }),
+    ).not.toBeInTheDocument();
   });
 
   it("显示并行连接进度、慢步骤提示，成功后等一秒关闭", async () => {

@@ -107,6 +107,10 @@ export class AcpConnection implements AcpConnectionPort {
     return this.scheduler.whenIdle();
   }
 
+  whenReleased(): Promise<void> {
+    return this.scheduler.whenReleased();
+  }
+
   get runningRequests(): number {
     return this.scheduler.runningRequests;
   }

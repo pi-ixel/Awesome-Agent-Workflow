@@ -11,7 +11,7 @@ export const switchCoverage = {
   "plugins/supervisor/ui/SchedulesView.tsx": [["启用 写日报"]],
   "plugins/browser/ui/settings.tsx": [["重启后恢复标签"], ["Agent 浏览器控制"]],
   "plugins/project/ui/settings.tsx": [["在消息流中显示任务步骤"], ["问答自动应答"], ["自动归档闲置会话"]],
-  "plugins/agents/ui/AgentsSettings.tsx": [["支持自定义回答"]],
+  "plugins/agents/ui/CustomAgentForm.tsx": [["支持自定义回答"]],
   "plugins/tools/ui/ToolManagement.tsx": [["排序键名"]],
   "plugins/skills/ui/SkillCards.tsx": [["发布准备和回滚预案的完整审查"]],
   "plugins/mcp/ui/McpView.tsx": [["AAW 内置浏览器 启用"], ["发布服务 启用"], ["发布服务 详情开关"]],

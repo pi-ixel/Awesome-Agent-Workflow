@@ -36,7 +36,7 @@ declare module "cordis" {
 }
 export { RuntimeDispatchError } from "./core/errors.ts";
 export type * from "./core/extensions.ts";
-export { configModels, configModes } from "./core/configOptions.ts";
+export { configModels, configModes, configThoughtLevel, type ThoughtLevel } from "./core/configOptions.ts";
 export * from "./core/elicitation.ts";
 export {
   SessionClosedError,

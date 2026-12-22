@@ -39,18 +39,43 @@
   },
   "plugins/agents/ui/AgentSwitchPanel.tsx": {
     "definitions": {
-      "提示与确认": ["AgentSwitchPanel"]
+      "提示与确认": ["AgentSwitchPanel", "FocusDialogOnOpen"]
+    },
+    "targets": []
+  },
+  "plugins/agents/ui/AgentDetail.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "AccountRow",
+        "AgentDetail",
+        "DetailHeader",
+        "DiagnosticsRow",
+        "PathRow",
+        "ProgramRow"
+      ],
+      "图标与内容标识": ["AgentIcon", "MonoLine"],
+      "命令按钮": ["RowAction"],
+      "提示与确认": ["ErrorLine"],
+      "状态与统计": ["InstallProgress"]
     },
     "targets": []
   },
   "plugins/agents/ui/AgentsSettings.tsx": {
     "definitions": {
-      "布局与操纵": [
-        "AgentListCard",
-        "AgentsSettingsSection",
-        "ProtocolReportCard"
-      ],
-      "状态与统计": ["ProbeSummaryBadge"]
+      "布局与操纵": ["AgentsSettingsSection"],
+      "导航与列表": ["AgentListItem"]
+    },
+    "targets": []
+  },
+  "plugins/agents/ui/CustomAgentForm.tsx": {
+    "definitions": {
+      "布局与操纵": ["CustomAgentForm"]
+    },
+    "targets": []
+  },
+  "plugins/agents/ui/ProtocolReportDialog.tsx": {
+    "definitions": {
+      "提示与确认": ["ProtocolReportDialog"]
     },
     "targets": []
   },
@@ -674,6 +699,7 @@
     "definitions": {
       "状态与统计": ["ContextRing", "InputStatusRight"],
       "图标与内容标识": ["ModelIcon", "ModelTag"],
+      "选择控件": ["ThoughtLevelPicker"],
       "导航与列表": ["TurnStatusRow"]
     },
     "targets": []
@@ -2233,6 +2259,12 @@
     },
     "targets": []
   },
+  "shared/ui/BrandIcon.tsx": {
+    "definitions": {
+      "图标与内容标识": ["BrandIcon"]
+    },
+    "targets": []
+  },
   "shared/ui/BranchSelect.tsx": {"definitions":{"选择控件":["BranchSelect","BranchSelect/icon"]},"targets":[]},
   "shared/ui/ContextMenu.tsx": {
     "definitions": {
@@ -2621,6 +2653,7 @@
         "KanbanIcon",
         "FunnelIcon",
         "ListFilterIcon",
+        "LogInIcon",
         "LogOutIcon",
         "Maximize2Icon",
         "MaximizeIcon",
