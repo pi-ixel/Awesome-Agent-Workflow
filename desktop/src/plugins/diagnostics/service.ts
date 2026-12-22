@@ -18,7 +18,7 @@ export interface DiagnosticsService {
   readonly recordAcpRaw: AcpRawWriter;
   readonly reader: DiagnosticsReader;
   registerStorage(category: StorageCategory): () => void;
-  open(): void;
+  open(onFailure?: (reason:string) => void): void;
   startupTheme(): "dark" | "warm";
 }
 

@@ -8,6 +8,7 @@ export const inject = ["diagnostics", "workbench"];
 
 export function apply(ctx: Context, options?: { pickStorageDirectory: () => Promise<string | null> }): void {
   const { diagnostics, workbench } = ctx;
+  const openDiagnostics = () => diagnostics.open((details) => workbench.showToast({message:"无法打开诊断",details,variant:"danger",dedupeKey:"diagnostics-open"}));
   const storage = createStorageSettings(
     diagnostics.reader,
     () => workbench.navigation.getState().openSettingsTab("storage"),
@@ -15,7 +16,7 @@ export function apply(ctx: Context, options?: { pickStorageDirectory: () => Prom
   );
   const anomalyMonitor = createResourceAnomalyMonitor(
     diagnostics.reader,
-    () => diagnostics.open(),
+    openDiagnostics,
   );
   ctx.effect(() => anomalyMonitor.start(), "diagnostics:resource-anomaly-monitor");
   ctx.effect(() => workbench.register("rightHeaderIndicators", {
@@ -35,7 +36,7 @@ export function apply(ctx: Context, options?: { pickStorageDirectory: () => Prom
       id: "diagnostics",
       label: "打开诊断",
       Icon: StethoscopeIcon,
-      run: () => diagnostics.open(),
+      run: openDiagnostics,
     }),
   );
 }

@@ -1,5 +1,5 @@
 /**
- * toast store：入队 / 业务键去重替换 / 手动 dismiss / 栈上限 5。
+ * toast store：入队 / 业务键去重替换 / 手动 dismiss / 栈上限 3。
  */
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -38,11 +38,34 @@ describe("toastStore", () => {
     expect(store.view.getState().items.map((i) => i.message)).toEqual(["b"]);
   });
 
-  it("栈上限 5：新条目顶掉最旧的", () => {
+  it("栈上限 3：新条目顶掉最旧的", () => {
     for (let i = 0; i < 7; i++) {
       store.push({ message: `t${i}` });
     }
     const messages = store.view.getState().items.map((item) => item.message);
-    expect(messages).toEqual(["t2", "t3", "t4", "t5", "t6"]);
+    expect(messages).toEqual(["t4", "t5", "t6"]);
+  });
+});
+
+it("按严重程度计时，同一故障累计次数，不合并不同原因", () => {
+  const { push, view } = store;
+  push({ variant: "warn", message: "断开" });
+  push({ variant: "danger", message: "失败", details: "A" });
+  push({ variant: "danger", message: "失败", details: "A" });
+  push({ variant: "danger", message: "失败", details: "B" });
+  expect(view.getState().items.map((i) => [i.durationMs, i.count])).toEqual([
+    [5000, 1],
+    [8000, 2],
+    [8000, 1],
+  ]);
+});
+it("同业务键进度完成时重置计数，长错误保留完整详情", () => {
+  store.push({ message: "安装中", durationMs: 0, dedupeKey: "install" });
+  const message = "错误细节".repeat(100);
+  store.push({ variant: "danger", message, dedupeKey: "install" });
+  expect(store.view.getState().items[0]).toMatchObject({
+    count: 1,
+    details: message,
+    durationMs: 8000,
   });
 });

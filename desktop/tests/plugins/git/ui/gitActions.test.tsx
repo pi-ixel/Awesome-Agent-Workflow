@@ -313,10 +313,7 @@ it("冲突读取失败可以留在窗口中重试，不提交旧内容", async (
     "value",
     "final",
   );
-  expect(notify).toHaveBeenCalledWith(
-    expect.stringContaining("文件正在使用"),
-    true,
-  );
+  expect(notify).not.toHaveBeenCalled();
 });
 
 it("新增远程先保存仓库地址，再单独设置推送目标",async()=>{
@@ -712,7 +709,7 @@ it("提交中取消在安全点停止，不进入推送也不回滚提交",async
  expect(execute.mock.calls.map(([a])=>a.kind)).toEqual(["preview","commit"])
 })
 
-it("获取错误详情可从通知重试，已关闭面板的旧通知不会发起请求",async()=>{
+it("获取失败只在弹窗内提供重试，关闭后不保留旧操作",async()=>{
  const notify=vi.fn()
  const execute=setup(undefined,false,notify)
  execute.mockResolvedValueOnce({text:"origin\nbackup",head:"",token:"",remoteOid:""})
@@ -721,14 +718,13 @@ it("获取错误详情可从通知重试，已关闭面板的旧通知不会发�
  execute.mockRejectedValueOnce(new Error("network failed"))
  fireEvent.click(screen.getByText("获取远程更新"))
  await screen.findByText("重试获取")
- const action=notify.mock.calls[0]![2] as {label:string;run:()=>void}
- expect(action?.label).toBe("重试获取")
+ expect(notify).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole("button",{name:"关闭"}))
- action.run()
+ expect(screen.queryByText("重试获取")).toBeNull()
  expect(execute.mock.calls.filter(([a])=>a.kind==="fetch")).toHaveLength(1)
 })
 
-it("同一错误出现两次时，旧错误详情的重试不能触发新请求",async()=>{
+it("重复获取失败仍只有一个重试入口",async()=>{
  const notify=vi.fn()
  const execute=setup(undefined,false,notify)
  execute.mockResolvedValueOnce({text:"origin\nbackup",head:"",token:"",remoteOid:""})
@@ -739,8 +735,8 @@ it("同一错误出现两次时，旧错误详情的重试不能触发新请求"
  fireEvent.click(screen.getByText("获取远程更新"))
  await screen.findByText("重试获取")
  }
- const retry=notify.mock.calls[0]![2] as {run:()=>void}
- retry.run()
+ expect(notify).not.toHaveBeenCalled()
+ expect(screen.getAllByText("重试获取")).toHaveLength(1)
  expect(execute.mock.calls.filter(([a])=>a.kind==="fetch")).toHaveLength(2)
 })
 
@@ -959,3 +955,20 @@ it("返回修改推送目标时必须再次预览",async()=>{
  expect(execute.mock.calls.map(([a])=>a.kind)).toEqual(["remotes","previewPush","previewPush"])
  expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({branch:"new-topic"})
 })
+
+it("获取进行中切走页签，后台失败只发送一次全局反馈", async () => {
+  const notify = vi.fn();
+  let reject!: (error: Error) => void;
+  const execute = vi.fn().mockResolvedValueOnce({text:"origin", head:"",token:"",remoteOid:""})
+    .mockImplementationOnce(() => new Promise((_, fail) => {reject=fail;}));
+  const query = {execute, getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}};
+  const panel=(visible:boolean)=><GitActions visible={visible} notify={notify} project="D:/repo" busy={()=>false} data={{repoRoot:"D:/repo",branch:"main",watchPaths:[],changes:[]}} query={query}/>;
+  const view=render(panel(true));
+  fireEvent.click(screen.getByText("获取"));
+  fireEvent.click(await screen.findByText("获取远程更新"));
+  await waitFor(()=>expect(execute).toHaveBeenCalledTimes(2));
+  view.rerender(panel(false));
+  reject(new Error("network failed"));
+  await waitFor(()=>expect(notify).toHaveBeenCalledWith(expect.stringContaining("network failed"),true));
+  expect(notify).toHaveBeenCalledTimes(1);
+});

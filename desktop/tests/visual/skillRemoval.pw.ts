@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 for (const theme of ["暖白", "暗夜"]) {
-  test(`${theme} 下删除技能保留确认，结果只在右下角 Toast 展示`, async ({
+  test(`${theme} 下删除技能保留确认，结果只在顶部居中 Toast 展示`, async ({
     page,
     context,
   }) => {
@@ -25,8 +25,9 @@ for (const theme of ["暖白", "暗夜"]) {
     const host = skills.locator("[data-toast-host]");
     await expect(host).toContainText(`${title} · 已永久删除`);
     await expect(host).toHaveCSS("position", "fixed");
-    await expect(host).toHaveCSS("right", "20px");
-    await expect(host).toHaveCSS("bottom", "20px");
+    await expect(host).toHaveCSS("top", "60px");
+    const bounds = (await host.boundingBox())!;
+    expect(bounds.x + bounds.width / 2).toBeCloseTo(600,0);
     await expect(
       skills.getByText(`${title} · 已永久删除`, { exact: true }),
     ).toHaveCount(1);

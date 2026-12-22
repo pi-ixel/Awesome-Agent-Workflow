@@ -1,3 +1,4 @@
+import { Callout } from "../../../shared/ui/Callout.tsx";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   MarketplaceDetail,
@@ -390,12 +391,10 @@ export function MarketPage({
         </span>
       )}
       {error && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded-control bg-warn-bg p-3 text-ui-sm text-warn-ink"
-        >
-          <span>{error.message}</span>
-          {(recover || !selected) && (
+        <Callout tone="warn"
+          title={error.message.length > 72 ? "企业市场请求失败" : error.message}
+          details={error.message.length > 72 ? error.message : undefined}
+          actions={(recover || !selected) && (
             <ActionButton
               tone="secondary"
               size="compact"
@@ -406,7 +405,7 @@ export function MarketPage({
                 : "重试"}
             </ActionButton>
           )}
-        </div>
+        />
       )}
     </div>
   );

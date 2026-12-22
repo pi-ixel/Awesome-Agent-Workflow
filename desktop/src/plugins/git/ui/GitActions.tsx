@@ -1,3 +1,4 @@
+import { Callout } from "../../../shared/ui/Callout.tsx";
 import {GitOutput} from "./GitOutput.tsx";
 import {reviewModel} from "../review/review.ts";
 import {GitReviewDiff} from "./GitReviewDiff.tsx";
@@ -26,6 +27,7 @@ import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import {
   useEffectEvent,
+  useLayoutEffect,
   useCallback,
   useEffect,
   useState,
@@ -295,9 +297,6 @@ export function GitActions({
   const [retryFetch, setRetryFetch] =
     useState<Extract<GitAction, { kind: "fetch" }>>();
   const generation = useRef(0);
-  const retryButton = useRef<HTMLButtonElement>(null);
-  const authButton = useRef<HTMLButtonElement>(null);
-  const conflictButton = useRef<HTMLButtonElement>(null);
   const [error, fail] = useState("");
   const [info, show] = useState("");
   const [comparison, setComparison] = useState<{ files: FileStat[] | undefined }>();
@@ -390,13 +389,12 @@ export function GitActions({
           const reason = describeUnknownError(e);
           edit(undefined);
           fail(reason);
-          notify?.(reason, true);
         }
       });
     return () => {
       live = false;
     };
-  }, [op, file, query, attempt, notify]);
+  }, [op, file, query, attempt]);
   const draftId = JSON.stringify([project,data.repoRoot,data.branch,data.operation,file,merge?.token]);
   const [target, setTarget] = useState("");
   const [mode, setMode] = useState<"mixed" | "soft" | "hard">("mixed");
@@ -423,6 +421,8 @@ export function GitActions({
 
   const [prune,setPrune]=useState(false)
   const [confirm, setConfirm] = useState<GitAction>();
+  const shown = useRef(visible);
+  useLayoutEffect(() => { shown.current = visible; }, [visible]);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -745,34 +745,12 @@ export function GitActions({
       start(nextPush ? "push" : undefined);
     } catch (e) {
       const reason = describeUnknownError(e);
-      if(!alive.current){notify?.(reason,true);return}
+      if (!alive.current || !shown.current || requestId !== generation.current) {
+        notify?.(reason, true);
+        return;
+      }
       fail(reason);
       const retryable = action.kind === "fetch" && !reason.includes("结果未知");
-      const recovery =
-        conflicts.length && op !== "conflicts"
-          ? { label: "前往解决冲突", button: conflictButton }
-          : !limited &&
-              op !== "remote" &&
-              /authentication|permission denied|publickey|credential|认证|凭据/i.test(
-                reason,
-              )
-            ? { label: "检查远程配置", button: authButton }
-            : retryable
-              ? { label: "重试获取", button: retryButton }
-              : undefined;
-      notify?.(
-        reason,
-        true,
-        recovery
-          ? {
-              label: recovery.label,
-              run: () => {
-                if (requestId === generation.current)
-                  recovery.button.current?.click();
-              },
-            }
-          : undefined,
-      );
       if (retryable) setRetryFetch(action);
       setBlocked(
         action.kind === "switch" &&
@@ -1665,7 +1643,6 @@ export function GitActions({
               size="compact"
               tone="secondary"
               disabled={pending}
-              ref={retryButton}
               onClick={() => void run(retryFetch)}
             >
               重试获取
@@ -1681,7 +1658,6 @@ export function GitActions({
               {!limited && op !== "remote" && (
                 <ActionButton
                   size="compact"
-                  ref={authButton}
                   tone="secondary"
                   onClick={() => start("remote")}
                 >
@@ -1693,7 +1669,6 @@ export function GitActions({
           {!!conflicts.length && op !== "conflicts" && (
             <ActionButton
               size="compact"
-              ref={conflictButton}
               tone="secondary"
               onClick={() => start("conflicts")}
             >
@@ -1705,12 +1680,8 @@ export function GitActions({
       {op === "branch" && comparison && <BranchComparison files={comparison.files} />}
       {op !== "remote" && info && <GitOutput query={query} text={info??""}/>}
       {op !== "remote" && op !== "stash" && error && (
-        <p
-          className="whitespace-pre-wrap break-all text-danger-ink"
-          role="alert"
-        >
-          {error}
-        </p>
+        <Callout tone="danger" title={error.length > 72 || error.includes("\n") ? "Git 操作失败" : error}
+          details={error.length > 72 || error.includes("\n") ? error : undefined} />
       )}
     </div>
   );

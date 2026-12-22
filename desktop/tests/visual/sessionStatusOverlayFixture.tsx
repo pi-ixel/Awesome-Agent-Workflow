@@ -1,3 +1,4 @@
+import { ToastHost } from "../../src/plugins/workbench/ui/ToastHost.tsx";
 import { createRoot } from "react-dom/client";
 import { PresentationEditor } from "../../src/plugins/office/ui/PresentationEditor.tsx";
 import type { PresentationHost } from "../../src/plugins/host/service.ts";
@@ -663,6 +664,7 @@ export function RightPanelFixture() {
   const workspace = (
     <div className="flex h-full flex-col">
       <ContextBar />
+      <ToastHost />
       {params.has("activity-rail-icons") && <ActivityRailSettingsFixture />}
       {isPeekPanel && (
         <div className="px-3 py-2">

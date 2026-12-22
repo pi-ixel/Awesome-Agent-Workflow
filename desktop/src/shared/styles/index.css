@@ -1241,7 +1241,7 @@ body::before {
  * - .press：主操作钮的按压反馈（缩小 3% 即回弹）；
  * - .lift：chips / 卡片的悬停浮起（上移 1px + 海拔阴影）；
  * - .chip-in / .toast-in / .modal-in：入场节奏（空态 chips 逐个错峰、
- *   toast 右滑入、模态缩放落定）。
+ *   toast 顶部滑入、模态缩放落定）。
  */
 .press {
   transition: transform 80ms ease;
@@ -1273,14 +1273,31 @@ body::before {
   animation: chip-in 220ms ease-out backwards;
 }
 
+/* 归档有独立的撤销窗口；全局提示出现时保留操作空间。 */
+body:has([data-toast-host]) .archive-notice {
+  top: auto;
+  bottom: 1rem;
+}
+[data-feedback-tone] > div {
+  border-color: color-mix(in srgb, var(--feedback-tint, var(--color-ink)) 23%, var(--color-base));
+  padding: 12px 14px;
+  background-color: color-mix(in srgb, var(--feedback-tint, transparent) 6%, var(--color-base));
+}
+[data-feedback-tone="danger"] { --feedback-tint: var(--color-danger-ink); }
+[data-feedback-tone="warn"] { --feedback-tint: var(--color-warn-ink); }
+[data-feedback-tone="ok"] { --feedback-tint: var(--color-ok-ink); }
+html.theme-glass [data-feedback-tone] > div {
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--feedback-tint, transparent) 8%, var(--color-base)) 88%, transparent);
+  backdrop-filter: blur(22px);
+}
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateX(10px);
+    transform: translateY(-10px);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: translateY(0);
   }
 }
 .toast-in {

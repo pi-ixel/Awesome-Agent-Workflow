@@ -40,6 +40,28 @@ const taskProgress = taskProgressSummary(samplePlan.entries)!;
 
 export function StatusFixture() {
   const [completed, setCompleted] = useState(false);
+  if (new URLSearchParams(location.search).has("notices")) {
+    const connect = () => workbench.showToast({
+      variant: "danger", message: "Agent 连接超时", summary: "请检查网络和代理设置后重试。",
+      details: "CodeAgent · ACP initialize timed out after 30000 ms\n" + "Connection refused: 127.0.0.1:3000\n".repeat(10),
+      dedupeKey: "connect", action: {label:"打开设置",run:()=>setCompleted(true)}
+    });
+    return <Wrapper>
+      <section className="fixed inset-0 z-10 flex flex-col bg-base text-ink">
+        <header className="flex h-12 items-center gap-4 border-b border-line px-4 font-semibold">AAW / Awesome-Agent-Workflow</header>
+        <div className="m-auto flex flex-wrap gap-2 p-4">
+          <ActionButton tone="secondary" onClick={connect}>模拟连接超时</ActionButton>
+          <ActionButton tone="secondary" onClick={()=>{
+            connect();connect();
+            workbench.showToast({variant:"warn",message:"远程分支列表未更新",summary:"当前显示上次获取的分支。"});
+            workbench.showToast({variant:"ok",message:"已复制文件路径"});
+          }}>连续通知</ActionButton>
+          {completed && "已打开设置"}
+        </div>
+        <ToastHost/>
+      </section>
+    </Wrapper>
+  }
   return (
     <Wrapper>
       <section

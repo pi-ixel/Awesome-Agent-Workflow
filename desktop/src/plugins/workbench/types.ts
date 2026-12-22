@@ -1,3 +1,4 @@
+import type { WorkbenchService } from "./service.ts";
 import type { PanelTab, RightPanelState, WorkbenchUiState } from "./layout/types.ts";
 import type { ComponentType, ReactNode } from "react";
 import type { ContextMenuEntry } from "../../shared/ui/ContextMenu.tsx";
@@ -185,7 +186,7 @@ export interface WorkbenchContributions {
   headers: {
     id: string;
     View: ComponentType<{ readonly project: string }>;
-    Banner?: ComponentType<{ readonly project: string }>;
+    Banner?: ComponentType<HeaderBannerProps>;
   };
   collapsedHeaderActions: { id: string; View: ComponentType<ProjectViewProps> };
   exitDetails: { id: string; View: ComponentType };
@@ -279,3 +280,8 @@ export type WorkbenchSnapshot = {
 };
 
 export type { PageActivation, PanelTab, ProjectPanel, RightPanelState, WorkbenchUiState } from "./layout/types.ts";
+
+export interface HeaderBannerProps {
+  readonly project: string;
+  readonly feedback?: Pick<WorkbenchService, "showToast" | "toasts" | "dismissToast">;
+}

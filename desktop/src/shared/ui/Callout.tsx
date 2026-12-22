@@ -1,3 +1,4 @@
+import { CopyButton } from "./CopyButton.tsx";
 import { IconButton } from "./IconButton.tsx";
 /**
  * 提示条：错误、警告、需要用户处理的事、普通说明，全站一种写法。
@@ -100,6 +101,7 @@ export function Callout({
     children !== undefined && children !== null && children !== false;
   const hasDetails =
     details !== undefined && details !== null && details !== false;
+  const inlineActions = floating && (hasBody || hasDetails);
   const compact = !hasBody && !hasDetails;
   // 操作文字使用标题行高，额外留出描边按钮的上下边框。
   const rowHeight = actions
@@ -127,20 +129,39 @@ export function Callout({
           <div
             className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${compact ? "min-h-(--callout-row) pt-[calc((var(--callout-row)-1lh)/2)]" : ""}`}
           >
-            <div className={compact && actions ? "ui-control-label font-medium" : "font-medium"}>
+            <div
+              className={
+                compact && actions
+                  ? "ui-control-label font-medium"
+                  : "font-medium"
+              }
+            >
               {title}
             </div>
             {hasBody && <div className="mt-0.5 text-ink-soft">{children}</div>}
-            {hasDetails && (
-              <Disclosure summary="详情" className="mt-1 text-ink-mute">
-                <div className="max-h-24 overflow-y-auto font-mono text-ui-xs whitespace-pre-wrap">
-                  {details}
-                </div>
-              </Disclosure>
+            {(hasDetails || (inlineActions && actions)) && (
+              <div className="mt-1 flow-root">
+                {inlineActions && actions && (
+                  <div className="float-left mr-2">{actions}</div>
+                )}
+                {hasDetails && (
+                  <Disclosure
+                    summary={floating ? "查看详情" : "详情"}
+                    className={`min-w-0 text-ink-mute [&>div]:clear-both ${inlineActions && actions ? "[&>summary]:min-h-7" : ""}`}
+                  >
+                    <div className="max-h-24 overflow-y-auto font-mono text-ui-xs whitespace-pre-wrap">
+                      {details}
+                    </div>
+                    {typeof details === "string" && (
+                      <CopyButton getText={() => details} label="复制详情" />
+                    )}
+                  </Disclosure>
+                )}
+              </div>
             )}
           </div>
         </div>
-        {actions && (
+        {!inlineActions && actions && (
           <div
             className={`flex shrink-0 flex-wrap items-center gap-1.5 ${compact ? "ml-auto min-h-(--callout-row) max-w-full [&>button]:min-h-(--callout-row) [&>button]:py-0 [&>button]:leading-[inherit]" : "self-center"}`}
           >

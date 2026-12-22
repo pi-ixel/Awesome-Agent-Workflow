@@ -88,7 +88,6 @@ import {
   WidthFullIcon,
   WidthStandardIcon,
   WidthWideIcon,
-  XIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ChatInput } from "./ChatInput.tsx";
@@ -1232,14 +1231,13 @@ export function SessionView({
         />
         <ArchiveNotice openSettings={openArchiveSettings} />
         {isDraftPreparing ? (
-          <div
+          <Callout
             role={draftError ? "alert" : "status"}
-            className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2 text-ui-sm text-ink-mute"
+            tone={draftError ? "danger" : "neutral"}
+            className="m-2 flex-none"
+            title={draftError ? "会话连接失败" : "正在准备会话，可先编辑草稿，就绪后即可选择模型并发送。"}
+            details={draftError || undefined}
           >
-            <span className={draftError ? "text-danger-ink" : ""}>
-              {draftError ??
-                "正在准备会话，可先编辑草稿，就绪后即可选择模型并发送。"}
-            </span>
             {draftError && contextPath ? (
               <ActionButton
                 tone="secondary"
@@ -1252,13 +1250,13 @@ export function SessionView({
                 重试连接
               </ActionButton>
             ) : null}
-          </div>
+          </Callout>
         ) : null}
         {recovery.state !== "idle" || connectionFailure ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2 text-sm"
-          >
+          <Callout role="status" tone={recovery.state === "reconnecting" ? "neutral" : "warn"}
+            className="m-2 flex-none"
+            details={recovery.state === "reconnecting" ? undefined : recovery.reason || connectionFailure}
+            title={
             <span
               className={
                 recovery.state === "reconnecting"
@@ -1269,9 +1267,10 @@ export function SessionView({
               {recovery.state === "reconnecting" ? (
                 `正在恢复原会话（${recovery.attempt}/3）`
               ) : (
-                <>原会话连接尚未恢复 · {recovery.reason || connectionFailure}</>
+                "原会话连接尚未恢复"
               )}
-            </span>
+            </span>}>
+            <div className="flex flex-wrap gap-2">
             <ReconnectButton />
             {recovery.state === "reconnecting" ? (
               <ActionButton
@@ -1306,16 +1305,12 @@ export function SessionView({
                 新建会话继续
               </ActionButton>
             )}
-          </div>
+            </div>
+          </Callout>
         ) : null}
         {agentCrashed !== null ? (
-          <div
-            role="alert"
-            className="flex flex-none flex-wrap items-center gap-3 border-b border-line bg-danger-bg px-4 py-2.5 text-sm text-danger-ink"
-          >
-            <span className="font-medium">agent 已意外退出</span>
-            <span className="text-xs opacity-80">{agentCrashed.reason}</span>
-            <span className="flex-1" />
+          <Callout tone="danger" title="agent 已意外退出" details={agentCrashed.reason} className="m-2 flex-none">
+            <div className="flex flex-wrap gap-2">
             <ActionButton
               tone="secondary"
               size="compact"
@@ -1345,7 +1340,8 @@ export function SessionView({
                 打开诊断
               </ActionButton>
             )}
-          </div>
+            </div>
+          </Callout>
         ) : null}
         {/* 消息流：窗口化渲染（最近 WINDOW_CHUNK 条，贴顶补载）+ 跟随
             状态机（贴底自动滚入；上翻解除并给回底按钮）；relative 承载
@@ -1390,23 +1386,15 @@ export function SessionView({
                   ) : null}
                   {turnError !== null && !isAgentRunning ? (
                     <div className="px-5">
-                      <div
-                        role="alert"
-                        className={`mx-auto mb-2 flex w-full flex-wrap items-center gap-3 rounded-control border border-line bg-surface px-4 py-2.5 text-sm text-danger-ink ${widthClass}`}
+                      <Callout
+                        tone="danger"
+                        className={`mx-auto mb-2 w-full ${widthClass}`}
+                        title={turnError.category === "auth" ? "模型或密钥配置异常" : turnError.category === "timeout" ? "请求超时" : "请求失败"}
+                        details={turnError.message}
+                        dismissLabel="关闭错误提示"
+                        onDismiss={clearTurnError}
                       >
-                        <span className="font-medium">
-                          {turnError.category === "auth"
-                            ? "模型或密钥配置异常"
-                            : turnError.category === "timeout"
-                              ? "请求超时"
-                              : "请求失败"}
-                        </span>
-                        <span
-                          className="min-w-0 flex-1 truncate text-xs text-ink-mute"
-                          data-hint={turnError.message}
-                        >
-                          {turnError.message}
-                        </span>
+                        <div className="flex flex-wrap gap-2">
                         <ActionButton
                           tone="secondary"
                           size="compact"
@@ -1445,15 +1433,8 @@ export function SessionView({
                             打开设置
                           </ActionButton>
                         ) : null}
-                        <IconButton iconSize="compact"
-                          type="button"
-                          aria-label="关闭错误提示"
-                          onClick={clearTurnError}
-                          className="rounded-control text-ink-faint hover:text-ink"
-                        >
-                          <XIcon className="ui-icon-12" />
-                        </IconButton>
-                      </div>
+                        </div>
+                      </Callout>
                     </div>
                   ) : null}
                   {/* 会话停靠坞：问答 > 队列——队列永远紧挨输入框；任务步骤在

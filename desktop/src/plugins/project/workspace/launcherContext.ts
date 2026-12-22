@@ -33,7 +33,7 @@ export async function prepareProjectLauncher(
       const target = path;
       const stillVisible = () => project.isActive() && project.sessions.isConversationVisible(target);
       void project.sessions.startNewSession(path).then((result) => {
-        if (!result.ok && stillVisible()) workbench.showToast({ message: `已建立会话草稿。连接暂未完成：${result.reason}`, variant: "warn" });
+        if (!result.ok && stillVisible() && project.projects.workspace.getState().lastConnectError?.path !== target) workbench.showToast({ message: `已建立会话草稿。连接暂未完成：${result.reason}`, variant: "warn" });
       }).catch((error: unknown) => {
         if (stillVisible()) workbench.showToast({ message: `会话连接失败：${String(error)}`, variant: "warn" });
       });
