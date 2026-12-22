@@ -190,3 +190,34 @@ test("添加项目和新建会话空态的插画与输入框上方同尺寸", as
     }
   }
 });
+
+test("无历史项目时创建按钮下方仅保留弹窗内边距", async ({ page }) => {
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&empty&create-form");
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "新建会话面板" });
+  await panel.getByRole("tab", { name: "新建项目" }).click();
+  const create = panel.getByRole("button", { name: "创建项目" });
+  await expect(create).toBeVisible();
+  await expect.poll(() => create.evaluate((button) => {
+    const dialog = button.closest('[role="dialog"]')!;
+    return dialog.getBoundingClientRect().bottom - button.getBoundingClientRect().bottom;
+  })).toBeLessThanOrEqual(28);
+});
+
+test("空白会话加载模型后输入框和问候位置稳定", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?send-morph&draft-handoff");
+  const input = page.getByRole("textbox", { name: "消息输入框" });
+  const hero = page.getByTestId("draft-greeting-hero");
+  await expect(hero.locator("img").first()).toHaveJSProperty("complete", true);
+  await input.focus();
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  const before = await Promise.all([input.boundingBox(), hero.boundingBox()]);
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-models-ready")));
+  await expect(page.getByRole("button", { name: "模型选择" })).toContainText("快速模型");
+  await expect(input).toBeFocused();
+  for (const [i, node] of [input, hero].entries()) {
+    const after = await node.boundingBox();
+    expect(Math.abs(after!.y - before[i]!.y)).toBeLessThanOrEqual(1);
+  }
+});

@@ -351,8 +351,17 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
           />
         </div>
 
-        {/* 共用固定的可视区，切换时只重置内容滚动位置，标题和页签不随表单高度移动。 */}
-        <div key={tab} className="flex h-[min(320px,max(160px,calc(100dvh-184px)))] min-w-0 flex-col gap-4 overflow-y-auto [&>*]:shrink-0">
+        {/* 新建项目按表单和历史记录的实际高度展开，长内容仅在面板内滚动。 */}
+        <div
+          key={tab}
+          role="tabpanel"
+          aria-label={tab === "new-session" ? "新建会话" : tab === "clone" ? "从 Git 克隆" : "新建项目"}
+          className={`flex min-w-0 flex-col gap-4 overflow-y-auto [&>*]:shrink-0 ${
+            tab === "add-project"
+              ? "max-h-[min(320px,max(160px,calc(100dvh-184px)))]"
+              : "h-[min(320px,max(160px,calc(100dvh-184px)))]"
+          }`}
+        >
         {tab === "clone" && clone && project && projectNav && (
           <CloneProject
             cancel={onClose}

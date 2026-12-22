@@ -1884,7 +1884,8 @@ export function createSessionCoordinator({
           runtime.session.sessionId === null &&
           runtime.store.getState().activeSessionId === null,
       ) ?? null;
-    if (draftRuntime !== null) {
+    // ACP 草稿尚未执行 session/new，主动新建时仍需走创建流程以取得模型。
+    if (draftRuntime !== null && (!createFromDraft || draftModelDomain(draftRuntime.session).canPrepare)) {
       if (!options.background) promoteUserRuntime(draftRuntime);
       if (options.shouldFocus?.() !== false) focusRuntime(draftRuntime);
       return { sessionId: null };
@@ -1931,7 +1932,7 @@ export function createSessionCoordinator({
       );
       return null;
     }
-    const candidate = await prepareRuntime(
+    const candidate = draftRuntime ?? await prepareRuntime(
       workspacePath,
       agentKey,
       () => !closing && !switchingAgent && agentKey === selectedAgentKey(),
@@ -1971,7 +1972,7 @@ export function createSessionCoordinator({
       : undefined;
     if (openingKey) openingRuntimes.set(openingKey, candidate);
     candidate.listOnly = false;
-    initializeRelatedScope(candidate, preferredSessionId);
+    if (!draftRuntime) initializeRelatedScope(candidate, preferredSessionId);
     candidate.store.setState({ activeSessionId: null });
     const recoveryOwner = forceNew ? undefined : retainedOwner(workspacePath, agentKey, preferredSessionId);
     const previousLoad = recoveryOwner && findSessionRuntime(workspacePath, agentKey, recoveryOwner.sessionId);
@@ -1998,6 +1999,11 @@ export function createSessionCoordinator({
       viewStore.getState().beginOpenSession(loading.sessionId);
     }
     viewStore.getState().setConnecting(true);
+    // 草稿交接时只发布就绪状态，避免前台短暂隐藏输入框并启动连接动画。
+    const focusPreparedDraft = () => {
+      viewStore.getState().setConnecting(false);
+      focusRuntime(candidate);
+    };
     if (!createFromDraft && mayFocus()) focusRuntime(candidate);
     let confirmedAbsent = false;
     try {
@@ -2064,8 +2070,7 @@ export function createSessionCoordinator({
         (targetId === null &&
           (createFromDraft || !options.background) &&
           scope &&
-          (isRelatedScopeBlocked(scope) ||
-            (createFromDraft && scope.paths.length > 0)))
+          isRelatedScopeBlocked(scope))
       ) {
         // 草稿连接就绪：会话不创建，日志/快照/侧栏回填全部延后到
         // ensureSession 转正时。转正能力只挂草稿运行时的绑定——非草稿
@@ -2099,7 +2104,7 @@ export function createSessionCoordinator({
             await disposeRuntime(candidate);
             return null;
           }
-          focusRuntime(candidate);
+          focusPreparedDraft();
         }
         logger.info("草稿连接就绪（会话待首条消息创建）", { workspacePath });
         return { sessionId: null };
@@ -2135,7 +2140,7 @@ export function createSessionCoordinator({
         await flushSavedSessionLog(viewStore);
         await indexes.finishSessionRecovery?.(recoveryOwner,"restored");
       }
-      if (createFromDraft) focusRuntime(candidate);
+      if (createFromDraft) focusPreparedDraft();
 
       // 恢复了历史会话：内容区自动切到该项目的会话视图（重启后直接回到
       // 上次对话）；全新 newSession 不切，保持项目总览——是否进会话由

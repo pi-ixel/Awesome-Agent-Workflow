@@ -264,7 +264,7 @@ export function bindWorkbenchResume(
         path,
         matchingSession
           ? { sessionId: matchingSession.sessionId, shouldFocus: canFocus }
-          : { draft: true, shouldFocus: canFocus },
+          : { forceNew: true, createFromDraft: true, shouldFocus: canFocus },
       )
       .catch((error: unknown) => {
         log.warn("恢复上次会话失败", { reason: String(error) });
