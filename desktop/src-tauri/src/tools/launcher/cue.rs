@@ -3,7 +3,8 @@
 use super::edge::{Preference, Side};
 use tauri::{PhysicalPosition, PhysicalSize};
 
-const THICKNESS: f64 = 10.0;
+const THICKNESS: f64 = 5.0;
+const HANDLE: f32 = 40.0;
 const GRIP: f64 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +15,10 @@ pub(super) struct CueSpec {
     grip: u32,
     dark: bool,
     opacity: u8,
-    pub expansion: u8,
+    expansion: u8,
+    handle_offset: i32,
+    hovered: Option<Part>,
+    is_pressed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,27 +37,58 @@ impl CueSpec {
         self.side.along(x - self.position.x, y - self.position.y)
     }
 
+    // 仅用来保持已展开的面板，穿过手柄旁的透明留白时不应触发收起。
+    pub fn contains(self, (x, y): (i32, i32)) -> bool {
+        x >= self.position.x
+            && x < self.position.x + self.size.width as i32
+            && y >= self.position.y
+            && y < self.position.y + self.size.height as i32
+    }
+
     pub fn part(self, point: (i32, i32)) -> Option<Part> {
-        let (x, y) = point;
-        if x < self.position.x
-            || x >= self.position.x + self.size.width as i32
-            || y < self.position.y
-            || y >= self.position.y + self.size.height as i32
+        if !self.contains(point)
+            || self.pixel(
+                (point.0 - self.position.x) as u32,
+                (point.1 - self.position.y) as u32,
+            ) == 0
         {
             return None;
         }
-        let local = ((x - self.position.x) as u32, (y - self.position.y) as u32);
-        if self.sample(local.0, local.1).alpha == 0 {
-            return None;
+        Some(self.section(point))
+    }
+
+    // 紧凑面板可能靠近长手柄的一端，只移动展开后的短线，保留原来的拉伸端点。
+    pub fn aligned_to(mut self, panel: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>) -> Self {
+        if let Some((position, size)) = panel {
+            self.handle_offset = self.offset((position.x, position.y))
+                + self.side.along(size.width, size.height) as i32 / 2
+                - self.length() / 2;
         }
+        self
+    }
+
+    pub fn with_view(mut self, expansion: u8, point: (i32, i32), is_pressed: bool) -> Self {
+        self.expansion = expansion;
+        self.is_pressed = is_pressed;
+        // 指向端点时只加深这一端，保留清晰的调节位置。
+        if expansion > 0 && self.contains(point) {
+            let section = self.section(point);
+            if section != Part::Move || self.part(point).is_some() {
+                self.hovered = Some(section);
+            }
+        }
+        self
+    }
+
+    fn section(self, point: (i32, i32)) -> Part {
         let along = self.offset(point);
-        Some(if along < self.grip as i32 {
+        if along < self.grip as i32 {
             Part::Start
         } else if along >= self.length() - self.grip as i32 {
             Part::End
         } else {
             Part::Move
-        })
+        }
     }
 }
 
@@ -91,95 +126,76 @@ pub(super) fn spec_for(
         dark,
         opacity: preference.opacity,
         expansion: 0,
+        handle_offset: 0,
+        hovered: None,
+        is_pressed: false,
     }
 }
 
-// 所有方向都以屏幕外沿为起点。静止时为细胶囊，展开时只向内侧生长。
-struct Sample {
-    alpha: u32,
-    along: f32,
-    across: f32,
-    tip: f32,
-    inset: f32,
-    active: f32,
-}
-
 impl CueSpec {
-    fn sample(self, x: u32, y: u32) -> Sample {
+    // 预乘 BGRA，透明像素保持全零，让底下的窗口接收点击。
+    fn pixel(self, x: u32, y: u32) -> u32 {
         let thickness = self.side.along(self.size.height, self.size.width);
-        let scale = thickness as f32 / THICKNESS as f32;
         let depth = match self.side {
             Side::Left => x,
             Side::Right => thickness - 1 - x,
             Side::Top => y,
             Side::Bottom => thickness - 1 - y,
-        };
-        let progress = f32::from(self.expansion) / 255.0;
-        let active = progress * progress * (3.0 - 2.0 * progress);
-        let width = 6.0 + 4.0 * active;
+        } as f32
+            + 0.5;
+        let scale = self.grip.max(1) as f32 / GRIP as f32;
         let half = self.length() as f32 * 0.5;
-        let along = (self.side.along(x, y) as f32 + 0.5 - half).abs();
-        let tip = (half - along) / scale;
-        let across = ((depth as f32 + 0.5) / scale - width * 0.5).abs();
-        // 固定圆角半径，外沿不会在加宽时后退，避免指针停在端点时反复收放。
-        let dx = across - width * 0.5 + 3.0;
-        let dy = 3.0 - tip;
-        let inset = 3.0 - dx.max(0.0).hypot(dy.max(0.0)) - dx.max(dy).min(0.0);
-        let coverage = (inset * scale + 0.5).clamp(0.0, 1.0);
-        let base = 154.0 + f32::from(self.opacity) * 0.75;
-        let alpha = (coverage * (base + (246.0 - base) * active)).round() as u32;
-        Sample {
-            alpha,
-            along: along / scale,
-            across,
-            tip,
-            inset,
-            active,
-        }
+        let along = self.side.along(x, y) as f32 + 0.5 - half;
+        // 沿屏幕外侧对齐半圆端点的细线，以物理像素做一次抗锯齿。
+        let stroke = |offset: f32, span: f32, width: f32| {
+            let radius = width.min(span) * 0.5;
+            let dx = (offset.abs() - span * 0.5 + radius).max(0.0);
+            (radius + 0.5 - (depth - radius).hypot(dx)).clamp(0.0, 1.0)
+        };
+        let full = stroke(along, half * 2.0, thickness as f32);
+        let progress = f32::from(self.expansion) / 255.0;
+        let fade = progress * progress * (3.0 - 2.0 * progress);
+        let idle = 128.0 + f32::from(self.opacity) * 0.48;
+        let alpha = if self.is_pressed {
+            full * 222.0
+        } else if self.expansion == 0 {
+            full * idle
+        } else {
+            let center = stroke(
+                along - self.handle_offset as f32,
+                HANDLE * scale,
+                4.0 * scale,
+            );
+            let end = if along < 0.0 { Part::Start } else { Part::End };
+            let hot = self.hovered == Some(end);
+            let tip = half - along.abs() - self.grip as f32 * 0.5;
+            let endpoint = if hot {
+                stroke(tip, self.grip as f32, 4.0 * scale) * 202.0
+            } else {
+                stroke(tip, 16.0 * scale, 2.0 * scale) * 76.0
+            };
+            let grip = if self.hovered == Some(Part::Move) {
+                220.0
+            } else {
+                idle
+            };
+            full * idle * (1.0 - fade) + (center * grip).max(endpoint) * fade
+        };
+        let alpha = alpha.round() as u32;
+        let (r, g, b): (u32, u32, u32) = match (self.is_pressed, self.dark) {
+            (true, _) => (58, 165, 137),
+            (false, true) => (112, 155, 147),
+            (false, false) => (77, 129, 119),
+        };
+        (alpha << 24) | ((r * alpha / 255) << 16) | ((g * alpha / 255) << 8) | (b * alpha / 255)
     }
 }
 
-/// 预乘 BGRA。留一条短高光作为抓手，展开才浮现两端的调节提示。
 fn render_pixels(spec: CueSpec) -> Vec<u32> {
     let mut pixels = Vec::with_capacity((spec.size.width * spec.size.height) as usize);
     for y in 0..spec.size.height {
         for x in 0..spec.size.width {
-            let Sample {
-                alpha,
-                along,
-                across,
-                tip,
-                inset,
-                active,
-            } = spec.sample(x, y);
-            if alpha == 0 {
-                pixels.push(0);
-                continue;
-            }
-            let center = tip / (tip + along);
-            let grip = (1.4 - across.hypot((along - 14.0).max(0.0))).clamp(0.0, 1.0);
-            let knob = (2.35 - across.hypot(tip - 12.0)).clamp(0.0, 1.0);
-            let rim = (1.0 - inset).clamp(0.0, 1.0);
-            let shine = 0.24 * rim + (0.50 + 0.24 * active) * grip + 0.86 * active * knob;
-            let channel = |edge: f32, mid: f32| {
-                let ink = edge + (mid - edge) * center;
-                let lit = ink + (255.0 - ink) * shine.min(1.0);
-                (lit * alpha as f32 / 255.0).round() as u32
-            };
-            let (r, g, b) = if spec.dark {
-                (
-                    channel(41.0, 72.0),
-                    channel(161.0, 205.0),
-                    channel(140.0, 165.0),
-                )
-            } else {
-                (
-                    channel(16.0, 30.0),
-                    channel(126.0, 167.0),
-                    channel(108.0, 133.0),
-                )
-            };
-            pixels.push((alpha << 24) | (r << 16) | (g << 8) | b);
+            pixels.push(spec.pixel(x, y));
         }
     }
     pixels
@@ -546,7 +562,7 @@ mod tests {
             true,
         );
         assert_eq!(cue.position, PhysicalPosition::new(-480, -100));
-        assert_eq!(cue.size, PhysicalSize::new(480, 15));
+        assert_eq!(cue.size, PhysicalSize::new(480, 8));
         for (x, part) in [
             (-481, None),
             (-480, Some(Part::Start)),
@@ -562,14 +578,14 @@ mod tests {
         assert_eq!(cue.part((-333, -101)), None);
         assert_eq!(cue.part((-480, -100)), None);
         assert_eq!(cue.part((-333, -100)), Some(Part::Move));
-        assert_eq!(cue.part((-333, -91)), None);
-        assert_eq!(cue.part((-333, -92)), Some(Part::Move));
-        let wide = CueSpec {
-            expansion: 255,
-            ..cue
-        };
-        assert_eq!(wide.part((-333, -86)), Some(Part::Move));
-        assert_eq!(wide.part((-333, -85)), None);
+        assert_eq!(cue.part((-333, -92)), None);
+        assert_eq!(cue.part((-333, -93)), Some(Part::Move));
+        let open = cue.with_view(255, (0, 0), false);
+        assert_eq!(open.part((-333, -100)), None);
+        assert!(
+            open.contains((-333, -100)),
+            "留白不接收点击，但经过时面板保持展开"
+        );
     }
 
     #[test]
@@ -586,21 +602,56 @@ mod tests {
                     },
                     true,
                 );
-                let mut previous = vec![0; (cue.size.width * cue.size.height) as usize];
+                let idle = cue;
                 for expansion in [0, 64, 128, 192, 255] {
-                    cue.expansion = expansion;
+                    cue = idle.with_view(expansion, (idle.position.x, idle.position.y), false);
                     let pixels = render_pixels(cue);
                     for (i, &pixel) in pixels.iter().enumerate() {
                         let x = cue.position.x + (i as u32 % cue.size.width) as i32;
                         let y = cue.position.y + (i as u32 / cue.size.width) as i32;
                         let visible = pixel >> 24 > 0;
                         assert_eq!(visible, cue.part((x, y)).is_some());
-                        assert!(visible || previous[i] == 0, "展开时不能丢失原本的悬停位置");
+                        assert!(cue.contains((x, y)), "原手柄范围内经过透明像素不应误收起");
+                        if !visible {
+                            assert_eq!(pixel, 0);
+                        }
                     }
-                    previous = pixels;
                 }
             }
         }
+    }
+
+    #[test]
+    fn open_dock_shows_short_grip_and_subtle_resize_marks_until_pressed() {
+        let idle = spec_for(
+            PhysicalPosition::new(0, 0),
+            PhysicalSize::new(320, 800),
+            1.0,
+            &Preference {
+                side: Side::Top,
+                ..Preference::default()
+            },
+            true,
+        );
+        let open = idle.with_view(255, (160, 50), false);
+        let start = idle.with_view(255, (12, 0), false);
+        let end = idle.with_view(255, (308, 0), false);
+        let pressed = idle.with_view(0, (160, 0), true);
+        assert_eq!(open.part((12, 0)), Some(Part::Start));
+        assert_eq!(open.part((308, 0)), Some(Part::End));
+        assert!(start.pixel(12, 0) >> 24 > open.pixel(12, 0) >> 24);
+        assert_eq!(start.pixel(308, 0), open.pixel(308, 0));
+        assert!(end.pixel(308, 0) >> 24 > open.pixel(308, 0) >> 24);
+        for x in 24..296 {
+            assert_eq!(open.part((x, 1)).is_some(), (140..180).contains(&x));
+            assert_eq!(pressed.part((x, 1)), Some(Part::Move));
+            assert!(open.contains((x, 1)));
+        }
+        for y in 0..5 {
+            assert_eq!(open.part((160, y)).is_some(), y < 4);
+        }
+        assert_eq!(open.part((160, 0)), Some(Part::Move));
+        assert!(pressed.pixel(100, 1) >> 24 > idle.pixel(100, 1) >> 24);
     }
 
     #[test]

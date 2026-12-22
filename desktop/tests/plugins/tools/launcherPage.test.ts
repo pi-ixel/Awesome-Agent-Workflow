@@ -72,6 +72,7 @@ type EdgePayload = {
   position?: number;
   length?: number;
   opacity?: number;
+  showNames?: boolean;
 };
 
 const defaultEdge = {
@@ -80,6 +81,7 @@ const defaultEdge = {
   position: 50,
   length: 320,
   opacity: 88,
+  showNames: false,
 } as const;
 
 type LauncherEntriesResult = {
@@ -502,6 +504,49 @@ const dockTiles = () => [
 ];
 const dockIds = () => dockTiles().map((tile) => tile.dataset.id);
 
+it("贴边工具显示或隐藏名称都保留居中启动器原有的字形、色板和矢量图标", async () => {
+  const { launcher, wake } = boot();
+  await showAll();
+  const icons = (scope: string) =>
+    entries.map(({ id }) => {
+      const mark = document.querySelector<HTMLElement>(
+        scope + ' [data-id="' + id + '"] .item-mark',
+      )!;
+      return {
+        glyph: mark.querySelector(".item-glyph")?.textContent,
+        tone: mark.dataset.tone,
+        svg: mark.querySelector("svg")?.outerHTML,
+      };
+    });
+  const original = icons("#results");
+  for (const showNames of [false, true]) {
+    launcher.entries.mockResolvedValueOnce({
+      entries,
+      signedIn: true,
+      surface: "edge",
+      edgeSupported: true,
+      edge: { ...defaultEdge, showNames },
+      shortcut: "Alt+Space",
+      shortcutReady: false,
+    });
+    wake();
+    await vi.waitFor(() => {
+      expect(document.getElementById("dock")!.dataset.showNames).toBe(
+        String(showNames),
+      );
+      expect(dockTiles()).toHaveLength(entries.length);
+    });
+    expect(icons("#dock-scroll")).toEqual(original);
+    for (const tile of dockTiles()) {
+      const name = entries.find((item) => item.id === tile.dataset.id)!.name;
+      expect(tile.querySelector(".dock-name")?.textContent).toBe(name);
+      expect(
+        tile.querySelector(".dock-button")?.getAttribute("aria-label"),
+      ).toBe(name);
+    }
+  }
+});
+
 it("贴边优先按置顶顺序和手动顺序排列，新增工具接在末尾并按最近使用排序", async () => {
   const { launcher, wake } = boot({
     surface: "edge",
@@ -579,7 +624,10 @@ async function openEdgeSettings(edge: EdgePayload = defaultEdge) {
   return state;
 }
 
-it("启动方式以外只保留不透明度，启用后即改即预览，点击试用才收起", async () => {
+const showNamesInput = () =>
+  document.querySelector<HTMLInputElement>("#dock-show-names")!;
+
+it("启用贴边后只提供不透明度和名称开关，即改即预览，点击试用才收起", async () => {
   const { launcher } = await openEdgeSettings({
     enabled: false,
     side: "right",
@@ -594,7 +642,9 @@ it("启动方式以外只保留不透明度，启用后即改即预览，点击�
     ...document.querySelectorAll(
       "#surface-form input:not([name=surface]), #surface-form select",
     ),
-  ]).toEqual([opacityInput()]);
+  ]).toEqual([opacityInput(), showNamesInput()]);
+  expect(showNamesInput().checked).toBe(false);
+  expect(preview.dataset.showNames).toBe("false");
   expect(opacityInput().min).toBe("20");
   expect(opacityInput().max).toBe("100");
   expect(opacityInput().valueAsNumber).toBe(88);
@@ -612,6 +662,37 @@ it("启动方式以外只保留不透明度，启用后即改即预览，点击�
     ...defaultEdge,
     opacity: 52,
   });
+});
+
+it("显示名称开关即时保存，失败时恢复已生效的开关和预览", async () => {
+  const { launcher } = await openEdgeSettings();
+  const input = showNamesInput();
+  const preview = document.getElementById("dock-preview-screen")!;
+  input.click();
+  expect(preview.dataset.showNames).toBe("true");
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      ...defaultEdge,
+      showNames: true,
+    }),
+  );
+  launcher.configureEdge.mockRejectedValueOnce(new Error("名称设置保存失败"));
+  input.click();
+  expect(preview.dataset.showNames).toBe("false");
+  await vi.waitFor(() =>
+    expect(document.getElementById("surface-status")!.textContent).toContain(
+      "名称设置保存失败",
+    ),
+  );
+  expect(input.checked).toBe(true);
+  expect(preview.dataset.showNames).toBe("true");
+  expect(launcher.hide).not.toHaveBeenCalled();
+  input.click();
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith(defaultEdge),
+  );
+  expect(input.checked).toBe(false);
+  expect(preview.dataset.showNames).toBe("false");
 });
 
 it("旧版整边配置切换唤起方式后使用默认长度，保留停靠点并移除过时字段", async () => {
@@ -653,6 +734,7 @@ it("保存不透明度时保留小绿条拖到副屏后的位置和长度，保�
     position: 0,
     length: 417,
     opacity: 70,
+    showNames: true,
   } as const;
   const { launcher } = await openEdgeSettings(edge);
   previewOpacity(20);
@@ -820,6 +902,9 @@ it("快速交替切换方式与滑动不透明度，最终状态与最后一次�
     if (!expected.enabled || rand(5) === 0) {
       expected.enabled = !expected.enabled;
       chooseSurface(expected.enabled ? "edge" : "keyboard");
+    } else if (rand(4) === 0) {
+      expected.showNames = !expected.showNames;
+      showNamesInput().click();
     } else {
       expected.opacity = 20 + rand(81);
       previewOpacity(expected.opacity);
@@ -836,4 +921,5 @@ it("快速交替切换方式与滑动不透明度，最终状态与最后一次�
     )!.value,
   ).toBe(expected.enabled ? "edge" : "keyboard");
   expect(opacityInput().valueAsNumber).toBe(expected.opacity);
+  expect(showNamesInput().checked).toBe(expected.showNames);
 });

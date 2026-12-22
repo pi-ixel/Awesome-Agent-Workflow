@@ -184,6 +184,7 @@ function normalizeEdge(edge) {
     monitor: edge.monitor,
     position: edge.position ?? 50,
     length: edge.length ?? 320,
+    showNames: edge.showNames === true,
     opacity: Number.isFinite(opacity)
       ? Math.max(20, Math.min(100, Math.round(opacity)))
       : 88,
@@ -193,12 +194,14 @@ function normalizeEdge(edge) {
 const surfaceForm = $("surface-form");
 const edgeOption = surfaceForm.querySelector('input[value="edge"]');
 const opacityInput = $("dock-opacity");
+const showNamesInput = $("dock-show-names");
 const previewScreen = $("dock-preview-screen");
 
 function readDraftEdge() {
   return {
     ...committedEdge,
     enabled: edgeOption.checked,
+    showNames: showNamesInput.checked,
     opacity: opacityInput.valueAsNumber,
   };
 }
@@ -214,14 +217,32 @@ function dockEntries() {
 }
 
 function renderPreviewIcons() {
-  $("dock-preview-bar").replaceChildren(
-    ...dockEntries().slice(0, 12).map(entryMark),
+  const bar = $("dock-preview-bar");
+  bar.style.setProperty(
+    "--preview-columns",
+    String(Math.min(4, Math.max(1, entries.length))),
+  );
+  bar.replaceChildren(
+    ...dockEntries()
+      .slice(0, 12)
+      .map((entry) => {
+        const item = document.createElement("span");
+        const name = document.createElement("span");
+        name.className = "preview-tool-name";
+        name.textContent = entry.name;
+        item.append(entryMark(entry), name);
+        return item;
+      }),
   );
 }
 
 function render() {
   if (surface === surfaces.edge) {
-    dock.setStyle({ theme: mainTheme, opacity: committedEdge.opacity });
+    dock.setStyle({
+      theme: mainTheme,
+      opacity: committedEdge.opacity,
+      showNames: committedEdge.showNames,
+    });
     dock.render(dockEntries(), dockSide);
     return;
   }
@@ -366,6 +387,7 @@ function applySurface(kind, side) {
 function updateDockSettings() {
   const edgeSelected = !surfaceForm.hidden && edgeOption.checked;
   opacityInput.disabled = !edgeSelected;
+  showNamesInput.disabled = !edgeSelected;
   $("dock-location").hidden = !edgeSelected;
   $("test-edge-now").hidden = !edgeSelected;
   $("keyboard-settings").hidden = edgeSelected;
@@ -374,6 +396,7 @@ function updateDockSettings() {
   opacityInput.setAttribute("aria-valuetext", percent);
   previewScreen.style.setProperty("--dock-alpha", percent);
   previewScreen.dataset.side = dockSide;
+  previewScreen.dataset.showNames = String(showNamesInput.checked);
 }
 function applyEdgePreference(preference) {
   surfaceForm.querySelector(
@@ -381,6 +404,7 @@ function applyEdgePreference(preference) {
   ).checked = true;
   dockSide = preference.side;
   opacityInput.value = String(preference.opacity);
+  showNamesInput.checked = preference.showNames;
   updateDockSettings();
 }
 function surfaceStatus(text, tone = "muted") {

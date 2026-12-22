@@ -259,6 +259,12 @@ fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow,
             .visible(false);
             if label == EDGE_LABEL {
                 builder = builder.initialization_script("window.__aawLauncherSurface = 'edge'");
+                #[cfg(windows)]
+                {
+                    // 网页滤镜无法模糊其他应用的窗口内容。只为贴边面板启用系统材质。
+                    use tauri::window::{Effect, EffectsBuilder};
+                    builder = builder.effects(EffectsBuilder::new().effect(Effect::Acrylic).build());
+                }
             }
             let window = builder.build()
             .map_err(|error| format!("建启动器窗口失败：{error}"))?;
@@ -364,13 +370,16 @@ fn reveal_edge(
         return Ok(());
     }
     // 冷启动创建窗口期间，设置可能已经更改，或用户已经开始拖动绿条。
+    let Some(point) = edge::cursor_pos() else { return Ok(()) };
     if state.edge_revision.load(Ordering::Acquire) != revision
         || edge::left_is_down()
-        || !edge::cursor_pos().is_some_and(|point| state.cue.is_hit(point))
+        || !state.cue.is_hit(point)
     {
         return Ok(());
     }
-    edge::show_at(&window, dock)?;
+    let count = snapshot["entries"].as_array().map_or(0, Vec::len);
+    let show_names = snapshot["edge"]["showNames"].as_bool().unwrap_or(false);
+    edge::show_at(&window, dock.fit_grid(count, show_names, point))?;
     if state.edge_revision.load(Ordering::Acquire) != revision {
         let _ = conceal(&window);
         return Ok(());

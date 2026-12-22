@@ -74,31 +74,35 @@
     <section id="dock" aria-label="贴边工具栏" hidden>
       <nav id="dock-items" aria-label="快捷工具">
         <div class="dock-head">
-          <button
-            id="dock-search"
-            class="icon-button"
-            aria-label="搜索全部功能"
-            type="button"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="m16 16 4 4" />
-            </svg>
-            搜索全部功能
-          </button>
-          <button
-            id="dock-settings"
-            class="icon-button"
-            aria-label="启动器设置"
-            title="启动器设置"
-            type="button"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h16" />
-              <path d="M8 4v4m7 2v4m-5 2v4" />
-            </svg>
-          </button>
+          <h2 class="dock-title">工具箱<span id="dock-count"></span></h2>
+          <span id="dock-hint" aria-hidden="true"></span>
           <span id="dock-caption" role="status"></span>
+          <div class="dock-actions">
+            <button
+              id="dock-search"
+              aria-label="搜索全部功能"
+              title="搜索全部功能"
+              type="button"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="7.5" />
+                <path d="m16 16 5 5" />
+              </svg>
+            </button>
+            <button
+              id="dock-settings"
+              aria-label="启动器设置"
+              title="启动器设置"
+              type="button"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"
+                />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
         </div>
         <div id="dock-scroll"></div>
       </nav>
@@ -150,6 +154,15 @@
               />
               <output id="dock-opacity-value" for="dock-opacity">88%</output>
             </div>
+            <label class="dock-names-option">
+              显示工具名称
+              <input
+                type="checkbox"
+                role="switch"
+                id="dock-show-names"
+                aria-label="显示工具名称"
+              />
+            </label>
             <div class="dock-tip">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path

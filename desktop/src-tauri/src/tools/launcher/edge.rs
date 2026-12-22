@@ -39,6 +39,7 @@ pub struct Preference {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor: Option<String>,
     pub opacity: u8,
+    pub show_names: bool,
 }
 
 impl Default for Preference {
@@ -50,6 +51,7 @@ impl Default for Preference {
             length: 320.0,
             monitor: None,
             opacity: 88,
+            show_names: false,
         }
     }
 }
@@ -69,11 +71,12 @@ impl Preference {
         }
     }
 
-    // 设置页只拥有开关和透明度。位置与长度以用户最近一次拖动为准。
+    // 设置页只保存展示选项。位置与长度以用户最近一次拖动为准。
     pub(super) fn with_settings(self, settings: &Self) -> Self {
         Self {
             enabled: settings.enabled,
             opacity: settings.opacity,
+            show_names: settings.show_names,
             ..self
         }
     }
@@ -189,14 +192,67 @@ impl ScreenSpec {
                 -(size.width as i32)
             };
         }
-        Dock { position, size }
+        Dock {
+            position,
+            size,
+            scale: self.scale,
+            side: cue.side,
+        }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Dock {
     position: PhysicalPosition<i32>,
     size: PhysicalSize<u32>,
+    scale: f64,
+    side: Side,
+}
+
+impl Dock {
+    /// 手柄只限定最大可用范围，按内容收紧窗口，不能改变下次唤出的感应区。
+    pub(super) fn fit_grid(mut self, count: usize, show_names: bool, point: (i32, i32)) -> Self {
+        let scale = self.scale;
+        let physical = |value: f64| (value * scale).round() as u32;
+        let limit = self.size;
+        // 200px 给标题和两个操作按钮留出空间。图标少时不为缺席的列留白。
+        let ideal_width = (24.0 + count as f64 * 74.0).max(200.0);
+        self.size.width = limit.width.min(physical(ideal_width));
+        // 与页面的网格最小列宽及水平留白保持一致，上下边最多三行，左右边受手柄长度限制。
+        let width = f64::from(self.size.width) / scale;
+        let columns = ((width - 24.0) / 62.0).floor().max(1.0) as usize;
+        let rows = count.div_ceil(columns).max(1);
+        let rows = if self.side.is_horizontal() {
+            rows.min(3)
+        } else {
+            rows
+        };
+        let row_height = if show_names { 80.0 } else { 66.0 };
+        self.size.height = limit.height.min(physical(70.0 + row_height * rows as f64));
+
+        // 常用位置居中。若从长手柄两端唤出，只平移到鼠标能直接进入面板的位置。
+        let align = |start: i32, available: u32, length: u32, cursor: i32| {
+            let slack = (available - length) as i32;
+            let inset = physical(24.0).min(length / 2) as i32;
+            let offset = cursor - start;
+            start
+                + (slack / 2)
+                    .clamp(offset - length as i32 + inset, offset - inset)
+                    .clamp(0, slack)
+        };
+        if self.side.is_horizontal() {
+            self.position.x = align(self.position.x, limit.width, self.size.width, point.0);
+            if self.side == Side::Bottom {
+                self.position.y += (limit.height - self.size.height) as i32;
+            }
+        } else {
+            self.position.y = align(self.position.y, limit.height, self.size.height, point.1);
+            if self.side == Side::Right {
+                self.position.x += (limit.width - self.size.width) as i32;
+            }
+        }
+        self
+    }
 }
 
 fn target_index(screens: &[ScreenSpec], pref: &Preference) -> Option<usize> {
@@ -373,8 +429,28 @@ pub(super) fn hide_inactive(window: &tauri::WebviewWindow) -> tauri::Result<()> 
 
 #[cfg(windows)]
 pub(super) fn show_at(window: &tauri::WebviewWindow, dock: Dock) -> Result<(), String> {
-    let Dock { position, size } = dock;
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+    let Dock {
+        position,
+        size,
+        scale,
+        ..
+    } = dock;
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    // 与页面的面板留白、圆角同步，避免系统亚克力在四角留下矩形色块。
+    // 按目标屏幕缩放换算，跨屏显示时窗口当前的 DPI 仍可能来自上一块屏幕。
+    let inset = (4.0 * scale).round() as i32;
+    let diameter = (44.0 * scale).round() as i32;
+    let right = size.width as i32 - inset;
+    let bottom = size.height as i32 - inset;
+    // 设置成功后区域由系统持有。失败时调用方仍负责释放。
+    unsafe {
+        let clip = CreateRoundRectRgn(inset, inset, right + 1, bottom + 1, diameter, diameter);
+        let native = windows::Win32::Foundation::HWND(hwnd.0);
+        if !clip.is_invalid() && SetWindowRgn(native, Some(clip), false) == 0 {
+            let _ = DeleteObject(clip.into());
+        }
+    }
     // 无边框窗口按物理像素一次设置位置、尺寸及可见性。
     let shown = unsafe {
         SetWindowPos(
@@ -500,6 +576,11 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         };
         let edge_hwnd = state.edge_hwnd.load(Ordering::Acquire);
         let edge_visible = hwnd_visible(edge_hwnd);
+        let panel = if edge_visible {
+            hwnd_outer_rect(edge_hwnd)
+        } else {
+            None
+        };
         let center_visible = hwnd_visible(state.center_hwnd.load(Ordering::Acquire));
         let mut preview = None;
         let press = state.cue.sample(&app, point);
@@ -537,22 +618,23 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         // 用已绘制的手柄命中，透明部分不能提前唤出。只在过渡期间按帧重绘。
         let on_cue =
             last_cue.is_some_and(|cue| cue.part(point).is_some()) && state.cue.is_hit(point);
-        let expanded = on_cue || edge_visible || is_editing || press.is_some();
         let elapsed = now.duration_since(frame_time).as_secs_f32().min(0.032);
         frame_time = now;
-        let delta = if expanded {
-            elapsed / 0.14
+        // 开始显示面板后才淡出长线，确保首次命中和窗口就绪之间仍可按下。
+        let is_pressed = press.is_some_and(|press| press.released.is_none());
+        expansion = if edge_visible && !is_editing && !is_pressed {
+            (expansion + elapsed / 0.12).min(1.0)
         } else {
-            -elapsed / 0.18
+            0.0
         };
-        expansion = (expansion + delta).clamp(0.0, 1.0);
         if expansion > 0.0 && expansion < 1.0 {
             interval = ACTIVE_POLL;
         }
         let desired = target.map(|index| {
-            let mut cue = screens[index].cue(current, dark);
-            cue.expansion = (expansion * 255.0).round() as u8;
-            cue
+            screens[index]
+                .cue(current, dark)
+                .aligned_to(panel)
+                .with_view((expansion * 255.0).round() as u8, point, is_pressed)
         });
         let geometry_changed = last_cue.zip(desired).is_some_and(|(old, new)| {
             old.position != new.position || old.size != new.size || old.side != new.side
@@ -586,9 +668,8 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
                 continue;
             }
             let inside = state.dock_dragging.load(Ordering::Acquire)
-                || on_cue
-                || hwnd_outer_rect(edge_hwnd)
-                    .is_some_and(|(position, size)| contains(position, size, point.0, point.1));
+                || spec.contains(point)
+                || panel.is_some_and(|(position, size)| contains(position, size, point.0, point.1));
             let finished = exit_sequence == Some(state.edge_exit_finished.load(Ordering::Acquire));
             match dwell.dismiss(inside, now, finished) {
                 Dismiss::None => {}
@@ -715,10 +796,10 @@ mod tests {
     fn cue_and_dock_share_an_edge_without_overlap_or_gap() {
         let screen = screen();
         for (side, start, dock, size) in [
-            (Side::Left, (0, 290), (10, 290), (312, 320)),
-            (Side::Right, (990, 290), (678, 290), (312, 320)),
-            (Side::Top, (340, 0), (340, 10), (320, 308)),
-            (Side::Bottom, (340, 890), (340, 582), (320, 308)),
+            (Side::Left, (0, 290), (5, 290), (312, 320)),
+            (Side::Right, (995, 290), (683, 290), (312, 320)),
+            (Side::Top, (340, 0), (340, 5), (320, 308)),
+            (Side::Bottom, (340, 895), (340, 587), (320, 308)),
         ] {
             let pref = Preference {
                 side,
@@ -765,9 +846,9 @@ mod tests {
         let grab = press(screens[1].cue(&pref, true), (999, 370));
         for (point, side, position) in [
             ((-1000, 0), Side::Left, (-1000, -120)),
-            ((-1, 0), Side::Right, (-15, -120)),
+            ((-1, 0), Side::Right, (-8, -120)),
             ((-500, -300), Side::Top, (-620, -300)),
-            ((-500, 630), Side::Bottom, (-620, 585)),
+            ((-500, 630), Side::Bottom, (-620, 592)),
         ] {
             let next = dragged(&screens, &pref, grab, point).unwrap();
             assert_eq!(next.side, side);
@@ -813,6 +894,105 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_grid_fits_available_rows_and_keeps_the_contact_edge() {
+        let screen = screen();
+        for side in [Side::Top, Side::Bottom] {
+            let cue = screen.cue(
+                &Preference {
+                    side,
+                    ..Preference::default()
+                },
+                true,
+            );
+            let dock = screen.dock(cue);
+            for (count, labels, height) in [
+                (4, false, 136),
+                (7, false, 202),
+                (7, true, 230),
+                (300, false, 268),
+                (300, true, 308),
+            ] {
+                let fitted = dock.fit_grid(count, labels, (500, 450));
+                assert_eq!(fitted.size.height, height);
+                assert_eq!(fitted.size.width, cue.size.width);
+                if side == Side::Bottom {
+                    assert_eq!(fitted.position.y + height as i32, cue.position.y);
+                } else {
+                    assert_eq!(fitted.position.y, dock.position.y);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_grid_keeps_the_entry_point_and_handle_on_all_four_sides() {
+        for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
+            let screen = ScreenSpec {
+                work_position: PhysicalPosition::new(-1000, -300),
+                scale: 1.25,
+                ..screen()
+            };
+            let pref = Preference {
+                side,
+                length: 640.0,
+                ..Preference::default()
+            };
+            let cue = screen.cue(&pref, true);
+            let dock = screen.dock(cue);
+            // 端点收起后只占靠屏幕外侧的两个逻辑像素。
+            let here = |along| match side {
+                Side::Top => (cue.position.x + along, cue.position.y + 1),
+                Side::Bottom => (
+                    cue.position.x + along,
+                    cue.position.y + cue.size.height as i32 - 2,
+                ),
+                Side::Left => (cue.position.x + 1, cue.position.y + along),
+                Side::Right => (
+                    cue.position.x + cue.size.width as i32 - 2,
+                    cue.position.y + along,
+                ),
+            };
+            for (count, names, width, height) in [
+                (1, false, 250, 170),
+                (2, false, 250, 170),
+                (3, false, 308, 170),
+                (3, true, 308, 188),
+                (7, false, 390, 253),
+            ] {
+                for offset in [6, cue.length() / 2, cue.length() - 7] {
+                    let point = here(offset);
+                    let fitted = dock.fit_grid(count, names, point);
+                    let pos = fitted.position;
+                    let size = fitted.size;
+                    let expected = if count == 7 && side.is_horizontal() {
+                        PhysicalSize::new(678, 170)
+                    } else {
+                        PhysicalSize::new(width, height)
+                    };
+                    assert_eq!(size, expected);
+                    let start = cue.offset((pos.x, pos.y));
+                    let span = side.along(size.width, size.height) as i32;
+                    assert!(start >= 0 && start + span <= cue.length());
+                    assert!((start..start + span).contains(&offset));
+                    match side {
+                        Side::Left => assert_eq!(pos.x, dock.position.x),
+                        Side::Right => assert_eq!(pos.x + size.width as i32, cue.position.x),
+                        Side::Top => assert_eq!(pos.y, dock.position.y),
+                        Side::Bottom => assert_eq!(pos.y + size.height as i32, cue.position.y),
+                    }
+                    let center = here(start + span / 2);
+                    let open = cue
+                        .aligned_to(Some((pos, size)))
+                        .with_view(255, point, false);
+                    assert_eq!(open.part(center), Some(Part::Move));
+                    assert_eq!(open.part(here(8)), Some(Part::Start));
+                    assert_eq!(open.part(here(cue.length() - 8)), Some(Part::End));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn old_fields_do_not_expand_the_hit_area_or_overwrite_dragged_geometry() {
         let old = serde_json::from_str::<Preference>(
             r#"{"enabled":true,"delayMs":1000,"position":70,"side":"bottom","monitor":"auto","triggerSpan":100,"cue":false,"opacity":3}"#
@@ -820,12 +1000,17 @@ mod tests {
         assert_eq!(old.monitor, None);
         assert_eq!(old.length, 320.0);
         assert_eq!(old.opacity, 20);
-        let updated = old.with_settings(&Preference::default());
+        assert!(!old.show_names);
+        let updated = old.with_settings(&Preference {
+            show_names: true,
+            ..Preference::default()
+        });
         assert_eq!(updated.side, Side::Bottom);
         assert_eq!(updated.position, 70.0);
         assert_eq!(updated.opacity, 88);
         assert!(!updated.enabled);
         let value = serde_json::to_value(&updated).unwrap();
+        assert_eq!(value["showNames"], true);
         assert!(value.get("delayMs").is_none() && value.get("triggerSpan").is_none());
     }
 }

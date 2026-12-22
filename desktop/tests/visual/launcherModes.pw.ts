@@ -8,6 +8,7 @@ async function openLauncher(
   side: Side = "right",
   extra = 0,
   theme: "dark" | "warm" = "dark",
+  showNames = false,
 ) {
   await page.setViewportSize(
     surface === "center"
@@ -17,13 +18,14 @@ async function openLauncher(
         : { width: 312, height: 320 },
   );
   await page.addInitScript(
-    ({ initialSurface, initialSide, extraEntries, theme }) => {
+    ({ initialSurface, initialSide, extraEntries, theme, showNames }) => {
       let edge = {
         enabled: initialSurface === "edge",
         side: initialSide,
         position: 50,
         length: 320,
         opacity: 88,
+        showNames,
       };
       let order: string[] = [];
       let pinnedCount = 2;
@@ -54,6 +56,8 @@ async function openLauncher(
                   pinOrder: 0,
                   recent: 0,
                   icon: "tool",
+                  glyph: "J",
+                  tone: 0,
                 },
                 {
                   id: "builtin:aaw",
@@ -152,7 +156,13 @@ async function openLauncher(
         },
       });
     },
-    { initialSurface: surface, initialSide: side, extraEntries: extra, theme },
+    {
+      initialSurface: surface,
+      initialSide: side,
+      extraEntries: extra,
+      theme,
+      showNames,
+    },
   );
   await page.goto("/launcher/index.html");
   await expect(page.locator("html")).toHaveAttribute("data-surface", surface);
@@ -291,11 +301,13 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
     );
     const direction = side === "left" || side === "top" ? -1 : 1;
     expect((start.center - rest.center) * direction).toBeGreaterThan(0);
-    expect(start.length / rest.length).toBeCloseTo(0.38);
+    expect(start.length / rest.length).toBeCloseTo(0.84);
     expect(start.opacity).toBe(0);
     expect(peak.length).toBeGreaterThan(rest.length);
-    // 网格面板贴满窗口，短暂回弹仅允许边框与内边距超出窗口。
-    expect(peak.length - rest.length).toBeLessThanOrEqual(8.01);
+    // 面板留出回弹空间，圆角和边框也应完整可见。
+    expect(peak.length - rest.length).toBeLessThanOrEqual(4.01);
+    expect(peak.from).toBeGreaterThanOrEqual(0);
+    expect(peak.to).toBeLessThanOrEqual(viewport);
     expect(peak.firstIcon).toBeGreaterThanOrEqual(0);
     expect(peak.lastIcon).toBeLessThanOrEqual(viewport);
     expect(rest.from).toBeGreaterThanOrEqual(0);
@@ -380,7 +392,7 @@ test("贴边栏连续折返沿用当前画面，只回报完整退出", async ({
   const closedScale = await items.evaluate(
     (element) => new DOMMatrixReadOnly(getComputedStyle(element).transform).a,
   );
-  expect(closedScale).toBeCloseTo(0.38);
+  expect(closedScale).toBeCloseTo(0.84);
 });
 
 test("刚唤出尚未走完入场动画时鼠标立刻移开，直接从半途帧丝滑收起且无停顿", async ({
@@ -429,9 +441,11 @@ test("刚唤出尚未走完入场动画时鼠标立刻移开，直接从半途�
   });
 
   expect(transition.exitStartScale).toBeCloseTo(transition.midEnterScale, 4);
-  expect(transition.earlyRetractScale).toBeLessThan(
-    transition.exitStartScale - 0.08,
-  );
+  const travel = transition.exitStartScale - 0.84;
+  expect(travel).toBeGreaterThan(0);
+  expect(
+    transition.exitStartScale - transition.earlyRetractScale,
+  ).toBeGreaterThan(travel * 0.25);
   await expect(page.locator("html")).toHaveAttribute("data-finished-exit", "9");
 });
 
@@ -467,6 +481,7 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
     length: 320,
     position: 50,
     opacity: 47,
+    showNames: false,
   });
   await expect(root).not.toHaveAttribute("data-hide-count");
 
@@ -476,6 +491,38 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
   await expect(opacity).toHaveValue("47");
   await page.locator("#test-edge-now").click();
   await expect(root).toHaveAttribute("data-hide-count", "1");
+});
+
+test("名称开关默认关闭，切换即保存并更新预览，保存失败时两者一起回滚", async ({
+  page,
+}) => {
+  await openLauncher(page, "center");
+  await page.getByRole("button", { name: "启动器设置" }).click();
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  const root = page.locator("html");
+  const toggle = page.getByRole("switch", { name: "显示工具名称" });
+  const screen = page.locator("#dock-preview-screen");
+  const name = screen.locator(".preview-tool-name").first();
+  await expect(toggle).not.toBeChecked();
+  await expect(screen).toHaveAttribute("data-show-names", "false");
+  await expect(name).toHaveText("JSON 格式化");
+  await expect(name).toBeHidden();
+  await toggle.press("Space");
+  await expect(root).toHaveAttribute("data-edge-saved", /"showNames":true/);
+  await expect(toggle).toBeChecked();
+  await expect(screen).toHaveAttribute("data-show-names", "true");
+  await expect(name).toBeVisible();
+  await root.evaluate((html) => {
+    html.dataset.rejectEdgeSave = "true";
+  });
+  await toggle.press("Space");
+  await expect(page.locator("#surface-status")).toContainText(
+    "保存启动方式失败",
+  );
+  await expect(toggle).toBeChecked();
+  await expect(screen).toHaveAttribute("data-show-names", "true");
+  await expect(name).toBeVisible();
+  await expect(root).not.toHaveAttribute("data-hide-count");
 });
 
 test("贴边模式保存失败时原地提示并无损回滚，恢复后可直接重试", async ({
@@ -508,6 +555,13 @@ test("窄窗口浅色设置页保留键盘焦点且无横向溢出", async ({ pa
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("radio", { name: /贴边工具栏/ })).toBeChecked();
   await expect(page.locator("#dock-opacity")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#dock-opacity")).toBeFocused();
+  await page.keyboard.press("Tab");
+  const toggle = page.getByRole("switch", { name: "显示工具名称" });
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(toggle).toBeChecked();
   const settings = page.getByRole("region", { name: "启动器设置" });
   expect(
     await settings.evaluate((view) => view.scrollWidth - view.clientWidth),
@@ -561,6 +615,7 @@ async function dragTo(page: Page, source: string, target: string) {
   });
   await expect(page.locator("#dock")).toHaveAttribute("data-sorting", "true");
   await expect(page.locator("html")).toHaveAttribute("data-sorting", "true");
+  await expect(page.locator("#dock-hint")).toHaveText("");
 }
 
 for (const side of ["left", "right", "top", "bottom"] as const) {
@@ -600,6 +655,134 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
     await expect(root).not.toHaveAttribute("data-order-attempts");
   });
 }
+
+// 复用宿主为少量工具分配的窗口尺寸，四边都保持一行。
+for (const [side, count, showNames] of [
+  ["left", 2, false],
+  ["right", 3, true],
+  ["top", 3, false],
+  ["bottom", 2, true],
+] as const) {
+  test(`${side} 侧的 ${count} 个工具单行居中，名称、拖动和点击可用`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openLauncher(page, "edge", side, count - 2, "dark", showNames);
+    const width = count === 2 ? 200 : 246;
+    await page.setViewportSize({ width, height: showNames ? 150 : 136 });
+    const icons = page.locator(tileSelector + " .item-mark");
+    await expect(icons).toHaveCount(count);
+    await expect(icons.last()).toBeInViewport({ ratio: 1 });
+    const centers = await icons.evaluateAll((marks) =>
+      marks.map((mark) => {
+        const rect = mark.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }),
+    );
+    const first = centers[0]!;
+    const last = centers[count - 1]!;
+    expect(last.x).toBeGreaterThan(first.x);
+    expect(Math.abs(first.x + last.x - width)).toBeLessThanOrEqual(1);
+    for (const [index, center] of centers.entries()) {
+      expect(Math.abs(center.y - first.y)).toBeLessThanOrEqual(1);
+      const expectedX = first.x + (index * (last.x - first.x)) / (count - 1);
+      expect(Math.abs(center.x - expectedX)).toBeLessThanOrEqual(1);
+    }
+    const json = button(page, "JSON 格式化");
+    await json.hover();
+    const name = showNames
+      ? json.locator(".dock-name")
+      : page.locator("#dock-hint");
+    await expect(name).toHaveText("JSON 格式化");
+    await expect(name).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        page
+          .locator("#dock-items, #dock-scroll")
+          .evaluateAll((nodes) =>
+            nodes.every(
+              (node) =>
+                node.scrollWidth <= node.clientWidth &&
+                node.scrollHeight <= node.clientHeight,
+            ),
+          ),
+      )
+      .toBe(true);
+
+    await dragTo(page, "AAW 工作流", "JSON 格式化");
+    await page.mouse.up();
+    await expect
+      .poll(async () => (await tileIds(page)).slice(0, 2))
+      .toEqual(["builtin:aaw", "personal:json"]);
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-order-attempts", "1");
+    await expect(root).not.toHaveAttribute("data-last-entry");
+    await json.click();
+    await expect(root).toHaveAttribute("data-last-entry", "personal:json");
+  });
+}
+
+test("默认保留图标，悬停或键盘聚焦显示工具全名，不挤动网格", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openLauncher(page, "edge", "left", 10);
+  const json = button(page, "JSON 格式化");
+  const hint = page.locator("#dock-hint");
+  await expect(page.locator("#dock")).toHaveAttribute(
+    "data-show-names",
+    "false",
+  );
+  await expect(json.locator(".dock-name")).toHaveText("JSON 格式化");
+  await expect(json.locator(".dock-name")).toBeHidden();
+  await expect(json.locator(".item-glyph")).toHaveText("J");
+  await expect(json.locator(".item-glyph")).toBeVisible();
+  await expect(
+    button(page, "AAW 工作流").locator(".item-mark svg"),
+  ).toBeVisible();
+  const anchor = await json.boundingBox();
+  await json.hover();
+  await expect(hint).toHaveText("JSON 格式化");
+  await expect(hint).toBeVisible();
+  await button(page, "搜索全部功能").hover();
+  await expect(hint).toHaveText("");
+  await json.focus();
+  await expect(hint).toHaveText("JSON 格式化");
+  await json.press("ArrowRight");
+  await expect(button(page, "AAW 工作流")).toBeFocused();
+  await expect(hint).toHaveText("AAW 工作流");
+  expect(await json.boundingBox()).toEqual(anchor);
+});
+
+test("名称开启后最窄贴边网格内单行展示标签，图标和拖动仍可用", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openLauncher(page, "edge", "top", 4, "warm", true);
+  await page.setViewportSize({ width: 216, height: 308 });
+  await expect(page.locator("#dock")).toHaveAttribute(
+    "data-show-names",
+    "true",
+  );
+  const json = button(page, "JSON 格式化");
+  const label = json.locator(".dock-name");
+  await expect(label).toBeVisible();
+  await expect(label).toHaveCSS("white-space", "nowrap");
+  await expect(label).toBeInViewport({ ratio: 1 });
+  await expect(json.locator(".item-glyph")).toBeVisible();
+  expect(
+    await page
+      .locator("#dock-scroll")
+      .evaluate((list) => list.scrollWidth - list.clientWidth),
+  ).toBe(0);
+  await dragTo(page, "个人工具 1", "AAW 工作流");
+  await page.mouse.up();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-order-attempts",
+    "1",
+  );
+  await expect(button(page, "个人工具 1").locator(".dock-name")).toBeVisible();
+});
 
 test("横向边栏随宽度增减列数，最短长度下不出现横向滚动", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });

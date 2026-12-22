@@ -13,10 +13,11 @@ function createDock({
   sorting,
 }) {
   const list = items.querySelector("#dock-scroll");
+  const hint = items.querySelector("#dock-hint");
   const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   let transition;
   let exiting = false;
-  const closedScale = 0.38;
+  const closedScale = 0.84;
   const openFrame = { opacity: 1, transform: "none" };
   const closedFrame = {
     opacity: 0,
@@ -30,6 +31,24 @@ function createDock({
   let drag;
   let consumeClick = false;
   let noticeTimer;
+
+  // 名称收在原有标题位置，悬停和键盘切换都不会挤动网格。
+  function showHint(target) {
+    const button = target
+      ?.closest?.(".dock-tile")
+      ?.querySelector(".dock-button");
+    const name = button?.getAttribute("aria-label") ?? "";
+    const label = button?.querySelector(".dock-name");
+    const needsHint =
+      root.dataset.showNames !== "true" ||
+      label?.textContent !== name ||
+      label?.scrollWidth > label?.clientWidth;
+    hint.textContent = !drag?.ghost && needsHint ? name : "";
+  }
+  list.addEventListener("pointerover", (event) => showHint(event.target));
+  list.addEventListener("pointerleave", () => showHint(null));
+  list.addEventListener("focusin", (event) => showHint(event.target));
+  list.addEventListener("focusout", () => showHint(null));
 
   items.querySelector("#dock-search").addEventListener("click", showCenter);
   items.querySelector("#dock-settings").addEventListener("click", openSettings);
@@ -53,16 +72,15 @@ function createDock({
   function setPin(tile, isPinned) {
     const pin = tile.querySelector(".dock-pin");
     tile.dataset.pinned = String(isPinned);
-    pin.textContent = isPinned ? "★" : "☆";
     pin.title = isPinned ? "取消置顶" : "置顶";
     pin.setAttribute(
       "aria-label",
-      `${pin.title} ${tile.querySelector(".dock-name").textContent}`,
+      `${pin.title} ${tile.querySelector(".dock-button").getAttribute("aria-label")}`,
     );
     pin.setAttribute("aria-pressed", String(isPinned));
   }
 
-  function createTile(entry) {
+  function createTile(entry, displayName) {
     const tile = document.createElement("div");
     tile.className = "dock-tile";
     tile.dataset.id = entry.id;
@@ -75,27 +93,39 @@ function createDock({
     button.setAttribute("aria-description", "按住 Ctrl 再按方向键调整顺序");
     const label = document.createElement("span");
     label.className = "dock-name";
-    label.textContent = entry.name;
+    label.textContent = displayName;
     button.append(makeIcon(entry), label);
     const pin = document.createElement("button");
     pin.type = "button";
     pin.className = "dock-pin";
+    pin.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.7 2.95 6.08 6.72.92-4.88 4.7 1.18 6.66-5.97-3.19-5.97 3.19 1.18-6.66-4.88-4.7 6.72-.92Z"/></svg>';
     tile.append(button, pin);
     setPin(tile, Boolean(entry.pinned));
     return tile;
   }
 
-  // 列数由 CSS 决定。让默认高度恰好容纳三整行，拉长侧栏后自然增加可见行数。
+  // 工具少时留出更宽松的行距。滚动时行高固定，拖动命中与布局使用同一尺寸。
   function sizeRows() {
     const height = list.clientHeight;
     if (!height) return;
-    const rows = Math.max(1, Math.floor(height / 78));
-    root.style.setProperty("--dock-row", `${Math.max(78, height / rows)}px`);
+    const minRow = root.dataset.showNames === "true" ? 76 : 64;
+    const capacity = Math.max(1, Math.floor(height / minRow));
+    const needed = Math.max(1, Math.ceil(list.childElementCount / columns()));
+    const rows = Math.min(capacity, needed);
+    const row = Math.max(
+      minRow,
+      Math.min(needed < capacity ? 124 : height, height / rows),
+    );
+    root.style.setProperty("--dock-row", `${row}px`);
+    root.toggleAttribute("data-roomy", row >= 96);
   }
   if (window.ResizeObserver) new window.ResizeObserver(sizeRows).observe(list);
 
   function columns() {
-    return window.getComputedStyle(list).gridTemplateColumns.split(" ").length;
+    // auto-fit 会把未用的列折叠为 0px，拖动和键盘导航只计算实际占位的列。
+    const tracks = window.getComputedStyle(list).gridTemplateColumns.split(" ");
+    return Math.max(1, tracks.filter((track) => track !== "0px").length);
   }
 
   function animateFrom(tile, before) {
@@ -245,6 +275,7 @@ function createDock({
     for (const child of tile.querySelector(".dock-button").children)
       ghost.append(child.cloneNode(true));
     drag.ghost = ghost;
+    showHint(null);
     tile.dataset.dragging = "true";
     root.dataset.sorting = "true";
     root.append(ghost);
@@ -423,14 +454,14 @@ function createDock({
     const length = ["left", "right"].includes(root.dataset.side)
       ? items.offsetHeight
       : items.offsetWidth;
-    // 长工具栏的回弹限制在窗口留白内，折返越早，回弹幅度越小。
-    const peak = 1 + Math.min(0.034, 8 / Math.max(1, length)) * distance;
+    // 从边缘短距离展开，回弹限制在窗口留白内。折返越早，回弹幅度越小。
+    const peak = 1 + Math.min(0.012, 4 / Math.max(1, length)) * distance;
     move(
       [
         {
           ...from,
           offset: 0,
-          easing: "cubic-bezier(.32,.12,.45,1)",
+          easing: "cubic-bezier(.18,.65,.27,1)",
         },
         { opacity: 1, offset: 0.26 },
         {
@@ -440,13 +471,15 @@ function createDock({
         },
         openFrame,
       ],
-      { duration: 110 + 230 * Math.sqrt(distance), fill: "backwards" },
+      { duration: 100 + 175 * Math.sqrt(distance), fill: "backwards" },
     );
   }
 
   return {
-    setStyle({ theme, opacity }) {
+    setStyle({ theme, opacity, showNames }) {
       root.dataset.dockTheme = theme;
+      root.dataset.showNames = String(showNames === true);
+      if (renderedSignature) sizeRows();
       const clamped = Math.min(100, Math.max(20, Math.round(opacity)));
       const tileAlpha = Math.min(100, Math.round(52 + clamped * 0.48));
       root.style.setProperty("--dock-alpha", `${clamped}%`);
@@ -467,10 +500,22 @@ function createDock({
       );
       if (signature === renderedSignature) return;
       finishDrag();
+      showHint(null);
       renderedSignature = signature;
+      items.querySelector("#dock-count").textContent = String(entries.length);
       const scroll = list.scrollTop;
       pinnedCount = entries.filter((entry) => entry.pinned).length;
-      list.replaceChildren(...entries.map(createTile));
+      // 短标签只用于示例工具。重名时保留原名，提示和无障碍名称始终保留全称。
+      const names = new Set(entries.map((entry) => entry.name));
+      list.replaceChildren(
+        ...entries.map((entry) => {
+          const short = entry.name.replace(/\s*(?:（示例）|\(示例\))$/, "");
+          return createTile(
+            entry,
+            short && !names.has(short) ? short : entry.name,
+          );
+        }),
+      );
       sizeRows();
       list.scrollTop = scroll;
     },
@@ -517,6 +562,7 @@ function createDock({
       transition = undefined;
       finishDrag();
       notice();
+      showHint(null);
       exiting = false;
       root.dataset.parked = "true";
     },
