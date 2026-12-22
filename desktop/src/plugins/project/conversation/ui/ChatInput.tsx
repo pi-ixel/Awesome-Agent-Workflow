@@ -304,7 +304,7 @@ export function ChatInput({
   const [imagesByScope, setImagesByScope] = useState<ImageDrafts>({});
   const [imageSaveFailed, setImageSaveFailed] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [loadingImage, setLoadingImage] = useState(false);
+  const [transferKind, setTransferKind] = useState<"reference" | "attachment" | null>(null);
   const [loadedStorage, setLoadedStorage] = useState<ImageDraftStorage>();
   const imagesLoaded = !imageStorage || loadedStorage === imageStorage;
   const importedSnapshot = useRef<ImageDrafts | undefined>(undefined);
@@ -443,7 +443,7 @@ export function ChatInput({
     if (disabled || transferPending.current || !imagesLoaded) return;
     const scope = imageScope;
     transferPending.current = true;
-    setLoadingImage(true);
+    setTransferKind(asReference ? "reference" : "attachment");
     const imported = (async () => {
       const result = await importFileTransfer({
         ...input,
@@ -495,7 +495,7 @@ export function ChatInput({
       transferToast("无法添加文件，请重试");
     } finally {
       transferPending.current = false;
-      setLoadingImage(false);
+      setTransferKind(null);
     }
   }
   const dropAtComposer = useEffectEvent(
@@ -539,6 +539,7 @@ export function ChatInput({
     annotationDraft.annotations.length > 0 ||
     annotationDraft.browserElements.length > 0 ||
     images.length > 0;
+  const sendBlocked = locked || disabled || sendDisabled || steerDisabled || !hasContent || hasUnsupportedImages;
   const draftTextRef = useRef("");
   // 草稿镜像（渲染外维护）：scope 切换 effect 落旧盘时取最新草稿。
   // 声明在切换 effect 之前——同一 commit 内先镜像后切换，读到的总是新值
@@ -1195,7 +1196,7 @@ export function ChatInput({
       !hasContent ||
       disabled ||
       sendDisabled ||
-      loadingImage ||
+      transferKind !== null ||
       !imagesLoaded
     ) {
       return;
@@ -1715,28 +1716,32 @@ export function ChatInput({
         {header}
         {queue}
         <div className="contents" inert={locked}>
-        {fileReferences.length > 0 && (
-          <div
-            data-file-references=""
-            className={compact ? "min-w-0" : "px-3 pt-2"}
-          >
-            <FileReferenceList
-              files={fileReferences}
-              project={activePath}
-              remove={(item) =>
-                setDraft((current) => {
-                  const parsed = readFileReferenceDraft(current);
-                  return writeFileReferenceDraft(
-                    parsed.text,
-                    parsed.files.filter(
-                      (file) => pathKey(file.path) !== pathKey(item.path),
-                    ),
-                  );
-                })
-              }
-            />
-          </div>
-        )}
+        <div className={compact ? "contents" : "composer-reference-slot"} data-open={fileReferences.length > 0}>
+          {fileReferences.length > 0 && (
+            <div
+              data-file-references=""
+              className={compact ? "min-w-0" : "min-h-0 overflow-clip"}
+            >
+              <div className={compact ? "contents" : "px-3 pt-2"}>
+                <FileReferenceList
+                  files={fileReferences}
+                  project={activePath}
+                  remove={(item) =>
+                    setDraft((current) => {
+                      const parsed = readFileReferenceDraft(current);
+                      return writeFileReferenceDraft(
+                        parsed.text,
+                        parsed.files.filter(
+                          (file) => pathKey(file.path) !== pathKey(item.path),
+                        ),
+                      );
+                    })
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </div>
         {imageSaveFailed && (
           <div role="alert">
             图片草稿未保存，关闭后可能丢失。{" "}
@@ -1844,7 +1849,7 @@ export function ChatInput({
             }))
           }
         />
-        {loadingImage && (
+        {transferKind === "attachment" && (
           <p className="px-3 pt-2 text-ui-caption text-ink-mute">正在添加…</p>
         )}
         {(attachmentError || hasUnsupportedImages) && (
@@ -2029,17 +2034,10 @@ export function ChatInput({
                 type="button"
                 ref={sendButtonRef}
                 onClick={submit}
-                disabled={
-                  locked ||
-                  disabled ||
-                  sendDisabled ||
-                  steerDisabled ||
-                  loadingImage ||
-                  !hasContent ||
-                  hasUnsupportedImages
-                }
+                disabled={sendBlocked || transferKind !== null}
+                aria-busy={transferKind !== null || undefined}
                 aria-label={running && !steering ? "加入队列" : "发送"}
-                className={`flex shrink-0 items-center justify-center transition-colors disabled:pointer-events-none disabled:opacity-50 ${onSendWithMotion && !running && !sendTarget ? "rounded-pill bg-conversation-send text-conversation-send-ink" : "rounded-control bg-brand text-foreground-inverse hover:bg-brand/80"}`}
+                className={`flex shrink-0 items-center justify-center transition-colors disabled:pointer-events-none ${transferKind === "reference" && !sendBlocked ? "disabled:opacity-100!" : "disabled:opacity-50"} ${onSendWithMotion && !running && !sendTarget ? "rounded-pill bg-conversation-send text-conversation-send-ink" : "rounded-control bg-brand text-foreground-inverse hover:bg-brand/80"}`}
               >
                 <ArrowUpIcon className="ui-icon-16" />
               </IconButton>

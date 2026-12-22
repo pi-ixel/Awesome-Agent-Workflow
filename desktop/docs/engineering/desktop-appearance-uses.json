@@ -70,6 +70,7 @@
     "WindowPreview · <textarea>",
     "专用渲染依赖 · highlight.js/lib/common"
   ],
+  "plugins/documents/ui/file-tree/FileTreeRow.tsx": ["FileTreeRow · <canvas>"],
   "plugins/documents/ui/markdownFind.ts": [
     "专用渲染依赖 · @codemirror/search",
     "专用渲染依赖 · @codemirror/view"

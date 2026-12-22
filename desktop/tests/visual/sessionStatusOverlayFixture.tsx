@@ -1,3 +1,4 @@
+import { FileTreeRow } from "../../src/plugins/documents/ui/file-tree/FileTreeRow.tsx";
 import { ToastHost } from "../../src/plugins/workbench/ui/ToastHost.tsx";
 import { createRoot } from "react-dom/client";
 import { PresentationEditor } from "../../src/plugins/office/ui/PresentationEditor.tsx";
@@ -5,7 +6,7 @@ import type { PresentationHost } from "../../src/plugins/host/service.ts";
 import sdkSample from "../fixtures/codeagent-1.2616.01.json";
 import { sdkModels } from "../../src/plugins/codeagentSdk/sessions/sessionCatalog.ts";
 import { SessionMessages } from "../../src/plugins/codeagentSdk/sessions/sessionMessages.ts";
-import { cloneElement, useEffect, useState } from "react";
+import { StrictMode, cloneElement, useEffect, useState } from "react";
 import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
 import { createStore } from "zustand";
@@ -749,8 +750,13 @@ const NavigationDetails = params.has("row-audit")
 
 const fileReferenceFixture = params.has("file-references")
   ? {
+      showToast({ message }: { message: string }) {
+        document.body.dataset.transferWarning = message;
+      },
       fileReferences: {
-        stat(path: string) {
+        async stat(path: string) {
+          if (params.has("slow-stat")) await new Promise(resolve => setTimeout(resolve, 160));
+          if (params.has("fail-stat") && path.endsWith("/sample.ts")) throw new Error("unavailable");
           return Promise.resolve({
             path,
             name: path.split("/").at(-1) ?? path,
@@ -780,6 +786,19 @@ createRoot(document.getElementById("root")!).render(
         </WorkbenchContext.Provider>
       ) : (
         <ConversationDocumentContext.Provider value={fileReferenceFixture}>
+          {params.has("fusion") && (
+            <aside className="fixed right-2 top-10 z-20 w-48 bg-surface">
+              <StrictMode>
+                <FileTreeRow
+                  layout="static"
+                  row={{ type:"file", path:"D:/status-overlay/sample.ts", key:"sample.ts", name:"sample.ts", depth:0, expanded:false, loaded:true, loading:false, error:null }}
+                  selected={false} gitStatus={null} directoryGitStatuses={[]}
+                  root="D:/status-overlay" relativePath="sample.ts"
+                  handlers={{ usesPointerDrag:true, onSelect() {}, onToggleDirectory() {}, onOpenFile() {}, onOpenContextMenu() {} }}
+                />
+              </StrictMode>
+            </aside>
+          )}
           <div className="h-screen">{conversation}</div>
         </ConversationDocumentContext.Provider>
       )}

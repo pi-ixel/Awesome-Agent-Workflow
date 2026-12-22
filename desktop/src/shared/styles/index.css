@@ -1528,7 +1528,25 @@ html.theme-warm .composer-card {
     0 1px 5px color-mix(in srgb, var(--color-overlay-shade) 6%, transparent);
 }
 
-[data-file-drag-over] {
+.composer-reference-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+}
+.composer-reference-slot[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer-reference-slot[data-open="true"] {
+    transition: grid-template-rows 200ms ease-in-out;
+  }
+}
+
+[data-file-drag-preview][data-joined] {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[data-file-drag-over]:not([data-file-fusion]) {
   outline: 2px solid var(--color-accent-ink);
   outline-offset: -2px;
 }
