@@ -308,7 +308,10 @@ fn serve(lex: Lex) {
         };
         let (frames, audio) = mpsc::sync_channel(200);
         let flag = stop.clone();
-        let capture = std::thread::spawn(move || device::record(id, frames, &flag, timeout, gate));
+        let (levels, meter) = mpsc::sync_channel(1);
+        let levels = (!calibrate).then_some(levels);
+        let capture =
+            std::thread::spawn(move || device::record(id, frames, &flag, timeout, gate, levels));
         if audio.recv().is_ok() {
             emit("recording", "", 0.);
             if calibrate {
@@ -327,23 +330,29 @@ fn serve(lex: Lex) {
                     )
                 }
             } else {
+                let task = opt["task"].clone();
+                let draft = opt["draft"].clone();
+                let reporter = std::thread::spawn(move || {
+                    for level in meter {
+                        println!(
+                            "{}",
+                            json!({"kind":"level", "code":"", "level":level, "task":task, "draft":draft})
+                        );
+                    }
+                });
                 let model = engine.get_or_insert_with(|| {
                     let p = unsafe { init() };
                     assert!(!p.is_null());
                     Engine(p)
                 });
                 let mut seg = Segment::default();
-                let mut last = Instant::now();
                 for f in audio {
                     if stop.load(Ordering::Acquire) == 2 {
                         break;
                     }
-                    if last.elapsed().as_millis() >= 60 {
-                        emit("level", "", f.iter().fold(0f32, |m, x| m.max(x.abs())));
-                        last = Instant::now()
-                    }
                     seg.push(&f, model, &lex, &opt);
                 }
+                let _ = reporter.join();
                 if stop.load(Ordering::Acquire) != 2 {
                     seg.push(&[], model, &lex, &opt)
                 }

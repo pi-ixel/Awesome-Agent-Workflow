@@ -351,7 +351,10 @@ it("keeps preparation separate, rejects reordered segments, and suppresses held 
     const options = host.start.mock.calls[0]![0] as object;
     const emit = (e: object) => act(() => receive({ ...options, ...e }));
     emit({ kind: "recording" });
-    expect(app.getByText("00:00")).toBeTruthy();
+    const button = app.getByLabelText("确认听写");
+    expect(button.querySelectorAll(".voice-bars i")).toHaveLength(5);
+    emit({ kind: "level", level: 0.5 });
+    expect(button.querySelector(".voice-bars")?.getAttribute("style")).toContain("scaleY");
     emit({ kind: "final", rev: 1, segment: 1, text: "乱序" });
     emit({ kind: "final", rev: 2, segment: 0, text: "甲" });
     emit({ kind: "final", rev: 3, segment: 0, text: "重复" });
