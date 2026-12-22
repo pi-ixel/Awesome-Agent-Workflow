@@ -636,15 +636,35 @@ test("session status sections animate through the shared tree branch", async ({ 
   await page.getByRole("button", { name: /^展开会话状态/ }).click();
   const card = page.getByRole("region", { name: "会话状态", exact: true });
   const toggle = card.getByRole("button", { name: /^任务进度/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect
+    .poll(() =>
+      card
+        .locator("[data-task-progress]")
+        .evaluate(
+          (n) =>
+            n
+              .getAnimations({ subtree: true })
+              .filter(
+                (a) =>
+                  a instanceof Animation &&
+                  a.effect?.getTiming().iterations === 1 &&
+                  a.playState === "running",
+              ).length,
+        ),
+    )
+    .toBe(0);
   const heights = await toggle.evaluate(async (button) => {
     const branch = document.getElementById(button.getAttribute("aria-controls")!)!;
     const height = () => branch.getBoundingClientRect().height;
     const openHeight = height();
     (button as HTMLButtonElement).click();
     const samples = [];
-    for (let frame = 0; frame < 20; frame++) {
+    for (let frame = 0; frame < 80; frame++) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       samples.push(height());
+      if (!height()) break;
     }
     return { openHeight, samples };
   });
@@ -677,7 +697,7 @@ for (const scenario of ["changed", "clean"] as const) {
     if (scenario === "changed") {
       await expect(entry).toContainText("+23");
       await expect(entry).toContainText("−8");
-      await entry.getByText("变更", { exact: true }).click();
+      await entry.click();
     } else {
       await expect(entry).toHaveAccessibleName(`变更 ${gitLabel}`);
       await entry.getByText(gitLabel).click();
@@ -749,6 +769,7 @@ test("原生任务胶囊保留计数，任务行无浮层且完成项可展开",
   await expect(
     card.getByRole("progressbar", { name: "任务完成进度" }),
   ).toHaveAttribute("aria-valuenow", "1");
+  await card.getByRole("button", { name: /任务进度/ }).click();
   const task = card.getByText(/^验证任务快照/);
   await expect(task).toBeVisible();
   await expect(card).toHaveCSS("opacity", "1");

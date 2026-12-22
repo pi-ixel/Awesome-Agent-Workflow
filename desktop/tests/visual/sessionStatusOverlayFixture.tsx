@@ -106,9 +106,29 @@ if (params.has("task-progress")) {
     kind: "plan",
     id: "review-plan",
     sourceSessionId: "sample",
-    entries: [{ content: "核对变更范围", status: "in_progress", priority: "high" }],
+    entries: [
+      { content: "核对变更范围", status: "in_progress", priority: "high" },
+    ],
   });
 }
+const sampleTasks = Array.from(
+  { length: Number(params.get("count") ?? 3) },
+  (_, i) => ({
+    id: String(i),
+    subject:
+      [
+        "统计仓库语言与文件类型分布",
+        "查看 desktop 未提交改动概况",
+        "查证根目录 hello.py / hello-world.py 的来历",
+      ][i] ?? "任务 " + (i + 1),
+    status:
+      i === 0 || params.has("finished")
+        ? ("completed" as const)
+        : i === 1
+          ? ("in_progress" as const)
+          : ("pending" as const),
+  }),
+);
 const foreground = createProjectForeground();
 const displayed = createStore(() => true);
 const streamWorkbench = {
@@ -130,6 +150,22 @@ foreground.view.session.setState({
   ...(params.has("send-morph") || isPetPreview ? { agentKey: "preview" } : {}),
   isBound: true,
   activeSessionId: "sample",
+  ...(params.has("task-source") && {
+    taskSnapshot: {
+      version: 1 as const,
+      sessionId: "sample",
+      lastCallId: "preview",
+      tasks: params.get("task-source") === "native" ? sampleTasks : [],
+      standard:
+        params.get("task-source") === "plan"
+          ? sampleTasks.map((t) => ({
+              content: t.subject,
+              status: t.status,
+              priority: "medium" as const,
+            }))
+          : undefined,
+    },
+  }),
   ...(params.has("native-tasks") && {
     taskSnapshot: {
       version: 1 as const,

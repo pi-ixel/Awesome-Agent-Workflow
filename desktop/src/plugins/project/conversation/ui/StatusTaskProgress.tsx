@@ -1,22 +1,110 @@
-import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
+import {
+  useId,
+  useState,
+  useRef,
+  useMemo,
+  useLayoutEffect,
+  useEffect,
+} from "react";
+import {
+  ChevronRightIcon,
+  ClockIcon,
+  PauseIcon,
+  TriangleAlertIcon,
+} from "../../../../shared/ui/icons.tsx";
+import { ProgressBar, Spinner } from "../../../../shared/ui/controls.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import type { PlanEntry } from "../../../../contracts/agent/session.ts";
-import type { TaskProgressSummary } from "../sessionStatusModel.ts";
+import {
+  TreeBranch,
+  treeChevronClass,
+} from "../../../../shared/ui/TreeMotion.tsx";
+import { taskLabel, type TaskProgressSummary } from "../sessionStatusModel.ts";
+import type { SessionTask } from "../sessionTasks.ts";
 import { EntryStatusIcon } from "./PlanCard.tsx";
 
-function TaskRows({ entries }: { entries: readonly PlanEntry[] }) {
+export function TaskIndicator({ label }: { label: string }) {
+  if (label === "已中断")
+    return (
+      <TriangleAlertIcon
+        aria-label={label}
+        className="ui-icon-14 shrink-0 text-danger-ink"
+      />
+    );
+  if (label === "已暂停")
+    return (
+      <PauseIcon
+        aria-label={label}
+        className="ui-icon-14 shrink-0 text-ink-mute"
+      />
+    );
+  if (label === "等待继续")
+    return (
+      <ClockIcon
+        aria-label={label}
+        className="ui-icon-14 shrink-0 text-ink-mute"
+      />
+    );
+  if (label === "进行中")
+    return (
+      <span
+        role="status"
+        aria-label="进行中"
+        className="flex ui-icon-14 shrink-0 items-center justify-center text-info-ink"
+      >
+        <Spinner className="ui-icon-12" />
+      </span>
+    );
+  if (label === "已完成") return <EntryStatusIcon status="completed" />;
   return (
-    <ol className="space-y-2">
-      {entries.map((entry, index) => (
-        <li key={index} className="flex items-start gap-2 text-ui-sm leading-snug">
-          <EntryStatusIcon status={entry.status} />
+    <span
+      role="img"
+      aria-label="待办"
+      className="flex ui-icon-14 shrink-0 items-center justify-center"
+    >
+      <span className="ui-icon-12 rounded-pill border border-ink-mute" />
+    </span>
+  );
+}
+
+type Model =
+  TaskProgressSummary | { tasks: readonly SessionTask[]; label: string };
+
+function TaskRows({ tasks }: { tasks: readonly SessionTask[] }) {
+  const [limit, setLimit] = useState(32);
+  const tail = useRef<HTMLLIElement>(null);
+  const more =
+    limit < tasks.length && typeof IntersectionObserver !== "undefined";
+  useEffect(() => {
+    if (!more || !tail.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setLimit((n) => n + 32);
+      },
+      {
+        root: tail.current.closest("[data-task-scroll]"),
+        rootMargin: "160px 0px",
+      },
+    );
+    observer.observe(tail.current);
+    return () => observer.disconnect();
+  }, [more, limit]);
+  if (!tasks.length) return null;
+  return (
+    <ol className="px-2">
+      {(more ? tasks.slice(0, limit) : tasks).map((task, i) => (
+        <li
+          ref={more && i === limit - 1 ? tail : undefined}
+          key={task.id}
+          data-task-row=""
+          className="flex items-start gap-2 rounded-control py-1 text-ui-sm leading-relaxed"
+        >
+          <span className="flex h-[1.625em] items-center">
+            <TaskIndicator label={taskLabel(task)} />
+          </span>
           <span
-            data-hint={entry.content}
-            className={`line-clamp-2 min-w-0 break-words ${entry.status === "completed" ? "text-ink-faint line-through" : "text-ink-soft"}`}
+            className={`line-clamp-2 min-w-0 break-words ${task.status === "completed" ? "text-ink-mute line-through" : "text-ink-soft"}`}
           >
-            {entry.content}
+            {task.subject}
           </span>
         </li>
       ))}
@@ -24,152 +112,210 @@ function TaskRows({ entries }: { entries: readonly PlanEntry[] }) {
   );
 }
 
-/** 长计划使用三项焦点窗口，隐藏组支持鼠标、键盘和触屏预览。 */
-export function StatusTaskProgress({ model }: { model: TaskProgressSummary }) {
-  const [open, setOpen] = useState<"before" | "after" | null>(null);
-  const beforeRef = useRef<HTMLButtonElement>(null),
-    afterRef = useRef<HTMLButtonElement>(null);
-  const popupRef = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [position, setPosition] = useState<{
-    left: number;
-    top: number;
-    width: number;
-    unfoldFrom: "right" | "top";
-  }>({ left: 0, top: 0, width: 280, unfoldFrom: "right" });
-  const cancel = (): void => {
-    if (timer.current) clearTimeout(timer.current);
+// Only measure during an explicit toggle. Read geometry before starting any animation.
+function deal(panel: HTMLElement, opening: boolean) {
+  const list = panel.firstElementChild;
+  if (
+    !list ||
+    !panel.animate ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return [];
+  const box = list.getBoundingClientRect();
+  if (!box.height) return [];
+  const visible = [];
+  for (const row of list.querySelectorAll<HTMLElement>(
+    "[data-task-row],button",
+  )) {
+    const rect = row.getBoundingClientRect();
+    if (rect.top >= box.bottom) break;
+    if (rect.bottom > box.top && rect.height)
+      visible.push({ row, dy: box.top - rect.top - rect.height / 2 });
+  }
+  const gap = Math.min(68, 400 / Math.max(1, visible.length - 1));
+  const duration = 360 + gap * Math.max(0, visible.length - 1);
+  const timing = {
+    fill: "both" as const,
+    direction: opening ? ("normal" as const) : ("reverse" as const),
   };
-  const schedule = (value: typeof open, delay: number): void => {
-    cancel();
-    timer.current = setTimeout(() => setOpen(value), delay);
-  };
-  useEffect(
+  const height = panel.animate(
+    [{ height: "0px" }, { height: box.height + "px" }],
+    { ...timing, duration, easing: "cubic-bezier(.19,.86,.25,1)" },
+  );
+  return [
+    height,
+    ...visible.map(({ row, dy }, index) => {
+      const delay = (opening ? visible.length - 1 - index : index) * gap;
+      return row.animate(
+        [
+          { transform: `translateY(${dy}px) scale(.64,.06)`, opacity: 0 },
+          {
+            transform: `translateY(${dy * 0.8}px) scale(.86,.48)`,
+            opacity: 0.96,
+            backgroundColor: "var(--color-selected)",
+            offset: 0.22,
+          },
+          {
+            transform: "translateY(2px)",
+            opacity: 1,
+            backgroundColor: "var(--color-surface-hover)",
+            offset: 0.82,
+          },
+          { transform: "none", opacity: 1, backgroundColor: "transparent" },
+        ],
+        {
+          ...timing,
+          duration: 360,
+          delay,
+          endDelay: Math.max(0, duration - 360 - delay),
+          easing: "cubic-bezier(.24,.6,.31,1)",
+        },
+      );
+    }),
+  ];
+}
+
+export function StatusTaskProgress({ model }: { model: Model }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [mounted, mount] = useState(false);
+  const [completedOpen, setCompletedOpen] = useState(
+    () => ("tasks" in model ? model.tasks.length : model.total) <= 6,
+  );
+  const panel = useRef<HTMLDivElement>(null);
+  const motion = useRef<Animation[]>([]);
+  const tasks = "tasks" in model ? model.tasks : undefined;
+  const entries = "entries" in model ? model.entries : undefined;
+  const { pending, completed } = useMemo(() => {
+    const pending: SessionTask[] = [],
+      completed: SessionTask[] = [];
+    const source =
+      tasks ??
+      entries?.map((entry, i) => ({
+        id: String(i),
+        subject: entry.content,
+        status: entry.status,
+      })) ??
+      [];
+    for (const task of source)
+      (task.status === "completed" ? completed : pending).push(task);
+    return { pending, completed };
+  }, [tasks, entries]);
+  const total = pending.length + completed.length;
+  const label =
+    "label" in model
+      ? model.label
+      : model.completed
+        ? "已完成"
+        : model.current?.status === "in_progress"
+          ? "进行中"
+          : "待处理";
+  const tone =
+    label === "已完成"
+      ? "text-ok-ink"
+      : label === "已中断"
+        ? "text-danger-ink"
+        : label === "进行中"
+          ? "text-info-ink"
+          : "text-warn-ink";
+  useLayoutEffect(
     () => () => {
-      if (timer.current) clearTimeout(timer.current);
+      for (const a of motion.current) a.cancel();
+      motion.current = [];
     },
     [],
   );
   useLayoutEffect(() => {
-    if (!open) return;
-    const trigger = open === "before" ? beforeRef.current : afterRef.current;
-    if (!trigger) return;
-    const update = (): void => {
-      const rect = trigger.getBoundingClientRect();
-      const width = Math.min(280, Math.max(180, window.innerWidth - 24));
-      const height = popupRef.current?.offsetHeight ?? 200;
-      const fitsOnLeft = rect.left >= width + 16;
-      const left =
-        fitsOnLeft
-          ? rect.left - width - 8
-          : Math.min(window.innerWidth - width - 12, Math.max(12, rect.left));
-      const preferredTop = fitsOnLeft ? rect.top : rect.bottom + 8;
-      setPosition({
-        left,
-        top: Math.max(
-          12,
-          Math.min(preferredTop, window.innerHeight - height - 12),
-        ),
-        width,
-        unfoldFrom: fitsOnLeft ? "right" : "top",
-      });
+    if (!mounted || !panel.current) return;
+    const running = motion.current;
+    if (running.length) for (const a of running) a.reverse();
+    else motion.current = deal(panel.current, open);
+    const finish = () => {
+      for (const a of motion.current) a.cancel();
+      motion.current = [];
+      if (!open) mount(false);
     };
-    update();
-    // 右栏挤窄聊天容器也会触发自动收起，不一定伴随 window.resize。
-    // 预览通过 portal 绘制，触发项消失时要主动收口。
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            if (!trigger.getClientRects().length) setOpen(null);
-            else update();
-          });
-    observer?.observe(trigger);
-    if (popupRef.current) observer?.observe(popupRef.current);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    const outside = (event: PointerEvent): void => {
-      if (
-        event.target instanceof Node &&
-        !trigger.contains(event.target) &&
-        !popupRef.current?.contains(event.target)
-      )
-        setOpen(null);
-    };
-    const escape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(null);
-      }
-    };
-    window.addEventListener("pointerdown", outside);
-    window.addEventListener("keydown", escape, true);
+    const first = motion.current[0];
+    if (first) first.onfinish = finish;
+    else finish();
     return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("pointerdown", outside);
-      window.removeEventListener("keydown", escape, true);
+      if (first) first.onfinish = null;
     };
-  }, [open]);
-  const group = (side: "before" | "after", entries: readonly PlanEntry[]) => {
-    if (!entries.length) return null;
-    const allDone = entries.every((entry) => entry.status === "completed");
-    const label = allDone
-      ? `已完成 ${entries.length} 项`
-      : `${side === "before" ? "前面" : "后面"} ${entries.length} 项`;
-    return (
-      <NavigationRow
-        ref={side === "before" ? beforeRef : afterRef}
-        type="button"
-        aria-expanded={open === side}
-        className="text-ink-mute"
-        onMouseEnter={() => schedule(side, 120)}
-        onMouseLeave={() => schedule(null, 80)}
-        onFocus={() => {
-          cancel();
-          setOpen(side);
-        }}
-        onBlur={(event) => {
-          if (!popupRef.current?.contains(event.relatedTarget))
-            schedule(null, 80);
-        }}
-        onClick={() => {
-          cancel();
-          setOpen(side);
-        }}
-      >
-        {label} ›
-      </NavigationRow>
-    );
+  }, [mounted, open]);
+  if (!total) return null;
+  const toggle = () => {
+    mount(true);
+    setOpen((v) => !v);
   };
-  const hidden =
-    open === "before"
-      ? model.entries.slice(0, model.start)
-      : model.entries.slice(model.end);
   return (
-    <div>
-      {group("before", model.entries.slice(0, model.start))}
-      <div className="px-2 py-1">
-        <TaskRows entries={model.entries.slice(model.start, model.end)} />
+    <section
+      className="border-b border-line py-2 last:border-b-0"
+      data-task-progress=""
+    >
+      <NavigationRow
+        layout="tree"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={toggle}
+        className="text-ink-mute"
+      >
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={`ui-icon-12 ${treeChevronClass} ${open ? "rotate-90" : ""}`}
+        />
+        <span>任务进度</span>
+        <span className={tone}>
+          {completed.length}/{total}
+        </span>
+        <span className={`ml-auto ${tone}`}>{label}</span>
+      </NavigationRow>
+      <div className="flex cursor-pointer px-2 py-1.5" onClick={toggle}>
+        <ProgressBar
+          label="任务完成进度"
+          value={completed.length}
+          max={total}
+          className="h-1 w-full"
+        />
       </div>
-      {group("after", model.entries.slice(model.end))}
-      {createPortal(
-          <HintSurface
-            open={open !== null}
-            unfoldFrom={position.unfoldFrom}
-            ref={popupRef}
-            aria-label="隐藏任务步骤"
-            className="fixed z-50 max-h-[min(70dvh,20rem)] overflow-auto p-3"
-            style={{ left: position.left, top: position.top, width: position.width }}
-            onMouseEnter={cancel}
-            onMouseLeave={() => schedule(null, 80)}
+      <div
+        ref={panel}
+        id={id}
+        inert={!open}
+        aria-hidden={!open}
+        className="overflow-hidden"
+      >
+        {mounted && (
+          <div
+            data-task-scroll=""
+            className="max-h-[min(40dvh,18rem)] overflow-y-auto overscroll-contain"
           >
-            <TaskRows entries={hidden} />
-          </HintSurface>,
-          document.body,
+            <TaskRows tasks={pending} />
+            {completed.length > 0 &&
+              (pending.length === 0 ? (
+                <TaskRows tasks={completed} />
+              ) : (
+                <>
+                  <NavigationRow
+                    layout="tree"
+                    aria-expanded={completedOpen}
+                    aria-controls={id + "-done"}
+                    onClick={() => setCompletedOpen((v) => !v)}
+                    className="text-ink-mute"
+                  >
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className={`ui-icon-12 ${treeChevronClass} ${completedOpen ? "rotate-90" : ""}`}
+                    />
+                    <span>已完成 {completed.length} 项</span>
+                  </NavigationRow>
+                  <TreeBranch id={id + "-done"} open={completedOpen}>
+                    <TaskRows tasks={completed} />
+                  </TreeBranch>
+                </>
+              ))}
+          </div>
         )}
-    </div>
+      </div>
+    </section>
   );
 }

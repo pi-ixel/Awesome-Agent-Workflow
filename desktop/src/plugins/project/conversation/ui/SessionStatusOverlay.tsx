@@ -22,9 +22,9 @@ import {
 } from "../sessionStatusModel.ts";
 import type { StatusCardMode } from "../../types.ts";
 import { ScopedErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
-import { NativeTaskProgress, TaskIndicator } from "./NativeTaskProgress.tsx";
+
 import { useTaskProgress } from "./useTaskProgress.ts";
-import { StatusTaskProgress } from "./StatusTaskProgress.tsx";
+import { StatusTaskProgress, TaskIndicator } from "./StatusTaskProgress.tsx";
 import { CheckIcon, ChevronRightIcon, EllipsisIcon, GitBranchIcon, Maximize2Icon, Minimize2Icon } from "../../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { TreeBranch, treeChevronClass } from "../../../../shared/ui/TreeMotion.tsx";
@@ -149,19 +149,6 @@ export function SessionStatusOverlay({
   const snapshot = useTaskProgress(enabled && matchingSession);
   const container = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(typeof ResizeObserver === "undefined");
-  const hasTasks = !!snapshot?.tasks.length;
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element || !hasTasks || mode !== "auto" || typeof ResizeObserver === "undefined") return;
-    // 与自动模式的 CSS 容器查询共用可见性判定，不在胶囊下构建隐藏任务树。
-    const observer = new ResizeObserver(() => {
-      if (capsule.current)
-        setWide(getComputedStyle(capsule.current).getPropertyValue("--status-mini-visible").trim() === "0");
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [hasTasks, mode]);
-  const showDetails = mode === "panel" || (mode === "auto" && wide);
   const native = useMemo(
     () =>
       snapshot && !snapshot.standard ? nativeTaskSummary(snapshot.tasks) : null,
@@ -197,6 +184,34 @@ export function SessionStatusOverlay({
           : null,
     [snapshot, plan],
   );
+  const progress =
+    task ??
+    (native && snapshot
+      ? { tasks: snapshot.tasks, label: native.label }
+      : null);
+  const hasTasks = !!progress;
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (
+      !element ||
+      !hasTasks ||
+      mode !== "auto" ||
+      typeof ResizeObserver === "undefined"
+    )
+      return;
+    // 与自动模式的 CSS 容器查询共用可见性判定，不在胶囊下构建隐藏任务树。
+    const observer = new ResizeObserver(() => {
+      if (capsule.current)
+        setWide(
+          getComputedStyle(capsule.current)
+            .getPropertyValue("--status-mini-visible")
+            .trim() === "0",
+        );
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasTasks, mode]);
+  const showDetails = mode === "panel" || (mode === "auto" && wide);
   const extensionStatus = useRegisteredSnapshot(
     extension?.activities,
     useShallow((state) => ({
@@ -409,7 +424,19 @@ export function SessionStatusOverlay({
                           openBranches={() => project && openGitReview?.(project, "branches")}
                         >
                           <span className="flex min-w-0 flex-1 flex-col gap-1">
-                            <span className="text-ink-faint">变更{git.data?.operation&&<span className="ml-2 text-warn-ink">{{merge:"合并中",rebase:"变基中","cherry-pick":"拣选中",revert:"还原提交中"}[git.data.operation]}</span>}</span>
+                            <span className="sr-only">变更</span>
+                            {git.data?.operation && (
+                              <span className="text-warn-ink">
+                                {
+                                  {
+                                    merge: "合并中",
+                                    rebase: "变基中",
+                                    "cherry-pick": "拣选中",
+                                    revert: "还原提交中",
+                                  }[git.data.operation]
+                                }
+                              </span>
+                            )}
                             <span className="flex min-w-0 items-center gap-1.5">
                               <GitBranchIcon
                                 aria-hidden="true"
@@ -445,9 +472,7 @@ export function SessionStatusOverlay({
                             className="ui-icon-12 shrink-0 text-ink-faint"
                           />
                         </GitEntry>
-                      ) : (
-                        <p className="px-2 py-1 text-ui-sm text-ink-faint">变更</p>
-                      )}
+                      ) : null}
                       {git.error && (
                         <p className="break-words px-2 py-1 text-xs text-danger-ink">
                           {git.data
@@ -487,39 +512,11 @@ export function SessionStatusOverlay({
                       </ul>
                     </Section>
                   )}
-                  {native && snapshot && showDetails && (
-                    <Section
-                      title="任务进度"
-                      metric={
-                        <span className={native.completed ? "text-ok-ink" : "text-ink-soft"}>
-                          {native.counts}
-                        </span>
-                      }
-                    >
-                      <NativeTaskProgress
-                        key={snapshot.sessionId}
-                        tasks={snapshot.tasks}
-                      />
-                    </Section>
-                  )}
-                  {task && (
-                    <Section
-                      title="任务进度"
-                      metric={
-                        <span
-                          className={
-                            task.completed ? "text-ok-ink" : "text-ink-soft"
-                          }
-                        >
-                          {task.done}/{task.total}
-                        </span>
-                      }
-                    >
-                      <StatusTaskProgress
-                        key={JSON.stringify([plan?.id, task.entries])}
-                        model={task}
-                      />
-                    </Section>
+                  {showDetails && progress && (
+                    <StatusTaskProgress
+                      key={activeSessionId}
+                      model={progress}
+                    />
                   )}
                   {activities.length > 0 && extension && (
                     <Section title={extension.activityTitle}>

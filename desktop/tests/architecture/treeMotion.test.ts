@@ -35,7 +35,7 @@ describe("tree motion architecture", () => {
       "plugins/project/ui/ProjectTree.tsx",
       "plugins/project/ui/ArchiveManagementSection.tsx",
       "plugins/git/ui/GitPanel.tsx",
-      "plugins/project/conversation/ui/NativeTaskProgress.tsx",
+      "plugins/project/conversation/ui/StatusTaskProgress.tsx",
     ]) {
       const code = readFileSync(join(src, path), "utf8");
       expect(code, path).toContain("<TreeBranch");
@@ -72,7 +72,16 @@ describe("tree motion architecture", () => {
     expect(code).not.toMatch(/<(?:details|summary)\b/);
     const sections = code.replace(/aria-haspopup="menu"\s+aria-expanded=\{[^}]+\}/, "");
     expect(sections.match(/aria-expanded=/g)).toHaveLength(1);
-    expect(code).toMatch(/<Section\s+title="任务进度"/);
+    expect(code.match(/<StatusTaskProgress\b/g)).toHaveLength(1);
+    expect(code).not.toContain("NativeTaskProgress");
+    const tasks = readFileSync(
+      join(src, "plugins/project/conversation/ui/StatusTaskProgress.tsx"),
+      "utf8",
+    );
+    expect(tasks.match(/<ProgressBar\b/g)).toHaveLength(1);
+    expect(tasks).toContain("prefers-reduced-motion");
+    expect(tasks).toContain("aria-controls");
+    expect(tasks).not.toMatch(/codeagent|icode|createPortal/i);
     // 扩展的活动分组（如「AAW 工作流」）标题由扩展给，同样走 Section。
     expect(code).toMatch(/<Section\s+title=\{extension\.activityTitle\}/);
   });

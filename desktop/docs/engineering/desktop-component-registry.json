@@ -682,13 +682,6 @@
     },
     "targets": []
   },
-  "plugins/project/conversation/ui/NativeTaskProgress.tsx": {
-    "definitions": {
-      "状态与统计": ["NativeTaskProgress", "TaskIndicator"],
-      "导航与列表": ["NativeTaskProgress/rows"]
-    },
-    "targets": []
-  },
   "plugins/project/conversation/ui/OrdinaryToolCallCard.tsx": {
     "definitions": {
       "布局与操纵": ["OrdinaryToolCallCard"]
@@ -759,8 +752,7 @@
   },
   "plugins/project/conversation/ui/StatusTaskProgress.tsx": {
     "definitions": {
-      "状态与统计": ["StatusTaskProgress"],
-      "布局与操纵": ["StatusTaskProgress/group"],
+      "状态与统计": ["StatusTaskProgress", "TaskIndicator"],
       "导航与列表": ["TaskRows"]
     },
     "targets": []

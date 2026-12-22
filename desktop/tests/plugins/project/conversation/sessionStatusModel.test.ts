@@ -64,7 +64,7 @@ describe("会话悬浮摘要口径", () => {
       }),
     ).toMatchObject({ count: 1, added: 0, removed: 0 });
   });
-  it("长计划聚焦当前三项；尾部补足，完成后保留N/N", () => {
+  it("长计划保留全部任务和当前项，完成后保留N/N", () => {
     const entries = Array.from({ length: 9 }, (_, i) =>
       entry(
         `步骤${i}`,
@@ -72,8 +72,7 @@ describe("会话悬浮摘要口径", () => {
       ),
     );
     expect(taskProgressSummary(entries)).toMatchObject({
-      start: 5,
-      end: 8,
+      entries,
       done: 5,
       total: 9,
       current: { content: "步骤5" },
@@ -83,15 +82,13 @@ describe("会话悬浮摘要口径", () => {
         entries.map((item) => ({ ...item, status: "completed" })),
       ),
     ).toMatchObject({
-      start: 6,
-      end: 9,
+      total: 9,
       completed: true,
       done: 9,
       current: null,
     });
     expect(taskProgressSummary(entries.slice(0, 6))).toMatchObject({
-      start: 0,
-      end: 6,
+      total: 6,
     });
     expect(taskProgressSummary([])).toBeNull();
   });
