@@ -83,7 +83,7 @@ impl Lex {
                 .map(|[t, a, c, v]| (t, rx(&a), rx(&format!("(?i){c}")), rx(&format!("(?i){v}"))))
                 .collect(),
             guard: rx(
-                r"(?i)执行|运行|命令|终端输入|敲入|键入|参数|路径|原样|字面|变量名|函数名|文件名|脚本|别名|快捷键|指令|[{}$<>;:=@#%&*/\\|_\x22\x27\x60\[\]~-]|[a-z0-9]\.[a-z0-9]|(?:^|[^a-z])(?:git|npm|pnpm|cargo|curl|pip|python|node|docker|bash|cmd|powershell|cd|grep|echo|ls|rm|cat|make|go|ssh-keygen)(?:$|[^a-z])",
+                r"(?i)执行|运行|命令|终端输入|敲入|键入|参数|路径|原样|字面|变量名|函数名|文件名|脚本|别名|快捷键|指令|[{}$<>;:=@#%&*/\\|_\x22\x27\x60\[\]~-]|[a-z0-9]\.[a-z0-9]|(?:^|[^a-z])(?:codehub\s+cli\s+[a-z]+|(?:codehub|cli)\s+(?:mr|dts|list|login|help|version)|git|npm|pnpm|cargo|curl|pip|python|node|docker|bash|cmd|powershell|cd|grep|echo|ls|rm|cat|make|go|ssh-keygen)(?:$|[^a-z])",
             ),
             lang: rx(
                 r"(?i)(使用|用|采用|基于|改用)\s*(rt|ret|rst|ruts|rust|rest)\s*(实现|重构|重写|开发|编写|修复|构建|语言|封装|写一个)",

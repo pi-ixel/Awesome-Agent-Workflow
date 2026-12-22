@@ -152,6 +152,39 @@ fn calibration_without_model() {
 #[test]
 fn terminology_preserves_names_commands_and_user_choices() {
     let cases = [
+        ("帮我提交一个m r", "帮我提交一个MR"),
+        ("升级codehub cli工具", "升级CodeHub CLI工具"),
+        ("去coded hub查看提交记录", "去CodeHub查看提交记录"),
+        ("合入这个mr", "合入这个MR"),
+        (
+            "在coded hub上创建一个合并请求",
+            "在CodeHub上创建一个合并请求",
+        ),
+        ("打开cold hub仓库", "打开CodeHub仓库"),
+        (
+            "用code hub的c l i查询构建结果",
+            "用CodeHub的CLI查询构建结果",
+        ),
+        ("升级cli客户端", "升级CLI客户端"),
+        ("查询d t s问题单", "查询DTS问题单"),
+        ("把这个dts转给开发", "把这个DTS转给开发"),
+        ("打开cold hub冷链设备", "打开cold hub冷链设备"),
+        ("升级mycli客户端", "升级mycli客户端"),
+        (
+            "提交mr工具箱的配置文件mr.txt",
+            "提交mr工具箱的配置文件mr.txt",
+        ),
+        ("检查dts音效", "检查dts音效"),
+        ("查一下DD问题单的状态", "查一下DD问题单的状态"),
+        (
+            "查看codehub cli mr list的输出",
+            "查看codehub cli mr list的输出",
+        ),
+        ("执行codehub cli mr list", "执行codehub cli mr list"),
+        (
+            "codehub cli mr list --state open",
+            "codehub cli mr list --state open",
+        ),
         ("让后台县程处理大文件", "让后台线程处理大文件"),
         ("启动两个携程读取数据", "启动两个协程读取数据"),
         ("用dcker构建镜像", "用Docker构建镜像"),
