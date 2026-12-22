@@ -1,3 +1,5 @@
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { RefreshIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { Fragment, useState, useEffect } from "react";
 import {
@@ -21,6 +23,7 @@ import {
   save,
   aliases,
   conflict,
+  defaults,
   changeDevice,
   type Rule,
 } from "./preferences.ts";
@@ -85,6 +88,7 @@ export function Settings({
             })),
         )
     : [];
+  const [capturing, setCapturing] = useState(false);
   const [shortcutError, setShortcutError] = useState("");
   const [error, warn] = useState("");
   useEffect(() => {
@@ -449,60 +453,122 @@ export function Settings({
           <SettingCard label="听写偏好">
             <SettingRow
               label="快捷键"
-              desc={shortcutError || "点击右侧录入组合键，按 Backspace 清除"}
+              desc={
+                shortcutError ||
+                (capturing
+                  ? "按 Ctrl 或 Alt 加字符键，Esc 取消，Backspace 清除"
+                  : "点击更改，按下新的组合键即可保存")
+              }
             >
-              <ActionButton
-                tone="ghost"
-                contentLayout="custom"
-                type="button"
-                aria-label="快捷键"
-                aria-description={p.shortcut || "未设置"}
-                data-hint="按下新组合键，按 Backspace 清除"
-                className="flex items-center gap-1 rounded-control text-ui-sm text-ink-mute"
-                onKeyDown={(e) => {
-                  if (e.key === "Tab" || e.key === "Escape") return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (e.repeat || e.nativeEvent.isComposing) return;
-                  setShortcutError("");
-                  if (e.key === "Backspace") save({ shortcut: "" });
-                  else if ((e.ctrlKey || e.altKey) && e.key.length === 1) {
-                    const shortcut = [
-                      e.ctrlKey && "Ctrl",
-                      e.altKey && "Alt",
-                      e.shiftKey && "Shift",
-                      e.key.toUpperCase(),
-                    ]
-                      .filter(Boolean)
-                      .join("+");
-                    if (conflict(shortcut))
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                <ActionButton
+                  tone="ghost"
+                  contentLayout="custom"
+                  type="button"
+                  aria-label="快捷键"
+                  data-voice-shortcut=""
+                  aria-pressed={capturing}
+                  aria-description={p.shortcut || "未设置"}
+                  onClick={() => {
+                    setShortcutError("");
+                    setCapturing(true);
+                  }}
+                  onBlur={() => {
+                    setShortcutError("");
+                    setCapturing(false);
+                  }}
+                  data-hint={capturing ? undefined : "更改快捷键"}
+                  className="flex items-center gap-1 rounded-control px-1 py-1 text-ui-sm text-ink-mute aria-pressed:bg-raised aria-pressed:ring-1 aria-pressed:ring-focus-ring"
+                  onKeyDown={(e) => {
+                    if (e.key === "Tab" || !capturing) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.repeat || e.nativeEvent.isComposing) return;
+                    setShortcutError("");
+                    if (e.key === "Escape" || e.key === "Backspace") {
+                      if (e.key === "Backspace") save({ shortcut: "" });
+                      setCapturing(false);
+                    } else if (
+                      ["Control", "Alt", "Shift", "Meta"].includes(e.key)
+                    )
+                      return;
+                    else if (
+                      !e.metaKey &&
+                      (e.ctrlKey || e.altKey) &&
+                      /^[!-~]$/.test(e.key)
+                    ) {
+                      const shortcut = [
+                        e.ctrlKey && "Ctrl",
+                        e.altKey && "Alt",
+                        e.shiftKey && "Shift",
+                        e.key.toUpperCase(),
+                      ]
+                        .filter(Boolean)
+                        .join("+");
+                      if (conflict(shortcut))
+                        setShortcutError(
+                          shortcut + " 与现有快捷键冲突，请换一个组合",
+                        );
+                      else {
+                        save({ shortcut });
+                        setCapturing(false);
+                      }
+                    } else
                       setShortcutError(
-                        shortcut + " 与现有快捷键冲突，请换一个组合",
+                        "请使用 Ctrl 或 Alt 搭配字母、数字或符号键",
                       );
-                    else save({ shortcut });
-                  }
-                }}
-              >
-                {p.shortcut
-                  ? p.shortcut.split(/\+(?=.)/).map((key, i) => (
+                  }}
+                >
+                  {capturing ? (
+                    <span role="status" className="text-ink">
+                      请按下组合键…
+                    </span>
+                  ) : p.shortcut ? (
+                    p.shortcut.split(/\+(?=.)/).map((key, i) => (
                       <Fragment key={i}>
                         {i > 0 && "+"}
-                        <kbd className="rounded-control border border-line-strong bg-raised px-2 py-0.5 font-sans text-ui-caption text-ink">
+                        <kbd className="rounded-control border border-line-strong bg-raised px-1.5 py-0.5 font-sans text-ui-caption text-ink">
                           {key}
                         </kbd>
                       </Fragment>
                     ))
-                  : "设置快捷键"}
-              </ActionButton>
+                  ) : (
+                    "设置快捷键"
+                  )}
+                  {!capturing && p.shortcut && (
+                    <span className="ml-1 text-ui-caption">更改</span>
+                  )}
+                </ActionButton>
+                {p.shortcut && (
+                  <IconButton
+                    iconSize="compact"
+                    aria-label="清除快捷键"
+                    data-hint="清除快捷键"
+                    onClick={() => save({ shortcut: "" })}
+                  >
+                    <XIcon className="ui-icon-14" />
+                  </IconButton>
+                )}
+                {p.shortcut !== defaults.shortcut && (
+                  <IconButton
+                    iconSize="compact"
+                    aria-label="恢复默认快捷键"
+                    data-hint="恢复默认快捷键"
+                    onClick={() => save({ shortcut: defaults.shortcut })}
+                  >
+                    <RefreshIcon className="ui-icon-14" />
+                  </IconButton>
+                )}
+              </div>
             </SettingRow>
             <SettingRow
               label="触发方式"
               desc={
                 p.mode === "auto"
-                  ? "单击切换听写，长按说话，松开结束。"
+                  ? "点击话筒或短按快捷键均可开始和结束，长按松开结束。"
                   : p.mode === "hold"
                     ? "按住说话，松开结束。"
-                    : "单击开始听写，再次单击结束。"
+                    : "点击话筒或按快捷键开始，两者都可以结束。"
               }
             >
               <SegmentedControl

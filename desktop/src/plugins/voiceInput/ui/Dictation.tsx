@@ -97,7 +97,7 @@ export function Dictation({
     const active = session.current;
     if (active && field.text === active.saved) active.previous = undefined;
   }, [field.text]);
-  const pointer = useRef(false);
+  const pointer = useRef<number | null>(null);
   const down = useRef<number | null>(null);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -145,7 +145,7 @@ export function Dictation({
     if (event.kind === "done" || event.kind === "error") {
       session.current = null;
       down.current = null;
-      pointer.current = false;
+      pointer.current = null;
       if (s.detached) {
         if (s.final) s.background?.(s.prefix + s.final + s.suffix, s.saved);
         return;
@@ -295,7 +295,7 @@ export function Dictation({
     s.ending = true;
     if (cancel) {
       down.current = null;
-      pointer.current = false;
+      pointer.current = null;
       session.current = null;
       setPhase("");
       latest.current.preview?.(null);
@@ -391,7 +391,7 @@ export function Dictation({
       return;
     }
     function key(e: KeyboardEvent) {
-      if (e.isComposing || e.defaultPrevented || e.metaKey || document.hidden)
+      if (e.isComposing || e.defaultPrevented || e.metaKey || document.hidden || (e.target instanceof Element && e.target.closest("[data-voice-shortcut]")))
         return;
       if (
         (session.current || e.ctrlKey || e.altKey) &&
@@ -439,38 +439,32 @@ export function Dictation({
     }
     function up(e: KeyboardEvent) {
       if (e.key === "Enter") enterHeld.current = false;
-      if (pointer.current) return;
-      if (
-        ["Control", "Shift", "Alt", prefs.shortcut.split("+").at(-1)].includes(
-          e.key.length === 1 ? e.key.toUpperCase() : e.key,
-        )
-      )
-        onRelease();
+      if (pointer.current !== null || down.current === null) return;
+      const released = e.key === "Control" ? "Ctrl" : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+      if (prefs.shortcut.split(/\+(?=.)/).includes(released)) onRelease();
     }
-    function pointerUp() {
-      if (pointer.current) {
-        pointer.current = false;
-        onRelease();
-      }
+    function pointerUp(e: PointerEvent) {
+      if (pointer.current !== e.pointerId) return;
+      pointer.current = null;
+      onRelease();
     }
-    function pointerCancel() {
-      if (pointer.current) {
-        pointer.current = false;
-        down.current = null;
-        onEnd();
-      }
+    function pointerCancel(e: PointerEvent) {
+      if (pointer.current !== e.pointerId) return;
+      pointer.current = null;
+      down.current = null;
+      onEnd();
     }
     function lost(e: PointerEvent) {
-      if (pointer.current && e.buttons !== 0) pointerCancel();
+      if (e.buttons !== 0) pointerCancel(e);
     }
     function hidden() {
       if (document.hidden) onEnd();
     }
     function blur() {
-      if (down.current !== null && prefs.mode !== "toggle") {
-        down.current = null;
-        onEnd();
-      }
+      enterHeld.current = false;
+      pointer.current = null;
+      if (down.current !== null && prefs.mode !== "toggle") onEnd();
+      down.current = null;
     }
     window.addEventListener("lostpointercapture", lost, true);
     window.addEventListener("pointerup", pointerUp, true);
@@ -493,8 +487,8 @@ export function Dictation({
   const s = session.current;
   if (s) {
     const active = phase === "recording";
-    const hint = active ? "确认听写（Enter），右键或 Esc 取消" :
-      phase === "starting" ? "正在准备麦克风… 点击取消" : "正在整理最后一段…";
+    const hint = active ? "确认听写（Enter" + (prefs.shortcut ? " 或 " + prefs.shortcut : "") + "），右键或 Esc 取消" :
+      phase === "starting" ? "正在准备麦克风… 点击结束" : "正在整理最后一段…";
     return (
       <>
         {active && s.card && createPortal(
@@ -505,11 +499,11 @@ export function Dictation({
           {phase === "starting" ? "正在准备麦克风…" : active ? "正在听写" : slow ? "正在整理最后一段…" : ""}
         </span>
         <IconButton
-          aria-label={phase === "starting" ? "取消听写" : "确认听写"}
+          aria-label={phase === "starting" ? "结束准备" : "确认听写"}
           data-hint={hint}
           disabled={s.ending}
           className="voice-record flex shrink-0 items-center justify-center rounded-pill"
-          onClick={() => end(phase === "starting")}
+          onClick={() => end()}
           onContextMenu={(event) => {
             event.preventDefault();
             if (!s.ending) end(true);
@@ -611,7 +605,7 @@ export function Dictation({
         }}
         onPointerDown={(e) => {
           if (e.button !== 0 || down.current !== null) return;
-          pointer.current = true;
+          pointer.current = e.pointerId;
           e.currentTarget
             .closest("[data-composer-core]")
             ?.setPointerCapture?.(e.pointerId);
