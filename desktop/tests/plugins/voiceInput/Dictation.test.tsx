@@ -51,7 +51,7 @@ it("Escape cancels and Enter only stops recording", () => {
   const host = {
     control: vi.fn(async () => {}),
     devices: () => Promise.resolve([]),
-    start: vi.fn<VoiceHost["start"]>(async (options, receive) => {
+    start: vi.fn<VoiceHost["start"]>((options, receive) => {
       receive({
         task: String(options.task),
         draft: String(options.draft),
@@ -62,6 +62,7 @@ it("Escape cancels and Enter only stops recording", () => {
         code: "",
         text: "临时听写",
       });
+      return Promise.resolve();
     }),
   };
   const app = render(
