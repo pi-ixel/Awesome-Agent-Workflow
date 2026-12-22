@@ -1,16 +1,18 @@
-﻿param(
+param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$Portable,
     [Parameter(Mandatory)][string]$Frontend,
     [string]$SevenZip = '7z',
     [string]$OpsSidecar,
+    [switch]$FullOffline,
     [string]$SlidesBinary
 )
 
 $ErrorActionPreference = 'Stop'
 $setup = Get-Item -LiteralPath $Installer
 # 内置 agent-browser.exe（压缩后约 7.2 MiB）使 NSIS 安装包增至约 26.8 MiB，上限由 20 MiB 调整为 30 MiB。
-if ($setup.Length -gt 30MB) {
+if ($FullOffline -and $setup.Length -gt 512MB) { throw "Full offline installer exceeds the updater limit." }
+if (!$FullOffline -and $setup.Length -gt 30MB) {
     throw "Installer is $($setup.Length) bytes. Limit: 31457280 bytes."
 }
 
@@ -76,6 +78,12 @@ foreach ($archive in @($setup, (Get-Item -LiteralPath $Portable))) {
             throw "Ops sidecar in $($archive.Name) does not match the staged build"
         }
     }
+    $voiceFiles = @($entries | ForEach-Object { $_.Replace("\","/") } | Where-Object { $_ -match "^voice-input/" })
+    if ($FullOffline) {
+        foreach ($file in "aaw-voice.exe","onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt"){
+            if ($voiceFiles -notcontains "voice-input/$file") { throw "Missing voice-input/$file" }
+        }
+    } elseif ($voiceFiles.Count) { throw "Unexpected voice resources in standard package" }
     Assert-CleanPaths $archive.Name $entries
     Write-Output "$($archive.Name): $($archive.Length) bytes"
 }

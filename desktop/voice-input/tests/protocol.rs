@@ -1,0 +1,150 @@
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+#[test]
+fn commands_survive_custom_dictionary() {
+    let cases: Vec<String> = serde_json::from_str(include_str!("cases.json")).unwrap();
+    assert_eq!(cases.len(), 96);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for s in &cases {
+        writeln!(
+            input,
+            "{}",
+            serde_json::json!({"op":"correct","text":s,"rules":[{"from":s,"to":"bad"}]})
+        )
+        .unwrap();
+    }
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(
+                |s| serde_json::from_str::<serde_json::Value>(s).unwrap()["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            )
+            .collect::<Vec<_>>(),
+        cases
+    );
+}
+#[test]
+#[ignore = "requires local model and corpus"]
+fn replay() {
+    let root = std::env::var("VOICE_FIXTURES").unwrap();
+    // 与安装版使用相同的程序目录，确保 Windows 优先加载已验证的同目录 DLL。
+    let dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
+    let out = Command::new(dist.join("aaw-voice.exe"))
+        .current_dir(&dist)
+        .arg("--replay")
+        .arg(std::path::Path::new(&root).join("terms4/test0.wav"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "回放失败 {:?}: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let events = String::from_utf8(out.stdout).unwrap();
+    assert!(events.contains("\"preview\""));
+    assert!(events.contains("\"final\""));
+}
+#[test]
+fn devices_without_loading_model() {
+    let out = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
+        .arg("--devices")
+        .output()
+        .unwrap();
+    assert!(serde_json::from_slice::<serde_json::Value>(&out.stdout).is_ok_and(|v| v.is_array()));
+}
+#[test]
+fn missing_device() {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
+        .arg("--serve")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        c.stdin.take().unwrap(),
+        "{}",
+        serde_json::json!({"op":"start","device":65534,"task":"t"})
+    )
+    .unwrap();
+    assert!(
+        String::from_utf8(c.wait_with_output().unwrap().stdout)
+            .unwrap()
+            .contains("noDevice")
+    );
+}
+#[test]
+fn language_context_does_not_rewrite_rest_apis() {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = c.stdin.take().unwrap();
+    for s in [
+        "基于Rst开发服务",
+        "使用rest编写库",
+        "用 REST 开发接口",
+        "请按rest协议实现",
+    ] {
+        writeln!(stdin, "{}", serde_json::json!({"op":"correct","text":s})).unwrap()
+    }
+    drop(stdin);
+    let out = String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap();
+    for s in [
+        "基于 Rust 开发服务",
+        "使用 Rust 编写库",
+        "用 REST 开发接口",
+        "请按rest协议实现",
+    ] {
+        assert!(out.contains(s), "{out}")
+    }
+}
+#[test]
+#[ignore = "requires a local microphone"]
+fn calibration_without_model() {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
+        .arg("--serve")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        c.stdin.as_mut().unwrap(),
+        "{}",
+        serde_json::json!({"op":"start","calibrate":true,"task":"test"})
+    )
+    .unwrap();
+    use std::io::BufRead;
+    let mut reader = std::io::BufReader::new(c.stdout.take().unwrap());
+    let mut found = false;
+    for _ in 0..5 {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        if line.contains("calibrated") {
+            found = true;
+            break;
+        }
+        if line.contains("error") {
+            break;
+        }
+    }
+    let _ = c.kill();
+    let _ = c.wait();
+    assert!(found)
+}

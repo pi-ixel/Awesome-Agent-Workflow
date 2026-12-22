@@ -32,7 +32,7 @@ def read_release_notes(path: Path, version: str) -> tuple[str, str]:
 def sign(artifact: Path, version: str, notes: str, published_at: str | None = None) -> dict:
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
         raise ValueError("Only stable Desktop versions can be signed")
-    if artifact.name != f"AAW-Desktop-{version}-windows-x64-setup.exe":
+    if artifact.name not in {f"AAW-Desktop-{version}-windows-x64{suffix}-setup.exe" for suffix in ("", "-full-offline")}:
         raise ValueError("Installer filename does not match version")
     if not 0 < artifact.stat().st_size <= 512 * 1024 * 1024:
         raise ValueError("Installer size exceeds update limits")
@@ -74,10 +74,12 @@ if __name__ == "__main__":
     parser.add_argument("--version", required=True)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--notes-file", type=Path, required=True)
+    parser.add_argument('--full-offline', action='store_true')
     args = parser.parse_args()
-    artifact = args.directory / f"AAW-Desktop-{args.version}-windows-x64-setup.exe"
+    suffix = '-full-offline' if args.full_offline else ''
+    artifact = args.directory / f"AAW-Desktop-{args.version}-windows-x64{suffix}-setup.exe"
     notes, published_at = read_release_notes(args.notes_file, args.version)
     result = sign(artifact, args.version, notes, published_at)
-    (args.directory / "desktop-update.json").write_text(
+    (args.directory / f"desktop-update{suffix}.json").write_text(
         json.dumps(result), encoding="utf-8"
     )

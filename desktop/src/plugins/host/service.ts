@@ -1,3 +1,4 @@
+import type {VoiceHost} from "../../contracts/voiceInput/types.ts";
 import type { TraceHost } from "../../contracts/trace/types.ts";
 import type { BrowserHost } from "./browser/types.ts";
 import type { OptimizationHost } from "../../contracts/optimization/types.ts";
@@ -115,6 +116,7 @@ export interface HostService {
   readonly codeagentSdk?: CodeAgentSdkHost;
   readonly marketplace?: MarketplaceHost;
   readonly presentation?: PresentationHost;
+  readonly voice?: VoiceHost;
   readonly optimization?: OptimizationHost;
   readonly trace?: TraceHost;
   readonly turnChanges?: TurnChangesHost;

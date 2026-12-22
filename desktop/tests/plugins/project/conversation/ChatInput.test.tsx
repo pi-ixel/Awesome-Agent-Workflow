@@ -1623,3 +1623,41 @@ it("引导投递结果未知时保留原有草稿，且不回填、不提示或�
     useSessionStore.setState({ queuedPrompts: [], activeSteerIds: [], steerPhase: undefined });
   }
 });
+
+it("输入栏扩展在 Agent 执行时只回填选区，Enter 和 Esc 均不发送或停止 Agent",async()=>{
+ const {registerComposerAction}=await import("../../../../src/contracts/composer/action.ts")
+ const {Dictation}=await import("../../../../src/plugins/voiceInput/ui/Dictation.tsx")
+ let respond:(event: unknown)=>void=()=>{}
+ const host={devices:()=>Promise.resolve([]),start:vi.fn((_:unknown,f:typeof respond)=>{respond=f;return Promise.resolve()}),control:vi.fn(async()=>{})}
+ const release=registerComposerAction(({field})=><Dictation field={field} host={host}/>)
+ try{
+ const {onSend,onEnqueue,onCancel}=setup({isAgentRunning:true})
+ const el=getTextarea()
+ fireEvent.change(el,{target:{value:"甲乙丙"}})
+ el.setSelectionRange(1,2)
+ fireEvent.click(screen.getByLabelText("语音输入"))
+ expect(el.readOnly).toBe(true)
+ const first=host.start.mock.calls[0]![0] as object
+ act(()=>respond({...first,kind:"recording"}))
+ act(()=>respond({...first,kind:"preview",segment:0,rev:1,text:"预览"}))
+ expect(screen.getByText("预览").closest("[data-composer-preview]")?.textContent).toBe("甲预览丙")
+ expect(el.value).toBe("甲乙丙")
+ act(()=>respond({...first,kind:"final",segment:0,rev:2,text:"测试"}))
+ expect(el.value).toBe("甲测试丙")
+ act(()=>respond({...first,kind:"final",segment:0,rev:3,text:"重复"}))
+ fireEvent.keyDown(el,{key:"Enter"})
+ expect(host.control).toHaveBeenCalledWith("stop",expect.any(String))
+ const opts=host.start.mock.calls[0]![0] as object
+ act(()=>{respond({...opts,kind:"final",rev:1,text:"测试"});respond({...opts,kind:"done"})})
+ expect(el.value).toBe("甲测试丙")
+ expect(el.readOnly).toBe(false)
+ fireEvent.click(screen.getByLabelText("语音输入"))
+ const second=host.start.mock.calls[1]![0] as object
+ act(()=>respond({...second,kind:"final",segment:0,rev:1,text:"撤销"}))
+ fireEvent.keyDown(el,{key:"Escape"})
+ expect(onSend).not.toHaveBeenCalled()
+ expect(onEnqueue).not.toHaveBeenCalled()
+ expect(onCancel).not.toHaveBeenCalled()
+ expect(el.value).toBe("甲测试丙")
+ }finally{release()}
+})

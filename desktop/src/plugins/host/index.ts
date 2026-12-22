@@ -6,7 +6,7 @@ import { DesktopHost } from "./lifecycle/runtime.ts";
 export const name = "host";
 export const inject = [];
 
-export function apply(ctx: Context, options?: HostOptions): void {
+export async function apply(ctx: Context, options?: HostOptions): Promise<void> {
   const host = new DesktopHost(options);
   ctx.provide(name, {
     isNative: host.isNative.bind(host),
@@ -24,6 +24,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
     toolAgent: host.toolAgent,
     presentation: host.presentation,
     turnChanges: host.turnChanges,
+    voice: import.meta.env.VITE_FULL_OFFLINE === "1" && host.isNative() ? (await import("./adapters/voice.ts")).voice : undefined,
     optimization: host.optimization,
     diagnostics: host.diagnostics,
     registerExitDiagnostics: host.registerExitDiagnostics.bind(host),

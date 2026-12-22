@@ -227,6 +227,12 @@
     "UpdateSettings · <input>",
     "UpdateSettings · <input>"
   ],
+  "plugins/voiceInput/ui/Settings.tsx": [
+    "Settings · <input>",
+    "Settings · <input>",
+    "Settings · <input>",
+    "Settings/a · createElement(a)"
+  ],
   "plugins/workbench/appearance/appearance.ts": [
     "restore/theme · 主题分支 saved.theme === \"warm\""
   ],

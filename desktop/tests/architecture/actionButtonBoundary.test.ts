@@ -235,6 +235,8 @@ it("普通文字按钮使用共享内容和对齐，复合按钮仅保留已登�
     "plugins/project/conversation/ui/SessionStatusOverlay.tsx",
     "plugins/project/conversation/ui/TurnUsageBadge.tsx",
     "plugins/updates/ui/DesktopUpdate.tsx",
+    // 组合键录入器逐键渲染 kbd，保留独立键帽与分隔符。
+    "plugins/voiceInput/ui/Settings.tsx",
     "plugins/workflow/ui/RunManager.tsx",
     "plugins/workflow/ui/RunView.tsx",
     "shared/ui/markdown/MarkdownImage.tsx",

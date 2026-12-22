@@ -14,7 +14,7 @@ AAW Desktop 是 AI Agent Workspace：通过共享会话服务承载 ACP（Agent 
 
 | 目录                  | 是什么                                                           | 技术栈              |
 | --------------------- | ---------------------------------------------------------------- | ------------------- |
-| `src/plugins/`        | Cordis 插件（30 个），全部业务能力所在                           | TypeScript          |
+| `src/plugins/`        | Cordis 插件（31 个），全部业务能力所在                           | TypeScript          |
 | `src/contracts/`      | 协议契约与报文校验（含标准 ACP 协议 `acp/`）                     | TypeScript          |
 | `src/shared/`         | 跨插件共享代码与主题样式（token 源在 `styles/index.css`）        | TypeScript + CSS    |
 | `src/bootstrap/`      | 启动装配层                                                       | TypeScript          |
@@ -30,7 +30,7 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ### Cordis 插件
 
-前端能力全部以插件组织在 `src/plugins/`（30 个）：account、acpConnection、acpRuntime、agentRuntime、agents、browser、codeagentSdk、configuration、diagnostics、documents、experiments、git、host、marketplace、mcp、office、optimization、project、trace、remoteProject、scheduledTasks、skills、supervisor、taskBoard、terminal、tools、updates、visual、workbench、workflow。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
+前端能力全部以插件组织在 `src/plugins/`（31 个）：account、acpConnection、acpRuntime、agentRuntime、agents、browser、codeagentSdk、configuration、diagnostics、documents、experiments、git、host、marketplace、mcp、office、optimization、project、trace、remoteProject、scheduledTasks、skills、supervisor、taskBoard、terminal、tools、updates、visual、voiceInput、workbench、workflow。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
 
 装配主链为 `project → agentRuntime`。acpRuntime 和 codeagentSdk 向公共服务注册，前者通过 acpConnection 使用宿主，后者通过 host 使用 Rust 本机服务。依赖图以 `docs/architecture/cordis-plugin-dependencies.mmd` 为源，`tests/architecture/cordisArchitecture.test.ts` 核对图源、文档表格与实际装配三者一致——改插件依赖必须同步 `.mmd` 与依赖文档，否则测试失败。
 
@@ -77,6 +77,7 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | Agent 运行方式设计     | [十领域重构方案与验收记录](docs/architecture/agent-runtime-design.md)                                     |
 | CodeAgent SDK 需求     | [会话、用量与工具恢复规格](docs/需求单/002-CodeAgent-SDK-740.md)                                          |
 | CodeAgent ACP 信息流   | [工作组与工具明细规格](docs/需求单/003-CodeAgent-ACP-781.md)                                              |
+| Desktop 本地语音输入 | [双版本、独立插件和安装版验收规格](docs/需求单/006-Desktop-本地语音输入.md) |
 | 会话数据归属与升级迁移 | `docs/architecture/session-storage.md`                                                                    |
 | 工程与风格             | `docs/engineering/conventions.md`、`frontend-style.md`、`development.md`（开发入口与 ACP 宿主）           |
 | Desktop 主题与控件准入 | [主题与组件治理方案](docs/engineering/desktop-theme.md)                                                   |

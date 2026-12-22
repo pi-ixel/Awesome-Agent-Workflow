@@ -117,6 +117,7 @@ export function createDesktopRuntime(
       await context.plugin(browserPlugin);
       await context.plugin(remoteProjectPlugin);
       await context.plugin(visualPlugin);
+      if (import.meta.env.VITE_FULL_OFFLINE === "1" && context.host.voice) await context.plugin(await import("../plugins/voiceInput/index.ts"));
       await contribute?.(context);
       await context.plugin(scheduledTasksPlugin);
       await context.plugin(taskBoardPlugin);

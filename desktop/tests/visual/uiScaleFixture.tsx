@@ -1,3 +1,4 @@
+import { Settings as VoiceSettings } from "../../src/plugins/voiceInput/ui/Settings.tsx";
 import { createRoot } from "react-dom/client";
 import { Disclosure } from "../../src/shared/ui/Disclosure.tsx";
 import { BrandLoading } from "../../src/shared/ui/BrandLoading.tsx";
@@ -180,6 +181,7 @@ createRoot(document.querySelector("#root")!).render(
   <WorkbenchContext.Provider value={workbench}>
     <main className="@container/settings grid max-w-2xl gap-2 p-4">
       {!secondary && <GeneralSettings active />}
+      {terminalParams.has("voice-settings") && <VoiceSettings host={{devices:()=>Promise.resolve([]),start:()=>Promise.resolve(),control:()=>Promise.resolve()}}/>}
       {terminalParams.has("brand-mark") && <BrandLoading hint="正在打开工作区" />}
       {new URLSearchParams(location.search).has("actions") && (
         <section aria-label="命令按钮" className="grid grid-cols-2 gap-2 bg-surface p-4">

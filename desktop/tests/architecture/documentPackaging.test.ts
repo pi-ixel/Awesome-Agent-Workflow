@@ -537,7 +537,7 @@ it("发布前核对安装包与便携包都携带唯一的 PPTX 编辑器", () =
     /Compress-Archive[^\r\n]+"\$portable\/presentation"/,
   );
   expect(workflow).toMatch(
-    /Compress-Archive[^\r\n]+-DestinationPath "\$output\/\$stem-portable\.zip"\r?\n[ \t]+\.\/scripts\/test-package-contents\.ps1[^\r\n]+\r?\n[ \t]+\$checksums =/,
+    /Compress-Archive[^\r\n]+-DestinationPath "\$output\/\$stem-portable\.zip"\r?\n[ \t]+\.\/scripts\/test-package-contents\.ps1[^\r\n]+\r?\n[ \t]+if \(\$env:AAW_FULL_OFFLINE -eq 'true'\) \{[^}]+\.\/scripts\/test-package-contents\.ps1 -FullOffline[^}]+\}\r?\n[ \t]+\$checksums =/,
   );
   expect(workflow).toContain("./scripts/test-package-contents.ps1 -Installer");
   expect(workflow).toContain(
