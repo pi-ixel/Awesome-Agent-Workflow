@@ -117,7 +117,7 @@ it("disabling dictation removes the microphone and keeps settings available", as
   expect(app.getAllByRole("switch")).toHaveLength(3);
   expect(app.getByRole("button", { name: "测量底噪" })).toBeTruthy();
   expect(app.queryByText("恢复默认")).toBeNull();
-  expect(shortcut.querySelectorAll("kbd")).toHaveLength(3);
+  expect(shortcut.textContent).toBe("Ctrl + Shift + D");
   fireEvent.click(shortcut);
   fireEvent.keyDown(shortcut, { key: "k", altKey: true });
   expect(hint()).toBe("语音输入（Alt+K）");
@@ -127,9 +127,11 @@ it("disabling dictation removes the microphone and keeps settings available", as
   fireEvent.click(shortcut);
   fireEvent.keyDown(shortcut, { key: "d", ctrlKey: true, shiftKey: true });
   expect(host.start).not.toHaveBeenCalled();
-  fireEvent.click(app.getByLabelText("清除快捷键"));
+  fireEvent.contextMenu(shortcut);
+  fireEvent.click(await app.findByRole("menuitem", { name: "清除快捷键" }));
   expect(hint()).toBe("语音输入");
-  fireEvent.click(app.getByLabelText("恢复默认快捷键"));
+  fireEvent.contextMenu(shortcut);
+  fireEvent.click(await app.findByRole("menuitem", { name: "恢复默认快捷键" }));
   expect(hint()).toBe("语音输入（Ctrl+Shift+D）");
   fireEvent.contextMenu(app.getByRole("button", { name: "语音输入" }));
   const system = await app.findByRole("menuitemradio", { name: "跟随系统" });
@@ -409,6 +411,11 @@ it("protects editing shortcuts and microphone choices during recording", async (
   const old = keys.textContent;
   fireEvent.click(keys);
   expect(app.getByText("请按下组合键…")).toBeTruthy();
+  fireEvent.keyDown(keys, { key: "Control", ctrlKey: true });
+  fireEvent.keyDown(keys, { key: "Shift", ctrlKey: true, shiftKey: true });
+  expect(keys.textContent).toContain("Ctrl + Shift +");
+  fireEvent.keyUp(keys, { key: "Shift", ctrlKey: true });
+  expect(keys.textContent).not.toContain("Shift");
   fireEvent.keyDown(keys, { key: "Escape" });
   expect(keys.textContent).toBe(old);
   fireEvent.click(keys);
