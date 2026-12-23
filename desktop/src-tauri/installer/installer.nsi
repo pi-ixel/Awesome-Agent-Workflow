@@ -1211,6 +1211,7 @@ Section Install
     !insertmacro AawCommit
   !endif
 
+  ; Copy external binaries
   ; 命令行 aaw 放在单独的 bin 里，加进用户 PATH 后不会带出主程序和卸载程序。
   ; 覆盖安装时它可能正被脚本使用，写不进去就沿用旧的，不让整个安装失败。
   CreateDirectory "$INSTDIR\bin"
