@@ -132,6 +132,8 @@ pub fn run() {
                 return Ok(());
             }
             storage_location::initialize(app.handle()).map_err(std::io::Error::other)?;
+            #[cfg(windows)]
+            desktop_update::recover_interrupted(app.handle()).map_err(std::io::Error::other)?;
             if let Ok(data_dir) = app.path().app_local_data_dir() {
                 if let Err(error) = remove_legacy_document_drafts(&data_dir) {
                     eprintln!("清理旧文档草稿失败: {error}");
@@ -397,6 +399,9 @@ pub fn run() {
             desktop_update::update_status,
             desktop_update::update_check,
             desktop_update::update_download,
+            desktop_update::resources::voice_resources,
+            desktop_update::update_started,
+            desktop_update::update_pause,
             desktop_update::update_preferences,
             desktop_update::update_prepare,
             desktop_update::update_cancel,

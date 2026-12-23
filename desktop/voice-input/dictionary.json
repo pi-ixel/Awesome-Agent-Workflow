@@ -1,0 +1,10 @@
+[
+  {"from":"code hub","to":"CodeHub","context":"仓库","exclude":"物流"},
+  {"from":"Code Hub","to":"CodeHub","context":"代码","exclude":"物流"},
+  {"from":"m r","to":"MR","context":"合入","exclude":"先生"},
+  {"from":"M R","to":"MR","context":"提交","exclude":"先生"},
+  {"from":"d t s","to":"DTS","context":"问题单","exclude":"音效"},
+  {"from":"D T S","to":"DTS","context":"缺陷","exclude":"音效"},
+  {"from":"c l i","to":"CLI","context":"工具","exclude":"患者"},
+  {"from":"C L I","to":"CLI","context":"升级","exclude":"患者"}
+]

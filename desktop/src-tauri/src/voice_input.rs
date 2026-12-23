@@ -28,6 +28,7 @@ fn input_available() -> bool {
 }
 
 struct Worker {
+    model_dir: std::path::PathBuf,
     child: Child,
     owner: String,
     task: String,
@@ -40,6 +41,11 @@ impl Drop for Worker {
     }
 }
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
+pub(crate) fn check_update_idle() -> Result<(), String> {
+    require_idle(&mut WORKER.lock().unwrap())
+        .map_err(|_| "正在使用语音，请结束听写后再安装".to_string())
+}
+
 pub fn close(label: Option<&str>) {
     let mut slot = WORKER.lock().unwrap();
     if slot
@@ -83,12 +89,18 @@ fn spawn_error(stage: &str, e: std::io::Error) -> String {
 }
 
 fn spawn_worker(window: &WebviewWindow) -> Result<Worker, String> {
-    let child = command(window)?
+    let mut cmd = command(window)?;
+    if crate::desktop_update::resources::prepare(&mut cmd).is_err() {
+        cmd = command(window)?;
+        cmd.env_remove("AAW_DICTIONARY");
+    }
+    let child = cmd
         .arg("--serve")
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| spawn_error("start_spawn", e))?;
     Ok(Worker {
+        model_dir: cmd.get_current_dir().ok_or("resource")?.to_owned(),
         child,
         owner: window.label().into(),
         task: String::new(),
@@ -148,7 +160,12 @@ pub async fn voice_devices(window: WebviewWindow) -> Result<Value, String> {
     .map_err(|_| "device")?
 }
 #[tauri::command]
-pub fn voice_control(window: WebviewWindow, op: String, task: String) -> Result<(), String> {
+pub async fn voice_control(window: WebviewWindow, op: String, task: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || control_worker(window, op, task))
+        .await
+        .map_err(|_| "process")?
+}
+fn control_worker(window: WebviewWindow, op: String, task: String) -> Result<(), String> {
     let mut slot = WORKER.lock().unwrap();
     if op == "idle" || op == "restart" {
         require_idle(&mut slot)?;
@@ -193,7 +210,16 @@ pub fn voice_control(window: WebviewWindow, op: String, task: String) -> Result<
     .map_err(|_| "closed".into())
 }
 #[tauri::command]
-pub fn voice_start(
+pub async fn voice_start(
+    window: WebviewWindow,
+    options: Value,
+    events: Channel<Value>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || start_worker(window, options, events))
+        .await
+        .map_err(|_| "process")?
+}
+fn start_worker(
     window: WebviewWindow,
     mut options: Value,
     events: Channel<Value>,
@@ -249,7 +275,7 @@ pub fn voice_start(
                 || !watcher.is_visible().unwrap_or(false)
                 || watcher.is_minimized().unwrap_or(true)
             {
-                let _ = voice_control(watcher, "stop".into(), watched_task);
+                let _ = control_worker(watcher, "stop".into(), watched_task);
                 break;
             }
         });
@@ -295,6 +321,7 @@ pub fn voice_start(
             .as_ref()
             .is_some_and(|w| w.child.id() == pid && w.task == task)
         {
+            let model_dir = slot.as_ref().unwrap().model_dir.clone();
             let code = slot
                 .take()
                 .and_then(|mut w| w.child.try_wait().ok().flatten())
@@ -302,6 +329,9 @@ pub fn voice_start(
                 .map(|n| format!("crash:worker_exit:{}", n as u32))
                 .unwrap_or_else(|| "communication:worker_read".into());
             drop(slot);
+            if code.starts_with("crash:") {
+                crate::desktop_update::resources::worker_failed(&model_dir);
+            }
             let _ = events.send(json!({"task":task,"draft":draft,"kind":"error","code":code}));
         }
     });

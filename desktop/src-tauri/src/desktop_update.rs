@@ -1,6 +1,6 @@
 //! Native-owned update state. Signed bytes are the trust boundary; URLs never come from uploads.
-use base64::{Engine, engine::general_purpose::STANDARD};
-use ring::signature::{ED25519, UnparsedPublicKey};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use ring::signature::{UnparsedPublicKey, ED25519};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,6 +12,12 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[cfg(windows)]
+mod recovery;
+#[cfg(windows)]
+pub(crate) use recovery::recover_interrupted;
+mod incremental;
+pub(crate) mod resources;
 const REPO: &str = "https://github.com/pi-ixel/Awesome-Agent-Workflow";
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 const MAX_METADATA: usize = 96 * 1024;
@@ -29,6 +35,8 @@ pub struct Manifest {
     kind: String,
     file_name: String,
     size: u64,
+    #[serde(default)]
+    installed_size: u64,
     sha256: String,
     #[serde(default)]
     pub notes: String,
@@ -62,6 +70,16 @@ impl Default for Preferences {
         }
     }
 }
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Transfer {
+    version: String,
+    route: String,
+    full_size: u64,
+    size: u64,
+    received: u64,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -69,6 +87,8 @@ pub struct Snapshot {
     current_version: String,
     ready: Option<Manifest>,
     available: Option<Manifest>,
+    voice_updates: Vec<String>,
+    transfer: Option<Transfer>,
     progress: u8,
     downloaded_bytes: u64,
     bytes_per_second: u64,
@@ -80,11 +100,12 @@ pub struct Snapshot {
 }
 pub struct Updates {
     snapshot: Mutex<Snapshot>,
-    ready_envelope: Mutex<Option<Envelope>>,
+    ready_envelope: Mutex<Option<incremental::Ready>>,
     check: tokio::sync::Mutex<()>,
     upload: tokio::sync::Mutex<()>,
     frozen: Mutex<bool>,
     preferences_lock: tokio::sync::Mutex<()>,
+    paused: tokio::sync::watch::Sender<bool>,
     schedule_changed: tokio::sync::Notify,
 }
 impl Updates {
@@ -95,6 +116,8 @@ impl Updates {
                 current_version: env!("CARGO_PKG_VERSION").into(),
                 ready: None,
                 available: None,
+                voice_updates: vec![],
+                transfer: None,
                 progress: 0,
                 downloaded_bytes: 0,
                 bytes_per_second: 0,
@@ -109,10 +132,31 @@ impl Updates {
             upload: tokio::sync::Mutex::new(()),
             frozen: Mutex::new(false),
             preferences_lock: tokio::sync::Mutex::new(()),
+            paused: tokio::sync::watch::channel(false).0,
             schedule_changed: tokio::sync::Notify::new(),
         }
     }
 
+    pub fn pause(&self) {
+        self.paused.send_replace(true);
+    }
+    pub fn resume(&self) {
+        self.paused.send_replace(false);
+    }
+    pub fn paused(&self) -> bool {
+        *self.paused.borrow()
+    }
+    async fn interruptible(
+        &self,
+        task: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
+        let mut paused = self.paused.subscribe();
+        tokio::select! {
+            biased;
+            _=paused.wait_for(|v|*v)=>Err("下载已暂停".into()),
+            result=task=>result,
+        }
+    }
     pub fn installing(&self) -> bool {
         *self.frozen.lock().unwrap()
     }
@@ -131,7 +175,7 @@ fn public_key() -> &'static str {
         .unwrap_or(include_str!("../../update-public-key.txt"))
         .trim()
 }
-fn verify(envelope: &Envelope, key: &str) -> Result<Manifest, String> {
+fn verified_bytes(envelope: &Envelope, key: &str) -> Result<Vec<u8>, String> {
     if key.is_empty() {
         return Err("此构建未配置更新验证公钥，请安装正式发布版本".into());
     }
@@ -151,6 +195,10 @@ fn verify(envelope: &Envelope, key: &str) -> Result<Manifest, String> {
         .map_err(|e| e.to_string())?;
     key.verify(&bytes, &signature)
         .map_err(|_| "更新签名验证失败")?;
+    Ok(bytes)
+}
+fn verify(envelope: &Envelope, key: &str) -> Result<Manifest, String> {
+    let bytes = verified_bytes(envelope, key)?;
     let data: Manifest = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let version = Version::parse(&data.version).map_err(|e| e.to_string())?;
     if version.to_string() != data.version
@@ -233,8 +281,11 @@ async fn metadata(
     url: &str,
     limit: usize,
 ) -> Result<Vec<u8>, MetadataError> {
-    let response = http
-        .get(url)
+    let mut request = http.get(url);
+    if url.starts_with("https://api.github.com/repos/pi-ixel/Awesome-Agent-Workflow/releases?") {
+        request = request.header(reqwest::header::ACCEPT_ENCODING, "gzip");
+    }
+    let response = request
         .header(
             reqwest::header::ACCEPT,
             if url.starts_with(
@@ -252,9 +303,26 @@ async fn metadata(
     if !response.status().is_success() {
         return Err(MetadataError::Http(response.status().as_u16()));
     }
-    response_bytes(response, limit)
+    let compressed = response
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .is_some_and(|v| v == "gzip");
+    let bytes = response_bytes(response, limit)
         .await
-        .map_err(MetadataError::Invalid)
+        .map_err(MetadataError::Invalid)?;
+    if !compressed {
+        return Ok(bytes);
+    }
+    use std::io::Read;
+    let mut decoded = Vec::new();
+    flate2::read::GzDecoder::new(bytes.as_slice())
+        .take(limit as u64 + 1)
+        .read_to_end(&mut decoded)
+        .map_err(|_| MetadataError::Invalid("更新响应压缩格式错误".into()))?;
+    if decoded.len() > limit {
+        return Err(MetadataError::Invalid("更新响应过大".into()));
+    }
+    Ok(decoded)
 }
 async fn response_bytes(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
@@ -287,6 +355,7 @@ async fn github(http: &reqwest::Client) -> Result<Option<(Envelope, String)>, St
     .map_err(|e| e.to_string())?;
     let releases: Vec<serde_json::Value> =
         serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    resources::observe(&releases);
     let mut candidates = Vec::new();
     for release in releases {
         if release["draft"].as_bool() != Some(false)
@@ -378,34 +447,88 @@ async fn download_file(
     path: &Path,
     report: impl Fn((u8, u64, u64)),
 ) -> Result<(), String> {
-    let mut response = http
+    // 断点文件按签名摘要隔离。服务端忽略 Range 时从零覆盖，避免拼接两个版本。
+    let offset = tokio::fs::metadata(path)
+        .await
+        .ok()
+        .map(|m| m.len())
+        .filter(|&n| n < data.size)
+        .unwrap_or(0);
+    let mut request = http
         .get(url)
-        .header(reqwest::header::ACCEPT, "application/octet-stream")
-        .send()
+        .header(reqwest::header::ACCEPT, "application/octet-stream");
+    if offset > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && offset > 0 {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+    let mut response = response.error_for_status().map_err(|e| e.to_string())?;
+    let partial = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let range = format!("bytes {offset}-{}/{}", data.size - 1, data.size);
+    if partial
+        && (offset == 0
+            || response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|h| h.to_str().ok())
+                != Some(range.as_str()))
+    {
+        let _ = tokio::fs::remove_file(path).await;
+        return Err("更新断点范围无效".into());
+    }
+    let mut count = if partial { offset } else { 0 };
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .append(partial)
+        .truncate(!partial)
+        .open(path)
         .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
         .map_err(|e| e.to_string())?;
-    let mut file = tokio::fs::File::create(path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut count = 0;
     let mut sample = std::time::Instant::now();
-    let mut sampled_bytes = 0;
-    report((0, 0, 0));
+    // 失败、暂停或流提前结束时也要计入最近一次界面刷新后的流量。
+    struct LastSample<T: Fn((u8, u64, u64))> {
+        report: T,
+        bytes: u64,
+        reported: u64,
+        total: u64,
+    }
+    impl<T: Fn((u8, u64, u64))> Drop for LastSample<T> {
+        fn drop(&mut self) {
+            if self.bytes > self.reported {
+                (self.report)((
+                    (self.bytes * 100 / self.total).min(100) as u8,
+                    self.bytes,
+                    0,
+                ));
+            }
+        }
+    }
+    let mut tail = LastSample {
+        report,
+        bytes: count,
+        reported: count,
+        total: data.size,
+    };
+    let mut sampled_bytes = count;
+    (tail.report)(((count * 100 / data.size) as u8, count, 0));
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
         count += chunk.len() as u64;
+        tail.bytes = count;
         if count > data.size {
             return Err("安装包超过签名大小".into());
         }
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
         let next = (count * 100 / data.size) as u8;
         let elapsed = sample.elapsed();
-        if elapsed >= Duration::from_millis(200) || count == data.size {
+        if elapsed >= Duration::from_millis(250) || count == data.size {
             let rate = ((count - sampled_bytes) as f64 / elapsed.as_secs_f64().max(0.001)) as u64;
-            report((next, count, rate));
+            (tail.report)((next, count, rate));
             sample = std::time::Instant::now();
             sampled_bytes = count;
+            tail.reported = count;
         }
     }
     file.flush().await.map_err(|e| e.to_string())?;
@@ -419,14 +542,64 @@ async fn download(
     data: &Manifest,
     path: &Path,
 ) -> Result<(), String> {
-    download_file(http, url, data, path, |(progress, bytes, rate)| {
+    let previous = std::cell::Cell::new(None::<u64>);
+    download_file(http, url, data, path, move |(progress, bytes, rate)| {
         change(app, |s| {
+            if let (Some(info), Some(last)) = (&mut s.transfer, previous.replace(Some(bytes))) {
+                info.received = info.received.saturating_add(bytes.saturating_sub(last));
+            }
             s.progress = progress;
             s.downloaded_bytes = bytes;
             s.bytes_per_second = rate;
         })
     })
     .await
+}
+async fn acquire(
+    app: &AppHandle,
+    http: &reqwest::Client,
+    dir: &Path,
+    url: &str,
+    data: &Manifest,
+) -> Result<(), String> {
+    let path = dir.join(format!("{}.exe", data.sha256));
+    if verify_file(&path, data).await.is_ok() {
+        return Ok(());
+    }
+    let tmp = dir.join(format!("{}.part", data.sha256));
+    let offset = tokio::fs::metadata(&tmp).await.map_or(0, |m| m.len());
+    if let Err(message) =
+        incremental::installation_space(app, data, data.size.saturating_sub(offset)).await
+    {
+        app.state::<Updates>().pause();
+        let _ = std::fs::write(dir.join("paused"), b"1");
+        change(app, |s| s.error = Some(message.clone()));
+        return Err(message);
+    }
+    for attempt in 0..=2 {
+        let service = app.state::<Updates>();
+        if let Err(e) = service
+            .interruptible(download(app, http, url, data, &tmp))
+            .await
+        {
+            if service.paused() {
+                return Err(e);
+            }
+            if attempt == 2 {
+                return Err(e);
+            }
+            tokio::time::sleep(Duration::from_millis(300 * (attempt + 1))).await;
+            continue;
+        }
+        for retry in 0..=5 {
+            match tokio::fs::rename(&tmp, &path).await {
+                Ok(()) => return Ok(()),
+                Err(e) if retry == 5 => return Err(e.to_string()),
+                Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+            }
+        }
+    }
+    Err("无法保存更新".into())
 }
 async fn contribute(app: AppHandle, envelope: Envelope, path: PathBuf) {
     let service = app.state::<Updates>();
@@ -489,12 +662,16 @@ async fn check(app: &AppHandle, download_requested: bool) -> Result<(), String> 
     if *service.frozen.lock().unwrap() {
         return Ok(());
     }
+    if service.paused() && !download_requested {
+        return Ok(());
+    }
     if public_key().is_empty() {
         return Err("此构建未配置更新验证公钥，请安装正式发布版本".into());
     }
     if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         return Err("首期更新仅支持 Windows x64".into());
     }
+    let _plan = incremental::reserve(&folder(app)?, 0)?;
     change(app, |s| {
         s.phase = "checking".into();
         s.error = None;
@@ -561,6 +738,12 @@ async fn check(app: &AppHandle, download_requested: bool) -> Result<(), String> 
         });
         return Ok(());
     };
+    if candidates
+        .iter()
+        .any(|(m, _, _)| m.version == data.version && m.sha256 != data.sha256)
+    {
+        return Err("相同版本的签名安装包不一致，已停止更新".into());
+    }
     let ready = service.snapshot.lock().unwrap().ready.clone();
     if Version::parse(&data.version).unwrap() <= Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
         || ready.as_ref().is_some_and(|m| {
@@ -588,7 +771,72 @@ async fn check(app: &AppHandle, download_requested: bool) -> Result<(), String> 
     }
     // Read the live preference after metadata I/O, so disabling auto-download takes effect.
     let auto_download = service.snapshot.lock().unwrap().preferences.auto_download;
-    change(app, |s| s.available = Some(data.clone()));
+    let server_has = candidates
+        .iter()
+        .any(|(m, _, server)| *server && m.sha256 == data.sha256);
+    let mut record = incremental::Ready {
+        full: envelope,
+        delta: None,
+    };
+    let mut selected = data.clone();
+    let dir = folder(app)?;
+    if !download_requested
+        && std::fs::read_to_string(dir.join("failed-version"))
+            .ok()
+            .as_deref()
+            == Some(&data.version)
+    {
+        change(app, |s| {
+            s.phase = "available".into();
+            s.available = Some(data);
+            s.error = Some("上次安装失败，已恢复旧版，可手动重试下载".into())
+        });
+        return Ok(());
+    }
+    let mut complete = dir.join(format!("{}.exe", data.sha256)).is_file();
+    if complete {
+        complete = verify_file(&dir.join(format!("{}.exe", data.sha256)), &data)
+            .await
+            .is_ok();
+    }
+    if !server_has && !complete && github_download_url.is_some() {
+        record.delta = incremental::discover(&http, &data).await;
+        if record.delta.is_some() {
+            match record
+                .inspect(
+                    &incremental::root(app)?,
+                    public_key(),
+                    should_download(auto_download, download_requested),
+                )
+                .await
+            {
+                Ok(package) => selected = package,
+                Err(_) => record.delta = None,
+            }
+        }
+    }
+    change(app, |s| {
+        let received = s
+            .transfer
+            .as_ref()
+            .filter(|t| t.version == data.version)
+            .map_or(0, |t| t.received);
+        s.transfer = Some(Transfer {
+            version: data.version.clone(),
+            route: if server_has {
+                "server"
+            } else if record.delta.is_some() {
+                "delta"
+            } else {
+                "full"
+            }
+            .into(),
+            full_size: data.size,
+            size: selected.size,
+            received,
+        });
+        s.available = Some(selected.clone());
+    });
     if !should_download(auto_download, download_requested) {
         change(app, |s| {
             s.phase = if s.ready.is_some() {
@@ -606,57 +854,82 @@ async fn check(app: &AppHandle, download_requested: bool) -> Result<(), String> 
         s.downloaded_bytes = 0;
         s.bytes_per_second = 0;
     });
-    let dir = folder(app)?;
-    let path = dir.join(format!("{}.exe", data.sha256));
-    let temporary = dir.join("download.part");
-    if verify_file(&path, &data).await.is_err() {
-        let server_has = candidates
-            .iter()
-            .any(|(m, _, server)| *server && m.sha256 == data.sha256);
-        let from_server = if server_has {
-            download(
-                app,
-                &http,
-                &format!(
-                    "{}/api/v1/desktop/packages/{}",
-                    settings.server, data.sha256
-                ),
-                &data,
-                &temporary,
-            )
-            .await
-        } else {
-            Err("服务器缺少安装包".into())
-        };
-        if from_server.is_err() {
-            if let Err(error) = download(
-                app,
-                &http,
-                &github_download_url
-                    .filter(|_| {
-                        candidates
-                            .iter()
-                            .any(|(m, _, server)| !server && m.sha256 == data.sha256)
-                    })
-                    .unwrap_or_else(|| {
-                        format!(
-                            "{REPO}/releases/download/desktop-v{}/{}",
-                            data.version, data.file_name
-                        )
-                    }),
-                &data,
-                &temporary,
-            )
-            .await
-            {
-                let _ = tokio::fs::remove_file(&temporary).await;
-                return Err(error);
+    if !complete && server_has {
+        let url = format!(
+            "{}/api/v1/desktop/packages/{}",
+            settings.server, data.sha256
+        );
+        complete = acquire(app, &http, &dir, &url, &data).await.is_ok();
+    }
+    if service.paused() {
+        return Err("下载已暂停".into());
+    }
+    if !complete && github_download_url.is_some() {
+        if server_has {
+            record.delta = incremental::discover(&http, &data).await;
+        }
+        if record.delta.is_some() {
+            let package = if server_has {
+                record.resolve(&incremental::root(app)?, public_key()).await
+            } else {
+                Ok(selected.clone())
+            };
+            if let Ok(package) = package {
+                change(app, |s| {
+                    s.available = Some(package.clone());
+                    if let Some(t) = &mut s.transfer {
+                        t.route = "delta".into();
+                        t.size = package.size;
+                    }
+                });
+                let url = format!(
+                    "{REPO}/releases/download/desktop-delta-v{}/{}",
+                    data.version, package.file_name
+                );
+                if acquire(app, &http, &dir, &url, &package).await.is_ok() {
+                    complete = true;
+                    selected = package;
+                }
+            }
+            if service.paused() {
+                return Err("下载已暂停".into());
+            }
+            if !complete {
+                selected = data.clone();
+                record.delta = None;
+                change(app, |s| {
+                    s.available = Some(data.clone());
+                    s.source_messages
+                        .push("增量更新未完成，已切换至完整安装包".into());
+                });
             }
         }
-        tokio::fs::rename(&temporary, &path)
-            .await
-            .map_err(|e| e.to_string())?;
     }
+    if !complete {
+        change(app, |s| {
+            if let Some(t) = &mut s.transfer {
+                t.route = "full".into();
+                t.size = data.size;
+            }
+        });
+        let url = github_download_url
+            .filter(|_| {
+                candidates
+                    .iter()
+                    .any(|(m, _, srv)| !srv && m.sha256 == data.sha256)
+            })
+            .unwrap_or_else(|| {
+                format!(
+                    "{REPO}/releases/download/desktop-v{}/{}",
+                    data.version, data.file_name
+                )
+            });
+        acquire(app, &http, &dir, &url, &data).await?;
+    }
+    persist_transfer(app);
+    let _ = tokio::fs::remove_file(dir.join("failed-version")).await;
+    let data = selected;
+    let envelope = record;
     // Only swap the ready target after the replacement is fully verified.
     let encoded = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
     tokio::fs::write(dir.join("ready.json.tmp"), encoded)
@@ -677,8 +950,30 @@ async fn check(app: &AppHandle, download_requested: bool) -> Result<(), String> 
 fn should_download(auto_download: bool, download_requested: bool) -> bool {
     auto_download || download_requested
 }
+fn persist_transfer(app: &AppHandle) {
+    let transfer = app
+        .state::<Updates>()
+        .snapshot
+        .lock()
+        .unwrap()
+        .transfer
+        .clone();
+    if let (Ok(dir), Some(t)) = (folder(app), transfer) {
+        if let Ok(bytes) = serde_json::to_vec(&t) {
+            let _ = std::fs::write(dir.join("transfer.json"), bytes);
+        }
+    }
+}
 async fn run_check(app: &AppHandle, download_requested: bool) {
     if let Err(error) = check(app, download_requested).await {
+        persist_transfer(app);
+        if app.state::<Updates>().paused() {
+            change(app, |s| {
+                s.phase = "paused".into();
+                s.bytes_per_second = 0;
+            });
+            return;
+        }
         change(app, |s| {
             s.error = Some(error);
             s.phase = if s.phase == "downloading" {
@@ -687,9 +982,11 @@ async fn run_check(app: &AppHandle, download_requested: bool) {
                 "ready"
             } else {
                 "error"
-            }.into();
+            }
+            .into();
         });
     }
+    resources::sync(app, download_requested).await;
     // A previous upload failure is retried even when both metadata sources are offline.
     let envelope = app
         .state::<Updates>()
@@ -697,7 +994,11 @@ async fn run_check(app: &AppHandle, download_requested: bool) {
         .lock()
         .unwrap()
         .clone();
-    if let Some(envelope) = envelope {
+    if let Some(incremental::Ready {
+        full: envelope,
+        delta: None,
+    }) = envelope
+    {
         if let (Ok(data), Ok(dir)) = (verify(&envelope, public_key()), folder(app)) {
             tauri::async_runtime::spawn(contribute(
                 app.clone(),
@@ -738,11 +1039,97 @@ where
     }
 }
 
+// Only committed transactions are disposable. Never follow a junction or touch a pending backup.
+fn reap_committed(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let Some(id) = path.file_stem().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if path.extension().and_then(|n| n.to_str()) != Some("committed")
+            || id.len() != 32
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || path.with_extension("pending").exists()
+        {
+            continue;
+        }
+        let record = std::fs::read_to_string(&path)?;
+        let backup = dir.join(id);
+        if backup.exists() {
+            resources::safe(&backup, dir).map_err(std::io::Error::other)?;
+            for line in record.lines().skip(4) {
+                let Some((_, name)) = line.split_once(' ') else {
+                    continue;
+                };
+                if name == "@shell" {
+                    continue;
+                }
+                if !Path::new(name)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+                {
+                    continue;
+                }
+                let file = backup.join(name);
+                resources::safe(&file, &backup).map_err(std::io::Error::other)?;
+                if file.is_file() {
+                    std::fs::remove_file(&file)?;
+                }
+                for parent in file.ancestors().skip(1).take_while(|p| *p != backup) {
+                    let _ = std::fs::remove_dir(parent);
+                }
+            }
+            std::fs::remove_dir(backup)?;
+        }
+        for suffix in ["ok", "launched", "setup", "shell", "ready", "committed"] {
+            let marker = path.with_extension(suffix);
+            if marker.is_file() {
+                std::fs::remove_file(marker)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cleanup_requires_commit_and_preserves_pending() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = "1".repeat(32);
+    let backup = tmp.path().join(id);
+    std::fs::create_dir(&backup).unwrap();
+    let file = backup.join("desktop.exe");
+    std::fs::write(&file, "old").unwrap();
+    std::fs::write(
+        backup.with_extension("committed"),
+        "path\nversion\nhash\n0\nhash desktop.exe",
+    )
+    .unwrap();
+    std::fs::write(backup.with_extension("pending"), "unfinished").unwrap();
+    reap_committed(tmp.path()).unwrap();
+    assert!(file.exists());
+    std::fs::remove_file(backup.with_extension("pending")).unwrap();
+    reap_committed(tmp.path()).unwrap();
+    assert!(!backup.exists());
+}
+
 pub fn start(app: AppHandle) {
+    resources::initialize(&app);
     tauri::async_runtime::spawn(async move {
         let service = app.state::<Updates>();
         let initialization = service.check.lock().await;
         if let Ok(dir) = folder(&app) {
+            let cache = dir.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Ok(_lease) = std::fs::File::options()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(cache.join("install.lock"))
+                {
+                    let _ = reap_committed(&cache);
+                }
+            });
             if let Ok(bytes) = tokio::fs::read(dir.join("preferences.json")).await {
                 if let Ok(settings) = serde_json::from_slice::<Preferences>(&bytes) {
                     if validate_preferences(&settings).is_ok() {
@@ -750,11 +1137,24 @@ pub fn start(app: AppHandle) {
                     }
                 }
             }
+            if let Ok(bytes) = tokio::fs::read(dir.join("transfer.json")).await {
+                if let Ok(info) = serde_json::from_slice::<Transfer>(&bytes) {
+                    change(&app, |s| s.transfer = Some(info));
+                }
+            }
+            if dir.join("paused").is_file() {
+                service.pause();
+                change(&app, |s| s.phase = "paused".into());
+            }
             if let Ok(bytes) = tokio::fs::read(dir.join("ready.json")).await {
-                if let Ok(envelope) = serde_json::from_slice::<Envelope>(&bytes) {
-                    if let Ok(data) = verify(&envelope, public_key()) {
-                        if Version::parse(&data.version).unwrap()
-                            > Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
+                if let Ok(envelope) = serde_json::from_slice::<incremental::Ready>(&bytes) {
+                    if let Ok(data) = envelope.target(public_key()) {
+                        if std::fs::read_to_string(dir.join("failed-version"))
+                            .ok()
+                            .as_deref()
+                            != Some(&data.version)
+                            && Version::parse(&data.version).unwrap()
+                                > Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
                             && verify_file(&dir.join(format!("{}.exe", data.sha256)), &data)
                                 .await
                                 .is_ok()
@@ -762,7 +1162,9 @@ pub fn start(app: AppHandle) {
                             *app.state::<Updates>().ready_envelope.lock().unwrap() = Some(envelope);
                             change(&app, |s| {
                                 s.ready = Some(data);
-                                s.phase = "ready".into();
+                                if !service.paused() {
+                                    s.phase = "ready".into();
+                                }
                             });
                         }
                     }
@@ -777,9 +1179,12 @@ pub fn start(app: AppHandle) {
 
 fn update_cache_file(name: &str) -> bool {
     matches!(name, "download.part" | "ready.json" | "ready.json.tmp")
-        || name.strip_suffix(".exe").is_some_and(|stem| {
-            stem.len() == 64 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+        || name
+            .strip_suffix(".exe")
+            .or_else(|| name.strip_suffix(".part"))
+            .is_some_and(|stem| {
+                stem.len() == 64 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
 }
 
 fn cache_revision(metadata: &std::fs::Metadata) -> Result<String, String> {
@@ -874,6 +1279,39 @@ fn valid_server(value: &str) -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
+pub fn update_started(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    let Ok(id) = std::env::var("AAW_UPDATE_TRANSACTION") else {
+        return Ok(());
+    };
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+    let app = window.app_handle();
+    let dir = folder(app)?;
+    if dir.join(format!("{id}.pending")).is_file() {
+        // A mounted UI alone is insufficient if the storage service cannot be reached.
+        std::fs::read_dir(crate::storage_location::data_dir(app)?).map_err(|e| e.to_string())?;
+        drop(
+            app.state::<Updates>()
+                .snapshot
+                .lock()
+                .map_err(|_| "更新服务不可用")?,
+        );
+        let tmp = dir.join(format!("{id}.tmp"));
+        std::fs::write(
+            &tmp,
+            format!("{}/{}", env!("CARGO_PKG_VERSION"), std::process::id()),
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::rename(tmp, dir.join(format!("{id}.ok"))).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn update_status(state: State<'_, Updates>) -> Snapshot {
     state.snapshot.lock().unwrap().clone()
 }
@@ -882,8 +1320,32 @@ pub async fn update_check(app: AppHandle) {
     run_check(&app, false).await;
 }
 #[tauri::command]
+pub fn update_pause(app: AppHandle) -> Result<(), String> {
+    let service = app.state::<Updates>();
+    if service.snapshot.lock().unwrap().phase == "downloading" {
+        std::fs::write(folder(&app)?.join("paused"), b"1").map_err(|e| e.to_string())?;
+        service.pause();
+    }
+    Ok(())
+}
+#[tauri::command]
 pub async fn update_download(app: AppHandle) {
-    run_check(&app, true).await;
+    if let Ok(dir) = folder(&app) {
+        let _ = std::fs::remove_file(dir.join("paused"));
+    }
+    app.state::<Updates>().resume();
+    let only_voice = {
+        let state = app.state::<Updates>();
+        let snapshot = state.snapshot.lock().unwrap();
+        snapshot.phase != "paused"
+            && snapshot.available.is_none()
+            && !snapshot.voice_updates.is_empty()
+    };
+    if only_voice {
+        resources::sync(&app, true).await;
+    } else {
+        run_check(&app, true).await;
+    }
 }
 fn validate_preferences(preferences: &Preferences) -> Result<(), String> {
     valid_server(&preferences.server)?;
@@ -931,11 +1393,29 @@ pub async fn update_prepare(app: AppHandle, version: String) -> Result<(), Strin
         .unwrap()
         .clone()
         .ok_or("没有可安装的更新")?;
-    let data = verify(&env, public_key())?;
+    let data = env.target(public_key())?;
+    crate::voice_input::check_update_idle()?;
+    if env.delta.is_some()
+        && env
+            .resolve(&incremental::root(&app)?, public_key())
+            .await
+            .is_err()
+    {
+        *service.ready_envelope.lock().unwrap() = None;
+        let _ = tokio::fs::remove_file(folder(&app)?.join("ready.json")).await;
+        let full = verify(&env.full, public_key())?;
+        change(&app, |s| {
+            s.ready = None;
+            s.available = Some(full);
+            s.phase = "available".into();
+        });
+        return Err("语音资源发生变化，请重新下载更新".into());
+    }
     if data.version != version {
         return Err("更新版本已变化，请重新确认".into());
     }
     verify_file(&folder(&app)?.join(format!("{}.exe", data.sha256)), &data).await?;
+    incremental::installation_space(&app, &data, 0).await?;
     *service.frozen.lock().unwrap() = true;
     change(&app, |s| s.phase = "installing".into());
     Ok(())
@@ -947,7 +1427,10 @@ pub fn update_cancel(app: AppHandle) {
 }
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
-    if app.state::<crate::browser::host::BrowserHost>().has_active_operations() {
+    if app
+        .state::<crate::browser::host::BrowserHost>()
+        .has_active_operations()
+    {
         return Err("仍有浏览器操作执行中，请等待完成或取消后再安装更新".into());
     }
     let service = app.state::<Updates>();
@@ -960,7 +1443,8 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         .unwrap()
         .clone()
         .ok_or("没有可安装的更新")?;
-    let data = verify(&env, public_key())?;
+    crate::voice_input::check_update_idle()?;
+    let data = env.resolve(&incremental::root(&app)?, public_key()).await?;
     let path = folder(&app)?.join(format!("{}.exe", data.sha256));
     verify_file(&path, &data).await?;
     let location =
@@ -971,6 +1455,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         // An independent helper waits for this process to fully exit, observes NSIS,
         // and owns restart. Do not exit until it acknowledges the handoff on disk.
         let destination = nsis_destination(&location)?;
+        incremental::installation_space(&app, &data, 0).await?;
         let dir = folder(&app)?;
         let helper = dir.join("update-handoff.ps1");
         let ready = dir.join(format!("handoff-{}.ready", std::process::id()));
@@ -1013,6 +1498,10 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
             .arg(&log)
             .arg("-ExpectedSha256")
             .arg(&data.sha256)
+            .arg("-TargetVersion")
+            .arg(&data.version)
+            .arg("-InstalledShell")
+            .args(env.delta.iter().map(|_| "-Delta"))
             .current_dir(&dir)
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW; independent of the parent console.
             .spawn()
@@ -1062,7 +1551,7 @@ pub fn update_open_folder(app: AppHandle) -> Result<(), String> {
 fn installed_location(_product_name: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        use winreg::{RegKey, enums::*};
+        use winreg::{enums::*, RegKey};
         let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
         let parent = exe.parent()?;
         let uninstall_key =
@@ -1213,7 +1702,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn automatic_checks_follow_only_check_settings() {
-        use tokio::time::{Instant, advance, sleep_until, timeout};
+        use tokio::time::{advance, sleep_until, timeout, Instant};
 
         let updates = std::sync::Arc::new(Updates::new("update scheduling test"));
         let edit = |patch: fn(&mut Preferences)| {
@@ -1284,6 +1773,118 @@ mod tests {
         assert!(nsis_destination(Path::new("relative")).is_err());
         assert!(nsis_destination(Path::new("C:\\bad\"path")).is_err());
     }
+    #[test]
+    fn offline_voice_pack_checks_content_before_activation() {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let public = STANDARD.encode(key.public_key().as_ref());
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("test.aawresource");
+        let body = br#"[{"from":"test","to":"Rust"}]"#;
+        let bytes=serde_json::to_vec(&serde_json::json!({"schema":1,"kind":"dictionary","version":"1.1.0","engine":"sensevoice-1","files":[{"name":"dictionary.json","size":body.len(),"sha256":format!("{:x}",Sha256::digest(body))}]})).unwrap();
+        let env = Envelope {
+            payload: STANDARD.encode(&bytes),
+            signature: STANDARD.encode(key.sign(&bytes).as_ref()),
+        };
+        let header = serde_json::to_vec(&[env]).unwrap();
+        let mut pack = [
+            b"AAWR1".as_slice(),
+            &(header.len() as u32).to_le_bytes(),
+            &header,
+            body,
+        ]
+        .concat();
+        std::fs::write(&file, &pack).unwrap();
+        let store = dir.path().join("store");
+        resources::import(&file, &store, &public, false).unwrap();
+        assert!(!store.join("pending.json").exists());
+        *pack.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, &pack).unwrap();
+        assert!(resources::import(&file, &store, &public, true).is_err());
+        assert!(!store.join("pending.json").exists());
+        *pack.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, &pack).unwrap();
+        resources::import(&file, &store, &public, true).unwrap();
+        assert!(store.join("pending.json").is_file());
+        assert!(!store.join("current.json").exists());
+        let output = dir.path().join("copy.aawresource");
+        assert!(resources::export(&output, &store, &public, "dictionary").is_err());
+        std::fs::rename(store.join("pending.json"), store.join("current.json")).unwrap();
+        resources::export(&output, &store, &public, "dictionary").unwrap();
+        assert_eq!(std::fs::read(output).unwrap(), pack);
+        resources::import(&file, &store, &public, true).unwrap();
+        assert!(!store.join("pending.json").exists(), "重复导入不应重新激活");
+        let path = store
+            .join("dictionaries")
+            .join(format!("{:x}", Sha256::digest(body)))
+            .join("dictionary.json");
+        std::fs::write(path, b"broken").unwrap();
+        assert_eq!(resources::repair_plan(&store, &public).unwrap().len(), 1);
+        resources::import(&file, &store, &public, true).unwrap();
+        let repaired = dir.path().join("repaired.aawresource");
+        resources::export(&repaired, &store, &public, "dictionary").unwrap();
+        assert_eq!(std::fs::read(repaired).unwrap(), pack);
+        assert!(resources::repair_plan(&store, &public).unwrap().is_empty());
+    }
+    #[test]
+    fn plans_exclude_other_writers_and_refuse_insufficient_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = incremental::reserve(dir.path(), 1).unwrap();
+        assert!(incremental::reserve(dir.path(), 1).is_err());
+        drop(owner);
+        assert!(incremental::reserve(dir.path(), 1).is_ok());
+        #[cfg(windows)]
+        assert!(incremental::reserve(dir.path(), u64::MAX).is_err());
+    }
+    #[test]
+    fn resource_channel_uses_only_bound_pairs() {
+        let releases = serde_json::json!([
+            {"draft":false,"tag_name":"desktop-v9.0.0","assets":[{"name":"dictionary.json.sig","id":7},{"name":"dictionary.aawresource","id":8}]},
+            {"draft":false,"tag_name":"desktop-resources-dictionary-v1.1.0","assets":[{"name":"dictionary.json.sig","id":1},{"name":"dictionary.aawresource","id":2}]},
+            {"draft":false,"tag_name":"desktop-resources-dictionary-v1.2.0","assets":[{"name":"dictionary.aawresource","id":3}]}
+        ]);
+        assert_eq!(
+            resources::latest(releases.as_array().unwrap(), "dictionary"),
+            Some((Version::new(1, 1, 0), 1, 2))
+        );
+        assert_eq!(
+            resources::latest(releases.as_array().unwrap(), "model"),
+            None
+        );
+    }
+    #[test]
+    fn migration_reuses_files_without_mutating_old_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("voice-input");
+        let store = tmp.path().join("resources");
+        std::fs::create_dir_all(app.join("senseready")).unwrap();
+        let files = [
+            "senseready/model.int8.onnx",
+            "senseready/tokens.txt",
+            "onnxruntime.dll",
+            "sherpa-onnx-c-api.dll",
+        ];
+        let mut digests = std::collections::BTreeMap::new();
+        for file in files {
+            std::fs::write(app.join(file), file).unwrap();
+            digests.insert(file, format!("{:x}", Sha256::digest(file.as_bytes())));
+        }
+        let paths = resources::migrate(&app, &store, &digests).unwrap();
+        assert_eq!(paths.len(), 4);
+        for (src, dest) in files.iter().zip(&paths) {
+            assert_eq!(std::fs::read_to_string(dest).unwrap(), *src);
+            #[cfg(windows)]
+            assert!(std::process::Command::new("fsutil")
+                .args(["hardlink", "list"])
+                .arg(app.join(src))
+                .output()
+                .is_ok_and(|o| o.status.success()
+                    && String::from_utf8_lossy(&o.stdout).lines().count() >= 2));
+        }
+        std::fs::remove_file(app.join(files[0])).unwrap();
+        std::fs::write(app.join(files[0]), b"bad").unwrap();
+        assert!(resources::migrate(&app, &store, &digests).is_err());
+        assert_eq!(std::fs::read_to_string(&paths[0]).unwrap(), files[0]);
+    }
     fn signed() -> (Envelope, String) {
         let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
         let payload = serde_json::json!({"schema":1,"version":"0.2.0","platform":"windows-x86_64",
@@ -1297,6 +1898,78 @@ mod tests {
             },
             STANDARD.encode(key.public_key().as_ref()),
         )
+    }
+    #[test]
+    fn delta_requires_exact_signed_target_and_resource_set() {
+        let (full, public) = signed();
+        let target = verify(&full, &public).unwrap();
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let resources: Vec<_> = [
+            "model.int8.onnx",
+            "tokens.txt",
+            "onnxruntime.dll",
+            "sherpa-onnx-c-api.dll",
+        ]
+        .into_iter()
+        .map(|name| serde_json::json!({"file_name":name,"size":3,"sha256":target.sha256}))
+        .collect();
+        let mut payload = serde_json::json!({"schema":2,"platform":"windows-x86_64","kind":"nsis-delta","version":"0.2.0","file_name":"AAW-Desktop-0.2.0-windows-x64-delta.exe","size":2,"sha256":"a".repeat(64),"full_sha256":target.sha256,"resources":resources});
+        let sign_delta = |p: &serde_json::Value| {
+            let bytes = serde_json::to_vec(p).unwrap();
+            Envelope {
+                payload: STANDARD.encode(&bytes),
+                signature: STANDARD.encode(key.sign(&bytes).as_ref()),
+            }
+        };
+        let delta = sign_delta(&payload);
+        assert!(verify(&delta, &public).is_err());
+        assert_eq!(
+            incremental::plan(&target, &delta, &public)
+                .unwrap()
+                .package
+                .size,
+            2
+        );
+        payload["full_sha256"] = "b".repeat(64).into();
+        assert!(incremental::plan(&target, &sign_delta(&payload), &public).is_err());
+        payload["full_sha256"] = target.sha256.clone().into();
+        payload["resources"][0]["file_name"] = "../other.dll".into();
+        assert!(incremental::plan(&target, &sign_delta(&payload), &public).is_err());
+    }
+    #[tokio::test]
+    async fn ready_update_reopens_delta_only_with_four_valid_local_files() {
+        let (full, public) = signed();
+        let target = verify(&full, &public).unwrap();
+        let root = std::env::temp_dir().join(format!("aaw-010-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("senseready")).unwrap();
+        let mut resources = vec![];
+        for file in [
+            "senseready/model.int8.onnx",
+            "senseready/tokens.txt",
+            "onnxruntime.dll",
+            "sherpa-onnx-c-api.dll",
+        ] {
+            std::fs::write(root.join(file), b"abc").unwrap();
+            resources.push(serde_json::json!({"file_name":file.split('/').next_back().unwrap(),"size":3,"sha256":target.sha256}));
+        }
+        let bytes=serde_json::to_vec(&serde_json::json!({"schema":2,"platform":"windows-x86_64","kind":"nsis-delta","version":"0.2.0","file_name":"AAW-Desktop-0.2.0-windows-x64-delta.exe","size":2,"sha256":"a".repeat(64),"full_sha256":target.sha256,"resources":resources})).unwrap();
+        let delta = Envelope {
+            payload: STANDARD.encode(&bytes),
+            signature: STANDARD.encode(
+                Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+                    .unwrap()
+                    .sign(&bytes)
+                    .as_ref(),
+            ),
+        };
+        let record = incremental::Ready {
+            full,
+            delta: Some(delta),
+        };
+        assert_eq!(record.resolve(&root, &public).await.unwrap().size, 2);
+        std::fs::write(root.join("senseready/tokens.txt"), b"bad").unwrap();
+        assert!(record.resolve(&root, &public).await.is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn signed_manifest_is_bound_to_version_and_platform() {
@@ -1371,6 +2044,78 @@ mod tests {
         url
     }
     #[tokio::test]
+    async fn paused_transfer_does_not_fall_back_or_restart_on_timer() {
+        let service = Updates::new("test");
+        service.pause();
+        assert!(service.paused());
+        let result = service
+            .interruptible(std::future::pending::<Result<(), String>>())
+            .await;
+        assert_eq!(result.unwrap_err(), "下载已暂停");
+        service.resume();
+        assert!(!service.paused());
+    }
+    #[tokio::test]
+    async fn invalid_range_invalidates_the_partial_for_a_clean_retry() {
+        let (env, key) = signed();
+        let data = verify(&env, &key).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 4096];
+            stream.read(&mut buf).await.unwrap();
+            stream.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-1/3\r\nContent-Length: 2\r\nConnection: close\r\n\r\nab").await.unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.part");
+        tokio::fs::write(&path, b"a").await.unwrap();
+        assert!(
+            download_file(&client().unwrap(), &url, &data, &path, |_| {})
+                .await
+                .is_err()
+        );
+        assert!(!path.exists());
+    }
+    #[tokio::test]
+    async fn short_download_accounts_for_the_received_tail() {
+        let (env, key) = signed();
+        let data = verify(&env, &key).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let last = std::cell::Cell::new(0);
+        assert!(download_file(
+            &client().unwrap(),
+            &serve(b"ab").await,
+            &data,
+            &dir.path().join("partial"),
+            |(_, bytes, _)| last.set(bytes)
+        )
+        .await
+        .is_err());
+        assert_eq!(last.get(), 2);
+    }
+    #[tokio::test]
+    async fn resumes_verified_download_from_partial_file() {
+        let (env, key) = signed();
+        let data = verify(&env, &key).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 4096];
+            let n = stream.read(&mut buf).await.unwrap();
+            stream.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-2/3\r\nContent-Length: 2\r\nConnection: close\r\n\r\nbc").await.unwrap();
+            String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase()
+        });
+        let path = std::env::temp_dir().join(format!("resume-{}.part", std::process::id()));
+        tokio::fs::write(&path, b"a").await.unwrap();
+        let result = download_file(&client().unwrap(), &url, &data, &path, |_| {}).await;
+        assert!(server.await.unwrap().contains("range: bytes=1-"));
+        result.unwrap();
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), b"abc");
+        tokio::fs::remove_file(path).await.unwrap();
+    }
+    #[tokio::test]
     async fn downloads_enforce_signed_size_hash_and_metadata_limits() {
         let (env, key) = signed();
         let data = verify(&env, &key).unwrap();
@@ -1378,8 +2123,16 @@ mod tests {
         let path = std::env::temp_dir().join(format!("aaw-download-test-{}", std::process::id()));
         let samples = Mutex::new(Vec::new());
         let report = |sample| samples.lock().unwrap().push(sample);
-        assert!(download_file(&http, &serve(b"bad").await, &data, &path, report).await.is_err());
-        assert!(download_file(&http, &serve(b"abc").await, &data, &path, report).await.is_ok());
+        assert!(
+            download_file(&http, &serve(b"bad").await, &data, &path, report)
+                .await
+                .is_err()
+        );
+        assert!(
+            download_file(&http, &serve(b"abc").await, &data, &path, report)
+                .await
+                .is_ok()
+        );
         let samples = samples.into_inner().unwrap();
         assert_eq!(samples.iter().filter(|&&s| s == (0, 0, 0)).count(), 2);
         let &(percent, bytes, rate) = samples.last().unwrap();
@@ -1395,11 +2148,9 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(
-            metadata(&http, &serve(b"oversized").await, 2)
-                .await
-                .is_err()
-        );
+        assert!(metadata(&http, &serve(b"oversized").await, 2)
+            .await
+            .is_err());
         tokio::fs::remove_file(path).await.unwrap();
     }
 }

@@ -499,6 +499,7 @@ export function Settings({
               />
             </SettingRow>
           </SettingCard>
+          {host.resources && <Resources host={host} />}
           <SettingCard label="编程术语">
             <SettingRow
               label="编程术语纠正"
@@ -643,5 +644,134 @@ function VoiceShortcut({ value }: { value: string }) {
         />
       )}
     </SettingRow>
+  );
+}
+
+function Resources({ host }: { host: VoiceHost }) {
+  const run = host.resources!;
+  const [status, setStatus] = useState("正在读取本地资源…");
+  const [note, setNote] = useState("");
+  const [preview, setPreview] = useState("");
+  const [repair, setRepair] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [kind, setKind] = useState<"model" | "dictionary" | "both">(
+    "dictionary",
+  );
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void run("status").then(setStatus, (error: unknown) =>
+      setStatus(String(error)),
+    );
+  }, [run]);
+  async function act(action: Parameters<typeof run>[0]) {
+    setBusy(true);
+    setNote("");
+    setPreview("");
+    setRepair("");
+    setExporting(false);
+    try {
+      const result = await run(action);
+      if (action === "check" && result.startsWith("repair:"))
+        setRepair(result.slice(7));
+      else if (action === "preview") setPreview(result);
+      else {
+        setNote(result);
+        setStatus(await run("status"));
+      }
+    } catch (error) {
+      setNote(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <SettingCard label="语音资源">
+      <SettingRow label="本地资源" desc={status}>
+        <ActionButton
+          disabled={busy}
+          size="compact"
+          tone="secondary"
+          onClick={() => void act("check")}
+        >
+          检测并修复
+        </ActionButton>
+      </SettingRow>
+      <SettingRow
+        label="离线资源包"
+        desc={note || "仅包含官方模型和词典，不包含个人数据。"}
+      >
+        <div className="flex gap-2">
+          <ActionButton
+            disabled={busy}
+            size="compact"
+            tone="secondary"
+            onClick={() => void act("preview")}
+          >
+            导入资源包
+          </ActionButton>
+          <ActionButton
+            disabled={busy}
+            size="compact"
+            tone="secondary"
+            onClick={() => {
+              setKind("dictionary");
+              setExporting(true);
+            }}
+          >
+            导出资源包
+          </ActionButton>
+        </div>
+      </SettingRow>
+      {repair && (
+        <ConfirmationDialog
+          label="修复语音资源"
+          title="修复语音资源"
+          tone="neutral"
+          confirmLabel="确认修复"
+          onCancel={() => setRepair("")}
+          onConfirm={() => void act("repair")}
+        >
+          以下资源损坏，将从官方渠道下载修复。{repair}
+          。断网时也可以导入同版本官方资源包。
+        </ConfirmationDialog>
+      )}
+      {preview && (
+        <ConfirmationDialog
+          label="导入语音资源"
+          title="导入语音资源"
+          tone="neutral"
+          confirmLabel="确认导入"
+          onCancel={() => setPreview("")}
+          onConfirm={() => void act("import")}
+        >
+          {preview} 已通过官方签名和兼容性校验。下次启动语音服务时生效。
+        </ConfirmationDialog>
+      )}
+      {exporting && (
+        <ConfirmationDialog
+          label="导出语音资源"
+          title="导出语音资源"
+          tone="neutral"
+          confirmLabel="选择保存位置"
+          onCancel={() => setExporting(false)}
+          onConfirm={() => void act(kind)}
+        >
+          {status}
+          <Listbox
+            label="导出内容"
+            value={kind}
+            options={[
+              { value: "dictionary", label: "编程术语词典" },
+              { value: "model", label: "语音模型" },
+              { value: "both", label: "模型和词典" },
+            ]}
+            onChange={(v) => {
+              if (v === "dictionary" || v === "model" || v === "both")
+                setKind(v);
+            }}
+          />
+        </ConfirmationDialog>
+      )}
+    </SettingCard>
   );
 }

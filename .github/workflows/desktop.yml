@@ -359,7 +359,7 @@ jobs:
             rustc -vV
             git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs
             # 仅跟踪 Rust 编译时嵌入的前端资源；架构测试校验 include_*! 的覆盖范围。
-            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json
+            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json voice-input/bundled.json
             git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
             printf '%s\0' "$PWD" "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
           } | sha256sum | cut -d' ' -f1)
@@ -648,8 +648,31 @@ jobs:
           $timer = [Diagnostics.Stopwatch]::StartNew()
           [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis', '--config', 'src-tauri/tauri.full-offline.conf.json') }
           $env:VITE_FULL_OFFLINE = "1"
+          if ($env:CACHE_ONLY -ne 'true') {
+            $nsis = Join-Path $PWD 'src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64'
+            $deltaJob = Start-Job -ArgumentList $PWD.Path,$nsis,([DateTime]::UtcNow) -ScriptBlock {
+              param($desktop,$nsis,$start)
+              $ErrorActionPreference = 'Stop'
+              Set-Location -LiteralPath $desktop
+              . ./scripts/find-makensis.ps1
+              $file = Join-Path $nsis 'installer.nsi'
+              while ($true) {
+                Start-Sleep -Milliseconds 300
+                if ([DateTime]::UtcNow -gt $start.AddMinutes(20)) { throw 'NSIS input timeout' }
+                if ([IO.File]::GetLastWriteTimeUtc($file) -lt $start) { continue }
+                try { [IO.File]::Open($file,'Open','Read','None').Dispose() } catch { continue }
+                break
+              }
+              python scripts/build-delta.py $file (Get-AawMakeNsis)
+              if ($LASTEXITCODE) { throw 'Delta build failed' }
+            }
+          }
           npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
           $buildExit = $LASTEXITCODE
+          if ($deltaJob -and !$buildExit) {
+            Receive-Job -Job $deltaJob -Wait -ErrorAction Stop
+            if ($deltaJob.State -ne 'Completed') { throw 'Delta build failed' }
+          }
           "Windows build ($env:RELEASE_PROFILE): $([math]::Round($timer.Elapsed.TotalSeconds)) s" >> $env:GITHUB_STEP_SUMMARY
           exit $buildExit
 
@@ -699,8 +722,12 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
           $stem = "AAW-Desktop-$env:DESKTOP_VERSION-windows-x64"
           Copy-Item -LiteralPath $installers[0].FullName -Destination "$output/$stem-setup.exe"
+          Copy-Item -LiteralPath "$release/nsis/x64/delta.exe" -Destination "$output/$stem-delta.exe"
+          Copy-Item -LiteralPath "$release/nsis/x64/install-size.json" -Destination $output
+          Copy-Item -LiteralPath "$release/nsis/x64/delta-resources.json" -Destination $output
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
+          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-delta.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe -Delta
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
@@ -836,12 +863,14 @@ jobs:
           DESKTOP_VERSION: ${{ steps.version.outputs.version }}
           AAW_DESKTOP_SIGNING_KEY: ${{ secrets.AAW_DESKTOP_SIGNING_KEY }}
         run: |
+          test -s artifacts/install-size.json
+          test -s "artifacts/AAW-Desktop-$DESKTOP_VERSION-windows-x64-delta.exe"
           notes="desktop/release-notes/$DESKTOP_VERSION.md"
           "$RUNNER_TEMP/desktop-signing/bin/python" desktop/scripts/sign-update.py \
             --version "$DESKTOP_VERSION" --directory artifacts --notes-file "$notes"
           cp "$notes" artifacts/RELEASE_NOTES.md
           cd artifacts
-          sha256sum -- desktop-update.json RELEASE_NOTES.md >> SHA256SUMS
+          sha256sum -- desktop-update.json desktop-delta.json RELEASE_NOTES.md >> SHA256SUMS
           sha256sum --strict --check SHA256SUMS
 
       - name: Set verified artifact name
@@ -877,6 +906,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop/scripts
       - name: Download verified Windows packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -892,9 +925,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DESKTOP_VERSION: ${{ needs.finalize.outputs.version }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" "artifacts/AAW-Desktop-$DESKTOP_VERSION-windows-x64-setup.exe" artifacts/desktop-update.json artifacts/SHA256SUMS artifacts/RELEASE_NOTES.md \
-            --verify-tag \
-            --title "AAW Desktop $DESKTOP_VERSION" \
-            --notes-file artifacts/RELEASE_NOTES.md \
-            --latest=false
+        run: python3 desktop/scripts/publish_desktop.py

@@ -174,6 +174,47 @@ it("starts capture on pointer down and stops at the 300 ms threshold", () => {
     now.mockRestore();
   }
 });
+it("does not download a damaged resource until the size is confirmed", async () => {
+  const { Settings } =
+    await import("../../../src/plugins/voiceInput/ui/Settings.tsx");
+  const resources = vi.fn((action: string) =>
+    Promise.resolve(
+      action === "check" ? "repair:dictionary.json · 0.12 MiB" : "内置模型",
+    ),
+  );
+  const host = {
+    resources,
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn(async () => {}),
+  };
+  const app = render(<Settings host={host} project="demo" />);
+  fireEvent.click(app.getByText("检测并修复"));
+  const confirm = await app.findByText("确认修复");
+  expect(resources).not.toHaveBeenCalledWith("repair");
+  expect(app.getByText(/0.12 MiB/)).toBeTruthy();
+  fireEvent.click(confirm);
+  expect(resources).toHaveBeenCalledWith("repair");
+});
+it("previews a signed resource and waits for explicit import", async () => {
+  const { Settings } =
+    await import("../../../src/plugins/voiceInput/ui/Settings.tsx");
+  const resources = vi.fn((action: string) =>
+    Promise.resolve(action === "preview" ? "词典 1.1.0" : "本地模型"),
+  );
+  const host = {
+    resources,
+    control: vi.fn(async () => {}),
+    devices: () => Promise.resolve([]),
+    start: vi.fn(async () => {}),
+  };
+  const app = render(<Settings host={host} project="demo" />);
+  fireEvent.click(app.getByText("导入资源包"));
+  const confirm = await app.findByText("确认导入");
+  expect(resources).not.toHaveBeenCalledWith("import");
+  fireEvent.click(confirm);
+  expect(resources).toHaveBeenCalledWith("import");
+});
 it("keeps project entries separate from global entries", async () => {
   const { Settings } =
     await import("../../../src/plugins/voiceInput/ui/Settings.tsx");

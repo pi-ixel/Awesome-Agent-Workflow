@@ -16,11 +16,18 @@ export interface UpdateManifest {
 }
 
 export interface UpdateSnapshot {
+  voiceUpdates?: string[];
   phase: string;
   currentVersion: string;
   ready: UpdateManifest | null;
   available: UpdateManifest | null;
   progress: number;
+  transfer?: {
+    route: "delta" | "server" | "full";
+    fullSize: number;
+    size: number;
+    received: number;
+  } | null;
   downloadedBytes?: number;
   bytesPerSecond?: number;
   error: string | null;
@@ -35,6 +42,8 @@ export interface UpdatesHost {
   listen(listener: (snapshot: UpdateSnapshot) => void): Promise<() => void>;
   status(): Promise<UpdateSnapshot>;
   check(): Promise<void>;
+  started?(): Promise<void>;
+  pause(): Promise<void>;
   download(): Promise<void>;
   preferences(preferences: UpdatePreferences): Promise<void>;
   prepare(version: string): Promise<void>;
