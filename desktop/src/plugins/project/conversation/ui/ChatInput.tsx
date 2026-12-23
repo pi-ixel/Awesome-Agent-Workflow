@@ -1733,7 +1733,7 @@ export function ChatInput({
         className={
           compact
             ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core]):not([data-file-references])]:hidden" : ""}`
-            : `composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`
+            : `composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-composer bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:13px] ${widthClass}`
         }
       >
         {header}
@@ -1862,6 +1862,7 @@ export function ChatInput({
           </div>
         ) : null}
         <ImageAttachments
+          compact={compact}
           images={images}
           onRemove={(index) =>
             setImagesByScope((current) => ({
@@ -1948,10 +1949,8 @@ export function ChatInput({
             }`}
           />
         </div>
-        {/* 下行：左=AAW 审批策略；右=模型 + 上下文圆环 + 发送/停止
-            （ZCode 式：无分隔横线；工具栏行 items-end + 壳 p-3：与编辑器间距 12px、
-            底距 12px，ChatPromptEditor.tsx:440-443） */}
-        <div data-composer-core="" className={compact ? undefined : "mt-3 flex items-end gap-1.5 ps-3 pe-[var(--composer-inline-inset)] pb-3"}>
+        {/* 主会话底栏以按钮点击区为准，左右和底部各留 9px。 */}
+        <div data-composer-core="" className={compact ? undefined : "mt-3 flex items-end gap-1.5 px-[9px] pb-[9px]"}>
           {!compact && <>
           <StatusChipMenu
             title={`审批默认模式：客户端对权限请求的缺省应答（当前「${policyLabelOf(approvalPolicy)}」）`}

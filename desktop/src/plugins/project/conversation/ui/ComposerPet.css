@@ -1,6 +1,6 @@
 .composer-decoration {
   container-type: inline-size;
-  --composer-pet-width: clamp(48px, calc(var(--ui-icon-unit) * 64), 76px);
+  --composer-pet-width: clamp(48px, calc(var(--ui-icon-unit) * 56), 76px);
   --composer-pet-step-duration: 250ms;
   --composer-pet-step-delay: 370ms;
 }
@@ -11,7 +11,7 @@
 
 .composer-pet {
   position: absolute;
-  inset-inline-end: 12px;
+  inset-inline-end: 18px;
   inset-block-end: -2px;
   inline-size: var(--composer-pet-width);
   aspect-ratio: 133 / 144;
