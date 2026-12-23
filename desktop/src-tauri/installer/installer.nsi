@@ -1114,6 +1114,25 @@ Section Install
   Call AawReportStage
 
   ; Copy main executable
+!ifndef AAW_DELTA
+  ; 在覆盖程序之前检查四个文件的重命名权限。只打开句柄，不写文件或读取模型。
+  !macro AawCheckVoiceFile name
+    IfFileExists "$INSTDIR\voice-input\${name}" 0 +5
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\voice-input\${name}", i 0x10000, i 7, p 0, i 3, i 0, p 0) p.r0'
+    StrCmp $0 -1 aawVoiceLocked
+    System::Call 'kernel32::CloseHandle(p r0)'
+    ClearErrors
+  !macroend
+  !insertmacro AawCheckVoiceFile "senseready\model.int8.onnx"
+  !insertmacro AawCheckVoiceFile "senseready\tokens.txt"
+  !insertmacro AawCheckVoiceFile "onnxruntime.dll"
+  !insertmacro AawCheckVoiceFile "sherpa-onnx-c-api.dll"
+  Goto aawVoiceAvailable
+  aawVoiceLocked:
+    SetErrorLevel 2
+    Abort "语音资源正在使用或不可替换，请关闭应用后重试。"
+  aawVoiceAvailable:
+!endif
   File "${MAINBINARYSRCPATH}"
 
   !ifndef AAW_DELTA
