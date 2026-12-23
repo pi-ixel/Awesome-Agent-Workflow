@@ -130,6 +130,9 @@
   "plugins/project/conversation/ui/EmbeddedSessionView.tsx": [
     "BoundEmbeddedSession · <textarea>"
   ],
+  "plugins/project/conversation/ui/FoxMotion.tsx": [
+    "FoxMotion · <canvas>"
+  ],
   "plugins/project/conversation/ui/InputStatusBar.tsx": [
     "ContextRing · 内嵌图形"
   ],

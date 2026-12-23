@@ -1,0 +1,6 @@
+{
+  "senseready/model.int8.onnx": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+  "senseready/tokens.txt": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+  "onnxruntime.dll": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25",
+  "sherpa-onnx-c-api.dll": "ed3560d8abd22766f97c873c00e51701fa92be2a2b9a20646e21a8cde681fb6a"
+}

@@ -1114,15 +1114,102 @@ Section Install
   Call AawReportStage
 
   ; Copy main executable
+!ifndef AAW_DELTA
+  ; 在覆盖程序之前检查四个文件的重命名权限。只打开句柄，不写文件或读取模型。
+  !macro AawCheckVoiceFile name
+    IfFileExists "$INSTDIR\voice-input\${name}" 0 +5
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\voice-input\${name}", i 0x10000, i 7, p 0, i 3, i 0, p 0) p.r0'
+    StrCmp $0 -1 aawVoiceLocked
+    System::Call 'kernel32::CloseHandle(p r0)'
+    ClearErrors
+  !macroend
+  !insertmacro AawCheckVoiceFile "senseready\model.int8.onnx"
+  !insertmacro AawCheckVoiceFile "senseready\tokens.txt"
+  !insertmacro AawCheckVoiceFile "onnxruntime.dll"
+  !insertmacro AawCheckVoiceFile "sherpa-onnx-c-api.dll"
+  Goto aawVoiceAvailable
+  aawVoiceLocked:
+    SetErrorLevel 2
+    Abort "语音资源正在使用或不可替换，请关闭应用后重试。"
+  aawVoiceAvailable:
+!endif
   File "${MAINBINARYSRCPATH}"
 
+  !ifndef AAW_DELTA
+    ; Stage on the destination volume, keeping old hard links intact.
+    ClearErrors
+    GetTempFileName $R8 "$INSTDIR"
+    IfErrors aawVoiceAbort
+    Delete "$R8"
+    CreateDirectory "$R8\voice-input\senseready"
+    CreateDirectory "$R8\old\senseready"
+    IfErrors aawVoiceAbort
+    !macro AawStage name
+      !if "${name}" == "voice-input\senseready\model.int8.onnx"
+        SetOutPath "$R8"
+      !else if "${name}" == "voice-input\senseready\tokens.txt"
+        SetOutPath "$R8"
+      !else if "${name}" == "voice-input\onnxruntime.dll"
+        SetOutPath "$R8"
+      !else if "${name}" == "voice-input\sherpa-onnx-c-api.dll"
+        SetOutPath "$R8"
+      !endif
+    !macroend
+    !macro AawSwap name
+      IfFileExists "$R8\voice-input\${name}" +2 0
+      Goto aawVoiceRestore
+      IfFileExists "$INSTDIR\voice-input\${name}" 0 +3
+      Rename "$INSTDIR\voice-input\${name}" "$R8\old\${name}"
+      IfErrors aawVoiceRestore
+      Rename "$R8\voice-input\${name}" "$INSTDIR\voice-input\${name}"
+      IfErrors aawVoiceRestore
+    !macroend
+    !macro AawUndo name
+      IfFileExists "$R8\voice-input\${name}" +2 0
+      Rename "$INSTDIR\voice-input\${name}" "$R8\voice-input\${name}"
+      IfFileExists "$R8\old\${name}" 0 +2
+      Rename "$R8\old\${name}" "$INSTDIR\voice-input\${name}"
+    !macroend
+    !macro AawCommit
+      IfFileExists "$R8\voice-input\senseready\model.int8.onnx" 0 aawVoiceAbort
+      IfFileExists "$R8\voice-input\senseready\tokens.txt" 0 aawVoiceAbort
+      IfFileExists "$R8\voice-input\onnxruntime.dll" 0 aawVoiceAbort
+      IfFileExists "$R8\voice-input\sherpa-onnx-c-api.dll" 0 aawVoiceAbort
+      ClearErrors
+      !insertmacro AawSwap "senseready\model.int8.onnx"
+      !insertmacro AawSwap "senseready\tokens.txt"
+      !insertmacro AawSwap "onnxruntime.dll"
+      !insertmacro AawSwap "sherpa-onnx-c-api.dll"
+      RMDir /r "$R8"
+      Goto aawVoiceDone
+      aawVoiceRestore:
+      ClearErrors
+      !insertmacro AawUndo "sherpa-onnx-c-api.dll"
+      !insertmacro AawUndo "onnxruntime.dll"
+      !insertmacro AawUndo "senseready\tokens.txt"
+      !insertmacro AawUndo "senseready\model.int8.onnx"
+      IfErrors aawVoiceAbort
+      RMDir /r "$R8"
+      aawVoiceAbort:
+      SetErrorLevel 2
+      Abort "语音资源未能完成替换，请关闭应用后重试。"
+      aawVoiceDone:
+    !macroend
+  !endif
   ; Copy resources
   {{#each resources_dirs}}
     CreateDirectory "$INSTDIR\\{{this}}"
   {{/each}}
   {{#each resources}}
+    !ifndef AAW_DELTA
+      !insertmacro AawStage "{{this.[1]}}"
+    !endif
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+    SetOutPath "$INSTDIR"
   {{/each}}
+  !ifndef AAW_DELTA
+    !insertmacro AawCommit
+  !endif
 
   ; 命令行 aaw 放在单独的 bin 里，加进用户 PATH 后不会带出主程序和卸载程序。
   ; 覆盖安装时它可能正被脚本使用，写不进去就沿用旧的，不让整个安装失败。

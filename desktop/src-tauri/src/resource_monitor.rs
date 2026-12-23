@@ -479,13 +479,13 @@ fn run() {
                                 at: sampled_at,
                                 memory: desktop::summarize(group, &roles),
                             });
-                    let idle_by_handle = state.turns.idle_states_by_handle();
+                    let turns_by_handle = state.turns.turns_by_handle();
                     let changed = state.anomalies.observe(
                         sampled_at,
                         &groups,
                         host_pressure,
                         cpu_cores,
-                        &idle_by_handle,
+                        &turns_by_handle,
                     );
                     if changed && let Some(app) = state.app.clone() {
                         emit_payload = Some((app, state.anomalies.summary(true)));

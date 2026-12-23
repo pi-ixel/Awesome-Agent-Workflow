@@ -781,6 +781,10 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/FoxMotion.tsx": {
+    "definitions": {"内容与专用绘制": ["FoxMotion"]},
+    "targets": []
+  },
   "plugins/project/conversation/ui/ImageAttachmentThumbnail.tsx": {
     "definitions": {
       "图标与内容标识": ["ImageAttachmentThumbnail"]
@@ -1974,7 +1978,7 @@
   "plugins/updates/ui/DesktopUpdate.tsx": {
     "definitions": {
       "命令按钮": ["UpdateButton"],
-      "布局与操纵": ["DownloadSummary", "UpdateController", "UpdateSettings"]
+      "布局与操纵": ["DownloadSummary", "TransferDetails", "UpdateController", "UpdateSettings"]
     },
     "targets": []
   },
@@ -2043,9 +2047,8 @@
     "targets": []
   },
   "plugins/voiceInput/ui/Settings.tsx": {
-    "definitions": {
-      "布局与操纵": ["Settings", "VoiceShortcut"]
-    },
+    "definitions": {"布局与操纵": ["Resources", "Settings",
+      "VoiceShortcut"]},
     "targets": []
   },
   "plugins/workbench/composition/workbench.ts": {

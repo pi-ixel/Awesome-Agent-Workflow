@@ -1,4 +1,7 @@
-import { resetVoicePreferences } from "./ui/preferences.ts";
+import {
+  observeVoiceEnabled,
+  resetVoicePreferences,
+} from "./ui/preferences.ts";
 import type { Context } from "cordis";
 import { createElement } from "react";
 import { registerComposerAction } from "../../contracts/composer/action.ts";
@@ -11,6 +14,11 @@ export function apply(ctx: Context) {
   const host = ctx.host.voice;
   if (!host) return;
   ctx.provide(name, { ...host });
+  ctx.effect(() =>
+    observeVoiceEnabled((enabled) => {
+      void host.resources?.(enabled ? "enable" : "disable").catch(() => {});
+    }),
+  );
   ctx.effect(() =>
     ctx.workbench.register("settingsReset", {
       id: name,

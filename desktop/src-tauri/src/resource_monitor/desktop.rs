@@ -1,4 +1,5 @@
 use super::Frame;
+use super::anomaly::HandleTurns;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
@@ -174,18 +175,15 @@ impl Turns {
         }
     }
 
-    /// Per-agent-handle turn activity: `handle -> (has_active_turn, last_ended_at)`.
-    pub fn idle_states_by_handle(&self) -> HashMap<u32, (bool, Option<u64>)> {
-        let mut map: HashMap<u32, (bool, Option<u64>)> = HashMap::new();
+    /// Turn windows of every session bound to each agent handle.
+    pub fn turns_by_handle(&self) -> HashMap<u32, HandleTurns> {
+        let mut map: HashMap<u32, HandleTurns> = HashMap::new();
         for turn in self.0.values() {
-            let Some(handle) = turn.handle else {
-                continue;
-            };
-            let entry = map.entry(handle).or_insert((false, None));
-            if turn.ended_at.is_none() {
-                entry.0 = true;
-            } else if let Some(ended) = turn.ended_at {
-                entry.1 = Some(entry.1.map_or(ended, |prev| prev.max(ended)));
+            if let Some(handle) = turn.handle {
+                map.entry(handle)
+                    .or_default()
+                    .windows
+                    .push((turn.started_at, turn.ended_at));
             }
         }
         map

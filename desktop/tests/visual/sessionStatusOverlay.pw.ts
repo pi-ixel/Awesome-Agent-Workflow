@@ -555,7 +555,7 @@ test("浅色消息编辑区有稳定的白底细边，聚焦时不出现额外�
       expect(await card.evaluate((el) => getComputedStyle(el).boxShadow))
         .toContain(`rgb(${edge.slice(0, 3).join(", ")}) 0px 0px 0px 1px inset`);
     } else {
-      await expect(card).toHaveCSS("box-shadow", "none");
+      await expect(card).toHaveCSS("box-shadow", /inset/);
       expect(ratio(await color(card, "background-color"), await color(card, "--color-base"))).toBeGreaterThan(1.06);
     }
   }

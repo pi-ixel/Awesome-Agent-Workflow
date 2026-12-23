@@ -46,7 +46,9 @@ fn clean(s: &str) -> String {
         .collect()
 }
 fn wav(path: &str) -> Vec<f32> {
-    let b = std::fs::read(path).unwrap();
+    pcm(&std::fs::read(path).unwrap())
+}
+fn pcm(b: &[u8]) -> Vec<f32> {
     assert_eq!(&b[8..12], b"WAVE");
     let mut k = 12;
     loop {
@@ -64,6 +66,7 @@ fn rx(s: &str) -> Regex {
     Regex::new(s).unwrap()
 }
 struct Lex {
+    official: Vec<Value>,
     terms: terminology::Terms,
     rules: Vec<(String, Regex, Regex, Regex)>,
     guard: Regex,
@@ -77,6 +80,9 @@ impl Lex {
         let terms: Vec<[String; 4]> =
             serde_json::from_slice(&include_bytes!("../terms.json")[..]).unwrap();
         Self {
+            official: std::env::var_os("AAW_DICTIONARY")
+                .map(|file| serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap())
+                .unwrap_or_default(),
             terms: terminology::Terms::new(),
             rules: terms
                 .into_iter()
@@ -133,7 +139,12 @@ fn corrected(lex: &Lex, raw: &str, opts: &Value) -> String {
         return raw.into();
     }
     let builtin = |text: &str| lex.terms.fix(&lex.correct(text));
-    let Some(rules) = opts["rules"].as_array().filter(|r| !r.is_empty()) else {
+    let rules = opts["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(&lex.official);
+    if rules.clone().next().is_none() {
         return builtin(raw);
     };
     // Reserve original spans in project/global priority order. Never rescan replacement text.
@@ -288,6 +299,25 @@ fn main() {
         return;
     }
     let lex = Lex::new();
+    if std::env::args().nth(1).as_deref() == Some("--probe") {
+        let command = "请执行 git checkout CodeHub";
+        assert_eq!(corrected(&lex, command, &Value::Null), command);
+        let model = std::env::args().nth(2).as_deref() == Some("model");
+        let sample = json!({"rules":[{"from":"测试词","to":"AAW"}]});
+        assert_eq!(corrected(&lex, "打开测试词", &sample), "打开AAW");
+        if model {
+            let engine = Engine(unsafe { init() });
+            assert!(!engine.0.is_null());
+            // 仓库公开的合成音频，仅验证稳定的中文前缀，避免绑定具体英文转写。
+            let audio = pcm(include_bytes!("../tests/fixtures/terms4/test17.wav"));
+            assert!(clean(&engine.decode(&audio)).contains("执行"));
+        }
+        println!(
+            "{}",
+            json!({"model":model,"commands":true,"dictionary":true})
+        );
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--serve") {
         return serve(lex);
     }

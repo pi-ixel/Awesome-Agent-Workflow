@@ -12,7 +12,7 @@ export function ImageAttachmentThumbnail({
   readonly onPreview: () => void;
 }) {
   return (
-    <div className="size-16 shrink-0">
+    <div className="size-[var(--attachment-size,4rem)] shrink-0">
       <ActionButton contentLayout="custom"
         tone="ghost"
         aria-label={label}

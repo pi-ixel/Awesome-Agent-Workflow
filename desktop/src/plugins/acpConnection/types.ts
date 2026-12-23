@@ -56,7 +56,6 @@ export interface AcpChannelOptions {
   readonly requestTimeoutMs?: number;
   readonly minimumProcessRevision?: number;
   readonly onFailure?: (reason: string) => void;
-  readonly onQueued?: (background: boolean) => void;
   /** Product identity supplied by the project owner; absent for temporary channels. */
   readonly project?: { readonly id: string; readonly path: string };
 }
@@ -78,9 +77,10 @@ export interface AcpChannelLease extends AcpChannel {
 export interface AcpConnectionPort {
   readonly available: boolean;
   readonly runningRequests: number;
-  readonly hasQueuedRequests: boolean;
   readonly idleRequestRevision: number | undefined;
   canAdmit(background: boolean): boolean;
+  /** 现在能接，或只需等加载、列表这类短请求结束；要等一轮对话结束时为 false。 */
+  canAdmitSoon(background: boolean): boolean;
   whenIdle(): Promise<void>;
   /** 下一次有请求结束、排队请求撤走或连接关闭时兑现。 */
   whenReleased(): Promise<void>;
@@ -94,6 +94,7 @@ export interface AcpConnectionPort {
 
 /** Desktop 物理连接总额度，包含启动、任务及切换中的连接。 */
 export const ACP_CONNECTION_POOL_SIZE = 4;
+/** 每种配置常驻的连接数；常驻连接都在跑对话时才临时多开。 */
 export const ACP_CONNECTION_WARM_SIZE = 2;
 
 export interface AcpConnectionPoolPort {

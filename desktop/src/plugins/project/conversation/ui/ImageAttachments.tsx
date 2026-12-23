@@ -7,7 +7,9 @@ import { ImageAttachmentThumbnail } from "./ImageAttachmentThumbnail.tsx";
 export function ImageAttachments({
   images,
   onRemove,
+  compact = false,
 }: {
+  readonly compact?: boolean;
   images: readonly DraftImage[];
   onRemove: (index: number) => void;
 }) {
@@ -25,7 +27,13 @@ export function ImageAttachments({
   return (
     <>
       {items.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-3 pt-3">
+        <div
+          className={
+            compact
+              ? "flex flex-wrap gap-2 px-3 pt-3"
+              : `flex max-h-[260px] flex-wrap gap-2.5 overflow-y-auto px-[13px] pt-[13px] ${items.length === 1 ? "[--attachment-size:120px]" : "[--attachment-size:80px]"}`
+          }
+        >
           {items.map((item, index) => (
             <div key={index} className="group/image relative shrink-0">
               <ImageAttachmentThumbnail

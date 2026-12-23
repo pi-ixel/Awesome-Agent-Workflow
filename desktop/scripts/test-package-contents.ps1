@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$Frontend,
     [string]$SevenZip = '7z',
     [string]$OpsSidecar,
-    [string]$SlidesBinary
+    [string]$SlidesBinary,
+    [switch]$Delta
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,7 +76,16 @@ $builtSlidesHash = if ($SlidesBinary) {
         }
     }
     $voiceFiles = @($entries | ForEach-Object { $_.Replace("\","/") } | Where-Object { $_ -match "^voice-input/" })
-    foreach ($file in "aaw-voice.exe","onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt","LICENSE.pinyin") {
+    $required = @("aaw-voice.exe","LICENSE.pinyin")
+    if ($Delta) {
+        if ($archive.Length -gt 40MB) { throw "Delta exceeds 40 MiB" }
+        if ($voiceFiles.Count -ne 2) { throw "Unexpected voice resources in delta" }
+        if ($listing -contains 'Solid = +' -or $listing -notcontains 'Method = LZMA:23') { throw "Unexpected delta compression" }
+        if ($entries -notcontains '$PLUGINSDIR\verify-resources.exe' -or $entries -contains '$PLUGINSDIR\verify-resources.ps1') { throw "Missing base verification" }
+    } else {
+        $required += "onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt"
+    }
+    foreach ($file in $required) {
         if ($voiceFiles -notcontains "voice-input/$file") { throw "Missing voice-input/$file" }
     }
     Assert-CleanPaths $archive.Name $entries

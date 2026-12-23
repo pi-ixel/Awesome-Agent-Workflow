@@ -80,3 +80,13 @@ export function save(change: Partial<typeof defaults>) {
 export function resetVoicePreferences() {
   save({ ...defaults, rules: prefs.rules });
 }
+
+export function observeVoiceEnabled(listener: (enabled: boolean) => void) {
+  let last = prefs.enabled;
+  listener(last);
+  return subscribe(() => {
+    if (last === prefs.enabled) return;
+    last = prefs.enabled;
+    listener(last);
+  });
+}

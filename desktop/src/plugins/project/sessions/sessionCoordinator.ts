@@ -4790,6 +4790,7 @@ export function createSessionCoordinator({
     unfocusRealRuntime,
     beginDraftWorkspace,
     focusExistingSession,
+    selectedAgentKey,
     renameCatalogSession,
     preloadSessionList,
     preloadSessionLists,

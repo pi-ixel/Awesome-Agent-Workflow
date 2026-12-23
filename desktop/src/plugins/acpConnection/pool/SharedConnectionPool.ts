@@ -48,7 +48,6 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
   private candidate?: { revision: number; config: Configuration };
   private revision = 0;
   private changed = 0;
-  private readonly expanding = new Set<Configuration>();
   private readonly waiters = new Set<() => void>();
   private serial: Promise<unknown> = Promise.resolve();
   private stopping?: Promise<void>;
@@ -275,50 +274,35 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     });
   }
 
-  private expandForQueue(slot: Slot, background: boolean): void {
-    const { config } = slot;
-    if (this.isStopping || this.room() <= 0 || this.expanding.has(config))
-      return;
-    this.expanding.add(config);
-    void this.enqueue(async () => {
-      const ready = this.readySlots(config, slot.processRevision);
-      if (
-        this.room() <= 0 ||
-        !ready.includes(slot) ||
-        !slot.pool.hasQueuedRequests ||
-        ready.some((candidate) => candidate.pool.canAdmit(background))
-      )
-        return;
-      const extra = await this.create(
-        config,
-        Math.max(...ready.map((item) => item.processRevision)),
-      );
-      this.retireWhenIdle(extra);
-    })
-      .catch(() => {
-        // The request remains queued on its owning connection.
-      })
-      .finally(() => this.expanding.delete(config));
-  }
-
   private lease(
     config: Configuration,
     options?: AcpChannelOptions,
   ): AcpChannelLease {
+    const background = options?.background === true;
+    // 临时连接留给常驻连接都在跑对话的时候：会话一旦绑上去，它就收不回来了。
+    const resident = new Set(
+      this.readySlots(config).slice(0, ACP_CONNECTION_WARM_SIZE),
+    );
+    const rank = (slot: Slot) => {
+      if (resident.has(slot)) {
+        if (slot.pool.canAdmit(background)) return 0;
+        if (slot.pool.canAdmitSoon(background)) return 1;
+      } else {
+        if (slot.pool.canAdmit(background)) return 2;
+        if (slot.pool.canAdmitSoon(background)) return 3;
+      }
+      return 4;
+    };
     const slot = this.readySlots(config, options?.minimumProcessRevision).sort(
       (a, b) =>
         b.processRevision - a.processRevision ||
-        Number(b.pool.canAdmit(options?.background === true)) -
-          Number(a.pool.canAdmit(options?.background === true)) ||
+        rank(a) - rank(b) ||
         a.pool.runningRequests - b.pool.runningRequests ||
         a.users - b.users,
     )[0];
     if (this.isStopping) throw new Error("ACP pool is stopping");
     if (!slot) throw new Error("No ready ACP connection");
-    const lease = slot.pool.openChannel({
-      ...options,
-      onQueued: (background) => this.expandForQueue(slot, background),
-    });
+    const lease = slot.pool.openChannel(options);
     this.cancelIdle(slot);
     slot.users++;
     let released = false;
@@ -377,12 +361,13 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     const minimum = options?.minimumProcessRevision;
     const newestRevision = (slots: Slot[]) =>
       Math.max(...slots.map((slot) => slot.processRevision));
-    const canAdmit = (slots: Slot[]) => {
+    // 只差等加载、列表这类短请求时不多开连接：起一个新进程不比等它们结束快。
+    const hasRoom = (slots: Slot[]) => {
       const revision = newestRevision(slots);
       return slots.some(
         (slot) =>
           slot.processRevision === revision &&
-          slot.pool.canAdmit(options?.background === true),
+          slot.pool.canAdmitSoon(options?.background === true),
       );
     };
     const newest = (slots: Slot[]) => {
@@ -392,9 +377,9 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     // 连接全忙且不能扩容时，等任一连接腾出一个位置再重新分配：直接排队可能落在一轮
     // 长回复之后，打开会话会一直等到那轮回复结束。指定进程版本的调用方仍按原方式排队。
     const saturated = (slots: Slot[]) =>
-      minimum === undefined && !canAdmit(slots) && this.room() <= 0;
+      minimum === undefined && !hasRoom(slots) && this.room() <= 0;
     const ready = this.readySlots(config, minimum);
-    if (ready.length && !saturated(ready) && (this.room() <= 0 || canAdmit(ready)))
+    if (ready.length && !saturated(ready) && (this.room() <= 0 || hasRoom(ready)))
       return this.lease(config, options);
     for (;;) {
       const version = this.changed;
@@ -409,7 +394,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
           return undefined;
         }
         if (matches.length) {
-          if (!canAdmit(matches) && this.room() > 0) {
+          if (!hasRoom(matches) && this.room() > 0) {
             try {
               await this.create(config, newestRevision(matches));
             } catch (error) {

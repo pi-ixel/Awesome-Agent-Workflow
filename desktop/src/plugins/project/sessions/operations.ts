@@ -24,6 +24,7 @@ export function projectOperationsFrom(
       workspace.getState().registerProject(path, folders),
     beginDraft: coordinator.beginDraftWorkspace,
     focusSession: coordinator.focusExistingSession,
+    selectedAgentKey: coordinator.selectedAgentKey,
     preloadSessionList: coordinator.preloadSessionList,
     renameSession: coordinator.renameCatalogSession,
     recoverSession: coordinator.recoverSessionRuntime,

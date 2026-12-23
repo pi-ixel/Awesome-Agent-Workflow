@@ -112,6 +112,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/documents/ui/file-tree/FileTreeRow.tsx",
     "plugins/documents/ui/markdownFind.ts",
     "plugins/git/ui/MergeEditor.tsx",
+    "plugins/project/conversation/ui/FoxMotion.tsx",
     "plugins/project/usage/UsageSettings.tsx",
     "plugins/terminal/rendering/terminalLinks.ts",
     "plugins/terminal/rendering/terminalTheme.ts",

@@ -684,10 +684,12 @@ html.theme-warm {
      同 success/diff-added-foreground 族 :780/:794） */
   --color-brand: #ffffff;
   --color-foreground-inverse: #000000;
-  --color-conversation-send: #8aadd2;
-  --color-conversation-send-ink: #142236;
-  --color-conversation-send-peak: #b6cee8;
-  --color-conversation-send-glow: #84aedb;
+  --color-conversation-send: #875cdb;
+  --color-conversation-send-ink: #ffffff;
+  --color-conversation-send-peak: #b69beb;
+  --color-conversation-send-glow: #996ce4;
+  --color-conversation-send-muted: rgb(151 115 218 / 32%);
+  --color-conversation-arrow-muted: #c8affc;
   --color-conversation-user: #405e7b;
 
   /* diff 行配色（ZCode lightweight-diff-preview.tsx:73-111 公式原值；
@@ -1001,10 +1003,8 @@ html.theme-warm {
   --color-voice-bars: #395e89;
   --voice-strength: 0.24;
   --voice-brightness: 1;
-  --color-conversation-send: #3b526e;
-  --color-conversation-send-ink: #faf8f3;
-  --color-conversation-send-peak: #b6cee8;
-  --color-conversation-send-glow: #84aedb;
+  --color-conversation-send-muted: #e9dff9;
+  --color-conversation-arrow-muted: #946cce;
   --color-conversation-user: #eaeff4;
 
   /* diff 行配色（同暗夜公式：lightweight-diff-preview.tsx:73-111；
@@ -1525,8 +1525,8 @@ html.theme-glass [data-feedback-tone] > div {
   }
 }
 
-/* 白底输入卡的内描边不占布局空间，悬停和聚焦时也保留。 */
-html.theme-warm .composer-card {
+/* 内描边不占布局空间，玻璃模式由 glass.css 接管。 */
+.composer-card {
   box-shadow:
     inset 0 0 0 1px var(--color-line),
     0 1px 5px color-mix(in srgb, var(--color-overlay-shade) 6%, transparent);
@@ -1815,4 +1815,10 @@ html.theme-warm {
     transform: translate3d(0, 0, 0);
     animation: var(--work-animation) 1.666667s steps(1, end) infinite;
   }
+}
+
+.composer-card .bg-conversation-send:disabled:not([aria-busy="true"]) {
+  background-color: var(--color-conversation-send-muted);
+  color: var(--color-conversation-arrow-muted);
+  opacity: 1;
 }

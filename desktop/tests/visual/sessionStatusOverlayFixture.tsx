@@ -463,10 +463,12 @@ function setPreviewTool(isRunning: boolean) {
   });
 }
 
+const petQuestionId = "preview-pet-question";
+
 function openPetQuestion() {
   void foreground.view.approval.getState().offerQuestions({
     sessionId: "sample",
-    requestId: "preview-pet-question",
+    requestId: petQuestionId,
     callerName: null,
     questions: [
       {
@@ -516,6 +518,15 @@ function ApprovalFixture() {
 function PetPreview() {
   const [isPetEnabled, setPetEnabled] = useState(!params.has("no-pet"));
   const [previewPose, setPreviewPose] = useState<ComposerPetPose>();
+  function selectPose(pose?: ComposerPetPose) {
+    const approval = foreground.view.approval.getState();
+    const question = approval.pending.find(
+      (item) => item.kind === "questions" && item.requestId === petQuestionId,
+    );
+    if (question) approval.cancelQuestions(question.id);
+    setPreviewPose(pose);
+  }
+
   useEffect(() => {
     if (!isPetBenchmark) return;
     function togglePet(event: Event) {
@@ -549,7 +560,7 @@ function PetPreview() {
   return (
     <div className="flex h-screen flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <ActionButton size="compact" tone={previewPose === undefined ? "primary" : "secondary"} onClick={() => setPreviewPose(undefined)}>
+        <ActionButton size="compact" tone={previewPose === undefined ? "primary" : "secondary"} onClick={() => selectPose(undefined)}>
           自动跟随
         </ActionButton>
         <ActionButton
@@ -569,7 +580,7 @@ function PetPreview() {
           ["failed", "执行异常"],
           ["sleeping", "长时间空闲"],
         ] as const).map(([pose, label]) => (
-          <ActionButton key={pose} size="compact" tone={previewPose === pose ? "primary" : "secondary"} onClick={() => setPreviewPose(pose)}>
+          <ActionButton key={pose} size="compact" tone={previewPose === pose ? "primary" : "secondary"} onClick={() => selectPose(pose)}>
             {label}
           </ActionButton>
         ))}

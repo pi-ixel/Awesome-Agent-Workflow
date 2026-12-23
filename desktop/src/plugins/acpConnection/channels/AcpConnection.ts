@@ -91,16 +91,16 @@ export class AcpConnection implements AcpConnectionPort {
   get available(): boolean {
     return !this.stopping && !this.failureReason && !this.admissionError;
   }
-  get hasQueuedRequests(): boolean {
-    return this.scheduler.hasQueuedRequests;
-  }
-
   get idleRequestRevision(): number | undefined {
     return this.scheduler.idleRequestRevision;
   }
 
   canAdmit(background: boolean): boolean {
     return this.available && this.scheduler.canAdmit(background);
+  }
+
+  canAdmitSoon(background: boolean): boolean {
+    return this.available && this.scheduler.canAdmitSoon(background);
   }
 
   whenIdle(): Promise<void> {
@@ -464,10 +464,9 @@ export class AcpConnection implements AcpConnectionPort {
       ) {
         if (this.admissionError) return Promise.reject(this.admissionError);
         const admission = {
-          foregroundPrompt: method === "session/prompt",
+          prompt: method === "session/prompt",
           background: c.background,
           signal: c.controller.signal,
-          onQueued: options.onQueued,
         };
         if (method === "session/fork" && requestOptions?.timeoutMs === null) {
           return new Promise((resolve, reject) => {
