@@ -20,6 +20,7 @@ export async function apply(ctx: Context, options?: HostOptions): Promise<void> 
     mcp: host.mcp,
     visualGuide: host.visualGuide,
     taskBoardTools: host.taskBoardTools,
+    taskTriggers: host.taskTriggers,
     supervisorLedger: host.supervisorLedger,
     toolAgent: host.toolAgent,
     presentation: host.presentation,

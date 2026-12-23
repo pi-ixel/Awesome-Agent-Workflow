@@ -40,6 +40,7 @@ import type {
   ProjectConversation,
   ProjectWorkspace,
   ProjectSessions,
+  SessionOrigin,
   SessionPreambleProvider,
 } from "../service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -132,6 +133,7 @@ export class DesktopProject {
   readonly service: ProjectService;
   private readonly navigationQueue = new SessionNavigationQueue();
   private readonly sessionEntryListeners = new Set<(path: string) => void>();
+  private readonly sessionOrigins = new Set<(session: SessionTarget) => SessionOrigin | undefined>();
   private readonly sessionActions = createSessionActions();
   private readonly preambles = new Set<SessionPreambleProvider>();
   private readonly statusViewOwner = createSessionStatusView();
@@ -257,6 +259,17 @@ export class DesktopProject {
         sessionActions: this.sessionActions.list,
         registerSessionAction: this.sessionActions.register,
         excludeSessionsFromCatalog: (sessions) => indexes.catalog.excludeSessions(sessions, true),
+        registerSessionOrigin: (find) => {
+          this.sessionOrigins.add(find);
+          return () => { this.sessionOrigins.delete(find); };
+        },
+        sessionOrigin: (session) => {
+          for (const find of this.sessionOrigins) {
+            const origin = find(session);
+            if (origin) return origin;
+          }
+          return undefined;
+        },
         relocateProjectSessions: async (from, to) => {
           this.assertOpen();
           this.workspace.getState().relocateSessionPins(from, to);
@@ -388,6 +401,10 @@ export class DesktopProject {
           findStore: (target) => {
             const view = this.operations.findSession(target);
             return view && !view.disposed ? view.store : undefined;
+          },
+          findApproval: (target) => {
+            const view = this.operations.findSession(target);
+            return view && !view.disposed ? view.approval : undefined;
           },
           send: (target, text) => this.send(target, text),
           cancel: (target) => this.cancel(target),

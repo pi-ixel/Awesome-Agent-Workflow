@@ -38,7 +38,7 @@ flowchart TB
     updates["updates<br/>更新"]
     browser["browser<br/>内嵌浏览器"]
     remoteProject["remoteProject<br/>远程项目（SSH）"]
-    scheduledTasks["scheduledTasks<br/>定时任务"]
+    scheduledTasks["scheduledTasks<br/>自动任务"]
     taskBoard["taskBoard<br/>任务看板"]
     experiments["experiments<br/>实验性功能"]
     supervisor["supervisor<br/>Supervisor"]

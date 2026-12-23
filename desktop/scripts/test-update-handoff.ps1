@@ -18,6 +18,8 @@ function Start-Process {
      [IO.File]::WriteAllText($exe, 'broken')
      [void][IO.Directory]::CreateDirectory((Join-Path $testRoot 'voice-input'))
      [IO.File]::WriteAllText((Join-Path $testRoot 'voice-input/aaw-voice.exe'), 'new')
+     [void][IO.Directory]::CreateDirectory((Join-Path $testRoot 'bin'))
+     [IO.File]::WriteAllText((Join-Path $testRoot 'bin/aaw.exe'), 'new')
    } elseif ($ArgumentList -ne '/P /UPDATE /D=C:\AAW Desktop') { throw 'incorrect arguments' }
    $global:handoffTest_events.Add('installer-started')
    $fake=[pscustomobject]@{ExitCode=$global:handoffTest_exitCode}
@@ -77,7 +79,9 @@ $global:handoffTest_events.Clear()
 & $scriptPath -ParentPid 1 -Installer $global:handoffTest_installer -Destination $testRoot -Executable $exe -Ready $global:handoffTest_readyPath -Log (Join-Path $testRoot 'install.log') -ExpectedSha256 $installerHash -TargetVersion '1.2.3'
 if ([IO.File]::ReadAllText($exe).Trim() -ne 'test') { throw 'failed installation destroyed previous version' }
 
-if (Test-Path -LiteralPath (Join-Path $testRoot 'voice-input/aaw-voice.exe')) { throw 'rollback retained a newly introduced sidecar' }
+foreach ($sidecar in 'voice-input/aaw-voice.exe','bin/aaw.exe') {
+  if (Test-Path -LiteralPath (Join-Path $testRoot $sidecar)) { throw "rollback retained a newly introduced sidecar: $sidecar" }
+}
 
 'PASS: installation failure rolls back the executable and new sidecar'
 foreach ($signal in '1.2.2/100','1.2.3/99','1.2.3/100') {

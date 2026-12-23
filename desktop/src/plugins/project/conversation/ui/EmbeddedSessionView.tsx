@@ -6,8 +6,11 @@
  * - 会话关闭/释放时自动回收订阅，不留残留状态。
  */
 import { useEffect, useRef, useState, type ComponentType } from "react";
-import { useStore } from "zustand";
+import { useStore, type StoreApi } from "zustand";
 import type { SessionStore } from "../sessionStore.ts";
+import type { ApprovalStoreState } from "../../interactions/approvalStore.ts";
+import { ApprovalDialog } from "../../interactions/ui/ApprovalModal.tsx";
+import { QuestionQueue } from "../../interactions/ui/QuestionDock.tsx";
 import type {
   AssistantMessageItem,
   SessionItem,
@@ -37,8 +40,25 @@ import { friendlyWorkflowTool } from "./workflowToolLabel.ts";
 
 export interface EmbeddedSessionHost {
   readonly findStore: (target: SessionTarget) => SessionStore | undefined;
+  /** 会话挂起的授权和提问；不给就不显示。 */
+  readonly findApproval?: (target: SessionTarget) => ApprovalStore | undefined;
   readonly send: (target: SessionTarget, text: string) => boolean;
   readonly cancel: (target: SessionTarget) => void;
+}
+
+type ApprovalStore = StoreApi<ApprovalStoreState>;
+
+/** Agent 停下来等人时要能就地回答，否则看起来只是一直在工作。 */
+function EmbeddedInteractions({ store }: { readonly store: ApprovalStore }) {
+  const state = useStore(store);
+  const active = state.pending.find((item) => item.id === state.activeId);
+  if (active?.kind === "permission")
+    return <ApprovalDialog key={active.id} item={active} actions={state} />;
+  return (
+    <div className="shrink-0 px-2.5 empty:hidden">
+      <QuestionQueue state={state} actions={state} read={store.getState} />
+    </div>
+  );
 }
 
 function EmbeddedUserRow({ item }: { readonly item: UserMessageItem }) {
@@ -205,6 +225,7 @@ const embeddedComposerHeightBounds = { default: 84, min: 60, max: 360 } as const
 
 function BoundEmbeddedSession({
   store,
+  approval,
   target,
   placeholder,
   emptyText,
@@ -218,6 +239,7 @@ function BoundEmbeddedSession({
   cancel,
 }: EmbeddedSessionProps & {
   readonly store: SessionStore;
+  readonly approval?: ApprovalStore;
   readonly send: EmbeddedSessionHost["send"];
   readonly cancel: EmbeddedSessionHost["cancel"];
 }) {
@@ -304,6 +326,7 @@ function BoundEmbeddedSession({
           </>
         )}
       </div>
+      {approval && <EmbeddedInteractions store={approval} />}
       <ColumnResizer
         axis="y"
         growDirection="start"
@@ -396,6 +419,7 @@ export function createEmbeddedSessionView(
       <BoundEmbeddedSession
         {...props}
         store={store}
+        approval={host.findApproval?.(props.target)}
         send={host.send}
         cancel={host.cancel}
       />

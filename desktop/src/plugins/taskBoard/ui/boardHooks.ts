@@ -1,8 +1,8 @@
 /** 看板各视图共用的数据钩子与小工具：项目名、会话活动、会话标题、列名。 */
 import { useEffect, useMemo, useState } from "react";
+import { listProjects } from "../../../shared/projectList.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
-import { basenameOf } from "../../../shared/workspaceText.ts";
 import type { ProjectService } from "../../project/service.ts";
 import type {
   Board,
@@ -32,27 +32,13 @@ export function useProjects(project: ProjectService) {
     project.projects.workspace,
     (state) => state,
   );
-  return useMemo(() => {
-    const paths = Array.from(
-      new Map(
-        [
-          workspace?.activePath,
-          workspace?.selectedPath,
-          ...(workspace?.pinnedPaths ?? []),
-          ...(workspace?.recentWorkspaces.map((entry) => entry.path) ?? []),
-        ]
-          .filter((path): path is string => Boolean(path))
-          .map((path) => [pathKey(path), path]),
-      ).values(),
-    );
-    const name = (path: string) =>
-      workspace?.projectFolders?.[pathKey(path)]?.name || basenameOf(path);
-    return {
-      paths,
-      name,
+  return useMemo(
+    () => ({
+      ...listProjects(workspace),
       active: workspace?.activePath ?? workspace?.selectedPath ?? null,
-    };
-  }, [workspace]);
+    }),
+    [workspace],
+  );
 }
 
 /** 会话活动的查找函数（侧栏会话圆点用的同一份）。 */

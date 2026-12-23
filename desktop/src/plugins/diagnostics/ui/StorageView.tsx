@@ -1,6 +1,6 @@
 import { ActionButton, Checkbox } from "../../../shared/ui/controls.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
-import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { HelpHint } from "../../../shared/ui/HelpHint.tsx";
 import {
   useCallback,
   useEffect,
@@ -11,8 +11,7 @@ import {
 } from "react";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
 import { Listbox } from "../../../shared/ui/controls.tsx";
-import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
-import { ChevronRightIcon, CircleHelpIcon } from "../../../shared/ui/icons.tsx";
+import { ChevronRightIcon } from "../../../shared/ui/icons.tsx";
 import { MetricStrip } from "../../../shared/ui/MetricStrip.tsx";
 import type {
   CleanupPreview,
@@ -479,40 +478,13 @@ function StorageCategoryName({
           <strong className="pl-5">{label}</strong>
         )}
         {description && (
-          <StorageCategoryHelp label={label} description={description} />
+          <HelpHint label={label} description={description} />
         )}
       </span>
       {count !== undefined && (
         <span className="text-ui-xs text-ink-mute">{count} 项</span>
       )}
     </span>
-  );
-}
-
-function StorageCategoryHelp({
-  label,
-  description,
-}: {
-  readonly label: string;
-  readonly description: string;
-}) {
-  const hint = hintTooltipProps(description);
-  const descriptionId = useId();
-  return (
-    <>
-      <IconButton iconSize="compact"
-        type="button"
-        {...hint}
-        aria-label={`${label}说明`}
-        aria-describedby={descriptionId}
-        className="inline-flex shrink-0 items-center justify-center rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink focus-visible:keyboard-focus-marker"
-      >
-        <CircleHelpIcon aria-hidden="true" className="ui-icon-14" />
-      </IconButton>
-      <span id={descriptionId} className="sr-only">
-        {description}
-      </span>
-    </>
   );
 }
 

@@ -181,7 +181,7 @@ function Save-Application {
   [void][IO.Directory]::CreateDirectory($root)
   $hashes = [Collections.Generic.List[string]]::new()
   $pending = [Collections.Generic.Queue[string]]::new()
-  foreach ($name in @('desktop.exe','uninstall.exe','voice-input','workflow-engine','ops-sidecar','presentation','agent-browser')) {
+  foreach ($name in @('desktop.exe','uninstall.exe','voice-input','workflow-engine','ops-sidecar','presentation','agent-browser','bin')) {
     $pending.Enqueue($name)
   }
   while ($pending.Count) {
@@ -225,7 +225,7 @@ function Assert-ManagedPath($file) {
 
 function Restore-Application($root) {
   # 仅移除旧版本原本不存在的受管程序。不能删除用户文件或沿重解析点写入。
-  $managed = @('voice-input\aaw-voice.exe','presentation\aaw-slides.exe','agent-browser\agent-browser.exe','ops-sidecar\ops-sidecar.exe','workflow-engine\question-tracker.exe','workflow-engine\workflow_service.exe')
+  $managed = @('voice-input\aaw-voice.exe','presentation\aaw-slides.exe','agent-browser\agent-browser.exe','ops-sidecar\ops-sidecar.exe','workflow-engine\question-tracker.exe','workflow-engine\workflow_service.exe','bin\aaw.exe')
   if (!$Delta) { $managed += @('voice-input\onnxruntime.dll','voice-input\sherpa-onnx-c-api.dll','voice-input\senseready\model.int8.onnx','voice-input\senseready\tokens.txt') }
   foreach ($name in $managed) {
     $target = Join-Path $Destination $name
@@ -294,7 +294,7 @@ if ($RecoverId) {
           foreach ($entry in $item.EnumerateFileSystemInfos()) { $queue.Enqueue($entry.FullName) }
         } else {
           $relative = $item.FullName.Substring($root.Length+1)
-          if ($relative -notmatch '^(desktop\.exe$|uninstall\.exe$|(voice-input|workflow-engine|ops-sidecar|presentation|agent-browser)\\)') { throw 'Unexpected backup file' }
+          if ($relative -notmatch '^(desktop\.exe$|uninstall\.exe$|(voice-input|workflow-engine|ops-sidecar|presentation|agent-browser|bin)\\)') { throw 'Unexpected backup file' }
           Assert-ManagedPath (Join-Path $Destination $relative)
           if ($expected[$relative] -ne (Get-InstallerSha256 $item.FullName)) { throw 'Damaged backup' }
           $expected.Remove($relative)

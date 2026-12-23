@@ -1212,9 +1212,20 @@ Section Install
   !endif
 
   ; Copy external binaries
+  ; 命令行 aaw 放在单独的 bin 里，加进用户 PATH 后不会带出主程序和卸载程序。
+  ; 覆盖安装时它可能正被脚本使用，写不进去就沿用旧的，不让整个安装失败。
+  CreateDirectory "$INSTDIR\bin"
+  SetOverwrite try
   {{#each binaries}}
-    File /a "/oname={{this}}" "{{no-escape @key}}"
+    File /a "/oname=bin\\{{this}}" "{{no-escape @key}}"
   {{/each}}
+  SetOverwrite on
+  nsExec::Exec '"$INSTDIR\bin\aaw.exe" path add'
+  Pop $0
+  ${If} $0 != 0
+    Push "aaw was not added to PATH: $0"
+    Call AawWriteLog
+  ${EndIf}
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -1366,10 +1377,15 @@ Section Uninstall
     Delete "$INSTDIR\\{{this.[1]}}"
   {{/each}}
 
-  ; Delete external binaries
+  ; 移出 PATH 要用 aaw 自己，所以先运行再删除。
+  ${If} $UpdateMode <> 1
+    nsExec::Exec '"$INSTDIR\bin\aaw.exe" path remove'
+    Pop $0
+  ${EndIf}
   {{#each binaries}}
-    Delete "$INSTDIR\\{{this}}"
+    Delete "$INSTDIR\bin\\{{this}}"
   {{/each}}
+  RMDir "$INSTDIR\bin"
 
   ; Delete app associations
   {{#each file_associations as |association| ~}}

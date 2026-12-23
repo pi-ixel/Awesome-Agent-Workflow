@@ -85,7 +85,7 @@ const project = {
     },
     async deleteArchivedSession(target: DeleteSessionTarget) {
       if (target.sessionId === "scheduled-report")
-        throw new Error("此会话仍由定时任务或工作流拥有，请先在对应任务中处理");
+        throw new Error("此会话仍由自动任务或工作流拥有，请先在对应任务中处理");
       const attempt = (attempts.get(target.sessionId) ?? 0) + 1;
       attempts.set(target.sessionId, attempt);
       let phase =

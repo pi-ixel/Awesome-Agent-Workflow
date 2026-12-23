@@ -482,15 +482,17 @@ export function SessionView({
   const displayedSessionId = openingSessionId ?? activeSessionId;
   const floatingProjectName = useProjectName(contextPath ?? activePath ?? "");
   const title = useSessionValue((state) => {
-    if (!contextPath || !displayedSessionId) return "会话";
+    if (!contextPath || !displayedSessionId) return undefined;
     const key = pathKey(contextPath);
     const path = Object.keys(state.sessionsByPath).find(
       (path) => pathKey(path) === key,
     );
     const sessions = path ? state.sessionsByPath[path] : undefined;
     return sessions?.find((session) => session.id === displayedSessionId)
-      ?.title || "会话";
-  });
+      ?.title;
+  }) || (contextPath && displayedSessionId && agentKey
+    ? project?.sessions.sessionOrigin?.({ workspacePath: contextPath, sessionId: displayedSessionId, agentKey: agentKey })?.title
+    : undefined) || "会话";
   const floatingSession = useRef<{
     scope: string;
     id: string | null;

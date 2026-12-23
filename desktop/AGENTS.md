@@ -92,6 +92,7 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | 企业市场               | [AgentCenter 浏览、预检与 CodeAgent 安装](docs/features/agentcenter-marketplace.md)                       |
 | 能力优化               | [技能 RSI 验证、应用与恢复](docs/features/optimization.md)                                                |
 | 任务看板               | [待办记录、日期计划（日历 / 时间线）、交给 Agent、会话关联与 Agent 任务工具](docs/features/task-board.md) |
+| 自动任务               | [触发方式、事件监听与运行规则](docs/features/automatic-tasks.md)                                          |
 | Supervisor             | [跟进项、确认后派发、排队、会话汇报与对话](docs/features/supervisor.md)                                   |
 | 玻璃效果               | [材质分层、多窗口同步与回退](docs/features/glass.md)                                                      |
 | SuperAgent 演进方向    | [定位、架构决定与分阶段路线（规划，非现状）](docs/super-agent/plan.md)                                    |

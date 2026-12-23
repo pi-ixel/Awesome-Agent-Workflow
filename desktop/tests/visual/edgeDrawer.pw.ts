@@ -163,7 +163,7 @@ test("选中的活动栏入口使用各自的磨砂图标，打开设置时同�
 }) => {
   await page.goto(`${fixture}&activity-rail&activity-rail-icons`);
   const rail = page.getByRole("navigation", { name: "工作台导航" });
-  const names = ["会话", "工作流", "任务看板", "定时任务", "插件管理", "代码审查"];
+  const names = ["会话", "工作流", "任务看板", "自动任务", "插件管理", "代码审查"];
   const assets = new Set<string>();
 
   for (const name of names) {
@@ -186,7 +186,7 @@ test("选中的活动栏入口使用各自的磨砂图标，打开设置时同�
   }
   expect(assets.size).toBe(names.length);
 
-  const scheduled = rail.getByRole("button", { name: "定时任务" });
+  const scheduled = rail.getByRole("button", { name: "自动任务" });
   await scheduled.click();
   await expect(scheduled.getByText("15", { exact: true })).toBeVisible();
   await expect(scheduled).toHaveAccessibleDescription("15 项未读");

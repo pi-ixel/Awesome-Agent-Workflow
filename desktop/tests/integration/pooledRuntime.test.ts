@@ -128,6 +128,29 @@ describe("main runtime with the ACP pool", () => {
     expect([...projectFactory.sessions()]).toEqual([foreground]);
   });
 
+  it("后台任务超时中止时停下 Agent 并归还连接", async () => {
+    await openRealWorkspace("/abort", { forceNew: true });
+    useWorkspaceStore.setState({
+      recentWorkspaces: [{ path: "/abort", lastOpenedAt: "2026-11-17" }],
+    });
+    const { selectedId } = agentService;
+    const request = { workspacePath: "/abort", agentId: selectedId, title: "日报", text: "整理" };
+    const aborted = new AbortController();
+    aborted.abort(new Error("已停止"));
+    await expect(
+      runBackgroundPrompt({ ...request, signal: aborted.signal }, () => Promise.resolve()),
+    ).rejects.toThrow("已停止");
+    const controller = new AbortController();
+    const before = [...projectFactory.sessions()].length;
+    await expect(
+      runBackgroundPrompt({ ...request, signal: controller.signal }, () => {
+        controller.abort(new Error("运行超过 5 分钟"));
+        return Promise.resolve();
+      }),
+    ).rejects.toThrow("运行超过 5 分钟");
+    expect([...projectFactory.sessions()]).toHaveLength(before);
+  });
+
   it("并发读取任务模型只创建一个临时会话，和当前 Agent 共用两条预热连接", async () => {
     await openRealWorkspace("/models", { forceNew: true });
     useWorkspaceStore.setState({

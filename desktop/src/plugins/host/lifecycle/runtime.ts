@@ -14,6 +14,7 @@ import { createAccountHost } from "../adapters/account.ts";
 import { createCodeAgentSdkHost } from "../adapters/codeagentSdk.ts";
 import { createMcpHost } from "../adapters/mcp.ts";
 import { createTraceHost } from "../adapters/trace.ts";
+import { createTaskTriggersHost } from "../adapters/taskTriggers.ts";
 import { createOptimizationHost } from "../adapters/optimization.ts";
 import { flushNativeConfiguration, webviewStorage } from "../storage/storage.ts";
 import { diagnosticsHost } from "../adapters/diagnostics.ts";
@@ -53,6 +54,7 @@ export class DesktopHost implements HostService {
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
   readonly taskBoardTools: HostService["taskBoardTools"];
+  readonly taskTriggers: HostService["taskTriggers"];
   readonly supervisorLedger: HostService["supervisorLedger"];
   readonly toolAgent: HostService["toolAgent"] = isTauriEnv()
     ? {
@@ -385,6 +387,13 @@ export class DesktopHost implements HostService {
               this.invoke("session_search", { request }),
             ),
         }
+      : undefined;
+    this.taskTriggers = isTauriEnv()
+      ? createTaskTriggersHost(
+          (command, args) =>
+            this.resources.run(() => this.invoke(command, args)),
+          (start) => this.resources.listen(start),
+        )
       : undefined;
     this.supervisorLedger = isTauriEnv()
       ? {

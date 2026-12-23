@@ -3,12 +3,18 @@ import type {
   ScheduledTask,
   ScheduledTasksService,
   TaskSchedule,
+  TaskTrigger,
 } from "../../scheduledTasks/service.ts";
 
 const text = (value: unknown) =>
   typeof value === "string" ? value.trim() : "";
 const clock = (at: number) =>
   new Date(at).toLocaleString("zh-CN", { hour12: false });
+/** 交给 Supervisor 的只按时间触发。 */
+const isTimed = (schedule: TaskTrigger): schedule is TaskSchedule =>
+  schedule.kind === "once" ||
+  schedule.kind === "daily" ||
+  schedule.kind === "weekly";
 const statusLabel = {
   running: "正在运行",
   waiting: "等用户处理",
@@ -115,7 +121,10 @@ export function createScheduleTools(deps: {
     const name = text(args.name) || current?.name || "";
     const prompt = text(args.request) || current?.prompt || "";
     if (!name || !prompt) throw new Error("请写明 name 和 request");
-    const schedule = scheduleOf(args, current?.schedule);
+    const schedule = scheduleOf(
+      args,
+      current && isTimed(current.schedule) ? current.schedule : undefined,
+    );
     const savedId = await scheduledTasks.save(
       {
         name,

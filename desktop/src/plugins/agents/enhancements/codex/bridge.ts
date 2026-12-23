@@ -43,6 +43,8 @@ interface ThreadState {
   activePromptRpcId: JsonRpcId | null;
   cancelRequested: boolean;
   interruptedTurnId: string | null;
+  /** 本轮启动、还没结束的命令。 */
+  readonly runningCommands: Set<string>;
   /** 本轮各次模型调用的用量之和（codex 每次调用报一次 last）。 */
   turnUsage: TurnTokens | null;
 }
@@ -326,6 +328,7 @@ export class CodexBridgeTransport implements AcpTransport {
         activePromptRpcId: null,
         cancelRequested: false,
         interruptedTurnId: null,
+        runningCommands: new Set(),
         turnUsage: null,
       };
       this.threads.set(sessionId, state);
@@ -373,6 +376,7 @@ export class CodexBridgeTransport implements AcpTransport {
     state.activeTurnId = null;
     state.cancelRequested = false;
     state.interruptedTurnId = null;
+    state.runningCommands.clear();
   }
 
   // ---------------------------------------------------------------- AAW → codex
@@ -712,6 +716,8 @@ export class CodexBridgeTransport implements AcpTransport {
 
   private sendInterrupt(threadId: string, turnId: string): void {
     const state = this.threads.get(threadId);
+    // 中断后这一轮马上收尾，先记下还在跑的命令。
+    const commands = new Set(state?.runningCommands);
     if (state) {
       if (state.interruptedTurnId === turnId) return;
       state.cancelRequested = false;
@@ -720,7 +726,27 @@ export class CodexBridgeTransport implements AcpTransport {
     this.sendUpstreamRequest(
       "turn/interrupt",
       { threadId, turnId },
+      () => { if (commands.size) this.terminateCommands(threadId, commands); },
       () => {},
+    );
+  }
+
+  /** codex 中断一轮时不结束它启动的命令。只结束这一轮的，之前轮次留着的服务不动。 */
+  private terminateCommands(threadId: string, commands: ReadonlySet<string>, cursor?: string): void {
+    this.sendUpstreamRequest(
+      "thread/backgroundTerminals/list",
+      { threadId, ...(cursor ? { cursor } : {}) },
+      (result) => {
+        const { data, nextCursor } = asObj(result);
+        for (const item of Array.isArray(data) ? data.map(asObj) : []) {
+          const processId = asStr(item.processId);
+          if (processId && commands.has(asStr(item.itemId) ?? ""))
+            this.sendUpstreamRequest("thread/backgroundTerminals/terminate", { threadId, processId }, () => {}, () => {});
+        }
+        const next = asStr(nextCursor);
+        if (next) this.terminateCommands(threadId, commands, next);
+      },
+      // 旧版 codex 没有这个接口，它自己处理命令的去留。
       () => {},
     );
   }
@@ -869,6 +895,11 @@ export class CodexBridgeTransport implements AcpTransport {
           if (method === "item/started")
             this.fileChanges.set(itemId, item.changes);
           else this.fileChanges.delete(itemId);
+        }
+        if (itemId && item.type === "commandExecution") {
+          const commands = this.threads.get(threadId)?.runningCommands;
+          if (method === "item/started") commands?.add(itemId);
+          else commands?.delete(itemId);
         }
         const update = toolCallUpdate(
           item,
@@ -1043,10 +1074,19 @@ export class CodexBridgeTransport implements AcpTransport {
   }
 }
 
+/**
+ * 命令行 aaw 靠这个标记拒绝由 Agent 触发自动任务。Codex 可以配置成不把自己的环境变量
+ * 传给它运行的命令，所以除了进程环境，还要用启动参数写进它的命令环境；不改用户的配置文件。
+ */
+const agentMark = ["-c", "shell_environment_policy.set.AAW_AGENT=yes"];
+
 export async function createCodexTransport(
   launch: AgentLaunch,
   context: AgentTransportContext,
 ): Promise<AcpTransport | null> {
-  const raw = await context.createRawTransport(launch);
+  const raw = await context.createRawTransport({
+    ...launch,
+    command: [...launch.command, ...agentMark],
+  });
   return raw ? new CodexBridgeTransport(raw) : null;
 }

@@ -4,21 +4,37 @@ import { useProjectPageValue } from "../../ui/bindings/projectView.tsx";
 import { useSessionCommands } from "../../conversation/ui/useSessionCommands.ts";
 import {
   EMPTY_QUESTION_DRAFT,
+  type ApprovalStoreState,
 } from "../approvalStore.ts";
+import type { ApprovalViewState } from "../types.ts";
 import { useProjectPreferences } from "../../ui/preferencesView.tsx";
 import { Listbox } from "../../../../shared/ui/controls.tsx";
 import { QuestionChoices, QuestionPanel } from "./QuestionPanel.tsx";
 
+/** 当前会话的提问。 */
 export function QuestionDock() {
-  const { submitAnswers, cancelQuestions, select, setQuestionDraft } = useSessionCommands();
+  const actions = useSessionCommands();
   const foregroundApproval = useConversation()?.approval;
-  const pending = useApprovalValue((s) => s.pending);
-  const activeId = useApprovalValue((s) => s.activeId);
-  const drafts = useApprovalValue((s) => s.questionDrafts);
+  const state = useApprovalValue((s) => s);
   const overlayOpen = useProjectPageValue((s) => s.overlayOpen);
   const { values: { autoAnswerQuestions: auto } } = useProjectPreferences();
+  if (overlayOpen) return null;
+  return <QuestionQueue state={state} actions={actions} read={() => foregroundApproval?.getState()} auto={auto} />;
+}
+
+type QuestionState = Pick<ApprovalViewState, "pending" | "activeId" | "questionDrafts">;
+
+/** 不限于当前会话：内嵌对话直接交给所属会话处理。 */
+export function QuestionQueue({ state: { pending, activeId, questionDrafts: drafts }, actions, read, auto = false }: {
+  readonly state: QuestionState;
+  readonly actions: Pick<ApprovalStoreState, "submitAnswers" | "cancelQuestions" | "select" | "setQuestionDraft">;
+  /** 自动作答前再看一眼最新状态。 */
+  readonly read: () => QuestionState | undefined;
+  readonly auto?: boolean;
+}) {
+  const { submitAnswers, cancelQuestions, select, setQuestionDraft } = actions;
   const active = pending.find((item) => item.id === activeId);
-  if (active?.kind !== "questions" || overlayOpen) return null;
+  if (active?.kind !== "questions") return null;
   const draft = drafts[active.id] ?? EMPTY_QUESTION_DRAFT;
   const page = Math.min(
     draft.page ?? 0,
@@ -90,13 +106,11 @@ export function QuestionDock() {
           active.questions.every((q) => q.options.length > 0)
             ? () => {
                 if (
-                  foregroundApproval?.getState().questionDrafts[active.id]
-                    ?.interacted
+                  read()?.questionDrafts[active.id]?.interacted
                 )
                   return;
                 if (
-                  foregroundApproval?.getState()
-                    .pending.find((item) => item.id === active.id)?.stale
+                  read()?.pending.find((item) => item.id === active.id)?.stale
                 )
                   return;
                 submitAnswers(

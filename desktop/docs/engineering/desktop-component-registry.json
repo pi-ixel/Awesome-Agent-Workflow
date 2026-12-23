@@ -218,7 +218,6 @@
     "definitions": {
       "布局与操纵": [
         "ConversationStorage",
-        "StorageCategoryHelp",
         "StorageView",
         "StorageView/categories"
       ],
@@ -302,7 +301,9 @@
     "targets": []
   },
   "plugins/documents/ui/WindowPreview.tsx": {
-    "definitions": { "内容与专用绘制": ["Block", "WindowPreview", "button"] },
+    "definitions": {
+      "内容与专用绘制": ["Block", "WindowPreview", "button"]
+    },
     "targets": []
   },
   "plugins/documents/ui/file-tree/FileTreeList.tsx": {
@@ -380,12 +381,40 @@
     },
     "targets": []
   },
-  "plugins/git/ui/GitDrawer.tsx": {"definitions":{"布局与操纵":["GitDrawer"]},"targets":[]},
-  "plugins/git/ui/GitFileGrouping.tsx": {"definitions":{"布局与操纵":["GitFileGrouping"]},"targets":[]},
-  "plugins/git/ui/GitFileStats.tsx": {"definitions":{"导航与列表":["GitFileStats","BranchComparison"]},"targets":[]},
-  "plugins/git/ui/HistoryFiles.tsx": {"definitions":{"导航与列表":["HistoryFiles","HistoryPatch"]},"targets":[]},
+  "plugins/git/ui/GitDrawer.tsx": {
+    "definitions": {
+      "布局与操纵": ["GitDrawer"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitFileGrouping.tsx": {
+    "definitions": {
+      "布局与操纵": ["GitFileGrouping"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitFileStats.tsx": {
+    "definitions": {
+      "导航与列表": ["GitFileStats", "BranchComparison"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/HistoryFiles.tsx": {
+    "definitions": {
+      "导航与列表": ["HistoryFiles", "HistoryPatch"]
+    },
+    "targets": []
+  },
   "plugins/git/ui/GitHistory.tsx": {
-    "definitions": { "内容与专用绘制": ["GitHistory", "CommitSummary", "HistoryBranches", "HistoryCriterion", "GitHistory/field"] },
+    "definitions": {
+      "内容与专用绘制": [
+        "GitHistory",
+        "CommitSummary",
+        "HistoryBranches",
+        "HistoryCriterion",
+        "GitHistory/field"
+      ]
+    },
     "targets": []
   },
   "plugins/git/ui/GitLineStats.tsx": {
@@ -394,26 +423,88 @@
     },
     "targets": []
   },
-  "plugins/git/ui/GitBatch.tsx": {"definitions":{"布局与操纵":["GitBatch"]},"targets":[]},
-  "plugins/git/ui/GitActions.tsx": {
+  "plugins/git/ui/GitBatch.tsx": {
     "definitions": {
-      "布局与操纵": ["GitActions", "Suggest", "GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection"],
-      "命令按钮": ["GitActions/action","GitActions/submitAction"],
-      "编辑输入": ["GitActions/input"]
+      "布局与操纵": ["GitBatch"]
     },
-    "targets": ["GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection → (inline)", "GitActions/plugins/git/ui/MergeEditor.tsx#MergeEditor@Suggestion → plugins/git/ui/GitActions.tsx#Suggest"]
-  },
-  "plugins/git/ui/MergeEditor.tsx": {
-    "definitions": {"内容与专用绘制": ["MergeCode", "MergeEditor", "MergeEditor/pane"]},
     "targets": []
   },
-  "plugins/git/ui/PullForm.tsx": {"definitions":{"布局与操纵":["PullForm"]},"targets":[]},
-  "plugins/git/ui/useGitFilters.ts": {"definitions":{"布局与操纵":["ListContext"]},"targets":[]},
-  "plugins/git/ui/GitList.tsx": {"definitions":{"布局与操纵":["Column","GitListActions","GitListHeader","GitListProvider","GitListSlot"]},"targets":[]},
-  "plugins/git/ui/GitToolbar.tsx": {"definitions":{"布局与操纵":["GitToolbar","GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger","Toolbar"]},"targets":["GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger → (inline)"]},
-  "plugins/git/ui/GitWorkspace.tsx": {"definitions":{"布局与操纵":["CommitForm","PickFiles"]},"targets":[]},
-  "plugins/git/ui/BranchPanel.tsx": {"definitions":{"导航与列表":["BranchPanel","BranchPanel/renderRow"],"状态与统计":["Tracking"]},"targets":[]},
-  "plugins/git/ui/BranchStart.tsx": {"definitions":{"选择控件":["BranchStart"]},"targets":[]},
+  "plugins/git/ui/GitActions.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GitActions",
+        "Suggest",
+        "GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection"
+      ],
+      "命令按钮": ["GitActions/action", "GitActions/submitAction"],
+      "编辑输入": ["GitActions/input"]
+    },
+    "targets": [
+      "GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection → (inline)",
+      "GitActions/plugins/git/ui/MergeEditor.tsx#MergeEditor@Suggestion → plugins/git/ui/GitActions.tsx#Suggest"
+    ]
+  },
+  "plugins/git/ui/MergeEditor.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["MergeCode", "MergeEditor", "MergeEditor/pane"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/PullForm.tsx": {
+    "definitions": {
+      "布局与操纵": ["PullForm"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/useGitFilters.ts": {
+    "definitions": {
+      "布局与操纵": ["ListContext"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitList.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "Column",
+        "GitListActions",
+        "GitListHeader",
+        "GitListProvider",
+        "GitListSlot"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitToolbar.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GitToolbar",
+        "GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger",
+        "Toolbar"
+      ]
+    },
+    "targets": [
+      "GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger → (inline)"
+    ]
+  },
+  "plugins/git/ui/GitWorkspace.tsx": {
+    "definitions": {
+      "布局与操纵": ["CommitForm", "PickFiles"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/BranchPanel.tsx": {
+    "definitions": {
+      "导航与列表": ["BranchPanel", "BranchPanel/renderRow"],
+      "状态与统计": ["Tracking"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/BranchStart.tsx": {
+    "definitions": {
+      "选择控件": ["BranchStart"]
+    },
+    "targets": []
+  },
   "plugins/git/ui/GitEntry.tsx": {
     "definitions": {
       "导航与列表": ["BranchList", "GitEntry"]
@@ -423,14 +514,20 @@
   "plugins/git/ui/GitPanel.tsx": {
     "definitions": {
       "导航与列表": ["GitFileTree"],
-      "布局与操纵": ["GitPanel","GitPanel/render"],
+      "布局与操纵": ["GitPanel", "GitPanel/render"],
       "内容与专用绘制": ["GitReview", "GitReview/renderChange"]
     },
     "targets": ["GitPanel/render → (inline)"]
   },
   "plugins/git/ui/GitReviewDiff.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GitImageDiff", "GitReviewDiff", "GitReviewDiff/cell", "GitReviewDiff/spacer","useLineControls/(returned)"]
+      "内容与专用绘制": [
+        "GitImageDiff",
+        "GitReviewDiff",
+        "GitReviewDiff/cell",
+        "GitReviewDiff/spacer",
+        "useLineControls/(returned)"
+      ]
     },
     "targets": []
   },
@@ -673,7 +770,8 @@
         "EmbeddedToolRow",
         "EmbeddedUserRow",
         "EmbeddedWorkingIndicator"
-      ]
+      ],
+      "提示与确认": ["EmbeddedInteractions"]
     },
     "targets": []
   },
@@ -913,7 +1011,7 @@
   },
   "plugins/project/interactions/ui/ApprovalModal.tsx": {
     "definitions": {
-      "提示与确认": ["ApprovalModal"]
+      "提示与确认": ["ApprovalDialog", "ApprovalModal"]
     },
     "targets": []
   },
@@ -931,7 +1029,8 @@
   },
   "plugins/project/interactions/ui/QuestionDock.tsx": {
     "definitions": {
-      "布局与操纵": ["QuestionDock"]
+      "布局与操纵": ["QuestionDock"],
+      "提示与确认": ["QuestionQueue"]
     },
     "targets": []
   },
@@ -942,15 +1041,71 @@
     },
     "targets": []
   },
-  "plugins/project/ui/CloneProject.tsx": {"definitions":{"布局与操纵":["CloneProject"]},"targets":[]},
-  "plugins/git/ui/GitRowMenu.tsx": {"definitions":{"布局与操纵":["GitRowMenu"]},"targets":[]},
-  "plugins/git/ui/StashPanel.tsx": {"definitions":{"布局与操纵":["StashPanel","StashPanel/actions","SavedFiles","SavedDiff"]},"targets":[]},
-  "plugins/git/ui/GitDialog.tsx": {"definitions":{"布局与操纵":["GitDialogHeader","GitConfirmationDialog","GitField","GitFooter","RepositoryHeading"]},"targets":[]},
-  "plugins/git/ui/GitOutput.tsx": {"definitions":{"布局与操纵":["GitOutput","PatchBody","PreviewFile","SummaryRows"]},"targets":[]},
-  "plugins/git/ui/RemoteFields.tsx": {"definitions":{"布局与操纵":["PruneChoice","PushSummary","PushTarget"]},"targets":[]},
-  "plugins/git/ui/RemotePanel.tsx": {"definitions":{"布局与操纵":["RemotePanel","RemoteLine","EditorDialog"]},"targets":[]},
-  "plugins/git/ui/WorktreeDialog.tsx": {"definitions":{"布局与操纵":["WorktreeDialog"]},"targets":[]},
-  "plugins/git/ui/WorktreePicker.tsx": {"definitions":{"布局与操纵":["WorktreePicker"]},"targets":[]},
+  "plugins/project/ui/CloneProject.tsx": {
+    "definitions": {
+      "布局与操纵": ["CloneProject"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitRowMenu.tsx": {
+    "definitions": {
+      "布局与操纵": ["GitRowMenu"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/StashPanel.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "StashPanel",
+        "StashPanel/actions",
+        "SavedFiles",
+        "SavedDiff"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitDialog.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GitDialogHeader",
+        "GitConfirmationDialog",
+        "GitField",
+        "GitFooter",
+        "RepositoryHeading"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitOutput.tsx": {
+    "definitions": {
+      "布局与操纵": ["GitOutput", "PatchBody", "PreviewFile", "SummaryRows"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/RemoteFields.tsx": {
+    "definitions": {
+      "布局与操纵": ["PruneChoice", "PushSummary", "PushTarget"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/RemotePanel.tsx": {
+    "definitions": {
+      "布局与操纵": ["RemotePanel", "RemoteLine", "EditorDialog"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/WorktreeDialog.tsx": {
+    "definitions": {
+      "布局与操纵": ["WorktreeDialog"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/WorktreePicker.tsx": {
+    "definitions": {
+      "布局与操纵": ["WorktreePicker"]
+    },
+    "targets": []
+  },
   "plugins/project/ui/AddProjectPanel.tsx": {
     "definitions": {
       "布局与操纵": ["AddProjectPanel"],
@@ -1326,13 +1481,48 @@
       "apply/sidebar/section/WorkArea → (inline)"
     ]
   },
+  "plugins/scheduledTasks/ui/TaskEditor.tsx": {
+    "definitions": {
+      "布局与操纵": ["EditorForm", "TaskEditor"],
+      "提示与确认": ["TrialResult"]
+    },
+    "targets": []
+  },
+  "plugins/scheduledTasks/ui/TaskPanels.tsx": {
+    "definitions": {
+      "命令按钮": ["CloseButton"],
+      "内容与专用绘制": ["LogPanel"],
+      "布局与操纵": ["ScriptPanel"]
+    },
+    "targets": []
+  },
   "plugins/scheduledTasks/ui/TaskViews.tsx": {
     "definitions": {
-      "布局与操纵": ["TaskEditor", "TaskWorkspace"],
-      "导航与列表": ["TaskSidebar"]
+      "导航与列表": ["RunHistory", "TaskSidebar"],
+      "布局与操纵": ["Section", "TaskPage", "TaskWorkspace"],
+      "状态与统计": ["SidebarMark"]
     },
     "targets": [
       "TaskSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
+    ]
+  },
+  "plugins/scheduledTasks/ui/TriggerFields.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["CallExample"],
+      "编辑输入": ["EventFields", "Field", "ScheduleFields"],
+      "导航与列表": ["TriggerRows"]
+    },
+    "targets": []
+  },
+  "plugins/scheduledTasks/ui/triggerModes.ts": {
+    "definitions": {},
+    "targets": [
+      "\"call\"/Icon → shared/ui/icons.tsx#ArrowDownToLineIcon",
+      "\"command\"/Icon → shared/ui/icons.tsx#TerminalIcon",
+      "\"folder\"/Icon → shared/ui/icons.tsx#FileTreeIcon",
+      "\"http\"/Icon → shared/ui/icons.tsx#GlobeIcon",
+      "\"script\"/Icon → shared/ui/icons.tsx#SparklesIcon",
+      "\"time\"/Icon → shared/ui/icons.tsx#ClockIcon"
     ]
   },
   "plugins/taskBoard/index.ts": {
@@ -1499,11 +1689,15 @@
     ]
   },
   "plugins/supervisor/ui/QuickActionsManager.tsx": {
-    "definitions": { "布局与操纵": ["QuickActionsManager"] },
+    "definitions": {
+      "布局与操纵": ["QuickActionsManager"]
+    },
     "targets": []
   },
   "plugins/supervisor/ui/SupervisorChat.tsx": {
-    "definitions": { "布局与操纵": ["SupervisorChat"] },
+    "definitions": {
+      "布局与操纵": ["SupervisorChat"]
+    },
     "targets": []
   },
   "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
@@ -1711,7 +1905,9 @@
     ]
   },
   "plugins/trace/ui/AgentView.tsx": {
-    "definitions": { "状态与统计": ["AgentView"] },
+    "definitions": {
+      "状态与统计": ["AgentView"]
+    },
     "targets": []
   },
   "plugins/trace/ui/StepDetail.tsx": {
@@ -1740,7 +1936,9 @@
     "targets": []
   },
   "plugins/trace/ui/TraceFiles.tsx": {
-    "definitions": { "导航与列表": ["TraceFiles"] },
+    "definitions": {
+      "导航与列表": ["TraceFiles"]
+    },
     "targets": []
   },
   "plugins/trace/ui/TraceInspector.tsx": {
@@ -1751,19 +1949,27 @@
     "targets": []
   },
   "plugins/trace/ui/TracePanel.tsx": {
-    "definitions": { "布局与操纵": ["TracePanel"] },
+    "definitions": {
+      "布局与操纵": ["TracePanel"]
+    },
     "targets": []
   },
   "plugins/trace/ui/TraceStatus.tsx": {
-    "definitions": { "状态与统计": ["StatusLabel"] },
+    "definitions": {
+      "状态与统计": ["StatusLabel"]
+    },
     "targets": []
   },
   "plugins/trace/ui/TraceTree.tsx": {
-    "definitions": { "导航与列表": ["TraceTree"] },
+    "definitions": {
+      "导航与列表": ["TraceTree"]
+    },
     "targets": []
   },
   "plugins/trace/ui/workbench.tsx": {
-    "definitions": { "布局与操纵": ["apply/panels/\"trace\"/View"] },
+    "definitions": {
+      "布局与操纵": ["apply/panels/\"trace\"/View"]
+    },
     "targets": [
       "apply/panels/\"trace\"/Icon → shared/ui/icons.tsx#ActivityIcon",
       "apply/panels/\"trace\"/View → (inline)"
@@ -1826,11 +2032,18 @@
     ]
   },
   "plugins/voiceInput/index.ts": {
-    "definitions": {"布局与操纵": ["apply/settings/name/View"]},
-    "targets": ["apply/settings/name/Icon → shared/ui/icons.tsx#MicIcon", "apply/settings/name/View → (inline)"]
+    "definitions": {
+      "布局与操纵": ["apply/settings/name/View"]
+    },
+    "targets": [
+      "apply/settings/name/Icon → shared/ui/icons.tsx#MicIcon",
+      "apply/settings/name/View → (inline)"
+    ]
   },
   "plugins/voiceInput/ui/Dictation.tsx": {
-    "definitions": {"布局与操纵": ["Dictation"]},
+    "definitions": {
+      "布局与操纵": ["Dictation"]
+    },
     "targets": []
   },
   "plugins/voiceInput/ui/Settings.tsx": {
@@ -2269,7 +2482,12 @@
     },
     "targets": []
   },
-  "shared/ui/BranchSelect.tsx": {"definitions":{"选择控件":["BranchSelect","BranchSelect/icon"]},"targets":[]},
+  "shared/ui/BranchSelect.tsx": {
+    "definitions": {
+      "选择控件": ["BranchSelect", "BranchSelect/icon"]
+    },
+    "targets": []
+  },
   "shared/ui/ContextMenu.tsx": {
     "definitions": {
       "提示与确认": ["ContextMenu"]
@@ -2326,6 +2544,12 @@
         "ScopedErrorBoundary",
         "StackDetails"
       ]
+    },
+    "targets": []
+  },
+  "shared/ui/HelpHint.tsx": {
+    "definitions": {
+      "提示与确认": ["HelpHint"]
     },
     "targets": []
   },
@@ -2545,7 +2769,9 @@
     "targets": []
   },
   "shared/ui/ToolProjectSelector.tsx": {
-    "definitions": { "选择控件": ["ToolProjectSelector"] },
+    "definitions": {
+      "选择控件": ["ToolProjectSelector"]
+    },
     "targets": []
   },
   "shared/ui/controls/HintTooltip.tsx": {
@@ -2768,7 +2994,9 @@
     "targets": []
   },
   "plugins/optimization/index.ts": {
-    "definitions": { "布局与操纵": ["apply/View"] },
+    "definitions": {
+      "布局与操纵": ["apply/View"]
+    },
     "targets": ["apply/View → (inline)"]
   },
   "plugins/optimization/ui/JobDetail.tsx": {
@@ -2799,7 +3027,9 @@
     "targets": []
   },
   "plugins/optimization/ui/workbench.tsx": {
-    "definitions": { "布局与操纵": ["apply/CapabilityOptimizationPage"] },
+    "definitions": {
+      "布局与操纵": ["apply/CapabilityOptimizationPage"]
+    },
     "targets": []
   }
 }

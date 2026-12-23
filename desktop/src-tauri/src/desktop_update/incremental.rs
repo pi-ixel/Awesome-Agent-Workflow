@@ -259,6 +259,7 @@ pub(super) async fn installation_space(
             "ops-sidecar",
             "presentation",
             "agent-browser",
+            "bin",
         ]
         .map(|s| dest.join(s))
         .into();

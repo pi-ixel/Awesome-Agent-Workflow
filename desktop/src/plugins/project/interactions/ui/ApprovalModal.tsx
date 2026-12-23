@@ -33,8 +33,19 @@ const KIND_ORDER: Readonly<Record<PermissionOptionKind, number>> = {
   unknown: 4,
 };
 
+export interface ApprovalActions {
+  readonly decidePermission: (id: string, optionId: string) => void;
+  readonly cancelPermission: (id: string) => void;
+}
+
+/** 当前会话的审批。 */
 export function ApprovalModal({ item }: { readonly item: PendingPermission }) {
-  const { decidePermission, cancelPermission } = useSessionCommands();
+  return <ApprovalDialog item={item} actions={useSessionCommands()} />;
+}
+
+/** 不限于当前会话：内嵌对话直接交给所属会话处理。 */
+export function ApprovalDialog({ item, actions }: { readonly item: PendingPermission; readonly actions: ApprovalActions }) {
+  const { decidePermission, cancelPermission } = actions;
 
   // 工具预览（M5）：edit/write 类渲染 diff 或新内容预览，execute 类渲染
   // 完整命令——批准前一眼看到"要改成什么样 / 要跑什么"；形状不认识回落摘要

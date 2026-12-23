@@ -730,7 +730,7 @@ export function RightPanelFixture() {
       });
       workbench.register("sidebar", {
         id: "scheduled-tasks",
-        label: "定时任务",
+        label: "自动任务",
         Icon: ClockIcon,
         activeIconSrc: activeScheduledTasksIcon,
         unread: { getCount: () => 15, subscribe: () => () => {} },

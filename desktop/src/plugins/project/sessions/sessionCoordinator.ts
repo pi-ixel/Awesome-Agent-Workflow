@@ -515,7 +515,7 @@ export function createSessionCoordinator({
             if (runtime.disposed || runtime.session !== session || !sessionId) {
               return Promise.resolve({ outcome: "cancelled" });
             }
-            const automatic = resolveAutoPermission(getApprovalMode(), options, toolCall);
+            const automatic = resolveAutoPermission(runtime.approvalMode ?? getApprovalMode(), options, toolCall);
             if (automatic !== null) return Promise.resolve(automatic);
             runtime.store.getState().sealStreamingItems();
             return runtime.approval.getState().offerPermission({ sessionId, toolCall, options });
@@ -2879,7 +2879,7 @@ export function createSessionCoordinator({
     isCurrent: () => boolean,
     retained?: SessionRuntime,
     backgroundAdapter?: AgentAdapter,
-    plugin?: Pick<SessionRuntimeResources, "cwd" | "openTools"> & {
+    plugin?: Pick<SessionRuntimeResources, "cwd" | "openTools" | "approvalMode"> & {
       readonly ephemeral?: boolean;
       /** 只读副本：不给浏览器工具，授权和提问一律拒绝。 */
       readonly onRefused?: () => void;
@@ -3059,7 +3059,7 @@ export function createSessionCoordinator({
                   browser,
                   sessionId: endpoint.sessionId ?? sessionId,
                   approvalStore: approvalStore.getState(),
-                  getApprovalMode,
+                  getApprovalMode: () => plugin?.approvalMode ?? getApprovalMode(),
                   logger: approvalLogger,
                 });
               },
@@ -3191,7 +3191,7 @@ export function createSessionCoordinator({
           }
           if (!acceptsRequests())
             return Promise.resolve({ outcome: "cancelled" as const });
-          const mode = getApprovalMode();
+          const mode = plugin?.approvalMode ?? getApprovalMode();
           const auto = resolveAutoPermission(mode, options, toolCall);
           if (auto !== null) {
             logger.info("已按审批默认模式自动应答权限请求", {
@@ -3228,6 +3228,7 @@ export function createSessionCoordinator({
       candidate = sessionFactory.create({
         workspacePath,
         ...(resolvedCwd !== workspacePath ? { cwd: resolvedCwd } : {}),
+        ...(plugin?.approvalMode ? { approvalMode: plugin.approvalMode } : {}),
         ...((retained?.openTools ?? plugin?.openTools)
           ? { openTools: retained?.openTools ?? plugin?.openTools }
           : {}),
@@ -3759,7 +3760,7 @@ export function createSessionCoordinator({
             ),
           )
       )
-        throw new Error("此会话仍由定时任务或工作流拥有，请先在对应任务中处理");
+        throw new Error("此会话仍由自动任务或工作流拥有，请先在对应任务中处理");
       const matching = [...projectFactory.sessions()].filter(
         (runtime) =>
           pathKey(runtime.workspacePath) === pathKey(target.workspacePath) &&
@@ -4602,14 +4603,15 @@ export function createSessionCoordinator({
   async function runBackgroundPrompt(
     request: Parameters<ProjectSessionsPort["runBackgroundPrompt"]>[0],
     observe: Parameters<ProjectSessionsPort["runBackgroundPrompt"]>[1],
-  ): Promise<void> {
+  ): Promise<string> {
     const { workspacePath } = request;
     const current = () =>
       !retired && !closing && !projectClosures.has(pathKey(workspacePath));
-    const { agentId } = request;
+    const { agentId, signal } = request;
     let runtime: SessionRuntime | null = null;
     while (!runtime) {
       while (switchingAgent) await agentSwitchQueue;
+      signal?.throwIfAborted();
       if (!current()) throw new Error("任务项目已关闭");
       const revision = agentSwitchRevision;
       const { adapter, agentKey } = boundBackgroundAgent(
@@ -4623,6 +4625,7 @@ export function createSessionCoordinator({
           current,
           undefined,
           adapter,
+          { approvalMode: request.approval },
         );
         if (!candidate) throw new Error("后台 Agent 连接失败");
         if (!current() || revision !== agentSwitchRevision) {
@@ -4638,7 +4641,10 @@ export function createSessionCoordinator({
     const { agentKey } = runtime;
     const state = () => runtime.store.getState();
     let unsubscribe = () => {};
+    const { session: boundSession } = runtime;
+    const stop = () => sessionDomains(boundSession).conversation.cancel();
     try {
+      signal?.throwIfAborted();
       const { sessionId } = await sessionFactory.ensureCreated(runtime);
       runtime.bindDraft(() => Promise.resolve());
       const session = { workspacePath, sessionId, agentKey };
@@ -4675,8 +4681,13 @@ export function createSessionCoordinator({
             await sessionDomains(port).model.setModel(value);
         } else throw new Error("绑定的模型或强度已不可用");
       }
+      signal?.throwIfAborted();
       await new Promise<void>((resolve, reject) => {
         let waiting = false;
+        signal?.addEventListener("abort", () => {
+          stop();
+          reject(signal.reason as Error);
+        }, { once: true });
         unsubscribe = runtime.store.subscribe((next) => {
           if (next.connectionFailure || next.agentCrashed || runtime.disposed) {
             reject(
@@ -4712,6 +4723,12 @@ export function createSessionCoordinator({
           reject(new Error("无法发送任务指令"));
       });
       await state().flushSessionLog();
+      const { items } = state();
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index];
+        if (item?.kind === "assistant" && item.text.trim()) return item.text.trim();
+      }
+      return "";
     } finally {
       unsubscribe();
       if (runtime !== activeRuntime) await disposeRuntime(runtime);

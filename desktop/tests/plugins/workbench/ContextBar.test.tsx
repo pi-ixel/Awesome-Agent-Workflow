@@ -4,6 +4,7 @@ import { HintTooltip } from "../../../src/shared/ui/controls/HintTooltip.tsx";
 import { bindTestLayout, useRightPanelStore, useWorkbenchUiStore } from "../../helpers/layout.ts";
 import { useSessionStore } from "../../helpers/foreground.ts";
 import type * as ProjectOperationsModule from "../../../src/plugins/project/sessions/operations.ts";
+import type { ProjectService } from "../../../src/plugins/project/service.ts";
 import type { WorkbenchService } from "../../../src/plugins/workbench/service.ts";
 import { WorkbenchContext } from "../../../src/plugins/workbench/ui/bindings/react.ts";
 import { installDesktopWorkbench } from "../../../src/bootstrap/installDesktopWorkbench.ts";
@@ -89,6 +90,7 @@ vi.mock("../../helpers/projectCoordinatorFixture.ts", async (importOriginal) => 
 import { bindRuntimeServices, openRealWorkspace } from "../../helpers/projectCoordinatorFixture.ts";
 
 let registeredWorkbench: WorkbenchService;
+let registeredProject: ProjectService;
 function renderContentArea(includeSidebar = false) {
   const Sidebar = includeSidebar ? registeredWorkbench.getSnapshot().sidebar[0]?.View : undefined;
   return render(<><ContentArea />{Sidebar && <Sidebar project={null} />}</>, {
@@ -183,6 +185,23 @@ describe("ContextBar 会话态", () => {
       "总结 SR-001 的进度",
     );
   });
+  it("不在列表里的会话显示来处的标题，能返回来处，不提供改名", async () => {
+    const back = vi.fn();
+    const release = registeredProject.sessions.registerSessionOrigin!(({ sessionId }) =>
+      sessionId === "s-event" ? { title: "构建失败 #7", source: "自动任务“构建”", back } : undefined);
+    try {
+      seedSessionView();
+      useSessionStore.setState({ agentKey: "chrys", activeSessionId: "s-event" });
+      renderContentArea();
+      expect(screen.getByTestId("workspace-title")).toHaveTextContent("构建失败 #7");
+      await userEvent.click(screen.getByTestId("workspace-more-button"));
+      expect(screen.queryByRole("menuitem", { name: "重命名" })).toBeNull();
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(screen.getByRole("button", { name: "返回" }));
+      expect(back).toHaveBeenCalledOnce();
+    } finally { release(); }
+  });
+
   it("加载历史会话时标题显示目标会话的名称", () => {
     seedSessionView();
     useSessionStore.setState({
@@ -630,6 +649,7 @@ beforeAll(async () => {
   const { acpRuntime, agents, diagnostics, workbench, project, terminal } = await startDesktopRuntime(undefined, installDesktopWorkbench).ready;
   bindTestLayout(workbench);
   registeredWorkbench = workbench;
+  registeredProject = project;
   vi.spyOn(diagnostics, "open").mockImplementation(openDiagnostics);
   registeredTerminal = terminal;
   useWorkspaceStore = mutableWorkspace(project);

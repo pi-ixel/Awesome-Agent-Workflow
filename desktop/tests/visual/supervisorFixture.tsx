@@ -36,7 +36,7 @@ import {
   nextOccurrence,
   scheduleText,
 } from "../../src/plugins/scheduledTasks/scheduler/schedule.ts";
-import { TaskEditor } from "../../src/plugins/scheduledTasks/ui/TaskViews.tsx";
+import { TaskEditor } from "../../src/plugins/scheduledTasks/ui/TaskEditor.tsx";
 import { SupervisorSidebar } from "../../src/plugins/supervisor/ui/SupervisorSidebar.tsx";
 import { SupervisorWorkspace } from "../../src/plugins/supervisor/ui/SupervisorWorkspace.tsx";
 import { SupervisorUiContext } from "../../src/plugins/supervisor/ui/supervisorHooks.ts";

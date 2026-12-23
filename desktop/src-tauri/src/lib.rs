@@ -5,6 +5,7 @@ mod acp_process;
 mod acp_proxy;
 pub mod browser;
 mod agent_install;
+mod command_path;
 mod commands;
 mod file_clipboard;
 mod turn_changes;
@@ -26,6 +27,7 @@ mod codehub;
 mod desktop_update;
 mod diagnostics;
 pub mod installer_ui;
+mod instance_dir;
 pub mod notification_links;
 mod panel_file_search;
 mod panel_files;
@@ -47,6 +49,7 @@ mod storage_location;
 mod storage_preferences;
 mod supervisor_ledger;
 mod task_board_tools;
+mod task_triggers;
 mod taskbar_badge;
 mod terminal_pty;
 pub mod tools;
@@ -121,6 +124,7 @@ pub fn run() {
         .manage(ops_service::OpsHost::default())
         .manage(visual_guide::VisualGuideHost::default())
         .manage(task_board_tools::TaskBoardToolsHost::default())
+        .manage(task_triggers::TriggerHost::default())
         .manage(desktop_update::Updates::new(&context.package_info().name))
         .manage(agent_install::AgentInstalls::default())
         .manage(notification_links::NotificationRoutes::default())
@@ -286,6 +290,17 @@ pub fn run() {
             task_board_tools::task_board_tools_bind,
             task_board_tools::task_board_tools_unbind,
             task_board_tools::task_board_tools_reply,
+            task_triggers::task_triggers_sync,
+            task_triggers::task_trigger_check,
+            task_triggers::task_trigger_try,
+            task_triggers::task_trigger_view,
+            task_triggers::task_trigger_pending,
+            task_triggers::task_trigger_finish,
+            task_triggers::task_trigger_discard,
+            task_triggers::task_trigger_set_header,
+            task_triggers::task_trigger_forget,
+            task_triggers::task_trigger_draft,
+            task_triggers::task_trigger_program,
             browser::mcp::browser_mcp_status,
             browser::mcp::browser_mcp_registration,
             browser::mcp::browser_mcp_bind,

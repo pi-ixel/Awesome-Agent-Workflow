@@ -52,6 +52,7 @@ $builtSlidesHash = if ($SlidesBinary) {
     if ($LASTEXITCODE -ne 0) { throw "Cannot inspect $($archive.Name)" }
     $entries = @($listing | Where-Object { $_ -like 'Path = *' } | ForEach-Object { $_.Substring(7) })
     if (-not ($entries -match '(^|[/\\])desktop\.exe$')) { throw "Missing desktop.exe in $($archive.Name)" }
+    if (@($entries -match '(^|[/\\])bin[/\\]aaw\.exe$').Count -ne 1) { throw "Missing bin/aaw.exe in $($archive.Name)" }
     foreach ($workflowEntry in @('workflow_service\.exe', 'question-tracker\.exe', 'workflows[/\\][^/\\]+[/\\]workflow\.yaml')) {
         if (-not ($entries -match "(^|[/\\])workflow-engine[/\\]$workflowEntry$")) {
             throw "Missing workflow-engine resource ($workflowEntry) in $($archive.Name)"

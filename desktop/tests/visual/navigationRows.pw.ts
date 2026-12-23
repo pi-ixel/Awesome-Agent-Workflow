@@ -217,9 +217,9 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
   await collections.goto(
     "/tests/visual/sidebarTypographyFixture.html?collections",
   );
-  const tasks = collections.getByRole("region", { name: "定时任务列表" });
+  const tasks = collections.getByRole("region", { name: "自动任务列表" });
   const task = tasks.getByRole("button", {
-    name: "校验发布产物和回滚预案 已暂停",
+    name: "校验发布产物和回滚预案 已停用",
   });
   await task.press("Enter");
   await expect(task).toHaveAttribute("aria-current", "true");
@@ -901,6 +901,10 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await page.goto("/tests/visual/supervisorFixture.html?schedules");
       await applyAppearance();
       for (const name of switchCoverage["plugins/supervisor/ui/SchedulesView.tsx"].flat()) await expectSameInk(name);
+
+      await page.goto("/tests/visual/scheduledTasksFixture.html?task=tickets");
+      await applyAppearance();
+      for (const name of switchCoverage["plugins/scheduledTasks/ui/TaskViews.tsx"].flat()) await expectSameInk(name);
 
       await page.goto("/tests/visual/uiScaleFixture.html?additional-switches");
       await applyAppearance();

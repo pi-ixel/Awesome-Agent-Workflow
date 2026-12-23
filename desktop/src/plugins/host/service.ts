@@ -2,6 +2,7 @@ import type {VoiceHost} from "../../contracts/voiceInput/types.ts";
 import type { TraceHost } from "../../contracts/trace/types.ts";
 import type { BrowserHost } from "./browser/types.ts";
 import type { OptimizationHost } from "../../contracts/optimization/types.ts";
+import type { TaskTriggersHost } from "../../contracts/taskTriggers/types.ts";
 import type { TurnChangesHost } from "../../contracts/turnChanges/types.ts";
 import type { McpManagementHost } from "../../contracts/mcp/management.ts";
 import type { MarketplaceHost } from "../../contracts/marketplace/types.ts";
@@ -127,6 +128,8 @@ export interface HostService {
   readonly taskBoardTools?: TaskBoardToolsHost;
   /** 仅桌面端提供。 */
   readonly supervisorLedger?: SupervisorLedgerHost;
+  /** 仅桌面端提供：事件任务的监听。 */
+  readonly taskTriggers?: TaskTriggersHost;
   readonly toolAgent?: ToolAgentHost;
   isNative(): boolean;
   readonly acpProcess: AcpProcessHost;

@@ -186,7 +186,7 @@ pub(crate) async fn run_command_with_cancel(
     }
 }
 #[cfg(windows)]
-struct CommandJob(usize);
+pub(crate) struct CommandJob(pub(crate) usize);
 #[cfg(windows)]
 impl Drop for CommandJob {
     fn drop(&mut self) {
