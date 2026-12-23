@@ -450,7 +450,7 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
     // 不回传结果：启动器已经把窗口藏起来、把焦点交回主窗了，在那里显示"没能
     // 打开"没人看得见。前端收到事件后如果失败，会发一条系统通知说明原因——
     // 那条路径比"等一个可能永远不来的回执"简单，也不会在窗口已关时丢掉消息。
-    if let Some(main) = app.get_webview_window("main") {
+    if let Some(main) = crate::tray::main_window(&app) {
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();

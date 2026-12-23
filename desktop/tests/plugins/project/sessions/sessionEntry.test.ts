@@ -28,6 +28,7 @@ import {
 vi.mock("../../../helpers/projectCoordinatorFixture.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof CoordinatorFixtureModule>()),
   focusExistingSession: vi.fn(() => false),
+  selectedAgentKey: vi.fn(() => "current-agent"),
   preloadSessionLists: vi.fn(),
   preloadSessionList: vi.fn(),
   openRealWorkspace: vi.fn(),
@@ -47,6 +48,20 @@ it("不会将过期的明确 Agent 通知回退为当前 Agent 的同 ID 会话"
   ).rejects.toThrow("已关闭");
   expect(openRealWorkspace).not.toHaveBeenCalled();
   expect(switchRealSession).not.toHaveBeenCalled();
+});
+
+it("通知所属会话已释放但仍是当前 Agent 时，重新载入该会话", async () => {
+  useSessionStore.setState({ sessions: [{ id: "a-1", title: "A 会话", updatedAt: null }] });
+  vi.mocked(openRealWorkspace).mockResolvedValue({ sessionId: "a-1", draft: false });
+
+  await project.sessions.openSessionFromEntry(PATH_A, "a-1", "current-agent");
+
+  expect(openRealWorkspace).toHaveBeenCalledWith(
+    PATH_A,
+    expect.objectContaining({ sessionId: "a-1" }),
+  );
+  expect(useSessionStore.getState().activeSessionId).toBe("a-1");
+  expect(useWorkbenchUiStore.getState().viewId).toBe("session");
 });
 
 it("把引导补充交给尚未发布会话 ID 的前台草稿", () => {

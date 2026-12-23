@@ -80,7 +80,7 @@ impl Caller {
             if store.user_id()? != *owner || !self.active.load(Ordering::Acquire) {
                 return Err("工具运行已结束或当前账号已变化。".into());
             }
-            if self.app.get_webview_window("main").is_none() {
+            if crate::tray::main_window(&self.app).is_none() {
                 return Err("AAW 主窗口不可用。".into());
             }
             let dir = store
@@ -129,7 +129,7 @@ impl Caller {
             mpsc::RecvTimeoutError::Disconnected => "工具运行已结束。".to_string(),
         })??;
         if operation == "show" {
-            if let Some(main) = self.app.get_webview_window("main") {
+            if let Some(main) = crate::tray::main_window(&self.app) {
                 let _ = main.show();
                 let _ = main.set_focus();
             }

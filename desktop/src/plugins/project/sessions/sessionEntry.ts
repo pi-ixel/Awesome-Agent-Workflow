@@ -72,7 +72,7 @@ export function flattenRecentSessions(
 export function openSessionFromEntry(
   project: Pick<
     DesktopProject,
-    "focusSession" | "openSession" | "enqueueSessionNavigation" | "workspace" | "foreground"
+    "focusSession" | "openSession" | "enqueueSessionNavigation" | "workspace" | "foreground" | "isAgentSelected"
   >,
   layout: WorkbenchLayout,
   path: string,
@@ -129,9 +129,11 @@ export function openSessionFromEntry(
     return Promise.resolve();
   }
 
-  // Explicit-owner notifications may only focus their retained runtime. Never
-  // reopen a same-ID session using the currently selected, unrelated Agent.
-  if (agentKey !== undefined) {
+  // 会话已释放时只能用当前选中的 Agent 重新载入；属于别的 Agent 就不打开，
+  // 免得把另一个 Agent 的同 ID 会话当成目标。
+  const isOwnerSelected = () =>
+    agentKey === undefined || project.isAgentSelected(agentKey);
+  if (!isOwnerSelected()) {
     openingStore.endOpenSession(sessionId);
     rollback();
     return Promise.reject(
@@ -143,6 +145,11 @@ export function openSessionFromEntry(
     const canFocus = () => isCurrent() && isLatest();
     try {
       if (!canFocus()) return;
+      // 排队期间可能切换了 Agent
+      if (!isOwnerSelected()) {
+        rollback();
+        return;
+      }
       const opened = await project.openSession(path, {
         sessionId,
         shouldFocus: canFocus,

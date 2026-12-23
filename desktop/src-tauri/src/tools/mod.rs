@@ -486,7 +486,7 @@ pub fn initialize(app: &AppHandle) -> Result<(), String> {    // 开发指导窗
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(1500));
                 if via_ipc {
-                    let Some(main) = app.get_webview_window("main") else {
+                    let Some(main) = app.get_webview("main") else {
                         eprintln!("[aaw-guide] 没有主窗，无法走 IPC 诊断");
                         return;
                     };
@@ -711,7 +711,7 @@ async fn open_installed(
         if target.is_none() {
             if let Some(session) = host.session_of_tool(&tool_id) {
                 if let presentation::Target::Tab(view_key) = &session.target {
-                    let main = app.get_webview_window("main").ok_or("主窗口已关闭。")?;
+                    let main = crate::tray::main_window(&app).ok_or("主窗口已关闭。")?;
                     app.emit_to(
                         tauri::EventTarget::webview("main"),
                         "aaw://tool-tab-requested",

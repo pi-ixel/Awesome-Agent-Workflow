@@ -113,6 +113,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     attachPreloading(): () => void;
     beginDraft(path: string): SessionDraft;
     focusSession(path: string, sessionId: string, agentKey?: string): boolean;
+    selectedAgentKey?(): string;
     close(options?: { force?: boolean }): Promise<void>;
     closeProject(path: string): Promise<void>;
     dispose?(options?: { force?: boolean }): Promise<void>;
@@ -673,6 +674,9 @@ export class DesktopProject {
     cancelled: T,
   ) {
     return this.navigationQueue.enqueue(task, cancelled);
+  }
+  isAgentSelected(agentKey: string): boolean {
+    return this.operations.selectedAgentKey?.() === agentKey;
   }
   focusSession(path: string, sessionId: string, agentKey?: string): boolean {
     this.assertOpen();

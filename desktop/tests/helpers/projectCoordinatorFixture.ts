@@ -57,6 +57,7 @@ export const {
   unfocusRealRuntime,
   beginDraftWorkspace,
   focusExistingSession,
+  selectedAgentKey,
   renameCatalogSession,
   preloadSessionList,
   preloadSessionLists,
