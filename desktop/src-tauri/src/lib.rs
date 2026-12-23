@@ -91,13 +91,15 @@ fn request_window_exit(app: &tauri::AppHandle) {
     }
 }
 
-#[cfg(mobile)]
-#[tauri::mobile_entry_point]
-pub fn run() {
-    run_with_context(tauri::generate_context!());
+// Expand and embed the frontend once for both entry points.
+#[inline(never)]
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
 }
 
-pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let context = app_context();
     #[cfg(all(windows, feature = "webview2-profile-ci"))]
     let context = {
         let mut context = context;
