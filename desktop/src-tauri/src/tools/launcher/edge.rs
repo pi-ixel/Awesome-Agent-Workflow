@@ -338,8 +338,8 @@ fn dragged(
     Some(result)
 }
 
-const LEAVE_DELAY: Duration = Duration::from_millis(65);
-const EXIT_DURATION: Duration = Duration::from_millis(125);
+const LEAVE_DELAY: Duration = Duration::from_millis(36);
+const EXIT_DURATION: Duration = Duration::from_millis(180);
 const EXIT_TIMEOUT: Duration = Duration::from_millis(340);
 #[cfg(windows)]
 const IDLE_POLL: Duration = Duration::from_millis(300);
@@ -387,20 +387,32 @@ impl Dwell {
                 self.leave = Leave::Waiting(now);
                 Dismiss::None
             }
-            Leave::Waiting(since) if now.duration_since(since) >= LEAVE_DELAY => {
+            Leave::Waiting(since) if now.duration_since(since) < LEAVE_DELAY => Dismiss::None,
+            _ => self.close(now, animation_finished),
+        }
+    }
+
+    // 主动关闭跳过移出防抖。减少动态效果时页面会立即回报，不再多等一段动画时间。
+    fn close(&mut self, now: Instant, animation_finished: bool) -> Dismiss {
+        match self.leave {
+            // 设置窗口可能正在抢占展示锁。原生窗口隐藏成功前保留退场回执，重试时不重播动画。
+            Leave::Exiting(since)
+                if animation_finished || now.duration_since(since) >= EXIT_TIMEOUT =>
+            {
+                Dismiss::Hide
+            }
+            Leave::Exiting(_) => Dismiss::None,
+            _ => {
                 self.leave = Leave::Exiting(now);
                 Dismiss::Start
             }
-            Leave::Exiting(since)
-                if now.duration_since(since) >= EXIT_TIMEOUT
-                    || animation_finished && now.duration_since(since) >= EXIT_DURATION =>
-            {
-                // 此时指针已离开触发区，允许再次唤出，避免下一帧折返被忽略。
-                *self = Self::default();
-                Dismiss::Hide
-            }
-            _ => Dismiss::None,
         }
+    }
+
+    fn hidden(&mut self, on_cue: bool) {
+        self.leave = Leave::Inside;
+        // 主动收起时若鼠标仍在条上，必须先离开才能再次唤出。
+        self.blocked = on_cue;
     }
 }
 
@@ -562,7 +574,6 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
     let mut dark = resolve_dark(&app);
     let mut checked_at = Instant::now();
     let mut last_cue: Option<CueSpec> = None;
-    let mut frame_time = Instant::now();
     let mut dwell = Dwell::default();
     let mut exit_sequence = None;
     let mut is_editing = false;
@@ -631,25 +642,14 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         let current = preview.as_ref().unwrap_or(&preference);
         let target = target_index(&screens, current)
             .filter(|&index| !foreground_blocks(&monitors[index], false));
-        // 用已绘制的手柄命中，透明部分不能提前唤出。只在过渡期间按帧重绘。
+        // 只响应已绘制的手柄，圆角透明部分不能提前唤出。
         let on_cue =
             last_cue.is_some_and(|cue| cue.part(point).is_some()) && state.cue.is_hit(point);
         let is_over_panel =
             panel.is_some_and(|(position, size)| contains(position, size, point.0, point.1));
-        let elapsed = now.duration_since(frame_time);
-        frame_time = now;
         let is_pressed = press.is_some_and(|press| press.released.is_none());
-        let compact_for = if edge_visible && !is_editing {
-            last_cue.map_or(Duration::ZERO, |cue| cue.advance(elapsed, is_over_panel))
-        } else {
-            Duration::ZERO
-        };
-        let desired = target.map(|index| {
-            screens[index]
-                .cue(current, dark)
-                .aligned_to(panel)
-                .with_view(compact_for, point, is_pressed)
-        });
+        let desired =
+            target.map(|index| screens[index].cue(current, dark).with_pressed(is_pressed));
         let geometry_changed = last_cue.zip(desired).is_some_and(|(old, new)| {
             old.position != new.position || old.size != new.size || old.side != new.side
         });
@@ -685,10 +685,15 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
                 || spec.contains(point)
                 || is_over_panel;
             let finished = exit_sequence == Some(state.edge_exit_finished.load(Ordering::Acquire));
-            match dwell.dismiss(inside, now, finished) {
+            let action = if state.edge_close_requested.load(Ordering::Acquire) {
+                dwell.close(now, finished)
+            } else {
+                dwell.dismiss(inside, now, finished)
+            };
+            match action {
                 Dismiss::None => {}
                 Dismiss::Start => {
-                    let sequence = state.edge_exit_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+                    let sequence = state.edge_motion_sequence.fetch_add(1, Ordering::AcqRel) + 1;
                     exit_sequence = Some(sequence);
                     if let Some(window) = app.get_webview_window(EDGE_LABEL) {
                         let _ = window.eval(format!(
@@ -703,7 +708,11 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
                         let _ = window.eval("window.__launcherEdgeMotion?.(true)");
                     }
                 }
-                Dismiss::Hide => super::hide_edge(&app),
+                Dismiss::Hide => {
+                    if super::hide_edge(&app) {
+                        dwell.hidden(on_cue);
+                    }
+                }
             }
             continue;
         }
@@ -759,52 +768,6 @@ mod tests {
     }
 
     #[test]
-    fn cue_restores_on_the_first_frame_outside_even_while_the_panel_is_visible() {
-        let screen = ScreenSpec {
-            scale: 1.25,
-            ..screen()
-        };
-        let idle = screen.cue(&Preference::default(), true);
-        let inside = (900, 450);
-        let outside = (100, 100);
-        let frame = Duration::from_millis(16);
-        let visible_length = |cue: CueSpec| {
-            (0..cue.length())
-                .filter(|y| cue.part((997, cue.position.y + y)).is_some())
-                .count()
-        };
-        // 从长条直接划到工具箱外，不能在离开后又收短一次。
-        assert_eq!(idle.advance(frame, false), Duration::ZERO);
-        let short = idle.with_view(idle.advance(cue::CUE_DURATION, true), inside, false);
-        assert_eq!(visible_length(short), 50);
-        let mut dwell = Dwell::default();
-        let now = Instant::now();
-        assert_eq!(dwell.dismiss(false, now, false), Dismiss::None);
-        let first = idle.with_view(short.advance(frame, false), outside, false);
-        assert!((51..400).contains(&visible_length(first)));
-        // 即使没有收到面板退场回调，橙条也应在 100ms 内恢复。
-        let elapsed = Duration::from_millis(100);
-        assert_eq!(dwell.dismiss(false, now + elapsed, false), Dismiss::Start);
-        let restored = idle.with_view(first.advance(elapsed - frame, false), outside, false);
-        assert_eq!(visible_length(restored), 400);
-    }
-
-    #[test]
-    fn cue_reverses_from_the_current_length_and_catches_up_after_a_slow_frame() {
-        let idle = screen().cue(&Preference::default(), true);
-        let step = cue::CUE_DURATION / 4;
-        let midway = idle.with_view(idle.advance(step * 2, true), (900, 450), false);
-        let returning = idle.with_view(midway.advance(step, false), (100, 100), false);
-        assert_eq!(returning.advance(step, true), step * 2);
-        assert_eq!(returning.advance(step, false), Duration::ZERO);
-        assert_eq!(returning.advance(step * 5, true), cue::CUE_DURATION);
-        // 在两端重新抓取时立即给出完整拖动区域，下一帧从全长开始。
-        let hovered = midway.with_view(step * 2, (999, 300), false);
-        assert_eq!(hovered.part((999, 300)), Some(Part::Start));
-        assert_eq!(hovered.advance(step, true), step);
-    }
-
-    #[test]
     fn leaving_and_returning_restarts_the_hide_timer() {
         assert!(
             LEAVE_DELAY <= Duration::from_millis(100),
@@ -829,8 +792,30 @@ mod tests {
         );
         let hidden = start + EXIT_DURATION;
         assert_eq!(dwell.dismiss(false, hidden, true), Dismiss::Hide);
+        dwell.hidden(false);
         // 指针可能在收起后的第一次采样就已回到边缘。
         assert!(dwell.reveal(true));
+    }
+
+    #[test]
+    fn manual_close_skips_the_hover_delay_and_uses_the_current_exit() {
+        let mut dwell = Dwell::default();
+        let now = Instant::now();
+        assert_eq!(dwell.dismiss(false, now, false), Dismiss::None);
+        assert_eq!(dwell.close(now, false), Dismiss::Start);
+        assert_eq!(dwell.close(now, false), Dismiss::None);
+        assert_eq!(dwell.close(now, true), Dismiss::Hide);
+        // 上一帧隐藏失败时，下一帧继续隐藏，不能发起已经播放过的动画。
+        assert_eq!(
+            dwell.close(now + Duration::from_millis(16), true),
+            Dismiss::Hide
+        );
+        dwell.hidden(true);
+        assert!(!dwell.reveal(true));
+        assert!(!dwell.reveal(false));
+        assert!(dwell.reveal(true));
+        assert_eq!(dwell.close(now, false), Dismiss::Start);
+        assert_eq!(dwell.close(now + EXIT_TIMEOUT, false), Dismiss::Hide);
     }
 
     #[test]
@@ -961,19 +946,12 @@ mod tests {
             ((1913, 574), None),
         ] {
             assert_eq!(right.part(point), part);
-            // 即使工具箱已展开，移回竖条后整段都能操作，不能只剩几截。
-            let hovered = right.with_view(cue::CUE_DURATION, point, false);
-            assert_eq!(hovered.part(point), part);
+            assert_eq!(right.with_pressed(true).part(point), part);
         }
         let panel = screen.dock(right).fit_grid(7, false, (1919, 390));
         assert_eq!(panel.size, PhysicalSize::new(308, 400));
         assert_eq!(panel.position, PhysicalPosition::new(1606, 374));
-        let handle = right
-            .aligned_to(Some((panel.position, panel.size)))
-            .with_view(cue::CUE_DURATION, (1760, 495), false);
-        assert_eq!(handle.part((1919, 390)), None);
-        assert_eq!(handle.part(target), Some(Part::Move));
-        let back = dragged(screens, &moved, press(handle, target), origin).unwrap();
+        let back = dragged(screens, &moved, press(right, target), origin).unwrap();
         assert_eq!(screen.cue(&back, true), top);
     }
 
@@ -1049,7 +1027,7 @@ mod tests {
             };
             let cue = screen.cue(&pref, true);
             let dock = screen.dock(cue);
-            // 取靠屏幕外侧的像素，同时验证原长条和收短后的手柄。
+            // 靠近两端唤出小面板时，整条仍可操作，两个调节区留在原位。
             let here = |along| match side {
                 Side::Top => (cue.position.x + along, cue.position.y + 1),
                 Side::Bottom => (
@@ -1091,15 +1069,10 @@ mod tests {
                         Side::Bottom => assert_eq!(pos.y + size.height as i32, cue.position.y),
                     }
                     let center = here(start + span / 2);
-                    let aligned = cue.aligned_to(Some((pos, size)));
-                    let open =
-                        aligned.with_view(cue::CUE_DURATION, (pos.x + 20, pos.y + 20), false);
-                    assert_eq!(open.part(center), Some(Part::Move));
-                    assert_eq!(open.part(here(8)), None);
-                    assert_eq!(open.part(here(cue.length() - 8)), None);
-                    let hovered = aligned.with_view(cue::CUE_DURATION, point, false);
-                    assert_eq!(hovered.part(here(8)), Some(Part::Start));
-                    assert_eq!(hovered.part(here(cue.length() - 8)), Some(Part::End));
+                    assert_eq!(cue.part(center), Some(Part::Move));
+                    assert_eq!(cue.part(here(8)), Some(Part::Start));
+                    assert_eq!(cue.part(here(cue.length() - 8)), Some(Part::End));
+                    assert_eq!(cue.length(), 800);
                 }
             }
         }

@@ -853,6 +853,7 @@ fieldset {
   font-size: 10px;
 }
 .dock-preview-cue {
+  --cue-length: min(90%, 148px);
   position: absolute;
   border-radius: 6px;
   background: var(--cue-color, #709b93);
@@ -868,7 +869,7 @@ fieldset {
 .dock-preview-screen:is([data-side="left"], [data-side="right"])
   .dock-preview-cue {
   width: 3px;
-  height: 25px;
+  height: var(--cue-length);
 }
 .dock-preview-screen:is([data-side="top"], [data-side="bottom"])
   > :is(.dock-preview-cue, .dock-preview-bar) {
@@ -877,7 +878,7 @@ fieldset {
 }
 .dock-preview-screen:is([data-side="top"], [data-side="bottom"])
   .dock-preview-cue {
-  width: 25px;
+  width: var(--cue-length);
   height: 3px;
 }
 .dock-preview-screen[data-side="top"] .dock-preview-cue {
@@ -946,8 +947,6 @@ fieldset {
   display: none;
 }
 #dock {
-  --dock-slide-x: 0px;
-  --dock-slide-y: 0px;
   --dock-alpha: 88%;
   --dock-tile-alpha: 94%;
   position: absolute;
@@ -955,19 +954,15 @@ fieldset {
   user-select: none;
 }
 #dock[data-side="left"] {
-  --dock-slide-x: -3px;
   --dock-origin: center left;
 }
 #dock[data-side="right"] {
-  --dock-slide-x: 3px;
   --dock-origin: center right;
 }
 #dock[data-side="top"] {
-  --dock-slide-y: -3px;
   --dock-origin: top center;
 }
 #dock[data-side="bottom"] {
-  --dock-slide-y: 3px;
   --dock-origin: bottom center;
 }
 #dock-items {

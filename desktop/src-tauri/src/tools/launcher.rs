@@ -68,9 +68,11 @@ pub struct LauncherState {
     #[cfg(windows)]
     edge_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     #[cfg(windows)]
-    edge_exit_sequence: AtomicU64,
+    edge_motion_sequence: AtomicU64,
     #[cfg(windows)]
     edge_exit_finished: AtomicU64,
+    #[cfg(windows)]
+    edge_close_requested: AtomicBool,
     presentation_busy: AtomicBool,
 }
 
@@ -98,9 +100,11 @@ impl Default for LauncherState {
             #[cfg(windows)]
             edge_task: Mutex::new(None),
             #[cfg(windows)]
-            edge_exit_sequence: AtomicU64::new(0),
+            edge_motion_sequence: AtomicU64::new(0),
             #[cfg(windows)]
             edge_exit_finished: AtomicU64::new(0),
+            #[cfg(windows)]
+            edge_close_requested: AtomicBool::new(false),
             presentation_busy: AtomicBool::new(false),
         }
     }
@@ -316,6 +320,20 @@ fn conceal(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     window.hide()
 }
 
+// 主动关闭也走同一段收束动画。切换工具和打开设置无需等动画结束。
+fn dismiss_launcher(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    #[cfg(windows)]
+    if window.label() == EDGE_LABEL {
+        let state = window.state::<LauncherState>();
+        if state.is_edge_mode() && window.is_visible()? {
+            state.edge_close_requested.store(true, Ordering::Release);
+            state.cue.changed.notify_one();
+            return Ok(());
+        }
+    }
+    conceal(window)
+}
+
 /// 用快捷键或工具中心打开居中小窗。
 fn show(app: &AppHandle, toggle: bool, open_settings: bool) -> Result<(), String> {
     let state = app.state::<LauncherState>();
@@ -329,7 +347,7 @@ fn show(app: &AppHandle, toggle: bool, open_settings: bool) -> Result<(), String
     }
     #[cfg(windows)]
     if let Some(dock) = app.get_webview_window(EDGE_LABEL) {
-        let _ = conceal(&dock);
+        let _ = dismiss_launcher(&dock);
     }
     window.center().ok();
     window.show().map_err(|error| error.to_string())?;
@@ -369,6 +387,9 @@ fn reveal_edge(
     {
         return Ok(());
     }
+    // 同一个窗口会反复使用。新一轮展示不能沿用上次的关闭请求或动画回执。
+    state.edge_motion_sequence.fetch_add(1, Ordering::AcqRel);
+    state.edge_close_requested.store(false, Ordering::Release);
     edge::show_at(&window, dock.fit_grid(snapshot.count, snapshot.show_names, point))?;
     if state.edge_revision.load(Ordering::Acquire) != revision {
         let _ = conceal(&window);
@@ -379,12 +400,10 @@ fn reveal_edge(
 }
 
 #[cfg(windows)]
-fn hide_edge(app: &AppHandle) {
+fn hide_edge(app: &AppHandle) -> bool {
     let state = app.state::<LauncherState>();
-    let Some(_guard) = state.begin_presentation() else { return };
-    if let Some(window) = app.get_webview_window(EDGE_LABEL) {
-        let _ = conceal(&window);
-    }
+    let Some(_guard) = state.begin_presentation() else { return false };
+    app.get_webview_window(EDGE_LABEL).is_none_or(|window| conceal(&window).is_ok())
 }
 
 #[cfg(windows)]
@@ -437,10 +456,19 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
         // 以前是先收起再打开：打开失败时启动器已经藏了，用户只看到"按了快捷键
         // 什么都没发生"，连失败原因都读不到——而首次从这条路径打开时，运行
         // 目录恰好是最容易缺的那一步（小窗没有主窗那套解析）。
+        #[cfg(windows)]
+        let opening = app.state::<LauncherState>().edge_motion_sequence.load(Ordering::Acquire);
         super::open_installed(app.clone(), tool_id.to_owned(), None, None).await?;
+        // 工具冷启动期间，用户可能已离开并重新展开工具箱。
+        #[cfg(windows)]
+        if window.label() == EDGE_LABEL
+            && app.state::<LauncherState>().edge_motion_sequence.load(Ordering::Acquire) != opening
+        {
+            return Ok(());
+        }
         let label = if window.label() == EDGE_LABEL { EDGE_LABEL } else { LABEL };
         if let Some(panel) = app.get_webview_window(label) {
-            let _ = conceal(&panel);
+            let _ = dismiss_launcher(&panel);
         }
         return Ok(());
     }
@@ -449,16 +477,14 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
         "builtin:tools" => "tools",
         other => return Err(format!("此功能已移除或当前账号不可用：{other}")),
     };
-    // 非工具条目：焦点要交回主窗，先把启动器收起来。
+    // 非工具条目：开始收起启动器，同时把焦点交回主窗。
     let label = if window.label() == EDGE_LABEL { EDGE_LABEL } else { LABEL };
     if let Some(panel) = app.get_webview_window(label) {
-        let _ = conceal(&panel);
+        let _ = dismiss_launcher(&panel);
     }
     // 复用原来的回环意图：前端已经在监听 `aaw://launcher-open`。
     //
-    // 不回传结果：启动器已经把窗口藏起来、把焦点交回主窗了，在那里显示"没能
-    // 打开"没人看得见。前端收到事件后如果失败，会发一条系统通知说明原因——
-    // 那条路径比"等一个可能永远不来的回执"简单，也不会在窗口已关时丢掉消息。
+    // 焦点已交回主窗，打开失败由前端用系统通知说明原因。
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
         let _ = main.unminimize();
@@ -478,15 +504,16 @@ pub fn launcher_hide(window: tauri::WebviewWindow, edge_exit: Option<u64>) -> Re
             return Err("只有贴边工具栏可以回报退场结束。".into());
         }
         let state = window.state::<LauncherState>();
-        if sequence == state.edge_exit_sequence.load(Ordering::Acquire) {
+        if sequence == state.edge_motion_sequence.load(Ordering::Acquire) {
             state.edge_exit_finished.store(sequence, Ordering::Release);
+            state.cue.changed.notify_one();
         }
-        // 由光标侦测任务确认仍在外侧后隐藏，动画回执本身不直接隐藏。
+        // 由光标侦测任务确认是否仍需隐藏，旧动画回执不能关掉刚折返的面板。
         return Ok(());
     }
     #[cfg(not(windows))]
     let _ = edge_exit;
-    conceal(&window).map_err(|error| error.to_string())
+    dismiss_launcher(&window).map_err(|error| error.to_string())
 }
 
 #[tauri::command]

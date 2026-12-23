@@ -17,12 +17,8 @@ function createDock({
   const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   let transition;
   let exiting = false;
-  const closedScale = 0.965;
+  const closedScale = 0.21;
   const openFrame = { opacity: 1, transform: "none" };
-  const closedFrame = {
-    opacity: 0,
-    transform: `translate3d(var(--dock-slide-x), var(--dock-slide-y), 0) scale(${closedScale})`,
-  };
   let renderedSignature = "";
   root.dataset.parked = "true";
 
@@ -54,7 +50,7 @@ function createDock({
   items.querySelector("#dock-settings").addEventListener("click", openSettings);
   root.addEventListener("pointerdown", (event) => {
     consumeClick = false;
-    if (event.target === root) hide?.();
+    if (!exiting && event.target === root) hide?.();
   });
   root.addEventListener("contextmenu", (event) => {
     event.preventDefault();
@@ -219,7 +215,8 @@ function createDock({
 
   list.addEventListener("click", (event) => {
     const tile = event.target.closest(".dock-tile");
-    if (!tile || drag?.ghost || (consumeClick && event.detail)) return;
+    if (exiting || !tile || drag?.ghost || (consumeClick && event.detail))
+      return;
     if (event.target.closest(".dock-button")) {
       open(tile.dataset.id);
     } else if (event.target.closest(".dock-pin") && !isSaving) {
@@ -451,28 +448,59 @@ function createDock({
     }
   }
 
+  function isVertical() {
+    return root.dataset.side === "left" || root.dataset.side === "right";
+  }
+
+  // 近端贴住手柄，远端向屏幕内翻开。透视距离随面板深度变化。
+  function panelTransform(scale, shift, tilt = 0) {
+    const vertical = isVertical();
+    const depth = vertical ? items.offsetWidth : items.offsetHeight;
+    const side = root.dataset.side;
+    const direction = side === "top" || side === "left" ? -1 : 1;
+    const translate = vertical ? "translateX" : "translateY";
+    const rotate = vertical ? "rotateY" : "rotateX";
+    const angle = tilt * direction * (vertical ? 1 : -1);
+    return `${translate}(${shift * direction}px) perspective(${Math.max(1, depth)}px) ${rotate}(${angle}deg) scale(${scale})`;
+  }
+
+  function foldedTransform() {
+    return panelTransform(closedScale, 3, 19);
+  }
+
+  // 从平行于贴边条的轴读取缩放，避开透视倾角对另一轴的影响。
+  function foldedFraction(frame) {
+    if (frame.transform === "none") return 0;
+    const matrix = new window.DOMMatrixReadOnly(frame.transform);
+    const scale = isVertical() ? matrix.d : matrix.a;
+    return Math.min(
+      1,
+      Math.max(1 - frame.opacity, (1 - scale) / (1 - closedScale)),
+    );
+  }
+
   function expand(from, distance) {
-    const length = ["left", "right"].includes(root.dataset.side)
-      ? items.offsetHeight
-      : items.offsetWidth;
-    // 从边缘短距离展开，回弹限制在窗口留白内。折返越早，回弹幅度越小。
-    const peak = 1 + Math.min(0.012, 4 / Math.max(1, length)) * distance;
+    const width = items.offsetWidth;
+    const height = items.offsetHeight;
+    // #dock-items 四周各留 4px。回弹时把增量平分到两边，再留一像素防止取整裁切。
+    const extra = Math.min(0.03, 7 / Math.max(1, width, height)) * distance;
+    const shift = (extra * (isVertical() ? width : height)) / 2;
     move(
       [
         {
           ...from,
           offset: 0,
-          easing: "cubic-bezier(.18,.65,.27,1)",
+          easing: "cubic-bezier(.28,.30,.46,1)",
         },
-        { opacity: 1, offset: 0.26 },
+        { opacity: 1, offset: 0.18 },
         {
-          transform: `scale(${peak})`,
-          offset: 0.64,
-          easing: "cubic-bezier(.22,.68,.35,1)",
+          transform: panelTransform(1 + extra, shift),
+          offset: 0.6,
+          easing: "cubic-bezier(.32,0,.36,1)",
         },
         openFrame,
       ],
-      { duration: 70 + 70 * Math.sqrt(distance), fill: "backwards" },
+      { duration: 105 + 290 * Math.sqrt(distance), fill: "backwards" },
     );
   }
 
@@ -526,7 +554,7 @@ function createDock({
       list.scrollTop = 0;
       delete root.dataset.parked;
       // 第一帧就显示图标和面板，只有收起时才完全淡出。
-      expand({ ...closedFrame, opacity: 1 }, 1);
+      expand({ transform: foldedTransform(), opacity: 1 }, 1);
     },
     async exit(duration) {
       if (exiting || root.dataset.parked === "true") return false;
@@ -534,10 +562,15 @@ function createDock({
       finishDrag();
       // 先采样再取消旧动画，即使刚弹出未走完就立即移开鼠标，也直接从当前帧丝滑折返收起。
       const from = currentFrame();
-      move([{ ...from, easing: "cubic-bezier(.22,.68,.36,1)" }, closedFrame], {
-        duration,
-        fill: "both",
-      });
+      // 收束时保留图标和轮廓，直到靠近贴边条才淡出。
+      move(
+        [
+          { ...from, easing: "cubic-bezier(.28,.32,.58,.88)" },
+          { opacity: from.opacity, offset: 0.68 },
+          { transform: foldedTransform(), opacity: 0 },
+        ],
+        { duration: duration * (1 - 0.6 * foldedFraction(from)), fill: "both" },
+      );
       const animation = transition;
       if (!animation) return true;
       return animation.finished.then(
@@ -549,15 +582,7 @@ function createDock({
       if (!exiting) return;
       exiting = false;
       const from = currentFrame();
-      const scale =
-        from.transform === "none"
-          ? 1
-          : new window.DOMMatrixReadOnly(from.transform).a;
-      const distance = Math.min(
-        1,
-        Math.max(1 - from.opacity, (1 - scale) / (1 - closedScale)),
-      );
-      expand(from, distance);
+      expand(from, foldedFraction(from));
     },
     park() {
       transition?.cancel();

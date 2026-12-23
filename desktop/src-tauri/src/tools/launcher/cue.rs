@@ -1,13 +1,10 @@
 //! 贴边工具栏的原生手柄。绘制和命中共用轮廓，圆角与透明留白不拦截鼠标。
 
 use super::edge::{Preference, Side};
-use std::time::Duration;
 use tauri::{PhysicalPosition, PhysicalSize};
 
 const THICKNESS: f64 = 5.0;
-const HANDLE: f32 = 40.0;
 const GRIP: f64 = 24.0;
-pub(super) const CUE_DURATION: Duration = Duration::from_millis(96);
 
 pub(super) fn parse_color(value: &str) -> Option<(u32, u32, u32)> {
     let hex = value.strip_prefix('#')?;
@@ -27,8 +24,6 @@ pub(super) struct CueSpec {
     dark: bool,
     color: Option<(u32, u32, u32)>,
     opacity: u8,
-    compact_for: Duration,
-    handle_offset: i32,
     is_pressed: bool,
 }
 
@@ -48,7 +43,7 @@ impl CueSpec {
         self.side.along(x - self.position.x, y - self.position.y)
     }
 
-    // 仅用来保持已展开的面板，穿过手柄旁的透明留白时不应触发收起。
+    // 保留面板时计入圆角边界，实际唤出和点击还需命中可见像素。
     pub fn contains(self, (x, y): (i32, i32)) -> bool {
         x >= self.position.x
             && x < self.position.x + self.size.width as i32
@@ -65,48 +60,18 @@ impl CueSpec {
         {
             return None;
         }
-        Some(self.section(point))
-    }
-
-    // 紧凑面板可能靠近贴边条的一端，收短时对齐实际面板中心。
-    pub fn aligned_to(mut self, panel: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>) -> Self {
-        if let Some((position, size)) = panel {
-            self.handle_offset = self.offset((position.x, position.y))
-                + self.side.along(size.width, size.height) as i32 / 2
-                - self.length() / 2;
-        }
-        self
-    }
-
-    pub fn with_view(mut self, compact_for: Duration, point: (i32, i32), is_pressed: bool) -> Self {
-        // 鼠标还在贴边条上时整条都要可拖动，只有移入面板后才收成单个短柄。
-        self.compact_for = if is_pressed || self.contains(point) {
-            Duration::ZERO
-        } else {
-            compact_for.min(CUE_DURATION)
-        };
-        self.is_pressed = is_pressed;
-        self
-    }
-
-    // 从上一帧按实际用时双向推进，移出面板就开始恢复，不等待窗口退场。
-    pub fn advance(self, elapsed: Duration, is_over_panel: bool) -> Duration {
-        if is_over_panel {
-            self.compact_for.saturating_add(elapsed).min(CUE_DURATION)
-        } else {
-            self.compact_for.saturating_sub(elapsed)
-        }
-    }
-
-    fn section(self, point: (i32, i32)) -> Part {
         let along = self.offset(point);
-        if along < self.grip as i32 {
+        Some(if along < self.grip as i32 {
             Part::Start
         } else if along >= self.length() - self.grip as i32 {
             Part::End
         } else {
             Part::Move
-        }
+        })
+    }
+
+    pub fn with_pressed(self, is_pressed: bool) -> Self {
+        Self { is_pressed, ..self }
     }
 }
 
@@ -144,8 +109,6 @@ pub(super) fn spec_for(
         dark,
         color: preference.cue_color.as_deref().and_then(parse_color),
         opacity: preference.opacity,
-        compact_for: Duration::ZERO,
-        handle_offset: 0,
         is_pressed: false,
     }
 }
@@ -153,30 +116,13 @@ pub(super) fn spec_for(
 impl CueSpec {
     // 预乘 BGRA，透明像素保持全零，让底下的窗口接收点击。
     fn pixel(self, x: u32, y: u32) -> u32 {
-        let thickness = self.side.along(self.size.height, self.size.width);
-        let depth = match self.side {
-            Side::Left => x,
-            Side::Right => thickness - 1 - x,
-            Side::Top => y,
-            Side::Bottom => thickness - 1 - y,
-        } as f32
-            + 0.5;
-        let scale = self.grip.max(1) as f32 / GRIP as f32;
+        // 面板的开合不参与手柄布局。按下只增强颜色，胶囊轮廓始终不变。
         let half = self.length() as f32 * 0.5;
-        let along = self.side.along(x, y) as f32 + 0.5 - half;
-        // 沿屏幕外侧对齐半圆端点的细线，以物理像素做一次抗锯齿。
-        let stroke = |offset: f32, span: f32, width: f32| {
-            let radius = width.min(span) * 0.5;
-            let dx = (offset.abs() - span * 0.5 + radius).max(0.0);
-            (radius + 0.5 - (depth - radius).hypot(dx)).clamp(0.0, 1.0)
-        };
-        // 长度、厚度和中心共用同一段插值，切换方向或折返时都只有一条连续轮廓。
-        let progress = self.compact_for.div_duration_f32(CUE_DURATION);
-        let t = progress * progress * (3.0 - 2.0 * progress);
-        let length = half * 2.0;
-        let span = length - (length - (HANDLE * scale).min(length)) * t;
-        let width = thickness as f32 + (4.0 * scale - thickness as f32) * t;
-        let coverage = stroke(along - self.handle_offset as f32 * t, span, width);
+        let radius = (self.side.along(self.size.height, self.size.width) as f32 * 0.5).min(half);
+        let across = self.side.along(y, x) as f32 + 0.5 - radius;
+        let along = (self.side.along(x, y) as f32 + 0.5 - half).abs();
+        let tip = (along - half + radius).max(0.0);
+        let coverage = (radius + 0.5 - across.hypot(tip)).clamp(0.0, 1.0);
         let alpha = coverage
             * if self.is_pressed {
                 222.0
@@ -582,63 +528,52 @@ mod tests {
         assert_eq!(cue.part((-333, -100)), Some(Part::Move));
         assert_eq!(cue.part((-333, -92)), None);
         assert_eq!(cue.part((-333, -93)), Some(Part::Move));
-        let open = cue.with_view(CUE_DURATION, (0, 0), false);
-        assert_eq!(open.part((-333, -100)), None);
-        assert!(
-            open.contains((-333, -100)),
-            "留白不接收点击，但经过时面板保持展开"
-        );
     }
 
     #[test]
-    fn only_visible_pixels_are_interactive_throughout_expansion() {
+    fn pressing_keeps_the_full_custom_length_thickness_and_visible_hit_area() {
         for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
             for scale in [1.0, 1.25, 1.5, 2.0] {
-                let mut cue = spec_for(
+                let idle = spec_for(
                     PhysicalPosition::new(-1200, -90),
                     PhysicalSize::new(1200, 800),
                     scale,
                     &Preference {
                         side,
+                        length: 351.0,
                         ..Preference::default()
                     },
                     true,
                 );
-                let idle = cue;
-                for step in 0..=4 {
-                    cue = idle.with_view(
-                        CUE_DURATION * step / 4,
-                        (idle.position.x - 1, idle.position.y - 1),
-                        false,
-                    );
+                let thickness = (THICKNESS * scale).round() as usize;
+                for cue in [idle, idle.with_pressed(true)] {
+                    assert_eq!(cue.length(), (351.0 * scale).round() as i32);
                     let pixels = render_pixels(cue);
                     let mut visible_along = vec![false; cue.length() as usize];
+                    let mut visible_across = vec![false; thickness];
                     for (i, &pixel) in pixels.iter().enumerate() {
-                        let x = cue.position.x + (i as u32 % cue.size.width) as i32;
-                        let y = cue.position.y + (i as u32 / cue.size.width) as i32;
+                        let dx = i as u32 % cue.size.width;
+                        let dy = i as u32 / cue.size.width;
+                        let x = cue.position.x + dx as i32;
+                        let y = cue.position.y + dy as i32;
                         let visible = pixel >> 24 > 0;
                         visible_along[cue.offset((x, y)) as usize] |= visible;
+                        visible_across[side.along(dy, dx) as usize] |= visible;
                         assert_eq!(visible, cue.part((x, y)).is_some());
-                        assert!(cue.contains((x, y)), "原手柄范围内经过透明像素不应误收起");
+                        assert_eq!(cue.part((x, y)), idle.part((x, y)));
                         if !visible {
                             assert_eq!(pixel, 0);
                         }
                     }
-                    // 沿当前贴边方向投影，整个动画中始终只能有一段连续色条。
-                    assert_eq!(
-                        visible_along
-                            .split(|visible| !visible)
-                            .filter(|run| !run.is_empty())
-                            .count(),
-                        1
-                    );
+                    assert!(visible_along.into_iter().all(|visible| visible));
+                    assert!(visible_across.into_iter().all(|visible| visible));
                 }
             }
         }
     }
 
     #[test]
-    fn open_dock_shows_one_grip_and_restores_the_entire_strip_on_hover() {
+    fn pressing_highlights_the_strip_and_both_resize_handles() {
         let idle = spec_for(
             PhysicalPosition::new(0, 0),
             PhysicalSize::new(320, 800),
@@ -649,26 +584,12 @@ mod tests {
             },
             true,
         );
-        let open = idle.with_view(CUE_DURATION, (160, 50), false);
-        let start = idle.with_view(CUE_DURATION, (12, 0), false);
-        let end = idle.with_view(CUE_DURATION, (308, 0), false);
-        let pressed = idle.with_view(CUE_DURATION, (160, 0), true);
-        assert_eq!(open.part((12, 0)), None);
-        assert_eq!(open.part((308, 0)), None);
-        assert_eq!(start.part((12, 0)), Some(Part::Start));
-        assert_eq!(end.part((308, 0)), Some(Part::End));
-        for x in 0..320 {
-            assert_eq!(open.part((x, 1)).is_some(), (140..180).contains(&x));
-            assert_eq!(start.part((x, 1)), idle.part((x, 1)));
-            assert_eq!(end.part((x, 1)), idle.part((x, 1)));
-            assert_eq!(pressed.part((x, 1)), idle.part((x, 1)));
-            assert!(open.contains((x, 1)));
+        let pressed = idle.with_pressed(true);
+        for (x, part) in [(12, Part::Start), (160, Part::Move), (308, Part::End)] {
+            assert_eq!(pressed.part((x, 0)), Some(part));
+            assert!(pressed.pixel(x as u32, 1) >> 24 > idle.pixel(x as u32, 1) >> 24);
         }
-        for y in 0..5 {
-            assert_eq!(open.part((160, y)).is_some(), y < 4);
-        }
-        assert_eq!(open.part((160, 0)), Some(Part::Move));
-        assert!(pressed.pixel(100, 1) >> 24 > idle.pixel(100, 1) >> 24);
+        assert_eq!(pressed.with_pressed(false), idle);
     }
 
     #[test]
@@ -689,16 +610,9 @@ mod tests {
             };
             let auto = cue(None);
             let custom = cue(Some("#ff0080".into()));
-            for (compact_for, point, is_pressed) in [
-                (Duration::ZERO, (100, 0), false),
-                (CUE_DURATION, (160, 50), false),
-                (CUE_DURATION, (160, 0), false),
-                (CUE_DURATION, (12, 0), false),
-                (CUE_DURATION, (308, 0), false),
-                (Duration::ZERO, (100, 0), true),
-            ] {
-                let base = auto.with_view(compact_for, point, is_pressed);
-                let tinted = custom.with_view(compact_for, point, is_pressed);
+            for is_pressed in [false, true] {
+                let base = auto.with_pressed(is_pressed);
+                let tinted = custom.with_pressed(is_pressed);
                 for y in 0..base.size.height {
                     for x in 0..base.size.width {
                         let alpha = base.pixel(x, y) >> 24;

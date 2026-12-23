@@ -302,7 +302,9 @@ test("预热时不展示底板，唤出直接复用已排好的图标", async ({
 });
 
 for (const side of ["left", "right", "top", "bottom"] as const) {
-  test(`贴边栏从 ${side} 展开后轻微回弹，不裁切两端图标`, async ({ page }) => {
+  test(`贴边栏从 ${side} 中点展开、轻微回弹并原路收束，全程不裁切`, async ({
+    page,
+  }) => {
     await page.addInitScript(() => {
       const animate = Reflect.get<typeof Element.prototype, "animate">(
         Element.prototype,
@@ -320,58 +322,114 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
       .poll(() => items.evaluate((element) => element.getAnimations().length))
       .toBe(1);
 
-    const vertical = side === "left" || side === "right";
-    const { start, peak, rest, viewport, duration } = await items.evaluate(
-      (element, vertical) => {
+    const { enter, exit } = await items.evaluate((element, side) => {
+      const vertical = side === "left" || side === "right";
+      const icons = element.querySelectorAll("#dock-scroll .item-mark");
+      // 固定动画时钟，直接测透视投影后的轮廓和首屏两端图标。
+      const sample = () => {
+        const rect = element.getBoundingClientRect();
+        const first = icons[0]!.getBoundingClientRect();
+        const last = icons[11]!.getBoundingClientRect();
+        const edge = {
+          left: rect.left,
+          right: innerWidth - rect.right,
+          top: rect.top,
+          bottom: innerHeight - rect.bottom,
+        }[side];
+        const center = vertical
+          ? (rect.top + rect.bottom - innerHeight) / 2
+          : (rect.left + rect.right - innerWidth) / 2;
+        return {
+          edge,
+          center,
+          length: vertical ? rect.height : rect.width,
+          depth: vertical ? rect.width : rect.height,
+          margin: Math.min(
+            ...[rect, first, last].flatMap((box) => [
+              box.left,
+              box.top,
+              innerWidth - box.right,
+              innerHeight - box.bottom,
+            ]),
+          ),
+          opacity: Number(getComputedStyle(element).opacity),
+        };
+      };
+      const sweep = () => {
         const animation = element.getAnimations()[0]!;
         const duration = animation.effect?.getComputedTiming().activeDuration;
         if (typeof duration !== "number")
-          throw new Error("入场动画缺少毫秒时长");
-        const sample = (fraction: number) => {
-          animation.currentTime = duration * fraction;
-          const rect = element.getBoundingClientRect();
-          const icons = element.querySelectorAll("#dock-scroll .item-mark");
-          const first = icons[0]!.getBoundingClientRect();
-          const last = icons[11]!.getBoundingClientRect();
-          return {
-            center: vertical
-              ? rect.x + rect.width / 2
-              : rect.y + rect.height / 2,
-            length: vertical ? rect.height : rect.width,
-            from: vertical ? rect.top : rect.left,
-            to: vertical ? rect.bottom : rect.right,
-            firstIcon: vertical ? first.top : first.left,
-            lastIcon: vertical ? last.bottom : last.right,
-            opacity: Number(getComputedStyle(element).opacity),
-          };
-        };
-        return {
-          duration,
-          start: sample(0),
-          peak: sample(0.64),
-          rest: sample(1),
-          viewport: vertical ? innerHeight : innerWidth,
-        };
-      },
-      vertical,
-    );
-    const direction = side === "left" || side === "top" ? -1 : 1;
-    expect((start.center - rest.center) * direction).toBeGreaterThan(0);
-    expect(start.length / rest.length).toBeCloseTo(0.965, 3);
+          throw new Error("贴边栏动画缺少毫秒时长");
+        const frames = Array.from({ length: 21 }, (_, index) => {
+          animation.currentTime = (duration * index) / 20;
+          return sample();
+        });
+        return { duration, frames };
+      };
+      const enter = sweep();
+      const motion = Reflect.get(window, "__launcherEdgeMotion") as (
+        visible: boolean,
+        sequence: number,
+        duration: number,
+      ) => void;
+      motion(false, 1, 180);
+      return { enter, exit: sweep() };
+    }, side);
+    const start = enter.frames[0]!;
+    const rest = enter.frames.at(-1)!;
+    const closed = exit.frames.at(-1)!;
+    for (const frame of [start, closed]) {
+      expect(frame.edge).toBeLessThanOrEqual(4);
+      expect(Math.abs(frame.center)).toBeLessThan(1);
+      for (const dimension of ["length", "depth"] as const) {
+        const scale = frame[dimension] / rest[dimension];
+        expect(scale).toBeGreaterThan(0.15);
+        expect(scale).toBeLessThan(0.3);
+      }
+    }
+    const frames = [...enter.frames, ...exit.frames];
+    expect(
+      Math.min(...frames.map((frame) => frame.margin)),
+    ).toBeGreaterThanOrEqual(0);
+    expect(enter.duration).toBeGreaterThanOrEqual(300);
+    expect(enter.duration).toBeLessThanOrEqual(450);
     expect(start.opacity).toBe(1);
-    expect(duration).toBeLessThanOrEqual(150);
-    expect(peak.length).toBeGreaterThan(rest.length);
-    // 面板留出回弹空间，圆角和边框也应完整可见。
-    expect(peak.length - rest.length).toBeLessThanOrEqual(4.01);
-    expect(peak.from).toBeGreaterThanOrEqual(0);
-    expect(peak.to).toBeLessThanOrEqual(viewport);
-    expect(peak.firstIcon).toBeGreaterThanOrEqual(0);
-    expect(peak.lastIcon).toBeLessThanOrEqual(viewport);
-    expect(rest.from).toBeGreaterThanOrEqual(0);
-    expect(rest.to).toBeLessThanOrEqual(viewport);
     expect(rest.opacity).toBe(1);
+    // 先展开，再轻微越过静止尺寸并回落。退出时先收束，最后才淡出。
+    const scales = enter.frames.map((frame) => frame.length / rest.length);
+    const peak = Math.max(...scales);
+    expect(scales[4]!).toBeGreaterThan(0.45);
+    expect(scales[4]!).toBeLessThan(0.9);
+    expect(peak).toBeGreaterThan(1.005);
+    expect(peak).toBeLessThanOrEqual(1.04);
+    expect(scales.indexOf(peak) / 20).toBeCloseTo(0.6, 1);
+    expect(exit.duration).toBeLessThan(enter.duration);
+    const midway = exit.frames[10]!;
+    expect(midway.length).toBeLessThan(rest.length * 0.8);
+    expect(midway.length).toBeGreaterThan(closed.length);
+    expect(midway.opacity).toBe(1);
+    expect(closed.opacity).toBe(0);
   });
 }
+
+test("减少动态效果时直接展示工具箱并立即回报收起", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openLauncher(page, "edge");
+  const items = page.locator("#dock-items");
+  await expect(items).toHaveCSS("opacity", "1");
+  await expect(items).toHaveCSS("transform", "none");
+  const animations = await items.evaluate((element) => {
+    const motion = Reflect.get(window, "__launcherEdgeMotion") as (
+      visible: boolean,
+      sequence: number,
+      duration: number,
+    ) => void;
+    motion(false, 7, 180);
+    return element.getAnimations().length;
+  });
+  expect(animations).toBe(0);
+  await expect(page.locator("html")).toHaveAttribute("data-finished-exit", "7");
+});
 
 test("贴边栏连续折返沿用当前画面，只回报完整退出", async ({ page }) => {
   await openLauncher(page, "edge");
@@ -387,9 +445,14 @@ test("贴边栏连续折返沿用当前画面，只回报完整退出", async ({
       duration?: number,
     ) => void;
     const sample = () => {
-      const { opacity, transform } = getComputedStyle(element);
-      const matrix = new DOMMatrixReadOnly(transform);
-      return { opacity: Number(opacity), scale: matrix.a, position: matrix.e };
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return {
+        x,
+        y,
+        width,
+        height,
+        opacity: Number(getComputedStyle(element).opacity),
+      };
     };
     const seek = (fraction: number) => {
       const animation = element.getAnimations()[0];
@@ -402,7 +465,7 @@ test("贴边栏连续折返沿用当前画面，只回报完整退出", async ({
     };
     return [0.1, 0.48, 0.9].map((fraction, index) => {
       const beforeExit = sample();
-      motion(false, index + 1, 190);
+      motion(false, index + 1, 180);
       seek(0);
       const atExit = sample();
       seek(fraction);
@@ -410,28 +473,28 @@ test("贴边栏连续折返沿用当前画面，只回报完整退出", async ({
       motion(true);
       seek(0);
       const atResume = sample();
-      seek(0.64);
+      seek(0.6);
       const peak = sample();
       seek(0.12);
       return { beforeExit, atExit, beforeResume, atResume, peak };
     });
   });
   for (const sample of samples) {
-    for (const property of ["opacity", "scale", "position"] as const) {
+    for (const property of ["x", "y", "width", "height", "opacity"] as const) {
       expect(sample.atExit[property]).toBeCloseTo(
         sample.beforeExit[property],
-        5,
+        2,
       );
       expect(sample.atResume[property]).toBeCloseTo(
         sample.beforeResume[property],
-        5,
+        2,
       );
     }
-    expect(sample.beforeResume.scale).toBeLessThan(sample.atExit.scale);
-    expect(sample.peak.scale).toBeGreaterThan(1);
+    expect(sample.beforeResume.width).toBeLessThan(sample.atExit.width);
+    expect(sample.peak.width).toBeGreaterThan(samples[0]!.beforeExit.width);
   }
   expect(samples[2]!.beforeResume.opacity).toBeLessThan(1);
-  expect(samples[2]!.peak.scale).toBeGreaterThan(samples[0]!.peak.scale);
+  expect(samples[2]!.peak.width).toBeGreaterThan(samples[0]!.peak.width);
   await items.evaluate((element) => element.getAnimations()[0]?.finish());
   await expect(items).toHaveCSS("opacity", "1");
   await expect(page.locator("html")).not.toHaveAttribute("data-finished-exit");
@@ -442,14 +505,10 @@ test("贴边栏连续折返沿用当前画面，只回报完整退出", async ({
       sequence: number,
       duration: number,
     ) => void;
-    motion(false, 4, 190);
+    motion(false, 4, 180);
   });
   await expect(page.locator("html")).toHaveAttribute("data-finished-exit", "4");
   await expect(items).toHaveCSS("opacity", "0");
-  const closedScale = await items.evaluate(
-    (element) => new DOMMatrixReadOnly(getComputedStyle(element).transform).a,
-  );
-  expect(closedScale).toBeCloseTo(0.965, 3);
 });
 
 test("刚唤出尚未走完入场动画时鼠标立刻移开，直接从半途帧丝滑收起且无停顿", async ({
@@ -477,32 +536,24 @@ test("刚唤出尚未走完入场动画时鼠标立刻移开，直接从半途�
       .activeDuration as number;
     enterAnim.pause();
     enterAnim.currentTime = enterDur * 0.35;
-    const midEnterScale = new DOMMatrixReadOnly(
-      getComputedStyle(element).transform,
-    ).a;
+    const midEnter = element.getBoundingClientRect().width;
 
     motion(false, 9, 180);
     const exitAnim = element.getAnimations()[0]!;
     exitAnim.pause();
     exitAnim.currentTime = 0;
-    const exitStartScale = new DOMMatrixReadOnly(
-      getComputedStyle(element).transform,
-    ).a;
-    // 验证前 15% 帧即明显启动收缩，无前段静止停滞。
-    exitAnim.currentTime = 180 * 0.15;
-    const earlyRetractScale = new DOMMatrixReadOnly(
-      getComputedStyle(element).transform,
-    ).a;
+    const exitStart = element.getBoundingClientRect().width;
+    // 用实际进度检查前 15% 内即开始收束，避免等入场结束后才切换方向。
+    const exitDur = exitAnim.effect!.getComputedTiming()
+      .activeDuration as number;
+    exitAnim.currentTime = exitDur * 0.15;
+    const earlyRetract = element.getBoundingClientRect().width;
     exitAnim.play();
-    return { midEnterScale, exitStartScale, earlyRetractScale };
+    return { midEnter, exitStart, earlyRetract };
   });
 
-  expect(transition.exitStartScale).toBeCloseTo(transition.midEnterScale, 4);
-  const travel = transition.exitStartScale - 0.965;
-  expect(travel).toBeGreaterThan(0);
-  expect(
-    transition.exitStartScale - transition.earlyRetractScale,
-  ).toBeGreaterThan(travel * 0.25);
+  expect(transition.exitStart).toBeCloseTo(transition.midEnter, 2);
+  expect(transition.earlyRetract).toBeLessThan(transition.exitStart * 0.95);
   await expect(page.locator("html")).toHaveAttribute("data-finished-exit", "9");
 });
 
