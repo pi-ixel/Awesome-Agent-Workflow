@@ -62,7 +62,7 @@ Windows 桌面程序编译 Rust 库和 `desktop.exe`。打包时同时准备前�
 
 原生单测缓存只复用编译出的测试程序，Rust 源码、编译时嵌入资源、工具链、工作流和更新配置均计入缓存键。修改普通前端页面和测试无需重新编译 Rust。新增 `include_str!` 或 `include_bytes!` 引用外部文件时，在 `Fingerprint native test build` 中同步添加对应路径，架构测试会检查遗漏。每次都执行六组测试，Git 操作和 CodeAgent SDK 各自独立，组内串行，最后一组覆盖前五组之外的所有用例，沿用原有的 terminal_pty 排除条件。工作流服务和 ops-sidecar 的实际打包资源由 Windows 打包作业检查。
 
-正式发布和手动打包默认使用 `local-size`，依赖默认采用体积优先优化、crate 内部 LTO 和 16 个代码生成单元。Desktop 主包在各 release 配置下单独使用 `opt-level = "z"` 和 32 个代码生成单元，应用与安装界面共用同一处前端资源生成代码。在同一提交手动运行 **Desktop Windows** 可对照其他配置。`standard` 使用原来的 Cargo release 配置，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，`thin-size` 再启用体积优先优化。配置档只影响桌面程序。`release_cache` 默认 `warm`，`cold` 跳过正式打包的 Rust 与独立程序缓存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数，手动运行还提供 Cargo 计时报告。手动构建会执行安装包校验并交付未签名候选产物。
+正式发布和手动打包默认使用 `local-size`，依赖默认采用体积优先优化、crate 内部 LTO 和 16 个代码生成单元。Desktop 主包在各 release 配置下单独使用 `opt-level = "z"` 和 4 个代码生成单元，应用与安装界面共用同一处前端资源生成代码。在同一提交手动运行 **Desktop Windows** 可对照其他配置。`standard` 使用原来的 Cargo release 配置，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，`thin-size` 再启用体积优先优化。配置档只影响桌面程序。`release_cache` 默认 `warm`，`cold` 跳过正式打包的 Rust 与独立程序缓存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数，手动运行还提供 Cargo 计时报告。手动构建会执行安装包校验并交付未签名候选产物。
 
 CI 取消过期分支构建，标签发布不自动取消。正式下载包含内置语音的完整安装包、SHA256 校验文件、发布说明和签名更新清单。
 
