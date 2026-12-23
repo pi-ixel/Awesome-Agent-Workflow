@@ -226,7 +226,12 @@ const workbench = {
 performance.mark("usage-fixture-mount");
 if (params.has("protocol")) void initializeUsage();
 
-function renderAttachmentFixture() {
+export function AttachmentFixture() {
+  const [names, setNames] = useState(
+    params.get("image-attachments") === "multiple"
+      ? ["screenshot.png", "detail.png"]
+      : ["screenshot.png"],
+  );
   const canvas = document.createElement("canvas");
   canvas.width = 1200;
   canvas.height = 900;
@@ -258,8 +263,8 @@ function renderAttachmentFixture() {
   }
   return (
     <ImageAttachments
-      images={[{ name: "screenshot.png", block }]}
-      onRemove={() => {}}
+      images={names.map((name) => ({ name, block }))}
+      onRemove={(index) => setNames(names.filter((_, i) => i !== index))}
     />
   );
 }
@@ -273,7 +278,7 @@ createRoot(document.querySelector("#root")!).render(
     {DiagnosticsWindowFixture ? (
       <DiagnosticsWindowFixture />
     ) : params.has("image-attachments") ? (
-      renderAttachmentFixture()
+      <AttachmentFixture />
     ) : MarkdownPreview ? (
       <MarkdownAppearance.Provider
         value={{ theme: params.get("theme") === "dark" ? "dark" : "warm", uiFontSize: 14 }}

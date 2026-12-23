@@ -10,6 +10,7 @@ const radii = {
   control: "8px",
   popover: "12px",
   panel: "16px",
+  composer: "22px",
   pill: "9999px",
 };
 const roles = Object.keys(radii).join("|");
@@ -140,7 +141,7 @@ function findRadiusViolations(file: string, source: string) {
   return violations;
 }
 
-it("从共享主题声明五档圆角且没有重复定义", () => {
+it("从共享主题声明六档圆角且没有重复定义", () => {
   const tokens: [string, string][] = [];
   const theme = postcss.parse(readFileSync(join("src", themeFile), "utf8"));
   theme.walkDecls(/^--radius-/, (decl) => {

@@ -16,7 +16,8 @@ test("输入区的小狐狸跟随工具状态，保持双爪落点和输入布�
   const corner = (await pet.boundingBox())!;
   const card = (await composer.boundingBox())!;
   expect(corner.y + corner.height).toBeCloseTo(card.y + 2, 0);
-  expect(corner.x + corner.width).toBeCloseTo(card.x + card.width - 12, 0);
+  expect(corner.width).toBeCloseTo(56, 0);
+  expect(corner.x + corner.width).toBeCloseTo(card.x + card.width - 18, 0);
   await input.fill("保留草稿");
   await page.getByRole("button", { name: "执行工具" }).click();
   await expect(pet).toHaveAttribute("data-composer-pet", "working");
