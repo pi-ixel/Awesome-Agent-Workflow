@@ -127,7 +127,7 @@ test("定时任务编辑器实时切换外观时保留星期选择、焦点和�
   const tasks = await context.newPage();
   await tasks.setViewportSize({ width: 430, height: 850 });
   await tasks.goto("/tests/visual/sidebarTypographyFixture.html?task-editor");
-  const dialog = tasks.getByRole("dialog", { name: "编辑定时任务" });
+  const dialog = tasks.getByRole("dialog", { name: "编辑任务" });
   await expect(dialog).toHaveCSS("border-radius", "16px");
   const name = dialog.getByRole("textbox", { name: "任务名称" });
   const monday = dialog.getByRole("checkbox", { name: "星期一" });
@@ -168,7 +168,7 @@ test("定时任务编辑器实时切换外观时保留星期选择、焦点和�
   await expect(tuesday).toBeChecked();
   const advanced = dialog.getByRole("button", { name: "高级" });
   await advanced.press("Enter");
-  await expect(advanced).toHaveAttribute("aria-expanded", "false");
+  await expect(advanced).toHaveAttribute("aria-expanded", "true");
   await expect(advanced).toBeFocused();
   await expect(advanced).not.toHaveCSS("box-shadow", "none");
 

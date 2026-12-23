@@ -226,7 +226,7 @@ describe("App 主布局", () => {
     ).toBeInTheDocument();
   });
 
-  it("从窄栏创建定时任务，返回会话时保留原工作区节点", async () => {
+  it("从窄栏创建自动任务，返回会话时保留原工作区节点", async () => {
     const readOptions = vi.spyOn(services.project.sessions, "backgroundPromptOptions").mockResolvedValue({ models: [{ value: "model", label: "测试模型" }], efforts: [] });
     renderDesktopApp(services.workbench);
     useWorkspaceStore.setState({
@@ -234,12 +234,11 @@ describe("App 主布局", () => {
     });
     const original = await screen.findByText(/从左侧选择或新建一个项目目录/);
     const rail = within(screen.getByRole("navigation", { name: "工作台导航" }));
-    await userEvent.click(rail.getByRole("button", { name: "定时任务" }));
-    const list = screen.getByRole("region", { name: "定时任务列表" });
+    await userEvent.click(rail.getByRole("button", { name: "自动任务" }));
+    const list = screen.getByRole("region", { name: "自动任务列表" });
     await userEvent.click(within(list).getByRole("button", { name: "新建任务" }));
-    const dialog = within(screen.getByRole("dialog", { name: "新建定时任务" }));
-    await waitFor(() => expect(dialog.getByRole("button", { name: "创建" })).toBeEnabled());
-    expect(readOptions).toHaveBeenCalledWith("D:/dev/demo-project", services.agents.selectedId);
+    const dialog = within(screen.getByRole("dialog", { name: "新建任务" }));
+    await waitFor(() => expect(readOptions).toHaveBeenCalledWith("D:/dev/demo-project", services.agents.selectedId));
     expect(dialog.queryByRole("combobox", { name: "Agent" })).toBeNull();
     expect(dialog.queryByRole("combobox", { name: "时区" })).toBeNull();
     expect(dialog.queryByRole("button", { name: "读取模型和强度选项" })).toBeNull();
@@ -247,7 +246,8 @@ describe("App 主布局", () => {
     expect(dialog.getAllByRole("option")).toHaveLength(96);
     await userEvent.click(dialog.getByRole("option", { name: "09:15" }));
     await userEvent.type(dialog.getByRole("textbox", { name: "任务名称" }), "每日报告");
-    await userEvent.type(dialog.getByRole("textbox", { name: "任务描述" }), "整理项目进度");
+    await userEvent.type(dialog.getByRole("textbox", { name: "让 Agent 做什么" }), "整理项目进度");
+    await waitFor(() => expect(dialog.getByRole("button", { name: "创建" })).toBeEnabled());
     await userEvent.click(dialog.getByRole("button", { name: "创建" }));
     expect(await screen.findByRole("heading", { name: "每日报告" })).toBeVisible();
     expect(screen.getByText(/下次运行/)).toBeVisible();

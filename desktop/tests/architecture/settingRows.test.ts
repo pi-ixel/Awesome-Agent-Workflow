@@ -4,18 +4,14 @@ import { expect, it } from "vitest";
 
 it.each([
   {
-    file: "scheduledTasks/ui/TaskViews.tsx",
+    file: "scheduledTasks/ui/TriggerFields.tsx",
     density: "compact",
-    labels: [
-      "重复",
-      "时间",
-      "日期",
-      "星期",
-      "项目",
-      "运行结果通知",
-      "模型",
-      "强度",
-    ],
+    labels: ["重复", "时间", "日期", "星期"],
+  },
+  {
+    file: "scheduledTasks/ui/TaskEditor.tsx",
+    density: "compact",
+    labels: ["运行结果通知", "Agent 需要授权时", "模型", "强度"],
   },
   {
     file: "workbench/ui/settingsContributions.tsx",

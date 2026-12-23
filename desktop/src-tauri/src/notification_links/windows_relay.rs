@@ -16,17 +16,6 @@ pub(super) const DELIVERY_TIMEOUT: Duration = Duration::from_secs(5);
 /// 转交方等待确认的上限，须长于已有进程处理唤起的时间。
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
 
-fn root() -> io::Result<PathBuf> {
-    // 开发构建可以另用一个实例锁目录，好与另一份开发版同时运行（发布构建没有这个开关）。
-    #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("AAW_DEV_INSTANCE_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
-    std::env::var_os("LOCALAPPDATA")
-        .map(|path| PathBuf::from(path).join("com.aaw.desktop"))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA"))
-}
-
 fn lock_file(path: PathBuf) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
@@ -49,7 +38,7 @@ fn admit(root: &Path) -> io::Result<Option<File>> {
 }
 
 pub(super) fn prepare(route: Option<&str>) -> io::Result<Option<File>> {
-    prepare_in(&root()?, route)
+    prepare_in(&crate::instance_dir::instance_dir()?, route)
 }
 
 fn prepare_in(root: &Path, route: Option<&str>) -> io::Result<Option<File>> {
@@ -221,7 +210,7 @@ impl Drop for Registration {
 pub(super) fn listen(
     deliver: impl Fn(String) -> io::Result<()> + Send + 'static,
 ) -> io::Result<Registration> {
-    let root = root()?;
+    let root = crate::instance_dir::instance_dir()?;
     let directory = root.join("runtime/notification-instances");
     fs::create_dir_all(&directory)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;

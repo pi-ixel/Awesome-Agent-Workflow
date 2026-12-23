@@ -187,6 +187,13 @@ export interface ProjectWorkspace {
   registerProjectClose(participant: ProjectCloseParticipant): () => void;
 }
 
+export interface SessionOrigin {
+  readonly title: string;
+  /** 来处的名称，用在“返回…”里。 */
+  readonly source: string;
+  readonly back: () => void;
+}
+
 export interface ProjectSessions extends Pick<
   ProjectSessionIndexes,
   "catalog" | "activity"
@@ -229,19 +236,23 @@ export interface ProjectSessions extends Pick<
    * 归还时如果当前会话还在私有工作区，就回到借用前的项目会话，不切页面。
    */
   lendForeground(): () => void;
+  /** 返回 Agent 最后的回复。 */
   runBackgroundPrompt(
     request: BackgroundPrompt,
     observe: (
       session: SessionTarget & { sessionId: string },
       waiting: boolean,
     ) => Promise<void>,
-  ): Promise<void>;
+  ): Promise<string>;
   backgroundPromptOptions(
     workspacePath: string,
     agentId: string,
   ): Promise<BackgroundPromptOptions>;
   /** Sessions managed by another plugin stay outside project and recent catalogs. */
   excludeSessionsFromCatalog(sessions: readonly SessionTarget[]): void;
+  /** 登记不在列表里的会话是从哪来的：打开后用它的标题，并能回到来处。返回的函数撤销登记。 */
+  registerSessionOrigin?(find: (session: SessionTarget) => SessionOrigin | undefined): () => void;
+  sessionOrigin?(session: SessionTarget): SessionOrigin | undefined;
   /** 工具目录搬迁或改名时，将该目录下的历史会话归属整体重定向到新路径。 */
   relocateProjectSessions?(from: string, to: string): Promise<void>;
   showConversation(this: void, path: string): void;

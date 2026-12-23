@@ -42,6 +42,16 @@ describe("codex enhancement & CodexBridgeTransport", () => {
     );
   });
 
+  it("启动时给 Codex 运行的命令带上标记，aaw 据此拒绝循环触发", async () => {
+    const createRawTransport = vi.fn(() => Promise.resolve(null));
+    const launch = { command: ["codex", "app-server"], cwd: "D:/repo", extraEnv: {} };
+    await codexAgentAdapter.createTransport!(launch, { createRawTransport } as unknown as Parameters<NonNullable<typeof codexAgentAdapter.createTransport>>[1]);
+    expect(createRawTransport).toHaveBeenCalledWith({
+      ...launch,
+      command: ["codex", "app-server", "-c", "shell_environment_policy.set.AAW_AGENT=yes"],
+    });
+  });
+
   it("resolves Windows extensionless codex path and probes login status badges", async () => {
     const host = createMockHost({
       pathExists: resolving((p: string) => p === "C:/Tools/codex.exe"),
@@ -389,6 +399,43 @@ describe("codex enhancement & CodexBridgeTransport", () => {
     const errResp = receivedByClient.find((m) => m.id === 11);
     expect(errResp?.error).toBeDefined();
     expect(exitEvents).toEqual([{ code: 1, signal: null }]);
+  });
+
+  it("ends only the commands the interrupted turn left running", () => {
+    const pair = createTransportPair();
+    const bridge = new CodexBridgeTransport(pair.client);
+    const terminated: unknown[] = [];
+    const push = (message: object) => pair.peer.writeLine(JSON.stringify({ jsonrpc: "2.0", ...message }));
+    const send = (message: object) => bridge.writeLine(JSON.stringify({ jsonrpc: "2.0", ...message }));
+    const replies: Record<string, (params: Record<string, unknown>) => unknown> = {
+      "thread/start": () => ({ thread: { id: "thr" } }),
+      "turn/start": () => ({ turn: { id: "turn" } }),
+      "turn/interrupt": () => {
+        push({ method: "turn/completed", params: { threadId: "thr", turn: { id: "turn", status: "interrupted" } } });
+        return {};
+      },
+      "thread/backgroundTerminals/list": ({ cursor }) => cursor
+        ? { data: [{ itemId: "sleep", processId: "p-sleep" }], nextCursor: null }
+        : { data: [{ itemId: "dev-server", processId: "p-server" }, { itemId: "done", processId: "p-done" }], nextCursor: "2" },
+      "thread/backgroundTerminals/terminate": (params) => { terminated.push(params); return { terminated: true }; },
+    };
+    pair.peer.onLine((line) => {
+      const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: Record<string, unknown> };
+      const reply = replies[method];
+      if (reply) push({ id, result: reply(params) });
+    });
+    const item = (method: string, id: string) =>
+      push({ method, params: { threadId: "thr", item: { id, type: "commandExecution", command: id } } });
+
+    send({ id: 1, method: "session/new", params: { cwd: "D:/repo", mcpServers: [] } });
+    send({ id: 2, method: "session/prompt", params: { sessionId: "thr", prompt: [{ type: "text", text: "go" }] } });
+    push({ method: "turn/started", params: { threadId: "thr", turn: { id: "turn" } } });
+    item("item/started", "done");
+    item("item/completed", "done");
+    item("item/started", "sleep");
+    send({ method: "session/cancel", params: { sessionId: "thr" } });
+
+    expect(terminated).toEqual([{ threadId: "thr", processId: "p-sleep" }]);
   });
 
   it("multiplexes 3 concurrent sessions with isolated per-thread MCP overrides on one transport", () => {

@@ -1149,6 +1149,7 @@ it("keeps public models and shared utilities independent of plugin implementatio
     "marketplace",
     "mcp",
     "optimization",
+    "taskTriggers",
     "trace",
     "turnChanges",
     "voiceInput",

@@ -49,6 +49,8 @@ pub(super) fn configure_child(command: &mut Command, executable: &Path) {
     }
     // serve 使用 --config-dir，不能再继承父进程指定的其他目录。
     command.env_remove("CODEAGENT_CONFIG_DIR");
+    // 命令行 aaw 看到它就拒绝触发，避免 Agent 把自己循环启动起来。
+    command.env("AAW_AGENT", "1");
     let Some(mut root) = executable.parent() else {
         return;
     };

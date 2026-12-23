@@ -1,3 +1,4 @@
+import type { ApprovalMode } from "../types.ts";
 import type { McpServer } from "../../../contracts/agent/session.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
 /** 会话操作必须携带项目与 Agent 归属，同 ID 不足以确定目标。 */
@@ -113,6 +114,10 @@ export interface BackgroundPrompt {
   readonly text: string;
   readonly model?: string;
   readonly effort?: string;
+  /** 这次运行要授权时怎么办；不填跟随会话设置。 */
+  readonly approval?: ApprovalMode;
+  /** 中止时停下 Agent，并以给出的原因结束。 */
+  readonly signal?: AbortSignal;
 }
 
 export interface BackgroundPromptOptions {
