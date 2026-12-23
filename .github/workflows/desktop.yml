@@ -702,6 +702,9 @@ jobs:
               # Cargo 的编译进度写入 stderr，转成日志以免 Receive-Job 将其视为终止错误。
               python scripts/build-delta.py $file (Get-AawMakeNsis) 2>&1 | ForEach-Object { $_.ToString() }
               if ($LASTEXITCODE) { throw 'Delta build failed' }
+              # Exercise the finished executable while the full installer is compressing.
+              node scripts/test-update-command-ipc.mjs 2>&1 | ForEach-Object { $_.ToString() }
+              if ($LASTEXITCODE) { throw 'Release update IPC failed' }
             }
           }
           npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
@@ -741,10 +744,6 @@ jobs:
       - name: Test native installer running-process prompts
         if: env.CACHE_ONLY != 'true'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-installer-nsis-running.ps1
-
-      - name: Test release update command IPC without installing
-        if: env.CACHE_ONLY != 'true'
-        run: node scripts/test-update-command-ipc.mjs
 
       - name: Stage downloads and SHA256 checksums
         id: package
