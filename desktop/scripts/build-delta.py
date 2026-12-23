@@ -44,11 +44,14 @@ unpacked = sum(Path(name.replace("$$", "$")).stat().st_size for name in sources)
 source = re.sub(r'File /a "/oname=voice-input\\([^"]+)" "([^"]+)"', exclude, source)
 if set(files) != set(names):
     raise ValueError(f"语音资源集合不完整 {list(files)}")
-# 压缩参数由同一份 NSIS 模板中的 AAW_DELTA 分支控制。
-output = 'OutFile "${OUTFILE}"'
-if source.count(output) != 1 or "!ifdef AAW_DELTA" not in source:
-    raise ValueError("缺少增量安装包配置")
-source = source.replace(output, 'OutFile "delta.exe"')
+for old, new in [
+    ('SetCompressor /SOLID "lzma"', "SetCompressor lzma"),
+    ("SetCompressorDictSize 16", "SetCompressorDictSize 8"),
+    ('OutFile "${OUTFILE}"', 'OutFile "delta.exe"'),
+]:
+    if source.count(old) != 1:
+        raise ValueError(old)
+    source = source.replace(old, new)
 
 root = script.parent.resolve()
 manifest = root / "delta-assets.rs"

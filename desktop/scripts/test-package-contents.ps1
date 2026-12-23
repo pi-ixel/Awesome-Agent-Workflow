@@ -11,6 +11,11 @@ $ErrorActionPreference = 'Stop'
 $setup = Get-Item -LiteralPath $Installer
 if ($setup.Length -gt 512MB) { throw "Installer exceeds the updater limit." }
 
+# v0.1.127 full offline installer, measured in bytes.
+if (!$Delta -and $setup.Length -gt 191000016) {
+    throw "Full installer exceeds v0.1.127 size budget: $($setup.Length) > 191000016 bytes."
+}
+
 function Assert-CleanPaths([string]$Source, [string[]]$Paths) {
     $legacy = '(^|[/\\])(?:office(?:[-_.]|[/\\]|$)|pptist(?:[-_.]|[/\\]|$)|@(?:univerjs(?:-pro)?|fortune-sheet|docx-editor\.dev)(?:[/\\]|$)|(?:pdfjs-dist|pdf-lib|exceljs)(?:[/\\]|$)|node\.exe$)'
     foreach ($path in $Paths) {

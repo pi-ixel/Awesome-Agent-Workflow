@@ -9,18 +9,14 @@ ManifestDPIAware true
 ; https://github.com/tauri-apps/tauri/pull/10106
 ManifestDPIAwareness PerMonitorV2
 
-!ifdef AAW_DELTA
-  ; 增量包不含模型，单独压缩以控制下载体积。
-  SetCompressor lzma
-  SetCompressorDictSize 8
-!else if "{{compression}}" == "none"
+!if "{{compression}}" == "none"
   SetCompress off
-!else if "{{compression}}" == "zlib"
-  SetCompressor zlib
 !else
+  ; Set the compression algorithm. We default to LZMA.
   SetCompressor /SOLID "{{compression}}"
   !if "{{compression}}" == "lzma"
-    SetCompressorDictSize 64
+    ; 让固实压缩覆盖 Desktop 与本机 PPTX 编辑器的共同代码和资源。
+    SetCompressorDictSize 16
   !endif
 !endif
 

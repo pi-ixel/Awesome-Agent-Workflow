@@ -1,1 +1,1 @@
-{"bundle":{"windows":{"nsis":{"compression":"zlib"}},"resources":{"../voice-input/dist/":"voice-input/"}}}
+{"bundle":{"resources":{"../voice-input/dist/":"voice-input/"}}}

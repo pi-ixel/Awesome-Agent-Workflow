@@ -71,7 +71,8 @@ panic = "abort"
 strip = true
 
 [profile.release.package.desktop]
-opt-level = "s"
+opt-level = "z"
+codegen-units = 32
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }

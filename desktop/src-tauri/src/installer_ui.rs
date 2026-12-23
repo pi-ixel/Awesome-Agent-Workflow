@@ -323,7 +323,7 @@ pub fn run() {
         std::process::exit(1)
     };
     let update = std::env::args().any(|a| a == "--update");
-    let mut context = tauri::generate_context!();
+    let mut context = crate::app_context();
     let identifier = &context.config().identifier;
     let directory = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
