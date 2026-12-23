@@ -20,12 +20,12 @@ describe("connection request admission", () => {
         sent.push(1);
         return gate.promise;
       },
-      { foregroundPrompt: true },
+      { prompt: true },
     );
     expect(sent).toEqual([1]);
     const abort = new AbortController();
     const next = scheduler.request(async () => sent.push(2), {
-      foregroundPrompt: true,
+      prompt: true,
       signal: abort.signal,
     });
     expect(sent).toEqual([1]);
@@ -39,7 +39,7 @@ describe("connection request admission", () => {
         () => {
           throw new Error("发送失败");
         },
-        { foregroundPrompt: true },
+        { prompt: true },
       ),
     ).rejects.toThrow("发送失败");
     expect(scheduler.runningRequests).toBe(0);

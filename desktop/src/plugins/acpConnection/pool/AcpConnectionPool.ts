@@ -223,16 +223,16 @@ export class AcpConnectionPool implements AcpConnectionPoolPort {
     return this.connections.filter((connection) => connection.available).length;
   }
 
-  get hasQueuedRequests(): boolean {
-    return this.connections.some((connection) => connection.hasQueuedRequests);
-  }
-
   idleRequestRevisions(): readonly (number | undefined)[] {
     return this.connections.map((connection) => connection.idleRequestRevision);
   }
 
   canAdmit(background: boolean): boolean {
     return this.connections.some((connection) => connection.canAdmit(background));
+  }
+
+  canAdmitSoon(background: boolean): boolean {
+    return this.connections.some((connection) => connection.canAdmitSoon(background));
   }
 
   whenIdle(): Promise<unknown> {

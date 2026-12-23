@@ -1,8 +1,8 @@
 interface RequestOptions {
-  readonly foregroundPrompt?: boolean;
+  /** 一轮对话：时长没有上限；其余请求几秒内结束。 */
+  readonly prompt?: boolean;
   readonly background?: boolean;
   readonly signal?: AbortSignal;
-  readonly onQueued?: (background: boolean) => void;
 }
 
 function abortError(signal?: AbortSignal): Error {
@@ -14,6 +14,7 @@ function abortError(signal?: AbortSignal): Error {
 
 interface WaitingRequest {
   background: boolean;
+  readonly prompt: boolean;
   readonly signal?: AbortSignal;
   readonly run: () => Promise<unknown>;
   readonly resolve: (value: unknown) => void;
@@ -29,11 +30,9 @@ export class RequestScheduler {
   private running = 0;
   private revision = 0;
   private backgroundRunning = 0;
+  private promptsRunning = 0;
+  private backgroundPromptsRunning = 0;
   private closed: Error | undefined;
-
-  get hasQueuedRequests(): boolean {
-    return this.waiting.length > 0;
-  }
 
   get runningRequests(): number {
     return this.running;
@@ -51,6 +50,16 @@ export class RequestScheduler {
       this.waiting.length === 0 &&
       this.running < this.capacity &&
       (!background || this.backgroundRunning === 0)
+    );
+  }
+
+  /** 现在能接，或只需等加载、列表这类短请求结束；要等一轮对话结束时为 false。 */
+  canAdmitSoon(background: boolean): boolean {
+    return (
+      !this.closed &&
+      !this.waiting.some((entry) => entry.prompt) &&
+      this.promptsRunning < this.capacity &&
+      (!background || this.backgroundPromptsRunning === 0)
     );
   }
 
@@ -89,6 +98,7 @@ export class RequestScheduler {
     return new Promise<T>((resolve, reject) => {
       const entry: WaitingRequest = {
         background: options.background === true,
+        prompt: options.prompt === true,
         signal: options.signal,
         run: operation,
         resolve: (value) => resolve(value as T),
@@ -109,10 +119,9 @@ export class RequestScheduler {
       options.signal?.addEventListener("abort", abort, { once: true });
       // 前台消息无需排队时，在本次事件内写出。避免界面同步刷新占住下一次微任务。
       const immediate =
-        options.foregroundPrompt && !entry.background && this.canAdmit(false);
+        options.prompt && !entry.background && this.canAdmit(false);
       this.waiting.push(entry);
       this.drain(immediate ? entry : undefined);
-      if (this.waiting.includes(entry)) options.onQueued?.(entry.background);
     });
   }
 
@@ -148,6 +157,8 @@ export class RequestScheduler {
       entry.cleanup();
       this.running++;
       if (entry.background) this.backgroundRunning++;
+      if (entry.prompt) this.promptsRunning++;
+      if (entry.prompt && entry.background) this.backgroundPromptsRunning++;
       const run = async () => {
         if (entry !== immediate) await Promise.resolve();
         if (this.closed) throw this.closed;
@@ -178,6 +189,8 @@ export class RequestScheduler {
   ): void {
     this.running--;
     if (entry.background) this.backgroundRunning--;
+    if (entry.prompt) this.promptsRunning--;
+    if (entry.prompt && entry.background) this.backgroundPromptsRunning--;
     this.drain();
     this.notifyIdle();
     this.notifyReleased();

@@ -543,7 +543,7 @@ export function createResourceAnomalyMonitor(
                       {overview.processCount} 个
                     </span>
                     <span className="text-ui-caption text-ink-faint">
-                      {overview.agentCount} 个活跃会话
+                      {overview.agentCount} 个 Agent 连接
                     </span>
                   </div>
                 </div>
