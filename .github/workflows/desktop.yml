@@ -672,7 +672,8 @@ jobs:
                 try { [IO.File]::Open($file,'Open','Read','None').Dispose() } catch { continue }
                 break
               }
-              python scripts/build-delta.py $file (Get-AawMakeNsis)
+              # Cargo 的编译进度写入 stderr，转成日志以免 Receive-Job 将其视为终止错误。
+              python scripts/build-delta.py $file (Get-AawMakeNsis) 2>&1 | ForEach-Object { $_.ToString() }
               if ($LASTEXITCODE) { throw 'Delta build failed' }
             }
           }
