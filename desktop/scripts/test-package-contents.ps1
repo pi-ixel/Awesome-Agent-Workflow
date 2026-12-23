@@ -80,7 +80,7 @@ $builtSlidesHash = if ($SlidesBinary) {
         if ($archive.Length -gt 40MB) { throw "Delta exceeds 40 MiB" }
         if ($voiceFiles.Count -ne 2) { throw "Unexpected voice resources in delta" }
         if ($listing -contains 'Solid = +' -or $listing -notcontains 'Method = LZMA:23') { throw "Unexpected delta compression" }
-        if ($entries -notcontains '$PLUGINSDIR\verify-resources.ps1') { throw "Missing base verification" }
+        if ($entries -notcontains '$PLUGINSDIR\verify-resources.exe' -or $entries -contains '$PLUGINSDIR\verify-resources.ps1') { throw "Missing base verification" }
     } else {
         $required += "onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt"
     }

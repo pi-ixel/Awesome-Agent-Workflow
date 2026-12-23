@@ -61,7 +61,7 @@ class Release(unittest.TestCase):
             os.environ.get("AAW_MAKENSIS")
             or Path(os.environ["LOCALAPPDATA"]) / "tauri/NSIS-3.13/makensis.exe"
         )
-        dest = self.root / "app"
+        dest = self.root / "中文 app"
         dest.mkdir()
         (dest / "desktop.exe").write_bytes(b"old")
         lines = [
@@ -104,15 +104,34 @@ class Release(unittest.TestCase):
 
         def install():
             return subprocess.run(
-                [self.root / "delta.exe", "/UPDATE", f"/D={dest}"],
+                f'"{self.root / "delta.exe"}" /UPDATE /D={dest}',
                 timeout=20,
                 check=False,
             ).returncode
 
-        f.write_bytes(b"xxxx")
-        self.assertNotEqual(install(), 0)
-        self.assertEqual((dest / "desktop.exe").read_bytes(), b"old")
+        delta = (self.root / "delta.nsi").read_text(encoding="utf-8-sig")
+        self.assertIn("verify-resources.exe", delta)
+        self.assertNotIn("powershell.exe", delta.lower())
+        for asset in (dest / "voice-input").rglob("*"):
+            if asset.is_file():
+                with self.subTest(asset=asset.name):
+                    asset.write_bytes(b"xxxx")
+                    self.assertEqual(install(), 2)
+                    self.assertEqual((dest / "desktop.exe").read_bytes(), b"old")
+                    asset.write_bytes(b"data")
+        f.unlink()
+        self.assertEqual(install(), 2)
         f.write_bytes(b"data")
+        linked = dest / "voice-input/senseready"
+        original = self.root / "real"
+        linked.rename(original)
+        subprocess.run(["cmd", "/c", "mklink", "/J", linked, original], check=True)
+        try:
+            self.assertEqual(install(), 2)
+            self.assertEqual((dest / "desktop.exe").read_bytes(), b"old")
+        finally:
+            linked.rmdir()
+            original.rename(linked)
         self.assertEqual(install(), 0)
         self.assertEqual(
             (dest / "desktop.exe").read_bytes(), (self.root / "notes.md").read_bytes()
@@ -121,21 +140,32 @@ class Release(unittest.TestCase):
         saved.hardlink_to(f)
         replacement = self.root / "new.dll"
         replacement.write_bytes(b"new")
-        full_lines = lines[: lines.index("  !ifndef AAW_DELTA" + guard) + 1]
-        full_lines += [
-            'CreateDirectory "$INSTDIR\\voice-input\\senseready"',
-            'SetOutPath "$R8"',
-        ]
-        full_lines += [
-            line.replace(str(f) + '"', str(replacement) + '"')
-            if line.endswith(str(f) + '"')
-            else line
-            for line in lines
-            if line.startswith("File /a")
-        ]
+        # 直接渲染正式模板的主程序和资源写入段，避免测试遗漏真实写入顺序。
+        block = template.split("  ; Copy main executable", 1)[1].split(
+            "  ; Copy external binaries", 1
+        )[0]
+        dirs = block.split("{{#each resources_dirs}}")[1].split("{{/each}}")[0]
+        block = block.replace(
+            "{{#each resources_dirs}}" + dirs + "{{/each}}",
+            dirs.replace("{{this}}", r"voice-input\senseready"),
+        )
+        item = block.split("{{#each resources}}")[1].split("{{/each}}")[0]
+        targets = sorted(x for x in (dest / "voice-input").rglob("*") if x.is_file())
+        files = [dest / "extra.txt", *targets]
+        block = block.replace(
+            "{{#each resources}}" + item + "{{/each}}",
+            "".join(
+                item.replace("{{this.[1]}}", str(x.relative_to(dest))).replace(
+                    "{{no-escape @key}}", str(replacement)
+                )
+                for x in files
+            ),
+        )
+        main = self.root / "desktop.exe"
+        main.write_bytes(b"updated")
         full_script = "\n".join(
-            full_lines
-            + ['SetOutPath "$INSTDIR"', "!insertmacro AawCommit", "SectionEnd"]
+            lines[: lines.index("  !ifndef AAW_DELTA" + guard)]
+            + [f'!define MAINBINARYSRCPATH "{main}"', block, "SectionEnd"]
         )
         nsi.write_text(
             full_script.replace("\x24{OUTFILE}", "full.exe"), encoding="utf-8-sig"
@@ -143,15 +173,32 @@ class Release(unittest.TestCase):
         subprocess.run([compiler, "/V1", nsi], check=True)
         model = dest / "voice-input/senseready/model.int8.onnx"
         model.write_bytes(b"unchanged")
-        with f.open("rb"):
-            failed = subprocess.run(
-                [self.root / "full.exe", f"/D={dest}"], timeout=20, check=False
-            )
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertEqual(model.read_bytes(), b"unchanged")
-        subprocess.run([self.root / "full.exe", f"/D={dest}"], timeout=20, check=True)
+
+        def inventory():
+            return {
+                x.relative_to(dest): hashlib.sha256(x.read_bytes()).digest()
+                for x in dest.rglob("*")
+                if x.is_file()
+            }
+
+        before = inventory()
+        for target in targets:
+            with self.subTest(locked=target.name), target.open("rb"):
+                failed = subprocess.run(
+                    f'"{self.root / "full.exe"}" /D={dest}', timeout=20, check=False
+                )
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertEqual(inventory(), before)
+        subprocess.run(f'"{self.root / "full.exe"}" /D={dest}', timeout=20, check=True)
+        self.assertEqual((dest / "desktop.exe").read_bytes(), b"updated")
         self.assertEqual(saved.read_bytes(), b"data")
         self.assertEqual(f.read_bytes(), b"new")
+        fresh = self.root / "fresh"
+        fresh.mkdir()
+        subprocess.run([self.root / "full.exe", f"/D={fresh}"], timeout=20, check=True)
+        self.assertEqual((fresh / "desktop.exe").read_bytes(), b"updated")
+        for target in targets:
+            self.assertEqual((fresh / target.relative_to(dest)).read_bytes(), b"new")
 
     def test_resource(self):
         terms = self.root / "dictionary.json"

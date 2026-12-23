@@ -282,6 +282,9 @@ pub(super) fn export(path: &Path, root: &Path, key: &str, kind: &str) -> Result<
 }
 
 fn exclusive(root: &Path) -> Result<File> {
+    try_exclusive(root)?.ok_or_else(|| "另一个语音资源事务正在进行".into())
+}
+fn try_exclusive(root: &Path) -> Result<Option<File>> {
     let file = File::options()
         .create(true)
         .write(true)
@@ -289,8 +292,11 @@ fn exclusive(root: &Path) -> Result<File> {
         .truncate(false)
         .open(root.join("resource.lock"))
         .map_err(io)?;
-    file.try_lock().map_err(|_| "另一个语音资源事务正在进行")?;
-    Ok(file)
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(io(e)),
+    }
 }
 pub(super) fn safe(path: &Path, root: &Path) -> Result<()> {
     for parent in path.ancestors() {
@@ -407,12 +413,16 @@ fn position(items: &[Envelope], kind: &str, key: &str) -> Result<Option<usize>> 
 }
 
 fn prepare_in(cmd: &mut std::process::Command, root: &Path, key: &str) -> Result<()> {
-    let _lock = exclusive(root)?;
+    let Some(_lock) = try_exclusive(root)? else {
+        // 后台写入时只读原子发布的当前快照，待激活项留给下一次启动。
+        return configure(cmd, root, &snapshot(root, "current.json")?, false, key).map(|_| ());
+    };
     let pending = snapshot(root, "pending.json")?;
     let mut current = snapshot(root, "current.json")?;
     let mut previous = snapshot(root, "previous.json")?;
     let mut failed = snapshot(root, "failed.json")?;
     let revision = root.join("model.revision");
+    let mut model_checked = false;
     let mut changed = false;
     for kind in ["model", "dictionary"] {
         let idx = position(&current, kind, key)?;
@@ -441,6 +451,7 @@ fn prepare_in(cmd: &mut std::process::Command, root: &Path, key: &str) -> Result
             failed.remove(i);
         }
         if probe_group(cmd, root, &item, key).is_ok() {
+            model_checked |= kind == "model";
             if active.as_ref().map(|e| &e.payload) != Some(&item.payload) {
                 if let Some(i) = prior {
                     previous.remove(i);
@@ -453,11 +464,16 @@ fn prepare_in(cmd: &mut std::process::Command, root: &Path, key: &str) -> Result
         } else {
             let bad_active = active.as_ref().map(|e| &e.payload) == Some(&item.payload);
             failed.push(item);
-            if bad_active {
+            let rechecked = repair
+                && !bad_active
+                && probe_group(cmd, root, &current[idx.unwrap()], key).is_ok();
+            model_checked |= kind == "model" && rechecked;
+            if bad_active || (repair && !rechecked) {
                 current.remove(idx.unwrap());
                 if let Some(i) = prior {
                     let old = previous.remove(i);
                     if probe_group(cmd, root, &old, key).is_ok() {
+                        model_checked |= kind == "model";
                         current.push(old);
                     }
                 }
@@ -469,10 +485,14 @@ fn prepare_in(cmd: &mut std::process::Command, root: &Path, key: &str) -> Result
         save(root, "previous.json", &previous)?;
         save(root, "failed.json", &failed)?;
         save(root, "current.json", &current)?;
-        if let Some(i) = position(&current, "model", key)? {
-            if let Ok(rev) = model_revision(root, &group(&current[i], key)?) {
-                let _ = fs::write(revision, rev);
+        if model_checked {
+            if let Some(i) = position(&current, "model", key)? {
+                if let Ok(rev) = model_revision(root, &group(&current[i], key)?) {
+                    let _ = fs::write(revision, rev);
+                }
             }
+        } else if position(&current, "model", key)?.is_none() {
+            let _ = fs::remove_file(revision);
         }
     }
     if !pending.is_empty() {
@@ -864,6 +884,32 @@ const PATHS: [&str; 4] = [
     "onnxruntime.dll",
     "sherpa-onnx-c-api.dll",
 ];
+fn same_file(a: &File, b: &File) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let id = |file: &File| {
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            // SAFETY: 两个已打开文件的句柄保持有效，输出结构位于栈上。
+            let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+            (ok != 0 && (info.nFileIndexHigh != 0 || info.nFileIndexLow != 0)).then_some((
+                info.dwVolumeSerialNumber,
+                info.nFileIndexHigh,
+                info.nFileIndexLow,
+            ))
+        };
+        id(a).is_some_and(|v| Some(v) == id(b))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (a, b);
+        false
+    }
+}
+
 pub(super) fn migrate(app: &Path, root: &Path, digests: &Digests<'_>) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(root).map_err(io)?;
     let _lock = exclusive(root)?;
@@ -891,19 +937,17 @@ pub(super) fn migrate(app: &Path, root: &Path, digests: &Digests<'_>) -> Result<
             size: fs::metadata(&source).map_err(io)?.len(),
             sha256: digests[name].clone(),
         };
-        transfer(
-            &mut File::open(&source).map_err(io)?,
-            &mut std::io::sink(),
-            &file,
-        )
-        .map_err(|_| format!("{name} 损坏"))?;
+        let mut source_file = File::open(&source).map_err(io)?;
+        transfer(&mut source_file, &mut std::io::sink(), &file)
+            .map_err(|_| format!("{name} 损坏"))?;
         fs::create_dir_all(dest.parent().unwrap()).map_err(io)?;
         if dest.exists() {
-            transfer(
-                &mut File::open(&dest).map_err(io)?,
-                &mut std::io::sink(),
-                &file,
-            )?;
+            let mut target = File::open(&dest).map_err(io)?;
+            if same_file(&source_file, &target) {
+                paths.push(dest);
+                continue;
+            }
+            transfer(&mut target, &mut std::io::sink(), &file)?;
         } else if fs::hard_link(&source, &dest).is_err() {
             // 跨卷时保留已校验的安装路径，避免复制大型模型。
             paths.push(source);
@@ -1076,6 +1120,16 @@ fn real_resource_roundtrip() {
     assert_eq!(snapshot(&a, "pending.json").unwrap().len(), 2);
     activate(&a, &exe);
     collect_unused(&a, &key, Duration::ZERO).unwrap();
+    {
+        let _held = exclusive(&a).unwrap();
+        let mut read = Command::new(&exe);
+        read.current_dir(&app);
+        prepare_in(&mut read, &a, &key).unwrap();
+        assert!(read.get_current_dir().unwrap().starts_with(&a));
+        assert!(read
+            .get_envs()
+            .any(|(k, v)| k == "AAW_DICTIONARY" && v.is_some()));
+    }
     export(&both, &a, &key, "both").unwrap();
     assert!(import(&both, &b, public_key(), true).is_err());
     import(&both, &b, &key, true).unwrap();
@@ -1133,4 +1187,40 @@ fn real_resource_roundtrip() {
     assert!(import(&both, &a, &key, true).is_err());
     assert!(!a.join("pending.json").exists());
     assert_eq!(original, fs::read(a.join("current.json")).unwrap());
+    import(&fixture.join("model2"), &a, &key, true).unwrap();
+    for name in ["pending.json", "current.json"] {
+        let items = snapshot(&a, name).unwrap();
+        let g = group(
+            &items[position(&items, "model", &key).unwrap().unwrap()],
+            &key,
+        )
+        .unwrap();
+        fs::write(
+            object(&a, &g).join("senseready/model.int8.onnx"),
+            b"invalid",
+        )
+        .unwrap();
+    }
+    activate(&a, &exe);
+    assert!(!a.join("model.revision").exists());
+    assert!(
+        position(&snapshot(&a, "current.json").unwrap(), "model", &key)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn migration_distinguishes_links_from_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    let c = dir.path().join("c");
+    fs::write(&a, b"data").unwrap();
+    fs::hard_link(&a, &b).unwrap();
+    fs::copy(&a, &c).unwrap();
+    let source = File::open(a).unwrap();
+    assert!(same_file(&source, &File::open(b).unwrap()));
+    assert!(!same_file(&source, &File::open(c).unwrap()));
 }

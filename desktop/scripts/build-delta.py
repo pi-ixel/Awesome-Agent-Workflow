@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -52,27 +53,26 @@ for old, new in [
         raise ValueError(old)
     source = source.replace(old, new)
 
-guard = r"""
-$ErrorActionPreference = 'Stop'
-$root = $env:AAW_INSTALL_ROOT
-function VerifyFile($name, $digest) {
-    $file = Join-Path $root $name
-    $item = Get-Item -LiteralPath $file
-    while ($item) {
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
-        if ($item -is [IO.FileInfo]) { $item = $item.Directory } else { $item = $item.Parent }
-    }
-    $stream = [IO.File]::OpenRead($file)
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try {
-        if ([BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') -ne $digest) { exit 1 }
-    } finally { $stream.Dispose(); $sha.Dispose() }
-}
-"""
-for name, record in files.items():
-    guard += "VerifyFile 'voice-input\\{}' '{}'\n".format(name, record["sha256"])
-root = script.parent
-(root / "verify-resources.ps1").write_text(guard, encoding="utf-8-sig")
+root = script.parent.resolve()
+manifest = root / "delta-assets.rs"
+manifest.write_text(
+    "[\n"
+    + "".join(
+        f'    ({json.dumps(name)}, {files[name]["size"]}, "{files[name]["sha256"]}"),\n'
+        for name in names
+    )
+    + "]\n",
+    encoding="utf8",
+)
+subprocess.run(
+    [
+        "cargo", "build", "--locked", "--release",
+        "--manifest-path", Path(__file__).with_name("verify-resources") / "Cargo.toml",
+        "--target-dir", root / "verify-target",
+    ],
+    env=dict(os.environ, AAW_DELTA_ASSETS=str(manifest)),
+    check=True,
+)
 section = "\nSection Install\n"
 if source.count(section) != 1:
     raise ValueError(section)
@@ -83,12 +83,11 @@ source = source.replace(
   StrCmp $UpdateMode 1 0 rejectedDelta
   IfFileExists "$INSTDIR\desktop.exe" 0 rejectedDelta
   InitPluginsDir
-  File "/oname=$PLUGINSDIR\verify-resources.ps1" "verify-resources.ps1"
-  System::Call 'kernel32::SetEnvironmentVariableW(w "AAW_INSTALL_ROOT", w "$INSTDIR") i.r0'
-  StrCmp $0 1 0 rejectedDelta
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\verify-resources.ps1"'
-  Pop $0
-  Pop $1
+  ClearErrors
+  File "/oname=$PLUGINSDIR\verify-resources.exe" "verify-target\release\verify-resources.exe"
+  IfErrors rejectedDelta
+  ExecWait '"$PLUGINSDIR\verify-resources.exe" "$INSTDIR\voice-input"' $0
+  IfErrors rejectedDelta
   StrCmp $0 0 acceptedDelta
   rejectedDelta:
   MessageBox MB_OK|MB_ICONSTOP "请使用 Desktop 内置更新或下载正式完整安装包。" /SD IDOK
