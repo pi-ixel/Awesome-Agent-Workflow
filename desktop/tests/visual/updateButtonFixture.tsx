@@ -200,6 +200,7 @@ if (new URLSearchParams(window.location.search).has("switch-settings")) {
     effect(register: () => void, label?: string) {
       if (label !== "scheduledTasks:resources") register();
     },
+    project: { sessions: {} },
     workbench: {
       registerExit: () => () => {},
       register(slot: string, spec: { View: ComponentType }) {
