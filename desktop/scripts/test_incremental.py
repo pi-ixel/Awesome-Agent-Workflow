@@ -57,7 +57,10 @@ class Release(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "需要 NSIS")
     def test_installer(self):
-        compiler = Path(os.environ["LOCALAPPDATA"]) / "tauri/NSIS-3.13/makensis.exe"
+        compiler = Path(
+            os.environ.get("AAW_MAKENSIS")
+            or Path(os.environ["LOCALAPPDATA"]) / "tauri/NSIS-3.13/makensis.exe"
+        )
         dest = self.root / "app"
         dest.mkdir()
         (dest / "desktop.exe").write_bytes(b"old")
