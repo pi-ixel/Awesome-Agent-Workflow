@@ -1,8 +1,8 @@
 import type { ComponentType } from "react";
-import type { TaskSchedule } from "./scheduler/schedule.ts";
+import type { TaskSchedule, TaskTrigger } from "./scheduler/schedule.ts";
 import type { RunSession, ScheduledTask, Scheduler, TaskInput, TaskRun } from "./scheduler/state.ts";
 
-export type { RunSession, ScheduledTask, TaskInput, TaskRun, TaskSchedule };
+export type { RunSession, ScheduledTask, TaskInput, TaskRun, TaskSchedule, TaskTrigger };
 
 /**
  * 到点后由别的插件来做：定时任务只管计时、补跑、记录和提醒，不了解它怎么做。
@@ -30,7 +30,7 @@ export interface TaskEditorProps {
 
 export interface ScheduledTasksService extends Omit<Scheduler, "dispose"> {
   registerExecutor(executor: TaskExecutor): () => void;
-  scheduleText(schedule: TaskSchedule): string;
+  scheduleText(schedule: TaskTrigger): string;
   /** 下次运行的时间；停用、删除或不再触发时为 null。 */
   nextAt(task: ScheduledTask): number | null;
   readonly TaskEditor: ComponentType<TaskEditorProps>;

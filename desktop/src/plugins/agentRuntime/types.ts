@@ -193,6 +193,8 @@ export interface SessionPort {
       /** 在核验返回身份后、订阅或加载历史前保存回执。 */
       readonly onForkCreated?: (sessionId: string) => Promise<void>;
       readonly beforeDispatch?: () => void;
+      /** 用完即弃的副本（只读咨询）：Agent 支持时不落盘。 */
+      readonly ephemeral?: boolean;
     },
   ): Promise<NewSessionResult>;
   initialize(options?: SessionRequestOptions): Promise<InitializeResult>;

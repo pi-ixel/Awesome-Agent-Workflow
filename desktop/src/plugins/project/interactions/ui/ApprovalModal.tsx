@@ -3,8 +3,8 @@ import { useSessionCommands } from "../../conversation/ui/useSessionCommands.ts"
 /**
  * 审批弹窗：模态展示一条挂起的 `session/request_permission`。
  *
- * 展示工具名（`_meta.chrys.tool_name`）、标题、rawInput 摘要（store 已
- * 定型为 inputSummary）与可选的重审原因；选项按钮按 kind 排序渲染——
+ * 展示工具名（`_meta.chrys.tool_name`，没有时显示工具类型的中文名）、标题、
+ * 完整的工具输入（字符串原样、保留换行）与可选的重审原因；选项按钮按 kind 排序渲染——
  * 允许（主操作）→ 本会话总是允许 → 拒绝（危险操作）→ 未知（中性）。
  * chrys 当前只下发 allow_once / reject_once，allow_always 为协议预留，
  * 出现即自动多一枚按钮。
@@ -22,6 +22,7 @@ import { PERMISSION_KIND_LABELS } from "../approvalStore.ts";
 import { DangerButton, btnPrimary, btnSecondary } from "../../../../shared/ui/controls.tsx";
 import { EditDiffView } from "../../conversation/ui/EditDiffView.tsx";
 import { ModalShell } from "../../../../shared/ui/ModalShell.tsx";
+import { formatToolInput, toolKindName } from "../toolInputText.ts";
 
 /** 按钮渲染顺序：允许在前，拒绝居后，未知（守卫回落）最后。 */
 const KIND_ORDER: Readonly<Record<PermissionOptionKind, number>> = {
@@ -32,8 +33,19 @@ const KIND_ORDER: Readonly<Record<PermissionOptionKind, number>> = {
   unknown: 4,
 };
 
+export interface ApprovalActions {
+  readonly decidePermission: (id: string, optionId: string) => void;
+  readonly cancelPermission: (id: string) => void;
+}
+
+/** 当前会话的审批。 */
 export function ApprovalModal({ item }: { readonly item: PendingPermission }) {
-  const { decidePermission, cancelPermission } = useSessionCommands();
+  return <ApprovalDialog item={item} actions={useSessionCommands()} />;
+}
+
+/** 不限于当前会话：内嵌对话直接交给所属会话处理。 */
+export function ApprovalDialog({ item, actions }: { readonly item: PendingPermission; readonly actions: ApprovalActions }) {
+  const { decidePermission, cancelPermission } = actions;
 
   // 工具预览（M5）：edit/write 类渲染 diff 或新内容预览，execute 类渲染
   // 完整命令——批准前一眼看到"要改成什么样 / 要跑什么"；形状不认识回落摘要
@@ -91,15 +103,17 @@ export function ApprovalModal({ item }: { readonly item: PendingPermission }) {
             {editPayload !== null ? (
               <EditDiffView defaultExpanded={true} payload={editPayload} />
             ) : (
-              <pre className="rounded-control border border-line bg-base px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-ink">
-                {commandText ?? (item.inputSummary || "（无输入参数）")}
+              <pre className="max-h-72 overflow-auto rounded-control border border-line bg-base px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-ink">
+                {commandText ?? (formatToolInput(item.rawInput) || "（无输入参数）")}
               </pre>
             )}
           </div>
         </div>
         <div className="flex min-w-0 items-center gap-2 text-xs text-ink-mute">
           {(item.toolName ?? item.toolKind) && (
-            <code className="max-w-1/3 truncate">{item.toolName ?? item.toolKind}</code>
+            <code className="max-w-1/3 truncate">
+              {item.toolName ?? toolKindName(item.toolKind ?? "")}
+            </code>
           )}
           <span
             className="min-w-0 truncate"

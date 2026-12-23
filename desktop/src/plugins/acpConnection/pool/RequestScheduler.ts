@@ -1,8 +1,8 @@
 interface RequestOptions {
-  readonly foregroundPrompt?: boolean;
+  /** 一轮对话：时长没有上限；其余请求几秒内结束。 */
+  readonly prompt?: boolean;
   readonly background?: boolean;
   readonly signal?: AbortSignal;
-  readonly onQueued?: (background: boolean) => void;
 }
 
 function abortError(signal?: AbortSignal): Error {
@@ -14,6 +14,7 @@ function abortError(signal?: AbortSignal): Error {
 
 interface WaitingRequest {
   background: boolean;
+  readonly prompt: boolean;
   readonly signal?: AbortSignal;
   readonly run: () => Promise<unknown>;
   readonly resolve: (value: unknown) => void;
@@ -24,15 +25,14 @@ interface WaitingRequest {
 /** Per-connection admission for list/new/load/prompt. Control traffic bypasses it. */
 export class RequestScheduler {
   private readonly idleWaiters = new Set<() => void>();
+  private readonly releaseWaiters = new Set<() => void>();
   private readonly waiting: WaitingRequest[] = [];
   private running = 0;
   private revision = 0;
   private backgroundRunning = 0;
+  private promptsRunning = 0;
+  private backgroundPromptsRunning = 0;
   private closed: Error | undefined;
-
-  get hasQueuedRequests(): boolean {
-    return this.waiting.length > 0;
-  }
 
   get runningRequests(): number {
     return this.running;
@@ -53,10 +53,26 @@ export class RequestScheduler {
     );
   }
 
+  /** 现在能接，或只需等加载、列表这类短请求结束；要等一轮对话结束时为 false。 */
+  canAdmitSoon(background: boolean): boolean {
+    return (
+      !this.closed &&
+      !this.waiting.some((entry) => entry.prompt) &&
+      this.promptsRunning < this.capacity &&
+      (!background || this.backgroundPromptsRunning === 0)
+    );
+  }
+
   whenIdle(): Promise<void> {
     if (this.running === 0 && this.waiting.length === 0)
       return Promise.resolve();
     return new Promise((resolve) => this.idleWaiters.add(resolve));
+  }
+
+  /** 下一次有请求结束、排队请求撤走或调度器关闭时兑现：调用方据此重新判断能否接新请求。 */
+  whenReleased(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    return new Promise((resolve) => this.releaseWaiters.add(resolve));
   }
 
   /** Reserve an idle connection synchronously; never queue diagnostic work. */
@@ -82,6 +98,7 @@ export class RequestScheduler {
     return new Promise<T>((resolve, reject) => {
       const entry: WaitingRequest = {
         background: options.background === true,
+        prompt: options.prompt === true,
         signal: options.signal,
         run: operation,
         resolve: (value) => resolve(value as T),
@@ -96,15 +113,15 @@ export class RequestScheduler {
         reject(abortError(options.signal));
         this.drain();
         this.notifyIdle();
+        this.notifyReleased();
       };
       entry.cleanup = () => options.signal?.removeEventListener("abort", abort);
       options.signal?.addEventListener("abort", abort, { once: true });
       // 前台消息无需排队时，在本次事件内写出。避免界面同步刷新占住下一次微任务。
       const immediate =
-        options.foregroundPrompt && !entry.background && this.canAdmit(false);
+        options.prompt && !entry.background && this.canAdmit(false);
       this.waiting.push(entry);
       this.drain(immediate ? entry : undefined);
-      if (this.waiting.includes(entry)) options.onQueued?.(entry.background);
     });
   }
 
@@ -125,6 +142,7 @@ export class RequestScheduler {
       entry.reject(reason);
     }
     this.notifyIdle();
+    this.notifyReleased();
   }
 
   private drain(immediate?: WaitingRequest): void {
@@ -139,6 +157,8 @@ export class RequestScheduler {
       entry.cleanup();
       this.running++;
       if (entry.background) this.backgroundRunning++;
+      if (entry.prompt) this.promptsRunning++;
+      if (entry.prompt && entry.background) this.backgroundPromptsRunning++;
       const run = async () => {
         if (entry !== immediate) await Promise.resolve();
         if (this.closed) throw this.closed;
@@ -157,6 +177,11 @@ export class RequestScheduler {
     this.idleWaiters.clear();
   }
 
+  private notifyReleased(): void {
+    for (const resolve of this.releaseWaiters) resolve();
+    this.releaseWaiters.clear();
+  }
+
   private finish(
     entry: WaitingRequest,
     succeeded: boolean,
@@ -164,8 +189,11 @@ export class RequestScheduler {
   ): void {
     this.running--;
     if (entry.background) this.backgroundRunning--;
+    if (entry.prompt) this.promptsRunning--;
+    if (entry.prompt && entry.background) this.backgroundPromptsRunning--;
     this.drain();
     this.notifyIdle();
+    this.notifyReleased();
     if (succeeded) entry.resolve(value);
     else entry.reject(value);
   }

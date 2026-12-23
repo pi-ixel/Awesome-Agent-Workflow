@@ -11,23 +11,33 @@ test("输入区的小狐狸跟随工具状态，保持双爪落点和输入布�
   const input = page.getByRole("textbox", { name: "消息输入框" });
   await expect(pet).toBeVisible();
   await expect(pet).toHaveAttribute("data-composer-pet", "resting");
-  await expect(goggles).toHaveCSS("transform", "none");
-  const restingGogglesY = (await goggles.boundingBox())!.y;
+  const source = () =>
+    pet
+      .locator(".composer-pet-body")
+      .evaluate((img: HTMLImageElement) => img.currentSrc);
+  const motion = pet.locator(".composer-pet-motion");
+  await expect(motion).toBeVisible();
+  await expect(motion).toHaveAttribute("data-frame", /.+/);
+  await expect(goggles).toBeHidden();
   const corner = (await pet.boundingBox())!;
   const card = (await composer.boundingBox())!;
   expect(corner.y + corner.height).toBeCloseTo(card.y + 2, 0);
-  expect(corner.x + corner.width).toBeCloseTo(card.x + card.width - 12, 0);
+  expect(corner.width).toBeCloseTo(56, 0);
+  expect(corner.x + corner.width).toBeCloseTo(card.x + card.width - 18, 0);
   await input.fill("保留草稿");
   await page.getByRole("button", { name: "执行工具" }).click();
   await expect(pet).toHaveAttribute("data-composer-pet", "working");
-  await expect
-    .poll(async () => (await goggles.boundingBox())!.y)
-    .toBeGreaterThan(restingGogglesY + 8);
+  await expect(motion).toHaveAttribute(
+    "data-frame",
+    /^(8[5-9]|9[0-9]|1[01][0-9]|12[01])$/,
+  );
   expect(await pet.boundingBox()).toEqual(corner);
   expect((await composer.boundingBox())?.y).toBeCloseTo(card.y, 0);
   await expect(input).toHaveValue("保留草稿");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(source).toContain("resting-fox.webp");
+  await expect(goggles).toBeVisible();
   await expect(goggles).toHaveCSS("transition-duration", "0s");
   await page.getByRole("button", { name: "待机趴姿" }).click();
   await expect(pet).toHaveAttribute("data-composer-pet", "resting");
@@ -40,6 +50,7 @@ test("输入区的小狐狸跟随工具状态，保持双爪落点和输入布�
 });
 
 test("八种演示姿态都加载有效素材，切换时输入区位置不变", async ({ page }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 1100, height: 730 });
   await page.goto(
     "/tests/visual/sessionStatusOverlayFixture.html?composer-pet",
@@ -64,23 +75,74 @@ test("八种演示姿态都加载有效素材，切换时输入区位置不变",
       "src",
       new RegExp(`${asset}-fox\\.webp`),
     );
-    expect(
-      await body.evaluate(async (image: HTMLImageElement) => {
-        await image.decode();
-        return image.naturalWidth;
-      }),
-    ).toBe(133);
+    const targets = {
+      typing: 121,
+      working: 121,
+      thinking: 60,
+      waiting: 52,
+      completed: 145,
+      failed: 14,
+      sleeping: 239,
+      resting: 41,
+    };
+    const motion = pet.locator(".composer-pet-motion");
+    await expect(motion).toHaveAttribute("data-frame", String(targets[pose]), {
+      timeout: 8500,
+    });
+    await expect(motion).toBeVisible();
+    // 检查实际不透明像素，避免固定外框掩盖角色缩放和落点漂移。
+    const { width, base } = await motion.evaluate(
+      (canvas: HTMLCanvasElement) => {
+        const pixels = canvas
+          .getContext("2d")!
+          .getImageData(0, 0, 96, 104).data;
+        let width = 0,
+          base = 0;
+        for (let y = 0; y < 104; y++) {
+          let count = 0;
+          for (let x = 0; x < 96; x++) {
+            if ((pixels[(96 * y + x) * 4 + 3] ?? 0) <= 128) continue;
+            count++;
+            if (x >= 25 && x < 70) base = y;
+          }
+          width = Math.max(width, count);
+        }
+        return { width, base };
+      },
+    );
+    expect(Math.abs(base - 102)).toBeLessThanOrEqual(1);
+    // 睡着时耳朵向两侧展开。
+    if (pose !== "sleeping")
+      expect(Math.abs(width - 83)).toBeLessThanOrEqual(2);
     expect(await pet.boundingBox()).toEqual(corner);
   }
 });
 
-test("问答出现时小狐狸跳下再从输入框右侧探头，发送后回到原位", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 840, height: 720 });
-  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?composer-pet");
+test("演示问答切回动作或自动跟随时立即恢复狐狸", async ({ page }) => {
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?composer-pet",
+  );
   const pet = page.locator("[data-composer-pet]");
-  const fullBody = page.locator(".composer-pet-grip");
+  const open = page.getByRole("button", { name: "打开问答卡片" });
+  for (const label of ["Agent 思考", "Agent 思考", "自动跟随"]) {
+    await open.click();
+    await expect(pet).toBeHidden();
+    await page.getByRole("button", { name: label }).click();
+    await expect(page.locator("[data-question-dock]")).toBeHidden();
+    await expect(pet).toBeVisible();
+    await expect(pet).toHaveAttribute(
+      "data-composer-pet",
+      label === "自动跟随" ? "resting" : "thinking",
+    );
+  }
+});
+
+test("问答打开时立即隐藏狐狸，发送后原位恢复", async ({ page }) => {
+  await page.setViewportSize({ width: 840, height: 720 });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?composer-pet",
+  );
+  const pet = page.locator("[data-composer-pet]");
   const composer = page.locator(".composer-card");
   const input = page.getByRole("textbox", { name: "消息输入框" });
   const question = page.getByRole("region", { name: "结构化问答" });
@@ -91,60 +153,15 @@ test("问答出现时小狐狸跳下再从输入框右侧探头，发送后回�
   const originalCorner = (await pet.boundingBox())!;
   const originalCard = (await composer.boundingBox())!;
   await open.click();
-  await expect(pet).toHaveCSS("animation-name", "composer-pet-hop-behind");
-  await expect(questionPanel).toHaveCSS(
-    "animation-name",
-    "composer-question-reveal",
-  );
-
-  const at = async (time: number) => {
-    await page.evaluate((ms) => {
-      for (const animation of document.getAnimations()) {
-        if (
-          animation instanceof CSSAnimation &&
-          [
-            "composer-pet-hop-behind",
-            "composer-question-reveal",
-            "composer-pet-step-out",
-          ].includes(animation.animationName)
-        ) {
-          animation.pause();
-          animation.currentTime = ms;
-        }
-      }
-    }, time);
-    expect(await composer.boundingBox()).toEqual(originalCard);
-    await expect(pet).toHaveCSS("opacity", "1");
-    return (await pet.boundingBox())!;
-  };
-  const takeoff = await at(100);
-  expect(takeoff.y).toBeLessThan(originalCorner.y);
-  await expect(questionPanel).toBeHidden();
-  await expect(fullBody).toBeHidden();
-  const landing = await at(220);
-  expect(landing.y).toBeGreaterThan(originalCard.y);
-  expect(landing.x + landing.width).toBeLessThan(
-    originalCard.x + originalCard.width,
-  );
-  await at(310);
+  await expect(pet).toHaveCSS("display", "none");
+  await expect(questionPanel).toHaveCSS("animation-name", "none");
   await expect(question).toBeVisible();
-  await expect(pet).toBeHidden();
-  await expect(fullBody).toBeHidden();
-  await at(640);
-  await expect(fullBody).toBeVisible();
-  await expect(fullBody).toHaveAttribute("src", /gripping-fox\.webp/);
-  await expect(fullBody).toHaveCSS("clip-path", "none");
-  const peek = (await fullBody.boundingBox())!;
-  expect((peek.width * 157) / 188).toBeCloseTo((originalCorner.width * 125) / 133, 0);
-  expect(peek.x).toBeLessThan(originalCard.x + originalCard.width);
-  expect(peek.x + peek.width).toBeGreaterThan(originalCard.x + originalCard.width);
-  expect(peek.x + peek.width).toBeLessThan(840);
+  expect(await composer.boundingBox()).toEqual(originalCard);
   await question.getByText("源码", { exact: true }).click();
   await question.getByRole("button", { name: "下一题" }).click();
   await question.getByText("需要", { exact: true }).click();
   await question.getByRole("button", { name: "发送" }).click();
   await expect(question).toBeHidden();
-  await expect(fullBody).toBeHidden();
   await expect(pet).toBeVisible();
   expect(await composer.boundingBox()).toEqual(originalCard);
   expect((await pet.boundingBox())?.x).toBeCloseTo(originalCorner.x, 0);
@@ -153,66 +170,26 @@ test("问答出现时小狐狸跳下再从输入框右侧探头，发送后回�
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open.click();
   await expect(pet).toBeHidden();
-  await expect(fullBody).toBeVisible();
-  await expect(fullBody).toHaveCSS("animation-name", "none");
   await expect(questionPanel).toHaveCSS("animation-name", "none");
-  expect(await fullBody.boundingBox()).toEqual(peek);
   expect(await composer.boundingBox()).toEqual(originalCard);
   await page.setViewportSize({ width: 350, height: 720 });
   await expect(pet).toBeHidden();
-  await expect(fullBody).toBeHidden();
   await expect(question.getByRole("button", { name: "下一题" })).toBeVisible();
 });
 
-test("扶边保持同一头部尺寸，身体跨过分隔线，两只前爪搭在输入卡正面", async ({
-  page,
-}) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("并排工具栏下问答期间不显示狐狸", async ({ page }) => {
   await page.setViewportSize({ width: 1380, height: 800 });
   await page.goto(
     "/tests/visual/sessionStatusOverlayFixture.html?composer-pet&right-panel&peek-panel",
   );
-  const card = page.locator(".composer-card");
-  const resting = (await page.locator("[data-composer-pet]").boundingBox())!;
-  const originalCard = (await card.boundingBox())!;
-  const panel = page.getByRole("complementary", { name: "项目右侧工具栏" });
-  const divider = (await panel.boundingBox())!.x;
-  await page.getByRole("button", { name: "打开问答卡片" }).click();
-  const pet = page.locator(".composer-pet-grip");
-  const paws = page.locator(".composer-pet-grip-paws");
+  const pet = page.locator("[data-composer-pet]");
   await expect(pet).toBeVisible();
-  await expect(paws).toBeVisible();
-  const peek = (await pet.boundingBox())!;
-  expect((peek.width * 157) / 188).toBeCloseTo((resting.width * 125) / 133, 0);
-  expect(peek.x + peek.width).toBeGreaterThan(divider + 12);
-  expect(await card.boundingBox()).toEqual(originalCard);
-  const layers = await pet.evaluate((sprite, panelLeft) => {
-    const box = sprite.getBoundingClientRect();
-    const card = document.querySelector(".composer-card")!;
-    const paws = document.querySelector<HTMLElement>(".composer-pet-grip-paws")!;
-    const edge = card.getBoundingClientRect().right;
-    if (!(sprite instanceof HTMLElement)) throw new Error("缺少探头素材");
-    sprite.style.pointerEvents = "auto";
-    paws.style.pointerEvents = "auto";
-    try {
-      const y = box.top + box.height / 2;
-      return {
-        behindInput: card.contains(document.elementFromPoint(edge - 1, y)),
-        crossesDivider: document.elementFromPoint(panelLeft + 12, y) === sprite,
-        upperPaw: document.elementFromPoint(edge - 2, box.top + box.height * 0.56) === paws,
-        lowerPaw: document.elementFromPoint(edge - 2, box.top + box.height * 0.71) === paws,
-      };
-    } finally {
-      sprite.style.removeProperty("pointer-events");
-      paws.style.removeProperty("pointer-events");
-    }
-  }, divider);
-  expect(layers).toEqual({
-    behindInput: true,
-    crossesDivider: true,
-    upperPaw: true,
-    lowerPaw: true,
-  });
+  await page.getByRole("button", { name: "打开问答卡片" }).click();
+  await expect(page.locator("[data-question-dock]")).toBeVisible();
+  await expect(pet).toBeHidden();
+  await expect(
+    page.locator(".composer-pet-grip, .composer-pet-grip-paws"),
+  ).toHaveCount(0);
 });
 
 test("自动跟随区分输入、授权和轮次结果，空闲后睡下", async ({ page }) => {
@@ -279,7 +256,9 @@ test("紧凑浮窗收起和展开时都不挂载宠物，回到普通会话后�
 
 test("主会话输入框高度固定，长草稿在框内滚动", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 720 });
-  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?composer-pet");
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?composer-pet",
+  );
   const composer = page.locator(".composer-card");
   const input = page.getByRole("textbox", { name: "消息输入框" });
   await expect(input).toBeVisible();
@@ -287,7 +266,8 @@ test("主会话输入框高度固定，长草稿在框内滚动", async ({ page 
   for (const width of [1100, 440]) {
     await page.setViewportSize({ width, height: 720 });
     if (width === 440) {
-      await expect.poll(async () => (await input.boundingBox())!.width)
+      await expect
+        .poll(async () => (await input.boundingBox())!.width)
         .toBeLessThan(originalWidth);
     }
     await expect(input).toHaveValue("");
@@ -296,13 +276,16 @@ test("主会话输入框高度固定，长草稿在框内滚动", async ({ page 
     for (const draft of ["第一行\n第二行", "长草稿内容\n".repeat(50), ""]) {
       await input.fill(draft);
       await expect(input).toHaveCSS("height", "40px");
-      await expect.poll(async () => (await composer.boundingBox())!.height)
+      await expect
+        .poll(async () => (await composer.boundingBox())!.height)
         .toBeCloseTo(cardHeight, 0);
       if (draft.length > 100) {
-        expect(await input.evaluate((node) => {
-          node.scrollTop = node.scrollHeight;
-          return node.scrollTop;
-        })).toBeGreaterThan(0);
+        expect(
+          await input.evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+            return node.scrollTop;
+          }),
+        ).toBeGreaterThan(0);
       }
     }
   }

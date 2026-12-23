@@ -27,7 +27,7 @@ import type { WorkbenchContributions } from "../../workbench/types.ts";
 import type { WorkbenchService } from "../../workbench/service.ts";
 import type { PanelViewProps } from "../../workbench/types.ts";
 import { openRunFromNotification } from "../status/notifications.ts";
-import { errorLine } from "../status/errorText.ts";
+import { describeError, errorLine } from "../status/errorText.ts";
 import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { WorkflowIcon } from "../../../shared/ui/icons.tsx";
 import activeWorkflowIcon from "../../../shared/assets/activity-rail/workflow.webp";
@@ -543,7 +543,8 @@ export function createWorkflowWorkbench(
 
 /**
  * 切换 Agent 的闸（ADR 037）：节点会话与普通会话同池，切换前先停下进行中的
- * 运行（运行中或停在确认关卡，不含已归档）。
+ * 运行（运行中或停在确认关卡，不含已归档）。引擎已不在执行的运行（停在关卡后
+ * 应用重启过）不占会话，也停不了，不算在内。
  */
 export function workflowSwitchGuard(workflow: Pick<WorkflowService, "runsAcrossProjects" | "stop">): AgentSwitchGuard {
   return {
@@ -552,7 +553,7 @@ export function workflowSwitchGuard(workflow: Pick<WorkflowService, "runsAcrossP
         .runsAcrossProjects()
         .then((runs) =>
           runs
-            .filter((run) => run.archivedAt == null && (run.status === "running" || run.status === "waiting"))
+            .filter((run) => run.archivedAt == null && run.active !== false && (run.status === "running" || run.status === "waiting"))
             .map((run) => ({ id: run.runId, title: run.title })),
         ),
     describe: (work) => {
@@ -560,7 +561,15 @@ export function workflowSwitchGuard(workflow: Pick<WorkflowService, "runsAcrossP
       const titles = names.length <= 3 ? names.join("、") : `${names.slice(0, 3).join("、")} 等`;
       return `有 ${work.length} 个工作流正在运行（${titles}），切换会先停止它们；之后可在工作流面板重跑。`;
     },
-    stopAll: (work) => Promise.all(work.map((item) => workflow.stop(item.id))).then(() => undefined),
+    stopAll: async (work) => {
+      // 引擎说「没有在跑」就是已经停了，切换照常进行；其余失败说人话。
+      const results = await Promise.allSettled(work.map((item) => workflow.stop(item.id)));
+      const failure = results.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected" && describeError(result.reason).code !== "RUN_NOT_ACTIVE",
+      );
+      if (failure) throw new Error(errorLine(failure.reason));
+    },
   };
 }
 

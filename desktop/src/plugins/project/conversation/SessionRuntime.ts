@@ -1,3 +1,4 @@
+import type { ApprovalMode } from "../types.ts";
 import { isTaskEvent } from "./sessionTasks.ts";
 import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { McpServer } from "../../../contracts/agent/session.ts";
@@ -21,6 +22,8 @@ export interface SessionRuntimeResources {
   readonly openTools?: (
     agent: SessionPort["agentInfo"],
   ) => readonly McpServer[];
+  /** 这次会话单独指定的授权方式；缺省跟随设置。 */
+  readonly approvalMode?: ApprovalMode;
   readonly agentKey: string;
   listed: readonly SessionInfo[];
   disposed: boolean;
@@ -84,6 +87,7 @@ export class SessionRuntime {
   declare workspacePath: SessionRuntimeResources["workspacePath"];
   declare cwd: SessionRuntimeResources["cwd"];
   declare openTools: SessionRuntimeResources["openTools"];
+  declare readonly approvalMode: SessionRuntimeResources["approvalMode"];
   declare agentKey: SessionRuntimeResources["agentKey"];
   declare listed: SessionRuntimeResources["listed"];
   declare disposed: SessionRuntimeResources["disposed"];
@@ -250,6 +254,7 @@ export class SessionRuntime {
         models.availableModels,
         models.currentModelId ?? null,
       );
+    current.setSessionConfig(this.session.configOptions ?? []);
     const mode = this.session.modes;
     if (mode && current.approvalMode?.id !== mode.currentModeId)
       current.setSessionMeta({
@@ -431,6 +436,9 @@ export class SessionRuntime {
                 this.session.models?.availableModels ?? [],
                 this.session.models?.currentModelId ?? null,
               );
+            state
+              .getState()
+              .setSessionConfig(this.session.configOptions ?? []);
             if (this.session.modes) {
               const mode = this.session.modes;
               state.getState().setSessionMeta({

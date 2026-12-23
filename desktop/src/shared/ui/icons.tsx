@@ -949,7 +949,28 @@ export function ArrowUpIcon(props: IconProps) {
   );
 }
 
+/** 越过底线向上（Lucide arrow-up-from-line）：越过当前轮立即发送。 */
+export function ArrowUpFromLineIcon(props: IconProps) {
+  return (
+    <Svg strokeWidth={2} {...props}>
+      <path d="m18 9-6-6-6 6" />
+      <path d="M12 3v14" />
+      <path d="M5 21h14" />
+    </Svg>
+  );
+}
+
 /** 退出登录（Lucide log-out）：侧栏 footer 身份菜单的登出入口。 */
+export function LogInIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m10 17 5-5-5-5" />
+      <path d="M15 12H3" />
+      <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+    </Svg>
+  );
+}
+
 export function LogOutIcon(props: IconProps) {
   return (
     <Svg {...props}>

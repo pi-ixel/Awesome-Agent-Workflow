@@ -5,7 +5,7 @@ use std::sync::{
 };
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 
 const CLOSE_TO_TRAY_KEY: &str = "aaw-desktop/close-to-tray.v1";
 
@@ -54,10 +54,14 @@ impl TrayPreference {
     }
 }
 
+/// 主窗口。内嵌浏览器会往主窗口里加子 webview，此时 `get_webview_window("main")`
+/// 返回空，所以应用启动后一律按窗口查找。
+pub(crate) fn main_window<R: Runtime>(app: &AppHandle<R>) -> Option<Window<R>> {
+    app.get_window("main")
+}
+
 pub(crate) fn show_main(app: &AppHandle) -> tauri::Result<()> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or(tauri::Error::WindowNotFound)?;
+    let window = main_window(app).ok_or(tauri::Error::WindowNotFound)?;
     window.show()?;
     window.unminimize()?;
     window.set_focus()
@@ -88,7 +92,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 let _ = show_main(app);
             }
             "desktop-hide" => {
-                if let Some(window) = app.get_webview_window("main") {
+                if let Some(window) = main_window(app) {
                     let _ = window.hide();
                 }
             }
@@ -147,6 +151,23 @@ pub fn start_task_clock(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_window_is_found_while_an_embedded_browser_is_open() {
+        let app = tauri::test::mock_app();
+        let window = tauri::window::WindowBuilder::new(&app, "main").build().unwrap();
+        for label in ["main", "embedded-browser"] {
+            window
+                .add_child(
+                    tauri::webview::WebviewBuilder::new(label, tauri::WebviewUrl::default()),
+                    tauri::LogicalPosition::new(0, 0),
+                    tauri::LogicalSize::new(100, 100),
+                )
+                .unwrap();
+        }
+        assert!(app.get_webview_window("main").is_none());
+        assert_eq!(main_window(app.handle()).unwrap().label(), "main");
+    }
 
     #[test]
     fn a_second_scheduler_cannot_claim_until_the_first_releases() {

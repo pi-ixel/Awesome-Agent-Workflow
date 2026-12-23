@@ -2,7 +2,6 @@ import {
   memo,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -22,7 +21,7 @@ import waitingFox from "./pet/waiting-fox.webp";
 import completedFox from "./pet/completed-fox.webp";
 import failedFox from "./pet/failed-fox.webp";
 import sleepingFox from "./pet/sleeping-fox.webp";
-import grippingFox from "./pet/gripping-fox.webp";
+import { FoxMotion } from "./FoxMotion.tsx";
 import "./ComposerPet.css";
 
 const sprite = {
@@ -37,17 +36,6 @@ const sprite = {
 };
 
 export type ComposerPetPose = keyof typeof sprite;
-const entryFrames: Partial<
-  Record<ComposerPetPose, readonly [string, ...string[]]>
-> = {
-  typing: ["scaleY(.97)", "scaleY(1.015)"],
-  thinking: ["rotate(2deg)", "rotate(-1deg)"],
-  working: ["translateY(0)", "translateY(38%)", "translateY(77%)"],
-  waiting: ["scaleY(.97)", "scaleY(1.01)"],
-  completed: ["rotate(-3deg)", "rotate(2deg)", "rotate(-2deg)"],
-  failed: ["scaleY(1.025)", "scaleY(.98)"],
-  sleeping: ["scaleY(1.04)", "scaleY(1.015)"],
-};
 type IdlePose = "resting" | "typing" | "sleeping";
 type TurnReaction = "completed" | "failed" | null;
 const typingMs = 1100;
@@ -95,10 +83,6 @@ export const ComposerPet = memo(function ComposerPet({
   const pose =
     previewPose ?? activePose ?? (reaction === turnState ? reaction : idlePose);
   const observesIdle = isOnScreen && !previewPose && !activePose;
-  const previousPose = useRef(pose);
-  const bodyRef = useRef<HTMLImageElement>(null);
-  const gogglesRef = useRef<HTMLImageElement>(null);
-
   useEffect(() => {
     const hasChanged = previousTurn.current !== turnState;
     previousTurn.current = turnState;
@@ -147,72 +131,25 @@ export const ComposerPet = memo(function ComposerPet({
     };
   }, [inputRef, observesIdle]);
 
-  useLayoutEffect(() => {
-    const hasChanged = previousPose.current !== pose;
-    previousPose.current = pose;
-    if (
-      !isOnScreen ||
-      !hasChanged ||
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    )
-      return;
-    const image = pose === "working" ? gogglesRef.current : bodyRef.current;
-    const frames = entryFrames[pose];
-    if (!image || !frames) return;
-
-    // 仅在姿态进入时播放有限帧，停在新姿态后不再调度。
-    image.style.transform = frames[0];
-    const timers = [...frames.slice(1), null].map((transform, index) =>
-      window.setTimeout(
-        () => {
-          if (transform === null) image.style.removeProperty("transform");
-          else image.style.transform = transform;
-        },
-        (index + 1) * 90,
-      ),
-    );
-    return () => {
-      timers.forEach((timer) => window.clearTimeout(timer));
-      image.style.removeProperty("transform");
-    };
-  }, [isOnScreen, pose]);
-
   if (!isOnScreen) return null;
 
   return (
-    <>
-      <span aria-hidden="true" className="composer-pet" data-composer-pet={pose}>
+    <span aria-hidden="true" className="composer-pet" data-composer-pet={pose}>
+      <FoxMotion pose={pose} />
+      <img
+        className="composer-pet-body"
+        src={sprite[pose]}
+        alt=""
+        draggable={false}
+      />
+      {(pose === "resting" || pose === "working") && (
         <img
-          ref={bodyRef}
-          className="composer-pet-body"
-          src={sprite[pose]}
+          className="composer-pet-goggles"
+          src={goggles}
           alt=""
           draggable={false}
         />
-        {(pose === "resting" || pose === "working") && (
-          <img
-            ref={gogglesRef}
-            className="composer-pet-goggles"
-            src={goggles}
-            alt=""
-            draggable={false}
-          />
-        )}
-      </span>
-      <img
-        aria-hidden="true"
-        className="composer-pet-grip"
-        src={grippingFox}
-        alt=""
-        draggable={false}
-      />
-      <img
-        aria-hidden="true"
-        className="composer-pet-grip-paws"
-        src={grippingFox}
-        alt=""
-        draggable={false}
-      />
-    </>
+      )}
+    </span>
   );
 });

@@ -104,71 +104,82 @@ function isPluginImportAllowed(
   );
 }
 
+function scanImports(path: string) {
+  const targets = new Set<string>();
+  const runtimeTargets = new Set<string>();
+  const source = ts.createSourceFile(
+    path,
+    read(path),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  function add(specifier: ts.Node | undefined, runtime: boolean) {
+    if (!specifier || !ts.isStringLiteralLike(specifier)) return;
+    const entry = specifier.text;
+    const local = entry.startsWith(".") || entry.startsWith("/src/");
+    if (
+      !local &&
+      !/^@(?:tauri-apps|agentclientprotocol|codeagent)\//.test(entry)
+    )
+      return;
+    let target = entry;
+    if (local) {
+      target = entry.startsWith("/")
+        ? posix.normalize(entry).slice(1)
+        : posix.join(posix.dirname(path), entry);
+      if (!posix.extname(target)) {
+        target =
+          [target + ".ts", target + ".tsx", target + "/index.ts"].find(
+            (candidate) => existsSync(resolve(root, candidate)),
+          ) ?? target;
+      }
+    }
+    targets.add(target);
+    if (runtime) runtimeTargets.add(target);
+  }
+  function visit(node: ts.Node) {
+    if (ts.isImportDeclaration(node)) {
+      add(node.moduleSpecifier, !node.importClause?.isTypeOnly);
+    } else if (ts.isExportDeclaration(node)) {
+      add(node.moduleSpecifier, !node.isTypeOnly);
+    } else if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument)
+    ) {
+      add(node.argument.literal, false);
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      add(node.moduleReference.expression, !node.isTypeOnly);
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) &&
+          node.expression.text === "require"))
+    ) {
+      add(node.arguments[0], true);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return { path, targets: [...targets], runtimeTargets, source };
+}
+
+const scannedImports = new Map<string, ReturnType<typeof scanImports>>();
+/** 多个用例扫描同一批源码，每个文件只读取和解析一次。 */
 function* productionImports(directory: string) {
   for (const file of readdirSync(resolve(root, directory), {
     recursive: true,
   })) {
     if (typeof file !== "string" || !typeScriptFile.test(file)) continue;
     const path = `${directory}/${file.replaceAll("\\", "/")}`;
-    const targets = new Set<string>();
-    const runtimeTargets = new Set<string>();
-    const source = ts.createSourceFile(
-      path,
-      read(path),
-      ts.ScriptTarget.Latest,
-      true,
-    );
-    function add(specifier: ts.Node | undefined, runtime: boolean) {
-      if (!specifier || !ts.isStringLiteralLike(specifier)) return;
-      const entry = specifier.text;
-      const local = entry.startsWith(".") || entry.startsWith("/src/");
-      if (
-        !local &&
-        !/^@(?:tauri-apps|agentclientprotocol|codeagent)\//.test(entry)
-      )
-        return;
-      let target = entry;
-      if (local) {
-        target = entry.startsWith("/")
-          ? posix.normalize(entry).slice(1)
-          : posix.join(posix.dirname(path), entry);
-        if (!posix.extname(target)) {
-          target =
-            [target + ".ts", target + ".tsx", target + "/index.ts"].find(
-              (candidate) => existsSync(resolve(root, candidate)),
-            ) ?? target;
-        }
-      }
-      targets.add(target);
-      if (runtime) runtimeTargets.add(target);
+    let scanned = scannedImports.get(path);
+    if (!scanned) {
+      scanned = scanImports(path);
+      scannedImports.set(path, scanned);
     }
-    function visit(node: ts.Node) {
-      if (ts.isImportDeclaration(node)) {
-        add(node.moduleSpecifier, !node.importClause?.isTypeOnly);
-      } else if (ts.isExportDeclaration(node)) {
-        add(node.moduleSpecifier, !node.isTypeOnly);
-      } else if (
-        ts.isImportTypeNode(node) &&
-        ts.isLiteralTypeNode(node.argument)
-      ) {
-        add(node.argument.literal, false);
-      } else if (
-        ts.isImportEqualsDeclaration(node) &&
-        ts.isExternalModuleReference(node.moduleReference)
-      ) {
-        add(node.moduleReference.expression, !node.isTypeOnly);
-      } else if (
-        ts.isCallExpression(node) &&
-        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-          (ts.isIdentifier(node.expression) &&
-            node.expression.text === "require"))
-      ) {
-        add(node.arguments[0], true);
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(source);
-    yield { path, targets: [...targets], runtimeTargets, source };
+    yield scanned;
   }
 }
 
@@ -1138,6 +1149,7 @@ it("keeps public models and shared utilities independent of plugin implementatio
     "marketplace",
     "mcp",
     "optimization",
+    "taskTriggers",
     "trace",
     "turnChanges",
     "voiceInput",

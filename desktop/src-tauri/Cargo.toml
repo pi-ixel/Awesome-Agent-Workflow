@@ -1,9 +1,11 @@
 [package]
 name = "desktop"
-version = "0.1.124"
+version = "0.1.127"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
+# 另一个可执行文件是命令行 aaw（src/bin/aaw.rs）
+default-run = "desktop"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -46,6 +48,9 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 ring = "0.17"
 sha2 = "0.10"
+# 解开 Codex 官方安装包（agent_install.rs）
+tar = { version = "0.4", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 semver = "1"
 regex = "1"
 tokio-util = { version = "0.7", features = ["io"] }
@@ -75,7 +80,7 @@ rustix = { version = "1", features = ["fs"] }
 winreg = "0.56"
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_StationsAndDesktops", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_StationsAndDesktops", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # 系统通知（notification_links.rs）：点击打开链接、按标记替换与删除
 windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
@@ -92,6 +97,7 @@ default-features = false
 features = ["rustls-tls"]
 
 [dev-dependencies]
+tauri = { version = "2.13.0", features = ["test"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [features]

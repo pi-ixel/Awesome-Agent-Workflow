@@ -225,6 +225,7 @@ fn managed_paths(
         "trash",
         "storage-thresholds.json",
         "supervisor-ledger",
+        "agent-cli",
     ]
     .into_iter()
     .map(|name| (root.join(name), name))

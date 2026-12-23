@@ -1,7 +1,7 @@
 {
   "name": "aaw-desktop",
   "private": true,
-  "version": "0.1.124",
+  "version": "0.1.127",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
-    "lint": "eslint .",
+    "lint": "eslint . --concurrency 4",
+    "check": "node scripts/check-changed.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",

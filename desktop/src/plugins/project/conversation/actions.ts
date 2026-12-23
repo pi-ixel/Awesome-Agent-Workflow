@@ -76,6 +76,7 @@ export function createSessionActions(
   | "sendPrompt"
   | "switchModel"
   | "switchMode"
+  | "switchThoughtLevel"
   | "enqueuePrompt"
   | "resumeQueue"
   | "setDirectSteering"
@@ -83,6 +84,7 @@ export function createSessionActions(
   | "removeQueuedPrompt"
   | "removeQueuedPromptById"
   | "moveQueuedPrompt"
+  | "promoteQueuedPrompt"
   | "requestCancel"
   | "retryLastPrompt"
   | "suspendForRecovery"
@@ -111,7 +113,13 @@ export function createSessionActions(
     hasProgress: () => activePrompt?.generation === context.turnGeneration &&
       activePrompt.binding === context.activeBinding && activePrompt.progress,
     original: () => context.interruptedPrompt,
+    prepareModel: () => prepareSteerModel(),
   });
+  /** 正在被引导流程认领的排队消息：清空、删除、重排都要绕开它。 */
+  const isActiveQueued = (prompt: QueuedPrompt): boolean =>
+    typeof prompt !== "string" &&
+    !!prompt.id &&
+    !!get().activeSteerIds?.includes(prompt.id);
   type HeldSteer = {
     readonly id: string;
     readonly originalId: string;
@@ -271,6 +279,63 @@ export function createSessionActions(
       }
       if (canApply()) send();
     })();
+  };
+  /**
+   * 立即发送前的模型准备：待生效的模型选择先应用在这条独立消息上，和正常出队时一致。
+   * 此时队列是因引导流程而暂停的，所以不看 queuePaused；失败时返回 false，由调用方保留消息并暂停队列。
+   */
+  const prepareSteerModel = async (): Promise<boolean> => {
+    if (get().pendingModelId === null) return true;
+    const binding = context.activeBinding;
+    const revision = ++modelChangeGeneration;
+    const generation = context.turnGeneration;
+    const owns = () =>
+      revision === modelChangeGeneration &&
+      binding === context.activeBinding &&
+      generation === context.turnGeneration;
+    if (!binding?.setModel) {
+      set({ modelSelectionError: "当前会话不支持切换模型", queuePaused: true });
+      return false;
+    }
+    set({ isApplyingModel: true, modelSelectionError: null });
+    try {
+      // 用户可在切换期间改选，发送前应用最后一次选择。
+      while (owns()) {
+        const { pendingModelId: modelId, currentModelId, refreshedModels } = get();
+        if (modelId === null) return true;
+        if (currentModelId !== modelId) {
+          const fromRefresh = refreshedModels?.some(
+            (model) => model.modelId === modelId,
+          );
+          try {
+            await binding.setModel(
+              modelId,
+              fromRefresh ? { fromRefresh } : undefined,
+            );
+          } catch (error) {
+            if (owns() && get().pendingModelId !== modelId) continue;
+            throw error;
+          }
+        }
+        if (!owns()) return false;
+        set({
+          currentModelId: modelId,
+          ...(get().pendingModelId === modelId
+            ? { pendingModelId: null }
+            : {}),
+        });
+      }
+      return false;
+    } catch (error) {
+      if (owns()) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn("模型切换失败", { reason: message });
+        set({ modelSelectionError: message, queuePaused: true });
+      }
+      return false;
+    } finally {
+      if (owns()) set({ isApplyingModel: false });
+    }
   };
   const drainNextQueued = (allowInSteerMode = false): void => {
     const state = get();
@@ -443,6 +508,23 @@ export function createSessionActions(
         .finally(() => {
           if (current()) set({ pendingModeId: null });
         });
+    },
+    switchThoughtLevel: (value) => {
+      const binding = context.activeBinding;
+      const level = get().thoughtLevel;
+      if (!binding?.setOption || !level || level.current === value) return;
+      if (!level.options.some((option) => option.value === value)) return;
+      set({ thoughtLevel: { ...level, current: value } });
+      void binding.setOption(level.configId, value).catch((error: unknown) => {
+        if (binding !== context.activeBinding) return;
+        const latest = get().thoughtLevel;
+        if (latest?.configId === level.configId && latest.current === value)
+          set({ thoughtLevel: { ...latest, current: level.current } });
+        pushSystemItem(
+          "error",
+          `推理强度切换失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
     },
     switchModel: (modelId) => {
       const binding = context.activeBinding;
@@ -672,7 +754,8 @@ export function createSessionActions(
         });
       };
       beginTurn(trimmed, options);
-      if (delivery)
+      // 引导发出的消息标记为「补充」；立即发送的消息是独立的一轮，不标。
+      if (delivery && !delivery.ownTurn)
         set({
           items: get().items.map((item, i, items) =>
             i === items.length - 1 && item.kind === "user"
@@ -858,10 +941,12 @@ export function createSessionActions(
     },
     clearQueue: () => {
       const { queuedPrompts, queuePaused } = get();
+      const kept = (prompt: QueuedPrompt) =>
+        isSteerOutboxEntry(prompt) || isActiveQueued(prompt);
       queuedPrompts.forEach((prompt) => {
-        if (!isSteerOutboxEntry(prompt)) settleAnnotation(queuedText(prompt), true);
+        if (!kept(prompt)) settleAnnotation(queuedText(prompt), true);
       });
-      set({ queuedPrompts: queuedPrompts.filter(isSteerOutboxEntry), queuePaused: steering.active || (queuePaused && !!get().directSteering) });
+      set({ queuedPrompts: queuedPrompts.filter(kept), queuePaused: steering.active || (queuePaused && !!get().directSteering) });
     },
     removeQueuedPrompt: (index) => {
       const current = get().queuedPrompts;
@@ -869,7 +954,7 @@ export function createSessionActions(
         return;
       }
       const item = current[index]!;
-      if (isSteerOutboxEntry(item) && item.id && get().activeSteerIds?.includes(item.id)) return;
+      if (isActiveQueued(item)) return;
       settleAnnotation(queuedText(item), !isSteerOutboxEntry(item));
       const next = current.filter((_, position) => position !== index);
       set({
@@ -910,7 +995,7 @@ export function createSessionActions(
       const target = queue.findIndex(
         (prompt) => typeof prompt !== "string" && prompt.id === targetId,
       );
-      if (from < 0 || target < 0 || from === target || isSteerOutboxEntry(queue[from]!) || isSteerOutboxEntry(queue[target]!)) return false;
+      if (from < 0 || target < 0 || from === target || isSteerOutboxEntry(queue[from]!) || isSteerOutboxEntry(queue[target]!) || isActiveQueued(queue[from]!) || isActiveQueued(queue[target]!)) return false;
       const next = [...queue];
       const [item] = next.splice(from, 1);
       const targetIndex = next.findIndex(
@@ -919,6 +1004,12 @@ export function createSessionActions(
       next.splice(targetIndex + (position === "after" ? 1 : 0), 0, item!);
       set({ queuedPrompts: next });
       return true;
+    },
+    promoteQueuedPrompt: (id) => {
+      // 首条消息还在建会话：没有可停止的当前轮。
+      if (isRelatedScopeBlocked(get().relatedProjects) || firstPrompt)
+        return false;
+      return steering.steerQueued(id);
     },
     requestCancel: () => {
       steering.pause();

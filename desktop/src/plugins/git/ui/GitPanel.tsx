@@ -1,3 +1,5 @@
+import { GitFileGrouping } from "./GitFileGrouping.tsx";
+import { GitDrawer } from "./GitDrawer.tsx";
 import {PatchBody} from "./GitOutput.tsx";
 import { ArrowLeftIcon } from "../../../shared/ui/icons.tsx";
 import { GitListProvider } from "./GitList.tsx";
@@ -403,6 +405,7 @@ function GitReview({
   );
   const treeRef = useRef<HTMLElement>(null);
   const { ref: railLayout, narrow: measured } = useNarrowPanel(680);
+  const [grouped, setGrouped] = useState(true);
   const [openTree, showTree] = useState(false);
   const narrow = controls?.narrow ?? measured,
     drawer = controls?.drawer ?? openTree,
@@ -684,7 +687,7 @@ function GitReview({
       )}
       <div
         ref={railLayout}
-        className="relative flex min-h-0 min-w-0 flex-1"
+        className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
         style={
           { "--git-review-rail-w": `${git.reviewRailWidth}px` } as CSSProperties
         }
@@ -741,20 +744,13 @@ function GitReview({
             onClick={() => toggle(false)}
           />
         )}
-        {showRail && (
-          <aside
-            ref={treeRef}
-            aria-label="Git 文件导航"
-            className={
-              "flex min-h-0 max-w-full shrink-0 flex-col border-l border-line bg-base " +
-              (narrow ? "absolute inset-y-0 right-0 z-20 shadow-floating" : "")
-            }
-            style={{
-              width: narrow
-                ? "min(95%, 340px)"
-                : "min(48%, var(--git-review-rail-w, 300px))",
-            }}
-          >
+        <GitDrawer
+          open={showRail}
+          overlay={narrow}
+          drawerRef={treeRef}
+          label="Git 文件导航"
+          width={narrow ? "min(95%, 340px)" : "min(48%, var(--git-review-rail-w, 300px))"}
+        >
             <div
               className="flex min-h-0 flex-1 flex-col p-2"
               aria-label={selection ? "变更与提交" : undefined}
@@ -762,6 +758,7 @@ function GitReview({
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-ink-faint">工作区更改</span>
                 <div className="flex items-center gap-0.5">
+                  <GitFileGrouping grouped={grouped} toggle={() => setGrouped(!grouped)} />
                   {controls?.zoom && (
                     <IconButton
                       appearance="toolbar"
@@ -853,7 +850,8 @@ function GitReview({
                       </div>
                       <TreeBranch open={isOpen}>
                         <GitFileTree
-                          key={`${group}-${group === revealedGroup ? revealWave : 0}`}
+                          flat={!grouped}
+                          key={`${group}-${grouped}-${group === revealedGroup ? revealWave : 0}`}
                           initiallyExpanded={
                             !!controls ||
                             (group === revealedGroup && revealWave > 0)
@@ -889,8 +887,7 @@ function GitReview({
               </div>
             </div>
             {controls?.composer}
-          </aside>
-        )}
+        </GitDrawer>
       </div>
     </div>
   );
@@ -913,6 +910,7 @@ function GitFileTree({
   selectedPath,
   onSelect,
   isUntracked,
+  flat = false,
   prefix = "",
   initiallyExpanded = false,
 }: {
@@ -921,6 +919,7 @@ function GitFileTree({
   selectedPath?: string;
   onSelect: (path: string) => void;
   isUntracked: boolean;
+  flat?: boolean;
   prefix?: string;
   /** 挂载即全量展开（悬浮卡点击波次的重挂载；逐层下传）。 */
   initiallyExpanded?: boolean;
@@ -928,10 +927,16 @@ function GitFileTree({
   const folders = new Map<string, string[]>();
   const files: string[] = [];
   const [limit, showMore] = useState(80);
-  for (const path of new Set(changes.map((change) => change.path))) {
+  const byPath = new Map<string, GitChange[]>();
+  for (const change of changes) {
+    const entries = byPath.get(change.path);
+    if (entries) entries.push(change);
+    else byPath.set(change.path, [change]);
+  }
+  for (const path of byPath.keys()) {
     const tail = path.slice(prefix.length),
       slash = tail.indexOf("/");
-    if (slash < 0) files.push(path);
+    if (flat || slash < 0) files.push(path);
     else {
       const name = tail.slice(0, slash);
       folders.set(name, [...(folders.get(name) ?? []), path]);
@@ -1045,7 +1050,7 @@ function GitFileTree({
             {selection && (
               <PickFiles
                 selection={selection}
-                files={changes.filter((c) => c.path === path)}
+                files={byPath.get(path)!}
                 name={
                   "选择" +
                   (changes[0]?.source === "staged" ? "已暂存 " : " ") +
@@ -1061,7 +1066,7 @@ function GitFileTree({
               className={[
                 selection && treeTextInset,
                 isUntracked ||
-                changes.some((c) => c.path === path && c.source === "conflict")
+                byPath.get(path)!.some((c) => c.source === "conflict")
                   ? "text-danger-ink"
                   : undefined,
               ]
@@ -1072,7 +1077,7 @@ function GitFileTree({
               <FileEntryLabel name={path.slice(prefix.length)} />
               {!isUntracked && (
                 <GitLineStats
-                  changes={changes.filter((c) => c.path === path)}
+                  changes={byPath.get(path)!}
                 />
               )}
             </NavigationRow>

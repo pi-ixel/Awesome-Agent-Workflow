@@ -217,9 +217,9 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
   await collections.goto(
     "/tests/visual/sidebarTypographyFixture.html?collections",
   );
-  const tasks = collections.getByRole("region", { name: "定时任务列表" });
+  const tasks = collections.getByRole("region", { name: "自动任务列表" });
   const task = tasks.getByRole("button", {
-    name: "校验发布产物和回滚预案 已暂停",
+    name: "校验发布产物和回滚预案 已停用",
   });
   await task.press("Enter");
   await expect(task).toHaveAttribute("aria-current", "true");
@@ -646,9 +646,10 @@ test("任务、会话状态和差异行随外观更新，保留折叠、阅读�
   await agent.press("Enter");
   await expect(agent).not.toHaveCSS("box-shadow", "none");
   await expect(detail.getByText("已核对回滚记录。")).toBeVisible();
+  await detail.getByRole("button", { name: /^任务进度/ }).press("Enter");
   const hidden = detail.getByRole("button", { name: /已完成 3 项/ });
-  await hidden.press("Shift");
-  const popup = detail.getByLabel("隐藏任务步骤");
+  await hidden.press("Enter");
+  const popup = detail.getByRole("region", { name: "任务步骤" });
   const row = popup.getByText("核对发布事项 1", { exact: true });
   await expect(row).toBeVisible();
   for (const [theme, size] of appearanceSteps) {
@@ -690,8 +691,8 @@ test("任务、会话状态和差异行随外观更新，保留折叠、阅读�
       4.5,
     );
   }
-  await hidden.press("Escape");
-  await expect(popup).toBeHidden();
+  await hidden.press("Enter");
+  await expect(row).toBeHidden();
   await expect(hidden).toBeFocused();
 });
 
@@ -901,16 +902,20 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await applyAppearance();
       for (const name of switchCoverage["plugins/supervisor/ui/SchedulesView.tsx"].flat()) await expectSameInk(name);
 
+      await page.goto("/tests/visual/scheduledTasksFixture.html?task=tickets");
+      await applyAppearance();
+      for (const name of switchCoverage["plugins/scheduledTasks/ui/TaskViews.tsx"].flat()) await expectSameInk(name);
+
       await page.goto("/tests/visual/uiScaleFixture.html?additional-switches");
       await applyAppearance();
       for (const name of switchCoverage["plugins/project/ui/settings.tsx"].flat()) await expectSameInk(name);
-      await page.getByText("高级配置", { exact: true }).click();
+      await expectSameInk("排序键名");
+      await page.getByRole("button", { name: "添加自定义 Agent", exact: true }).click();
       const customAnswers = page.getByRole("switch", { name: "支持自定义回答", exact: true });
       await customAnswers.press("Space");
       await page.mouse.move(0, 0);
       await customAnswers.evaluate(element => element.blur());
       await expectSameInk("支持自定义回答", customAnswers);
-      await expectSameInk("排序键名");
 
       await page.goto("/tests/visual/sidebarTypographyFixture.html?collections");
       await applyAppearance();

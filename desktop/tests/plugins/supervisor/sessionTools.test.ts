@@ -84,6 +84,18 @@ describe("按时间找会话", () => {
     expect(output).not.toContain("接着用");
   });
 
+  it("外部历史没有搜完时说明可能有漏，没找到时也说明", async () => {
+    const harness = createHarness({ sessions: [oldSession("a")] });
+    expect(await harness.tools.runChatTool("session_find", {})).not.toContain(
+      "没有搜完",
+    );
+    harness.flags.isSearchIncomplete = true;
+    for (const query of ["", "不存在的词"])
+      expect(
+        await harness.tools.runChatTool("session_find", { query }),
+      ).toContain("没有搜完，可能漏掉较早的会话");
+  });
+
   it("放不下时给出总数，可以往下翻", async () => {
     const harness = createHarness({
       sessions: ["a", "b", "c"].map((id) => oldSession(id)),
@@ -121,6 +133,28 @@ describe("按时间找会话", () => {
     expect((await harness.finder.get("other"))?.blocked).toBe(
       "它的项目不在项目列表里",
     );
+  });
+
+  it("不是在 AAW 里开的会话写明来自哪里的历史记录，AAW 里开的不写", async () => {
+    const harness = createHarness({
+      sessions: [
+        oldSession("mine"),
+        oldSession("terminal", { sourceName: "Codex" }),
+      ],
+    });
+    const output = await harness.tools.runChatTool("session_find", {
+      from: "2026-12-01",
+    });
+    const block = (id: string) =>
+      output
+        .slice(output.indexOf(`[${id}]`))
+        .split("\n")
+        .slice(0, 2)
+        .join("\n");
+    expect(block("terminal")).toContain(
+      "不是在 AAW 里开的，来自本机 Codex 的历史记录",
+    );
+    expect(block("mine")).not.toContain("不是在 AAW 里开的");
   });
 
   it("只看活跃的：运行中、等你处理、出错和没看的", async () => {

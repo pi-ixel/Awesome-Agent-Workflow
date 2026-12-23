@@ -1,5 +1,6 @@
+import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
-import { Fragment, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import {
   ActionButton,
   btnSecondary,
@@ -21,6 +22,7 @@ import {
   save,
   aliases,
   conflict,
+  defaults,
   changeDevice,
   type Rule,
 } from "./preferences.ts";
@@ -85,7 +87,6 @@ export function Settings({
             })),
         )
     : [];
-  const [shortcutError, setShortcutError] = useState("");
   const [error, warn] = useState("");
   useEffect(() => {
     if (p.enabled)
@@ -447,62 +448,15 @@ export function Settings({
       {p.enabled && (
         <>
           <SettingCard label="听写偏好">
-            <SettingRow
-              label="快捷键"
-              desc={shortcutError || "点击右侧录入组合键，按 Backspace 清除"}
-            >
-              <ActionButton
-                tone="ghost"
-                contentLayout="custom"
-                type="button"
-                aria-label="快捷键"
-                aria-description={p.shortcut || "未设置"}
-                data-hint="按下新组合键，按 Backspace 清除"
-                className="flex items-center gap-1 rounded-control text-ui-sm text-ink-mute"
-                onKeyDown={(e) => {
-                  if (e.key === "Tab" || e.key === "Escape") return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (e.repeat || e.nativeEvent.isComposing) return;
-                  setShortcutError("");
-                  if (e.key === "Backspace") save({ shortcut: "" });
-                  else if ((e.ctrlKey || e.altKey) && e.key.length === 1) {
-                    const shortcut = [
-                      e.ctrlKey && "Ctrl",
-                      e.altKey && "Alt",
-                      e.shiftKey && "Shift",
-                      e.key.toUpperCase(),
-                    ]
-                      .filter(Boolean)
-                      .join("+");
-                    if (conflict(shortcut))
-                      setShortcutError(
-                        shortcut + " 与现有快捷键冲突，请换一个组合",
-                      );
-                    else save({ shortcut });
-                  }
-                }}
-              >
-                {p.shortcut
-                  ? p.shortcut.split(/\+(?=.)/).map((key, i) => (
-                      <Fragment key={i}>
-                        {i > 0 && "+"}
-                        <kbd className="rounded-control border border-line-strong bg-raised px-2 py-0.5 font-sans text-ui-caption text-ink">
-                          {key}
-                        </kbd>
-                      </Fragment>
-                    ))
-                  : "设置快捷键"}
-              </ActionButton>
-            </SettingRow>
+            <VoiceShortcut value={p.shortcut} />
             <SettingRow
               label="触发方式"
               desc={
                 p.mode === "auto"
-                  ? "单击切换听写，长按说话，松开结束。"
+                  ? "点击话筒或短按快捷键均可开始和结束，长按松开结束。"
                   : p.mode === "hold"
                     ? "按住说话，松开结束。"
-                    : "单击开始听写，再次单击结束。"
+                    : "点击话筒或按快捷键开始，两者都可以结束。"
               }
             >
               <SegmentedControl
@@ -545,6 +499,7 @@ export function Settings({
               />
             </SettingRow>
           </SettingCard>
+          {host.resources && <Resources host={host} />}
           <SettingCard label="编程术语">
             <SettingRow
               label="编程术语纠正"
@@ -577,5 +532,246 @@ export function Settings({
         </p>
       )}
     </>
+  );
+}
+
+function VoiceShortcut({ value }: { value: string }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [menu, setMenu] = useState<HTMLButtonElement | null>(null);
+  const recording = pending !== null;
+  function finish(shortcut?: string) {
+    if (shortcut !== undefined) save({ shortcut });
+    setPending(null);
+    setError("");
+  }
+  function modifiers(e: React.KeyboardEvent) {
+    return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"]
+      .filter(Boolean)
+      .join("+");
+  }
+  const display = (pending ?? value).split(/\+(?=.)/).join(" + ");
+  return (
+    <SettingRow
+      label="快捷键"
+      desc={
+        error ||
+        (recording
+          ? "按下新组合键即可保存，Esc 取消，Backspace 清除。"
+          : "在 Desktop 前台开始或结束听写。")
+      }
+    >
+      <ActionButton
+        tone="ghost"
+        contentLayout="custom"
+        aria-label="快捷键"
+        data-voice-shortcut=""
+        aria-pressed={recording}
+        aria-description={error || value || "未设置"}
+        data-hint={recording ? undefined : "点击更改快捷键，右键清除或恢复默认"}
+        className="flex min-h-8 min-w-[150px] items-center justify-center whitespace-nowrap rounded-control border border-line-strong bg-raised px-3 text-ui-sm text-ink aria-pressed:border-accent-ink aria-pressed:bg-surface-hover"
+        onClick={() => {
+          setError("");
+          setPending("");
+        }}
+        onBlur={() => finish()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          finish();
+          setMenu(e.currentTarget);
+        }}
+        onKeyUp={(e) => {
+          if (recording) setPending(modifiers(e));
+        }}
+        onKeyDown={(e) => {
+          if (!recording || e.key === "Tab") return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.repeat || e.nativeEvent.isComposing) return;
+          if (e.key === "Escape") return finish();
+          if (e.key === "Backspace") return finish("");
+          const held = modifiers(e);
+          setPending(held);
+          setError("");
+          if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+          if (e.metaKey || !(e.ctrlKey || e.altKey) || !/^[!-~]$/.test(e.key)) {
+            setError("请使用 Ctrl 或 Alt 搭配字母、数字或符号键");
+            return;
+          }
+          const shortcut = held + "+" + e.key.toUpperCase();
+          if (conflict(shortcut))
+            setError(shortcut + " 与现有快捷键冲突，请换一个组合");
+          else finish(shortcut);
+        }}
+      >
+        <span role="status" className="text-ink">
+          {recording
+            ? display
+              ? display + " +"
+              : "请按下组合键…"
+            : display || "设置快捷键"}
+        </span>
+        {recording && (
+          <span aria-hidden="true" className="ml-1 h-4 w-px bg-accent-ink" />
+        )}
+      </ActionButton>
+      {menu && (
+        <ContextMenu
+          label="快捷键操作"
+          trigger={menu}
+          placement={{
+            x: menu.getBoundingClientRect().right,
+            y: menu.getBoundingClientRect().bottom + 4,
+            side: "bottom",
+            align: "end",
+          }}
+          closing={false}
+          onDismiss={() => setMenu(null)}
+          entries={[
+            {
+              id: "clear",
+              label: "清除快捷键",
+              disabled: !value,
+              onSelect: () => finish(""),
+            },
+            {
+              id: "reset",
+              label: "恢复默认快捷键",
+              disabled: value === defaults.shortcut,
+              onSelect: () => finish(defaults.shortcut),
+            },
+          ]}
+        />
+      )}
+    </SettingRow>
+  );
+}
+
+function Resources({ host }: { host: VoiceHost }) {
+  const run = host.resources!;
+  const [status, setStatus] = useState("正在读取本地资源…");
+  const [note, setNote] = useState("");
+  const [preview, setPreview] = useState("");
+  const [repair, setRepair] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [kind, setKind] = useState<"model" | "dictionary" | "both">(
+    "dictionary",
+  );
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void run("status").then(setStatus, (error: unknown) =>
+      setStatus(String(error)),
+    );
+  }, [run]);
+  async function act(action: Parameters<typeof run>[0]) {
+    setBusy(true);
+    setNote("");
+    setPreview("");
+    setRepair("");
+    setExporting(false);
+    try {
+      const result = await run(action);
+      if (action === "check" && result.startsWith("repair:"))
+        setRepair(result.slice(7));
+      else if (action === "preview") setPreview(result);
+      else {
+        setNote(result);
+        setStatus(await run("status"));
+      }
+    } catch (error) {
+      setNote(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <SettingCard label="语音资源">
+      <SettingRow label="本地资源" desc={status}>
+        <ActionButton
+          disabled={busy}
+          size="compact"
+          tone="secondary"
+          onClick={() => void act("check")}
+        >
+          检测并修复
+        </ActionButton>
+      </SettingRow>
+      <SettingRow
+        label="离线资源包"
+        desc={note || "仅包含官方模型和词典，不包含个人数据。"}
+      >
+        <div className="flex gap-2">
+          <ActionButton
+            disabled={busy}
+            size="compact"
+            tone="secondary"
+            onClick={() => void act("preview")}
+          >
+            导入资源包
+          </ActionButton>
+          <ActionButton
+            disabled={busy}
+            size="compact"
+            tone="secondary"
+            onClick={() => {
+              setKind("dictionary");
+              setExporting(true);
+            }}
+          >
+            导出资源包
+          </ActionButton>
+        </div>
+      </SettingRow>
+      {repair && (
+        <ConfirmationDialog
+          label="修复语音资源"
+          title="修复语音资源"
+          tone="neutral"
+          confirmLabel="确认修复"
+          onCancel={() => setRepair("")}
+          onConfirm={() => void act("repair")}
+        >
+          以下资源损坏，将从官方渠道下载修复。{repair}
+          。断网时也可以导入同版本官方资源包。
+        </ConfirmationDialog>
+      )}
+      {preview && (
+        <ConfirmationDialog
+          label="导入语音资源"
+          title="导入语音资源"
+          tone="neutral"
+          confirmLabel="确认导入"
+          onCancel={() => setPreview("")}
+          onConfirm={() => void act("import")}
+        >
+          {preview} 已通过官方签名和兼容性校验。下次启动语音服务时生效。
+        </ConfirmationDialog>
+      )}
+      {exporting && (
+        <ConfirmationDialog
+          label="导出语音资源"
+          title="导出语音资源"
+          tone="neutral"
+          confirmLabel="选择保存位置"
+          onCancel={() => setExporting(false)}
+          onConfirm={() => void act(kind)}
+        >
+          {status}
+          <Listbox
+            label="导出内容"
+            value={kind}
+            options={[
+              { value: "dictionary", label: "编程术语词典" },
+              { value: "model", label: "语音模型" },
+              { value: "both", label: "模型和词典" },
+            ]}
+            onChange={(v) => {
+              if (v === "dictionary" || v === "model" || v === "both")
+                setKind(v);
+            }}
+          />
+        </ConfirmationDialog>
+      )}
+    </SettingCard>
   );
 }

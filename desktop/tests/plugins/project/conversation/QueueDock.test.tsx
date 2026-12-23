@@ -12,7 +12,7 @@ import { QueueDock } from "../../../../src/plugins/project/conversation/ui/Queue
 const item = (text: string) => ({ id: text, text, attachments: [] });
 
 beforeEach(() => {
-  useSessionStore.setState({ queuedPrompts: [], queuePaused: false, directSteering: false, activeSteerIds: [], steerPhase: undefined, steerEditableId: undefined });
+  useSessionStore.setState({ queuedPrompts: [], queuePaused: false, directSteering: false, activeSteerIds: [], steerPhase: undefined, steerEditableId: undefined, supportsSteer: false, isAgentRunning: false, turnState: "idle", isAwaitingUser: false });
 });
 
 describe("QueueDock", () => {
@@ -178,6 +178,88 @@ describe("QueueDock", () => {
     expect(screen.queryByText("补充")).not.toBeInTheDocument();
     expect(screen.getByText("旧排队")).toBeVisible();
     expect(screen.getByRole("button", { name: "继续队列" })).toBeVisible();
+  });
+
+  it("排队模式运行中：每条普通排队消息都有「立即发送」，点击按消息 id 调用", async () => {
+    const promote = vi.fn();
+    useSessionStore.setState({
+      supportsSteer: true,
+      isAgentRunning: true,
+      turnState: "running",
+      queuedPrompts: [item("A"), item("B")],
+      promoteQueuedPrompt: promote,
+    });
+    render(<QueueDock />);
+    const buttons = screen.getAllByRole("button", { name: "立即发送" });
+    expect(buttons).toHaveLength(2);
+    await userEvent.click(buttons[1]!);
+    expect(promote).toHaveBeenCalledWith("B");
+  });
+
+  it("以下情况不提供「立即发送」：等待切换模型的消息、Agent 不支持引导、引导模式、引导进行中、等待审批", () => {
+    const waiting = { ...item("等模型"), waitsForModel: true as const };
+    useSessionStore.setState({
+      supportsSteer: true,
+      isAgentRunning: true,
+      turnState: "running",
+      queuedPrompts: [waiting],
+    });
+    render(<QueueDock />);
+    const sendNow = () => screen.queryByRole("button", { name: "立即发送" });
+    expect(sendNow()).not.toBeInTheDocument();
+
+    act(() => useSessionStore.setState({ queuedPrompts: [item("A")] }));
+    expect(sendNow()).toBeInTheDocument();
+
+    act(() => useSessionStore.setState({ supportsSteer: false }));
+    expect(sendNow()).not.toBeInTheDocument();
+
+    act(() =>
+      useSessionStore.setState({ supportsSteer: true, steerPhase: "cancelling" }),
+    );
+    expect(sendNow()).not.toBeInTheDocument();
+
+    act(() =>
+      useSessionStore.setState({ steerPhase: undefined, isAwaitingUser: true }),
+    );
+    expect(sendNow()).not.toBeInTheDocument();
+
+    act(() =>
+      useSessionStore.setState({ isAwaitingUser: false, directSteering: true }),
+    );
+    expect(screen.queryByLabelText("排队消息")).not.toBeInTheDocument();
+  });
+
+  it("被立即发送认领的消息留在原位并锁定，进行中不显示暂停横幅", () => {
+    useSessionStore.setState({
+      supportsSteer: true,
+      isAgentRunning: true,
+      turnState: "running",
+      queuePaused: true,
+      queuedPrompts: [item("A"), item("B")],
+      activeSteerIds: ["B"],
+    });
+    render(<QueueDock />);
+    expect(screen.getByText("A")).toBeVisible();
+    expect(screen.getByText("B")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "调整第 1 条排队消息顺序" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "调整第 2 条排队消息顺序" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "编辑第 2 条排队消息" }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "立即发送" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("队列已暂停")).not.toBeInTheDocument();
+    // 引导流程收尾后，剩余的普通队列照常显示暂停横幅和「立即发送」。
+    act(() => useSessionStore.setState({ activeSteerIds: [] }));
+    expect(screen.getByText("队列已暂停")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "继续队列" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "立即发送" })).toHaveLength(2);
   });
 });
 

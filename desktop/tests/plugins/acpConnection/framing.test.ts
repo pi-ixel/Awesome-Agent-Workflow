@@ -113,4 +113,8 @@ describe("parseJsonObject", () => {
   it("坏 JSON 返回 null", () => {
     expect(parseJsonObject("{oops")).toBeNull();
   });
+
+  it("行首带 BOM 的消息照常解析", () => {
+    expect(parseJsonObject('\uFEFF{"id":1}')).toEqual({ id: 1 });
+  });
 });

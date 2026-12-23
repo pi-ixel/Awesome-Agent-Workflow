@@ -107,7 +107,7 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       ]),
     ).toEqual([
       ["基础设置", ["外观", "更新", "远程主机", "实验性功能"]],
-      ["Agent 能力", ["Agent", "工具路径", "会话与审批", "浏览器", "定时任务"]],
+      ["Agent 能力", ["Agent", "工具路径", "会话与审批", "浏览器", "自动任务"]],
       ["数据与统计", ["存储", "归档管理", "浏览器数据"]],
     ]);
     // 默认 Tab：外观（语言 / 主题 / 关于在位，工具路径行不可见）
@@ -167,11 +167,11 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     expect(screen.queryByLabelText("uv 命令")).toBeNull();
     expect(screen.queryByLabelText("aaw 脚本路径")).toBeNull();
     await openTab("Agent");
-    expect(screen.getByLabelText("iCode 路径")).not.toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "编辑 iCode" }),
-    ).toHaveTextContent("");
-    await userEvent.click(screen.getByRole("button", { name: "编辑 iCode" }));
+    await userEvent.click(
+      within(screen.getByLabelText("agent-iCode")).getByRole("button", {
+        name: /^iCode/,
+      }),
+    );
     const input = screen.getByLabelText("iCode 路径");
     await userEvent.type(input, "X:/Program Files/icode.exe");
     expect(agentService.executableConfiguration("chrys")?.value).toBe(

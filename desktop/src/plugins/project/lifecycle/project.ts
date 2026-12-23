@@ -40,6 +40,7 @@ import type {
   ProjectConversation,
   ProjectWorkspace,
   ProjectSessions,
+  SessionOrigin,
   SessionPreambleProvider,
 } from "../service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -113,6 +114,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     attachPreloading(): () => void;
     beginDraft(path: string): SessionDraft;
     focusSession(path: string, sessionId: string, agentKey?: string): boolean;
+    selectedAgentKey?(): string;
     close(options?: { force?: boolean }): Promise<void>;
     closeProject(path: string): Promise<void>;
     dispose?(options?: { force?: boolean }): Promise<void>;
@@ -131,6 +133,7 @@ export class DesktopProject {
   readonly service: ProjectService;
   private readonly navigationQueue = new SessionNavigationQueue();
   private readonly sessionEntryListeners = new Set<(path: string) => void>();
+  private readonly sessionOrigins = new Set<(session: SessionTarget) => SessionOrigin | undefined>();
   private readonly sessionActions = createSessionActions();
   private readonly preambles = new Set<SessionPreambleProvider>();
   private readonly statusViewOwner = createSessionStatusView();
@@ -256,6 +259,17 @@ export class DesktopProject {
         sessionActions: this.sessionActions.list,
         registerSessionAction: this.sessionActions.register,
         excludeSessionsFromCatalog: (sessions) => indexes.catalog.excludeSessions(sessions, true),
+        registerSessionOrigin: (find) => {
+          this.sessionOrigins.add(find);
+          return () => { this.sessionOrigins.delete(find); };
+        },
+        sessionOrigin: (session) => {
+          for (const find of this.sessionOrigins) {
+            const origin = find(session);
+            if (origin) return origin;
+          }
+          return undefined;
+        },
         relocateProjectSessions: async (from, to) => {
           this.assertOpen();
           this.workspace.getState().relocateSessionPins(from, to);
@@ -388,6 +402,10 @@ export class DesktopProject {
             const view = this.operations.findSession(target);
             return view && !view.disposed ? view.store : undefined;
           },
+          findApproval: (target) => {
+            const view = this.operations.findSession(target);
+            return view && !view.disposed ? view.approval : undefined;
+          },
           send: (target, text) => this.send(target, text),
           cancel: (target) => this.cancel(target),
         }),
@@ -403,7 +421,9 @@ export class DesktopProject {
         removeQueuedPrompt: this.removeQueuedPrompt.bind(this),
         removeQueuedPromptById: this.removeQueuedPromptById.bind(this),
         moveQueuedPrompt: this.moveQueuedPrompt.bind(this),
+        promoteQueuedPrompt: this.promoteQueuedPrompt.bind(this),
         switchModel: this.switchModel.bind(this),
+        switchThoughtLevel: this.switchThoughtLevel.bind(this),
         refreshModels: (target) =>
           this.operations.refreshModels?.(target) ??
           Promise.reject(new Error("当前会话无法刷新模型")),
@@ -672,6 +692,9 @@ export class DesktopProject {
   ) {
     return this.navigationQueue.enqueue(task, cancelled);
   }
+  isAgentSelected(agentKey: string): boolean {
+    return this.operations.selectedAgentKey?.() === agentKey;
+  }
   focusSession(path: string, sessionId: string, agentKey?: string): boolean {
     this.assertOpen();
     return this.operations.focusSession(path, sessionId, agentKey);
@@ -763,9 +786,10 @@ export class DesktopProject {
     agentId: string,
     onProgress?: AgentSwitchProgressListener,
     runtime?: AgentRuntimeSwitch,
+    signal?: AbortSignal,
   ): Promise<void> {
     this.assertOpen();
-    return this.operations.switchAgent(agentId, onProgress, runtime);
+    return this.operations.switchAgent(agentId, onProgress, runtime, signal);
   }
   removeProject(path: string, isCurrent = () => true): Promise<boolean> {
     this.assertOpen();
@@ -1006,10 +1030,21 @@ export class DesktopProject {
       session.store.getState().moveQueuedPrompt(id, targetId, position)
     );
   }
+  promoteQueuedPrompt(target: SessionTarget, id: string): boolean {
+    const session = this.session(target);
+    return (
+      !session.disposed && session.store.getState().promoteQueuedPrompt(id)
+    );
+  }
   switchModel(target: SessionTarget, modelId: string): void {
     const session = this.session(target);
     if (!session.disposed && !session.store.getState().operationsBlocked)
       session.store.getState().switchModel(modelId);
+  }
+  switchThoughtLevel(target: SessionTarget, value: string): void {
+    const session = this.session(target);
+    if (!session.disposed && !session.store.getState().operationsBlocked)
+      session.store.getState().switchThoughtLevel(value);
   }
   switchMode(target: SessionTarget, modeId: string): void {
     const session = this.session(target);

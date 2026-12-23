@@ -71,6 +71,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ["tests/setup.ts"],
     maxWorkers: 4,
+    // 扫描全部源码的用例在 CPU 忙时会超过默认 5 秒，那不是失败。
+    testTimeout: 15_000,
     projects: [
       {
         test: {
@@ -105,9 +107,18 @@ export default defineConfig({
           port: 1421,
         }
       : undefined,
-    watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
-    },
+    // 3. 界面测试不需要热更新；开发时不监听 Rust 代码与编译产物（几万个文件，
+    //    逐个挂监听会让首个页面慢十几秒，并持续占用 CPU）。
+    watch:
+      testCache === "playwright"
+        ? null
+        : {
+            ignored: [
+              "**/src-tauri/**",
+              "**/workflow-engine-rs/**",
+              "**/prototypes/**",
+              "**/docs/**",
+            ],
+          },
   },
 });

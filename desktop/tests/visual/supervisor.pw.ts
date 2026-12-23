@@ -368,9 +368,9 @@ test("定时任务：规则和结果，能展开、打开对话、新建和停�
   await expect(rules.getByRole("listitem")).toHaveCount(2);
 
   await page.getByRole("button", { name: "新建", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "新建定时任务" });
+  const dialog = page.getByRole("dialog", { name: "新建任务" });
   await dialog.getByLabel("任务名称").fill("看依赖更新");
-  await dialog.getByLabel("任务描述").fill("列出有安全问题的依赖");
+  await dialog.getByLabel("让 Agent 做什么").fill("列出有安全问题的依赖");
   await expect(dialog.getByText("由谁来做")).toHaveCount(0);
   await shoot(page, "schedules-new");
   await dialog.getByRole("button", { name: "创建" }).click();

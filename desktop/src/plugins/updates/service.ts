@@ -20,6 +20,7 @@ export interface UpdatesService {
   reloadStatus(): Promise<void>;
   setDialog(open: boolean): void;
   check(): Promise<void>;
+  pause(): Promise<void>;
   download(): Promise<void>;
   savePreferences(patch: Partial<UpdatePreferences>): Promise<void>;
   install(

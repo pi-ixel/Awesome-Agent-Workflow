@@ -1,3 +1,4 @@
+import { FileTreeRow } from "../../src/plugins/documents/ui/file-tree/FileTreeRow.tsx";
 import { ToastHost } from "../../src/plugins/workbench/ui/ToastHost.tsx";
 import { createRoot } from "react-dom/client";
 import { PresentationEditor } from "../../src/plugins/office/ui/PresentationEditor.tsx";
@@ -5,10 +6,11 @@ import type { PresentationHost } from "../../src/plugins/host/service.ts";
 import sdkSample from "../fixtures/codeagent-1.2616.01.json";
 import { sdkModels } from "../../src/plugins/codeagentSdk/sessions/sessionCatalog.ts";
 import { SessionMessages } from "../../src/plugins/codeagentSdk/sessions/sessionMessages.ts";
-import { cloneElement, useEffect, useState } from "react";
+import { StrictMode, cloneElement, useEffect, useState } from "react";
 import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
-import { createStore } from "zustand";
+import { createStore, useStore } from "zustand";
+import { ApprovalModal } from "../../src/plugins/project/interactions/ui/ApprovalModal.tsx";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
 import type { SessionItem } from "../../src/plugins/project/conversation/types.ts";
 import type { QuestionDraft } from "../../src/plugins/project/interactions/types.ts";
@@ -106,9 +108,29 @@ if (params.has("task-progress")) {
     kind: "plan",
     id: "review-plan",
     sourceSessionId: "sample",
-    entries: [{ content: "核对变更范围", status: "in_progress", priority: "high" }],
+    entries: [
+      { content: "核对变更范围", status: "in_progress", priority: "high" },
+    ],
   });
 }
+const sampleTasks = Array.from(
+  { length: Number(params.get("count") ?? 3) },
+  (_, i) => ({
+    id: String(i),
+    subject:
+      [
+        "统计仓库语言与文件类型分布",
+        "查看 desktop 未提交改动概况",
+        "查证根目录 hello.py / hello-world.py 的来历",
+      ][i] ?? "任务 " + (i + 1),
+    status:
+      i === 0 || params.has("finished")
+        ? ("completed" as const)
+        : i === 1
+          ? ("in_progress" as const)
+          : ("pending" as const),
+  }),
+);
 const foreground = createProjectForeground();
 const displayed = createStore(() => true);
 const streamWorkbench = {
@@ -130,6 +152,22 @@ foreground.view.session.setState({
   ...(params.has("send-morph") || isPetPreview ? { agentKey: "preview" } : {}),
   isBound: true,
   activeSessionId: "sample",
+  ...(params.has("task-source") && {
+    taskSnapshot: {
+      version: 1 as const,
+      sessionId: "sample",
+      lastCallId: "preview",
+      tasks: params.get("task-source") === "native" ? sampleTasks : [],
+      standard:
+        params.get("task-source") === "plan"
+          ? sampleTasks.map((t) => ({
+              content: t.subject,
+              status: t.status,
+              priority: "medium" as const,
+            }))
+          : undefined,
+    },
+  }),
   ...(params.has("native-tasks") && {
     taskSnapshot: {
       version: 1 as const,
@@ -209,6 +247,14 @@ if (params.has("stream-playback")) {
       displayed.setState(event.detail);
   });
 }
+if (params.has("draft-handoff")) {
+  const session = foreground.view.session;
+  session.setState({ isDraftPreparing: true, isConnecting: true, activeSessionId: null });
+  window.addEventListener("fixture-models-ready", () => session.setState({
+    isDraftPreparing: false, isConnecting: false, activeSessionId: "sample",
+    currentModelId: "quick", availableModels: [{ modelId: "quick", name: "快速模型" }],
+  }), { once: true });
+}
 if (params.has("composer-selection")) {
   foreground.view.session.setState({
     agentKey: "preview",
@@ -244,8 +290,23 @@ if (params.has("model-brand-icons")) {
           ? `hw-DeepSeek-${"reasoning-long-context-preview-".repeat(10)}model-end`
           : "hw-DeEpSeEk-v4.1-flash-long-context-full-name",
       },
+      { modelId: "model-d", name: "Gemini Neon" },
+      { modelId: "model-e", name: "GPT-6.3-Astra" },
     ],
     currentModelId: "model-c",
+    ...(params.has("thought-level")
+      ? {
+          thoughtLevel: {
+            configId: "thought_level",
+            current: "high",
+            // Codex 0.179 的一个模型给出 7 档。
+            options: (params.has("many-thought-levels")
+              ? ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+              : ["low", "medium", "high", "xhigh"]
+            ).map((value) => ({ value, name: value })),
+          },
+        }
+      : {}),
   });
 }
 const statusView = createStore<SessionStatusViewState>(() => ({
@@ -402,10 +463,12 @@ function setPreviewTool(isRunning: boolean) {
   });
 }
 
+const petQuestionId = "preview-pet-question";
+
 function openPetQuestion() {
   void foreground.view.approval.getState().offerQuestions({
     sessionId: "sample",
-    requestId: "preview-pet-question",
+    requestId: petQuestionId,
     callerName: null,
     questions: [
       {
@@ -424,9 +487,46 @@ function openPetQuestion() {
   });
 }
 
+/** Codex 改文件审批：没有工具名，参数里有多行差异。 */
+function ApprovalFixture() {
+  const item = useStore(foreground.view.approval, (state) => state.pending[0]);
+  useEffect(() => {
+    void foreground.view.approval.getState().offerPermission({
+      sessionId: "sample",
+      toolCall: {
+        toolCallId: "item_9",
+        title: "修正拼写",
+        kind: "edit",
+        rawInput: {
+          reason: "修正拼写",
+          changes: [
+            { path: "D:\\dev\\demo\\src\\a.ts", diff: "@@ -1,2 +1,2 @@\n-const nmae = 1;\n+const name = 1;\n export {};" },
+            { path: "D:\\dev\\demo\\README.md", diff: "@@ -3 +3 @@\n-recieve\n+receive" },
+          ],
+        },
+      },
+      options: [
+        { optionId: "allow_once", name: "本次允许", kind: "allow_once" },
+        { optionId: "allow_always", name: "本会话允许", kind: "allow_always" },
+        { optionId: "reject_once", name: "拒绝", kind: "reject_once" },
+      ],
+    });
+  }, []);
+  return item?.kind === "permission" ? <ApprovalModal item={item} /> : null;
+}
+
 function PetPreview() {
   const [isPetEnabled, setPetEnabled] = useState(!params.has("no-pet"));
   const [previewPose, setPreviewPose] = useState<ComposerPetPose>();
+  function selectPose(pose?: ComposerPetPose) {
+    const approval = foreground.view.approval.getState();
+    const question = approval.pending.find(
+      (item) => item.kind === "questions" && item.requestId === petQuestionId,
+    );
+    if (question) approval.cancelQuestions(question.id);
+    setPreviewPose(pose);
+  }
+
   useEffect(() => {
     if (!isPetBenchmark) return;
     function togglePet(event: Event) {
@@ -460,7 +560,7 @@ function PetPreview() {
   return (
     <div className="flex h-screen flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <ActionButton size="compact" tone={previewPose === undefined ? "primary" : "secondary"} onClick={() => setPreviewPose(undefined)}>
+        <ActionButton size="compact" tone={previewPose === undefined ? "primary" : "secondary"} onClick={() => selectPose(undefined)}>
           自动跟随
         </ActionButton>
         <ActionButton
@@ -480,7 +580,7 @@ function PetPreview() {
           ["failed", "执行异常"],
           ["sleeping", "长时间空闲"],
         ] as const).map(([pose, label]) => (
-          <ActionButton key={pose} size="compact" tone={previewPose === pose ? "primary" : "secondary"} onClick={() => setPreviewPose(pose)}>
+          <ActionButton key={pose} size="compact" tone={previewPose === pose ? "primary" : "secondary"} onClick={() => selectPose(pose)}>
             {label}
           </ActionButton>
         ))}
@@ -630,7 +730,7 @@ export function RightPanelFixture() {
       });
       workbench.register("sidebar", {
         id: "scheduled-tasks",
-        label: "定时任务",
+        label: "自动任务",
         Icon: ClockIcon,
         activeIconSrc: activeScheduledTasksIcon,
         unread: { getCount: () => 15, subscribe: () => () => {} },
@@ -713,8 +813,13 @@ const NavigationDetails = params.has("row-audit")
 
 const fileReferenceFixture = params.has("file-references")
   ? {
+      showToast({ message }: { message: string }) {
+        document.body.dataset.transferWarning = message;
+      },
       fileReferences: {
-        stat(path: string) {
+        async stat(path: string) {
+          if (params.has("slow-stat")) await new Promise(resolve => setTimeout(resolve, 160));
+          if (params.has("fail-stat") && path.endsWith("/sample.ts")) throw new Error("unavailable");
           return Promise.resolve({
             path,
             name: path.split("/").at(-1) ?? path,
@@ -734,6 +839,7 @@ createRoot(document.getElementById("root")!).render(
   <ProjectViewContext.Provider value={binding}>
     <ProjectPreferencesContext.Provider value={preferences}>
       {(params.has("model-brand-icons") || params.has("native-tasks")) && <HintTooltip />}
+      {params.has("approval") && <ApprovalFixture />}
       {NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
         <RightPanelFixture />
       ) : isPetPreview ? (
@@ -744,6 +850,19 @@ createRoot(document.getElementById("root")!).render(
         </WorkbenchContext.Provider>
       ) : (
         <ConversationDocumentContext.Provider value={fileReferenceFixture}>
+          {params.has("fusion") && (
+            <aside className="fixed right-2 top-10 z-20 w-48 bg-surface">
+              <StrictMode>
+                <FileTreeRow
+                  layout="static"
+                  row={{ type:"file", path:"D:/status-overlay/sample.ts", key:"sample.ts", name:"sample.ts", depth:0, expanded:false, loaded:true, loading:false, error:null }}
+                  selected={false} gitStatus={null} directoryGitStatuses={[]}
+                  root="D:/status-overlay" relativePath="sample.ts"
+                  handlers={{ usesPointerDrag:true, onSelect() {}, onToggleDirectory() {}, onOpenFile() {}, onOpenContextMenu() {} }}
+                />
+              </StrictMode>
+            </aside>
+          )}
           <div className="h-screen">{conversation}</div>
         </ConversationDocumentContext.Provider>
       )}

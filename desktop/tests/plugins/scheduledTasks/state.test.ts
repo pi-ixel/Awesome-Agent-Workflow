@@ -250,7 +250,7 @@ it("blocks corrupted persisted schedules without overwriting the original record
     eligible: () => true, run, notify: vi.fn(), now: () => at,
   });
   await scheduler.tick();
-  await expect(scheduler.save(task)).rejects.toThrow("定时任务记录损坏");
+  await expect(scheduler.save(task)).rejects.toThrow("自动任务记录损坏");
   expect(write).not.toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
   expect(scheduler.store.getState().tasks).toEqual([]);

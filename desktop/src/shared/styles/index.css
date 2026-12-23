@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* 只从界面代码里收集类名；默认会扫描整个目录，把文档、原型和 Rust 源码也算进去。范围见下方 @source。 */
+@import "tailwindcss" source(none);
 /* highlight.js 提供基础排版，语法颜色由共享主题变量控制。 */
 @import "highlight.js/styles/github-dark.css";
 /* streamdown 渲染基座与 KaTeX 公式样式(ZCode 同款接线;KaTeX 缺 CSS 会
@@ -8,6 +9,9 @@
 @import "./radii.css";
 /* Tailwind 扫描 streamdown 产物里的类名(data-streamdown 结构使用工具类) */
 @source "../../../node_modules/streamdown/dist";
+@source "../../../index.html";
+@source "../../../src";
+@source "../../../tests/visual";
 
 @import "./glass.css";
 
@@ -680,10 +684,12 @@ html.theme-warm {
      同 success/diff-added-foreground 族 :780/:794） */
   --color-brand: #ffffff;
   --color-foreground-inverse: #000000;
-  --color-conversation-send: #8aadd2;
-  --color-conversation-send-ink: #142236;
-  --color-conversation-send-peak: #b6cee8;
-  --color-conversation-send-glow: #84aedb;
+  --color-conversation-send: #875cdb;
+  --color-conversation-send-ink: #ffffff;
+  --color-conversation-send-peak: #b69beb;
+  --color-conversation-send-glow: #996ce4;
+  --color-conversation-send-muted: rgb(151 115 218 / 32%);
+  --color-conversation-arrow-muted: #c8affc;
   --color-conversation-user: #405e7b;
 
   /* diff 行配色（ZCode lightweight-diff-preview.tsx:73-111 公式原值；
@@ -822,6 +828,16 @@ html.theme-warm {
  * 浅色主题由根元素的 `theme-warm` 类启用。
  */
 :root {
+  --color-voice-cyan: #37cbed;
+  --color-voice-blue: #5994ff;
+  --color-voice-violet: #9861ff;
+  --color-voice-lilac: #b46af2;
+  --color-voice-indigo: #688bff;
+  --color-voice-sky: #32d4ef;
+  --color-voice-record: #36495f;
+  --color-voice-bars: #add3ff;
+  --voice-strength: 0.35;
+  --voice-brightness: 0.82;
   --color-flowchart-ink: #e3e9f3;
   --color-flowchart-muted: #a8b6ca;
   --color-flowchart-line: #8698b0;
@@ -983,10 +999,12 @@ html.theme-warm {
      text-foreground-inverse（zai-light #ffffff，styles.css:614） */
   --color-brand: #000000;
   --color-foreground-inverse: #ffffff;
-  --color-conversation-send: #3b526e;
-  --color-conversation-send-ink: #faf8f3;
-  --color-conversation-send-peak: #b6cee8;
-  --color-conversation-send-glow: #84aedb;
+  --color-voice-record: #e2edfa;
+  --color-voice-bars: #395e89;
+  --voice-strength: 0.24;
+  --voice-brightness: 1;
+  --color-conversation-send-muted: #e9dff9;
+  --color-conversation-arrow-muted: #946cce;
   --color-conversation-user: #eaeff4;
 
   /* diff 行配色（同暗夜公式：lightweight-diff-preview.tsx:73-111；
@@ -1507,14 +1525,32 @@ html.theme-glass [data-feedback-tone] > div {
   }
 }
 
-/* 白底输入卡的内描边不占布局空间，悬停和聚焦时也保留。 */
-html.theme-warm .composer-card {
+/* 内描边不占布局空间，玻璃模式由 glass.css 接管。 */
+.composer-card {
   box-shadow:
     inset 0 0 0 1px var(--color-line),
     0 1px 5px color-mix(in srgb, var(--color-overlay-shade) 6%, transparent);
 }
 
-[data-file-drag-over] {
+.composer-reference-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+}
+.composer-reference-slot[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer-reference-slot[data-open="true"] {
+    transition: grid-template-rows 200ms ease-in-out;
+  }
+}
+
+[data-file-drag-preview][data-joined] {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[data-file-drag-over]:not([data-file-fusion]) {
   outline: 2px solid var(--color-accent-ink);
   outline-offset: -2px;
 }
@@ -1779,4 +1815,10 @@ html.theme-warm {
     transform: translate3d(0, 0, 0);
     animation: var(--work-animation) 1.666667s steps(1, end) infinite;
   }
+}
+
+.composer-card .bg-conversation-send:disabled:not([aria-busy="true"]) {
+  background-color: var(--color-conversation-send-muted);
+  color: var(--color-conversation-arrow-muted);
+  opacity: 1;
 }

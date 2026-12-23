@@ -13,6 +13,8 @@ function fieldsWithInvalidInset(panel: Element) {
     '[data-setting-row] > :first-child, input:not([type="hidden"]), select, textarea, [role="switch"], [role="combobox"], [role="radio"], [role="radiogroup"], [role="slider"], [aria-pressed]',
   );
   return Array.from(fields).filter((field) => {
+    // 列表项（如左侧的 Agent 列表）是导航，不是配置行。
+    if (field.closest("li")) return false;
     let insetCount = 0;
     for (
       let parent = field.parentElement;

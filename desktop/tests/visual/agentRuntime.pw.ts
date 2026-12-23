@@ -11,34 +11,45 @@ for (const width of [1280, 780]) {
     const current = dialog.getByLabel("agent-iCode", { exact: true });
     const acp = dialog.getByLabel("agent-CodeAgent · ACP", { exact: true });
     const sdk = dialog.getByLabel("agent-CodeAgent · SDK", { exact: true });
-    await expect(current.getByText("当前使用")).toBeVisible();
-    await expect(acp.getByRole("button", { name: "协议自检" })).toBeVisible();
-    await expect(sdk.getByRole("button", { name: "检测 SDK" })).toBeVisible();
-    await expect(sdk.getByRole("button", { name: "协议自检" })).toHaveCount(0);
+    const inUse = current.getByRole("button", { name: "当前使用" });
+    const detail = dialog.getByRole("region", { name: /详情$/ });
+    const view = (row: typeof acp) =>
+      row.getByRole("button", { name: /^CodeAgent/ }).click();
+    await expect(inUse).toBeVisible();
+    await view(acp);
+    await expect(
+      detail.getByRole("button", { name: "协议自检" }),
+    ).toBeVisible();
+    await view(sdk);
+    await expect(detail.getByRole("button", { name: "协议自检" })).toHaveCount(
+      0,
+    );
     const confirm = page.getByRole("dialog", { name: "切换 Agent 确认" });
-    await sdk.getByRole("button", { name: "检测 SDK" }).click();
-    await expect(sdk.getByText(/当前宿主不支持 CodeAgent SDK/)).toBeVisible();
+    await detail.getByRole("button", { name: "检测 SDK" }).click();
+    await expect(
+      detail.getByText(/当前宿主不支持 CodeAgent SDK/),
+    ).toBeVisible();
     await expect(confirm).toHaveCount(0);
-    await expect(current.getByText("当前使用")).toBeVisible();
+    await expect(inUse).toBeVisible();
 
     for (const [row, mode] of [
       [acp, "ACP"],
       [sdk, "SDK"],
     ] as const) {
-      await row.getByRole("button", { name: /CodeAgent.*内置/ }).click();
-      await expect(confirm).toContainText("CodeAgent · " + mode);
+      const name = `CodeAgent · ${mode}`;
+      await row.getByRole("button", { name: `切换到 ${name}` }).click();
+      await expect(confirm).toContainText(name);
       await confirm.getByRole("button", { name: "取消" }).click();
       await expect(confirm).toHaveCount(0);
-      await expect(current.getByText("当前使用")).toBeVisible();
-      await row
-        .getByRole("button", { name: `编辑 CodeAgent · ${mode}` })
-        .click();
-      await expect(row.getByLabel(`CodeAgent ${mode} 路径`)).toBeVisible();
-      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
-        true,
-      );
+      await expect(inUse).toBeVisible();
+      await view(row);
+      await expect(detail.getByLabel(`CodeAgent ${mode} 路径`)).toBeVisible();
+      for (const part of [row, detail])
+        expect(
+          await part.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ).toBe(true);
     }
-    await sdk.getByRole("button", { name: "切换到 SDK" }).click();
+    await sdk.getByRole("button", { name: "切换到 CodeAgent · SDK" }).click();
     await confirm.getByRole("button", { name: "确认切换" }).click();
     // 浏览器宿主未提供 Desktop 工作流，确认后才会在任务检查处报错。
     await expect(
@@ -46,6 +57,6 @@ for (const width of [1280, 780]) {
         .getByRole("alert")
         .filter({ hasText: "工作流服务需要在 Desktop 中使用" }),
     ).toBeVisible();
-    await expect(current.getByText("当前使用")).toBeVisible();
+    await expect(inUse).toBeVisible();
   });
 }

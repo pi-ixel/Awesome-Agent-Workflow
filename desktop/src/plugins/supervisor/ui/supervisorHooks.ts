@@ -8,9 +8,8 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { listProjects } from "../../../shared/projectList.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
-import { basenameOf } from "../../../shared/workspaceText.ts";
 import type {
   ProjectConversationViewProps,
   ProjectService,
@@ -150,27 +149,7 @@ export function useProjects() {
     project.projects.workspace,
     (state) => state,
   );
-  return useMemo(() => {
-    const paths = [
-      workspace?.activePath,
-      workspace?.selectedPath,
-      ...(workspace?.pinnedPaths ?? []),
-      ...(workspace?.recentWorkspaces.map((entry) => entry.path) ?? []),
-    ].filter((path): path is string => Boolean(path));
-    const name = (path: string) =>
-      workspace?.projectFolders?.[pathKey(path)]?.name || basenameOf(path);
-    /** 可选的项目；当前这个不在已知项目里时也列出来。 */
-    const options = (current: string | null) =>
-      [
-        ...new Map(
-          [...paths, ...(current ? [current] : [])].map((path) => [
-            pathKey(path),
-            path,
-          ]),
-        ).values(),
-      ].map((path) => ({ value: path, label: name(path) }));
-    return { name, options };
-  }, [workspace]);
+  return useMemo(() => listProjects(workspace), [workspace]);
 }
 
 /** 会话还在跑时，跟着会话的最新内容更新。 */

@@ -213,6 +213,7 @@ export function createHarness(
     canSend: true,
     openError: "",
     forkError: "",
+    isSearchIncomplete: false,
   };
   /** 连接过的 Agent 支不支持分出会话。 */
   const forkSupport: Record<string, boolean> = {};
@@ -353,6 +354,7 @@ export function createHarness(
       return Promise.resolve({
         total: found.length,
         hits: found.slice(offset, offset + (request.limit ?? 20)),
+        isIncomplete: flags.isSearchIncomplete,
       });
     },
     project,

@@ -75,6 +75,7 @@ export function createProjectForeground(
     modelSelectionError: state.modelSelectionError,
     availableModes: state.availableModes,
     pendingModeId: state.pendingModeId,
+    thoughtLevel: state.thoughtLevel,
     approvalMode: state.approvalMode,
     isBound: state.isBound,
     sessions: state.sessions,

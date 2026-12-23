@@ -1,3 +1,4 @@
+import { absorbFile, fileDropCandidates, fileDropTarget } from "./fileDragFusion.ts";
 import { useHintImage, type ReadHintImage } from "../../../../shared/ui/controls/hintImage.ts";
 import { createPortal } from "react-dom";
 import { treeRowEnterClass } from "../../../../shared/ui/TreeMotion.tsx";
@@ -14,6 +15,7 @@ import { keyboardFocusClass, rowSelectedClass } from "../../../../shared/ui/cont
  * - deleted 虚拟行不可拖拽、点击/Enter 只选中不打开。
  */
 import {
+  useCallback,
   useRef,
   useState,
   type CSSProperties,
@@ -78,6 +80,9 @@ export function FileTreeRow({
     y: number;
     target: HTMLElement | null;
     transfer: DataTransfer | null;
+    candidates?: NodeListOf<HTMLElement>;
+    cleanup?: () => void;
+    frame?: number;
   } | null>(null);
   const suppressClick = useRef(false);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -99,18 +104,50 @@ export function FileTreeRow({
     transfer.setData("text/plain", buildFileMentionMarkdown(relativePath, row.name));
     return transfer;
   };
+  const updatePointerDrag = (drag: NonNullable<typeof pointerDrag.current>) => {
+    drag.candidates ??= fileDropCandidates();
+    const target = fileDropTarget(drag.candidates, previewRef.current, drag.x, drag.y);
+    movePreview(drag.x, drag.y);
+    if (target === drag.target) return;
+    drag.target?.dispatchEvent(new DragEvent("dragleave", { bubbles: true, dataTransfer: drag.transfer }));
+    drag.target?.removeAttribute("data-file-fusion");
+    target?.setAttribute("data-file-fusion", "");
+    drag.target = target;
+    target?.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: drag.transfer }));
+  };
   const finishPointerDrag = (pointerId: number, dropped: boolean) => {
     const drag = pointerDrag.current;
     if (!drag || drag.id !== pointerId) return;
+    if (dropped && drag.transfer) updatePointerDrag(drag);
     pointerDrag.current = null;
+    drag.cleanup?.();
     if (!drag.transfer) return;
+    if (dropped && drag.target && previewRef.current) absorbFile(previewRef.current, drag.target);
     drag.target?.dispatchEvent(new DragEvent(dropped ? "drop" : "dragleave", {
       bubbles: true,
       cancelable: true,
       dataTransfer: drag.transfer,
     }));
+    drag.target?.removeAttribute("data-file-fusion");
     setDragging(false);
   };
+  const mountPreview = useCallback((node: HTMLDivElement | null) => {
+    previewRef.current = node;
+    if (node) {
+      node.style.transform = previewPosition.current;
+      return;
+    }
+    const drag = pointerDrag.current;
+    if (!drag) return;
+    // 严格模式会同步重新绑定预览节点，等本轮绑定完成后再清理真正卸载的拖动。
+    queueMicrotask(() => {
+      if (previewRef.current || pointerDrag.current !== drag) return;
+      pointerDrag.current = null;
+      drag.cleanup?.();
+      drag.target?.removeAttribute("data-file-fusion");
+      drag.target?.dispatchEvent(new DragEvent("dragleave", { bubbles: true, dataTransfer: drag.transfer }));
+    });
+  }, []);
   const rowStyle = {
     ...style,
     "--workspace-file-tree-depth": row.depth,
@@ -164,18 +201,40 @@ export function FileTreeRow({
         if (!drag.transfer) {
           if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
           drag.transfer = makeTransfer(new DataTransfer());
+          const cancel = () => finishPointerDrag(drag.id, false);
+          const escape = (key: KeyboardEvent) => {
+            if (key.key === "Escape") {
+              key.preventDefault();
+              key.stopPropagation();
+              cancel();
+            }
+          };
+          window.addEventListener("blur", cancel);
+          window.addEventListener("keydown", escape, true);
+          drag.cleanup = () => {
+            if (drag.frame !== undefined) cancelAnimationFrame(drag.frame);
+            window.removeEventListener("blur", cancel);
+            window.removeEventListener("keydown", escape, true);
+          };
           suppressClick.current = true;
           setDragging(true);
         }
-        movePreview(event.clientX, event.clientY);
-        const target = document.elementFromPoint(event.clientX, event.clientY)
-          ?.closest<HTMLElement>("[data-workspace-file-drop]") ?? null;
-        if (target === drag.target) return;
-        drag.target?.dispatchEvent(new DragEvent("dragleave", { bubbles: true, dataTransfer: drag.transfer }));
-        drag.target = target;
-        target?.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: drag.transfer }));
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        if (drag.frame === undefined) {
+          drag.frame = requestAnimationFrame(() => {
+            drag.frame = undefined;
+            updatePointerDrag(drag);
+          });
+        }
       }}
-      onPointerUp={(event) => finishPointerDrag(event.pointerId, true)}
+      onPointerUp={(event) => {
+        const drag = pointerDrag.current;
+        if (!drag || event.pointerId !== drag.id) return;
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        finishPointerDrag(event.pointerId, true);
+      }}
       onPointerCancel={(event) => finishPointerDrag(event.pointerId, false)}
       onLostPointerCapture={(event) => finishPointerDrag(event.pointerId, false)}
       data-file-tree-key={row.key}
@@ -199,14 +258,6 @@ export function FileTreeRow({
         handlers.onOpenContextMenu(row, event.clientX, event.clientY, event.currentTarget);
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && pointerDrag.current?.transfer) {
-          event.preventDefault();
-          event.stopPropagation();
-          const pointerId = pointerDrag.current.id;
-          finishPointerDrag(pointerId, false);
-          event.currentTarget.releasePointerCapture(pointerId);
-          return;
-        }
         if (
           (event.ctrlKey || event.metaKey) &&
           !event.altKey &&
@@ -307,15 +358,13 @@ export function FileTreeRow({
       {rowElement}
       {usesPointerDrag && dragging && createPortal(
         <div
-          ref={(node) => {
-            previewRef.current = node;
-            if (node) node.style.transform = previewPosition.current;
-          }}
+          ref={mountPreview}
           aria-hidden="true"
           data-file-drag-preview=""
           className="pointer-events-none fixed left-0 top-0 z-[100] flex max-w-[min(20rem,calc(100vw-16px))] rounded-popover border border-line bg-surface px-2.5 py-1.5 text-ui-base text-ink shadow-floating"
         >
-          <FileEntryLabel name={row.name} folder={isDirectory ? "closed" : undefined} />
+          <canvas data-fusion="" width={1} height={1} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" />
+          <span className="relative flex min-w-0"><FileEntryLabel name={row.name} folder={isDirectory ? "closed" : undefined} /></span>
         </div>,
         document.body,
       )}

@@ -482,15 +482,17 @@ export function SessionView({
   const displayedSessionId = openingSessionId ?? activeSessionId;
   const floatingProjectName = useProjectName(contextPath ?? activePath ?? "");
   const title = useSessionValue((state) => {
-    if (!contextPath || !displayedSessionId) return "会话";
+    if (!contextPath || !displayedSessionId) return undefined;
     const key = pathKey(contextPath);
     const path = Object.keys(state.sessionsByPath).find(
       (path) => pathKey(path) === key,
     );
     const sessions = path ? state.sessionsByPath[path] : undefined;
     return sessions?.find((session) => session.id === displayedSessionId)
-      ?.title || "会话";
-  });
+      ?.title;
+  }) || (contextPath && displayedSessionId && agentKey
+    ? project?.sessions.sessionOrigin?.({ workspacePath: contextPath, sessionId: displayedSessionId, agentKey: agentKey })?.title
+    : undefined) || "会话";
   const floatingSession = useRef<{
     scope: string;
     id: string | null;
@@ -562,12 +564,11 @@ export function SessionView({
     !fullView?.isFloating &&
     (showConnectionIntro ||
       (items.length === 0 && pendingCount === 0 && handoff === null));
-  // chips 只跟随「可发首条消息」的空态：连接中与项目已关闭不显示
+  // 草稿可编辑时保留快捷入口，避免模型加载完成后改变居中布局。
   const showDraftChips =
     isCenteredEmpty &&
-    !connectionPending &&
     !showConnectionIntro &&
-    !(activePath === null && contextPath !== null);
+    (isDraftPreparing || (!connectionPending && !(activePath === null && contextPath !== null)));
   // 内容宽度档：消息流 / 输入卡 / 停靠坞共用（对齐），就地三档循环
   const widthClass = chatWidthClassOf(chatWidth);
   const nextWidth =
@@ -1230,15 +1231,15 @@ export function SessionView({
           hidden
         />
         <ArchiveNotice openSettings={openArchiveSettings} />
-        {isDraftPreparing ? (
+        {isDraftPreparing && draftError ? (
           <Callout
-            role={draftError ? "alert" : "status"}
-            tone={draftError ? "danger" : "neutral"}
+            role="alert"
+            tone="danger"
             className="m-2 flex-none"
-            title={draftError ? "会话连接失败" : "正在准备会话，可先编辑草稿，就绪后即可选择模型并发送。"}
-            details={draftError || undefined}
+            title="会话连接失败"
+            details={draftError}
           >
-            {draftError && contextPath ? (
+            {contextPath ? (
               <ActionButton
                 tone="secondary"
                 size="compact"
@@ -1687,7 +1688,7 @@ export function SessionView({
                     <BrandLoading immersive />
                   </div>
                 ) : items.length === 0 &&
-                  activePath === null &&
+                  !isDraftPreparing && activePath === null &&
                   contextPath !== null ? (
                   /* 项目已关闭（无 activePath）：给「重新打开项目」的可行出口，
                    替代指路不通的「连接 agent」文案 */

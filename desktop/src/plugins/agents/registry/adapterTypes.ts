@@ -1,3 +1,4 @@
+import type { BrandIconSource } from "../../../shared/ui/BrandIcon.tsx";
 import type { HistoryEvidence } from "../../host/types.ts";
 import type { AgentMcpManagement } from "../../../contracts/mcp/management.ts";
 import type { AcpDiagnosticPrivacy } from "../../../contracts/acp/diagnosticPrivacy.ts";
@@ -15,8 +16,10 @@ import type {
 } from "../../skills/types.ts";
 import type {
   AcpProxyPolicy,
+  AcpTransport,
   HostAgentCommands,
   HostCommands,
+  HostDiscoveryCommands,
 } from "../../host/types.ts";
 import type { HostArchiveFiles } from "../../host/types.ts";
 import type { LoggerFactory } from "../../../shared/logging/logger.ts";
@@ -59,6 +62,16 @@ export interface AgentConfigurationContext {
   readonly commands: HostAgentCommands;
   readonly signal: AbortSignal;
   readonly createLogger?: LoggerFactory;
+}
+
+/** 自定义传输层构造上下文（供不说 ACP 的 Agent 把原生协议桥接成标准 ACP）。 */
+export interface AgentTransportContext {
+  readonly createRawTransport: (
+    launch: AgentLaunch,
+  ) => Promise<AcpTransport | null>;
+  readonly commands: HostCommands;
+  readonly isolated?: boolean;
+  readonly signal?: AbortSignal;
 }
 
 export interface AgentAdapter {
@@ -129,14 +142,21 @@ export interface AgentAdapter {
   readonly id: string;
   /** 展示名（界面与日志）。 */
   readonly displayName: string;
+  /** 品牌图标；省略时用通用图标。 */
+  readonly icon?: BrandIconSource;
   /** 产出启动描述。 */
   buildLaunch(context: AgentLaunchContext): AgentLaunch;
-  /** 可选的异步启动校验/归一化，不改写用户配置或连接身份。 */
+  /** 可选的异步启动校验/归一化（含找到本机实际安装的程序），不改写用户配置或连接身份。 */
   readonly prepareLaunch?: (
     launch: AgentLaunch,
-    commands: HostCommands,
+    commands: HostDiscoveryCommands,
     signal?: AbortSignal,
   ) => Promise<AgentLaunch>;
+  /** 可选的自定义传输层构造器；缺省直连标准宿主 stdio transport。 */
+  readonly createTransport?: (
+    launch: AgentLaunch,
+    context: AgentTransportContext,
+  ) => Promise<AcpTransport | null>;
   /** initialize 握手的客户端标识（AcpSession clientInfo）。 */
   readonly clientInfo: { readonly name: string; readonly version?: string };
   /**

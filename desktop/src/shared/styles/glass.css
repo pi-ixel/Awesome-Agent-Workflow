@@ -73,11 +73,15 @@ html.theme-glass {
   /* 只在窗口分区与浮层采样背景，不为每条消息或每行代码创建模糊层。 */
   html.theme-glass [data-glass-layer="chrome"],
   html.theme-glass [data-glass-layer="floating"],
+  html.theme-glass .composer-card,
   html.theme-glass .hint-surface {
     backdrop-filter: blur(26px) saturate(125%);
     border-color: var(--glass-edge);
     box-shadow: var(--glass-shadow);
     background-color: var(--glass-surface-fill);
+  }
+  html.theme-glass .composer-card textarea {
+    background-color: transparent;
   }
   html.theme-glass [data-glass-layer="chrome"] {
     background-color: var(--glass-sidebar-fill);
@@ -116,6 +120,7 @@ html.theme-glass {
     --glass-backdrop: var(--color-base);
   }
   html.theme-glass [data-glass-layer],
+  html.theme-glass .composer-card,
   html.theme-glass .hint-surface {
     backdrop-filter: none;
   }

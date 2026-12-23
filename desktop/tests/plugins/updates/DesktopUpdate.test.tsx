@@ -1,4 +1,8 @@
-import { useSessionStore, useApprovalStore, foregroundFixture } from "../../helpers/foreground.ts";
+import {
+  useSessionStore,
+  useApprovalStore,
+  foregroundFixture,
+} from "../../helpers/foreground.ts";
 import {
   act,
   fireEvent,
@@ -13,7 +17,10 @@ import {
   UpdateController,
   UpdateSettings,
 } from "../../../src/plugins/updates/ui/DesktopUpdate.tsx";
-import type { PtyExitWire, UpdateSnapshot } from "../../../src/plugins/host/types.ts";
+import type {
+  PtyExitWire,
+  UpdateSnapshot,
+} from "../../../src/plugins/host/types.ts";
 import { createUpdates } from "../../../src/plugins/updates/updater/updates.ts";
 import { updatesHost } from "../../../src/plugins/host/adapters/updates.ts";
 import { ExitCoordinator } from "../../../src/plugins/workbench/exit/exit.ts";
@@ -33,9 +40,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const openUrl = vi.fn<(url: string) => Promise<void>>(() => Promise.resolve());
 let updates: ReturnType<typeof createUpdates>;
 let publishUpdate: (snapshot: UpdateSnapshot) => void;
-const closeRealRuntime = vi.fn<(
-  options: { force?: boolean },
-) => Promise<void>>(() => Promise.resolve());
+const closeRealRuntime = vi.fn<(options: { force?: boolean }) => Promise<void>>(
+  () => Promise.resolve(),
+);
 let documentFixture: ReturnType<typeof createTestDocuments>;
 let editor: typeof documentFixture.editor;
 let gate: ReturnType<typeof createHostExitGate>;
@@ -65,22 +72,34 @@ const ready: UpdateSnapshot = {
 beforeEach(async () => {
   vi.clearAllMocks();
   gate = createHostExitGate();
-  terminal = createTerminalService({
-    ...terminalHost,
-    isNative: () => true,
-    listenOutput: () => Promise.resolve(() => {}),
-    listenExit: (receive) => {
-      publishTerminalExit = receive;
-      return Promise.resolve(() => {});
+  terminal = createTerminalService(
+    {
+      ...terminalHost,
+      isNative: () => true,
+      listenOutput: () => Promise.resolve(() => {}),
+      listenExit: (receive) => {
+        publishTerminalExit = receive;
+        return Promise.resolve(() => {});
+      },
+      spawn: () =>
+        Promise.resolve({
+          handle: 7,
+          pid: null,
+          shell: "pwsh",
+          shellName: "pwsh",
+        }),
     },
-    spawn: () => Promise.resolve({ handle: 7, pid: null, shell: "pwsh", shellName: "pwsh" }),
-  }, () => gate.isExiting());
+    () => gate.isExiting(),
+  );
   documentFixture = createTestDocuments();
   editor = documentFixture.editor;
   workbench = new ExitCoordinator(windowHost, gate);
   workbench.registerExit({
     id: "documents",
-    describeWork: (reason) => reason === "idle-update" && editor.unsaved().length ? "文件尚未保存" : null,
+    describeWork: (reason) =>
+      reason === "idle-update" && editor.unsaved().length
+        ? "文件尚未保存"
+        : null,
     subscribeWork: editor.state.subscribe,
     check: () => editor.confirm(),
   });
@@ -98,17 +117,25 @@ beforeEach(async () => {
   registerTerminalExit(workbench, terminal);
   vi.mocked(invoke).mockResolvedValue(undefined);
   let initializing = true;
-  updates = createUpdates({
-    ...updatesHost,
-    isNative: () => true,
-    listen: (receive) => {
-      publishUpdate = receive;
-      return Promise.resolve(() => {});
+  updates = createUpdates(
+    {
+      ...updatesHost,
+      isNative: () => true,
+      listen: (receive) => {
+        publishUpdate = receive;
+        return Promise.resolve(() => {});
+      },
+      status: () =>
+        initializing
+          ? Promise.resolve(structuredClone(ready))
+          : updatesHost.status(),
     },
-    status: () => initializing ? Promise.resolve(structuredClone(ready)) : updatesHost.status(),
-  }, openUrl);
+    openUrl,
+  );
   updates.start();
-  await vi.waitFor(() => expect(updates.state.getState().snapshot).toEqual(ready));
+  await vi.waitFor(() =>
+    expect(updates.state.getState().snapshot).toEqual(ready),
+  );
   initializing = false;
   useSessionStore.setState({ isAgentRunning: false });
   useApprovalStore.setState({ pending: [] });
@@ -135,15 +162,23 @@ it("最后一个会话结束后同一轮事件处理内锁定并发起安装准�
   });
   const stop = updates.watchIdle(workbench, failed);
   try {
-    expect(invoke).not.toHaveBeenCalledWith("update_prepare", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith(
+      "update_prepare",
+      expect.anything(),
+    );
     await Promise.resolve();
     const idleAt = performance.now();
     useSessionStore.setState({ isAgentRunning: false });
     await Promise.resolve();
     expect(preparedAt - idleAt).toBeLessThanOrEqual(100);
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("update_install"));
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("update_install"),
+    );
     expect(failed).not.toHaveBeenCalled();
-  } finally { stop(); localStorage.removeItem("aaw-desktop/last-auto-install"); }
+  } finally {
+    stop();
+    localStorage.removeItem("aaw-desktop/last-auto-install");
+  }
 });
 
 it("未保存文件推迟自动安装，保存后继续且不弹出退出确认", async () => {
@@ -157,8 +192,13 @@ it("未保存文件推迟自动安装，保存后继续且不弹出退出确认"
     await Promise.resolve();
     expect(editor.state.getState().confirmation).toBe(false);
     editor.edit(path, "已保存");
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("update_install"));
-  } finally { stop(); localStorage.removeItem("aaw-desktop/last-auto-install"); }
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("update_install"),
+    );
+  } finally {
+    stop();
+    localStorage.removeItem("aaw-desktop/last-auto-install");
+  }
 });
 
 it("草稿写入失败时释放升级锁，同版仅可手动重试", async () => {
@@ -170,24 +210,43 @@ it("草稿写入失败时释放升级锁，同版仅可手动重试", async () =
   });
   const stop = updates.watchIdle(workbench, failure);
   try {
-    await vi.waitFor(() => expect(failure).toHaveBeenCalledExactlyOnceWith("Error: 草稿写入失败"));
+    await vi.waitFor(() =>
+      expect(failure).toHaveBeenCalledExactlyOnceWith("Error: 草稿写入失败"),
+    );
     expect(gate.isExiting()).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith("update_install");
     release();
     stop();
     const again = updates.watchIdle(workbench, failure);
     try {
-      expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "update_prepare")).toHaveLength(1);
-      await expect(updates.install("0.2.0", false, workbench)).resolves.toBe("installed");
-    } finally { again(); }
-  } finally { stop(); release(); localStorage.removeItem("aaw-desktop/last-auto-install"); }
+      expect(
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(([cmd]) => cmd === "update_prepare"),
+      ).toHaveLength(1);
+      await expect(updates.install("0.2.0", false, workbench)).resolves.toBe(
+        "installed",
+      );
+    } finally {
+      again();
+    }
+  } finally {
+    stop();
+    release();
+    localStorage.removeItem("aaw-desktop/last-auto-install");
+  }
 });
 
 it("关闭开关请求先到时，即使持久化尚未返回也不会启动安装", async () => {
   useSessionStore.setState({ isAgentRunning: true });
   let finish!: (value: UpdateSnapshot) => void;
-  const saving = new Promise<UpdateSnapshot>((resolve) => { finish = resolve; });
-  const disabled = { ...ready, preferences: { ...ready.preferences, autoInstall: false } };
+  const saving = new Promise<UpdateSnapshot>((resolve) => {
+    finish = resolve;
+  });
+  const disabled = {
+    ...ready,
+    preferences: { ...ready.preferences, autoInstall: false },
+  };
   vi.mocked(invoke).mockReturnValueOnce(saving).mockResolvedValue(disabled);
   const stop = updates.watchIdle(workbench, vi.fn());
   try {
@@ -198,18 +257,32 @@ it("关闭开关请求先到时，即使持久化尚未返回也不会启动安�
     finish(ready);
     await saved;
     expect(gate.isExiting()).toBe(false);
-    expect(invoke).not.toHaveBeenCalledWith("update_prepare", expect.anything());
-  } finally { stop(); }
+    expect(invoke).not.toHaveBeenCalledWith(
+      "update_prepare",
+      expect.anything(),
+    );
+  } finally {
+    stop();
+  }
 });
 
 it.each(["关闭开关", "便携版"])("%s 不触发自动安装", async (mode) => {
-  publishUpdate({ ...ready, installed: mode !== "便携版", preferences: { ...ready.preferences, autoInstall: mode !== "关闭开关" } });
+  publishUpdate({
+    ...ready,
+    installed: mode !== "便携版",
+    preferences: { ...ready.preferences, autoInstall: mode !== "关闭开关" },
+  });
   const stop = updates.watchIdle(workbench, vi.fn());
   try {
     await Promise.resolve();
     expect(gate.isExiting()).toBe(false);
-    expect(invoke).not.toHaveBeenCalledWith("update_prepare", expect.anything());
-  } finally { stop(); }
+    expect(invoke).not.toHaveBeenCalledWith(
+      "update_prepare",
+      expect.anything(),
+    );
+  } finally {
+    stop();
+  }
 });
 
 it("展开日志才请求五个正式桌面版本，离线时保留上次结果", async () => {
@@ -222,19 +295,26 @@ it("展开日志才请求五个正式桌面版本，离线时保留上次结果"
     draft: false,
     prerelease: false,
   }));
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(new Response(JSON.stringify([
-      ...official.slice().reverse(),
-      { ...official[0], tag_name: "desktop-v9.0.0", prerelease: true },
-      { ...official[0], tag_name: "v9.0.0" },
-    ])))
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          ...official.slice().reverse(),
+          { ...official[0], tag_name: "desktop-v9.0.0", prerelease: true },
+          { ...official[0], tag_name: "v9.0.0" },
+        ]),
+      ),
+    )
     .mockRejectedValue(new Error("offline"));
   vi.stubGlobal("fetch", fetch);
   try {
-    act(() => publishUpdate({
-      ...ready,
-      preferences: { ...ready.preferences, autoCheck: false },
-    }));
+    act(() =>
+      publishUpdate({
+        ...ready,
+        preferences: { ...ready.preferences, autoCheck: false },
+      }),
+    );
     const settings = render(<UpdateSettings updates={updates} />);
     const summary = screen.getByText("详细更新日志");
     expect(summary.closest("details")).not.toHaveAttribute("open");
@@ -242,9 +322,15 @@ it("展开日志才请求五个正式桌面版本，离线时保留上次结果"
     fireEvent.click(summary);
     await screen.findByText("v0.1.5");
     expect(fetch).toHaveBeenCalledOnce();
-    expect(screen.getByText("v0.1.5").closest("details")).toHaveAttribute("open");
-    expect(screen.getByText("v0.1.4").closest("details")).not.toHaveAttribute("open");
-    expect(screen.getByText("v0.1.1").parentElement).toHaveTextContent("当前版本");
+    expect(screen.getByText("v0.1.5").closest("details")).toHaveAttribute(
+      "open",
+    );
+    expect(screen.getByText("v0.1.4").closest("details")).not.toHaveAttribute(
+      "open",
+    );
+    expect(screen.getByText("v0.1.1").parentElement).toHaveTextContent(
+      "当前版本",
+    );
     expect(screen.queryByText("v0.1.0")).not.toBeInTheDocument();
     expect(screen.queryByText("v9.0.0")).not.toBeInTheDocument();
     settings.unmount();
@@ -260,8 +346,12 @@ it("展开日志才请求五个正式桌面版本，离线时保留上次结果"
     fireEvent.click(screen.getByText("详细更新日志"));
     await screen.findByText(/正在显示本地记录/);
     expect(screen.getByText(`v${buildVersion}`)).toBeInTheDocument();
-    expect(screen.getByText("详细更新日志").closest("details")?.querySelectorAll("time"))
-      .toHaveLength(5);
+    expect(
+      screen
+        .getByText("详细更新日志")
+        .closest("details")
+        ?.querySelectorAll("time"),
+    ).toHaveLength(5);
     expect(screen.queryByText("v0.1.22")).not.toBeInTheDocument();
   } finally {
     vi.unstubAllGlobals();
@@ -270,14 +360,18 @@ it("展开日志才请求五个正式桌面版本，离线时保留上次结果"
 });
 
 it("监听注册失败时仍读取状态，读取失败可在设置页重试", async () => {
-  const service = createUpdates({
-    ...updatesHost,
-    isNative: () => true,
-    listen: () => Promise.reject(new Error("listener unavailable")),
-    status: vi.fn()
-      .mockRejectedValueOnce(new Error("IPC unavailable"))
-      .mockResolvedValueOnce(ready),
-  }, openUrl);
+  const service = createUpdates(
+    {
+      ...updatesHost,
+      isNative: () => true,
+      listen: () => Promise.reject(new Error("listener unavailable")),
+      status: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("IPC unavailable"))
+        .mockResolvedValueOnce(ready),
+    },
+    openUrl,
+  );
   service.start();
   render(<UpdateSettings updates={service} />);
   expect(screen.getByRole("status")).toHaveTextContent("正在读取更新状态");
@@ -289,18 +383,26 @@ it("监听注册失败时仍读取状态，读取失败可在设置页重试", a
 });
 
 it("没有原生更新能力时设置页显示可读提示", () => {
-  const service = createUpdates({ ...updatesHost, isNative: () => false }, openUrl);
+  const service = createUpdates(
+    { ...updatesHost, isNative: () => false },
+    openUrl,
+  );
   render(<UpdateSettings updates={service} />);
-  expect(screen.getByRole("status")).toHaveTextContent("请在 Desktop 客户端中检查更新");
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "请在 Desktop 客户端中检查更新",
+  );
 });
 
 it("读取更新状态挂起超过预算时显示超时和重试", async () => {
   vi.useFakeTimers();
-  const service = createUpdates({
-    ...updatesHost,
-    isNative: () => true,
-    status: () => new Promise(() => {}),
-  }, openUrl);
+  const service = createUpdates(
+    {
+      ...updatesHost,
+      isNative: () => true,
+      status: () => new Promise(() => {}),
+    },
+    openUrl,
+  );
   const loading = service.reloadStatus();
   render(<UpdateSettings updates={service} />);
   await act(async () => {
@@ -412,37 +514,49 @@ it.each([
 const transfer = {
   ...ready,
   phase: "downloading",
-  available: {version:"0.3.0", notes:"## 下载版本说明", size: 20 * 1048576},
+  available: { version: "0.3.0", notes: "## 下载版本说明", size: 20 * 1048576 },
   progress: 45,
   downloadedBytes: 9 * 1048576,
   bytesPerSecond: 2 * 1048576,
 };
 it("下载中的新版本优先于旧安装包，详情实时切换到校验和安装", () => {
   publishUpdate(transfer);
-  render(<><UpdateButton updates={updates} /><UpdateController updates={updates} workbench={workbench} /></>);
-  const button = screen.getByRole("button", {name:"下载中 45%"});
+  render(
+    <>
+      <UpdateButton updates={updates} />
+      <UpdateController updates={updates} workbench={workbench} />
+    </>,
+  );
+  const button = screen.getByRole("button", { name: "下载中 45%" });
   fireEvent.focus(button);
   expect(screen.getByText("9.00 / 20.00 MiB")).toBeVisible();
   expect(screen.getByText("2.00 MiB/s")).toBeVisible();
   fireEvent.click(button);
-  expect(screen.getByRole("heading",{name:"下载版本说明"})).toBeVisible();
-  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","45");
-  act(() => publishUpdate({...transfer,progress:100}));
-  expect(screen.getByRole("button",{name:"校验中"})).toBeVisible();
-  expect(screen.queryByRole("button",{name:"更新 Desktop"})).toBeNull();
-  act(() => publishUpdate({...ready,ready:transfer.available}));
-  expect(screen.getByRole("button",{name:"更新 Desktop"})).toBeVisible();
+  expect(screen.getByRole("heading", { name: "下载版本说明" })).toBeVisible();
+  expect(screen.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "45",
+  );
+  act(() => publishUpdate({ ...transfer, progress: 100 }));
+  expect(screen.getByRole("button", { name: "校验中" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "更新 Desktop" })).toBeNull();
+  act(() => publishUpdate({ ...ready, ready: transfer.available }));
+  expect(screen.getByRole("button", { name: "更新 Desktop" })).toBeVisible();
   expect(screen.getByText("0.1.1 → 0.3.0")).toBeVisible();
 });
 it("紧凑进度环和下载重试共用更新服务，检查失败静默", () => {
-  publishUpdate({...transfer,ready:null});
+  publishUpdate({ ...transfer, ready: null });
   const download = vi.fn().mockResolvedValue(undefined);
-  const view = render(<UpdateButton updates={{...updates,download}} compact />);
+  const view = render(
+    <UpdateButton updates={{ ...updates, download }} compact />,
+  );
   expect(view.container.querySelector(".update-ring")).not.toBeNull();
-  act(() => publishUpdate({...transfer,phase:"download-error",error:"hash"}));
-  fireEvent.click(screen.getByRole("button",{name:"重试下载更新"}));
+  act(() =>
+    publishUpdate({ ...transfer, phase: "download-error", error: "hash" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "重试下载更新" }));
   expect(download).toHaveBeenCalledTimes(1);
-  act(() => publishUpdate({...transfer,ready:null,phase:"error"}));
+  act(() => publishUpdate({ ...transfer, ready: null, phase: "error" }));
   expect(screen.queryByRole("button")).toBeNull();
 });
 it("仅准备好后显示更新，上传失败不阻挡更新入口", () => {
@@ -458,7 +572,11 @@ it("仅准备好后显示更新，上传失败不阻挡更新入口", () => {
 async function openTerminal() {
   terminal.openShellTab("D:/project");
   const tab = terminal.tabs.getState().tabs[0]!;
-  const connection = await terminal.open({ cwd: "D:/project", cols: 80, rows: 24 });
+  const connection = await terminal.open({
+    cwd: "D:/project",
+    cols: 80,
+    rows: 24,
+  });
   terminal.attachHandle(tab.id, connection.handle);
   return connection;
 }
@@ -543,16 +661,25 @@ it("更新前允许取消未保存 Markdown 确认，并保留文件和运行资
   editor.receive(path, "saved");
   editor.edit(path, "unsaved");
   updates.setDialog(true);
-  render(<><UpdateController updates={updates} workbench={workbench} /><MarkdownDocumentDialogs editor={editor} /></>);
+  render(
+    <>
+      <UpdateController updates={updates} workbench={workbench} />
+      <MarkdownDocumentDialogs editor={editor} />
+    </>,
+  );
   fireEvent.click(screen.getByText("重启更新"));
-  const dialog = await screen.findByRole("dialog", { name: "保存 Markdown 修改？" });
+  const dialog = await screen.findByRole("dialog", {
+    name: "保存 Markdown 修改？",
+  });
   expect(dialog).toHaveTextContent("unsaved.md");
   expect(closeRealRuntime).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "取消" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_cancel"));
   expect(invoke).not.toHaveBeenCalledWith("update_install");
   expect(closeRealRuntime).not.toHaveBeenCalled();
-  expect(editor.state.getState().documents[pathKey(path)]?.text).toBe("unsaved");
+  expect(editor.state.getState().documents[pathKey(path)]?.text).toBe(
+    "unsaved",
+  );
   expect(gate.isExiting()).toBe(false);
   expect(screen.getByText("重启更新")).toBeEnabled();
 });
@@ -565,7 +692,9 @@ it("准备期间出现新任务时再次确认，不直接停止任务", async (
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
   fireEvent.click(screen.getByText("重启更新"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "确认更新" })).toBeEnabled());
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "确认更新" })).toBeEnabled(),
+  );
   expect(invoke).toHaveBeenCalledWith("update_cancel");
   expect(invoke).not.toHaveBeenCalledWith("update_install");
   expect(closeRealRuntime).not.toHaveBeenCalled();
@@ -693,4 +822,66 @@ it("关闭自动检查和自动下载后仍可手动下载，未下载不显示�
   } finally {
     tauri.mockRestore();
   }
+});
+it("仅有已验签的语音数据时可以手动下载，无须安装应用", async () => {
+  publishUpdate({
+    ...ready,
+    ready: null,
+    available: null,
+    phase: "up-to-date",
+    voiceUpdates: ["编程术语词典 1.1.0 · 0.12 MiB"],
+  });
+  render(<UpdateSettings updates={updates} />);
+  expect(screen.getByText(/编程术语词典 1.1.0/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "下载语音资源" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_download"));
+  expect(invoke).not.toHaveBeenCalledWith("update_install");
+});
+it("增量下载可查看复用明细、节省流量并暂停", async () => {
+  publishUpdate({
+    ...ready,
+    ready: null,
+    available: { version: "0.2.0", notes: "", size: 31457280 },
+    phase: "downloading",
+    progress: 50,
+    downloadedBytes: 15728640,
+    bytesPerSecond: 2097152,
+    transfer: {
+      route: "delta",
+      fullSize: 188743680,
+      size: 31457280,
+      received: 15728640,
+    },
+  });
+  render(<UpdateSettings updates={updates} />);
+  expect(screen.getByText(/比完整包节省 150.00 MiB/)).toBeVisible();
+  expect(screen.getByText("SenseVoice 模型")).not.toBeVisible();
+  fireEvent.click(screen.getByText("下载详情"));
+  expect(screen.getByText("SenseVoice 模型")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "暂停下载" }));
+  await waitFor(() =>
+    expect(
+      vi.mocked(invoke).mock.calls.some(([name]) => name === "update_pause"),
+    ).toBe(true),
+  );
+});
+
+it("does not acknowledge startup until the update service has a snapshot", async () => {
+  const started = vi.fn(async () => {});
+  const service = createUpdates(
+    {
+      ...updatesHost,
+      isNative: () => true,
+      started,
+      listen: () => Promise.resolve(() => {}),
+      status: () => Promise.resolve(structuredClone(ready)),
+    },
+    openUrl,
+  );
+  const stop = service.watchIdle(workbench, vi.fn());
+  expect(started).not.toHaveBeenCalled();
+  service.start();
+  await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+  stop();
+  await service.dispose();
 });

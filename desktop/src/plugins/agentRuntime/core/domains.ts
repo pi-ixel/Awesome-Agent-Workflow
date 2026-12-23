@@ -503,6 +503,8 @@ function createChannel(
         listModels: model.list,
         setModel: model.setModel,
         setMode: model.setMode,
+        setOption: (configId: string, value: string) =>
+          model.setOption(configId, value),
       };
     },
   };

@@ -25,6 +25,22 @@ export const stageNames: Record<Stage, string> = {
   rollback: "清理未完成的切换",
 };
 
+/** 提交起切换原子完成，之前的准备和等待都可取消。 */
+const committedStages: ReadonlySet<Stage> = new Set([
+  "commit",
+  "dispose",
+  "select",
+  "rollback",
+]);
+export function canCancelSwitch(progress: SwitchProgress): boolean {
+  const stage = progress.steps.at(-1)?.stage;
+  return (
+    progress.status === "running" &&
+    stage !== undefined &&
+    !committedStages.has(stage)
+  );
+}
+
 export interface SwitchStep {
   readonly stage: Stage;
   readonly startedAt: number;
@@ -68,7 +84,7 @@ export function createAgentSwitchProgress(
   let revision = 0;
   let retrySuccess: (() => void) | undefined;
   let retryRuntime: AgentRuntimeSwitch | undefined;
-  let waitController: AbortController | undefined;
+  let switchController: AbortController | undefined;
   let waiting:
     | { id: number; resolve: (value: Awaited<ReturnType<ChooseDraft>>) => void }
     | undefined;
@@ -148,8 +164,8 @@ export function createAgentSwitchProgress(
   ): Promise<void> {
     if (waiting) choose(waiting.id, "cancel");
     const id = ++revision;
-    const pending = runtime ? new AbortController() : undefined;
-    waitController = pending;
+    const pending = new AbortController();
+    switchController = pending;
     const previous = store.getState().current;
     const guard = getGuard?.();
     if (!isRetry) {
@@ -189,12 +205,13 @@ export function createAgentSwitchProgress(
           );
         if (work.length > 0) await guard.stopAll(work);
         if (id !== revision) throw new Error("切换已被后续确认替代");
+        pending.signal.throwIfAborted();
       }
       const report = (next: AgentSwitchProgressEvent) => event(id, next);
       if (runtime) {
         await sessions.switchAgent(targetId, report, {
           ...runtime,
-          waitSignal: pending?.signal,
+          waitSignal: pending.signal,
           chooseDraft: (drafts) => {
             if (revision !== id) return Promise.resolve("cancel");
             return new Promise((resolve) => {
@@ -202,8 +219,8 @@ export function createAgentSwitchProgress(
               update(id, (p) => ({ ...p, drafts }));
             });
           },
-        });
-      } else await sessions.switchAgent(targetId, report);
+        }, pending.signal);
+      } else await sessions.switchAgent(targetId, report, undefined, pending.signal);
       if (id !== revision) throw new Error("切换已被后续确认替代");
       if (isRetry) retrySuccess?.();
       const endedAt = Date.now();
@@ -216,7 +233,7 @@ export function createAgentSwitchProgress(
         ),
       }));
     } catch (error) {
-      if (pending?.signal.aborted && id === revision) {
+      if (pending.signal.aborted && id === revision) {
         store.setState({ current: null });
         return;
       }
@@ -253,14 +270,10 @@ export function createAgentSwitchProgress(
     store,
     start,
     choose,
-    cancelWait(id: number) {
+    cancel(id: number) {
       const current = store.getState().current;
-      if (
-        current?.id === id &&
-        current.status === "running" &&
-        current.steps.at(-1)?.stage === "idle"
-      )
-        waitController?.abort();
+      if (current?.id === id && canCancelSwitch(current))
+        switchController?.abort();
     },
     retry() {
       const current = store.getState().current;

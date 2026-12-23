@@ -1,3 +1,4 @@
+import type { ApprovalMode } from "../types.ts";
 import type { McpServer } from "../../../contracts/agent/session.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
 /** 会话操作必须携带项目与 Agent 归属，同 ID 不足以确定目标。 */
@@ -65,6 +66,8 @@ export interface PluginForkOptions {
   readonly agentId: string;
   /** 原会话；正在回复时等它这一轮结束再分。 */
   readonly sessionId: string;
+  /** 外部会话的实际工作目录（可选，用于多目录项目归属校验与分支 cwd）。 */
+  readonly cwd?: string;
   readonly title: string;
   /** 等待期间不再需要时返回 false，就不会分出来。 */
   readonly isWanted?: () => boolean;
@@ -78,6 +81,8 @@ export interface SessionCopyQuestion {
   readonly workspacePath: string;
   readonly agentId: string;
   readonly sessionId: string;
+  /** 外部会话的实际工作目录（可选，用于多目录项目归属校验与只读副本 cwd）。 */
+  readonly cwd?: string;
   readonly text: string;
   /** 不再等时停下并关闭副本。 */
   readonly signal: AbortSignal;
@@ -109,6 +114,10 @@ export interface BackgroundPrompt {
   readonly text: string;
   readonly model?: string;
   readonly effort?: string;
+  /** 这次运行要授权时怎么办；不填跟随会话设置。 */
+  readonly approval?: ApprovalMode;
+  /** 中止时停下 Agent，并以给出的原因结束。 */
+  readonly signal?: AbortSignal;
 }
 
 export interface BackgroundPromptOptions {

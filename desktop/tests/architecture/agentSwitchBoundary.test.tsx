@@ -38,7 +38,7 @@ it.each(["acp", "sdk"] as const)(
       const row = within(
         screen.getByLabelText("agent-CodeAgent · " + target.toUpperCase()),
       );
-      fireEvent.click(row.getByRole("button", { name: /CodeAgent.*内置/ }));
+      fireEvent.click(row.getByRole("button", { name: /^(切换到|当前使用)/ }));
       expect(probe).not.toHaveBeenCalled();
       expect(prepare).not.toHaveBeenCalled();
       expect(open).not.toHaveBeenCalled();

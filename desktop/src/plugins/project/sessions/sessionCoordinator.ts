@@ -124,6 +124,8 @@ import {
 } from "../interactions/permissionPolicy.ts";
 import { attachBrowserApprovals } from "../interactions/browserApprovalBridge.ts";
 import { asRecord } from "../../../shared/valueGuards.ts";
+import { SWITCH_CANCELLED, untilCancelled } from "./switchCancellation.ts";
+import { createSessionOwnership } from "./sessionOwnership.ts";
 import {
   isRelatedScopeBlocked,
   readRelatedProjects,
@@ -223,26 +225,16 @@ export function createSessionCoordinator({
     );
   }
 
-  function isProjectSession(workspace: string, agent: string, id: string): boolean {
-    if (indexes.isOwnershipUncertain(workspace, agent, id)) return false;
-    if (indexes.isModelProbe({ workspacePath: workspace, agentKey: agent, sessionId: id })) return false;
-    const knownOwner = indexes.ownerOf(workspace, agent, id);
-    if (knownOwner) return pathKey(knownOwner) === pathKey(workspace);
-    const root = projectFolderPath(workspace);
-    if (pathKey(root) !== pathKey(workspace) || projectScope(root).length) {
-      try {
-        // 旧版多目录会话已把自己的关联记录落在主目录的会话存储下。
-        if (readRelatedProjects(root, agent, id)) return pathKey(root) === pathKey(workspace);
-      } catch {
-        return false;
-      }
-    }
-    if (projectScope(workspace).length !== 0) return false;
-    if (pathKey(root) !== pathKey(workspace)) return true;
-    const projects = knownWorkspacePaths(workspaceStore.getState());
-    return projects.some((path) => pathKey(path) === pathKey(workspace)) ||
-      !projects.some((path) => pathKey(projectFolderPath(path)) === pathKey(root));
-  }
+  const isProjectSession = createSessionOwnership({
+    isOwnershipUncertain: indexes.isOwnershipUncertain,
+    isModelProbe: (workspacePath, agentKey, sessionId) =>
+      indexes.isModelProbe({ workspacePath, agentKey, sessionId }),
+    ownerOf: indexes.ownerOf,
+    relatedPaths: projectScope,
+    projectFolderPath,
+    hasRelatedRecord: (root, agent, id) => Boolean(readRelatedProjects(root, agent, id)),
+    knownWorkspaces: () => knownWorkspacePaths(workspaceStore.getState()),
+  });
 
   // 新建或分叉的原生 ID 在登记完成前就可能通过事件暴露，不能借此改动其他来源的入口。
   const verifiedSessionIds = new WeakMap<SessionPort, string>();
@@ -523,7 +515,7 @@ export function createSessionCoordinator({
             if (runtime.disposed || runtime.session !== session || !sessionId) {
               return Promise.resolve({ outcome: "cancelled" });
             }
-            const automatic = resolveAutoPermission(getApprovalMode(), options, toolCall);
+            const automatic = resolveAutoPermission(runtime.approvalMode ?? getApprovalMode(), options, toolCall);
             if (automatic !== null) return Promise.resolve(automatic);
             runtime.store.getState().sealStreamingItems();
             return runtime.approval.getState().offerPermission({ sessionId, toolCall, options });
@@ -865,6 +857,7 @@ export function createSessionCoordinator({
     agentId: string,
     onProgress?: AgentSwitchProgressListener,
     targetRuntime?: AgentRuntimeSwitch,
+    signal?: AbortSignal,
   ): Promise<void> {
     if (closing) return Promise.reject(new Error("应用正在退出"));
     const request = ++agentSwitchRevision;
@@ -904,7 +897,9 @@ export function createSessionCoordinator({
     // Confirmation supersedes preparation. A commit already in progress finishes atomically;
     // the newest request follows it without reopening business operations in between.
     const task = agentSwitchQueue
-      .then(() => performAgentSwitch(agentId, request, report, targetRuntime))
+      .then(() =>
+        performAgentSwitch(agentId, request, report, targetRuntime, signal),
+      )
       .finally(() => {
         if (request !== agentSwitchRevision) return;
         switchingAgent = false;
@@ -1032,10 +1027,13 @@ export function createSessionCoordinator({
     request: number,
     report: AgentSwitchProgressListener,
     targetRuntime?: AgentRuntimeSwitch,
+    signal?: AbortSignal,
   ): Promise<void> {
     const protocol = getProtocol();
+    let committing = false;
     const assertCurrent = () => {
       if (closing) throw new Error("应用正在退出");
+      if (signal?.aborted && !committing) throw new Error(SWITCH_CANCELLED);
       if (request !== agentSwitchRevision)
         throw new Error("切换已被后续确认替代");
       if (targetRuntime?.isCurrent?.() === false)
@@ -1071,18 +1069,24 @@ export function createSessionCoordinator({
         report({ type: "stage", stage: "current" });
         const current = currentAdapter();
         if (!current) throw new Error("未找到当前 Agent");
-        await prepareProtocol(current, selectedAgentKey());
+        await untilCancelled(prepareProtocol(current, selectedAgentKey()), signal);
       }
       report({ type: "stage", stage: "target" });
-      revision = await protocol.prepareSwitch(
+      const preparing = protocol.prepareSwitch(
         target,
         workspaceStore.getState().toolPaths,
         (event) => report({ type: "connection", event }),
         targetRuntime?.runtimeId,
       );
-      if (closing) throw new Error("应用正在退出");
+      // 取消时不等候选连接准备完，准备好后立即关闭它。
+      revision = await untilCancelled(preparing, signal, (late) => {
+        void late
+          .then((stale) => protocol.abortSwitch(stale))
+          .catch(() => {});
+      });
+      assertCurrent();
       report({ type: "stage", stage: "openQueue" });
-      await openQueue.catch(() => {});
+      await untilCancelled(openQueue.catch(() => {}), signal);
       // 准备连接期间可能发生配置变化，停旧任务之前再核对一次确认过的配置。
       assertCurrent();
       for (const runtime of projectFactory.sessions()) {
@@ -1111,17 +1115,17 @@ export function createSessionCoordinator({
               ));
         // 只等当前轮，不取消生成或重发消息。新请求或退出时唤醒排队的切换。
         if (old.some(hasPendingTurn)) {
-          const signal = targetRuntime.waitSignal;
+          const waitSignal = targetRuntime.waitSignal ?? signal;
           report({ type: "stage", stage: "idle" });
           await new Promise<void>((resolve) => {
             const check = () => {
               if (
-                !signal?.aborted &&
+                !waitSignal?.aborted &&
                 !closing &&
                 request === agentSwitchRevision &&
                 old.some(hasPendingTurn)
               ) return;
-              signal?.removeEventListener("abort", check);
+              waitSignal?.removeEventListener("abort", check);
               for (const stop of stops) stop();
               resumeSwitch = undefined;
               resolve();
@@ -1134,10 +1138,10 @@ export function createSessionCoordinator({
               ]),
             ];
             resumeSwitch = check;
-            signal?.addEventListener("abort", check);
+            waitSignal?.addEventListener("abort", check);
             check();
           });
-          if (signal?.aborted) throw new Error("已取消等待切换");
+          if (waitSignal?.aborted) throw new Error(SWITCH_CANCELLED);
         }
         const checkIdle = () => {
           assertCurrent();
@@ -1163,6 +1167,9 @@ export function createSessionCoordinator({
       }
       report({ type: "stopRequested", count: old.length });
       projectFactory.invalidatePreparations(() => false);
+      assertCurrent();
+      // 提交起原子完成，取消只作用于此前的准备和等待。
+      committing = true;
       report({ type: "stage", stage: "commit" });
       const afterCommit: Array<() => void> = [];
       if(targetRuntime && target?.runtimeStores?.includes(targetRuntime.runtimeId)){
@@ -1884,7 +1891,8 @@ export function createSessionCoordinator({
           runtime.session.sessionId === null &&
           runtime.store.getState().activeSessionId === null,
       ) ?? null;
-    if (draftRuntime !== null) {
+    // ACP 草稿尚未执行 session/new，主动新建时仍需走创建流程以取得模型。
+    if (draftRuntime !== null && (!createFromDraft || draftModelDomain(draftRuntime.session).canPrepare)) {
       if (!options.background) promoteUserRuntime(draftRuntime);
       if (options.shouldFocus?.() !== false) focusRuntime(draftRuntime);
       return { sessionId: null };
@@ -1931,7 +1939,7 @@ export function createSessionCoordinator({
       );
       return null;
     }
-    const candidate = await prepareRuntime(
+    const candidate = draftRuntime ?? await prepareRuntime(
       workspacePath,
       agentKey,
       () => !closing && !switchingAgent && agentKey === selectedAgentKey(),
@@ -1971,7 +1979,7 @@ export function createSessionCoordinator({
       : undefined;
     if (openingKey) openingRuntimes.set(openingKey, candidate);
     candidate.listOnly = false;
-    initializeRelatedScope(candidate, preferredSessionId);
+    if (!draftRuntime) initializeRelatedScope(candidate, preferredSessionId);
     candidate.store.setState({ activeSessionId: null });
     const recoveryOwner = forceNew ? undefined : retainedOwner(workspacePath, agentKey, preferredSessionId);
     const previousLoad = recoveryOwner && findSessionRuntime(workspacePath, agentKey, recoveryOwner.sessionId);
@@ -1998,6 +2006,11 @@ export function createSessionCoordinator({
       viewStore.getState().beginOpenSession(loading.sessionId);
     }
     viewStore.getState().setConnecting(true);
+    // 草稿交接时只发布就绪状态，避免前台短暂隐藏输入框并启动连接动画。
+    const focusPreparedDraft = () => {
+      viewStore.getState().setConnecting(false);
+      focusRuntime(candidate);
+    };
     if (!createFromDraft && mayFocus()) focusRuntime(candidate);
     let confirmedAbsent = false;
     try {
@@ -2064,8 +2077,7 @@ export function createSessionCoordinator({
         (targetId === null &&
           (createFromDraft || !options.background) &&
           scope &&
-          (isRelatedScopeBlocked(scope) ||
-            (createFromDraft && scope.paths.length > 0)))
+          isRelatedScopeBlocked(scope))
       ) {
         // 草稿连接就绪：会话不创建，日志/快照/侧栏回填全部延后到
         // ensureSession 转正时。转正能力只挂草稿运行时的绑定——非草稿
@@ -2099,7 +2111,7 @@ export function createSessionCoordinator({
             await disposeRuntime(candidate);
             return null;
           }
-          focusRuntime(candidate);
+          focusPreparedDraft();
         }
         logger.info("草稿连接就绪（会话待首条消息创建）", { workspacePath });
         return { sessionId: null };
@@ -2135,7 +2147,7 @@ export function createSessionCoordinator({
         await flushSavedSessionLog(viewStore);
         await indexes.finishSessionRecovery?.(recoveryOwner,"restored");
       }
-      if (createFromDraft) focusRuntime(candidate);
+      if (createFromDraft) focusPreparedDraft();
 
       // 恢复了历史会话：内容区自动切到该项目的会话视图（重启后直接回到
       // 上次对话）；全新 newSession 不切，保持项目总览——是否进会话由
@@ -2355,7 +2367,7 @@ export function createSessionCoordinator({
         })
       )
         throw new Error("此会话正在删除或已删除");
-      if (!isProjectSession(workspacePath, agentKey, resumeId)) throw new Error("该会话属于其他项目");
+      if (!isProjectSession(workspacePath, agentKey, resumeId, options.cwd)) throw new Error("该会话属于其他项目");
       const existing = findSessionRuntime(workspacePath, agentKey, resumeId);
       if (existing) {
         // 用户那边正在恢复这个会话的历史（如刷新后自动打开）：等恢复完再交给插件，
@@ -2867,7 +2879,7 @@ export function createSessionCoordinator({
     isCurrent: () => boolean,
     retained?: SessionRuntime,
     backgroundAdapter?: AgentAdapter,
-    plugin?: Pick<SessionRuntimeResources, "cwd" | "openTools"> & {
+    plugin?: Pick<SessionRuntimeResources, "cwd" | "openTools" | "approvalMode"> & {
       readonly ephemeral?: boolean;
       /** 只读副本：不给浏览器工具，授权和提问一律拒绝。 */
       readonly onRefused?: () => void;
@@ -3047,7 +3059,7 @@ export function createSessionCoordinator({
                   browser,
                   sessionId: endpoint.sessionId ?? sessionId,
                   approvalStore: approvalStore.getState(),
-                  getApprovalMode,
+                  getApprovalMode: () => plugin?.approvalMode ?? getApprovalMode(),
                   logger: approvalLogger,
                 });
               },
@@ -3179,7 +3191,7 @@ export function createSessionCoordinator({
           }
           if (!acceptsRequests())
             return Promise.resolve({ outcome: "cancelled" as const });
-          const mode = getApprovalMode();
+          const mode = plugin?.approvalMode ?? getApprovalMode();
           const auto = resolveAutoPermission(mode, options, toolCall);
           if (auto !== null) {
             logger.info("已按审批默认模式自动应答权限请求", {
@@ -3216,6 +3228,7 @@ export function createSessionCoordinator({
       candidate = sessionFactory.create({
         workspacePath,
         ...(resolvedCwd !== workspacePath ? { cwd: resolvedCwd } : {}),
+        ...(plugin?.approvalMode ? { approvalMode: plugin.approvalMode } : {}),
         ...((retained?.openTools ?? plugin?.openTools)
           ? { openTools: retained?.openTools ?? plugin?.openTools }
           : {}),
@@ -3747,7 +3760,7 @@ export function createSessionCoordinator({
             ),
           )
       )
-        throw new Error("此会话仍由定时任务或工作流拥有，请先在对应任务中处理");
+        throw new Error("此会话仍由自动任务或工作流拥有，请先在对应任务中处理");
       const matching = [...projectFactory.sessions()].filter(
         (runtime) =>
           pathKey(runtime.workspacePath) === pathKey(target.workspacePath) &&
@@ -3975,7 +3988,7 @@ export function createSessionCoordinator({
     replyId?: string,
     onStage?: (stage: SessionForkStage) => void,
     /** 插件发起：按原会话的 Agent 在后台分，标题照用。 */
-    background?: { readonly adapter: AgentAdapter },
+    background?: { readonly adapter: AgentAdapter; readonly cwd?: string },
   ): Promise<string> {
     onStage?.("check");
     const { workspacePath, agentKey, sessionId } = target;
@@ -3990,7 +4003,7 @@ export function createSessionCoordinator({
     if (
       !sessionId ||
       !current() ||
-      !isProjectSession(workspacePath, agentKey, sessionId) ||
+      !isProjectSession(workspacePath, agentKey, sessionId, background?.cwd) ||
       indexes.deletions.blocked({ ...target, sessionId })
     )
       throw new Error("原聊天已不可用");
@@ -4068,7 +4081,9 @@ export function createSessionCoordinator({
             ? background.adapter
             : undefined,
           {
-            cwd: sessionWorkingDirectory(workspacePath, agentKey, sourceId),
+            cwd:
+              background?.cwd ??
+              sessionWorkingDirectory(workspacePath, agentKey, sourceId),
             historyId: sourceId,
           },
         );
@@ -4098,7 +4113,13 @@ export function createSessionCoordinator({
           if (!id || id === sourceId || knownChildren.has(id) ||
             findSessionRuntime(workspacePath, agentKey, id) ||
             indexes.runtimeOf(workspacePath, agentKey, id) !== undefined ||
-            !isProjectSession(workspacePath, agentKey, id) ||
+            !isProjectSession(
+              workspacePath,
+              agentKey,
+              id,
+              // 只有外部会话要核对目录；AAW 自己的会话可以在项目目录以外（如工作树）工作。
+              background?.cwd && (child.cwd ?? background.cwd),
+            ) ||
             indexes.deletions.blocked({ ...sourceTarget, sessionId: id }) ||
             directory.isExternal({ ...sourceTarget, sessionId: id }) ||
             projectFactory.open(workspacePath).history(agentKey).some((entry) => entry.sessionId === id))
@@ -4239,6 +4260,7 @@ export function createSessionCoordinator({
     workspacePath,
     agentId,
     sessionId,
+    cwd,
     title,
     isWanted = () => true,
   }: PluginForkOptions): Promise<SessionTarget> {
@@ -4251,6 +4273,7 @@ export function createSessionCoordinator({
       ...target,
       sessionId: await forkSession(target, title, undefined, undefined, {
         adapter,
+        ...(cwd ? { cwd } : {}),
       }),
     };
   }
@@ -4271,6 +4294,7 @@ export function createSessionCoordinator({
     workspacePath,
     agentId,
     sessionId,
+    cwd,
     text,
     signal,
     onCopied,
@@ -4292,7 +4316,7 @@ export function createSessionCoordinator({
     };
     check();
     if (
-      !isProjectSession(workspacePath, agentKey, sessionId) ||
+      !isProjectSession(workspacePath, agentKey, sessionId, cwd) ||
       indexes.deletions.blocked({ workspacePath, agentKey, sessionId })
     )
       throw new Error("原会话已不可用");
@@ -4321,7 +4345,7 @@ export function createSessionCoordinator({
         undefined,
         agentKey === selectedAgentKey() ? undefined : adapter,
         {
-          cwd: sessionWorkingDirectory(workspacePath, agentKey, sessionId),
+          cwd: cwd ?? sessionWorkingDirectory(workspacePath, agentKey, sessionId),
           ephemeral: true,
           onRefused: refuse,
         },
@@ -4341,7 +4365,7 @@ export function createSessionCoordinator({
         const forked = await domains.session.fork(
           sessionId,
           runtime.cwd ?? workspacePath,
-          { beforeDispatch: check },
+          { beforeDispatch: check, ephemeral: true },
         );
         copy = { workspacePath, agentKey, sessionId: forked.sessionId };
         directory.excludeSessions([copy], true);
@@ -4579,14 +4603,15 @@ export function createSessionCoordinator({
   async function runBackgroundPrompt(
     request: Parameters<ProjectSessionsPort["runBackgroundPrompt"]>[0],
     observe: Parameters<ProjectSessionsPort["runBackgroundPrompt"]>[1],
-  ): Promise<void> {
+  ): Promise<string> {
     const { workspacePath } = request;
     const current = () =>
       !retired && !closing && !projectClosures.has(pathKey(workspacePath));
-    const { agentId } = request;
+    const { agentId, signal } = request;
     let runtime: SessionRuntime | null = null;
     while (!runtime) {
       while (switchingAgent) await agentSwitchQueue;
+      signal?.throwIfAborted();
       if (!current()) throw new Error("任务项目已关闭");
       const revision = agentSwitchRevision;
       const { adapter, agentKey } = boundBackgroundAgent(
@@ -4600,6 +4625,7 @@ export function createSessionCoordinator({
           current,
           undefined,
           adapter,
+          { approvalMode: request.approval },
         );
         if (!candidate) throw new Error("后台 Agent 连接失败");
         if (!current() || revision !== agentSwitchRevision) {
@@ -4615,7 +4641,10 @@ export function createSessionCoordinator({
     const { agentKey } = runtime;
     const state = () => runtime.store.getState();
     let unsubscribe = () => {};
+    const { session: boundSession } = runtime;
+    const stop = () => sessionDomains(boundSession).conversation.cancel();
     try {
+      signal?.throwIfAborted();
       const { sessionId } = await sessionFactory.ensureCreated(runtime);
       runtime.bindDraft(() => Promise.resolve());
       const session = { workspacePath, sessionId, agentKey };
@@ -4652,8 +4681,13 @@ export function createSessionCoordinator({
             await sessionDomains(port).model.setModel(value);
         } else throw new Error("绑定的模型或强度已不可用");
       }
+      signal?.throwIfAborted();
       await new Promise<void>((resolve, reject) => {
         let waiting = false;
+        signal?.addEventListener("abort", () => {
+          stop();
+          reject(signal.reason as Error);
+        }, { once: true });
         unsubscribe = runtime.store.subscribe((next) => {
           if (next.connectionFailure || next.agentCrashed || runtime.disposed) {
             reject(
@@ -4689,6 +4723,12 @@ export function createSessionCoordinator({
           reject(new Error("无法发送任务指令"));
       });
       await state().flushSessionLog();
+      const { items } = state();
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index];
+        if (item?.kind === "assistant" && item.text.trim()) return item.text.trim();
+      }
+      return "";
     } finally {
       unsubscribe();
       if (runtime !== activeRuntime) await disposeRuntime(runtime);
@@ -4750,6 +4790,7 @@ export function createSessionCoordinator({
     unfocusRealRuntime,
     beginDraftWorkspace,
     focusExistingSession,
+    selectedAgentKey,
     renameCatalogSession,
     preloadSessionList,
     preloadSessionLists,

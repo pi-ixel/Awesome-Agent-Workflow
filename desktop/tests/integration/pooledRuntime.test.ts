@@ -128,6 +128,29 @@ describe("main runtime with the ACP pool", () => {
     expect([...projectFactory.sessions()]).toEqual([foreground]);
   });
 
+  it("后台任务超时中止时停下 Agent 并归还连接", async () => {
+    await openRealWorkspace("/abort", { forceNew: true });
+    useWorkspaceStore.setState({
+      recentWorkspaces: [{ path: "/abort", lastOpenedAt: "2026-11-17" }],
+    });
+    const { selectedId } = agentService;
+    const request = { workspacePath: "/abort", agentId: selectedId, title: "日报", text: "整理" };
+    const aborted = new AbortController();
+    aborted.abort(new Error("已停止"));
+    await expect(
+      runBackgroundPrompt({ ...request, signal: aborted.signal }, () => Promise.resolve()),
+    ).rejects.toThrow("已停止");
+    const controller = new AbortController();
+    const before = [...projectFactory.sessions()].length;
+    await expect(
+      runBackgroundPrompt({ ...request, signal: controller.signal }, () => {
+        controller.abort(new Error("运行超过 5 分钟"));
+        return Promise.resolve();
+      }),
+    ).rejects.toThrow("运行超过 5 分钟");
+    expect([...projectFactory.sessions()]).toHaveLength(before);
+  });
+
   it("并发读取任务模型只创建一个临时会话，和当前 Agent 共用两条预热连接", async () => {
     await openRealWorkspace("/models", { forceNew: true });
     useWorkspaceStore.setState({
@@ -712,6 +735,13 @@ it("Service commands address the background owner and never act on the foregroun
   expect(project.conversation.enqueue(owner, "later")).toBe(true);
   expect(background.store.getState().isAgentRunning).toBe(true);
   expect(foreground.store.getState().isAgentRunning).toBe(false);
+  await vi.waitFor(() =>
+    expect(
+      peers
+        .flatMap((peer) => peer.received)
+        .some((wire) => wire.method === "session/prompt"),
+    ).toBe(true),
+  );
   project.conversation.cancel(owner);
   await vi.waitFor(() =>
     expect(
@@ -736,39 +766,104 @@ it("Service commands address the background owner and never act on the foregroun
   ).toThrow("not open");
 });
 
-it("creates the ACP session and publishes model choices before sending a prompt", async () => {
-  await preloadSessionList("/new");
-  const models = {
-    currentModelId: "default",
-    availableModels: [
-      { modelId: "default", name: "Default model" },
-      { modelId: "alternate", name: "Alternate model" },
-    ],
-  };
-  for (const peer of peers)
-    peer.handlers.set("session/new", () => ({ sessionId: "new", models }));
+it.each([
+  ["chrys", false],
+  ["chrys", true],
+  ["codeagent", false],
+  ["codeagent", true],
+] as const)(
+  "%s ACP selects a model before first input (reuse draft: %s)",
+  async (agent, reuse) => {
+    const { project } = await startDesktopRuntime().ready;
+    agentService.select(agent);
+    if (reuse) await openRealWorkspace("/new", { forceNew: true, draft: true });
+    else await preloadSessionList("/new");
+    const models = {
+      currentModelId: "default",
+      availableModels: [
+        { modelId: "default", name: "Default model" },
+        { modelId: "alternate", name: "Alternate model" },
+      ],
+    };
+    const configOptions = (currentValue: string) => [
+      {
+        id: "model",
+        type: "select",
+        currentValue,
+        options: models.availableModels.map(({ modelId, name }) => ({
+          value: modelId,
+          name,
+        })),
+      },
+    ];
+    for (const peer of peers) {
+      peer.handlers.set("session/new", () => ({
+        sessionId: "new",
+        ...(agent === "codeagent"
+          ? { configOptions: configOptions("default") }
+          : { models }),
+      }));
+      peer.handlers.set("session/set_config_option", (wire) => ({
+        configOptions: configOptions(String(wire.params?.value)),
+      }));
+      peer.handlers.set("session/set_model", () => ({}));
+    }
+    expect(
+      await openRealWorkspace("/new", {
+        forceNew: true,
+        createFromDraft: true,
+        shouldFocus: () => true,
+      }),
+    ).toEqual({ sessionId: "new", draft: false });
 
-  expect(
-    await openRealWorkspace("/new", {
-      forceNew: true,
-      createFromDraft: true,
-      shouldFocus: () => true,
-    }),
-  ).toEqual({ sessionId: "new", draft: false });
-
-  const [runtime] = projectFactory.sessions();
-  expect(runtime?.store.getState()).toMatchObject({
-    activeSessionId: "new",
-    currentModelId: "default",
-    availableModels: models.availableModels,
-  });
-  expect(
-    peers
-      .flatMap((peer) => peer.received)
-      .some((request) => request.method === "session/prompt"),
-  ).toBe(false);
-});
-
+    const [runtime] = projectFactory.sessions();
+    expect(runtime!.adapter.id).toBe(agent);
+    expect(runtime!.store.getState()).toMatchObject({
+      activeSessionId: "new",
+      currentModelId: "default",
+      availableModels: models.availableModels,
+    });
+    const owner = {
+      workspacePath: "/new",
+      agentKey: runtime!.agentKey,
+      sessionId: "new",
+    };
+    project.conversation.switchModel(owner, "alternate");
+    expect(runtime!.store.getState().pendingModelId).toBe("alternate");
+    const requests = () =>
+      peers
+        .flatMap((peer) => peer.received)
+        .filter((request) =>
+          [
+            "session/new",
+            "session/set_model",
+            "session/set_config_option",
+            "session/prompt",
+          ].includes(request.method ?? ""),
+        );
+    expect(requests()).toMatchObject([{ method: "session/new" }]);
+    expect(project.conversation.send(owner, "first")).toBe(true);
+    await vi.waitFor(() =>
+      expect(requests()).toMatchObject([
+        { method: "session/new" },
+        agent === "codeagent"
+          ? {
+              method: "session/set_config_option",
+              params: {
+                sessionId: "new",
+                configId: "model",
+                value: "alternate",
+              },
+            }
+          : {
+              method: "session/set_model",
+              params: { sessionId: "new", modelId: "alternate" },
+            },
+        { method: "session/prompt", params: { sessionId: "new" } },
+      ]),
+    );
+  },
+);
 it("Service sends the first draft message once and rejects its stale null-session identity afterward", async () => {
   const { project } = await startDesktopRuntime().ready;
   await openRealWorkspace("/draft", { forceNew: true, draft: true });
@@ -945,6 +1040,22 @@ describe("插件从会话分出新会话", () => {
     expect(forks()).toHaveLength(0);
   });
 
+  it("在项目目录以外（如工作树）工作的会话也能分支，分支沿用原目录", async () => {
+    supportFork(undefined, "worktree-child");
+    const source = await openPluginSessionRuntime({
+      workspacePath: "/project",
+      agentId: forkRequest.agentId,
+      cwd: "/project-worktree",
+    });
+    expect(
+      await forkPluginSession({
+        ...forkRequest,
+        sessionId: source.sessionId!,
+      }),
+    ).toMatchObject({ sessionId: "worktree-child" });
+    expect(forks()[0]?.params).toMatchObject({ cwd: "/project-worktree" });
+  });
+
   it("已经分出、没能载入时仍返回新会话，不会再分一次", async () => {
     // 前面的用例已把 child 登记到本项目，这里换一个新会话。
     supportFork(() => {
@@ -993,7 +1104,7 @@ describe("插件从会话分出新会话", () => {
         .filter((wire) => wire.params?.sessionId === id)
         .map((wire) => wire.method);
 
-    it("取最后说的作为回答，答完关闭，不留下会话", async () => {
+    it("取最后说的作为回答，答完关闭，副本不落盘也不留下会话", async () => {
       let wasSeenRunning = true;
       onPrompt((peer) => {
         wasSeenRunning = Object.values(
@@ -1015,6 +1126,8 @@ describe("插件从会话分出新会话", () => {
       expect(copies).toEqual(["child"]);
       expect(methods("child")).toContain("session/close");
       expect(methods("source")).not.toContain("session/prompt");
+      // 副本用完即弃：请 Agent 不要落盘。
+      expect(forks()[0]?.params).toMatchObject({ _meta: { "aaw/ephemeral": true } });
       // 不算未读，也不算项目里有会话在跑。
       const { entries, unreadReplies } = projectIndexes.activity.getState();
       expect(

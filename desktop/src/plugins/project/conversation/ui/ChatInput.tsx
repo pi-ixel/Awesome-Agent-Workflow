@@ -304,7 +304,7 @@ export function ChatInput({
   const [imagesByScope, setImagesByScope] = useState<ImageDrafts>({});
   const [imageSaveFailed, setImageSaveFailed] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [loadingImage, setLoadingImage] = useState(false);
+  const [transferKind, setTransferKind] = useState<"reference" | "attachment" | null>(null);
   const [loadedStorage, setLoadedStorage] = useState<ImageDraftStorage>();
   const imagesLoaded = !imageStorage || loadedStorage === imageStorage;
   const importedSnapshot = useRef<ImageDrafts | undefined>(undefined);
@@ -443,7 +443,7 @@ export function ChatInput({
     if (disabled || transferPending.current || !imagesLoaded) return;
     const scope = imageScope;
     transferPending.current = true;
-    setLoadingImage(true);
+    setTransferKind(asReference ? "reference" : "attachment");
     const imported = (async () => {
       const result = await importFileTransfer({
         ...input,
@@ -495,7 +495,7 @@ export function ChatInput({
       transferToast("无法添加文件，请重试");
     } finally {
       transferPending.current = false;
-      setLoadingImage(false);
+      setTransferKind(null);
     }
   }
   const dropAtComposer = useEffectEvent(
@@ -539,6 +539,7 @@ export function ChatInput({
     annotationDraft.annotations.length > 0 ||
     annotationDraft.browserElements.length > 0 ||
     images.length > 0;
+  const sendBlocked = locked || disabled || sendDisabled || steerDisabled || !hasContent || hasUnsupportedImages;
   const draftTextRef = useRef("");
   // 草稿镜像（渲染外维护）：scope 切换 effect 落旧盘时取最新草稿。
   // 声明在切换 effect 之前——同一 commit 内先镜像后切换，读到的总是新值
@@ -1184,7 +1185,18 @@ export function ChatInput({
       .finally(() => setTargetBusy(false));
   };
 
-  const submit = (): void => {
+  // 排队模式下 Ctrl/⌘+Enter 只把当前这一条改为立即发送（停止当前轮后优先发出）；
+  // 引导流程接不了手时，照常加入队列。
+  const sendNowReady =
+    running &&
+    !steering &&
+    supportsSteer === true &&
+    !handoff &&
+    !steerPhase &&
+    !activeSteerIds?.length &&
+    !awaitingUser &&
+    turnState === "running";
+  const submit = (sendNow = false): void => {
     if (locked || steerDisabled) return;
     if (sendTarget) {
       submitToTarget(sendTarget);
@@ -1195,7 +1207,7 @@ export function ChatInput({
       !hasContent ||
       disabled ||
       sendDisabled ||
-      loadingImage ||
+      transferKind !== null ||
       !imagesLoaded
     ) {
       return;
@@ -1242,14 +1254,26 @@ export function ChatInput({
     };
     let accepted: boolean | void;
     try {
-      const dispatch = running ? (steering ? onSteer : onEnqueue) : onSend;
+      const dispatch = running
+        ? (sendNow && sendNowReady) || steering
+          ? onSteer
+          : onEnqueue
+        : onSend;
       const attachments = images.length
         ? images.map((image) => image.block)
         : undefined;
+      // 立即发送和按钮入口一样，作为独立的一轮发出，不标「补充」。
+      const sendNowOption =
+        running && sendNow && sendNowReady
+          ? { sendNow: true as const }
+          : undefined;
       const send = () =>
-        message.skillReferences.length
+        message.skillReferences.length || sendNowOption
           ? dispatch(prompt, attachments, {
-              skillReferences: message.skillReferences,
+              ...(message.skillReferences.length
+                ? { skillReferences: message.skillReferences }
+                : {}),
+              ...sendNowOption,
             })
           : attachments
             ? dispatch(prompt, attachments)
@@ -1456,7 +1480,7 @@ export function ChatInput({
       return;
     }
     event.preventDefault();
-    submit();
+    submit(event.ctrlKey || event.metaKey);
   };
 
   const handleChange = (value: string, caret: number): void => {
@@ -1709,34 +1733,38 @@ export function ChatInput({
         className={
           compact
             ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core]):not([data-file-references])]:hidden" : ""}`
-            : `composer-card @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`
+            : `composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-composer bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:13px] ${widthClass}`
         }
       >
         {header}
         {queue}
         <div className="contents" inert={locked}>
-        {fileReferences.length > 0 && (
-          <div
-            data-file-references=""
-            className={compact ? "min-w-0" : "px-3 pt-2"}
-          >
-            <FileReferenceList
-              files={fileReferences}
-              project={activePath}
-              remove={(item) =>
-                setDraft((current) => {
-                  const parsed = readFileReferenceDraft(current);
-                  return writeFileReferenceDraft(
-                    parsed.text,
-                    parsed.files.filter(
-                      (file) => pathKey(file.path) !== pathKey(item.path),
-                    ),
-                  );
-                })
-              }
-            />
-          </div>
-        )}
+        <div className={compact ? "contents" : "composer-reference-slot"} data-open={fileReferences.length > 0}>
+          {fileReferences.length > 0 && (
+            <div
+              data-file-references=""
+              className={compact ? "min-w-0" : "min-h-0 overflow-clip"}
+            >
+              <div className={compact ? "contents" : "px-3 pt-2"}>
+                <FileReferenceList
+                  files={fileReferences}
+                  project={activePath}
+                  remove={(item) =>
+                    setDraft((current) => {
+                      const parsed = readFileReferenceDraft(current);
+                      return writeFileReferenceDraft(
+                        parsed.text,
+                        parsed.files.filter(
+                          (file) => pathKey(file.path) !== pathKey(item.path),
+                        ),
+                      );
+                    })
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </div>
         {imageSaveFailed && (
           <div role="alert">
             图片草稿未保存，关闭后可能丢失。{" "}
@@ -1834,6 +1862,7 @@ export function ChatInput({
           </div>
         ) : null}
         <ImageAttachments
+          compact={compact}
           images={images}
           onRemove={(index) =>
             setImagesByScope((current) => ({
@@ -1844,7 +1873,7 @@ export function ChatInput({
             }))
           }
         />
-        {loadingImage && (
+        {transferKind === "attachment" && (
           <p className="px-3 pt-2 text-ui-caption text-ink-mute">正在添加…</p>
         )}
         {(attachmentError || hasUnsupportedImages) && (
@@ -1920,10 +1949,8 @@ export function ChatInput({
             }`}
           />
         </div>
-        {/* 下行：左=AAW 审批策略；右=模型 + 上下文圆环 + 发送/停止
-            （ZCode 式：无分隔横线；工具栏行 items-end + 壳 p-3：与编辑器间距 12px、
-            底距 12px，ChatPromptEditor.tsx:440-443） */}
-        <div data-composer-core="" className={compact ? undefined : "mt-3 flex items-end gap-1.5 ps-3 pe-[var(--composer-inline-inset)] pb-3"}>
+        {/* 主会话底栏以按钮点击区为准，左右和底部各留 9px。 */}
+        <div data-composer-core="" className={compact ? undefined : "mt-3 flex items-end gap-1.5 px-[9px] pb-[9px]"}>
           {!compact && <>
           <StatusChipMenu
             title={`审批默认模式：客户端对权限请求的缺省应答（当前「${policyLabelOf(approvalPolicy)}」）`}
@@ -1959,7 +1986,7 @@ export function ChatInput({
             })}
           />
           <span aria-hidden={true} className="flex-1" />
-          {!locked && <InputStatusRight />}
+          <div className="contents" inert={locked}><InputStatusRight /></div>
           </>}
           {/* 按钮形态（评审确认）：运行中「有草稿=发送（入队），无草稿=停止」；
               空闲时恒为发送。Esc 仍可全局停止（SessionView）。 */}
@@ -1994,7 +2021,7 @@ export function ChatInput({
               }
             }}/>
           )}
-          {locked ? null : running && !hasContent ? (
+          {running && !hasContent ? (
             /* 停止：ZCode variant=secondary 次级钮（raised 即 zai secondary
                #363636 同档），非圆形危险钮；Esc 提示挂在自绘 tooltip 上 */
             <ComposerActionHint
@@ -2008,7 +2035,7 @@ export function ChatInput({
               <IconButton
                 type="button"
                 onClick={onCancel}
-                disabled={!steering && turnState === "cancelling"}
+                disabled={locked || (!steering && turnState === "cancelling")}
                 aria-label={
                   !steering && turnState === "cancelling" ? "正在取消" : "停止"
                 }
@@ -2028,17 +2055,11 @@ export function ChatInput({
               <IconButton
                 type="button"
                 ref={sendButtonRef}
-                onClick={submit}
-                disabled={
-                  disabled ||
-                  sendDisabled ||
-                  steerDisabled ||
-                  loadingImage ||
-                  !hasContent ||
-                  hasUnsupportedImages
-                }
+                onClick={() => submit()}
+                disabled={sendBlocked || transferKind !== null}
+                aria-busy={transferKind !== null || undefined}
                 aria-label={running && !steering ? "加入队列" : "发送"}
-                className={`flex shrink-0 items-center justify-center transition-colors disabled:pointer-events-none disabled:opacity-50 ${onSendWithMotion && !running && !sendTarget ? "rounded-pill bg-conversation-send text-conversation-send-ink" : "rounded-control bg-brand text-foreground-inverse hover:bg-brand/80"}`}
+                className={`flex shrink-0 items-center justify-center transition-colors disabled:pointer-events-none ${transferKind === "reference" && !sendBlocked ? "disabled:opacity-100!" : "disabled:opacity-50"} ${onSendWithMotion && !running && !sendTarget ? "rounded-pill bg-conversation-send text-conversation-send-ink" : "rounded-control bg-brand text-foreground-inverse hover:bg-brand/80"}`}
               >
                 <ArrowUpIcon className="ui-icon-16" />
               </IconButton>

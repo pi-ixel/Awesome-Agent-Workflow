@@ -673,7 +673,7 @@ it("定时任务预备 ACP 期间切换 SDK，释放旧通道后只通过 SDK �
     );
     resume();
     expect(await switched).toBeUndefined();
-    expect(await run).toBeUndefined();
+    expect(await run).toBe("");
     expect(
       peer.received.filter(
         (r) => r.method === "session/prompt" || r.method === "session/new",

@@ -1,3 +1,6 @@
+//! 彻底删除 CodeAgent 会话：按日志计划删除会话目录与记录，删除前确认没有其他进程在用。
+
+use super::guard::{created, directory_guard, metadata, remove_file, revision, revision_of};
 use crate::codeagent_history::{self, path_key};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
@@ -7,7 +10,6 @@ use std::{
     path::Path,
     time::{Duration, Instant, UNIX_EPOCH},
 };
-use tauri::Manager;
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Plan {
@@ -16,57 +18,6 @@ struct Plan {
     project: Option<String>,
     directory_created: Option<u128>,
     transcript_revision: Option<String>,
-}
-
-fn metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
-    match fs::symlink_metadata(path) {
-        Ok(value) => {
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                if value.file_attributes() & 0x400 != 0 {
-                    return Err("拒绝删除目录联接或重解析点".into());
-                }
-            }
-            if value.file_type().is_symlink() {
-                return Err("拒绝删除符号链接".into());
-            }
-            Ok(Some(value))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-// 检查子项期间禁止 Windows 目录被重命名或替换。
-fn directory_guard(path: &Path) -> Result<File, String> {
-    let meta = metadata(path)?.ok_or("会话目录已变化")?;
-    if !meta.is_dir() {
-        return Err("会话目录类型不匹配".into());
-    }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options
-            .custom_flags(0x0200_0000 | 0x0020_0000)
-            .share_mode(3);
-    }
-    let guard = options.open(path).map_err(|e| e.to_string())?;
-    // 句柄取得前目录可能变化；持锁后再次检查，避免跟随新换入的重解析点。
-    if !metadata(path)?.ok_or("会话目录已变化")?.is_dir() {
-        return Err("会话目录类型不匹配".into());
-    }
-    Ok(guard)
-}
-
-fn created(meta: &fs::Metadata) -> Result<u128, String> {
-    meta.created()
-        .map_err(|e| e.to_string())?
-        .duration_since(UNIX_EPOCH)
-        .map(|t| t.as_nanos())
-        .map_err(|e| e.to_string())
 }
 
 fn verify(path: &Path, sid: &str, cwd: &str) -> Result<bool, String> {
@@ -165,23 +116,6 @@ fn verify_without_init(path: &Path, sid: &str, cwd: &str) -> Result<bool, &'stat
     Ok(true)
 }
 
-fn revision(path: &Path) -> Result<String, String> {
-    revision_of(&metadata(path)?.ok_or("会话文件已变化")?)
-}
-
-fn revision_of(meta: &fs::Metadata) -> Result<String, String> {
-    Ok(format!(
-        "{}:{}:{}",
-        created(meta)?,
-        meta.len(),
-        meta.modified()
-            .map_err(|e| e.to_string())?
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos()
-    ))
-}
-
 fn locate(root: &Path, sid: &str, cwd: &str, exclude: Option<&str>) -> Result<Plan, String> {
     let mut result = Plan {
         cwd: cwd.into(),
@@ -255,35 +189,10 @@ fn remove_tree(path: &Path, depth: usize, count: &mut usize) -> Result<(), Strin
     }
 }
 
-fn remove_file(path: &Path, expected_revision: Option<&str>) -> Result<(), String> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000).share_mode(4);
-    }
-    let guard = options
-        .open(path)
-        .map_err(|e| format!("文件仍被占用或无法访问：{e}"))?;
-    let meta = metadata(path)?.ok_or("待删除文件已变化")?;
-    if !meta.is_file() {
-        return Err("待删除文件不是普通文件".into());
-    }
-    if let Some(expected) = expected_revision {
-        if revision_of(&meta)? != expected
-            || revision_of(&guard.metadata().map_err(|e| e.to_string())?)? != expected
-        {
-            return Err("会话文件身份已变化".into());
-        }
-    }
-    fs::remove_file(path).map_err(|e| e.to_string())
-}
-
 #[cfg(windows)]
 fn process_running(pid: u32, registry_time: Option<std::time::SystemTime>) -> Result<bool, String> {
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, FILETIME, GetLastError},
+        Foundation::{CloseHandle, GetLastError, FILETIME},
         System::Threading::{
             GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         },
@@ -386,7 +295,7 @@ fn save_plan(path: &Path, plan: &Plan) -> Result<(), String> {
     fs::rename(temporary, path).map_err(|e| e.to_string())
 }
 
-fn delete(home: &Path, journal: &Path, sid: &str, cwd: &str) -> Result<(), String> {
+pub(super) fn delete(home: &Path, journal: &Path, sid: &str, cwd: &str) -> Result<(), String> {
     if sid.is_empty()
         || sid.len() > 128
         || !sid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
@@ -447,7 +356,8 @@ fn delete(home: &Path, journal: &Path, sid: &str, cwd: &str) -> Result<(), Strin
             plan
         }
     };
-    let (Some(project), Some(expected_revision)) = (&plan.project, &plan.transcript_revision) else {
+    let (Some(project), Some(expected_revision)) = (&plan.project, &plan.transcript_revision)
+    else {
         return Err("删除记录缺少文件身份".into());
     };
     if !matches!(
@@ -517,41 +427,6 @@ fn delete(home: &Path, journal: &Path, sid: &str, cwd: &str) -> Result<(), Strin
         return Err("会话仍有残留数据".into());
     }
     Ok(())
-}
-
-#[tauri::command]
-pub async fn agent_delete_session(
-    app: tauri::AppHandle,
-    agent_id: String,
-    session_id: String,
-    cwd: String,
-) -> Result<(), String> {
-    if agent_id != "codeagent" {
-        return Err("此 Agent 不支持彻底删除会话".into());
-    }
-    #[cfg(feature = "migration-smoke")]
-    let home = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("fixture-home");
-    #[cfg(not(feature = "migration-smoke"))]
-    let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    let data = crate::storage_location::data_dir(&app)?;
-    let journal = data.join("runtime/session-deletions");
-    tauri::async_runtime::spawn_blocking(move || {
-        let started = Instant::now();
-        let _lock = crate::session_metadata::acp_deletion_lock(&data, &session_id, &cwd)?;
-        let result = delete(&home, &journal, &session_id, &cwd);
-        crate::diagnostics::log(
-            if result.is_ok() { "info" } else { "warn" },
-            "session-delete",
-            "CodeAgent 文件删除结束",
-            serde_json::json!({
-                "succeeded": result.is_ok(),
-                "durationMs": started.elapsed().as_millis(),
-            }),
-        );
-        result
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -737,11 +612,9 @@ mod tests {
             other.join("session-1.jsonl"),
         )
         .unwrap();
-        assert!(
-            delete(&home, &journal, "session-1", "D:/Repo")
-                .unwrap_err()
-                .contains("多份")
-        );
+        assert!(delete(&home, &journal, "session-1", "D:/Repo")
+            .unwrap_err()
+            .contains("多份"));
         assert!(other.join("session-1.jsonl").exists());
         assert!(project.join("session-1/model-io/data").exists());
         fs::remove_dir_all(home).unwrap();
@@ -791,11 +664,9 @@ mod tests {
             .unwrap()
             .write_all(b"changed\n")
             .unwrap();
-        assert!(
-            delete(&home, &journal, "session-1", "D:/Repo",)
-                .unwrap_err()
-                .contains("修改")
-        );
+        assert!(delete(&home, &journal, "session-1", "D:/Repo",)
+            .unwrap_err()
+            .contains("修改"));
         assert!(project.join("session-1/model-io/data").exists());
         fs::remove_dir_all(home).unwrap();
 

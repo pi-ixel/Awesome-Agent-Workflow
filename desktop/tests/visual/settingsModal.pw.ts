@@ -83,8 +83,15 @@ test("Agent 切换进度浮在设置上并阻塞输入，退出后保留 Agent �
     closeSettings!.y + closeSettings!.height / 2,
   );
   await page.keyboard.press("Escape");
+  // 焦点困在进度弹窗里：Tab 只在弹窗内的「取消切换」与弹窗之间移动，到不了背后的设置。
   await page.keyboard.press("Tab");
-  await expect(progress).toBeFocused();
+  await expect(
+    progress.getByRole("button", { name: "取消切换" }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    progress.getByRole("button", { name: "取消切换" }),
+  ).toBeFocused();
   await expect(settings).toBeVisible();
   await expect(progress.getByRole("button", { name: "最小化" })).toHaveCount(0);
 
@@ -401,5 +408,28 @@ for (const width of [1034, 710]) {
         .poll(() => table.evaluate((element) => element.scrollLeft))
         .toBeGreaterThan(0);
     }
+  });
+}
+
+for (const theme of ["warm", "dark"]) {
+  test(`增量资源在窄窗中可展开且没有横向溢出 ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 780, height: 810 });
+    await page.goto(
+      `/tests/visual/fixture.html?update-settings&delta&theme=${theme}`,
+    );
+    await page.getByRole("tab", { name: "更新", exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: "更新" });
+    await expect(panel.getByText(/增量更新.*节省/)).toBeVisible();
+    await panel.getByText("下载详情").click();
+    await expect(panel.getByText("已复用")).toHaveCount(2);
+    expect(
+      await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.getByRole("tab", { name: "语音输入", exact: true }).click();
+    const voice = page.getByRole("tabpanel", { name: "语音输入" });
+    await expect(voice.getByText("导入资源包")).toBeVisible();
+    expect(
+      await voice.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
   });
 }

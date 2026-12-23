@@ -32,6 +32,13 @@ import {
 } from "./protocolFixture.tsx";
 
 const params = new URLSearchParams(location.search);
+const VoiceSettings = params.has("delta") ? (await import("../../src/plugins/voiceInput/ui/Settings.tsx")).Settings : undefined;
+const voiceHost = {
+  devices: () => Promise.resolve([]),
+  control: () => Promise.resolve(),
+  start: () => Promise.resolve(),
+  resources: () => Promise.resolve("SenseVoice 1.0.0 · 内置词典 1.1.0 · 新版资源已就绪，下次启动语音服务时生效"),
+};
 const updateTab = params.has("update-settings")
   ? {
       id: "updates",
@@ -190,6 +197,7 @@ const fixture = {
   settings: [
     ...(runtimeTab ? [runtimeTab] : []),
     ...(updateTab ? [updateTab] : []),
+    ...(VoiceSettings ? [{id:"voiceInput",label:"语音输入",Icon:ArrowDownToLineIcon,View:()=><VoiceSettings host={voiceHost} />}] : []),
     ...(agentSwitch ? [{ id: "agents", label: "Agent", Icon: () => null, View: agentSwitch.View }] : []),
     ...(sessionSettings ? [sessionSettings] : []),
     ...(params.has("settings-keyboard") ? [{
@@ -226,7 +234,12 @@ const workbench = {
 performance.mark("usage-fixture-mount");
 if (params.has("protocol")) void initializeUsage();
 
-function renderAttachmentFixture() {
+export function AttachmentFixture() {
+  const [names, setNames] = useState(
+    params.get("image-attachments") === "multiple"
+      ? ["screenshot.png", "detail.png"]
+      : ["screenshot.png"],
+  );
   const canvas = document.createElement("canvas");
   canvas.width = 1200;
   canvas.height = 900;
@@ -258,8 +271,8 @@ function renderAttachmentFixture() {
   }
   return (
     <ImageAttachments
-      images={[{ name: "screenshot.png", block }]}
-      onRemove={() => {}}
+      images={names.map((name) => ({ name, block }))}
+      onRemove={(index) => setNames(names.filter((_, i) => i !== index))}
     />
   );
 }
@@ -273,7 +286,7 @@ createRoot(document.querySelector("#root")!).render(
     {DiagnosticsWindowFixture ? (
       <DiagnosticsWindowFixture />
     ) : params.has("image-attachments") ? (
-      renderAttachmentFixture()
+      <AttachmentFixture />
     ) : MarkdownPreview ? (
       <MarkdownAppearance.Provider
         value={{ theme: params.get("theme") === "dark" ? "dark" : "warm", uiFontSize: 14 }}

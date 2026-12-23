@@ -98,7 +98,7 @@ it("processes a fixed batch sequentially, retaining precheck failures for retry"
   await deleting;
   const status = projectIndexes.deletions.store.getState().batch;
   expect(status).toMatchObject({ isRunning: false, succeeded: 2 });
-  expect(status?.failed[deletionKey(owned)]).toContain("定时任务或工作流拥有");
+  expect(status?.failed[deletionKey(owned)]).toContain("自动任务或工作流拥有");
   expect(nativeDelete.mock.calls.map((call) => call[2])).toEqual([
     target.sessionId,
     last.sessionId,

@@ -11,7 +11,6 @@ describe("shared Desktop hint motion", () => {
       "ConversationNavigator.tsx",
       "InputStatusBar.tsx",
       "SessionPerformanceBadge.tsx",
-      "StatusTaskProgress.tsx",
       "TurnUsageBadge.tsx",
     ]
       .map((file) => conversation + file)
@@ -31,7 +30,6 @@ describe("shared Desktop hint motion", () => {
     ["ConversationNavigator.tsx", '"left"'],
     ["InputStatusBar.tsx", '"bottom"'],
     ["SessionPerformanceBadge.tsx", '"bottom"'],
-    ["StatusTaskProgress.tsx", "{position.unfoldFrom}"],
     ["TurnUsageBadge.tsx", '{position?.top === undefined ? "bottom" : "top"}'],
   ])("lets %s select the shared unfolding edge", (file, edge) => {
     const code = readFileSync(conversation + file, "utf8");

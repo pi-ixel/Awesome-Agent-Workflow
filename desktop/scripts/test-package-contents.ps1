@@ -1,20 +1,15 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
-    [Parameter(Mandatory)][string]$Portable,
     [Parameter(Mandatory)][string]$Frontend,
     [string]$SevenZip = '7z',
     [string]$OpsSidecar,
-    [switch]$FullOffline,
-    [string]$SlidesBinary
+    [string]$SlidesBinary,
+    [switch]$Delta
 )
 
 $ErrorActionPreference = 'Stop'
 $setup = Get-Item -LiteralPath $Installer
-# 内置 agent-browser.exe（压缩后约 7.2 MiB）使 NSIS 安装包增至约 26.8 MiB，上限由 20 MiB 调整为 30 MiB。
-if ($FullOffline -and $setup.Length -gt 512MB) { throw "Full offline installer exceeds the updater limit." }
-if (!$FullOffline -and $setup.Length -gt 30MB) {
-    throw "Installer is $($setup.Length) bytes. Limit: 31457280 bytes."
-}
+if ($setup.Length -gt 512MB) { throw "Installer exceeds the updater limit." }
 
 function Assert-CleanPaths([string]$Source, [string[]]$Paths) {
     $legacy = '(^|[/\\])(?:office(?:[-_.]|[/\\]|$)|pptist(?:[-_.]|[/\\]|$)|@(?:univerjs(?:-pro)?|fortune-sheet|docx-editor\.dev)(?:[/\\]|$)|(?:pdfjs-dist|pdf-lib|exceljs)(?:[/\\]|$)|node\.exe$)'
@@ -51,11 +46,13 @@ $builtSidecarHash = if ($OpsSidecar) {
 $builtSlidesHash = if ($SlidesBinary) {
     (Get-FileHash -LiteralPath $SlidesBinary -Algorithm SHA256).Hash
 }
-foreach ($archive in @($setup, (Get-Item -LiteralPath $Portable))) {
+& {
+    $archive = $setup
     $listing = & $SevenZip l -ba -slt -- $archive.FullName
     if ($LASTEXITCODE -ne 0) { throw "Cannot inspect $($archive.Name)" }
     $entries = @($listing | Where-Object { $_ -like 'Path = *' } | ForEach-Object { $_.Substring(7) })
     if (-not ($entries -match '(^|[/\\])desktop\.exe$')) { throw "Missing desktop.exe in $($archive.Name)" }
+    if (@($entries -match '(^|[/\\])bin[/\\]aaw\.exe$').Count -ne 1) { throw "Missing bin/aaw.exe in $($archive.Name)" }
     foreach ($workflowEntry in @('workflow_service\.exe', 'question-tracker\.exe', 'workflows[/\\][^/\\]+[/\\]workflow\.yaml')) {
         if (-not ($entries -match "(^|[/\\])workflow-engine[/\\]$workflowEntry$")) {
             throw "Missing workflow-engine resource ($workflowEntry) in $($archive.Name)"
@@ -78,17 +75,27 @@ foreach ($archive in @($setup, (Get-Item -LiteralPath $Portable))) {
             throw "Ops sidecar in $($archive.Name) does not match the staged build"
         }
     }
-    $voiceFiles = @($entries | ForEach-Object { $_.Replace("\","/") } | Where-Object { $_ -match "^voice-input/" })
-    if ($FullOffline) {
-        foreach ($file in "aaw-voice.exe","onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt"){
-            if ($voiceFiles -notcontains "voice-input/$file") { throw "Missing voice-input/$file" }
+    # 完整包通过 SetOutPath "$R8" 暂存可复用资源，7-Zip 会保留变量目录名。
+    $voiceFiles = @($entries | ForEach-Object { $_.Replace("\","/") } | Where-Object { $_ -match '^(?:\$R8/)?voice-input/' })
+    $required = @("voice-input/aaw-voice.exe","voice-input/LICENSE.pinyin")
+    if ($Delta) {
+        if ($archive.Length -gt 40MB) { throw "Delta exceeds 40 MiB" }
+        if ($voiceFiles.Count -ne 2) { throw "Unexpected voice resources in delta" }
+        if ($listing -contains 'Solid = +' -or $listing -notcontains 'Method = LZMA:23') { throw "Unexpected delta compression" }
+        if ($entries -notcontains '$PLUGINSDIR\verify-resources.exe' -or $entries -contains '$PLUGINSDIR\verify-resources.ps1') { throw "Missing base verification" }
+    } else {
+        foreach ($file in @("onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt")) {
+            $required += '$R8/voice-input/' + $file
         }
-    } elseif ($voiceFiles.Count) { throw "Unexpected voice resources in standard package" }
+    }
+    foreach ($file in $required) {
+        if ($voiceFiles -notcontains $file) { throw "Missing $file" }
+    }
     Assert-CleanPaths $archive.Name $entries
     Write-Output "$($archive.Name): $($archive.Length) bytes"
 }
 
-# Vite assets are embedded into desktop.exe before NSIS or ZIP packaging.
+# Vite assets are embedded into desktop.exe before NSIS packaging.
 $assets = Get-Item -LiteralPath (Join-Path $Frontend 'index.html')
 $root = $assets.Directory.FullName
 $paths = Get-ChildItem -LiteralPath $root -Recurse | ForEach-Object { $_.FullName.Substring($root.Length + 1) }

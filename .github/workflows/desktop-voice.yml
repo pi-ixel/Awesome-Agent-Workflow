@@ -1,9 +1,21 @@
 name: Desktop voice regression
 on:
   workflow_dispatch:
+    inputs:
+      component:
+        description: 验证或单独发布已审核的官方语音数据
+        type: choice
+        options: [verify, dictionary, model]
+        default: verify
+      version:
+        description: 独立语义版本（仅发布时填写）
+        type: string
   pull_request:
     paths:
       - desktop/voice-input/**
+      - desktop/scripts/sign-resource.py
+      - desktop/scripts/test-resource-voice.py
+      - desktop/src-tauri/src/desktop_update/**
       - desktop/src/plugins/voiceInput/**
       - desktop/src/plugins/host/adapters/voice.ts
       - desktop/src/plugins/project/conversation/ui/ChatInput.tsx
@@ -36,3 +48,60 @@ jobs:
           cargo test --release --locked --manifest-path voice-input/Cargo.toml -- --include-ignored --skip calibration_without_model
           if ($LASTEXITCODE) { throw "Native speech tests failed" }
           python voice-input/tests/measure.py voice-input/dist/aaw-voice.exe $env:VOICE_FIXTURES
+          if ($LASTEXITCODE) { throw "Voice performance regression" }
+          python scripts/test-resource-voice.py voice-input/dist/aaw-voice.exe
+      - name: Stage official data only
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component != 'verify'
+        env:
+          COMPONENT: ${{ inputs.component }}
+        run: |
+          New-Item -ItemType Directory -Path data
+          if ($env:COMPONENT -eq "dictionary") {
+            Copy-Item voice-input/dictionary.json data
+            $env:AAW_DICTIONARY = "$PWD/data/dictionary.json"
+          } else {
+            Copy-Item -Recurse voice-input/dist/senseready data
+          }
+          Push-Location voice-input/dist
+          ./aaw-voice.exe --probe $env:COMPONENT
+          if ($LASTEXITCODE) { throw "Voice resource self-test failed" }
+          Pop-Location
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component != 'verify'
+        with:
+          name: official-data
+          path: desktop/data/
+          if-no-files-found: error
+  resource:
+    needs: replay
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component != 'verify'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: official-data
+          path: data
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/sign"
+          "$RUNNER_TEMP/sign/bin/python" -m pip install "cryptography>=44,<47"
+      - name: Sign restricted voice data
+        env:
+          COMPONENT: ${{ inputs.component }}
+          VERSION: ${{ inputs.version }}
+          AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+          AAW_DESKTOP_SIGNING_KEY: ${{ secrets.AAW_DESKTOP_SIGNING_KEY }}
+        run: |
+          "$RUNNER_TEMP/sign/bin/python" desktop/scripts/sign-resource.py data "$COMPONENT" "$VERSION"
+      - name: Publish isolated channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPONENT: ${{ inputs.component }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "desktop-resources-$COMPONENT-v$VERSION" "data/$COMPONENT.aawresource" "data/$COMPONENT.json.sig" \
+            --target "$GITHUB_SHA" --latest=false --prerelease --notes "AAW Desktop 官方语音资源"

@@ -4,13 +4,13 @@
 
 ## 自动检查与下载
 
-- Windows x64 安装包上限为 20 MiB。打包作业在计算校验和之前检查安装包、便携 ZIP 和嵌入的前端资源，发现旧 Office 编辑器或转换运行时即终止。
+- Windows x64 正式版仅发布内置本地语音模型的 NSIS 安装包，更新器上限 512 MiB。打包作业检查语音运行库、模型、编辑器及嵌入资源。
 - 指向 main 的 PR，以及 main 上涉及 `desktop/**` 或该工作流的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
 - TypeScript 和 ESLint 独立运行，ESLint 使用 Ubuntu。Vitest 在 Windows 上分 2 片，Edge 分 10 片，每片使用 2 个 worker，单个失败用例可重试一次。另有生产构建与安装检查。工作流引擎、Desktop 原生 Rust、aaw-slides 和 ops-sidecar 分别执行。发布前核验全部 15 个前端作业和 4 个原生作业。
 - 只有五个文件严格替换应用版本号并新增同版本说明的 PR 才走轻量检查。依赖版本、额外文件或其他内容的变化都会触发完整检查。
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<输入摘要>-<run_id>-<attempt>`，普通分支的测试包名为 `desktop-benchmark-<run_id>-<attempt>`，均保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。
-- 下载包含 `AAW-Desktop-<version>-windows-x64-setup.exe`、`AAW-Desktop-<version>-windows-x64-portable.zip` 和 `SHA256SUMS`。完整解压 ZIP 后运行 `desktop.exe`。同目录的 `workflow-engine/`、`ops-sidecar/` 和 `presentation/` 分别提供工作流、远程项目和 PPTX 编辑器。安装包和便携包都必须包含 `presentation/aaw-slides.exe`。
+- 使用原有文件名 `AAW-Desktop-<version>-windows-x64-setup.exe` 和签名清单 `desktop-update.json`。不另发便携 ZIP 或离线版。便携版用户需手动安装一次才能使用自动更新。
 - Windows 打包从 `ops-sidecar/version.json` 锁定的 OpsCopilot 提交构建运维服务，将远程 PPTX 所需的 SFTP 读取补丁应用于构建副本。产物检查会解包比较安装包、便携包内的运维服务与构建产物的 SHA256。开发时可运行 `npm run ops:fetch` 准备同一版本；已有本地 OpsCopilot Git 检出时可通过 `OPSCOPILOT_REPO` 复用其锁定提交。
 - 流水线不需要本机 iCode 或 AAW 配置；原生测试使用测试子进程。安装后的应用需用户自行配置 ACP agent、AAW 工具及 WebView2。
 
@@ -64,8 +64,24 @@ Windows 桌面程序编译 Rust 库和 `desktop.exe`。打包时同时准备前�
 
 正式发布和手动打包默认使用 `local-size`，即体积优先优化、crate 内部 LTO 和 16 个代码生成单元。在同一提交手动运行 **Desktop Windows** 可对照其他配置。`standard` 使用原来的 Cargo release 配置，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，`thin-size` 再启用体积优先优化。配置档只影响桌面程序。`release_cache` 默认 `warm`，`cold` 跳过正式打包的 Rust 与独立程序缓存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数，手动运行还提供 Cargo 计时报告。手动构建会执行安装包校验并交付未签名候选产物。
 
-CI 取消过期分支构建，标签发布不自动取消。正式下载包含安装包、便携 ZIP、SHA256 校验文件、发布说明和签名更新清单。
+CI 取消过期分支构建，标签发布不自动取消。正式下载包含内置语音的完整安装包、SHA256 校验文件、发布说明和签名更新清单。
 
 更新清单使用现有 Ed25519 密钥签名，GitHub Release 使用内置 `GITHUB_TOKEN` 发布。标签与版本不一致，或测试、打包、校验、签名失败时，正式发布会跳过。临时错误可重跑失败作业。若所需产物已经过期，可重跑整次流水线。若同名 Release 已经存在，先核对现有 Release，避免覆盖已经发布的文件。
 
 参考：[Tauri GitHub 构建指南](https://v2.tauri.app/distribute/pipelines/github/)。
+
+## 010 增量更新与语音数据
+
+Windows 候选构建使用同一次编译生成的 NSIS 输入。完整包保持固实压缩，增量包使用 8 MiB 字典及逐文件压缩。构建脚本会核对排除的四个语音文件并输出摘要。任一路编译失败、清单不符或增量包超过 40 MiB 时，应检查候选任务，不要绕过校验发布。
+
+正式标签保留 schema 1 的 desktop-update.json。签名任务另生成 desktop-delta.json，绑定同版本完整安装包的 SHA256。desktop-delta-v<版本> 辅助预发布只提供增量安装器和签名清单。发布任务先准备两份草稿，逐项回读校验后再公开辅助版和正式版。正式版发布失败且确认仍是草稿时，尝试撤回本轮公开的辅助版。两次远端操作无法原子提交，任务意外中断后须检查两个标签。已有辅助标签内容不一致时停止并排查，禁止覆盖。
+
+资源维护走 Desktop voice regression 手动工作流。默认 verify 只回归。在 main 上选择 dictionary 或 model 和独立版本才会运行签名与发布任务。语音数据按 desktop-resources-<组件>-v<版本> 标签分发。签名私钥只用于签名步骤。新增内置资源时同步 voice-input/stage.ps1 与 voice-input/bundled.json，并核对真实包摘要。任何本地真人样本都不能进入构建输入。
+
+### 插件及修复路径
+
+updates 插件通过 host 访问原生更新状态。voiceInput 插件通过 VoiceHost.resources 请求原生文件对话框、校验和确认操作。两个插件之间无直接调用。官方容器由 AAWR1、四字节小端清单长度、签名信封数组和依次排列的原始文件组成。每组仅允许字典 JSON 或模型和 tokens。导出只复用已生效资源的原始签名。
+
+安装助手在退出后备份受管文件，检查安装器哈希，等待目标主窗口用事务 ID、版本和进程号确认。发生可捕获的安装或启动失败时恢复备份。如安装中断，下次启动将检查遗留记录。若主程序不能启动，在开始菜单运行“AAW Desktop 恢复更新”及对应事务编号。恢复入口依赖更新缓存内的助手、事务和备份，提交后清理。若恢复失败，请保留更新目录下的 pending 记录、同名备份目录和 last-install.log。不要手动删除资源目录。先核对旧版文件及注册信息，再使用可信完整安装包修复。
+
+发布前核对 [010 集成记录](../需求单/010-Desktop-增量更新与语音资源管理/集成记录.md) 中未通过的场景。

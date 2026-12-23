@@ -14,6 +14,7 @@ import { createAccountHost } from "../adapters/account.ts";
 import { createCodeAgentSdkHost } from "../adapters/codeagentSdk.ts";
 import { createMcpHost } from "../adapters/mcp.ts";
 import { createTraceHost } from "../adapters/trace.ts";
+import { createTaskTriggersHost } from "../adapters/taskTriggers.ts";
 import { createOptimizationHost } from "../adapters/optimization.ts";
 import { flushNativeConfiguration, webviewStorage } from "../storage/storage.ts";
 import { diagnosticsHost } from "../adapters/diagnostics.ts";
@@ -29,6 +30,7 @@ import { createHostExitGate } from "./exitGate.ts";
 import { createTerminalHost } from "../process/terminal.ts";
 import { createHostProcessRunner } from "../process/processRunner.ts";
 import { createUpdatesHost } from "../adapters/updates.ts";
+import { createAgentInstallHost } from "../adapters/agentInstall.ts";
 import { createWorkflowEngineHost } from "../adapters/workflowEngine.ts";
 import { createOpsSidecarHost } from "../adapters/opsSidecar.ts";
 import { createInvoke, type NativeInvoke } from "../adapters/invoke.ts";
@@ -52,6 +54,7 @@ export class DesktopHost implements HostService {
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
   readonly taskBoardTools: HostService["taskBoardTools"];
+  readonly taskTriggers: HostService["taskTriggers"];
   readonly supervisorLedger: HostService["supervisorLedger"];
   readonly toolAgent: HostService["toolAgent"] = isTauriEnv()
     ? {
@@ -385,6 +388,13 @@ export class DesktopHost implements HostService {
             ),
         }
       : undefined;
+    this.taskTriggers = isTauriEnv()
+      ? createTaskTriggersHost(
+          (command, args) =>
+            this.resources.run(() => this.invoke(command, args)),
+          (start) => this.resources.listen(start),
+        )
+      : undefined;
     this.supervisorLedger = isTauriEnv()
       ? {
           home: () =>
@@ -423,8 +433,15 @@ export class DesktopHost implements HostService {
       pathExists,
       userDataDir,
       homeDir: homeDir && (() => this.resources.run(homeDir)),
+      listDirNames: (path) =>
+        this.resources.run(() => backend.listDirNames(path)),
       runCommand: (program, args) =>
         this.resources.run(() => backend.runCommand(program, args)),
+      ...(isTauriEnv() && {
+        agentInstalls: createAgentInstallHost((command, args) =>
+          this.resources.run(() => this.invoke(command, args)),
+        ),
+      }),
     };
     this.archives = {
       deleteAgentSession:

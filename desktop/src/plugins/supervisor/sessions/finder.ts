@@ -29,6 +29,8 @@ export interface SessionCandidate extends Omit<ArrangedSession, "updatedAt"> {
   /** 打开和读取会话用的 Agent 标识。 */
   readonly agentKey: string;
   readonly agentName: string;
+  /** 不是在 AAW 里开的、来自本机外部历史时，来源的名字（如终端里的 Codex）。 */
+  readonly externalSource?: string;
   /** Supervisor 自己的对话。 */
   readonly isOwn: boolean;
   readonly updatedAt: number | null;
@@ -186,7 +188,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
     canWait = false,
   ): string {
     const agent = deps.agent(session.agentId);
-    if (!agent) return "它用的 Agent 现在不可用";
+    if (!agent) return "它用的 Agent 不在 AAW 里，只能查阅记录";
     if (!knownPath(session.workspacePath)) return "它的项目不在项目列表里";
     if (session.isFork)
       return runOf(session)?.isOpen
@@ -298,7 +300,8 @@ export function createSessionFinder(deps: SessionFinderDeps) {
         return {
           ...session,
           agentKey: agent?.key ?? hit.agentId,
-          agentName: agent?.name ?? hit.agentId,
+          agentName: agent?.name ?? hit.sourceName ?? hit.agentId,
+          ...(hit.sourceName ? { externalSource: hit.sourceName } : {}),
           isOwn: hit.isSupervisor === true,
           updatedAt: Number.isFinite(at) ? at : null,
           isArchived: hit.isArchived,
@@ -306,7 +309,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
           contextPercent:
             usage?.used != null && usage.capacity > 0
               ? Math.round((usage.used / usage.capacity) * 100)
-              : null,
+              : (hit.contextPercent ?? null),
           snippet: hit.snippet,
           turn: hit.turn,
           editedFiles: hit.editedFiles,
@@ -359,9 +362,11 @@ export function createSessionFinder(deps: SessionFinderDeps) {
   ): Promise<{
     readonly total: number;
     readonly sessions: readonly SessionCandidate[];
+    /** 终端里的历史太多，这次没有看全。 */
+    readonly isIncomplete?: boolean;
   }> {
     if (!deps.search) return { total: 0, sessions: [] };
-    const { total, hits } = await deps.search({
+    const { total, hits, isIncomplete } = await deps.search({
       query: options.query?.trim() ?? "",
       ...(options.project
         ? { projects: [pathKey(options.project)] }
@@ -383,7 +388,11 @@ export function createSessionFinder(deps: SessionFinderDeps) {
       offset: options.offset ?? 0,
       limit: options.limit ?? 20,
     });
-    return { total, sessions: await enrich(hits, options.exceptId) };
+    return {
+      total,
+      sessions: await enrich(hits, options.exceptId),
+      ...(isIncomplete ? { isIncomplete } : {}),
+    };
   }
 
   async function get(

@@ -13,6 +13,7 @@ import { SharedConnectionPool } from "../pool/SharedConnectionPool.ts";
 import { createTauriStdioTransport } from "../protocol/transport/tauriStdioTransport.ts";
 import { AcpCapacityError, AcpClosedError } from "../protocol/errors.ts";
 import { budgetedTransport } from "./budgetedTransport.ts";
+import { transportOrigin } from "./transportLineage.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 
 export class DesktopAcpConnection implements AcpConnectionService {
@@ -101,9 +102,9 @@ export class DesktopAcpConnection implements AcpConnectionService {
   createConnection(transport: AcpTransport, capacity: number, diagnosticPrivacy?: AcpDiagnosticPrivacy): AcpConnection {
     if (this.stopping) throw new Error("ACP base is stopping");
     if (transport.isClosed) throw new AcpClosedError("ACP 进程已退出");
+    const origin = transportOrigin(transport);
     const isBudgeted =
-      this.transports.has(transport) ||
-      this.diagnosticTransports.has(transport);
+      this.transports.has(origin) || this.diagnosticTransports.has(origin);
     if (!isBudgeted && this.physicalCount >= ACP_CONNECTION_POOL_SIZE)
       throw new AcpCapacityError();
     const connection = new AcpConnection(

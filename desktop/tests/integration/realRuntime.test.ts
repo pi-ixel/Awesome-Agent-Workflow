@@ -392,6 +392,46 @@ describe("openRealWorkspace：会话恢复装配", () => {
     expect(old.store.getState().sendPrompt("stale A")).toBe(false);
   });
 
+  it("切换卡在等待会话打开时可取消，原 Agent 保持可用", async () => {
+    await openRealWorkspace(WORKSPACE, { forceNew: true });
+    const selected = agentService.selectedId;
+    let finishLoad!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finishLoad = resolve;
+    });
+    const load = vi
+      .spyOn(FakeAcpSession.prototype, "loadSession")
+      .mockImplementation(async () => {
+        await loading;
+        return { modes: null, models: null };
+      });
+    fakeSessionControl.listed = [
+      { sessionId: "slow", cwd: WORKSPACE, title: "slow" },
+    ];
+    const opening = openRealWorkspace(WORKSPACE, { sessionId: "slow" });
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    expect(agentService.addCustomAgent("B", "b acp")).toBeNull();
+    agentService.select(selected);
+    const controller = new AbortController();
+    const stages: string[] = [];
+    const switching = switchRuntimeAgent(
+      "custom-b",
+      (event) => {
+        if (event.type === "stage") stages.push(event.stage);
+      },
+      undefined,
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(stages.at(-1)).toBe("openQueue"));
+    controller.abort();
+    await expect(switching).rejects.toThrow("已取消切换");
+    expect(stages).not.toContain("commit");
+    expect(agentService.selectedId).toBe(selected);
+    finishLoad();
+    load.mockRestore();
+    await opening;
+  });
+
   it("切换后重命名只写入 B，清空恢复 B 原生名", async () => {
     fakeSessionControl.listed = [
       { sessionId: "same", cwd: WORKSPACE, title: "A native" },
@@ -2330,7 +2370,7 @@ describe("新会话草稿先行", () => {
     }
   });
 
-  it("新建会话继承项目配置，首发附加目录，恢复不依赖最近项目列表", async () => {
+  it("新建会话继承项目配置，首发前携带关联目录创建会话，恢复不依赖最近项目列表", async () => {
     const related = "D:/related-project";
     const project = navigationProject.projects.registerProject(WORKSPACE, {
       name: "Demo",
@@ -2344,17 +2384,16 @@ describe("新会话草稿先行", () => {
       expect(
         await navigationProject.sessions.startNewSession(project),
       ).toEqual({ ok: true });
-      expect(useSessionStore.getState().activeSessionId).toBeNull();
+      expect(useSessionStore.getState().activeSessionId).toBe(
+        fakeSessionControl.newSessionId,
+      );
       expect(useSessionStore.getState().relatedProjects?.paths).toEqual([
         related,
       ]);
-      expect(create).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledTimes(1);
       expect(useSessionStore.getState().sendPrompt("读取关联项目")).toBe(true);
-      await vi.waitFor(() =>
-        expect(useSessionStore.getState().activeSessionId).toBe(
-          fakeSessionControl.newSessionId,
-        ),
-      );
+      await vi.waitFor(() => expect(useSessionStore.getState().isAgentRunning).toBe(false));
+      expect(create).toHaveBeenCalledTimes(1);
       expect(create).toHaveBeenCalledWith(
         WORKSPACE,
         expect.objectContaining({ additionalDirectories: [related] }),
@@ -2460,6 +2499,21 @@ describe("新会话草稿先行", () => {
     expect(cancel).not.toHaveBeenCalled();
     initialize.mockRestore();
     cancel.mockRestore();
+  });
+  it("新建会话交接时不向前台发布会隐藏输入框的连接中状态", async () => {
+    const pending = navigationProject.sessions.startNewSession(WORKSPACE);
+    expect(useSessionStore.getState().isDraftPreparing).toBe(true);
+    const hidden: boolean[] = [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      hidden.push(state.isConnecting && !state.isDraftPreparing);
+    });
+    try {
+      expect(await pending).toEqual({ ok: true });
+      expect(hidden.length).toBeGreaterThan(0);
+      expect(hidden).not.toContain(true);
+    } finally {
+      unsubscribe();
+    }
   });
   it("同项目新草稿也立即隔离旧运行态，连接失败后留在草稿并可重试", async () => {
     await openRealWorkspace(WORKSPACE, { sessionId: "A" });

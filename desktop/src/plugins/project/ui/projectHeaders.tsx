@@ -116,7 +116,9 @@ function SessionBar({ project: path }: { readonly project: string }) {
     .filter(([projectPath]) => pathKey(projectPath) === pathKey(path))
     .flatMap(([, sessions]) => sessions)
     .find((session) => session.id === displayedSessionId);
-  const title = entry?.title ?? "会话";
+  const origin = entry || !displayedSessionId || !agentKey ? undefined
+    : view?.project.sessions.sessionOrigin?.({ workspacePath: path, sessionId: displayedSessionId, agentKey });
+  const title = entry?.title ?? origin?.title ?? "会话";
   const rename = useSessionRename(
     sessionPinKey(path, displayedSessionId ?? "", agentKey),
     title,
@@ -135,12 +137,13 @@ function SessionBar({ project: path }: { readonly project: string }) {
       "more",
       "更多",
       [
-        {
+        // 有来处的会话用来处的标题，不在这里改名。
+        ...(origin ? [] : [{
           id: "rename",
           label: "重命名",
           icon: <PencilIcon className="ui-icon-16" />,
           onSelect: rename.start,
-        },
+        }]),
         {
           id: "copy-path",
           label: "复制路径",
@@ -160,6 +163,7 @@ function SessionBar({ project: path }: { readonly project: string }) {
 
   return (
     <>
+      {origin && <BackButton onClick={origin.back} title={`返回${origin.source}`} />}
       <FolderButton path={path} />
       {rename.renaming ? (
         <div className="flex min-w-0 flex-col">
@@ -180,8 +184,8 @@ function SessionBar({ project: path }: { readonly project: string }) {
       ) : (
         <h1
           data-testid="workspace-title"
-          data-hint={titleTooltip}
-          onDoubleClick={rename.start}
+          data-hint={origin ? title : titleTooltip}
+          onDoubleClick={origin ? undefined : rename.start}
           // ZCode WorkspaceHeaderSections.tsx:541-557：h1 本体只挂 min-w-12
           // （截断下限），省略号由内层 <span class="min-w-0 truncate"> 承载
           // ——text-overflow 不作用于 flex 容器，truncate 挂 h1 上不出省略号

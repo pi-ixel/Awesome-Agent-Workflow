@@ -315,6 +315,15 @@ jobs:
         run: |
           python -m pip install "cryptography>=44,<47"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          . ./scripts/find-makensis.ps1
+          try { $env:AAW_MAKENSIS = Get-AawMakeNsis } catch {
+            $env:NSIS_PATH = 'C:\Program Files (x86)\NSIS'
+            if (!(Test-Path "$env:NSIS_PATH\makensis.exe")) {
+              choco install nsis -y --no-progress
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            $env:AAW_MAKENSIS = Get-AawMakeNsis
+          }
           python -m unittest discover -s scripts -p 'test_*.py'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -c "import json,runpy,pathlib; v=json.load(open('package.json', encoding='utf8'))['version']; runpy.run_path('scripts/sign-update.py')['read_release_notes'](pathlib.Path(f'release-notes/{v}.md'),v)"
@@ -359,7 +368,7 @@ jobs:
             rustc -vV
             git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs
             # 仅跟踪 Rust 编译时嵌入的前端资源；架构测试校验 include_*! 的覆盖范围。
-            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json
+            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json voice-input/bundled.json
             git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
             printf '%s\0' "$PWD" "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
           } | sha256sum | cut -d' ' -f1)
@@ -627,6 +636,17 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
+      - name: Cache verified speech resources
+        if: env.CACHE_ONLY != 'true'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: desktop/voice-input/target/model-cache
+          key: sensevoice-C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51
+
+      - name: Stage built-in speech engine and verified model
+        if: env.CACHE_ONLY != 'true'
+        run: ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+
       - name: Build production executable and NSIS installer
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
         env:
@@ -635,9 +655,34 @@ jobs:
           AAW_OPS_CACHE_HIT: ${{ steps.ops_cache.outputs.cache-hit }}
         run: |
           $timer = [Diagnostics.Stopwatch]::StartNew()
-          [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis') }
-          npm run tauri -- build --ci --target x86_64-pc-windows-msvc @bundle -- --locked --timings
+          [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis', '--config', 'src-tauri/tauri.full-offline.conf.json') }
+          $env:VITE_FULL_OFFLINE = "1"
+          if ($env:CACHE_ONLY -ne 'true') {
+            $nsis = Join-Path $PWD 'src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64'
+            $deltaJob = Start-Job -ArgumentList $PWD.Path,$nsis,([DateTime]::UtcNow) -ScriptBlock {
+              param($desktop,$nsis,$start)
+              $ErrorActionPreference = 'Stop'
+              Set-Location -LiteralPath $desktop
+              . ./scripts/find-makensis.ps1
+              $file = Join-Path $nsis 'installer.nsi'
+              while ($true) {
+                Start-Sleep -Milliseconds 300
+                if ([DateTime]::UtcNow -gt $start.AddMinutes(20)) { throw 'NSIS input timeout' }
+                if ([IO.File]::GetLastWriteTimeUtc($file) -lt $start) { continue }
+                try { [IO.File]::Open($file,'Open','Read','None').Dispose() } catch { continue }
+                break
+              }
+              # Cargo 的编译进度写入 stderr，转成日志以免 Receive-Job 将其视为终止错误。
+              python scripts/build-delta.py $file (Get-AawMakeNsis) 2>&1 | ForEach-Object { $_.ToString() }
+              if ($LASTEXITCODE) { throw 'Delta build failed' }
+            }
+          }
+          npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
           $buildExit = $LASTEXITCODE
+          if ($deltaJob -and !$buildExit) {
+            Receive-Job -Job $deltaJob -Wait -ErrorAction Stop
+            if ($deltaJob.State -ne 'Completed') { throw 'Delta build failed' }
+          }
           "Windows build ($env:RELEASE_PROFILE): $([math]::Round($timer.Elapsed.TotalSeconds)) s" >> $env:GITHUB_STEP_SUMMARY
           exit $buildExit
 
@@ -674,17 +719,10 @@ jobs:
         if: env.CACHE_ONLY != 'true'
         run: node scripts/test-update-command-ipc.mjs
 
-      - name: Cache verified speech resources
-        if: env.CACHE_ONLY != 'true' && vars.AAW_FULL_OFFLINE == 'true'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: desktop/voice-input/target/model-cache
-          key: sensevoice-C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51
       - name: Stage downloads and SHA256 checksums
         id: package
         if: env.CACHE_ONLY != 'true'
         env:
-          AAW_FULL_OFFLINE: ${{ vars.AAW_FULL_OFFLINE }}
           DESKTOP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           $output = Join-Path $PWD 'artifacts'
@@ -694,23 +732,12 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
           $stem = "AAW-Desktop-$env:DESKTOP_VERSION-windows-x64"
           Copy-Item -LiteralPath $installers[0].FullName -Destination "$output/$stem-setup.exe"
-          $portable = Join-Path $env:RUNNER_TEMP 'aaw-desktop-portable'
-          New-Item -ItemType Directory -Path "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation", "$portable/agent-browser" -Force | Out-Null
-          Copy-Item -LiteralPath "$release/desktop.exe" -Destination "$portable/desktop.exe"
-          Get-ChildItem -LiteralPath 'workflow-engine-rs/dist' | Copy-Item -Destination "$portable/workflow-engine" -Recurse
-          Copy-Item -LiteralPath 'ops-sidecar/dist/ops-sidecar.exe' -Destination "$portable/ops-sidecar/ops-sidecar.exe"
-          Copy-Item -LiteralPath 'prototypes/presentation/dist/aaw-slides.exe' -Destination "$portable/presentation/aaw-slides.exe"
-          Copy-Item -LiteralPath 'agent-browser/dist/agent-browser.exe' -Destination "$portable/agent-browser/agent-browser.exe"
+          Copy-Item -LiteralPath "$release/nsis/x64/delta.exe" -Destination "$output/$stem-delta.exe"
+          Copy-Item -LiteralPath "$release/nsis/x64/install-size.json" -Destination $output
+          Copy-Item -LiteralPath "$release/nsis/x64/delta-resources.json" -Destination $output
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
-          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation", "$portable/agent-browser" -DestinationPath "$output/$stem-portable.zip"
-          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Portable "$output/$stem-portable.zip" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
-          if ($env:AAW_FULL_OFFLINE -eq 'true') {
-            ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
-            ./scripts/build-voice-edition.ps1 -Edition full-offline -Output "$env:RUNNER_TEMP/voice-package" -Model $env:VOICE_MODEL -Sherpa $env:SHERPA_ROOT -Prepared
-            $full = "$stem-full-offline"
-            Copy-Item "$env:RUNNER_TEMP/voice-package/$full-setup.exe","$env:RUNNER_TEMP/voice-package/$full-portable.zip" $output
-            ./scripts/test-package-contents.ps1 -FullOffline -Installer "$output/$full-setup.exe" -Portable "$output/$full-portable.zip" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
-          }
+          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
+          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-delta.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe -Delta
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
@@ -846,17 +873,14 @@ jobs:
           DESKTOP_VERSION: ${{ steps.version.outputs.version }}
           AAW_DESKTOP_SIGNING_KEY: ${{ secrets.AAW_DESKTOP_SIGNING_KEY }}
         run: |
+          test -s artifacts/install-size.json
+          test -s "artifacts/AAW-Desktop-$DESKTOP_VERSION-windows-x64-delta.exe"
           notes="desktop/release-notes/$DESKTOP_VERSION.md"
           "$RUNNER_TEMP/desktop-signing/bin/python" desktop/scripts/sign-update.py \
             --version "$DESKTOP_VERSION" --directory artifacts --notes-file "$notes"
-          if [[ -f "artifacts/AAW-Desktop-$DESKTOP_VERSION-windows-x64-full-offline-setup.exe" ]]; then
-            "$RUNNER_TEMP/desktop-signing/bin/python" desktop/scripts/sign-update.py \
-              --full-offline --version "$DESKTOP_VERSION" --directory artifacts --notes-file "$notes"
-            (cd artifacts && sha256sum -- desktop-update-full-offline.json >> SHA256SUMS)
-          fi
           cp "$notes" artifacts/RELEASE_NOTES.md
           cd artifacts
-          sha256sum -- desktop-update.json RELEASE_NOTES.md >> SHA256SUMS
+          sha256sum -- desktop-update.json desktop-delta.json RELEASE_NOTES.md >> SHA256SUMS
           sha256sum --strict --check SHA256SUMS
 
       - name: Set verified artifact name
@@ -892,6 +916,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop/scripts
       - name: Download verified Windows packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -907,9 +935,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DESKTOP_VERSION: ${{ needs.finalize.outputs.version }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" artifacts/* \
-            --verify-tag \
-            --title "AAW Desktop $DESKTOP_VERSION" \
-            --notes-file artifacts/RELEASE_NOTES.md \
-            --latest=false
+        run: python3 desktop/scripts/publish_desktop.py

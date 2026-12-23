@@ -529,21 +529,21 @@ it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", ()
   expect(editor).toContain("placement.place(frame, [...start, ...end], bind)");
 });
 
-it("发布前核对安装包与便携包都携带唯一的 PPTX 编辑器", () => {
+it("正式安装包包含语音和唯一的 PPTX 编辑器，沿用现有更新通道", () => {
   const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
   const verifier = readFileSync("scripts/test-package-contents.ps1", "utf8");
-  expect(workflow).toContain('"$portable/presentation/aaw-slides.exe"');
-  expect(workflow).toMatch(
-    /Compress-Archive[^\r\n]+"\$portable\/presentation"/,
-  );
-  expect(workflow).toMatch(
-    /Compress-Archive[^\r\n]+-DestinationPath "\$output\/\$stem-portable\.zip"\r?\n[ \t]+\.\/scripts\/test-package-contents\.ps1[^\r\n]+\r?\n[ \t]+if \(\$env:AAW_FULL_OFFLINE -eq 'true'\) \{[^}]+\.\/scripts\/test-package-contents\.ps1 -FullOffline[^}]+\}\r?\n[ \t]+\$checksums =/,
-  );
+  expect(workflow).not.toMatch(/portable\.zip|AAW_FULL_OFFLINE|desktop-update-full-offline/);
+  expect(workflow).toContain('VITE_FULL_OFFLINE = "1"');
+  expect(workflow).toContain("--features full-offline");
+  expect(workflow).toContain("src-tauri/tauri.full-offline.conf.json");
+  expect(workflow).toMatch(/prepare-ci\.ps1[\s\S]+npm run tauri -- build[\s\S]+test-package-contents\.ps1[\s\S]+\$checksums =/);
+  expect(verifier).toContain("senseready/model.int8.onnx");
+  expect(verifier).toContain("aaw-voice.exe");
   expect(workflow).toContain("./scripts/test-package-contents.ps1 -Installer");
   expect(workflow).toContain(
     "-SlidesBinary prototypes/presentation/dist/aaw-slides.exe",
   );
-  expect(verifier).toContain("$setup.Length -gt 30MB");
+  expect(verifier).toContain("$setup.Length -gt 512MB");
   expect(verifier).toContain("$editors.Count -ne 1");
   expect(verifier).toContain(
     "(Get-ArchiveEntrySHA256 $archive.FullName $editors[0]) -cne $builtSlidesHash",

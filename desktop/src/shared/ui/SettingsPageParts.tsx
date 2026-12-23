@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 export { SegmentedControl } from "./controls/SegmentedControl.tsx";
 
+import { HelpHint } from "./HelpHint.tsx";
 import { settingsNumberInputClass } from "./inputStyles.ts";
 import { settingsLabelClass, settingsDescriptionClass } from "./settingsTypography.ts";
 export { dialogInputClass, fieldSurfaceClass, settingsInputClass, settingsNumberInputClass, settingsTextareaClass } from "./inputStyles.ts";
@@ -78,6 +79,7 @@ export function SettingRow({
   id,
   label,
   desc,
+  help,
   htmlFor,
   footer,
   footerAlign = "end",
@@ -87,6 +89,8 @@ export function SettingRow({
   readonly id?: string;
   readonly label: string;
   readonly desc?: string;
+  /** 名称旁的小问号里的说明。 */
+  readonly help?: string;
   /** 可聚焦控件（input）的关联 id；纯展示行省略。 */
   readonly htmlFor?: string;
   readonly footer?: ReactNode;
@@ -110,7 +114,7 @@ export function SettingRow({
             : "grid grid-cols-1 items-center gap-2.5 gap-y-1 @min-[560px]/settings:grid-cols-[minmax(0,1fr)_minmax(0,240px)] @min-[560px]/settings:gap-4"
         }
       >
-        <div className="min-w-0">
+        <div className={help ? "flex min-w-0 items-center gap-1" : "min-w-0"}>
           {htmlFor !== undefined ? (
             <label htmlFor={htmlFor} className={labelClass}>
               {label}
@@ -118,6 +122,7 @@ export function SettingRow({
           ) : (
             <span className={labelClass}>{label}</span>
           )}
+          {help ? <HelpHint label={label} description={help} /> : null}
           {desc !== undefined && desc.length > 0 ? (
             <p className={`mt-1 ${settingsDescriptionClass}`}>
               {desc}

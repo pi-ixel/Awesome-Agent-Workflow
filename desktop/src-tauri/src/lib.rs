@@ -4,6 +4,8 @@ mod acp_process;
 #[cfg(windows)]
 mod acp_proxy;
 pub mod browser;
+mod agent_install;
+mod command_path;
 mod commands;
 mod file_clipboard;
 mod turn_changes;
@@ -19,12 +21,13 @@ mod codeagent_sdk;
 mod codeagent_history;
 mod codeagent_trace;
 mod chrys_trace;
-mod codeagent_delete;
+mod session_delete;
 mod codeagent_credit;
 mod codehub;
 mod desktop_update;
 mod diagnostics;
 pub mod installer_ui;
+mod instance_dir;
 pub mod notification_links;
 mod panel_file_search;
 mod panel_files;
@@ -37,6 +40,7 @@ mod session_metadata;
 mod session_runtime_store;
 mod session_recovery;
 mod session_image_drafts;
+mod external_sessions;
 mod session_inspect;
 mod session_search;
 mod session_snapshots;
@@ -45,6 +49,7 @@ mod storage_location;
 mod storage_preferences;
 mod supervisor_ledger;
 mod task_board_tools;
+mod task_triggers;
 mod taskbar_badge;
 mod terminal_pty;
 pub mod tools;
@@ -119,7 +124,9 @@ pub fn run() {
         .manage(ops_service::OpsHost::default())
         .manage(visual_guide::VisualGuideHost::default())
         .manage(task_board_tools::TaskBoardToolsHost::default())
+        .manage(task_triggers::TriggerHost::default())
         .manage(desktop_update::Updates::new(&context.package_info().name))
+        .manage(agent_install::AgentInstalls::default())
         .manage(notification_links::NotificationRoutes::default())
         .manage(tray::TrayPreference::default())
         .manage(tray::SchedulerLease::default())
@@ -129,6 +136,8 @@ pub fn run() {
                 return Ok(());
             }
             storage_location::initialize(app.handle()).map_err(std::io::Error::other)?;
+            #[cfg(windows)]
+            desktop_update::recover_interrupted(app.handle()).map_err(std::io::Error::other)?;
             if let Ok(data_dir) = app.path().app_local_data_dir() {
                 if let Err(error) = remove_legacy_document_drafts(&data_dir) {
                     eprintln!("清理旧文档草稿失败: {error}");
@@ -281,6 +290,17 @@ pub fn run() {
             task_board_tools::task_board_tools_bind,
             task_board_tools::task_board_tools_unbind,
             task_board_tools::task_board_tools_reply,
+            task_triggers::task_triggers_sync,
+            task_triggers::task_trigger_check,
+            task_triggers::task_trigger_try,
+            task_triggers::task_trigger_view,
+            task_triggers::task_trigger_pending,
+            task_triggers::task_trigger_finish,
+            task_triggers::task_trigger_discard,
+            task_triggers::task_trigger_set_header,
+            task_triggers::task_trigger_forget,
+            task_triggers::task_trigger_draft,
+            task_triggers::task_trigger_program,
             browser::mcp::browser_mcp_status,
             browser::mcp::browser_mcp_registration,
             browser::mcp::browser_mcp_bind,
@@ -332,7 +352,7 @@ pub fn run() {
             codeagent_history::agent_history_evidence,
             codeagent_trace::codeagent_trace,
             chrys_trace::chrys_trace,
-            codeagent_delete::agent_delete_session,
+            session_delete::agent_delete_session,
             codeagent_credit::codeagent_credit_quota,
             codeagent_credit::codeagent_token_quota,
             usage_statistics::usage_initialize,
@@ -388,9 +408,17 @@ pub fn run() {
             session_snapshots::session_data_delete,
             session_snapshots::session_data_list,
             session_snapshots::session_data_remove,
+            agent_install::agent_install_read,
+            agent_install::agent_install_start,
+            agent_install::agent_install_cancel,
+            agent_install::agent_install_remove,
+            agent_install::agent_login,
             desktop_update::update_status,
             desktop_update::update_check,
             desktop_update::update_download,
+            desktop_update::resources::voice_resources,
+            desktop_update::update_started,
+            desktop_update::update_pause,
             desktop_update::update_preferences,
             desktop_update::update_prepare,
             desktop_update::update_cancel,

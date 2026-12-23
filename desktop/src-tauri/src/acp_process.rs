@@ -417,6 +417,8 @@ pub async fn acp_spawn(
     if let Some(dir) = cwd.as_deref() {
         command.current_dir(dir);
     }
+    // 命令行 aaw 看到它就拒绝触发，避免 Agent 把自己循环启动起来。
+    command.env("AAW_AGENT", "1");
     if let Some(env) = extra_env.as_ref() {
         for (key, value) in env {
             command.env(key, value);

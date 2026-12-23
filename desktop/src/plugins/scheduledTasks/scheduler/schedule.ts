@@ -1,3 +1,8 @@
+import { isEventTrigger, isValidTrigger, triggerText, type EventTrigger } from "../events/trigger.ts";
+
+/** 什么时候启动：到时间，或外面发生了事。 */
+export type TaskTrigger = TaskSchedule | EventTrigger;
+
 export type TaskSchedule =
   | { readonly kind: "once"; readonly date: string; readonly time: string; readonly timeZone: string }
   | { readonly kind: "daily"; readonly time: string; readonly timeZone: string }
@@ -41,7 +46,8 @@ function resolveTime(local: number, format: Intl.DateTimeFormat): Occurrence {
   return { at: candidates.at(-1)!, missingTime: true };
 }
 
-export function nextOccurrence(schedule: TaskSchedule, after: number): Occurrence | null {
+export function nextOccurrence(schedule: TaskTrigger, after: number): Occurrence | null {
+  if (isEventTrigger(schedule)) return null;
   const format = formatter(schedule.timeZone);
   const [hours = 0, minutes = 0] = schedule.time.split(":").map(Number);
   const time = (hours * 60 + minutes) * 60_000;
@@ -63,7 +69,8 @@ export function nextOccurrence(schedule: TaskSchedule, after: number): Occurrenc
 const dayNames = ["日", "一", "二", "三", "四", "五", "六"];
 
 /** 列表里的一行说明，例如「工作日 18:00」。 */
-export function scheduleText(schedule: TaskSchedule): string {
+export function scheduleText(schedule: TaskTrigger): string {
+  if (isEventTrigger(schedule)) return triggerText(schedule);
   if (schedule.kind === "once") return `${schedule.date} ${schedule.time}`;
   const days = schedule.kind === "weekly" ? [...new Set(schedule.weekdays)].sort((a, b) => (a || 7) - (b || 7)) : [];
   const repeat = schedule.kind === "daily" || days.length === 7
@@ -72,7 +79,8 @@ export function scheduleText(schedule: TaskSchedule): string {
   return `${repeat} ${schedule.time}`;
 }
 
-export function isValidSchedule(schedule: TaskSchedule): boolean {
+export function isValidSchedule(schedule: TaskTrigger): boolean {
+  if (isEventTrigger(schedule)) return isValidTrigger(schedule);
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(schedule.time)) return false;
   try {
     formatter(schedule.timeZone);

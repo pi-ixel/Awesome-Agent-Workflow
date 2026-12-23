@@ -1,3 +1,4 @@
+import { fileActions } from "./fileActions.ts";
 import {useNavigationOnce} from "../../../shared/state/navigationOnce.ts";
 import type { Context } from "cordis";
 import { useCallback, useEffect, useSyncExternalStore, type ComponentProps } from "react";
@@ -184,7 +185,18 @@ export function documentPanels(
     },
     {
       id: "file",
-      present: presentDocumentTab,
+      present(tab) {
+        const presentation = presentDocumentTab(tab);
+        const entry = readDocumentTab(tab, "file");
+        if (!presentation || !entry) return undefined;
+        return {
+          ...presentation,
+          menuActions: (project, notify) => [
+            { type: "separator" },
+            ...fileActions(documents, project, { type: "file", path: entry.path, name: presentation.title }, notify),
+          ],
+        };
+      },
       key: ({ tab }) => `${tab?.id ?? "file"}:${readDocumentTab(tab, "file")?.line ?? 0}`,
       View: function FilePanel({ project, tab, openPath }) {
         const entry = readDocumentTab(tab, "file");

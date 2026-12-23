@@ -1,4 +1,4 @@
-import { WORKSPACE_FILE_MIME } from "../../../shared/workspaceFileReference.ts";
+import { copyFilePath, fileActions } from "./fileActions.ts";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
@@ -71,10 +71,8 @@ import {
 import { FileTreeStickyFolders } from "./file-tree/FileTreeStickyFolders.tsx";
 import { GitCommitVerticalIcon } from "../../../shared/ui/file-icons/icons.tsx";
 import {
-  copyTextToClipboard,
   focusFileTreeRow,
   getFileManagerOpenLabel,
-  getFileManagerRevealLabel,
 } from "./file-tree/helpers.ts";
 import {
   filterChangedRows,
@@ -584,25 +582,7 @@ export function FileTree({
     else if (tree.gitStatusByPath.get(row.key) !== "deleted") navigateFile(row.path, undefined, anchor);
   }, [directoryAction, tree.gitStatusByPath, navigateFile]);
 
-  const copyPath = useCallback(async (text: string) => {
-    const ok = await copyTextToClipboard(text);
-    notify?.({
-      message: ok ? "已复制" : "复制失败",
-      variant: ok ? "ok" : "danger",
-      dedupeKey: "file-tree-copy",
-    });
-  }, [notify]);
-
-  const revealEntry = useCallback(async (row: FileTreeRow) => {
-    try {
-      await documents.openInFileManager(row.path, "reveal");
-    } catch (error) {
-      notify?.({
-        message: `无法打开该条目：${describeUnknownError(error)}`,
-        variant: "danger",
-      });
-    }
-  }, [documents, notify]);
+  const copyPath = useCallback((text: string) => copyFilePath(text, notify), [notify]);
 
   const openWorkspaceInFileManager = useCallback(async () => {
     try {
@@ -621,9 +601,6 @@ export function FileTree({
       const deleted =
         row.type === "file" && tree.gitStatusByPath.get(row.key) === "deleted";
       const remote = isRemoteProjectPath(row.path);
-      const findComposer = () =>
-        [...document.querySelectorAll<HTMLElement>("[data-workspace-file-drop]")]
-          .find((composer) => composer.getClientRects().length);
       openMenu(
         `row:${row.key}`,
         row.name,
@@ -643,56 +620,16 @@ export function FileTree({
           ...(!remote&&!external&&row.type==="file"&&openGitHistory?[{id:"git",label:"Git",children:[
             ...(["head","branch","commit","discard"] as const).map(id=>({id,label:{head:"与 HEAD 比较",branch:"与分支比较",commit:"与提交比较",discard:"撤销工作区修改"}[id],onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),false,undefined,id)})),
             {id:"history",label:"文件历史",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path))},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),true)}]}]:[]),
-          ...(remote
-            ? []
-            : [
-                {
-                  id: "reveal",
-                  label: getFileManagerRevealLabel(),
-                  disabled: deleted,
-                  onSelect: () => void revealEntry(row),
-                },
-              ]),
-          {
-            id: "copy-absolute-path",
-            label: "复制绝对路径",
-            onSelect: () => void copyPath(formatCopyablePath(row.path)),
-          },
-          {
-            id: "copy-relative-path",
-            label: "复制相对路径",
-            onSelect: () => void copyPath(getRelativePath(root, row.path)),
-          },
-          { type: "separator" },
-          {
-            id: "add-to-conversation",
-            label: "添加到对话框",
-            disabled: deleted || !findComposer(),
-            onSelect: () => {
-              const composer = findComposer();
-              if (!composer) return;
-              const dataTransfer = new DataTransfer();
-              dataTransfer.setData(WORKSPACE_FILE_MIME, JSON.stringify({
-                type: row.type,
-                path: row.path,
-                name: row.name,
-              }));
-              composer.dispatchEvent(new DragEvent("drop", {
-                bubbles: true,
-                cancelable: true,
-                dataTransfer,
-              }));
-            },
-          },
+          ...fileActions(documents, root, row, notify, deleted),
         ],
         { x, y, side: "bottom" },
       );
     },
     [
-      copyPath,
+      documents,
+      notify,
       openMenu,
       openPrimary,
-      revealEntry,
       openGitHistory,external,
       root,
       tree.gitStatusByPath,

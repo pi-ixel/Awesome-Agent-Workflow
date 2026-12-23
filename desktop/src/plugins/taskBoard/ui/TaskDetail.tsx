@@ -208,9 +208,7 @@ export function TaskDetail({
 
   const projectOptions = [
     { value: noProject, label: "不挂项目" },
-    ...Array.from(
-      new Set([...projects.paths, ...(projectPath ? [projectPath] : [])]),
-    ).map((path) => ({ value: path, label: projects.name(path) })),
+    ...projects.options(projectPath),
   ];
   const sessions = [...(task?.sessions ?? [])].sort(
     (a, b) => b.linkedAt - a.linkedAt,

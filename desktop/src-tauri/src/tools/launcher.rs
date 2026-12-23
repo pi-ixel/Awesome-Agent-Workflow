@@ -535,7 +535,7 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
     // 复用原来的回环意图：前端已经在监听 `aaw://launcher-open`。
     //
     // 焦点已交回主窗，打开失败由前端用系统通知说明原因。
-    if let Some(main) = app.get_webview_window("main") {
+    if let Some(main) = crate::tray::main_window(&app) {
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();

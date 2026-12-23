@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
 
 for (const theme of ["dark", "warm"]) {
@@ -119,6 +119,36 @@ async function expectConstantSpeed(card: Locator) {
     .toBe(true);
 }
 
+// 画面静止时，浏览器两次绘制的渐变也会差几级颜色（实测最多 5/255）；
+// 卡片移动四分之一像素，文字边缘就会差 40 级以上。
+const RENDER_NOISE = 16;
+
+/** 两张截图中差别最大的颜色分量，0–255；尺寸不同按 255 算。 */
+function maxPixelDifference(page: Page, a: Buffer, b: Buffer) {
+  return page.evaluate(
+    async (sources) => {
+      const read = async (source: string) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${source}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, image.width, image.height);
+      };
+      const left = await read(sources.a);
+      const right = await read(sources.b);
+      if (left.width !== right.width || left.height !== right.height)
+        return 255;
+      let max = 0;
+      for (let index = 0; index < left.data.length; index += 1)
+        max = Math.max(max, Math.abs(left.data[index]! - right.data[index]!));
+      return max;
+    },
+    { a: a.toString("base64"), b: b.toString("base64") },
+  );
+}
+
 test.describe("分数缩放下的卡片开关", () => {
   test.use({ deviceScaleFactor: 1.25 });
   for (const section of ["技能", "MCP"]) {
@@ -211,7 +241,9 @@ test.describe("分数缩放下的卡片开关", () => {
         else expect(shift).toBeLessThanOrEqual(-1);
 
         expect(await positions()).toEqual(initial);
-        expect((await neighbor.screenshot()).equals(before)).toBe(true);
+        expect(
+          await maxPixelDifference(page, before, await neighbor.screenshot()),
+        ).toBeLessThanOrEqual(RENDER_NOISE);
       }
       if (section === "技能") {
         const description = target.getByText(/^审查发布准备/);
@@ -233,9 +265,13 @@ test.describe("分数缩放下的卡片开关", () => {
       });
 
       expect(await positions()).toEqual(initial);
-      expect((await neighborTrack.screenshot()).equals(switchBefore)).toBe(
-        true,
-      );
+      expect(
+        await maxPixelDifference(
+          page,
+          switchBefore,
+          await neighborTrack.screenshot(),
+        ),
+      ).toBeLessThanOrEqual(RENDER_NOISE);
     });
   }
 });
