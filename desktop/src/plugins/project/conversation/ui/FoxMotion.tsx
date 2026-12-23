@@ -56,7 +56,7 @@ export function FoxMotion({ pose }: { readonly pose: ComposerPetPose }) {
   const [start, end, pause] = clips[pose];
   useLayoutEffect(() => {
     const element = canvas.current;
-    if (!element) return;
+    if (!element || typeof window.matchMedia !== "function") return;
     const image = new Image();
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     let timer: number | undefined;
