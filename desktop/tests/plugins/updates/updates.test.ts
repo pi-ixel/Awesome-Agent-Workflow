@@ -3,7 +3,10 @@ import { createElement, StrictMode } from "react";
 import { render } from "@testing-library/react";
 import type { Context } from "cordis";
 import { expect, it, vi } from "vitest";
-import type { UpdateSnapshot, UpdatesHost } from "../../../src/plugins/host/types.ts";
+import type {
+  UpdateSnapshot,
+  UpdatesHost,
+} from "../../../src/plugins/host/types.ts";
 import { createUpdates } from "../../../src/plugins/updates/updater/updates.ts";
 import { updatesHost } from "../../../src/plugins/host/adapters/updates.ts";
 import * as updatesPlugin from "../../../src/plugins/updates/index.ts";
@@ -16,6 +19,7 @@ function updateHost() {
     listen: vi.fn<UpdatesHost["listen"]>(),
     status: vi.fn<UpdatesHost["status"]>(),
     check: vi.fn<UpdatesHost["check"]>(),
+    pause: vi.fn<UpdatesHost["pause"]>(),
     download: vi.fn<UpdatesHost["download"]>(),
     preferences: vi.fn<UpdatesHost["preferences"]>(),
     prepare: vi.fn<UpdatesHost["prepare"]>(),
@@ -42,8 +46,12 @@ it("registers the update settings and entry points through the main-window compo
         ?.order,
     ).toBe(10);
     const contributions = workbench.getSnapshot();
-    expect(contributions.overlays.find(({ id }) => id === "updates-dialog")?.scope).toBe("window");
-    expect(contributions.headerIndicators.map(({ id }) => id)).toContain("updates");
+    expect(
+      contributions.overlays.find(({ id }) => id === "updates-dialog")?.scope,
+    ).toBe("window");
+    expect(contributions.headerIndicators.map(({ id }) => id)).toContain(
+      "updates",
+    );
   } finally {
     await runtime.shutdown();
   }
@@ -52,9 +60,24 @@ it("registers the update settings and entry points through the main-window compo
 it("主窗首次挂载时处理已就绪的安装包，严格模式重复挂载只安装一次", async () => {
   const version = "99.0.0";
   const ready: UpdateSnapshot = {
-    installed: true, currentVersion: "1.0.0", ready: { version, notes: "" }, available: null,
-    phase: "ready", progress: 100, error: null, uploadError: null, sourceMessages: [],
-    preferences: { autoInstall: true, autoDownload: false, autoCheck: false, checkIntervalMinutes: 30, server: "", acceleration: false, contribute: false },
+    installed: true,
+    currentVersion: "1.0.0",
+    ready: { version, notes: "" },
+    available: null,
+    phase: "ready",
+    progress: 100,
+    error: null,
+    uploadError: null,
+    sourceMessages: [],
+    preferences: {
+      autoInstall: true,
+      autoDownload: false,
+      autoCheck: false,
+      checkIntervalMinutes: 30,
+      server: "",
+      acceleration: false,
+      contribute: false,
+    },
   };
   const native = vi.spyOn(updatesHost, "isNative").mockReturnValue(true);
   const listen = vi.spyOn(updatesHost, "listen").mockResolvedValue(() => {});
@@ -63,26 +86,47 @@ it("主窗首次挂载时处理已就绪的安装包，严格模式重复挂载�
   const invoke = vi.mocked(tauri.invoke).mockResolvedValue(undefined);
   const runtime = createTestDesktopRuntime(
     { attachPreloading: () => () => {}, close: () => Promise.resolve() },
-    undefined, installDesktopWorkbench,
+    undefined,
+    installDesktopWorkbench,
   );
   let unmount: (() => void) | undefined;
   try {
     const { workbench, updates } = await runtime.ready;
-    const overlay = workbench.getSnapshot().overlays.find(({ id }) => id === "updates-dialog")!;
+    const overlay = workbench
+      .getSnapshot()
+      .overlays.find(({ id }) => id === "updates-dialog")!;
     expect(prepare).not.toHaveBeenCalled();
-    unmount = render(createElement(StrictMode, null, createElement(overlay.View))).unmount;
-    await vi.waitFor(() => expect({
-      phase: updates.state.getState().snapshot?.phase,
-      blockers: workbench.getExitWork("idle-update"),
-      toasts: workbench.toasts.getState(),
-      prepared: prepare.mock.calls.length,
-      installed: invoke.mock.calls.filter(([command]) => command === "update_install").length,
-    }).toMatchObject({ phase: "ready", blockers: [], toasts: { items: [] }, prepared: 1, installed: 1 }), { timeout: 5000 });
+    unmount = render(
+      createElement(StrictMode, null, createElement(overlay.View)),
+    ).unmount;
+    await vi.waitFor(
+      () =>
+        expect({
+          phase: updates.state.getState().snapshot?.phase,
+          blockers: workbench.getExitWork("idle-update"),
+          toasts: workbench.toasts.getState(),
+          prepared: prepare.mock.calls.length,
+          installed: invoke.mock.calls.filter(
+            ([command]) => command === "update_install",
+          ).length,
+        }).toMatchObject({
+          phase: "ready",
+          blockers: [],
+          toasts: { items: [] },
+          prepared: 1,
+          installed: 1,
+        }),
+      { timeout: 5000 },
+    );
     expect(prepare).toHaveBeenCalledExactlyOnceWith(version);
   } finally {
     unmount?.();
     await runtime.shutdown();
-    native.mockRestore(); listen.mockRestore(); status.mockRestore(); prepare.mockRestore(); invoke.mockReset();
+    native.mockRestore();
+    listen.mockRestore();
+    status.mockRestore();
+    prepare.mockRestore();
+    invoke.mockReset();
     localStorage.removeItem("aaw-desktop/last-auto-install");
   }
 });
@@ -95,14 +139,19 @@ it("starts updates before rendering, awaits a late listener on unload, and rebin
     finish = resolve;
   });
   const native = vi.spyOn(updatesHost, "isNative").mockReturnValue(true);
-  const listen = vi.spyOn(updatesHost, "listen")
+  const listen = vi
+    .spyOn(updatesHost, "listen")
     .mockReturnValueOnce(pending)
     .mockResolvedValueOnce(newStop);
-  const status = vi.spyOn(updatesHost, "status").mockRejectedValue(new Error("offline"));
+  const status = vi
+    .spyOn(updatesHost, "status")
+    .mockRejectedValue(new Error("offline"));
   let finishCheck!: () => void;
-  const check = vi.spyOn(updatesHost, "check").mockReturnValue(new Promise((resolve) => {
-    finishCheck = resolve;
-  }));
+  const check = vi.spyOn(updatesHost, "check").mockReturnValue(
+    new Promise((resolve) => {
+      finishCheck = resolve;
+    }),
+  );
   let root: Context | undefined;
   const runtime = createTestDesktopRuntime(
     { attachPreloading: () => () => {}, close: () => Promise.resolve() },
@@ -118,23 +167,34 @@ it("starts updates before rendering, awaits a late listener on unload, and rebin
     if (!root || !fiber) throw new Error("Updates fiber is missing");
     expect(listen).toHaveBeenCalledOnce();
     await vi.waitFor(() =>
-      expect(updates.state.getState().initialization).toEqual({ phase: "failed", error: "offline" }),
+      expect(updates.state.getState().initialization).toEqual({
+        phase: "failed",
+        error: "offline",
+      }),
     );
     expect(status).toHaveBeenCalledOnce();
-    const view = () => workbench.getSnapshot().overlays.find(({ id }) => id === "updates-dialog")?.View;
+    const view = () =>
+      workbench.getSnapshot().overlays.find(({ id }) => id === "updates-dialog")
+        ?.View;
     const oldView = view();
     expect(oldView).toBeDefined();
     expect(updates.state).not.toHaveProperty("setState");
     expect(updates.state.getState()).not.toHaveProperty("setDialog");
     updates.setDialog(true);
     const checking = updates.check();
-    expect(updates.state.getState()).toMatchObject({ dialog: true, checking: true });
+    expect(updates.state.getState()).toMatchObject({
+      dialog: true,
+      checking: true,
+    });
     const oldListener = vi.fn();
     updates.state.subscribe(oldListener);
     const completed = vi.fn();
     const unloading = fiber.dispose().then(completed);
     await vi.waitFor(() =>
-      expect(updates.state.getState()).toMatchObject({ dialog: false, checking: false }),
+      expect(updates.state.getState()).toMatchObject({
+        dialog: false,
+        checking: false,
+      }),
     );
     expect(completed).not.toHaveBeenCalled();
     finish(oldStop);
@@ -143,7 +203,9 @@ it("starts updates before rendering, awaits a late listener on unload, and rebin
     expect(status).toHaveBeenCalledOnce();
     expect(view()).toBeUndefined();
     expect(workbench.getSnapshot().headerIndicators).toEqual([]);
-    expect(workbench.getSnapshot().settings.some(({ id }) => id === "updates")).toBe(false);
+    expect(
+      workbench.getSnapshot().settings.some(({ id }) => id === "updates"),
+    ).toBe(false);
     finishCheck();
     await checking;
     updates.setDialog(true);
@@ -201,10 +263,14 @@ it("waits for a late preparation before cancelling its reservation on disposal",
 });
 
 vi.mock(import("@tauri-apps/api/core"), async (original) => ({
-  ...await original(), invoke: vi.fn(),
+  ...(await original()),
+  invoke: vi.fn(),
 }));
 
-vi.mock(import("../../../src/plugins/host/adapters/updates.ts"), async (original) => {
-  const host = await original();
-  return { ...host, createUpdatesHost: () => host.updatesHost };
-});
+vi.mock(
+  import("../../../src/plugins/host/adapters/updates.ts"),
+  async (original) => {
+    const host = await original();
+    return { ...host, createUpdatesHost: () => host.updatesHost };
+  },
+);

@@ -410,3 +410,26 @@ for (const width of [1034, 710]) {
     }
   });
 }
+
+for (const theme of ["warm", "dark"]) {
+  test(`增量资源在窄窗中可展开且没有横向溢出 ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 780, height: 810 });
+    await page.goto(
+      `/tests/visual/fixture.html?update-settings&delta&theme=${theme}`,
+    );
+    await page.getByRole("tab", { name: "更新", exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: "更新" });
+    await expect(panel.getByText(/增量更新.*节省/)).toBeVisible();
+    await panel.getByText("下载详情").click();
+    await expect(panel.getByText("已复用")).toHaveCount(2);
+    expect(
+      await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.getByRole("tab", { name: "语音输入", exact: true }).click();
+    const voice = page.getByRole("tabpanel", { name: "语音输入" });
+    await expect(voice.getByText("导入资源包")).toBeVisible();
+    expect(
+      await voice.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  });
+}

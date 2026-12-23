@@ -1768,7 +1768,7 @@
   "plugins/updates/ui/DesktopUpdate.tsx": {
     "definitions": {
       "命令按钮": ["UpdateButton"],
-      "布局与操纵": ["DownloadSummary", "UpdateController", "UpdateSettings"]
+      "布局与操纵": ["DownloadSummary", "TransferDetails", "UpdateController", "UpdateSettings"]
     },
     "targets": []
   },
@@ -1830,7 +1830,7 @@
     "targets": []
   },
   "plugins/voiceInput/ui/Settings.tsx": {
-    "definitions": {"布局与操纵": ["Settings",
+    "definitions": {"布局与操纵": ["Resources", "Settings",
       "VoiceShortcut"]},
     "targets": []
   },

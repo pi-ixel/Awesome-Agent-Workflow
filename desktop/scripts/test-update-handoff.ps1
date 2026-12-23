@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $global:handoffTest_events = [Collections.Generic.List[string]]::new()
 $testRoot = Join-Path $PSScriptRoot '../src-tauri/target/helper-test'
 New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
@@ -14,17 +14,30 @@ function Start-Process {
  param($FilePath,$ArgumentList,[switch]$PassThru,$WorkingDirectory)
  if ($FilePath -eq $global:handoffTest_installer) {
    if (!$global:handoffTest_parent.HasExited) { throw 'installer launched before parent exit' }
-   if ($ArgumentList -ne '/P /UPDATE /D=C:\AAW Desktop') { throw 'incorrect arguments' }
+   if ($global:handoffTest_damage) {
+     [IO.File]::WriteAllText($exe, 'broken')
+     [void][IO.Directory]::CreateDirectory((Join-Path $testRoot 'voice-input'))
+     [IO.File]::WriteAllText((Join-Path $testRoot 'voice-input/aaw-voice.exe'), 'new')
+   } elseif ($ArgumentList -ne '/P /UPDATE /D=C:\AAW Desktop') { throw 'incorrect arguments' }
    $global:handoffTest_events.Add('installer-started')
    $fake=[pscustomobject]@{ExitCode=$global:handoffTest_exitCode}
    $global:handoffTest_exitCode = 0
    $fake | Add-Member ScriptMethod WaitForExit { $global:handoffTest_events.Add('installer-finished') }
    return $fake
  }
+ if ($env:AAW_UPDATE_TRANSACTION) {
+    $ok=Join-Path (Split-Path -Parent $global:handoffTest_readyPath) "$env:AAW_UPDATE_TRANSACTION.ok"
+    [IO.File]::WriteAllText($ok,$global:handoffTest_signal)
+    if ($global:handoffTest_lockCleanup) {
+      $global:handoffTest_hold=[IO.File]::Open($ok,'Open','Read','Read')
+    }
+ }
  $global:handoffTest_events.Add('desktop-restarted')
  $fake = [pscustomobject]@{Id=100; HasExited=$false}
  $fake | Add-Member ScriptMethod WaitForInputIdle { param($timeout) return $true }
  $fake | Add-Member ScriptMethod Refresh {}
+ $fake | Add-Member ScriptMethod Kill { $this.HasExited=$true }
+ $fake | Add-Member ScriptMethod WaitForExit {}
  return $fake
 }
 $exe=Join-Path $testRoot 'desktop.exe'
@@ -53,3 +66,41 @@ $global:handoffTest_retry = $true
 & $scriptPath -ParentPid 1 -Installer $global:handoffTest_installer -Destination 'C:\AAW Desktop' -Executable $exe -Ready $global:handoffTest_readyPath -Log (Join-Path $testRoot 'install.log') -ExpectedSha256 $installerHash
 if (($global:handoffTest_events -join ',') -ne 'parent-exited,installer-started,installer-finished,failure,parent-exited,installer-started,installer-finished,desktop-restarted') { throw 'retry must wait for installer success before restart' }
 'PASS: failed installation can retry; failed attempt never launches Desktop'
+
+$testRoot=Join-Path $testRoot ([guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($testRoot)
+$exe=Join-Path $testRoot 'desktop.exe'
+[IO.File]::WriteAllText($exe,'test')
+$global:handoffTest_damage = $true
+$global:handoffTest_exitCode = 2
+$global:handoffTest_events.Clear()
+& $scriptPath -ParentPid 1 -Installer $global:handoffTest_installer -Destination $testRoot -Executable $exe -Ready $global:handoffTest_readyPath -Log (Join-Path $testRoot 'install.log') -ExpectedSha256 $installerHash -TargetVersion '1.2.3'
+if ([IO.File]::ReadAllText($exe).Trim() -ne 'test') { throw 'failed installation destroyed previous version' }
+
+if (Test-Path -LiteralPath (Join-Path $testRoot 'voice-input/aaw-voice.exe')) { throw 'rollback retained a newly introduced sidecar' }
+
+'PASS: installation failure rolls back the executable and new sidecar'
+foreach ($signal in '1.2.2/100','1.2.3/99','1.2.3/100') {
+  $global:handoffTest_signal=$signal
+  $global:handoffTest_exitCode=0
+  $global:handoffTest_events.Clear()
+  & $scriptPath -ParentPid 1 -Installer $global:handoffTest_installer -Destination $testRoot -Executable $exe -Ready $global:handoffTest_readyPath -Log (Join-Path $testRoot 'install.log') -ExpectedSha256 $installerHash -TargetVersion '1.2.3' -Delta
+  if ($signal -eq '1.2.3/100') {
+    if ($global:handoffTest_events.Contains('failure')) { throw 'valid target was rejected' }
+  } elseif (!$global:handoffTest_events.Contains('failure') -or [IO.File]::ReadAllText($exe) -ne 'test') {
+    throw 'wrong handshake accepted'
+  }
+}
+'PASS: startup handshake requires both the target version and the launched PID'
+
+$global:handoffTest_signal='1.2.3/100'
+$global:handoffTest_events.Clear()
+$global:handoffTest_lockCleanup=$true
+try {
+  & $scriptPath -ParentPid 1 -Installer $global:handoffTest_installer -Destination $testRoot -Executable $exe -Ready $global:handoffTest_readyPath -Log (Join-Path $testRoot 'install.log') -ExpectedSha256 $installerHash -TargetVersion '1.2.3' -Delta
+  if ($global:handoffTest_events.Contains('failure') -or [IO.File]::ReadAllText($exe) -ne 'broken') { throw 'cleanup failure rolled back a committed update' }
+  'PASS: cleanup failure does not roll back confirmed installation'
+} finally {
+  if ($global:handoffTest_hold) { $global:handoffTest_hold.Dispose() }
+  $global:handoffTest_lockCleanup=$false
+}

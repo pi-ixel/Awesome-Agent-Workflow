@@ -9,6 +9,19 @@ export interface VoiceEvent {
   code: string;
 }
 export interface VoiceHost {
+  readonly resources?: (
+    action:
+      | "enable"
+      | "disable"
+      | "status"
+      | "check"
+      | "repair"
+      | "preview"
+      | "import"
+      | "dictionary"
+      | "model"
+      | "both",
+  ) => Promise<string>;
   start(
     options: Record<string, unknown>,
     receive: (event: VoiceEvent) => void,

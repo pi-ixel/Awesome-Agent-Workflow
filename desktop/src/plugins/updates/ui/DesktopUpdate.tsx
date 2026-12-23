@@ -1,3 +1,4 @@
+import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import {
   SettingCard,
@@ -5,7 +6,14 @@ import {
   settingsInputClass,
 } from "../../../shared/ui/SettingsPageParts.tsx";
 import type { UpdateSnapshot } from "../../host/types.ts";
-import { Spinner, ProgressBar, ActionButton, ToggleSwitch, DangerButton, btnPrimary } from "../../../shared/ui/controls.tsx";
+import {
+  Spinner,
+  ProgressBar,
+  ActionButton,
+  ToggleSwitch,
+  DangerButton,
+  btnPrimary,
+} from "../../../shared/ui/controls.tsx";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
@@ -30,25 +38,94 @@ function DownloadSummary({ snapshot }: { readonly snapshot: UpdateSnapshot }) {
   const total = snapshot.available?.size;
   const rate = snapshot.bytesPerSecond;
   const mib = (value: number) => (value / 1048576).toFixed(2);
-  return <div className="flex flex-col gap-2 text-ui-sm tabular-nums">
-    <div className="flex justify-between gap-2">
-      <strong>AAW Desktop {snapshot.available?.version}</strong>
-      <span className="shrink-0 text-ink-mute">{phase === "retry" ? "下载失败" : phase === "verify" ? "校验中" : "下载中"}</span>
+  return (
+    <div className="flex flex-col gap-2 text-ui-sm tabular-nums">
+      <div className="flex justify-between gap-2">
+        <strong>AAW Desktop {snapshot.available?.version}</strong>
+        <span className="shrink-0 text-ink-mute">
+          {phase === "retry"
+            ? "下载失败"
+            : phase === "verify"
+              ? "校验中"
+              : "下载中"}
+        </span>
+      </div>
+      <ProgressBar
+        label="更新下载进度"
+        max={100}
+        value={snapshot.progress}
+        className="update-meter h-1.5 w-full"
+      />
+      <div className="flex justify-between text-ui-caption text-ink-mute">
+        <span>
+          {total && bytes != null
+            ? `${mib(bytes)} / ${mib(total)} MiB`
+            : `${snapshot.progress}%`}
+        </span>
+        {phase === "download" && (
+          <span>
+            {rate
+              ? rate >= 1048576
+                ? mib(rate) + " MiB/s"
+                : (rate / 1024).toFixed(1) + " KiB/s"
+              : "—"}
+          </span>
+        )}
+      </div>
+      {phase === "retry" && (
+        <span className="break-words text-warn-ink">{snapshot.error}</span>
+      )}
     </div>
-    <ProgressBar label="更新下载进度" max={100} value={snapshot.progress} className="update-meter h-1.5 w-full" />
-    <div className="flex justify-between text-ui-caption text-ink-mute">
-      <span>{total && bytes != null ? `${mib(bytes)} / ${mib(total)} MiB` : `${snapshot.progress}%`}</span>
-      {phase === "download" && <span>{rate ? (rate >= 1048576 ? mib(rate) + " MiB/s" : (rate / 1024).toFixed(1) + " KiB/s") : "—"}</span>}
+  );
+}
+
+function TransferDetails({ snapshot }: { readonly snapshot: UpdateSnapshot }) {
+  const info = snapshot.transfer;
+  if (!info) return null;
+  const mib = (n: number) => (n / 1048576).toFixed(2) + " MiB";
+  const size = snapshot.phase === "ready" ? info.received : info.size;
+  const label = {
+    server: "内网加速 · 完整更新",
+    full: "完整更新",
+    delta: "增量更新",
+  }[info.route];
+  return (
+    <div className="mb-3 flex flex-col gap-2 text-ui-sm text-ink-mute tabular-nums">
+      {snapshot.phase === "downloading" && (
+        <DownloadSummary snapshot={snapshot} />
+      )}
+      <span>
+        {label} · 下载 {mib(size)}
+        {info.route === "delta" &&
+          " · 比完整包节省 " + mib(Math.max(0, info.fullSize - size))}
+      </span>
+      <Disclosure summary="下载详情">
+        <div className="flex flex-col gap-2 py-2 pl-5">
+          <div className="flex justify-between">
+            <span>应用安装包</span>
+            <span>{mib(info.size)}</span>
+          </div>
+          {info.route === "delta" &&
+            ["SenseVoice 模型", "语音运行时"].map((name) => (
+              <div key={name} className="flex justify-between">
+                <span>{name}</span>
+                <span>已复用</span>
+              </div>
+            ))}
+        </div>
+      </Disclosure>
     </div>
-    {phase === "retry" && <span className="break-words text-warn-ink">{snapshot.error}</span>}
-  </div>;
+  );
 }
 
 export function UpdateButton({
   updates,
   compact = false,
 }: {
-  readonly updates: Pick<UpdatesService, "state" | "setDialog" | "openExternal" | "download">;
+  readonly updates: Pick<
+    UpdatesService,
+    "state" | "setDialog" | "openExternal" | "download"
+  >;
   readonly compact?: boolean;
 }) {
   const snapshot = useStore(updates.state, (s) => s.snapshot);
@@ -58,35 +135,89 @@ export function UpdateButton({
   const phase = transferPhase(snapshot);
   const release = phase ? snapshot.available : snapshot.ready;
   if (!release) return null;
-  const label = phase === "retry" ? "重试下载更新" : phase === "verify" ? "校验中" :
-    phase === "download" ? `下载中 ${snapshot.progress}%` : "更新 Desktop";
-  const icon = phase === "verify" ? <Spinner className="ui-icon-12" />
-    : phase === "retry" ? <RefreshIcon className="ui-icon-12" />
-    : <ArrowDownToLineIcon className="ui-icon-12 shrink-0" />;
+  const label =
+    phase === "retry"
+      ? "重试下载更新"
+      : phase === "verify"
+        ? "校验中"
+        : phase === "download"
+          ? `下载中 ${snapshot.progress}%`
+          : "更新 Desktop";
+  const icon =
+    phase === "verify" ? (
+      <Spinner className="ui-icon-12" />
+    ) : phase === "retry" ? (
+      <RefreshIcon className="ui-icon-12" />
+    ) : (
+      <ArrowDownToLineIcon className="ui-icon-12 shrink-0" />
+    );
   return (
-    <UpdateReleaseNotes key={release.version} release={release} openExternal={updates.openExternal}
-      summary={phase ? <><DownloadSummary snapshot={snapshot} />{phase === "retry" && retryError && <p role="alert">{retryError}</p>}</> : undefined}>
-      <ActionButton contentLayout="custom" tone="ghost" type="button"
-        aria-label={label} disabled={phase === "retry" && checking}
+    <UpdateReleaseNotes
+      key={release.version}
+      release={release}
+      openExternal={updates.openExternal}
+      summary={
+        phase ? (
+          <>
+            <DownloadSummary snapshot={snapshot} />
+            {phase === "retry" && retryError && (
+              <p role="alert">{retryError}</p>
+            )}
+          </>
+        ) : undefined
+      }
+    >
+      <ActionButton
+        contentLayout="custom"
+        tone="ghost"
+        type="button"
+        aria-label={label}
+        disabled={phase === "retry" && checking}
         data-transfer={phase ?? "ready"}
         className={`update-capsule ${phase ? "update-transfer" : "update-button"} inline-flex min-h-[26px] ${compact ? "w-[30px]" : "w-[30px] @min-[216px]/sidebar-header:w-16"} shrink-0 items-center justify-center rounded-pill! px-0! text-ui-caption font-medium leading-none tabular-nums hover:brightness-110`}
         onClick={() => {
           if (phase !== "retry") return updates.setDialog(true);
           setRetryError("");
-          void updates.download().catch((error: unknown) => setRetryError(String(error)));
+          void updates
+            .download()
+            .catch((error: unknown) => setRetryError(String(error)));
         }}
       >
-        <span className={`relative inline-flex items-center justify-center ${compact ? "" : "@min-[216px]/sidebar-header:hidden"}`}>
-          {phase === "download" && <span aria-hidden="true" className="update-ring absolute size-6 rounded-pill"
-            style={{ backgroundImage: `conic-gradient(var(--color-ok-ink) ${snapshot.progress}%, var(--color-ok-line) 0)` }} />}
+        <span
+          className={`relative inline-flex items-center justify-center ${compact ? "" : "@min-[216px]/sidebar-header:hidden"}`}
+        >
+          {phase === "download" && (
+            <span
+              aria-hidden="true"
+              className="update-ring absolute size-6 rounded-pill"
+              style={{
+                backgroundImage: `conic-gradient(var(--color-ok-ink) ${snapshot.progress}%, var(--color-ok-line) 0)`,
+              }}
+            />
+          )}
           {icon}
         </span>
-        {!compact && <span className="hidden h-full w-full items-center justify-center gap-0.5 @min-[216px]/sidebar-header:inline-flex">
-          {phase === "download" ? <>
-            <span aria-hidden="true" className="update-fill absolute inset-y-0 left-0 motion-safe:transition-[width]" style={{ width: snapshot.progress + "%" }} />
-            {icon}{snapshot.progress}%
-          </> : phase === "verify" ? "校验中" : phase === "retry" ? "重试" : "更新"}
-        </span>}
+        {!compact && (
+          <span className="hidden h-full w-full items-center justify-center gap-0.5 @min-[216px]/sidebar-header:inline-flex">
+            {phase === "download" ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="update-fill absolute inset-y-0 left-0 motion-safe:transition-[width]"
+                  style={{ width: snapshot.progress + "%" }}
+                />
+                {icon}
+                {snapshot.progress}%
+              </>
+            ) : phase === "verify" ? (
+              "校验中"
+            ) : phase === "retry" ? (
+              "重试"
+            ) : (
+              "更新"
+            )}
+          </span>
+        )}
       </ActionButton>
     </UpdateReleaseNotes>
   );
@@ -146,7 +277,8 @@ export function UpdateSettings({
             label="自动检查更新"
             checked={preferences.autoCheck}
             onChange={(checked) => {
-              void updates.savePreferences({ autoCheck: checked })
+              void updates
+                .savePreferences({ autoCheck: checked })
                 .then(() => setError(""))
                 .catch((e: unknown) => setError(String(e)));
             }}
@@ -178,7 +310,8 @@ export function UpdateSettings({
                 setError("检查间隔必须为 1–1440 分钟的整数");
                 return;
               }
-              void updates.savePreferences({ checkIntervalMinutes: minutes })
+              void updates
+                .savePreferences({ checkIntervalMinutes: minutes })
                 .then(() => {
                   setInterval(null);
                   setError("");
@@ -187,28 +320,34 @@ export function UpdateSettings({
             }}
           />
         </SettingRow>
-        <SettingRow
-          label="自动下载更新"
-          desc="发现新版后自动下载安装包"
-        >
+        <SettingRow label="自动下载更新" desc="发现新版后自动下载安装包">
           <ToggleSwitch
             label="自动下载更新"
             checked={preferences.autoDownload}
             onChange={(checked) => {
-              void updates.savePreferences({ autoDownload: checked })
+              void updates
+                .savePreferences({ autoDownload: checked })
                 .then(() => setError(""))
                 .catch((e: unknown) => setError(String(e)));
             }}
           />
         </SettingRow>
 
-        <SettingRow label="空闲时自动安装" desc={snapshot.installed ? "安装包准备好后，等会话、任务结束且文件已保存时自动重启升级" : "便携版请手动下载并替换"}>
+        <SettingRow
+          label="空闲时自动安装"
+          desc={
+            snapshot.installed
+              ? "安装包准备好后，等会话、任务结束且文件已保存时自动重启升级"
+              : "便携版请手动下载并替换"
+          }
+        >
           <ToggleSwitch
             label="空闲时自动安装"
             checked={preferences.autoInstall}
             disabled={!snapshot.installed}
             onChange={(checked) => {
-              void updates.savePreferences({ autoInstall: checked })
+              void updates
+                .savePreferences({ autoInstall: checked })
                 .then(() => setError(""))
                 .catch((e: unknown) => setError(String(e)));
             }}
@@ -224,7 +363,8 @@ export function UpdateSettings({
             onChange={(e) => setAddress(e.target.value)}
             onBlur={() => {
               if (address !== null)
-                void updates.savePreferences({ server: address })
+                void updates
+                  .savePreferences({ server: address })
                   .then(() => {
                     setAddress(null);
                     setError("");
@@ -249,7 +389,8 @@ export function UpdateSettings({
               }
               checked={preferences[key]}
               onChange={(checked) => {
-                void updates.savePreferences({ [key]: checked })
+                void updates
+                  .savePreferences({ [key]: checked })
                   .then(() => setError(""))
                   .catch((e: unknown) => setError(String(e)));
               }}
@@ -261,21 +402,47 @@ export function UpdateSettings({
         <div className="px-4 py-3">
           <p className="mb-3 text-sm" role="status">
             {snapshot.phase === "downloading"
-              ? (snapshot.progress === 100 ? "校验中" : `下载中 ${snapshot.progress}%`)
-              : snapshot.phase === "download-error" ? "更新下载失败" : snapshot.available
-                ? `发现新版本 ${snapshot.available.version}，等待下载`
-                : snapshot.ready
-                  ? `可更新至 ${snapshot.ready.version}`
-                  : checking || snapshot.phase === "checking"
-                    ? "正在检查更新…"
-                    : snapshot.phase === "no-release"
-                      ? "尚未发布可用的签名更新"
-                      : snapshot.phase === "up-to-date"
-                        ? "当前已是最新版本"
-                        : snapshot.phase === "error"
-                          ? "更新检查未完成"
-                          : "尚未检查更新"}
+              ? snapshot.progress === 100
+                ? "校验中"
+                : `下载中 ${snapshot.progress}%`
+              : snapshot.phase === "paused"
+                ? "已暂停下载"
+                : snapshot.phase === "download-error"
+                  ? "更新下载失败"
+                  : snapshot.available
+                    ? `发现新版本 ${snapshot.available.version}，等待下载`
+                    : snapshot.ready
+                      ? `可更新至 ${snapshot.ready.version}`
+                      : checking || snapshot.phase === "checking"
+                        ? "正在检查更新…"
+                        : snapshot.phase === "no-release"
+                          ? "尚未发布可用的签名更新"
+                          : snapshot.phase === "up-to-date"
+                            ? "当前已是最新版本"
+                            : snapshot.phase === "error"
+                              ? "更新检查未完成"
+                              : "尚未检查更新"}
           </p>
+          <TransferDetails snapshot={snapshot} />
+          {snapshot.voiceUpdates?.length ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+              <span>{snapshot.voiceUpdates.join("、")}</span>
+              {!snapshot.available && snapshot.phase !== "paused" && (
+                <ActionButton
+                  tone="secondary"
+                  size="compact"
+                  disabled={checking}
+                  onClick={() =>
+                    void updates
+                      .download()
+                      .catch((error: unknown) => setError(String(error)))
+                  }
+                >
+                  下载语音资源
+                </ActionButton>
+              )}
+            </div>
+          ) : null}
           {snapshot.sourceMessages.length > 0 ? (
             <ul
               aria-label="更新来源状态"
@@ -306,13 +473,24 @@ export function UpdateSettings({
             }
             className="min-h-8 px-3 py-1 text-sm"
             onClick={() => {
-              void updates.check()
-                .catch((e: unknown) => setError(String(e)));
+              void updates.check().catch((e: unknown) => setError(String(e)));
             }}
           >
             检查更新
           </ActionButton>
-          {snapshot.available && snapshot.installed ? (
+          {snapshot.phase === "downloading" && snapshot.transfer ? (
+            <ActionButton
+              tone="secondary"
+              type="button"
+              className="ml-2 min-h-8 px-3 py-1 text-sm"
+              onClick={() =>
+                void updates.pause().catch((e: unknown) => setError(String(e)))
+              }
+            >
+              暂停下载
+            </ActionButton>
+          ) : (snapshot.available || snapshot.phase === "paused") &&
+            snapshot.installed ? (
             <ActionButton
               tone="secondary"
               type="button"
@@ -323,16 +501,23 @@ export function UpdateSettings({
                 snapshot.phase === "downloading"
               }
               onClick={() => {
-                void updates.download()
+                void updates
+                  .download()
                   .catch((e: unknown) => setError(String(e)));
               }}
             >
-              下载 {snapshot.available.version}
+              {snapshot.phase === "paused"
+                ? "继续下载"
+                : "下载 " + snapshot.available?.version}
             </ActionButton>
           ) : null}
-          {snapshot.available && snapshot.installed && preferences.autoInstall && (
-            <span className="ml-2 text-ui-caption text-ink-mute">下载完成后将在空闲时自动安装</span>
-          )}
+          {snapshot.available &&
+            snapshot.installed &&
+            preferences.autoInstall && (
+              <span className="ml-2 text-ui-caption text-ink-mute">
+                下载完成后将在空闲时自动安装
+              </span>
+            )}
           {snapshot.ready ? (
             <ActionButton
               tone="secondary"
@@ -344,7 +529,10 @@ export function UpdateSettings({
             </ActionButton>
           ) : null}
         </div>
-        <ReleaseHistory currentVersion={snapshot.currentVersion} openExternal={updates.openExternal} />
+        <ReleaseHistory
+          currentVersion={snapshot.currentVersion}
+          openExternal={updates.openExternal}
+        />
       </SettingCard>
     </section>
   );
@@ -371,7 +559,8 @@ export function UpdateController({
     const timer = setInterval(() => {
       const current = workbench.getExitWork("update");
       setExitWork((previous) =>
-        previous.length === current.length && previous.every((work, i) => work === current[i])
+        previous.length === current.length &&
+        previous.every((work, i) => work === current[i])
           ? previous
           : current,
       );
@@ -379,13 +568,27 @@ export function UpdateController({
     return () => clearInterval(timer);
   }, [open, confirmBusy, installing, workbench]);
   if (open && snapshot?.available && transferPhase(snapshot)) {
-    return <ModalShell label="Desktop 更新" onDismiss={() => updates.setDialog(false)}>
-      <section className="flex flex-col gap-4 p-6">
-        <DownloadSummary snapshot={snapshot} />
-        <ReleaseNotes release={snapshot.available} openExternal={updates.openExternal} />
-        <ActionButton tone="secondary" className="self-end" onClick={() => updates.setDialog(false)}>关闭</ActionButton>
-      </section>
-    </ModalShell>;
+    return (
+      <ModalShell
+        label="Desktop 更新"
+        onDismiss={() => updates.setDialog(false)}
+      >
+        <section className="flex flex-col gap-4 p-6">
+          <DownloadSummary snapshot={snapshot} />
+          <ReleaseNotes
+            release={snapshot.available}
+            openExternal={updates.openExternal}
+          />
+          <ActionButton
+            tone="secondary"
+            className="self-end"
+            onClick={() => updates.setDialog(false)}
+          >
+            关闭
+          </ActionButton>
+        </section>
+      </ModalShell>
+    );
   }
   if (!open || !snapshot?.ready) return null;
   const ready = snapshot.ready;
@@ -452,8 +655,13 @@ export function UpdateController({
           <p className="mb-4 text-sm">便携版请下载新版后手动替换。</p>
         ) : null}
         {confirmBusy ? (
-          <div className="mb-4 space-y-1 text-ui-sm text-warn-ink" role="status">
-            {exitWork.map((work) => <p key={work}>{work}</p>)}
+          <div
+            className="mb-4 space-y-1 text-ui-sm text-warn-ink"
+            role="status"
+          >
+            {exitWork.map((work) => (
+              <p key={work}>{work}</p>
+            ))}
           </div>
         ) : null}
         {error ? (

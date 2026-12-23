@@ -32,6 +32,13 @@ import {
 } from "./protocolFixture.tsx";
 
 const params = new URLSearchParams(location.search);
+const VoiceSettings = params.has("delta") ? (await import("../../src/plugins/voiceInput/ui/Settings.tsx")).Settings : undefined;
+const voiceHost = {
+  devices: () => Promise.resolve([]),
+  control: () => Promise.resolve(),
+  start: () => Promise.resolve(),
+  resources: () => Promise.resolve("SenseVoice 1.0.0 · 内置词典 1.1.0 · 新版资源已就绪，下次启动语音服务时生效"),
+};
 const updateTab = params.has("update-settings")
   ? {
       id: "updates",
@@ -190,6 +197,7 @@ const fixture = {
   settings: [
     ...(runtimeTab ? [runtimeTab] : []),
     ...(updateTab ? [updateTab] : []),
+    ...(VoiceSettings ? [{id:"voiceInput",label:"语音输入",Icon:ArrowDownToLineIcon,View:()=><VoiceSettings host={voiceHost} />}] : []),
     ...(agentSwitch ? [{ id: "agents", label: "Agent", Icon: () => null, View: agentSwitch.View }] : []),
     ...(sessionSettings ? [sessionSettings] : []),
     ...(params.has("settings-keyboard") ? [{
