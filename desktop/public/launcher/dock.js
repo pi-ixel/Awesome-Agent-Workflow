@@ -1,5 +1,28 @@
 /* global document, window */
 
+// 自动布局随停靠边切换。手动选定后，设置预览和实际小窗始终使用同一组行列数。
+function dockGrid({ side, columns, rows }) {
+  if (columns && rows) return { columns, rows };
+  return side === "top" || side === "bottom"
+    ? { columns: 4, rows: 3 }
+    : { columns: 3, rows: 4 };
+}
+
+// 宽高均为扣除顶栏和边距后可用于工具的空间。
+function fitDockGrid(grid, count, width, height, showNames) {
+  const columns = Math.max(
+    1,
+    Math.min(grid.columns, count, Math.floor(width / 62)),
+  );
+  const needed = Math.ceil(count / columns);
+  const minRow = showNames ? 76 : 62;
+  const rows = Math.max(
+    1,
+    Math.min(grid.rows, needed, Math.floor(height / minRow)),
+  );
+  return { columns, rows, minRow };
+}
+
 function createDock({
   root,
   items,
@@ -101,29 +124,28 @@ function createDock({
     return tile;
   }
 
-  // 工具少时留出更宽松的行距。滚动时行高固定，拖动命中与布局使用同一尺寸。
+  let grid = dockGrid({});
+  let visibleColumns = 1;
+
+  // 工作区过小时才压缩列数。滚动、拖动命中与键盘导航共享实际列数。
   function sizeRows() {
     const height = list.clientHeight;
-    if (!height) return;
-    // 与网格最小列宽一致，320px 高的侧栏减去标题和内边距后可完整放下四行。
-    const minRow = root.dataset.showNames === "true" ? 76 : 62;
-    const capacity = Math.max(1, Math.floor(height / minRow));
-    const needed = Math.max(1, Math.ceil(list.childElementCount / columns()));
-    const rows = Math.min(capacity, needed);
-    const row = Math.max(
-      minRow,
-      Math.min(needed < capacity ? 124 : height, height / rows),
+    if (!height || !list.clientWidth) return;
+    const { columns, rows, minRow } = fitDockGrid(
+      grid,
+      list.childElementCount,
+      list.clientWidth,
+      height,
+      root.dataset.showNames === "true",
     );
-    root.style.setProperty("--dock-row", `${row}px`);
+    visibleColumns = columns;
+    root.style.setProperty("--dock-columns", String(columns));
+    // 窗口切换尺寸期间，少量图标的点击区不随旧窗口无限拉高。
+    const row = Math.max(minRow, Math.min(124, height / rows));
+    root.style.setProperty("--dock-row", row + "px");
     root.toggleAttribute("data-roomy", row >= 96);
   }
   if (window.ResizeObserver) new window.ResizeObserver(sizeRows).observe(list);
-
-  function columns() {
-    // auto-fit 会把未用的列折叠为 0px，拖动和键盘导航只计算实际占位的列。
-    const tracks = window.getComputedStyle(list).gridTemplateColumns.split(" ");
-    return Math.max(1, tracks.filter((track) => track !== "0px").length);
-  }
 
   function animateFrom(tile, before) {
     const after = tile.getBoundingClientRect();
@@ -141,7 +163,7 @@ function createDock({
     if (from === to || list.children[to] === tile) return;
     const frames = [];
     if (!motion?.matches && tile.animate) {
-      const count = columns();
+      const count = visibleColumns;
       const height = parseFloat(window.getComputedStyle(list).gridAutoRows);
       const start = Math.max(
         Math.min(from, to),
@@ -234,7 +256,7 @@ function createDock({
     const tile = event.target.closest(".dock-tile");
     if (!tile || event.altKey || event.metaKey || drag) return;
     const from = [...list.children].indexOf(tile);
-    const count = columns();
+    const count = visibleColumns;
     const last = list.childElementCount - 1;
     const to = {
       Home: 0,
@@ -306,7 +328,7 @@ function createDock({
     }
 
     // 用布局格坐标命中，邻居正在播放的动画不影响落点。
-    const count = columns();
+    const count = visibleColumns;
     const column = Math.min(
       count - 1,
       Math.max(
@@ -505,10 +527,10 @@ function createDock({
   }
 
   return {
-    setStyle({ theme, opacity, showNames }) {
+    setStyle({ theme, opacity, showNames, side, columns, rows }) {
+      grid = dockGrid({ side, columns, rows });
       root.dataset.dockTheme = theme;
       root.dataset.showNames = String(showNames === true);
-      if (renderedSignature) sizeRows();
       const clamped = Math.min(100, Math.max(20, Math.round(opacity)));
       const tileAlpha = Math.min(100, Math.round(52 + clamped * 0.48));
       root.style.setProperty("--dock-alpha", `${clamped}%`);
@@ -527,7 +549,10 @@ function createDock({
           pinned,
         ]),
       );
-      if (signature === renderedSignature) return;
+      if (signature === renderedSignature) {
+        sizeRows();
+        return;
+      }
       finishDrag();
       showHint(null);
       renderedSignature = signature;
@@ -596,4 +621,8 @@ function createDock({
   };
 }
 
-window.launcherDock = { create: createDock };
+window.launcherDock = {
+  create: createDock,
+  grid: dockGrid,
+  fitGrid: fitDockGrid,
+};

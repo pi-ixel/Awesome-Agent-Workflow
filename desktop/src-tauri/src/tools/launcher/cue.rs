@@ -6,14 +6,9 @@ use tauri::{PhysicalPosition, PhysicalSize};
 const THICKNESS: f64 = 5.0;
 const GRIP: f64 = 24.0;
 
-pub(super) fn parse_color(value: &str) -> Option<(u32, u32, u32)> {
-    let hex = value.strip_prefix('#')?;
-    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let rgb = u32::from_str_radix(hex, 16).ok()?;
-    Some((rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff))
-}
+// 与工具箱深浅两套面板底色一致。
+const DARK_PANEL: (u8, u8, u8) = (0x21, 0x23, 0x2b);
+const LIGHT_PANEL: (u8, u8, u8) = (0xf7, 0xf8, 0xfc);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CueSpec {
@@ -22,7 +17,6 @@ pub(super) struct CueSpec {
     pub side: Side,
     grip: u32,
     dark: bool,
-    color: Option<(u32, u32, u32)>,
     opacity: u8,
     is_pressed: bool,
 }
@@ -107,7 +101,6 @@ pub(super) fn spec_for(
         side,
         grip: ((GRIP * scale).round() as u32).min(length / 3),
         dark,
-        color: preference.cue_color.as_deref().and_then(parse_color),
         opacity: preference.opacity,
         is_pressed: false,
     }
@@ -122,20 +115,35 @@ impl CueSpec {
         let across = self.side.along(y, x) as f32 + 0.5 - radius;
         let along = (self.side.along(x, y) as f32 + 0.5 - half).abs();
         let tip = (along - half + radius).max(0.0);
-        let coverage = (radius + 0.5 - across.hypot(tip)).clamp(0.0, 1.0);
-        let alpha = coverage
-            * if self.is_pressed {
-                222.0
-            } else {
-                128.0 + f32::from(self.opacity) * 0.48
-            };
-        let alpha = alpha.round() as u32;
-        let (r, g, b) = self.color.unwrap_or(match (self.is_pressed, self.dark) {
-            (true, _) => (58, 165, 137),
-            (false, true) => (112, 155, 147),
-            (false, false) => (77, 129, 119),
-        });
-        (alpha << 24) | ((r * alpha / 255) << 16) | ((g * alpha / 255) << 8) | (b * alpha / 255)
+        let depth = radius + 0.5 - across.hypot(tip);
+        if depth <= 0.0 {
+            return 0;
+        }
+
+        // 5 DIP 中间 3 DIP 跟随小窗，外圈反色描边让同色桌面也能辨认手柄。
+        // 内外两层共用圆角距离，按覆盖率分配像素，避免非整数缩放时叠色。
+        let inset = 2.0 * radius / THICKNESS as f32;
+        let inner = (depth - inset).clamp(0.0, 1.0);
+        let rim = depth.min(1.0) - inner;
+        let (fill_color, rim_color) = if self.dark {
+            (DARK_PANEL, LIGHT_PANEL)
+        } else {
+            (LIGHT_PANEL, DARK_PANEL)
+        };
+        let (fill_alpha, rim_alpha) = if self.is_pressed {
+            (200.0, 97.0)
+        } else {
+            (90.0 + f32::from(self.opacity) * 0.5, 62.0)
+        };
+        let fill = inner * fill_alpha;
+        let stroke = rim * rim_alpha;
+        let alpha = (fill + stroke).round().max(1.0) as u32;
+        let channel =
+            |a: u8, b: u8| ((f32::from(a) * fill + f32::from(b) * stroke) / 255.0).round() as u32;
+        (alpha << 24)
+            | (channel(fill_color.0, rim_color.0) << 16)
+            | (channel(fill_color.1, rim_color.1) << 8)
+            | channel(fill_color.2, rim_color.2)
     }
 }
 
@@ -199,7 +207,7 @@ mod win32 {
     impl Input {
         pub(in super::super) fn is_hit(&self, (x, y): (i32, i32)) -> bool {
             let raw = self.hwnd.load(Ordering::Acquire);
-            // 只响应已经显示且位于指针下的绿条，避免隔着其他置顶窗口唤出。
+            // 只响应已经显示且位于指针下的感应条，避免隔着其他置顶窗口唤出。
             raw != 0 && unsafe { WindowFromPoint(POINT { x, y }).0 as isize == raw }
         }
 
@@ -505,6 +513,7 @@ mod tests {
             &Preference {
                 side: Side::Top,
                 position: 99.0,
+                length: 320.0,
                 ..Preference::default()
             },
             true,
@@ -546,7 +555,14 @@ mod tests {
                     true,
                 );
                 let thickness = (THICKNESS * scale).round() as usize;
+                let edge_point = match side {
+                    Side::Left => (-1200, 310),
+                    Side::Right => (-1, 310),
+                    Side::Top => (-600, -90),
+                    Side::Bottom => (-600, 709),
+                };
                 for cue in [idle, idle.with_pressed(true)] {
+                    assert_eq!(cue.part(edge_point), Some(Part::Move));
                     assert_eq!(cue.length(), (351.0 * scale).round() as i32);
                     let pixels = render_pixels(cue);
                     let mut visible_along = vec![false; cue.length() as usize];
@@ -580,6 +596,7 @@ mod tests {
             1.0,
             &Preference {
                 side: Side::Top,
+                length: 320.0,
                 ..Preference::default()
             },
             true,
@@ -593,34 +610,38 @@ mod tests {
     }
 
     #[test]
-    fn custom_color_applies_to_all_grips_without_changing_alpha_or_hits() {
-        for is_dark in [false, true] {
-            let cue = |cue_color| {
-                spec_for(
+    fn rim_and_core_stay_distinct_over_light_and_dark_desktops() {
+        // 原生图层使用预乘 Alpha。用合成后的亮度检查低透明度下的实际轮廓。
+        let brightness = |pixel: u32, background: u32| {
+            let red = (pixel >> 16) & 255;
+            let green = (pixel >> 8) & 255;
+            let blue = pixel & 255;
+            (red + green + blue) / 3 + background * (255 - (pixel >> 24)) / 255
+        };
+        for dark in [false, true] {
+            for opacity in [20, 88, 100] {
+                let cue = spec_for(
                     PhysicalPosition::new(0, 0),
                     PhysicalSize::new(320, 800),
                     1.0,
                     &Preference {
                         side: Side::Top,
-                        cue_color,
+                        opacity,
                         ..Preference::default()
                     },
-                    is_dark,
-                )
-            };
-            let auto = cue(None);
-            let custom = cue(Some("#ff0080".into()));
-            for is_pressed in [false, true] {
-                let base = auto.with_pressed(is_pressed);
-                let tinted = custom.with_pressed(is_pressed);
-                for y in 0..base.size.height {
-                    for x in 0..base.size.width {
-                        let alpha = base.pixel(x, y) >> 24;
-                        let expected = (alpha << 24) | (alpha << 16) | (128 * alpha / 255);
-                        assert_eq!(tinted.pixel(x, y), expected);
-                        let pos = (x as i32, y as i32);
-                        assert_eq!(tinted.part(pos), base.part(pos));
-                    }
+                    dark,
+                );
+                let mid = cue.size.width / 2;
+                let rim = cue.pixel(mid, 0);
+                let core = cue.pixel(mid, 2);
+                assert_eq!(rim, cue.pixel(mid, 4));
+                assert_eq!(core, cue.pixel(mid, 1));
+                assert_eq!(core, cue.pixel(mid, 3));
+                for background in [18, 249] {
+                    let outer = brightness(rim, background);
+                    let inner = brightness(core, background);
+                    assert_eq!(outer > inner, dark);
+                    assert!(outer.abs_diff(inner) >= 36);
                 }
             }
         }

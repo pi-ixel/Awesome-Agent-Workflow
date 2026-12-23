@@ -18,10 +18,15 @@ const surfaces = {
   edge: { focusSearch: false },
 };
 let surface = surfaces.center;
-let dockSide = "right";
 let mainTheme = "dark";
 let edgeMode = false;
 let committedEdge = normalizeEdge({});
+let draftEdge = { ...committedEdge };
+let edgeArea = {
+  width: window.screen.availWidth || 1536,
+  height: window.screen.availHeight || 816,
+};
+let pendingGeometry = {};
 let pendingSaveEdge = null;
 let edgeSaveInFlight = null;
 let rangeTimer;
@@ -176,23 +181,23 @@ function visibleRows(columns, pinnedCount) {
   const reserved = labelHeight * 2 + pinnedRows * rowHeight + 16;
   return Math.max(1, Math.min(3, Math.floor((height - reserved) / rowHeight)));
 }
-function normalizeCueColor(value) {
-  const match =
-    typeof value === "string" && /^#?([\da-f]{6})$/i.exec(value.trim());
-  return match ? "#" + match[1].toLowerCase() : "";
+function gridSize(value) {
+  return Math.min(8, Math.max(1, Math.round(value)));
 }
 
 function normalizeEdge(edge) {
   const opacity = Number(edge.opacity ?? 88);
-  const cueColor = normalizeCueColor(edge.cueColor);
+  const hasGrid = Number.isInteger(edge.columns) && Number.isInteger(edge.rows);
   return {
     enabled: edge.enabled === true,
     side: edge.side ?? "right",
     monitor: edge.monitor,
     position: edge.position ?? 50,
-    length: edge.length ?? 320,
+    length: Math.max(64, edge.length ?? 160),
     showNames: edge.showNames === true,
-    ...(cueColor ? { cueColor } : {}),
+    ...(hasGrid
+      ? { columns: gridSize(edge.columns), rows: gridSize(edge.rows) }
+      : {}),
     opacity: Number.isFinite(opacity)
       ? Math.max(20, Math.min(100, Math.round(opacity)))
       : 88,
@@ -203,20 +208,14 @@ const surfaceForm = $("surface-form");
 const edgeOption = surfaceForm.querySelector('input[value="edge"]');
 const opacityInput = $("dock-opacity");
 const showNamesInput = $("dock-show-names");
-const colorInput = $("dock-color");
-const swatches = surfaceForm.querySelectorAll("[data-cue-color]");
-let selectedCueColor = "";
+const lengthInput = $("dock-length");
+const columnInput = $("dock-columns");
+const rowInput = $("dock-rows");
+const sideButtons = $("dock-side").querySelectorAll("button");
 const previewScreen = $("dock-preview-screen");
-
-function readDraftEdge() {
-  return {
-    ...committedEdge,
-    enabled: edgeOption.checked,
-    showNames: showNamesInput.checked,
-    cueColor: selectedCueColor || undefined,
-    opacity: opacityInput.valueAsNumber,
-  };
-}
+const previewCue = previewScreen.querySelector(".dock-preview-cue");
+const isVertical = () =>
+  draftEdge.side === "left" || draftEdge.side === "right";
 
 // 手动排过的工具保持原位，新装工具排在后面。未排序时沿用最近使用顺序。
 function dockEntries() {
@@ -228,16 +227,27 @@ function dockEntries() {
   });
 }
 
+let previewEntries;
 function renderPreviewIcons() {
   const bar = $("dock-preview-bar");
-  const vertical = dockSide === "left" || dockSide === "right";
-  bar.style.setProperty(
-    "--preview-columns",
-    String(Math.min(vertical ? 3 : 4, Math.max(1, entries.length))),
+  const grid = window.launcherDock.grid(draftEdge);
+  // 与宿主一致，按目标屏幕工作区扣除感应条厚度、边距和顶栏。
+  const { columns, rows } = window.launcherDock.fitGrid(
+    grid,
+    entries.length,
+    edgeArea.width - 24 - (isVertical() ? 5 : 0),
+    edgeArea.height - 70 - (isVertical() ? 0 : 5),
+    draftEdge.showNames,
   );
+  bar.style.setProperty("--preview-columns", String(columns));
+  bar.style.setProperty("--preview-rows", String(rows));
+  // 拖动感应条和滑块时只改样式，不重复排序和创建工具图标。
+  const count = Math.min(columns * rows, entries.length);
+  if (previewEntries === entries && bar.childElementCount === count) return;
+  previewEntries = entries;
   bar.replaceChildren(
     ...dockEntries()
-      .slice(0, 12)
+      .slice(0, count)
       .map((entry) => {
         const item = document.createElement("span");
         const name = document.createElement("span");
@@ -251,12 +261,8 @@ function renderPreviewIcons() {
 
 function render() {
   if (surface === surfaces.edge) {
-    dock.setStyle({
-      theme: mainTheme,
-      opacity: committedEdge.opacity,
-      showNames: committedEdge.showNames,
-    });
-    dock.render(dockEntries(), dockSide);
+    dock.setStyle({ ...committedEdge, theme: mainTheme });
+    dock.render(dockEntries(), committedEdge.side);
     return;
   }
   const term = query.value.trim().toLowerCase();
@@ -384,9 +390,8 @@ function shortcutState(result) {
     if (settingsOpen) hint("");
   }
 }
-function applySurface(kind, side) {
+function applySurface(kind) {
   const next = kind === "edge" ? "edge" : "center";
-  dockSide = side ?? "right";
   if (
     surface === surfaces[next] &&
     document.documentElement.dataset.surface === next
@@ -397,11 +402,13 @@ function applySurface(kind, side) {
   $("dock").hidden = next !== "edge";
   if (!surface.focusSearch && settingsOpen) settings(false, false);
 }
+function previewPosition(value) {
+  const half = (50 * lengthInput.valueAsNumber) / Number(lengthInput.max);
+  return Math.min(100 - half, Math.max(half, value));
+}
 function updateDockSettings() {
   const edgeSelected = !surfaceForm.hidden && edgeOption.checked;
-  opacityInput.disabled = !edgeSelected;
-  showNamesInput.disabled = !edgeSelected;
-  colorInput.disabled = !edgeSelected;
+  $("dock-location").disabled = !edgeSelected;
   $("dock-location").hidden = !edgeSelected;
   $("test-edge-now").hidden = !edgeSelected;
   $("keyboard-settings").hidden = edgeSelected;
@@ -409,44 +416,47 @@ function updateDockSettings() {
   $("dock-opacity-value").textContent = percent;
   opacityInput.setAttribute("aria-valuetext", percent);
   previewScreen.style.setProperty("--dock-alpha", percent);
-  previewScreen.dataset.side = dockSide;
+  previewScreen.dataset.side = draftEdge.side;
   previewScreen.dataset.showNames = String(showNamesInput.checked);
-}
-
-function previewCueColor(color) {
-  previewScreen.style.setProperty("--cue-color", color);
-  for (const swatch of swatches)
-    swatch.setAttribute(
+  for (const button of sideButtons) {
+    button.setAttribute(
       "aria-pressed",
-      String(swatch.dataset.cueColor === color),
+      String(button.dataset.side === draftEdge.side),
     );
-}
-
-function setCueColor(color) {
-  selectedCueColor = color;
-  colorInput.value = color;
-  colorInput.removeAttribute("aria-invalid");
-  previewCueColor(color);
+  }
+  const axis = isVertical() ? edgeArea.height : edgeArea.width;
+  lengthInput.max = String(Math.max(64, Math.round(axis)));
+  lengthInput.value = String(Math.round(draftEdge.length));
+  const length = lengthInput.value + " px";
+  $("dock-length-value").textContent = length;
+  lengthInput.setAttribute("aria-valuetext", length);
+  const span = (100 * lengthInput.valueAsNumber) / Number(lengthInput.max);
+  previewScreen.style.setProperty("--preview-span", span + "%");
+  previewScreen.style.setProperty(
+    "--preview-position",
+    previewPosition(draftEdge.position) + "%",
+  );
+  const grid = window.launcherDock.grid(draftEdge);
+  columnInput.value = String(grid.columns);
+  rowInput.value = String(grid.rows);
+  $("dock-grid-reset").setAttribute("aria-pressed", String(!draftEdge.columns));
+  for (const input of [columnInput, rowInput]) {
+    input.previousElementSibling.disabled = input.value === input.min;
+    input.parentElement.lastElementChild.disabled = input.value === input.max;
+  }
+  if (settingsOpen && edgeSelected) renderPreviewIcons();
 }
 
 function applyEdgePreference(preference) {
+  draftEdge = { ...preference };
   surfaceForm.querySelector(
     preference.enabled ? 'input[value="edge"]' : 'input[value="keyboard"]',
   ).checked = true;
-  dockSide = preference.side;
   opacityInput.value = String(preference.opacity);
   showNamesInput.checked = preference.showNames;
-  // 其他设置的保存回包可能在用户输入色值的中途到达。
-  if (
-    document.activeElement === colorInput &&
-    colorInput.value !== selectedCueColor
-  ) {
-    selectedCueColor = preference.cueColor ?? "";
-  } else {
-    setCueColor(preference.cueColor ?? "");
-  }
   updateDockSettings();
 }
+
 function surfaceStatus(text, tone = "muted") {
   const node = $("surface-status");
   node.hidden = !text;
@@ -457,7 +467,6 @@ function flushEdgeSave() {
   if (rangeTimer !== undefined) {
     window.clearTimeout(rangeTimer);
     rangeTimer = undefined;
-    pendingSaveEdge = readDraftEdge();
   }
   if (edgeSaveInFlight) return edgeSaveInFlight;
   if (!pendingSaveEdge) return Promise.resolve(true);
@@ -469,10 +478,15 @@ async function saveEdgeDrafts() {
     while (pendingSaveEdge && rangeTimer === undefined) {
       const payload = pendingSaveEdge;
       pendingSaveEdge = null;
+      const geometry = pendingGeometry;
+      pendingGeometry = {};
       try {
-        const result = await window.launcher.configureEdge(payload);
-        const saved = result?.edge ?? payload;
-        committedEdge = normalizeEdge({ ...payload, ...saved });
+        // 原生贴边条可以独立拖动，单纯修改网格或外观时不回写预览中的旧位置。
+        const result = Object.keys(geometry).length
+          ? await window.launcher.configureEdge(payload, geometry)
+          : await window.launcher.configureEdge(payload);
+        if (result?.edgeArea) edgeArea = result.edgeArea;
+        committedEdge = normalizeEdge(result?.edge ?? payload);
         // 仅当用户在等待 IPC 期间没有继续操作更新的选项时，才落地确认态，避免旧回包倒覆盖新选择。
         if (!pendingSaveEdge && rangeTimer === undefined) {
           edgeMode = committedEdge.enabled;
@@ -482,7 +496,10 @@ async function saveEdgeDrafts() {
           surfaceStatus("已自动保存", "ok");
         }
       } catch (error) {
-        if (pendingSaveEdge) continue;
+        if (pendingSaveEdge) {
+          pendingGeometry = { ...geometry, ...pendingGeometry };
+          continue;
+        }
         edgeMode = committedEdge.enabled;
         $("shortcut").hidden = edgeMode;
         applyEdgePreference(committedEdge);
@@ -496,11 +513,13 @@ async function saveEdgeDrafts() {
   }
 }
 function scheduleEdgeSave(debounceMs = 0) {
-  const draft = readDraftEdge();
-  edgeMode = draft.enabled;
+  draftEdge.enabled = edgeOption.checked;
+  draftEdge.showNames = showNamesInput.checked;
+  draftEdge.opacity = opacityInput.valueAsNumber;
+  edgeMode = draftEdge.enabled;
   $("shortcut").hidden = edgeMode;
   updateDockSettings();
-  pendingSaveEdge = draft;
+  pendingSaveEdge = { ...draftEdge };
   window.clearTimeout(rangeTimer);
   rangeTimer = undefined;
   if (debounceMs > 0) {
@@ -515,42 +534,100 @@ function scheduleEdgeSave(debounceMs = 0) {
   return flushEdgeSave();
 }
 
-// 启动器失焦会收起，直接在面板里挑选颜色，避免弹出系统取色窗口。
-function chooseCueColor(color) {
-  const changed = color !== selectedCueColor;
-  setCueColor(color);
-  if (changed) void scheduleEdgeSave();
+function editGeometry(change, delay = 0) {
+  Object.assign(draftEdge, change);
+  Object.assign(pendingGeometry, change);
+  void scheduleEdgeSave(delay);
 }
-for (const swatch of swatches) {
-  const color = swatch.dataset.cueColor;
-  if (color) swatch.style.setProperty("--swatch", color);
-  swatch.addEventListener("click", () => chooseCueColor(color));
+for (const button of sideButtons) {
+  button.addEventListener("click", () => {
+    if (draftEdge.side !== button.dataset.side)
+      editGeometry({ side: button.dataset.side });
+  });
 }
-colorInput.addEventListener("input", () => {
-  const color = normalizeCueColor(colorInput.value);
-  const invalid = !color && Boolean(colorInput.value.trim());
-  colorInput.setAttribute("aria-invalid", String(invalid));
-  previewCueColor(invalid ? selectedCueColor : color);
-});
-function commitCueColor() {
-  const value = colorInput.value.trim();
-  chooseCueColor(value ? normalizeCueColor(value) || selectedCueColor : "");
-}
-colorInput.addEventListener("blur", commitCueColor);
-colorInput.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") {
-    event.stopPropagation();
-    setCueColor(selectedCueColor);
-    colorInput.blur();
-  } else if (event.key === "Enter") {
-    event.preventDefault();
-    colorInput.blur();
+
+function setGridDimension(input, value, delay = 0) {
+  const field = input === columnInput ? "columns" : "rows";
+  const grid = window.launcherDock.grid(draftEdge);
+  if (!Number.isFinite(value)) {
+    input.value = String(grid[field]);
+    return;
   }
+  const size = gridSize(value);
+  if (draftEdge[field] === size) {
+    input.value = String(size);
+    if (!delay) void flushEdgeSave();
+    return;
+  }
+  Object.assign(draftEdge, grid, { [field]: size });
+  void scheduleEdgeSave(delay);
+}
+// 在失焦之前就把有效输入并入草稿，避免上一次保存的回包覆盖新数字。
+for (const input of [columnInput, rowInput]) {
+  input.addEventListener("input", () => {
+    if (input.validity.valid && input.value !== "")
+      setGridDimension(input, input.valueAsNumber, 120);
+  });
+}
+for (const button of surfaceForm.querySelectorAll("[data-step]")) {
+  button.addEventListener("click", () => {
+    const input = button.parentElement.querySelector("input");
+    setGridDimension(input, input.valueAsNumber + Number(button.dataset.step));
+  });
+}
+$("dock-grid-reset").addEventListener("click", () => {
+  delete draftEdge.columns;
+  delete draftEdge.rows;
+  void scheduleEdgeSave();
 });
+
+function movePreview(event) {
+  const box = previewScreen.getBoundingClientRect();
+  const fraction = isVertical()
+    ? (event.clientY - box.top) / box.height
+    : (event.clientX - box.left) / box.width;
+  const position = previewPosition(Math.round(fraction * 1000) / 10);
+  if (position !== draftEdge.position) editGeometry({ position }, 120);
+}
+previewScreen.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || !event.isPrimary) return;
+  previewScreen.setPointerCapture(event.pointerId);
+  movePreview(event);
+});
+previewScreen.addEventListener("pointermove", (event) => {
+  if (previewScreen.hasPointerCapture(event.pointerId)) movePreview(event);
+});
+previewScreen.addEventListener(
+  "lostpointercapture",
+  () => void flushEdgeSave(),
+);
+previewCue.addEventListener("keydown", (event) => {
+  const step = isVertical()
+    ? { ArrowUp: -1, ArrowDown: 1 }
+    : { ArrowLeft: -1, ArrowRight: 1 };
+  if (!step[event.key]) return;
+  event.preventDefault();
+  const current = previewPosition(draftEdge.position);
+  const position = previewPosition(current + step[event.key]);
+  if (position !== current) editGeometry({ position }, 120);
+});
+
 surfaceForm.addEventListener("change", (event) => {
-  if (event.target === colorInput) commitCueColor();
+  const input = event.target;
+  if (input === columnInput || input === rowInput)
+    setGridDimension(input, input.valueAsNumber);
+  else if (input === lengthInput && draftEdge.length !== input.valueAsNumber)
+    editGeometry({ length: input.valueAsNumber });
+  else if (
+    input === lengthInput ||
+    (input === opacityInput && draftEdge.opacity === input.valueAsNumber)
+  )
+    void flushEdgeSave();
   else void scheduleEdgeSave();
 });
+lengthInput.addEventListener("input", () =>
+  editGeometry({ length: lengthInput.valueAsNumber }, 120),
+);
 opacityInput.addEventListener("input", () => void scheduleEdgeSave(120));
 surfaceForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -568,7 +645,9 @@ function applyEntriesResult(result, reset = true) {
     mainTheme = result.theme;
     document.documentElement.dataset.theme = result.theme;
   }
-  applySurface(result.surface, result.edge?.side);
+  applySurface(result.surface);
+  entries = result.entries;
+  if (result.edgeArea) edgeArea = result.edgeArea;
   surfaceForm.hidden = !result.edgeSupported;
   const editingEdge =
     edgeSaveInFlight || pendingSaveEdge !== null || rangeTimer !== undefined;
@@ -579,7 +658,6 @@ function applyEntriesResult(result, reset = true) {
   } else {
     updateDockSettings();
   }
-  entries = result.entries;
   shortcutState(result);
   if (reset) {
     query.value = "";
@@ -598,7 +676,6 @@ function applyEntriesResult(result, reset = true) {
     settings(false, false);
   }
   render();
-  if (settingsOpen) renderPreviewIcons();
   if (reset && surface === surfaces.edge && !result.parked) dock.enter();
   if (
     reset &&
@@ -639,7 +716,6 @@ function settings(visible, restoreFocus = true) {
   if (visible) {
     if (!acceleratorDirty) $("accelerator").value = savedShortcut;
     hint("");
-    renderPreviewIcons();
     updateDockSettings();
     $("settings-close").focus();
   } else {
@@ -815,6 +891,6 @@ window.launcher.onShortcutPressed?.((value) => {
   hint("");
 });
 if (document.documentElement.dataset.surface === "edge") {
-  applySurface("edge", dockSide);
+  applySurface("edge");
 }
 void refresh();

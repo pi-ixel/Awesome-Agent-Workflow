@@ -1,6 +1,6 @@
 //! 贴边条每次命中都要核对账号、工具和排序。只复用同一份输入产生的展示数据。
 
-use super::ToolStore;
+use super::{EdgePreference, ToolStore};
 use serde_json::Value;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -39,7 +39,7 @@ impl Source {
 
 pub(super) struct Snapshot {
     pub count: usize,
-    pub show_names: bool,
+    pub edge: EdgePreference,
     pub script: String,
 }
 
@@ -60,7 +60,8 @@ impl Cache {
             let payload = build()?;
             let snapshot = Snapshot {
                 count: payload["entries"].as_array().map_or(0, Vec::len),
-                show_names: payload["edge"]["showNames"].as_bool().unwrap_or(false),
+                // 与页面使用同一份行列和名称设置，避免唤出时重复读盘。
+                edge: serde_json::from_value(payload["edge"].clone()).unwrap_or_default(),
                 script: format!("window.__launcherRefresh?.({payload})"),
             };
             // 构建期间如果发生切换账号、迁移或写入，下次必须重新读取。
@@ -83,10 +84,12 @@ mod tests {
         fs::create_dir(&config).unwrap();
         let store = ToolStore::new(home.path());
         let mut cache = Cache::default();
-        let build = || Ok(json!({"entries":[{},{}], "edge":{"showNames":true}}));
+        let build =
+            || Ok(json!({"entries":[{},{}], "edge":{"showNames":true, "columns":2, "rows":3}}));
         let first = cache.get(&store, build).unwrap();
         assert_eq!(first.count, 2);
-        assert!(first.show_names);
+        assert!(first.edge.show_names);
+        assert_eq!(first.edge.columns.zip(first.edge.rows), Some((2, 3)));
         cache
             .get(&store, || panic!("未变化的目录无需重新构建"))
             .unwrap();
@@ -116,6 +119,6 @@ mod tests {
             .get(&other_store, || Ok(json!({"entries":[]})))
             .unwrap();
         assert_eq!(empty.count, 0);
-        assert!(!empty.show_names);
+        assert_eq!(empty.edge, EdgePreference::default());
     }
 }

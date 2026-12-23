@@ -1,14 +1,26 @@
 import { expect, test, type Page } from "@playwright/test";
 
 type Side = "left" | "right" | "top" | "bottom";
+type Grid = { columns: number; rows: number };
+type EdgeGeometry = { side: Side; length: number; position: number };
 
-function edgeViewport(side: Side, count: number, showNames: boolean) {
-  if (count <= 3) {
-    return { width: count === 2 ? 200 : 246, height: showNames ? 150 : 136 };
-  }
-  return side === "top" || side === "bottom"
-    ? { width: 320, height: showNames ? 308 : 268 }
-    : { width: 246, height: 320 };
+// 模拟宿主按实际工具数分配视口。感应区长度不参与小窗尺寸计算。
+function edgeViewport(
+  side: Side,
+  count: number,
+  showNames: boolean,
+  grid?: Grid,
+) {
+  const horizontal = side === "top" || side === "bottom";
+  const columns = Math.min(count, grid?.columns ?? (horizontal ? 4 : 3));
+  const rows = Math.min(
+    Math.ceil(count / columns),
+    grid?.rows ?? (horizontal ? 3 : 4),
+  );
+  return {
+    width: Math.max(200, 24 + 74 * columns),
+    height: 70 + rows * (showNames ? 80 : 66),
+  };
 }
 
 async function openLauncher(
@@ -18,14 +30,15 @@ async function openLauncher(
   extra = 0,
   theme: "dark" | "warm" = "dark",
   showNames = false,
+  grid?: Grid,
 ) {
   await page.setViewportSize(
     surface === "center"
       ? { width: 800, height: 416 }
-      : edgeViewport(side, extra + 2, showNames),
+      : edgeViewport(side, extra + 2, showNames, grid),
   );
   await page.addInitScript(
-    ({ initialSurface, initialSide, extraEntries, theme, showNames }) => {
+    ({ initialSurface, initialSide, extraEntries, theme, showNames, grid }) => {
       let edge = {
         enabled: initialSurface === "edge",
         side: initialSide,
@@ -33,6 +46,7 @@ async function openLauncher(
         length: 320,
         opacity: 88,
         showNames,
+        ...grid,
       };
       let order: string[] = [];
       let pinnedCount = 2;
@@ -44,7 +58,8 @@ async function openLauncher(
               id?: string;
               ids?: string[];
               pinnedCount?: number;
-              edge?: typeof edge & { cueColor?: string };
+              edge?: typeof edge;
+              edgeGeometry?: Partial<EdgeGeometry>;
               dockDrag?: boolean;
               openSettings?: boolean;
               edgeExit?: number;
@@ -101,6 +116,7 @@ async function openLauncher(
                 signedIn: true,
                 surface: initialSurface,
                 edge,
+                edgeArea: { width: 1536, height: 816 },
                 edgeSupported: true,
                 theme,
                 shortcut: "Alt+Space",
@@ -110,8 +126,18 @@ async function openLauncher(
             if (command === "launcher_shortcut" && args?.edge) {
               if (document.documentElement.dataset.rejectEdgeSave === "true")
                 return Promise.reject(new Error("保存启动方式失败。"));
-              edge = args.edge;
-              document.documentElement.dataset.edgeSaved = JSON.stringify(edge);
+              flags.edgeSaved = JSON.stringify(args.edge);
+              if (args.edgeGeometry)
+                flags.edgeGeometry = JSON.stringify(args.edgeGeometry);
+              else delete flags.edgeGeometry;
+              // 拖动后宿主保留最新位置，设置页仅覆盖用户明确修改的感应区字段。
+              edge = {
+                ...args.edge,
+                side: edge.side,
+                position: edge.position,
+                length: edge.length,
+                ...args.edgeGeometry,
+              };
               return Promise.resolve({
                 edge,
                 shortcut: "Alt+Space",
@@ -169,6 +195,7 @@ async function openLauncher(
       extraEntries: extra,
       theme,
       showNames,
+      grid,
     },
   );
   await page.goto("/launcher/index.html");
@@ -576,7 +603,7 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
   await expect(opacity).toBeHidden();
   await page.getByRole("radio", { name: /贴边工具栏/ }).check();
   await expect(page.getByLabel("全局唤起快捷键")).toBeHidden();
-  await expect(page.getByRole("slider")).toHaveCount(1);
+  await expect(page.getByRole("slider")).toHaveCount(2);
   await expect(opacity).toBeVisible();
   await expect(opacity).toHaveValue("88");
   await expect(page.locator("#dock-preview-bar")).toBeVisible();
@@ -633,49 +660,156 @@ test("名称开关默认关闭，切换即保存并更新预览，保存失败�
   await expect(root).not.toHaveAttribute("data-hide-count");
 });
 
-test("贴边条自定色重开后保留，换色失败回滚，恢复自动清除预览色", async ({
+async function refreshEdge(
+  page: Page,
+  changes: Partial<EdgeGeometry> & { cueColor?: string },
+) {
+  await page.evaluate(async (changes) => {
+    const bridge = Reflect.get(window, "launcher") as {
+      entries(): Promise<{ edge: object }>;
+    };
+    const refresh = Reflect.get(window, "__launcherRefresh") as (
+      data: object,
+    ) => void;
+    const payload = await bridge.entries();
+    refresh({ ...payload, edge: { ...payload.edge, ...changes } });
+  }, changes);
+}
+
+test("忽略旧颜色，调整感应长度只改变预览条，换边时感应方向和范围同步更新", async ({
   page,
 }) => {
-  await openLauncher(page, "center");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openLauncher(page, "center", "right", 14);
+  await refreshEdge(page, { cueColor: "#abc123" });
+  await page.getByRole("button", { name: "启动器设置" }).click();
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  const root = page.locator("html");
+  const length = page.locator("#dock-length");
+  const cue = page.locator("#dock-preview-screen .dock-preview-cue");
+  const bar = page.locator("#dock-preview-bar");
+  const preview = () =>
+    bar.locator(".item-mark").evaluateAll((icons) =>
+      icons.map((icon) => {
+        const { x, y, width, height } = icon.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+  await expect(page.locator("#dock-color, [data-cue-color]")).toHaveCount(0);
+  await expect(root).toHaveAttribute("data-edge-saved", /"enabled":true/);
+  await expect(root).not.toHaveAttribute("data-edge-saved", /cueColor/);
+  await expect(root).not.toHaveAttribute("data-edge-geometry");
+  await expect(length).toHaveAttribute("min", "64");
+  await expect(length).toHaveAttribute("max", "816");
+  await expect(length).toHaveValue("320");
+  await length.fill("128");
+  await expect(root).toHaveAttribute("data-edge-geometry", '{"length":128}');
+  await expect(cue).toBeVisible();
+  const short = (await cue.boundingBox())!;
+  expect(short.height).toBeGreaterThan(short.width);
+  const icons = await preview();
+  expect(icons.length).toBeGreaterThan(0);
+  await length.fill("640");
+  await expect(root).toHaveAttribute("data-edge-geometry", '{"length":640}');
+  await expect
+    .poll(async () => (await cue.boundingBox())!.height)
+    .toBeGreaterThan(short.height);
+  expect(await preview()).toEqual(icons);
+
+  await page.locator('#dock-side button[data-side="top"]').click();
+  await expect(root).toHaveAttribute("data-edge-geometry", /"side":"top"/);
+  await expect(length).toHaveAttribute("max", "1536");
+  await expect(length).toHaveValue("640");
+  const top = (await cue.boundingBox())!;
+  expect(top.width).toBeGreaterThan(top.height);
+  await expect(page.locator("#dock-columns")).toHaveValue("4");
+  await expect(page.locator("#dock-rows")).toHaveValue("3");
+  await expect(root).not.toHaveAttribute("data-hide-count");
+});
+
+test("预览区沿当前边拖动，方向键每次微调 1%，只保存感应位置", async ({
+  page,
+}) => {
+  await openLauncher(page, "center", "right", 6);
+  await page.getByRole("button", { name: "启动器设置" }).click();
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  const root = page.locator("html");
+  const screen = page.locator("#dock-preview-screen");
+  const cue = screen.locator(".dock-preview-cue");
+  const geometry = () =>
+    root.evaluate(
+      (html) =>
+        JSON.parse(html.dataset.edgeGeometry ?? "{}") as Partial<EdgeGeometry>,
+    );
+  for (const [side, x, y, key, target] of [
+    ["right", 0.6, 0.35, "ArrowDown", 35],
+    ["top", 0.65, 0.4, "ArrowRight", 65],
+  ] as const) {
+    if (side === "top") {
+      await page.locator('#dock-side button[data-side="top"]').click();
+      await expect(root).toHaveAttribute("data-edge-geometry", /"side":"top"/);
+    }
+    await screen.scrollIntoViewIfNeeded();
+    const rect = (await screen.boundingBox())!;
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + x * rect.width, rect.y + y * rect.height, {
+      steps: 5,
+    });
+    await page.mouse.up();
+    await expect.poll(geometry).toEqual({ position: expect.any(Number) });
+    const position = (await geometry()).position!;
+    expect(Math.abs(position - target)).toBeLessThanOrEqual(1);
+    await cue.press(key);
+    await expect
+      .poll(geometry)
+      .toEqual({ position: expect.closeTo(position + 1) });
+    await expect(page.locator("#dock-length")).toHaveValue("320");
+  }
+});
+
+test("保存自选行列，换边保持设置，恢复自动后跟随边缘方向排版", async ({
+  page,
+}) => {
+  await openLauncher(page, "center", "right", 14);
   const root = page.locator("html");
   const settings = page.getByRole("button", { name: "启动器设置" });
-  const color = page.getByRole("textbox", { name: "自定义贴边条颜色" });
-  const preview = () =>
-    page
-      .locator("#dock-preview-screen")
-      .evaluate((screen) =>
-        screen.style.getPropertyValue("--cue-color").toLowerCase(),
-      );
   await settings.click();
   await page.getByRole("radio", { name: /贴边工具栏/ }).check();
-  await expect.poll(preview).toBe("");
-  await color.fill("ABC123");
-  await expect.poll(preview).toBe("#abc123");
-  await expect(root).not.toHaveAttribute("data-edge-saved", /"cueColor"/);
-  await color.press("Tab");
-  await expect(root).toHaveAttribute("data-edge-saved", /"cueColor":"#abc123"/);
+  const columns = page.locator("#dock-columns");
+  const rows = page.locator("#dock-rows");
+  await expect(columns).toHaveValue("3");
+  await expect(rows).toHaveValue("4");
+  for (const input of [columns, rows]) {
+    await expect(input).toHaveAttribute("min", "1");
+    await expect(input).toHaveAttribute("max", "8");
+    await input.fill("2");
+    await input.press("Tab");
+  }
+  await expect(root).toHaveAttribute("data-edge-saved", /"columns":2/);
+  await expect(root).toHaveAttribute("data-edge-saved", /"rows":2/);
+  await expect(root).not.toHaveAttribute("data-edge-geometry");
+  await expect(page.locator("#dock-preview-bar .item-mark")).toHaveCount(4);
+  await page.locator('#dock-side button[data-side="top"]').click();
+  await expect(root).toHaveAttribute("data-edge-geometry", /"side":"top"/);
+  await expect(columns).toHaveValue("2");
+  await expect(rows).toHaveValue("2");
 
   await page.getByRole("button", { name: "返回" }).click();
-  const loads = Number(await root.getAttribute("data-loads"));
-  await page.evaluate(() => {
-    (Reflect.get(window, "__launcherRefresh") as () => void)();
-  });
-  await expect(root).toHaveAttribute("data-loads", String(loads + 1));
+  await refreshEdge(page, {});
   await settings.click();
-  await expect(color).toHaveValue(/^#?abc123$/i);
-  await expect.poll(preview).toBe("#abc123");
-
-  await root.evaluate((html) => (html.dataset.rejectEdgeSave = "true"));
-  await page.locator('button[data-cue-color="#3784ea"]').click();
-  await expect(page.locator("#surface-status")).toContainText(
-    "保存启动方式失败",
-  );
-  await expect(color).toHaveValue(/^#?abc123$/i);
-  await expect.poll(preview).toBe("#abc123");
-  await root.evaluate((html) => delete html.dataset.rejectEdgeSave);
-  await page.locator('button[data-cue-color=""]').click();
-  await expect(root).not.toHaveAttribute("data-edge-saved", /"cueColor"/);
-  await expect.poll(preview).toBe("");
+  await expect(columns).toHaveValue("2");
+  await expect(rows).toHaveValue("2");
+  await page.getByRole("button", { name: "增加列数" }).click();
+  await expect(root).toHaveAttribute("data-edge-saved", /"columns":3/);
+  await expect(root).not.toHaveAttribute("data-edge-geometry");
+  await page.locator("#dock-grid-reset").click();
+  await expect(root).not.toHaveAttribute("data-edge-saved", /"columns"|"rows"/);
+  await expect(columns).toHaveValue("4");
+  await expect(rows).toHaveValue("3");
+  await page.locator('#dock-side button[data-side="left"]').click();
+  await expect(columns).toHaveValue("3");
+  await expect(rows).toHaveValue("4");
   await expect(root).not.toHaveAttribute("data-hide-count");
 });
 
@@ -710,21 +844,20 @@ test("窄窗口浅色设置页保留键盘焦点且无横向溢出", async ({ pa
   await expect(page.getByRole("radio", { name: /贴边工具栏/ })).toBeChecked();
   await expect(page.locator("#dock-opacity")).toBeVisible();
   await page.keyboard.press("Tab");
-  await expect(page.locator("#dock-opacity")).toBeFocused();
+  await expect(page.locator("#dock-side button:focus")).toHaveCount(1);
+  await page.locator("#dock-opacity").focus();
   await page.keyboard.press("Tab");
   const toggle = page.getByRole("switch", { name: "显示工具名称" });
   await expect(toggle).toBeFocused();
   await page.keyboard.press("Space");
   await expect(toggle).toBeChecked();
-  const color = page.getByRole("textbox", { name: "自定义贴边条颜色" });
-  await color.fill("#ABC123");
-  await color.press("Tab");
+  await page.locator("#dock-rows").press("ArrowDown");
+  await page.keyboard.press("Tab");
   await expect(page.locator("html")).toHaveAttribute(
     "data-edge-saved",
-    /"cueColor":"#abc123"/,
+    /"rows":3/,
   );
-  await expect(color).toBeVisible();
-  await expect(page.locator('button[data-cue-color="#3784ea"]')).toBeVisible();
+  await expect(page.locator("#dock-grid-reset")).toBeVisible();
   const settings = page.getByRole("region", { name: "启动器设置" });
   expect(
     await settings.evaluate((view) => view.scrollWidth - view.clientWidth),
@@ -781,16 +914,24 @@ async function dragTo(page: Page, source: string, target: string) {
   await expect(page.locator("#dock-hint")).toHaveText("");
 }
 
-async function expectGridFits(page: Page, columns: number, rows: number) {
+async function expectGrid(
+  page: Page,
+  columns: number,
+  rows: number,
+  overflowY = false,
+) {
   await expect
     .poll(() =>
       page.locator("#dock-scroll").evaluate((grid) => {
         const tiles = [...grid.querySelectorAll<HTMLElement>(".dock-tile")];
+        const visible = tiles.filter(
+          (tile) => tile.offsetTop + tile.offsetHeight <= grid.clientHeight,
+        );
         return {
           columns: new Set(tiles.map((tile) => tile.offsetLeft)).size,
-          rows: new Set(tiles.map((tile) => tile.offsetTop)).size,
+          rows: new Set(visible.map((tile) => tile.offsetTop)).size,
           overflowX: grid.scrollWidth - grid.clientWidth,
-          overflowY: grid.scrollHeight - grid.clientHeight,
+          overflowY: grid.scrollHeight > grid.clientHeight,
           scrollLeft: grid.scrollLeft,
           scrollTop: grid.scrollTop,
         };
@@ -800,7 +941,7 @@ async function expectGridFits(page: Page, columns: number, rows: number) {
       columns,
       rows,
       overflowX: 0,
-      overflowY: 0,
+      overflowY,
       scrollLeft: 0,
       scrollTop: 0,
     });
@@ -811,29 +952,19 @@ test("从顶部拖到右侧时同一面板复用七个工具，横向两行改�
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openLauncher(page, "edge", "top", 5);
-  await page.setViewportSize({ width: 320, height: 202 });
   const dock = page.locator("#dock");
   await expect(dock).toHaveAttribute("data-side", "top");
   await expect(page.locator(tileSelector)).toHaveCount(7);
-  await expectGridFits(page, 4, 2);
+  await expectGrid(page, 4, 2);
   const buttons = await page.evaluateHandle(() => [
     ...document.querySelectorAll("#dock-scroll .dock-button"),
   ]);
 
   // 宿主调整窗口尺寸后直接推送新方向，不收起面板也不重新加载页面。
-  await page.setViewportSize({ width: 246, height: 320 });
-  await page.evaluate(async () => {
-    const bridge = Reflect.get(window, "launcher") as {
-      entries(): Promise<{ edge: object }>;
-    };
-    const refresh = Reflect.get(window, "__launcherRefresh") as (
-      data: object,
-    ) => void;
-    const payload = await bridge.entries();
-    refresh({ ...payload, edge: { ...payload.edge, side: "right" } });
-  });
+  await page.setViewportSize(edgeViewport("right", 7, false));
+  await refreshEdge(page, { side: "right" });
   await expect(dock).toHaveAttribute("data-side", "right");
-  await expectGridFits(page, 3, 3);
+  await expectGrid(page, 3, 3);
   expect(
     await page.evaluate((original) => {
       const current = document.querySelectorAll("#dock-scroll .dock-button");
@@ -859,7 +990,7 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
     await expect(page.locator("#dock")).toHaveAttribute("data-side", side);
     const tiles = page.locator(tileSelector);
     await expect(tiles).toHaveCount(12);
-    await expectGridFits(page, columns, rows);
+    await expectGrid(page, columns, rows);
     await expect(tiles.last()).toBeInViewport({ ratio: 1 });
     await expect(button(page, "搜索全部功能")).toBeInViewport({ ratio: 1 });
     const root = page.locator("html");
@@ -882,17 +1013,19 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
 }
 
 // 复用宿主为少量工具分配的窗口尺寸，四边都保持一行。
-for (const [side, count, showNames] of [
-  ["left", 2, false],
-  ["right", 3, true],
-  ["top", 3, false],
-  ["bottom", 2, true],
+for (const [side, count, showNames, grid] of [
+  ["left", 2, false, undefined],
+  ["right", 3, true, undefined],
+  ["top", 3, false, undefined],
+  ["bottom", 2, true, undefined],
+  ["left", 3, true, { columns: 5, rows: 2 }],
 ] as const) {
-  test(`${side} 侧的 ${count} 个工具单行居中，名称、拖动和点击可用`, async ({
+  test(`${side} 侧${grid ? "自选 5 列 2 行" : "自动布局"}，${count} 个工具单行居中，名称、拖动和点击可用`, async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await openLauncher(page, "edge", side, count - 2, "dark", showNames);
+    await openLauncher(page, "edge", side, count - 2, "dark", showNames, grid);
+    await expectGrid(page, count, 1);
     const width = count === 2 ? 200 : 246;
     const icons = page.locator(tileSelector + " .item-mark");
     await expect(icons).toHaveCount(count);
@@ -1008,7 +1141,9 @@ test("名称开启后最窄贴边网格内单行展示标签，图标和拖动�
   await expect(button(page, "个人工具 1").locator(".dock-name")).toBeVisible();
 });
 
-test("横向边栏随宽度增减列数，最短长度下不出现横向滚动", async ({ page }) => {
+test("窄屏自动减列且无横向滚动，加宽后最多恢复到当前布局列数", async ({
+  page,
+}) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openLauncher(page, "edge", "top", 24);
   const columns = () =>
@@ -1021,7 +1156,6 @@ test("横向边栏随宽度增减列数，最短长度下不出现横向滚动",
   for (const width of [216, 560, 320]) {
     await page.setViewportSize({ width, height: 268 });
     if (width === 216) await expect.poll(columns).toBeLessThan(4);
-    else if (width === 560) await expect.poll(columns).toBeGreaterThan(4);
     else await expect.poll(columns).toBe(4);
     expect(
       await page
@@ -1032,6 +1166,40 @@ test("横向边栏随宽度增减列数，最短长度下不出现横向滚动",
     await expect(button(page, "个人工具 1")).toBeInViewport({ ratio: 1 });
   }
 });
+
+for (const [columns, showNames] of [
+  [2, false],
+  [5, true],
+] as const) {
+  test(`自选 ${columns} 列 2 行，换边及改变感应长度后仍按原布局纵向滚动`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openLauncher(page, "edge", "top", 100, "dark", showNames, {
+      columns,
+      rows: 2,
+    });
+    const scroll = page.locator("#dock-scroll");
+    const tiles = page.locator(tileSelector);
+    const search = button(page, "搜索全部功能");
+    const anchor = await search.boundingBox();
+    const checkLayout = async () => {
+      await expectGrid(page, columns, 2, true);
+      await expect(tiles.nth(columns * 2 - 1)).toBeInViewport({ ratio: 1 });
+      await expect(tiles.nth(columns * 2)).not.toBeInViewport({ ratio: 0.5 });
+    };
+    await checkLayout();
+    await refreshEdge(page, { side: "right", length: 64 });
+    await expect(page.locator("#dock")).toHaveAttribute("data-side", "right");
+    await checkLayout();
+    await scroll.hover();
+    await page.mouse.wheel(0, 10000);
+    await expect(tiles.last()).toBeInViewport({ ratio: 1 });
+    await expect(tiles.first()).not.toBeInViewport();
+    expect(await scroll.evaluate((grid) => grid.scrollLeft)).toBe(0);
+    expect(await search.boundingBox()).toEqual(anchor);
+  });
+}
 
 for (const side of ["right", "bottom"] as const) {
   test(`在 ${side} 滚动浏览三百个工具，首尾定位不影响顶栏`, async ({

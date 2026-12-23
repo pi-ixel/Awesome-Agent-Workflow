@@ -143,7 +143,81 @@
           hidden
         >
           <div class="dock-guide">
-            <div class="dock-opacity">
+            <div class="dock-setting-row">
+              <span>感应位置</span>
+              <div id="dock-side" role="group" aria-label="感应位置">
+                <button type="button" data-side="top">顶部</button>
+                <button type="button" data-side="right">右侧</button>
+                <button type="button" data-side="bottom">底部</button>
+                <button type="button" data-side="left">左侧</button>
+              </div>
+            </div>
+            <div class="dock-setting-row">
+              <label for="dock-length">感应长度</label>
+              <input
+                id="dock-length"
+                type="range"
+                min="64"
+                step="1"
+                value="160"
+                max="160"
+              />
+              <output id="dock-length-value" for="dock-length">160 px</output>
+            </div>
+            <div class="dock-setting-row">
+              <span>工具布局</span>
+              <div
+                class="dock-grid-controls"
+                role="group"
+                aria-label="工具布局"
+              >
+                <div class="grid-stepper">
+                  <button type="button" aria-label="减少列数" data-step="-1">
+                    −
+                  </button>
+                  <input
+                    id="dock-columns"
+                    type="number"
+                    min="1"
+                    max="8"
+                    step="1"
+                    value="3"
+                    aria-label="列数"
+                  />
+                  <span>列</span>
+                  <button type="button" aria-label="增加列数" data-step="1">
+                    +
+                  </button>
+                </div>
+                <span aria-hidden="true">×</span>
+                <div class="grid-stepper">
+                  <button type="button" aria-label="减少行数" data-step="-1">
+                    −
+                  </button>
+                  <input
+                    id="dock-rows"
+                    type="number"
+                    min="1"
+                    max="8"
+                    step="1"
+                    value="4"
+                    aria-label="行数"
+                  />
+                  <span>行</span>
+                  <button type="button" aria-label="增加行数" data-step="1">
+                    +
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  id="dock-grid-reset"
+                  title="横向 4 列 3 行，纵向 3 列 4 行"
+                >
+                  自动
+                </button>
+              </div>
+            </div>
+            <div class="dock-setting-row">
               <label for="dock-opacity">不透明度</label>
               <input
                 id="dock-opacity"
@@ -154,8 +228,8 @@
               />
               <output id="dock-opacity-value" for="dock-opacity">88%</output>
             </div>
-            <label class="dock-names-option">
-              显示工具名称
+            <label class="dock-names-option"
+              >显示工具名称
               <input
                 type="checkbox"
                 role="switch"
@@ -163,78 +237,24 @@
                 aria-label="显示工具名称"
               />
             </label>
-            <div class="dock-color-option">
-              <label for="dock-color">贴边条颜色</label>
-              <div class="cue-palette" role="group" aria-label="贴边条颜色">
-                <button type="button" data-cue-color="">自动</button>
-                <button
-                  type="button"
-                  data-cue-color="#20a782"
-                  aria-label="绿色"
-                ></button>
-                <button
-                  type="button"
-                  data-cue-color="#3784ea"
-                  aria-label="蓝色"
-                ></button>
-                <button
-                  type="button"
-                  data-cue-color="#9366e8"
-                  aria-label="紫色"
-                ></button>
-                <button
-                  type="button"
-                  data-cue-color="#ed6585"
-                  aria-label="粉色"
-                ></button>
-                <button
-                  type="button"
-                  data-cue-color="#e68a30"
-                  aria-label="橙色"
-                ></button>
-                <input
-                  id="dock-color"
-                  type="text"
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-label="自定义贴边条颜色"
-                  title="输入六位十六进制色值，例如 #3784EA"
-                  placeholder="#RRGGBB"
-                />
-              </div>
-            </div>
-            <div class="dock-tip">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4m12-8 4 4-4 4"
-                />
-              </svg>
-              <div>
-                <strong>移动与拉伸</strong>
-                <p>拖动贴边条换位置，拖动两端调长度。</p>
-              </div>
-            </div>
-            <div class="dock-tip">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="3" y="3" width="7" height="7" rx="2" />
-                <rect x="14" y="3" width="7" height="7" rx="2" />
-                <rect x="3" y="14" width="7" height="7" rx="2" />
-                <path d="M14 17.5h7m-3.5-3.5v7" />
-              </svg>
-              <div>
-                <strong>整理工具</strong>
-                <p>拖动图标排序，点击星标置顶。滚动查看更多。</p>
-              </div>
-            </div>
+            <p>拖动预览调整位置。工具超出网格时，可上下滚动查看。</p>
           </div>
           <div
             id="dock-preview-screen"
             class="dock-preview-screen"
-            aria-hidden="true"
+            title="拖动调整感应位置，也可以直接拖动屏幕边缘的感应条，拉动两端调长度"
           >
             <span class="preview-desktop-card"></span>
-            <div id="dock-preview-bar" class="dock-preview-bar"></div>
-            <span class="dock-preview-cue"></span>
+            <div
+              id="dock-preview-bar"
+              class="dock-preview-bar"
+              aria-hidden="true"
+            ></div>
+            <button
+              type="button"
+              class="dock-preview-cue"
+              aria-label="拖动或用方向键调整感应区位置"
+            ></button>
           </div>
         </fieldset>
         <div class="surface-controls">

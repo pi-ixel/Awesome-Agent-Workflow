@@ -73,14 +73,15 @@ type EdgePayload = {
   length?: number;
   opacity?: number;
   showNames?: boolean;
-  cueColor?: string;
+  columns?: number;
+  rows?: number;
 };
 
 const defaultEdge = {
   enabled: true,
   side: "right",
   position: 50,
-  length: 320,
+  length: 160,
   opacity: 88,
   showNames: false,
 } as const;
@@ -627,14 +628,13 @@ async function openEdgeSettings(edge: EdgePayload = defaultEdge) {
 
 const showNamesInput = () =>
   document.querySelector<HTMLInputElement>("#dock-show-names")!;
-const cueColorInput = () =>
-  document.querySelector<HTMLInputElement>("#dock-color")!;
-const previewCueColor = () =>
-  document
-    .getElementById("dock-preview-screen")!
-    .style.getPropertyValue("--cue-color");
+const lengthInput = () =>
+  document.querySelector<HTMLInputElement>("#dock-length")!;
+const columnsInput = () =>
+  document.querySelector<HTMLInputElement>("#dock-columns")!;
+const rowsInput = () => document.querySelector<HTMLInputElement>("#dock-rows")!;
 
-it("启用贴边后提供不透明度、名称和贴边条颜色，即改即预览，点击试用才收起", async () => {
+it("启用贴边后提供感应区、工具布局、透明度和名称预览，点击试用才收起", async () => {
   const { launcher } = await openEdgeSettings({
     enabled: false,
     side: "right",
@@ -649,8 +649,17 @@ it("启用贴边后提供不透明度、名称和贴边条颜色，即改即预�
     ...document.querySelectorAll(
       "#surface-form input:not([name=surface]), #surface-form select",
     ),
-  ]).toEqual([opacityInput(), showNamesInput(), cueColorInput()]);
-  expect(previewCueColor()).toBe("");
+  ]).toEqual([
+    lengthInput(),
+    columnsInput(),
+    rowsInput(),
+    opacityInput(),
+    showNamesInput(),
+  ]);
+  expect(lengthInput().valueAsNumber).toBe(160);
+  expect(columnsInput().valueAsNumber).toBe(3);
+  expect(rowsInput().valueAsNumber).toBe(4);
+  expect(document.querySelector("#dock-color,[data-cue-color]")).toBeNull();
   expect(showNamesInput().checked).toBe(false);
   expect(preview.dataset.showNames).toBe("false");
   expect(opacityInput().min).toBe("20");
@@ -672,59 +681,126 @@ it("启用贴边后提供不透明度、名称和贴边条颜色，即改即预�
   });
 });
 
-it.each(["#ABC123", "ABC123"])(
-  "输入贴边条颜色 %s 即时预览，提交后保存规范色值，非法输入失焦后还原",
-  async (value) => {
-    const { launcher } = await openEdgeSettings();
-    const input = cueColorInput();
-    const typeColor = (text: string) => {
-      input.focus();
-      input.value = text;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    typeColor(value);
-    expect(previewCueColor().toLowerCase()).toBe("#abc123");
-    expect(launcher.configureEdge).not.toHaveBeenCalled();
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    input.blur();
-    await vi.waitFor(() =>
-      expect(launcher.configureEdge).toHaveBeenCalledWith({
-        ...defaultEdge,
-        cueColor: "#abc123",
-      }),
-    );
-    const savedText = input.value;
-    typeColor("#12GG56");
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    input.blur();
-    window.dispatchEvent(new Event("blur"));
-    expect(launcher.configureEdge).toHaveBeenCalledTimes(1);
-    expect(input.value).toBe(savedText);
-    expect(previewCueColor().toLowerCase()).toBe("#abc123");
-  },
-);
+it("感应长度和位置只提交明确修改的字段，切换布局不写回旧几何信息", async () => {
+  const { launcher } = await openEdgeSettings({ ...defaultEdge, length: 320 });
+  const length = lengthInput();
+  expect(length.value).toBe("320");
+  length.value = "135";
+  length.dispatchEvent(new Event("input", { bubbles: true }));
+  const cue = document.querySelector<HTMLButtonElement>(".dock-preview-cue")!;
+  cue.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+  );
+  window.dispatchEvent(new Event("blur"));
+  const moved = { ...defaultEdge, length: 135, position: 49 };
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenCalledWith(moved, {
+      length: 135,
+      position: 49,
+    }),
+  );
+  expect(launcher.configureEdge).toHaveBeenCalledTimes(1);
+  columnsInput().value = "2";
+  columnsInput().dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      ...moved,
+      columns: 2,
+      rows: 4,
+    }),
+  );
+});
 
-it("读取旧设置时使用自动色，色板保存后可切回自动且不保留自定色", async () => {
-  const { launcher } = await openEdgeSettings({ enabled: true, side: "right" });
-  expect(previewCueColor()).toBe("");
+it("上次保存尚未完成时输入下一项，行数在失焦前也不会被旧回包覆盖", async () => {
+  const { launcher } = await openEdgeSettings();
+  let release!: () => void;
+  launcher.configureEdge.mockImplementationOnce(
+    (edge) =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve({ edge, shortcut: "Alt+Space", shortcutReady: false });
+      }),
+  );
   document
-    .querySelector<HTMLButtonElement>('button[data-cue-color="#3784ea"]')!
+    .querySelector<HTMLButtonElement>('button[aria-label="增加列数"]')!
     .click();
+  const rows = rowsInput();
+  rows.focus();
+  rows.value = "6";
+  rows.dispatchEvent(new Event("input", { bubbles: true }));
+  release();
+  await Promise.resolve();
+  expect(rows.value).toBe("6");
+  rows.dispatchEvent(new Event("change", { bubbles: true }));
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith({
       ...defaultEdge,
-      cueColor: "#3784ea",
+      columns: 4,
+      rows: 6,
     }),
   );
-  expect(previewCueColor()).toBe("#3784ea");
-  document
-    .querySelector<HTMLButtonElement>('button[data-cue-color=""]')!
-    .click();
+  expect(launcher.configureEdge).toHaveBeenCalledTimes(2);
+});
+
+it("长感应条靠近屏幕末端时，按一次方向键就从可见中心往回移", async () => {
+  const { launcher } = await openEdgeSettings({
+    ...defaultEdge,
+    position: 100,
+    length: 612,
+  });
+  const cue = document.querySelector<HTMLButtonElement>(".dock-preview-cue")!;
+  cue.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+  );
+  window.dispatchEvent(new Event("blur"));
+  const position = 99 - (50 * 612) / Number(lengthInput().max);
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenCalledWith(
+      { ...defaultEdge, position, length: 612 },
+      { position },
+    ),
+  );
+});
+
+it("手动行列限制在 1 到 8，恢复自动后保存失败时回滚行列和预览", async () => {
+  const { launcher } = await openEdgeSettings({
+    ...defaultEdge,
+    columns: 0,
+    rows: 99,
+  });
+  expect(columnsInput().value).toBe("1");
+  expect(rowsInput().value).toBe("8");
+  expect(
+    document.getElementById("dock-grid-reset")!.getAttribute("aria-pressed"),
+  ).toBe("false");
+  rowsInput().value = "1";
+  rowsInput().dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      ...defaultEdge,
+      columns: 1,
+      rows: 1,
+    }),
+  );
+  launcher.configureEdge.mockRejectedValueOnce(new Error("布局保存失败"));
+  const reset = document.getElementById("dock-grid-reset")!;
+  reset.click();
+  expect(columnsInput().value).toBe("3");
+  await vi.waitFor(() =>
+    expect(document.getElementById("surface-status")!.textContent).toBe(
+      "布局保存失败",
+    ),
+  );
+  expect(columnsInput().value).toBe("1");
+  expect(rowsInput().value).toBe("1");
+  expect(
+    document.querySelectorAll("#dock-preview-bar .item-mark"),
+  ).toHaveLength(1);
+  reset.click();
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith(defaultEdge),
   );
-  expect(previewCueColor()).toBe("");
-  expect(launcher.hide).not.toHaveBeenCalled();
+  expect(reset.getAttribute("aria-pressed")).toBe("true");
 });
 
 it("显示名称开关即时保存，失败时恢复已生效的开关和预览", async () => {
@@ -768,6 +844,7 @@ it("旧版整边配置切换唤起方式后使用默认长度，保留停靠点�
     followCursor: true,
     appearance: "warm",
     cue: false,
+    cueColor: "#be2675",
   } as const;
   const { launcher } = await openEdgeSettings(legacy);
   chooseSurface("keyboard");
@@ -789,7 +866,7 @@ it("旧版整边配置切换唤起方式后使用默认长度，保留停靠点�
   );
 });
 
-it("保存不透明度时保留小绿条拖到副屏后的位置和长度，保存失败也不收窗", async () => {
+it("保存不透明度时保留感应条拖到副屏后的位置和长度，保存失败也不收窗", async () => {
   const edge = {
     ...defaultEdge,
     monitor: "\\\\.\\DISPLAY2",
@@ -798,10 +875,11 @@ it("保存不透明度时保留小绿条拖到副屏后的位置和长度，保�
     length: 417,
     opacity: 70,
     showNames: true,
-    cueColor: "#be2675",
+    columns: 2,
+    rows: 3,
   } as const;
   const { launcher } = await openEdgeSettings(edge);
-  expect(previewCueColor()).toBe(edge.cueColor);
+  expect(lengthInput().valueAsNumber).toBe(edge.length);
   previewOpacity(20);
   window.dispatchEvent(new Event("blur"));
   await vi.waitFor(() =>
@@ -820,7 +898,7 @@ it("保存不透明度时保留小绿条拖到副屏后的位置和长度，保�
   );
   expect(launcher.hide).not.toHaveBeenCalled();
   expect(opacityInput().valueAsNumber).toBe(20);
-  expect(previewCueColor()).toBe(edge.cueColor);
+  expect(lengthInput().valueAsNumber).toBe(edge.length);
   expect(
     document
       .getElementById("dock-preview-screen")!

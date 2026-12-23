@@ -369,7 +369,7 @@ mod tests {
         assert!(customized.enabled);
         assert_eq!(customized.position, 65.0);
         assert_eq!(customized.opacity, 72);
-        assert_eq!(customized.length, 320.0);
+        assert_eq!(customized.length, 160.0);
         customized.position = 72.5;
         customized.length = 263.5;
         launcher.set_edge_preference(customized.clone()).unwrap();

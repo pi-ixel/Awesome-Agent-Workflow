@@ -33,7 +33,7 @@ mod cue;
 mod edge;
 #[cfg(any(windows, test))]
 mod snapshot;
-pub use edge::Preference as EdgePreference;
+pub use edge::{GeometryUpdate as EdgeGeometry, Preference as EdgePreference};
 
 use super::catalog::{self, LauncherStore};
 use super::store::ToolStore;
@@ -359,7 +359,7 @@ fn show(app: &AppHandle, toggle: bool, open_settings: bool) -> Result<(), String
 #[cfg(windows)]
 fn reveal_edge(
     app: &AppHandle,
-    dock: edge::Dock,
+    anchor: edge::Anchor<'_>,
     revision: u64,
     cache: &mut snapshot::Cache,
 ) -> Result<(), String> {
@@ -379,7 +379,7 @@ fn reveal_edge(
     if !state.edge_enabled.load(Ordering::Acquire) {
         return Ok(());
     }
-    // 冷启动创建窗口期间，设置可能已经更改，或用户已经开始拖动绿条。
+    // 冷启动创建窗口期间，设置可能已经更改，或用户已经开始拖动贴边条。
     let Some(point) = edge::cursor_pos() else { return Ok(()) };
     if state.edge_revision.load(Ordering::Acquire) != revision
         || edge::left_is_down()
@@ -390,7 +390,7 @@ fn reveal_edge(
     // 同一个窗口会反复使用。新一轮展示不能沿用上次的关闭请求或动画回执。
     state.edge_motion_sequence.fetch_add(1, Ordering::AcqRel);
     state.edge_close_requested.store(false, Ordering::Release);
-    edge::show_at(&window, dock.fit_grid(snapshot.count, snapshot.show_names, point))?;
+    edge::show_at(&window, anchor.fit_grid(snapshot.count, &snapshot.edge, point))?;
     if state.edge_revision.load(Ordering::Acquire) != revision {
         let _ = conceal(&window);
         return Ok(());
@@ -412,7 +412,10 @@ fn apply_edge_preference(app: &AppHandle, preference: EdgePreference) {
     let state = app.state::<LauncherState>();
     let revision = state.edge_revision.fetch_add(1, Ordering::AcqRel) + 1;
     state.edge_enabled.store(enabled, Ordering::Release);
-    cue::sync(app, None, revision);
+    // 调整网格或拖动设置页的滑块时复用现有手柄，避免每次保存都先闪退再重建。
+    if !enabled {
+        cue::sync(app, None, revision);
+    }
     hide_edge(app);
     if let Ok(mut task) = state.edge_task.lock() {
         if let Some(previous) = task.take() {
@@ -437,6 +440,11 @@ fn ensure_launcher(window: &tauri::WebviewWindow) -> Result<(), String> {
 pub fn launcher_entries(window: tauri::WebviewWindow, app: AppHandle) -> Result<Value, String> {
     ensure_launcher(&window)?;
     let mut snapshot = entries_of(&app, surface_label(&window))?;
+    // 仅在页面读取设置时查询目标显示器，命中贴边条时沿用监听任务的工作区。
+    #[cfg(windows)]
+    if let Some(area) = edge::work_area(&app, snapshot["edge"]["monitor"].as_str()) {
+        snapshot["edgeArea"] = area;
+    }
     // 预热只准备网格，等用户真正碰到贴边条再入场。首开时页面尚未加载也能补上显示。
     if window.label() == EDGE_LABEL && !window.is_visible().unwrap_or(false) {
         snapshot["parked"] = Value::Bool(true);
@@ -551,11 +559,13 @@ pub fn launcher_shortcut(
     app: AppHandle,
     value: Option<String>,
     edge: Option<EdgePreference>,
+    edge_geometry: Option<EdgeGeometry>,
     dock_drag: Option<bool>,
 ) -> Result<Value, String> {
     ensure_launcher(&window)?;
     if let Some(drag) = dock_drag {
-        if value.is_some() || edge.is_some() || window.label() != EDGE_LABEL {
+        if value.is_some() || edge.is_some() || edge_geometry.is_some() || window.label() != EDGE_LABEL
+        {
             return Err("无效的工具栏拖动请求。".into());
         }
         #[cfg(windows)]
@@ -572,11 +582,11 @@ pub fn launcher_shortcut(
         return Err("贴边拖动目前仅在 Windows 上可用。".into());
     }
     let value = match (value, edge) {
-        (Some(value), None) => value,
+        (Some(value), None) if edge_geometry.is_none() => value,
         (None, Some(preference)) => {
             #[cfg(windows)]
             {
-                return save_edge_mode(&app, preference.normalized());
+                return save_edge_mode(&app, preference, edge_geometry);
             }
             #[cfg(not(windows))]
             {
@@ -611,7 +621,11 @@ pub fn launcher_shortcut(
 }
 
 #[cfg(windows)]
-fn save_edge_mode(app: &AppHandle, settings: EdgePreference) -> Result<Value, String> {
+fn save_edge_mode(
+    app: &AppHandle,
+    settings: EdgePreference,
+    geometry: Option<EdgeGeometry>,
+) -> Result<Value, String> {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     let store = store_of(app)?;
     let launcher = LauncherStore::new(&store);
@@ -622,9 +636,10 @@ fn save_edge_mode(app: &AppHandle, settings: EdgePreference) -> Result<Value, St
         app.global_shortcut().unregister(shortcut.as_str()).map_err(|error| error.to_string())?;
         state.ready.store(false, Ordering::Release);
     }
-    let _lock = state.edge_save.lock().map_err(|error| error.to_string())?;
-    let preference = launcher.edge_preference().with_settings(&settings);
+    let lock = state.edge_save.lock().map_err(|error| error.to_string())?;
+    let preference = launcher.edge_preference().with_settings(&settings, geometry);
     if let Err(error) = launcher.set_edge_preference(preference.clone()) {
+        drop(lock);
         if release {
             if let Err(restore) = apply_shortcut(app, &shortcut) {
                 return Err(format!("保存启动方式失败，原快捷键也未能恢复。{error} {restore}"));
@@ -633,11 +648,13 @@ fn save_edge_mode(app: &AppHandle, settings: EdgePreference) -> Result<Value, St
         return Err(error);
     }
     apply_edge_preference(app, preference.clone());
+    drop(lock);
     if !preference.enabled {
         register_saved_shortcut(app, &launcher);
     }
     Ok(json!({
         "edge": preference,
+        "edgeArea": edge::work_area(app, preference.monitor.as_deref()),
         "shortcut": state.shortcut(),
         "shortcutReady": state.ready(),
     }))

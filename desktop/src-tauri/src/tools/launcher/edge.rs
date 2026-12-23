@@ -1,4 +1,4 @@
-//! 贴边工具栏共用绿条、命中测试与面板的几何数据，全部以显示器工作区物理像素定位。
+//! 贴边条与工具面板按各自的逻辑尺寸布局，共用显示器工作区物理坐标。
 
 use std::time::{Duration, Instant};
 
@@ -6,7 +6,7 @@ use super::cue::{self, CueSpec, Part, Press};
 use serde::{Deserialize, Serialize};
 use tauri::{PhysicalPosition, PhysicalSize};
 
-const MIN_LENGTH: f64 = 216.0;
+const MIN_LENGTH: f64 = 64.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,17 +43,29 @@ pub struct Preference {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "read_cue_color"
+        deserialize_with = "read_grid_size"
     )]
-    pub cue_color: Option<String>,
+    pub columns: Option<u8>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_grid_size"
+    )]
+    pub rows: Option<u8>,
 }
 
-// 单个颜色字段损坏时沿用自动配色，其他启动设置仍可正常读取。
-fn read_cue_color<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
-    Ok(match serde_json::Value::deserialize(input)? {
-        serde_json::Value::String(color) => Some(color),
-        _ => None,
-    })
+// 单个行列值损坏时回退到自动布局，避免整份贴边偏好被重置。
+fn read_grid_size<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u8>, D::Error> {
+    Ok(serde_json::Value::deserialize(input)?
+        .as_i64()
+        .map(|value| value.clamp(1, 8) as u8))
+}
+
+#[derive(Default, Deserialize)]
+pub struct GeometryUpdate {
+    side: Option<Side>,
+    position: Option<f64>,
+    length: Option<f64>,
 }
 
 impl Default for Preference {
@@ -62,17 +74,19 @@ impl Default for Preference {
             enabled: false,
             side: Side::Right,
             position: 50.0,
-            length: 320.0,
+            length: 160.0,
             monitor: None,
             opacity: 88,
             show_names: false,
-            cue_color: None,
+            columns: None,
+            rows: None,
         }
     }
 }
 
 impl Preference {
     pub fn normalized(self) -> Self {
+        let (columns, rows) = self.columns.zip(self.rows).unzip();
         let monitor = self
             .monitor
             .map(|item| item.trim().to_owned())
@@ -82,23 +96,27 @@ impl Preference {
             length: self.length.max(MIN_LENGTH),
             monitor,
             opacity: self.opacity.clamp(20, 100),
-            cue_color: self
-                .cue_color
-                .filter(|color| cue::parse_color(color).is_some())
-                .map(|color| color.to_ascii_lowercase()),
+            columns,
+            rows,
             ..self
         }
     }
 
-    // 设置页只保存展示选项。位置与长度以用户最近一次拖动为准。
-    pub(super) fn with_settings(self, settings: &Self) -> Self {
+    // 贴边条可能在设置页打开期间被拖动。只覆盖这次明确调整的几何字段。
+    pub(super) fn with_settings(self, settings: &Self, geometry: Option<GeometryUpdate>) -> Self {
+        let geometry = geometry.unwrap_or_default();
         Self {
             enabled: settings.enabled,
             opacity: settings.opacity,
             show_names: settings.show_names,
-            cue_color: settings.cue_color.clone(),
+            columns: settings.columns,
+            rows: settings.rows,
+            side: geometry.side.unwrap_or(self.side),
+            position: geometry.position.unwrap_or(self.position),
+            length: geometry.length.unwrap_or(self.length),
             ..self
         }
+        .normalized()
     }
 }
 
@@ -190,106 +208,101 @@ impl ScreenSpec {
             .1
     }
 
-    fn dock(&self, cue: CueSpec) -> Dock {
-        let mut position = cue.position;
-        let mut size = cue.size;
-        if cue.side.is_horizontal() {
-            size.height = ((308.0 * self.scale).round() as u32)
-                .min(self.work_size.height.saturating_sub(cue.size.height))
-                .max(1);
-            position.y += if cue.side == Side::Top {
-                cue.size.height as i32
-            } else {
-                -(size.height as i32)
-            };
-        } else {
-            // 竖向贴边时用三列，沿用户拉出的高度排列；横向则由贴边条长度决定列数。
-            size.width = ((246.0 * self.scale).round() as u32)
-                .min(self.work_size.width.saturating_sub(cue.size.width))
-                .max(1);
-            position.x += if cue.side == Side::Left {
-                cue.size.width as i32
-            } else {
-                -(size.width as i32)
-            };
-        }
-        Dock {
-            position,
-            size,
-            scale: self.scale,
-            side: cue.side,
-        }
+    fn anchor(&self, cue: CueSpec) -> Anchor<'_> {
+        Anchor { screen: self, cue }
     }
+
+    fn logical_area(&self) -> serde_json::Value {
+        let logical = |pixels| (f64::from(pixels) / self.scale).floor() as u32;
+        serde_json::json!({
+            "width": logical(self.work_size.width),
+            "height": logical(self.work_size.height),
+        })
+    }
+}
+
+pub(super) struct Anchor<'a> {
+    screen: &'a ScreenSpec,
+    cue: CueSpec,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Dock {
     position: PhysicalPosition<i32>,
     size: PhysicalSize<u32>,
-    scale: f64,
-    side: Side,
 }
 
-impl Dock {
-    /// 手柄只限定最大可用范围，按内容收紧窗口，不能改变下次唤出的感应区。
-    pub(super) fn fit_grid(mut self, count: usize, show_names: bool, point: (i32, i32)) -> Self {
-        let scale = self.scale;
+impl Anchor<'_> {
+    pub(super) fn fit_grid(&self, count: usize, settings: &Preference, point: (i32, i32)) -> Dock {
+        let scale = self.screen.scale;
         let physical = |value: f64| (value * scale).round() as u32;
-        let limit = self.size;
-        // 200px 给标题和两个操作按钮留出空间。图标少时不为缺席的列留白。
-        let ideal_width = (24.0 + count as f64 * 74.0).max(200.0);
-        self.size.width = limit.width.min(physical(ideal_width));
-        // 与页面的网格最小列宽及水平留白保持一致，上下边最多三行，左右边受手柄长度限制。
-        let width = f64::from(self.size.width) / scale;
-        let columns = ((width - 24.0) / 62.0).floor().max(1.0) as usize;
-        let rows = count.div_ceil(columns).max(1);
-        let rows = if self.side.is_horizontal() {
-            rows.min(3)
+        let cue = self.cue;
+        let side = cue.side;
+        let origin = self.screen.work_position;
+        let mut limit = self.screen.work_size;
+        if side.is_horizontal() {
+            limit.height = limit.height.saturating_sub(cue.size.height).max(1);
         } else {
-            rows
-        };
-        let row_height = if !self.side.is_horizontal() && rows > 1 {
-            // 竖排可用高度大于紧凑行高时均分余量，避免长条旁留下大块空隙。
-            84.0
-        } else if show_names {
-            80.0
-        } else {
-            66.0
-        };
-        self.size.height = limit.height.min(physical(70.0 + row_height * rows as f64));
-
-        // 常用位置居中。若从长手柄两端唤出，只平移到鼠标能直接进入面板的位置。
-        let align = |start: i32, available: u32, length: u32, cursor: i32| {
-            let slack = (available - length) as i32;
-            let inset = physical(24.0).min(length / 2) as i32;
-            let offset = cursor - start;
-            start
-                + (slack / 2)
-                    .clamp(offset - length as i32 + inset, offset - inset)
-                    .clamp(0, slack)
-        };
-        if self.side.is_horizontal() {
-            self.position.x = align(self.position.x, limit.width, self.size.width, point.0);
-            if self.side == Side::Bottom {
-                self.position.y += (limit.height - self.size.height) as i32;
-            }
-        } else {
-            self.position.y = align(self.position.y, limit.height, self.size.height, point.1);
-            if self.side == Side::Right {
-                self.position.x += (limit.width - self.size.width) as i32;
-            }
+            limit.width = limit.width.saturating_sub(cue.size.width).max(1);
         }
-        self
+
+        // 与前端保持一致，200px 留给标题和两个操作按钮，窄屏按最小列宽折行。
+        let (columns, rows) = settings
+            .columns
+            .zip(settings.rows)
+            .unwrap_or(if side.is_horizontal() { (4, 3) } else { (3, 4) });
+        let capacity = ((f64::from(limit.width) / scale - 24.0) / 62.0).floor() as usize;
+        let columns = count.min(usize::from(columns)).min(capacity).max(1);
+        let rows = count.div_ceil(columns).min(usize::from(rows)).max(1);
+        let row_height = if settings.show_names { 80.0 } else { 66.0 };
+        let size = PhysicalSize::new(
+            limit
+                .width
+                .min(physical((24.0 + 74.0 * columns as f64).max(200.0))),
+            limit.height.min(physical(70.0 + row_height * rows as f64)),
+        );
+
+        // 优先对齐感应区中心，长条两端唤出时平移到鼠标可直接进入的位置。
+        let center = side.along(cue.position.x, cue.position.y) + cue.length() / 2;
+        let align = |start: i32, available: u32, length: u32, cursor: i32| {
+            let inset = physical(24.0).min(length / 2) as i32;
+            (center - length as i32 / 2)
+                .clamp(cursor - length as i32 + inset, cursor - inset)
+                .clamp(start, start + (available - length) as i32)
+        };
+        let mut position = cue.position;
+        if side.is_horizontal() {
+            position.x = align(origin.x, limit.width, size.width, point.0);
+            position.y += if side == Side::Top {
+                cue.size.height as i32
+            } else {
+                -(size.height as i32)
+            };
+        } else {
+            position.y = align(origin.y, limit.height, size.height, point.1);
+            position.x += if side == Side::Left {
+                cue.size.width as i32
+            } else {
+                -(size.width as i32)
+            };
+        }
+        Dock { position, size }
     }
 }
 
-fn target_index(screens: &[ScreenSpec], pref: &Preference) -> Option<usize> {
-    pref.monitor
-        .as_ref()
-        .and_then(|id| screens.iter().position(|screen| screen.id == *id))
+fn target_index(screens: &[ScreenSpec], monitor: Option<&str>) -> Option<usize> {
+    monitor
+        .and_then(|id| screens.iter().position(|screen| screen.id == id))
         // 默认固定在主屏；拔掉指定显示器时也有稳定的回退位置。
         .or_else(|| screens.iter().position(|screen| screen.contains((0, 0))))
         .or_else(|| (!screens.is_empty()).then_some(0))
+}
+
+#[cfg(windows)]
+pub(super) fn work_area(app: &AppHandle, monitor: Option<&str>) -> Option<serde_json::Value> {
+    let screens = screen_specs_of(&app.available_monitors().ok()?);
+    let index = target_index(&screens, monitor)?;
+    Some(screens[index].logical_area())
 }
 
 fn dragged(
@@ -311,7 +324,7 @@ fn dragged(
         .max(1) as i32;
     let along = side.along(point.0, point.1);
     let (start, length) = if press.part == Part::Move {
-        // 切换方向、缩放率或屏幕时，抓住的点仍保持在绿条的相同比例处。
+        // 切换方向、缩放率或屏幕时，抓住的点仍保持在贴边条的相同比例处。
         let length = ((saved.length * screen.scale).round() as i32).clamp(1, axis);
         let grab = f64::from(cue.offset(press.origin)) / f64::from(cue.length());
         let start = along - origin - (f64::from(length) * grab).round() as i32;
@@ -470,7 +483,7 @@ pub(super) fn hide_inactive(window: &tauri::WebviewWindow) -> tauri::Result<()> 
 #[cfg(windows)]
 pub(super) fn show_at(window: &tauri::WebviewWindow, dock: Dock) -> Result<(), String> {
     // 原生窗口始终透明，面板与内容共用页面内唯一的圆角轮廓和动画。
-    let Dock { position, size, .. } = dock;
+    let Dock { position, size } = dock;
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     // 无边框窗口按物理像素一次设置位置、尺寸及可见性。
     let shown = unsafe {
@@ -574,13 +587,15 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
     let mut dark = resolve_dark(&app);
     let mut checked_at = Instant::now();
     let mut last_cue: Option<CueSpec> = None;
+    // 新监听任务可能接手旧手柄，即便首帧目标为隐藏也要同步一次。
+    let mut needs_sync = true;
     let mut dwell = Dwell::default();
     let mut exit_sequence = None;
     let mut is_editing = false;
     let mut interval = Duration::ZERO;
 
     loop {
-        // 绿条上的鼠标消息直接唤醒任务，空闲轮询只负责全屏、显示器变化等兜底。
+        // 贴边条上的鼠标消息直接唤醒任务，空闲轮询只负责全屏、显示器变化等兜底。
         if !interval.is_zero() {
             let _ = tokio::time::timeout(interval, state.cue.changed.notified()).await;
         }
@@ -640,7 +655,7 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         }
 
         let current = preview.as_ref().unwrap_or(&preference);
-        let target = target_index(&screens, current)
+        let target = target_index(&screens, current.monitor.as_deref())
             .filter(|&index| !foreground_blocks(&monitors[index], false));
         // 只响应已绘制的手柄，圆角透明部分不能提前唤出。
         let on_cue =
@@ -653,8 +668,9 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         let geometry_changed = last_cue.zip(desired).is_some_and(|(old, new)| {
             old.position != new.position || old.size != new.size || old.side != new.side
         });
-        if last_cue != desired {
+        if needs_sync || last_cue != desired {
             cue::sync(&app, desired, revision);
+            needs_sync = false;
             last_cue = desired;
         }
         if is_editing {
@@ -676,7 +692,7 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
             interval = ACTIVE_POLL;
             dwell.blocked = true;
             if geometry_changed {
-                // 显示器改变后，旧面板与新绿条不再对齐，等待新位置命中。
+                // 显示器改变后，旧面板与新贴边条不再对齐，等待新位置命中。
                 super::hide_edge(&app);
                 dwell = Dwell::default();
                 continue;
@@ -724,10 +740,10 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
             continue;
         }
         interval = ACTIVE_POLL;
-        // 其他应用拖动窗口、滚动条或正在显示菜单时，经过绿条也不触发。
+        // 其他应用拖动窗口、滚动条或正在显示菜单时，经过贴边条也不触发。
         if !left_is_down() && !foreground_blocks(&monitors[index], true) && dwell.reveal(true) {
-            let dock = screens[index].dock(spec);
-            if let Err(error) = super::reveal_edge(&app, dock, revision, &mut cache) {
+            let anchor = screens[index].anchor(spec);
+            if let Err(error) = super::reveal_edge(&app, anchor, revision, &mut cache) {
                 eprintln!("[aaw-tools] 贴边栏显示失败：{error}");
             }
         }
@@ -841,10 +857,10 @@ mod tests {
     fn cue_and_dock_share_an_edge_without_overlap_or_gap() {
         let screen = screen();
         for (side, start, dock, size) in [
-            (Side::Left, (0, 290), (5, 290), (246, 320)),
-            (Side::Right, (995, 290), (749, 290), (246, 320)),
-            (Side::Top, (340, 0), (340, 5), (320, 308)),
-            (Side::Bottom, (340, 895), (340, 587), (320, 308)),
+            (Side::Left, (0, 370), (5, 283), (246, 334)),
+            (Side::Right, (995, 370), (749, 283), (246, 334)),
+            (Side::Top, (420, 0), (340, 5), (320, 268)),
+            (Side::Bottom, (420, 895), (340, 627), (320, 268)),
         ] {
             let pref = Preference {
                 side,
@@ -852,7 +868,7 @@ mod tests {
             };
             let cue = screen.cue(&pref, true);
             assert_eq!(cue.position, PhysicalPosition::new(start.0, start.1));
-            let popup = screen.dock(cue);
+            let popup = screen.anchor(cue).fit_grid(13, &pref, (500, 450));
             assert_eq!(popup.position, PhysicalPosition::new(dock.0, dock.1));
             assert_eq!(popup.size, PhysicalSize::new(size.0, size.1));
             for point in [
@@ -886,8 +902,15 @@ mod tests {
             },
             screen(),
         ];
-        let pref = Preference::default();
-        assert_eq!(target_index(&screens, &pref), Some(1));
+        let pref = Preference {
+            length: 320.0,
+            ..Preference::default()
+        };
+        assert_eq!(target_index(&screens, pref.monitor.as_deref()), Some(1));
+        assert_eq!(
+            screens[0].logical_area(),
+            serde_json::json!({"width":666,"height":600})
+        );
         let grab = press(screens[1].cue(&pref, true), (999, 370));
         for (point, side, position) in [
             ((-1000, 0), Side::Left, (-1000, -120)),
@@ -897,15 +920,18 @@ mod tests {
         ] {
             let next = dragged(&screens, &pref, grab, point).unwrap();
             assert_eq!(next.side, side);
-            assert_eq!(target_index(&screens, &next), Some(0));
-            assert_eq!(target_index(&screens[1..], &next), Some(0));
+            assert_eq!(target_index(&screens, next.monitor.as_deref()), Some(0));
+            assert_eq!(
+                target_index(&screens[1..], next.monitor.as_deref()),
+                Some(0)
+            );
             let next_cue = screens[0].cue(&next, true);
             assert_eq!(next_cue.length(), 480);
             assert_eq!(
                 next_cue.position,
                 PhysicalPosition::new(position.0, position.1)
             );
-            let dock = screens[0].dock(next_cue);
+            let dock = screens[0].anchor(next_cue).fit_grid(50, &next, point);
             assert!(dock.position.x >= -1000 && dock.position.y >= -300);
             assert!(dock.position.x + dock.size.width as i32 <= 0);
             assert!(dock.position.y + dock.size.height as i32 <= 600);
@@ -923,7 +949,7 @@ mod tests {
         let screens = std::slice::from_ref(&screen);
         let pref = Preference {
             side: Side::Top,
-            cue_color: Some("#e68a30".into()),
+            length: 320.0,
             opacity: 91,
             ..Preference::default()
         };
@@ -948,9 +974,9 @@ mod tests {
             assert_eq!(right.part(point), part);
             assert_eq!(right.with_pressed(true).part(point), part);
         }
-        let panel = screen.dock(right).fit_grid(7, false, (1919, 390));
-        assert_eq!(panel.size, PhysicalSize::new(308, 400));
-        assert_eq!(panel.position, PhysicalPosition::new(1606, 374));
+        let panel = screen.anchor(right).fit_grid(7, &moved, (1919, 390));
+        assert_eq!(panel.size, PhysicalSize::new(308, 335));
+        assert_eq!(panel.position, PhysicalPosition::new(1606, 360));
         let back = dragged(screens, &moved, press(right, target), origin).unwrap();
         assert_eq!(screen.cue(&back, true), top);
     }
@@ -961,17 +987,20 @@ mod tests {
             scale: 1.25,
             ..screen()
         }];
-        let pref = Preference::default();
+        let pref = Preference {
+            length: 320.0,
+            ..Preference::default()
+        };
         let cue = screens[0].cue(&pref, true);
         assert_eq!(cue.position.y, 250);
         assert_eq!(cue.length(), 400);
         for (origin, target, start, end) in [
             (256, 109, 103, 650),
             (256, -100, 0, 650),
-            (256, 800, 380, 650),
+            (256, 800, 570, 650),
             (644, 690, 250, 696),
             (644, 1000, 250, 900),
-            (644, 120, 250, 520),
+            (644, 120, 250, 330),
         ] {
             let grab = press(cue, (996, origin));
             let next = dragged(&screens, &pref, grab, (996, target)).unwrap();
@@ -985,28 +1014,27 @@ mod tests {
     fn horizontal_grid_fits_available_rows_and_keeps_the_contact_edge() {
         let screen = screen();
         for side in [Side::Top, Side::Bottom] {
-            let cue = screen.cue(
-                &Preference {
-                    side,
-                    ..Preference::default()
-                },
-                true,
-            );
-            let dock = screen.dock(cue);
+            let mut pref = Preference {
+                side,
+                ..Preference::default()
+            };
+            let cue = screen.cue(&pref, true);
+            let anchor = screen.anchor(cue);
             for (count, labels, height) in [
                 (4, false, 136),
                 (7, false, 202),
                 (7, true, 230),
                 (300, false, 268),
-                (300, true, 308),
+                (300, true, 310),
             ] {
-                let fitted = dock.fit_grid(count, labels, (500, 450));
+                pref.show_names = labels;
+                let fitted = anchor.fit_grid(count, &pref, (500, 450));
                 assert_eq!(fitted.size.height, height);
-                assert_eq!(fitted.size.width, cue.size.width);
+                assert_eq!(fitted.size.width, 320);
                 if side == Side::Bottom {
                     assert_eq!(fitted.position.y + height as i32, cue.position.y);
                 } else {
-                    assert_eq!(fitted.position.y, dock.position.y);
+                    assert_eq!(fitted.position.y, cue.position.y + cue.size.height as i32);
                 }
             }
         }
@@ -1020,13 +1048,13 @@ mod tests {
                 scale: 1.25,
                 ..screen()
             };
-            let pref = Preference {
+            let mut pref = Preference {
                 side,
                 length: 640.0,
                 ..Preference::default()
             };
             let cue = screen.cue(&pref, true);
-            let dock = screen.dock(cue);
+            let anchor = screen.anchor(cue);
             // 靠近两端唤出小面板时，整条仍可操作，两个调节区留在原位。
             let here = |along| match side {
                 Side::Top => (cue.position.x + along, cue.position.y + 1),
@@ -1045,27 +1073,29 @@ mod tests {
                 (2, false, 250, 170),
                 (3, false, 308, 170),
                 (3, true, 308, 188),
-                (7, false, 308, 403),
+                (7, false, 308, 335),
             ] {
+                pref.show_names = names;
                 for offset in [6, cue.length() / 2, cue.length() - 7] {
                     let point = here(offset);
-                    let fitted = dock.fit_grid(count, names, point);
+                    let fitted = anchor.fit_grid(count, &pref, point);
                     let pos = fitted.position;
                     let size = fitted.size;
                     let expected = if count == 7 && side.is_horizontal() {
-                        PhysicalSize::new(678, 170)
+                        PhysicalSize::new(400, 253)
                     } else {
                         PhysicalSize::new(width, height)
                     };
                     assert_eq!(size, expected);
                     let start = cue.offset((pos.x, pos.y));
                     let span = side.along(size.width, size.height) as i32;
-                    assert!(start >= 0 && start + span <= cue.length());
+                    assert!(pos.x >= -1000 && pos.x + size.width as i32 <= 0);
+                    assert!(pos.y >= -300 && pos.y + size.height as i32 <= 600);
                     assert!((start..start + span).contains(&offset));
                     match side {
-                        Side::Left => assert_eq!(pos.x, dock.position.x),
+                        Side::Left => assert_eq!(pos.x, cue.position.x + cue.size.width as i32),
                         Side::Right => assert_eq!(pos.x + size.width as i32, cue.position.x),
-                        Side::Top => assert_eq!(pos.y, dock.position.y),
+                        Side::Top => assert_eq!(pos.y, cue.position.y + cue.size.height as i32),
                         Side::Bottom => assert_eq!(pos.y + size.height as i32, cue.position.y),
                     }
                     let center = here(start + span / 2);
@@ -1079,69 +1109,169 @@ mod tests {
     }
 
     #[test]
-    fn cue_color_survives_settings_and_drag_until_reset() {
-        let settings: Preference = serde_json::from_value(serde_json::json!({
-            "enabled": true, "cueColor": "#CE06aB"
-        }))
-        .unwrap();
-        let saved = Preference::default().with_settings(&settings.normalized());
-        let screens = [screen()];
-        let grab = press(screens[0].cue(&saved, true), (999, 450));
-        let moved = dragged(&screens, &saved, grab, (400, 0)).unwrap();
-        assert_eq!(serde_json::to_value(&moved).unwrap()["cueColor"], "#ce06ab");
-        let reset = moved.with_settings(&Preference::default());
-        assert_eq!(reset.side, Side::Top);
-        assert!(
-            serde_json::to_value(reset)
-                .unwrap()
-                .get("cueColor")
-                .is_none()
-        );
+    fn custom_grid_is_independent_of_side_and_cue_length_and_shrinks_for_few_tools() {
+        let screen = screen();
+        for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
+            for length in [64.0, 160.0, 320.0, 1000.0] {
+                let pref = Preference {
+                    side,
+                    length,
+                    columns: Some(5),
+                    rows: Some(2),
+                    ..Preference::default()
+                };
+                let anchor = screen.anchor(screen.cue(&pref, true));
+                for (count, width, height) in [
+                    (0, 200, 136),
+                    (2, 200, 136),
+                    (3, 246, 136),
+                    (5, 394, 136),
+                    (6, 394, 202),
+                    (1000, 394, 202),
+                ] {
+                    let popup = anchor.fit_grid(count, &pref, (500, 450));
+                    assert_eq!(popup.size, PhysicalSize::new(width, height));
+                    let center = side.along(
+                        popup.position.x + width as i32 / 2,
+                        popup.position.y + height as i32 / 2,
+                    );
+                    assert_eq!(center, side.along(500, 450));
+                }
+            }
+        }
     }
 
     #[test]
-    fn invalid_colors_fall_back_to_theme_without_losing_other_settings() {
+    fn narrow_work_area_reflows_before_measuring_rows_and_keeps_corners_in_bounds() {
+        let screen = ScreenSpec {
+            work_position: PhysicalPosition::new(-450, -700),
+            work_size: PhysicalSize::new(450, 660),
+            scale: 1.5,
+            ..screen()
+        };
+        for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
+            for position in [0.0, 100.0] {
+                let pref = Preference {
+                    side,
+                    position,
+                    length: 64.0,
+                    columns: Some(8),
+                    rows: Some(8),
+                    show_names: true,
+                    ..Preference::default()
+                };
+                let cue = screen.cue(&pref, false);
+                let anchor = screen.anchor(cue);
+                let point = (
+                    cue.position.x + cue.size.width as i32 / 2,
+                    cue.position.y + cue.size.height as i32 / 2,
+                );
+                // 300 个逻辑像素只能放 4 列，第 5 个工具应当换到下一行。
+                let popup = anchor.fit_grid(5, &pref, point);
+                assert_eq!(popup.size.height, 345);
+                let full = anchor.fit_grid(100, &pref, point);
+                assert_eq!(
+                    full.position.x,
+                    if side == Side::Left { -442 } else { -450 }
+                );
+                assert_eq!(full.position.y, if side == Side::Top { -692 } else { -700 });
+                assert_eq!(
+                    full.size,
+                    if side.is_horizontal() {
+                        PhysicalSize::new(450, 652)
+                    } else {
+                        PhysicalSize::new(442, 660)
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn geometry_patch_preserves_other_fields_from_the_latest_drag() {
+        let current = Preference {
+            monitor: Some("other".into()),
+            side: Side::Bottom,
+            length: 317.5,
+            position: 26.7,
+            ..Preference::default()
+        };
+        let settings = Preference {
+            columns: Some(1),
+            rows: Some(4),
+            enabled: true,
+            ..Preference::default()
+        };
+        let saved = current.with_settings(&settings, None);
+        let updated = saved.with_settings(
+            &settings,
+            Some(serde_json::from_str(r#"{"length":32}"#).unwrap()),
+        );
+        assert_eq!(updated.side, Side::Bottom);
+        assert_eq!(updated.position, 26.7);
+        assert_eq!(updated.length, 64.0);
+        assert_eq!(updated.monitor.as_deref(), Some("other"));
+        let changed = updated.with_settings(
+            &settings,
+            Some(serde_json::from_str(r#"{"side":"left","position":135}"#).unwrap()),
+        );
+        assert_eq!(changed.side, Side::Left);
+        assert_eq!(changed.position, 100.0);
+        assert_eq!(changed.length, 64.0);
+        assert_eq!(changed.monitor.as_deref(), Some("other"));
+        let screen = screen();
+        let cue = screen.cue(&changed, true);
+        let popup = screen.anchor(cue).fit_grid(4, &changed, (0, 868));
+        assert_eq!(popup.size, PhysicalSize::new(200, 334));
+    }
+
+    #[test]
+    fn grid_is_optional_paired_and_bounded() {
         use serde_json::json;
-        for color in [
-            json!(null),
-            json!(123),
-            json!("#abc"),
-            json!("123456"),
-            json!("#+12345"),
-            json!("#f0aaz0"),
-            json!("#aabbccdd"),
-            json!(" #112233"),
+        for (columns, rows, grid) in [
+            (json!(2), json!(6), Some((2, 6))),
+            (json!(0), json!(300), Some((1, 8))),
+            (json!(null), json!(7), None),
+            (json!("5"), json!(2), None),
+            (json!(4), json!(1.5), None),
         ] {
             let pref: Preference = serde_json::from_value(json!({
-                "enabled": true, "length": 416, "cueColor": color
+                "enabled":true, "columns":columns, "rows":rows
             }))
             .unwrap();
             let pref = pref.normalized();
-            assert_eq!(pref.cue_color, None);
+            assert_eq!(pref.columns.zip(pref.rows), grid);
             assert!(pref.enabled);
-            assert_eq!(pref.length, 416.0);
+            let stored = serde_json::to_value(pref).unwrap();
+            assert_eq!(stored.get("columns").is_some(), grid.is_some());
+            assert_eq!(stored.get("rows").is_some(), grid.is_some());
         }
     }
 
     #[test]
     fn old_fields_do_not_expand_the_hit_area_or_overwrite_dragged_geometry() {
         let old = serde_json::from_str::<Preference>(
-            r#"{"enabled":true,"delayMs":1000,"position":70,"side":"bottom","monitor":"auto","triggerSpan":100,"cue":false,"opacity":3}"#
+            r##"{"enabled":true,"delayMs":1000,"position":70,"length":416,"side":"bottom","monitor":"auto","triggerSpan":100,"cue":false,"cueColor":"#CE06aB","opacity":3}"##
         ).unwrap().normalized();
         assert_eq!(old.monitor, None);
-        assert_eq!(old.length, 320.0);
+        assert_eq!(old.length, 416.0);
         assert_eq!(old.opacity, 20);
         assert!(!old.show_names);
-        let updated = old.with_settings(&Preference {
-            show_names: true,
-            ..Preference::default()
-        });
+        let updated = old.with_settings(
+            &Preference {
+                show_names: true,
+                ..Preference::default()
+            },
+            None,
+        );
         assert_eq!(updated.side, Side::Bottom);
         assert_eq!(updated.position, 70.0);
+        assert_eq!(updated.length, 416.0);
         assert_eq!(updated.opacity, 88);
         assert!(!updated.enabled);
         let value = serde_json::to_value(&updated).unwrap();
         assert_eq!(value["showNames"], true);
+        assert!(value.get("cueColor").is_none());
         assert!(value.get("delayMs").is_none() && value.get("triggerSpan").is_none());
     }
 }

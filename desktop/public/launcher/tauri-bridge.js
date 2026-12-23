@@ -56,8 +56,11 @@
     shortcut: function (value) {
       return invoke("launcher_shortcut", { value: value });
     },
-    configureEdge: function (edge) {
-      return invoke("launcher_shortcut", { edge: edge });
+    configureEdge: function (edge, edgeGeometry) {
+      return invoke("launcher_shortcut", {
+        edge: edge,
+        edgeGeometry: edgeGeometry,
+      });
     },
     sorting: function (active) {
       return invoke("launcher_shortcut", { dockDrag: active === true });
