@@ -74,18 +74,21 @@ $builtSlidesHash = if ($SlidesBinary) {
             throw "Ops sidecar in $($archive.Name) does not match the staged build"
         }
     }
-    $voiceFiles = @($entries | ForEach-Object { $_.Replace("\","/") } | Where-Object { $_ -match "^voice-input/" })
-    $required = @("aaw-voice.exe","LICENSE.pinyin")
+    # 完整包通过 SetOutPath "$R8" 暂存可复用资源，7-Zip 会保留变量目录名。
+    $voiceFiles = @($entries | ForEach-Object { $_.Replace("\","/") } | Where-Object { $_ -match '^(?:\$R8/)?voice-input/' })
+    $required = @("voice-input/aaw-voice.exe","voice-input/LICENSE.pinyin")
     if ($Delta) {
         if ($archive.Length -gt 40MB) { throw "Delta exceeds 40 MiB" }
         if ($voiceFiles.Count -ne 2) { throw "Unexpected voice resources in delta" }
         if ($listing -contains 'Solid = +' -or $listing -notcontains 'Method = LZMA:23') { throw "Unexpected delta compression" }
         if ($entries -notcontains '$PLUGINSDIR\verify-resources.exe' -or $entries -contains '$PLUGINSDIR\verify-resources.ps1') { throw "Missing base verification" }
     } else {
-        $required += "onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt"
+        foreach ($file in @("onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt")) {
+            $required += '$R8/voice-input/' + $file
+        }
     }
     foreach ($file in $required) {
-        if ($voiceFiles -notcontains "voice-input/$file") { throw "Missing voice-input/$file" }
+        if ($voiceFiles -notcontains $file) { throw "Missing $file" }
     }
     Assert-CleanPaths $archive.Name $entries
     Write-Output "$($archive.Name): $($archive.Length) bytes"
