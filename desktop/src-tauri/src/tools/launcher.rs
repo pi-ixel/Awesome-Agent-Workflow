@@ -62,6 +62,8 @@ pub struct LauncherState {
     #[cfg(windows)]
     edge_save: Mutex<()>,
     #[cfg(windows)]
+    edge_preview: Mutex<Option<EdgePreference>>,
+    #[cfg(windows)]
     center_hwnd: AtomicIsize,
     #[cfg(windows)]
     edge_hwnd: AtomicIsize,
@@ -94,6 +96,8 @@ impl Default for LauncherState {
             #[cfg(windows)]
             edge_save: Mutex::new(()),
             #[cfg(windows)]
+            edge_preview: Mutex::new(None),
+            #[cfg(windows)]
             center_hwnd: AtomicIsize::new(0),
             #[cfg(windows)]
             edge_hwnd: AtomicIsize::new(0),
@@ -124,6 +128,16 @@ impl LauncherState {
         { self.edge_enabled.load(Ordering::Acquire) }
         #[cfg(not(windows))]
         { false }
+    }
+
+    #[cfg(windows)]
+    fn set_edge_preview(&self, next: Option<EdgePreference>) {
+        let Ok(mut current) = self.edge_preview.lock() else { return };
+        if *current != next {
+            *current = next;
+            drop(current);
+            self.cue.changed.notify_one();
+        }
     }
 
     fn begin_presentation(&self) -> Option<PresentationGuard<'_>> {
@@ -285,6 +299,8 @@ fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow,
                 tauri::WindowEvent::Focused(false) if label_is_center => {
                     let state = handle.state::<LauncherState>();
                     state.capturing.store(false, Ordering::Relaxed);
+                    #[cfg(windows)]
+                    state.set_edge_preview(None);
                     if let Some(window) = handle.get_webview_window(LABEL) {
                         let _ = window.hide();
                     }
@@ -293,6 +309,7 @@ fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow,
                 tauri::WindowEvent::Destroyed => {
                     let state = handle.state::<LauncherState>();
                     let slot = if label_is_center {
+                        state.set_edge_preview(None);
                         &state.center_hwnd
                     } else {
                         &state.edge_hwnd
@@ -316,6 +333,10 @@ fn conceal(window: &tauri::WebviewWindow) -> tauri::Result<()> {
         window.state::<LauncherState>().dock_dragging.store(false, Ordering::Release);
         let _ = window.eval("window.__launcherParkEdge?.()");
         return edge::hide_inactive(window);
+    }
+    #[cfg(windows)]
+    if window.label() == LABEL {
+        window.state::<LauncherState>().set_edge_preview(None);
     }
     window.hide()
 }
@@ -342,7 +363,7 @@ fn show(app: &AppHandle, toggle: bool, open_settings: bool) -> Result<(), String
     let window = launcher_window(app, LABEL)?;
 
     if toggle && window.is_visible().unwrap_or(false) {
-        let _ = window.hide();
+        let _ = conceal(&window);
         return Ok(());
     }
     #[cfg(windows)]
@@ -414,6 +435,7 @@ fn apply_edge_preference(app: &AppHandle, preference: EdgePreference) {
     state.edge_enabled.store(enabled, Ordering::Release);
     // 调整网格或拖动设置页的滑块时复用现有手柄，避免每次保存都先闪退再重建。
     if !enabled {
+        state.set_edge_preview(None);
         cue::sync(app, None, revision);
     }
     hide_edge(app);
@@ -442,14 +464,34 @@ pub fn launcher_entries(window: tauri::WebviewWindow, app: AppHandle) -> Result<
     let mut snapshot = entries_of(&app, surface_label(&window))?;
     // 仅在页面读取设置时查询目标显示器，命中贴边条时沿用监听任务的工作区。
     #[cfg(windows)]
-    if let Some(area) = edge::work_area(&app, snapshot["edge"]["monitor"].as_str()) {
-        snapshot["edgeArea"] = area;
-    }
+    edge::attach_displays(&app, &mut snapshot);
     // 预热只准备网格，等用户真正碰到贴边条再入场。首开时页面尚未加载也能补上显示。
     if window.label() == EDGE_LABEL && !window.is_visible().unwrap_or(false) {
         snapshot["parked"] = Value::Bool(true);
     }
     Ok(snapshot)
+}
+
+/// 设置页只临时移动原生贴边条，落盘仍由保存命令负责。
+#[tauri::command]
+pub fn launcher_edge_preview(
+    window: tauri::WebviewWindow,
+    edge: Option<EdgePreference>,
+) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("只有居中启动器可以预览贴边条。".into());
+    }
+    #[cfg(windows)]
+    {
+        let state = window.state::<LauncherState>();
+        let preview = edge
+            .filter(|_| state.is_edge_mode() && edge::center_visible(&state))
+            .map(EdgePreference::normalized);
+        state.set_edge_preview(preview);
+    }
+    #[cfg(not(windows))]
+    let _ = edge;
+    Ok(())
 }
 
 /// 从启动器打开条目。`async` 的理由同 `tools_guide_open`：`personal:*`
@@ -652,12 +694,13 @@ fn save_edge_mode(
     if !preference.enabled {
         register_saved_shortcut(app, &launcher);
     }
-    Ok(json!({
+    let mut result = json!({
         "edge": preference,
-        "edgeArea": edge::work_area(app, preference.monitor.as_deref()),
         "shortcut": state.shortcut(),
         "shortcutReady": state.ready(),
-    }))
+    });
+    edge::attach_displays(app, &mut result);
+    Ok(result)
 }
 
 /// 录制期间仍注册当前热键，避免 Windows 将 Alt+Space 作为系统菜单键处理。

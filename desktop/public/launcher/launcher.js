@@ -22,12 +22,10 @@ let mainTheme = "dark";
 let edgeMode = false;
 let committedEdge = normalizeEdge({});
 let draftEdge = { ...committedEdge };
-let edgeArea = {
-  width: window.screen.availWidth || 1536,
-  height: window.screen.availHeight || 816,
-};
+let edgeArea;
 let pendingGeometry = {};
 let pendingSaveEdge = null;
+let isPositioning = false;
 let edgeSaveInFlight = null;
 let rangeTimer;
 
@@ -191,7 +189,7 @@ function normalizeEdge(edge) {
   return {
     enabled: edge.enabled === true,
     side: edge.side ?? "right",
-    monitor: edge.monitor,
+    monitor: edge.monitor === "auto" ? undefined : edge.monitor,
     position: edge.position ?? 50,
     length: Math.max(64, edge.length ?? 160),
     showNames: edge.showNames === true,
@@ -213,7 +211,11 @@ const columnInput = $("dock-columns");
 const rowInput = $("dock-rows");
 const sideButtons = $("dock-side").querySelectorAll("button");
 const previewScreen = $("dock-preview-screen");
-const previewCue = previewScreen.querySelector(".dock-preview-cue");
+const displayMap = window.createLauncherDisplayMap({
+  preview: previewScreen,
+  edit: editGeometry,
+  flush: flushEdgeSave,
+});
 const isVertical = () =>
   draftEdge.side === "left" || draftEdge.side === "right";
 
@@ -402,9 +404,37 @@ function applySurface(kind) {
   $("dock").hidden = next !== "edge";
   if (!surface.focusSearch && settingsOpen) settings(false, false);
 }
-function previewPosition(value) {
-  const half = (50 * lengthInput.valueAsNumber) / Number(lengthInput.max);
-  return Math.min(100 - half, Math.max(half, value));
+let isPreviewFocused = true;
+let previewFrame;
+let lastPreview;
+// 预览只在设置可见时点亮真实感应条。每帧最多更新一次，不需要等待偏好写盘。
+function updateLivePreview() {
+  if (!window.launcher.previewEdge) return;
+  const isVisible =
+    isPreviewFocused &&
+    settingsOpen &&
+    surface === surfaces.center &&
+    committedEdge.enabled &&
+    !$("dock-location").hidden;
+  if (!isVisible) {
+    if (previewFrame !== undefined) window.cancelAnimationFrame(previewFrame);
+    previewFrame = undefined;
+    if (lastPreview !== undefined) {
+      lastPreview = undefined;
+      void window.launcher.previewEdge(null).catch(() => {});
+    }
+    return;
+  }
+  if (previewFrame !== undefined) return;
+  previewFrame = window.requestAnimationFrame(() => {
+    previewFrame = undefined;
+    const key = JSON.stringify(draftEdge);
+    if (lastPreview === key) return;
+    lastPreview = key;
+    void window.launcher.previewEdge({ ...draftEdge }).catch(() => {
+      if (lastPreview === key) lastPreview = undefined;
+    });
+  });
 }
 function updateDockSettings() {
   const edgeSelected = !surfaceForm.hidden && edgeOption.checked;
@@ -424,18 +454,13 @@ function updateDockSettings() {
       String(button.dataset.side === draftEdge.side),
     );
   }
+  edgeArea = displayMap.render(draftEdge);
   const axis = isVertical() ? edgeArea.height : edgeArea.width;
   lengthInput.max = String(Math.max(64, Math.round(axis)));
   lengthInput.value = String(Math.round(draftEdge.length));
   const length = lengthInput.value + " px";
   $("dock-length-value").textContent = length;
   lengthInput.setAttribute("aria-valuetext", length);
-  const span = (100 * lengthInput.valueAsNumber) / Number(lengthInput.max);
-  previewScreen.style.setProperty("--preview-span", span + "%");
-  previewScreen.style.setProperty(
-    "--preview-position",
-    previewPosition(draftEdge.position) + "%",
-  );
   const grid = window.launcherDock.grid(draftEdge);
   columnInput.value = String(grid.columns);
   rowInput.value = String(grid.rows);
@@ -445,6 +470,7 @@ function updateDockSettings() {
     input.parentElement.lastElementChild.disabled = input.value === input.max;
   }
   if (settingsOpen && edgeSelected) renderPreviewIcons();
+  updateLivePreview();
 }
 
 function applyEdgePreference(preference) {
@@ -464,6 +490,7 @@ function surfaceStatus(text, tone = "muted") {
   node.textContent = text;
 }
 function flushEdgeSave() {
+  isPositioning = false;
   if (rangeTimer !== undefined) {
     window.clearTimeout(rangeTimer);
     rangeTimer = undefined;
@@ -475,7 +502,7 @@ function flushEdgeSave() {
 }
 async function saveEdgeDrafts() {
   try {
-    while (pendingSaveEdge && rangeTimer === undefined) {
+    while (pendingSaveEdge && !isPositioning && rangeTimer === undefined) {
       const payload = pendingSaveEdge;
       pendingSaveEdge = null;
       const geometry = pendingGeometry;
@@ -485,7 +512,7 @@ async function saveEdgeDrafts() {
         const result = Object.keys(geometry).length
           ? await window.launcher.configureEdge(payload, geometry)
           : await window.launcher.configureEdge(payload);
-        if (result?.edgeArea) edgeArea = result.edgeArea;
+        if (result) displayMap.setDisplays(result);
         committedEdge = normalizeEdge(result?.edge ?? payload);
         // 仅当用户在等待 IPC 期间没有继续操作更新的选项时，才落地确认态，避免旧回包倒覆盖新选择。
         if (!pendingSaveEdge && rangeTimer === undefined) {
@@ -522,6 +549,10 @@ function scheduleEdgeSave(debounceMs = 0) {
   pendingSaveEdge = { ...draftEdge };
   window.clearTimeout(rangeTimer);
   rangeTimer = undefined;
+  if (isPositioning) {
+    surfaceStatus("松手后自动保存");
+    return Promise.resolve();
+  }
   if (debounceMs > 0) {
     surfaceStatus("松手后自动保存");
     rangeTimer = window.setTimeout(() => {
@@ -537,6 +568,7 @@ function scheduleEdgeSave(debounceMs = 0) {
 function editGeometry(change, delay = 0) {
   Object.assign(draftEdge, change);
   Object.assign(pendingGeometry, change);
+  isPositioning = displayMap.isDragging;
   void scheduleEdgeSave(delay);
 }
 for (const button of sideButtons) {
@@ -581,37 +613,6 @@ $("dock-grid-reset").addEventListener("click", () => {
   void scheduleEdgeSave();
 });
 
-function movePreview(event) {
-  const box = previewScreen.getBoundingClientRect();
-  const fraction = isVertical()
-    ? (event.clientY - box.top) / box.height
-    : (event.clientX - box.left) / box.width;
-  const position = previewPosition(Math.round(fraction * 1000) / 10);
-  if (position !== draftEdge.position) editGeometry({ position }, 120);
-}
-previewScreen.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0 || !event.isPrimary) return;
-  previewScreen.setPointerCapture(event.pointerId);
-  movePreview(event);
-});
-previewScreen.addEventListener("pointermove", (event) => {
-  if (previewScreen.hasPointerCapture(event.pointerId)) movePreview(event);
-});
-previewScreen.addEventListener(
-  "lostpointercapture",
-  () => void flushEdgeSave(),
-);
-previewCue.addEventListener("keydown", (event) => {
-  const step = isVertical()
-    ? { ArrowUp: -1, ArrowDown: 1 }
-    : { ArrowLeft: -1, ArrowRight: 1 };
-  if (!step[event.key]) return;
-  event.preventDefault();
-  const current = previewPosition(draftEdge.position);
-  const position = previewPosition(current + step[event.key]);
-  if (position !== current) editGeometry({ position }, 120);
-});
-
 surfaceForm.addEventListener("change", (event) => {
   const input = event.target;
   if (input === columnInput || input === rowInput)
@@ -634,10 +635,28 @@ surfaceForm.addEventListener("submit", (event) => {
   void scheduleEdgeSave(0);
 });
 $("test-edge-now").addEventListener("click", async () => {
-  if (await flushEdgeSave()) await window.launcher.hide();
+  if (await flushEdgeSave()) {
+    isPreviewFocused = false;
+    updateLivePreview();
+    await window.launcher.hide();
+  }
 });
 window.addEventListener("blur", () => {
+  isPreviewFocused = false;
+  updateLivePreview();
   void flushEdgeSave();
+});
+window.addEventListener("focus", () => {
+  isPreviewFocused = true;
+  updateLivePreview();
+});
+window.launcher.onEdgeDisplays?.((data) => {
+  displayMap.setDisplays(data);
+  // 热插拔不修改保存的目标，真实拖动完成时再同步宿主保存的位置。
+  if (data.edge && !edgeSaveInFlight && !pendingSaveEdge) {
+    committedEdge = normalizeEdge(data.edge);
+    applyEdgePreference(committedEdge);
+  } else updateDockSettings();
 });
 
 function applyEntriesResult(result, reset = true) {
@@ -647,7 +666,7 @@ function applyEntriesResult(result, reset = true) {
   }
   applySurface(result.surface);
   entries = result.entries;
-  if (result.edgeArea) edgeArea = result.edgeArea;
+  displayMap.setDisplays(result);
   surfaceForm.hidden = !result.edgeSupported;
   const editingEdge =
     edgeSaveInFlight || pendingSaveEdge !== null || rangeTimer !== undefined;
@@ -719,6 +738,7 @@ function settings(visible, restoreFocus = true) {
     updateDockSettings();
     $("settings-close").focus();
   } else {
+    updateLivePreview();
     setShortcutCapture(false);
     if (restoreFocus) query.focus();
   }

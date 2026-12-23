@@ -158,7 +158,11 @@ function boot(options?: {
   };
   (window as unknown as { launcher: typeof launcher }).launcher = launcher;
   // 启动器是普通 <script>，测试必须原样执行它（没有可 import 的模块形态）。
-  const scripts = [read("dock.js"), read("launcher.js")].join("\n");
+  const scripts = [
+    read("dock.js"),
+    read("display-map.js"),
+    read("launcher.js"),
+  ].join("\n");
   // eslint-disable-next-line @typescript-eslint/no-implied-eval -- 执行被测静态脚本
   const run = new Function(scripts) as () => void;
   run();

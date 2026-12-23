@@ -9,6 +9,9 @@ const GRIP: f64 = 24.0;
 // 与工具箱深浅两套面板底色一致。
 const DARK_PANEL: (u8, u8, u8) = (0x21, 0x23, 0x2b);
 const LIGHT_PANEL: (u8, u8, u8) = (0xf7, 0xf8, 0xfc);
+// 设置预览沿用 shared/styles/index.css 的 --color-accent-ink。
+const DARK_ACCENT: (u8, u8, u8) = (0x80, 0xbe, 0xff);
+const LIGHT_ACCENT: (u8, u8, u8) = (0x00, 0x66, 0xdd);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CueSpec {
@@ -18,6 +21,7 @@ pub(super) struct CueSpec {
     grip: u32,
     dark: bool,
     opacity: u8,
+    is_preview: bool,
     is_pressed: bool,
 }
 
@@ -67,6 +71,10 @@ impl CueSpec {
     pub fn with_pressed(self, is_pressed: bool) -> Self {
         Self { is_pressed, ..self }
     }
+
+    pub fn with_preview(self, is_preview: bool) -> Self {
+        Self { is_preview, ..self }
+    }
 }
 
 pub(super) fn spec_for(
@@ -102,6 +110,7 @@ pub(super) fn spec_for(
         grip: ((GRIP * scale).round() as u32).min(length / 3),
         dark,
         opacity: preference.opacity,
+        is_preview: false,
         is_pressed: false,
     }
 }
@@ -125,25 +134,40 @@ impl CueSpec {
         let inset = 2.0 * radius / THICKNESS as f32;
         let inner = (depth - inset).clamp(0.0, 1.0);
         let rim = depth.min(1.0) - inner;
-        let (fill_color, rim_color) = if self.dark {
-            (DARK_PANEL, LIGHT_PANEL)
+        let (panel, contrast, accent) = if self.dark {
+            (DARK_PANEL, LIGHT_PANEL, DARK_ACCENT)
         } else {
-            (LIGHT_PANEL, DARK_PANEL)
+            (LIGHT_PANEL, DARK_PANEL, LIGHT_ACCENT)
         };
-        let (fill_alpha, rim_alpha) = if self.is_pressed {
-            (200.0, 97.0)
+        let (fill_color, rim_color, fill_alpha, rim_alpha) =
+            match (self.is_preview, self.is_pressed) {
+                (true, true) => (accent, panel, 255.0, 250.0),
+                (true, false) => (accent, panel, 222.0, 205.0),
+                (false, true) => (panel, contrast, 200.0, 97.0),
+                (false, false) => (panel, contrast, 90.0 + f32::from(self.opacity) * 0.5, 62.0),
+            };
+
+        // 预览时在两端抓握区的中心各嵌一条 8 × 3 DIP 的圆头短线。
+        // 只分配内层已有的覆盖率，描边、透明留白与命中范围不变。
+        let marker = if self.is_preview {
+            let distance = (half - along - self.grip as f32 * 0.5).abs();
+            let dx = (distance - 2.5 * inset).max(0.0);
+            (radius - inset + 0.5 - across.hypot(dx)).clamp(0.0, inner)
         } else {
-            (90.0 + f32::from(self.opacity) * 0.5, 62.0)
+            0.0
         };
-        let fill = inner * fill_alpha;
+        let fill = (inner - marker) * fill_alpha;
+        let mark = marker * fill_alpha;
         let stroke = rim * rim_alpha;
-        let alpha = (fill + stroke).round().max(1.0) as u32;
-        let channel =
-            |a: u8, b: u8| ((f32::from(a) * fill + f32::from(b) * stroke) / 255.0).round() as u32;
+        let alpha = (inner * fill_alpha + stroke).round().max(1.0) as u32;
+        let channel = |a: u8, b: u8, c: u8| {
+            ((f32::from(a) * fill + f32::from(b) * stroke + f32::from(c) * mark) / 255.0).round()
+                as u32
+        };
         (alpha << 24)
-            | (channel(fill_color.0, rim_color.0) << 16)
-            | (channel(fill_color.1, rim_color.1) << 8)
-            | channel(fill_color.2, rim_color.2)
+            | (channel(fill_color.0, rim_color.0, contrast.0) << 16)
+            | (channel(fill_color.1, rim_color.1, contrast.1) << 8)
+            | channel(fill_color.2, rim_color.2, contrast.2)
     }
 }
 
@@ -540,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn pressing_keeps_the_full_custom_length_thickness_and_visible_hit_area() {
+    fn preview_and_press_keep_the_full_custom_length_thickness_and_visible_hit_area() {
         for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
             for scale in [1.0, 1.25, 1.5, 2.0] {
                 let idle = spec_for(
@@ -561,7 +585,16 @@ mod tests {
                     Side::Top => (-600, -90),
                     Side::Bottom => (-600, 709),
                 };
-                for cue in [idle, idle.with_pressed(true)] {
+                let preview = idle.with_preview(true);
+                assert_eq!(preview.with_preview(false), idle);
+                for cue in [
+                    idle,
+                    idle.with_pressed(true),
+                    preview,
+                    preview.with_pressed(true),
+                ] {
+                    assert_eq!(cue.position, idle.position);
+                    assert_eq!(cue.size, idle.size);
                     assert_eq!(cue.part(edge_point), Some(Part::Move));
                     assert_eq!(cue.length(), (351.0 * scale).round() as i32);
                     let pixels = render_pixels(cue);
@@ -609,15 +642,54 @@ mod tests {
         assert_eq!(pressed.with_pressed(false), idle);
     }
 
+    // 原生图层使用预乘 Alpha。用合成后的亮度检查低透明度下的实际轮廓。
+    fn brightness(pixel: u32, background: u32) -> u32 {
+        let red = (pixel >> 16) & 255;
+        let green = (pixel >> 8) & 255;
+        let blue = pixel & 255;
+        (red + green + blue) / 3 + background * (255 - (pixel >> 24)) / 255
+    }
+
+    #[test]
+    fn preview_highlights_the_range_and_both_grips_even_at_minimum_opacity() {
+        for dark in [false, true] {
+            let idle = spec_for(
+                PhysicalPosition::new(0, 0),
+                PhysicalSize::new(1000, 800),
+                1.0,
+                &Preference {
+                    side: Side::Right,
+                    length: 64.0,
+                    opacity: 20,
+                    ..Preference::default()
+                },
+                dark,
+            );
+            let preview = idle.with_preview(true);
+            let pressed = preview.with_pressed(true);
+            let start = idle.grip / 2;
+            let end = idle.size.height - 1 - start;
+            let mid = idle.size.height / 2;
+            for y in [start, mid, end] {
+                assert!(preview.pixel(2, y) >> 24 > idle.pixel(2, y) >> 24);
+                assert!(pressed.pixel(2, y) >> 24 > preview.pixel(2, y) >> 24);
+            }
+            for cue in [preview, pressed] {
+                assert_eq!(cue.pixel(2, start), cue.pixel(2, end));
+                for background in [18, 249] {
+                    let core = brightness(cue.pixel(2, mid), background);
+                    let rim = brightness(cue.pixel(0, mid), background);
+                    let marker = brightness(cue.pixel(2, start), background);
+                    assert!(core.abs_diff(background) >= 45);
+                    assert!(core.abs_diff(rim) >= 100);
+                    assert!(core.abs_diff(marker) >= 45);
+                }
+            }
+        }
+    }
+
     #[test]
     fn rim_and_core_stay_distinct_over_light_and_dark_desktops() {
-        // 原生图层使用预乘 Alpha。用合成后的亮度检查低透明度下的实际轮廓。
-        let brightness = |pixel: u32, background: u32| {
-            let red = (pixel >> 16) & 255;
-            let green = (pixel >> 8) & 255;
-            let blue = pixel & 255;
-            (red + green + blue) / 3 + background * (255 - (pixel >> 24)) / 255
-        };
         for dark in [false, true] {
             for opacity in [20, 88, 100] {
                 let cue = spec_for(
@@ -666,19 +738,22 @@ mod tests {
                 },
                 dark,
             );
-            let pixels = render_pixels(spec);
-            assert_eq!(pixels.len(), (spec.size.width * spec.size.height) as usize);
-            let non_zero = pixels.iter().copied().filter(|&px| (px >> 24) > 0).count();
-            assert!(non_zero > pixels.len() / 2 && non_zero < pixels.len());
-            for px in pixels {
-                let a = (px >> 24) & 0xff;
-                let r = (px >> 16) & 0xff;
-                let g = (px >> 8) & 0xff;
-                let b = px & 0xff;
-                assert!(
-                    r <= a && g <= a && b <= a,
-                    "UpdateLayeredWindow 要求预乘通道不超过 Alpha: a={a}, r={r}, g={g}, b={b}"
-                );
+            let preview = spec.with_preview(true);
+            for cue in [spec, preview, preview.with_pressed(true)] {
+                let pixels = render_pixels(cue);
+                assert_eq!(pixels.len(), (spec.size.width * spec.size.height) as usize);
+                let non_zero = pixels.iter().copied().filter(|&px| (px >> 24) > 0).count();
+                assert!(non_zero > pixels.len() / 2 && non_zero < pixels.len());
+                for px in pixels {
+                    let a = (px >> 24) & 0xff;
+                    let r = (px >> 16) & 0xff;
+                    let g = (px >> 8) & 0xff;
+                    let b = px & 0xff;
+                    assert!(
+                        r <= a && g <= a && b <= a,
+                        "UpdateLayeredWindow 要求预乘通道不超过 Alpha: a={a}, r={r}, g={g}, b={b}"
+                    );
+                }
             }
         }
     }

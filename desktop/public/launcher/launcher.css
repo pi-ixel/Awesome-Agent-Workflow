@@ -732,60 +732,126 @@ fieldset {
   min-width: 7.5ch;
   text-align: right;
 }
+.dock-preview {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 8px;
+  min-width: 0;
+}
+#dock-range-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  font-size: var(--launcher-meta-size);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#dock-display-label {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+#dock-use-primary {
+  font-size: inherit;
+  color: var(--accent);
+  padding: 0 3px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#dock-display-map {
+  position: relative;
+  container-type: size;
+  min-height: 136px;
+  border-radius: 10px;
+  background:
+    radial-gradient(
+        circle,
+        color-mix(in srgb, var(--faint) 23%, transparent) 0.85px,
+        transparent 1px
+      )
+      center / 11px 11px,
+    var(--input-bg);
+  touch-action: none;
+  user-select: none;
+}
+#dock-display-plane {
+  --desktop-ratio: 1.78;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(100cqw - 12px, (100cqh - 12px) * var(--desktop-ratio));
+  height: min(100cqh - 12px, (100cqw - 12px) / var(--desktop-ratio));
+}
+.dock-display {
+  position: absolute;
+  border-radius: 7px;
+  --display-gap: 0px;
+  --preview-accent: #80beff;
+}
+:root[data-theme="warm"] .dock-display {
+  --preview-accent: #0066dd;
+}
+#dock-display-map[data-multi] .dock-display {
+  --display-gap: 2px;
+}
+.dock-display > button {
+  position: absolute;
+  inset: var(--display-gap);
+  padding: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  font-size: var(--launcher-meta-size);
+  font-weight: 600;
+  background: var(--line);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--input-border);
+}
+.dock-display > button:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--ink-strong);
+}
+.dock-display > button[aria-pressed="true"] {
+  background: linear-gradient(145deg, #435974, #2b3a50);
+  color: transparent;
+  box-shadow: inset 0 0 0 1px #ffffff40;
+  cursor: ew-resize;
+}
+.dock-display:has(
+    .dock-preview-screen:is([data-side="left"], [data-side="right"])
+  )
+  > button {
+  cursor: ns-resize;
+}
+:root[data-theme="warm"] .dock-display > button[aria-pressed="true"] {
+  background: linear-gradient(145deg, #b8cce2, #879eb9);
+}
+.dock-display > button:focus-visible,
+#dock-use-primary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
 .dock-preview-screen {
   --dock-alpha: 88%;
   --preview-position: 50%;
   --preview-span: 20%;
   container-type: size;
-  position: relative;
-  overflow: hidden;
-  min-height: 158px;
-  border-radius: 10px;
+  position: absolute;
+  pointer-events: none;
   cursor: ew-resize;
-  touch-action: none;
-  user-select: none;
-  background:
-    radial-gradient(ellipse at 90% 110%, #697591, transparent 74%),
-    linear-gradient(145deg, #303b51, #495c76);
-}
-:root[data-theme="warm"] .dock-preview-screen {
-  background:
-    radial-gradient(ellipse at 90% 110%, #c8cedf, transparent 74%),
-    linear-gradient(145deg, #91a7bc, #afbdcf);
 }
 .dock-preview-screen:is([data-side="left"], [data-side="right"]) {
   cursor: ns-resize;
 }
-.preview-desktop-card {
+.dock-preview-screen::before {
+  content: "";
   position: absolute;
-  inset: 16% 23% 15% 11%;
-  border: 1px solid #ffffff3b;
+  inset: var(--display-gap);
   border-radius: 7px;
-  background: linear-gradient(90deg, #ffffff20 24%, transparent 24%), #10263155;
-  box-shadow: 0 8px 20px #11262922;
-}
-.preview-desktop-card::before {
-  content: "";
-  position: absolute;
-  top: 12px;
-  left: 10px;
-  width: 4px;
-  height: 4px;
-  background: #ffffffaa;
-  box-shadow:
-    8px 0 #ffffff88,
-    16px 0 #ffffff66;
-  border-radius: 50%;
-}
-.preview-desktop-card::after {
-  content: "";
-  position: absolute;
-  inset: 27% 14% 67% 32%;
-  border-radius: 10px;
-  background: #ffffff66;
-  box-shadow:
-    0 16px #ffffff33,
-    0 32px #ffffff33;
+  background:
+    radial-gradient(ellipse at 10% 130%, #8394af80, transparent 74%),
+    linear-gradient(140deg, #627fa358, #739bc133);
 }
 .dock-preview-screen,
 #dock {
@@ -829,10 +895,13 @@ fieldset {
 }
 .dock-preview-bar {
   --row-ratio: 0.89;
-  --cell: min(
-    40px,
-    (100cqw - 34px) / var(--preview-columns),
-    (100cqh - 32px) / var(--preview-rows) / var(--row-ratio)
+  --cell: max(
+    1px,
+    min(
+      40px,
+      (100cqw - 34px) / var(--preview-columns),
+      (100cqh - 32px) / var(--preview-rows) / var(--row-ratio)
+    )
   );
   --app-size: calc(var(--cell) * 0.57);
   --bar-width: calc(14px + var(--cell) * var(--preview-columns));
@@ -886,23 +955,38 @@ fieldset {
   font-size: calc(var(--app-size) * 0.48);
 }
 .dock-preview-cue {
-  --cue-length: max(16px, var(--preview-span));
+  --cue-length: var(--preview-span);
   --half-width: calc(var(--cue-length) / 2);
   --half-height: calc(var(--cue-length) / 2);
   position: absolute;
   cursor: inherit;
+  pointer-events: auto;
   padding: 0;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--panel-ink) 25%, transparent);
-  background: color-mix(
-      in srgb,
-      var(--panel) calc(35% + var(--dock-alpha) * 0.2),
-      transparent
-    )
-    padding-box;
+  border: 0;
+  background: var(--preview-accent);
+  box-shadow:
+    0 0 0 1px var(--panel),
+    0 0 7px color-mix(in srgb, var(--preview-accent) 60%, transparent);
 }
-.dock-preview-screen:active .dock-preview-cue {
-  background-color: color-mix(in srgb, var(--panel) 78%, transparent);
+#dock-display-map:active .dock-preview-cue {
+  box-shadow:
+    0 0 0 1px var(--panel),
+    0 0 9px var(--preview-accent);
+}
+@container (max-height: 84px) or (max-width: 112px) {
+  .dock-preview-bar {
+    border-radius: 6px;
+    box-shadow: none;
+  }
+  .dock-preview-bar .preview-tool-name {
+    display: none;
+  }
+}
+@container (max-height: 46px) or (max-width: 48px) {
+  .dock-preview-bar {
+    display: none;
+  }
 }
 .dock-preview-screen:is([data-side="left"], [data-side="right"])
   > :is(.dock-preview-cue, .dock-preview-bar) {

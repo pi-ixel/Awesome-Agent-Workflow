@@ -298,6 +298,7 @@ pub fn run() {
             tools::tool_store_delete,
             tools::tool_store_keys,
             tools::launcher::launcher_entries,
+            tools::launcher::launcher_edge_preview,
             tools::launcher::launcher_open,
             tools::launcher::launcher_hide,
             tools::launcher::launcher_pin,

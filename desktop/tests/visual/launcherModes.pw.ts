@@ -2,7 +2,41 @@ import { expect, test, type Page } from "@playwright/test";
 
 type Side = "left" | "right" | "top" | "bottom";
 type Grid = { columns: number; rows: number };
-type EdgeGeometry = { side: Side; length: number; position: number };
+type EdgeGeometry = {
+  side: Side;
+  length: number;
+  position: number;
+  monitor?: string;
+};
+
+// 主屏 125%，左上方竖屏 150%。物理坐标包括任务栏，感应区按工作区的逻辑像素计算。
+const primary = {
+  id: "A",
+  primary: true,
+  x: 0,
+  y: 0,
+  width: 1920,
+  height: 1080,
+  workX: 0,
+  workY: 0,
+  workWidth: 1920,
+  workHeight: 1020,
+  scale: 1.25,
+};
+const portrait = {
+  id: "B",
+  primary: false,
+  x: -1080,
+  y: -240,
+  width: 1080,
+  height: 1920,
+  workX: -1080,
+  workY: -240,
+  workWidth: 1080,
+  workHeight: 1872,
+  scale: 1.5,
+};
+type EdgeDisplay = typeof primary;
 
 // 模拟宿主按实际工具数分配视口。感应区长度不参与小窗尺寸计算。
 function edgeViewport(
@@ -31,6 +65,7 @@ async function openLauncher(
   theme: "dark" | "warm" = "dark",
   showNames = false,
   grid?: Grid,
+  edgeDisplays?: EdgeDisplay[],
 ) {
   await page.setViewportSize(
     surface === "center"
@@ -38,10 +73,19 @@ async function openLauncher(
       : edgeViewport(side, extra + 2, showNames, grid),
   );
   await page.addInitScript(
-    ({ initialSurface, initialSide, extraEntries, theme, showNames, grid }) => {
+    ({
+      initialSurface,
+      initialSide,
+      extraEntries,
+      theme,
+      showNames,
+      grid,
+      edgeDisplays,
+    }) => {
       let edge = {
         enabled: initialSurface === "edge",
         side: initialSide,
+        monitor: undefined as string | undefined,
         position: 50,
         length: 320,
         opacity: 88,
@@ -50,6 +94,22 @@ async function openLauncher(
       };
       let order: string[] = [];
       let pinnedCount = 2;
+      Reflect.set(
+        window,
+        "__mockDisplaysChanged",
+        (displays: EdgeDisplay[], changes: Partial<EdgeGeometry>) => {
+          edgeDisplays = displays;
+          edge = { ...edge, ...changes };
+          const update = Reflect.get(
+            window,
+            "__launcherEdgeDisplays",
+          ) as (payload: {
+            edgeDisplays: EdgeDisplay[];
+            edge: typeof edge;
+          }) => void;
+          update({ edgeDisplays, edge });
+        },
+      );
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
           invoke(
@@ -58,7 +118,7 @@ async function openLauncher(
               id?: string;
               ids?: string[];
               pinnedCount?: number;
-              edge?: typeof edge;
+              edge?: typeof edge | null;
               edgeGeometry?: Partial<EdgeGeometry>;
               dockDrag?: boolean;
               openSettings?: boolean;
@@ -116,14 +176,26 @@ async function openLauncher(
                 signedIn: true,
                 surface: initialSurface,
                 edge,
-                edgeArea: { width: 1536, height: 816 },
+                ...(edgeDisplays
+                  ? { edgeDisplays }
+                  : { edgeArea: { width: 1536, height: 816 } }),
                 edgeSupported: true,
                 theme,
                 shortcut: "Alt+Space",
                 shortcutReady: true,
               });
             }
+            if (
+              command === "launcher_edge_preview" &&
+              args?.edge !== undefined
+            ) {
+              flags.edgePreview = JSON.stringify(args.edge);
+              return Promise.resolve();
+            }
             if (command === "launcher_shortcut" && args?.edge) {
+              flags.edgeSaveAttempts = String(
+                Number(flags.edgeSaveAttempts ?? 0) + 1,
+              );
               if (document.documentElement.dataset.rejectEdgeSave === "true")
                 return Promise.reject(new Error("保存启动方式失败。"));
               flags.edgeSaved = JSON.stringify(args.edge);
@@ -134,12 +206,15 @@ async function openLauncher(
               edge = {
                 ...args.edge,
                 side: edge.side,
+                monitor: edge.monitor,
                 position: edge.position,
                 length: edge.length,
                 ...args.edgeGeometry,
               };
+              if (edge.monitor === "auto") edge.monitor = undefined;
               return Promise.resolve({
                 edge,
+                edgeDisplays,
                 shortcut: "Alt+Space",
                 shortcutReady: !edge.enabled,
               });
@@ -196,6 +271,7 @@ async function openLauncher(
       theme,
       showNames,
       grid,
+      edgeDisplays,
     },
   );
   await page.goto("/launcher/index.html");
@@ -766,6 +842,198 @@ test("预览区沿当前边拖动，方向键每次微调 1%，只保存感应�
       .toEqual({ position: expect.closeTo(position + 1) });
     await expect(page.locator("#dock-length")).toHaveValue("320");
   }
+});
+
+async function openDisplaySettings(page: Page) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openLauncher(page, "center", "right", 6, "dark", false, undefined, [
+    primary,
+    portrait,
+  ]);
+  await page.getByRole("button", { name: "启动器设置" }).click();
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-edge-saved", /"enabled":true/);
+  const map = page.locator("#dock-display-map");
+  return {
+    root,
+    main: map.locator('button[data-monitor="A"]'),
+    secondary: map.locator('button[data-monitor="B"]'),
+    summary: page.locator("#dock-range-summary"),
+    length: page.locator("#dock-length"),
+    notify: (displays: EdgeDisplay[], changes: Partial<EdgeGeometry> = {}) =>
+      page.evaluate(
+        ({ displays, changes }) => {
+          const update = Reflect.get(window, "__mockDisplaysChanged") as (
+            screens: EdgeDisplay[],
+            geometry: Partial<EdgeGeometry>,
+          ) => void;
+          update(displays, changes);
+        },
+        { displays, changes },
+      ),
+    preview: () =>
+      root.evaluate(
+        (html) =>
+          JSON.parse(html.dataset.edgePreview ?? "null") as EdgeGeometry | null,
+      ),
+  };
+}
+
+test("双屏按物理位置排列，选屏保留方向和位置，范围按各自缩放扣除任务栏", async ({
+  page,
+}) => {
+  const { root, main, secondary, summary, length } =
+    await openDisplaySettings(page);
+  await expect(main).toHaveAttribute("aria-pressed", "true");
+  await expect(secondary).toHaveAttribute("aria-pressed", "false");
+  const a = (await page
+    .locator('.dock-display:has([data-monitor="A"])')
+    .boundingBox())!;
+  const b = (await page
+    .locator('.dock-display:has([data-monitor="B"])')
+    .boundingBox())!;
+  expect(b.x).toBeLessThan(a.x);
+  expect(b.y).toBeLessThan(a.y);
+  expect(b.width).toBeLessThan(b.height);
+  expect(b.height / a.height).toBeCloseTo(1920 / 1080, 1);
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText("主屏 · 右侧");
+  await expect(summary).toContainText("距顶部 248–568 px");
+  await expect(length).toHaveAttribute("max", "816");
+
+  await secondary.click();
+  await expect(root).toHaveAttribute("data-edge-geometry", '{"monitor":"B"}');
+  await expect(secondary).toHaveAttribute("aria-pressed", "true");
+  await expect(main).toHaveAttribute("aria-pressed", "false");
+  await expect(summary).toContainText("副屏 · 右侧");
+  await expect(summary).toContainText("距顶部 464–784 px");
+  await expect(length).toHaveAttribute("max", "1248");
+  await page.locator('#dock-side button[data-side="top"]').click();
+  await expect(root).toHaveAttribute("data-edge-geometry", '{"side":"top"}');
+  await expect(summary).toContainText("副屏 · 顶部");
+  await expect(summary).toContainText("距左侧 200–520 px");
+  await expect(length).toHaveAttribute("max", "720");
+
+  await main.click();
+  await expect(root).toHaveAttribute(
+    "data-edge-geometry",
+    '{"monitor":"auto"}',
+  );
+  await expect(summary).toContainText("主屏 · 顶部");
+  await expect(summary).toContainText("距左侧 608–928 px");
+  await expect(length).toHaveAttribute("max", "1536");
+  await page.locator("#dock-show-names").check();
+  await expect(root).toHaveAttribute("data-edge-saved", /"showNames":true/);
+  await expect(root).not.toHaveAttribute("data-edge-saved", /"monitor"/);
+  await expect(root).not.toHaveAttribute("data-edge-geometry");
+});
+
+test("原生拖动同步到预览，副屏断开时临时回退，重连后恢复且不回写偏好", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { root, main, secondary, summary, notify } =
+    await openDisplaySettings(page);
+  const attempts = (await root.getAttribute("data-edge-save-attempts"))!;
+  const note = page.locator("#dock-display-note");
+  await notify([primary, portrait], {
+    monitor: "B",
+    side: "top",
+    position: 25,
+    length: 180,
+  });
+  await expect(secondary).toHaveAttribute("aria-pressed", "true");
+  await expect(summary).toContainText("副屏 · 顶部");
+  await expect(summary).toContainText("距左侧 90–270 px");
+
+  await notify([primary]);
+  await expect(note).toBeVisible();
+  await expect(note).toContainText("已断开");
+  await expect(main).toHaveAttribute("aria-pressed", "true");
+  await expect(summary).toContainText("主屏 · 顶部");
+  await expect(summary).toContainText("距左侧 294–474 px");
+  await page.clock.runFor(250);
+  await expect(root).toHaveAttribute("data-edge-save-attempts", attempts);
+  await notify([portrait, primary]);
+  await expect(note).toBeHidden();
+  await expect(secondary).toHaveAttribute("aria-pressed", "true");
+  await expect(summary).toContainText("距左侧 90–270 px");
+  await page.clock.runFor(250);
+  await expect(root).toHaveAttribute("data-edge-save-attempts", attempts);
+});
+
+test("跨屏拖动时实时高亮副屏，松手保存位置，返回搜索后清除高亮", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { root, secondary, preview } = await openDisplaySettings(page);
+  const attempts = Number(await root.getAttribute("data-edge-save-attempts"));
+  await page.locator("#dock-display-map").scrollIntoViewIfNeeded();
+  const start = (await page.locator("#dock-preview-screen").boundingBox())!;
+  const end = (await page
+    .locator('.dock-display:has([data-monitor="B"])')
+    .boundingBox())!;
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  // 拖至副屏工作区距顶部 35% 处，按屏幕全高计算会偏近 1%。
+  await page.mouse.move(
+    end.x + end.width / 2,
+    end.y + end.height * (1872 / 1920) * 0.35,
+    { steps: 5 },
+  );
+  // 按住并停顿超过普通控件 120ms 的保存间隔，此时应只有临时高亮。
+  await page.clock.runFor(250);
+  const highlighted = await preview();
+  expect(highlighted).toMatchObject({
+    enabled: true,
+    monitor: "B",
+    side: "right",
+    position: expect.closeTo(35, 0),
+    length: 320,
+    opacity: 88,
+    showNames: false,
+  });
+  await expect(root).toHaveAttribute(
+    "data-edge-save-attempts",
+    String(attempts),
+  );
+  await page.mouse.up();
+  await page.clock.runFor(250);
+  await expect(secondary).toHaveAttribute("aria-pressed", "true");
+  await expect(root).toHaveAttribute(
+    "data-edge-save-attempts",
+    String(attempts + 1),
+  );
+  expect(JSON.parse((await root.getAttribute("data-edge-geometry"))!)).toEqual({
+    monitor: "B",
+    position: highlighted!.position,
+  });
+  await page.getByRole("button", { name: "返回" }).click();
+  await page.clock.runFor(250);
+  await expect(root).toHaveAttribute("data-edge-preview", "null");
+});
+
+test("选屏保存失败时，目标、预览范围和真实屏幕高亮均回滚", async ({ page }) => {
+  const { root, main, secondary, summary, preview, length } =
+    await openDisplaySettings(page);
+  await secondary.click();
+  await expect.poll(preview).toMatchObject({ monitor: "B" });
+  await root.evaluate((html) => {
+    html.dataset.rejectEdgeSave = "true";
+  });
+  await main.click();
+  await expect(page.locator("#surface-status")).toContainText(
+    "保存启动方式失败",
+  );
+  await expect(secondary).toHaveAttribute("aria-pressed", "true");
+  await expect(main).toHaveAttribute("aria-pressed", "false");
+  await expect(summary).toContainText("副屏 · 右侧");
+  await expect(summary).toContainText("距顶部 464–784 px");
+  await expect(length).toHaveAttribute("max", "1248");
+  await expect
+    .poll(preview)
+    .toMatchObject({ monitor: "B", side: "right", position: 50 });
 });
 
 test("保存自选行列，换边保持设置，恢复自动后跟随边缘方向排版", async ({
@@ -1425,4 +1693,46 @@ test("拖动保存失败时回滚位置和置顶状态，重试可正常保存",
     ["personal:json", "builtin:aaw", "personal:tool-1", "personal:tool-0"],
     2,
   );
+});
+
+test("拖住预览亮条靠下的一端，按下不跳位，移动多少就跟随多少", async ({
+  page,
+}) => {
+  const { root, preview } = await openDisplaySettings(page);
+  const cue = page.locator(".dock-preview-cue");
+  const original = (await cue.boundingBox())!;
+  await expect.poll(preview).toMatchObject({ position: 50 });
+  const x = original.x + original.width / 2;
+  const y = original.y + original.height * 0.8;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  expect((await cue.boundingBox())!.y).toBe(original.y);
+  await page.mouse.move(x, y + 10, { steps: 3 });
+  expect(Math.abs((await cue.boundingBox())!.y - original.y - 10)).toBeLessThan(
+    1,
+  );
+  await expect(root).not.toHaveAttribute("data-edge-geometry");
+  await page.mouse.up();
+  await expect(root).toHaveAttribute("data-edge-geometry", /"position":/);
+});
+
+test("负坐标副屏的任务栏在上方时，范围从屏幕顶端起算，预览宽高按工作区裁剪", async ({
+  page,
+}) => {
+  const { summary, secondary, length, notify } =
+    await openDisplaySettings(page);
+  await notify([primary, { ...portrait, workY: portrait.y + 48 }], {
+    monitor: "B",
+    side: "left",
+    position: 0,
+    length: 160,
+  });
+  await expect(summary).toContainText("距顶部 32–192 px");
+  await expect(length).toHaveAttribute("max", "1248");
+  const frame = (await secondary.locator("..").boundingBox())!;
+  const work = (await page.locator("#dock-preview-screen").boundingBox())!;
+  expect((work.y - frame.y) / frame.height).toBeCloseTo(48 / 1920, 3);
+  expect(work.height / frame.height).toBeCloseTo(1872 / 1920, 3);
+  await length.fill("1248");
+  await expect(summary).toContainText("距顶部 32–1280 px");
 });

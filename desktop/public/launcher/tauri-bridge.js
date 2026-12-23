@@ -33,6 +33,7 @@
   var shortcutPressed = null;
   var parkEdge = null;
   var edgeMotion = null;
+  var edgeDisplays = null;
 
   window.launcher = {
     entries: function () {
@@ -61,6 +62,12 @@
         edge: edge,
         edgeGeometry: edgeGeometry,
       });
+    },
+    previewEdge: function (edge) {
+      return invoke("launcher_edge_preview", { edge: edge });
+    },
+    onEdgeDisplays: function (callback) {
+      edgeDisplays = callback;
     },
     sorting: function (active) {
       return invoke("launcher_shortcut", { dockDrag: active === true });
@@ -95,6 +102,9 @@
     } catch {
       /* 页面自己的错不该冒到宿主 */
     }
+  };
+  window.__launcherEdgeDisplays = function (payload) {
+    if (edgeDisplays) edgeDisplays(payload);
   };
   window.__launcherParkEdge = function () {
     try {

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::cue::{self, CueSpec, Part, Press};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tauri::{PhysicalPosition, PhysicalSize};
 
 const MIN_LENGTH: f64 = 64.0;
@@ -63,6 +64,7 @@ fn read_grid_size<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u
 
 #[derive(Default, Deserialize)]
 pub struct GeometryUpdate {
+    monitor: Option<String>,
     side: Option<Side>,
     position: Option<f64>,
     length: Option<f64>,
@@ -111,10 +113,10 @@ impl Preference {
             show_names: settings.show_names,
             columns: settings.columns,
             rows: settings.rows,
+            monitor: geometry.monitor.or(self.monitor),
             side: geometry.side.unwrap_or(self.side),
             position: geometry.position.unwrap_or(self.position),
             length: geometry.length.unwrap_or(self.length),
-            ..self
         }
         .normalized()
     }
@@ -212,9 +214,25 @@ impl ScreenSpec {
         Anchor { screen: self, cue }
     }
 
-    fn logical_area(&self) -> serde_json::Value {
+    fn display(&self) -> Value {
+        json!({
+            "id": self.id,
+            "primary": self.contains((0, 0)),
+            "x": self.screen_position.x,
+            "y": self.screen_position.y,
+            "width": self.screen_size.width,
+            "height": self.screen_size.height,
+            "workX": self.work_position.x,
+            "workY": self.work_position.y,
+            "workWidth": self.work_size.width,
+            "workHeight": self.work_size.height,
+            "scale": self.scale,
+        })
+    }
+
+    fn logical_area(&self) -> Value {
         let logical = |pixels| (f64::from(pixels) / self.scale).floor() as u32;
-        serde_json::json!({
+        json!({
             "width": logical(self.work_size.width),
             "height": logical(self.work_size.height),
         })
@@ -298,11 +316,17 @@ fn target_index(screens: &[ScreenSpec], monitor: Option<&str>) -> Option<usize> 
         .or_else(|| (!screens.is_empty()).then_some(0))
 }
 
+fn add_displays(payload: &mut Value, screens: &[ScreenSpec]) {
+    // 显示器布局保留物理坐标。拔屏时只回退实际工作区，保留已选显示器以便重连。
+    let index = target_index(screens, payload["edge"]["monitor"].as_str());
+    payload["edgeArea"] = index.map_or(Value::Null, |index| screens[index].logical_area());
+    payload["edgeDisplays"] = Value::Array(screens.iter().map(ScreenSpec::display).collect());
+}
+
 #[cfg(windows)]
-pub(super) fn work_area(app: &AppHandle, monitor: Option<&str>) -> Option<serde_json::Value> {
-    let screens = screen_specs_of(&app.available_monitors().ok()?);
-    let index = target_index(&screens, monitor)?;
-    Some(screens[index].logical_area())
+pub(super) fn attach_displays(app: &AppHandle, payload: &mut Value) {
+    let monitors = app.available_monitors().unwrap_or_default();
+    add_displays(payload, &screen_specs_of(&monitors));
 }
 
 fn dragged(
@@ -342,7 +366,12 @@ fn dragged(
         }
     };
     let mut result = saved.clone();
-    result.monitor = Some(screen.id.clone());
+    // 对比生效的显示器而非按下位置，兼容从预览屏直接拖动和离线回退。
+    if target_index(screens, saved.monitor.as_deref())
+        .is_some_and(|index| screens[index].id != screen.id)
+    {
+        result.monitor = Some(screen.id.clone());
+    }
     result.side = side;
     result.position = (f64::from(start) + f64::from(length) * 0.5) * 100.0 / f64::from(axis);
     if press.part != Part::Move {
@@ -525,6 +554,11 @@ fn hwnd_visible(raw: isize) -> bool {
 }
 
 #[cfg(windows)]
+pub(super) fn center_visible(state: &LauncherState) -> bool {
+    hwnd_visible(state.center_hwnd.load(std::sync::atomic::Ordering::Acquire))
+}
+
+#[cfg(windows)]
 fn hwnd_outer_rect(raw: isize) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
     if raw == 0 {
         return None;
@@ -556,18 +590,33 @@ pub(super) fn left_is_down() -> bool {
 }
 
 #[cfg(windows)]
-fn save_position(app: &AppHandle, revision: u64, preference: &Preference) -> Result<(), String> {
+fn save_position(app: &AppHandle, revision: u64, preference: &Preference) -> Result<bool, String> {
     let store = super::store_of(app)?;
     let state = app.state::<LauncherState>();
     let _lock = state.edge_save.lock().map_err(|err| err.to_string())?;
     if state
         .edge_revision
         .load(std::sync::atomic::Ordering::Acquire)
-        == revision
+        != revision
     {
-        super::LauncherStore::new(&store).set_edge_preference(preference.clone())?;
+        return Ok(false);
     }
-    Ok(())
+    super::LauncherStore::new(&store).set_edge_preference(preference.clone())?;
+    Ok(true)
+}
+
+// 真实拖动优先于设置页预览。松手后在下一次页面回执前也保留刚保存的位置。
+fn settings_preview(
+    preview: &mut Option<Preference>,
+    center_visible: bool,
+    drag_saved: Option<&Preference>,
+) -> Option<Preference> {
+    if !center_visible {
+        *preview = None;
+    } else if let (Some(current), Some(saved)) = (preview.as_mut(), drag_saved) {
+        current.clone_from(saved);
+    }
+    preview.clone()
 }
 
 #[cfg(windows)]
@@ -604,10 +653,13 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         }
         interval = IDLE_POLL;
         let now = Instant::now();
+        let mut displays_changed = false;
         if now.duration_since(checked_at) >= Duration::from_secs(2) {
             if let Ok(fresh) = app.available_monitors() {
                 monitors = fresh;
-                screens = screen_specs_of(&monitors);
+                let updated = screen_specs_of(&monitors);
+                displays_changed = screens != updated;
+                screens = updated;
             }
             dark = resolve_dark(&app);
             checked_at = now;
@@ -623,8 +675,8 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         } else {
             None
         };
-        let center_visible = hwnd_visible(state.center_hwnd.load(Ordering::Acquire));
-        let mut preview = None;
+        let mut drag_preview = None;
+        let mut drag_saved = false;
         let press = state.cue.sample(&app, point);
         if let Some(press) = press {
             interval = ACTIVE_POLL;
@@ -639,11 +691,15 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
                 }
                 dwell = Dwell::default();
                 exit_sequence = None;
-                preview = dragged(&screens, &preference, press, cursor);
+                drag_preview = dragged(&screens, &preference, press, cursor);
                 if press.released.is_some() {
-                    if let Some(next) = preview.take() {
+                    if let Some(next) = drag_preview.take() {
                         match save_position(&app, revision, &next) {
-                            Ok(()) => preference = next,
+                            Ok(true) => {
+                                preference = next;
+                                drag_saved = true;
+                            }
+                            Ok(false) => return,
                             Err(error) => eprintln!("[aaw-tools] 保存贴边位置失败：{error}"),
                         }
                     }
@@ -654,7 +710,24 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
             is_editing = false;
         }
 
-        let current = preview.as_ref().unwrap_or(&preference);
+        let center_visible = center_visible(&state);
+        let preview = state.edge_preview.lock().ok().and_then(|mut slot| {
+            settings_preview(&mut slot, center_visible, drag_saved.then_some(&preference))
+        });
+        if center_visible
+            && (displays_changed || drag_saved)
+            && state.edge_revision.load(Ordering::Acquire) == revision
+            && let Some(window) = app.get_webview_window(super::LABEL)
+        {
+            // 不持有保存锁或预览锁调用 WebView，避免页面回调与主线程互相等待。
+            let mut payload = json!({"edge": preference});
+            add_displays(&mut payload, &screens);
+            let _ = window.eval(format!("window.__launcherEdgeDisplays?.({payload})"));
+        }
+        let current = drag_preview
+            .as_ref()
+            .or(preview.as_ref())
+            .unwrap_or(&preference);
         let target = target_index(&screens, current.monitor.as_deref())
             .filter(|&index| !foreground_blocks(&monitors[index], false));
         // 只响应已绘制的手柄，圆角透明部分不能提前唤出。
@@ -663,8 +736,12 @@ pub(super) async fn watch(app: AppHandle, mut preference: Preference, revision: 
         let is_over_panel =
             panel.is_some_and(|(position, size)| contains(position, size, point.0, point.1));
         let is_pressed = press.is_some_and(|press| press.released.is_none());
-        let desired =
-            target.map(|index| screens[index].cue(current, dark).with_pressed(is_pressed));
+        let desired = target.map(|index| {
+            screens[index]
+                .cue(current, dark)
+                .with_preview(preview.is_some())
+                .with_pressed(is_pressed)
+        });
         let geometry_changed = last_cue.zip(desired).is_some_and(|(old, new)| {
             old.position != new.position || old.size != new.size || old.side != new.side
         });
@@ -891,6 +968,88 @@ mod tests {
     }
 
     #[test]
+    fn display_snapshot_preserves_physical_coordinates_and_uses_selected_work_area() {
+        let screens = [
+            ScreenSpec {
+                id: "left".into(),
+                screen_position: PhysicalPosition::new(-1920, -240),
+                screen_size: PhysicalSize::new(1920, 1080),
+                work_position: PhysicalPosition::new(-1860, -240),
+                work_size: PhysicalSize::new(1860, 1080),
+                scale: 1.5,
+            },
+            screen(),
+        ];
+        let mut payload = json!({"edge": {"monitor":"left"}});
+        add_displays(&mut payload, &screens);
+        assert_eq!(
+            payload["edgeDisplays"][0],
+            json!({
+                "id":"left", "primary":false, "scale":1.5,
+                "x":-1920, "y":-240, "width":1920, "height":1080,
+                "workX":-1860, "workY":-240, "workWidth":1860, "workHeight":1080
+            })
+        );
+        assert_eq!(payload["edgeDisplays"][1]["primary"], true);
+        assert_eq!(payload["edgeArea"], json!({"width":1240,"height":720}));
+        add_displays(&mut payload, &screens[1..]);
+        assert_eq!(payload["edgeArea"], json!({"width":1000,"height":900}));
+        assert_eq!(payload["edge"]["monitor"], "left");
+        add_displays(&mut payload, &screens);
+        assert_eq!(payload["edgeArea"], json!({"width":1240,"height":720}));
+        add_displays(&mut payload, &[]);
+        assert_eq!(payload["edgeDisplays"], json!([]));
+        assert!(payload["edgeArea"].is_null());
+    }
+
+    #[test]
+    fn only_explicit_selection_or_cross_screen_drag_changes_monitor() {
+        let settings = Preference {
+            enabled: true,
+            ..Preference::default()
+        };
+        let select = |id| Some(serde_json::from_value(json!({"monitor":id})).unwrap());
+        let selected = Preference::default().with_settings(&settings, select("other"));
+        assert_eq!(selected.monitor.as_deref(), Some("other"));
+        let screens = [screen()];
+        let cue = screens[0].cue(&selected, true);
+        // 副屏离线，拖动主屏上的临时贴边条或只调长度，都不应覆盖原来的选屏。
+        for origin in [(999, 450), (999, 380)] {
+            let moved = dragged(&screens, &selected, press(cue, origin), (999, 320)).unwrap();
+            assert_eq!(moved.monitor.as_deref(), Some("other"));
+        }
+        let automatic = selected.with_settings(&settings, select("auto"));
+        assert_eq!(automatic.monitor, None);
+        assert_eq!(
+            target_index(&screens, automatic.monitor.as_deref()),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn preview_tracks_saved_drag_and_never_survives_a_hidden_center() {
+        let mut preview = Some(Preference {
+            side: Side::Top,
+            ..Preference::default()
+        });
+        let saved = Preference {
+            side: Side::Left,
+            monitor: Some("other".into()),
+            ..Preference::default()
+        };
+        assert_eq!(
+            settings_preview(&mut preview, true, None).unwrap().side,
+            Side::Top
+        );
+        assert_eq!(
+            settings_preview(&mut preview, true, Some(&saved)).as_ref(),
+            Some(&saved)
+        );
+        assert_eq!(settings_preview(&mut preview, false, None), None);
+        assert_eq!(settings_preview(&mut preview, true, Some(&saved)), None);
+    }
+
+    #[test]
     fn moving_to_a_scaled_negative_monitor_preserves_grab_and_pins_the_screen() {
         let screens = [
             ScreenSpec {
@@ -911,6 +1070,10 @@ mod tests {
             screens[0].logical_area(),
             serde_json::json!({"width":666,"height":600})
         );
+        // 预览已经移到副屏、设置尚未保存时，从副屏直接拖动应留在副屏。
+        let preview = screens[0].cue(&pref, true).with_preview(true);
+        let moved = dragged(&screens, &pref, press(preview, (-1, 150)), (-1, 240)).unwrap();
+        assert_eq!(moved.monitor.as_deref(), Some("other"));
         let grab = press(screens[1].cue(&pref, true), (999, 370));
         for (point, side, position) in [
             ((-1000, 0), Side::Left, (-1000, -120)),
