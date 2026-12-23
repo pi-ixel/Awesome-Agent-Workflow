@@ -636,8 +636,18 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
+      - name: Restore built-in speech engine
+        id: voice_cache
+        if: env.CACHE_ONLY != 'true' && inputs.release_cache != 'cold'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            desktop/voice-input/dist
+            desktop/voice-input/target/engine.sha256
+          key: desktop-voice-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('.cargo/**', 'desktop/.cargo/**', 'desktop/voice-input/**', '.github/workflows/desktop.yml') }}
+
       - name: Cache verified speech resources
-        if: env.CACHE_ONLY != 'true'
+        if: env.CACHE_ONLY != 'true' && steps.voice_cache.outputs.cache-hit != 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: desktop/voice-input/target/model-cache
@@ -645,7 +655,24 @@ jobs:
 
       - name: Stage built-in speech engine and verified model
         if: env.CACHE_ONLY != 'true'
-        run: ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+        env:
+          VOICE_CACHE_HIT: ${{ steps.voice_cache.outputs.cache-hit }}
+        run: |
+          if ($env:VOICE_CACHE_HIT -ne 'true') {
+            ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+          }
+          ./voice-input/check-dist.ps1 -Record:($env:VOICE_CACHE_HIT -ne 'true')
+
+      - name: Save verified speech engine
+        if: >-
+          env.CACHE_ONLY != 'true' && inputs.release_cache != 'cold' &&
+          steps.voice_cache.outputs.cache-hit != 'true' && github.ref_type == 'branch'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            desktop/voice-input/dist
+            desktop/voice-input/target/engine.sha256
+          key: ${{ steps.voice_cache.outputs.cache-primary-key }}
 
       - name: Build production executable and NSIS installer
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'

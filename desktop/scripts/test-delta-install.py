@@ -65,8 +65,9 @@ if __name__ == "__main__":
             "Unicode true",
             "RequestExecutionLevel user",
             "SilentInstall silent",
-            'SetCompressor /SOLID "lzma"',
-            "SetCompressorDictSize 64",
+            template[template.index("!ifdef AAW_DELTA"):template.index("; Keep above")].replace(
+                "{{compression}}", "zlib"
+            ),
             '!define OUTFILE "full.exe"',
             'OutFile "${OUTFILE}"',
             "Var UpdateMode",

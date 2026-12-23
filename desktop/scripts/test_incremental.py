@@ -64,10 +64,14 @@ class Release(unittest.TestCase):
         dest = self.root / "中文 app"
         dest.mkdir()
         (dest / "desktop.exe").write_bytes(b"old")
+        template = (
+            Path(__file__).parents[1] / "src-tauri/installer/installer.nsi"
+        ).read_text(encoding="utf8")
         lines = [
             "Unicode true",
-            'SetCompressor /SOLID "lzma"',
-            "SetCompressorDictSize 64",
+            template[template.index("!ifdef AAW_DELTA"):template.index("; Keep above")].replace(
+                "{{compression}}", "zlib"
+            ),
             'Name "Test"',
             "RequestExecutionLevel user",
             "SilentInstall silent",
@@ -79,9 +83,6 @@ class Release(unittest.TestCase):
             "Section Install",
             'SetOutPath "\x24INSTDIR"',
         ]
-        template = (
-            Path(__file__).parents[1] / "src-tauri/installer/installer.nsi"
-        ).read_text(encoding="utf8")
         guard = template.split("  !ifndef AAW_DELTA")[1].split("  ; Copy resources")[0]
         lines.append("  !ifndef AAW_DELTA" + guard)
         for name in [
