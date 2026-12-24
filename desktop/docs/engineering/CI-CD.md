@@ -7,6 +7,7 @@
 - Windows x64 正式版仅发布内置本地语音模型的 NSIS 安装包，更新器上限 512 MiB。打包作业检查语音运行库、模型、编辑器及嵌入资源。
 - 指向 main 的 PR，以及 main 上涉及 `desktop/**` 或该工作流的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
 - TypeScript 和 ESLint 独立运行，ESLint 使用 Ubuntu。Vitest 在 Windows 上分 2 片，Edge 分 10 片，每片使用 2 个 worker，单个失败用例可重试一次。另有生产构建与安装检查。工作流引擎、Desktop 原生 Rust、aaw-slides 和 ops-sidecar 分别执行。发布前核验全部 15 个前端作业和 4 个原生作业。
+- Windows 候选包校验源码版本后，在临时工作区固定 Cargo 内部包版本为 0.1.127，产品版本取自 tauri.conf.json，并核对 desktop.exe 的产品版本。Rust 增量缓存可跨版本恢复。完整包复用压缩组件，组件输入或压缩器变化时重建，完整包上限为 191,000,016 字节。非 main 分支手动演练使用一次性密钥验证签名，不发布。
 - 只有五个文件严格替换应用版本号并新增同版本说明的 PR 才走轻量检查。依赖版本、额外文件或其他内容的变化都会触发完整检查。
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<输入摘要>-<run_id>-<attempt>`，普通分支的测试包名为 `desktop-benchmark-<run_id>-<attempt>`，均保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。
@@ -60,9 +61,9 @@ Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续�
 
 Windows 桌面程序编译 Rust 库和 `desktop.exe`。打包时同时准备前端资源、ops-sidecar 与工作流服务。PPTX、工作流和运维服务按各自源码树、工具链和构建脚本精确缓存。工作流预热和正式编译使用相同的体积优化，预置工作流和问题池可执行文件由当前提交暂存。CI 的 TypeScript 检查和生产前端构建仍由并行前端作业验证。
 
-原生单测缓存只复用编译出的测试程序，Rust 源码、编译时嵌入资源、工具链、工作流和更新配置均计入缓存键。修改普通前端页面和测试无需重新编译 Rust。新增 `include_str!` 或 `include_bytes!` 引用外部文件时，在 `Fingerprint native test build` 中同步添加对应路径，架构测试会检查遗漏。每次都执行四组测试，各组内部串行，最后一组覆盖前三组之外的所有用例，沿用原有的 terminal_pty 排除条件。工作流服务和 ops-sidecar 的实际打包资源由 Windows 打包作业检查。
+原生单测缓存只复用编译出的测试程序，Rust 源码、编译时嵌入资源、工具链、工作流和更新配置均计入缓存键。修改普通前端页面和测试无需重新编译 Rust。新增 `include_str!` 或 `include_bytes!` 引用外部文件时，在 `Fingerprint native test build` 中同步添加对应路径，架构测试会检查遗漏。每次都执行六组测试，Git 操作和 CodeAgent SDK 各自独立，组内串行，最后一组覆盖前五组之外的所有用例，沿用原有的 terminal_pty 排除条件。工作流服务和 ops-sidecar 的实际打包资源由 Windows 打包作业检查。
 
-正式发布和手动打包默认使用 `local-size`，即体积优先优化、crate 内部 LTO 和 16 个代码生成单元。在同一提交手动运行 **Desktop Windows** 可对照其他配置。`standard` 使用原来的 Cargo release 配置，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，`thin-size` 再启用体积优先优化。配置档只影响桌面程序。`release_cache` 默认 `warm`，`cold` 跳过正式打包的 Rust 与独立程序缓存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数，手动运行还提供 Cargo 计时报告。手动构建会执行安装包校验并交付未签名候选产物。
+正式发布和手动打包默认使用 `local-size`，依赖默认采用体积优先优化、crate 内部 LTO 和 16 个代码生成单元。Desktop 主包在各 release 配置下单独使用 `opt-level = "z"` 和 4 个代码生成单元，应用与安装界面共用同一处前端资源生成代码。在同一提交手动运行 **Desktop Windows** 可对照其他配置。`standard` 使用原来的 Cargo release 配置，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，`thin-size` 再启用体积优先优化。配置档只影响桌面程序。`release_cache` 默认 `warm`，`cold` 跳过正式打包的 Rust 与独立程序缓存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数，手动运行还提供 Cargo 计时报告。手动构建会执行安装包校验并交付未签名候选产物。
 
 CI 取消过期分支构建，标签发布不自动取消。正式下载包含内置语音的完整安装包、SHA256 校验文件、发布说明和签名更新清单。
 
@@ -85,3 +86,8 @@ updates 插件通过 host 访问原生更新状态。voiceInput 插件通过 Voi
 安装助手在退出后备份受管文件，检查安装器哈希，等待目标主窗口用事务 ID、版本和进程号确认。发生可捕获的安装或启动失败时恢复备份。如安装中断，下次启动将检查遗留记录。若主程序不能启动，在开始菜单运行“AAW Desktop 恢复更新”及对应事务编号。恢复入口依赖更新缓存内的助手、事务和备份，提交后清理。若恢复失败，请保留更新目录下的 pending 记录、同名备份目录和 last-install.log。不要手动删除资源目录。先核对旧版文件及注册信息，再使用可信完整安装包修复。
 
 发布前核对 [010 集成记录](../需求单/010-Desktop-增量更新与语音资源管理/集成记录.md) 中未通过的场景。
+
+
+### 离线安装包压缩与语音缓存
+
+完整离线包使用固实 LZMA 和 16 MiB 字典，体积不得超过 v0.1.127 的 191,000,016 字节。增量包使用非固实 LZMA 和 8 MiB 字典。打包后分别验证语音文件路径、增量包压缩方式和体积。语音引擎与资源按语音源码、工具链、构建配置和工作流缓存，复用前核对四项资源、许可证和引擎摘要。`release_cache=cold` 跳过成品缓存。

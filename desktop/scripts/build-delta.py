@@ -46,7 +46,7 @@ if set(files) != set(names):
     raise ValueError(f"语音资源集合不完整 {list(files)}")
 for old, new in [
     ('SetCompressor /SOLID "lzma"', "SetCompressor lzma"),
-    ("SetCompressorDictSize 64", "SetCompressorDictSize 8"),
+    ("SetCompressorDictSize 16", "SetCompressorDictSize 8"),
     ('OutFile "${OUTFILE}"', 'OutFile "delta.exe"'),
 ]:
     if source.count(old) != 1:

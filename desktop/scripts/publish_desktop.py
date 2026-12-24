@@ -1,5 +1,6 @@
 """Publish two verified release drafts. Never delete or replace a public asset."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -48,7 +49,8 @@ def stage(tag, paths, flags):
     assets = {a["name"]: a for a in info["assets"]}
     if set(assets) != {p.name for p in paths}:
         raise RuntimeError(f"Unexpected assets for {tag}")
-    for path in paths:
+
+    def verify(path):
         with tempfile.TemporaryFile() as remote, path.open("rb") as local:
             gh(
                 "api",
@@ -63,6 +65,10 @@ def stage(tag, paths, flags):
                 != hashlib.file_digest(local, "sha256").digest()
             ):
                 raise RuntimeError(f"Release asset mismatch: {path.name}")
+
+    # 每个文件仍独立回读并逐字节计算摘要，任意一项失败都不能发布。
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(verify, paths))
     return rid, info["draft"]
 
 
@@ -95,6 +101,14 @@ def publish(pair, formal):
         raise
 
 
+def stage_and_publish(auxiliary, formal):
+    # 暂存互相独立。两份内容全部核对后，仍按增量包、正式包的顺序公开。
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pair = pool.submit(stage, *auxiliary)
+        main = pool.submit(stage, *formal)
+        publish(pair.result(), main.result())
+
+
 if __name__ == "__main__":
     root = Path("artifacts")
     version = os.environ["DESKTOP_VERSION"]
@@ -118,7 +132,7 @@ if __name__ == "__main__":
                     sep="  ",
                     file=out,
                 )
-    pair = stage(
+    auxiliary = (
         aux_tag,
         [root / (stem + "-delta.exe"), root / "desktop-delta.json"],
         [
@@ -131,7 +145,7 @@ if __name__ == "__main__":
             "Desktop 自动更新专用。请使用正式版完整安装包。",
         ],
     )
-    formal = stage(
+    formal = (
         main_tag,
         public + [sums],
         [
@@ -142,4 +156,4 @@ if __name__ == "__main__":
             root / "RELEASE_NOTES.md",
         ],
     )
-    publish(pair, formal)
+    stage_and_publish(auxiliary, formal)

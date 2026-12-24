@@ -311,7 +311,7 @@ fn installer_close(
     Ok(())
 }
 
-pub fn run() {
+pub fn run(mut context: tauri::Context<tauri::Wry>) {
     let Some(setup) = argument("--setup")
         .map(PathBuf::from)
         .filter(|p| p.is_file())
@@ -323,7 +323,7 @@ pub fn run() {
         std::process::exit(1)
     };
     let update = std::env::args().any(|a| a == "--update");
-    let mut context = tauri::generate_context!();
+    crate::register_version(&context);
     let identifier = &context.config().identifier;
     let directory = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -343,7 +343,7 @@ pub fn run() {
             busy: false,
             error: String::new(),
             destination: destination.to_string_lossy().into_owned(),
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::desktop_version().into(),
             update,
         })),
     };

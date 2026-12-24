@@ -73,7 +73,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
     };
     match command.as_str() {
         "-h" | "--help" | "help" => Ok(Command::Print(HELP.into())),
-        "-V" | "--version" => Ok(Command::Print(format!("aaw {}\n", env!("CARGO_PKG_VERSION")))),
+        "-V" | "--version" => Ok(Command::Print(format!("aaw {}\n", env!("AAW_DESKTOP_VERSION")))),
         "trigger" => parse_trigger(rest),
         "path" if rest == ["add"] => Ok(Command::Path { is_listed: true }),
         "path" if rest == ["remove"] => Ok(Command::Path { is_listed: false }),
