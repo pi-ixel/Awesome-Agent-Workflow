@@ -31,7 +31,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 mod cue;
 mod edge;
-pub use edge::Preference as EdgePreference;
+#[cfg(any(windows, test))]
+mod snapshot;
+pub use edge::{GeometryUpdate as EdgeGeometry, Preference as EdgePreference};
 
 use super::catalog::{self, LauncherStore};
 use super::store::ToolStore;
@@ -54,7 +56,13 @@ pub struct LauncherState {
     #[cfg(windows)]
     dock_dragging: AtomicBool,
     #[cfg(windows)]
-    cue_hwnd: AtomicIsize,
+    cue: std::sync::Arc<cue::Input>,
+    #[cfg(windows)]
+    edge_revision: AtomicU64,
+    #[cfg(windows)]
+    edge_save: Mutex<()>,
+    #[cfg(windows)]
+    edge_preview: Mutex<Option<EdgePreference>>,
     #[cfg(windows)]
     center_hwnd: AtomicIsize,
     #[cfg(windows)]
@@ -62,9 +70,11 @@ pub struct LauncherState {
     #[cfg(windows)]
     edge_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     #[cfg(windows)]
-    edge_exit_sequence: AtomicU64,
+    edge_motion_sequence: AtomicU64,
     #[cfg(windows)]
     edge_exit_finished: AtomicU64,
+    #[cfg(windows)]
+    edge_close_requested: AtomicBool,
     presentation_busy: AtomicBool,
 }
 
@@ -80,7 +90,13 @@ impl Default for LauncherState {
             #[cfg(windows)]
             dock_dragging: AtomicBool::new(false),
             #[cfg(windows)]
-            cue_hwnd: AtomicIsize::new(0),
+            cue: Default::default(),
+            #[cfg(windows)]
+            edge_revision: AtomicU64::new(0),
+            #[cfg(windows)]
+            edge_save: Mutex::new(()),
+            #[cfg(windows)]
+            edge_preview: Mutex::new(None),
             #[cfg(windows)]
             center_hwnd: AtomicIsize::new(0),
             #[cfg(windows)]
@@ -88,9 +104,11 @@ impl Default for LauncherState {
             #[cfg(windows)]
             edge_task: Mutex::new(None),
             #[cfg(windows)]
-            edge_exit_sequence: AtomicU64::new(0),
+            edge_motion_sequence: AtomicU64::new(0),
             #[cfg(windows)]
             edge_exit_finished: AtomicU64::new(0),
+            #[cfg(windows)]
+            edge_close_requested: AtomicBool::new(false),
             presentation_busy: AtomicBool::new(false),
         }
     }
@@ -110,6 +128,16 @@ impl LauncherState {
         { self.edge_enabled.load(Ordering::Acquire) }
         #[cfg(not(windows))]
         { false }
+    }
+
+    #[cfg(windows)]
+    fn set_edge_preview(&self, next: Option<EdgePreference>) {
+        let Ok(mut current) = self.edge_preview.lock() else { return };
+        if *current != next {
+            *current = next;
+            drop(current);
+            self.cue.changed.notify_one();
+        }
     }
 
     fn begin_presentation(&self) -> Option<PresentationGuard<'_>> {
@@ -136,7 +164,7 @@ fn store_of(app: &AppHandle) -> Result<ToolStore, String> {
 pub(super) fn record_tool_open(app: &AppHandle, tool_id: &str) {
     let result = (|| {
         let store = store_of(app)?;
-        let owner = catalog::read(&store)?.owner.unwrap_or_else(|| "guest".into());
+        let owner = catalog::owner_of(&store.preferences()?).unwrap_or_else(|| "guest".into());
         LauncherStore::new(&store).touch(&owner, &format!("personal:{tool_id}"))
     })();
     if let Err(error) = result {
@@ -150,21 +178,17 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
     let library = catalog::read(&store)?;
     let launcher = LauncherStore::new(&store);
     let owner = library.owner.clone().unwrap_or_else(|| "guest".into());
-    let pinned = launcher.pinned(&owner);
-    let recent = launcher
-        .read()
-        .get("users")
-        .and_then(|users| users.get(&owner))
-        .and_then(|user| user.get("recent"))
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let user = launcher.user(&owner);
+    let pinned = LauncherStore::pin_order(&user);
+    let dock_order = LauncherStore::dock_order(&user);
+    let recent = &user["recent"];
 
     let mut entries: Vec<Value> = library
         .entries
         .iter()
         .map(|entry| {
             let id = format!("personal:{}", entry.tool.id);
+            let rank = pinned.get(&id).copied().unwrap_or(-1);
             let recent_at = recent
                 .get(&id)
                 .and_then(Value::as_i64)
@@ -181,8 +205,9 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
                 "glyph": catalog::glyph_of(&entry.tool),
                 "tone": catalog::tone_of(&entry.tool.id),
                 "recent": recent_at,
-                "pinned": pinned.contains(&id),
-                "pinOrder": pinned.iter().position(|item| item == &id).map(|index| index as i64).unwrap_or(-1),
+                "pinned": rank >= 0,
+                "pinOrder": rank,
+                "dockOrder": dock_order.get(&id).copied().unwrap_or(-1),
                 "trackRecent": true,
             })
         })
@@ -193,6 +218,7 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
         ("builtin:aaw", "AAW 工作流", "在主窗口打开当前项目的工作流", vec!["workflow", "工作流"], "aaw"),
         ("builtin:tools", "工具中心", "管理、导入和开发个人工具", vec!["工具", "插件", "管理", "开发"], "tools"),
     ] {
+        let rank = pinned.get(id).copied().unwrap_or(-1);
         entries.push(json!({
             "id": id,
             "name": name,
@@ -204,8 +230,9 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
             "glyph": (target == "aaw").then_some("W"),
             "tone": catalog::tone_of(id),
             "recent": 0,
-            "pinned": pinned.iter().any(|item| item == id),
-            "pinOrder": pinned.iter().position(|item| item == id).map(|index| index as i64).unwrap_or(-1),
+            "pinned": rank >= 0,
+            "pinOrder": rank,
+            "dockOrder": dock_order.get(id).copied().unwrap_or(-1),
             "trackRecent": false,
             "target": target,
         }));
@@ -226,7 +253,6 @@ fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
         "surface": surface,
         "openSettings": surface == "center" && state.open_center_settings.load(Ordering::Acquire),
         "edge": launcher.edge_preference(),
-        "monitors": edge::describe_monitors(app),
         "edgeSupported": cfg!(windows),
         "broken": library.broken,
     }))
@@ -273,6 +299,8 @@ fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow,
                 tauri::WindowEvent::Focused(false) if label_is_center => {
                     let state = handle.state::<LauncherState>();
                     state.capturing.store(false, Ordering::Relaxed);
+                    #[cfg(windows)]
+                    state.set_edge_preview(None);
                     if let Some(window) = handle.get_webview_window(LABEL) {
                         let _ = window.hide();
                     }
@@ -281,6 +309,7 @@ fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow,
                 tauri::WindowEvent::Destroyed => {
                     let state = handle.state::<LauncherState>();
                     let slot = if label_is_center {
+                        state.set_edge_preview(None);
                         &state.center_hwnd
                     } else {
                         &state.edge_hwnd
@@ -294,11 +323,6 @@ fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow,
     }
 }
 
-fn refresh(window: &tauri::WebviewWindow, snapshot: Option<&Value>) {
-    let payload = snapshot.map_or_else(|| "undefined".to_owned(), Value::to_string);
-    let _ = window.eval(format!("window.__launcherRefresh?.({payload})"));
-}
-
 fn surface_label(window: &tauri::WebviewWindow) -> &str {
     if window.label() == EDGE_LABEL { "edge" } else { "center" }
 }
@@ -306,10 +330,29 @@ fn surface_label(window: &tauri::WebviewWindow) -> &str {
 fn conceal(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     #[cfg(windows)]
     if window.label() == EDGE_LABEL {
+        window.state::<LauncherState>().dock_dragging.store(false, Ordering::Release);
         let _ = window.eval("window.__launcherParkEdge?.()");
         return edge::hide_inactive(window);
     }
+    #[cfg(windows)]
+    if window.label() == LABEL {
+        window.state::<LauncherState>().set_edge_preview(None);
+    }
     window.hide()
+}
+
+// 主动关闭也走同一段收束动画。切换工具和打开设置无需等动画结束。
+fn dismiss_launcher(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    #[cfg(windows)]
+    if window.label() == EDGE_LABEL {
+        let state = window.state::<LauncherState>();
+        if state.is_edge_mode() && window.is_visible()? {
+            state.edge_close_requested.store(true, Ordering::Release);
+            state.cue.changed.notify_one();
+            return Ok(());
+        }
+    }
+    conceal(window)
 }
 
 /// 用快捷键或工具中心打开居中小窗。
@@ -320,22 +363,27 @@ fn show(app: &AppHandle, toggle: bool, open_settings: bool) -> Result<(), String
     let window = launcher_window(app, LABEL)?;
 
     if toggle && window.is_visible().unwrap_or(false) {
-        let _ = window.hide();
+        let _ = conceal(&window);
         return Ok(());
     }
     #[cfg(windows)]
     if let Some(dock) = app.get_webview_window(EDGE_LABEL) {
-        let _ = conceal(&dock);
+        let _ = dismiss_launcher(&dock);
     }
     window.center().ok();
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().ok();
-    refresh(&window, None);
+    let _ = window.eval("window.__launcherRefresh?.()");
     Ok(())
 }
 
 #[cfg(windows)]
-fn reveal_edge(app: &AppHandle, monitor: &tauri::Monitor, preference: &EdgePreference) -> Result<(), String> {
+fn reveal_edge(
+    app: &AppHandle,
+    anchor: edge::Anchor<'_>,
+    revision: u64,
+    cache: &mut snapshot::Cache,
+) -> Result<(), String> {
     let state = app.state::<LauncherState>();
     let Some(_guard) = state.begin_presentation() else { return Ok(()) };
     if !state.edge_enabled.load(Ordering::Acquire) {
@@ -348,56 +396,56 @@ fn reveal_edge(app: &AppHandle, monitor: &tauri::Monitor, preference: &EdgePrefe
     if window.is_visible().unwrap_or(false) {
         return Ok(());
     }
-    let snapshot = entries_of(app, "edge")?;
+    let snapshot = cache.get(&store_of(app)?, || entries_of(app, "edge"))?;
     if !state.edge_enabled.load(Ordering::Acquire) {
         return Ok(());
     }
-    let count = snapshot["entries"].as_array().map_or(0, Vec::len);
-    // 快照里的停靠偏好可能刚改过。旧侦测任务不应在错误一侧显示。
-    if snapshot["edge"] != serde_json::to_value(preference).map_err(|error| error.to_string())? {
+    // 冷启动创建窗口期间，设置可能已经更改，或用户已经开始拖动贴边条。
+    let Some(point) = edge::cursor_pos() else { return Ok(()) };
+    if state.edge_revision.load(Ordering::Acquire) != revision
+        || edge::left_is_down()
+        || !state.cue.is_hit(point)
+    {
         return Ok(());
     }
-    edge::hide_cue(app);
-    edge::show_at(&window, monitor, preference.side, count)?;
-    if !state.edge_enabled.load(Ordering::Acquire) {
+    // 同一个窗口会反复使用。新一轮展示不能沿用上次的关闭请求或动画回执。
+    state.edge_motion_sequence.fetch_add(1, Ordering::AcqRel);
+    state.edge_close_requested.store(false, Ordering::Release);
+    edge::show_at(&window, anchor.fit_grid(snapshot.count, &snapshot.edge, point))?;
+    if state.edge_revision.load(Ordering::Acquire) != revision {
         let _ = conceal(&window);
         return Ok(());
     }
-    refresh(&window, Some(&snapshot));
+    window.eval(&snapshot.script).map_err(|error| error.to_string())?;
     Ok(())
 }
 
 #[cfg(windows)]
-fn hide_edge(app: &AppHandle) {
+fn hide_edge(app: &AppHandle) -> bool {
     let state = app.state::<LauncherState>();
-    let Some(_guard) = state.begin_presentation() else { return };
-    if let Some(window) = app.get_webview_window(EDGE_LABEL) {
-        let _ = conceal(&window);
-    }
+    let Some(_guard) = state.begin_presentation() else { return false };
+    app.get_webview_window(EDGE_LABEL).is_none_or(|window| conceal(&window).is_ok())
 }
 
 #[cfg(windows)]
 fn apply_edge_preference(app: &AppHandle, preference: EdgePreference) {
     let enabled = preference.enabled;
-    let cue = preference.cue;
     let state = app.state::<LauncherState>();
+    let revision = state.edge_revision.fetch_add(1, Ordering::AcqRel) + 1;
     state.edge_enabled.store(enabled, Ordering::Release);
+    // 调整网格或拖动设置页的滑块时复用现有手柄，避免每次保存都先闪退再重建。
+    if !enabled {
+        state.set_edge_preview(None);
+        cue::sync(app, None, revision);
+    }
+    hide_edge(app);
     if let Ok(mut task) = state.edge_task.lock() {
         if let Some(previous) = task.take() {
             previous.abort();
         }
         if enabled {
-            if let Some(window) = app.get_webview_window(EDGE_LABEL) {
-                let _ = window.eval("window.__launcherEdgeMotion?.(true)");
-            }
-            *task = Some(tauri::async_runtime::spawn(edge::watch(app.clone(), preference)));
+            *task = Some(tauri::async_runtime::spawn(edge::watch(app.clone(), preference, revision)));
         }
-    }
-    if !enabled || !cue {
-        edge::hide_cue(app);
-    }
-    if !enabled {
-        hide_edge(app);
     }
 }
 
@@ -413,7 +461,37 @@ fn ensure_launcher(window: &tauri::WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 pub fn launcher_entries(window: tauri::WebviewWindow, app: AppHandle) -> Result<Value, String> {
     ensure_launcher(&window)?;
-    entries_of(&app, surface_label(&window))
+    let mut snapshot = entries_of(&app, surface_label(&window))?;
+    // 仅在页面读取设置时查询目标显示器，命中贴边条时沿用监听任务的工作区。
+    #[cfg(windows)]
+    edge::attach_displays(&app, &mut snapshot);
+    // 预热只准备网格，等用户真正碰到贴边条再入场。首开时页面尚未加载也能补上显示。
+    if window.label() == EDGE_LABEL && !window.is_visible().unwrap_or(false) {
+        snapshot["parked"] = Value::Bool(true);
+    }
+    Ok(snapshot)
+}
+
+/// 设置页只临时移动原生贴边条，落盘仍由保存命令负责。
+#[tauri::command]
+pub fn launcher_edge_preview(
+    window: tauri::WebviewWindow,
+    edge: Option<EdgePreference>,
+) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("只有居中启动器可以预览贴边条。".into());
+    }
+    #[cfg(windows)]
+    {
+        let state = window.state::<LauncherState>();
+        let preview = edge
+            .filter(|_| state.is_edge_mode() && edge::center_visible(&state))
+            .map(EdgePreference::normalized);
+        state.set_edge_preview(preview);
+    }
+    #[cfg(not(windows))]
+    let _ = edge;
+    Ok(())
 }
 
 /// 从启动器打开条目。`async` 的理由同 `tools_guide_open`：`personal:*`
@@ -428,10 +506,19 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
         // 以前是先收起再打开：打开失败时启动器已经藏了，用户只看到"按了快捷键
         // 什么都没发生"，连失败原因都读不到——而首次从这条路径打开时，运行
         // 目录恰好是最容易缺的那一步（小窗没有主窗那套解析）。
+        #[cfg(windows)]
+        let opening = app.state::<LauncherState>().edge_motion_sequence.load(Ordering::Acquire);
         super::open_installed(app.clone(), tool_id.to_owned(), None, None).await?;
+        // 工具冷启动期间，用户可能已离开并重新展开工具箱。
+        #[cfg(windows)]
+        if window.label() == EDGE_LABEL
+            && app.state::<LauncherState>().edge_motion_sequence.load(Ordering::Acquire) != opening
+        {
+            return Ok(());
+        }
         let label = if window.label() == EDGE_LABEL { EDGE_LABEL } else { LABEL };
         if let Some(panel) = app.get_webview_window(label) {
-            let _ = conceal(&panel);
+            let _ = dismiss_launcher(&panel);
         }
         return Ok(());
     }
@@ -440,16 +527,14 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
         "builtin:tools" => "tools",
         other => return Err(format!("此功能已移除或当前账号不可用：{other}")),
     };
-    // 非工具条目：焦点要交回主窗，先把启动器收起来。
+    // 非工具条目：开始收起启动器，同时把焦点交回主窗。
     let label = if window.label() == EDGE_LABEL { EDGE_LABEL } else { LABEL };
     if let Some(panel) = app.get_webview_window(label) {
-        let _ = conceal(&panel);
+        let _ = dismiss_launcher(&panel);
     }
     // 复用原来的回环意图：前端已经在监听 `aaw://launcher-open`。
     //
-    // 不回传结果：启动器已经把窗口藏起来、把焦点交回主窗了，在那里显示"没能
-    // 打开"没人看得见。前端收到事件后如果失败，会发一条系统通知说明原因——
-    // 那条路径比"等一个可能永远不来的回执"简单，也不会在窗口已关时丢掉消息。
+    // 焦点已交回主窗，打开失败由前端用系统通知说明原因。
     if let Some(main) = crate::tray::main_window(&app) {
         let _ = main.show();
         let _ = main.unminimize();
@@ -469,23 +554,39 @@ pub fn launcher_hide(window: tauri::WebviewWindow, edge_exit: Option<u64>) -> Re
             return Err("只有贴边工具栏可以回报退场结束。".into());
         }
         let state = window.state::<LauncherState>();
-        if sequence == state.edge_exit_sequence.load(Ordering::Acquire) {
+        if sequence == state.edge_motion_sequence.load(Ordering::Acquire) {
             state.edge_exit_finished.store(sequence, Ordering::Release);
+            state.cue.changed.notify_one();
         }
-        // 由光标侦测任务确认仍在外侧后隐藏，动画回执本身不直接隐藏。
+        // 由光标侦测任务确认是否仍需隐藏，旧动画回执不能关掉刚折返的面板。
         return Ok(());
     }
     #[cfg(not(windows))]
     let _ = edge_exit;
-    conceal(&window).map_err(|error| error.to_string())
+    dismiss_launcher(&window).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub fn launcher_pin(window: tauri::WebviewWindow, app: AppHandle, id: String, pinned: bool) -> Result<(), String> {
     ensure_launcher(&window)?;
     let store = store_of(&app)?;
-    let owner = catalog::read(&store)?.owner.unwrap_or_else(|| "guest".into());
+    let owner = catalog::owner_of(&store.preferences()?).unwrap_or_else(|| "guest".into());
     LauncherStore::new(&store).set_pinned(&owner, &id, pinned)
+}
+
+#[tauri::command]
+pub fn launcher_order(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    ids: Vec<String>,
+    pinned_count: usize,
+) -> Result<(), String> {
+    if window.label() != EDGE_LABEL {
+        return Err("只有贴边工具栏可以调整工具顺序。".into());
+    }
+    let store = store_of(&app)?;
+    let library = catalog::read(&store)?;
+    LauncherStore::new(&store).set_dock_order(&library, &ids, pinned_count)
 }
 
 #[tauri::command]
@@ -500,31 +601,34 @@ pub fn launcher_shortcut(
     app: AppHandle,
     value: Option<String>,
     edge: Option<EdgePreference>,
+    edge_geometry: Option<EdgeGeometry>,
     dock_drag: Option<bool>,
 ) -> Result<Value, String> {
     ensure_launcher(&window)?;
     if let Some(drag) = dock_drag {
-        if !drag || value.is_some() || edge.is_some() || window.label() != EDGE_LABEL {
+        if value.is_some() || edge.is_some() || edge_geometry.is_some() || window.label() != EDGE_LABEL
+        {
             return Err("无效的工具栏拖动请求。".into());
         }
         #[cfg(windows)]
         {
             let state = app.state::<LauncherState>();
-            if !state.is_edge_mode() || !window.is_visible().unwrap_or(false) {
+            if drag && (!state.is_edge_mode() || !window.is_visible().unwrap_or(false)) {
                 return Err("请先唤出贴边工具栏再拖动。".into());
             }
-            edge::start_drag(app, &window)?;
+            // 网格重排期间即使鼠标移出面板，也要保留窗口与指针捕获。
+            state.dock_dragging.store(drag && edge::left_is_down(), Ordering::Release);
             return Ok(Value::Null);
         }
         #[cfg(not(windows))]
         return Err("贴边拖动目前仅在 Windows 上可用。".into());
     }
     let value = match (value, edge) {
-        (Some(value), None) => value,
+        (Some(value), None) if edge_geometry.is_none() => value,
         (None, Some(preference)) => {
             #[cfg(windows)]
             {
-                return save_edge_mode(&app, preference.normalized());
+                return save_edge_mode(&app, preference, edge_geometry);
             }
             #[cfg(not(windows))]
             {
@@ -559,18 +663,25 @@ pub fn launcher_shortcut(
 }
 
 #[cfg(windows)]
-fn save_edge_mode(app: &AppHandle, preference: EdgePreference) -> Result<Value, String> {
+fn save_edge_mode(
+    app: &AppHandle,
+    settings: EdgePreference,
+    geometry: Option<EdgeGeometry>,
+) -> Result<Value, String> {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     let store = store_of(app)?;
     let launcher = LauncherStore::new(&store);
     let state = app.state::<LauncherState>();
     let shortcut = state.shortcut();
-    let release = preference.enabled && state.ready();
+    let release = settings.enabled && state.ready();
     if release {
         app.global_shortcut().unregister(shortcut.as_str()).map_err(|error| error.to_string())?;
         state.ready.store(false, Ordering::Release);
     }
+    let lock = state.edge_save.lock().map_err(|error| error.to_string())?;
+    let preference = launcher.edge_preference().with_settings(&settings, geometry);
     if let Err(error) = launcher.set_edge_preference(preference.clone()) {
+        drop(lock);
         if release {
             if let Err(restore) = apply_shortcut(app, &shortcut) {
                 return Err(format!("保存启动方式失败，原快捷键也未能恢复。{error} {restore}"));
@@ -579,14 +690,17 @@ fn save_edge_mode(app: &AppHandle, preference: EdgePreference) -> Result<Value, 
         return Err(error);
     }
     apply_edge_preference(app, preference.clone());
+    drop(lock);
     if !preference.enabled {
         register_saved_shortcut(app, &launcher);
     }
-    Ok(json!({
+    let mut result = json!({
         "edge": preference,
         "shortcut": state.shortcut(),
         "shortcutReady": state.ready(),
-    }))
+    });
+    edge::attach_displays(app, &mut result);
+    Ok(result)
 }
 
 /// 录制期间仍注册当前热键，避免 Windows 将 Alt+Space 作为系统菜单键处理。

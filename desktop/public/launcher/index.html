@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="launcher.css" />
     <script src="tauri-bridge.js"></script>
     <script src="dock.js" defer></script>
+    <script src="display-map.js" defer></script>
     <script src="launcher.js" defer></script>
   </head>
   <body>
@@ -72,12 +73,44 @@
       </section>
     </main>
     <section id="dock" aria-label="贴边工具栏" hidden>
-      <nav id="dock-items" aria-label="快捷工具"></nav>
-      <p id="dock-caption" aria-hidden="true"></p>
+      <nav id="dock-items" aria-label="快捷工具">
+        <div class="dock-head">
+          <h2 class="dock-title">工具箱<span id="dock-count"></span></h2>
+          <span id="dock-hint" aria-hidden="true"></span>
+          <span id="dock-caption" role="status"></span>
+          <div class="dock-actions">
+            <button
+              id="dock-search"
+              aria-label="搜索全部功能"
+              title="搜索全部功能"
+              type="button"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="7.5" />
+                <path d="m16 16 5 5" />
+              </svg>
+            </button>
+            <button
+              id="dock-settings"
+              aria-label="启动器设置"
+              title="启动器设置"
+              type="button"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"
+                />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="dock-scroll"></div>
+      </nav>
     </section>
     <section id="settings" aria-labelledby="launcher-settings-title" hidden>
       <form id="surface-form" hidden>
-        <fieldset>
+        <fieldset class="surface-picker">
           <legend>启动方式</legend>
           <div class="surface-options">
             <label class="surface-option">
@@ -98,7 +131,7 @@
               </svg>
               <span>
                 <strong>贴边工具栏</strong>
-                <small>鼠标停在屏幕边缘时展开</small>
+                <small>鼠标移到贴边条上立即展开</small>
               </span>
               <input type="radio" name="surface" value="edge" />
             </label>
@@ -110,198 +143,144 @@
           aria-label="贴边工具栏设置"
           hidden
         >
-          <div class="dock-controls">
-            <div id="dock-monitor-row" class="dock-control-row" hidden>
-              <span class="row-label">停靠屏幕</span>
+          <div class="dock-guide">
+            <div class="dock-setting-row">
+              <span>感应位置</span>
+              <div id="dock-side" role="group" aria-label="感应位置">
+                <button type="button" data-side="top">顶部</button>
+                <button type="button" data-side="right">右侧</button>
+                <button type="button" data-side="bottom">底部</button>
+                <button type="button" data-side="left">左侧</button>
+              </div>
+            </div>
+            <div class="dock-setting-row">
+              <label for="dock-length">感应长度</label>
+              <input
+                id="dock-length"
+                type="range"
+                min="64"
+                step="1"
+                value="160"
+                max="160"
+              />
+              <output id="dock-length-value" for="dock-length">160 px</output>
+            </div>
+            <div class="dock-setting-row">
+              <span>工具布局</span>
               <div
-                id="dock-monitor-group"
-                class="seg-group"
-                role="radiogroup"
-                aria-label="停靠屏幕"
-              ></div>
-            </div>
-            <div class="dock-control-row">
-              <span class="row-label">贴边方向</span>
-              <div class="seg-group" role="radiogroup" aria-label="贴边方向">
-                <label class="seg-pill"
-                  ><input type="radio" name="dock-side" value="left" /><span
-                    >左侧</span
-                  ></label
-                >
-                <label class="seg-pill"
-                  ><input
-                    type="radio"
-                    name="dock-side"
-                    value="right"
-                    checked
-                  /><span>右侧</span></label
-                >
-                <label class="seg-pill"
-                  ><input type="radio" name="dock-side" value="top" /><span
-                    >上侧</span
-                  ></label
-                >
-                <label class="seg-pill"
-                  ><input type="radio" name="dock-side" value="bottom" /><span
-                    >下侧</span
-                  ></label
-                >
-              </div>
-            </div>
-            <div class="dock-control-row">
-              <span class="row-label">外观配色</span>
-              <div class="seg-group" role="radiogroup" aria-label="外观配色">
-                <label class="seg-pill"
-                  ><input
-                    type="radio"
-                    name="dock-appearance"
-                    value="auto"
-                    checked
-                  /><i class="tone-dot" data-tone="auto" aria-hidden="true"></i
-                  ><span>跟随主窗</span></label
-                >
-                <label class="seg-pill"
-                  ><input type="radio" name="dock-appearance" value="light" /><i
-                    class="tone-dot"
-                    data-tone="light"
-                    aria-hidden="true"
-                  ></i
-                  ><span>浅色纯粹</span></label
-                >
-                <label class="seg-pill"
-                  ><input type="radio" name="dock-appearance" value="warm" /><i
-                    class="tone-dot"
-                    data-tone="warm"
-                    aria-hidden="true"
-                  ></i
-                  ><span>温润暖白</span></label
-                >
-                <label class="seg-pill"
-                  ><input type="radio" name="dock-appearance" value="dark" /><i
-                    class="tone-dot"
-                    data-tone="dark"
-                    aria-hidden="true"
-                  ></i
-                  ><span>深色石墨</span></label
-                >
-              </div>
-            </div>
-            <div class="dock-control-row">
-              <label class="row-label" for="dock-delay">停留时间</label>
-              <div class="dock-range-wrap">
-                <input
-                  id="dock-delay"
-                  type="range"
-                  min="0"
-                  max="1000"
-                  step="10"
-                  value="350"
-                  aria-valuetext="0.35 秒"
-                />
-                <output id="dock-delay-value" for="dock-delay">0.35s</output>
-              </div>
-            </div>
-            <div class="dock-control-row">
-              <label class="row-label" for="dock-opacity">不透明度</label>
-              <div class="dock-range-wrap">
-                <input
-                  id="dock-opacity"
-                  type="range"
-                  min="20"
-                  max="100"
-                  step="1"
-                  value="88"
-                />
-                <output id="dock-opacity-value" for="dock-opacity">88%</output>
-              </div>
-            </div>
-            <div class="dock-control-foot">
-              <label class="dock-cue-field" for="dock-cue" id="dock-cue-label">
-                <input id="dock-cue" type="checkbox" checked />
-                <span>隐身边缘提示条</span>
-              </label>
-              <span class="dock-foot-tip"
-                >长按工具栏可拖拽换边 · 右键工具栏直达设置</span
+                class="dock-grid-controls"
+                role="group"
+                aria-label="工具布局"
               >
-            </div>
-          </div>
-          <div class="dock-stage" aria-label="贴边工具栏实时效果预览">
-            <div class="dock-stage-head">
-              <span class="dock-stage-title">效果预览</span>
-              <div class="stage-pills" role="group" aria-label="预览背景与状态">
+                <div class="grid-stepper">
+                  <button type="button" aria-label="减少列数" data-step="-1">
+                    −
+                  </button>
+                  <input
+                    id="dock-columns"
+                    type="number"
+                    min="1"
+                    max="8"
+                    step="1"
+                    value="3"
+                    aria-label="列数"
+                  />
+                  <span>列</span>
+                  <button type="button" aria-label="增加列数" data-step="1">
+                    +
+                  </button>
+                </div>
+                <span aria-hidden="true">×</span>
+                <div class="grid-stepper">
+                  <button type="button" aria-label="减少行数" data-step="-1">
+                    −
+                  </button>
+                  <input
+                    id="dock-rows"
+                    type="number"
+                    min="1"
+                    max="8"
+                    step="1"
+                    value="4"
+                    aria-label="行数"
+                  />
+                  <span>行</span>
+                  <button type="button" aria-label="增加行数" data-step="1">
+                    +
+                  </button>
+                </div>
                 <button
                   type="button"
-                  class="stage-pill"
-                  data-backdrop="split"
-                  aria-pressed="true"
+                  id="dock-grid-reset"
+                  title="横向 4 列 3 行，纵向 3 列 4 行"
                 >
-                  双色底
-                </button>
-                <button
-                  type="button"
-                  class="stage-pill"
-                  data-backdrop="light"
-                  aria-pressed="false"
-                >
-                  亮底
-                </button>
-                <button
-                  type="button"
-                  class="stage-pill"
-                  data-backdrop="dark"
-                  aria-pressed="false"
-                >
-                  暗底
-                </button>
-                <button
-                  type="button"
-                  class="stage-pill"
-                  id="stage-peek-toggle"
-                  aria-pressed="false"
-                >
-                  隐身态
+                  自动
                 </button>
               </div>
+            </div>
+            <div class="dock-setting-row">
+              <label for="dock-opacity">不透明度</label>
+              <input
+                id="dock-opacity"
+                type="range"
+                min="20"
+                max="100"
+                value="88"
+              />
+              <output id="dock-opacity-value" for="dock-opacity">88%</output>
+            </div>
+            <label class="dock-names-option"
+              >显示工具名称
+              <input
+                type="checkbox"
+                role="switch"
+                id="dock-show-names"
+                aria-label="显示工具名称"
+              />
+            </label>
+            <p id="dock-display-hint">拖动预览调整位置，屏幕边缘会同步高亮。</p>
+            <p id="dock-display-note" hidden>
+              原显示器已断开，暂用主屏。<button
+                type="button"
+                id="dock-use-primary"
+              >
+                改为跟随主屏
+              </button>
+            </p>
+          </div>
+          <div class="dock-preview">
+            <div id="dock-range-summary">
+              <strong id="dock-display-label"></strong>
+              <span id="dock-range-label"></span>
             </div>
             <div
-              id="dock-preview-screen"
-              class="dock-preview-screen"
-              data-side="right"
-              data-backdrop="split"
-              data-state="open"
-              data-cue="on"
-              data-dock-theme="dark"
+              id="dock-display-map"
+              role="group"
+              aria-label="感应区所在屏幕"
+              aria-describedby="dock-display-hint"
             >
-              <div class="preview-desktop-card" aria-hidden="true">
-                <span class="preview-line wide"></span>
-                <span class="preview-line"></span>
-                <span class="preview-line short"></span>
+              <div id="dock-display-plane">
+                <div id="dock-preview-screen" class="dock-preview-screen">
+                  <div
+                    id="dock-preview-bar"
+                    class="dock-preview-bar"
+                    aria-hidden="true"
+                  ></div>
+                  <button
+                    type="button"
+                    class="dock-preview-cue"
+                    aria-label="拖动或用方向键调整感应区位置"
+                    aria-describedby="dock-range-summary"
+                  ></button>
+                </div>
               </div>
-              <span
-                id="dock-preview-cue"
-                class="dock-preview-cue"
-                aria-hidden="true"
-              ></span>
-              <div
-                id="dock-preview-bar"
-                class="dock-preview-bar"
-                role="group"
-                aria-label="预览工具栏图标"
-              ></div>
-              <span
-                id="dock-preview-caption"
-                class="dock-preview-caption"
-                aria-hidden="true"
-              ></span>
             </div>
           </div>
         </fieldset>
         <div class="surface-controls">
-          <p id="surface-status" role="status">
-            切换选项即刻生效并自动保存，无需重复打开设置。
-          </p>
+          <p id="surface-status" role="status">更改将自动保存</p>
           <button type="button" id="test-edge-now" class="ghost-action" hidden>
-            收起窗口去边缘试试
+            收起窗口试一试
           </button>
         </div>
       </form>

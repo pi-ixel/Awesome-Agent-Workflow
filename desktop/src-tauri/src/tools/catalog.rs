@@ -13,6 +13,7 @@
 //! 统一走 `decode()`，两种形态都认。
 
 use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use super::manifest::ToolManifest;
@@ -95,15 +96,13 @@ pub fn merge_settings(defaults: Map<String, Value>, stored: &Map<String, Value>)
     merged
 }
 
-/// `tools-recent.json`：启动器点开工具时记的时间戳，与清单里的 `lastOpened` 取大者。
-fn recent_of(store: &ToolStore, owner: &str, tool_id: &str) -> i64 {
+/// 一次唤起只读一次最近使用记录，避免为每个工具重复读盘和解析整份文件。
+fn recent_snapshot(store: &ToolStore) -> Value {
     let path = store.storage_root().join("configuration").join("tools-recent.json");
-    let Ok(text) = std::fs::read_to_string(path) else { return 0 };
-    let Ok(value) = serde_json::from_str::<Value>(&text) else { return 0 };
-    value
-        .get(format!("{owner}/{tool_id}"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 pub fn read(store: &ToolStore) -> Result<Library, String> {
@@ -118,10 +117,11 @@ pub fn read(store: &ToolStore) -> Result<Library, String> {
     let items = library
         .get(format!("user:{owner}"))
         .and_then(Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
 
-    let mut entries = Vec::new();
+    let recent = recent_snapshot(store);
+    let mut entries = Vec::with_capacity(items.len());
     let mut broken = Vec::new();
     for item in items {
         let package = item.get("package").cloned().unwrap_or(Value::Null);
@@ -138,13 +138,17 @@ pub fn read(store: &ToolStore) -> Result<Library, String> {
                 continue;
             }
         };
-        let stored = settings_of(&item);
+        let stored = settings_of(item);
         let settings = merge_settings(tool.settings_defaults(), &stored);
+        let recent_at = recent
+            .get(format!("{owner}/{}", tool.id))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         let last_opened = item
             .get("lastOpened")
             .and_then(Value::as_i64)
             .unwrap_or(0)
-            .max(recent_of(store, &owner, &tool.id));
+            .max(recent_at);
         entries.push(LibraryEntry { tool, raw: package, settings, dir: tool_dir, last_opened });
     }
     // 最近用过的在前；同分按名字排，避免每次唤起重排。
@@ -202,8 +206,9 @@ impl LauncherStore {
     }
 
     pub fn edge_preference(&self) -> super::launcher::EdgePreference {
-        self.read().get("edge").cloned()
-            .and_then(|value| serde_json::from_value::<super::launcher::EdgePreference>(value).ok())
+        self.read()
+            .get("edge")
+            .and_then(|edge| serde_json::from_value::<super::launcher::EdgePreference>(edge.clone()).ok())
             .unwrap_or_default()
             .normalized()
     }
@@ -214,8 +219,8 @@ impl LauncherStore {
         })
     }
 
-    /// `users[owner] = { pinned: [...], recent: {...} }`
-    fn user(&self, owner: &str) -> Value {
+    /// `users[owner] = { pinned: [...], dockOrder: [...], recent: {...} }`
+    pub(super) fn user(&self, owner: &str) -> Value {
         self.read()
             .get("users")
             .and_then(|users| users.get(owner))
@@ -233,8 +238,36 @@ impl LauncherStore {
         })
     }
 
-    pub fn pinned(&self, owner: &str) -> Vec<String> {
-        Self::pinned_ids(self.user(owner).get("pinned"))
+    fn index_order(ids: Vec<String>) -> HashMap<String, i64> {
+        let mut order = HashMap::new();
+        for (index, id) in ids.into_iter().enumerate() {
+            order.entry(id).or_insert(index as i64);
+        }
+        order
+    }
+
+    pub(super) fn pin_order(user: &Value) -> HashMap<String, i64> {
+        Self::index_order(Self::pinned_ids(user.get("pinned")))
+    }
+
+    pub(super) fn dock_order(user: &Value) -> HashMap<String, i64> {
+        let ids = user.get("dockOrder").and_then(Value::as_array);
+        Self::index_order(ids.into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())
+    }
+
+    /// 只接受当前目录的完整排列。置顶区和其余图标一起落盘，避免只保存半次拖动。
+    pub(super) fn set_dock_order(&self, library: &Library, ids: &[String], pinned_count: usize) -> Result<(), String> {
+        let mut remaining: HashSet<_> = library.entries.iter()
+            .map(|entry| format!("personal:{}", entry.tool.id))
+            .chain(["builtin:aaw".into(), "builtin:tools".into()])
+            .collect();
+        if pinned_count > ids.len() || ids.len() != remaining.len() || !ids.iter().all(|id| remaining.remove(id)) {
+            return Err("工具列表已变化，请重新打开工具栏后再排序。".into());
+        }
+        self.update_user(library.owner.as_deref().unwrap_or("guest"), |user| {
+            user.insert("pinned".into(), json!(&ids[..pinned_count]));
+            user.insert("dockOrder".into(), json!(ids));
+        })
     }
 
     fn pinned_ids(value: Option<&Value>) -> Vec<String> {
@@ -290,6 +323,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn large_catalog_merges_recent_use_and_pin_order_for_the_current_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let tools = ToolStore::new(root.path());
+        let config = root.path().join("configuration");
+        std::fs::create_dir_all(&config).unwrap();
+        let items: Vec<_> = (0..500).map(|index| json!({
+            "package": { "id": format!("tool-{index}"), "name": format!("工具 {index}") },
+            "lastOpened": index,
+        })).collect();
+        let preferences = json!({
+            "aaw-desktop.auth.v1": { "user": { "id": "alice" } },
+            "aaw-desktop.personal-tools.v1": { "user:alice": items },
+        });
+        std::fs::write(config.join("preferences.json"), preferences.to_string()).unwrap();
+        std::fs::write(
+            config.join("tools-recent.json"),
+            r#"{"alice/tool-4":800,"alice/tool-499":2,"bob/tool-5":900}"#,
+        ).unwrap();
+        let library = read(&tools).unwrap();
+        assert_eq!(library.entries.len(), 500);
+        assert_eq!(library.entries[0].tool.id, "tool-4");
+        assert_eq!(library.entries[1].last_opened, 499);
+
+        let order = LauncherStore::pin_order(&json!({
+            "pinned": ["personal:tool-499", "builtin:tools", "personal:tool-499"],
+        }));
+        assert_eq!(order["personal:tool-499"], 0);
+        assert_eq!(order["builtin:tools"], 1);
+        assert!(!order.contains_key("personal:tool-4"));
+    }
+
+    #[test]
+    fn launcher_replaces_legacy_hot_zones_with_the_visible_handle() {
+        let root = tempfile::tempdir().unwrap();
+        let tools = ToolStore::new(root.path());
+        let launcher = LauncherStore::new(&tools);
+        launcher.update(|prefs| {
+            prefs.insert("edge".into(), json!({
+                "enabled": true, "side": "top", "position": 65, "opacity": 72,
+                "triggerSpan": 100, "followCursor": true, "delayMs": 550, "cue": false,
+            }));
+        }).unwrap();
+        let mut customized = launcher.edge_preference();
+        assert!(customized.enabled);
+        assert_eq!(customized.position, 65.0);
+        assert_eq!(customized.opacity, 72);
+        assert_eq!(customized.length, 160.0);
+        customized.position = 72.5;
+        customized.length = 263.5;
+        launcher.set_edge_preference(customized.clone()).unwrap();
+        assert_eq!(launcher.edge_preference(), customized);
+        let stored = launcher.read();
+        for field in ["triggerSpan", "followCursor", "delayMs", "cue"] {
+            assert!(stored["edge"].get(field).is_none());
+        }
+    }
+
+    #[test]
+    fn dock_order_is_atomic_per_owner_and_independent_of_recency() {
+        let root = tempfile::tempdir().unwrap();
+        let tools = ToolStore::new(root.path());
+        let launcher = LauncherStore::new(&tools);
+        let mut library = read(&tools).unwrap();
+        library.owner = Some("alice".into());
+        let ids = vec!["builtin:tools".to_string(), "builtin:aaw".to_string()];
+        launcher.set_dock_order(&library, &ids, 1).unwrap();
+        launcher.touch("alice", &ids[1]).unwrap();
+        let saved = launcher.user("alice");
+        assert_eq!(LauncherStore::pin_order(&saved), HashMap::from([(ids[0].clone(), 0)]));
+        assert_eq!(LauncherStore::dock_order(&saved)[&ids[1]], 1);
+        assert!(LauncherStore::dock_order(&launcher.user("bob")).is_empty());
+        assert_eq!(LauncherStore::pin_order(&launcher.user("bob")).len(), 2);
+        assert!(launcher.set_dock_order(&library, &ids, 3).is_err());
+        assert!(launcher.set_dock_order(&library, &ids[..1], 1).is_err());
+        assert!(launcher.set_dock_order(&library, &[ids[1].clone(), ids[1].clone()], 2).is_err());
+        assert!(launcher.set_dock_order(&library, &[ids[0].clone(), "personal:stale".into()], 0).is_err());
+        assert_eq!(launcher.user("alice"), saved);
+        launcher.set_pinned("alice", &ids[1], true).unwrap();
+        assert_eq!(LauncherStore::pin_order(&launcher.user("alice"))[&ids[1]], 1);
+        assert_eq!(launcher.user("alice")["dockOrder"], json!(ids));
+    }
+
+    #[test]
     fn launcher_writes_merge_concurrent_recent_pinned_and_shortcut_changes() {
         let root = tempfile::tempdir().unwrap();
         let tools = ToolStore::new(root.path());
@@ -307,7 +423,7 @@ mod tests {
         });
         let recent = launcher.user("owner")["recent"].as_object().unwrap().len();
         assert_eq!(recent, 8);
-        assert_eq!(launcher.pinned("owner").len(), 10);
+        assert_eq!(LauncherStore::pin_order(&launcher.user("owner")).len(), 10);
         assert_eq!(launcher.shortcut(), "Ctrl+Shift+F11");
     }
 
