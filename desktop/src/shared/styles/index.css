@@ -847,6 +847,16 @@ html.theme-warm {
   --color-flowchart-amber: #f7be62;
   --color-flowchart-pass: #6edba4;
   --color-flowchart-fail: #ff929b; /* 次级 */
+  --color-pet-kb-body: #3e3852;
+  --color-pet-kb-edge: #211d2d;
+  --color-pet-kb-stroke: #5e557a;
+  --color-pet-kb-key: #82789e;
+  --color-pet-kb-key-shadow: #282336;
+  --color-pet-kb-accent: #a67ef5;
+  --color-pet-kb-hit: #e4d2ff;
+  --color-pet-fx-tick: #d2b8ff;
+  --color-pet-fx-star: #e6d2ff;
+  --color-pet-fx-glow: #a278f8;
 }
 
 html.theme-warm {
@@ -1078,6 +1088,17 @@ html.theme-warm {
   --color-usage-meter-track: #f1f2f3;
   --color-usage-meter-fill: #a8caff;
   --color-usage-meter-ink: #4d535c;
+
+  --color-pet-kb-body: #484058;
+  --color-pet-kb-edge: #2f293c;
+  --color-pet-kb-stroke: #352e44;
+  --color-pet-kb-key: #f5f3fa;
+  --color-pet-kb-key-shadow: #c7bddb;
+  --color-pet-kb-accent: #956ce8;
+  --color-pet-kb-hit: #b794f6;
+  --color-pet-fx-tick: #7c4dd6;
+  --color-pet-fx-star: #875cdb;
+  --color-pet-fx-glow: #956ce8;
 
   /* 与暗色块同名 token 的浅色值（出处见暗色块注释） */
   --color-border: rgb(13 13 13 / 0.1); /* ZCode zai-light styles.css:531 */

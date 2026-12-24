@@ -1,5 +1,6 @@
 .composer-decoration {
   container-type: inline-size;
+  z-index: 1;
   --composer-pet-width: clamp(48px, calc(var(--ui-icon-unit) * 56), 76px);
 }
 
@@ -9,14 +10,18 @@
   inset-block-end: -2px;
   inline-size: var(--composer-pet-width);
   aspect-ratio: 133 / 144;
-  contain: paint;
   user-select: none;
 }
 
+/* 画布按 164×140 逻辑画幅向四周留出键盘前唇与敲击短线的绘制余量，角色主体仍与外框 96×104 精确重合。 */
 .composer-pet-motion {
+  position: absolute;
   display: none;
-  inline-size: 100%;
-  block-size: 100%;
+  inset-inline-start: calc(-34 / 96 * 100%);
+  inset-block-start: calc(-16 / 104 * 100%);
+  inline-size: calc(164 / 96 * 100%);
+  block-size: calc(140 / 104 * 100%);
+  pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .composer-pet-motion {
@@ -25,6 +30,21 @@
   .composer-pet img.composer-pet-body,
   .composer-pet img.composer-pet-goggles {
     display: none;
+  }
+  .composer-pet[data-composer-pet="sleeping"]::after {
+    animation: composer-pet-zzz 2.8s ease-in-out infinite;
+  }
+}
+
+@keyframes composer-pet-zzz {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: translate(0, 1px) scale(0.94);
+  }
+  50% {
+    opacity: 0.95;
+    transform: translate(2px, -3px) scale(1.04);
   }
 }
 
