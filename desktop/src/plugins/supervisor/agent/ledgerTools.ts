@@ -1,4 +1,4 @@
-/** 账本工具：查许可、默认处理和记录，申请许可，登记自己动手做的事。给出许可只能由人来。 */
+/** 账本工具：查许可、默认处理和记录，申请许可，登记自己动手做的事。放宽只能由人来；人说了要先问他的，直接记下。 */
 import { sameProject } from "../matters/model.ts";
 import type { Caller } from "./caller.ts";
 import { isQuoteOf, squash } from "./quotes.ts";
@@ -40,7 +40,7 @@ const outcomeText = ({ outcome, decision, said }: LedgerRecord) =>
 const exchangeText = (item: LedgerRecord): string => {
   const { text: content, suggestion } = decisionContent(item);
   return [
-    `- ${item.category || "没写类别"}（${item.environment || "没记下环境"}）${isHanded(item) ? "你问" : "你定的"}：${oneLine(content) || "没有记下"}`,
+    `- ${item.category || "没写类别"}：${isHanded(item) ? "你问" : "你定的"}：${oneLine(content) || "没有记下"}`,
     ...(suggestion ? [`  你的建议：${oneLine(suggestion)}`] : []),
     `  他说：${oneLine(item.said ?? "")}`,
   ].join("\n");
@@ -122,8 +122,7 @@ export function createLedgerTools(deps: {
     args: Readonly<Record<string, unknown>>,
     caller: Caller,
   ): string {
-    const { permissions, environments, records, error } =
-      ledger.store.getState();
+    const { permissions, records, error } = ledger.store.getState();
     const { allowed, asks } = decisionRules(permissions);
     const query = text(args.query).toLowerCase();
     const limit = Math.min(
@@ -131,7 +130,7 @@ export function createLedgerTools(deps: {
       100,
     );
     const usable = permissions.filter(
-      (item) => !item.scope && isUsableIn(item, caller),
+      (item) => !item.scope && !item.isFree && isUsableIn(item, caller),
     );
     const pending = permissions.filter(({ status }) => status === "pending");
     const denied = permissions
@@ -151,25 +150,25 @@ export function createLedgerTools(deps: {
     const shown = matched.slice(0, limit);
     return [
       ...(error ? [error] : []),
-      `各执行环境的放手程度（[key] 名称：档位；没列出的从都问我起步）：\n${
-        environments.length
-          ? environments
-              .map(
-                ({ key, label }) =>
-                  `- [${key}] ${label}：${stanceLabel(stanceOf(permissions, key))}`,
-              )
-              .join("\n")
-          : "- 还没有"
-      }`,
-      ...(allowed.length
-        ? [`这几类事你自己定：\n${allowed.map(line).join("\n")}`]
-        : []),
       ...(asks.length
-        ? [`这几类事要问用户：\n${asks.map(line).join("\n")}`]
+        ? [
+            `用户写明要先问他的（比下面几条都优先）：\n${asks.map(line).join("\n")}`,
+          ]
         : []),
+      ...(allowed.length
+        ? [
+            `用户写明不用问的：\n${allowed
+              .map(
+                (item) =>
+                  `${line(item)}${item.isFree ? "" : "（只管替他定，不包括你亲自动手）"}`,
+              )
+              .join("\n")}`,
+          ]
+        : []),
+      `没写明的：${stanceLabel(stanceOf(permissions))}。`,
       usable.length
-        ? `用户允许你做的：\n${usable.map(line).join("\n")}`
-        : "用户还没有另外允许你做什么。",
+        ? `用户允许你亲自动手做的：\n${usable.map(line).join("\n")}`
+        : "用户没有另外允许你亲自动手做什么。",
       ...(pending.length
         ? [`等用户决定的申请：\n${pending.map(line).join("\n")}`]
         : []),
@@ -185,9 +184,7 @@ export function createLedgerTools(deps: {
                   ? [`  内容：${oneLine(decisionContent(item).text)}`]
                   : []),
                 ...(item.category
-                  ? [
-                      `  类别：${item.category}${item.environment ? `；环境：${item.environment}` : ""}；后来：${outcomeText(item)}`,
-                    ]
+                  ? [`  类别：${item.category}；后来：${outcomeText(item)}`]
                   : []),
                 ...(item.changes ?? []).map(
                   (change) =>
@@ -201,7 +198,7 @@ export function createLedgerTools(deps: {
     ].join("\n\n");
   }
 
-  /** 复盘用：按执行环境和类别数好，数字由程序算。 */
+  /** 复盘用：按类别数好，数字由程序算。 */
   async function review(args: Readonly<Record<string, unknown>>) {
     const days = Math.min(
       Math.max(typeof args.days === "number" ? Math.round(args.days) : 7, 1),
@@ -210,17 +207,13 @@ export function createLedgerTools(deps: {
     const to = Date.now();
     const from = to - days * 86_400_000;
     const records = await ledger.recordsSince(from);
-    const { permissions, environments } = ledger.store.getState();
+    const { permissions } = ledger.store.getState();
     const decisions = records.filter(
       (item) => item.decision && item.status === "done",
     );
-    const byEnvironment = new Map<string, Map<string, Tally>>();
+    const categories = new Map<string, Tally>();
     const total: Tally = { decided: 0, handed: 0, outcomes: {} };
     for (const item of decisions) {
-      const environment = item.environment || "没记下环境";
-      const categories =
-        byEnvironment.get(environment) ?? new Map<string, Tally>();
-      byEnvironment.set(environment, categories);
       const category = item.category || "没写类别";
       const tally = categories.get(category) ?? {
         decided: 0,
@@ -235,12 +228,6 @@ export function createLedgerTools(deps: {
         target.outcomes[key] = (target.outcomes[key] ?? 0) + 1;
       }
     }
-    const stanceText = (label: string) => {
-      const found = environments.find((item) => item.label === label);
-      return found
-        ? `（替你定多少：${stanceLabel(stanceOf(permissions, found.key))}，key ${found.key}）`
-        : "";
-    };
     const { allowed, asks } = decisionRules(permissions);
     const replies = decisions.filter(
       ({ outcome, said }) => outcome === "replied" && said,
@@ -258,15 +245,8 @@ export function createLedgerTools(deps: {
     return [
       `${day(from)} 到 ${day(to)}（${days} 天），替用户做的决定：`,
       decisions.length
-        ? [...byEnvironment]
-            .map(([environment, categories]) =>
-              [
-                `## ${environment}${stanceText(environment)}`,
-                ...[...categories].map(
-                  ([category, tally]) => `- ${category}：${tallyText(tally)}`,
-                ),
-              ].join("\n"),
-            )
+        ? [...categories]
+            .map(([category, tally]) => `- ${category}：${tallyText(tally)}`)
             .join("\n")
         : "没有决定。",
       ...(decisions.length ? [`合计：${tallyText(total)}`] : []),
@@ -280,8 +260,9 @@ export function createLedgerTools(deps: {
             `你定的被用户撤回或纠正，他接着说了为什么：\n${objections.map(exchangeText).join("\n")}`,
           ]
         : []),
-      `用户授权你自己定的：${allowed.length ? allowed.map(({ action }) => action).join("；") : "无"}`,
-      `用户要你问他的：${asks.length ? asks.map(({ action }) => action).join("；") : "无"}`,
+      `现在没写明的事：${stanceLabel(stanceOf(permissions))}`,
+      `用户写明不用问的：${allowed.length ? allowed.map(({ action }) => action).join("；") : "无"}`,
+      `用户写明要先问他的：${asks.length ? asks.map(({ action }) => action).join("；") : "无"}`,
       ...(pending.length
         ? [
             `还在等用户决定的申请，不要重复提：\n${pending.map(line).join("\n")}`,
@@ -297,6 +278,16 @@ export function createLedgerTools(deps: {
     ].join("\n\n");
   }
 
+  const notSaid =
+    "用户在这段对话里没有说过这句话，或者没有引全。请从一句的开头照抄原话";
+  const isSaid = (quote: string, caller: Caller) => {
+    const said = squash(quote);
+    return (
+      said.length >= minQuote &&
+      recorder.userMessages(caller).some((message) => isQuoteOf(message, said))
+    );
+  };
+
   const waitText = (caller: Caller) =>
     recorder.isUnattended(caller)
       ? "用户现在不在：先做完不需要许可的部分，在结果里写明在等什么许可，然后结束。"
@@ -310,23 +301,16 @@ export function createLedgerTools(deps: {
     const reason = text(args.reason);
     if (kind === "stance" || kind === "decision" || kind === "ask") {
       if (!reason) throw new Error("请写明为什么");
-      const { permissions, environments } = ledger.store.getState();
+      const { permissions } = ledger.store.getState();
       let entry: Parameters<Ledger["request"]>[0];
       if (kind === "stance") {
-        const environment = environments.find(
-          ({ key }) => key === text(args.environment),
-        );
-        if (!environment)
-          throw new Error("没有这个执行环境：用 ledger_list 查到 key 填进来");
         const stance = stances.find(
           ({ value }) => value === text(args.stance),
         )?.value;
         if (!stance) throw new Error("stance 应为 ask / routine / free");
-        if (stanceOf(permissions, environment.key) === stance)
-          return "这个环境已经是这一档了";
+        if (stanceOf(permissions) === stance) return "已经是这一档了";
         entry = {
           scope: "stance",
-          environment,
           stance,
           action: stanceLabel(stance),
           project: null,
@@ -348,8 +332,7 @@ export function createLedgerTools(deps: {
           (item.status === "pending" || item.status === "allowed") &&
           item.scope === entry.scope &&
           (entry.scope === "stance"
-            ? item.environment?.key === entry.environment?.key &&
-              item.stance === entry.stance
+            ? item.stance === entry.stance
             : Boolean(item.isAsk) === Boolean(entry.isAsk) &&
               item.action === entry.action),
       );
@@ -357,6 +340,13 @@ export function createLedgerTools(deps: {
         return same.status === "pending"
           ? "同样的申请还在等用户决定"
           : "用户已经这样定了";
+      // 收紧的照他说的就算数；放宽的要他自己点。
+      const quote = text(args.userSaid);
+      if (kind === "ask" && quote) {
+        if (!isSaid(quote, caller)) throw new Error(notSaid);
+        await ledger.allow({ ...entry, reason: `你说：${quote}` });
+        return "已经记下，以后这类事先问用户。用一句话告诉他，他在设置里能看到、能改";
+      }
       const permission = await ledger.request(
         entry,
         recorder.triggerOf(caller),
@@ -431,13 +421,8 @@ export function createLedgerTools(deps: {
       throw new Error(
         "这是一条许可，请用 ledger_list 查到 ID 填进 permissionId",
       );
-    const isSaid =
-      said.length >= minQuote &&
-      recorder.userMessages(caller).some((message) => isQuoteOf(message, said));
-    if (!isSaid)
-      throw new Error(
-        "用户在这段对话里没有说过这句话，或者没有引全。请从一句的开头照抄原话，或用 ledger_request_permission 申请",
-      );
+    if (!isSaid(quote, caller))
+      throw new Error(`${notSaid}，或用 ledger_request_permission 申请`);
     return { basis: `你说：${quote}` };
   }
 

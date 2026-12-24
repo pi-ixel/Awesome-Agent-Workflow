@@ -1,6 +1,7 @@
 /**
- * 事项的详情，在对话右边。先回答三件事：要用户做什么、做到哪了、谁在做；
- * 来龙去脉（改过的要求、定过的、依据、经过）收在下面。没做完的写全，做完的一行带过。
+ * 事项的详情，在对话右边。先回答三件事：要用户做什么、现在谁在做哪一步、做到哪了。
+ * 以完成标准为主线：没做到的写全，写明由哪个会话在做；做到的一行带过。
+ * 会话清单和来龙去脉（改过的要求、定过的、依据、经过）收在下面。
  * 能改的都能亲手改，改动留着前后，可以撤回。
  */
 import { useState, type ReactNode } from "react";
@@ -19,6 +20,7 @@ import {
   Spinner,
 } from "../../../shared/ui/controls.tsx";
 import {
+  ArrowRightIcon,
   ArrowUpIcon,
   BanIcon,
   CheckIcon,
@@ -36,13 +38,15 @@ import {
   settingsTextareaClass,
 } from "../../../shared/ui/inputStyles.ts";
 import { squash } from "../agent/quotes.ts";
-import { decisionContent } from "../ledger/ledger.ts";
+import { decisionContent, isOwnChoice } from "../ledger/ledger.ts";
 import {
   evidenceLabels,
   howText,
   isOpen,
   isProven,
+  ownersOf,
   splitLead,
+  unowned,
   waitingLabel,
   workStatusLabels,
   type Criterion,
@@ -50,22 +54,18 @@ import {
   type MatterChange,
   type Work,
 } from "../matters/model.ts";
+import { AskNextTime } from "./Boundaries.tsx";
 import { PendingPermissions } from "./LedgerView.tsx";
-import {
-  Clamped,
-  iconClass,
-  MarkdownLine,
-  ProjectTag,
-  SectionTitle,
-} from "./parts.tsx";
+import { NowCard } from "./Progress.tsx";
+import { iconClass, MarkdownLine, ProjectTag, SectionTitle } from "./parts.tsx";
 import {
   timeText,
-  useDoing,
   useIsThinking,
   useRequest,
   useRun,
   useSupervisor,
 } from "./supervisorHooks.ts";
+import { useRules } from "./useRules.ts";
 
 export function MatterView({ matter }: { readonly matter: Matter }) {
   const { actions, view, openTask, taskBoard } = useSupervisor();
@@ -146,6 +146,7 @@ export function MatterView({ matter }: { readonly matter: Matter }) {
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-4 pb-6">
         <PendingPermissions threadId={matter.id} />
         {matter.waiting && <WaitingCard matter={matter} />}
+        <NowCard matter={matter} />
         {!isActive && matter.result && (
           <section aria-label="结果">
             <SectionTitle
@@ -159,18 +160,14 @@ export function MatterView({ matter }: { readonly matter: Matter }) {
           <>
             <Criteria matter={matter} />
             <Unsure matter={matter} />
-            <Works matter={matter} />
+            {!matter.approved && <Works matter={matter} />}
           </>
         )}
         {/* 来龙去脉平时用不着，收成几行，要查时再点开。 */}
         <div className="flex flex-col items-start gap-1 border-t border-line pt-3">
           {/* 结束了的，看结果就够。 */}
-          {!isActive && (
-            <>
-              <Criteria matter={matter} />
-              <Works matter={matter} />
-            </>
-          )}
+          {!isActive && <Criteria matter={matter} />}
+          {(!isActive || matter.approved) && <Works matter={matter} />}
           <Changes matter={matter} />
           <Decisions matter={matter} />
           <Sources matter={matter} />
@@ -286,13 +283,35 @@ function SessionAsk({ work }: { readonly work: Work }) {
   );
 }
 
-/** 等用户的事：说清要他定什么，能点一下就办的直接给出来。他回过话的收着，不再催。 */
-export function WaitingCard({
+/** 等用户的事，在事项最上面。他回过话的收着颜色，不再催。 */
+function WaitingCard({ matter }: { readonly matter: Matter }) {
+  const { waiting } = matter;
+  if (!waiting) return null;
+  return (
+    <section
+      aria-label={waitingLabel(waiting.kind)}
+      className={`flex flex-col gap-2 rounded-popover border px-3.5 py-3 ${waiting.isHeard ? "border-line bg-surface" : "border-warn-line bg-warn-bg/30"}`}
+    >
+      <div className="flex items-baseline gap-2">
+        <span className="text-ui-caption font-semibold text-ink">
+          {waitingLabel(waiting.kind)}
+        </span>
+        <span className="ml-auto shrink-0 text-ui-sm text-ink-mute tabular-nums">
+          {timeText(waiting.at)}
+        </span>
+      </div>
+      <WaitingBody matter={matter} />
+    </section>
+  );
+}
+
+/** 说清要他定什么，能点一下就办的直接给出来。事项里和简报里是同一份。 */
+export function WaitingBody({
   matter,
   isBrief = false,
 }: {
   readonly matter: Matter;
-  /** 放在简报里：写上名称，点开去事项。 */
+  /** 放在简报里：看不到事项的其他内容，要确认的摆在这里，也能点去事项。 */
   readonly isBrief?: boolean;
 }) {
   const { actions, threads, chat, openMatter, waker } = useSupervisor();
@@ -322,11 +341,8 @@ export function WaitingCard({
       "通过",
       () => act(() => actions.finish(matter.id, "completed", "", "user")),
     ],
-    // 有建议的回答时，发送就在那句旁边。
-    question:
-      isBrief && !waiting.reply
-        ? ["去回答", () => openMatter(matter.id)]
-        : null,
+    // 有建议的回答时，发送就在那句旁边；没有的在对话里回。
+    question: null,
     session: null,
     stopped: ["接着做", () => tell("接着做")],
     failed: [
@@ -349,30 +365,11 @@ export function WaitingCard({
     how === "continue" && from ? [`「${from.title}」`] : [],
   );
   return (
-    <section
-      aria-label={waitingLabel(waiting.kind)}
-      className={`flex flex-col gap-2 rounded-popover border px-3.5 py-3 ${waiting.isHeard ? "border-line bg-surface" : "border-warn-line bg-warn-bg/30"}`}
-    >
-      <div className="flex items-baseline gap-2">
-        {isBrief ? (
-          <TextLink onClick={() => openMatter(matter.id)}>
-            <span className="text-ui-caption font-semibold [overflow-wrap:anywhere]">
-              {matter.title}
-            </span>
-          </TextLink>
-        ) : (
-          <span className="text-ui-caption font-semibold text-ink">
-            {waitingLabel(waiting.kind)}
-          </span>
-        )}
-        <span className="ml-auto shrink-0 text-ui-sm text-ink-mute tabular-nums">
-          {timeText(waiting.at)}
-        </span>
-      </div>
+    <>
       {waiting.kind === "session" && asking.length > 0 ? null : isBrief &&
         waiting.kind === "start" ? (
         // 要确认的就是目标和标准，摆在这里就能定，不用再点进去。
-        <Clamped>
+        <div>
           <Text>{matter.goal}</Text>
           <ul className="mt-1.5 flex list-disc flex-col gap-0.5 pl-4 text-ui-caption text-ink-soft [overflow-wrap:anywhere]">
             {matter.criteria.map(({ id, text }) => (
@@ -381,11 +378,7 @@ export function WaitingCard({
               </li>
             ))}
           </ul>
-        </Clamped>
-      ) : isBrief ? (
-        <Clamped>
-          <Text>{waiting.text}</Text>
-        </Clamped>
+        </div>
       ) : (
         <Text>{waiting.text}</Text>
       )}
@@ -405,7 +398,7 @@ export function WaitingCard({
       {waiting.kind === "question" && suggested && (
         <Suggestion
           text={suggested}
-          isBusy={isBusy || isThinking}
+          isBusy={isBusy}
           onSend={() => tell(suggested)}
           onEdit={() => {
             openMatter(matter.id);
@@ -413,19 +406,61 @@ export function WaitingCard({
           }}
         />
       )}
-      {button && (
-        <div className="flex justify-end">
-          <ActionButton
-            tone={waiting.isHeard ? "secondary" : "primary"}
-            size="compact"
-            disabled={isBusy || isThinking}
-            onClick={button[1]}
-          >
-            {button[0]}
-          </ActionButton>
+      {waiting.kind === "question" && waiting.category && (
+        <LetDecide category={waiting.category} question={waiting.text} />
+      )}
+      {(button || isBrief) && (
+        <div className="flex items-center justify-end gap-1.5">
+          {isBrief && (
+            <>
+              <span className="mr-auto text-ui-sm text-ink-mute tabular-nums">
+                {timeText(waiting.at)}
+              </span>
+              <IconButton
+                iconSize="compact"
+                aria-label="打开这件事"
+                data-hint="打开这件事"
+                className={iconClass}
+                onClick={() => openMatter(matter.id)}
+              >
+                <ArrowRightIcon className="ui-icon-14" />
+              </IconButton>
+            </>
+          )}
+          {button && (
+            <ActionButton
+              tone={waiting.isHeard ? "secondary" : "primary"}
+              size="compact"
+              disabled={isBusy || isThinking}
+              onClick={button[1]}
+            >
+              {button[0]}
+            </ActionButton>
+          )}
         </div>
       )}
-    </section>
+    </>
+  );
+}
+
+/** 这类小事不想再被问的，就在它问的时候说。 */
+function LetDecide({
+  category,
+  question,
+}: {
+  readonly category: string;
+  readonly question: string;
+}) {
+  const { isAllowed, letDecide } = useRules();
+  return isAllowed(category) ? (
+    <p className="text-ui-sm text-ink-mute">「{category}」以后它自己定</p>
+  ) : (
+    <TextLink
+      className="self-start text-ui-sm text-ink-mute"
+      onClick={() => void letDecide(category, `它问过你：${question}`)}
+    >
+      「{category}」以后不用问我
+    </TextLink>
   );
 }
 
@@ -595,18 +630,19 @@ const criterionList = "flex flex-col gap-1.5";
 /** 做到的超过几条就收成一行，让没做到的先看到。 */
 const doneRows = 5;
 
-/** 做到哪了：没做到的在前面写全，做到的多了收起来；请用户验收时都摆出来。 */
+/** 做到哪了：没做到的在前面；做到的多了收起来；请用户验收时都摆出来。 */
 function Criteria({ matter }: { readonly matter: Matter }) {
   const { criteria, waiting } = matter;
   if (!criteria.length) return null;
   const rows = (items: readonly Criterion[]) => (
     <ul className={criterionList}>
       {items.map((item) => (
-        <CriterionRow key={item.id} item={item} />
+        <CriterionRow key={item.id} matter={matter} item={item} />
       ))}
     </ul>
   );
   const done = criteria.filter(isProven);
+  const left = criteria.filter((item) => !isProven(item));
   const count =
     matter.approved || done.length
       ? `${done.length}/${criteria.length}`
@@ -617,16 +653,33 @@ function Criteria({ matter }: { readonly matter: Matter }) {
         {rows(criteria)}
       </Fold>
     );
-  const isFolded = done.length > doneRows && waiting?.kind !== "review";
+  const isReview = waiting?.kind === "review";
+  // 分给几个会话做的，按谁负责归在一起，不用一条条写是谁。
+  const isShared =
+    matter.approved !== undefined && matter.works.length > 1 && !isReview;
+  const isFolded = done.length > doneRows && !isReview;
   return (
     <section aria-label="完成标准">
       <SectionTitle label="完成标准" count={count} />
-      {isFolded ? (
-        <div className="flex flex-col gap-1.5">
-          {rows(criteria.filter((item) => !isProven(item)))}
-          <Fold label="做到的" count={done.length}>
-            {rows(done)}
-          </Fold>
+      {isShared || isFolded ? (
+        <div className="flex flex-col gap-3">
+          {isShared
+            ? shareOut(matter, left).map(({ key, label, items }) => (
+                <div key={key} role="group" aria-label={label}>
+                  <div className="mb-1 text-ui-sm text-ink-mute [overflow-wrap:anywhere]">
+                    {label}
+                  </div>
+                  {rows(items)}
+                </div>
+              ))
+            : rows(left)}
+          {isFolded ? (
+            <Fold label="做到的" count={done.length}>
+              {rows(done)}
+            </Fold>
+          ) : (
+            done.length > 0 && rows(done)
+          )}
         </div>
       ) : (
         rows(criteria)
@@ -635,16 +688,60 @@ function Criteria({ matter }: { readonly matter: Matter }) {
   );
 }
 
+/** 没做到的按谁负责分开：各自的、几个会话一起的、还没人负责的。 */
+function shareOut(matter: Matter, left: readonly Criterion[]) {
+  const groups = new Map<string, Criterion[]>();
+  for (const item of left) {
+    const owners = ownersOf(matter, item.id);
+    // 还有人在做的，就不提已经结束的那几个。
+    const open = owners.filter(({ status }) => status !== "closed");
+    const key = (open.length ? open : owners).map(({ id }) => id).join();
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const labelOf = (key: string) => {
+    const shown = matter.works.filter(({ id }) => key.split(",").includes(id));
+    if (!shown.length)
+      return unowned(matter).length ? "还没有会话负责" : "还没做到的";
+    const all = matter.works.filter(({ status }) => status !== "closed");
+    return shown.length > 1
+      ? shown.length === all.length
+        ? `${all.length} 个会话一起做`
+        : `一起做：${shown.map(({ title }) => title).join("、")}`
+      : [shown[0]!.title, workState(matter, shown[0]!)]
+          .filter(Boolean)
+          .join("，");
+  };
+  // 各自负责的按安排的先后，一起的和没人负责的放在后面。
+  const order = (key: string) =>
+    !key || key.includes(",")
+      ? matter.works.length
+      : matter.works.findIndex(({ id }) => id === key);
+  return [...groups]
+    .sort(([a], [b]) => order(a) - order(b))
+    .map(([key, items]) => ({ key, label: labelOf(key), items }));
+}
+
 /**
- * 一条标准。做到了的占一行，点开看全文和凭什么；
+ * 一条标准。做到了的、开始后还没核对的占一行，点开看全文和凭什么；
  * 没做到、只是会话自己说的，写全，并写出差在哪。
  */
-function CriterionRow({ item }: { readonly item: Criterion }) {
+function CriterionRow({
+  matter,
+  item,
+}: {
+  readonly matter: Matter;
+  readonly item: Criterion;
+}) {
   const [isShown, setShown] = useState(false);
   const { evidence, note, text } = item;
   const isDone = isProven(item);
-  const canShow = isDone || evidence !== undefined;
-  const isBrief = isDone && !isShown;
+  // 用户同意开始前要看全文；开始后还没核对到的，有个短句就够。
+  const isPending =
+    item.state === "open" &&
+    matter.approved !== undefined &&
+    splitLead(text).rest !== "";
+  const canShow = isDone || isPending || evidence !== undefined;
+  const isBrief = (isDone || isPending) && !isShown;
   return (
     <li className="flex items-start gap-2">
       <CriterionMark item={item} />
@@ -653,8 +750,8 @@ function CriterionRow({ item }: { readonly item: Criterion }) {
           <NavigationRow
             layout="compound"
             aria-expanded={isShown}
-            data-hint={isShown ? undefined : "看凭什么"}
-            className={`w-full hover:text-ink ${isBrief ? "text-ink-soft" : ""}`}
+            data-hint={isShown ? undefined : isPending ? "看全文" : "看凭什么"}
+            className={`w-full hover:text-ink ${isBrief && isDone ? "text-ink-soft" : ""}`}
             onClick={() => setShown(!isShown)}
           >
             <span className={isBrief ? "truncate" : "min-w-0"}>
@@ -662,7 +759,9 @@ function CriterionRow({ item }: { readonly item: Criterion }) {
             </span>
           </NavigationRow>
         ) : (
-          <CriterionText text={text} />
+          <span>
+            <CriterionText text={text} />
+          </span>
         )}
         {note && !isBrief && (
           <p className="mt-0.5 text-ui-sm text-ink-soft">{note}</p>
@@ -850,9 +949,8 @@ function ChangeRow({
 }
 
 function Works({ matter }: { readonly matter: Matter }) {
-  const isActive = isOpen(matter);
   // 结束之后，没轮到做的安排不再摆出来。
-  const works = isActive
+  const works = isOpen(matter)
     ? matter.works
     : matter.works.filter(({ session, run }) => session || run);
   if (!works.length) return null;
@@ -863,19 +961,37 @@ function Works({ matter }: { readonly matter: Matter }) {
       ))}
     </ul>
   );
-  return isActive ? (
-    <section aria-label="执行会话">
+  return matter.approved || !isOpen(matter) ? (
+    <Fold label={isOpen(matter) ? "执行会话" : "谁做的"} count={works.length}>
+      {rows}
+    </Fold>
+  ) : (
+    <section aria-label="打算怎么做">
       <SectionTitle
-        label="谁在做"
+        label="打算怎么做"
         count={works.length > 1 ? works.length : undefined}
       />
       {rows}
     </section>
-  ) : (
-    <Fold label="谁做的" count={works.length}>
-      {rows}
-    </Fold>
   );
+}
+
+/** 到哪了：在等别的先做完的写明等谁；结束了的不写。 */
+function workState(matter: Matter, work: Work): string {
+  const after = work.after
+    .map((id) => matter.works.find((other) => other.id === id))
+    .filter((other) => other && other.status !== "closed")
+    .map((other) => `「${other!.title}」`)
+    .join("");
+  return work.status === "planned"
+    ? after
+      ? `等${after}做完`
+      : "还没开始"
+    : work.status === "closed"
+      ? ""
+      : work.status === "running"
+        ? ""
+        : workStatusLabels[work.status];
 }
 
 function WorkMark({ status }: { readonly status: Work["status"] }) {
@@ -899,7 +1015,7 @@ function WorkMark({ status }: { readonly status: Work["status"] }) {
   );
 }
 
-/** 一项一行：谁在做、在哪个项目、到哪了。收了工的只留名称，结论点开看。 */
+/** 一项一行：谁在做、在哪个项目、到哪了。结束了的只留名称，结论点开看。 */
 function WorkRow({
   matter,
   work,
@@ -910,26 +1026,13 @@ function WorkRow({
   const { runner, openSession, matters } = useSupervisor();
   const run = useRun();
   const [isShown, setShown] = useState(false);
-  const doing = useDoing(work);
   const isActive = work.status === "running" || work.status === "waiting";
   const isDone = work.status === "closed";
-  const { session, outbox } = work;
-  const after = work.after
-    .map((id) => matter.works.find((other) => other.id === id))
-    .filter((other) => other && other.status !== "closed")
-    .map((other) => `「${other!.title}」`)
-    .join("");
-  const state =
-    work.status === "planned"
-      ? after
-        ? `等${after}做完`
-        : "还没开始"
-      : isDone
-        ? ""
-        : workStatusLabels[work.status];
+  const { session } = work;
+  const state = workState(matter, work);
   const isReused = work.how !== "new";
   const canShow = Boolean((isDone && work.note) || isReused || work.reason);
-  const detail = isDone ? "" : doing || work.note;
+  const detail = isDone ? "" : work.note;
   return (
     <li className="flex items-start gap-2">
       <WorkMark status={work.status} />
@@ -977,40 +1080,6 @@ function WorkRow({
             )}
           </div>
         )}
-        {outbox && (
-          <div className="mt-1.5 flex items-start gap-2 rounded-control bg-raised py-1 pr-1 pl-2.5">
-            <p className="min-w-0 flex-1 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
-              <span className="text-ink-mute">
-                {outbox.reason === "busy"
-                  ? "等它停下就说："
-                  : "等你离开会话就说："}
-              </span>
-              {outbox.text}
-            </p>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <IconButton
-                iconSize="compact"
-                aria-label="不发了"
-                data-hint="不发了"
-                className={iconClass}
-                onClick={() => void run(runner.dropOutbox(matter.id, work.id))}
-              >
-                <XIcon className="ui-icon-14" />
-              </IconButton>
-              {outbox.reason === "viewing" && (
-                <IconButton
-                  iconSize="compact"
-                  aria-label="现在就发"
-                  data-hint="现在就发"
-                  className={iconClass}
-                  onClick={() => void run(runner.sendNow(matter.id, work.id))}
-                >
-                  <CheckIcon className="ui-icon-14" />
-                </IconButton>
-              )}
-            </div>
-          </div>
-        )}
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
         {isActive && (
@@ -1052,8 +1121,7 @@ function Decisions({ matter }: { readonly matter: Matter }) {
   const run = useRun();
   const records = useStore(ledger.store, (state) => state.records);
   const own = records.filter(
-    (record) =>
-      record.trigger?.matterId === matter.id && record.decision === "continue",
+    (record) => record.trigger?.matterId === matter.id && isOwnChoice(record),
   );
   if (!matter.decisions.length && !own.length) return null;
   return (
@@ -1078,6 +1146,7 @@ function Decisions({ matter }: { readonly matter: Matter }) {
               />
               {record.basis && <Origin text={record.basis} />}
             </div>
+            <AskNextTime record={record} />
             {!record.outcome && isOpen(matter) && (
               <IconButton
                 iconSize="compact"

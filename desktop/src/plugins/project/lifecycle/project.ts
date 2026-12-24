@@ -71,6 +71,7 @@ import type {
 } from "../types.ts";
 import { createEmbeddedSessionView } from "../conversation/ui/EmbeddedSessionView.tsx";
 import { describeRequest } from "../interactions/sessionRequest.ts";
+import { describeDoing } from "../conversation/sessionDoing.ts";
 import { createSessionRequestDialog } from "../interactions/ui/SessionRequestDialog.tsx";
 
 interface ProjectSessionView {
@@ -447,6 +448,12 @@ export class DesktopProject {
               ? view.approval.getState().pending.find(({ stale }) => !stale)
               : undefined;
           return item && describeRequest(item);
+        },
+        readDoing: (target) => {
+          const view = this.operations.findSession(target);
+          return view && !view.disposed
+            ? describeDoing(view.store.getState().items)
+            : undefined;
         },
         RequestDialog: createSessionRequestDialog((target) => {
           const view = this.operations.findSession(target);

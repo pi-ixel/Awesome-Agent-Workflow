@@ -1,15 +1,8 @@
 /** 界面各处共用的小块。 */
-import {
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useMemo, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { Spinner, StatusDot } from "../../../shared/ui/controls.tsx";
-import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { FolderGlyph } from "../../../shared/ui/icons.tsx";
 import { markdownPlainText } from "../../../shared/ui/markdown/plainText.ts";
 import { statusOf, statusText, type Matter } from "../matters/model.ts";
@@ -41,39 +34,6 @@ export function ProjectTag({ path }: { readonly path: string }) {
       />
       <span className="min-w-0 truncate">{projects.name(path)}</span>
     </span>
-  );
-}
-
-/** 长内容先显示几行，放不下时能展开，不悄悄截掉。 */
-export function Clamped({ children }: { readonly children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [isOpen, setOpen] = useState(false);
-  const [isLong, setLong] = useState(false);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element || isOpen) return;
-    const measure = () =>
-      setLong(element.scrollHeight > element.clientHeight + 1);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [children, isOpen]);
-  return (
-    <div className="flex flex-col items-start gap-0.5">
-      <div
-        ref={ref}
-        className={`w-full ${isOpen ? "" : "max-h-32 overflow-hidden"} ${isLong && !isOpen ? "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]" : ""}`}
-      >
-        {children}
-      </div>
-      {isLong && (
-        <TextLink className="text-ui-sm" onClick={() => setOpen(!isOpen)}>
-          {isOpen ? "收起" : "展开"}
-        </TextLink>
-      )}
-    </div>
   );
 }
 

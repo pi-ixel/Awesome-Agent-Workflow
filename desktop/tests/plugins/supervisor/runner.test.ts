@@ -21,8 +21,20 @@ afterEach(() => opened.splice(0).forEach((sv) => sv.dispose()));
 
 const two = (first: object = {}, second: object = {}) => ({
   works: [
-    { title: "写接口", task: "写接口", project: "api", ...first },
-    { title: "写页面", task: "写页面", project: "web", ...second },
+    {
+      title: "写接口",
+      task: "写接口",
+      project: "api",
+      criteria: [1],
+      ...first,
+    },
+    {
+      title: "写页面",
+      task: "写页面",
+      project: "web",
+      criteria: [2],
+      ...second,
+    },
   ],
 });
 
@@ -44,8 +56,8 @@ test("同一个项目同时只有一个会话在改，做完一个再开下一�
   const sv = await setup();
   await sv.begin({
     works: [
-      { title: "写接口", task: "写", project: "web" },
-      { title: "写页面", task: "写", project: "web" },
+      { title: "写接口", task: "写", project: "web", criteria: [1] },
+      { title: "写页面", task: "写", project: "web", criteria: [2] },
       { title: "查日志", task: "查", project: "web", isReadOnly: true },
     ],
   });

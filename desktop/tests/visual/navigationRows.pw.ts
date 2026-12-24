@@ -899,6 +899,11 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await page.goto("/tests/visual/supervisorFixture.html?page=settings");
       await applyAppearance();
       for (const name of switchCoverage["plugins/supervisor/ui/SettingsView.tsx"].flat()) await expectSameInk(name);
+      // 收在各自那一项里，展开了才量得到。
+      const abilities = page.getByRole("region", { name: "它会做的" });
+      for (const name of ["商量", "推进和核对"]) await abilities.getByText(name, { exact: true }).click();
+      await page.mouse.move(0, 0);
+      for (const name of switchCoverage["plugins/supervisor/ui/Abilities.tsx"].flat()) await expectSameInk(name);
 
       await page.setViewportSize({ width: 1000, height: 1800 });
       await page.goto("/tests/visual/supervisorFixture.html?page=schedules");

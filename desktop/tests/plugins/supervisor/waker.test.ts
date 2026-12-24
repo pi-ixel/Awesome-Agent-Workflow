@@ -53,7 +53,7 @@ async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
       },
     },
     settings: () => settings,
-    judgmentOf: () => ({ label: "Agent", stance: "routine", permissions: [] }),
+    permissions: () => [],
     readUsage: () => control.usage,
     writeUsage: (usage) => (control.usage = usage),
     onNeedsUser: ({ id }) => needs.push(id),
@@ -89,7 +89,7 @@ test("会话停下就去看，带上它最后说的、事项的记录和放手�
   await settle();
   expect(asked).toHaveLength(1);
   expect(asked[0]!.visible).toBe("「写满减」停下了，来核对");
-  for (const part of ["做完了", "折后满 300 减 50", "放手程度（Agent）"])
+  for (const part of ["做完了", "折后满 300 减 50", "没写明的：都问我"])
     expect(asked[0]!.folded).toContain(part);
   expect(control.usage?.used).toBe(1);
 });

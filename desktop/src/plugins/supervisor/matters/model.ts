@@ -119,6 +119,10 @@ export interface Work {
   };
   /** 为什么这么安排。 */
   readonly reason: string;
+  /** 负责哪几条完成标准；只有一项时不用写。 */
+  readonly criteria?: readonly string[];
+  /** 没做成，由别的一项接手了；结束了不等于做完。 */
+  readonly isReplaced?: true;
   /** 只查看、不改文件，不用排队。 */
   readonly isReadOnly?: true;
   /** 要等哪几项做完。 */
@@ -381,6 +385,53 @@ export const isReady = (matter: Matter, work: Work) =>
     const previous = matter.works.find((other) => other.id === id);
     return !previous || previous.status === "closed";
   });
+
+/** 这条标准由哪几项负责；只有一项时就是它。 */
+export const ownersOf = (
+  { works }: Pick<Matter, "works">,
+  criterionId: string,
+): readonly Work[] =>
+  works.length === 1
+    ? works
+    : works.filter(({ criteria }) => criteria?.includes(criterionId));
+
+/** 没有哪一项负责的标准；没写过分工的旧事项不算。 */
+export const unowned = (matter: Pick<Matter, "works" | "criteria">) =>
+  matter.works.some(({ criteria }) => criteria?.length)
+    ? matter.criteria.filter(({ id }) => !ownersOf(matter, id).length)
+    : [];
+
+/** 会话停下之后会怎样，按安排推出来，写给用户看。 */
+export function nextSteps(
+  { works, criteria }: Pick<Matter, "works" | "criteria">,
+  {
+    isAuto,
+    endsWithUser,
+  }: {
+    /** 会话停下时 Supervisor 自己去看。 */
+    readonly isAuto: boolean;
+    /** 做完由用户通过。 */
+    readonly endsWithUser: boolean;
+  },
+): readonly string[] {
+  const running = works.filter(
+    ({ status }) => status === "running" || status === "waiting",
+  );
+  const coming = works.filter(
+    ({ status }) => status === "planned" || status === "queued",
+  );
+  const isLeft = criteria.some((item) => !isProven(item));
+  return [
+    ...(running.length ? [isAuto ? "Supervisor 核对" : "叫你来看"] : []),
+    ...(!running.length && !coming.length && isLeft ? ["没做到的接着做"] : []),
+    ...(coming.length
+      ? [
+          `开始「${coming[0]!.title}」${coming.length > 1 ? `等 ${coming.length} 项` : ""}`,
+        ]
+      : []),
+    endsWithUser ? "你验收" : "全部做到就结束",
+  ];
+}
 
 export const holdsWorkspace = (work: Work) =>
   !work.isReadOnly && (work.status === "running" || work.status === "waiting");

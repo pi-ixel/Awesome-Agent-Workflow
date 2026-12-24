@@ -11,6 +11,7 @@ import { describeUnknownError } from "../../../shared/errors.ts";
 import {
   decisionRules,
   stanceLabel,
+  stanceOf,
   type Permission,
   type Stance,
 } from "../ledger/ledger.ts";
@@ -34,12 +35,6 @@ export const stanceRules: Readonly<Record<Stance, string>> = {
     "命名、写法、实现方式这类常规取舍替用户回答，功能范围和产品取舍交给用户；标准逐条都有证据时自己结束。",
   free: "能回答的替用户回答；标准逐条都有证据就自己结束。只有拿不准、超出目标的才找用户。",
 };
-
-export interface Judgment {
-  readonly label: string;
-  readonly stance: Stance;
-  readonly permissions: readonly Permission[];
-}
 
 const eventText = (matter: Matter, event: WorkEvent): string => {
   const work = matter.works.find(({ id }) => id === event.workId);
@@ -83,9 +78,10 @@ const eventText = (matter: Matter, event: WorkEvent): string => {
 export function wakeNote(
   matter: Matter,
   events: readonly WorkEvent[],
-  { label, stance, permissions }: Judgment,
+  permissions: readonly Permission[],
 ): string {
   const { allowed, asks } = decisionRules(permissions);
+  const stance = stanceOf(permissions);
   const rule = ({ id, action }: Permission) => `[${id}] ${action}`;
   return [
     "这次是程序叫你来看的，用户不一定在。",
@@ -102,13 +98,13 @@ export function wakeNote(
       : []),
     `现在的记录：\n${describeMatter(matter)}`,
     [
-      `放手程度（${label}）：${stanceLabel(stance)}。${stanceRules[stance]}`,
-      ...(allowed.length
-        ? [`用户授权你自己定的几类：${allowed.map(rule).join("；")}`]
-        : []),
       ...(asks.length
-        ? [`用户要你问他的几类：${asks.map(rule).join("；")}`]
+        ? [`用户写明要先问他的：${asks.map(rule).join("；")}`]
         : []),
+      ...(allowed.length
+        ? [`用户写明不用问的：${allowed.map(rule).join("；")}`]
+        : []),
+      `没写明的：${stanceLabel(stance)}。${stanceRules[stance]}`,
     ].join("\n"),
     "看清楚之后落到一处：让会话接着做、问用户，或结束。最后用一两句话写给用户看：现在怎么样、你做了什么。",
   ].join("\n\n");
@@ -148,7 +144,7 @@ export function createWaker(deps: {
   readonly actions: Pick<MatterActions, "wait" | "askAgain">;
   readonly threads: Pick<Threads, "ask" | "ensure" | "isRunning" | "store">;
   readonly settings: () => Pick<SupervisorSettings, "isAuto" | "dailyLimit">;
-  readonly judgmentOf: (matter: Matter) => Judgment;
+  readonly permissions: () => readonly Permission[];
   readonly readUsage: () => WakeUsage | null;
   readonly writeUsage: (usage: WakeUsage) => void;
   /** 要用户处理：提醒他。 */
@@ -262,7 +258,7 @@ export function createWaker(deps: {
         matter.id,
         {
           visible: wakeLine(matter, current),
-          folded: wakeNote(matter, current, deps.judgmentOf(matter)),
+          folded: wakeNote(matter, current, deps.permissions()),
           trigger: {
             kind: "work",
             text: wakeLine(matter, current),

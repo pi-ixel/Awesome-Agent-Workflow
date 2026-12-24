@@ -402,6 +402,16 @@ export interface SessionRequest {
   readonly text: string;
 }
 
+/** 会话这一轮做到哪了。 */
+export interface SessionDoing {
+  /** 最近说的一句；这一轮还没说话时为空。 */
+  readonly said: string;
+  /** 说完之后在做的那一步，几个字，如「跑测试」；没有时为空。 */
+  readonly step: string;
+  /** 这一轮从什么时候开始。 */
+  readonly since: number | null;
+}
+
 export interface SessionRequestDialogProps {
   readonly target: SessionTarget;
   readonly requestId: string;
@@ -430,6 +440,8 @@ export interface ProjectConversation {
   readonly EmbeddedView?: ComponentType<EmbeddedSessionProps>;
   /** 会话现在停下来等用户的事，先来的在前；没打开或没有时为空。变化随 `sessions.activity` 通知。 */
   readRequest?(target: SessionTarget): SessionRequest | undefined;
+  /** 会话这一轮做到哪了；没打开时为空。变化随 `sessions.watchEvents` 通知。 */
+  readDoing?(target: SessionTarget): SessionDoing | undefined;
   /** 不打开会话，直接处理它的授权。 */
   readonly RequestDialog?: ComponentType<SessionRequestDialogProps>;
   clear(target: ForegroundSessionTarget): void;

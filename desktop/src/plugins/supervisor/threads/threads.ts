@@ -704,12 +704,11 @@ export function createThreads(deps: {
     return target;
   }
 
-  /** 用户在界面上点出来的一句话，等于他自己在对话里说。 */
+  /** 用户在界面上点出来的一句话，等于他自己在对话里说；它还在回复时排着，看得到、撤得掉。 */
   async function tell(threadId: string, text: string): Promise<void> {
     const target = await open(threadId);
     await sessions.pluginSessionReady(target);
-    await whenIdle(target);
-    if (!conversation.send(target, text)) throw new Error("消息没有发出");
+    if (!conversation.enqueue(target, text)) throw new Error("消息没有发出");
   }
 
   const nextTurn = (sessionId: string, timeoutMs: number) => {

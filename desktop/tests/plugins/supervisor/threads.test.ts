@@ -335,3 +335,14 @@ test("对话被 Agent 压缩过，下一句话重新带上人设和底线，说�
   expect(await talk("接着说")).toBe(session);
   expect(label()).toBe(usual);
 });
+
+test("用户点出来的一句话：它还在回复时排着，不用等它停下才能点", async () => {
+  const { threads, fake, talk } = await setup();
+  const sessionId = await talk("你好");
+  await threads.tell(mainThread, "打 85 折");
+  expect(fake.sent.at(-1)).toMatchObject({ sessionId, text: "打 85 折" });
+  // 上一句引起的这一轮还没结束。
+  await threads.tell(mainThread, "接着做");
+  expect(fake.sent).toHaveLength(1);
+  expect(fake.queued).toEqual([{ sessionId, text: "接着做" }]);
+});

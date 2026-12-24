@@ -80,6 +80,10 @@ const work = shape(
       "continue 或 fork 时用哪个旧会话，来自 session_find，要在同一个项目里",
     ),
     workflow: string("workflow 时用哪个，来自 workflow_list"),
+    criteria: listOf(
+      { type: "string" },
+      "负责哪几条完成标准：已有的写编号如 c1；同一次提交里新写的写第几条，如 1。有几项时必填，每条标准都要有人负责，几项都要做到的各写一遍",
+    ),
     after: listOf(
       { type: "string" },
       "要等哪几项做完才开始：已有的写编号如 w1；同一次提交里的写第几项，如 1",
@@ -367,16 +371,23 @@ const workTools: readonly AgentToolDefinition[] = [
       text: string(
         "直接对它说的话，第一句就是回答或要做的事；要证据时说清要看到什么命令的输出",
       ),
+      criteria: listOf(
+        { type: "string" },
+        "交给它新负责的标准，写编号如 c3；本来就归它的不写",
+      ),
       isUrgent: flag(
         "它正按过时的要求在做、等它做完就白做了时填 true：先让它停下再说",
       ),
       userSaid: string(
         "转达用户定的事时照抄他那句原话；他停下过这个会话时必填，抄他说接着做的那句",
       ),
-      basis: string(
-        "你替用户拿主意时写依据：目标、标准或决定里的哪句，哪条授权，或「默认处理」；转达他说的不填，写 userSaid",
+      decided: string(
+        "这句话里你替用户拿了什么主意，一句话写结果，例如「错误提示用中文」，会单独列给他看，要看得懂，不写「选 A」；让它接着做、补证据、转达用户说的都不算，不填",
       ),
-      category: string("你替用户拿主意时写这类事是什么，几个字"),
+      basis: string(
+        "填了 decided 时写依据：目标、标准或决定里的哪句，哪条授权，或「默认处理」",
+      ),
+      category: string("填了 decided 时写这是哪类事，几个字，例如「提示文案」"),
       permissionId: string("依据是账本里的授权时填它的 ID"),
     },
     ["text"],
@@ -461,23 +472,23 @@ const ledgerTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "ledger_review",
-    "复盘用：按执行环境和类别，数好一段时间里你替用户做的决定和他的反应，以及现在的授权、等决定和被拒绝过的申请。数字照它给的写。",
+    "复盘用：按类别数好一段时间里你替用户做的决定和他的反应，以及现在的授权、等决定和被拒绝过的申请。数字照它给的写。",
     { days: whole("看最近几天，默认 7，最多 31") },
     [],
     true,
   ),
   tool(
     "ledger_request_permission",
-    "向用户申请：做一件还没允许过的事、一类事以后由你自己定或要问用户、调整某个执行环境的放手程度。用户批准后才生效；申请做事后停下等回复。",
+    "向用户申请：做一件还没允许过的事、一类事以后不用问他或要先问他、调整没写明的事放手到什么程度。用户批准后才生效；申请做事后停下等回复。他明确说了某类事以后先问他的，用 ask 并在 userSaid 照抄原话，直接生效。",
     {
       kind: oneOf(
         ["action", "decision", "ask", "stance"],
-        "action 做一件事（默认）；decision 这类事以后你自己定；ask 这类事以后要问用户；stance 调整一个执行环境的放手程度",
+        "action 做一件事（默认）；decision 这类事以后不用问；ask 这类事以后先问用户；stance 调整没写明的事放手到什么程度",
       ),
       action: string(
         "action 时写要做什么，一句话写到能看出范围，例如「运行 npm install」；decision、ask 时写哪类事，例如「变量命名」；stance 时不填",
       ),
-      environment: string("stance 时填执行环境的 key，来自 ledger_list"),
+      userSaid: string(`ask 时，用户要求以后先问他的那句话；${userSaid}`),
       stance: oneOf(
         ["ask", "routine", "free"],
         "stance 时填改成哪一档：ask 都问我、routine 常规的自己定、free 尽量别找我",

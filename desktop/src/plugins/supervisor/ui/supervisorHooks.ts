@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useState,
   useSyncExternalStore,
   type ComponentType,
 } from "react";
@@ -17,7 +18,9 @@ import type { AgentsService } from "../../agents/service.ts";
 import type {
   ProjectConversationViewProps,
   ProjectService,
+  SessionDoing,
   SessionRequest,
+  SessionTarget,
 } from "../../project/service.ts";
 import type {
   ScheduledTasksService,
@@ -27,19 +30,14 @@ import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { Chat } from "../chat/chat.ts";
 import type { Ledger } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
-import type {
-  Matter,
-  SessionRef,
-  Work,
-  WorkSession,
-} from "../matters/model.ts";
+import type { SessionRef, WorkSession } from "../matters/model.ts";
 import type { MatterStore } from "../matters/store.ts";
 import type { Runs } from "../runs/runs.ts";
 import { executorId } from "../schedules/executor.ts";
 import type { SettingsStore } from "../settings/settings.ts";
 import type { Threads } from "../threads/threads.ts";
 import type { WorkRunner } from "../works/runner.ts";
-import type { Judgment, Waker } from "../works/wake.ts";
+import type { Waker } from "../works/wake.ts";
 import type { ViewStore } from "./view.ts";
 
 export interface SupervisorUi {
@@ -82,7 +80,6 @@ export interface SupervisorUi {
   }>;
   /** Supervisor 的工作目录；还没准备好时为空。 */
   readonly home: () => string | null;
-  readonly judgmentOf: (matter: Matter) => Judgment;
   readonly openThread: (threadId: string) => void;
   readonly openMatter: (id: string) => void;
   readonly openTask: (id: string) => void;
@@ -217,16 +214,28 @@ export function useRequest(
   return session && project.conversation.readRequest?.(session);
 }
 
-/** 会话还在做时，它最近说的一句，跟着更新。 */
-export function useDoing(work: Work): string {
+/** 事项对话现在的会话；还没说过话时没有。 */
+export function useThreadTarget(threadId: string): SessionTarget | undefined {
+  const { threads } = useSupervisor();
+  const segment = useStore(threads.store, (state) =>
+    state.threads[threadId]?.segments.at(-1),
+  );
+  return useMemo(
+    () => (segment ? threads.targetOf(threadId) : undefined),
+    [threads, threadId, segment],
+  );
+}
+
+/** 会话这一轮做到哪了，跟着更新；不给会话时不看。 */
+export function useDoing(
+  target: SessionTarget | undefined,
+): SessionDoing | undefined {
   const { project } = useSupervisor();
   const [, refresh] = useReducer((count: number) => count + 1, 0);
-  const { session } = work;
-  const isFollowing = work.status === "running" && session !== undefined;
   useEffect(() => {
-    if (!session || !isFollowing) return;
+    if (!target) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = project.sessions.watchEvents(session, () => {
+    const stop = project.sessions.watchEvents(target, () => {
       timer ??= setTimeout(() => {
         timer = undefined;
         refresh();
@@ -236,14 +245,25 @@ export function useDoing(work: Work): string {
       clearTimeout(timer);
       stop();
     };
-  }, [project, session, isFollowing]);
-  if (!session || !isFollowing) return "";
-  const items = project.sessions.readLiveSession?.(session)?.items ?? [];
-  for (let index = items.length - 1; index >= 0; index--) {
-    const item = items[index]!;
-    if (item.kind === "user") return "";
-    if (item.kind === "assistant" && item.text.trim())
-      return item.text.trim().split("\n").at(-1) ?? "";
-  }
-  return "";
+  }, [project, target]);
+  return target && project.conversation.readDoing?.(target);
+}
+
+const minute = 60_000;
+const elapsedText = (ms: number) => {
+  const minutes = Math.floor(ms / minute);
+  if (minutes < 1) return "刚开始";
+  return minutes < 60
+    ? `${minutes} 分钟`
+    : `${Math.floor(minutes / 60)} 小时${minutes % 60 ? ` ${minutes % 60} 分` : ""}`;
+};
+/** 从那时起过了多久，跟着走。 */
+export function useElapsed(since: number | null | undefined): string {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!since) return;
+    const timer = setInterval(() => setNow(Date.now()), minute / 2);
+    return () => clearInterval(timer);
+  }, [since]);
+  return since ? elapsedText(now - since) : "";
 }

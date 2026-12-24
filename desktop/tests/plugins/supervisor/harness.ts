@@ -141,6 +141,7 @@ export function fakeProject() {
     readonly display?: MessageDisplay;
   }[] = [];
   const cancelled: string[] = [];
+  const queued: { readonly sessionId: string; readonly text: string }[] = [];
   const recovered: string[] = [];
   const closed: string[] = [];
   const unarchived: string[] = [];
@@ -288,6 +289,13 @@ export function fakeProject() {
         emit(sessionId, { type: "started" });
         return true;
       },
+      /** 还在回复就排着，否则直接发，和真实的一样。 */
+      enqueue: (target: { readonly sessionId: string }, text: string) => {
+        if (!busy.has(target.sessionId))
+          return service.conversation.send(target as never, text);
+        queued.push({ sessionId: target.sessionId, text });
+        return true;
+      },
       cancel: ({ sessionId }: { readonly sessionId: string }) => {
         cancelled.push(sessionId);
         emit(sessionId, ended("cancelled"));
@@ -301,6 +309,7 @@ export function fakeProject() {
     forked,
     sent,
     cancelled,
+    queued,
     recovered,
     closed,
     unarchived,

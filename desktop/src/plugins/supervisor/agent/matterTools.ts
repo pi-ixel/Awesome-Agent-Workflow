@@ -25,6 +25,7 @@ import {
   isOpen,
   isProven,
   metCount,
+  unowned,
   sameProject,
   sameSession,
   statusOf,
@@ -248,10 +249,46 @@ export function createMatterTools(deps: MatterToolDeps) {
     });
   }
 
+  /** 标准写编号，或同一次提交里的第几条。 */
+  function criterionIds(
+    value: unknown,
+    criteria: readonly Criterion[],
+    who: string,
+  ): readonly string[] {
+    const ids = (Array.isArray(value) ? value : []).map((entry: unknown) => {
+      const raw = String(entry).trim();
+      const found = /^\d+$/.test(raw)
+        ? criteria[Number(raw) - 1]
+        : criteria.find(({ id }) => id === raw);
+      if (!found)
+        throw new Error(
+          `「${who}」的 criteria 指向了没有的一条：${raw}，有：${criteria.map(({ id, text: item }) => `${id} ${item}`).join("；")}`,
+        );
+      return found.id;
+    });
+    return [...new Set(ids)];
+  }
+
+  /** 分给几个会话时每条都要有人负责，不然夹在中间的没人做。 */
+  function refuseUnowned(
+    works: readonly Work[],
+    criteria: readonly Criterion[],
+  ) {
+    if (works.length < 2) return;
+    const missing = works.some((work) => work.criteria)
+      ? unowned({ works, criteria })
+      : criteria;
+    if (missing.length)
+      throw new Error(
+        `分给了几个会话，这几条标准还没写由谁负责：${missing.map(({ id, text: item }) => `${id} ${item}`).join("；")}。在 works 每一项的 criteria 里写上`,
+      );
+  }
+
   async function worksOf(
     value: unknown,
     existing: readonly Work[],
     start: number,
+    criteria: readonly Criterion[],
   ): Promise<readonly Work[]> {
     const wanted = records(value);
     const planned: Work[] = [];
@@ -321,6 +358,7 @@ export function createMatterTools(deps: MatterToolDeps) {
           name: option.name,
         };
       }
+      const owned = criterionIds(item.criteria, criteria, title);
       planned.push({
         id: idAt(index),
         title,
@@ -330,6 +368,7 @@ export function createMatterTools(deps: MatterToolDeps) {
         ...(from ? { from } : {}),
         ...(workflow ? { workflow } : {}),
         reason: text(item.reason),
+        ...(owned.length ? { criteria: owned } : {}),
         ...(item.isReadOnly === true ? { isReadOnly: true as const } : {}),
         after,
         references: referencesOf(item.references),
@@ -395,7 +434,12 @@ export function createMatterTools(deps: MatterToolDeps) {
         `已经有这件事了：[${same.id}] ${same.title}。改它用 matter_update`,
       );
     const sources = await sourcesOf(args.sources);
-    const works = await worksOf(args.works, [], 1);
+    const merged = mergeCriteria(
+      { criteria: [], next: 1 },
+      criteria.map((item) => ({ text: item })),
+    );
+    const works = await worksOf(args.works, [], 1, merged.criteria);
+    refuseUnowned(works, merged.criteria);
     const decisions = decisionsOf(args.decisions, 1);
     const at = now();
     const origin: MatterOrigin =
@@ -404,10 +448,6 @@ export function createMatterTools(deps: MatterToolDeps) {
         : taskId
           ? { kind: "task", text: request }
           : { kind: "user", text: request };
-    const merged = mergeCriteria(
-      { criteria: [], next: 1 },
-      criteria.map((item) => ({ text: item })),
-    );
     const matter: Matter = {
       id: newMatterId(),
       title,
@@ -473,14 +513,19 @@ export function createMatterTools(deps: MatterToolDeps) {
       (!wanted.criteria.length || wanted.criteria.some((item) => !item.text))
     )
       throw new Error("criteria 要写出改完之后的全部标准，每条都有 text");
+    // 改完之后的标准；编号和存下时给的一样。
+    const terms = wanted.criteria
+      ? mergeCriteria(matter, wanted.criteria).criteria
+      : matter.criteria;
     const works =
       args.works === undefined
         ? undefined
         : matter.approved
           ? null
-          : await worksOf(args.works, [], matter.next);
+          : await worksOf(args.works, [], matter.next, terms);
     if (works === null)
       throw new Error("已经开始了，再安排执行会话用 work_add");
+    if (works) refuseUnowned(works, terms);
     const decisions = decisionsOf(args.addDecisions, matter.next);
     const sources = await sourcesOf(args.addSources);
     const done: string[] = [];
@@ -540,8 +585,14 @@ export function createMatterTools(deps: MatterToolDeps) {
     const running = latest.works.filter(({ status }) =>
       ["running", "waiting", "idle"].includes(status),
     );
+    const loose = matter.approved ? unowned(latest) : [];
     return [
       `${done.join("；")}。`,
+      ...(loose.length
+        ? [
+            `这几条还没有会话负责：${loose.map(({ id, text: item }) => `${id} ${item}`).join("；")}。用 work_say 的 criteria 交给做过它的会话，或用 work_add 另外安排`,
+          ]
+        : []),
       ...(Object.keys(wanted).length && matter.approved && running.length
         ? [
             `执行会话还不知道要求变了（用户就是在那个会话里说的除外），用 work_say 告诉它：${running.map(({ id, title }) => `${id} ${title}`).join("、")}`,
@@ -816,7 +867,12 @@ export function createMatterTools(deps: MatterToolDeps) {
       throw new Error(
         "还没有开始：用 matter_update 改 works，用户同意后再用 matter_start",
       );
-    const works = await worksOf(args.works, matter.works, matter.next);
+    const works = await worksOf(
+      args.works,
+      matter.works,
+      matter.next,
+      matter.criteria,
+    );
     if (!works.length) throw new Error("请写 works");
     const borrowed = works.filter(
       ({ how, from }) =>
@@ -857,17 +913,35 @@ export function createMatterTools(deps: MatterToolDeps) {
           const heir = replaced.get(item.id);
           return {
             ...item,
+            // 原来只有它一个、没写过分工的：没交给新会话的都还是它负责。
+            ...(current.works.length === 1 && !item.criteria && !heir
+              ? {
+                  criteria: current.criteria.flatMap(({ id }) =>
+                    works.some((next) => next.criteria?.includes(id))
+                      ? []
+                      : [id],
+                  ),
+                }
+              : {}),
             after: item.after.map((id) => replaced.get(id)?.id ?? id),
             ...(heir
               ? {
                   status: "closed" as const,
                   note: `由「${heir.title}」接手`,
+                  isReplaced: true as const,
                   outbox: undefined,
                 }
               : {}),
           };
         }),
-        ...works,
+        ...works.map((item) => {
+          const old = current.works.find(
+            ({ id }) => replaced.get(id)?.id === item.id,
+          );
+          return old?.criteria && !item.criteria
+            ? { ...item, criteria: old.criteria }
+            : item;
+        }),
       ],
       next: current.next + works.length,
       waiting: current.waiting?.kind === "limit" ? undefined : current.waiting,
@@ -933,6 +1007,10 @@ export function createMatterTools(deps: MatterToolDeps) {
     const work = workOf(matter, args);
     const said = text(args.text);
     if (!said) throw new Error("请写要说的话");
+    if (text(args.decided) && !(text(args.basis) && text(args.category)))
+      throw new Error(
+        "替用户定了事要写明依据（basis）和是哪类事（category），他才看得懂、才能说以后这类要不要问他",
+      );
     if (work.status === "stopped" || matter.waiting?.kind === "stopped") {
       saidBy(
         matter,
@@ -954,10 +1032,19 @@ export function createMatterTools(deps: MatterToolDeps) {
       );
     else if (text(args.userSaid))
       saidBy(matter, caller, text(args.userSaid), 0, "请写 userSaid");
-    if (work.status === "closed")
-      await matters.change(matter.id, (current) =>
-        withWork(current, work.id, { status: "idle" }),
-      );
+    const added = criterionIds(args.criteria, matter.criteria, work.title);
+    if (work.status === "closed" || added.length)
+      await matters.change(matter.id, (current) => {
+        const latest = current.works.find(({ id }) => id === work.id) ?? work;
+        return withWork(current, work.id, {
+          ...(latest.status === "closed" ? { status: "idle" as const } : {}),
+          ...(added.length
+            ? {
+                criteria: [...new Set([...(latest.criteria ?? []), ...added])],
+              }
+            : {}),
+        });
+      });
     await heard(matter, caller);
     const held = await deps.runner.say(
       matter.id,

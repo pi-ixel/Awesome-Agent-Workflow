@@ -3,7 +3,12 @@ import {
   pluginMessage,
   type MessageDisplay,
 } from "../../../shared/messageDisplay.ts";
-import type { Matter, Reference, Work } from "../matters/model.ts";
+import {
+  ownersOf,
+  type Matter,
+  type Reference,
+  type Work,
+} from "../matters/model.ts";
 
 /** 应用替 Supervisor 发的话都用这个来源，不算用户说的。 */
 export const supervisorSource = "supervisor";
@@ -47,7 +52,8 @@ const startGuide = (work: Work) =>
 
 const othersText = (matter: Matter, work: Work) => {
   const others = matter.works.filter(
-    ({ id, status }) => id !== work.id && status !== "stopped",
+    ({ id, status, isReplaced }) =>
+      id !== work.id && status !== "stopped" && !isReplaced,
   );
   return others.length
     ? [
@@ -60,21 +66,37 @@ const othersText = (matter: Matter, work: Work) => {
     : "";
 };
 
+/** 归它负责的单独列出来，免得几个会话都以为是别人的。 */
+function criteriaText(matter: Matter, work: Work): string {
+  const list = (items: Matter["criteria"]) =>
+    items.map(({ text }) => `- ${text}`).join("\n");
+  const isOwn = ({ id }: { readonly id: string }) =>
+    ownersOf(matter, id).some((owner) => owner.id === work.id);
+  const own = matter.criteria.filter(isOwn);
+  const rest = matter.criteria.filter((item) => !isOwn(item));
+  return !matter.criteria.length
+    ? ""
+    : own.length
+      ? [
+          `完成标准，用户确认过，这几条由你负责：\n${list(own)}`,
+          ...(rest.length ? [`别的几条由别的会话负责：\n${list(rest)}`] : []),
+        ].join("\n")
+      : `完成标准（用户确认过；你负责和这一项有关的）：\n${list(matter.criteria)}`;
+}
+
 /** 第一次交代：这一项要做什么，加上整件事的目标、标准和已定的决定。 */
 export function briefMessage(
   matter: Matter,
   work: Work,
   changes = "",
 ): Outgoing {
-  const criteria = matter.criteria.map(({ text }) => `- ${text}`);
+  const criteria = criteriaText(matter, work);
   return message(
     work.task,
     [
       startGuide(work),
       `整件事：${matter.title}\n目标：${matter.goal}`,
-      criteria.length
-        ? `完成标准（用户确认过；你负责和这一项有关的）：\n${criteria.join("\n")}`
-        : "",
+      criteria,
       matter.decisions.length
         ? `已经定下的：\n${matter.decisions.map(({ text }) => `- ${text}`).join("\n")}`
         : "",

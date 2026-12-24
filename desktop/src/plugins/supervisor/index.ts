@@ -38,13 +38,7 @@ import { createToolset, type ToolRunner } from "./agent/toolset.ts";
 import { countNotices } from "./ui/notice.ts";
 import { createChat } from "./chat/chat.ts";
 import { createMemoryDocs } from "./storage/docs.ts";
-import {
-  createLedger,
-  permissionsKey,
-  stanceOf,
-  type Environment,
-  type Stance,
-} from "./ledger/ledger.ts";
+import { createLedger, permissionsKey, stanceOf } from "./ledger/ledger.ts";
 import { createRecorder } from "./ledger/recorder.ts";
 import { createMatterActions, newMatterId } from "./matters/actions.ts";
 import { describeMatter, describeNews } from "./matters/describe.ts";
@@ -272,7 +266,8 @@ export function apply(ctx: Context) {
     knownAgents(agents).find(({ id }) => agentKeyOf(id) === agentKey)?.id;
   const agentName = (agentId: string) =>
     agents.resolve(agentId)?.displayName ?? agentId;
-  const environmentOf = ({ session, environment }: Work): Environment => {
+  /** 这一项用的 Agent 和模型，记进账本；会话关掉后按最后一次看到的。 */
+  const environmentOf = ({ session, environment }: Work) => {
     if (!session) return { key: "workflow", label: "工作流" };
     const model = sessions.readLiveSession?.(session)?.model;
     const agent = agentName(session.agentId);
@@ -283,41 +278,16 @@ export function apply(ctx: Context) {
         }
       : (environment ?? { key: session.agentId, label: agent });
   };
-  /** 记下这一项用的执行环境：设置里按它分别设替用户定多少。 */
   const noteEnvironment = (matterId: string, workId: string) => {
     const work = matters.get(matterId)?.works.find(({ id }) => id === workId);
     if (!work?.session && !work?.run) return;
     const environment = environmentOf(work);
-    void ledger.noteEnvironment(environment);
     if (work.environment?.key !== environment.key)
       void matters
         .note(matterId, (matter) => withWork(matter, workId, { environment }))
         .catch(() => {});
   };
-  const strictness: readonly Stance[] = ["ask", "routine", "free"];
-  /** 一件事用了几个执行环境时，按最严的那个来。 */
-  const judgmentOf = (matter: Matter) => {
-    const { permissions } = ledger.store.getState();
-    const environments = matter.works
-      .filter((work) => work.session || work.run)
-      .map(environmentOf);
-    const stance = environments.reduce<Stance>(
-      (strictest, { key }) => {
-        const next = stanceOf(permissions, key);
-        return strictness.indexOf(next) < strictness.indexOf(strictest)
-          ? next
-          : strictest;
-      },
-      environments.length ? "free" : "ask",
-    );
-    return {
-      label:
-        [...new Set(environments.map(({ label }) => label))].join("、") ||
-        "还没有执行会话",
-      stance,
-      permissions,
-    };
-  };
+  const stanceNow = () => stanceOf(ledger.store.getState().permissions);
 
   // ---- 项目和看板 ----
 
@@ -390,8 +360,11 @@ export function apply(ctx: Context) {
     ledger,
     userMessages: ({ target }) => userSaidIn(target),
     environmentOf: (matterId) => {
-      const matter = matters.get(matterId);
-      return matter && judgmentOf(matter).label;
+      const labels = matters
+        .get(matterId)
+        ?.works.filter((work) => work.session || work.run)
+        .map((work) => environmentOf(work).label);
+      return [...new Set(labels)].join("、") || undefined;
     },
     tasks: () => taskBoard.store.getState().tasks,
     matters: items,
@@ -671,7 +644,7 @@ export function apply(ctx: Context) {
     actions,
     threads,
     settings: () => settings.store.getState(),
-    judgmentOf,
+    permissions: () => ledger.store.getState().permissions,
     readUsage: () => {
       const { day, used } = parseRecord(host.storage.getItem(usageKey));
       return typeof day === "string" && typeof used === "number"
@@ -746,7 +719,7 @@ export function apply(ctx: Context) {
     live: (target) => sessions.readLiveSession?.(target),
     ...(records ? { toolCalls: (request) => records.toolCalls(request) } : {}),
     gitStatus: (path) => host.git.status(path),
-    stanceOf: (matter) => judgmentOf(matter).stance,
+    stanceOf: stanceNow,
     seedOf,
     onOpened: (matter) => highlight(matter.id),
   });
@@ -1166,7 +1139,6 @@ export function apply(ctx: Context) {
     taskBoard,
     conversationView,
     home: () => home,
-    judgmentOf,
     openThread,
     openMatter,
     openTask,

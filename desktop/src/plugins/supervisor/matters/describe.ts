@@ -4,6 +4,7 @@ import {
   howText,
   metCount,
   statusText,
+  unowned,
   waitingLabel,
   workStatusLabels,
   type Criterion,
@@ -35,8 +36,8 @@ const stateLabels = {
   unmet: "没做到",
 } as const;
 
-const criterionLine = (item: Criterion) =>
-  `- [${item.id}] ${item.text}｜${stateLabels[item.state]}${item.note ? `：${item.note}` : ""}${
+const criterionLine = (item: Criterion, isLoose: boolean) =>
+  `- [${item.id}] ${item.text}｜${stateLabels[item.state]}${isLoose ? "，还没有会话负责" : ""}${item.note ? `：${item.note}` : ""}${
     item.evidence
       ? `（${toSupervisor(evidenceLabels[item.evidence.kind])}，${item.evidence.from}，${clock(item.evidence.at)}）`
       : ""
@@ -44,7 +45,7 @@ const criterionLine = (item: Criterion) =>
 
 export function describeWork(work: Work, isBrief = false): string {
   return [
-    `- [${work.id}] ${work.title}｜${toSupervisor(workStatusLabels[work.status])}｜${howText(work)}｜${work.project}${work.isReadOnly ? "｜只查看" : ""}${work.after.length ? `｜等 ${work.after.join("、")} 做完` : ""}`,
+    `- [${work.id}] ${work.title}｜${toSupervisor(workStatusLabels[work.status])}｜${howText(work)}｜${work.project}${work.isReadOnly ? "｜只查看" : ""}${work.criteria?.length ? `｜负责 ${work.criteria.join("、")}` : ""}${work.after.length ? `｜等 ${work.after.join("、")} 做完` : ""}`,
     ...(work.session ? [`  会话 ID：${work.session.sessionId}`] : []),
     ...(work.note ? [`  情况：${work.note}`] : []),
     ...(work.outbox
@@ -61,11 +62,12 @@ export function describeWork(work: Work, isBrief = false): string {
 
 export function describeMatter(matter: Matter): string {
   const recent = matter.trace.slice(-8);
+  const loose = matter.approved ? unowned(matter) : [];
   return [
     `事项 [${matter.id}] ${matter.title}｜${toSupervisor(statusText(matter))}`,
     `目标：${matter.goal || "（还没谈清）"}`,
     matter.criteria.length
-      ? `完成标准（做到 ${metCount(matter)}/${matter.criteria.length}）：\n${matter.criteria.map(criterionLine).join("\n")}`
+      ? `完成标准（做到 ${metCount(matter)}/${matter.criteria.length}）：\n${matter.criteria.map((item) => criterionLine(item, loose.includes(item))).join("\n")}`
       : "完成标准：（还没谈清）",
     ...(matter.decisions.length
       ? [

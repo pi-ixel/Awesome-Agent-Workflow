@@ -34,7 +34,7 @@ for (const theme of ["warm", "dark"])
     ] as const) {
       await page.setViewportSize({ width, height: 900 });
       for (const [name, query] of [
-        ["brief", "pending"],
+        ["brief", "pending&thinking"],
         ["matter", "thread=m-promo"],
         ["schedules", "page=schedules"],
         ["records", "page=records"],
@@ -90,17 +90,33 @@ test("侧栏：主对话在最上面，事项按要不要用户处理分组", as
   await expect(page.getByRole("region", { name: "简报" })).toBeVisible();
 });
 
-test("简报：先写等你的，能点一下就办的直接办", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1300 });
-  await page.goto(url("pending"));
+test("简报：一屏看全等你的和在做的；等你的一件一行，点开就地处理", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(url("thinking"));
   const brief = page.getByRole("region", { name: "简报" });
-  await expect(
-    brief.getByRole("list", { name: "等你决定的申请" }).getByRole("listitem"),
-  ).toHaveCount(2);
-  const card = (title: string) =>
-    brief.getByRole("region").filter({ hasText: title }).last();
-  await expect(card("加铂金会员折扣").getByText("打 85 折")).toBeVisible();
+  const waiting = brief.getByRole("region", { name: "等你" });
+  const row = (title: string) =>
+    waiting.getByRole("listitem").filter({ hasText: title });
+  const toggle = (title: string) =>
+    row(title).getByRole("button", { name: title }).first();
+  await expect(toggle("加铂金会员折扣")).toContainText("回答");
+  await expect(toggle("升级依赖")).toContainText("审批");
+
+  // 在做的不用往下翻：谁在做哪一步、多久了，Supervisor 自己在看也写出来。
+  const moving = brief.getByRole("region", { name: "推进中" });
+  await expect(moving.getByText("日报汇总优惠券")).toBeInViewport();
+  await expect(moving.getByText(/对不平时会报错了/)).toBeVisible();
+  await expect(moving.getByText("3 分钟")).toBeVisible();
+  await expect(moving.getByText(/Supervisor 在看/)).toContainText(
+    "核对会话做的结果",
+  );
+  await expect(moving.getByText("7/9")).toBeVisible();
+  await shoot(page, "brief-moving");
+
   // 写明要授权什么，不离开这里就能批；关掉只是先不处理。
+  await toggle("升级依赖").click();
   const install = brief.getByRole("group", {
     name: "「升级依赖」要你允许",
   });
@@ -119,13 +135,20 @@ test("简报：先写等你的，能点一下就办的直接办", async ({ page 
     .getByRole("button", { name: "允许" })
     .click();
   await expect.poll(decided).toBe(1);
-  // 回过话的排在后面，不再给同一句建议。
-  await expect(card("把 SDK 推到内部仓库").getByText(/你回过/)).toBeVisible();
+
+  // 回过话的不再给同一句建议。
+  await toggle("把 SDK 推到内部仓库").click();
+  await expect(row("把 SDK 推到内部仓库").getByText(/你回过/)).toBeVisible();
   await expect(
-    card("把 SDK 推到内部仓库").getByRole("group", { name: "建议的回答" }),
+    row("把 SDK 推到内部仓库").getByRole("group", { name: "建议的回答" }),
   ).toHaveCount(0);
+
   // 发送就在建议的那句旁边，等于自己在这件事的对话里说。
-  await card("加铂金会员折扣")
+  await toggle("加铂金会员折扣").click();
+  const ask = row("加铂金会员折扣");
+  await ask.getByRole("button", { name: "「折扣力度」以后不用问我" }).click();
+  await expect(ask.getByText("「折扣力度」以后它自己定")).toBeVisible();
+  await ask
     .getByRole("group", { name: "建议的回答" })
     .getByRole("button", { name: "就这样回" })
     .click();
@@ -136,7 +159,10 @@ test("简报：先写等你的，能点一下就办的直接办", async ({ page 
       ),
     )
     .toEqual(["打 85 折"]);
-  await card("补充技能管理的回归用例")
+
+  // 处理完不自动展开下一件，免得连点两下点到别的。
+  await toggle("补充技能管理的回归用例").click();
+  await row("补充技能管理的回归用例")
     .getByRole("button", { name: "通过" })
     .click();
   await expect(
@@ -144,6 +170,17 @@ test("简报：先写等你的，能点一下就办的直接办", async ({ page 
       .getByRole("region", { name: "上次之后做完的" })
       .getByText("补充技能管理的回归用例"),
   ).toBeVisible();
+  await expect(waiting.locator("[aria-expanded=true]")).toHaveCount(0);
+});
+
+test("简报：它申请的许可在最上面，能直接决定", async ({ page }) => {
+  await page.goto(url("pending"));
+  await expect(
+    page
+      .getByRole("region", { name: "简报" })
+      .getByRole("list", { name: "等你决定的申请" })
+      .getByRole("listitem"),
+  ).toHaveCount(2);
 });
 
 test("事项：做到没有要看证据，改要求留着前后，能撤回", async ({ page }) => {
@@ -179,16 +216,35 @@ test("事项：做到没有要看证据，改要求留着前后，能撤回", as
   await expect(changes.getByRole("listitem")).toHaveCount(1);
   await expect(terms.getByText("预售商品不参加")).toHaveCount(0);
 
+  // 正在做的在最上面：做到哪一步，放着没发的话也能在这里处理。
+  const now = matter.getByRole("region", { name: "现在" });
+  await expect(now.getByText("修改 checkout.tsx")).toBeVisible();
+  await expect(now.getByText(/接着：/)).toHaveText(
+    "接着：Supervisor 核对 → 开始「活动结束自动恢复」 → 全部做到就结束",
+  );
+  await now.getByRole("button", { name: "不发了" }).click();
+  await expect(now.getByText(/赠品不算/)).toHaveCount(0);
+  // 几个会话都负责的，有人做完了就只算在还在做的那个名下。
+  await expect(
+    terms.getByRole("group", {
+      name: "商城下单页和购物车显示满减",
+      exact: true,
+    }),
+  ).toContainText("两个项目的测试全部通过");
+  await expect(
+    terms.getByRole("group", {
+      name: "活动结束自动恢复，等「商城下单页和购物车显示满减」做完",
+    }),
+  ).toContainText("活动结束后自动恢复原价");
   const works = matter.getByRole("region", { name: "执行会话" });
+  await works.getByText("执行会话").click();
   await works.getByRole("button", { name: "打开会话" }).first().click();
   expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
     "s-order",
   );
-  await works.getByRole("button", { name: "不发了" }).click();
-  await expect(works.getByText(/赠品不算/)).toHaveCount(0);
 });
 
-test("事项：没做到的在前面写全，做到的收成一行；来龙去脉收着，点开才看", async ({
+test("事项：没做到的按谁负责排在前面，做到的收成一行；来龙去脉收着，点开才看", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1300 });
@@ -209,7 +265,21 @@ test("事项：没做到的在前面写全，做到的收成一行；来龙去�
   await expect(terms.getByText(/满 99 元免/)).toBeVisible();
   await expect(terms.getByText("20 passed")).toBeVisible();
 
+  // 没做到的按谁负责归在一起；还没核对到的只留短句，点开看全文。
+  await expect(
+    terms
+      .getByRole("group", { name: "日报汇总优惠券" })
+      .getByText("差 1 分时没有报错"),
+  ).toBeVisible();
+  const shared = terms.getByRole("group", {
+    name: "一起做：整单取消、核对接口文档",
+  });
+  await expect(shared.getByText(/全额退/)).toHaveCount(0);
+  await shared.getByRole("button", { name: "整单取消" }).click();
+  await expect(shared.getByText(/全额退/)).toBeVisible();
+
   const works = matter.getByRole("region", { name: "执行会话" });
+  await works.getByText("执行会话").click();
   await expect(works.getByText(/8 项测试通过/)).toHaveCount(0);
   await works.getByRole("button", { name: "下单用券与运费" }).click();
   await expect(works.getByText(/8 项测试通过/)).toBeVisible();
@@ -371,11 +441,100 @@ test("记录：每次为什么开始、做了什么；导出默认不带会话�
   await expect(records.getByText("查找会话")).toBeVisible();
 });
 
-test("设置：放手程度、准则和范围都在一处改", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 2200 });
+test("设置：什么时候问你是一张表，加、换、去掉都在表上", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1600 });
   await page.goto(url("page=settings"));
   const settings = page.getByRole("region", { name: "Supervisor 设置" });
+  const column = (name: string) =>
+    settings.getByRole("region", { name, exact: true });
+  const item = (name: string, text: string) =>
+    column(name).getByRole("listitem").filter({ hasText: text });
   await shoot(page, "settings-all");
+  // 以前按模型分别设的，合成最严的那一档。
+  const stance = settings.getByRole("group", { name: "没写明的怎么办" });
+  await expect(
+    stance.getByRole("button", { name: "常规的自己定" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await stance.getByRole("button", { name: "尽量别找我" }).click();
+  await expect(
+    stance.getByRole("button", { name: "尽量别找我" }),
+  ).toHaveAttribute("aria-pressed", "true");
+
+  await column("先问你")
+    .getByRole("button", { name: /^添加到/ })
+    .click();
+  await column("先问你").getByRole("textbox", { name: "哪类事" }).fill("发版");
+  await page.keyboard.press("Enter");
+  await expect(item("先问你", "发版")).toHaveCount(1);
+  // 换到另一栏，只留一处。
+  await item("它自己定", "运行测试").hover();
+  await item("它自己定", "运行测试")
+    .getByRole("button", { name: "改成先问我" })
+    .click();
+  await expect(item("先问你", "运行测试")).toHaveCount(1);
+  await expect(item("它自己定", "运行测试")).toHaveCount(0);
+  await item("先问你", "运行测试").hover();
+  await item("先问你", "运行测试")
+    .getByRole("button", { name: "改成它自己定" })
+    .click();
+  await expect(item("它自己定", "运行测试")).toHaveCount(1);
+  await expect(item("先问你", "运行测试")).toHaveCount(0);
+  await item("先问你", "发版").hover();
+  await item("先问你", "发版").getByRole("button", { name: "去掉" }).click();
+  await page.getByRole("button", { name: "确认去掉" }).click();
+  await expect(item("先问你", "发版")).toHaveCount(0);
+  // 底线一直在，去不掉。
+  await expect(
+    item("先问你", "删除、推送、对外发送、花钱").getByRole("button"),
+  ).toHaveCount(0);
+
+  await column("不碰")
+    .getByRole("button", { name: /^添加到/ })
+    .click();
+  await column("不碰").getByRole("combobox").click();
+  await page.getByRole("option", { name: "商城" }).click();
+  await expect(item("不碰", "商城")).toHaveCount(1);
+
+  // 看到它定了什么，觉得该问自己的，就地改。
+  const choice = settings
+    .getByRole("region", { name: "最近替你定的" })
+    .getByRole("listitem")
+    .filter({ hasText: "没有流水的日期也列出来" });
+  await choice.getByRole("button", { name: "以后问我" }).click();
+  await expect(choice.getByText("以后先问你")).toBeVisible();
+  await expect(item("先问你", "数据口径")).toHaveCount(1);
+  await shoot(page, "settings-rules");
+});
+
+test("设置：它会做的写明现在怎么运作，设置和做法收在那一项里", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await page.goto(url("page=settings"));
+  const settings = page.getByRole("region", { name: "Supervisor 设置" });
+  const abilities = settings.getByRole("region", { name: "它会做的" });
+  const ability = (name: string) =>
+    abilities.getByRole("listitem").filter({ hasText: name }).first();
+  await expect(ability("推进和核对")).toContainText("今天看了 4 次");
+  await expect(ability("写汇报")).toContainText("做法停用了");
+  await ability("推进和核对").getByText("推进和核对").first().click();
+  const auto = settings.getByRole("switch", {
+    name: "会话停下时自己接着推进",
+  });
+  await auto.press("Space");
+  await expect(ability("推进和核对")).toContainText("会话停下后先叫你");
+  // 停用一段默认做法，底线没有开关。
+  await ability("商量").getByText("商量").first().click();
+  const discuss = settings.getByRole("switch", { name: "使用「商量」的做法" });
+  await discuss.press("Space");
+  await expect(discuss).not.toBeChecked();
+  await expect(abilities.getByText("底线", { exact: true })).toHaveCount(2);
+  await shoot(page, "settings-abilities");
+
+  const mine = settings.getByRole("textbox", { name: "你的准则" });
+  await mine.fill("测试都跑全量");
+  await settings.getByRole("button", { name: "保存" }).click();
+  await expect(settings.getByRole("button", { name: "保存" })).toHaveCount(0);
   await settings
     .getByRole("combobox", { name: "Supervisor 用的 Agent" })
     .click();
@@ -384,50 +543,6 @@ test("设置：放手程度、准则和范围都在一处改", async ({ page }) 
     "Codex",
     "我的 Agent",
   ]);
-  await page.keyboard.press("Escape");
-  const stance = settings.getByRole("group", {
-    name: "Chrys · GLM-4.6 替你定多少",
-  });
-  await expect(stance.getByRole("button", { name: "都问我" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await stance.getByRole("button", { name: "尽量别找我" }).click();
-  await expect(
-    stance.getByRole("button", { name: "尽量别找我" }),
-  ).toHaveAttribute("aria-pressed", "true");
-
-  const rules = settings.getByRole("region", { name: "按类别" });
-  await rules.getByRole("button", { name: "添加类别" }).click();
-  await rules.getByRole("button", { name: "问我" }).click();
-  await rules.getByRole("textbox", { name: "哪类事" }).fill("对外发版");
-  await rules.getByRole("button", { name: "添加", exact: true }).click();
-  await expect(
-    rules.getByRole("listitem").filter({ hasText: "对外发版" }),
-  ).toContainText("问我");
-
-  const allowed = settings.getByRole("region", { name: "允许做的事" });
-  await allowed.getByRole("button", { name: "添加许可" }).click();
-  await allowed.getByRole("textbox", { name: "允许做什么" }).fill("更新依赖");
-  await allowed.getByRole("button", { name: "允许", exact: true }).click();
-  const added = allowed.getByRole("listitem").filter({ hasText: "更新依赖" });
-  await added.getByRole("button", { name: "撤回" }).click();
-  await added.getByRole("button", { name: "确认撤回" }).click();
-  await expect(added).toHaveCount(0);
-
-  // 停用一段默认做法，底线没有开关。
-  await expect(settings.getByText("底线", { exact: true })).toHaveCount(2);
-  const discuss = settings.getByRole("switch", { name: "使用「商量」" });
-  await discuss.press("Space");
-  await expect(discuss).not.toBeChecked();
-  const scope = settings.getByRole("switch", { name: "让它看 docs" });
-  await expect(scope).not.toBeChecked();
-  await scope.press("Space");
-  await expect(scope).toBeChecked();
-  const mine = settings.getByRole("textbox", { name: "你的准则" });
-  await mine.fill("改接口前先问我\n测试都跑全量");
-  await settings.getByRole("button", { name: "保存" }).click();
-  await expect(settings.getByRole("button", { name: "保存" })).toHaveCount(0);
 });
 
 test("卡片按格式显示 Agent 写的内容，预览里不露出标记", async ({ page }) => {
@@ -439,7 +554,11 @@ test("卡片按格式显示 Agent 写的内容，预览里不露出标记", asyn
   ]);
   await expect(card).not.toContainText("**");
   await shoot(page, "card-markdown");
-  await page.goto(url("pending"));
+  await page.goto(url(""));
+  await page
+    .getByRole("region", { name: "简报" })
+    .getByRole("button", { name: "补充技能管理的回归用例" })
+    .click();
   await expect(page.getByText("全部通过").first()).toBeVisible();
   await expect(page.locator("main")).not.toContainText("**");
   await shoot(page, "brief-markdown");

@@ -130,9 +130,7 @@
   "plugins/project/conversation/ui/EmbeddedSessionView.tsx": [
     "BoundEmbeddedSession · <textarea>"
   ],
-  "plugins/project/conversation/ui/FoxMotion.tsx": [
-    "FoxMotion · <canvas>"
-  ],
+  "plugins/project/conversation/ui/FoxMotion.tsx": ["FoxMotion · <canvas>"],
   "plugins/project/conversation/ui/InputStatusBar.tsx": [
     "ContextRing · 内嵌图形"
   ],
@@ -203,10 +201,7 @@
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],
-  "plugins/supervisor/ui/LedgerView.tsx": [
-    "Permissions · <input>",
-    "Rules · <input>"
-  ],
+  "plugins/supervisor/ui/Boundaries.tsx": ["AddRule · <input>"],
   "plugins/supervisor/ui/MatterView.tsx": [
     "Terms · <input>",
     "Terms · <textarea>",
