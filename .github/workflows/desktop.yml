@@ -806,6 +806,12 @@ jobs:
           $output = Join-Path $PWD 'artifacts'
           New-Item -ItemType Directory -Path $output -Force | Out-Null
           $release = Join-Path $PWD 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          if ($env:GITHUB_REF -eq 'refs/heads/codex/desktop-ci-speed') {
+            $info = (Get-Item "$release/desktop.exe").VersionInfo
+            $actual = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart)"
+            Write-Host "PE product version: $actual"
+            if ($actual -ne $env:DESKTOP_VERSION) { throw 'Incorrect Desktop product version' }
+          }
           $installers = @(Get-ChildItem -LiteralPath "$release/bundle/nsis" -Filter '*.exe' -File)
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
           $stem = "AAW-Desktop-$env:DESKTOP_VERSION-windows-x64"
