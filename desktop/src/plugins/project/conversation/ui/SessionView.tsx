@@ -1499,7 +1499,8 @@ export function SessionView({
                         showComposerPet && isWindowDisplayed
                           ? (inputRef) => (
                               <ComposerPet
-                                key={activeSessionId ?? contextPath}
+                                key={contextPath ?? "default"}
+                                sessionId={activeSessionId}
                                 inputRef={inputRef}
                                 previewPose={composerPetPose}
                               />

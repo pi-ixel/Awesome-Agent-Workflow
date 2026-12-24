@@ -29,8 +29,9 @@ test("输入区的小狐狸跟随工具状态，保持双爪落点和输入布�
   await expect(pet).toHaveAttribute("data-composer-pet", "working");
   await expect(motion).toHaveAttribute(
     "data-frame",
-    /^(8[5-9]|9[0-9]|1[01][0-9]|12[01])$/,
+    /^(8[5-9]|9[0-9]|1[01][0-9]|120)$/,
   );
+  await expect(motion).toHaveAttribute("data-keyboard", "visible");
   expect(await pet.boundingBox()).toEqual(corner);
   expect((await composer.boundingBox())?.y).toBeCloseTo(card.y, 0);
   await expect(input).toHaveValue("保留草稿");
@@ -76,41 +77,69 @@ test("八种演示姿态都加载有效素材，切换时输入区位置不变",
       new RegExp(`${asset}-fox\\.webp`),
     );
     const targets = {
-      typing: 121,
-      working: 121,
-      thinking: 60,
-      waiting: 52,
-      completed: 145,
-      failed: 14,
-      sleeping: 239,
-      resting: 41,
-    };
+      typing: /^(8[5-9]|9[0-9]|1[01][0-9]|120)$/,
+      working: /^(8[5-9]|9[0-9]|1[01][0-9]|120)$/,
+      thinking: /^(6[0-9]|7[0-4])$/,
+      waiting: /^(49|5[0-2])$/,
+      completed: /^145$/,
+      failed: /^14$/,
+      sleeping: /^(18[6-9]|19[0-9]|2[0-3][0-9])$/,
+      resting: /^41$/,
+    } as const;
     const motion = pet.locator(".composer-pet-motion");
-    await expect(motion).toHaveAttribute("data-frame", String(targets[pose]), {
+    await expect(motion).toHaveAttribute("data-frame", targets[pose], {
       timeout: 8500,
     });
+    const expectsKeyboard = pose === "typing" || pose === "working";
+    await expect(motion).toHaveAttribute(
+      "data-keyboard",
+      expectsKeyboard ? "visible" : "hidden",
+    );
     await expect(motion).toBeVisible();
-    // 检查实际不透明像素，避免固定外框掩盖角色缩放和落点漂移。
-    const { width, base } = await motion.evaluate(
+    // 检查实际不透明像素（按 2x 画布映射回 96×104 角色逻辑框），避免固定外框掩盖角色缩放和落点漂移。
+    const { width, base, hasKeyboardLip } = await motion.evaluate(
       (canvas: HTMLCanvasElement) => {
-        const pixels = canvas
-          .getContext("2d")!
-          .getImageData(0, 0, 96, 104).data;
-        let width = 0,
-          base = 0;
+        const ctx = canvas.getContext("2d")!;
+        const scale = 2;
+        const padX = 34;
+        const padTop = 16;
+        const foxPixels = ctx.getImageData(
+          padX * scale,
+          padTop * scale,
+          96 * scale,
+          104 * scale,
+        ).data;
+        let width = 0;
+        let base = 0;
         for (let y = 0; y < 104; y++) {
           let count = 0;
           for (let x = 0; x < 96; x++) {
-            if ((pixels[(96 * y + x) * 4 + 3] ?? 0) <= 128) continue;
+            const idx = (y * scale * (96 * scale) + x * scale) * 4 + 3;
+            if ((foxPixels[idx] ?? 0) <= 128) continue;
             count++;
             if (x >= 25 && x < 70) base = y;
           }
-          width = Math.max(width, count);
+          // 键盘位于 y>=88，测头身最大宽度时避开底部键盘扩展。
+          if (y < 86) width = Math.max(width, count);
         }
-        return { width, base };
+        const lipPixels = ctx.getImageData(
+          padX * scale,
+          (padTop + 104) * scale,
+          96 * scale,
+          12 * scale,
+        ).data;
+        let lipOpaque = 0;
+        for (let i = 3; i < lipPixels.length; i += 4) {
+          if ((lipPixels[i] ?? 0) > 128) lipOpaque++;
+        }
+        return { width, base, hasKeyboardLip: lipOpaque > 60 };
       },
     );
-    expect(Math.abs(base - 102)).toBeLessThanOrEqual(1);
+    if (expectsKeyboard) {
+      expect(hasKeyboardLip).toBe(true);
+    } else {
+      expect(Math.abs(base - 102)).toBeLessThanOrEqual(1);
+    }
     // 睡着时耳朵向两侧展开。
     if (pose !== "sleeping")
       expect(Math.abs(width - 83)).toBeLessThanOrEqual(2);
@@ -232,6 +261,73 @@ test("自动跟随区分输入、授权和轮次结果，空闲后睡下", async
   await expect(pet).toHaveAttribute("data-composer-pet", "sleeping");
   await input.fill("唤醒小狐狸");
   await expect(pet).toHaveAttribute("data-composer-pet", "typing");
+});
+
+test("敲键盘按真实按键驱动且不卡半空，输入立刻打断完成反应并快速收势", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 730 });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?composer-pet&measure-pet",
+  );
+  const pet = page.locator("[data-composer-pet]");
+  const motion = pet.locator(".composer-pet-motion");
+  const input = page.getByRole("textbox", { name: "消息输入框" });
+  await expect(pet).toHaveAttribute("data-composer-pet", "resting");
+  await expect(motion).toHaveAttribute("data-frame", "41");
+  await expect(motion).toHaveAttribute("data-keyboard", "hidden");
+
+  await input.click();
+  await page.keyboard.press("KeyA");
+  await expect(pet).toHaveAttribute("data-composer-pet", "typing");
+  await expect(motion).toHaveAttribute("data-keyboard", "visible");
+  await expect(motion).toHaveAttribute(
+    "data-frame",
+    /^(8[6-8]|9[6-8]|10[125]|11[125])$/,
+  );
+
+  await page.keyboard.press("KeyJ");
+  await expect(motion).toHaveAttribute(
+    "data-frame",
+    /^(89|9[034589]|10[089]|11[089]|120)$/,
+  );
+
+  // 停手后约 0.5s 回到正脸待机 #41，且收起迷你键盘，不再拖尾超过 1 秒。
+  await expect(pet).toHaveAttribute("data-composer-pet", "resting", {
+    timeout: 1200,
+  });
+  await expect(motion).toHaveAttribute("data-frame", "41", { timeout: 1000 });
+  await expect(motion).toHaveAttribute("data-keyboard", "hidden", {
+    timeout: 800,
+  });
+
+  // 回合刚完成时用户立刻接着打字，应立即切入敲键盘而不被反应态阻塞。
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("fixture-pet-turn", { detail: "running" }),
+    );
+  });
+  await expect(pet).toHaveAttribute("data-composer-pet", "thinking");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("fixture-pet-turn", { detail: "completed" }),
+    );
+  });
+  await expect(pet).toHaveAttribute("data-composer-pet", "completed");
+  await page.keyboard.press("KeyD");
+  await expect(pet).toHaveAttribute("data-composer-pet", "typing");
+
+  // 工具执行态持续敲击，不出现旧版停在半空 #121 的定格。
+  await page.getByRole("button", { name: "执行工具" }).click();
+  await expect(pet).toHaveAttribute("data-composer-pet", "working");
+  const seenFrames = new Set<string>();
+  for (let i = 0; i < 10; i++) {
+    const frame = await motion.getAttribute("data-frame");
+    if (frame) seenFrames.add(frame);
+    await page.waitForTimeout(120);
+  }
+  expect(seenFrames.has("121")).toBe(false);
+  expect(seenFrames.size).toBeGreaterThanOrEqual(4);
 });
 
 test("紧凑浮窗收起和展开时都不挂载宠物，回到普通会话后恢复显示", async ({
