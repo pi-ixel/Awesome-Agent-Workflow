@@ -259,6 +259,9 @@ export function useCodeNavigation(
     });
     return () => {
       revision.current++;
+      origin.current = undefined;
+      set(null);
+      inspect(null);
       stop();
     };
   }, [el, grant, documents, root, path, source]);

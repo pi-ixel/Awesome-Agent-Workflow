@@ -89,6 +89,9 @@ export function useOutline(
   const settingsRevision=useSyncExternalStore(codeOptions.subscribe,codeOptions.read).revision;
   const [revision, refresh] = useState(0);
   useEffect(() => {
+    // Release the previous document, including its snapshot and grant, even
+    // when the editor stays mounted after navigation is switched off.
+    set(undefined);
     if (!grant?.inspectCode || !el || !source || !insidePath(grant.root, path))
       return;
     const lines = source.split("\n");
