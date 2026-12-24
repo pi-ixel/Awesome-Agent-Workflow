@@ -838,6 +838,30 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/ReplyQuotePopover.tsx": {
+    "definitions": {
+      "提示与确认": ["ReplyQuotePopover"]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/ReplyQuoteSelection.tsx": {
+    "definitions": {
+      "布局与操纵": ["ReplyQuoteSelection"]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/ReplyQuotes.tsx": {
+    "definitions": {
+      "图标与内容标识": ["ComposerReplyQuotes", "SentReplyQuotes"]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/replyQuoteView.ts": {
+    "definitions": {
+      "布局与操纵": ["ReplyQuoteNavigation"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/SessionDock.tsx": {
     "definitions": {
       "布局与操纵": ["SessionDock"]
@@ -2884,6 +2908,7 @@
         "PlusIcon",
         "ProjectGlyph",
         "PuzzleIcon",
+        "QuoteIcon",
         "RefreshIcon",
         "ReplyIcon",
         "SearchIcon",

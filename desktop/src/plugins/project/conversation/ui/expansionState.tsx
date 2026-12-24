@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from "react";
-import { ExpansionScope } from "./useExpansionState.ts";
+import { ExpansionScope, expansionScope } from "./useExpansionState.ts";
 import type { ConversationExpansion } from "../viewState.ts";
 
 export function ExpansionScopeProvider({
@@ -18,7 +18,7 @@ export function ExpansionScopeProvider({
   const value = useMemo(
     () =>
       state
-        ? { state, scope: JSON.stringify([project, sessionId, agentKey]) }
+        ? { state, scope: expansionScope(project, sessionId, agentKey) }
         : null,
     [project, sessionId, agentKey, state],
   );

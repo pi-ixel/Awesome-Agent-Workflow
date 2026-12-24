@@ -14,7 +14,7 @@ import {
 import type { ConversationTurn } from "./conversationTurns.ts";
 import { groupTurnWork, type TurnUnit } from "./turnGrouping.ts";
 import { WorkGroupCard } from "./WorkGroupCard.tsx";
-import { useExpansionState } from "./useExpansionState.ts";
+import { turnHistoryId, useExpansionState } from "./useExpansionState.ts";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import { SessionRunningIndicator } from "../../ui/SessionRunningIndicator.tsx";
@@ -106,7 +106,7 @@ function ConversationTurnViewBase({
   const samples = turn.user?.messageUsage;
   const usage = reported ?? (samples?.length ? { samples } : reported);
   const [historyExpanded, setHistoryExpanded] = useExpansionState(
-    `turn-history-${turn.id}`,
+    turnHistoryId(turn.id),
   );
   const canCollapse =
     collapseHistory && turn.canCollapseHistory && units.length > 0;
