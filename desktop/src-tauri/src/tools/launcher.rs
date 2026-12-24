@@ -719,7 +719,7 @@ pub async fn launcher_show(app: AppHandle, open_settings: Option<bool>) -> Resul
 }
 
 #[tauri::command]
-pub fn launcher_stop(window: tauri::WebviewWindow, app: AppHandle, tool_id: String) -> Result<(), String> {
+pub fn launcher_stop(window: crate::caller_window::CallerWindow, app: AppHandle, tool_id: String) -> Result<(), String> {
     if window.label() != "main" {
         return Err("无效的停止请求。".into());
     }

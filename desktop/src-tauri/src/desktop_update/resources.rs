@@ -539,7 +539,7 @@ fn fingerprint(path: &Path) -> Result<Vec<u8>> {
 
 #[tauri::command]
 pub async fn voice_resources(
-    window: tauri::WebviewWindow,
+    window: crate::caller_window::CallerWindow,
     action: String,
 ) -> std::result::Result<String, String> {
     use tauri_plugin_dialog::DialogExt;
@@ -570,7 +570,7 @@ pub async fn voice_resources(
             window
                 .dialog()
                 .file()
-                .set_parent(&window)
+                .set_parent(&*window)
                 .add_filter("语音资源包", &["aawresource"])
         };
         match action.as_str() {

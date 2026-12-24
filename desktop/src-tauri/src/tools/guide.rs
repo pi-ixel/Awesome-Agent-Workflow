@@ -392,7 +392,7 @@ fn ensure_guide_window(window: &tauri::WebviewWindow) -> Result<(), String> {
 /// 差别只有线程。诊断窗与 SSO 窗一直都是 `async`，所以它们没这个问题。
 #[tauri::command]
 pub async fn tools_guide_open(
-    window: tauri::WebviewWindow,
+    window: crate::caller_window::CallerWindow,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     if window.label() != "main" {
@@ -561,7 +561,7 @@ pub fn tools_guide_theme(
 /// 理由读它；指导窗口自己的读写走 `tools_guide_load/save`。
 #[tauri::command]
 pub fn tools_guide_runtime_text(
-    window: tauri::WebviewWindow,
+    window: crate::caller_window::CallerWindow,
     app: tauri::AppHandle,
     section: Option<String>,
 ) -> Result<String, String> {
@@ -573,7 +573,7 @@ pub fn tools_guide_runtime_text(
 
 #[tauri::command]
 pub fn tools_guide_runtime_modules(
-    window: tauri::WebviewWindow,
+    window: crate::caller_window::CallerWindow,
     app: tauri::AppHandle,
 ) -> Result<GuideModules, String> {
     if window.label() != "main" {
