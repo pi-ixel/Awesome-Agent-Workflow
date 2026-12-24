@@ -439,6 +439,8 @@ describe("codex enhancement & CodexBridgeTransport", () => {
   });
 
   it("multiplexes 3 concurrent sessions with isolated per-thread MCP overrides on one transport", () => {
+    // 连接只放行一轮时，下面的会话实际要一个等一个。
+    expect(codexAgentAdapter.maxConcurrentRequests).toBeGreaterThanOrEqual(3);
     const pair = createTransportPair();
     const bridge = new CodexBridgeTransport(pair.client);
     const sentToUpstream: Record<string, unknown>[] = [];
