@@ -133,9 +133,12 @@ export function createMatterTools(deps: MatterToolDeps) {
     return only;
   }
 
-  /** 用户在别处（如主对话）回应了：事项不用再等他。 */
-  const heard = (matter: Matter, caller: Caller) =>
-    caller.turn?.kind === "user" ? actions.answered(matter.id) : undefined;
+  /** 照用户说的办了，他可能是在别处（如主对话）说的：事项不用再等他。 */
+  async function heard(matter: Matter, caller: Caller) {
+    if (caller.turn?.kind !== "user") return;
+    await actions.answered(matter.id, caller.turn.text);
+    await actions.decided(matter.id);
+  }
 
   const openMatter = (matter: Matter) => {
     if (!isOpen(matter))
@@ -514,6 +517,8 @@ export function createMatterTools(deps: MatterToolDeps) {
       done.push("记录已更新");
     }
     if (!done.length) return "没有要改的。";
+    if (Object.keys(wanted).length || decisions.length)
+      await actions.decided(matter.id);
     const latest = matters.get(matter.id) ?? matter;
     const running = latest.works.filter(({ status }) =>
       ["running", "waiting", "idle"].includes(status),
@@ -760,7 +765,9 @@ export function createMatterTools(deps: MatterToolDeps) {
         ...matter.works.map(({ endedAt }) => endedAt ?? 0),
       );
       saidBy(matter, caller, quote, shownAt, "");
-      await actions.finish(matter.id, "completed", result, "user");
+      await actions.finish(matter.id, "completed", result, "user", {
+        said: quote,
+      });
       return "用户已经通过，事项结束了。";
     }
     const missing = matter.criteria.filter((item) => !isProven(item));
@@ -778,13 +785,9 @@ export function createMatterTools(deps: MatterToolDeps) {
       await matters.change(matter.id, (current) => ({ ...current, result }));
       return "每条标准都有证据。用户要求做完由他通过，已经放到「等你」。用一两句话告诉他做成了什么、凭什么、要留意什么。";
     }
-    await actions.finish(
-      matter.id,
-      "completed",
-      result,
-      "supervisor",
-      recordId,
-    );
+    await actions.finish(matter.id, "completed", result, "supervisor", {
+      ...(recordId ? { recordId } : {}),
+    });
     return "已结束。用一两句话告诉用户做成了什么、凭什么、要留意什么。";
   }
 

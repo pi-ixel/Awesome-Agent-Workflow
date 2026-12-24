@@ -345,6 +345,58 @@ describe("记录", () => {
     ]);
   });
 
+  it("留下用户的原话：同一句只记一次，反问后又说的接在后面", async () => {
+    const test = setup();
+    await test.recorder.record(
+      {
+        name: "matter_ask",
+        args: {
+          text: "**券**能不能叠加？",
+          reply: "不能叠加",
+          category: "规则",
+        },
+      },
+      caller,
+      () => Promise.resolve("已经放到「等你」"),
+    );
+    const { id } = test.records()[0]!;
+    expect(await test.tool("ledger_list")).toContain("后来：用户还没处理");
+    await test.ledger.markOutcome(id, "replied", "为什么不能？");
+    await test.ledger.markOutcome(id, "replied", "为什么不能？");
+    await test.ledger.markOutcome(id, "replied", "那最多叠两张");
+    expect(test.records()[0]).toMatchObject({
+      outcome: "replied",
+      said: "为什么不能？\n那最多叠两张",
+    });
+    // 开始、做完各一行，两句话各一行；重复的那句不写。
+    expect(test.lines).toHaveLength(4);
+    const listed = await test.tool("ledger_list");
+    expect(listed).toContain("交给用户决定");
+    expect(listed).toContain("内容：**券**能不能叠加？");
+    expect(listed).toContain("后来：用户回了，他说：为什么不能？ 那最多叠两张");
+  });
+
+  it("撤回或纠正之后，在那个事项里接着说的第一句记作原因", async () => {
+    const test = setup();
+    const inMatter = { ...caller, threadId: "m-1", matterId: "m-1" };
+    for (const text of ["变量叫 total", "文案用「满减」"])
+      await test.recorder.record(
+        { name: "work_say", args: { id: "m-1", text, basis: "常规命名" } },
+        inMatter,
+        () => Promise.resolve("说了"),
+      );
+    const [second, first] = test.records();
+    await test.ledger.explain("m-1", "接着做");
+    await test.ledger.markOutcome(first!.id, "corrected");
+    await test.ledger.explain("m-2", "别的事");
+    await test.ledger.explain("m-1", "应该叫 amount");
+    await test.ledger.explain("m-1", "再跑一遍测试");
+    expect(test.records().map(({ id, said }) => [id, said])).toEqual([
+      [second!.id, undefined],
+      [first!.id, "应该叫 amount"],
+    ]);
+  });
+
   it("核对完交给用户验收的算交给他；他说了通过的不算替他定", async () => {
     let waiting: string | undefined;
     const matter = {
@@ -629,6 +681,7 @@ describe("复盘", () => {
       category: string,
       outcome?: string,
       at = now - 3_600_000,
+      extra: Readonly<Record<string, string>> = {},
     ) =>
       lines.push(
         JSON.stringify({
@@ -642,6 +695,7 @@ describe("复盘", () => {
           category,
           environment: environment.label,
           ...(outcome ? { outcome } : {}),
+          ...extra,
         }),
       );
     decision(
@@ -656,8 +710,15 @@ describe("复盘", () => {
     decision("a3", "ask_user", "测试全过即可验收的改动");
     decision("f1", "ask_user", "折扣比例", "followed");
     decision("o1", "ask_user", "折扣比例", "overridden");
+    decision("o2", "ask_user", "折扣比例", "replied", undefined, {
+      input: JSON.stringify({ text: "会员打几折？", reply: "按 85 折" }),
+      said: "85 折吧\n新会员 9 折",
+    });
     decision("c1", "continue", "变量命名");
-    decision("c2", "continue", "变量命名", "corrected");
+    decision("c2", "continue", "变量命名", "corrected", undefined, {
+      input: JSON.stringify({ text: "变量叫 total" }),
+      said: "应该叫 amount",
+    });
     decision("w1", "complete", "改动 README", "withdrawn");
     // 后面一大串查看，第一页读不到前面的决定。
     for (let index = 0; index < 500; index += 1)
@@ -718,12 +779,27 @@ describe("复盘", () => {
       "- 测试全过即可验收的改动：交给用户 3（直接通过 2、还没处理 1）",
     );
     expect(report).toContain(
-      "- 折扣比例：交给用户 2（照你的建议回 1、另有安排 1）",
+      "- 折扣比例：交给用户 3（照你的建议回 1、自己回了话 2）",
     );
     expect(report).toContain("- 变量命名：自己定 2（被纠正 1、没有异议 1）");
     expect(report).toContain("- 改动 README：自己定 1（被撤回 1）");
     expect(report).toContain(
-      "合计：自己定 3（被撤回 1、被纠正 1、没有异议 1）；交给用户 5（直接通过 2、照你的建议回 1、另有安排 1、还没处理 1）",
+      "合计：自己定 3（被撤回 1、被纠正 1、没有异议 1）；交给用户 6（直接通过 2、照你的建议回 1、自己回了话 2、还没处理 1）",
+    );
+    expect(report).toContain(
+      [
+        "用户自己回了话的，逐条和你的建议比：意思一样的算照建议回，不一样的看他改了什么：",
+        "- 折扣比例（OpenCode · GPT-5）你问：会员打几折？",
+        "  你的建议：按 85 折",
+        "  他说：85 折吧 新会员 9 折",
+      ].join("\n"),
+    );
+    expect(report).toContain(
+      [
+        "你定的被用户撤回或纠正，他接着说了为什么：",
+        "- 变量命名（OpenCode · GPT-5）你定的：变量叫 total",
+        "  他说：应该叫 amount",
+      ].join("\n"),
     );
     expect(report).toContain("当时的理由：都直接通过了");
   });

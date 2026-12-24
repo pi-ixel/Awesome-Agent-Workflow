@@ -56,8 +56,10 @@ export interface LedgerRecord {
   readonly permissionId?: string;
   /** 凭什么可以做：许可的内容，或用户的原话。 */
   readonly basis?: string;
-  /** 决定后来怎样了：它定的被人撤回或纠正；交给人的，人直接通过、照它的建议回了或另有安排。 */
+  /** 决定后来怎样了：它定的被人撤回或纠正；交给人的，人直接通过、照它的建议回了或自己回了话。 */
   readonly outcome?: Outcome;
+  /** 人当时的原话；反问后又说的接在后面。 */
+  readonly said?: string;
   /** 替用户做的哪种决定。 */
   readonly decision?: "continue" | "complete" | "ask_user";
   /** 替人做的决定属于哪类事。 */
@@ -66,15 +68,40 @@ export interface LedgerRecord {
   readonly environment?: string;
 }
 
+/** overridden 是以前记的，没有留下原话；现在记 replied 和原话。 */
 export type Outcome =
-  "withdrawn" | "corrected" | "accepted" | "followed" | "overridden";
+  | "withdrawn"
+  | "corrected"
+  | "accepted"
+  | "followed"
+  | "replied"
+  | "overridden";
 export const outcomeLabels: Readonly<Record<Outcome, string>> = {
   withdrawn: "你撤回了",
   corrected: "你纠正了",
   accepted: "你直接通过",
   followed: "你照建议回了",
-  overridden: "你另有安排",
+  replied: "你回了",
+  overridden: "你回了",
 };
+
+/** 它定了什么，或问了什么、建议怎么回；取自工具收到的内容，太长被截断的读不出来。 */
+export function decisionContent({ input }: LedgerRecord): {
+  readonly text: string;
+  readonly suggestion: string;
+} {
+  let args: unknown;
+  try {
+    args = JSON.parse(input ?? "");
+  } catch {
+    // 当作没有。
+  }
+  const read = (name: string) => {
+    const value = isRecord(args) ? args[name] : undefined;
+    return typeof value === "string" ? value.trim() : "";
+  };
+  return { text: read("text") || read("result"), suggestion: read("reply") };
+}
 
 /** 没登记的决定怎么处理：都问人、常规的自己定、尽量不找人。 */
 export type Stance = "ask" | "routine" | "free";
@@ -187,6 +214,7 @@ const pageSize = 400;
 /** 决定过、已经不能再用的许可留最近这些；全过程在记录里。 */
 const closedPermissionLimit = 50;
 const environmentLimit = 30;
+const saidLimit = 400;
 /** 复盘时最多往回读这么多行。 */
 const maxScan = 25_600;
 
@@ -334,14 +362,42 @@ export function createLedger(deps: LedgerDeps) {
     }
   };
 
-  /** 标上决定后来怎样了；记录不在已读出的范围里时不补。 */
-  const markOutcome = (id: string, outcome: Outcome) =>
+  /** 刚撤回或纠正、还没说为什么的几条。 */
+  const unexplained = new Set<string>();
+
+  /** 标上决定后来怎样了和人的原话；记录不在已读出的范围里时不补。 */
+  const markOutcome = (id: string, outcome: Outcome, said = "") =>
     enqueue(async () => {
       const found = store.getState().records.find((item) => item.id === id);
       if (!found) return;
-      const next = { ...found, outcome };
+      const words = said.trim().slice(0, saidLimit);
+      if (!words && (outcome === "withdrawn" || outcome === "corrected"))
+        unexplained.add(id);
+      // 同一句话会从几处传来，只记一次。
+      const isNew = words !== "" && !found.said?.includes(words);
+      if (!isNew && found.outcome === outcome) return;
+      const next = {
+        ...found,
+        outcome,
+        ...(isNew
+          ? { said: [found.said, words].filter(Boolean).join("\n") }
+          : {}),
+      };
       await append(next).catch(() => show(next));
     });
+
+  /** 人撤回或纠正之后，在那个事项里接着说的第一句就是原因。 */
+  async function explain(matterId: string, said: string) {
+    for (const record of store.getState().records) {
+      if (!unexplained.has(record.id) || !record.outcome) continue;
+      const isAbout =
+        record.trigger?.matterId === matterId ||
+        record.changes?.some(({ id }) => id === matterId);
+      if (!isAbout) continue;
+      unexplained.delete(record.id);
+      await markOutcome(record.id, record.outcome, said);
+    }
+  }
 
   function changePermission(
     title: string,
@@ -448,6 +504,7 @@ export function createLedger(deps: LedgerDeps) {
     finish,
     recordsSince,
     markOutcome,
+    explain,
     permission,
     request: (
       entry: Entry & Pick<Permission, "reason">,

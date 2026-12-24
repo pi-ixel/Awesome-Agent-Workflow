@@ -547,8 +547,8 @@ export function apply(ctx: Context) {
   const actions = createMatterActions({
     matters,
     runner,
-    onHandled: (recordId, outcome) =>
-      void ledger.markOutcome(recordId, outcome).catch(() => {}),
+    onHandled: (recordId, outcome, said) =>
+      void ledger.markOutcome(recordId, outcome, said).catch(() => {}),
     onApproved: (matter) => moveTask(matter, "doing"),
     onEnded: (matter) => {
       if (matter.outcome !== "completed") return;
@@ -627,7 +627,10 @@ export function apply(ctx: Context) {
       // 第一次用时定下用哪个 Agent，之后不跟着应用切换。
       if (!settings.store.getState().agentId)
         void settings.change({ agentId: ownAgent() }).catch(() => {});
-      if (turn.trigger.kind === "user") void actions.answered(turn.threadId);
+      if (turn.trigger.kind === "user") {
+        void actions.answered(turn.threadId, turn.trigger.text);
+        void ledger.explain(turn.threadId, turn.trigger.text);
+      }
     },
     onTurnEnded: (turn) => {
       void runs.ended(turn).catch(() => {});

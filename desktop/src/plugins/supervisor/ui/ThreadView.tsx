@@ -20,6 +20,9 @@ import { iconClass, MatterMark } from "./parts.tsx";
 import { useRun, useSupervisor } from "./supervisorHooks.ts";
 import { MatterOrigin, PreviousSegment, Transcript } from "./Transcript.tsx";
 
+const approvalNote =
+  "Supervisor 记事项、给执行会话派活和发消息、改看板和定时任务，用的是应用自己的工具，不会逐次问你，做过什么在「记录」里能看到。它自己动手改文件、运行命令，还是每次问你。";
+
 export function ThreadView() {
   const { view, threads, matters, actions, chat, conversationView, home } =
     useSupervisor();
@@ -175,6 +178,7 @@ export function ThreadView() {
             workspacePath,
             extension: null,
             draftPrompts: isMain ? draftPrompts : [],
+            approvalNote,
             ...(lead ? { lead } : {}),
           })}
         </div>

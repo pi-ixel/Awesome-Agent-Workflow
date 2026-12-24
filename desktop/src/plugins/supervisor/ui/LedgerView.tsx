@@ -6,6 +6,7 @@ import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { ActionButton, Badge, Listbox } from "../../../shared/ui/controls.tsx";
@@ -16,6 +17,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import {
+  decisionContent,
   decisionRules,
   isUsable,
   outcomeLabels,
@@ -26,7 +28,7 @@ import {
   type LedgerRecord,
   type Permission,
 } from "../ledger/ledger.ts";
-import { ProjectTag } from "./parts.tsx";
+import { MarkdownLine, ProjectTag } from "./parts.tsx";
 import {
   timeText,
   useProjects,
@@ -548,31 +550,61 @@ function RecordRow({
   readonly record: LedgerRecord;
   readonly isRegistered: boolean;
 }) {
-  const { changes = [] } = record;
+  const { changes = [], decision, outcome, said } = record;
   const target = changes.map(({ title }) => `「${title}」`).join("");
   const isUser = record.by === "user" && record.trigger;
+  const content =
+    record.source === "tool" && record.isAction
+      ? decisionContent(record)
+      : undefined;
   return (
     <Disclosure
+      // 有几行时箭头对齐第一行。
+      className={
+        content?.text || said
+          ? "[&>summary]:items-start [&>summary>.disclosure-chevron]:mt-[3px]"
+          : ""
+      }
       summary={
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-ink-soft">
-          <span className="min-w-0 text-left [overflow-wrap:anywhere]">
-            {isUser && "你"}
-            {record.title}
-            {target}
+        <span className="flex min-w-0 flex-col gap-0.5 text-left text-ink-soft">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {isUser && "你"}
+              {record.title}
+              {target}
+            </span>
+            {record.status === "failed" && (
+              <Badge compact tone="danger">
+                没做成
+              </Badge>
+            )}
+            {record.status === "started" && <Badge compact>没有结果</Badge>}
+            {/* 自己回了话的，下面就是原话，不用再贴标签。 */}
+            {outcome && !(outcome === "replied" && said) && (
+              <Badge compact>{outcomeLabels[outcome]}</Badge>
+            )}
+            {decision === "ask_user" && !outcome && (
+              <Badge compact>还没回</Badge>
+            )}
+            {changesFiles(record) && !isRegistered && (
+              <Badge
+                compact
+                tone="warn"
+                title="改了文件，但没有在账本里写明依据"
+              >
+                没有登记
+              </Badge>
+            )}
           </span>
-          {record.status === "failed" && (
-            <Badge compact tone="danger">
-              没做成
-            </Badge>
+          {content?.text && (
+            <span className="line-clamp-2 [overflow-wrap:anywhere]">
+              <MarkdownLine text={content.text} />
+            </span>
           )}
-          {record.status === "started" && <Badge compact>没有结果</Badge>}
-          {record.outcome && (
-            <Badge compact>{outcomeLabels[record.outcome]}</Badge>
-          )}
-          {changesFiles(record) && !isRegistered && (
-            <Badge compact tone="warn" title="改了文件，但没有在账本里写明依据">
-              没有登记
-            </Badge>
+          {said && (
+            <span className="line-clamp-3 whitespace-pre-line text-ink [overflow-wrap:anywhere]">
+              你说：{said}
+            </span>
           )}
         </span>
       }
@@ -591,16 +623,36 @@ function RecordRow({
             <ProjectTag path={record.project} />
           </Detail>
         )}
+        {content?.text && (
+          <Detail
+            label={
+              decision === "ask_user" ? "问你的" : decision ? "它定的" : "内容"
+            }
+          >
+            <MarkdownView text={content.text} size="compact" />
+          </Detail>
+        )}
+        {content?.suggestion && (
+          <Detail label="它的建议">{content.suggestion}</Detail>
+        )}
+        {said && (
+          <Detail label="你说的">
+            <span className="whitespace-pre-line">{said}</span>
+          </Detail>
+        )}
         {changes.map((change) => (
           <Detail key={change.id} label={change.isNew ? "新建" : "改动"}>
             <Change change={change} />
           </Detail>
         ))}
-        {record.input && record.input !== "{}" && !changes.length && (
-          <Detail label="内容">
-            <Input raw={record.input} />
-          </Detail>
-        )}
+        {record.input &&
+          record.input !== "{}" &&
+          !changes.length &&
+          !content?.text && (
+            <Detail label="内容">
+              <Input raw={record.input} />
+            </Detail>
+          )}
         {record.output && !changes.length && (
           <Detail label={record.source === "self" ? "它说的结果" : "结果"}>
             <span className="whitespace-pre-line">{record.output}</span>

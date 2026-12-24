@@ -501,7 +501,7 @@ test("请用户验收，他说可以了就通过：账本里记成直接通过",
   expect(sv.matter().waiting).toMatchObject({ kind: "review", recordId: "r1" });
   // 他一说话就算回应了，说的是什么要等 Supervisor 看过才知道。
   sv.say("可以了", id);
-  await sv.actions.answered(id);
+  await sv.actions.answered(id, "可以了");
   await sv.tool(
     "matter_end",
     { id, result: "满减上线", userSaid: "可以了" },
@@ -509,8 +509,8 @@ test("请用户验收，他说可以了就通过：账本里记成直接通过",
   );
   expect(sv.matter().outcome).toBe("completed");
   expect(sv.handled).toEqual([
-    ["r1", "overridden"],
-    ["r1", "accepted"],
+    ["r1", "replied", "可以了"],
+    ["r1", "accepted", "可以了"],
   ]);
 });
 
@@ -550,28 +550,78 @@ test("还有会话在做时不能结束；用户说不做了要有原话", async
   expect(sv.cancelled).toEqual(["s-1"]);
 });
 
-test("交给用户的事处理之后，账本里那一条标上结果", async () => {
+/** 问了券能不能叠加、建议不能，用户依次说了这些话。 */
+async function askedAbout(...said: readonly string[]) {
   const sv = await tested();
   const { id } = sv.matter();
   await sv.runTool(
     "matter_ask",
-    { id, text: "券能不能叠加？", reply: "不能" },
+    { id, text: "券能不能叠加？", reply: "不能叠加。" },
     sv.callerIn(id),
     "r1",
   );
   expect(sv.matter().waiting).toMatchObject({
     kind: "question",
-    reply: "不能",
+    reply: "不能叠加。",
   });
-  await sv.actions.answered(id, "accepted");
+  for (const words of said) await sv.actions.answered(id, words);
   expect(sv.matter().waiting).toBeUndefined();
-  expect(sv.handled).toEqual([["r1", "accepted"]]);
+  return sv;
+}
+
+test("账本里记下用户怎么回的：发出建议的那句算照建议，别的留下原话", async () => {
+  const followed = await askedAbout("不能叠加。\n");
+  expect(followed.handled).toEqual([["r1", "followed", "不能叠加。\n"]]);
+
+  const replied = await askedAbout("可以叠加，但最多两张");
+  expect(replied.handled).toEqual([["r1", "replied", "可以叠加，但最多两张"]]);
+});
+
+test("他先反问：问题接着挂着，定下来之前说的都记在这一条里", async () => {
+  const sv = await askedAbout("为什么不能？");
+  const { id } = sv.matter();
+  // 解释完了，没有照着办什么：还是等原来那个问题。
+  expect(await sv.actions.askAgain(id)).toBe(true);
+  expect(sv.matter().waiting).toMatchObject({
+    text: "券能不能叠加？",
+    reply: "不能叠加。",
+    recordId: "r1",
+  });
+  sv.say("那最多叠两张", id);
+  await sv.actions.answered(id, "那最多叠两张");
+  await sv.tool(
+    "matter_update",
+    { id, addDecisions: [{ text: "最多叠两张", basis: "他说的" }] },
+    id,
+  );
+  // 记下了他定的，就不再问；之后说的是别的事。
+  expect(await sv.actions.askAgain(id)).toBe(false);
+  await sv.actions.answered(id, "顺便改下 README");
+  expect(sv.handled).toEqual([
+    ["r1", "replied", "为什么不能？"],
+    ["r1", "replied", "那最多叠两张"],
+  ]);
+});
+
+test("等他决定时他点了不做了，账本里也记着", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  await sv.runTool(
+    "matter_ask",
+    { id, text: "券能不能叠加？" },
+    sv.callerIn(id),
+    "r1",
+  );
+  await sv.actions.finish(id, "dropped", "", "user");
+  expect(sv.handled).toEqual([["r1", "replied", "不做了"]]);
 });
 
 test("它自己结束的，用户重新打开时账本那一条标成撤回", async () => {
   const sv = await tested();
   const { id } = sv.matter();
-  await sv.actions.finish(id, "completed", "满减上线", "supervisor", "r2");
+  await sv.actions.finish(id, "completed", "满减上线", "supervisor", {
+    recordId: "r2",
+  });
   await sv.actions.reopen(id);
   expect(sv.handled).toEqual([["r2", "withdrawn"]]);
   // 之后用户自己通过、再打开，不再算到那一条上。

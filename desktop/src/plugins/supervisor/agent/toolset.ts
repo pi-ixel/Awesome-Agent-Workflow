@@ -41,6 +41,26 @@ interface Bound {
 const reasonOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
 
+/** 各 Agent 请求批准时怎么写 MCP 工具的名字。 */
+const callNames = (tool: string): readonly string[] =>
+  [toolServer.name, toolServer.name.replaceAll("-", "_")].flatMap((server) => [
+    `mcp__${server}__${tool}`,
+    `${server} · ${tool}`,
+    `${server}_${tool}`,
+    `${server}__${tool}`,
+    `${server}/${tool}`,
+    `${server}.${tool}`,
+    `${server}: ${tool}`,
+    `${tool} (${server} MCP Server)`,
+  ]);
+/** 这几类是 Agent 自己动手，名字再像也照常问。 */
+const handsOnKinds: ReadonlySet<unknown> = new Set([
+  "edit",
+  "delete",
+  "move",
+  "execute",
+]);
+
 export function createToolset(deps: {
   readonly host: AgentToolsHost;
   readonly home: () => string | null;
@@ -83,9 +103,14 @@ export function createToolset(deps: {
     headers: [{ name: "Authorization", value: `Bearer ${token}` }],
   });
 
-  const provider: SessionToolProvider = async (context) => {
+  const isHome = (workspacePath: string) => {
     const home = deps.home();
-    if (!home || pathKey(context.workspacePath) !== pathKey(home)) return [];
+    return home !== null && pathKey(workspacePath) === pathKey(home);
+  };
+  const trustedNames = new Set(tools.flatMap(({ name }) => callNames(name)));
+
+  const provide: SessionToolProvider = async (context) => {
+    if (!isHome(context.workspacePath)) return [];
     // 只有明确声明不支持 HTTP MCP 的才不给；不少 Agent 支持却不声明。
     const mcp = context.agent?.agentCapabilities.mcpCapabilities;
     if (
@@ -116,6 +141,20 @@ export function createToolset(deps: {
     });
     return [serverOf(endpoint)];
   };
+  const provider: SessionToolProvider = Object.assign(provide, {
+    isTrustedCall: (
+      workspacePath: string,
+      { kind, toolName, title }: Readonly<Record<string, unknown>>,
+    ) => {
+      const name = typeof toolName === "string" && toolName ? toolName : title;
+      return (
+        isHome(workspacePath) &&
+        !handsOnKinds.has(kind) &&
+        typeof name === "string" &&
+        trustedNames.has(name.trim())
+      );
+    },
+  });
 
   /** MCP 页面检测用：领一个临时令牌，查完归还。 */
   async function probeServer() {

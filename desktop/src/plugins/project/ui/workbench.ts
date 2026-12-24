@@ -303,6 +303,7 @@ export function apply(ctx: Context): void {
     extension: override,
     draftPrompts,
     lead,
+    approvalNote,
   }: ProjectConversationViewProps) {
     const page = useMemo(
       () => createSnapshotView(workbench.navigation, (state) => Object.freeze({
@@ -321,6 +322,7 @@ export function apply(ctx: Context): void {
       ...(override === undefined ? {} : { extension: override }),
       ...(draftPrompts ? { draftPrompts } : {}),
       ...(lead ? { lead } : {}),
+      ...(approvalNote ? { approvalNote } : {}),
     };
     return createElement(
       ProjectViewContext.Provider,

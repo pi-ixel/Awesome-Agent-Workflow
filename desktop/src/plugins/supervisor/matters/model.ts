@@ -220,6 +220,8 @@ export interface Matter extends MatterTerms {
   readonly endRecordId?: string;
   /** 请用户验收、他已经回了话的那一条；随后通过了要改记成直接通过。 */
   readonly answeredRecordId?: string;
+  /** 他说了话，但还不知道定没定下来的那个问题；这一轮没有照着办，就接着等他。 */
+  readonly asked?: Waiting;
   readonly changes: readonly MatterChange[];
   readonly trace: readonly MatterTrace[];
   /** 有新情况，用户还没打开看过。 */

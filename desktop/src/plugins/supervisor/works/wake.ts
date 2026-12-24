@@ -118,7 +118,7 @@ const dayOf = (at: number) => {
 
 export function createWaker(deps: {
   readonly matters: MatterStore;
-  readonly actions: Pick<MatterActions, "wait">;
+  readonly actions: Pick<MatterActions, "wait" | "askAgain">;
   readonly threads: Pick<Threads, "ask" | "ensure" | "isRunning" | "store">;
   readonly settings: () => Pick<SupervisorSettings, "isAuto" | "dailyLimit">;
   readonly judgmentOf: (matter: Matter) => Judgment;
@@ -263,6 +263,8 @@ export function createWaker(deps: {
       return;
     }
     if (isMoving) return;
+    if (turn.outcome !== "failed" && (await actions.askAgain(matter.id)))
+      return;
     const reason =
       turn.outcome === "completed"
         ? turn.reply || "看过了，没有写下结论"

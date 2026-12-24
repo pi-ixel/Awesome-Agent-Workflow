@@ -1562,6 +1562,33 @@ describe("openRealWorkspace：审批默认模式分派（P0-4）", () => {
     });
   });
 
+  it("ask：提供方认下的自家工具只放行这一次，其余照常弹窗", async () => {
+    projectPreferences.setApprovalMode("ask");
+    const stop = registerSessionTools(
+      Object.assign(() => [], {
+        isTrustedCall: (path: string, call: Readonly<Record<string, unknown>>) =>
+          path === WORKSPACE && call.title === "own · tool",
+      }),
+    );
+    try {
+      const responder = await openAndGetResponder();
+      const own = { ...TOOL_CALL, title: "own · tool" };
+      await expect(
+        responder("s1", own, CHRYS_PERMISSION_OPTIONS),
+      ).resolves.toEqual({ outcome: "selected", optionId: "allow" });
+      expect(useApprovalStore.getState().pending).toHaveLength(0);
+
+      const pending = responder("s1", TOOL_CALL, CHRYS_PERMISSION_OPTIONS);
+      expect(useApprovalStore.getState().pending).toHaveLength(1);
+      useApprovalStore
+        .getState()
+        .decidePermission("permission:call-1", "reject");
+      await pending;
+    } finally {
+      stop();
+    }
+  });
+
   it("auto-allow：自动回 allow_once 选项（不弹窗）", async () => {
     const responder = await openAndGetResponder();
     projectPreferences.setApprovalMode("auto-allow");

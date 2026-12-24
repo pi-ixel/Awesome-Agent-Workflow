@@ -180,6 +180,30 @@ test("看完没有落到任何一处的，转成等用户；让会话接着做�
   expect(needs).toEqual([id]);
 });
 
+test("问题没定下来就一直挂着：反问、说别的都不顶掉它，照着办了才放下", async () => {
+  const { sv, waker, id, turn } = await setup();
+  await sv.runTool(
+    "matter_ask",
+    { id, kind: "question", text: "写 npm 还是 pnpm？", reply: "用 npm" },
+    sv.callerIn(id),
+    "r1",
+  );
+  const { waiting } = sv.matter();
+  for (const said of ["pnpm 有什么不好？", "先跑一下 git log"]) {
+    await sv.actions.answered(id, said);
+    await waker.settle({ ...turn(), trigger: { kind: "user", text: said } });
+    expect(sv.matter().waiting).toEqual(waiting);
+  }
+  sv.say("写 pnpm", id);
+  await sv.actions.answered(id, "写 pnpm");
+  await sv.tool("work_say", { matterId: id, text: "用户定了写 pnpm" }, id);
+  sv.reply("s-1", "写好了");
+  await settle();
+  await waker.settle(turn());
+  expect(sv.matter().waiting).toMatchObject({ text: "看过了，接口还差一条" });
+  expect(sv.matter().waiting?.recordId).toBeUndefined();
+});
+
 test("应用重新打开后接着看：说清没返回结果的那一步不算做过", async () => {
   const { asked, waker, id } = await setup();
   waker.wake(id);

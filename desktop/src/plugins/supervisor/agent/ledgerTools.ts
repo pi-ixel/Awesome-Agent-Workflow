@@ -3,6 +3,7 @@ import { sameProject } from "../matters/model.ts";
 import type { Caller } from "./caller.ts";
 import { isQuoteOf, squash } from "./quotes.ts";
 import {
+  decisionContent,
   decisionRules,
   isUsable,
   permissionText,
@@ -28,12 +29,22 @@ const statusLabel = {
 } as const;
 /** 太短的原话（“好”“可以”）说明不了允许了什么。 */
 const minQuote = 4;
-const outcomeText = ({ outcome, decision }: LedgerRecord) =>
+const oneLine = (value: string) => value.replace(/\s*\n\s*/g, " ");
+const outcomeText = ({ outcome, decision, said }: LedgerRecord) =>
   outcome
-    ? outcomeLabels[outcome].replace("你", "用户")
+    ? `${outcomeLabels[outcome].replace("你", "用户")}${said ? `，他说：${oneLine(said)}` : ""}`
     : decision === "ask_user"
       ? "用户还没处理"
       : "没有异议";
+/** 它问的或定的、它的建议、用户的原话，摆在一起才看得出他要什么。 */
+const exchangeText = (item: LedgerRecord): string => {
+  const { text: content, suggestion } = decisionContent(item);
+  return [
+    `- ${item.category || "没写类别"}（${item.environment || "没记下环境"}）${isHanded(item) ? "你问" : "你定的"}：${oneLine(content) || "没有记下"}`,
+    ...(suggestion ? [`  你的建议：${oneLine(suggestion)}`] : []),
+    `  他说：${oneLine(item.said ?? "")}`,
+  ].join("\n");
+};
 const day = (at: number) =>
   new Date(at).toLocaleDateString("zh-CN", {
     month: "2-digit",
@@ -45,6 +56,7 @@ const isHanded = ({ decision, outcome }: LedgerRecord) =>
   decision === "ask_user" ||
   outcome === "accepted" ||
   outcome === "followed" ||
+  outcome === "replied" ||
   outcome === "overridden";
 
 /** 一类事在一段时间里的决定和用户的反应。 */
@@ -56,6 +68,7 @@ interface Tally {
 
 function tallyText({ decided, handed, outcomes }: Tally): string {
   const count = (key: Outcome | "none") => outcomes[key] ?? 0;
+  const replied = count("replied") + count("overridden");
   const parts = (pairs: readonly (readonly [string, number])[]) =>
     pairs
       .filter(([, value]) => value)
@@ -73,13 +86,10 @@ function tallyText({ decided, handed, outcomes }: Tally): string {
       ? `交给用户 ${handed}（${parts([
           ["直接通过", count("accepted")],
           ["照你的建议回", count("followed")],
-          ["另有安排", count("overridden")],
+          ["自己回了话", replied],
           [
             "还没处理",
-            handed -
-              count("accepted") -
-              count("followed") -
-              count("overridden"),
+            handed - count("accepted") - count("followed") - replied,
           ],
         ])}）`
       : "",
@@ -170,7 +180,10 @@ export function createLedgerTools(deps: {
         ? `做过的事（新的在前，${matched.length} 条中的 ${shown.length} 条）：\n${shown
             .map((item) =>
               [
-                `- ${clock(item.at)} ${item.by === "user" ? "用户" : "你"} ${item.title}（${statusLabel[item.status]}）${item.source === "self" ? ` [${item.id}]` : ""}`,
+                `- ${clock(item.at)} ${item.by === "user" ? "用户" : "你"} ${item.source === "tool" ? item.title.replace("你", "用户") : item.title}（${statusLabel[item.status]}）${item.source === "self" ? ` [${item.id}]` : ""}`,
+                ...(item.decision && decisionContent(item).text
+                  ? [`  内容：${oneLine(decisionContent(item).text)}`]
+                  : []),
                 ...(item.category
                   ? [
                       `  类别：${item.category}${item.environment ? `；环境：${item.environment}` : ""}；后来：${outcomeText(item)}`,
@@ -229,6 +242,13 @@ export function createLedgerTools(deps: {
         : "";
     };
     const { allowed, asks } = decisionRules(permissions);
+    const replies = decisions.filter(
+      ({ outcome, said }) => outcome === "replied" && said,
+    );
+    const objections = decisions.filter(
+      ({ outcome, said }) =>
+        (outcome === "withdrawn" || outcome === "corrected") && said,
+    );
     const pending = permissions.filter(
       ({ status, scope }) => status === "pending" && scope,
     );
@@ -250,6 +270,16 @@ export function createLedgerTools(deps: {
             .join("\n")
         : "没有决定。",
       ...(decisions.length ? [`合计：${tallyText(total)}`] : []),
+      ...(replies.length
+        ? [
+            `用户自己回了话的，逐条和你的建议比：意思一样的算照建议回，不一样的看他改了什么：\n${replies.map(exchangeText).join("\n")}`,
+          ]
+        : []),
+      ...(objections.length
+        ? [
+            `你定的被用户撤回或纠正，他接着说了为什么：\n${objections.map(exchangeText).join("\n")}`,
+          ]
+        : []),
       `用户授权你自己定的：${allowed.length ? allowed.map(({ action }) => action).join("；") : "无"}`,
       `用户要你问他的：${asks.length ? asks.map(({ action }) => action).join("；") : "无"}`,
       ...(pending.length

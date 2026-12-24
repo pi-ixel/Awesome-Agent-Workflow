@@ -5,7 +5,10 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { resolveAutoPermission } from "../../../../src/plugins/project/interactions/permissionPolicy.ts";
+import {
+  allowPermissionOnce,
+  resolveAutoPermission,
+} from "../../../../src/plugins/project/interactions/permissionPolicy.ts";
 import type { PermissionOption } from "../../../../src/plugins/acpRuntime/types.ts";
 
 /** chrys 实际下发的两项选项（server.py _request_permission）。 */
@@ -13,6 +16,18 @@ const CHRYS_OPTIONS: readonly PermissionOption[] = [
   { optionId: "allow", name: "Allow once", kind: "allow_once" },
   { optionId: "reject", name: "Reject once", kind: "reject_once" },
 ];
+
+it("只放行一次：没有“仅这次”的选项时交人工弹窗，不拿“一直允许”充数", () => {
+  expect(allowPermissionOnce(CHRYS_OPTIONS)).toEqual({
+    outcome: "selected",
+    optionId: "allow",
+  });
+  expect(
+    allowPermissionOnce([
+      { optionId: "always", name: "Always allow", kind: "allow_always" },
+    ]),
+  ).toBeNull();
+});
 
 describe("resolveAutoPermission", () => {
   it("ask：返回 null，交人工弹窗", () => {

@@ -3,6 +3,7 @@ import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
 import { observeAppearance } from "../../../../shared/ui/observeAppearance.ts";
+import { HelpHint } from "../../../../shared/ui/HelpHint.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
@@ -201,6 +202,8 @@ function ComposerActionHint({
 export interface ChatInputProps {
   readonly compact?: boolean;
   readonly hideDetails?: boolean;
+  /** 每次询问时，这里和平常的会话有什么不同；放在审批模式旁的问号里。 */
+  readonly approvalNote?: string;
   readonly queue?: ReactNode;
   readonly composerDecoration?: (input: RefObject<HTMLTextAreaElement | null>) => ReactNode;
   /** 卡片最上面一行（如工作流节点会话的那一条），排在排队消息上面。 */
@@ -249,6 +252,7 @@ export interface ChatInputProps {
 export function ChatInput({
   compact = false,
   hideDetails = false,
+  approvalNote,
   queue,
   composerDecoration,
   header,
@@ -1985,6 +1989,11 @@ export function ChatInput({
               };
             })}
           />
+          {approvalNote && approvalPolicy === "ask" && (
+            <span className="flex self-center">
+              <HelpHint label={policyLabelOf(approvalPolicy)} description={approvalNote} />
+            </span>
+          )}
           <span aria-hidden={true} className="flex-1" />
           <div className="contents" inert={locked}><InputStatusRight /></div>
           </>}

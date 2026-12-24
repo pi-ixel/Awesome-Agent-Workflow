@@ -119,6 +119,7 @@ import {
   prepareDraftPromotion,
 } from "../composer/draftPromotion.ts";
 import {
+  allowPermissionOnce,
   rejectPermission,
   resolveAutoPermission,
 } from "../interactions/permissionPolicy.ts";
@@ -3192,10 +3193,15 @@ export function createSessionCoordinator({
           if (!acceptsRequests())
             return Promise.resolve({ outcome: "cancelled" as const });
           const mode = plugin?.approvalMode ?? getApprovalMode();
-          const auto = resolveAutoPermission(mode, options, toolCall);
+          const asked = adapter.normalizePermission?.(toolCall) ?? toolCall;
+          const isTrusted = sessionTools.isTrustedCall(workspacePath, asked);
+          const auto =
+            resolveAutoPermission(mode, options, toolCall) ??
+            (isTrusted ? allowPermissionOnce(options) : null);
           if (auto !== null) {
-            logger.info("已按审批默认模式自动应答权限请求", {
+            logger.info("已自动应答权限请求", {
               mode,
+              isTrusted,
               optionId: auto.outcome === "selected" ? auto.optionId : null,
               sessionId,
             });
@@ -3206,7 +3212,7 @@ export function createSessionCoordinator({
           return approval.offerPermission({
             sessionId,
             request,
-            toolCall: adapter.normalizePermission?.(toolCall) ?? toolCall,
+            toolCall: asked,
             options,
           });
         },

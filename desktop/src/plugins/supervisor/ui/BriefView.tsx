@@ -8,7 +8,7 @@ import { CheckIcon, PanelRightCloseIcon } from "../../../shared/ui/icons.tsx";
 import { isProven, statusOf, type Matter } from "../matters/model.ts";
 import { PendingPermissions } from "./LedgerView.tsx";
 import { WaitingCard } from "./MatterView.tsx";
-import { iconClass, MatterMark, SectionTitle } from "./parts.tsx";
+import { iconClass, MarkdownLine, MatterMark, SectionTitle } from "./parts.tsx";
 import { timeText, useAsking, useSupervisor } from "./supervisorHooks.ts";
 
 export function BriefView() {
@@ -149,7 +149,7 @@ function MatterLine({ matter }: { readonly matter: Matter }) {
       </span>
       {latest && (
         <span className="line-clamp-2 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
-          {latest}
+          <MarkdownLine text={latest} />
         </span>
       )}
     </NavigationRow>

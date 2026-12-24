@@ -2,6 +2,7 @@
  * 事项上的动作：人在界面上点的，和 Supervisor 用工具做的，走同一套。
  * 每个动作写明是谁做的、凭什么，记进经过里。
  */
+import { squash } from "../agent/quotes.ts";
 import type { Outcome } from "../ledger/ledger.ts";
 import type { WorkRunner } from "../works/runner.ts";
 import {
@@ -55,8 +56,12 @@ const sameTerms = (a: MatterTerms, b: MatterTerms) =>
 export function createMatterActions(deps: {
   readonly matters: MatterStore;
   readonly runner: Pick<WorkRunner, "pump" | "stop">;
-  /** 决定的后来：用户通过、照建议回了，或另有安排。 */
-  readonly onHandled?: (recordId: string, outcome: Outcome) => void;
+  /** 决定的后来：用户通过、照建议回了，或自己回了话；said 是他的原话。 */
+  readonly onHandled?: (
+    recordId: string,
+    outcome: Outcome,
+    said?: string,
+  ) => void;
   readonly onApproved?: (matter: Matter) => void;
   readonly onEnded?: (matter: Matter) => void;
   readonly onReopened?: (matter: Matter) => void;
@@ -67,9 +72,9 @@ export function createMatterActions(deps: {
     if (!matter) throw new Error("没有这个事项");
     return matter;
   };
-  const handled = (matter: Matter, outcome: Outcome) => {
+  const handled = (matter: Matter, outcome: Outcome, said?: string) => {
     const recordId = matter.waiting?.recordId ?? matter.answeredRecordId;
-    if (recordId) deps.onHandled?.(recordId, outcome);
+    if (recordId) deps.onHandled?.(recordId, outcome, said);
   };
 
   async function approve(id: string, basis: string) {
@@ -173,27 +178,58 @@ export function createMatterActions(deps: {
             }),
             waiting: { ...waiting, at: matters.now() },
             answeredRecordId: undefined,
+            // 只是没看完或到了上限，问题还在。
+            asked:
+              waiting.kind === "question" || waiting.kind === "review"
+                ? undefined
+                : matter.asked,
             isUnseen: true,
           }
         : null,
     );
   }
 
-  /** 用户回应了：不再等他。 */
-  async function answered(id: string, outcome: Outcome = "overridden") {
+  /** 照他说的办了：那个问题定下来了。 */
+  const decided = (id: string) =>
+    matters.note(
+      id,
+      (matter) => (matter.asked ? { ...matter, asked: undefined } : null),
+      { isQuiet: true },
+    );
+
+  /** 他反问了一句、或说了别的，问题还没定下来：接着等他，不用新的话顶掉。 */
+  async function askAgain(id: string): Promise<boolean> {
+    let isAsked = false;
+    await matters.note(id, (matter) => {
+      if (!matter.asked || matter.waiting || !isOpen(matter)) return null;
+      isAsked = true;
+      return { ...matter, waiting: matter.asked, asked: undefined };
+    });
+    return isAsked;
+  }
+
+  /** 用户回应了：不再等他。said 是他的原话，点按钮重试的没有。 */
+  async function answered(id: string, said = "") {
     const matter = matters.get(id);
-    if (!matter?.waiting || matter.waiting.kind === "start") return;
-    // 会话自己在等授权的，要到会话里处理；停下的要明确说接着做。
-    if (matter.waiting.kind === "session" || matter.waiting.kind === "stopped")
+    if (!matter) return;
+    const { waiting } = matter;
+    if (!waiting) {
+      if (matter.asked?.recordId)
+        deps.onHandled?.(matter.asked.recordId, "replied", said);
       return;
-    handled(matter, outcome);
+    }
+    if (waiting.kind === "start") return;
+    // 会话自己在等授权的，要到会话里处理；停下的要明确说接着做。
+    if (waiting.kind === "session" || waiting.kind === "stopped") return;
+    const isSuggested =
+      waiting.reply !== undefined && squash(said) === squash(waiting.reply);
+    handled(matter, isSuggested ? "followed" : "replied", said);
     await matters.note(id, (current) => ({
       ...current,
       waiting: undefined,
       answeredRecordId:
-        current.waiting?.kind === "review"
-          ? current.waiting.recordId
-          : undefined,
+        waiting.kind === "review" ? waiting.recordId : undefined,
+      asked: waiting.recordId ? waiting : current.asked,
       works: current.works.map((work) => ({ ...work, pushes: 0 })),
     }));
   }
@@ -203,12 +239,17 @@ export function createMatterActions(deps: {
     outcome: NonNullable<Matter["outcome"]>,
     result: string,
     by: Actor,
-    recordId?: string,
+    {
+      recordId,
+      said,
+    }: { readonly recordId?: string; readonly said?: string } = {},
   ) {
     const matter = must(id);
     if (!isOpen(matter)) return;
-    if (by === "user")
-      handled(matter, outcome === "completed" ? "accepted" : "overridden");
+    if (by === "user") {
+      if (outcome === "completed") handled(matter, "accepted", said);
+      else handled(matter, "replied", said ?? "不做了");
+    }
     for (const work of matter.works)
       if (work.status === "running" || work.status === "waiting")
         await deps.runner.stop(id, work.id, "supervisor", "事项结束了");
@@ -272,6 +313,8 @@ export function createMatterActions(deps: {
     changeTerms,
     undo,
     wait,
+    decided,
+    askAgain,
     answered,
     finish,
     reopen,

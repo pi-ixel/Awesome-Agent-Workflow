@@ -2,11 +2,12 @@
  * 事项的详情，在对话右边：现在要用户做什么，目标和逐条核对的标准，谁在做，
  * 定过什么，凭的是什么。能改的都能亲手改，改动留着前后，可以撤回。
  */
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useStore } from "zustand";
 import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import {
@@ -33,7 +34,7 @@ import {
   fieldSurfaceClass,
   settingsTextareaClass,
 } from "../../../shared/ui/inputStyles.ts";
-import type { LedgerRecord } from "../ledger/ledger.ts";
+import { decisionContent } from "../ledger/ledger.ts";
 import {
   evidenceLabels,
   howText,
@@ -47,7 +48,7 @@ import {
   type Work,
 } from "../matters/model.ts";
 import { PendingPermissions } from "./LedgerView.tsx";
-import { iconClass, ProjectTag, SectionTitle } from "./parts.tsx";
+import { iconClass, MarkdownLine, ProjectTag, SectionTitle } from "./parts.tsx";
 import {
   timeText,
   useDoing,
@@ -153,10 +154,10 @@ export function MatterView({ matter }: { readonly matter: Matter }) {
   );
 }
 
-const Text = ({ children }: { readonly children: ReactNode }) => (
-  <p className="text-ui-caption leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
-    {children}
-  </p>
+const Text = ({ children }: { readonly children: string }) => (
+  <div className="text-ui-caption text-ink">
+    <MarkdownView text={children} size="compact" />
+  </div>
 );
 
 /** 等用户的事：说清要他定什么，能点一下就办的直接给出来。 */
@@ -670,7 +671,7 @@ function WorkCard({
       )}
       {detail && (
         <p className="mt-1 line-clamp-3 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
-          {detail}
+          <MarkdownLine text={detail} />
         </p>
       )}
       {outbox && (
@@ -721,14 +722,6 @@ function Decisions({ matter }: { readonly matter: Matter }) {
       record.trigger?.matterId === matter.id && record.decision === "continue",
   );
   if (!matter.decisions.length && !own.length) return null;
-  const saidOf = ({ input }: LedgerRecord) => {
-    try {
-      const value = JSON.parse(input ?? "{}") as { readonly text?: unknown };
-      return typeof value.text === "string" ? value.text : "";
-    } catch {
-      return "";
-    }
-  };
   return (
     <section aria-label="定过的">
       <SectionTitle label="定过的" />
@@ -742,7 +735,10 @@ function Decisions({ matter }: { readonly matter: Matter }) {
         {own.map((record) => (
           <li key={record.id} className="group flex items-start gap-2">
             <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <Badge compact>替你定的</Badge> {saidOf(record) || record.title}
+              <Badge compact>替你定的</Badge>{" "}
+              <MarkdownLine
+                text={decisionContent(record).text || record.title}
+              />
               <p className="text-ui-sm text-ink-mute">{record.basis}</p>
             </div>
             {!record.outcome && isOpen(matter) && (
@@ -755,7 +751,7 @@ function Decisions({ matter }: { readonly matter: Matter }) {
                   void run(ledger.markOutcome(record.id, "corrected"));
                   if (threads.get(matter.id))
                     chat.fill(
-                      `你替我定的「${saidOf(record).slice(0, 40)}」不对，应该`,
+                      `你替我定的「${decisionContent(record).text.slice(0, 40)}」不对，应该`,
                     );
                 }}
               >
@@ -828,7 +824,7 @@ function History({ matter }: { readonly matter: Matter }) {
               </span>
               <span className="line-clamp-4 min-w-0 [overflow-wrap:anywhere]">
                 {names[entry.by]}
-                {entry.text}
+                <MarkdownLine text={entry.text} />
               </span>
             </li>
           ))}

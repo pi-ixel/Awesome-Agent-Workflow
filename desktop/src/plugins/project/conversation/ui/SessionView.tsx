@@ -403,6 +403,7 @@ export function SessionView({
   composerPetPose,
   draftPrompts,
   lead,
+  approvalNote,
 }: {
   readonly fileCandidates?: ConversationDocumentView["fileCandidates"];
   readonly ownsFindShortcut?: ConversationDocumentView["ownsFindShortcut"];
@@ -420,6 +421,8 @@ export function SessionView({
   readonly draftPrompts?: readonly DraftPrompt[];
   /** 接在第一条消息前面的内容；有它时空会话不显示问候。 */
   readonly lead?: ReactNode;
+  /** 每次询问时，这里和平常的会话有什么不同。 */
+  readonly approvalNote?: string;
 }) {
   const navigation = useProjectNavigation();
   const page = useProjectPage();
@@ -1491,6 +1494,7 @@ export function SessionView({
                     <ChatInput
                       compact={fullView?.isFloating}
                       hideDetails={fullView?.messagesHidden}
+                      approvalNote={approvalNote}
                       composerDecoration={
                         showComposerPet && isWindowDisplayed
                           ? (inputRef) => (

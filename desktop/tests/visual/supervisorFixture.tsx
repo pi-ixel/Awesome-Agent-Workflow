@@ -275,7 +275,7 @@ const matters: readonly Matter[] = params.has("empty")
         ],
         waiting: {
           kind: "review",
-          text: "补了 6 个用例，覆盖安装、升级和卸载，全部通过。卸载后的残留目录没有覆盖，不影响这次的标准。",
+          text: "补了 6 个用例，`npm test` **全部通过**：\n\n- 安装、升级和卸载都覆盖了\n- 卸载后的残留目录没有覆盖，不影响这次的标准",
           result: "补了 6 个用例，覆盖安装、升级和卸载",
           at,
         },
@@ -540,10 +540,18 @@ const conversationView = createStore(() => ({
   View: ({
     draftPrompts,
     lead,
-  }: Pick<ProjectConversationViewProps, "draftPrompts" | "lead">) => (
+    approvalNote,
+  }: Pick<
+    ProjectConversationViewProps,
+    "draftPrompts" | "lead" | "approvalNote"
+  >) => (
     <ProjectViewContext.Provider value={conversationBinding}>
       <ProjectPreferencesContext.Provider value={preferences}>
-        <SessionView draftPrompts={draftPrompts} lead={lead} />
+        <SessionView
+          draftPrompts={draftPrompts}
+          lead={lead}
+          approvalNote={approvalNote}
+        />
       </ProjectPreferencesContext.Provider>
     </ProjectViewContext.Provider>
   ),
@@ -736,6 +744,72 @@ const ledgerLines = [
     basis: "许可：运行测试",
     output: "142 个全部通过",
     ...trigger("c", "测试现在过不过？"),
+  },
+  {
+    id: "r6",
+    at: at - 26_000,
+    by: "supervisor",
+    source: "tool",
+    title: "交给你决定",
+    status: "done",
+    isAction: true,
+    decision: "ask_user",
+    category: "业务规则",
+    environment: "OpenCode · GPT-5",
+    outcome: "replied",
+    said: "可以叠加，但是一单最多用两张",
+    input: JSON.stringify({
+      text: "**优惠券**能不能和满减叠加？建议不叠加，去年也没有开。",
+      reply: "不叠加",
+    }),
+    ...trigger("d", "满减和优惠券的关系理一下"),
+  },
+  {
+    id: "r7",
+    at: at - 25_000,
+    by: "supervisor",
+    source: "tool",
+    title: "交给你决定",
+    status: "done",
+    isAction: true,
+    decision: "ask_user",
+    category: "界面文案",
+    outcome: "followed",
+    said: "用「满减优惠」",
+    input: JSON.stringify({
+      text: "购物车那一行叫「满减优惠」还是「活动优惠」？",
+      reply: "用「满减优惠」",
+    }),
+    ...trigger("d", "满减和优惠券的关系理一下"),
+  },
+  {
+    id: "r8",
+    at: at - 24_000,
+    by: "supervisor",
+    source: "tool",
+    title: "对执行会话说话",
+    status: "done",
+    isAction: true,
+    decision: "continue",
+    category: "变量命名",
+    basis: "项目里都这么叫",
+    outcome: "corrected",
+    said: "应该叫 discountAmount，和接口一致",
+    input: JSON.stringify({ text: "变量就叫 total", basis: "项目里都这么叫" }),
+    ...trigger("d", "满减和优惠券的关系理一下"),
+  },
+  {
+    id: "r9",
+    at: at - 23_000,
+    by: "supervisor",
+    source: "tool",
+    title: "交给你决定",
+    status: "done",
+    isAction: true,
+    decision: "ask_user",
+    category: "业务规则",
+    input: JSON.stringify({ text: "预售商品要不要参加满减？" }),
+    ...trigger("d", "满减和优惠券的关系理一下"),
   },
 ].map((entry) => JSON.stringify(entry));
 const environments = [
@@ -951,12 +1025,19 @@ const agents = {
     agents: [{ id: "mine", name: "我的 Agent" }],
     discoveredAgents: [],
   })),
-  executableConfiguration: () => undefined,
+  executableConfiguration: (id: string) => ({
+    value: "",
+    probing: false,
+    ...(id === "claude" ? { error: "没有找到" } : { detectedPath: id }),
+    probe: () => Promise.resolve(),
+  }),
   listBuiltins: () => [
     { id: "chrys", displayName: "Chrys" },
     { id: "codex", displayName: "Codex" },
+    { id: "claude", displayName: "Claude Code" },
   ],
   resolve: (id: string) => ({ id, displayName: "Chrys" }),
+  scan: () => Promise.resolve(),
 } as never;
 
 createRoot(document.getElementById("root")!).render(

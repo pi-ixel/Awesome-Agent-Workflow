@@ -196,6 +196,34 @@ it("只给自己目录里的会话；不支持的 Agent 不给；会话关掉就
   expect(test.bound.size).toBe(0);
 });
 
+it("自己的工具不用逐次批准：认各 Agent 的写法，改文件、跑命令和别人的照常问", async () => {
+  const { provider } = (await setup()).toolset;
+  const isTrusted = (call: Record<string, unknown>, path = home) =>
+    provider.isTrustedCall?.(path, call);
+  for (const call of [
+    { title: "aaw-supervisor · matter_check", kind: "other" },
+    { title: "mcp__aaw-supervisor__matter_get" },
+    { title: "aaw-supervisor_work_say", kind: "read" },
+    { title: "记事项", toolName: "mcp__aaw-supervisor__matter_open" },
+  ])
+    expect(isTrusted(call), JSON.stringify(call)).toBe(true);
+  for (const call of [
+    { title: "aaw-supervisor · matter_check", kind: "execute" },
+    { title: "aaw-supervisor · matter_check && rm -rf dist" },
+    { title: "aaw-supervisor · 没有的工具" },
+    { title: "matter_check" },
+    { title: "other · matter_check" },
+    { title: "aaw-supervisor · matter_check", toolName: "Bash" },
+    { title: "npm test", kind: "execute" },
+    {},
+  ])
+    expect(isTrusted(call), JSON.stringify(call)).toBe(false);
+  // 执行会话在用户的项目里，不受影响。
+  expect(isTrusted({ title: "aaw-supervisor · matter_check" }, web)).toBe(
+    false,
+  );
+});
+
 it("它自带的工具做完时记一条，自己的工具不重复记", async () => {
   const test = await setup();
   const target = {

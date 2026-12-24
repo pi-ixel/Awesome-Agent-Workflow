@@ -21,7 +21,7 @@ import { settingsTextareaClass } from "../../../shared/ui/inputStyles.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { sections } from "../agent/content.ts";
 import type { SupervisorSettings } from "../settings/settings.ts";
-import { knownAgents } from "../threads/agents.ts";
+import { detectAgents, knownAgents } from "../threads/agents.ts";
 import { LedgerRules } from "./LedgerView.tsx";
 import { ProjectTag } from "./parts.tsx";
 import { QuickActionsManager } from "./QuickActionsManager.tsx";
@@ -154,6 +154,7 @@ function AgentCard({ state, change }: CardProps) {
     readonly { readonly value: string; readonly label: string }[]
   >([]);
   const workspacePath = home();
+  useEffect(() => detectAgents(agents), [agents]);
   useEffect(() => {
     let isCurrent = true;
     if (workspacePath)
@@ -168,7 +169,9 @@ function AgentCard({ state, change }: CardProps) {
     };
   }, [project, workspacePath, agentId]);
   const options = knownAgents(agents)
-    .filter(({ id, isMissing }) => !isMissing || id === agentId)
+    .filter(
+      ({ id, isInstalled }) => isInstalled || id === agentId || id === active,
+    )
     .map(({ id, name }) => ({ value: id, label: name }));
   const current = agents.resolve(agentId);
   return (

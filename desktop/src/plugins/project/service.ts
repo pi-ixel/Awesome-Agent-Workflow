@@ -124,6 +124,8 @@ export interface ProjectConversationViewProps {
   }[];
   /** 接在第一条消息前面的内容，如同一个对话的上一段；有它时空会话不显示问候。 */
   readonly lead?: ReactNode;
+  /** 每次询问时，这里和平常的会话有什么不同；放在审批模式旁的问号里。 */
+  readonly approvalNote?: string;
 }
 
 /** 项目界面提供给其他插件的视图（由 project-workbench 提供）。 */

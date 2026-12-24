@@ -68,6 +68,7 @@ export interface SupervisorUi {
     AgentsService,
     | "configuration"
     | "executableConfiguration"
+    | "scan"
     | "listBuiltins"
     | "resolve"
     | "selectedId"

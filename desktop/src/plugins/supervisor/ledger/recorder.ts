@@ -303,7 +303,11 @@ export function createRecorder(deps: {
         status,
         output: clip(output, 600),
         ...(isHanded()
-          ? { decision: "ask_user" as const, category: "做完验收" }
+          ? {
+              title: "请你验收",
+              decision: "ask_user" as const,
+              category: "做完验收",
+            }
           : {}),
         // 中途失败时，前面的改动可能已经生效。
         changes: [

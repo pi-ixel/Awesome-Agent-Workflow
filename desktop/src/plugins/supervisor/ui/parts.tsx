@@ -1,13 +1,18 @@
 /** 界面各处共用的小块。 */
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { Spinner, StatusDot } from "../../../shared/ui/controls.tsx";
 import { FolderGlyph } from "../../../shared/ui/icons.tsx";
+import { markdownPlainText } from "../../../shared/ui/markdown/plainText.ts";
 import { statusOf, statusText, type Matter } from "../matters/model.ts";
 import { useAsking, useIsThinking, useProjects } from "./supervisorHooks.ts";
 
 export const iconClass =
   "rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink";
+
+/** Agent 写的内容在一两行的预览里去掉标记，点开再按格式显示。 */
+export const MarkdownLine = ({ text }: { readonly text: string }) =>
+  useMemo(() => markdownPlainText(text), [text]);
 
 export function ProjectTag({ path }: { readonly path: string }) {
   const projects = useProjects();

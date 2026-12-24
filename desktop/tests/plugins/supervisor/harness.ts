@@ -413,7 +413,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   const fake = options.fake ?? fakeProject();
   const project = fake.service;
   const events: { readonly matterId: string; readonly event: WorkEvent }[] = [];
-  const handled: (readonly [string, string])[] = [];
+  const handled: (readonly string[])[] = [];
   const searches: SessionSearchRequest[] = [];
   const reads: SessionReadRequest[] = [];
   const ensured: (readonly [string, string, string])[] = [];
@@ -487,7 +487,8 @@ export async function createHarness(options: HarnessOptions = {}) {
   const actions = createMatterActions({
     matters,
     runner,
-    onHandled: (recordId, outcome) => handled.push([recordId, outcome]),
+    onHandled: (recordId, outcome, said) =>
+      handled.push([recordId, outcome, ...(said ? [said] : [])]),
   });
   const consultant = createConsultant({
     project,

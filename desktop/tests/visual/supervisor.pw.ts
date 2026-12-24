@@ -287,6 +287,16 @@ test("记录：每次为什么开始、做了什么；导出默认不带会话�
   await records.getByText("修改任务「修登录页报错」").click();
   await expect(records.getByText("2026-12-14")).toBeVisible();
   await expect(records.getByText("查找会话")).toHaveCount(0);
+  // 交给他定的：不点开就看得到问了什么、他怎么说的。
+  const asked = records.locator("details", { hasText: "一单最多用两张" });
+  await expect(asked.locator("summary")).toHaveText(
+    "交给你决定优惠券能不能和满减叠加？建议不叠加，去年也没有开。你说：可以叠加，但是一单最多用两张",
+  );
+  await expect(records.getByText("还没回")).toHaveCount(1);
+  await shoot(page, "records-ledger-closed");
+  await asked.locator("summary").click();
+  await expect(asked.getByText("它的建议")).toBeVisible();
+  await expect(asked.getByText("不叠加", { exact: true })).toBeVisible();
   await shoot(page, "records-ledger");
   await records.getByRole("button", { name: "全部", exact: true }).click();
   await expect(records.getByText("查找会话")).toBeVisible();
@@ -297,6 +307,15 @@ test("设置：放手程度、准则和范围都在一处改", async ({ page }) 
   await page.goto(url("page=settings"));
   const settings = page.getByRole("region", { name: "Supervisor 设置" });
   await shoot(page, "settings-all");
+  await settings
+    .getByRole("combobox", { name: "Supervisor 用的 Agent" })
+    .click();
+  await expect(page.getByRole("option")).toHaveText([
+    "Chrys",
+    "Codex",
+    "我的 Agent",
+  ]);
+  await page.keyboard.press("Escape");
   const stance = settings.getByRole("group", {
     name: "Chrys · GLM-4.6 替你定多少",
   });
@@ -340,4 +359,33 @@ test("设置：放手程度、准则和范围都在一处改", async ({ page }) 
   await mine.fill("改接口前先问我\n测试都跑全量");
   await settings.getByRole("button", { name: "保存" }).click();
   await expect(settings.getByRole("button", { name: "保存" })).toHaveCount(0);
+});
+
+test("卡片按格式显示 Agent 写的内容，预览里不露出标记", async ({ page }) => {
+  await page.goto(url("thread=m-review"));
+  const card = page.getByRole("region", { name: "等你验收" });
+  await expect(card.getByRole("listitem")).toHaveText([
+    "安装、升级和卸载都覆盖了",
+    "卸载后的残留目录没有覆盖，不影响这次的标准",
+  ]);
+  await expect(card).not.toContainText("**");
+  await shoot(page, "card-markdown");
+  await page.goto(url("pending"));
+  await expect(page.getByText("全部通过").first()).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("**");
+  await shoot(page, "brief-markdown");
+});
+
+test("每次询问旁边的问号说明 Supervisor 哪里不一样，自动放行时不显示", async ({
+  page,
+}) => {
+  await page.goto(url(""));
+  const help = page.getByRole("button", { name: "每次询问说明" });
+  await help.hover();
+  await expect(page.getByRole("tooltip")).toContainText("不会逐次问你");
+  await shoot(page, "approval-note");
+  await page.mouse.move(0, 0);
+  await page.getByRole("button", { name: /审批默认模式/ }).click();
+  await page.getByRole("menuitemradio", { name: /自动放行/ }).click();
+  await expect(help).toHaveCount(0);
 });
