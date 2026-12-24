@@ -340,6 +340,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       [
         "browser",
         "remoteProject",
+        "supervisor",
         "taskBoard",
         "visual",
         "workflow",

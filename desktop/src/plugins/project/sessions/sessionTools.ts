@@ -44,6 +44,11 @@ export type SessionToolProvider = ((
   context: SessionToolContext,
 ) => readonly McpServer[] | Promise<readonly McpServer[]>) & {
   readonly connectionForProject?: (path: string) => string | undefined;
+  /** 这次调用的是不是它给的工具，且用户已经同意不用逐次批准；拿不准时答否。 */
+  readonly isTrustedCall?: (
+    workspacePath: string,
+    toolCall: Readonly<Record<string, unknown>>,
+  ) => boolean;
 };
 
 export interface SessionToolsResolution {
@@ -82,6 +87,14 @@ export function createSessionTools(logger: Logger) {
         const connection = provider.connectionForProject?.(path);
         if (connection) return connection;
       }
+    },
+    isTrustedCall(
+      workspacePath: string,
+      toolCall: Readonly<Record<string, unknown>>,
+    ) {
+      return [...providers].some((provider) =>
+        provider.isTrustedCall?.(workspacePath, toolCall),
+      );
     },
     /** 登记一个提供方；返回的函数撤销登记。 */
     register(provider: SessionToolProvider): () => void {

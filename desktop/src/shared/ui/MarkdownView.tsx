@@ -1240,6 +1240,7 @@ function MarkdownViewBase({
   onToggleTask,
   streaming = false,
   canUseCodeRenderers = false,
+  size = "base",
 }: {
   readonly text: string;
   readonly fileRoot?: string;
@@ -1260,6 +1261,8 @@ function MarkdownViewBase({
    * 文件预览打开；更新说明、工作流提示词等保持普通代码块。
    */
   readonly canUseCodeRenderers?: boolean;
+  /** compact 用在卡片里：小一号字，标题不放大，段落贴紧。 */
+  readonly size?: "base" | "compact";
 }) {
   const checks = useMemo(() => createReplyChecks(replyFiles), [replyFiles]);
   useEffect(() => () => checks?.dispose(), [checks]);
@@ -1327,7 +1330,7 @@ function MarkdownViewBase({
   );
   return (
     // break-words:超长不可断 token(Windows 路径 / URL)按字符折行,不撑出横向滚动
-    <div className="markdown-reading break-words" data-markdown-theme={theme}>
+    <div className="markdown-reading break-words" data-markdown-theme={theme} data-size={size}>
       <MarkdownRenderBoundary fallbackText={normalized} resetKey={normalized}>
         <MarkdownCodeRenderers.Provider value={canUseCodeRenderers ? registeredRenderers : noCodeRenderers}>
           <ReplyFilesContext.Provider value={checks}>

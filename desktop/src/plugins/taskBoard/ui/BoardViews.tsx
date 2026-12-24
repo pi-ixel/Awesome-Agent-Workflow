@@ -74,8 +74,8 @@ import { DueBadge } from "./DueBadge.tsx";
 import { TimelineView } from "./TimelineView.tsx";
 import { LinkStatusMark } from "./LinkStatusMark.tsx";
 import { TaskDetail } from "./TaskDetail.tsx";
-import { TaskFollowUpMark } from "./TaskFollowUpMark.tsx";
-import type { TaskFollowUp, TaskSupervisorActions } from "../types.ts";
+import { TaskMatterMark } from "./TaskMatterMark.tsx";
+import type { TaskMatter, TaskSupervisorActions } from "../types.ts";
 
 type OpenSession = (
   link: Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId">,
@@ -236,7 +236,7 @@ export function BoardWorkspace({
     calendarMode,
     timelineScale,
     highlightedIds,
-    followUps,
+    matters,
     hasSupervisor,
   } = useStore(board.store);
   // Supervisor 没打开时，它的入口和「交给 Supervisor」都不显示。
@@ -366,7 +366,7 @@ export function BoardWorkspace({
                   projects={projects}
                   sending={sending}
                   highlightedIds={highlightedIds}
-                  followUps={followUps}
+                  matters={matters}
                   supervisor={supervisor}
                   dispatch={dispatch}
                   dragging={dragging}
@@ -415,7 +415,7 @@ function BoardColumn({
   projects,
   sending,
   highlightedIds,
-  followUps,
+  matters,
   supervisor,
   dispatch,
   dragging,
@@ -440,7 +440,7 @@ function BoardColumn({
   readonly projects: ReturnType<typeof useProjects>;
   readonly sending: readonly string[];
   readonly highlightedIds: readonly string[];
-  readonly followUps: Readonly<Record<string, TaskFollowUp>>;
+  readonly matters: Readonly<Record<string, TaskMatter>>;
   readonly supervisor: TaskSupervisorActions | undefined;
   readonly dispatch: Dispatch;
   readonly dragging: string | null;
@@ -597,7 +597,7 @@ function BoardColumn({
                 showProject={showProject}
                 isSending={sending.includes(task.id)}
                 isHighlighted={highlightedIds.includes(task.id)}
-                followUp={followUps[task.id]}
+                matter={matters[task.id]}
                 supervisor={supervisor}
                 dispatch={dispatch}
                 isDragging={dragging === task.id}
@@ -643,7 +643,7 @@ function TaskCard({
   showProject,
   isSending,
   isHighlighted,
-  followUp,
+  matter,
   supervisor,
   dispatch,
   isDragging,
@@ -659,7 +659,7 @@ function TaskCard({
   readonly showProject: boolean;
   readonly isSending: boolean;
   readonly isHighlighted: boolean;
-  readonly followUp: TaskFollowUp | undefined;
+  readonly matter: TaskMatter | undefined;
   readonly supervisor: TaskSupervisorActions | undefined;
   readonly dispatch: Dispatch;
   readonly isDragging: boolean;
@@ -680,7 +680,7 @@ function TaskCard({
   const startDispatch = () =>
     sendToAgent(task, sendButton.current ?? card.current);
   const handOver = () => {
-    if (followUp?.isOpen) supervisor?.openFollowUp(followUp.id);
+    if (matter?.isOpen) supervisor?.openMatter(matter.id);
     else if (supervisor) onError(supervisor.handOver(task.id));
   };
   const moveTo = (column: TaskColumn) => onError(board.move(task.id, column));
@@ -690,7 +690,7 @@ function TaskCard({
       ? [
           {
             id: "hand-over",
-            label: followUp?.isOpen ? "打开跟进项" : "交给 Supervisor",
+            label: matter?.isOpen ? "打开事项" : "交给 Supervisor",
             icon: <BotIcon className="ui-icon-16" />,
             onSelect: handOver,
           },
@@ -784,7 +784,7 @@ function TaskCard({
           <div
             className={`absolute top-1.5 right-1.5 flex items-center rounded-control bg-surface ${confirming ? "" : "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"}`}
           >
-            {!confirming && supervisor && !isDone && !followUp?.isOpen && (
+            {!confirming && supervisor && !isDone && !matter?.isOpen && (
               <IconButton
                 iconSize="compact"
                 type="button"
@@ -833,7 +833,7 @@ function TaskCard({
         {(showProject && task.project) ||
         task.dueDate ||
         session ||
-        followUp ||
+        matter ||
         isSending ? (
           <div className="mt-1.5 flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <DueBadge task={task} today={today} />
@@ -851,11 +851,11 @@ function TaskCard({
                 </span>
               </span>
             )}
-            {followUp && supervisor && (
+            {matter && supervisor && (
               <span className="-ml-2">
-                <TaskFollowUpMark
-                  followUp={followUp}
-                  onOpen={supervisor.openFollowUp}
+                <TaskMatterMark
+                  matter={matter}
+                  onOpen={supervisor.openMatter}
                 />
               </span>
             )}

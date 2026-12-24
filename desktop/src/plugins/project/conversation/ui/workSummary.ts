@@ -13,6 +13,7 @@ import {
   WrenchIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { subagentTool } from "../subagentPresentation.ts";
+import { toolNameOf } from "./workflowToolLabel.ts";
 
 /** 组标题和明细使用同一套工具图标，未知类型沿用扳手。 */
 export const workIcons = {
@@ -35,26 +36,28 @@ export function toolIconKey(item: ToolCallItem): keyof typeof workIcons {
     )
   )
     return "task";
-  let name = item.toolName ?? "";
+  let name = toolNameOf(item);
   if (/^WebSearch$/i.test(name)) return "fetch";
   if (name === "mcp__plugin_aaw_session__call") {
     const args = asRecord(item.rawInput);
     if (
       typeof args?.tool === "string" &&
       (args.server === "aaw-task-board" ||
+        args.server === "aaw-supervisor" ||
         args.server === "aaw-workflow-result")
     )
       name = "mcp__" + args.server + "__" + args.tool;
   }
   if (
-    /^(?:mcp__aaw-task-board__)?board_(?:list_tasks|get_task|list_projects|create_task|update_task|move_task|dispatch_task)$/.test(
+    /^(?:mcp__aaw-(?:task-board|supervisor)__)?board_(?:list_tasks|get_task|list_projects|create_task|update_task|move_task|dispatch_task)$/.test(
       name,
     )
   )
     return "task";
-  if (/^(?:mcp__aaw-task-board__)?session_find$/.test(name)) return "search";
+  if (/^(?:mcp__aaw-(?:task-board|supervisor)__)?session_find$/.test(name))
+    return "search";
   if (
-    /^(?:(?:mcp__aaw-task-board__)?session_read|(?:mcp__aaw-workflow-result__)?read_workflow_knowledge)$/.test(
+    /^(?:(?:mcp__aaw-(?:task-board|supervisor)__)?session_read|(?:mcp__aaw-workflow-result__)?read_workflow_knowledge)$/.test(
       name,
     )
   )

@@ -3,10 +3,9 @@
  * 改文件或运行命令时也记一条。只依赖各 Agent 共用的协议，不区分是哪一个。
  */
 import type { SessionEvent } from "../../agentRuntime/events.ts";
-import type { ProjectService } from "../../project/service.ts";
 import type { TaskBoardService } from "../../taskBoard/service.ts";
-import type { ConversationTarget } from "../../taskBoard/types.ts";
-import { planText, type FollowUp } from "../followUps/state.ts";
+import type { Caller } from "../agent/caller.ts";
+import { howText, type Matter } from "../matters/model.ts";
 import type {
   Ledger,
   LedgerChange,
@@ -14,38 +13,56 @@ import type {
   LedgerTrigger,
 } from "./ledger.ts";
 
-const toolTitles: Readonly<Record<string, string>> = {
+export const toolTitles: Readonly<Record<string, string>> = {
   board_list_tasks: "查看任务看板",
   board_get_task: "查看任务",
   board_list_projects: "查看项目",
   board_create_task: "新建任务",
   board_update_task: "修改任务",
   board_move_task: "移动任务",
-  board_dispatch_task: "把任务整理成跟进项",
   session_find: "查找会话",
   session_read: "读会话内容",
   session_ask: "向会话的副本提问",
   session_ask_result: "取提问的回答",
   workflow_list: "查看工作流",
-  follow_up_list: "查看跟进项",
-  follow_up_get: "查看跟进项详情",
-  follow_up_propose: "提出跟进项",
-  follow_up_update: "修改跟进项",
-  follow_up_decide: "决定跟进项下一步",
+  guide_read: "读做事方法",
+  matter_list: "查看事项",
+  matter_get: "查看事项记录",
+  matter_open: "记下一件事",
+  matter_update: "修改事项",
+  matter_start: "开始事项",
+  matter_check: "核对完成标准",
+  matter_ask: "交给你决定",
+  matter_end: "结束事项",
+  work_add: "再安排执行会话",
+  work_evidence: "查执行会话的证据",
+  work_say: "对执行会话说话",
+  work_done: "结束一项执行",
+  work_stop: "停下执行会话",
   schedule_list: "查看定时任务",
   schedule_save: "设定时任务",
+  ledger_list: "查账本",
+  ledger_review: "统计决定",
+  ledger_request_permission: "申请许可",
+  ledger_record: "登记动手做的事",
 };
 const changingTools: ReadonlySet<string> = new Set([
   "board_create_task",
   "board_update_task",
   "board_move_task",
-  "board_dispatch_task",
-  "follow_up_propose",
-  "follow_up_update",
-  "follow_up_decide",
+  "matter_open",
+  "matter_update",
+  "matter_start",
+  "matter_check",
+  "matter_ask",
+  "matter_end",
+  "work_add",
+  "work_say",
+  "work_done",
+  "work_stop",
   "schedule_save",
 ]);
-/** 没人在场时不做的：改看板和定时任务，把建议写进结果就行。 */
+/** 到点自动开始、没人在场时不做的：把建议写进结果就行。 */
 const attendedTools: ReadonlySet<string> = new Set([
   "board_create_task",
   "board_update_task",
@@ -59,15 +76,21 @@ const seenKinds: Readonly<Record<string, string>> = {
   move: "移动文件",
   execute: "运行命令",
 };
-const decisionTitles: Readonly<Record<string, string>> = {
-  continue: "让会话接着做",
-  complete: "结束跟进项",
-  ask_user: "交给你决定",
-  wait: "继续等会话",
-};
-const titleOf = (name: string, args: Readonly<Record<string, unknown>>) =>
-  (name === "follow_up_decide" && decisionTitles[String(args.decision)]) ||
-  (toolTitles[name] ?? name);
+/** 替用户做了决定的几种工具；复盘按它们统计。 */
+const decisionOf = (
+  name: string,
+  args: Readonly<Record<string, unknown>>,
+): LedgerRecord["decision"] =>
+  name === "matter_ask"
+    ? "ask_user"
+    : // 用户说了通过、转达他说过的话，都不算替他定。
+      args.userSaid
+      ? undefined
+      : name === "matter_end" && args.outcome === "completed"
+        ? "complete"
+        : name === "work_say" && args.basis
+          ? "continue"
+          : undefined;
 const columns = { todo: "待办", doing: "进行中", done: "已完成" } as const;
 
 const clip = (text: string, limit: number) =>
@@ -75,11 +98,11 @@ const clip = (text: string, limit: number) =>
 const reasonOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
 
-/** 应用给 Supervisor 的工具已经在执行时记过；各 Agent 会给名称加不同的前缀。 */
-const isOwnTool = (name: string | undefined) =>
-  name !== undefined &&
-  (/aaw[-_]task[-_]board/.test(name) ||
-    /^(board|session|follow_up|workflow|ledger|schedule)_[a-z_]+$/.test(name));
+/** 应用给 Supervisor 的工具已经在执行时记过；各 Agent 会加前缀，或把下划线换成空格。 */
+export const isOwnTool = (name: string | null | undefined) =>
+  name != null &&
+  (/aaw[-_]supervisor/.test(name) ||
+    Object.hasOwn(toolTitles, name.replaceAll(" ", "_")));
 
 type Snapshot = ReadonlyMap<
   string,
@@ -95,11 +118,12 @@ interface Seen {
 
 export function createRecorder(deps: {
   readonly ledger: Ledger;
-  readonly sessions: Pick<ProjectService["sessions"], "readLiveSession">;
+  /** 用户在这段对话里说过的话，旧的在前。 */
+  readonly userMessages: (caller: Caller) => readonly string[];
   readonly tasks: () => ReturnType<
     TaskBoardService["store"]["getState"]
   >["tasks"];
-  readonly followUps: () => readonly FollowUp[];
+  readonly matters: () => readonly Matter[];
   readonly schedules: () => ReadonlyMap<
     string,
     {
@@ -108,44 +132,37 @@ export function createRecorder(deps: {
     }
   >;
   readonly agentId: () => string;
-  /** 正在看的跟进项在哪个执行环境里做，记替人做的决定时写上。 */
-  readonly environmentOf?: (followUpId: string) => string | undefined;
+  /** 事项在哪个执行环境里做，记替用户做的决定时写上。 */
+  readonly environmentOf?: (matterId: string) => string | undefined;
 }) {
   const { ledger } = deps;
 
-  /** 人在这段对话里说过的话；到点自动发出的第一句不算。 */
-  const userMessages = (target: ConversationTarget): readonly string[] =>
-    (deps.sessions.readLiveSession?.(target)?.items ?? [])
-      .flatMap((item) =>
-        item.kind === "user" ? [item.display?.visible || item.text] : [],
-      )
-      .slice(target.origin ? 1 : 0);
+  const { userMessages } = deps;
+  const isUnattended = (caller: Caller) => caller.isUnattended;
 
-  /** 到点自动开始、还没有人来说过话。 */
-  const isUnattended = (target: ConversationTarget) =>
-    target.origin !== undefined && !userMessages(target).length;
-
-  function triggerOf(target: ConversationTarget): LedgerTrigger | undefined {
-    const messages = userMessages(target);
-    const text = messages.at(-1);
-    if (target.origin && text === undefined)
+  function triggerOf(caller: Caller): LedgerTrigger | undefined {
+    const { turn, target, matterId } = caller;
+    const messages = userMessages(caller);
+    const own = {
+      agentId: deps.agentId(),
+      sessionId: target.sessionId,
+      ...(matterId ? { matterId } : {}),
+    };
+    if (turn && turn.kind !== "user")
       return {
-        id: `run:${target.origin.id}`,
-        text: target.origin.title,
-        ...(target.origin.followUpId
-          ? { followUpId: target.origin.followUpId }
-          : { isScheduled: true as const }),
-        agentId: deps.agentId(),
-        ...(target.sessionId ? { sessionId: target.sessionId } : {}),
+        id: `run:${turn.id ?? `${target.sessionId}#${messages.length}:${turn.text}`}`,
+        text: clip(turn.text, 400),
+        ...(turn.kind === "schedule" ? { isScheduled: true as const } : {}),
+        ...own,
       };
-    return text === undefined
-      ? undefined
-      : {
+    const text = messages.at(-1) ?? turn?.text;
+    return text
+      ? {
           id: `${target.sessionId}#${messages.length}`,
           text: clip(text, 400),
-          agentId: deps.agentId(),
-          ...(target.sessionId ? { sessionId: target.sessionId } : {}),
-        };
+          ...own,
+        }
+      : undefined;
   }
 
   const tasks = (): Snapshot =>
@@ -165,19 +182,20 @@ export function createRecorder(deps: {
         },
       ]),
     );
-  const followUps = (): Snapshot =>
+  const matters = (): Snapshot =>
     new Map(
-      deps.followUps().map((item) => [
-        item.id,
+      deps.matters().map((matter) => [
+        matter.id,
         {
-          title: item.title,
+          title: matter.title,
           fields: {
-            名称: item.title,
-            目标: item.goal,
-            完成标准: item.criteria,
-            项目: item.project ?? "",
-            安排: planText(item),
-            理由: item.reason,
+            名称: matter.title,
+            目标: matter.goal,
+            完成标准: matter.criteria.map(({ text }) => text).join("\n"),
+            已定: matter.decisions.map(({ text }) => text).join("\n"),
+            安排: matter.works
+              .map((work) => `${work.title}（${howText(work)}）`)
+              .join("\n"),
           },
         },
       ]),
@@ -220,43 +238,37 @@ export function createRecorder(deps: {
       readonly name: string;
       readonly args: Readonly<Record<string, unknown>>;
     },
-    target: ConversationTarget,
+    caller: Caller,
     run: (started?: LedgerRecord) => Promise<string>,
   ): Promise<string> {
-    function decisionOf(
-      args: Readonly<Record<string, unknown>>,
-      target: ConversationTarget,
-    ): Pick<LedgerRecord, "basis" | "category" | "environment" | "decision"> {
-      const said = (value: unknown) =>
-        typeof value === "string" && value.trim()
-          ? clip(value.trim(), 400)
-          : undefined;
-      const basis = said(args.basis);
-      const category = said(args.category);
-      const followUpId = triggerOf(target)?.followUpId;
-      const environment = followUpId && deps.environmentOf?.(followUpId);
-      const decision = (["continue", "complete", "ask_user"] as const).find(
-        (value) => value === args.decision,
-      );
-      return {
-        ...(decision ? { decision } : {}),
-        ...(basis ? { basis } : {}),
-        ...(category && args.decision !== "wait" ? { category } : {}),
-        ...(environment ? { environment } : {}),
-      };
-    }
     const { name, args } = call;
-    if (attendedTools.has(name) && isUnattended(target))
+    if (attendedTools.has(name) && isUnattended(caller))
       throw new Error(
         "用户现在不在，自动运行时不改看板和定时任务。把建议写进结果，等用户决定",
       );
+    const said = (value: unknown) =>
+      typeof value === "string" && value.trim()
+        ? clip(value.trim(), 400)
+        : undefined;
+    const decision = decisionOf(name, args);
+    const matterId =
+      (typeof args.matterId === "string" && args.matterId) ||
+      (typeof args.id === "string" && name.startsWith("matter_") && args.id) ||
+      caller.matterId;
+    const environment =
+      decision && matterId ? deps.environmentOf?.(matterId) : undefined;
+    const basis = said(args.basis) ?? said(args.userSaid);
+    const category = said(args.category);
     const entry = {
       by: "supervisor" as const,
       source: "tool" as const,
-      title: titleOf(name, args),
-      trigger: triggerOf(target),
+      title: toolTitles[name] ?? name,
+      trigger: triggerOf(caller),
       input: clip(JSON.stringify(args), 2000),
-      ...(name === "follow_up_decide" ? decisionOf(args, target) : {}),
+      ...(decision ? { decision } : {}),
+      ...(basis ? { basis } : {}),
+      ...(decision && category ? { category } : {}),
+      ...(environment ? { environment } : {}),
     };
     if (!changingTools.has(name)) {
       const keep = (status: "done" | "failed", output: string) =>
@@ -279,17 +291,28 @@ export function createRecorder(deps: {
       });
     const before = {
       tasks: tasks(),
-      followUps: followUps(),
+      matters: matters(),
       schedules: deps.schedules(),
     };
+    // 核对完要由用户验收的，是交给他，不是自己定的。
+    const isHanded = () =>
+      decision === "complete" &&
+      deps.matters().some(({ waiting }) => waiting?.recordId === started.id);
     const finish = (status: "done" | "failed", output: string) =>
       ledger.finish(started, {
         status,
         output: clip(output, 600),
+        ...(isHanded()
+          ? {
+              title: "请你验收",
+              decision: "ask_user" as const,
+              category: "做完验收",
+            }
+          : {}),
         // 中途失败时，前面的改动可能已经生效。
         changes: [
           ...compare("task", before.tasks, tasks(), args.taskId),
-          ...compare("followUp", before.followUps, followUps(), args.id),
+          ...compare("matter", before.matters, matters(), matterId),
           ...compare("schedule", before.schedules, deps.schedules(), args.id),
         ],
       });
@@ -307,7 +330,7 @@ export function createRecorder(deps: {
   const watching = new Map<string, Seen>();
 
   /** Agent 自带工具的改动和命令：程序看到什么就记什么。 */
-  function observe(event: SessionEvent, target: ConversationTarget) {
+  function observe(event: SessionEvent, caller: Caller) {
     if (event.type !== "tool_call" && event.type !== "tool_call_update") return;
     const key = `${event.sessionId}#${event.toolCallId}`;
     const input =
@@ -351,7 +374,7 @@ export function createRecorder(deps: {
             by: "supervisor",
             source: "seen",
             isAction: true,
-            trigger: triggerOf(target),
+            trigger: triggerOf(caller),
             ...detail,
           })
           .catch(() => undefined)

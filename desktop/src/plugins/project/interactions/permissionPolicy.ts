@@ -34,6 +34,14 @@ export function rejectPermission(
     : { outcome: "cancelled" };
 }
 
+/** 只放行这一次；Agent 没给这个选项时返回 null，交人工弹窗。 */
+export function allowPermissionOnce(
+  options: readonly PermissionOption[],
+): RequestPermissionOutcome | null {
+  const option = options.find(({ kind }) => kind === "allow_once");
+  return option ? { outcome: "selected", optionId: option.optionId } : null;
+}
+
 /** 各模式自动应答时依次尝试的选项 kind 白名单。 */
 const AUTO_KINDS: Readonly<
   Record<Exclude<ApprovalMode, "ask">, readonly PermissionOptionKind[]>

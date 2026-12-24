@@ -585,21 +585,38 @@ export interface VisualGuideHost {
   endpoint(): Promise<VisualGuideEndpoint>;
 }
 
-/** 任务看板 MCP 的一次工具调用（task_board_tools.rs 转来，由任务看板执行）。 */
-export interface TaskBoardToolCall {
+/** 一个 MCP 工具的定义，和 tools/list 返回的一样。 */
+export interface AgentToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+  /** MCP 约定的提示，如 readOnlyHint：有的 Agent 据此决定要不要问人。 */
+  readonly annotations?: Readonly<Record<string, unknown>>;
+}
+
+/** 给一个会话的一组工具；定义由提供它的插件写，本机端点原样转给 Agent。 */
+export interface AgentToolSet {
+  /** MCP 服务名。 */
+  readonly name: string;
+  readonly instructions: string;
+  readonly tools: readonly AgentToolDefinition[];
+}
+
+/** 会话里的一次工具调用（agent_tools.rs 转来，由提供工具的插件执行）。 */
+export interface AgentToolCall {
   readonly callId: string;
-  /** 发起调用的会话令牌（bind 时领取）。 */
+  /** 发起调用的会话令牌（bind 时领取）；不认识的令牌属于别的插件，不要回复。 */
   readonly token: string;
   readonly name: string;
   readonly arguments: Readonly<Record<string, unknown>>;
 }
 
-export type TaskBoardToolScope = "session" | "board";
-
 export interface SessionRecordTurn {
   readonly turn: number;
   readonly createdAt?: string;
   readonly user: string;
+  /** 开始这一轮的是程序的提示，不是用户说的。 */
+  readonly isNotice?: boolean;
   readonly assistant: string;
   readonly editedFiles?: readonly string[];
   readonly failedTools: number;
@@ -642,8 +659,12 @@ export interface SessionReading {
 export interface SessionSearchRequest extends SessionTimeRange {
   /** 空格分开的关键词；留空时按最近活动列出。 */
   readonly query?: string;
+  /** 同一件事的其他说法：每种单独找，结果合在一起。 */
+  readonly queries?: readonly string[];
   /** 归一后的项目路径；不给时找全部。 */
   readonly projects?: readonly string[];
+  /** 归一后的项目路径：这些项目的会话不看。 */
+  readonly excludedProjects?: readonly string[];
   readonly sessionIds?: readonly string[];
   readonly excluded?: readonly string[];
   readonly offset?: number;
@@ -674,6 +695,8 @@ export interface SessionSearchHit {
   readonly sourceName?: string;
   readonly snippet: string | null;
   readonly turn: number | null;
+  /** 对上了哪些词。 */
+  readonly matched?: readonly string[];
   /** 给了时间段时只算那段时间的。 */
   readonly editedFiles: readonly string[];
   /** 给了时间段时，那段时间里做了什么；turns 为 0 时只知道更新过。 */
@@ -685,25 +708,104 @@ export interface SessionSearchHit {
   };
 }
 
-/** 任务看板 MCP（task_board_tools.rs）：本机端点只做传输，工具在前端执行。 */
-export interface TaskBoardToolsHost {
-  /** 为一个会话领取令牌（首次调用时启动端点）；默认 session，Supervisor 的对话用 board，它派发的会话另领 followUp。 */
-  bind(scope?: TaskBoardToolScope): Promise<VisualGuideEndpoint>;
+/** 会话里的一次命令或改动，取自本机记录（session_evidence.rs）。 */
+export interface SessionToolCall {
+  readonly turn: number;
+  readonly at?: string;
+  readonly title: string;
+  readonly kind: string;
+  readonly status?: string;
+  readonly command?: string;
+  readonly output: string;
+  readonly exitCode?: number;
+  readonly files: readonly string[];
+}
+
+export interface SessionToolCallsRequest {
+  readonly scope: string;
+  readonly from?: string;
+  readonly fromTurn?: number;
+  /** 只要执行命令和改文件的。 */
+  readonly onlyActions?: boolean;
+  readonly query?: string;
+  readonly limit?: number;
+  readonly maxOutput?: number;
+}
+
+/** 一句话在会话记录里的出处。 */
+export interface SessionQuote {
+  readonly scope: string;
+  readonly turn: number;
+  /** plugin：应用替用户发的话，不算用户说的。 */
+  readonly source: "user" | "assistant" | "tool" | "plugin";
+  readonly title?: string;
+  readonly status?: string;
+  readonly exitCode?: number;
+  readonly at?: string;
+}
+
+/** 本机会话记录（session_inspect / session_search / session_evidence），不启动 Agent。 */
+export interface SessionRecordsHost {
+  read(request: SessionReadRequest): Promise<readonly SessionReading[]>;
+  search(request: SessionSearchRequest): Promise<SessionSearchResult>;
+  toolCalls(request: SessionToolCallsRequest): Promise<{
+    readonly found: boolean;
+    readonly total: number;
+    readonly calls: readonly SessionToolCall[];
+  }>;
+  findQuote(request: {
+    readonly scopes: readonly string[];
+    readonly quote: string;
+  }): Promise<readonly SessionQuote[]>;
+  /** 建好查找用的索引；已经有的只补有变化的。 */
+  buildIndex(): Promise<void>;
+}
+
+/** 给会话附加应用工具的本机端点（agent_tools.rs）：只做传输，工具在前端执行。 */
+export interface AgentToolsHost {
+  /** 为一个会话领取令牌（首次调用时启动端点）。 */
+  bind(set: AgentToolSet): Promise<VisualGuideEndpoint>;
   unbind(token: string): Promise<void>;
-  listen(receive: (call: TaskBoardToolCall) => void): Promise<() => void>;
+  /** 所有插件的调用都会收到，按令牌认自己的。 */
+  listen(receive: (call: AgentToolCall) => void): Promise<() => void>;
   reply(callId: string, text: string, isError: boolean): Promise<void>;
-  readonly readSessionRecords?: (
-    request: SessionReadRequest,
-  ) => Promise<readonly SessionReading[]>;
-  readonly searchSessions?: (
-    request: SessionSearchRequest,
-  ) => Promise<SessionSearchResult>;
+}
+
+/** Supervisor 数据库里的一条（supervisor_store.rs）：data 是内容，其余字段用来查。 */
+export interface SupervisorDoc {
+  readonly id: string;
+  readonly owner?: string;
+  readonly state?: string;
+  readonly at: number;
+  readonly data: unknown;
+}
+
+export interface SupervisorDocQuery {
+  readonly kind: string;
+  readonly id?: string;
+  readonly owner?: string;
+  readonly state?: string;
+  readonly from?: number;
+  readonly to?: number;
+  readonly limit?: number;
+}
+
+export interface SupervisorDocsHost {
+  /** 新的在前。 */
+  list(query: SupervisorDocQuery): Promise<{
+    readonly docs: readonly SupervisorDoc[];
+    readonly total: number;
+  }>;
+  /** 几条一起写入，要么都成功，要么都不改。 */
+  put(kind: string, docs: readonly SupervisorDoc[]): Promise<void>;
+  /** 按 id 或截止时间删除。 */
+  delete(query: SupervisorDocQuery): Promise<void>;
 }
 
 /** Supervisor 的文件（supervisor_ledger.rs）：账本只能追加和读取；另有它自己的工作目录。 */
 export interface SupervisorLedgerHost {
-  /** Supervisor 自己的工作目录（不存在时建好），它的对话在这里运行。 */
-  home(): Promise<string>;
+  /** Supervisor 自己的工作目录（不存在时建好）；给出对话名时是那个对话的目录。 */
+  home(thread?: string): Promise<string>;
   append(line: string): Promise<void>;
   /** 最后 limit 行，旧的在前。 */
   read(limit: number): Promise<{

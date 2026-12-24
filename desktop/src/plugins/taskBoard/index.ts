@@ -29,8 +29,8 @@ import {
   needsAttention,
 } from "./board/sessionStatus.ts";
 import { createAgentTools } from "./agent/agentTools.ts";
-import { createBoardCapabilities } from "./assistant/capabilities.ts";
-import { createAssistantController } from "./assistant/session.ts";
+import { createBoardCapabilities } from "./agent/boardTools.ts";
+import { boardToolDefinitions } from "./agent/definitions.ts";
 import type { TaskBoardService } from "./service.ts";
 import type { TaskSupervisor } from "./types.ts";
 import type { SessionTurnEvent } from "../project/service.ts";
@@ -42,6 +42,8 @@ export const inject = ["host", "project", "agents", "workbench"];
 const storageKey = "aaw-desktop/task-board.v1";
 const viewKey = "aaw-desktop/task-board-view.v2";
 const section = "task-board";
+/** Supervisor 改过的卡片亮一会儿。 */
+const highlightMs = 2400;
 
 export function apply(ctx: Context) {
   const { host, project, agents, workbench } = ctx;
@@ -156,8 +158,8 @@ export function apply(ctx: Context) {
     }
   };
 
-  // 给 Agent 的任务工具：普通会话拿单任务 MCP，Supervisor 的对话拿全局看板 MCP。
-  const toolsHost = host.taskBoardTools;
+  // 普通会话拿自己关联的那条任务的工具；整个看板的工具交给 Supervisor 用。
+  const toolsHost = host.agentTools;
   // Supervisor 插件在看板之后装配，接上之前看板照常用。
   let supervisor: TaskSupervisor | undefined;
   const connected = () => {
@@ -165,70 +167,56 @@ export function apply(ctx: Context) {
     return supervisor;
   };
   const supervisorActions = {
-    handOver: async (taskId: string, path?: string) =>
-      connected().handOver(taskId, path),
-    openFollowUp: (id: string) => connected().openFollowUp(id),
+    handOver: async (taskId: string) => connected().handOver(taskId),
+    openMatter: (id: string) => connected().openMatter(id),
     openPage: () => connected().openPage(),
   };
-  const capabilities = createBoardCapabilities({
-    board,
-    project,
-    handOver: supervisorActions.handOver,
-    runSupervisorTool: async (toolName, args) =>
-      connected().runTool(toolName, args),
-  });
+  const capabilities = createBoardCapabilities({ board, project });
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  const highlight = (ids: readonly string[]) => {
+    if (disposed || !ids.length) return;
+    clearTimeout(highlightTimer);
+    board.store.setState(({ highlightedIds }) => ({
+      highlightedIds: [...new Set([...highlightedIds, ...ids])],
+    }));
+    highlightTimer = setTimeout(
+      () => board.store.setState({ highlightedIds: [] }),
+      highlightMs,
+    );
+  };
   const tools = toolsHost
     ? createAgentTools(
         board,
         toolsHost,
-        (session) =>
-          assistant.isSupervisorSession(session) ||
-          (supervisor?.ownsSession(session) ?? false),
+        (session) => supervisor?.ownsSession(session) ?? false,
       )
     : undefined;
-  const assistant = createAssistantController({
-    board,
-    project,
-    bindBoardTools: tools?.bindBoardTools,
-    runTool: (name, args, target, onMutated) => {
-      const execute = () => capabilities.run(name, args, onMutated);
-      return supervisor && target
-        ? supervisor.ledger.run({ name, args }, target, execute)
-        : execute();
-    },
-    onEvent: (event, target) => supervisor?.ledger.observe(event, target),
-  });
 
   const { dispose: disposeBoard, ...operations } = board;
   ctx.provide("taskBoard", {
     ...operations,
     dispatch,
     openSession,
-    tellSupervisor: assistant.tell,
-    runConversation: assistant.run,
+    tools: {
+      definitions: boardToolDefinitions,
+      run: (toolName, args) => capabilities.run(toolName, args, highlight),
+    },
     attachSupervisor(next) {
       if (supervisor) throw new Error("看板已经接上 Supervisor");
       supervisor = next;
-      const detach = next.home ? assistant.attach(next.home) : undefined;
       board.store.setState({ hasSupervisor: true });
       const sync = () =>
-        board.store.setState({ followUps: next.followUps.getState() });
-      const stop = next.followUps.subscribe(sync);
+        board.store.setState({ matters: next.matters.getState() });
+      const stop = next.matters.subscribe(sync);
       sync();
       return () => {
         stop();
-        detach?.();
         supervisor = undefined;
-        board.store.setState({ followUps: {}, hasSupervisor: false });
+        board.store.setState({ matters: {}, hasSupervisor: false });
       };
     },
   } satisfies TaskBoardService);
 
-  // Supervisor 目录里的会话拿整个看板的工具（没有本机工具服务时只记账）。
-  ctx.effect(
-    () => project.sessions.registerSessionTools(assistant.provider),
-    "taskBoard:supervisor-tools",
-  );
   if (tools) {
     ctx.effect(
       () => project.sessions.registerSessionTools(tools.provider),
@@ -248,7 +236,7 @@ export function apply(ctx: Context) {
             id: "aaw-task-board",
             name: "任务看板",
             description:
-              "查看、记录、排期会话关联的任务，标记完成，帮用户记新待办；Supervisor 的对话改用整个看板的工具。",
+              "查看、记录、排期会话关联的任务，标记完成，帮用户记新待办。",
             scope: "支持 HTTP MCP 的 Desktop 会话",
             probe: { transport: "http", acquire: tools.probeServer },
           }),
@@ -404,7 +392,7 @@ export function apply(ctx: Context) {
       stopBoard();
       for (const stop of watching.values()) stop();
       watching.clear();
-      assistant.dispose();
+      clearTimeout(highlightTimer);
       disposeBoard();
       void registration?.then((unlisten) => unlisten()).catch(() => {});
     };

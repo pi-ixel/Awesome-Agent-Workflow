@@ -7,7 +7,7 @@
  */
 import { createStore } from "zustand/vanilla";
 import { pathKey } from "../../../shared/panelPaths.ts";
-import type { TaskFollowUp } from "../types.ts";
+import type { TaskMatter } from "../types.ts";
 import {
   isDateKey,
   normalizeDates,
@@ -75,8 +75,8 @@ export interface BoardState {
   readonly timelineScale: TimelineScale;
   /** Supervisor 最近修改的任务 ID（短暂高亮提示，不落盘）。 */
   readonly highlightedIds: readonly string[];
-  /** 待办关联的跟进项（由 Supervisor 提供，不落盘）。 */
-  readonly followUps: Readonly<Record<string, TaskFollowUp>>;
+  /** 待办关联的事项（由 Supervisor 提供，不落盘）。 */
+  readonly matters: Readonly<Record<string, TaskMatter>>;
   /** Supervisor 接上了没有；没接上时它的对话和入口都不显示（不落盘）。 */
   readonly hasSupervisor: boolean;
 }
@@ -317,7 +317,7 @@ export function createBoard(deps: BoardDeps) {
     detail: null,
     sending: [],
     highlightedIds: [],
-    followUps: {},
+    matters: {},
     hasSupervisor: false,
     ...defaultView,
   }));

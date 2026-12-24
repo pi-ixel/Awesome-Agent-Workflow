@@ -101,6 +101,11 @@ fn write(path: &Path, scope: Option<&str>, value: &str) -> io::Result<()> {
     fs::rename(temporary, path)
 }
 
+/// 会话记录所在的文件；不保证存在。
+pub(crate) fn snapshot_path(data: &Path, scope: &str) -> Option<PathBuf> {
+    SessionData::Snapshot.target(data, scope, false).ok()
+}
+
 pub(crate) fn read_snapshot_raw(data: &Path, scope: &str) -> Result<Option<String>, String> {
     if let Some(owner) = SessionIdentity::from_scope(scope) {
         if owner

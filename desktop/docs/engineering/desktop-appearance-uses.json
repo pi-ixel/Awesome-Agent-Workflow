@@ -203,20 +203,20 @@
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],
-  "plugins/supervisor/ui/FollowUpDetail.tsx": [
-    "FollowUpDetail · <input>",
-    "FollowUpDetail/textField · <textarea>"
-  ],
   "plugins/supervisor/ui/LedgerView.tsx": [
     "Permissions · <input>",
     "Rules · <input>"
+  ],
+  "plugins/supervisor/ui/MatterView.tsx": [
+    "Terms · <input>",
+    "Terms · <textarea>",
+    "Terms · <textarea>"
   ],
   "plugins/supervisor/ui/QuickActionsManager.tsx": [
     "QuickActionsManager · <input>",
     "QuickActionsManager · <textarea>"
   ],
-  "plugins/supervisor/ui/ReplyForm.tsx": ["MessageForm · <textarea>"],
-  "plugins/supervisor/ui/SessionAsk.tsx": ["SessionAsk · <input>"],
+  "plugins/supervisor/ui/SettingsView.tsx": ["RulesCard · <textarea>"],
   "plugins/taskBoard/ui/TaskDetail.tsx": [
     "TaskDetail · <input>",
     "TaskDetail · <input>",

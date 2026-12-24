@@ -41,6 +41,7 @@ import type {
   ProjectWorkspace,
   ProjectSessions,
   SessionOrigin,
+  SessionOwnerSource,
   SessionPreambleProvider,
 } from "../service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -133,6 +134,8 @@ export class DesktopProject {
   readonly service: ProjectService;
   private readonly navigationQueue = new SessionNavigationQueue();
   private readonly sessionEntryListeners = new Set<(path: string) => void>();
+  private readonly sessionOwners = new Set<SessionOwnerSource>();
+  private readonly ownerListeners = new Set<() => void>();
   private readonly sessionOrigins = new Set<(session: SessionTarget) => SessionOrigin | undefined>();
   private readonly sessionActions = createSessionActions();
   private readonly preambles = new Set<SessionPreambleProvider>();
@@ -269,6 +272,32 @@ export class DesktopProject {
             if (origin) return origin;
           }
           return undefined;
+        },
+        registerSessionOwner: (source) => {
+          const notify = () => {
+            for (const listener of [...this.ownerListeners]) listener();
+          };
+          this.sessionOwners.add(source);
+          const stop = source.subscribe(notify);
+          notify();
+          return () => {
+            stop();
+            this.sessionOwners.delete(source);
+            notify();
+          };
+        },
+        sessionOwner: (session) => {
+          for (const source of this.sessionOwners) {
+            const owner = source.find(session);
+            if (owner) return owner;
+          }
+          return undefined;
+        },
+        subscribeSessionOwners: (listener) => {
+          this.ownerListeners.add(listener);
+          return () => {
+            this.ownerListeners.delete(listener);
+          };
         },
         relocateProjectSessions: async (from, to) => {
           this.assertOpen();
@@ -950,7 +979,7 @@ export class DesktopProject {
       .getState()
       .sendPrompt(message.text, attachments, message.options);
   }
-  /** 会话的第一条消息带上登记的前言；插件自己组好显示方式的消息不再加。 */
+  /** 用户的消息带上登记的前言；插件自己组好显示方式的消息不再加。 */
   private withPreamble(
     target: SessionTarget,
     session: { readonly store: { getState(): { readonly items: readonly { readonly kind: string }[] } } },
@@ -958,10 +987,11 @@ export class DesktopProject {
     options?: SendOptions,
   ): { readonly text: string; readonly options?: SendOptions } {
     if (options?.display || !text.trim()) return { text, options };
-    if (session.store.getState().items.some((item) => item.kind === "user"))
-      return { text, options };
+    const isFirst = !session.store
+      .getState()
+      .items.some((item) => item.kind === "user");
     for (const provide of this.preambles) {
-      const preamble = provide(target);
+      const preamble = provide(target, isFirst);
       if (!preamble) continue;
       const message = pluginMessage({ ...preamble, visible: text });
       return {

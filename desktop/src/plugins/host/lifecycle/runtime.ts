@@ -53,7 +53,9 @@ export class DesktopHost implements HostService {
   readonly trace: HostService["trace"];
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
-  readonly taskBoardTools: HostService["taskBoardTools"];
+  readonly agentTools: HostService["agentTools"];
+  readonly sessionRecords: HostService["sessionRecords"];
+  readonly supervisorDocs: HostService["supervisorDocs"];
   readonly taskTriggers: HostService["taskTriggers"];
   readonly supervisorLedger: HostService["supervisorLedger"];
   readonly toolAgent: HostService["toolAgent"] = isTauriEnv()
@@ -353,38 +355,63 @@ export class DesktopHost implements HostService {
             this.resources.run(() => this.invoke("visual_guide_endpoint")),
         }
       : undefined;
-    this.taskBoardTools = isTauriEnv()
+    this.agentTools = isTauriEnv()
       ? {
-          bind: (scope) =>
-            this.resources.run(() =>
-              this.invoke(
-                "task_board_tools_bind",
-                scope ? { scope } : undefined,
-              ),
-            ),
+          bind: (set) =>
+            this.resources.run(() => this.invoke("agent_tools_bind", { set })),
           unbind: (token) =>
             this.resources.run(() =>
-              this.invoke("task_board_tools_unbind", { token }),
+              this.invoke("agent_tools_unbind", { token }),
             ),
           reply: (callId, text, isError) =>
             this.resources.run(() =>
-              this.invoke("task_board_tools_reply", { callId, text, isError }),
+              this.invoke("agent_tools_reply", { callId, text, isError }),
             ),
           listen: (receive) =>
             this.resources.listen(async () => {
               const { listen } = await import("@tauri-apps/api/event");
               return listen<Parameters<typeof receive>[0]>(
-                "aaw://task-board-tool-call",
+                "aaw://agent-tool-call",
                 ({ payload }) => receive(payload),
               );
             }),
-          readSessionRecords: (request) =>
+        }
+      : undefined;
+    this.sessionRecords = isTauriEnv()
+      ? {
+          read: (request) =>
             this.resources.run(() =>
               this.invoke("session_record_read", { request }),
             ),
-          searchSessions: (request) =>
+          search: (request) =>
             this.resources.run(() =>
               this.invoke("session_search", { request }),
+            ),
+          toolCalls: (request) =>
+            this.resources.run(() =>
+              this.invoke("session_tool_calls", { request }),
+            ),
+          findQuote: (request) =>
+            this.resources.run(() =>
+              this.invoke("session_quote_find", { ...request }),
+            ),
+          buildIndex: () =>
+            this.resources.run(() => this.invoke("session_index_build")),
+        }
+      : undefined;
+    this.supervisorDocs = isTauriEnv()
+      ? {
+          list: (query) =>
+            this.resources.run(() =>
+              this.invoke("supervisor_docs_list", { query }),
+            ),
+          put: (kind, docs) =>
+            this.resources.run(() =>
+              this.invoke("supervisor_docs_put", { kind, docs }),
+            ),
+          delete: (query) =>
+            this.resources.run(() =>
+              this.invoke("supervisor_docs_delete", { query }),
             ),
         }
       : undefined;
@@ -397,8 +424,10 @@ export class DesktopHost implements HostService {
       : undefined;
     this.supervisorLedger = isTauriEnv()
       ? {
-          home: () =>
-            this.resources.run(() => this.invoke("supervisor_home")),
+          home: (thread) =>
+            this.resources.run(() =>
+              this.invoke("supervisor_home", thread ? { thread } : undefined),
+            ),
           append: (line) =>
             this.resources.run(() =>
               this.invoke("supervisor_ledger_append", { line }),

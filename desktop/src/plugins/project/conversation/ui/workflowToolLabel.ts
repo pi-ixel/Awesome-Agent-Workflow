@@ -61,8 +61,13 @@ const WORKFLOW_MCP_TOOLS: readonly {
   },
   {
     pattern: /board_dispatch_task/i,
-    label: "整理成跟进项",
-    runningLabel: "正在整理成跟进项",
+    label: "整理成事项",
+    runningLabel: "正在整理成事项",
+  },
+  {
+    pattern: /guide_read/i,
+    label: "查看做事方法",
+    runningLabel: "正在查看做事方法",
   },
   { pattern: /session_find/i, label: "查找会话", runningLabel: "正在查找会话" },
   { pattern: /session_read/i, label: "阅读会话", runningLabel: "正在阅读会话" },
@@ -83,23 +88,23 @@ const WORKFLOW_MCP_TOOLS: readonly {
   },
   {
     pattern: /follow_up_list/i,
-    label: "查看跟进项",
-    runningLabel: "正在查看跟进项",
+    label: "查看事项",
+    runningLabel: "正在查看事项",
   },
   {
     pattern: /follow_up_get/i,
-    label: "查看跟进项详情",
-    runningLabel: "正在查看跟进项详情",
+    label: "查看事项详情",
+    runningLabel: "正在查看事项详情",
   },
   {
     pattern: /follow_up_propose/i,
-    label: "整理成跟进项",
-    runningLabel: "正在整理成跟进项",
+    label: "整理成事项",
+    runningLabel: "正在整理成事项",
   },
   {
     pattern: /follow_up_update/i,
-    label: "修改跟进项",
-    runningLabel: "正在修改跟进项",
+    label: "修改事项",
+    runningLabel: "正在修改事项",
   },
   {
     pattern: /follow_up_decide/i,
@@ -116,14 +121,141 @@ const WORKFLOW_MCP_TOOLS: readonly {
     label: "设定时任务",
     runningLabel: "正在设定时任务",
   },
+  {
+    pattern: /matter_list/i,
+    label: "查看事项",
+    runningLabel: "正在查看事项",
+  },
+  {
+    pattern: /matter_get/i,
+    label: "查看事项",
+    runningLabel: "正在查看事项",
+  },
+  {
+    pattern: /matter_open/i,
+    label: "记下事项",
+    runningLabel: "正在记下事项",
+  },
+  {
+    pattern: /matter_update/i,
+    label: "更新事项",
+    runningLabel: "正在更新事项",
+  },
+  {
+    pattern: /matter_ask/i,
+    label: "请你定",
+    runningLabel: "正在请你定",
+  },
+  {
+    pattern: /matter_start/i,
+    label: "开始推进",
+    runningLabel: "正在开始推进",
+  },
+  {
+    pattern: /matter_check/i,
+    label: "核对完成标准",
+    runningLabel: "正在核对完成标准",
+  },
+  {
+    pattern: /matter_end/i,
+    label: "结束事项",
+    runningLabel: "正在结束事项",
+  },
+  {
+    pattern: /work_add/i,
+    label: "安排会话去做",
+    runningLabel: "正在安排会话去做",
+  },
+  {
+    pattern: /work_say/i,
+    label: "给会话发消息",
+    runningLabel: "正在给会话发消息",
+  },
+  {
+    pattern: /work_evidence/i,
+    label: "核对会话做的结果",
+    runningLabel: "正在核对会话做的结果",
+  },
+  {
+    pattern: /work_stop/i,
+    label: "让会话停下",
+    runningLabel: "正在让会话停下",
+  },
+  {
+    pattern: /work_done/i,
+    label: "收下结果",
+    runningLabel: "正在收下结果",
+  },
   { pattern: /ledger_list/i, label: "查账本", runningLabel: "正在查账本" },
   {
     pattern: /ledger_request_permission/i,
     label: "申请许可",
     runningLabel: "正在申请许可",
   },
+  {
+    pattern: /ledger_review/i,
+    label: "复查账本",
+    runningLabel: "正在复查账本",
+  },
   { pattern: /ledger_record/i, label: "记账", runningLabel: "正在记账" },
 ];
+
+/** 工具原来的名字。有的 Agent 不给名字，只把下划线换成空格当标题，如 “session find”。 */
+export function toolNameOf({
+  toolName,
+  title,
+}: Pick<ToolCallItem, "title" | "toolName">): string {
+  if (toolName) return toolName;
+  return title && /^[a-z]+(?: [a-z]+)+$/.test(title)
+    ? title.replaceAll(" ", "_")
+    : "";
+}
+
+/** 这几个工具的输入比输出更能说明做了什么。 */
+const INPUT_SUMMARIES: readonly {
+  readonly pattern: RegExp;
+  readonly read: (input: Readonly<Record<string, unknown>>) => unknown;
+}[] = [
+  { pattern: /guide_read|matter_get/i, read: () => "" },
+  {
+    pattern: /session_find/i,
+    read: ({ queries, query }) =>
+      Array.isArray(queries) ? queries.join("、") : query,
+  },
+  { pattern: /session_ask\b/i, read: ({ question }) => question },
+  { pattern: /matter_open/i, read: ({ title }) => title },
+  { pattern: /matter_update/i, read: ({ userSaid }) => userSaid },
+  { pattern: /matter_ask|work_say/i, read: ({ text }) => text },
+  { pattern: /matter_end/i, read: ({ result }) => result },
+  { pattern: /work_done/i, read: ({ summary }) => summary },
+  { pattern: /work_stop/i, read: ({ reason }) => reason },
+  {
+    pattern: /work_add/i,
+    read: ({ works }) =>
+      Array.isArray(works)
+        ? works
+            .flatMap((work: unknown) =>
+              typeof work === "object" && work !== null && "title" in work
+                ? [String(work.title)]
+                : [],
+            )
+            .join("、")
+        : "",
+  },
+];
+const SUPERVISOR_TOOL =
+  /guide_read|(?:session|matter|work|ledger|schedule)_[a-z]+/i;
+
+/** Supervisor 的工具结果是写给它看的：去掉编号和排版记号，只留第一项。 */
+const withoutIds = (text: string): string =>
+  text
+    .replace(
+      /\[(?:[0-9a-f]{8}-[0-9a-f-]{27,}|[a-z]{1,2}-?[a-z0-9]+)\]\s*/gi,
+      "",
+    )
+    .replace(/^[\s#>-]+/, "")
+    .replace(/\s+项目 .*$/s, "")
+    .trim();
 
 /** 摘要截断后 JSON 不完整：取出 output 已有的部分，不露出原始 JSON。 */
 function partialMcpOutput(text: string): string | null {
@@ -181,7 +313,7 @@ export function friendlyWorkflowTool(
   item: Pick<ToolCallItem, "title" | "toolName" | "rawInput" | "resultSummary">,
   isRunning = false,
 ): { readonly label: string; readonly summary?: string } | null {
-  const probe = `${item.toolName ?? ""} ${item.title ?? ""}`;
+  const probe = `${toolNameOf(item)} ${item.title ?? ""}`;
   const matched = WORKFLOW_MCP_TOOLS.find((entry) => entry.pattern.test(probe));
   if (!matched) return null;
   const input =
@@ -192,11 +324,20 @@ export function friendlyWorkflowTool(
   if (/read_workflow_knowledge/i.test(probe)) {
     const name = typeof input?.name === "string" ? input.name.trim() : "";
     summary = name || "知识目录";
-  } else if (item.resultSummary) {
-    summary = unwrapMcpOutputSummary(item.resultSummary);
+  } else {
+    const isSupervisor = SUPERVISOR_TOOL.test(probe);
+    const said = INPUT_SUMMARIES.find(({ pattern }) => pattern.test(probe));
+    if (isSupervisor && said) {
+      const value = said.read(input ?? {});
+      summary =
+        typeof value === "string" ? value.split(/\r?\n/, 1)[0] : undefined;
+    } else if (item.resultSummary) {
+      const text = unwrapMcpOutputSummary(item.resultSummary);
+      summary = isSupervisor ? withoutIds(text) : text;
+    }
   }
   return {
     label: isRunning ? matched.runningLabel : matched.label,
-    summary,
+    summary: summary || undefined,
   };
 }

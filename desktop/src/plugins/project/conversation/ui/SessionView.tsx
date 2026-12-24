@@ -77,6 +77,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { chatWidthClassOf, chatWidthOptions } from "./chatWidth.ts";
 import { useProjectPreferences } from "../../ui/preferencesView.tsx";
@@ -401,6 +402,8 @@ export function SessionView({
   showComposerPet = true,
   composerPetPose,
   draftPrompts,
+  lead,
+  approvalNote,
 }: {
   readonly fileCandidates?: ConversationDocumentView["fileCandidates"];
   readonly ownsFindShortcut?: ConversationDocumentView["ownsFindShortcut"];
@@ -416,6 +419,10 @@ export function SessionView({
   readonly composerPetPose?: ComposerPetPose;
   /** 空会话下方的建议，点了填进输入框；不给时用项目会话的默认建议。 */
   readonly draftPrompts?: readonly DraftPrompt[];
+  /** 接在第一条消息前面的内容；有它时空会话不显示问候。 */
+  readonly lead?: ReactNode;
+  /** 每次询问时，这里和平常的会话有什么不同。 */
+  readonly approvalNote?: string;
 }) {
   const navigation = useProjectNavigation();
   const page = useProjectPage();
@@ -563,7 +570,7 @@ export function SessionView({
   const isCenteredEmpty =
     !fullView?.isFloating &&
     (showConnectionIntro ||
-      (items.length === 0 && pendingCount === 0 && handoff === null));
+      (items.length === 0 && pendingCount === 0 && handoff === null && !lead));
   // 草稿可编辑时保留快捷入口，避免模型加载完成后改变居中布局。
   const showDraftChips =
     isCenteredEmpty &&
@@ -1487,6 +1494,7 @@ export function SessionView({
                     <ChatInput
                       compact={fullView?.isFloating}
                       hideDetails={fullView?.messagesHidden}
+                      approvalNote={approvalNote}
                       composerDecoration={
                         showComposerPet && isWindowDisplayed
                           ? (inputRef) => (
@@ -1708,7 +1716,7 @@ export function SessionView({
                       将重新连接 agent 并恢复该项目的会话。
                     </p>
                   </div>
-                ) : items.length === 0 && handoff === null ? (
+                ) : items.length === 0 && handoff === null && !lead ? (
                   pendingCount > 0 ? (
                     <p className="py-16 text-center text-sm leading-relaxed text-ink-faint">
                       会话暂无消息，当前有 {pendingCount}{" "}
@@ -1725,6 +1733,9 @@ export function SessionView({
                     agentKey={agentKey}
                     state={project?.conversation.expansion}
                   >
+                    {lead && fullyMounted && visibleCount >= items.length && (
+                      <div className={`mx-auto mb-5 ${widthClass}`}>{lead}</div>
+                    )}
                     <ol
                       className={`conversation-turns mx-auto flow-root list-none space-y-5 p-0 ${widthClass}`}
                     >

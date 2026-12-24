@@ -894,11 +894,14 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await applyAppearance();
       for (const name of switchCoverage["plugins/voiceInput/ui/Settings.tsx"].flat()) await expectSameInk(name);
 
-      await page.goto("/tests/visual/supervisorFixture.html?overseen");
+      // 这一页比较长；滚动会停在小数位置，边缘的灰度跟着变，放高到不用滚动再量。
+      await page.setViewportSize({ width: 1000, height: 3000 });
+      await page.goto("/tests/visual/supervisorFixture.html?page=settings");
       await applyAppearance();
-      for (const name of switchCoverage["plugins/supervisor/ui/OversightControl.tsx"].flat()) await expectSameInk(name);
+      for (const name of switchCoverage["plugins/supervisor/ui/SettingsView.tsx"].flat()) await expectSameInk(name);
 
-      await page.goto("/tests/visual/supervisorFixture.html?schedules");
+      await page.setViewportSize({ width: 1000, height: 1800 });
+      await page.goto("/tests/visual/supervisorFixture.html?page=schedules");
       await applyAppearance();
       for (const name of switchCoverage["plugins/supervisor/ui/SchedulesView.tsx"].flat()) await expectSameInk(name);
 

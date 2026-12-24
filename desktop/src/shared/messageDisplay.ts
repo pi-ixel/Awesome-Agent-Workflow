@@ -12,6 +12,8 @@ export interface MessageDisplay {
   readonly visible: string;
   /** 收起部分的标题。 */
   readonly foldLabel: string;
+  /** 程序自己发的，不是用户说的话：显示成一行提示，不用用户的气泡。 */
+  readonly isNotice?: true;
 }
 
 /** 组一条插件消息：可见文字在前，收起的部分在后。 */
@@ -20,11 +22,17 @@ export function pluginMessage(options: {
   readonly foldLabel: string;
   readonly folded: string;
   readonly visible?: string;
+  readonly isNotice?: boolean;
 }): { readonly text: string; readonly display: MessageDisplay } {
   const visible = options.visible?.trim() ?? "";
   return {
     text: visible ? `${visible}\n\n${options.folded}` : options.folded,
-    display: { source: options.source, visible, foldLabel: options.foldLabel },
+    display: {
+      source: options.source,
+      visible,
+      foldLabel: options.foldLabel,
+      ...(options.isNotice ? { isNotice: true } : {}),
+    },
   };
 }
 

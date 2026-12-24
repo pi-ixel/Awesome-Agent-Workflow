@@ -66,6 +66,10 @@ export interface ConversationPageProps {
   readonly extension?: ProjectExtension | null;
   /** 空会话下方的建议；不给时用项目会话的默认建议。 */
   readonly draftPrompts?: readonly DraftPrompt[];
+  /** 接在第一条消息前面的内容。 */
+  readonly lead?: React.ReactNode;
+  /** 每次询问时，这里和平常的会话有什么不同。 */
+  readonly approvalNote?: string;
 }
 
 /** 主会话视图（项目会话页用的就是它）。 */
@@ -82,6 +86,8 @@ export function createConversationPage({
   return function SessionPage({
     extension: override,
     draftPrompts,
+    lead,
+    approvalNote,
   }: ConversationPageProps) {
     const { candidates, resolveSlashSkills } = useStore(skills);
     const git = useStore(gitReview);
@@ -129,6 +135,8 @@ export function createConversationPage({
           openDiagnostics={openDiagnostics}
           openArchiveSettings={openArchiveSettings}
           draftPrompts={draftPrompts}
+          lead={lead}
+          approvalNote={approvalNote}
         />
         {diffReview}
       </ConversationDocumentContext.Provider>

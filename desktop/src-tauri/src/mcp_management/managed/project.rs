@@ -174,7 +174,7 @@ fn is_private(name: &str) -> bool {
         || lower.starts_with("plugin:")
         || matches!(
             lower.as_str(),
-            "aaw-browser" | "aaw-task-board" | "aaw-visual"
+            "aaw-browser" | "aaw-supervisor" | "aaw-task-board" | "aaw-visual"
         )
 }
 

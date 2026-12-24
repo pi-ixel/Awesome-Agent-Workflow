@@ -3,8 +3,8 @@ import { createAgentTools } from "../../../src/plugins/taskBoard/agent/agentTool
 import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
 import type { SessionToolContext } from "../../../src/plugins/project/service.ts";
 import type {
-  TaskBoardToolCall,
-  TaskBoardToolsHost,
+  AgentToolCall,
+  AgentToolsHost,
 } from "../../../src/plugins/host/types.ts";
 
 function setup(
@@ -16,7 +16,7 @@ function setup(
     write: () => Promise.resolve(),
   });
   const unbind = vi.fn(() => Promise.resolve());
-  const host: TaskBoardToolsHost = {
+  const host: AgentToolsHost = {
     bind: vi.fn(() =>
       Promise.resolve({
         name: "aaw-task-board",
@@ -54,7 +54,7 @@ function setup(
       token: "tok",
       name,
       arguments: args,
-    } satisfies TaskBoardToolCall);
+    } satisfies AgentToolCall);
   return {
     board,
     unbind,

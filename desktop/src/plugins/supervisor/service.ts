@@ -1,6 +1,5 @@
-import type { FollowUpEngine } from "./followUps/engine.ts";
-import type { FollowUpState } from "./followUps/state.ts";
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
+import type { MatterState } from "./matters/store.ts";
 
 import type {} from "cordis";
 
@@ -10,19 +9,9 @@ declare module "cordis" {
   }
 }
 
-/** 跟进项的只读状态和人能做的操作；界面与这里用的是同一套。 */
-export interface SupervisorService extends Pick<
-  FollowUpEngine,
-  | "create"
-  | "edit"
-  | "start"
-  | "pause"
-  | "resume"
-  | "retry"
-  | "complete"
-  | "drop"
-> {
-  readonly store: ReadonlySnapshot<FollowUpState>;
-  /** 切到 Supervisor 并打开这条跟进项。 */
-  openFollowUp(id: string): void;
+/** 事项的只读状态；要改动的在 Supervisor 页面上做，或对它说。 */
+export interface SupervisorService {
+  readonly matters: ReadonlySnapshot<MatterState>;
+  /** 切到 Supervisor 并打开这个事项。 */
+  openMatter(id: string): void;
 }

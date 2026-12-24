@@ -5,49 +5,54 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  type ComponentType,
 } from "react";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import { listProjects } from "../../../shared/projectList.ts";
+import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
+import type { AgentsService } from "../../agents/service.ts";
 import type {
   ProjectConversationViewProps,
   ProjectService,
 } from "../../project/service.ts";
-import type { ComponentType } from "react";
-import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
-import type { HomeChat } from "../chat/homeChat.ts";
 import type {
   ScheduledTasksService,
   TaskRun,
 } from "../../scheduledTasks/service.ts";
 import type { TaskBoardService } from "../../taskBoard/service.ts";
-import type { FollowUpEngine } from "../followUps/engine.ts";
-import type { Consultant } from "../sessions/consult.ts";
-import type { SessionFinder } from "../sessions/finder.ts";
-import type { Overseer } from "../oversight/overseer.ts";
+import type { Chat } from "../chat/chat.ts";
 import type { Ledger } from "../ledger/ledger.ts";
-import { executorId } from "../schedules/executor.ts";
-import type { WorkflowSource } from "../workflows/source.ts";
+import type { MatterActions } from "../matters/actions.ts";
 import type {
-  ArrangedSession,
-  FollowUp,
-  FollowUpSession,
-  FollowUpState,
-} from "../followUps/state.ts";
+  Matter,
+  SessionRef,
+  Work,
+  WorkSession,
+} from "../matters/model.ts";
+import type { MatterStore } from "../matters/store.ts";
+import type { Runs } from "../runs/runs.ts";
+import { executorId } from "../schedules/executor.ts";
+import type { SettingsStore } from "../settings/settings.ts";
+import type { Threads } from "../threads/threads.ts";
+import type { WorkRunner } from "../works/runner.ts";
+import type { Judgment, Waker } from "../works/wake.ts";
+import type { ViewStore } from "./view.ts";
 
 export interface SupervisorUi {
-  readonly store: StoreApi<FollowUpState>;
-  readonly engine: FollowUpEngine;
-  readonly overseer: Pick<Overseer, "store" | "setOn" | "setDailyLimit">;
-  /** 在对话区打开最近一次看这条跟进项的对话。 */
-  readonly openLookChat: (item: FollowUp) => Promise<void>;
+  readonly view: ViewStore;
+  readonly matters: MatterStore;
+  readonly actions: MatterActions;
+  readonly runner: Pick<WorkRunner, "stop" | "sendNow" | "dropOutbox">;
+  readonly threads: Threads;
+  readonly waker: Pick<Waker, "store" | "wake" | "usedToday">;
+  readonly chat: Chat;
+  readonly settings: SettingsStore;
   readonly ledger: Ledger;
-  /** 决定一条申请，并告诉等着的对话。 */
-  readonly decide: (
-    id: string,
-    choice: "once" | "always" | "deny",
-  ) => Promise<void>;
+  readonly runs: Pick<Runs, "list" | "prune">;
+  /** 又记下一次运行时变化。 */
+  readonly runsVersion: StoreApi<number>;
   readonly scheduledTasks: Pick<
     ScheduledTasksService,
     | "store"
@@ -58,25 +63,41 @@ export interface SupervisorUi {
     | "nextAt"
     | "TaskEditor"
   >;
-  /** 在对话区打开一次自动运行的对话。 */
-  readonly openRunChat: (run: TaskRun) => Promise<void>;
-  readonly finder: SessionFinder;
-  readonly consultant: Consultant;
-  readonly workflows: WorkflowSource;
   readonly project: ProjectService;
+  readonly agents: Pick<
+    AgentsService,
+    | "configuration"
+    | "executableConfiguration"
+    | "scan"
+    | "listBuiltins"
+    | "resolve"
+    | "selectedId"
+  >;
   readonly taskBoard: Pick<TaskBoardService, "store">;
-  /** 页面上的对话。 */
-  readonly chat: HomeChat;
   /** 应用的主会话视图；项目界面没装配时为空。 */
   readonly conversationView: ReadonlySnapshot<{
     readonly View?: ComponentType<ProjectConversationViewProps>;
   }>;
-  readonly openSession: (session: FollowUpSession) => Promise<void>;
-  /** 打开安排好、还没开始用的旧会话。 */
-  readonly openArranged: (
-    session: Omit<ArrangedSession, "title" | "updatedAt">,
-  ) => Promise<void>;
+  /** Supervisor 的工作目录；还没准备好时为空。 */
+  readonly home: () => string | null;
+  readonly judgmentOf: (matter: Matter) => Judgment;
+  readonly openThread: (threadId: string) => void;
+  readonly openMatter: (id: string) => void;
   readonly openTask: (id: string) => void;
+  /** 打开一次自动运行的对话。 */
+  readonly openRunChat: (run: TaskRun) => Promise<void>;
+  readonly openSession: (
+    session: Pick<WorkSession, "workspacePath" | "agentKey" | "sessionId">,
+  ) => Promise<void>;
+  /** 打开读过的会话。 */
+  readonly openSource: (session: SessionRef) => Promise<void>;
+  /** 决定一条申请，并告诉等着的对话。 */
+  readonly decide: (
+    id: string,
+    choice: "once" | "always" | "deny",
+  ) => Promise<void>;
+  /** 选个位置存成文件；取消时返回 false。 */
+  readonly saveFile: (name: string, contents: string) => Promise<boolean>;
 }
 
 export const SupervisorUiContext = createContext<SupervisorUi | null>(null);
@@ -121,22 +142,16 @@ export function useSchedules() {
   }, [tasks, runs]);
 }
 
-/** 记录读不出来时只能看，不能改。 */
-export const useIsReadonly = () =>
-  useStore(useSupervisor().store, (state) => Boolean(state.loadError));
-
 /** 执行一次操作；没做成时把原因显示在页面上。 */
 export function useRun() {
-  const { store } = useSupervisor();
+  const { view } = useSupervisor();
   return (operation: Promise<unknown>): Promise<boolean> =>
     operation.then(
       () => true,
       (cause: unknown) => {
-        // 保存失败时已经写了更具体的说明。
-        if (!store.getState().error)
-          store.setState({
-            error: cause instanceof Error ? cause.message : String(cause),
-          });
+        view.setState({
+          error: cause instanceof Error ? cause.message : String(cause),
+        });
         return false;
       },
     );
@@ -152,12 +167,32 @@ export function useProjects() {
   return useMemo(() => listProjects(workspace), [workspace]);
 }
 
-/** 会话还在跑时，跟着会话的最新内容更新。 */
-function useLiveProgress(item: FollowUp) {
+/** Supervisor 正在看、正在回复这件事。 */
+export function useIsThinking(threadId: string): boolean {
+  const { threads, waker } = useSupervisor();
+  const isRunning = useStore(threads.store, ({ running }) =>
+    running.includes(threadId),
+  );
+  const isLooking = useStore(
+    waker.store,
+    ({ looking, pending }) =>
+      looking === threadId || pending.includes(threadId),
+  );
+  return isRunning || isLooking;
+}
+
+/** 停在等用户授权或回答的地方的对话。 */
+export function useAsking(): readonly string[] {
+  const { threads } = useSupervisor();
+  return useStore(threads.store, ({ asking }) => asking);
+}
+
+/** 会话还在做时，它最近说的一句，跟着更新。 */
+export function useDoing(work: Work): string {
   const { project } = useSupervisor();
   const [, refresh] = useReducer((count: number) => count + 1, 0);
-  const { session } = item;
-  const isFollowing = item.status === "running" && !item.note;
+  const { session } = work;
+  const isFollowing = work.status === "running" && session !== undefined;
   useEffect(() => {
     if (!session || !isFollowing) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -172,52 +207,13 @@ function useLiveProgress(item: FollowUp) {
       stop();
     };
   }, [project, session, isFollowing]);
-}
-
-/** 卡片上的一行：这条跟进项现在最该知道的事。 */
-export function useSummary(item: FollowUp): {
-  readonly label: string;
-  readonly text: string;
-} {
-  const { engine, project } = useSupervisor();
-  useLiveProgress(item);
-  // 挡着它的也可能是别的会话，会话活动变化时跟着更新。
-  useRegisteredSnapshot(project.sessions.activity, (state) => state?.entries);
-  switch (item.status) {
-    case "proposed":
-      // 和名称一样时不再写一遍。
-      return { label: "目标", text: item.goal === item.title ? "" : item.goal };
-    case "queued":
-      return {
-        label: "等待",
-        text: engine.blockerOf(item)?.title ?? "前面的工作",
-      };
-    case "running":
-      return {
-        label: "进展",
-        text: engine.progressOf(item) || engine.doingOf(item) || "正在执行",
-      };
-    case "attention":
-      return item.attention === "waiting"
-        ? {
-            label: "等待",
-            text: item.run ? item.note : "会话在等你授权或回答",
-          }
-        : {
-            label: item.attention === "stalled" ? "情况" : "原因",
-            text: item.note,
-          };
-    case "review":
-      return {
-        label: item.result?.isReported ? "结果" : "最后说",
-        text: item.result?.text || "没有回复",
-      };
-    case "paused":
-      return { label: "停在", text: item.note };
-    case "done":
-      return {
-        label: item.outcome === "completed" ? "结果" : "放弃前",
-        text: item.result?.text || item.note || "还没开始",
-      };
+  if (!session || !isFollowing) return "";
+  const items = project.sessions.readLiveSession?.(session)?.items ?? [];
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!;
+    if (item.kind === "user") return "";
+    if (item.kind === "assistant" && item.text.trim())
+      return item.text.trim().split("\n").at(-1) ?? "";
   }
+  return "";
 }

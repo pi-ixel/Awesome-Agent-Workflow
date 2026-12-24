@@ -1,174 +1,197 @@
-/** Supervisor 侧栏：新建跟进项，看简报、全部或某个项目的跟进项。 */
-import { useMemo, useState } from "react";
+/** Supervisor 侧栏：主对话在最上面，下面是按要不要用户处理分组的事项。 */
+import { useState } from "react";
 import { useStore } from "zustand";
-import { pathKey } from "../../../shared/panelPaths.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
-import { SidebarCreateButton } from "../../../shared/ui/SidebarCreateButton.tsx";
 import { SidebarItemTitle } from "../../../shared/ui/SidebarItemTitle.tsx";
+import { Spinner, StatusDot } from "../../../shared/ui/controls.tsx";
 import {
+  ActivityIcon,
+  BotIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  FolderGlyph,
-  PlusIcon,
+  ClockIcon,
+  SettingsIcon,
 } from "../../../shared/ui/icons.tsx";
 import {
-  needsYou,
-  sameProject,
-  type FollowUpFilter,
-} from "../followUps/state.ts";
-import { useProjects, useSchedules, useSupervisor } from "./supervisorHooks.ts";
-
-const sameFilter = (a: FollowUpFilter, b: FollowUpFilter) =>
-  a.kind === "project"
-    ? b.kind === "project" && sameProject(a.path, b.path)
-    : a.kind === b.kind;
+  groupLabels,
+  groups,
+  statusOf,
+  type Matter,
+} from "../matters/model.ts";
+import { mainThread } from "../threads/threads.ts";
+import { MatterMark } from "./parts.tsx";
+import {
+  useAsking,
+  useIsThinking,
+  useSchedules,
+  useSupervisor,
+} from "./supervisorHooks.ts";
+import type { SupervisorPage } from "./view.ts";
 
 export function SupervisorSidebar() {
-  const { store } = useSupervisor();
-  const items = useStore(store, (state) => state.items);
-  const filter = useStore(store, (state) => state.filter);
-  // 右侧面板收起时没有哪一项是当前的。
-  const page = useStore(store, (state) =>
-    state.isPanelOpen ? state.page : null,
-  );
-  const projects = useProjects();
+  const { view, matters, openThread } = useSupervisor();
+  const { page, threadId } = useStore(view);
+  const { items, endedTotal } = useStore(matters.store);
+  const isTalking = useIsThinking(mainThread);
+  const asking = useAsking();
   const unread = useSchedules().runs.filter((run) => run.unread).length;
-  const [isProjectsOpen, setProjectsOpen] = useState(true);
-  const needed = items.filter(needsYou).length;
-  const groups = useMemo(() => {
-    const counts = new Map<string, { path: string; count: number }>();
-    for (const item of items) {
-      if (!item.project) continue;
-      const key = pathKey(item.project);
-      const entry = counts.get(key) ?? { path: item.project, count: 0 };
-      if (item.status !== "done") entry.count += 1;
-      counts.set(key, entry);
-    }
-    return [...counts.values()].sort((a, b) =>
-      projects.name(a.path).localeCompare(projects.name(b.path), "zh-CN"),
-    );
-  }, [items, projects]);
-  const row = (
-    next: FollowUpFilter,
-    label: string,
-    total: number,
-    hint?: string,
-  ) => (
-    <li key={next.kind === "project" ? next.path : next.kind}>
-      <NavigationRow
-        aria-current={
-          (page === "followUps" && sameFilter(next, filter)) || undefined
-        }
-        onClick={() =>
-          store.setState({ filter: next, page: "followUps", isPanelOpen: true })
-        }
-      >
-        {next.kind === "project" && <FolderGlyph isExpanded={false} />}
-        <SidebarItemTitle hint={hint}>{label}</SidebarItemTitle>
-        {total > 0 && (
-          <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
-            {total}
-          </span>
-        )}
-      </NavigationRow>
-    </li>
-  );
+  const goTo = (next: SupervisorPage) =>
+    view.setState({ page: next, error: "", recordsOf: null });
+  const pages = [
+    {
+      page: "schedules",
+      label: "定时任务",
+      Icon: ClockIcon,
+      hasNew: unread > 0,
+    },
+    { page: "records", label: "记录", Icon: ActivityIcon, hasNew: false },
+    { page: "settings", label: "设置", Icon: SettingsIcon, hasNew: false },
+  ] as const;
   return (
     <section
+      aria-label="Supervisor"
       className="flex min-h-0 flex-1 flex-col gap-2 px-2 py-2"
-      aria-label="跟进项筛选"
     >
-      <SidebarCreateButton
-        label="新建跟进项"
-        Icon={PlusIcon}
-        onClick={() => store.setState({ detail: "new" })}
-      />
-      <nav aria-label="筛选跟进项" className="min-h-0 overflow-y-auto">
-        <ul>
-          <li>
-            <NavigationRow
-              aria-current={page === "brief" || undefined}
-              onClick={() =>
-                store.setState({ page: "brief", isPanelOpen: true, error: "" })
-              }
-            >
-              <SidebarItemTitle>简报</SidebarItemTitle>
-              {needed > 0 && (
-                <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
-                  {needed}
-                </span>
-              )}
-            </NavigationRow>
-          </li>
-          {row(
-            { kind: "all" },
-            "全部跟进项",
-            items.filter((item) => item.status !== "done").length,
-          )}
-        </ul>
-        <ul className="mt-3">
-          <li>
-            <NavigationRow
-              aria-current={page === "schedules" || undefined}
-              onClick={() =>
-                store.setState({
-                  page: "schedules",
-                  isPanelOpen: true,
-                  error: "",
-                })
-              }
-            >
-              <SidebarItemTitle>定时任务</SidebarItemTitle>
-              {unread > 0 && (
-                <span
-                  role="img"
-                  aria-label={`${unread} 个新结果`}
-                  data-hint={`${unread} 个新结果`}
-                  className="size-1.5 shrink-0 rounded-pill bg-brand"
-                />
-              )}
-            </NavigationRow>
-          </li>
-          <li>
-            <NavigationRow
-              aria-current={page === "ledger" || undefined}
-              onClick={() =>
-                store.setState({ page: "ledger", isPanelOpen: true, error: "" })
-              }
-            >
-              <SidebarItemTitle>账本</SidebarItemTitle>
-            </NavigationRow>
-          </li>
-        </ul>
-        {groups.length > 0 && (
-          <section aria-label="项目" className="mt-3">
-            <NavigationRow
-              aria-expanded={isProjectsOpen}
-              onClick={() => setProjectsOpen(!isProjectsOpen)}
-            >
-              <SidebarItemTitle>项目</SidebarItemTitle>
-              {isProjectsOpen ? (
-                <ChevronDownIcon className="ui-icon-14 shrink-0 text-ink-mute" />
-              ) : (
-                <ChevronRightIcon className="ui-icon-14 shrink-0 text-ink-mute" />
-              )}
-            </NavigationRow>
-            <ul
-              hidden={!isProjectsOpen}
-              className="ml-2 border-l border-line pl-1.5"
-            >
-              {groups.map((group) =>
-                row(
-                  { kind: "project", path: group.path },
-                  projects.name(group.path),
-                  group.count,
-                  group.path,
-                ),
-              )}
-            </ul>
-          </section>
+      <NavigationRow
+        aria-current={(page === "chat" && threadId === mainThread) || undefined}
+        className="shrink-0"
+        onClick={() => openThread(mainThread)}
+      >
+        <BotIcon className="ui-icon-16 shrink-0 text-ink-soft" />
+        <SidebarItemTitle>主对话</SidebarItemTitle>
+        {asking.includes(mainThread) ? (
+          <span role="status" aria-label="等你允许" data-hint="等你允许">
+            <StatusDot tone="warn" />
+          </span>
+        ) : (
+          isTalking && <Spinner className="ui-icon-12 text-ink-mute" />
         )}
+      </NavigationRow>
+      <nav aria-label="事项" className="min-h-0 flex-1 overflow-y-auto">
+        {groups.map((group) => {
+          const list = items.filter(
+            (matter) =>
+              (asking.includes(matter.id) ? "waiting" : statusOf(matter)) ===
+              group,
+          );
+          return list.length ? (
+            <MatterGroup
+              key={group}
+              label={groupLabels[group]}
+              count={group === "ended" ? endedTotal : list.length}
+              list={list}
+              isFolded={group === "ended"}
+              onMore={
+                group === "ended" && endedTotal > list.length
+                  ? () => void matters.loadEnded()
+                  : undefined
+              }
+            />
+          ) : null;
+        })}
+      </nav>
+      <nav aria-label="其他" className="shrink-0 border-t border-line pt-2">
+        <ul>
+          {pages.map(({ page: next, label, Icon, hasNew }) => (
+            <li key={next}>
+              <NavigationRow
+                aria-current={page === next || undefined}
+                onClick={() => goTo(next)}
+              >
+                <Icon className="ui-icon-16 shrink-0 text-ink-soft" />
+                <SidebarItemTitle>{label}</SidebarItemTitle>
+                {hasNew && (
+                  <span
+                    role="img"
+                    aria-label={`${unread} 个新结果`}
+                    data-hint={`${unread} 个新结果`}
+                    className="size-1.5 shrink-0 rounded-pill bg-brand"
+                  />
+                )}
+              </NavigationRow>
+            </li>
+          ))}
+        </ul>
       </nav>
     </section>
+  );
+}
+
+function MatterGroup({
+  label,
+  count,
+  list,
+  isFolded,
+  onMore,
+}: {
+  readonly label: string;
+  readonly count: number;
+  readonly list: readonly Matter[];
+  readonly isFolded: boolean;
+  readonly onMore?: (() => void) | undefined;
+}) {
+  const [isOpen, setOpen] = useState(!isFolded);
+  return (
+    <section aria-label={label} className="mb-2">
+      <NavigationRow
+        layout="tree"
+        aria-expanded={isOpen}
+        onClick={() => setOpen(!isOpen)}
+      >
+        {isOpen ? (
+          <ChevronDownIcon className="ui-icon-12 shrink-0 text-ink-mute" />
+        ) : (
+          <ChevronRightIcon className="ui-icon-12 shrink-0 text-ink-mute" />
+        )}
+        <span className="min-w-0 flex-1 truncate text-ui-sm text-ink-mute">
+          {label}
+        </span>
+        <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
+          {count}
+        </span>
+      </NavigationRow>
+      {isOpen && (
+        <ul>
+          {list.map((matter) => (
+            <MatterRow key={matter.id} matter={matter} />
+          ))}
+          {onMore && (
+            <li>
+              <NavigationRow onClick={onMore}>
+                <span className="pl-1 text-ui-sm text-ink-mute">更早的</span>
+              </NavigationRow>
+            </li>
+          )}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function MatterRow({ matter }: { readonly matter: Matter }) {
+  const { view, openMatter } = useSupervisor();
+  const isCurrent = useStore(
+    view,
+    ({ page, threadId }) => page === "chat" && threadId === matter.id,
+  );
+  const isHighlighted = useStore(
+    view,
+    ({ highlighted }) => highlighted === matter.id,
+  );
+  return (
+    <li>
+      <NavigationRow
+        aria-current={isCurrent || undefined}
+        className={isHighlighted ? "bg-info-bg" : ""}
+        onClick={() => openMatter(matter.id)}
+      >
+        <MatterMark matter={matter} hasText={false} />
+        <SidebarItemTitle hint={matter.title}>
+          <span className={matter.isUnseen ? "font-semibold" : ""}>
+            {matter.title}
+          </span>
+        </SidebarItemTitle>
+      </NavigationRow>
+    </li>
   );
 }

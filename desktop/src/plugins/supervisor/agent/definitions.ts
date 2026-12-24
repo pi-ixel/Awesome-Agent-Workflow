@@ -1,0 +1,508 @@
+/** Supervisor 的工具定义：什么时候用、注意什么，都写在工具自己的说明里。 */
+import type { AgentToolDefinition } from "../../host/types.ts";
+
+type Schema = Readonly<Record<string, unknown>>;
+
+const string = (description: string): Schema => ({
+  type: "string",
+  description,
+});
+const flag = (description: string): Schema => ({
+  type: "boolean",
+  description,
+});
+const whole = (description: string): Schema => ({
+  type: "integer",
+  description,
+});
+const oneOf = (values: readonly string[], description: string): Schema => ({
+  type: "string",
+  enum: values,
+  description,
+});
+const listOf = (items: Schema, description: string): Schema => ({
+  type: "array",
+  items,
+  description,
+});
+const shape = (
+  properties: Readonly<Record<string, Schema>>,
+  required: readonly string[] = [],
+): Schema => ({
+  type: "object",
+  properties,
+  ...(required.length ? { required } : {}),
+});
+const tool = (
+  name: string,
+  description: string,
+  properties: Readonly<Record<string, Schema>> = {},
+  required: readonly string[] = [],
+  isReadOnly = false,
+): AgentToolDefinition => ({
+  name,
+  description,
+  inputSchema: shape(properties, required),
+  ...(isReadOnly ? { annotations: { readOnlyHint: true } } : {}),
+});
+
+const matterId = string("哪个事项；在事项自己的对话里可以不填");
+const workId = string("哪个执行会话，如 w1；只有一个时可以不填");
+const userSaid = "从一句的开头照抄用户的原话，程序会核对他真的说过";
+const session = string("会话 ID，来自 session_find");
+
+const decision = shape(
+  {
+    text: string("定了什么，一句话"),
+    basis: string("出处：用户的原话，或哪个会话定的"),
+  },
+  ["text", "basis"],
+);
+const source = shape(
+  {
+    sessionId: session,
+    said: string("它说明了什么，一句话，例如「折扣规则定为满 300 减 40」"),
+  },
+  ["sessionId", "said"],
+);
+const work = shape(
+  {
+    title: string("这一项做什么，几个字；也是会话的标题"),
+    task: string(
+      "直接说给执行会话听的话。它看不到你和用户的对话：写清要做什么、在哪里、它自己查不到的背景。目标、标准和已定的决定会自动附上",
+    ),
+    project: string("在哪个项目做：路径或名称"),
+    how: oneOf(
+      ["new", "continue", "fork", "workflow"],
+      "new 新开会话（默认）；continue 在旧会话里接着做；fork 从旧会话分出一个带着背景的，原会话不变；workflow 用工作流",
+    ),
+    sessionId: string(
+      "continue 或 fork 时用哪个旧会话，来自 session_find，要在同一个项目里",
+    ),
+    workflow: string("workflow 时用哪个，来自 workflow_list"),
+    after: listOf(
+      { type: "string" },
+      "要等哪几项做完才开始：已有的写编号如 w1；同一次提交里的写第几项，如 1",
+    ),
+    isReadOnly: flag("只查看和分析、不改文件的填 true，可以和别的同时进行"),
+    references: listOf(
+      { type: "string" },
+      "带给它的背景：session_ask 的提问 ID",
+    ),
+    reason: string("安排有讲究时说明原因，一句话"),
+  },
+  ["title", "task", "project"],
+);
+const addedWork = {
+  ...work,
+  properties: {
+    ...(work.properties as Readonly<Record<string, Schema>>),
+    replaces: string(
+      "换一个会话接手没做成的那一项时，写它的编号如 w1：它随即收掉，等着它的改为等这一项",
+    ),
+  },
+};
+
+const sessionTools: readonly AgentToolDefinition[] = [
+  tool(
+    "session_find",
+    "找会话，覆盖全部项目和全部 Agent，也包括你自己和用户过去的对话（标明是你自己的）。一件事分几块时，每一块单独找一次；同一块用 queries 一次给几种说法，结果合在一起，并说明对上了哪些词。没找到时换说法再找，不要只看第一个。都不给时按最近活动列出；给 from/to 列出那段时间里有对话的会话和当时说了什么。不给时间时，附上能不能接着用的依据。",
+    {
+      queries: listOf(
+        { type: "string" },
+        '同一块的几种说法，每种是空格分开的关键词：用户的说法、代码里的名字、文件名、报错、当时可能用的词。例如 ["会员 折扣", "discount level", "calcPrice"]',
+      ),
+      from: string("从什么时候起，本地时间 YYYY-MM-DD 或 YYYY-MM-DD HH:mm"),
+      to: string(
+        "到什么时候为止，格式同上；只写日期时包含那一整天，不写表示到现在",
+      ),
+      project: string("只找某个项目：路径或名称；留空找全部项目"),
+      isActive: flag(
+        "为 true 时只列正在运行、等用户处理、出错或有新回复没看的",
+      ),
+      offset: whole("跳过前几个，用来往下翻"),
+      limit: whole("最多返回条数（默认 8，给时间时默认 30，上限 50）"),
+    },
+    [],
+    true,
+  ),
+  tool(
+    "session_read",
+    "读会话的内容，可以一次读几个，你自己和用户过去的对话也能读。时间、轮次和关键词可以一起用；都不给时返回第 1 轮和最近几轮。先用 outline 或 brief 了解大概，再用 full 看关键的几轮。",
+    {
+      sessionIds: listOf(
+        { type: "string" },
+        "会话 ID，一次最多 12 个；个数越多，每个能显示的内容越少",
+      ),
+      taskIds: listOf({ type: "string" }, "看板任务 ID，读它们关联的会话"),
+      from: string(
+        "只读这时候起的对话，本地时间 YYYY-MM-DD 或 YYYY-MM-DD HH:mm",
+      ),
+      to: string("只读到这时候为止；只写日期时包含那一整天"),
+      fromTurn: whole("从第几轮起"),
+      toTurn: whole("到第几轮为止（含）"),
+      query: string("只读提到这个词的轮次（对话、工具名或文件路径）"),
+      detail: oneOf(
+        ["outline", "brief", "full"],
+        "outline 每轮一行，brief 每轮一小段（默认），full 接近全文",
+      ),
+      includeTools: flag("为 true 时附上每轮用过的工具和结果"),
+    },
+    [],
+    true,
+  ),
+  tool(
+    "session_ask",
+    "向一个旧会话问一件记录里没写明的事，例如当时为什么这么定、试过什么不行。问的是它的临时副本，原会话不受影响；问不成时改为查阅它的记录。同一件事最多问 3 次，能从记录里读到的不要问。",
+    {
+      sessionId: session,
+      question: string("一个具体的问题，单看也明白说的是什么"),
+      matterId: string("为哪个事项问；还没记成事项时留空"),
+    },
+    ["sessionId", "question"],
+  ),
+  tool(
+    "session_ask_result",
+    "取 session_ask 的回答。会等一小会儿；还没答完时会说明，过一会儿再取。",
+    { id: string("提问 ID") },
+    ["id"],
+    true,
+  ),
+];
+
+const matterTools: readonly AgentToolDefinition[] = [
+  tool(
+    "matter_list",
+    "列出事项：状态、做到几条标准、在等什么、各个执行会话在做什么。回答「手上有什么、做到哪了」之前先看，不凭印象。",
+    {
+      group: oneOf(
+        ["open", "waiting", "active", "ended", "all"],
+        "open 没结束的（默认），waiting 等用户的，active 推进中的，ended 已结束的",
+      ),
+      query: string("只看提到这个词的"),
+    },
+    [],
+    true,
+  ),
+  tool(
+    "matter_get",
+    "看一个事项的完整记录：目标、标准和证据、已定的决定、依据的会话、执行会话和最近的经过。",
+    { id: matterId },
+    [],
+    true,
+  ),
+  tool(
+    "matter_open",
+    "把和用户谈清的一件事记成事项。不相干的事分开记。用户已经听你说过目标、标准和安排，并说了开始的，记下后接着用 matter_start；没说过的，记下后用几句话说给他听，问要不要开始。",
+    {
+      title: string("名称，一句话"),
+      goal: string("做成什么样，一两句；加上用户提的限制。不写做法和代码现状"),
+      criteria: listOf(
+        { type: "string" },
+        "完成标准，每条一句，只写一件能检验的事。用户在意的都写上，不重复目标",
+      ),
+      request: string("用户当时的原话"),
+      decisions: listOf(decision, "已经定下的，每条带出处"),
+      sources: listOf(source, "读过、用上了的会话，各自说明了什么"),
+      unsure: listOf(
+        { type: "string" },
+        "还拿不准或没找到的，每条一句；都清楚时不写",
+      ),
+      works: listOf(
+        work,
+        "怎么安排：一项对应一个执行会话。还没谈清、先记着的可以不写",
+      ),
+      taskId: string("对应的看板任务 ID"),
+    },
+    ["title", "goal", "criteria", "request"],
+  ),
+  tool(
+    "matter_update",
+    "改事项的记录，没写的部分不变。开始之后改名称、目标或标准，必须是用户要求的，并在 userSaid 照抄他的原话（在哪个对话或执行会话里说的都算）；改动会显示给用户，他可以撤回。",
+    {
+      id: matterId,
+      title: string("名称"),
+      goal: string("目标"),
+      criteria: listOf(
+        shape(
+          {
+            id: string("保留或改写的那条的编号，如 c1；新加的不写"),
+            text: string("这一条的内容"),
+          },
+          ["text"],
+        ),
+        "改完之后的全部完成标准，没列出来的就是去掉了",
+      ),
+      userSaid: string(userSaid),
+      reason: string("开始之前改的，说明为什么，一句话"),
+      addDecisions: listOf(decision, "新定下的"),
+      addSources: listOf(source, "新用上的会话"),
+      unsure: listOf(
+        { type: "string" },
+        "现在还拿不准的，整组替换；都清楚了传空数组",
+      ),
+      works: listOf(work, "开始之前重新安排：整组替换。开始之后用 work_add"),
+    },
+  ),
+  tool(
+    "matter_start",
+    "用户看过目标和标准、同意开始之后调用，执行会话随即开始。",
+    {
+      id: matterId,
+      userSaid: string(
+        `用户同意开始的那句话，是在听你说过这些之后说的；${userSaid}`,
+      ),
+    },
+    ["userSaid"],
+  ),
+  tool(
+    "matter_check",
+    "逐条记下完成标准的核对结果。做到了的要带证据，程序会核对引文真的在命令输出、文件或用户的话里；会话自己说的只能记成 reply，不能凭它结束事项。",
+    {
+      id: matterId,
+      checks: listOf(
+        shape(
+          {
+            criterion: string("标准的编号，如 c1"),
+            met: flag("做到没有"),
+            note: string("一句话：凭什么这么说，或还差什么"),
+            evidence: shape(
+              {
+                kind: oneOf(
+                  ["command", "file", "user", "reply"],
+                  "command 命令的输出，说明行为和测试的用它；file 文件里的内容，说明文案、配置、写法的用它，测试文件不算；user 用户说的；reply 只是会话自己说的",
+                ),
+                quote: string(
+                  "照抄原文里能说明问题的一小段，例如「Tests  42 passed」",
+                ),
+                path: string("file 时写文件路径，相对项目目录或完整路径"),
+                isFailureExpected: flag(
+                  "命令本来就该失败（如验证会报错）时填 true",
+                ),
+              },
+              ["kind", "quote"],
+            ),
+          },
+          ["criterion", "met", "note"],
+        ),
+        "核对过的几条；没核对的不写",
+      ),
+    },
+    ["checks"],
+  ),
+  tool(
+    "matter_ask",
+    "停下来请用户决定、验收或处理，事项进入「等你」并提醒他。能自己定的、能查到的不要问。",
+    {
+      id: matterId,
+      kind: oneOf(
+        ["question", "review"],
+        "question 要他决定或补充；review 每条标准都核对过了，剩下没做到的只有他能判断。都有证据的不用问，直接 matter_end",
+      ),
+      text: string(
+        "两三句：第一句就是要他定的事，再说你的建议和依据。验收时写去哪里看、看什么",
+      ),
+      result: string(
+        "review 时必填：做成了什么、有什么要留意的，两三句，写成陈述。他通过后留作这件事的结果",
+      ),
+      reply: string(
+        "照你的建议，他可以直接点一下就发出的那句回答，例如「按 85 折」；没有倾向就不写",
+      ),
+      category: string(
+        "这类事是什么，几个字，例如「变量命名」「界面文案」；他会据此决定以后这类事要不要问他",
+      ),
+    },
+    ["kind", "text"],
+  ),
+  tool(
+    "matter_end",
+    "结束事项。completed 要每条标准都有能检验的证据，且验证之后没有再改动；用户要求做完由他通过的，会自动放到「等你」；dropped 是不做了，要用户说过。userSaid 只在用户看过结果、明确说通过（“可以了”“没问题”）或说不做了时照抄；让你接着做、收尾不是通过，照常核对证据。",
+    {
+      id: matterId,
+      outcome: oneOf(["completed", "dropped"], "做成了，或不做了"),
+      result: string("做成了什么、有什么要留意的，两三句；不做了写原因"),
+      userSaid: string(userSaid),
+    },
+    ["outcome", "result"],
+  ),
+];
+
+const workTools: readonly AgentToolDefinition[] = [
+  tool(
+    "work_add",
+    "给已经开始的事项再安排执行会话，能开始的马上开始。在做过的东西上补充、小改，用 work_say 让原来的会话接着做，不用另开。接着用用户的旧会话（continue）要他同意，在 userSaid 照抄原话。",
+    {
+      matterId,
+      works: listOf(addedWork, "再安排的几项"),
+      userSaid: string(userSaid),
+    },
+    ["works"],
+  ),
+  tool(
+    "work_evidence",
+    "看执行会话开始之后真的做了什么：运行过的命令、输出和退出码、改过的文件、现在没提交的改动和最后的回复。核对完成标准、判断它说的是不是真的，用这个，不用它自己的总结。",
+    {
+      matterId,
+      workId,
+      query: string("只看命令或输出里有这个词的，例如 test"),
+      limit: whole("最近几次（默认 12，上限 60）"),
+      isFull: flag("为 true 时每次输出给得更全，用来照抄证据"),
+    },
+    [],
+    true,
+  ),
+  tool(
+    "work_say",
+    "对执行会话说话：回答它的提问、让它补证据、告诉它要求变了。会标明是你说的。已经收下结果的那一项也能接着说，它记得做过什么；出错没打开的，对它说一句就重新开始。它还在回复或用户正看着它时先放着，停下或用户离开后自动发出。",
+    {
+      matterId,
+      workId,
+      text: string(
+        "直接对它说的话，第一句就是回答或要做的事；要证据时说清要看到什么命令的输出",
+      ),
+      isUrgent: flag(
+        "它正按过时的要求在做、等它做完就白做了时填 true：先让它停下再说",
+      ),
+      userSaid: string(
+        "转达用户定的事时照抄他那句原话；他停下过这个会话时必填，抄他说接着做的那句",
+      ),
+      basis: string(
+        "你替用户拿主意时写依据：目标、标准或决定里的哪句，哪条授权，或「默认处理」；转达他说的不填，写 userSaid",
+      ),
+      category: string("你替用户拿主意时写这类事是什么，几个字"),
+      permissionId: string("依据是账本里的授权时填它的 ID"),
+    },
+    ["text"],
+  ),
+  tool(
+    "work_done",
+    "这一项的结果你核对过了，不再需要它做什么。等着它的几项随即开始。",
+    {
+      matterId,
+      workId,
+      summary: string("结果是什么，一两句；后面几项需要知道的写在这里"),
+    },
+    ["summary"],
+  ),
+  tool(
+    "work_stop",
+    "让执行会话停下：方向错了，或不再需要它。还没开始的就此去掉。",
+    { matterId, workId, reason: string("为什么停，一句话") },
+    ["reason"],
+  ),
+  tool(
+    "workflow_list",
+    "列出可用的工作流和各自适合做什么。要经过设计、开发、检查几步把关的事才考虑用；一个会话能做完的不用查。",
+    {},
+    [],
+    true,
+  ),
+  tool(
+    "guide_read",
+    "读一份做事方法。工作说明里列出了有哪几份、什么时候用。",
+    { id: string("哪一份，如 report") },
+    ["id"],
+    true,
+  ),
+];
+
+const scheduleTools: readonly AgentToolDefinition[] = [
+  tool(
+    "schedule_list",
+    "列出交给你到点自动做的定时任务：ID、时间、要求、下次运行和最近一次的结果。",
+    {},
+    [],
+    true,
+  ),
+  tool(
+    "schedule_save",
+    "新建或修改一个定时任务。到点时另开一段对话，把 request 交给你做，结果送给用户。只在用户要求时使用。修改时给 id，没给的部分保持原样。",
+    {
+      id: string("要修改的任务，来自 schedule_list；新建时不填"),
+      name: string("做什么，几个字，例如「写日报」"),
+      request: string(
+        "到点时交给你的要求，单看也明白，不写时间，例如「写今天的日报，按项目分组」",
+      ),
+      repeat: oneOf(
+        ["once", "daily", "weekly"],
+        "once 只做一次；daily 每天；weekly 每周固定几天，工作日也用它",
+      ),
+      time: string("本地时间 HH:MM，24 小时制"),
+      date: string("repeat 为 once 时的日期，YYYY-MM-DD"),
+      weekdays: listOf(
+        { type: "integer", minimum: 1, maximum: 7 },
+        "repeat 为 weekly 时的星期几，1 是周一，7 是周日",
+      ),
+      isEnabled: flag("false 停用，true 启用"),
+    },
+  ),
+];
+
+const ledgerTools: readonly AgentToolDefinition[] = [
+  tool(
+    "ledger_list",
+    "查账本：用户允许过你做什么、哪些申请在等决定或被拒绝，以及你做过的事、起因和前后变化。用户问你做过什么、改过什么时也用它。",
+    {
+      query: string("只看做过的事里提到这个词的"),
+      includeReads: flag("为 true 时连查看类的操作也列出，默认只列改动和命令"),
+      limit: whole("最多列几条做过的事（默认 20，上限 100）"),
+    },
+    [],
+    true,
+  ),
+  tool(
+    "ledger_review",
+    "复盘用：按执行环境和类别，数好一段时间里你替用户做的决定和他的反应，以及现在的授权、等决定和被拒绝过的申请。数字照它给的写。",
+    { days: whole("看最近几天，默认 7，最多 31") },
+    [],
+    true,
+  ),
+  tool(
+    "ledger_request_permission",
+    "向用户申请：做一件还没允许过的事、一类事以后由你自己定或要问用户、调整某个执行环境的放手程度。用户批准后才生效；申请做事后停下等回复。",
+    {
+      kind: oneOf(
+        ["action", "decision", "ask", "stance"],
+        "action 做一件事（默认）；decision 这类事以后你自己定；ask 这类事以后要问用户；stance 调整一个执行环境的放手程度",
+      ),
+      action: string(
+        "action 时写要做什么，一句话写到能看出范围，例如「运行 npm install」；decision、ask 时写哪类事，例如「变量命名」；stance 时不填",
+      ),
+      environment: string("stance 时填执行环境的 key，来自 ledger_list"),
+      stance: oneOf(
+        ["ask", "routine", "free"],
+        "stance 时填改成哪一档：ask 都问我、routine 常规的自己定、free 尽量别找我",
+      ),
+      reason: string("为什么，一句话"),
+      project: string("限于哪个项目：路径或名称；和项目无关时留空"),
+    },
+    ["reason"],
+  ),
+  tool(
+    "ledger_record",
+    "登记你自己动手做的事。动手前登记，依据填许可 ID 或用户在这段对话里的原话；做完再用返回的 ID 补上结果。应用给你的工具会自动记，不用登记。",
+    {
+      action: string("要做什么，一句话"),
+      project: string("在哪个项目里做：路径或名称"),
+      permissionId: string("依据的许可，来自 ledger_list"),
+      userSaid: string("没有许可、但用户在对话里明确让你做时，照抄那句原话"),
+      id: string("补结果时填登记 ID，其余只填 result"),
+      result: string("做完的结果，一两句话"),
+      isFailed: flag("没做成时为 true"),
+    },
+  ),
+];
+
+export const supervisorTools: readonly AgentToolDefinition[] = [
+  ...sessionTools,
+  ...matterTools,
+  ...workTools,
+  ...scheduleTools,
+  ...ledgerTools,
+];
+
+export const toolServer = {
+  name: "aaw-supervisor",
+  instructions:
+    "这是 Supervisor 的工具：找会话和读会话、记事项、安排和推进执行会话、核对证据、看板、定时任务和账本。",
+} as const;

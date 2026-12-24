@@ -6,7 +6,7 @@ import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { ActionButton, Badge, Listbox } from "../../../shared/ui/controls.tsx";
@@ -17,6 +17,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import {
+  decisionContent,
   decisionRules,
   isUsable,
   outcomeLabels,
@@ -27,7 +28,7 @@ import {
   type LedgerRecord,
   type Permission,
 } from "../ledger/ledger.ts";
-import { ProjectTag } from "./followUpParts.tsx";
+import { MarkdownLine, ProjectTag } from "./parts.tsx";
 import {
   timeText,
   useProjects,
@@ -35,20 +36,29 @@ import {
   useSupervisor,
 } from "./supervisorHooks.ts";
 
-/** 等人决定的申请：跟进项和账本两页都显示在最上面。 */
-export function PendingPermissions() {
-  const { ledger, decide } = useSupervisor();
+/** 等用户决定的申请；给出对话时只列在那里申请的。 */
+export function PendingPermissions({
+  threadId,
+}: {
+  readonly threadId?: string;
+}) {
+  const { ledger, decide, threads } = useSupervisor();
   const permissions = useStore(ledger.store, (state) => state.permissions);
   const run = useRun();
   const [busy, setBusy] = useState("");
-  const pending = permissions.filter(({ status }) => status === "pending");
+  const pending = permissions.filter(
+    ({ status, sessionId }) =>
+      status === "pending" &&
+      (threadId === undefined ||
+        (sessionId !== undefined && threads.threadOf(sessionId) === threadId)),
+  );
   if (!pending.length) return null;
   const choose = (id: string, choice: "once" | "always" | "deny") => {
     setBusy(id);
     void run(decide(id, choice)).then(() => setBusy(""));
   };
   return (
-    <ul aria-label="等你决定的申请" className="mx-6 mb-3 flex flex-col gap-2">
+    <ul aria-label="等你决定的申请" className="mb-4 flex flex-col gap-2">
       {pending.map((item) => (
         <li
           key={item.id}
@@ -123,89 +133,76 @@ function groupRecords(records: readonly LedgerRecord[]): readonly Group[] {
   }));
 }
 
-export function LedgerView({ actions }: { readonly actions: ReactNode }) {
-  const { ledger, store } = useSupervisor();
+/** 做过的事：每条写明起因、依据和前后变化。 */
+export function LedgerHistory() {
+  const { ledger } = useSupervisor();
   const { records, hasMore, error } = useStore(ledger.store);
-  const pageError = useStore(store, (state) => state.error);
   const [filter, setFilter] = useState<Filter>("actions");
   const [isLoading, setLoading] = useState(false);
   const groups = groupRecords(
     filter === "all" ? records : records.filter(({ isAction }) => isAction),
   );
-  const shownError = error || pageError;
   return (
-    <section
-      aria-label="账本"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
-    >
-      <PageHeader
-        className="shrink-0 px-6 pt-5 pb-4"
-        title="账本"
-        actions={actions}
-      />
-      {shownError && (
+    <section aria-label="账本">
+      <div className="mb-3 flex min-h-8 items-center justify-end">
+        <SegmentedControl
+          groupLabel="显示哪些记录"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: "actions", label: "改动和命令" },
+            { value: "all", label: "全部" },
+          ]}
+        />
+      </div>
+      {error && (
         <Callout
           tone="danger"
-          title={shownError}
-          className="mx-6 mb-3"
-          onDismiss={() => {
-            ledger.clearError();
-            store.setState({ error: "" });
-          }}
+          title={error}
+          className="mb-3"
+          onDismiss={ledger.clearError}
         />
       )}
-      <PendingPermissions />
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-        <Stances />
-        <Rules />
-        <Permissions />
-        <div className="mt-6 mb-2 flex min-h-8 items-center justify-between gap-2">
-          <h3 className="text-ui-caption font-medium text-ink-soft">
-            做过的事
-          </h3>
-          <SegmentedControl
-            groupLabel="显示哪些记录"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: "actions", label: "改动和命令" },
-              { value: "all", label: "全部" },
-            ]}
-          />
+      {groups.length ? (
+        <ol className="flex flex-col gap-2">
+          {groups.map((group) => (
+            <GroupCard key={group.key} group={group} />
+          ))}
+        </ol>
+      ) : (
+        <EmptyState
+          icon={<ListFilterIcon />}
+          title="没有记录"
+          className="pt-10"
+        />
+      )}
+      {hasMore && (
+        <div className="mt-3 flex justify-center">
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            disabled={isLoading}
+            onClick={() => {
+              setLoading(true);
+              void ledger.loadMore().finally(() => setLoading(false));
+            }}
+          >
+            更早的记录
+          </ActionButton>
         </div>
-        {groups.length ? (
-          <ol className="flex flex-col gap-2">
-            {groups.map((group) => (
-              <GroupCard key={group.key} group={group} />
-            ))}
-          </ol>
-        ) : (
-          <EmptyState
-            icon={<ListFilterIcon />}
-            title="没有记录"
-            className="pt-10"
-          />
-        )}
-        {hasMore && (
-          <div className="mt-3 flex justify-center">
-            <ActionButton
-              type="button"
-              tone="secondary"
-              size="compact"
-              disabled={isLoading}
-              onClick={() => {
-                setLoading(true);
-                void ledger.loadMore().finally(() => setLoading(false));
-              }}
-            >
-              更早的记录
-            </ActionButton>
-          </div>
-        )}
-      </div>
+      )}
     </section>
   );
 }
+
+/** 放手程度：各执行环境替你定多少、按类别的授权和允许做的事。 */
+export const LedgerRules = () => (
+  <>
+    <Stances />
+    <Rules />
+    <Permissions />
+  </>
+);
 
 function Permissions() {
   const { ledger } = useSupervisor();
@@ -526,7 +523,7 @@ function GroupCard({ group }: { readonly group: Group }) {
           data-hint={first.trigger?.text}
         >
           {first.trigger
-            ? `${first.trigger.isScheduled ? "定时任务" : first.trigger.followUpId ? "主动跟进" : "你说"}：${first.trigger.text}`
+            ? `${first.trigger.isScheduled ? "定时任务" : first.trigger.id.startsWith("run:") ? "会话有变化" : "你说"}：${first.trigger.text}`
             : first.by === "user"
               ? "你的操作"
               : "Supervisor"}
@@ -553,31 +550,61 @@ function RecordRow({
   readonly record: LedgerRecord;
   readonly isRegistered: boolean;
 }) {
-  const { changes = [] } = record;
+  const { changes = [], decision, outcome, said } = record;
   const target = changes.map(({ title }) => `「${title}」`).join("");
   const isUser = record.by === "user" && record.trigger;
+  const content =
+    record.source === "tool" && record.isAction
+      ? decisionContent(record)
+      : undefined;
   return (
     <Disclosure
+      // 有几行时箭头对齐第一行。
+      className={
+        content?.text || said
+          ? "[&>summary]:items-start [&>summary>.disclosure-chevron]:mt-[3px]"
+          : ""
+      }
       summary={
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-ink-soft">
-          <span className="min-w-0 text-left [overflow-wrap:anywhere]">
-            {isUser && "你"}
-            {record.title}
-            {target}
+        <span className="flex min-w-0 flex-col gap-0.5 text-left text-ink-soft">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {isUser && "你"}
+              {record.title}
+              {target}
+            </span>
+            {record.status === "failed" && (
+              <Badge compact tone="danger">
+                没做成
+              </Badge>
+            )}
+            {record.status === "started" && <Badge compact>没有结果</Badge>}
+            {/* 自己回了话的，下面就是原话，不用再贴标签。 */}
+            {outcome && !(outcome === "replied" && said) && (
+              <Badge compact>{outcomeLabels[outcome]}</Badge>
+            )}
+            {decision === "ask_user" && !outcome && (
+              <Badge compact>还没回</Badge>
+            )}
+            {changesFiles(record) && !isRegistered && (
+              <Badge
+                compact
+                tone="warn"
+                title="改了文件，但没有在账本里写明依据"
+              >
+                没有登记
+              </Badge>
+            )}
           </span>
-          {record.status === "failed" && (
-            <Badge compact tone="danger">
-              没做成
-            </Badge>
+          {content?.text && (
+            <span className="line-clamp-2 [overflow-wrap:anywhere]">
+              <MarkdownLine text={content.text} />
+            </span>
           )}
-          {record.status === "started" && <Badge compact>没有结果</Badge>}
-          {record.outcome && (
-            <Badge compact>{outcomeLabels[record.outcome]}</Badge>
-          )}
-          {changesFiles(record) && !isRegistered && (
-            <Badge compact tone="warn" title="改了文件，但没有在账本里写明依据">
-              没有登记
-            </Badge>
+          {said && (
+            <span className="line-clamp-3 whitespace-pre-line text-ink [overflow-wrap:anywhere]">
+              你说：{said}
+            </span>
           )}
         </span>
       }
@@ -596,16 +623,36 @@ function RecordRow({
             <ProjectTag path={record.project} />
           </Detail>
         )}
+        {content?.text && (
+          <Detail
+            label={
+              decision === "ask_user" ? "问你的" : decision ? "它定的" : "内容"
+            }
+          >
+            <MarkdownView text={content.text} size="compact" />
+          </Detail>
+        )}
+        {content?.suggestion && (
+          <Detail label="它的建议">{content.suggestion}</Detail>
+        )}
+        {said && (
+          <Detail label="你说的">
+            <span className="whitespace-pre-line">{said}</span>
+          </Detail>
+        )}
         {changes.map((change) => (
           <Detail key={change.id} label={change.isNew ? "新建" : "改动"}>
             <Change change={change} />
           </Detail>
         ))}
-        {record.input && record.input !== "{}" && !changes.length && (
-          <Detail label="内容">
-            <Input raw={record.input} />
-          </Detail>
-        )}
+        {record.input &&
+          record.input !== "{}" &&
+          !changes.length &&
+          !content?.text && (
+            <Detail label="内容">
+              <Input raw={record.input} />
+            </Detail>
+          )}
         {record.output && !changes.length && (
           <Detail label={record.source === "self" ? "它说的结果" : "结果"}>
             <span className="whitespace-pre-line">{record.output}</span>
@@ -657,26 +704,28 @@ function Detail({
 }
 
 function Change({ change }: { readonly change: LedgerChange }) {
-  const { store, taskBoard, openTask, scheduledTasks } = useSupervisor();
-  const items = useStore(store, (state) => state.items);
+  const { matters, taskBoard, openTask, openMatter, view, scheduledTasks } =
+    useSupervisor();
+  const items = useStore(matters.store, (state) => state.items);
   const exists =
-    change.kind === "followUp"
+    change.kind === "matter"
       ? items.some(({ id }) => id === change.id)
       : change.kind === "schedule"
         ? scheduledTasks.store
             .getState()
             .tasks.some((task) => task.id === change.id && !task.deleted)
-        : taskBoard.store.getState().tasks.some(({ id }) => id === change.id);
+        : change.kind === "task" &&
+          taskBoard.store.getState().tasks.some(({ id }) => id === change.id);
   return (
     <div className="flex flex-col gap-0.5">
       {exists ? (
         <div>
           <TextLink
             onClick={() =>
-              change.kind === "followUp"
-                ? store.setState({ detail: change.id })
+              change.kind === "matter"
+                ? openMatter(change.id)
                 : change.kind === "schedule"
-                  ? store.setState({ page: "schedules", isPanelOpen: true })
+                  ? view.setState({ page: "schedules" })
                   : openTask(change.id)
             }
           >

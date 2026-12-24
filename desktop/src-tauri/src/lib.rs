@@ -5,6 +5,7 @@ mod acp_process;
 mod acp_proxy;
 pub mod browser;
 mod agent_install;
+mod agent_tools;
 mod command_path;
 mod commands;
 mod file_clipboard;
@@ -41,6 +42,8 @@ mod session_runtime_store;
 mod session_recovery;
 mod session_image_drafts;
 mod external_sessions;
+mod session_evidence;
+mod session_index;
 mod session_inspect;
 mod session_search;
 mod session_snapshots;
@@ -48,7 +51,7 @@ mod sso_login;
 mod storage_location;
 mod storage_preferences;
 mod supervisor_ledger;
-mod task_board_tools;
+mod supervisor_store;
 mod task_triggers;
 mod taskbar_badge;
 mod terminal_pty;
@@ -123,7 +126,7 @@ pub fn run() {
         .manage(presentation_service::PresentationHost::default())
         .manage(ops_service::OpsHost::default())
         .manage(visual_guide::VisualGuideHost::default())
-        .manage(task_board_tools::TaskBoardToolsHost::default())
+        .manage(agent_tools::AgentToolsHost::default())
         .manage(task_triggers::TriggerHost::default())
         .manage(desktop_update::Updates::new(&context.package_info().name))
         .manage(agent_install::AgentInstalls::default())
@@ -287,9 +290,9 @@ pub fn run() {
             browser::mcp::browser_mcp_create,
             browser::mcp::browser_mcp_create_inspection,
             visual_guide::visual_guide_endpoint,
-            task_board_tools::task_board_tools_bind,
-            task_board_tools::task_board_tools_unbind,
-            task_board_tools::task_board_tools_reply,
+            agent_tools::agent_tools_bind,
+            agent_tools::agent_tools_unbind,
+            agent_tools::agent_tools_reply,
             task_triggers::task_triggers_sync,
             task_triggers::task_trigger_check,
             task_triggers::task_trigger_try,
@@ -395,10 +398,16 @@ pub fn run() {
             storage_preferences::storage_configuration_write,
             session_snapshots::session_data_read,
             session_inspect::session_record_read,
+            session_evidence::session_tool_calls,
+            session_evidence::session_quote_find,
             session_search::session_search,
+            session_search::session_index_build,
             supervisor_ledger::supervisor_home,
             supervisor_ledger::supervisor_ledger_append,
             supervisor_ledger::supervisor_ledger_read,
+            supervisor_store::supervisor_docs_list,
+            supervisor_store::supervisor_docs_put,
+            supervisor_store::supervisor_docs_delete,
             session_snapshots::migrate_session_files,
             session_snapshots::session_data_finish_deletion,
             session_recovery::session_recovery_update,

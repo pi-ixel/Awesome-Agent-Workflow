@@ -13,12 +13,12 @@ import type {
   ProjectService,
   SessionCopyQuestion,
 } from "../../project/service.ts";
-import type { ArrangedSession, Reference } from "../followUps/state.ts";
+import type { Reference, SessionRef } from "../matters/model.ts";
 
 export interface Consultation extends Omit<Reference, "source"> {
   readonly by: "user" | "supervisor";
-  /** 为哪条跟进项问的；还没整理成跟进项时为空。 */
-  readonly followUpId: string | null;
+  /** 为哪个事项问的；还没记成事项时为空。 */
+  readonly matterId: string | null;
   readonly status: "asking" | "answered" | "failed";
   readonly source: Reference["source"];
   /** 改为查阅记录，或没找到答案的原因。 */
@@ -29,7 +29,7 @@ export interface ConsultantDeps {
   readonly project: Pick<ProjectService, "sessions">;
   /** 读本机记录；没有记录时返回空。 */
   readonly readTurns: (
-    session: ArrangedSession,
+    session: SessionRef,
   ) => Promise<readonly SessionRecordTurn[]>;
   readonly onCopied?: SessionCopyQuestion["onCopied"];
   readonly onDeleted?: SessionCopyQuestion["onDeleted"];
@@ -40,7 +40,7 @@ export interface ConsultantDeps {
 }
 
 const askLimit = 3;
-/** 还没整理成跟进项时，这段时间内的提问算同一件事。 */
+/** 还没记成事项时，这段时间内的提问算同一件事。 */
 const sameMatterMs = 10 * 60_000;
 const answerLimit = 1500;
 const excerptLimit = 400;
@@ -124,18 +124,18 @@ export function createConsultant(deps: ConsultantDeps) {
     }));
 
   /** Supervisor 为这件事问过的。 */
-  const askedFor = (followUpId: string | null) =>
+  const askedFor = (matterId: string | null) =>
     store
       .getState()
       .items.filter(
         (item) =>
           item.by === "supervisor" &&
-          item.followUpId === followUpId &&
-          (followUpId !== null || now() - item.at < sameMatterMs),
+          item.matterId === matterId &&
+          (matterId !== null || now() - item.at < sameMatterMs),
       );
 
   async function askCopy(
-    { workspacePath, agentId, sessionId }: ArrangedSession,
+    { workspacePath, agentId, sessionId }: SessionRef,
     question: string,
   ): Promise<string> {
     const { sessions } = deps.project;
@@ -191,15 +191,15 @@ export function createConsultant(deps: ConsultantDeps) {
   }
 
   function ask(input: {
-    readonly session: ArrangedSession;
+    readonly session: SessionRef;
     readonly question: string;
     readonly by: "user" | "supervisor";
-    readonly followUpId?: string | null;
+    readonly matterId?: string | null;
   }): string {
     const question = input.question.trim();
     if (!question) throw new Error("请写明要问什么");
-    const followUpId = input.followUpId ?? null;
-    if (input.by === "supervisor" && askedFor(followUpId).length >= askLimit)
+    const matterId = input.matterId ?? null;
+    if (input.by === "supervisor" && askedFor(matterId).length >= askLimit)
       throw new Error(
         `同一件事最多问 ${askLimit} 次，已经问满了。用现有的信息继续，或自己用 session_read 查阅记录`,
       );
@@ -209,7 +209,7 @@ export function createConsultant(deps: ConsultantDeps) {
       session: { workspacePath, agentId, sessionId, title },
       question,
       by: input.by,
-      followUpId,
+      matterId,
       status: "asking",
       source: "copy",
       answer: "",
@@ -241,10 +241,10 @@ export function createConsultant(deps: ConsultantDeps) {
     return get(id);
   }
 
-  /** 整理成跟进项之后，之前为它问的都算在它名下；返回已有结果的。 */
-  function assign(followUpId: string): readonly Consultation[] {
+  /** 记成事项之后，之前为它问的都算在它名下；返回已有结果的。 */
+  function assign(matterId: string): readonly Consultation[] {
     const ids = new Set(askedFor(null).map(({ id }) => id));
-    for (const id of ids) patch(id, { followUpId });
+    for (const id of ids) patch(id, { matterId });
     return store
       .getState()
       .items.filter((item) => ids.has(item.id) && item.status !== "asking")
@@ -262,12 +262,3 @@ export function createConsultant(deps: ConsultantDeps) {
 }
 
 export type Consultant = ReturnType<typeof createConsultant>;
-
-export const toReference = ({
-  id,
-  session,
-  question,
-  answer,
-  source,
-  at,
-}: Consultation): Reference => ({ id, session, question, answer, source, at });

@@ -782,7 +782,7 @@
     "targets": []
   },
   "plugins/project/conversation/ui/FoxMotion.tsx": {
-    "definitions": {"内容与专用绘制": ["FoxMotion"]},
+    "definitions": { "内容与专用绘制": ["FoxMotion"] },
     "targets": []
   },
   "plugins/project/conversation/ui/ImageAttachmentThumbnail.tsx": {
@@ -1292,7 +1292,12 @@
   },
   "plugins/project/ui/projectHeaders.tsx": {
     "definitions": {
-      "命令按钮": ["BackButton", "FolderButton", "NewSessionHeaderAction"],
+      "命令按钮": [
+        "BackButton",
+        "FolderButton",
+        "NewSessionHeaderAction",
+        "OwnerButton"
+      ],
       "提示与确认": ["ConnectErrorBanner"],
       "布局与操纵": ["OverviewBar", "SessionBar"]
     },
@@ -1579,55 +1584,30 @@
     },
     "targets": []
   },
-  "plugins/taskBoard/ui/TaskFollowUpMark.tsx": {
+  "plugins/taskBoard/ui/TaskMatterMark.tsx": {
     "definitions": {
-      "状态与统计": ["TaskFollowUpMark"]
+      "状态与统计": ["TaskMatterMark"]
     },
     "targets": []
   },
   "plugins/supervisor/index.ts": {
-    "definitions": {
-      "布局与操纵": [
-        "apply/sidebar/section/View",
-        "apply/sidebar/section/WorkArea"
-      ]
-    },
+    "definitions": {},
     "targets": [
       "apply/\"supervisor\"/Icon → shared/ui/icons.tsx#BotIcon",
+      "apply/Icon → shared/ui/icons.tsx#BotIcon",
       "apply/View → plugins/project/service.ts#ConversationView",
       "apply/View → undefined",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#BotIcon",
-      "apply/sidebar/section/View → (inline)",
-      "apply/sidebar/section/WorkArea → (inline)"
+      "apply/sidebar/section/View → wrap(SupervisorSidebar)",
+      "apply/sidebar/section/WorkArea → wrap(SupervisorWorkspace)"
     ]
-  },
-  "plugins/supervisor/ui/FollowUpDetail.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "FollowUpDetail",
-        "FollowUpDetail/textField",
-        "Field",
-        "ArrangementField",
-        "RelatedRow"
-      ],
-      "内容与专用绘制": [
-        "Situation",
-        "Basis",
-        "References",
-        "History",
-        "Trace",
-        "ReadText",
-        "Arrangement",
-        "ArrangedFacts"
-      ]
-    },
-    "targets": []
   },
   "plugins/supervisor/ui/LedgerView.tsx": {
     "definitions": {
       "布局与操纵": [
         "PendingPermissions",
-        "LedgerView",
+        "LedgerHistory",
+        "LedgerRules",
         "Stances",
         "Rules",
         "RuleRow",
@@ -1639,53 +1619,20 @@
     },
     "targets": []
   },
-  "plugins/supervisor/ui/OversightControl.tsx": {
-    "definitions": {
-      "布局与操纵": ["OversightControl", "Settings"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/RuleLink.tsx": {
-    "definitions": {
-      "编辑输入": ["RuleLink"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/ReplyForm.tsx": {
-    "definitions": {
-      "编辑输入": ["ReplyForm", "MessageForm"]
-    },
-    "targets": []
-  },
   "plugins/supervisor/ui/SchedulesView.tsx": {
     "definitions": {
       "布局与操纵": ["SchedulesView", "RuleRow", "RunCard"]
     },
     "targets": []
   },
-  "plugins/supervisor/ui/SessionAsk.tsx": {
-    "definitions": {
-      "布局与操纵": ["SessionAsk"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/SessionPicker.tsx": {
-    "definitions": {
-      "选择控件": [
-        "SessionPicker",
-        "SessionChoices",
-        "WorkflowChoices",
-        "Choice"
-      ]
-    },
-    "targets": []
-  },
   "plugins/supervisor/ui/SupervisorSidebar.tsx": {
     "definitions": {
-      "导航与列表": ["SupervisorSidebar", "SupervisorSidebar/row"]
+      "导航与列表": ["SupervisorSidebar", "MatterGroup", "MatterRow"]
     },
     "targets": [
-      "SupervisorSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
+      "SupervisorSidebar/Icon → shared/ui/icons.tsx#ActivityIcon",
+      "SupervisorSidebar/Icon → shared/ui/icons.tsx#ClockIcon",
+      "SupervisorSidebar/Icon → shared/ui/icons.tsx#SettingsIcon"
     ]
   },
   "plugins/supervisor/ui/QuickActionsManager.tsx": {
@@ -1694,56 +1641,82 @@
     },
     "targets": []
   },
-  "plugins/supervisor/ui/SupervisorChat.tsx": {
-    "definitions": {
-      "布局与操纵": ["SupervisorChat"]
-    },
-    "targets": []
-  },
   "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
     "definitions": {
-      "布局与操纵": [
-        "SupervisorWorkspace",
-        "Notices",
-        "FollowUpList",
-        "SidePanel"
-      ]
+      "布局与操纵": ["SupervisorWorkspace", "SidePanel"]
     },
     "targets": []
   },
   "plugins/supervisor/ui/BriefView.tsx": {
     "definitions": {
-      "布局与操纵": ["BriefView", "Group", "DecisionRow"],
-      "命令按钮": ["DecisionRow/action"]
+      "布局与操纵": ["BriefView"],
+      "导航与列表": ["MatterList", "MatterLine"]
     },
     "targets": []
   },
-  "plugins/supervisor/ui/FollowUpCard.tsx": {
+  "plugins/supervisor/ui/MatterView.tsx": {
     "definitions": {
-      "命令按钮": ["EditButton"],
-      "布局与操纵": ["FollowUpCard"],
-      "内容与专用绘制": ["GroupTitle"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/followUpParts.tsx": {
-    "definitions": {
-      "命令按钮": [
-        "ActionIcon",
-        "DropButton",
-        "PrimaryActions",
-        "PrimaryActions/action",
-        "PrimaryActions/handBack",
-        "PrimaryActions/pause",
-        "PrimaryActions/reply",
-        "PauseButton",
-        "SessionButton",
-        "TaskLink"
+      "布局与操纵": [
+        "MatterView",
+        "WaitingCard",
+        "Works",
+        "WorkCard",
+        "ChangeRow"
       ],
-      "布局与操纵": ["ProjectPicker", "ArrangementPicker"],
-      "导航与列表": ["SourcesToggle", "SourceList"],
-      "状态与统计": ["ProjectTag", "StatusMark", "BusyNote", "Checklist"],
-      "内容与专用绘制": ["Unsure", "SourceGlyph"]
+      "编辑输入": ["Terms"],
+      "状态与统计": ["CriterionMark"],
+      "内容与专用绘制": [
+        "CriterionRow",
+        "Basis",
+        "Decisions",
+        "History",
+        "Text"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/RecordsView.tsx": {
+    "definitions": {
+      "布局与操纵": ["RecordsView", "RunList", "RunCard"],
+      "提示与确认": ["ExportDialog"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SettingsView.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "SettingsView",
+        "SettingsView/toggle",
+        "AgentCard",
+        "ScopeCard"
+      ],
+      "编辑输入": ["RulesCard"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/ThreadView.tsx": {
+    "definitions": {
+      "布局与操纵": ["ThreadView"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/Transcript.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "Divider",
+        "MatterOrigin",
+        "PreviousSegment",
+        "SegmentLine",
+        "Transcript",
+        "Turns"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/parts.tsx": {
+    "definitions": {
+      "状态与统计": ["MatterMark", "ProjectTag"],
+      "内容与专用绘制": ["SectionTitle"]
     },
     "targets": []
   },
@@ -1978,7 +1951,12 @@
   "plugins/updates/ui/DesktopUpdate.tsx": {
     "definitions": {
       "命令按钮": ["UpdateButton"],
-      "布局与操纵": ["DownloadSummary", "TransferDetails", "UpdateController", "UpdateSettings"]
+      "布局与操纵": [
+        "DownloadSummary",
+        "TransferDetails",
+        "UpdateController",
+        "UpdateSettings"
+      ]
     },
     "targets": []
   },
@@ -2047,8 +2025,7 @@
     "targets": []
   },
   "plugins/voiceInput/ui/Settings.tsx": {
-    "definitions": {"布局与操纵": ["Resources", "Settings",
-      "VoiceShortcut"]},
+    "definitions": { "布局与操纵": ["Resources", "Settings", "VoiceShortcut"] },
     "targets": []
   },
   "plugins/workbench/composition/workbench.ts": {
