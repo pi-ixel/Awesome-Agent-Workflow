@@ -110,15 +110,17 @@ function AssistantMessageBase({
       data-hint={formatClock(item.createdAt) ?? undefined}
     >
       <div className="w-full py-2">
-        <MarkdownView
-          text={item.text}
-          streaming={item.isStreaming}
-          canUseCodeRenderers
-          fileRoot={project ?? undefined}
-          replyFiles={replyFiles}
-          onOpenExternal={openPath ? onOpenFile : undefined}
-          assetUrl={assetUrl}
-        />
+        <div data-reply-text="">
+          <MarkdownView
+            text={item.text}
+            streaming={item.isStreaming}
+            canUseCodeRenderers
+            fileRoot={project ?? undefined}
+            replyFiles={replyFiles}
+            onOpenExternal={openPath ? onOpenFile : undefined}
+            assetUrl={assetUrl}
+          />
+        </div>
         <MessageAttachments blocks={item.attachments} />
         {fileError && (
           <p role="alert" className="mt-2 text-xs text-danger-ink">

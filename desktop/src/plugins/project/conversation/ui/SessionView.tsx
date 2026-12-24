@@ -71,6 +71,7 @@ import {
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -106,6 +107,19 @@ import { SystemNotice } from "./SystemNotice.tsx";
 import { ThoughtBlock } from "./ThoughtBlock.tsx";
 import { ToolCallCard } from "./ToolCallCard.tsx";
 import { createConversationTurns } from "./conversationTurns.ts";
+import { decodeAnnotationMessage } from "../../composer/annotationMessage.ts";
+import type { ReplyQuote } from "../../composer/replyQuotes.ts";
+import { draftScopeKey } from "../../composer/draftStore.ts";
+import { ConversationDocumentContext } from "./documentView.ts";
+import { ReplyQuoteNavigation } from "./replyQuoteView.ts";
+import { ReplyQuoteSelection } from "./ReplyQuoteSelection.tsx";
+import { revealReplyQuote } from "./replyQuoteJump.ts";
+import { findQuotedReply } from "./replyText.ts";
+import {
+  expansionKey,
+  expansionScope,
+  turnHistoryId,
+} from "./useExpansionState.ts";
 import { ConversationTurnView } from "./ConversationTurnView.tsx";
 import { ExpansionScopeProvider } from "./expansionState.tsx";
 import {
@@ -911,6 +925,100 @@ export function SessionView({
     jumpTargetRef.current = null;
   }, [jumpRevision, visibleCount, markProgrammaticScroll]);
 
+  // ---- 跳回引用的原文：先挂载、展开它所在的位置，再滚动并短暂标出 ----
+  const showToast = useContext(ConversationDocumentContext)?.showToast;
+  const [quoteJump, setQuoteJump] = useState<{
+    readonly quote: ReplyQuote;
+    readonly itemId: string;
+  } | null>(null);
+  const isConclusionOnly = messageStreamMode === "conclusion";
+  const expansion = project?.conversation.expansion;
+  const expansionProject = contextPath ?? activePath ?? "";
+  const jumpToQuote = useCallback(
+    (quote: ReplyQuote): void => {
+      const session = foregroundSession?.getState();
+      if (!session) return;
+      const items =
+        session.historyPreview?.items ?? session.timelineItems ?? session.items;
+      const found = findQuotedReply(items, quote);
+      if (!found) {
+        showToast?.({ message: "原文已不在这个会话里", variant: "warn" });
+        return;
+      }
+      const itemId = found.item.id;
+      const turn = isConclusionOnly
+        ? createConversationTurns()(
+            items,
+            items.length,
+            session.isAgentRunning,
+            session.turnState,
+            true,
+          ).find((entry) => entry.history.some(({ id }) => id === itemId))
+        : undefined;
+      if (turn)
+        expansion?.set(
+          expansionKey(
+            expansionScope(
+              expansionProject,
+              session.activeSessionId ?? "",
+              session.agentKey,
+            ),
+            turnHistoryId(turn.id),
+          ),
+          true,
+        );
+      navigationPausedRef.current = true;
+      prependAnchorRef.current = null;
+      jumpTargetRef.current = null;
+      queryAnchorRef.current = null;
+      clearUserScrollIntent();
+      commitFollowing(false);
+      // 多带一段前文：只从这条回复开始挂载的话，原文会顶在最上面，看不到上下文。
+      setVisibleCount((count) =>
+        Math.max(
+          count,
+          Math.min(items.length, items.length - found.index + WINDOW_CHUNK),
+        ),
+      );
+      setMountedTurnCount(Number.MAX_SAFE_INTEGER);
+      setQuoteJump({ quote, itemId });
+    },
+    [
+      foregroundSession,
+      showToast,
+      isConclusionOnly,
+      expansion,
+      expansionProject,
+      clearUserScrollIntent,
+      commitFollowing,
+    ],
+  );
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (!quoteJump || !scroll) return;
+    return revealReplyQuote({
+      ...quoteJump,
+      scroll,
+      isCurrent: () =>
+        navigationPausedRef.current &&
+        jumpTargetRef.current === null &&
+        queryAnchorRef.current === null,
+      onScroll: () => {
+        markProgrammaticScroll();
+        lastObservedScrollTopRef.current = scroll.scrollTop;
+      },
+    });
+  }, [quoteJump, markProgrammaticScroll]);
+  const quoteScope =
+    activePath === null
+      ? null
+      : draftScopeKey(activePath, activeSessionId, agentKey);
+  const focusComposer = useCallback(() => {
+    footerRef.current
+      ?.querySelector<HTMLTextAreaElement>("[data-chat-input] textarea")
+      ?.focus({ preventScroll: true });
+  }, []);
+
   // ---- Esc 全局停止：agent 运行中按 Esc 直接取消当前轮 ----
   // 让位规则（不误停）：IME 组词中；mention 面板 / 审批弹窗 / 提问面板 /
   // 关闭确认 / 项目添加浮层 / 覆盖页 / 时间线抽屉打开时——前四者各自
@@ -1204,6 +1312,13 @@ export function SessionView({
     }
     commitFollowing(true);
   };
+  // 引用旧回复要先往上翻，发出后回到底部才看得到这条消息和回答。
+  const sendAndReveal: typeof sendPrompt = (text, ...rest) => {
+    const accepted = sendPrompt(text, ...rest);
+    if (accepted !== false && decodeAnnotationMessage(text)?.quotes.length)
+      backToBottom();
+    return accepted;
+  };
 
   const runRecoveryCommand = (
     run: (service: ProjectService) => Promise<unknown>,
@@ -1224,6 +1339,7 @@ export function SessionView({
   };
 
   return (
+    <ReplyQuoteNavigation.Provider value={jumpToQuote}>
     <div className="flex h-full min-h-0">
       <section
         aria-label="会话视图"
@@ -1524,7 +1640,7 @@ export function SessionView({
                         isApplyingModel ||
                         isRelatedScopeBlocked(relatedProjects)
                       }
-                      onSend={sendPrompt}
+                      onSend={sendAndReveal}
                       onSendWithMotion={sendWithMorph}
                       onEnqueue={enqueuePrompt}
                       onSteer={steerPrompt}
@@ -1773,7 +1889,17 @@ export function SessionView({
             </div>
           </div>
         </SessionStatusOverlay>
+        {quoteScope !== null && !fullView?.messagesHidden && (
+          <ReplyQuoteSelection
+            key={quoteScope}
+            viewport={scrollRef}
+            items={items}
+            scope={quoteScope}
+            onQuoted={focusComposer}
+          />
+        )}
       </section>
     </div>
+    </ReplyQuoteNavigation.Provider>
   );
 }

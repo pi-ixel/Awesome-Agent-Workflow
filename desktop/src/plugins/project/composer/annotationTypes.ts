@@ -1,6 +1,7 @@
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import type { DocumentAnnotation } from "../../documents/types.ts";
 import type { BrowserElement } from "../../../contracts/browser/types.ts";
+import type { ReplyQuote } from "./replyQuotes.ts";
 
 export interface AnnotationSubmission {
   readonly prompt: string;
@@ -10,6 +11,7 @@ export interface AnnotationSubmission {
 export interface AnnotationDraft {
   readonly annotations: readonly DocumentAnnotation[];
   readonly browserElements: readonly BrowserElement[];
+  readonly quotes: readonly ReplyQuote[];
   /** Submitted snapshots remain durable and require explicit recovery after reload. */
   readonly submissions: Readonly<Record<string, AnnotationSubmission>>;
 }
@@ -17,6 +19,7 @@ export interface AnnotationDraft {
 export const emptyAnnotationDraft: AnnotationDraft = {
   annotations: [],
   browserElements: [],
+  quotes: [],
   submissions: {},
 };
 
@@ -36,6 +39,7 @@ export interface AnnotationDraftService extends ReadonlySnapshot<AnnotationDraft
     scope: string,
     elements: readonly BrowserElement[],
   ) => boolean;
+  readonly putQuotes: (scope: string, quotes: readonly ReplyQuote[]) => boolean;
   readonly submit: (scope: string, prompt: string) => boolean;
   readonly settle: (prompt: string, failed: boolean) => void;
   readonly recover: (scope: string, id: string) => string | null;

@@ -25,6 +25,7 @@ import { useProjectComposer } from "../../ui/bindings/composerView.ts";
 import { CopyButton } from "../../../../shared/ui/CopyButton.tsx";
 import { formatClock } from "./clock.ts";
 import { FileReferenceList } from "./FileReferenceList.tsx";
+import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 
 const foldedClass =
   "max-h-80 overflow-y-auto rounded-control border border-line bg-surface px-3 py-2 text-ui-sm leading-relaxed whitespace-pre-wrap break-words text-ink-soft";
@@ -40,6 +41,7 @@ function UserMessageBase({
   const visible = item.display ? item.display.visible : item.text;
   const annotated = decodeAnnotationMessage(visible);
   const text = annotated?.text ?? visible;
+  const quotes = annotated?.quotes ?? [];
   const references = readPromptSkillReferences(item.skillReferences, text);
   if (item.display?.isNotice)
     return (
@@ -74,17 +76,20 @@ function UserMessageBase({
       {annotated && (
         <AnnotationSummary className="" annotations={annotated.annotations} />
       )}
-      {text.trim() && (
+      {(text.trim() || quotes.length > 0) && (
         <div
           data-user-message-bubble=""
           // hover 时间戳：发送时刻（createdAt 缺省的旧数据不显示）
           data-hint={formatClock(item.createdAt) ?? undefined}
-          className="max-w-full rounded-panel bg-conversation-user px-4 py-3 text-ui-base leading-relaxed break-words text-ink @min-[624px]/conversation:max-w-xl"
+          className="max-w-full space-y-2 rounded-panel bg-conversation-user px-4 py-3 text-ui-base leading-relaxed break-words text-ink @min-[624px]/conversation:max-w-xl"
         >
-          <p className="whitespace-pre-wrap break-words">
-            {renderedSkills}
-            {text.slice(offset)}
-          </p>
+          <SentReplyQuotes quotes={quotes} />
+          {text.trim() && (
+            <p className="whitespace-pre-wrap break-words">
+              {renderedSkills}
+              {text.slice(offset)}
+            </p>
+          )}
         </div>
       )}
       {item.display && (
@@ -92,7 +97,7 @@ function UserMessageBase({
           <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
         </Disclosure>
       )}
-      {showActions && (text.trim() || annotated?.files?.length) ? (
+      {showActions && (text.trim() || quotes.length || annotated?.files?.length) ? (
         <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
           <IconButton iconSize="compact"
             type="button"

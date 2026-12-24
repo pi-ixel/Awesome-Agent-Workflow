@@ -23,4 +23,4 @@
 
 个人待办通过 CodeHub CLI 聚合 Yellow 和 Open 的开放请求。在「摘要」和「更改」右侧可隐藏或显示批注栏。同一账号在本次会话内切换请求时保留展开状态。点击批注的文件行号可定位到差异，点击代码行旁的批注图标会展开右栏并定位到该行的讨论。模拟环境见[本地联调说明](../../scripts/codehub-mock/README.md)。
 
-具体插件职责与资源所有权见 [Cordis 插件架构](../architecture/cordis-plugin-architecture.md)。视觉与交互规则见[前端风格约束](../engineering/frontend-style.md)。[文档批注](document-annotations.md)和[会话状态悬浮卡](session-status-card.md)记录对应功能的行为。历史界面说明保存在[旧参考](../history/ui-reference-legacy.md)。
+具体插件职责与资源所有权见 [Cordis 插件架构](../architecture/cordis-plugin-architecture.md)。视觉与交互规则见[前端风格约束](../engineering/frontend-style.md)。[文档批注](document-annotations.md)、[回复引用](reply-quotes.md)和[会话状态悬浮卡](session-status-card.md)记录对应功能的行为。历史界面说明保存在[旧参考](../history/ui-reference-legacy.md)。
