@@ -1,6 +1,6 @@
 # 迭代 1 设计：交代得出去
 
-状态：已实现，“手动”用例待用真实 Agent 验收。范围见 [迭代计划](iterations.md#迭代-1交代得出去)，整体方向见 [演进方案](plan.md)，现状见 [Supervisor](../features/supervisor.md)。
+状态：历史记录，已被[功能设计](../../super-agent/feature-design.md)取代。
 
 ## 目标
 

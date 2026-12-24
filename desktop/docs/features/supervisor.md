@@ -1,6 +1,6 @@
 # Supervisor
 
-活动栏「Supervisor」替你记着手上的每一件事：和它商量清楚，交给会话去做，它盯着推进、核对结果，要你定的才来找你。插件为 `src/plugins/supervisor/`，要做到什么见[功能设计](../super-agent/feature-design.md)。
+活动栏「Supervisor」替你记着手上的每一件事：和它商量清楚，交给会话去做，它盯着推进、核对结果，要你定的才来找你。插件为 `src/plugins/supervisor/`，要做到什么见[功能设计](../super-agent/feature-design.md)，做到哪一步、已知的问题见[进度与迭代](../super-agent/iterations.md)。
 
 这是实验性功能，默认关闭，在设置 → 基础设置 → 实验性功能里打开，马上生效。关闭后活动栏入口、看板和会话里的「交给 Supervisor」都不显示，交给它的定时任务不显示也不运行；事项、对话、账本这些记录留着，再打开接着用。开关存在配置键 `aaw-desktop/experiments.v1`，插件为 `src/plugins/experiments/`，按开关装上或卸载在 `src/bootstrap/experiments.ts`。
 
@@ -152,7 +152,7 @@
 
 ## 每周复盘
 
-内置的定时任务「每周复盘」，每周五 18:00 由 Supervisor 来做，结果在侧栏「定时任务」。第一次启动时建一次，记在配置键 `aaw-desktop/supervisor-review.v1`；改时间、停用、删除都在定时任务里，删掉后不再建（`schedules/review.ts`）。
+内置的定时任务「每周复盘」，每周五 18:00 由 Supervisor 来做，结果在 Supervisor 侧栏的「定时任务」。第一次启动时建一次，记在配置键 `aaw-desktop/supervisor-review.v1`；改时间、停用、删除都在定时任务里，删掉后不再建（`schedules/review.ts`）。
 
 - **数字**：`ledger_review` 按执行环境和类别数好最近几天的决定：自己定的被撤回、被纠正、没有异议各几次，交给你的直接通过、照建议回、自己回了话、还没处理各几次，并列出现在的授权、等你决定和你拒绝过的申请。报告里的数字照它写。
 - **比对原话**：你自己回了话的、撤回或纠正后说了原因的，`ledger_review` 把它问的（或定的）、它的建议和你的原话逐条列出。复盘时逐条比：意思一样的算照建议回，不一样的写明你改了什么；几次都往同一个方向改的写成你的偏好，问你要不要加进「做事准则」。
@@ -160,9 +160,9 @@
 
 ## 定时任务
 
-到点另开一段对话，把写好的一句要求交给 Supervisor，结果送到侧栏「定时任务」。可以在对话里说“每个工作日 18 点写日报”，也可以在这一页新建，或在活动栏「定时任务」里选由 Supervisor 来做，三处是同一份。
+到点另开一段对话，把写好的一句要求交给 Supervisor，结果送到 Supervisor 侧栏的「定时任务」。可以在对话里说“每个工作日 18 点写日报”，也可以在这一页新建，或在活动栏的[自动任务](automatic-tasks.md)里建「到时间」的任务、选由 Supervisor 来做，三处是同一份。由接口、命令、文件夹等触发的自动任务只能交给项目会话。
 
-- **分工**：计时、保存、补跑、运行记录和通知由定时任务插件负责。Supervisor 用 `scheduledTasks.registerExecutor` 登记成执行者（`src/plugins/supervisor/schedules/executor.ts`），依赖方向是 Supervisor 到定时任务。
+- **分工**：计时、保存、补跑、运行记录和通知由自动任务插件负责。Supervisor 用 `scheduledTasks.registerExecutor` 登记成执行者（`src/plugins/supervisor/schedules/executor.ts`），依赖方向是 Supervisor 到自动任务。
 - **结果**：取那段对话最后的回复，随运行记录保存，每个任务留最近 30 次，更早的在对话里看。新结果计入 Supervisor 的角标，展开后算看过。
 - **接着说**：点「打开对话」在中间显示那段对话。对话不看时关掉，再打开时按会话记录恢复；Agent 不支持恢复时只能看结果。
 - **错过**：应用没开或电脑睡眠时错过的，打开后补最近一次，标「补跑」，内容按原定时间写。上一次没跑完时等它结束。重新运行沿用那一次的原定时间。
@@ -235,6 +235,6 @@ Supervisor 的对话用一组工具，MCP 服务名 `aaw-supervisor`，在插件
 ## 和其他插件的关系
 
 - **看板**：看板提供看板工具和「交给 Supervisor」的入口，Supervisor 经 `TaskBoardService` 接上；看板不依赖 Supervisor。
-- **定时任务**：计时、保存、补跑和通知由定时任务插件负责，Supervisor 用 `scheduledTasks.registerExecutor` 登记成执行者。
+- **自动任务**：Supervisor 登记成执行者，见[定时任务](#定时任务)。
 - **工作流**：可选注入 `workflowUi.delegate`，中途装上或停用都行。
 - **项目**：对话和执行会话都经 `openPluginSession`、`forkPluginSession` 建立，标题旁的事项由 `registerSessionOwner` 提供。

@@ -1,6 +1,6 @@
 # 迭代 4 设计：能放手
 
-状态：已实现。范围见 [迭代计划](iterations.md#迭代-4能放手)，整体方向见 [演进方案](plan.md)，现有实现见 [Supervisor](../features/supervisor.md)。
+状态：历史记录，已被[功能设计](../../super-agent/feature-design.md)取代。
 
 ## 目标
 
