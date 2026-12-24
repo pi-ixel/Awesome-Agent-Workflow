@@ -412,3 +412,86 @@ public String listing(){return "";}
     calls[0].revision += 1;
     assert!(view.matches(&defs[0], &calls).is_err());
 }
+
+#[test]
+#[ignore = "requires explicit RuoYi fixture root"]
+fn ruoyi_java_arrows() {
+    let root = PathBuf::from(std::env::var_os("AAW_RUOYI").unwrap())
+        .canonicalize()
+        .unwrap();
+    let mut files = Files::new();
+    walk(&root, &root, &mut files);
+    files.retain(|name, _| name.ends_with(".java"));
+    assert!(
+        files
+            .iter()
+            .any(|(k, v)| k.ends_with("/ExcelUtil.java") && v.len() > 60452)
+    );
+    check_arrows(&root, files, 76, 173);
+}
+
+#[test]
+fn unrelated_large_java_does_not_suppress_implementation() {
+    let files = Files::from([
+        ("p/ISysUserService.java".into(), "package p; public interface ISysUserService {\n boolean checkUserNameUnique(String user);\n}".into()),
+        ("p/SysUserServiceImpl.java".into(), "package p; public class SysUserServiceImpl implements ISysUserService {\n @Override public boolean checkUserNameUnique(String user){ return true; }\n}".into()),
+        ("p/ExcelUtil.java".into(), format!("package p; /*{}*/ class ExcelUtil {{}}", "x".repeat(73018)).into()),
+    ]);
+    check_arrows(&tmp(), files, 2, 2);
+}
+
+fn check_arrows(root: &Path, files: Files, interface: u32, implementation: u32) {
+    use hyper_lsp_core::{Position, Range};
+    let mut domain = Domain::open(
+        root,
+        "java-arrows",
+        Arc::new(Budget::new(100_000_000)),
+        None,
+    )
+    .unwrap();
+    domain.save(Java, &files).unwrap();
+    let session = domain.session("S").unwrap();
+    let w = domain.bind(Java, "S", session, None).unwrap();
+    for (from, to, line, target, down) in [
+        (
+            "/ISysUserService.java",
+            "/SysUserServiceImpl.java",
+            interface,
+            implementation,
+            true,
+        ),
+        (
+            "/SysUserServiceImpl.java",
+            "/ISysUserService.java",
+            implementation,
+            interface,
+            false,
+        ),
+    ] {
+        let (name, text) = files.iter().find(|(key, _)| key.ends_with(from)).unwrap();
+        let visible = Range {
+            start: Position {
+                line: line - 1,
+                character: 0,
+            },
+            end: Position { line, character: 0 },
+        };
+        let links = w
+            .outline(name, text, Some(visible), &|| 8, &Cancellation::default())
+            .unwrap()
+            .unwrap();
+        assert!(
+            links
+                .items
+                .iter()
+                .any(|r| r["name"] == "checkUserNameUnique"
+                    && r["down"] == down
+                    && r["relative"].as_str().unwrap().ends_with(to)
+                    && r["line"] == target
+                    && r["origin"]["start"]["line"] == line - 1),
+            "{:?}",
+            links.items
+        );
+        eprintln!("files={} {from}:{line} -> {to}:{target}", files.len());
+    }
+}

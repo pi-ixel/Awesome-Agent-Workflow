@@ -5,6 +5,8 @@ use hyper_lsp_core::shared::{Runtime, Session};
 use hyper_rust_lsp::core::SharedRust;
 use hyper_web_lsp::WebAnalysis;
 
+pub const JAVA_SOURCE_LIMIT: usize = 512 * 1024;
+
 pub struct Domain {
     rt: Runtime,
     root: PathBuf,
@@ -128,9 +130,14 @@ impl Domain {
         let (provider, handle): (Arc<dyn LanguageProvider>, Handle) = match lang {
             Language::Java => {
                 if self.java.is_none() {
+                    // Java v0.1.2 checks 64 KiB + 32 bytes per source byte before
+                    // extracting a file. A smaller lease fails the entire relation
+                    // query on unrelated files. Core reserves scratch on demand
+                    // against the shared budget and retains only the encoded facts.
+                    const JAVA_SCRATCH: usize = 64 * 1024 + 32 * JAVA_SOURCE_LIMIT;
                     self.java = Some(JavaFacts::install_configured(
                         &self.rt,
-                        2_000_000,
+                        JAVA_SCRATCH,
                         "desktop-v1",
                     )?)
                 }

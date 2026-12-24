@@ -63,6 +63,7 @@ struct Cache {
     _catalog: Option<Arc<Search>>,
     pending: Vec<String>,
     partial: bool,
+    oversized_java: bool,
     proofs: std::collections::BTreeMap<String, [u8; 32]>,
     bytes: u64,
     last_routes: Option<crate::language_services::http::Window>,
@@ -97,6 +98,11 @@ struct Scope {
     cache: Mutex<Cache>,
     handoff: Mutex<std::collections::BTreeMap<PathBuf, Detached>>,
 }
+fn exceeds_java_limit(name: &str, bytes: u64) -> bool {
+    language(name) == Some(Language::Java)
+        && bytes > crate::language_services::domain::JAVA_SOURCE_LIMIT as u64
+}
+
 pub fn language(name: &str) -> Option<Language> {
     match name.rsplit('.').next()? {
         "java" => Some(Language::Java),
@@ -227,7 +233,9 @@ impl Scope {
             };
             let dirty = windows.overlays(root, &self.key, false)?;
             self.check(seq, epoch)?;
+            let oversized_java = dirty.iter().any(|(k,t)| exceeds_java_limit(k, t.len() as u64));
             *cache = Cache {
+                oversized_java,
                 epoch,
                 _catalog: Some(index),
                 partial: pending.len() + used.1 > 4000,
@@ -309,6 +317,13 @@ impl Scope {
                 continue;
             };
             let len = file.metadata().map_err(|_| STALE)?.len();
+            // Keep oversized overlays as dirty markers. Never expose their saved version.
+            if exceeds_java_limit(name, len)
+                || cache.dirty.get(name).is_some_and(|t| exceeds_java_limit(name, t.len() as u64))
+            {
+                cache.oversized_java = true;
+                continue;
+            }
             if len > 2_000_000 || used.0 + cache.bytes + len > MAX_BYTES as u64 {
                 cache.partial = true;
                 continue;
@@ -533,7 +548,7 @@ impl Scope {
             cache.last_symbols = Some((query.into(), page.clone()));
             return Ok(page);
         }
-        if op == Operation::Definition && cache.partial {
+        if op == Operation::Definition && (cache.partial || (cache.oversized_java && language(string(&input, "path")?) == Some(Language::Java))) {
             return Err("覆盖不完整，无法确认唯一目标".into());
         }
         let more = symbols && !cache.pending.is_empty();
@@ -588,6 +603,9 @@ impl Scope {
             } else {
                 cache.related.get_mut(root).ok_or(STALE)?
             };
+            if cache.oversized_java && (symbols || routes || language(&name) == Some(Language::Java)) {
+                complete = false;
+            }
             if routes && !catalog && !cache.dirty.is_empty() {
                 return Err("未保存的路由尚未覆盖".into());
             }
@@ -647,6 +665,9 @@ impl Scope {
                         }
 
                         for (file, text) in &cache.dirty {
+                            if exceeds_java_limit(file, text.len() as u64) {
+                                continue;
+                            }
                             if let Some(kind) = language(file).filter(|k| settings::enabled(*k)) {
                                 d.edit(kind, &self.key, file, 2, text.clone())
                                     .map_err(|e| format!("{e:?}"))?;
@@ -799,6 +820,12 @@ impl Scope {
                         row["path"] = json!(display_path(&root.join(target)));
                         row["epoch"] = json!(epoch);
                         output.push(row);
+                    }
+                    if visible.is_some() && lang == Language::Java && cache.oversized_java {
+                        result.reason = Some("已跳过超过 512 KiB 的 Java 文件，关联结果可能不完整".into());
+                        for row in &mut output {
+                            row["exact"] = json!(false);
+                        }
                     }
                     if visible.is_some() && (cache.partial || !cache.dirty.is_empty()) {
                         result.reason.get_or_insert_with(|| "partial".into());

@@ -5,7 +5,9 @@ use super::*;
 fn navigation_native_restart() {
     let Some(id) = std::env::var_os("AAW_NAV_TEST_NONCE") else {
         let id = uuid::Uuid::new_v4().to_string();
-        for phase in ["memory", "cold", "warm", "edit", "revoke", "after"] {
+        for phase in [
+            "memory", "cold", "warm", "edit", "revoke", "after", "oversize",
+        ] {
             let ok = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -45,12 +47,49 @@ fn navigation_native_restart() {
     if phase == "edit" {
         std::fs::write(root.join("item.ts"), "export class Updated {}").unwrap()
     }
+    if phase == "oversize" {
+        std::fs::write(root.join("Api.java"), "interface Api { void run(); }").unwrap();
+        std::fs::write(
+            root.join("Impl.java"),
+            "class Impl implements Api { public void run() {} }",
+        )
+        .unwrap();
+        std::fs::write(root.join("Large.java"), " ".repeat(512 * 1024 + 1)).unwrap();
+    }
     let consent = phase != "memory";
     let home = private::home(&data, &data, consent);
     assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
     let input = json!({"agent":"demo","id":"S1","project":project,"root":project,"related":[]});
     bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
+    if phase == "oversize" {
+        let page = scope
+            .query(
+                scope.cancel(),
+                json!({
+                    "op":"relations", "source":"interface Api { void run(); }",
+                    "path":display_path(&root.join("Api.java")),
+                    "visible":{"start":{"line":0,"character":0},"end":{"line":0,"character":29}}
+                }),
+                &Windows::default(),
+                Some((next_view(), Cancellation::default())),
+            )
+            .unwrap();
+        assert_eq!(page["complete"], false);
+        assert!(page["reason"].as_str().unwrap().contains("512 KiB"));
+        assert!(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "run" && r["down"] == true && r["exact"] == false),
+            "{page}"
+        );
+        drop(scope);
+        shutdown();
+        assert!(released());
+        return;
+    }
     let result = scope
         .query(
             scope.cancel(),
