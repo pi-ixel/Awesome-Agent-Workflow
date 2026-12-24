@@ -552,9 +552,9 @@ function writeSessionLog(
 /** 插件消息的显示方式（ADR 037）：随快照保存，恢复时原样带回。 */
 function parseDisplay(raw: unknown): MessageDisplay | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const { source, visible, foldLabel } = raw as Record<string, unknown>;
+  const { source, visible, foldLabel, isNotice } = raw as Record<string, unknown>;
   return typeof source === "string" && typeof visible === "string" && typeof foldLabel === "string"
-    ? { source, visible, foldLabel }
+    ? { source, visible, foldLabel, ...(isNotice === true ? { isNotice } : {}) }
     : undefined;
 }
 

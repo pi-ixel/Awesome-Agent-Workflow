@@ -1,0 +1,1014 @@
+/**
+ * 事项和执行会话的工具。
+ *
+ * 判断由 Supervisor 做，这里守住几条规则：没有用户的同意不开始、不改要求、不碰他的旧会话；
+ * 没有能检验的证据不算完成；用户停下的会话不推进；推进几次没有进展就找用户。
+ */
+import type { GitSnapshot, SessionRecordsHost } from "../../host/types.ts";
+import type {
+  LiveSessionSnapshot,
+  SessionTarget,
+} from "../../project/service.ts";
+import type { WorkflowOption } from "../../workflow/types.ts";
+import type { Stance } from "../ledger/ledger.ts";
+import {
+  mergeCriteria,
+  newMatterId,
+  type MatterActions,
+} from "../matters/actions.ts";
+import {
+  describeMatter,
+  describeWork,
+  matterLine,
+} from "../matters/describe.ts";
+import {
+  isOpen,
+  isProven,
+  metCount,
+  sameProject,
+  sameSession,
+  statusOf,
+  type Criterion,
+  type Matter,
+  type MatterDecision,
+  type MatterOrigin,
+  type MatterSource,
+  type Reference,
+  type Work,
+  type WorkHow,
+} from "../matters/model.ts";
+import { traced, withWork, type MatterStore } from "../matters/store.ts";
+import type { Consultant } from "../sessions/consult.ts";
+import { toRef, type SessionFinder } from "../sessions/finder.ts";
+import {
+  mainThread,
+  type Threads,
+  type ThreadSeed,
+} from "../threads/threads.ts";
+import {
+  maxPushes,
+  saidInWork,
+  userMessagesOf,
+  type WorkRunner,
+} from "../works/runner.ts";
+import {
+  records,
+  text,
+  texts,
+  wholeOf,
+  type Caller,
+  type ToolArgs,
+} from "./caller.ts";
+import type { EvidenceChecker, EvidenceInput, Place } from "./evidence.ts";
+import { scopeOf } from "./sessionTools.ts";
+
+export interface MatterToolDeps {
+  readonly matters: MatterStore;
+  readonly actions: MatterActions;
+  readonly runner: Pick<WorkRunner, "say" | "stop" | "close" | "pump">;
+  readonly threads: Pick<Threads, "ensure" | "targetOf">;
+  readonly finder: Pick<SessionFinder, "find" | "get">;
+  readonly evidence: EvidenceChecker;
+  readonly consultant: Pick<Consultant, "get" | "assign">;
+  readonly workflows: () => readonly WorkflowOption[];
+  readonly resolveProject: (input: string) => string | null;
+  readonly taskTitle: (id: string) => string | undefined;
+  readonly live: (target: SessionTarget) => LiveSessionSnapshot | undefined;
+  readonly toolCalls?: SessionRecordsHost["toolCalls"];
+  readonly gitStatus: (project: string) => Promise<GitSnapshot>;
+  /** 这件事用着的执行环境里最严的一档。 */
+  readonly stanceOf: (matter: Matter) => Stance;
+  /** 在主对话里说过的，带进事项自己的对话。 */
+  readonly seedOf: (caller: Caller, request: string) => ThreadSeed;
+  readonly onOpened: (matter: Matter) => void;
+  readonly now?: () => number;
+}
+
+/** 依据是核对过的用户原话。 */
+const saidPrefix = "用户在";
+
+const hows: readonly WorkHow[] = ["new", "continue", "fork", "workflow"];
+const clip = (value: string, limit: number) =>
+  value.length > limit ? `${value.slice(0, limit)}…` : value;
+
+export function createMatterTools(deps: MatterToolDeps) {
+  const { matters, actions } = deps;
+  const now = deps.now ?? Date.now;
+
+  async function matterOf(
+    args: ToolArgs,
+    caller: Caller,
+    key: "id" | "matterId" = "id",
+  ): Promise<Matter> {
+    const id = text(args[key]) || caller.matterId;
+    if (!id) throw new Error(`请写明是哪个事项（${key}），用 matter_list 查`);
+    const matter = await matters.find(id);
+    if (!matter) throw new Error(`没有这个事项：${id}`);
+    return matter;
+  }
+
+  function workOf(matter: Matter, args: ToolArgs): Work {
+    const id = text(args.workId);
+    if (id) {
+      const work = matter.works.find((item) => item.id === id);
+      if (!work)
+        throw new Error(
+          `「${matter.title}」里没有 ${id}，有：${matter.works.map((item) => `${item.id} ${item.title}`).join("、")}`,
+        );
+      return work;
+    }
+    const open = matter.works.filter(({ status }) => status !== "closed");
+    const only =
+      open.length === 1
+        ? open[0]
+        : matter.works.length === 1
+          ? matter.works[0]
+          : undefined;
+    if (!only)
+      throw new Error(
+        matter.works.length
+          ? `有几个执行会话，请写明 workId：${matter.works.map((item) => `${item.id} ${item.title}`).join("、")}`
+          : "这个事项还没有执行会话",
+      );
+    return only;
+  }
+
+  /** 用户在别处（如主对话）回应了：事项不用再等他。 */
+  const heard = (matter: Matter, caller: Caller) =>
+    caller.turn?.kind === "user" ? actions.answered(matter.id) : undefined;
+
+  const openMatter = (matter: Matter) => {
+    if (!isOpen(matter))
+      throw new Error(`「${matter.title}」已经结束了，要接着做请用户重新打开`);
+    return matter;
+  };
+
+  /** 用户可能在哪些地方说过话。 */
+  function placesOf(matter: Matter, caller: Caller): readonly Place[] {
+    const own = deps.threads.targetOf(matter.id);
+    const main = deps.threads.targetOf(mainThread);
+    return [
+      { label: "这段对话", target: caller.target },
+      ...(own ? [{ label: "事项对话", target: own }] : []),
+      ...(main ? [{ label: "主对话", target: main }] : []),
+      ...matter.works.flatMap(({ id, session }) =>
+        session
+          ? [
+              {
+                label: `会话「${session.title}」`,
+                target: session,
+                said: (since: number) => saidInWork(matter, id, since),
+              },
+            ]
+          : [],
+      ),
+    ];
+  }
+
+  function saidBy(
+    matter: Matter,
+    caller: Caller,
+    quote: string,
+    since: number,
+    need: string,
+  ): string {
+    if (!quote) throw new Error(need);
+    const found = deps.evidence.userQuote(
+      quote,
+      placesOf(matter, caller),
+      since,
+    );
+    if (!found)
+      throw new Error(
+        `用户${since ? "在这之后" : ""}没有说过「${clip(quote, 40)}」。从一句的开头照抄原话；他没说过就先问他`,
+      );
+    return `${saidPrefix}${found.from}里说：${quote}`;
+  }
+
+  const decisionsOf = (
+    value: unknown,
+    start: number,
+  ): readonly MatterDecision[] =>
+    records(value).map((item, index) => {
+      const decided = text(item.text);
+      const basis = text(item.basis);
+      if (!decided || !basis)
+        throw new Error("decisions 每条要写 text 和 basis");
+      return { id: `d${start + index}`, text: decided, basis, at: now() };
+    });
+
+  async function sourcesOf(value: unknown): Promise<readonly MatterSource[]> {
+    const wanted = records(value).map((item) => ({
+      id: text(item.sessionId),
+      said: text(item.said),
+    }));
+    if (!wanted.length) return [];
+    if (wanted.some(({ id, said }) => !id || !said))
+      throw new Error("sources 每条要写 sessionId 和 said");
+    const { sessions } = await deps.finder.find({
+      sessionIds: wanted.map(({ id }) => id),
+      limit: 50,
+    });
+    return wanted.map(({ id, said }) => {
+      const found = sessions.find(({ sessionId }) => sessionId === id);
+      if (!found) throw new Error(`没有找到会话：${id}`);
+      return {
+        session: toRef(found),
+        said,
+        ...(found.isOwn ? { isOwn: true as const } : {}),
+      };
+    });
+  }
+
+  function referencesOf(value: unknown): readonly Reference[] {
+    return texts(value).map((id) => {
+      const asked = deps.consultant.get(id);
+      if (!asked) throw new Error(`没有找到提问：${id}`);
+      if (asked.status !== "answered")
+        throw new Error(
+          asked.status === "asking"
+            ? "提问还没有回答"
+            : `提问没有答案：${asked.note}`,
+        );
+      const { session, question, answer, source, at } = asked;
+      return { id, session: toRef(session), question, answer, source, at };
+    });
+  }
+
+  async function worksOf(
+    value: unknown,
+    existing: readonly Work[],
+    start: number,
+  ): Promise<readonly Work[]> {
+    const wanted = records(value);
+    const planned: Work[] = [];
+    const idAt = (index: number) => `w${start + index}`;
+    for (const [index, item] of wanted.entries()) {
+      const title = text(item.title);
+      const task = text(item.task);
+      const where = text(item.project);
+      if (!title || !task)
+        throw new Error(
+          `works 第 ${index + 1} 项缺 ${[title ? "" : "title", task ? "" : "task"].filter(Boolean).join("、")}`,
+        );
+      const how = (text(item.how) || "new") as WorkHow;
+      if (!hows.includes(how)) throw new Error(`how 只能是 ${hows.join("、")}`);
+      const project = where ? deps.resolveProject(where) : null;
+      if (!project)
+        throw new Error(`「${title}」要写在哪个项目做；判断不出就问用户`);
+      const after = (Array.isArray(item.after) ? item.after : []).map(
+        (entry: unknown) => {
+          const raw = String(entry).trim();
+          const id = /^\d+$/.test(raw) ? idAt(Number(raw) - 1) : raw;
+          const isKnown =
+            existing.some((work) => work.id === id) ||
+            planned.some((work) => work.id === id);
+          if (!isKnown)
+            throw new Error(`「${title}」的 after 指向了没有的一项：${raw}`);
+          return id;
+        },
+      );
+      let from: Work["from"];
+      if (how === "continue" || how === "fork") {
+        const sessionId = text(item.sessionId);
+        if (!sessionId) throw new Error(`「${title}」用 ${how} 要写 sessionId`);
+        const found = await deps.finder.get(sessionId);
+        if (!found) throw new Error(`没有找到会话：${sessionId}`);
+        if (!sameProject(found.workspacePath, project))
+          throw new Error(
+            `会话「${found.title}」在项目 ${found.workspacePath} 里，不能用来做 ${project} 的事。改用它的项目，或新开会话并把它知道的写进 task`,
+          );
+        const blocked = how === "fork" ? found.forkBlocked : found.blocked;
+        if (blocked)
+          throw new Error(
+            `会话「${found.title}」现在不能${how === "fork" ? "分出" : "接着用"}：${blocked}`,
+          );
+        from = toRef(found);
+      }
+      let workflow: Work["workflow"];
+      if (how === "workflow") {
+        const key = text(item.workflow);
+        const option = deps
+          .workflows()
+          .find(
+            ({ workflowId, entry, name }) =>
+              key === `${workflowId}/${entry}` || key === name,
+          );
+        if (!option)
+          throw new Error(
+            `没有这个工作流：${key || "（没写）"}，用 workflow_list 查`,
+          );
+        workflow = {
+          id: option.workflowId,
+          entry: option.entry,
+          name: option.name,
+        };
+      }
+      planned.push({
+        id: idAt(index),
+        title,
+        task,
+        project,
+        how,
+        ...(from ? { from } : {}),
+        ...(workflow ? { workflow } : {}),
+        reason: text(item.reason),
+        ...(item.isReadOnly === true ? { isReadOnly: true as const } : {}),
+        after,
+        references: referencesOf(item.references),
+        status: "planned",
+        note: "",
+        reply: "",
+        seenAt: 0,
+        pushes: 0,
+      });
+    }
+    return planned;
+  }
+
+  // ---- 事项 ----
+
+  async function list(args: ToolArgs): Promise<string> {
+    const group = text(args.group) || "open";
+    const query = text(args.query).toLowerCase();
+    if (group === "ended" || group === "all") await matters.loadEnded();
+    const found = matters.store.getState().items.filter((matter) => {
+      const status = statusOf(matter);
+      const isWanted =
+        group === "all" ||
+        (group === "open" && status !== "ended") ||
+        group === status;
+      return (
+        isWanted &&
+        (!query ||
+          `${matter.title}\n${matter.goal}\n${matter.result}`
+            .toLowerCase()
+            .includes(query))
+      );
+    });
+    return found.length
+      ? found.slice(0, 40).map(matterLine).join("\n")
+      : "没有符合的事项。";
+  }
+
+  async function open(args: ToolArgs, caller: Caller): Promise<string> {
+    const title = text(args.title);
+    const goal = text(args.goal);
+    const criteria = texts(args.criteria);
+    const request = text(args.request);
+    const missing = Object.entries({ title, goal, criteria, request }).flatMap(
+      ([name, value]) => (value.length ? [] : [name]),
+    );
+    if (missing.length)
+      throw new Error(
+        `title、goal、criteria 和 request 都要写，缺 ${missing.join("、")}`,
+      );
+    const taskId = text(args.taskId) || null;
+    if (taskId && !deps.taskTitle(taskId))
+      throw new Error(`没有找到看板任务：${taskId}`);
+    const same = matters.store
+      .getState()
+      .items.find(
+        (matter) =>
+          isOpen(matter) &&
+          (matter.title === title || (taskId && matter.taskId === taskId)),
+      );
+    if (same)
+      throw new Error(
+        `已经有这件事了：[${same.id}] ${same.title}。改它用 matter_update`,
+      );
+    const sources = await sourcesOf(args.sources);
+    const works = await worksOf(args.works, [], 1);
+    const decisions = decisionsOf(args.decisions, 1);
+    const at = now();
+    const origin: MatterOrigin =
+      caller.turn?.kind === "schedule"
+        ? { kind: "schedule", text: caller.turn.text }
+        : taskId
+          ? { kind: "task", text: request }
+          : { kind: "user", text: request };
+    const merged = mergeCriteria(
+      { criteria: [], next: 1 },
+      criteria.map((item) => ({ text: item })),
+    );
+    const matter: Matter = {
+      id: newMatterId(),
+      title,
+      goal,
+      criteria: merged.criteria,
+      decisions,
+      sources,
+      unsure: texts(args.unsure),
+      works,
+      origin,
+      taskId,
+      result: "",
+      changes: [],
+      trace: [{ at, by: "supervisor", text: "记下了这件事" }],
+      next: 1 + merged.criteria.length + works.length + decisions.length,
+      createdAt: at,
+      updatedAt: at,
+      ...(works.length
+        ? {
+            waiting: {
+              kind: "start" as const,
+              text: "看过目标和完成标准，没问题就开始",
+              at,
+            },
+          }
+        : {}),
+      ...(caller.threadId === mainThread ? {} : { isUnseen: true as const }),
+    };
+    await deps.threads.ensure(matter.id, title, deps.seedOf(caller, request));
+    await matters.create(matter);
+    deps.consultant.assign(matter.id);
+    deps.onOpened(matter);
+    return [
+      `已记下：[${matter.id}] ${title}`,
+      `完成标准：${matter.criteria.map(({ id, text: item }) => `${id} ${item}`).join("；")}`,
+      ...(works.length
+        ? [
+            `安排：\n${works.map((work) => describeWork(work, true)).join("\n")}`,
+            caller.isUnattended
+              ? "用户现在不在，等他看过再开始。"
+              : "还没有开始。这些已经和用户说过、他也说了开始的，现在就用 matter_start；没说过的，把目标、安排和拿不准的用几句话说给他听，问要不要开始。",
+          ]
+        : ["还没有安排执行会话，谈清之后用 matter_update 补上 works。"]),
+    ].join("\n");
+  }
+
+  async function update(args: ToolArgs, caller: Caller): Promise<string> {
+    const matter = openMatter(await matterOf(args, caller));
+    const wanted = {
+      ...(text(args.title) ? { title: text(args.title) } : {}),
+      ...(text(args.goal) ? { goal: text(args.goal) } : {}),
+      ...(args.criteria === undefined
+        ? {}
+        : {
+            criteria: records(args.criteria).map((item) => ({
+              ...(text(item.id) ? { id: text(item.id) } : {}),
+              text: text(item.text),
+            })),
+          }),
+    };
+    if (
+      wanted.criteria &&
+      (!wanted.criteria.length || wanted.criteria.some((item) => !item.text))
+    )
+      throw new Error("criteria 要写出改完之后的全部标准，每条都有 text");
+    const works =
+      args.works === undefined
+        ? undefined
+        : matter.approved
+          ? null
+          : await worksOf(args.works, [], matter.next);
+    if (works === null)
+      throw new Error("已经开始了，再安排执行会话用 work_add");
+    const decisions = decisionsOf(args.addDecisions, matter.next);
+    const sources = await sourcesOf(args.addSources);
+    const done: string[] = [];
+    if (Object.keys(wanted).length) {
+      const basis = matter.approved
+        ? saidBy(
+            matter,
+            caller,
+            text(args.userSaid),
+            matter.approved.at,
+            "已经开始的事，改目标或标准要用户说过：在 userSaid 照抄他的原话。他没说就用 matter_ask 问",
+          )
+        : text(args.userSaid)
+          ? saidBy(matter, caller, text(args.userSaid), 0, "")
+          : text(args.reason) || "整理时改的";
+      if (await actions.changeTerms(matter.id, wanted, "supervisor", basis))
+        done.push("要求已改，用户能看到改动前后");
+    }
+    if (
+      works ||
+      decisions.length ||
+      sources.length ||
+      args.unsure !== undefined
+    ) {
+      await matters.change(matter.id, (current) => ({
+        ...current,
+        ...(works
+          ? {
+              works,
+              waiting: {
+                kind: "start" as const,
+                text: "看过目标和完成标准，没问题就开始",
+                at: now(),
+              },
+            }
+          : {}),
+        decisions: [...current.decisions, ...decisions],
+        sources: [
+          ...current.sources.filter(
+            (old) =>
+              !sources.some((next) => sameSession(old.session, next.session)),
+          ),
+          ...sources,
+        ],
+        ...(args.unsure === undefined ? {} : { unsure: texts(args.unsure) }),
+        next: current.next + (works?.length ?? 0) + decisions.length,
+      }));
+      done.push("记录已更新");
+    }
+    if (!done.length) return "没有要改的。";
+    const latest = matters.get(matter.id) ?? matter;
+    const running = latest.works.filter(({ status }) =>
+      ["running", "waiting", "idle"].includes(status),
+    );
+    return [
+      `${done.join("；")}。`,
+      ...(Object.keys(wanted).length && matter.approved && running.length
+        ? [
+            `执行会话还不知道要求变了（用户就是在那个会话里说的除外），用 work_say 告诉它：${running.map(({ id, title }) => `${id} ${title}`).join("、")}`,
+          ]
+        : Object.keys(wanted).length && matter.approved && latest.works.length
+          ? [
+              `现在没有会话在做。要接着改的，用 work_say 让做过它的会话接着做：${latest.works.map(({ id, title }) => `${id} ${title}`).join("、")}`,
+            ]
+          : []),
+      ...(works ? ["还没有开始，等用户同意。"] : []),
+    ].join("\n");
+  }
+
+  /** 引起这一轮的那句话是什么时候说的；它要是在回应 Supervisor，不是一开口就说的。 */
+  function answeredAt({ turn, target }: Caller): number | undefined {
+    if (turn?.kind !== "user") return undefined;
+    const items = deps.live(target)?.items ?? [];
+    const index = items.map(({ kind }) => kind).lastIndexOf("user");
+    const message = items[index];
+    if (message?.kind !== "user" || !userMessagesOf([message]).length)
+      return undefined;
+    const isAnswer = items
+      .slice(0, index)
+      .some((item) => item.kind === "assistant" && item.text.trim());
+    const at = Date.parse(message.createdAt);
+    return isAnswer && Number.isFinite(at) ? at : undefined;
+  }
+
+  /**
+   * 什么时候之后说的同意才算：用户要看过现在的内容。
+   * 先谈清、他说了开始才记下来的，和照他的话改的，就是他同意的内容，不用再说一遍。
+   */
+  function agreedSince(matter: Matter, caller: Caller): number {
+    const answered = answeredAt(caller);
+    if (answered !== undefined && matter.createdAt >= answered)
+      return answered - 1;
+    const isHis = ({ at, basis }: Matter["changes"][number]) =>
+      answered !== undefined && at >= answered && basis.startsWith(saidPrefix);
+    return Math.max(
+      matter.createdAt,
+      ...matter.changes.filter((change) => !isHis(change)).map(({ at }) => at),
+    );
+  }
+
+  async function start(args: ToolArgs, caller: Caller): Promise<string> {
+    const matter = openMatter(await matterOf(args, caller));
+    if (matter.approved) return "已经开始了。";
+    if (!matter.works.length)
+      throw new Error("还没有安排执行会话，先用 matter_update 写 works");
+    const basis = saidBy(
+      matter,
+      caller,
+      text(args.userSaid),
+      agreedSince(matter, caller),
+      "要用户同意才能开始：把他同意的那句话照抄进 userSaid",
+    );
+    await actions.approve(matter.id, basis);
+    return `已开始。${matter.works.length} 个执行会话按安排进行，停下时会叫你来看。`;
+  }
+
+  async function check(args: ToolArgs, caller: Caller): Promise<string> {
+    const matter = openMatter(await matterOf(args, caller));
+    const wanted = records(args.checks);
+    if (!wanted.length) throw new Error("请写 checks");
+    const results = await Promise.all(
+      wanted.map(async (item) => {
+        const id = text(item.criterion);
+        const criterion = matter.criteria.find((entry) => entry.id === id);
+        if (!criterion)
+          return {
+            error: `没有 ${id}，有：${matter.criteria.map((entry) => entry.id).join("、")}`,
+          };
+        const note = text(item.note);
+        if (item.met !== true)
+          return {
+            next: {
+              id,
+              text: criterion.text,
+              state: "unmet" as const,
+              note,
+              checkedAt: now(),
+            },
+          };
+        const raw = records([item.evidence])[0];
+        if (!raw) return { error: `${id} 做到了要写 evidence` };
+        const kind = text(raw.kind);
+        if (!["command", "file", "user", "reply"].includes(kind))
+          return { error: `${id} 的 evidence.kind 不对` };
+        const input: EvidenceInput = {
+          kind: kind as EvidenceInput["kind"],
+          quote: text(raw.quote),
+          ...(text(raw.path) ? { path: text(raw.path) } : {}),
+          ...(raw.isFailureExpected === true
+            ? { isFailureExpected: true }
+            : {}),
+        };
+        try {
+          const evidence = await deps.evidence.verify(
+            matter,
+            input,
+            placesOf(matter, caller),
+            caller.target,
+          );
+          return {
+            next: {
+              id,
+              text: criterion.text,
+              state: "met" as const,
+              note,
+              evidence,
+              checkedAt: now(),
+            },
+          };
+        } catch (cause) {
+          return {
+            error: `${id} 没有记成做到：${cause instanceof Error ? cause.message : String(cause)}`,
+          };
+        }
+      }),
+    );
+    const nexts = new Map<string, Criterion>(
+      results.flatMap(({ next }) => (next ? [[next.id, next]] : [])),
+    );
+    const saved = nexts.size
+      ? await matters.change(matter.id, (current) => {
+          const criteria = current.criteria.map((item) => {
+            const next = nexts.get(item.id);
+            // 核对期间标准改过的不算。
+            return next && next.text === item.text ? next : item;
+          });
+          const isAdvancing =
+            criteria.filter(isProven).length >
+            current.criteria.filter(isProven).length;
+          return {
+            ...traced(current, {
+              at: now(),
+              by: "supervisor",
+              text: `核对了标准：做到 ${metCount({ criteria })}/${criteria.length}`,
+            }),
+            criteria,
+            works: isAdvancing
+              ? current.works.map((work) => ({ ...work, pushes: 0 }))
+              : current.works,
+          };
+        })
+      : matter;
+    const latest = saved ?? matter;
+    const missing = latest.criteria.filter((item) => !isProven(item));
+    return [
+      ...results.flatMap(({ error }) => (error ? [error] : [])),
+      `现在做到 ${metCount(latest)}/${latest.criteria.length}。`,
+      missing.length
+        ? `还没有能检验的证据：\n${missing.map((item) => `- ${item.id} ${item.text}${item.state === "met" ? "（只有会话自己说）" : item.note ? `：${item.note}` : ""}`).join("\n")}`
+        : "每条都有证据了，可以用 matter_end 结束。",
+    ].join("\n");
+  }
+
+  /** 每条都有证据、可以结束时，再看证据有没有过时。 */
+  async function refuseStale(matter: Matter): Promise<void> {
+    const stale = await Promise.all(
+      matter.criteria.map(async ({ id, evidence }) => {
+        const reason =
+          evidence && (await deps.evidence.staleReason(matter, evidence));
+        return reason ? [`${id}：${reason}`] : [];
+      }),
+    );
+    if (stale.flat().length)
+      throw new Error(
+        `这几条的证据过时了：\n${stale.flat().join("\n")}\n再用 matter_check 记一次`,
+      );
+  }
+
+  async function askUser(args: ToolArgs, caller: Caller, recordId?: string) {
+    const matter = openMatter(await matterOf(args, caller));
+    const said = text(args.text);
+    if (!said) throw new Error("请写要用户定什么");
+    if (!matter.approved)
+      throw new Error("这件事还在商量，直接在对话里问用户就行");
+    const isReview = text(args.kind) === "review";
+    const result = text(args.result);
+    if (isReview && !result)
+      throw new Error("请用户验收时要写 result：做成了什么，他通过后留作结果");
+    const unchecked = matter.criteria.filter(({ state }) => state === "open");
+    if (isReview && unchecked.length)
+      throw new Error(
+        `还没核对完，不能请用户验收：\n${unchecked.map((item) => `- ${item.id} ${item.text}`).join("\n")}\n先用 matter_check 逐条记下。只有用户能判断的，met 填 false，note 写要他看什么`,
+      );
+    if (isReview && matter.criteria.every(isProven)) {
+      await refuseStale(matter);
+      throw new Error(
+        "每条标准都有证据了，用 matter_end 结束。要由用户通过的，它会替你放到「等你」",
+      );
+    }
+    await actions.wait(matter.id, {
+      kind: isReview ? "review" : "question",
+      text: said,
+      ...(result ? { result } : {}),
+      ...(text(args.reply) ? { reply: text(args.reply) } : {}),
+      ...(text(args.category) ? { category: text(args.category) } : {}),
+      ...(recordId ? { recordId } : {}),
+    });
+    return "已经放到「等你」并提醒用户。在这段对话里用一两句话说清要他定什么，然后停下等他。";
+  }
+
+  async function end(args: ToolArgs, caller: Caller, recordId?: string) {
+    const matter = openMatter(await matterOf(args, caller));
+    const result = text(args.result);
+    if (!result) throw new Error("请写 result");
+    const quote = text(args.userSaid);
+    if (text(args.outcome) === "dropped") {
+      const basis = saidBy(
+        matter,
+        caller,
+        quote,
+        matter.createdAt,
+        "不做了要用户说过：在 userSaid 照抄他的原话",
+      );
+      await actions.finish(
+        matter.id,
+        "dropped",
+        `${result}（${basis}）`,
+        "supervisor",
+      );
+      return "已结束。";
+    }
+    if (!matter.approved) throw new Error("这件事还没有开始");
+    const running = matter.works.filter(({ status }) =>
+      ["running", "queued", "waiting"].includes(status),
+    );
+    if (running.length)
+      throw new Error(
+        `还有执行会话没停下：${running.map(({ title }) => title).join("、")}`,
+      );
+    if (quote) {
+      // 他要看到最后做成的样子再说通过；之前说的不算。
+      const shownAt = Math.max(
+        matter.approved.at,
+        ...matter.works.map(({ endedAt }) => endedAt ?? 0),
+      );
+      saidBy(matter, caller, quote, shownAt, "");
+      await actions.finish(matter.id, "completed", result, "user");
+      return "用户已经通过，事项结束了。";
+    }
+    const missing = matter.criteria.filter((item) => !isProven(item));
+    if (missing.length)
+      throw new Error(
+        `还不能结束，这几条没有能检验的证据：${missing.map((item) => `${item.id} ${item.text}`).join("；")}。补上证据，或用 matter_ask 请用户验收`,
+      );
+    await refuseStale(matter);
+    if (deps.stanceOf(matter) === "ask") {
+      await actions.wait(matter.id, {
+        kind: "review",
+        text: result,
+        ...(recordId ? { recordId } : {}),
+      });
+      await matters.change(matter.id, (current) => ({ ...current, result }));
+      return "每条标准都有证据。用户要求做完由他通过，已经放到「等你」。用一两句话告诉他做成了什么、凭什么、要留意什么。";
+    }
+    await actions.finish(
+      matter.id,
+      "completed",
+      result,
+      "supervisor",
+      recordId,
+    );
+    return "已结束。用一两句话告诉用户做成了什么、凭什么、要留意什么。";
+  }
+
+  // ---- 执行会话 ----
+
+  async function add(args: ToolArgs, caller: Caller): Promise<string> {
+    const matter = openMatter(await matterOf(args, caller, "matterId"));
+    if (!matter.approved)
+      throw new Error(
+        "还没有开始：用 matter_update 改 works，用户同意后再用 matter_start",
+      );
+    const works = await worksOf(args.works, matter.works, matter.next);
+    if (!works.length) throw new Error("请写 works");
+    const borrowed = works.filter(
+      ({ how, from }) =>
+        how === "continue" &&
+        !matter.works.some(
+          ({ session }) => session && from && sameSession(session, from),
+        ),
+    );
+    if (borrowed.length)
+      saidBy(
+        matter,
+        caller,
+        text(args.userSaid),
+        matter.createdAt,
+        `接着用用户的会话「${borrowed[0]!.from?.title}」要他同意：先问他，再把同意的原话写进 userSaid；或改用 fork、new`,
+      );
+    // 接手的：旧的收掉，等着旧的改为等新的。
+    const replaced = new Map(
+      records(args.works).flatMap((item, index) => {
+        const old = text(item.replaces);
+        return old ? [[old, works[index]!] as const] : [];
+      }),
+    );
+    for (const id of replaced.keys()) {
+      const old = matter.works.find((item) => item.id === id);
+      if (!old) throw new Error(`replaces 指向了没有的一项：${id}`);
+      if (old.status === "running" || old.status === "waiting")
+        throw new Error(`「${old.title}」还在做，先用 work_stop 让它停下`);
+    }
+    await matters.change(matter.id, (current) => ({
+      ...traced(current, {
+        at: now(),
+        by: "supervisor",
+        text: `又安排了：${works.map(({ title }) => title).join("、")}`,
+      }),
+      works: [
+        ...current.works.map((item) => {
+          const heir = replaced.get(item.id);
+          return {
+            ...item,
+            after: item.after.map((id) => replaced.get(id)?.id ?? id),
+            ...(heir
+              ? {
+                  status: "closed" as const,
+                  note: `由「${heir.title}」接手`,
+                  outbox: undefined,
+                }
+              : {}),
+          };
+        }),
+        ...works,
+      ],
+      next: current.next + works.length,
+      waiting: current.waiting?.kind === "limit" ? undefined : current.waiting,
+    }));
+    await heard(matter, caller);
+    void deps.runner.pump();
+    return `已安排：\n${works.map((work) => describeWork(work, true)).join("\n")}`;
+  }
+
+  async function evidence(args: ToolArgs, caller: Caller): Promise<string> {
+    const matter = await matterOf(args, caller, "matterId");
+    const work = workOf(matter, args);
+    const parts = [describeWork(work, true)];
+    if (work.session && deps.toolCalls) {
+      const limit = wholeOf(args.limit, 1, 60) ?? 12;
+      const page = await deps.toolCalls({
+        scope: scopeOf(work.session),
+        ...(work.how === "continue" && matter.approved
+          ? { from: new Date(matter.approved.at).toISOString() }
+          : {}),
+        onlyActions: true,
+        limit,
+        maxOutput: args.isFull === true ? 6000 : 1200,
+        ...(text(args.query) ? { query: text(args.query) } : {}),
+      });
+      parts.push(
+        page.calls.length
+          ? `运行过的命令和改动（${page.total} 次${page.total > page.calls.length ? `中最近的 ${page.calls.length} 次` : ""}，旧的在前）：\n${page.calls
+              .map(
+                (call) =>
+                  `- 第 ${call.turn} 轮${call.at ? ` ${new Date(call.at).toLocaleTimeString("zh-CN", { hour12: false })}` : ""} ${call.command ?? call.title}${
+                    call.exitCode === undefined
+                      ? call.status && call.status !== "completed"
+                        ? `（${call.status}）`
+                        : ""
+                      : `（退出码 ${call.exitCode}）`
+                  }${call.files.length ? `｜改了 ${call.files.join("、")}` : ""}${call.output ? `\n  ${call.output.replace(/\n/g, "\n  ")}` : ""}`,
+              )
+              .join("\n")}`
+          : `没有${text(args.query) ? `提到「${text(args.query)}」的` : "运行过命令，也没有改"}${text(args.query) ? "命令或输出" : "过文件"}。`,
+      );
+    }
+    const snapshot = await deps.gitStatus(work.project).catch(() => null);
+    if (snapshot?.repoRoot)
+      parts.push(
+        snapshot.changes.length
+          ? `项目里没提交的改动：${snapshot.changes
+              .slice(0, 30)
+              .map(({ path }) => path)
+              .join(
+                "、",
+              )}${snapshot.changes.length > 30 ? ` 等 ${snapshot.changes.length} 个` : ""}`
+          : "项目里没有未提交的改动。",
+      );
+    if (work.reply)
+      parts.push(`会话最后的回复（只是它自己说的）：\n${work.reply}`);
+    return parts.join("\n\n");
+  }
+
+  async function say(args: ToolArgs, caller: Caller): Promise<string> {
+    const matter = openMatter(await matterOf(args, caller, "matterId"));
+    if (!matter.approved) throw new Error("还没有开始");
+    const work = workOf(matter, args);
+    const said = text(args.text);
+    if (!said) throw new Error("请写要说的话");
+    if (work.status === "stopped" || matter.waiting?.kind === "stopped") {
+      saidBy(
+        matter,
+        caller,
+        text(args.userSaid),
+        matter.waiting?.kind === "stopped"
+          ? matter.waiting.at
+          : (work.endedAt ?? 0),
+        "用户停下了这个会话。他说接着做之后再说，并在 userSaid 照抄那句原话",
+      );
+      await matters.change(matter.id, (current) => ({
+        ...withWork(current, work.id, { status: "idle", pushes: 0 }),
+        waiting:
+          current.waiting?.kind === "stopped" ? undefined : current.waiting,
+      }));
+    } else if (work.pushes >= maxPushes)
+      throw new Error(
+        `已经连续推进「${work.title}」${maxPushes} 次，没有新的标准做到。停下来用 matter_ask 找用户：卡在哪、试过什么、你建议怎么办`,
+      );
+    else if (text(args.userSaid))
+      saidBy(matter, caller, text(args.userSaid), 0, "请写 userSaid");
+    if (work.status === "closed")
+      await matters.change(matter.id, (current) =>
+        withWork(current, work.id, { status: "idle" }),
+      );
+    await heard(matter, caller);
+    const held = await deps.runner.say(
+      matter.id,
+      work.id,
+      said,
+      args.isUrgent === true,
+    );
+    return held === "planned"
+      ? "它还没有打开过，这句话已经补进交代里，轮到它就开始。"
+      : held === "busy"
+        ? "会话还在回复，等它停下就发出。"
+        : held === "viewing"
+          ? "用户正看着这个会话，先不打断。话放在事项里，用户离开后自动发出，也可以由他点发送。"
+          : "已经告诉它了。它停下时会叫你来看。";
+  }
+
+  async function done(args: ToolArgs, caller: Caller): Promise<string> {
+    const matter = openMatter(await matterOf(args, caller, "matterId"));
+    const work = workOf(matter, args);
+    const summary = text(args.summary);
+    if (!summary) throw new Error("请写 summary");
+    await deps.runner.close(matter.id, work.id, summary);
+    const next = matter.works.filter(({ after }) => after.includes(work.id));
+    return next.length
+      ? `已记下。接着开始：${next.map(({ title }) => title).join("、")}`
+      : "已记下。";
+  }
+
+  async function stop(args: ToolArgs, caller: Caller): Promise<string> {
+    const matter = openMatter(await matterOf(args, caller, "matterId"));
+    const work = workOf(matter, args);
+    await deps.runner.stop(matter.id, work.id, "supervisor", text(args.reason));
+    return "已停下。";
+  }
+
+  return (
+    name: string,
+    args: ToolArgs,
+    caller: Caller,
+    /** 账本里先记下的那一条，交给用户的事处理后标上结果。 */
+    recordId?: string,
+  ): Promise<string> => {
+    switch (name) {
+      case "matter_list":
+        return list(args);
+      case "matter_get":
+        return matterOf(args, caller).then(describeMatter);
+      case "matter_open":
+        return open(args, caller);
+      case "matter_update":
+        return update(args, caller);
+      case "matter_start":
+        return start(args, caller);
+      case "matter_check":
+        return check(args, caller);
+      case "matter_ask":
+        return askUser(args, caller, recordId);
+      case "matter_end":
+        return end(args, caller, recordId);
+      case "work_add":
+        return add(args, caller);
+      case "work_evidence":
+        return evidence(args, caller);
+      case "work_say":
+        return say(args, caller);
+      case "work_done":
+        return done(args, caller);
+      case "work_stop":
+        return stop(args, caller);
+      default:
+        return Promise.reject(new Error(`未知工具：${name}`));
+    }
+  };
+}

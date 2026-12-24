@@ -712,8 +712,9 @@ async fn validated_builtin(
     let (name, url) = match server["name"].as_str().ok_or_else(denied)? {
         "aaw-visual" => ("aaw-visual", app.state::<crate::visual_guide::VisualGuideHost>()
             .registered_url(token).await),
-        "aaw-task-board" => ("aaw-task-board", app.state::<crate::task_board_tools::TaskBoardToolsHost>()
-            .registered_url(token).await),
+        name @ ("aaw-task-board" | "aaw-supervisor") => (
+            if name == "aaw-supervisor" { "aaw-supervisor" } else { "aaw-task-board" },
+            app.state::<crate::agent_tools::AgentToolsHost>().registered_url(token).await),
         name => {
             let id = name.strip_prefix("aaw-browser-").ok_or_else(denied)?;
             let browser = app.state::<crate::browser::host::BrowserHost>();

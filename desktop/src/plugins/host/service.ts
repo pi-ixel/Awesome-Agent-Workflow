@@ -34,7 +34,9 @@ import type {
   RemoteTerminalResolver,
   SkillFiles,
   SupervisorLedgerHost,
-  TaskBoardToolsHost,
+  AgentToolsHost,
+  SessionRecordsHost,
+  SupervisorDocsHost,
   UpdatesHost,
   VisualGuideHost,
   WorkflowEngineHost,
@@ -125,7 +127,11 @@ export interface HostService {
   /** 仅桌面端提供。 */
   readonly visualGuide?: VisualGuideHost;
   /** 仅桌面端提供。 */
-  readonly taskBoardTools?: TaskBoardToolsHost;
+  readonly agentTools?: AgentToolsHost;
+  /** 仅桌面端提供。 */
+  readonly sessionRecords?: SessionRecordsHost;
+  /** 仅桌面端提供。 */
+  readonly supervisorDocs?: SupervisorDocsHost;
   /** 仅桌面端提供。 */
   readonly supervisorLedger?: SupervisorLedgerHost;
   /** 仅桌面端提供：事件任务的监听。 */

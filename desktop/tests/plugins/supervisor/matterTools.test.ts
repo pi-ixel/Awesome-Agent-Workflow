@@ -1,0 +1,732 @@
+import { afterEach, expect, test } from "vitest";
+import type { SessionRecordsHost } from "../../../src/plugins/host/types.ts";
+import { statusOf } from "../../../src/plugins/supervisor/matters/model.ts";
+import {
+  api,
+  createHarness,
+  ended,
+  oldSession,
+  ran,
+  said,
+  settle,
+  web,
+  type Harness,
+  type HarnessOptions,
+} from "./harness.ts";
+
+const opened: Harness[] = [];
+const setup = async (options?: HarnessOptions) => {
+  const sv = await createHarness(options);
+  opened.push(sv);
+  return sv;
+};
+afterEach(() => opened.splice(0).forEach((sv) => sv.dispose()));
+
+const check = (criterion: string, evidence: object, note = "做到了") => ({
+  checks: [{ criterion, met: true, note, evidence }],
+});
+const passed = "3 passed (3)";
+
+/** 开始了，会话跑过测试并停下。 */
+const tested = async (options?: HarnessOptions) => {
+  const sv = await setup(options);
+  await sv.begin();
+  sv.reply("s-1", "做完了，测试通过", ran("npm test", passed));
+  await settle();
+  return sv;
+};
+const proveAll = async (sv: Harness) => {
+  await sv.tool("matter_check", {
+    id: sv.matter().id,
+    ...check("c1", { kind: "command", quote: passed }),
+  });
+  await sv.tool("matter_check", {
+    id: sv.matter().id,
+    ...check("c2", { kind: "command", quote: passed }),
+  });
+};
+
+// ---- 记下和开始 ----
+
+test("记下之后只等用户确认，不开会话；商量过的内容带进事项自己的对话", async () => {
+  const sv = await setup();
+  const matter = await sv.plan({
+    decisions: [{ text: "不与优惠券叠加", basis: "用户说的" }],
+  });
+  await settle();
+  expect(matter.waiting?.kind).toBe("start");
+  expect(matter.criteria.map(({ id }) => id)).toEqual(["c1", "c2"]);
+  expect(sv.opened).toEqual([]);
+  expect(sv.ensured).toEqual([[matter.id, "满减", "做个满减"]]);
+});
+
+test("目标、标准、交代、项目缺一样都不记，同一件事不记两遍", async () => {
+  const sv = await setup();
+  await expect(sv.plan({ criteria: [] })).rejects.toThrow("都要写");
+  await expect(
+    sv.plan({ works: [{ title: "写", task: "写", project: "没有的" }] }),
+  ).rejects.toThrow("哪个项目");
+  await expect(
+    sv.plan({
+      works: [{ title: "写", task: "写", project: "web", after: ["7"] }],
+    }),
+  ).rejects.toThrow("没有的一项");
+  await sv.plan();
+  await expect(sv.plan()).rejects.toThrow("已经有这件事了");
+});
+
+test("开始要有用户在记下之后说的原话，之前说的和编的都不算", async () => {
+  const sv = await setup();
+  sv.say("可以，开始吧");
+  await settle();
+  const { id } = await sv.plan();
+  await expect(sv.tool("matter_start", { id })).rejects.toThrow("用户同意");
+  await expect(
+    sv.tool("matter_start", { id, userSaid: "都按你说的办" }),
+  ).rejects.toThrow("没有说过");
+  sv.fake.items.set("main-session", [
+    said("可以，开始吧", undefined, Date.now() - 60_000),
+  ]);
+  await expect(
+    sv.tool("matter_start", { id, userSaid: "可以，开始吧" }),
+  ).rejects.toThrow("没有说过");
+  sv.say("可以，开始吧");
+  await sv.tool("matter_start", { id, userSaid: "可以，开始吧" });
+  await settle();
+  expect(statusOf(sv.matter())).toBe("active");
+  expect(sv.matter().approved?.basis).toContain("可以，开始吧");
+  expect(sv.opened).toHaveLength(1);
+});
+
+test("听完方案说了开始，才记下来的事直接开始，不用再说一遍", async () => {
+  const sv = await setup();
+  sv.reply("main-session", "这样做：满 300 减 50，在 web 新开一个会话。做吗？");
+  sv.say("就按这个做，开始吧");
+  await settle();
+  const { id } = await sv.plan();
+  const start = { id, userSaid: "就按这个做，开始吧" };
+  // 会话停下叫它来看的那一轮，不是用户在回应。
+  await expect(
+    sv.runTool("matter_start", start, {
+      ...sv.callerIn(),
+      turn: { kind: "work", text: "" },
+      isUnattended: true,
+    }),
+  ).rejects.toThrow("没有说过");
+  await sv.tool("matter_start", start);
+  expect(sv.matter().approved?.basis).toContain("就按这个做，开始吧");
+});
+
+test("标准写成一组 { text } 也认；缺哪一项说清楚", async () => {
+  const sv = await setup();
+  await expect(sv.plan({ criteria: [], goal: "" })).rejects.toThrow(
+    "缺 goal、criteria",
+  );
+  const matter = await sv.plan({ criteria: [{ text: "满 300 减 50" }] });
+  expect(matter.criteria.map(({ text }) => text)).toEqual(["满 300 减 50"]);
+});
+
+test("用别的插件替用户发的话不能当成用户的同意", async () => {
+  const sv = await setup();
+  const { id } = await sv.plan();
+  sv.add(
+    "main-session",
+    said("可以，开始吧", {
+      visible: "可以，开始吧",
+      source: "supervisor",
+    } as never),
+  );
+  await expect(
+    sv.tool("matter_start", { id, userSaid: "可以，开始吧" }),
+  ).rejects.toThrow("没有说过");
+});
+
+test("接着用、分出旧会话只能用在它自己的项目里", async () => {
+  const sv = await setup({ sessions: [oldSession("old")] });
+  const work = (extra: object) => ({
+    works: [{ title: "写", task: "写", sessionId: "old", ...extra }],
+  });
+  await expect(
+    sv.plan(work({ project: "api", how: "continue" })),
+  ).rejects.toThrow("不能用来做");
+  sv.forkSupport.agent = true;
+  const matter = await sv.plan(work({ project: "web", how: "fork" }));
+  expect(matter.works[0]!.from?.sessionId).toBe("old");
+});
+
+// ---- 改要求 ----
+
+test("开始之后改标准要有用户原话；没变的标准保留核对结果，改了的重新核对", async () => {
+  const sv = await tested();
+  await proveAll(sv);
+  const { id } = sv.matter();
+  const criteria = [
+    { id: "c1", text: "会员满 300 减 50，普通用户原价" },
+    { id: "c2", text: "测试全部通过" },
+  ];
+  await expect(sv.tool("matter_update", { id, criteria })).rejects.toThrow(
+    "用户说过",
+  );
+  // 用户是在执行会话里说的。
+  sv.add("s-1", said("满减只给会员"));
+  const output = await sv.tool("matter_update", {
+    id,
+    criteria,
+    userSaid: "满减只给会员",
+  });
+  const matter = sv.matter();
+  expect(matter.criteria.map(({ state }) => state)).toEqual(["open", "met"]);
+  expect(matter.changes[0]!.basis).toContain("会话「写满减」");
+  expect(output).toContain("work_say");
+});
+
+test("改过的要求可以撤回，回到改之前；后面又改过的要先撤后面的", async () => {
+  let at = Date.now();
+  const sv = await setup({ now: () => ++at });
+  const { id } = await sv.plan();
+  await sv.tool("matter_update", { id, goal: "满 200 减 30" });
+  await sv.tool("matter_update", { id, goal: "满 100 减 10" });
+  const [first, second] = sv.matter().changes;
+  await expect(sv.actions.undo(id, first!.id)).rejects.toThrow("先撤回后面");
+  await sv.actions.undo(id, second!.id);
+  await sv.actions.undo(id, first!.id);
+  expect(sv.matter().goal).toBe("满 300 减 50");
+  await expect(sv.actions.undo(id, first!.id)).rejects.toThrow("已经撤回");
+});
+
+test("开始前改了内容，之前说的同意作废", async () => {
+  const sv = await setup();
+  const { id } = await sv.plan();
+  sv.say("可以，开始吧");
+  await settle();
+  await sv.tool("matter_update", { id, goal: "满 200 减 30" });
+  await expect(
+    sv.tool("matter_start", { id, userSaid: "可以，开始吧" }),
+  ).rejects.toThrow("没有说过");
+});
+
+test("同意的同时改了要求，照他的话改完直接开始；没说过的话不能当依据", async () => {
+  const sv = await setup();
+  const { id } = await sv.plan();
+  sv.reply("main-session", "满 300 减 50，做吗？");
+  await settle();
+  sv.say("改成满 200 减 30，然后开始吧");
+  await settle();
+  const change = (userSaid: string) =>
+    sv.tool("matter_update", { id, goal: "满 200 减 30", userSaid });
+  await expect(change("满 100 减 10")).rejects.toThrow("没有说过");
+  await change("改成满 200 减 30");
+  await sv.tool("matter_start", {
+    id,
+    userSaid: "改成满 200 减 30，然后开始吧",
+  });
+  expect(statusOf(sv.matter())).toBe("active");
+});
+
+test("重启后会话没开着，用户在里面说过的话仍然算数", async () => {
+  const first = await setup();
+  const { id } = await first.begin();
+  first.add("s-1", said("满减只给会员"));
+  first.reply("s-1", "好，只给会员");
+  await settle();
+  first.fake.shutDown();
+  const sv = await setup({ docs: first.docs, fake: first.fake });
+  const change = (userSaid: string) =>
+    sv.tool("matter_update", { id, goal: "会员满 300 减 50", userSaid });
+  await expect(change("满减给所有人")).rejects.toThrow("没有说过");
+  await change("满减只给会员");
+  expect(sv.matter().goal).toBe("会员满 300 减 50");
+});
+
+// ---- 核对 ----
+
+test("命令输出里真的有才算做到；没有、没成功、开始之前跑的都不算", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  const verify = (quote: string, extra: object = {}) =>
+    sv.tool("matter_check", {
+      id,
+      ...check("c2", { kind: "command", quote, ...extra }),
+    });
+  expect(await verify("12 passed (12)")).toContain("没有这段话");
+  sv.add("s-1", ran("npm test", "1 failed (3)", 1));
+  expect(await verify("1 failed (3)")).toContain("退出码 1");
+  expect(sv.matter().criteria[1]!.state).toBe("open");
+  // 本来就要它失败的可以。
+  await verify("1 failed (3)", { isFailureExpected: true });
+  expect(sv.matter().criteria[1]!.state).toBe("met");
+
+  const early = await setup();
+  await early.begin();
+  early.add("s-1", ran("npm test", passed, 0, Date.now() - 60_000));
+  expect(
+    await early.tool("matter_check", {
+      id: early.matter().id,
+      ...check("c2", { kind: "command", quote: passed }),
+    }),
+  ).toContain("没有这段话");
+});
+
+test("会话自己说做完了不算数，不能凭它结束", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  for (const criterion of ["c1", "c2"])
+    await sv.tool("matter_check", {
+      id,
+      ...check(criterion, { kind: "reply", quote: "做完了，测试通过" }),
+    });
+  expect(sv.matter().criteria.every(({ state }) => state === "met")).toBe(true);
+  await expect(
+    sv.tool("matter_end", { id, result: "满减上线" }),
+  ).rejects.toThrow("没有能检验的证据");
+  expect(statusOf(sv.matter())).toBe("active");
+});
+
+test("文件证据要在文件里；测试文件写了什么不说明它通过了", async () => {
+  const sv = await tested({
+    files: {
+      [`${web}/src/discount.ts`]: "if (total >= 300) return total - 50;",
+      [`${web}/tests/discount.test.ts`]: "expect(pay(300)).toBe(250)",
+    },
+  });
+  const verify = (path: string, quote: string) =>
+    sv.tool("matter_check", {
+      id: sv.matter().id,
+      ...check("c1", { kind: "file", path, quote }),
+    });
+  expect(await verify("src/discount.ts", "total - 80")).toContain("没有这段话");
+  expect(
+    await verify("tests/discount.test.ts", "expect(pay(300)).toBe(250)"),
+  ).toContain("是测试");
+  expect(await verify("src/discount.ts", "return total - 50")).toContain("1/2");
+});
+
+test("验证之后同一个项目又改过文件，要重新验证才能结束；别的项目改了不影响", async () => {
+  const edits: Record<string, readonly string[]> = {};
+  const records: Pick<SessionRecordsHost, "findQuote" | "toolCalls"> = {
+    findQuote: () => Promise.resolve([]),
+    toolCalls: ({ scope }) =>
+      Promise.resolve({
+        calls: (edits[/#(.+)"\]$/.exec(scope)?.[1] ?? ""] ?? []).map(
+          (path) => ({
+            turn: 1,
+            kind: "edit",
+            title: "改文件",
+            status: "completed",
+            files: [path],
+          }),
+        ),
+        total: 0,
+      } as never),
+  };
+  const sv = await tested({ records });
+  await proveAll(sv);
+  const { id } = sv.matter();
+  edits["s-1"] = ["src/discount.ts"];
+  await expect(sv.tool("matter_end", { id, result: "好了" })).rejects.toThrow(
+    "src/discount.ts",
+  );
+  delete edits["s-1"];
+  await sv.tool("work_add", {
+    matterId: id,
+    works: [{ title: "写接口", task: "写接口", project: "api" }],
+  });
+  await settle();
+  sv.reply("s-2", "写完了");
+  await settle();
+  edits["s-2"] = ["src/route.ts"];
+  await sv.tool("matter_end", { id, result: "满减上线" });
+  expect(sv.matter()).toMatchObject({
+    outcome: "completed",
+    result: "满减上线",
+  });
+});
+
+test("Supervisor 自己跑的验证算证据；它查到的会话记录、自己打印的不算", async () => {
+  const sv = await tested();
+  const own = (item: object) =>
+    sv.add("main-session", { ...ran("", ""), ...item });
+  const verify = (quote: string) =>
+    sv.tool("matter_check", {
+      id: sv.matter().id,
+      ...check("c1", { kind: "command", quote }),
+    });
+  own({
+    title: "work_evidence",
+    toolKind: "other",
+    rawOutput: "它说 9 passed",
+  });
+  expect(await verify("它说 9 passed")).toContain("没有这段话");
+  own({
+    title: "echo",
+    toolKind: "execute",
+    rawInput: { command: "echo '9 passed'" },
+    rawOutput: "9 passed",
+  });
+  expect(await verify("9 passed")).toContain("没有这段话");
+  const run = { toolKind: "execute", rawInput: { command: "npm test" } };
+  own({ ...run, title: "npm test", rawOutput: "8 passed\n[exit_code: 1]" });
+  expect(await verify("8 passed")).toContain("退出码 1");
+  own({ ...run, title: "npm test", rawOutput: "9 passed\n[exit_code: 0]" });
+  expect(await verify("9 passed")).toContain("1/2");
+  expect(sv.matter().criteria[0]!.evidence?.from).toContain(
+    "Supervisor 自己跑的",
+  );
+});
+
+test("引的输出在好几次运行里都有：过时的当场说，重新跑过就取新的那次", async () => {
+  let editedAt = 0;
+  const sv = await tested({
+    records: {
+      findQuote: () => Promise.resolve([]),
+      toolCalls: ({ from }) =>
+        Promise.resolve({
+          calls:
+            editedAt >= Date.parse(from!)
+              ? [{ turn: 2, kind: "edit", title: "改", files: ["src/a.ts"] }]
+              : [],
+          total: 0,
+        } as never),
+    },
+  });
+  editedAt = Date.now() + 1_000;
+  const { id } = sv.matter();
+  const verify = (criterion: string) =>
+    sv.tool("matter_check", {
+      id,
+      ...check(criterion, { kind: "command", quote: passed }),
+    });
+  expect(await verify("c1")).toContain("又改过 src/a.ts");
+  expect(sv.matter().criteria[0]!.state).toBe("open");
+  sv.add("main-session", {
+    ...ran("npm test", passed, 0, editedAt + 1_000),
+    toolKind: "execute",
+  } as never);
+  await verify("c1");
+  expect(await verify("c2")).toContain("可以用 matter_end 结束");
+  await sv.tool("matter_end", { id, result: "满减上线" });
+  expect(sv.matter().outcome).toBe("completed");
+});
+
+test("核对期间标准被改过，那次核对不算", async () => {
+  const sv = await tested({
+    records: {
+      findQuote: async () => {
+        await sv.actions.changeTerms(
+          sv.matter().id,
+          { criteria: [{ id: "c1", text: "新的标准" }] },
+          "user",
+          "改了",
+        );
+        return [];
+      },
+      toolCalls: () => Promise.resolve({ calls: [], total: 0 } as never),
+    },
+  });
+  await sv.tool("matter_check", {
+    id: sv.matter().id,
+    checks: [
+      { criterion: "c1", met: false, note: "没做到" },
+      {
+        criterion: "c2",
+        met: true,
+        evidence: { kind: "command", quote: "没有的输出" },
+      },
+    ],
+  });
+  expect(sv.matter().criteria).toMatchObject([
+    { text: "新的标准", state: "open" },
+  ]);
+});
+
+// ---- 问用户和结束 ----
+
+test("没核对完不能请用户验收，也要写清做成了什么；通过后留作结果", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  const ask = (extra: object = {}) =>
+    sv.tool("matter_ask", {
+      id,
+      kind: "review",
+      text: "看一下弹窗的样子可以吗？",
+      ...extra,
+    });
+  await expect(ask()).rejects.toThrow("result");
+  await expect(ask({ result: "满减上线" })).rejects.toThrow("还没核对完");
+  await proveAll(sv);
+  // 都有证据的不用问他。
+  await expect(ask({ result: "满减上线" })).rejects.toThrow("matter_end");
+  await sv.tool("matter_check", {
+    id,
+    checks: [{ criterion: "c1", met: false, note: "看弹窗好不好看" }],
+  });
+  await ask({ result: "满减上线" });
+  expect(sv.matter().waiting).toMatchObject({ kind: "review" });
+  await sv.actions.finish(id, "completed", "", "user");
+  expect(sv.matter()).toMatchObject({
+    outcome: "completed",
+    result: "满减上线",
+  });
+});
+
+test("要用户通过的，证据齐了也只放到「等你」；其余的自己结束", async () => {
+  const strict = await tested({ stance: "ask" });
+  await proveAll(strict);
+  await strict.tool("matter_end", {
+    id: strict.matter().id,
+    result: "满减上线",
+  });
+  expect(strict.matter().waiting?.kind).toBe("review");
+  expect(statusOf(strict.matter())).toBe("waiting");
+
+  const routine = await tested();
+  await proveAll(routine);
+  await routine.tool("matter_end", {
+    id: routine.matter().id,
+    result: "满减上线",
+  });
+  expect(statusOf(routine.matter())).toBe("ended");
+});
+
+test("请用户验收，他说可以了就通过：账本里记成直接通过", async () => {
+  const sv = await tested({ stance: "ask" });
+  await proveAll(sv);
+  const { id } = sv.matter();
+  await sv.runTool(
+    "matter_end",
+    { id, result: "满减上线" },
+    sv.callerIn(id),
+    "r1",
+  );
+  expect(sv.matter().waiting).toMatchObject({ kind: "review", recordId: "r1" });
+  // 他一说话就算回应了，说的是什么要等 Supervisor 看过才知道。
+  sv.say("可以了", id);
+  await sv.actions.answered(id);
+  await sv.tool(
+    "matter_end",
+    { id, result: "满减上线", userSaid: "可以了" },
+    id,
+  );
+  expect(sv.matter().outcome).toBe("completed");
+  expect(sv.handled).toEqual([
+    ["r1", "overridden"],
+    ["r1", "accepted"],
+  ]);
+});
+
+test("用户看到结果之前说的话不能当成通过", async () => {
+  const sv = await setup();
+  await sv.begin();
+  const { id } = sv.matter();
+  sv.say("这样可以了");
+  await settle();
+  sv.reply("s-1", "做完了", ran("npm test", passed));
+  await settle();
+  const end = { id, result: "满减上线", userSaid: "这样可以了" };
+  await expect(sv.tool("matter_end", end)).rejects.toThrow("没有说过");
+  sv.say("这样可以了");
+  await sv.tool("matter_end", end);
+  expect(sv.matter().outcome).toBe("completed");
+});
+
+test("还有会话在做时不能结束；用户说不做了要有原话", async () => {
+  const sv = await setup();
+  await sv.begin();
+  const { id } = sv.matter();
+  await expect(sv.tool("matter_end", { id, result: "好" })).rejects.toThrow(
+    "没停下",
+  );
+  await expect(
+    sv.tool("matter_end", { id, outcome: "dropped", result: "不做了" }),
+  ).rejects.toThrow("用户说过");
+  sv.say("这个先不做了");
+  await sv.tool("matter_end", {
+    id,
+    outcome: "dropped",
+    result: "先不做",
+    userSaid: "这个先不做了",
+  });
+  expect(sv.matter()).toMatchObject({ outcome: "dropped" });
+  expect(sv.cancelled).toEqual(["s-1"]);
+});
+
+test("交给用户的事处理之后，账本里那一条标上结果", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  await sv.runTool(
+    "matter_ask",
+    { id, text: "券能不能叠加？", reply: "不能" },
+    sv.callerIn(id),
+    "r1",
+  );
+  expect(sv.matter().waiting).toMatchObject({
+    kind: "question",
+    reply: "不能",
+  });
+  await sv.actions.answered(id, "accepted");
+  expect(sv.matter().waiting).toBeUndefined();
+  expect(sv.handled).toEqual([["r1", "accepted"]]);
+});
+
+test("它自己结束的，用户重新打开时账本那一条标成撤回", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  await sv.actions.finish(id, "completed", "满减上线", "supervisor", "r2");
+  await sv.actions.reopen(id);
+  expect(sv.handled).toEqual([["r2", "withdrawn"]]);
+  // 之后用户自己通过、再打开，不再算到那一条上。
+  await sv.actions.finish(id, "completed", "", "user");
+  await sv.actions.reopen(id);
+  expect(sv.handled).toHaveLength(1);
+});
+
+// ---- 执行会话 ----
+
+test("接着用用户的会话要他同意，自己派出去的不用", async () => {
+  const sv = await tested({ sessions: [oldSession("old"), oldSession("s-1")] });
+  const { id } = sv.matter();
+  const add = (sessionId: string, extra: object = {}) =>
+    sv.tool("work_add", {
+      matterId: id,
+      works: [
+        {
+          title: `接着 ${sessionId}`,
+          task: "补一个用例",
+          project: "web",
+          how: "continue",
+          sessionId,
+        },
+      ],
+      ...extra,
+    });
+  await expect(add("old")).rejects.toThrow("要他同意");
+  sv.say("就用那个旧会话做");
+  await add("old", { userSaid: "就用那个旧会话做" });
+  await settle();
+  expect(sv.opened.at(-1)?.resumeSessionId).toBe("old");
+});
+
+test("接手的一项替下旧的，等着旧的改为等它", async () => {
+  const sv = await setup();
+  await sv.begin({
+    works: [
+      { title: "写接口", task: "写接口", project: "api" },
+      { title: "接上接口", task: "接上", project: "web", after: [1] },
+    ],
+  });
+  const { id, works } = sv.matter();
+  const replace = {
+    matterId: id,
+    works: [
+      {
+        title: "重写接口",
+        task: "重写",
+        project: "api",
+        replaces: works[0]!.id,
+      },
+    ],
+  };
+  await expect(sv.tool("work_add", replace)).rejects.toThrow("还在做");
+  sv.emit("s-1", ended("failed", "断了"));
+  await settle();
+  await sv.tool("work_add", replace);
+  await settle();
+  const [old, next, heir] = sv.matter().works;
+  expect(old).toMatchObject({ status: "closed", note: "由「重写接口」接手" });
+  expect(next!.after).toEqual([heir!.id]);
+  expect(heir!.status).toBe("running");
+});
+
+test("用户停下的会话，他说接着做之后才能再说话", async () => {
+  const sv = await setup();
+  await sv.begin();
+  const { id } = sv.matter();
+  sv.emit("s-1", ended("cancelled"));
+  await settle();
+  expect(sv.matter().waiting?.kind).toBe("stopped");
+  const say = (extra: object = {}) =>
+    sv.tool("work_say", { matterId: id, text: "接着写", ...extra });
+  await expect(say()).rejects.toThrow("用户停下了");
+  sv.say("接着做吧", id);
+  sv.fake.open.add(`thread-${id}`);
+  await sv.runTool(
+    "work_say",
+    { matterId: id, text: "接着写", userSaid: "接着做吧" },
+    sv.callerIn(id),
+  );
+  expect(sv.sent.at(-1)?.text).toContain("接着写");
+  expect(sv.matter().waiting).toBeUndefined();
+});
+
+test("转达用户的话时核对他真的说过", async () => {
+  const sv = await setup();
+  await sv.begin();
+  const { id } = sv.matter();
+  const say = (userSaid: string) =>
+    sv.tool("work_say", { matterId: id, text: "用整数分", userSaid });
+  await expect(say("金额用整数分存")).rejects.toThrow("没有说过");
+  sv.say("金额用整数分存");
+  expect(await say("金额用整数分存")).toContain("停下就发出");
+});
+
+test("连续推进几次没有新的标准做到，就停下找用户；有进展重新算", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  const push = async () => {
+    await sv.tool("work_say", { matterId: id, text: "再改改" });
+    sv.reply("s-1", "改了", ran("npm test", passed));
+    await settle();
+  };
+  await push();
+  await push();
+  await push();
+  await expect(push()).rejects.toThrow("没有新的标准做到");
+  await sv.tool("matter_check", {
+    id,
+    ...check("c2", { kind: "command", quote: passed }),
+  });
+  await push();
+  expect(sv.matter().works[0]!.pushes).toBe(1);
+});
+
+test("依据里标明是用户的会话还是自己派出去的，会话要真的有", async () => {
+  const sv = await setup({ sessions: [oldSession("old", { project: api })] });
+  await expect(
+    sv.plan({ sources: [{ sessionId: "none", said: "定过规则" }] }),
+  ).rejects.toThrow("没有找到会话");
+  const matter = await sv.plan({
+    sources: [{ sessionId: "old", said: "定过规则" }],
+  });
+  expect(matter.sources).toMatchObject([
+    { said: "定过规则", session: { sessionId: "old" } },
+  ]);
+});
+
+test("查执行情况给出命令和改动，会话自己的说法单独标明", async () => {
+  const sv = await tested({
+    dirty: ["src/discount.ts"],
+    records: {
+      findQuote: () => Promise.resolve([]),
+      toolCalls: () =>
+        Promise.resolve({
+          calls: [
+            {
+              turn: 1,
+              kind: "execute",
+              title: "npm test",
+              command: "npm test",
+              status: "completed",
+              exitCode: 0,
+              files: [],
+              output: passed,
+            },
+          ],
+          total: 1,
+        } as never),
+    },
+  });
+  const output = await sv.tool("work_evidence", { matterId: sv.matter().id });
+  expect(output).toContain("npm test（退出码 0）");
+  expect(output).toContain("没提交的改动：src/discount.ts");
+  expect(output).toContain("只是它自己说的");
+});

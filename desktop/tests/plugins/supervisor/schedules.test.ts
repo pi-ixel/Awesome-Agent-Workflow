@@ -1,11 +1,11 @@
-/** 定时任务（迭代 3 第三步）：到点另开一段对话来做，不影响人正在用的那段。 */
+/** 定时任务：到点另开一段对话来做，不影响人正在用的那段。 */
 import { createStore } from "zustand/vanilla";
-import { describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createScheduleTools } from "../../../src/plugins/supervisor/agent/scheduleTools.ts";
 import {
   createExecutor,
   runNote,
-  savedConversation,
+  type RunConversation,
 } from "../../../src/plugins/supervisor/schedules/executor.ts";
 import {
   nextOccurrence,
@@ -17,198 +17,7 @@ import {
   type TaskData,
   type TaskRun,
 } from "../../../src/plugins/scheduledTasks/scheduler/state.ts";
-import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
-import { createAssistantController } from "../../../src/plugins/taskBoard/assistant/session.ts";
-import type { ToolRunner } from "../../../src/plugins/taskBoard/types.ts";
-import type {
-  ProjectService,
-  SessionTurnEvent,
-} from "../../../src/plugins/project/service.ts";
-import { ended, settle, web } from "./harness.ts";
-
-const origin = { id: "run-1", title: "写日报" };
-
-function setupChat() {
-  const live = new Map<
-    string,
-    { items: { kind: string; text: string }[]; isAgentRunning: boolean }
-  >();
-  const turns = new Map<string, (event: SessionTurnEvent) => void>();
-  const events = new Map<string, (event: unknown) => void>();
-  let count = 0;
-  const opened = vi.fn((options: { resumeSessionId?: string }) => {
-    const sessionId = options.resumeSessionId ?? `s-${++count}`;
-    if (!live.has(sessionId))
-      live.set(sessionId, { items: [], isAgentRunning: false });
-    return Promise.resolve({ workspacePath: web, agentKey: "any", sessionId });
-  });
-  const closed: string[] = [];
-  const project = {
-    projects: {
-      workspace: createStore(() => ({
-        activePath: web,
-        selectedPath: null,
-        pinnedPaths: [],
-        recentWorkspaces: [],
-      })),
-    },
-    sessions: {
-      openPluginSession: opened,
-      pluginSessionReady: () => Promise.resolve(),
-      registerPreamble: () => () => {},
-      closePluginSession: ({ sessionId }: { sessionId: string }) => {
-        closed.push(sessionId);
-        return Promise.resolve();
-      },
-      readLiveSession: ({ sessionId }: { sessionId: string }) =>
-        live.get(sessionId),
-      watchTurns: (
-        { sessionId }: { sessionId: string },
-        listener: (event: SessionTurnEvent) => void,
-      ) => {
-        turns.set(sessionId, listener);
-        return () => turns.delete(sessionId);
-      },
-      watchEvents: (
-        { sessionId }: { sessionId: string },
-        listener: (event: unknown) => void,
-      ) => {
-        events.set(sessionId, listener);
-        return () => events.delete(sessionId);
-      },
-    },
-    conversation: {
-      send: ({ sessionId }: { sessionId: string }, text: string) => {
-        const session = live.get(sessionId)!;
-        session.items.push({ kind: "user", text });
-        session.isAgentRunning = true;
-        turns.get(sessionId)?.({ type: "started" });
-        return true;
-      },
-    },
-  } as unknown as ProjectService;
-  let call!: ToolRunner;
-  const callers: (string | undefined)[] = [];
-  const assistant = createAssistantController({
-    board: createBoard({ read: () => null, write: () => Promise.resolve() }),
-    project,
-    bindBoardTools: (run) => {
-      call = run;
-      return Promise.resolve({
-        server: { type: "http", name: "board", url: "", headers: [] },
-        release: () => Promise.resolve(),
-      });
-    },
-    runTool: (_name, _args, target) => {
-      callers.push(target?.origin?.title ?? target?.sessionId ?? undefined);
-      return Promise.resolve("");
-    },
-  });
-  assistant.attach(web);
-  return {
-    assistant,
-    opened,
-    closed,
-    /** Supervisor 目录里打开了一段会话；返回关掉它的函数。 */
-    own: async (sessionId: string) => {
-      if (!live.has(sessionId))
-        live.set(sessionId, { items: [], isAgentRunning: false });
-      let dispose: () => Promise<void> = () => Promise.resolve();
-      await assistant.provider({
-        workspacePath: web,
-        agentKey: "any",
-        agentId: "any",
-        sessionId,
-        agent: null,
-        onDispose: (listener) => {
-          dispose = () => listener();
-        },
-      });
-      return () => dispose();
-    },
-    callers,
-    call: (name: string) => call(name, {}),
-    said: (id: string) => live.get(id)!.items,
-    emit: (id: string, event: unknown) => events.get(id)?.(event),
-    reply: (id: string, text: string) => {
-      const session = live.get(id)!;
-      session.items.push({ kind: "assistant", text });
-      session.isAgentRunning = false;
-      turns.get(id)?.(ended("completed"));
-    },
-    end: (id: string, event: SessionTurnEvent) => {
-      live.get(id)!.isAgentRunning = false;
-      turns.get(id)?.(event);
-    },
-    die: (id: string) => live.delete(id),
-    run: () =>
-      assistant.run({
-        origin,
-        agentId: "any",
-        text: "写今天的日报",
-        note: "用户现在不在",
-        onOpened: () => Promise.resolve(),
-      }),
-  };
-}
-
-describe("对话", () => {
-  it("自动运行在 Supervisor 的目录里另开一段，收回最后的回复，人的对话不受影响", async () => {
-    const test = setupChat();
-    await test.own("h");
-    const result = test.run();
-    await settle();
-    expect(test.opened).toHaveBeenCalledTimes(1);
-    expect(test.opened).toHaveBeenCalledWith(
-      expect.objectContaining({ workspacePath: web, title: "写日报" }),
-    );
-    expect(test.said("s-1")[0]!.text).toContain("用户现在不在");
-    test.reply("s-1", "### 今日进展");
-    expect(await result).toBe("### 今日进展");
-    expect(test.said("h")).toHaveLength(0);
-  });
-
-  it("出错、被停止、没写结果和会话被关都说明原因", async () => {
-    const test = setupChat();
-    const failed = test.run();
-    await settle();
-    test.end("s-1", { ...ended("failed"), error: "网络断开" } as never);
-    await expect(failed).rejects.toThrow("网络断开");
-    const stopped = test.run();
-    await settle();
-    test.end("s-2", ended("cancelled"));
-    await expect(stopped).rejects.toThrow("已停止");
-    const empty = test.run();
-    await settle();
-    test.end("s-3", ended("completed"));
-    await expect(empty).rejects.toThrow("没有写出结果");
-    const closed = test.run();
-    await settle();
-    const dispose = await test.own("s-4");
-    await dispose();
-    await expect(closed).rejects.toThrow("会话已关闭");
-  });
-
-  it("共用连接的 Agent：按正在执行工具的那段对话记，不看是谁的连接", async () => {
-    const test = setupChat();
-    await test.own("h");
-    await test.assistant.tell("在忙什么", "h");
-    void test.run().catch(() => {});
-    await settle();
-    test.emit("h", {
-      type: "tool_call",
-      toolCallId: "1",
-      title: "aaw-task-board_board_move_task",
-      status: "pending",
-    });
-    await test.call("board_move_task");
-    // 两段都在跑又认不出时，按没人在场的那段算。
-    await test.call("session_find");
-    test.reply("h", "好");
-    await test.call("session_find");
-    expect(test.callers).toEqual(["h", "写日报", "写日报"]);
-  });
-});
+import { web } from "./harness.ts";
 
 const rule: ScheduledTask = {
   id: "rule",
@@ -236,20 +45,23 @@ it("把原定时间和没人在场的约束交给它；等授权时标出来", a
   }));
   const observed: boolean[] = [];
   const onWaiting = vi.fn();
+  const runConversation = vi.fn<RunConversation>(async ({ onOpened }) => {
+    await onOpened({
+      workspacePath: web,
+      agentKey: "any",
+      agentId: "any",
+      sessionId: "s",
+    });
+    const entry = (status: string) => ({
+      entries: { s: { sessionId: "s", agentKey: "any", status } },
+    });
+    activity.setState(entry("waiting"));
+    activity.setState(entry("running"));
+    return "好了";
+  });
   const executor = createExecutor({
-    taskBoard: {
-      runConversation: async ({ onOpened }) => {
-        await onOpened({ workspacePath: web, agentKey: "any", sessionId: "s" });
-        const entry = (status: string) => ({
-          entries: { s: { sessionId: "s", agentKey: "any", status } },
-        });
-        activity.setState(entry("waiting"));
-        activity.setState(entry("running"));
-        return "好了";
-      },
-    },
+    runConversation,
     activity: activity,
-    agentId: () => "any",
     show: () => {},
     onWaiting,
   });
@@ -261,7 +73,13 @@ it("把原定时间和没人在场的约束交给它；等授权时标出来", a
   ).toBe("好了");
   expect(observed).toEqual([false, true, false]);
   expect(onWaiting).toHaveBeenCalledOnce();
-  expect(savedConversation(rule, item)).toBeUndefined();
+  expect(runConversation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      runId: "run-1",
+      title: "写日报",
+      text: "写今天的日报",
+    }),
+  );
 });
 
 it("在对话里建、改、停用定时任务，和界面上是同一份", async () => {

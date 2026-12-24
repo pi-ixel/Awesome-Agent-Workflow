@@ -22,10 +22,16 @@ import type {
 } from "../../host/types.ts";
 import type { ProjectService } from "../../project/service.ts";
 import type { SessionActivity } from "../../project/types.ts";
-import type { ArrangedSession, FollowUp } from "../followUps/state.ts";
-import { arrangementOf, sameArranged, statusText } from "../followUps/state.ts";
+import {
+  isOpen,
+  sameSession,
+  sessionOf,
+  statusText,
+  type Matter,
+  type SessionRef,
+} from "../matters/model.ts";
 
-export interface SessionCandidate extends Omit<ArrangedSession, "updatedAt"> {
+export interface SessionCandidate extends SessionRef {
   /** 打开和读取会话用的 Agent 标识。 */
   readonly agentKey: string;
   readonly agentName: string;
@@ -40,6 +46,8 @@ export interface SessionCandidate extends Omit<ArrangedSession, "updatedAt"> {
   readonly contextPercent: number | null;
   readonly snippet: string | null;
   readonly turn: number | null;
+  /** 对上了哪些词。 */
+  readonly matched: readonly string[];
   readonly editedFiles: readonly string[];
   /** 它改过的文件里，现在还没提交的。 */
   readonly uncommitted: readonly string[];
@@ -51,8 +59,8 @@ export interface SessionCandidate extends Omit<ArrangedSession, "updatedAt"> {
   readonly span?: SessionSearchHit["span"];
   /** 现在在做什么；空闲且没有新回复时为空。 */
   readonly state: string;
-  /** 正在用它的跟进项，或它刚做完、等验收的那条。 */
-  readonly followUp: { readonly title: string; readonly status: string } | null;
+  /** 正在用它的事项。 */
+  readonly matter: { readonly title: string; readonly status: string } | null;
   /** 关联的看板待办。 */
   readonly tasks: readonly string[];
   /** 现在不能接着用的原因；能用时为空。 */
@@ -67,13 +75,15 @@ export interface SessionFinderDeps {
     | undefined;
   readonly project: Pick<ProjectService, "sessions">;
   readonly projects: () => readonly { readonly path: string }[];
-  readonly items: () => readonly FollowUp[];
+  readonly matters: () => readonly Matter[];
+  /** 用户不让看的项目。 */
+  readonly excluded?: () => readonly string[];
   /** 提问用的临时副本，不算会话。 */
   readonly copies?: () => readonly string[];
   /** Supervisor 自己的工作目录；正在那里进行的对话不列。 */
   readonly home?: () => string | null;
   readonly taskTitles?: (
-    session: Pick<ArrangedSession, "workspacePath" | "sessionId">,
+    session: Pick<SessionRef, "workspacePath" | "sessionId">,
   ) => readonly string[];
   readonly agent: (
     agentId: string,
@@ -96,18 +106,12 @@ export interface SessionFinderDeps {
   };
 }
 
-/** 选中一个会话时记到跟进项上的内容。 */
-export const toArranged = (
-  { workspacePath, agentId, sessionId, title, updatedAt }: SessionCandidate,
-  isFork = false,
-): ArrangedSession => ({
+export const toRef = ({
   workspacePath,
   agentId,
   sessionId,
   title,
-  ...(updatedAt ? { updatedAt } : {}),
-  ...(isFork ? { isFork: true } : {}),
-});
+}: SessionRef): SessionRef => ({ workspacePath, agentId, sessionId, title });
 
 const commitLimit = 20;
 const fileLimit = 12;
@@ -146,9 +150,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
     deps.projects().find((project) => pathKey(project.path) === pathKey(path))
       ?.path;
 
-  function runOf(
-    session: Pick<ArrangedSession, "workspacePath" | "sessionId">,
-  ) {
+  function runOf(session: Pick<SessionRef, "workspacePath" | "sessionId">) {
     const groups =
       deps.project.sessions.groups.getState().byPath[
         pathKey(session.workspacePath)
@@ -169,7 +171,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
   }
 
   const activityOf = (
-    session: Pick<ArrangedSession, "workspacePath" | "sessionId">,
+    session: Pick<SessionRef, "workspacePath" | "sessionId">,
   ) =>
     Object.values(deps.project.sessions.activity.getState().entries).find(
       (entry) =>
@@ -177,38 +179,45 @@ export function createSessionFinder(deps: SessionFinderDeps) {
         pathKey(entry.project) === pathKey(session.workspacePath),
     );
 
+  const workOf = (session: SessionRef, exceptMatterId?: string) =>
+    deps
+      .matters()
+      .filter((matter) => isOpen(matter) && matter.id !== exceptMatterId)
+      .flatMap((matter) =>
+        matter.works
+          .filter(
+            (work) => work.status !== "closed" && work.status !== "planned",
+          )
+          .map((work) => ({ matter, work })),
+      )
+      .find(({ work }) => {
+        const used = sessionOf(work);
+        return used !== undefined && sameSession(used, session);
+      });
+
   /**
-   * 现在能不能按安排用它；不能时说明原因。exceptId 是正在选它的那条跟进项。
-   * 分出新会话不动原会话，所以它正忙或正被别的跟进项用着都可以，忙时轮到再分。
-   * canWait：已经确认过的，会话正忙只是要等，不算不能用。
+   * 现在能不能接着用它；不能时说明原因。
+   * 分出新会话不动原会话，所以它正忙或正被别的事项用着都可以，忙时轮到再分。
+   * startingFor：这个事项就要开始用它，自己占着不算；会话正忙只是要等，也不算不能用。
    */
   function blockedReason(
-    session: ArrangedSession,
-    exceptId?: string | null,
-    canWait = false,
+    session: SessionRef,
+    options: { readonly isFork?: boolean; readonly startingFor?: string } = {},
   ): string {
     const agent = deps.agent(session.agentId);
     if (!agent) return "它用的 Agent 不在 AAW 里，只能查阅记录";
     if (!knownPath(session.workspacePath)) return "它的项目不在项目列表里";
-    if (session.isFork)
+    if (options.isFork)
       return runOf(session)?.isOpen
         ? "所在的工作流还没结束"
         : deps.project.sessions.catalog.getState().forkSupport?.[agent.key] ===
             false
           ? `${agent.name} 不支持分出会话`
           : "";
-    const holder = deps
-      .items()
-      .find(
-        (item) =>
-          item.id !== exceptId &&
-          item.status !== "done" &&
-          item.status !== "proposed" &&
-          sameArranged(arrangementOf(item), session),
-      );
-    if (holder) return `正用于「${holder.title}」`;
     if (runOf(session)?.isOpen) return "所在的工作流还没结束";
-    if (canWait) return "";
+    const holder = workOf(session, options.startingFor);
+    if (holder) return `正用于「${holder.matter.title}」`;
+    if (options.startingFor) return "";
     const activity = activityOf(session);
     return activity?.status === "running" || activity?.status === "waiting"
       ? stateText(activity)
@@ -251,7 +260,6 @@ export function createSessionFinder(deps: SessionFinderDeps) {
 
   async function enrich(
     hits: readonly SessionSearchHit[],
-    exceptId?: string | null,
   ): Promise<readonly SessionCandidate[]> {
     const known = hits.map((hit) => ({
       hit,
@@ -269,7 +277,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
     );
     return Promise.all(
       known.map(async ({ hit, workspacePath }): Promise<SessionCandidate> => {
-        const session: ArrangedSession = {
+        const session: SessionRef = {
           workspacePath,
           agentId: hit.agentId,
           sessionId: hit.sessionId,
@@ -285,16 +293,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
           })
           .catch(() => null);
         const run = runOf(session);
-        const followUp = deps
-          .items()
-          .find(
-            (item) =>
-              item.status !== "proposed" &&
-              item.outcome !== "dropped" &&
-              (item.run
-                ? item.run.runId === run?.id
-                : sameArranged(arrangementOf(item), session)),
-          );
+        const holder = workOf(session)?.matter;
         const changed = dirty.get(root);
         const at = hit.updatedAt ? Date.parse(hit.updatedAt) : NaN;
         return {
@@ -312,32 +311,32 @@ export function createSessionFinder(deps: SessionFinderDeps) {
               : (hit.contextPercent ?? null),
           snippet: hit.snippet,
           turn: hit.turn,
+          matched: hit.matched ?? [],
           editedFiles: hit.editedFiles,
           uncommitted: hit.editedFiles.filter((file) =>
             changed?.has(fileKey(root, file)),
           ),
           run: run && { title: run.title, step: run.step },
           history: deps
-            .items()
+            .matters()
             .filter(
-              (item) =>
-                item.status === "done" &&
-                item.outcome === "completed" &&
-                sameArranged(arrangementOf(item), session),
+              (matter) =>
+                matter.outcome === "completed" &&
+                matter.works.some(
+                  (work) => work.session && sameSession(work.session, session),
+                ),
             )
-            .map((item) => item.title),
+            .map((matter) => matter.title),
           ...(hit.span ? { span: hit.span } : {}),
           state: stateText(activityOf(session)),
-          followUp: followUp
-            ? { title: followUp.title, status: statusText(followUp) }
+          matter: holder
+            ? { title: holder.title, status: statusText(holder) }
             : null,
           tasks: deps.taskTitles?.(session) ?? [],
-          blocked: hit.isSupervisor
-            ? ownReason
-            : blockedReason(session, exceptId),
+          blocked: hit.isSupervisor ? ownReason : blockedReason(session),
           forkBlocked: hit.isSupervisor
             ? ownReason
-            : blockedReason({ ...session, isFork: true }, exceptId),
+            : blockedReason(session, { isFork: true }),
         };
       }),
     );
@@ -345,7 +344,8 @@ export function createSessionFinder(deps: SessionFinderDeps) {
 
   async function find(
     options: {
-      readonly query?: string;
+      /** 同一件事的几种说法，每种是空格分开的关键词。 */
+      readonly queries?: readonly string[];
       /** 只找这个项目；留空时找全部项目。 */
       readonly project?: string | null;
       /** 只要项目列表里的。 */
@@ -357,7 +357,6 @@ export function createSessionFinder(deps: SessionFinderDeps) {
       readonly isActive?: boolean;
       readonly offset?: number;
       readonly limit?: number;
-      readonly exceptId?: string | null;
     } = {},
   ): Promise<{
     readonly total: number;
@@ -367,7 +366,11 @@ export function createSessionFinder(deps: SessionFinderDeps) {
   }> {
     if (!deps.search) return { total: 0, sessions: [] };
     const { total, hits, isIncomplete } = await deps.search({
-      query: options.query?.trim() ?? "",
+      query: "",
+      queries: (options.queries ?? [])
+        .map((query) => query.trim())
+        .filter(Boolean),
+      excludedProjects: (deps.excluded?.() ?? []).map(pathKey),
       ...(options.project
         ? { projects: [pathKey(options.project)] }
         : options.isListed
@@ -390,23 +393,19 @@ export function createSessionFinder(deps: SessionFinderDeps) {
     });
     return {
       total,
-      sessions: await enrich(hits, options.exceptId),
+      sessions: await enrich(hits),
       ...(isIncomplete ? { isIncomplete } : {}),
     };
   }
 
   async function get(
     sessionId: string,
-    options: {
-      readonly workspacePath?: string;
-      readonly exceptId?: string | null;
-    } = {},
+    options: { readonly workspacePath?: string } = {},
   ): Promise<SessionCandidate | undefined> {
     if (!deps.search || !sessionId) return undefined;
     const { sessions } = await find({
       sessionIds: [sessionId],
       project: options.workspacePath,
-      exceptId: options.exceptId,
       limit: 1,
     });
     return sessions[0];
@@ -416,7 +415,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
    * 会话停下之后项目里发生了什么，只列事实。查不到的部分不写；
    * 什么都没变时返回空。
    */
-  async function changesSince(session: ArrangedSession): Promise<string> {
+  async function changesSince(session: SessionRef): Promise<string> {
     const candidate = await get(session.sessionId, {
       workspacePath: session.workspacePath,
     }).catch(() => undefined);
@@ -440,15 +439,16 @@ export function createSessionFinder(deps: SessionFinderDeps) {
       ...new Set(commits.flatMap((commit) => commit.files)),
     ].filter((file) => own.has(fileKey(repoRoot ?? root, file)));
     const finished = deps
-      .items()
+      .matters()
       .filter(
-        (item) =>
-          item.status === "done" &&
-          item.outcome === "completed" &&
-          item.project !== null &&
-          pathKey(item.project) === pathKey(session.workspacePath) &&
-          (item.trace.at(-1)?.at ?? 0) > since &&
-          !sameArranged(arrangementOf(item), session),
+        (matter) =>
+          matter.outcome === "completed" &&
+          matter.updatedAt > since &&
+          matter.works.some(
+            (work) =>
+              pathKey(work.project) === pathKey(session.workspacePath) &&
+              !(work.session && sameSession(work.session, session)),
+          ),
       );
     const sections = [
       commits.length &&
@@ -467,8 +467,8 @@ export function createSessionFinder(deps: SessionFinderDeps) {
         [
           "同项目里做完的其他事：",
           ...finished.map(
-            (item) =>
-              `- ${item.title}${item.result?.text ? `：${item.result.text}` : ""}`,
+            (matter) =>
+              `- ${matter.title}${matter.result ? `：${matter.result}` : ""}`,
           ),
         ].join("\n"),
     ].filter(Boolean);

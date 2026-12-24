@@ -1,52 +1,60 @@
-/** 用模拟会话跑跟进项：派发、排队和会话事件都走正式实现。 */
+/** 用模拟会话跑事项：保存、派发、排队、核对和唤醒都走正式实现。 */
 import { createStore } from "zustand/vanilla";
+import type { ToolArgs } from "../../../src/plugins/supervisor/agent/caller.ts";
+import type { Caller } from "../../../src/plugins/supervisor/agent/caller.ts";
+import { createAskTools } from "../../../src/plugins/supervisor/agent/askTools.ts";
+import { createEvidence } from "../../../src/plugins/supervisor/agent/evidence.ts";
+import { createMatterTools } from "../../../src/plugins/supervisor/agent/matterTools.ts";
+import { createSessionTools } from "../../../src/plugins/supervisor/agent/sessionTools.ts";
+import {
+  createMemoryDocs,
+  type DocStore,
+} from "../../../src/plugins/supervisor/storage/docs.ts";
+import type { Stance } from "../../../src/plugins/supervisor/ledger/ledger.ts";
+import { createMatterActions } from "../../../src/plugins/supervisor/matters/actions.ts";
+import type {
+  Matter,
+  Work,
+} from "../../../src/plugins/supervisor/matters/model.ts";
+import { createMatterStore } from "../../../src/plugins/supervisor/matters/store.ts";
+import { createConsultant } from "../../../src/plugins/supervisor/sessions/consult.ts";
+import { createSessionFinder } from "../../../src/plugins/supervisor/sessions/finder.ts";
+import {
+  mainThread,
+  type ThreadTarget,
+} from "../../../src/plugins/supervisor/threads/threads.ts";
+import { createWorkflowSource } from "../../../src/plugins/supervisor/workflows/source.ts";
+import {
+  createWorkRunner,
+  type WorkEvent,
+} from "../../../src/plugins/supervisor/works/runner.ts";
+import type {
+  GitCommit,
+  GitSnapshot,
+  SessionReading,
+  SessionReadRequest,
+  SessionRecordsHost,
+  SessionRecordTurn,
+  SessionSearchHit,
+  SessionSearchRequest,
+} from "../../../src/plugins/host/types.ts";
+import type { SessionItem } from "../../../src/plugins/project/conversation/types.ts";
 import type {
   LiveSessionSnapshot,
   ProjectService,
   SessionCopyQuestion,
+  SessionGroupsState,
   SessionTurnEvent,
 } from "../../../src/plugins/project/service.ts";
 import type { SessionActivity } from "../../../src/plugins/project/types.ts";
-import { pathKey } from "../../../src/shared/panelPaths.ts";
-import { createConsultant } from "../../../src/plugins/supervisor/sessions/consult.ts";
-import { createSessionFinder } from "../../../src/plugins/supervisor/sessions/finder.ts";
-import type {
-  GitCommit,
-  GitSnapshot,
-  SessionSearchHit,
-  SessionReading,
-  SessionReadRequest,
-  SessionRecordTurn,
-  SessionSearchRequest,
-} from "../../../src/plugins/host/types.ts";
-import type { SessionGroupsState } from "../../../src/plugins/project/service.ts";
-import { createSessionTools } from "../../../src/plugins/supervisor/agent/sessionTools.ts";
-import {
-  createFollowUpTools,
-  resolveProject,
-} from "../../../src/plugins/supervisor/agent/tools.ts";
 import type {
   DelegatedOutcome,
   DelegatedRun,
   WorkflowDelegation,
   WorkflowOption,
 } from "../../../src/plugins/workflow/types.ts";
-import { createWorkflowSource } from "../../../src/plugins/supervisor/workflows/source.ts";
-import { createOverseer } from "../../../src/plugins/supervisor/oversight/overseer.ts";
-import {
-  createLedger,
-  type Permission,
-  type Stance,
-} from "../../../src/plugins/supervisor/ledger/ledger.ts";
-
-/** 测试里跟进项都在这个执行环境里做。 */
-export const environment = { key: "agent/m1", label: "Agent · M1" };
-import type { ConversationRequest } from "../../../src/plugins/taskBoard/types.ts";
-import { createFollowUpEngine } from "../../../src/plugins/supervisor/followUps/engine.ts";
-import {
-  createFollowUpStore,
-  type FollowUp,
-} from "../../../src/plugins/supervisor/followUps/state.ts";
+import type { MessageDisplay } from "../../../src/shared/messageDisplay.ts";
+import { pathKey } from "../../../src/shared/panelPaths.ts";
 
 export const web = "D:/work/web";
 export const api = "D:/work/api";
@@ -59,21 +67,16 @@ export const ended = (
 ): SessionTurnEvent => ({ type: "ended", outcome, stopReason: null, error });
 
 /** 等排着队的保存和派发都跑完。 */
-export const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+export const settle = (ms = 25) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 export interface Opened {
   readonly workspacePath: string;
   readonly agentId?: string;
   readonly title?: string;
+  readonly cwd?: string;
+  readonly model?: string;
   readonly resumeSessionId?: string;
-}
-
-export interface Forked {
-  readonly workspacePath: string;
-  readonly agentId: string;
-  readonly sessionId: string;
-  readonly title: string;
-  readonly isWanted?: () => boolean;
 }
 
 /** 本机记录里的一个旧会话。 */
@@ -95,133 +98,69 @@ export const oldSession = (
   ...extra,
 });
 
-/** 工作流插件的替身：记下启动、继续和停止，运行的情况由用例给。 */
-export function fakeWorkflows() {
-  const options = createStore<readonly WorkflowOption[]>(() => [
-    {
-      workflowId: "dev",
-      entry: "full",
-      name: "轻量开发",
-      description: "设计、开发、检查",
-    },
-  ]);
-  const listeners = new Set<() => void>();
-  const runs = new Map<string, DelegatedRun>();
-  const started: Parameters<WorkflowDelegation["start"]>[0][] = [];
-  const resumed: string[] = [];
-  const stopped: string[] = [];
-  const openedRuns: string[] = [];
-  const control = {
-    startError: "",
-    warnings: [] as string[],
-    outcome: { text: "", evidence: "", reason: "" } as DelegatedOutcome,
-    /** 启动要等它。 */
-    gate: Promise.resolve(),
-  };
-  const delegate: WorkflowDelegation = {
-    options,
-    async start(request) {
-      started.push(request);
-      await control.gate;
-      if (control.startError) throw new Error(control.startError);
-      return { runId: `run-${started.length}`, warnings: control.warnings };
-    },
-    resume: (_project, runId) => {
-      if (runs.get(runId)?.kind === "gone")
-        return Promise.reject(new Error("这次运行的记录已经删除"));
-      resumed.push(runId);
-      return Promise.resolve();
-    },
-    stop: (runId) => {
-      stopped.push(runId);
-      return Promise.resolve();
-    },
-    open: (_project, runId) => void openedRuns.push(runId),
-    statusOf: (runId) => runs.get(runId),
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    outcome: () => Promise.resolve(control.outcome),
-  };
-  return {
-    delegate,
-    options,
-    control,
-    started,
-    resumed,
-    stopped,
-    openedRuns,
-    setRun(
-      runId: string,
-      kind: DelegatedRun["kind"],
-      step = "",
-      extra: Partial<DelegatedRun> = {},
-    ) {
-      runs.set(runId, { kind, step, label: "", sessionIds: [], ...extra });
-      for (const listener of listeners) listener();
-    },
-  };
-}
+let itemSequence = 0;
+/** 会话里的一条：用户说的、Agent 回的，或跑过的一条命令。 */
+export const said = (
+  text: string,
+  display?: MessageDisplay,
+  at = Date.now() + 1,
+) =>
+  ({
+    id: `u-${++itemSequence}`,
+    kind: "user",
+    text,
+    createdAt: new Date(at).toISOString(),
+    ...(display ? { display } : {}),
+  }) as unknown as SessionItem;
+export const replied = (text: string) =>
+  ({ id: `a-${++itemSequence}`, kind: "assistant", text }) as SessionItem;
+export const ran = (
+  title: string,
+  output: string,
+  exitCode = 0,
+  at = Date.now() + 1,
+) =>
+  ({
+    id: `t-${++itemSequence}`,
+    kind: "tool",
+    title,
+    status: "completed",
+    startedAt: at,
+    endedAt: at,
+    rawOutput: { output, exitCode },
+  }) as unknown as SessionItem;
 
-export function createHarness(
-  options: {
-    readonly saved?: string | null;
-    /** 同一次运行里重新装上，见 createFollowUpStore。 */
-    readonly reloaded?: { readonly isLive: (item: FollowUp) => boolean };
-    readonly write?: (raw: string) => Promise<void>;
-    readonly sessions?: readonly SessionSearchHit[];
-    readonly hasUsage?: boolean;
-    readonly commits?: readonly GitCommit[];
-    /** 工作区里还没提交的文件。 */
-    readonly dirty?: readonly string[];
-    /** 副本怎么回答；默认答“因为网关会重试”。 */
-    readonly answer?: (question: SessionCopyQuestion) => Promise<string>;
-    /** 本机记录里的对话。 */
-    readonly turns?: readonly SessionRecordTurn[];
-    /** 看板任务关联的会话。 */
-    readonly taskSessions?: Readonly<Record<string, readonly string[]>>;
-    readonly askTimeoutMs?: number;
-    readonly hasWorkflows?: boolean;
-    /** 主动跟进的设置；不给时没有开。 */
-    readonly oversight?: string;
-    /** 这个执行环境的默认处理；不给时是都问我。 */
-    readonly stance?: Stance;
-    /** 账本里已有的许可。 */
-    readonly permissions?: readonly Permission[];
-    readonly lookTimeoutMs?: number;
-    readonly now?: () => number;
-  } = {},
-) {
-  let saved = options.saved ?? null;
+/** 会话、发送和活动状态的替身：发出的话记进会话内容，和真的一样能读回来。 */
+export function fakeProject() {
   let sequence = 0;
   const opened: Opened[] = [];
-  const forked: Forked[] = [];
-  const sent: { readonly sessionId: string; readonly text: string }[] = [];
+  const forked: { readonly sessionId: string; readonly title: string }[] = [];
+  const sent: {
+    readonly sessionId: string;
+    readonly text: string;
+    readonly display?: MessageDisplay;
+  }[] = [];
   const cancelled: string[] = [];
-  const needsUser: string[] = [];
-  const reopened: string[] = [];
-  /** 人处理 Supervisor 交来的事后标的结果。 */
-  const handled: (readonly [string, string])[] = [];
-  const readSessions: string[] = [];
-  const listeners = new Map<string, Set<(event: SessionTurnEvent) => void>>();
-  const pulseListeners = new Map<string, Set<() => void>>();
-  const replies = new Map<string, readonly unknown[]>();
+  const recovered: string[] = [];
+  const closed: string[] = [];
+  const unarchived: string[] = [];
   const asked: SessionCopyQuestion[] = [];
+  const busy = new Set<string>();
+  /** 开着的会话；没开的读不到内容。 */
+  const open = new Set<string>();
+  const items = new Map<string, readonly SessionItem[]>();
+  const listeners = new Map<string, Set<(event: SessionTurnEvent) => void>>();
   const flags = {
-    isExiting: false,
     canSend: true,
     openError: "",
     forkError: "",
-    isSearchIncomplete: false,
+    /** 恢复旧会话时报的错。 */
+    resumeError: "",
+    answer: (() => Promise.resolve("因为网关会重试")) as (
+      question: SessionCopyQuestion,
+    ) => Promise<string>,
   };
-  /** 连接过的 Agent 支不支持分出会话。 */
   const forkSupport: Record<string, boolean> = {};
-  const history = [...(options.sessions ?? [])];
-  const searches: SessionSearchRequest[] = [];
-  const reads: SessionReadRequest[] = [];
-  const unarchived: string[] = [];
-  const busy = new Set<string>();
   const groups = createStore<SessionGroupsState>(() => ({ byPath: {} }));
   const activity = createStore<{
     entries: Record<string, SessionActivity>;
@@ -249,58 +188,73 @@ export function createHarness(
     }));
   const emit = (sessionId: string, event: SessionTurnEvent) => {
     if (event.type === "started") busy.add(sessionId);
-    else if (event.type === "ended") busy.delete(sessionId);
-    for (const listener of listeners.get(sessionId) ?? []) listener(event);
+    else busy.delete(sessionId);
+    for (const listener of [...(listeners.get(sessionId) ?? [])])
+      listener(event);
+  };
+  const add = (sessionId: string, ...more: readonly SessionItem[]) => {
+    open.add(sessionId);
+    items.set(sessionId, [...(items.get(sessionId) ?? []), ...more]);
   };
 
-  const project = {
+  const service = {
     sessions: {
       activity,
       groups,
-      unarchiveSession: (_path: string, sessionId: string) => {
-        unarchived.push(sessionId);
-        return Promise.resolve();
-      },
       catalog: createStore(() => ({
         forkSupport,
         sessionsByPath: { [web]: [{ id: "manual", title: "手动开的会话" }] },
       })),
+      unarchiveSession: (_path: string, sessionId: string) => {
+        unarchived.push(sessionId);
+        return Promise.resolve();
+      },
       openPluginSession: async (request: Opened) => {
         opened.push(request);
         await Promise.resolve();
         if (flags.openError) throw new Error(flags.openError);
+        if (request.resumeSessionId && flags.resumeError)
+          throw new Error(flags.resumeError);
+        const sessionId = request.resumeSessionId ?? `s-${++sequence}`;
+        open.add(sessionId);
         return {
           workspacePath: request.workspacePath,
           agentKey: request.agentId ?? "agent",
-          sessionId: request.resumeSessionId ?? `s-${++sequence}`,
+          sessionId,
         };
       },
-      forkPluginSession: async (request: Forked) => {
+      forkPluginSession: async (request: {
+        readonly workspacePath: string;
+        readonly agentId: string;
+        readonly sessionId: string;
+        readonly title: string;
+      }) => {
         forked.push(request);
         await Promise.resolve();
         if (flags.forkError) throw new Error(flags.forkError);
+        const sessionId = `f-${++sequence}`;
+        open.add(sessionId);
         return {
           workspacePath: request.workspacePath,
           agentKey: request.agentId,
-          sessionId: `f-${++sequence}`,
+          sessionId,
         };
       },
       askSessionCopy: (question: SessionCopyQuestion) => {
         asked.push(question);
-        return options.answer?.(question) ?? Promise.resolve("因为网关会重试");
+        return flags.answer(question);
       },
       pluginSessionReady: () => Promise.resolve(),
-      recoverSession: () => Promise.resolve(),
-      markSessionRead: ({ sessionId }: { readonly sessionId: string }) =>
-        readSessions.push(sessionId),
-      watchEvents: (
-        target: { readonly sessionId: string },
-        listener: () => void,
-      ) => {
-        const set = pulseListeners.get(target.sessionId) ?? new Set();
-        pulseListeners.set(target.sessionId, set.add(listener));
-        return () => set.delete(listener);
+      recoverSession: ({ sessionId }: { readonly sessionId: string }) => {
+        recovered.push(sessionId);
+        return Promise.resolve();
       },
+      closePluginSession: ({ sessionId }: { readonly sessionId: string }) => {
+        closed.push(sessionId);
+        open.delete(sessionId);
+        return Promise.resolve();
+      },
+      watchEvents: () => () => {},
       watchTurns: (
         target: { readonly sessionId: string },
         listener: (event: SessionTurnEvent) => void,
@@ -310,15 +264,27 @@ export function createHarness(
         return () => set.delete(listener);
       },
       readLiveSession: ({ sessionId }: { readonly sessionId: string }) =>
-        ({
-          items: replies.get(sessionId) ?? [],
-          isAgentRunning: busy.has(sessionId),
-        }) as unknown as LiveSessionSnapshot,
+        open.has(sessionId)
+          ? ({
+              items: items.get(sessionId) ?? [],
+              isAgentRunning: busy.has(sessionId),
+            } as unknown as LiveSessionSnapshot)
+          : undefined,
     },
     conversation: {
-      send: ({ sessionId }: { readonly sessionId: string }, text: string) => {
+      send: (
+        { sessionId }: { readonly sessionId: string },
+        text: string,
+        _attachments?: unknown,
+        options?: { readonly display?: MessageDisplay },
+      ) => {
         if (!flags.canSend) return false;
-        sent.push({ sessionId, text });
+        sent.push({
+          sessionId,
+          text,
+          ...(options?.display ? { display: options.display } : {}),
+        });
+        add(sessionId, said(text, options?.display));
         emit(sessionId, { type: "started" });
         return true;
       },
@@ -329,16 +295,144 @@ export function createHarness(
     },
   } as unknown as ProjectService;
 
-  const followUps = createFollowUpStore({
-    read: () => saved,
-    ...(options.reloaded ? { reloaded: options.reloaded } : {}),
-    ...(options.now ? { now: options.now } : {}),
-    write: async (data) => {
-      const raw = JSON.stringify(data);
-      await options.write?.(raw);
-      saved = raw;
+  return {
+    service,
+    opened,
+    forked,
+    sent,
+    cancelled,
+    recovered,
+    closed,
+    unarchived,
+    asked,
+    busy,
+    open,
+    items,
+    flags,
+    forkSupport,
+    groups,
+    activity,
+    setActivity,
+    emit,
+    add,
+    /** 会话回了一句，停下。 */
+    reply(sessionId: string, text: string, ...more: readonly SessionItem[]) {
+      add(sessionId, ...more, replied(text));
+      emit(sessionId, ended("completed"));
     },
+    /** 应用关掉：开着的会话都没了，订阅也没了。 */
+    shutDown() {
+      open.clear();
+      busy.clear();
+      listeners.clear();
+    },
+  };
+}
+export type FakeProject = ReturnType<typeof fakeProject>;
+
+/** 工作流插件的替身：记下启动和停止，运行的情况由用例给。 */
+export function fakeWorkflows() {
+  const options = createStore<readonly WorkflowOption[]>(() => [
+    {
+      workflowId: "dev",
+      entry: "full",
+      name: "轻量开发",
+      description: "设计、开发、检查",
+    },
+  ]);
+  const listeners = new Set<() => void>();
+  const runs = new Map<string, DelegatedRun>();
+  const started: Parameters<WorkflowDelegation["start"]>[0][] = [];
+  const stopped: string[] = [];
+  const control = {
+    startError: "",
+    outcome: { text: "", evidence: "", reason: "" } as DelegatedOutcome,
+  };
+  const delegate: WorkflowDelegation = {
+    options,
+    start: (request) => {
+      started.push(request);
+      return control.startError
+        ? Promise.reject(new Error(control.startError))
+        : Promise.resolve({ runId: `run-${started.length}`, warnings: [] });
+    },
+    resume: () => Promise.resolve(),
+    stop: (runId) => {
+      stopped.push(runId);
+      return Promise.resolve();
+    },
+    open: () => {},
+    statusOf: (runId) => runs.get(runId),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    outcome: () => Promise.resolve(control.outcome),
+  };
+  return {
+    delegate,
+    options,
+    control,
+    started,
+    stopped,
+    setRun(
+      runId: string,
+      kind: DelegatedRun["kind"],
+      step = "",
+      extra: Partial<DelegatedRun> = {},
+    ) {
+      runs.set(runId, { kind, step, label: "", sessionIds: [], ...extra });
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+export interface HarnessOptions {
+  /** 接着用上一次的数据，模拟重启。 */
+  readonly docs?: DocStore;
+  readonly fake?: FakeProject;
+  readonly sessions?: readonly SessionSearchHit[];
+  readonly commits?: readonly GitCommit[];
+  /** 工作区里还没提交的文件。 */
+  readonly dirty?: readonly string[];
+  /** 本机记录里的对话。 */
+  readonly turns?: readonly SessionRecordTurn[];
+  readonly records?: Pick<SessionRecordsHost, "findQuote" | "toolCalls">;
+  /** 磁盘上的文件。 */
+  readonly files?: Readonly<Record<string, string>>;
+  /** 看板任务关联的会话。 */
+  readonly taskSessions?: Readonly<Record<string, readonly string[]>>;
+  readonly askTimeoutMs?: number;
+  readonly stance?: Stance;
+  readonly hasWorkflows?: boolean;
+  readonly now?: () => number;
+}
+
+export async function createHarness(options: HarnessOptions = {}) {
+  const docs = options.docs ?? createMemoryDocs();
+  const fake = options.fake ?? fakeProject();
+  const project = fake.service;
+  const events: { readonly matterId: string; readonly event: WorkEvent }[] = [];
+  const handled: (readonly [string, string])[] = [];
+  const searches: SessionSearchRequest[] = [];
+  const reads: SessionReadRequest[] = [];
+  const ensured: (readonly [string, string, string])[] = [];
+  const history = [...(options.sessions ?? [])];
+  const files: Record<string, string> = { ...options.files };
+  const viewing = createStore<{ readonly sessionId: string | null }>(() => ({
+    sessionId: null,
+  }));
+  const control = {
+    isExiting: false,
+    isSearchIncomplete: false,
+    stance: options.stance ?? "routine",
+  };
+  const matters = createMatterStore({
+    docs,
+    ...(options.now ? { now: options.now } : {}),
   });
+  await matters.load();
+
   const finder = createSessionFinder({
     search: (request) => {
       searches.push(request);
@@ -354,19 +448,16 @@ export function createHarness(
       return Promise.resolve({
         total: found.length,
         hits: found.slice(offset, offset + (request.limit ?? 20)),
-        isIncomplete: flags.isSearchIncomplete,
+        isIncomplete: control.isSearchIncomplete,
       });
     },
     project,
     home: () => home,
     projects: () => [{ path: web }, { path: api }],
-    items: () => followUps.store.getState().items,
+    matters: () => matters.store.getState().items,
     agent: (id) =>
       id === "gone" ? null : { key: id, name: id === "agent" ? "Agent" : id },
-    contextUsage: () =>
-      Promise.resolve(
-        options.hasUsage === false ? null : { capacity: 200, used: 82 },
-      ),
+    contextUsage: () => Promise.resolve({ capacity: 200, used: 82 }),
     git: {
       status: (root) =>
         Promise.resolve({
@@ -379,206 +470,198 @@ export function createHarness(
   const workflows = createWorkflowSource();
   const workflow = fakeWorkflows();
   if (options.hasWorkflows) workflows.attach(workflow.delegate);
-  const oversight: { overseer?: ReturnType<typeof createOverseer> } = {};
-  const engine = createFollowUpEngine({
-    followUps,
+
+  const runner = createWorkRunner({
+    matters,
     project,
     workflows,
+    agentId: () => "agent",
     blockedReason: finder.blockedReason,
     changesSince: finder.changesSince,
-    agentId: () => "agent",
-    isExiting: () => flags.isExiting,
-    onNeedsUser: (item) => needsUser.push(item.id),
-    onReopened: (item) => {
-      reopened.push(item.id);
-      return Promise.resolve();
-    },
-    onHandled: (recordId, outcome) => handled.push([recordId, outcome]),
-    wantsLook: (item) => oversight.overseer?.wants(item) ?? false,
+    isViewing: ({ sessionId }) => viewing.getState().sessionId === sessionId,
+    watchViewing: (listener) => viewing.subscribe(listener),
+    onEvent: (matterId, event) => events.push({ matterId, event }),
+    isExiting: () => control.isExiting,
     settleMs: 5,
   });
-  /** Supervisor 看过的每一段对话；finish 给出最后的回复。 */
-  const looks: {
-    readonly request: ConversationRequest;
-    readonly finish: (reply: string) => void;
-    readonly fail: (reason: string) => void;
-  }[] = [];
-  const lookCancelled: string[] = [];
-  let savedOversight = options.oversight ?? null;
-  let savedPermissions = JSON.stringify({
-    version: 1,
-    permissions: [
-      ...(options.stance
-        ? [
-            {
-              id: "p-stance",
-              action: options.stance,
-              scope: "stance",
-              environment,
-              stance: options.stance,
-              project: null,
-              reason: "",
-              status: "allowed",
-              askedAt: 0,
-            },
-          ]
-        : []),
-      ...(options.permissions ?? []),
-    ],
+  const actions = createMatterActions({
+    matters,
+    runner,
+    onHandled: (recordId, outcome) => handled.push([recordId, outcome]),
   });
-  const ledger = createLedger({
-    append: () => Promise.resolve(),
-    read: () => Promise.resolve({ lines: [], hasMore: false }),
-    readPermissions: () => savedPermissions,
-    writePermissions: (raw) => {
-      savedPermissions = raw;
-      return Promise.resolve();
-    },
-  });
-  oversight.overseer = createOverseer({
-    followUps,
-    engine,
-    ledger,
-    environmentOf: () => environment,
-    run: (request) =>
-      new Promise((resolve, reject) => {
-        const index = looks.push({
-          request,
-          finish: resolve,
-          fail: (reason) => reject(new Error(reason)),
-        });
-        void request
-          .onOpened({
-            workspacePath: web,
-            agentKey: "agent",
-            sessionId: `look-${index}`,
-          })
-          .catch(reject);
-      }),
-    cancel: ({ sessionId }) => lookCancelled.push(sessionId),
-    agentId: () => "agent",
-    isExiting: () => flags.isExiting,
-    read: () => savedOversight,
-    write: (raw) => {
-      savedOversight = raw;
-    },
-    ...(options.lookTimeoutMs ? { timeoutMs: options.lookTimeoutMs } : {}),
-  });
-  const overseer = oversight.overseer;
   const consultant = createConsultant({
     project,
     readTurns: () => Promise.resolve(options.turns ?? []),
-    onSettled: (done) => {
-      if (done.followUpId) void engine.noteAsked(done.followUpId, done);
-    },
-    timeoutMs: options.askTimeoutMs,
+    ...(options.askTimeoutMs ? { timeoutMs: options.askTimeoutMs } : {}),
   });
+  const mainTarget: ThreadTarget = {
+    workspacePath: home,
+    agentKey: "agent",
+    sessionId: "main-session",
+  };
+  fake.open.add(mainTarget.sessionId);
+  const threadTarget = (threadId: string): ThreadTarget =>
+    threadId === mainThread
+      ? mainTarget
+      : { ...mainTarget, sessionId: `thread-${threadId}` };
   const projects = [
     { path: web, name: "web" },
     { path: api, name: "api" },
   ];
-  const tools = createFollowUpTools({
-    followUps,
-    engine,
-    finder,
-    sessions: createSessionTools({
-      finder,
-      read: (request) => {
-        reads.push(request);
-        return Promise.resolve(
-          request.scopes.map((scope): SessionReading => {
-            const turns = options.turns ?? [];
-            return {
-              scope,
-              found: options.turns !== undefined,
-              totalTurns: turns.length,
-              matchedTurns: turns.length,
-              turns,
-            };
-          }),
-        );
+  const runTool = createMatterTools({
+    matters,
+    actions,
+    runner,
+    threads: {
+      ensure: (id, title, seed) => {
+        ensured.push([id, title, seed?.turns[0]?.user ?? ""]);
+        return Promise.resolve({ id, title, segments: [], updatedAt: 0 });
       },
-      live: (session) => project.sessions.readLiveSession?.(session),
-      resolveProject: (input) => resolveProject(input, projects),
-      projectName: (path) =>
-        projects.find((item) => pathKey(item.path) === pathKey(path))?.name,
-      taskSessions: (id) => options.taskSessions?.[id],
-      now: () => new Date(2026, 11, 14, 15, 20),
+      targetOf: (threadId) => threadTarget(threadId),
+    },
+    finder,
+    evidence: createEvidence({
+      ...(options.records ? { records: options.records } : {}),
+      live: (target) => project.sessions.readLiveSession?.(target),
+      readFile: (path) =>
+        files[path] === undefined
+          ? Promise.reject(new Error("没有这个文件"))
+          : Promise.resolve(files[path]),
     }),
     consultant,
-    workflows,
-    projects: () => projects,
+    workflows: () => workflows.options.getState(),
+    resolveProject: (input) => resolveProject(input),
     taskTitle: () => undefined,
+    live: (target) => project.sessions.readLiveSession?.(target),
+    ...(options.records
+      ? { toolCalls: (request) => options.records!.toolCalls(request) }
+      : {}),
+    gitStatus: (path) =>
+      Promise.resolve({
+        repoRoot: path,
+        changes: (options.dirty ?? []).map((file) => ({ path: file })),
+      } as unknown as GitSnapshot),
+    stanceOf: () => control.stance,
+    seedOf: (_, request) => ({
+      from: "主对话",
+      at: 0,
+      turns: [{ user: request, assistant: "" }],
+    }),
+    onOpened: () => {},
+    ...(options.now ? { now: options.now } : {}),
   });
-
-  const item = (id: string): FollowUp => followUps.get(id)!;
-  return {
-    engine,
-    overseer,
-    ledger,
-    handled,
-    looks,
-    lookCancelled,
-    savedOversight: () => savedOversight,
-    /** 会话里有一点动静。 */
-    pulse: (sessionId: string) =>
-      pulseListeners.get(sessionId)?.forEach((listener) => listener()),
-    /** 正在看的那段对话交出决定。 */
-    decide: (
-      decision: string,
-      text: string,
-      reply?: string,
-      extra: Readonly<Record<string, unknown>> = {},
-    ) => {
-      const { origin } = looks.at(-1)!.request;
-      return overseer.decide(
-        {
-          id: origin.followUpId,
-          decision,
-          text,
-          reply,
-          basis: "完成标准",
-          category: "补做验证",
-          ...extra,
-        },
-        { workspacePath: web, agentKey: "agent", sessionId: "look", origin },
+  const resolveProject = (input: string) =>
+    projects.find(
+      ({ path, name }) => name === input || pathKey(path) === pathKey(input),
+    )?.path ?? null;
+  const sessionTools = createSessionTools({
+    finder,
+    read: (request) => {
+      reads.push(request);
+      const turns = options.turns ?? [];
+      return Promise.resolve(
+        request.scopes.map((scope): SessionReading => ({
+          scope,
+          found: options.turns !== undefined,
+          totalTurns: turns.length,
+          matchedTurns: turns.length,
+          turns,
+        })),
       );
     },
-    workflow,
-    workflows,
-    finder,
-    consultant,
-    asked,
-    history,
+    live: (session) => project.sessions.readLiveSession?.(session),
+    resolveProject,
+    projectName: (path) =>
+      projects.find((item) => pathKey(item.path) === pathKey(path))?.name,
+    taskSessions: (id) => options.taskSessions?.[id],
+    now: () => new Date(2026, 11, 14, 15, 20),
+  });
+  const askTools = createAskTools({ finder, consultant, matters });
+  await runner.start();
+
+  /** 在某段对话里用工具；用户刚说过的话算在这段对话里。 */
+  const callerIn = (threadId: string = mainThread): Caller => ({
+    threadId,
+    target: threadTarget(threadId),
+    matterId: threadId === mainThread ? null : threadId,
+    turn: { kind: "user", text: "" },
+    isUnattended: false,
+  });
+  const tool = (name: string, args: ToolArgs = {}, threadId?: string) => {
+    const caller = callerIn(threadId);
+    switch (name) {
+      case "session_find":
+        return sessionTools.find(args);
+      case "session_read":
+        return sessionTools.read(args);
+      case "session_ask":
+        return askTools.ask(args, caller);
+      case "session_ask_result":
+        return askTools.result(args);
+      default:
+        return runTool(name, args, caller);
+    }
+  };
+  /** 用户在对话里说一句。 */
+  const say = (text: string, threadId: string = mainThread) =>
+    fake.add(threadTarget(threadId).sessionId, said(text));
+
+  const only = (): Matter => matters.store.getState().items[0]!;
+  const matter = (id?: string): Matter => (id ? matters.get(id)! : only());
+  const work = (workId: string, id?: string): Work =>
+    matter(id).works.find((item) => item.id === workId)!;
+
+  return {
+    ...fake,
+    fake,
+    docs,
+    files,
+    control,
+    viewing,
+    events,
+    handled,
     searches,
     reads,
-    unarchived,
-    busy,
-    groups,
-    tools,
-    followUps,
-    store: followUps.store,
-    item,
-    opened,
-    forked,
-    forkSupport,
-    sent,
-    cancelled,
-    needsUser,
-    reopened,
-    readSessions,
-    flags,
-    emit,
-    setActivity,
-    saved: () => saved,
-    setItems: (sessionId: string, items: readonly unknown[]) =>
-      replies.set(sessionId, items),
-    /** 建一条并开始，返回 ID。 */
-    async begin(title: string, path = web): Promise<string> {
-      const id = await engine.create({ title, project: path }, "user");
-      await engine.start(id);
+    ensured,
+    history,
+    matters,
+    actions,
+    runner,
+    finder,
+    consultant,
+    workflows,
+    workflow,
+    runTool,
+    callerIn,
+    tool,
+    say,
+    matter,
+    work,
+    /** 用工具记下一件事；works 默认是在 web 里新开一个会话。 */
+    async plan(extra: ToolArgs = {}): Promise<Matter> {
+      await tool("matter_open", {
+        title: "满减",
+        goal: "满 300 减 50",
+        criteria: ["折后满 300 减 50", "测试全部通过"],
+        request: "做个满减",
+        works: [{ title: "写满减", task: "实现满减", project: "web" }],
+        ...extra,
+      });
+      return only();
+    },
+    /** 记下并经用户同意开始。 */
+    async begin(extra: ToolArgs = {}): Promise<Matter> {
+      await this.plan(extra);
+      say("可以，开始吧");
+      const id = only().id;
+      await tool("matter_start", { id, userSaid: "可以，开始吧" });
       await settle();
-      return id;
+      return matters.get(id)!;
+    },
+    dispose() {
+      runner.dispose();
+      consultant.dispose();
     },
   };
 }
+export type Harness = Awaited<ReturnType<typeof createHarness>>;

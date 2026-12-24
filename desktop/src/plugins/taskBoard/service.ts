@@ -1,5 +1,5 @@
 import type { Board, TaskSessionLink } from "./board/state.ts";
-import type { ConversationRequest, TaskSupervisor } from "./types.ts";
+import type { BoardTools, TaskSupervisor } from "./types.ts";
 
 import type {} from "cordis";
 
@@ -19,13 +19,8 @@ export interface TaskBoardService extends Omit<Board, "dispose"> {
   openSession(
     link: Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId">,
   ): Promise<void>;
-  /**
-   * 替人在 Supervisor 的一段对话里说一句，不指定时是 Supervisor 页面上正看着的那段；
-   * 没有开着时不发，返回 false。
-   */
-  tellSupervisor(text: string, sessionId?: string): Promise<boolean>;
-  /** 在 Supervisor 的目录里另开一段对话做一件事，返回它最后的回复。 */
-  runConversation(request: ConversationRequest): Promise<string>;
-  /** 接上 Supervisor：看板据此显示跟进项、交出待办，对话得到跟进项工具。 */
+  /** 整个看板的工具，供 Supervisor 的对话使用。 */
+  readonly tools: BoardTools;
+  /** 接上 Supervisor：看板据此显示事项、交出待办。 */
   attachSupervisor(supervisor: TaskSupervisor): () => void;
 }

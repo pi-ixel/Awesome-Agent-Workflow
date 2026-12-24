@@ -74,6 +74,9 @@ function rangeOf(args: ToolArgs): SessionTimeRange | undefined {
   };
 }
 
+const speaker = ({ isNotice }: SessionRecordTurn) =>
+  isNotice ? "程序提示" : "用户";
+
 function turnText(turn: SessionRecordTurn, isOutline: boolean): string {
   const at = turn.createdAt ? ` ${clock(new Date(turn.createdAt))}` : "";
   const marks = [
@@ -85,11 +88,11 @@ function turnText(turn: SessionRecordTurn, isOutline: boolean): string {
   const head = `[第 ${turn.turn} 轮${at}]${marks.length ? ` ${marks.join("；")}` : ""}`;
   if (isOutline) {
     const line = (value: string) => value.replace(/\s+/g, " ") || "（无）";
-    return `${head} 用户：${line(turn.user)} → 回复：${line(turn.assistant)}`;
+    return `${head} ${speaker(turn)}：${line(turn.user)} → 回复：${line(turn.assistant)}`;
   }
   return [
     head,
-    ...(turn.user ? [`用户：${turn.user}`] : []),
+    ...(turn.user ? [`${speaker(turn)}：${turn.user}`] : []),
     ...(turn.assistant ? [`回复：${turn.assistant}`] : []),
     ...(turn.tools ?? []).map(
       ({ title, status, files }) =>
@@ -120,8 +123,8 @@ export function createSessionTools(deps: {
     [
       session.isOwn
         ? "你自己和用户的对话"
-        : (deps.projectName(session.workspacePath) ??
-          basenameOf(session.workspacePath)),
+        : // 写上路径，要看代码时不用再满盘找目录。
+          `项目 ${deps.projectName(session.workspacePath) ?? basenameOf(session.workspacePath)}（${session.workspacePath}）`,
       session.updatedAt
         ? `最后活动 ${clock(new Date(session.updatedAt))}`
         : "最后活动时间未知",
@@ -135,8 +138,8 @@ export function createSessionTools(deps: {
     ...(session.run
       ? [`属于工作流「${session.run.title}」，负责「${session.run.step}」`]
       : []),
-    ...(session.followUp
-      ? [`跟进项「${session.followUp.title}」：${session.followUp.status}`]
+    ...(session.matter
+      ? [`正用于事项「${session.matter.title}」：${session.matter.status}`]
       : []),
     ...(session.tasks.length ? [`看板任务：${session.tasks.join("、")}`] : []),
   ];
@@ -177,15 +180,16 @@ export function createSessionTools(deps: {
       ? `不能分出：${session.forkBlocked}`
       : "可以分出新会话（只能做它所在项目的事）",
     ...(session.history.length
-      ? [`在跟进项里做完过：${session.history.join("、")}`]
+      ? [`在这些事项里做完过：${session.history.join("、")}`]
       : []),
   ];
 
   async function find(args: ToolArgs): Promise<string> {
     const range = rangeOf(args);
+    const queries = [...ids(args.queries), text(args.query)].filter(Boolean);
     const offset = whole(args.offset, 0, 10_000) ?? 0;
     const { total, sessions, isIncomplete } = await finder.find({
-      query: text(args.query),
+      queries,
       project: deps.resolveProject(text(args.project)),
       range,
       isActive: args.isActive === true,
@@ -198,14 +202,17 @@ export function createSessionTools(deps: {
       ? "本机的外部会话历史较多，这次没有搜完，可能漏掉较早的会话。指定项目再搜一次会更全。"
       : "";
     if (!sessions.length)
-      return `${head}${total ? `一共 ${total} 个，后面没有了。` : "没有找到会话。"}${incomplete}`;
+      return `${head}${total ? `一共 ${total} 个，后面没有了。` : queries.length ? "没有找到会话。换几种说法再找：代码里的名字、文件名、用户当时可能的说法。" : "没有找到会话。"}${incomplete}`;
     const shown = offset + sessions.length;
     return [
-      `${head}找到 ${total} 个会话${total > sessions.length ? `，这是第 ${offset + 1}～${shown} 个` : ""}${text(args.query) ? "，越靠前越相关" : "，最近的在前"}：`,
+      `${head}找到 ${total} 个会话${total > sessions.length ? `，这是第 ${offset + 1}～${shown} 个` : ""}${queries.length ? "，越靠前越相关" : "，最近的在前"}：`,
       ...sessions.map(
         (session) =>
           `- ${[
             ...identify(session),
+            ...(session.matched.length
+              ? [`对上了：${session.matched.join("、")}`]
+              : []),
             ...(session.snippet
               ? [`第 ${session.turn} 轮提到：${session.snippet}`]
               : []),

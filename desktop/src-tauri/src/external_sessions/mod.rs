@@ -12,6 +12,7 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 
 use crate::{
+    session_index::SessionIndex,
     session_inspect::RawTurn,
     session_layout::SessionIdentity,
     session_metadata::deleted,
@@ -40,6 +41,30 @@ const MAX_DIRS: usize = 512;
 const MAX_FILES_ENUMERATED: usize = 2_000;
 const MAX_COLD_PARSE_PER_SCAN: usize = 50;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 一次扫描最多花多少功夫。
+pub(crate) struct ScanLimits {
+    timeout: Duration,
+    cold_files: usize,
+}
+
+impl ScanLimits {
+    /// 有人等着结果：没读过的只读一部分，读不完如实说明。
+    pub(crate) const fn interactive() -> Self {
+        Self {
+            timeout: SCAN_TIMEOUT,
+            cold_files: MAX_COLD_PARSE_PER_SCAN,
+        }
+    }
+
+    /// 后台建索引：读完为止。
+    pub(crate) const fn thorough() -> Self {
+        Self {
+            timeout: Duration::from_secs(20 * 60),
+            cold_files: usize::MAX,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExternalRoots {
@@ -212,11 +237,13 @@ pub(crate) fn scan_external_sessions(
     session_ids: Option<&HashSet<String>>,
     excluded: &HashSet<&str>,
     need_turns: bool,
+    limits: &ScanLimits,
+    index: &SessionIndex,
 ) -> ExternalScan {
     if roots.is_empty() {
         return ExternalScan::default();
     }
-    let deadline = Instant::now() + SCAN_TIMEOUT;
+    let deadline = Instant::now() + limits.timeout;
     let mut candidates = Vec::new();
     let mut enum_truncated = false;
     if let Some(ref codex_root) = roots.codex_sessions {
@@ -264,10 +291,17 @@ pub(crate) fn scan_external_sessions(
             {
                 continue;
             }
-            let turns = if need_turns {
-                parse_by_agent(&cached.agent_id, &cand.path).map(|p| p.turns)
-            } else {
+            let stamp = (cand.mtime_ms, cand.size);
+            let turns = if !need_turns {
                 None
+            } else if let Some(turns) = index.get::<Vec<RawTurn>>(&cand.path, stamp) {
+                Some(turns)
+            } else {
+                let parsed = parse_by_agent(&cached.agent_id, &cand.path);
+                if let Some(parsed) = parsed.as_ref().filter(|parsed| !parsed.is_partial_tail) {
+                    index.put(&cand.path, stamp, &parsed.turns);
+                }
+                parsed.map(|parsed| parsed.turns)
             };
             results.push(ExternalSessionHitInput {
                 agent_id: cached.agent_id,
@@ -285,7 +319,7 @@ pub(crate) fn scan_external_sessions(
         }
 
         let targeted = matches_target_filename(&cand.path);
-        if !targeted && cold_parsed >= MAX_COLD_PARSE_PER_SCAN {
+        if !targeted && cold_parsed >= limits.cold_files {
             is_incomplete = true;
             continue;
         }
@@ -309,6 +343,7 @@ pub(crate) fn scan_external_sessions(
 
         // 尾行不完整（外部 CLI 正在写入）时不写入持久缓存，避免固化残缺状态
         if !parsed.is_partial_tail {
+            index.put(&cand.path, (cand.mtime_ms, cand.size), &parsed.turns);
             cache.put(CachedSessionMeta {
                 path: cand.path.to_string_lossy().into_owned(),
                 mtime_ms: cand.mtime_ms,
@@ -398,6 +433,8 @@ pub(crate) fn read_external_turns_for_scope(
         Some(&ids),
         &empty_excluded,
         true,
+        &ScanLimits::interactive(),
+        &SessionIndex::open(data),
     );
     scan.hits
         .into_iter()

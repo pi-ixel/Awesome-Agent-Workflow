@@ -3944,6 +3944,8 @@ export function createSessionCoordinator({
       closing ||
       !adapter ||
       !(isEphemeral && isAbsolutePath(workspacePath) && !isRemoteProjectPath(workspacePath)) &&
+        // 插件登记的私有工作区不在项目列表里，一样可以指定 Agent。
+        !isPrivateWorkspace(workspace, workspacePath) &&
         !knownWorkspacePaths(workspace).some(
           (path) => pathKey(path) === pathKey(workspacePath),
         )

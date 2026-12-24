@@ -187,10 +187,10 @@ if (params.get("filter") === "site")
 
 if (!params.has("empty"))
   board.store.setState({
-    followUps: {
-      e: { id: "follow-e", label: "等你处理", isOpen: true },
-      g: { id: "follow-g", label: "待你验收", isOpen: true },
-      h: { id: "follow-h", label: "已完成", isOpen: false },
+    matters: {
+      e: { id: "matter-e", label: "等你处理", isOpen: true },
+      g: { id: "matter-g", label: "等你验收", isOpen: true },
+      h: { id: "matter-h", label: "已完成", isOpen: false },
     },
   });
 
@@ -205,16 +205,16 @@ createRoot(document.getElementById("root")!).render(
         project={project}
         supervisor={{
           handOver: (taskId) => {
-            board.store.setState(({ followUps }) => ({
-              followUps: {
-                ...followUps,
-                [taskId]: { id: taskId, label: "等你确认", isOpen: true },
+            board.store.setState(({ matters }) => ({
+              matters: {
+                ...matters,
+                [taskId]: { id: taskId, label: "商量中", isOpen: true },
               },
             }));
             return Promise.resolve();
           },
-          openFollowUp: (id) => {
-            sent.push({ followUp: id });
+          openMatter: (id) => {
+            sent.push({ matter: id });
           },
           openPage: () => {
             sent.push({ page: "supervisor" });

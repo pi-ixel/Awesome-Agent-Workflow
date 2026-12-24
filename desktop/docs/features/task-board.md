@@ -39,11 +39,11 @@
 
 关联会话开始一轮时，待办任务进入进行中。一轮结束只说明 Agent 回复了，不移动任务：进入已完成由你在看板上移，或由 Agent 调用 `task_complete`；已完成的任务在会话里接着聊也不退回。插件会话的轮末提醒由打开它的插件负责，看板在关联会话一轮结束且窗口不在前台时发系统通知，点开直达会话；以普通方式打开的会话由应用自己提醒，看板不重复发。
 
-「交给 Supervisor」是另一种交法：用任务的标题、备注和项目生成跟进项，等你在 Supervisor 里确认后开始。卡片和详情上显示关联跟进项的状态，点开直达；跟进项验收完成且没有别的未结束跟进项时，任务移到已完成。这类会话的提醒由 Supervisor 负责，看板不重复发。
+「交给 Supervisor」是另一种交法：用任务的标题、备注和项目记成一个事项，先在事项自己的对话里谈清目标和标准，你同意后才开始。卡片和详情上显示关联事项的状态，点开直达；事项完成且任务上没有别的未结束事项时，任务移到已完成。这类会话的提醒由 Supervisor 负责，看板不重复发。
 
 ## 给 Agent 的任务工具
 
-AAW 会话随会话附加工具（`registerSessionTools`）拿到任务看板 MCP `aaw-task-board`，规则与内置浏览器工具相同：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给；Supervisor 派发的会话也不给，完成由人在跟进项上确认。它同时登记在插件管理的 MCP 页「内置」里，可在那里查看说明并检测工具清单。
+AAW 会话随会话附加工具（`registerSessionTools`）拿到任务看板 MCP `aaw-task-board`，规则与内置浏览器工具相同：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给；Supervisor 的执行会话也不给，做没做完由 Supervisor 在事项里核对。它同时登记在插件管理的 MCP 页「内置」里，可在那里查看说明并检测工具清单。
 
 | 工具                | 作用                                                       |
 | ------------------- | ---------------------------------------------------------- |
@@ -53,13 +53,13 @@ AAW 会话随会话附加工具（`registerSessionTools`）拿到任务看板 MC
 | `task_complete`     | 把完成说明追加到备注，任务移到已完成                       |
 | `task_create`       | 在待办列记一条新任务，归入本会话的项目，可带截止日与开始日 |
 
-Rust 端 `src-tauri/src/task_board_tools.rs` 只做传输：应用内一个本机端口，每个会话一个令牌，`tools/call` 以 `aaw://task-board-tool-call` 事件转给前端，前端执行后经 `task_board_tools_reply` 交回，30 秒无响应按出错返回。令牌对应哪个会话由插件记着（`agent/agentTools.ts`），会话关闭时收回。工具只做人在看板上也能做的事，结果都在看板上可见、可改；会话未关联任务时，除 `task_create` 外的工具返回说明。日期参数格式不对、开始晚于截止或只给开始日时报错，不替 Agent 猜。
+工具的说明和参数在 `agent/definitions.ts`。Rust 端 `src-tauri/src/agent_tools.rs` 只做传输，和 Supervisor 共用：应用内一个本机端口，每个会话一个令牌，`tools/call` 以 `aaw://agent-tool-call` 事件转给前端，前端执行后经 `agent_tools_reply` 交回，50 秒无响应按出错返回。令牌对应哪个会话由插件记着（`agent/agentTools.ts`），会话关闭时收回。工具只做人在看板上也能做的事，结果都在看板上可见、可改；会话未关联任务时，除 `task_create` 外的工具返回说明。日期参数格式不对、开始晚于截止或只给开始日时报错，不替 Agent 猜。
 
-## Supervisor 的对话
+## Supervisor 的看板工具
 
-看板工作区右上角的「Supervisor」去 [Supervisor 页面](supervisor.md#对话)，在那里交代事情、整理看板。那段对话开在 Supervisor 自己的工作目录里，看板插件给这个目录的会话：
+看板工作区右上角的「Supervisor」去 [Supervisor 页面](supervisor.md)，在那里交代事情、整理看板。看板插件经 `TaskBoardService` 把整理看板的工具交给 Supervisor，并进它自己的一组：
 
-- 通过 `aaw-task-board` MCP 的 `board` 作用域领取全局看板工具：
-  - 看板读写：`board_list_tasks`、`board_get_task`、`board_list_projects`、`board_create_task`、`board_update_task`、`board_move_task`、`board_dispatch_task`（生成等用户确认的跟进项，不直接派发；不开放删除工具）；
-- Supervisor 改动任务时，卡片短暂高亮描边；
-- 跟进项（`follow_up_*`）、会话（`session_*`）和工作流工具由 Supervisor 插件经 `TaskBoardService.attachSupervisor` 接入，见 [Supervisor](supervisor.md#工具)。
+- `board_list_tasks`、`board_get_task`、`board_list_projects`：查看任务和项目；
+- `board_create_task`、`board_update_task`、`board_move_task`：建、改、移。不提供删除，要删由你在看板上确认。
+
+Supervisor 改动任务时，卡片短暂高亮描边。要把一条任务做起来时，它按交办的办法整理成关联这条任务的事项。

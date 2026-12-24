@@ -1,6 +1,8 @@
-/** 账本（迭代 3 第二步）：许可只能由人给，做过的事由程序记。 */
+/** 账本：许可只能由人给，做过的事由程序记。 */
 import { describe, expect, it, vi } from "vitest";
-import type { AcpSessionEvent } from "../../../src/plugins/acpRuntime/events.ts";
+import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
+import type { Matter } from "../../../src/plugins/supervisor/matters/model.ts";
+import type { Caller } from "../../../src/plugins/supervisor/agent/caller.ts";
 import { createLedgerTools } from "../../../src/plugins/supervisor/agent/ledgerTools.ts";
 import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
 import {
@@ -18,10 +20,26 @@ import {
 } from "../../../src/plugins/supervisor/schedules/review.ts";
 import { api, settle, web } from "./harness.ts";
 
-const target = { workspacePath: web, agentKey: "any", sessionId: "s" };
-const scheduledTarget = { ...target, origin: { id: "run-1", title: "写日报" } };
+const caller: Caller = {
+  threadId: "main",
+  target: { workspacePath: web, agentKey: "any", sessionId: "s" },
+  matterId: null,
+  isUnattended: false,
+};
+/** 定时任务自动开始的那段对话。 */
+const scheduled: Caller = {
+  ...caller,
+  threadId: "run-1",
+  turn: { kind: "schedule", id: "run-1", text: "写日报" },
+  isUnattended: true,
+};
+const attended: Caller = {
+  ...scheduled,
+  turn: { kind: "user", text: "允许：删除 dist 目录（只这一次）" },
+  isUnattended: false,
+};
 
-function setup() {
+function setup(matters: () => readonly Matter[] = () => []) {
   const lines: string[] = [];
   const disk = { permissions: null as string | null, failure: "" };
   const open = () =>
@@ -46,14 +64,10 @@ function setup() {
   });
   const recorder = createRecorder({
     ledger,
-    sessions: {
-      readLiveSession: () =>
-        ({
-          items: said.map((text) => ({ kind: "user", text })),
-        }) as never,
-    },
+    // 定时任务的要求是程序发的，不算用户说的话。
+    userMessages: ({ isUnattended }) => (isUnattended ? [] : said),
     tasks: () => board.store.getState().tasks,
-    followUps: () => [],
+    matters,
     schedules: () => new Map(),
     agentId: () => "any",
   });
@@ -71,11 +85,13 @@ function setup() {
     said,
     board,
     recorder,
-    /** 定时任务自动开始的那段对话，said 的第一句是任务的要求。 */
     scheduled: (name: string, args: Record<string, unknown> = {}) =>
-      run(name, args, scheduledTarget),
+      run(name, args, scheduled),
+    /** 用户来到那段对话里说话之后。 */
+    attended: (name: string, args: Record<string, unknown> = {}) =>
+      run(name, args, attended),
     tool: (name: string, args: Record<string, unknown> = {}) =>
-      run(name, args, target),
+      run(name, args, caller),
     records: () => ledger.store.getState().records,
     permissions: () => ledger.store.getState().permissions,
   };
@@ -170,7 +186,6 @@ describe("许可", () => {
 
   it("没人在场时只认长期许可，定时任务里的要求不算；人来说话后照常", async () => {
     const test = setup();
-    test.said.splice(0, 1, "清理 dist 目录然后写日报");
     const action = { action: "删除 dist 目录", project: web };
     await expect(
       test.scheduled("ledger_record", {
@@ -208,9 +223,8 @@ describe("许可", () => {
       }),
     ).toContain("可以动手");
 
-    test.said.push("允许：删除 dist 目录（只这一次）");
     expect(
-      await test.scheduled("ledger_record", {
+      await test.attended("ledger_record", {
         ...action,
         permissionId: pending.id,
       }),
@@ -259,7 +273,7 @@ describe("记录", () => {
     test.said.push("发布说明先放到进行中");
     await test.recorder.record(
       { name: "board_move_task", args: { taskId: id } },
-      target,
+      caller,
       async () => {
         // 这期间人改了别的任务，不算在它头上。
         await test.board.change(other, { notes: "人写的" });
@@ -284,11 +298,11 @@ describe("记录", () => {
     expect(test.lines).toHaveLength(2);
   });
 
-  it("没人在场时不改看板和定时任务，可以查看和提跟进项", async () => {
+  it("没人在场时不改看板和定时任务，可以查看和记下事项", async () => {
     const test = setup();
     const execute = vi.fn(() => Promise.resolve("好了"));
-    const call = (name: string) =>
-      test.recorder.record({ name, args: {} }, scheduledTarget, execute);
+    const call = (name: string, from = scheduled) =>
+      test.recorder.record({ name, args: {} }, from, execute);
     for (const name of [
       "board_create_task",
       "board_move_task",
@@ -297,9 +311,8 @@ describe("记录", () => {
       await expect(call(name)).rejects.toThrow("用户现在不在");
     expect(execute).not.toHaveBeenCalled();
     await call("session_find");
-    await call("follow_up_propose");
-    test.said.push("那就帮我建上");
-    await call("board_create_task");
+    await call("matter_open");
+    await call("board_create_task", attended);
     expect(execute).toHaveBeenCalledTimes(3);
   });
 
@@ -308,10 +321,10 @@ describe("记录", () => {
     let given: string | undefined;
     await test.recorder.record(
       {
-        name: "follow_up_decide",
-        args: { decision: "complete", basis: "完成标准", text: "做完了" },
+        name: "matter_end",
+        args: { outcome: "completed", basis: "完成标准", result: "做完了" },
       },
-      target,
+      caller,
       (started) => {
         given = started?.id;
         return Promise.resolve("已经结束");
@@ -320,7 +333,7 @@ describe("记录", () => {
     const [record] = test.records();
     expect(record).toMatchObject({
       id: given,
-      title: "结束跟进项",
+      title: "结束事项",
       basis: "完成标准",
       status: "done",
     });
@@ -332,6 +345,47 @@ describe("记录", () => {
     ]);
   });
 
+  it("核对完交给用户验收的算交给他；他说了通过的不算替他定", async () => {
+    let waiting: string | undefined;
+    const matter = {
+      id: "m-1",
+      title: "满减",
+      goal: "满 300 减 50",
+      criteria: [],
+      works: [],
+      decisions: [],
+    } as unknown as Matter;
+    const test = setup(() => [
+      waiting
+        ? {
+            ...matter,
+            waiting: { kind: "review", text: "", at: 0, recordId: waiting },
+          }
+        : matter,
+    ]);
+    const end = (extra: object, isHanded = false) =>
+      test.recorder.record(
+        {
+          name: "matter_end",
+          args: { id: "m-1", outcome: "completed", result: "好了", ...extra },
+        },
+        caller,
+        (started) => {
+          waiting = isHanded ? started?.id : undefined;
+          return Promise.resolve("好了");
+        },
+      );
+    await end({}, true);
+    expect(test.records()[0]).toMatchObject({
+      decision: "ask_user",
+      category: "做完验收",
+    });
+    await end({ userSaid: "可以了" });
+    expect(test.records()[0]!.decision).toBeUndefined();
+    await end({});
+    expect(test.records()[0]!.decision).toBe("complete");
+  });
+
   it("账本写不进去时不执行改动，查看照常", async () => {
     const test = setup();
     test.disk.failure = "磁盘已满";
@@ -339,7 +393,7 @@ describe("记录", () => {
     await expect(
       test.recorder.record(
         { name: "board_create_task", args: { title: "a" } },
-        target,
+        caller,
         execute,
       ),
     ).rejects.toThrow("没有执行，账本写不进去：磁盘已满");
@@ -347,7 +401,7 @@ describe("记录", () => {
     expect(
       await test.recorder.record(
         { name: "board_list_tasks", args: {} },
-        target,
+        caller,
         execute,
       ),
     ).toBe("好了");
@@ -357,15 +411,15 @@ describe("记录", () => {
     const test = setup();
     const emit = (event: Record<string, unknown>) =>
       test.recorder.observe(
-        { sessionId: "s", ...event } as unknown as AcpSessionEvent,
-        target,
+        { sessionId: "s", ...event } as unknown as SessionEvent,
+        caller,
       );
     emit({ type: "tool_call", toolCallId: "1", kind: "read", title: "a.ts" });
     emit({
       type: "tool_call",
       toolCallId: "2",
       kind: "execute",
-      title: "mcp__aaw-task-board__board_move_task",
+      title: "mcp__aaw-supervisor__board_move_task",
     });
     emit({
       type: "tool_call",
@@ -400,13 +454,13 @@ describe("记录", () => {
     const list = () => Promise.resolve("");
     await test.recorder.record(
       { name: "board_list_tasks", args: {} },
-      target,
+      caller,
       list,
     );
     test.said.push("记一条写周报");
     await test.recorder.record(
       { name: "board_create_task", args: { title: "写周报" } },
-      target,
+      caller,
       async () => {
         await test.board.create({ title: "写周报" });
         return "好了";
@@ -423,7 +477,7 @@ describe("记录", () => {
   });
 });
 
-describe("授权（迭代 4）", () => {
+describe("授权", () => {
   const environment = { key: "opencode/gpt-5", label: "OpenCode · GPT-5" };
 
   it("默认处理按环境存在账本里，新设的替掉旧的；用过的环境记下来", async () => {
@@ -447,7 +501,7 @@ describe("授权（迭代 4）", () => {
       test.permissions().filter(({ status }) => status === "allowed"),
     ).toHaveLength(1);
     expect(test.records()[0]!.title).toBe(
-      "设定：OpenCode · GPT-5 默认处理：尽量别找我",
+      "设定：OpenCode · GPT-5 放手程度：尽量别找我",
     );
     const reopened = test.open().store.getState();
     expect(reopened.environments).toEqual([environment]);
@@ -520,23 +574,26 @@ describe("授权（迭代 4）", () => {
     const test = setup();
     const recorder = createRecorder({
       ledger: test.ledger,
-      sessions: { readLiveSession: () => undefined },
+      userMessages: () => [],
       tasks: () => [],
-      followUps: () => [],
+      matters: () => [],
       schedules: () => new Map(),
       agentId: () => "any",
       environmentOf: () => environment.label,
     });
-    const look = {
-      ...target,
-      origin: { id: "look-1", title: "加折扣", followUpId: "f1" },
+    const look: Caller = {
+      ...caller,
+      threadId: "m-1",
+      matterId: "m-1",
+      turn: { kind: "work", text: "「加折扣」停下了，来核对" },
+      isUnattended: true,
     };
     for (const id of ["a", "b"])
       await recorder.record(
         {
-          name: "follow_up_decide",
+          name: "matter_end",
           args: {
-            decision: "complete",
+            outcome: "completed",
             basis: "完成标准",
             category: `类别${id}`,
           },
@@ -545,7 +602,7 @@ describe("授权（迭代 4）", () => {
         () => Promise.resolve("已经结束"),
       );
     expect(test.records()[0]).toMatchObject({
-      title: "结束跟进项",
+      title: "结束事项",
       category: "类别b",
       environment: environment.label,
     });
@@ -560,7 +617,7 @@ describe("授权（迭代 4）", () => {
   });
 });
 
-describe("复盘（迭代 4）", () => {
+describe("复盘", () => {
   const environment = { key: "opencode/gpt-5", label: "OpenCode · GPT-5" };
 
   it("按环境和类别数好决定和人的反应，往回读到够早为止", async () => {
@@ -652,7 +709,7 @@ describe("复盘（迭代 4）", () => {
       resolveProject: () => null,
       projectName: (path) => path,
     });
-    const report = await run("ledger_review", {}, target);
+    const report = await run("ledger_review", {}, caller);
     expect(reads).toEqual([400, 800]);
     expect(report).toContain(
       "## OpenCode · GPT-5（替你定多少：都问我，key opencode/gpt-5）",
@@ -705,4 +762,21 @@ describe("复盘（迭代 4）", () => {
     await webviewStorage.setConfigurationItems!({ [reviewKey]: "{}" });
     localStorage.removeItem(reviewKey);
   });
+});
+
+it("转达用户说过的话不算替他定，自己拿的主意才算", async () => {
+  const test = setup();
+  const say = (args: Record<string, unknown>) =>
+    test.recorder.record(
+      { name: "work_say", args: { text: "改用整数分", ...args } },
+      { ...caller, matterId: "m-1" },
+      () => Promise.resolve("已经告诉它了"),
+    );
+  await say({ basis: "用户同意了", userSaid: "用整数分" });
+  await say({ basis: "默认处理", category: "数值类型" });
+  await say({});
+  expect(test.records().map(({ decision }) => decision)).toEqual(
+    expect.arrayContaining([undefined, "continue", undefined]),
+  );
+  expect(test.records().filter(({ decision }) => decision)).toHaveLength(1);
 });

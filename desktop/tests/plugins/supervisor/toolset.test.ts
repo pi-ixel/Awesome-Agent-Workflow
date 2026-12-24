@@ -1,0 +1,245 @@
+/** 工具交给每段对话：各领各的令牌，调用时认得出是谁在用、有没有人在场。 */
+import { expect, it, vi } from "vitest";
+import type { Caller } from "../../../src/plugins/supervisor/agent/caller.ts";
+import {
+  createToolset,
+  type ToolRunner,
+} from "../../../src/plugins/supervisor/agent/toolset.ts";
+import { toolServer } from "../../../src/plugins/supervisor/agent/definitions.ts";
+import type { TurnTrigger } from "../../../src/plugins/supervisor/threads/threads.ts";
+import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
+import type { AgentToolCall } from "../../../src/plugins/host/types.ts";
+import type { SessionToolProvider } from "../../../src/plugins/project/service.ts";
+import { home, settle, web } from "./harness.ts";
+
+type Context = Parameters<SessionToolProvider>[0];
+
+async function setup() {
+  let receive: (call: AgentToolCall) => void = () => {};
+  let count = 0;
+  const bound = new Set<string>();
+  const replies: (readonly [string, string, boolean])[] = [];
+  const callers: Caller[] = [];
+  const steps: (readonly [string, { name: string; isFailed?: true }])[] = [];
+  const triggers = new Map<string, TurnTrigger>();
+  const observed = vi.fn();
+  const run = vi.fn<ToolRunner>((name, _args, caller) => {
+    callers.push(caller);
+    return name === "matter_get"
+      ? Promise.reject(new Error("没有这件事"))
+      : Promise.resolve(`好了：${name}`);
+  });
+  const toolset = createToolset({
+    host: {
+      bind: ({ name }) => {
+        const token = `t-${++count}`;
+        bound.add(token);
+        return Promise.resolve({ name, url: "http://127.0.0.1:1", token });
+      },
+      unbind: (token) => {
+        bound.delete(token);
+        return Promise.resolve();
+      },
+      listen: (listener) => {
+        receive = listener;
+        return Promise.resolve(() => {});
+      },
+      reply: (callId, text, isError) => {
+        replies.push([callId, text, isError]);
+        return Promise.resolve();
+      },
+    },
+    home: () => home,
+    threads: {
+      threadOf: (sessionId) => (sessionId === "s-main" ? "main" : undefined),
+      threadOfDirectory: (cwd) => cwd?.split("/threads/")[1],
+      currentTurn: (sessionId) => {
+        const trigger = triggers.get(sessionId);
+        return trigger && ({ trigger } as never);
+      },
+      targetOf: () => undefined,
+    },
+    isMatter: (threadId) => threadId.startsWith("m-"),
+    extras: [],
+    run,
+    recorder: {
+      record: (_call, _caller, work) => work(undefined),
+      observe: observed,
+    },
+    runs: {
+      step: (sessionId, step) => {
+        steps.push([sessionId, step]);
+      },
+    },
+  });
+  await toolset.listen();
+  const open = async (extra: Partial<Context>) => {
+    let establish: (sessionId: string) => void = () => {};
+    let close: () => Promise<void> = () => Promise.resolve();
+    const servers = await toolset.provider({
+      workspacePath: home,
+      agentKey: "agent",
+      agentId: "agent",
+      sessionId: null,
+      agent: null,
+      onEstablished: (listener: (sessionId: string) => void) => {
+        establish = listener;
+      },
+      onDispose: (listener: () => Promise<void>) => {
+        close = listener;
+      },
+      ...extra,
+    });
+    return {
+      servers,
+      establish: (sessionId: string) => establish(sessionId),
+      close: () => close(),
+    };
+  };
+  let calls = 0;
+  const call = async (token: string, name: string) => {
+    const callId = `c-${++calls}`;
+    receive({ callId, token, name, arguments: {} });
+    await settle(0);
+    return replies.find(([id]) => id === callId);
+  };
+  return {
+    toolset,
+    open,
+    call,
+    bound,
+    callers,
+    steps,
+    triggers,
+    observed,
+  };
+}
+
+it("每段对话领自己的一份，调用时认得出是哪段在用、有没有人在场", async () => {
+  const test = await setup();
+  const matter = await test.open({ cwd: `${home}/threads/m-1` });
+  const main = await test.open({ sessionId: "s-main" });
+  expect(matter.servers).toMatchObject([
+    {
+      type: "http",
+      name: toolServer.name,
+      headers: [{ name: "Authorization", value: "Bearer t-1" }],
+    },
+  ]);
+  expect(main.servers).toHaveLength(1);
+
+  // 会话还没有编号时说清楚，不当成别的对话。
+  expect(await test.call("t-1", "matter_list")).toMatchObject([
+    "c-1",
+    expect.stringContaining("还没有准备好"),
+    true,
+  ]);
+  matter.establish("s-matter");
+  test.triggers.set("s-matter", { kind: "work", text: "会话停下了" });
+  test.triggers.set("s-main", { kind: "user", text: "在忙什么" });
+  await test.call("t-1", "matter_list");
+  await test.call("t-2", "matter_list");
+  expect(test.callers).toMatchObject([
+    {
+      threadId: "m-1",
+      matterId: "m-1",
+      target: { sessionId: "s-matter" },
+      isUnattended: true,
+    },
+    {
+      threadId: "main",
+      matterId: null,
+      target: { sessionId: "s-main" },
+      isUnattended: false,
+    },
+  ]);
+});
+
+it("做成和没做成都回给它，也都记进运行记录；别人的令牌不理", async () => {
+  const test = await setup();
+  await test.open({ sessionId: "s-main" });
+  expect(await test.call("t-1", "session_find")).toEqual([
+    "c-1",
+    "好了：session_find",
+    false,
+  ]);
+  expect(await test.call("t-1", "matter_get")).toEqual([
+    "c-2",
+    "没有这件事",
+    true,
+  ]);
+  expect(await test.call("someone-else", "session_find")).toBeUndefined();
+  expect(
+    test.steps.map(([id, { name, isFailed }]) => [id, name, isFailed]),
+  ).toEqual([
+    ["s-main", "session_find", undefined],
+    ["s-main", "matter_get", true],
+  ]);
+});
+
+it("只给自己目录里的会话；不支持的 Agent 不给；会话关掉就收回令牌", async () => {
+  const test = await setup();
+  expect((await test.open({ workspacePath: web })).servers).toEqual([]);
+  const http = (isSupported: boolean) =>
+    ({
+      agentCapabilities: { mcpCapabilities: { http: isSupported } },
+    }) as unknown as Context["agent"];
+  expect((await test.open({ agent: http(false) })).servers).toEqual([]);
+  expect(test.bound.size).toBe(0);
+  const opened = await test.open({ agent: http(true) });
+  expect(test.bound.size).toBe(1);
+  await opened.close();
+  expect(test.bound.size).toBe(0);
+  const { release } = await test.toolset.probeServer();
+  expect(test.bound.size).toBe(1);
+  await release();
+  expect(test.bound.size).toBe(0);
+});
+
+it("它自带的工具做完时记一条，自己的工具不重复记", async () => {
+  const test = await setup();
+  const target = {
+    workspacePath: home,
+    agentKey: "agent",
+    sessionId: "s-main",
+  };
+  const event = (extra: object) =>
+    test.toolset.observe("main", target, {
+      sessionId: "s-main",
+      ...extra,
+    } as unknown as SessionEvent);
+  event({
+    type: "tool_call",
+    toolCallId: "1",
+    title: "npm test",
+    kind: "execute",
+    rawInput: { command: "npm test" },
+    status: "pending",
+  });
+  expect(test.steps).toHaveLength(0);
+  event({
+    type: "tool_call_update",
+    toolCallId: "1",
+    kind: "execute",
+    status: "completed",
+    rawOutput: { output: "3 passed" },
+  });
+  event({
+    type: "tool_call",
+    toolCallId: "2",
+    title: `${toolServer.name}_matter_list`,
+    status: "completed",
+  });
+  expect(test.steps).toMatchObject([
+    [
+      "s-main",
+      {
+        name: "execute",
+        title: "npm test",
+        output: expect.stringContaining("3 passed") as string,
+        isSeen: true,
+      },
+    ],
+  ]);
+  expect(test.observed).toHaveBeenCalledTimes(3);
+});

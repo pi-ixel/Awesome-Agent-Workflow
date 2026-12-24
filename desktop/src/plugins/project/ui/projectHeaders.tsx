@@ -1,7 +1,7 @@
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { projectConversationPageId, projectOverviewPageId } from "../workspace/pageIds.ts";
-import { useEffect } from "react";
+import { useEffect, useReducer } from "react";
 import type { HeaderBannerProps, ProjectViewProps, WorkbenchContributions } from "../../workbench/types.ts";
 import { useSessionValue, useConversation } from "./bindings/conversationView.ts";
 import { useProjectName, useWorkspaceCommands, useWorkspaceService, useWorkspaceValue } from "./bindings/workspaceView.ts";
@@ -18,6 +18,7 @@ import { useSessionRename } from "./useSessionRename.ts";
 import { sessionPinKey } from "../sessions/sessionPin.ts";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
+import type { SessionTarget } from "../service.ts";
 import { ArrowLeftIcon, CopyIcon, EllipsisIcon, FolderGlyph, MessageCirclePlusIcon, PencilIcon } from "../../../shared/ui/icons.tsx";
 
 const BAR_BUTTON_CLASS =
@@ -98,6 +99,27 @@ function FolderButton({ path }: { readonly path: string }) {
     >
       <FolderGlyph isExpanded={false} className="ui-icon-16 text-ink-subtle" />
     </IconButton>
+  );
+}
+
+/** 会话是为哪件事开的（如 Supervisor 的事项）：点一下回到那件事。 */
+function OwnerButton({ session }: { readonly session: SessionTarget }) {
+  const sessions = useProjectView()?.project.sessions;
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => sessions?.subscribeSessionOwners?.(refresh), [sessions]);
+  const owner = sessions?.sessionOwner?.(session);
+  if (!owner) return null;
+  return (
+    <ActionButton
+      tone="ghost"
+      size="compact"
+      onClick={owner.open}
+      className="min-w-0 max-w-64 shrink"
+      {...hintTooltipProps(owner.hint)}
+      leadingIcon={<owner.Icon className="ui-icon-14 shrink-0" />}
+    >
+      {owner.title}
+    </ActionButton>
   );
 }
 
@@ -193,6 +215,15 @@ function SessionBar({ project: path }: { readonly project: string }) {
         >
           <span className="min-w-0 truncate">{title}</span>
         </h1>
+      )}
+      {displayedSessionId && agentKey && (
+        <OwnerButton
+          session={{
+            workspacePath: path,
+            sessionId: displayedSessionId,
+            agentKey,
+          }}
+        />
       )}
       {/* Ellipsis 更多菜单（ZCode WorkspaceHeaderSections :566-580 同位） */}
       <IconButton

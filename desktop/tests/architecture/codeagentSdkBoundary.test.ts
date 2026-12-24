@@ -550,7 +550,7 @@ it("会话上下文与变更须经过绑定检查，项目清单不能查询会�
   expect(activate).not.toMatch(/session\.(?:prompt|command)|\.remember\(/);
   const rust = read("mod");
   expect(rust).toContain("VisualGuideHost");
-  expect(rust).toContain("TaskBoardToolsHost");
+  expect(rust).toContain("AgentToolsHost");
   expect(rust).toContain("BrowserHost");
   expect(rust).toContain("validated_builtin");
 });

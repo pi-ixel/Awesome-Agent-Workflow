@@ -1,5 +1,5 @@
 /** 定时任务：到点由 Supervisor 做的事，和每次的结果。 */
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useStore } from "zustand";
 import { Callout } from "../../../shared/ui/Callout.tsx";
 import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
@@ -28,7 +28,6 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import type { ScheduledTask, TaskRun } from "../../scheduledTasks/service.ts";
 import { executorId } from "../schedules/executor.ts";
-import { PendingPermissions } from "./LedgerView.tsx";
 import { useRun, useSchedules, useSupervisor } from "./supervisorHooks.ts";
 
 const iconClass =
@@ -46,11 +45,11 @@ const planTime = (at: number) => {
 const isActive = ({ status }: TaskRun) =>
   status === "running" || status === "waiting";
 
-export function SchedulesView({ actions }: { readonly actions: ReactNode }) {
-  const { scheduledTasks, store } = useSupervisor();
+export function SchedulesView() {
+  const { scheduledTasks, view } = useSupervisor();
   const { TaskEditor } = scheduledTasks;
   const loadError = useStore(scheduledTasks.store, (state) => state.error);
-  const pageError = useStore(store, (state) => state.error);
+  const pageError = useStore(view, (state) => state.error);
   const { tasks, runs } = useSchedules();
   const [editing, setEditing] = useState<ScheduledTask | "new" | null>(null);
   const rules = tasks.filter((task) => !task.deleted);
@@ -66,18 +65,14 @@ export function SchedulesView({ actions }: { readonly actions: ReactNode }) {
         className="shrink-0 px-6 pt-5 pb-4"
         title="定时任务"
         actions={
-          <>
-            <ActionButton
-              tone="secondary"
-              size="compact"
-              type="button"
-              leadingIcon={<PlusIcon className="ui-icon-14" />}
-              onClick={() => setEditing("new")}
-            >
-              新建
-            </ActionButton>
-            {actions}
-          </>
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            leadingIcon={<PlusIcon className="ui-icon-14" />}
+            onClick={() => setEditing("new")}
+          >
+            新建
+          </ActionButton>
         }
       />
       {error && (
@@ -85,12 +80,9 @@ export function SchedulesView({ actions }: { readonly actions: ReactNode }) {
           tone="danger"
           title={error}
           className="mx-6 mb-3"
-          onDismiss={
-            loadError ? undefined : () => store.setState({ error: "" })
-          }
+          onDismiss={loadError ? undefined : () => view.setState({ error: "" })}
         />
       )}
-      <PendingPermissions />
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
         {rules.length > 0 ? (
           <ul

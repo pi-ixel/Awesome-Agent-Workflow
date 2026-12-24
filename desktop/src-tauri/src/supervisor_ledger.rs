@@ -94,9 +94,24 @@ fn read(root: &Path, limit: usize) -> Result<LedgerPage, String> {
     Ok(LedgerPage { lines, has_more })
 }
 
+fn is_thread_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 80
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 #[tauri::command]
-pub async fn supervisor_home(app: AppHandle) -> Result<String, String> {
-    let root = crate::storage_location::data_dir(&app)?.join("supervisor");
+pub async fn supervisor_home(app: AppHandle, thread: Option<String>) -> Result<String, String> {
+    let mut root = crate::storage_location::data_dir(&app)?.join("supervisor");
+    // 每个对话有自己的目录：同一目录的会话会共用工具连接，分不清是谁在调用。
+    if let Some(name) = thread {
+        if !is_thread_name(&name) {
+            return Err("对话的目录名不对".into());
+        }
+        root = root.join("threads").join(name);
+    }
     tauri::async_runtime::spawn_blocking(move || ensure_home(&root))
         .await
         .map_err(|e| e.to_string())?
@@ -122,6 +137,14 @@ pub async fn supervisor_ledger_read(app: AppHandle, limit: usize) -> Result<Ledg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thread_names_stay_inside_the_home() {
+        assert!(is_thread_name("m-3k2f9a"));
+        for name in ["", "..", "a/b", "a\\b", "主对话"] {
+            assert!(!is_thread_name(name), "{name}");
+        }
+    }
 
     #[test]
     fn home_is_created_and_returned() {

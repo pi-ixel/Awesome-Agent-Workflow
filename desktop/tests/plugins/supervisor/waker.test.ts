@@ -1,0 +1,189 @@
+import { createStore } from "zustand/vanilla";
+import { afterEach, expect, test } from "vitest";
+import type {
+  EndedTurn,
+  ThreadsState,
+} from "../../../src/plugins/supervisor/threads/threads.ts";
+import type { WorkEvent } from "../../../src/plugins/supervisor/works/runner.ts";
+import {
+  createWaker,
+  type WakeUsage,
+} from "../../../src/plugins/supervisor/works/wake.ts";
+import { createHarness, ended, settle, type Harness } from "./harness.ts";
+
+const closing: (() => void)[] = [];
+afterEach(() => closing.splice(0).forEach((close) => close()));
+
+/** 事项已经开始、会话停下了，Supervisor 该来看。 */
+async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
+  const sv: Harness = await createHarness();
+  await sv.begin();
+  sv.reply("s-1", "做完了");
+  await settle();
+  const store = createStore<ThreadsState>(() => ({
+    threads: {},
+    isLoaded: true,
+    opening: [],
+    errors: {},
+    running: [],
+    asking: [],
+  }));
+  const asked: {
+    readonly id: string;
+    readonly visible: string;
+    readonly folded: string;
+  }[] = [];
+  const needs: string[] = [];
+  const control = {
+    usage: null as WakeUsage | null,
+    answer: (): Promise<unknown> => Promise.resolve(),
+  };
+  const waker = createWaker({
+    matters: sv.matters,
+    actions: sv.actions,
+    threads: {
+      store,
+      isRunning: (id) => store.getState().running.includes(id),
+      ensure: (id, title) =>
+        Promise.resolve({ id, title, segments: [], updatedAt: 0 }),
+      ask: async (id, { visible, folded }) => {
+        asked.push({ id, visible, folded });
+        await control.answer();
+        return {} as EndedTurn;
+      },
+    },
+    settings: () => settings,
+    judgmentOf: () => ({ label: "Agent", stance: "routine", permissions: [] }),
+    readUsage: () => control.usage,
+    writeUsage: (usage) => (control.usage = usage),
+    onNeedsUser: ({ id }) => needs.push(id),
+  });
+  closing.push(() => {
+    waker.dispose();
+    sv.dispose();
+  });
+  const { id, works } = sv.matter();
+  const event = (extra: Partial<WorkEvent> = {}): WorkEvent => ({
+    workId: works[0]!.id,
+    kind: "stopped",
+    userSaid: [],
+    ...extra,
+  });
+  const turn = (extra: Partial<EndedTurn> = {}): EndedTurn => ({
+    threadId: id,
+    target: { workspacePath: "", agentKey: "", sessionId: "" },
+    trigger: { kind: "work", text: "" },
+    startedAt: 0,
+    endedAt: 0,
+    outcome: "completed",
+    error: "",
+    reply: "看过了，接口还差一条",
+    ...extra,
+  });
+  return { sv, store, asked, needs, control, waker, id, event, turn };
+}
+
+test("会话停下就去看，带上它最后说的、事项的记录和放手程度", async () => {
+  const { asked, waker, id, event, control } = await setup();
+  waker.wake(id, event());
+  await settle();
+  expect(asked).toHaveLength(1);
+  expect(asked[0]!.visible).toBe("「写满减」停下了，来核对");
+  for (const part of ["做完了", "折后满 300 减 50", "放手程度（Agent）"])
+    expect(asked[0]!.folded).toContain(part);
+  expect(control.usage?.used).toBe(1);
+});
+
+test("正在看别的时，同一件事的变化合成一次看，用户说过的话都留着", async () => {
+  const { asked, waker, id, event, control } = await setup();
+  let release = () => {};
+  control.answer = () => new Promise<void>((resolve) => (release = resolve));
+  waker.wake(id, event());
+  await settle();
+  waker.wake(id, event({ userSaid: ["只给会员"] }));
+  waker.wake(id, event({ userSaid: ["再加个用例"] }));
+  control.answer = () => Promise.resolve();
+  release();
+  await settle();
+  expect(asked).toHaveLength(2);
+  expect(asked[1]!.visible).toContain("你在里面说过话");
+  expect(asked[1]!.folded).toContain("> 只给会员\n> 再加个用例");
+});
+
+test("用户正在事项对话里说话时等他这一轮结束", async () => {
+  const { asked, waker, id, event, store } = await setup();
+  store.setState({ running: [id] });
+  waker.wake(id, event());
+  await settle();
+  expect(asked).toEqual([]);
+  store.setState({ running: [] });
+  await settle();
+  expect(asked).toHaveLength(1);
+});
+
+test("轮到看时会话又在做了，或事项结束了，就不看", async () => {
+  const { sv, asked, waker, id, event } = await setup();
+  sv.emit("s-1", { type: "started" });
+  await settle();
+  waker.wake(id, event());
+  await settle();
+  sv.emit("s-1", ended("completed"));
+  await settle();
+  await sv.actions.finish(id, "completed", "好了", "user");
+  waker.wake(id, event());
+  await settle();
+  expect(asked).toEqual([]);
+});
+
+test.each([
+  [{ isAuto: false, dailyLimit: 0 }, "没有开自动推进"],
+  [{ isAuto: true, dailyLimit: 1 }, "次数用完了"],
+])("不能自己看的时候交给用户，不悄悄停住：%o", async (settings, reason) => {
+  const { sv, asked, needs, waker, id, event, control } = await setup(settings);
+  const now = new Date(sv.matters.now());
+  control.usage = {
+    day: `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`,
+    used: 1,
+  };
+  waker.wake(id, event());
+  await settle();
+  expect(asked).toEqual([]);
+  expect(sv.matter().waiting).toMatchObject({ kind: "limit" });
+  expect(sv.matter().waiting!.text).toContain(reason);
+  expect(needs).toEqual([id]);
+});
+
+test("没能看成时写明原因，请用户处理", async () => {
+  const { sv, needs, waker, id, event, control } = await setup();
+  control.answer = () => Promise.reject(new Error("Agent 连不上"));
+  waker.wake(id, event());
+  await settle();
+  expect(sv.matter().waiting).toMatchObject({
+    kind: "failed",
+    text: "Supervisor 没能看：Agent 连不上",
+  });
+  expect(needs).toEqual([id]);
+});
+
+test("看完没有落到任何一处的，转成等用户；让会话接着做了的不用", async () => {
+  const { sv, needs, waker, id, turn } = await setup();
+  await sv.tool("work_say", { matterId: id, text: "补一条" });
+  await waker.settle(turn());
+  expect(sv.matter().waiting).toBeUndefined();
+  sv.reply("s-1", "补了");
+  await settle();
+  await waker.settle(turn());
+  expect(sv.matter().waiting).toMatchObject({
+    kind: "question",
+    text: "看过了，接口还差一条",
+  });
+  expect(needs).toEqual([id]);
+});
+
+test("应用重新打开后接着看：说清没返回结果的那一步不算做过", async () => {
+  const { asked, waker, id } = await setup();
+  waker.wake(id);
+  await settle();
+  expect(asked[0]!.visible).toContain("应用重新打开了");
+  expect(asked[0]!.folded).toContain("不算做过");
+});

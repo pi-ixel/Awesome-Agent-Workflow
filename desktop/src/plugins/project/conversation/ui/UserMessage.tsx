@@ -26,6 +26,9 @@ import { CopyButton } from "../../../../shared/ui/CopyButton.tsx";
 import { formatClock } from "./clock.ts";
 import { FileReferenceList } from "./FileReferenceList.tsx";
 
+const foldedClass =
+  "max-h-80 overflow-y-auto rounded-control border border-line bg-surface px-3 py-2 text-ui-sm leading-relaxed whitespace-pre-wrap break-words text-ink-soft";
+
 function UserMessageBase({
   item,
   showActions = true,
@@ -38,6 +41,14 @@ function UserMessageBase({
   const annotated = decodeAnnotationMessage(visible);
   const text = annotated?.text ?? visible;
   const references = readPromptSkillReferences(item.skillReferences, text);
+  if (item.display?.isNotice)
+    return (
+      <div data-item-kind="user" data-item-id={item.id}>
+        <Disclosure summary={visible || item.display.foldLabel} className="w-full text-ink-mute">
+          <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
+        </Disclosure>
+      </div>
+    );
   let offset = 0;
   const renderedSkills = references?.map((reference) => {
     const preceding = text.slice(offset, reference.offset);
@@ -78,7 +89,7 @@ function UserMessageBase({
       )}
       {item.display && (
         <Disclosure summary={item.display.foldLabel} className="w-full text-ink-mute">
-          <p className="max-h-80 overflow-y-auto rounded-control border border-line bg-surface px-3 py-2 text-ui-sm leading-relaxed whitespace-pre-wrap break-words text-ink-soft">{foldedText(item.text, item.display)}</p>
+          <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
         </Disclosure>
       )}
       {showActions && (text.trim() || annotated?.files?.length) ? (

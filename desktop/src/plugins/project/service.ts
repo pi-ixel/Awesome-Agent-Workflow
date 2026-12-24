@@ -122,6 +122,8 @@ export interface ProjectConversationViewProps {
     readonly label: string;
     readonly text: string;
   }[];
+  /** 接在第一条消息前面的内容，如同一个对话的上一段；有它时空会话不显示问候。 */
+  readonly lead?: ReactNode;
 }
 
 /** 项目界面提供给其他插件的视图（由 project-workbench 提供）。 */
@@ -133,15 +135,17 @@ export interface ProjectViews {
   readonly ConversationView: ComponentType<ProjectConversationViewProps>;
 }
 
-/** 会话前言：附在第一条消息后面、默认收起的说明。 */
+/** 会话前言：附在用户消息后面、默认收起的说明。 */
 export interface SessionPreamble {
   readonly source: string;
   readonly foldLabel: string;
   readonly folded: string;
 }
 
+/** 每次用户发消息时问一次；isFirst 是这个会话的第一条。 */
 export type SessionPreambleProvider = (
   target: SessionTarget,
+  isFirst: boolean,
 ) => SessionPreamble | undefined;
 
 export interface ProjectWorkspace {
@@ -192,6 +196,20 @@ export interface SessionOrigin {
   /** 来处的名称，用在“返回…”里。 */
   readonly source: string;
   readonly back: () => void;
+}
+
+/** 会话是为哪件事开的：显示在标题旁，点一下过去。 */
+export interface SessionOwner {
+  readonly title: string;
+  readonly hint: string;
+  readonly Icon: ComponentType<{ readonly className?: string }>;
+  readonly open: () => void;
+}
+
+/** 谁知道会话属于哪件事；情况变了时通知。 */
+export interface SessionOwnerSource {
+  readonly find: (session: SessionTarget) => SessionOwner | undefined;
+  readonly subscribe: (listener: () => void) => () => void;
 }
 
 export interface ProjectSessions extends Pick<
@@ -253,6 +271,10 @@ export interface ProjectSessions extends Pick<
   /** 登记不在列表里的会话是从哪来的：打开后用它的标题，并能回到来处。返回的函数撤销登记。 */
   registerSessionOrigin?(find: (session: SessionTarget) => SessionOrigin | undefined): () => void;
   sessionOrigin?(session: SessionTarget): SessionOrigin | undefined;
+  /** 登记会话属于哪件事；返回的函数撤销登记。 */
+  registerSessionOwner?(source: SessionOwnerSource): () => void;
+  sessionOwner?(session: SessionTarget): SessionOwner | undefined;
+  subscribeSessionOwners?(this: void, listener: () => void): () => void;
   /** 工具目录搬迁或改名时，将该目录下的历史会话归属整体重定向到新路径。 */
   relocateProjectSessions?(from: string, to: string): Promise<void>;
   showConversation(this: void, path: string): void;
@@ -277,8 +299,8 @@ export interface ProjectSessions extends Pick<
    */
   registerSessionTools(provider: SessionToolProvider): () => void;
   /**
-   * 登记会话前言：会话发第一条消息时，把返回的说明收起来附在这条消息后面，
-   * 人能展开看到。用于私有工作区里的会话（例如 Supervisor 的工作说明）。
+   * 登记会话前言：用户发消息时，把返回的说明收起来附在这条消息后面，人能展开看到；
+   * 不返回就不附。用于私有工作区里的会话（例如 Supervisor 的工作说明和这期间的变化）。
    */
   registerPreamble(provider: SessionPreambleProvider): () => void;
   /**

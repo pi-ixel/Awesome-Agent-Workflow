@@ -62,7 +62,7 @@ import {
 } from "./boardHooks.ts";
 import { DueBadge } from "./DueBadge.tsx";
 import { LinkStatusMark } from "./LinkStatusMark.tsx";
-import { TaskFollowUpMark } from "./TaskFollowUpMark.tsx";
+import { TaskMatterMark } from "./TaskMatterMark.tsx";
 import type { TaskSupervisorActions } from "../types.ts";
 
 const noProject = "";
@@ -95,8 +95,8 @@ export function TaskDetail({
   const projects = useProjects(project);
   const lookup = useActivity(project);
   const sessionTitle = useSessionTitle(project);
-  const followUp = useStore(board.store, (state) =>
-    task ? state.followUps[task.id] : undefined,
+  const matter = useStore(board.store, (state) =>
+    task ? state.matters[task.id] : undefined,
   );
   const isSending = useStore(board.store, (state) =>
     task ? state.sending.includes(task.id) : false,
@@ -447,18 +447,18 @@ export function TaskDetail({
           </label>
           {supervisor && (
             <div className="flex min-h-7 items-center gap-2">
-              <span className={fieldLabelClass}>跟进项</span>
+              <span className={fieldLabelClass}>事项</span>
               <div className="ml-auto flex items-center gap-2">
-                {followUp && (
-                  <TaskFollowUpMark
-                    followUp={followUp}
+                {matter && (
+                  <TaskMatterMark
+                    matter={matter}
                     onOpen={(id) => {
                       if (task) save();
-                      supervisor.openFollowUp(id);
+                      supervisor.openMatter(id);
                     }}
                   />
                 )}
-                {!followUp?.isOpen && (
+                {!matter?.isOpen && (
                   <ActionButton
                     tone="secondary"
                     size="compact"

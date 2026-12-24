@@ -59,13 +59,13 @@ pub struct SessionReadRequest {
     max_chars: Option<usize>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolDigest {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
 }
 
@@ -76,6 +76,9 @@ pub struct TurnDigest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
     pub user: String,
+    /// 开始这一轮的是程序的提示，不是用户说的。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_notice: bool,
     pub assistant: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub edited_files: Vec<String>,
@@ -97,13 +100,15 @@ pub struct SessionReading {
     pub turns: Vec<TurnDigest>,
 }
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 pub(crate) struct RawTurn {
     pub turn: usize,
     pub created_at: Option<String>,
     /// 这一轮从什么时候到什么时候；自己没有时间的跟前一轮算在一起，前面都没有时为空。
     pub span: Option<(String, String)>,
     pub user_parts: Vec<String>,
+    #[serde(default)]
+    pub is_notice: bool,
     pub assistant_parts: Vec<String>,
     pub edited_files: BTreeSet<String>,
     pub(crate) failed_tools: usize,
@@ -142,6 +147,34 @@ fn truncate_parts(parts: &[String], separator: &str, max_chars: usize) -> String
     truncate_stream(chars, max_chars)
 }
 
+/// 一轮里 Agent 说的话：结论多在最后，放不下时先留后面的几段，前面的省略。
+fn digest_reply(parts: &[String], max_chars: usize) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut left = max_chars;
+    for part in parts.iter().rev() {
+        let size = part.trim().chars().count();
+        if size > left {
+            break;
+        }
+        left -= size;
+        kept.push(part.trim());
+    }
+    if kept.len() == parts.len() {
+        kept.reverse();
+        return kept.join("\n\n");
+    }
+    let Some(last) = parts.last().filter(|_| kept.is_empty()) else {
+        kept.reverse();
+        return format!("…\n\n{}", kept.join("\n\n"));
+    };
+    let body = crate::session_evidence::clip_middle(last, max_chars);
+    if parts.len() > 1 {
+        format!("…\n\n{body}")
+    } else {
+        body
+    }
+}
+
 /// 各段空白折叠成单个空格后截断，凑够字数即停。
 pub(crate) fn single_line_preview(parts: &[String], max_chars: usize) -> String {
     let chars = parts
@@ -153,6 +186,13 @@ pub(crate) fn single_line_preview(parts: &[String], max_chars: usize) -> String 
 }
 
 /// 宽容的字符串字段：非字符串类型视为缺失，不让单个异常字段拖垮整份快照。
+fn lenient_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(serde_json::Value::deserialize(deserializer)? == serde_json::Value::Bool(true))
+}
+
 fn lenient_str<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -216,6 +256,9 @@ struct ItemDisplay {
     source: Option<String>,
     #[serde(default, deserialize_with = "lenient_str")]
     fold_label: Option<String>,
+    /// 程序说的，不是用户说的。
+    #[serde(default, deserialize_with = "lenient_flag")]
+    is_notice: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -285,11 +328,22 @@ pub(crate) fn is_supervisor_chat(raw: &str) -> bool {
         .find(|item| item.kind.as_deref() == Some("user"))
         .and_then(|item| item.display.as_ref())
         .is_some_and(|display| {
-            display.source.as_deref() == Some("taskBoard")
-                && display.fold_label.as_deref().is_some_and(|label| {
-                    label.starts_with("Supervisor") || label.starts_with("事务助理")
-                })
+            matches!(
+                display.source.as_deref(),
+                Some("taskBoard" | "supervisor" | "supervisorRules")
+            ) && display.fold_label.as_deref().is_some_and(|label| {
+                label.starts_with("Supervisor") || label.starts_with("事务助理")
+            })
         })
+}
+
+/// 会话记录的全部条目，原样给出；没有记录或读不出来时为空。
+pub(crate) fn read_snapshot_items(data: &Path, scope: &str) -> Option<Vec<serde_json::Value>> {
+    let raw = read_snapshot_raw(data, scope).ok().flatten()?;
+    match serde_json::from_str::<serde_json::Value>(&raw).ok()?.get_mut("items")?.take() {
+        serde_json::Value::Array(items) => Some(items),
+        _ => None,
+    }
 }
 
 pub(crate) fn parse_turns(raw: &str) -> Vec<RawTurn> {
@@ -306,6 +360,7 @@ pub(crate) fn parse_turns(raw: &str) -> Vec<RawTurn> {
                 let mut turn = RawTurn {
                     turn: turns.len() + 1,
                     created_at,
+                    is_notice: item.display.as_ref().is_some_and(|display| display.is_notice),
                     ..Default::default()
                 };
                 if !text.is_empty() {
@@ -408,7 +463,7 @@ impl RawTurn {
 
 fn to_digest(raw: &RawTurn, max_chars: usize, include_tools: bool) -> TurnDigest {
     let user = truncate_parts(&raw.user_parts, "\n", max_chars);
-    let assistant = truncate_parts(&raw.assistant_parts, "\n\n", max_chars);
+    let assistant = digest_reply(&raw.assistant_parts, max_chars);
     TurnDigest {
         turn: raw.turn,
         created_at: raw
@@ -416,6 +471,7 @@ fn to_digest(raw: &RawTurn, max_chars: usize, include_tools: bool) -> TurnDigest
             .clone()
             .or_else(|| raw.span.as_ref().map(|(start, _)| start.clone())),
         user,
+        is_notice: raw.is_notice,
         assistant,
         edited_files: raw.edited_files.iter().take(8).cloned().collect(),
         failed_tools: raw.failed_tools,
@@ -587,6 +643,23 @@ mod tests {
     }
 
     #[test]
+    fn marks_turns_started_by_the_program() {
+        let raw = json!({ "items": [
+            { "kind": "user", "text": "「写接口」停下了\n\n记录", "display":
+                { "source": "supervisor", "visible": "「写接口」停下了", "foldLabel": "记录", "isNotice": true } },
+            { "kind": "assistant", "text": "看过了" },
+            { "kind": "user", "text": "好", "display": { "visible": "好", "isNotice": "是" } },
+        ]});
+        let digests: Vec<_> = parse_turns(&raw.to_string())
+            .iter()
+            .map(|turn| serde_json::to_value(to_digest(turn, 100, false)).unwrap())
+            .collect();
+        assert_eq!(digests[0]["isNotice"], true);
+        assert_eq!(digests[0]["user"], "「写接口」停下了");
+        assert!(digests[1].get("isNotice").is_none());
+    }
+
+    #[test]
     fn truncation_stops_early_and_matches_trimmed_semantics() {
         assert_eq!(truncate_chars("  你好世界  ", 4), "你好世界");
         assert_eq!(truncate_chars("你好世界！", 4), "你好世界…");
@@ -751,6 +824,18 @@ mod tests {
         let untimed = parse_turns(&json!({"items": [{"kind": "user", "text": "一"}]}).to_string());
         assert!(!untimed[0].is_within(&range));
         assert!(untimed[0].is_within(&TimeRange::default()));
+    }
+
+    #[test]
+    fn long_replies_keep_their_conclusion() {
+        let parts: Vec<String> = ["先看代码", &"过程".repeat(200), "结论：接口已改好"]
+            .iter()
+            .map(|part| part.to_string())
+            .collect();
+        assert_eq!(digest_reply(&parts, 60), "…\n\n结论：接口已改好");
+        assert_eq!(digest_reply(&parts[..1], 60), "先看代码");
+        let long = digest_reply(&[format!("开头{}结尾", "中".repeat(300))], 60);
+        assert!(long.starts_with("开头") && long.ends_with("结尾"));
     }
 
     #[test]

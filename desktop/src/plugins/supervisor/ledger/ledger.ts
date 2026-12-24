@@ -12,7 +12,8 @@ import { createStore } from "zustand/vanilla";
 export type LedgerSource = "tool" | "seen" | "self" | "permission";
 
 export interface LedgerChange {
-  readonly kind: "task" | "followUp" | "schedule";
+  /** followUp 是以前的跟进项，编号沿用到事项。 */
+  readonly kind: "task" | "matter" | "followUp" | "schedule";
   readonly id: string;
   readonly title: string;
   readonly isNew?: true;
@@ -29,7 +30,9 @@ export interface LedgerTrigger {
   readonly text: string;
   /** 定时任务到点自动开始的，text 是任务名称。 */
   readonly isScheduled?: true;
-  /** 因哪条跟进项的变化自动开始的，text 是它的名称。 */
+  /** 在哪个事项的对话里。 */
+  readonly matterId?: string;
+  /** 以前记的：因哪条跟进项的变化开始，编号沿用到事项。 */
   readonly followUpId?: string;
   readonly agentId?: string;
   readonly sessionId?: string;
@@ -55,11 +58,11 @@ export interface LedgerRecord {
   readonly basis?: string;
   /** 决定后来怎样了：它定的被人撤回或纠正；交给人的，人直接通过、照它的建议回了或另有安排。 */
   readonly outcome?: Outcome;
-  /** 主动跟进交出的哪种决定。 */
+  /** 替用户做的哪种决定。 */
   readonly decision?: "continue" | "complete" | "ask_user";
   /** 替人做的决定属于哪类事。 */
   readonly category?: string;
-  /** 替人做决定时，跟进项是在哪个执行环境里做的。 */
+  /** 替人做决定时，事情是在哪个执行环境里做的。 */
   readonly environment?: string;
 }
 
@@ -122,7 +125,7 @@ export const isUsable = (permission: Permission) =>
 /** 给人和它看的一句话。 */
 export function permissionText(permission: Permission): string {
   if (permission.scope === "stance")
-    return `${permission.environment?.label ?? ""} 默认处理：${stanceLabel(permission.stance ?? "ask")}`;
+    return `${permission.environment?.label ?? ""} 放手程度：${stanceLabel(permission.stance ?? "ask")}`;
   if (permission.scope === "decision")
     return `${permission.isAsk ? "这类事要问我" : "这类事你自己定"}：${permission.action}`;
   return permission.action;
@@ -159,7 +162,7 @@ export interface LedgerState {
   readonly records: readonly LedgerRecord[];
   readonly hasMore: boolean;
   readonly permissions: readonly Permission[];
-  /** 跟进项用过的执行环境，新的在前。 */
+  /** 用过的执行环境，新的在前。 */
   readonly environments: readonly Environment[];
   readonly error: string;
 }
@@ -413,7 +416,7 @@ export function createLedger(deps: LedgerDeps) {
     return found;
   };
 
-  /** 记下跟进项用过的执行环境，账本页按它列出默认处理。 */
+  /** 记下用过的执行环境，账本页按它列出默认处理。 */
   const noteEnvironment = (environment: Environment) =>
     enqueue(async () => {
       if (loadError) return;
