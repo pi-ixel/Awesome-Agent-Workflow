@@ -31,7 +31,14 @@ async function setup(
 ) {
   const docs = options.docs ?? createMemoryDocs();
   const fake = options.fake ?? fakeProject();
-  const control = { agent: "codex", percent: 10, now: 1000, shown: "" };
+  const control = {
+    agent: "codex",
+    percent: 10,
+    now: 1000,
+    shown: "",
+    watched: "",
+    rules: "v1",
+  };
   const turns: EndedTurn[] = [];
   const news: (readonly [string, number | undefined])[] = [];
   const threads = createThreads({
@@ -60,12 +67,14 @@ async function setup(
     agentName: (id) => id,
     contextPercent: () => Promise.resolve(control.percent),
     preamble: (threadId, handover) => `说明 ${threadId}\n${handover}`,
+    rulesVersion: () => control.rules,
     news: (threadId, since) => {
       news.push([threadId, since]);
       return `变化 ${since ?? "全部"}`;
     },
     scopeOf: ({ sessionId }) => sessionId,
     isShown: (threadId) => control.shown === threadId,
+    isWatched: (threadId) => control.watched === threadId,
     ...(options.restMs ? { restMs: options.restMs } : {}),
     onTurnEnded: (turn) => turns.push(turn),
     now: () => ++control.now,
@@ -166,7 +175,7 @@ test("还没说过话的一段打不开时直接换掉，用户看不到换段",
   ]);
 });
 
-test("第一句话带工作说明，之后每句带上这期间的变化", async () => {
+test("第一句话带工作说明，之后每句带上这期间的变化；变化只说给它听，不给用户看", async () => {
   const { threads, talk, news } = await setup();
   const target = await threads.open(mainThread);
   expect(threads.preamble(target, true)).toMatchObject({
@@ -176,13 +185,53 @@ test("第一句话带工作说明，之后每句带上这期间的变化", async
   await talk("你好");
   const told = threads.get(mainThread)!.toldAt;
   expect(threads.preamble(target, false)).toMatchObject({
-    foldLabel: "这期间的变化",
+    foldLabel: "",
     folded: `变化 ${told}`,
   });
   // 别的会话不归它管。
   expect(
     threads.preamble({ ...target, workspacePath: "D:/work/web" }, true),
   ).toBeUndefined();
+});
+
+test("工作说明换了一版，已有的对话下一句话重新带上，说过一次就不再带", async () => {
+  const { threads, control, talk } = await setup();
+  const target = await threads.open(mainThread);
+  await talk("你好");
+  expect(threads.preamble(target, false)?.foldLabel).toBe("");
+  control.rules = "v2";
+  expect(threads.preamble(target, false)).toMatchObject({
+    foldLabel: "Supervisor 工作说明",
+  });
+  await talk("在吗");
+  expect(threads.preamble(target, false)?.foldLabel).toBe("");
+});
+
+test("回完了用户没在看就标成未读，看到了去掉；后台来核对的不算", async () => {
+  const { threads, fake, control, talk } = await setup();
+  await threads.ensure("m-1", "满减");
+  control.watched = mainThread;
+  await talk("在忙什么");
+  expect(threads.get(mainThread)!.isUnread).toBeUndefined();
+  control.watched = "";
+  await talk("还有别的吗");
+  await talk("这件事呢", "m-1");
+  expect(threads.get(mainThread)!.isUnread).toBe(true);
+  expect(threads.get("m-1")!.isUnread).toBe(true);
+  threads.markRead(mainThread);
+  threads.markRead("m-1");
+  await settle(0);
+  expect(threads.get(mainThread)!.isUnread).toBeUndefined();
+
+  const { sessionId } = await threads.say("m-1", {
+    visible: "停下了，来核对",
+    folded: "记录",
+    trigger: { kind: "work", text: "停下了" },
+  });
+  fake.add(sessionId, replied("看过了"));
+  fake.emit(sessionId, ended("completed"));
+  await settle(0);
+  expect(threads.get("m-1")!.isUnread).toBeUndefined();
 });
 
 test("回复到一半在等用户允许时标出来，处理完去掉", async () => {

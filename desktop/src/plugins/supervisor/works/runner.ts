@@ -5,6 +5,7 @@
  * - 用户优先：会话还在回复，或用户正看着它时，要说的话先放着，等它停下、用户离开再发；
  *   用户又说了话，放着的就作废，由 Supervisor 重新想；
  * - 用户停下的会话不再推进，直到用户说接着做；
+ * - 收了工的会话仍然看着：用户又在里面说了话，就重新算在做，等着验收的先撤下；
  * - 这里只看会话停没停、出没出错，做得对不对由 Supervisor 判断。
  */
 import { describeUnknownError } from "../../../shared/errors.ts";
@@ -23,6 +24,7 @@ import {
   type Matter,
   type Outbox,
   type SessionRef,
+  type Waiting,
   type Work,
   type WorkSession,
 } from "../matters/model.ts";
@@ -46,6 +48,8 @@ export interface WorkEvent {
   readonly userSaid: readonly string[];
   /** 用户说了新的话，原来要说的没有发。 */
   readonly dropped?: string;
+  /** 本来在等用户验收，他又在会话里说了话，验收先撤下了。 */
+  readonly isReviewWithdrawn?: true;
 }
 
 export interface RunnerDeps {
@@ -159,6 +163,8 @@ export function createWorkRunner(deps: RunnerDeps) {
     timer?: ReturnType<typeof setTimeout>;
     /** 是程序让它停的，不算用户停下。 */
     isStopping?: boolean;
+    /** 收了工又被叫起来：原来在等的事。结果不是用户说了话，就当没发生过。 */
+    reopened?: { readonly waiting: Waiting | undefined };
   }
   const watched = new Map<string, Watched>();
 
@@ -178,24 +184,58 @@ export function createWorkRunner(deps: RunnerDeps) {
     const stopTurns = sessions.watchTurns(session, (event) => {
       clearTimeout(entry.timer);
       if (event.type === "started") {
-        void onStarted(matterId, workId);
+        void onStarted(matterId, workId, entry);
         return;
       }
       entry.timer = setTimeout(() => {
         if (disposed || isRunning(session)) return;
         const isOwnStop = entry.isStopping === true;
         entry.isStopping = false;
-        void onEnded(matterId, workId, session, event, isOwnStop);
+        void onEnded(matterId, workId, entry, event, isOwnStop);
       }, settleMs);
     });
     watched.set(key, entry);
     return entry;
   }
 
-  const onStarted = (matterId: string, workId: string) =>
+  /** 收了工的会话动起来，算谁的：正在用它做别的就不算；几项都用过它的，算最后收工的那项。 */
+  const isLatestUse = (matterId: string, workId: string) => {
+    const work = workOf(matterId, workId);
+    const { session } = work ?? {};
+    if (!work || !session) return false;
+    return matters.store
+      .getState()
+      .items.filter(isOpen)
+      .flatMap(({ works }) => works)
+      .filter(
+        (other) =>
+          other !== work &&
+          other.session &&
+          sameSession(other.session, session),
+      )
+      .every(
+        (other) =>
+          other.status === "closed" &&
+          (other.endedAt ?? 0) <= (work.endedAt ?? 0),
+      );
+  };
+
+  const onStarted = (matterId: string, workId: string, entry: Watched) =>
     matters.note(matterId, (matter) => {
       const work = matter.works.find(({ id }) => id === workId);
       if (!work || work.status === "running") return null;
+      if (work.status === "closed") {
+        if (!isLatestUse(matterId, workId)) return null;
+        const { waiting } = matter;
+        entry.reopened = { waiting };
+        const isReview = waiting?.kind === "review";
+        return {
+          ...withWork(matter, workId, { status: "running" }),
+          ...(isReview
+            ? { waiting: undefined, answeredRecordId: waiting.recordId }
+            : {}),
+        };
+      }
       // 用户自己在停下的会话里接着说了，就是接着做。
       const isResumed =
         matter.waiting?.workId === workId &&
@@ -210,15 +250,26 @@ export function createWorkRunner(deps: RunnerDeps) {
   async function onEnded(
     matterId: string,
     workId: string,
-    session: WorkSession,
+    entry: Watched,
     event: Extract<SessionTurnEvent, { type: "ended" }>,
     isOwnStop: boolean,
   ) {
+    const { session, reopened } = entry;
+    delete entry.reopened;
+    await matters.settled();
     const work = workOf(matterId, workId);
     if (!work || work.status === "closed" || deps.isExiting?.()) return;
     const items = live(session)?.items ?? [];
     const userSaid = userMessagesOf(items, work.seenAt);
     const reply = clip(lastReplyOf(items), replyLimit);
+    if (reopened && !userSaid.length) {
+      await matters.note(matterId, (matter) => ({
+        ...withWork(matter, workId, { status: "closed" }),
+        waiting: matter.waiting ?? reopened.waiting,
+      }));
+      void pump();
+      return;
+    }
     const seen = { seenAt: matters.now(), endedAt: matters.now() };
     const said = userSaid.map((text) => ({
       at: matters.now(),
@@ -282,8 +333,34 @@ export function createWorkRunner(deps: RunnerDeps) {
       kind: isFailed ? "failed" : "stopped",
       userSaid,
       ...(isDropped ? { dropped: outbox.text } : {}),
+      ...(reopened?.waiting?.kind === "review"
+        ? { isReviewWithdrawn: true as const }
+        : {}),
     });
     void pump();
+  }
+
+  /** 一项停在等用户的地方，请他去看。 */
+  const askFor = (work: Work): Waiting => ({
+    kind: "session",
+    text: work.run
+      ? `工作流「${work.workflow?.name ?? work.title}」在等你：${work.note}`
+      : `「${work.title}」的会话在等你授权或回答`,
+    workId: work.id,
+    at: matters.now(),
+  });
+  /** 前一件处理完了，还有别的会话停着等他：接着请，不让它干等。 */
+  function askNext() {
+    for (const matter of matters.store.getState().items) {
+      if (!isOpen(matter) || matter.waiting) continue;
+      if (matter.works.some(({ status }) => status === "waiting"))
+        void matters.note(matter.id, (current) => {
+          const next = current.works.find(({ status }) => status === "waiting");
+          return !isOpen(current) || current.waiting || !next
+            ? null
+            : { ...current, waiting: askFor(next) };
+        });
+    }
   }
 
   /** 会话停在等授权或回答的地方：直接请用户去看，处理完自己接着走。 */
@@ -303,12 +380,7 @@ export function createWorkRunner(deps: RunnerDeps) {
           void matters.note(matter.id, (current) => ({
             ...withWork(current, work.id, { status: "waiting" }),
             // 已经在等用户决定别的事时，不盖掉它。
-            waiting: current.waiting ?? {
-              kind: "session",
-              text: `「${work.title}」的会话在等你授权或回答`,
-              workId: work.id,
-              at: matters.now(),
-            },
+            waiting: current.waiting ?? askFor(work),
           }));
         else if (status !== "waiting" && work.status === "waiting" && !work.run)
           void matters.note(matter.id, (current) => ({
@@ -353,12 +425,7 @@ export function createWorkRunner(deps: RunnerDeps) {
         if (work.status !== "waiting")
           await matters.note(matter.id, (current) => ({
             ...withWork(current, work.id, { status: "waiting", note }),
-            waiting: current.waiting ?? {
-              kind: "session",
-              text: `工作流「${work.workflow?.name ?? work.title}」在等你：${note}`,
-              workId: work.id,
-              at: matters.now(),
-            },
+            waiting: current.waiting ?? askFor({ ...work, note }),
           }));
         return;
       }
@@ -865,7 +932,6 @@ export function createWorkRunner(deps: RunnerDeps) {
         },
       ),
     );
-    watched.get(keyOf(matterId, workId))?.stop();
     void pump();
   }
 
@@ -876,7 +942,7 @@ export function createWorkRunner(deps: RunnerDeps) {
     for (const matter of matters.store.getState().items) {
       if (!isOpen(matter)) continue;
       for (const work of matter.works) {
-        if (!work.session || work.status === "closed") continue;
+        if (!work.session) continue;
         wanted.add(keyOf(matter.id, work.id));
         watch(matter.id, work.id, work.session);
       }
@@ -942,7 +1008,9 @@ export function createWorkRunner(deps: RunnerDeps) {
     syncRuns();
     stops.push(
       matters.store.subscribe((next, previous) => {
-        if (next.items !== previous.items) sync();
+        if (next.items === previous.items) return;
+        sync();
+        askNext();
       }),
       sessions.activity.subscribe(syncWaiting),
       deps.watchViewing(onViewingChanged),

@@ -200,6 +200,16 @@ export function createMatterTools(deps: MatterToolDeps) {
       return { id: `d${start + index}`, text: decided, basis, at: now() };
     });
 
+  /** 会在用户自己的会话里说话，要让他知道。 */
+  const reusedText = (works: readonly Work[]) => {
+    const titles = works.flatMap(({ how, from }) =>
+      how === "continue" && from ? [`「${from.title}」`] : [],
+    );
+    return titles.length
+      ? `会接着用用户的会话${titles.join("")}，回复里要告诉他。`
+      : "";
+  };
+
   async function sourcesOf(value: unknown): Promise<readonly MatterSource[]> {
     const wanted = records(value).map((item) => ({
       id: text(item.sessionId),
@@ -285,6 +295,10 @@ export function createMatterTools(deps: MatterToolDeps) {
         if (blocked)
           throw new Error(
             `会话「${found.title}」现在不能${how === "fork" ? "分出" : "接着用"}：${blocked}`,
+          );
+        if (!text(item.reason))
+          throw new Error(
+            `「${title}」要用旧会话「${found.title}」，在 reason 写清为什么用它，用户会看到`,
           );
         from = toRef(found);
       }
@@ -434,7 +448,7 @@ export function createMatterTools(deps: MatterToolDeps) {
             `安排：\n${works.map((work) => describeWork(work, true)).join("\n")}`,
             caller.isUnattended
               ? "用户现在不在，等他看过再开始。"
-              : "还没有开始。这些已经和用户说过、他也说了开始的，现在就用 matter_start；没说过的，把目标、安排和拿不准的用几句话说给他听，问要不要开始。",
+              : `还没有开始。这些已经和用户说过、他也说了开始的，现在就用 matter_start；没说过的，把目标、安排和拿不准的用几句话说给他听，问要不要开始。${reusedText(works)}`,
           ]
         : ["还没有安排执行会话，谈清之后用 matter_update 补上 works。"]),
     ].join("\n");
@@ -516,6 +530,9 @@ export function createMatterTools(deps: MatterToolDeps) {
       }));
       done.push("记录已更新");
     }
+    if (args.isSettled === true) {
+      if (await actions.unask(matter.id)) done.push("问用户的那件事已经撤下");
+    }
     if (!done.length) return "没有要改的。";
     if (Object.keys(wanted).length || decisions.length)
       await actions.decided(matter.id);
@@ -582,7 +599,7 @@ export function createMatterTools(deps: MatterToolDeps) {
       "要用户同意才能开始：把他同意的那句话照抄进 userSaid",
     );
     await actions.approve(matter.id, basis);
-    return `已开始。${matter.works.length} 个执行会话按安排进行，停下时会叫你来看。`;
+    return `已开始。${matter.works.length} 个执行会话按安排进行，停下时会叫你来看。${reusedText(matter.works)}`;
   }
 
   async function check(args: ToolArgs, caller: Caller): Promise<string> {

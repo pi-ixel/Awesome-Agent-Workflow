@@ -12,6 +12,7 @@ import type { DocStore } from "../storage/docs.ts";
 import {
   parseMatter,
   statusOf,
+  withNotice,
   type Matter,
   type MatterStatus,
   type MatterTrace,
@@ -171,7 +172,7 @@ export function createMatterStore(deps: {
       const next = update(current);
       if (!next || next === current) return current;
       const saved: Matter = {
-        ...next,
+        ...withNotice(current, next),
         trace: next.trace.slice(-traceLimit),
         updatedAt: options.isQuiet ? current.updatedAt : now(),
       };

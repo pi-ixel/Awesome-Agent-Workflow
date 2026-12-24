@@ -25,6 +25,7 @@ import type { ViewStore } from "../ui/view.ts";
 export const quickActionsKey = "aaw-desktop/task-board-assistant.v1";
 
 const regainMs = 300;
+const fillMs = 100;
 
 export interface ChatState {
   /** 会话视图里现在是哪个对话的哪一段；还没换上时为空。 */
@@ -172,6 +173,30 @@ export function createChat(deps: {
     retry: show,
     /** 填进输入框，由人看过、补充后再发。 */
     fill: (prompt: string) => project.drafts.composer.prefill(prompt),
+    /** 换到那个对话之后再填；中途去了别处就算了。 */
+    fillIn(threadId: string, prompt: string) {
+      const isReady = () => store.getState().shown?.threadId === threadId;
+      // 会话视图换上之后输入框才接得住。
+      const fill = () =>
+        setTimeout(() => project.drafts.composer.prefill(prompt), fillMs);
+      if (isReady()) {
+        fill();
+        return;
+      }
+      const stop = () => {
+        for (const one of waits) one();
+      };
+      const waits = [
+        store.subscribe(() => {
+          if (!isReady()) return;
+          stop();
+          fill();
+        }),
+        view.subscribe((next) => {
+          if (next.threadId !== threadId || next.page !== "chat") stop();
+        }),
+      ];
+    },
     saveQuickAction: (input: {
       readonly id?: string;
       readonly label: string;

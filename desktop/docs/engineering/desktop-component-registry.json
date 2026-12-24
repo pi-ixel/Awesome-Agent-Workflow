@@ -1041,6 +1041,15 @@
     },
     "targets": []
   },
+  "plugins/project/interactions/ui/SessionRequestDialog.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "BoundDialog",
+        "createSessionRequestDialog/SessionRequestDialog"
+      ]
+    },
+    "targets": []
+  },
   "plugins/project/ui/CloneProject.tsx": {
     "definitions": {
       "布局与操纵": ["CloneProject"]
@@ -1659,16 +1668,25 @@
       "布局与操纵": [
         "MatterView",
         "WaitingCard",
+        "SessionAsk",
+        "Suggestion",
+        "Criteria",
+        "Criteria/rows",
         "Works",
-        "WorkCard",
+        "WorkRow",
+        "Fold",
+        "Changes",
         "ChangeRow"
       ],
       "编辑输入": ["Terms"],
-      "状态与统计": ["CriterionMark"],
+      "状态与统计": ["CriterionMark", "WorkMark"],
       "内容与专用绘制": [
         "CriterionRow",
-        "Basis",
+        "CriterionText",
+        "Unsure",
+        "Origin",
         "Decisions",
+        "Sources",
         "History",
         "Text"
       ]
@@ -1716,7 +1734,7 @@
   "plugins/supervisor/ui/parts.tsx": {
     "definitions": {
       "状态与统计": ["MatterMark", "ProjectTag"],
-      "内容与专用绘制": ["SectionTitle"]
+      "内容与专用绘制": ["SectionTitle", "Clamped"]
     },
     "targets": []
   },

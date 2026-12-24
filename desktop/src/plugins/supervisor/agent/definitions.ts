@@ -54,7 +54,7 @@ const session = string("会话 ID，来自 session_find");
 const decision = shape(
   {
     text: string("定了什么，一句话"),
-    basis: string("出处：用户的原话，或哪个会话定的"),
+    basis: string("出处：用户原话里关键的那半句，或哪个会话定的"),
   },
   ["text", "basis"],
 );
@@ -89,7 +89,9 @@ const work = shape(
       { type: "string" },
       "带给它的背景：session_ask 的提问 ID",
     ),
-    reason: string("安排有讲究时说明原因，一句话"),
+    reason: string(
+      "为什么这么安排，一句话。用 continue、fork 时必填：为什么要用这个旧会话",
+    ),
   },
   ["title", "task", "project"],
 );
@@ -199,7 +201,7 @@ const matterTools: readonly AgentToolDefinition[] = [
       goal: string("做成什么样，一两句；加上用户提的限制。不写做法和代码现状"),
       criteria: listOf(
         { type: "string" },
-        "完成标准，每条一句，只写一件能检验的事。用户在意的都写上，不重复目标",
+        "完成标准，每条只写一件能检验的事。用户在意的都写上，不重复目标。写成「短句：细节」，短句几个字说清是哪一点，细节够检验就行，例如「免运费：券后实付满 99 元免，不满收 10 元」；没有细节的只写短句，例如「三个项目的测试都通过」",
       ),
       request: string("用户当时的原话"),
       decisions: listOf(decision, "已经定下的，每条带出处"),
@@ -218,7 +220,7 @@ const matterTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "matter_update",
-    "改事项的记录，没写的部分不变。开始之后改名称、目标或标准，必须是用户要求的，并在 userSaid 照抄他的原话（在哪个对话或执行会话里说的都算）；改动会显示给用户，他可以撤回。",
+    "改事项的记录，没写的部分不变。开始之后改名称、目标或标准，必须是用户要求的，并在 userSaid 照抄他的原话（在哪个对话或执行会话里说的都算）；改动会显示给用户，他可以撤回。新要求推翻了别人定的规则（如财务、运营给的口径）时照用户说的改，同时告诉他和谁定的不一样。",
     {
       id: matterId,
       title: string("名称"),
@@ -227,7 +229,7 @@ const matterTools: readonly AgentToolDefinition[] = [
         shape(
           {
             id: string("保留或改写的那条的编号，如 c1；新加的不写"),
-            text: string("这一条的内容"),
+            text: string("这一条的内容，写成「短句：细节」"),
           },
           ["text"],
         ),
@@ -242,6 +244,9 @@ const matterTools: readonly AgentToolDefinition[] = [
         "现在还拿不准的，整组替换；都清楚了传空数组",
       ),
       works: listOf(work, "开始之前重新安排：整组替换。开始之后用 work_add"),
+      isSettled: flag(
+        "你之前问用户的那件事已经不用他定了（他处理完了，或情况变了）时填 true，从「等你」撤下",
+      ),
     },
   ),
   tool(
@@ -292,7 +297,7 @@ const matterTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "matter_ask",
-    "停下来请用户决定、验收或处理，事项进入「等你」并提醒他。能自己定的、能查到的不要问。",
+    "停下来请用户决定、验收或处理，事项进入「等你」并提醒他。能自己定的、能查到的不要问。会话停在等授权的，程序已经请他处理，不用你再问。",
     {
       id: matterId,
       kind: oneOf(
@@ -300,10 +305,10 @@ const matterTools: readonly AgentToolDefinition[] = [
         "question 要他决定或补充；review 每条标准都核对过了，剩下没做到的只有他能判断。都有证据的不用问，直接 matter_end",
       ),
       text: string(
-        "两三句：第一句就是要他定的事，再说你的建议和依据。验收时写去哪里看、看什么",
+        "第一句就是要他定的事，或要他去办什么；再用一两句写你的建议和依据。有几件就分条，每条一行，以「- 」开头。验收时写去哪里看、看什么；会出问题、要他拿主意的（如可能重复退款）放在最前面，不放在末尾",
       ),
       result: string(
-        "review 时必填：做成了什么、有什么要留意的，两三句，写成陈述。他通过后留作这件事的结果",
+        "review 时必填，他通过后留作这件事的结果。第一句说做成了什么；要留意的每条一行，以「- 」开头。写成陈述，不罗列测试数量和核对过程",
       ),
       reply: string(
         "照你的建议，他可以直接点一下就发出的那句回答，例如「按 85 折」；没有倾向就不写",
@@ -320,7 +325,9 @@ const matterTools: readonly AgentToolDefinition[] = [
     {
       id: matterId,
       outcome: oneOf(["completed", "dropped"], "做成了，或不做了"),
-      result: string("做成了什么、有什么要留意的，两三句；不做了写原因"),
+      result: string(
+        "第一句说做成了什么；要留意的每条一行，以「- 」开头，不罗列测试数量和核对过程。不做了写原因",
+      ),
       userSaid: string(userSaid),
     },
     ["outcome", "result"],
@@ -380,7 +387,9 @@ const workTools: readonly AgentToolDefinition[] = [
     {
       matterId,
       workId,
-      summary: string("结果是什么，一两句；后面几项需要知道的写在这里"),
+      summary: string(
+        "结果是什么，一句话；改了对外接口的写明改成什么样，后面几项需要知道的也写在这里",
+      ),
     },
     ["summary"],
   ),

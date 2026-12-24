@@ -30,7 +30,10 @@ export function BriefView() {
   const asked = items.filter(isAsking);
   const rest = (list: readonly Matter[]) =>
     list.filter((matter) => !isAsking(matter));
-  const waiting = rest(of("waiting"));
+  // 回过话、知道了的排在后面。
+  const waiting = rest(of("waiting")).sort(
+    (a, b) => Number(!!a.waiting?.isHeard) - Number(!!b.waiting?.isHeard),
+  );
   const moving = rest(of("active"));
   const talking = rest(of("discussing", "idea"));
   const done = of("ended").filter(

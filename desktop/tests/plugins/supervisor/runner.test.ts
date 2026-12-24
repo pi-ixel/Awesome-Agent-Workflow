@@ -183,6 +183,66 @@ test("用户停下会话后不再推进；他直接在会话里说话就是接�
   expect(sv.matter().works[0]!.status).toBe("running");
 });
 
+test("收了工的会话里用户又说了话：重新算在做，等着验收的先撤下，Supervisor 听得到", async () => {
+  const sv = await setup();
+  const { id } = await sv.begin();
+  sv.reply("s-1", "写完了");
+  await settle();
+  const { id: workId } = sv.matter().works[0]!;
+  await sv.tool("work_done", { matterId: id, workId, summary: "写好了" });
+  await sv.actions.wait(id, { kind: "review", text: "看看", recordId: "r1" });
+  sv.events.length = 0;
+
+  sv.add("s-1", said("零头算在第一件上"));
+  sv.emit("s-1", { type: "started" });
+  await settle();
+  // 又占着项目，别的会话不会同时去改。
+  expect(sv.matter().works[0]!.status).toBe("running");
+  expect(sv.matter().waiting).toBeUndefined();
+  sv.reply("s-1", "改好了");
+  await settle();
+  expect(sv.events).toMatchObject([
+    {
+      event: {
+        kind: "stopped",
+        userSaid: ["零头算在第一件上"],
+        isReviewWithdrawn: true,
+      },
+    },
+  ]);
+  expect(sv.matter().works[0]!.status).toBe("idle");
+});
+
+test("收了工的会话动起来但用户没说话，当没发生过；正被别的事项用着的不算这里的", async () => {
+  const sv = await setup();
+  const { id } = await sv.begin();
+  sv.reply("s-1", "写完了");
+  await settle();
+  const { id: workId } = sv.matter().works[0]!;
+  await sv.tool("work_done", { matterId: id, workId, summary: "写好了" });
+  await sv.actions.wait(id, { kind: "review", text: "看看" });
+  sv.events.length = 0;
+  sv.emit("s-1", { type: "started" });
+  await settle();
+  sv.emit("s-1", ended("completed"));
+  await settle();
+  expect(sv.matter()).toMatchObject({
+    waiting: { kind: "review" },
+    works: [{ status: "closed", note: "写好了" }],
+  });
+  expect(sv.events).toEqual([]);
+
+  const { session } = sv.matter().works[0]!;
+  await sv.matters.create({
+    ...sv.matter(),
+    id: "m-other",
+    works: [{ ...sv.matter().works[0]!, status: "running", session: session! }],
+  });
+  sv.emit("s-1", { type: "started" });
+  await settle();
+  expect(sv.matter(id).works[0]!.status).toBe("closed");
+});
+
 test("会话在等授权时请用户去看，处理完自己接着走", async () => {
   const sv = await setup();
   await sv.begin();
@@ -196,6 +256,27 @@ test("会话在等授权时请用户去看，处理完自己接着走", async ()
   await settle();
   expect(sv.matter().waiting).toBeUndefined();
   expect(sv.matter().works[0]!.status).toBe("running");
+});
+
+test("两个会话同时等授权：处理完一个接着请他看另一个", async () => {
+  const sv = await setup();
+  await sv.begin(two());
+  const [first, second] = sv.matter().works.map(({ id }) => id);
+  sv.setActivity("s-1", "waiting");
+  sv.setActivity("s-2", "waiting");
+  await settle();
+  expect(sv.matter().waiting).toMatchObject({ workId: first });
+  await sv.actions.markSeen(sv.matter().id);
+  sv.setActivity("s-1", "running");
+  await settle();
+  expect(sv.matter()).toMatchObject({
+    waiting: { kind: "session", workId: second },
+    isUnseen: true,
+  });
+  sv.setActivity("s-2", "running");
+  await settle();
+  expect(sv.matter().waiting).toBeUndefined();
+  expect(sv.matter().isUnseen).toBeUndefined();
 });
 
 test("会话没打开成的，说一句就重新开始，话补进交代", async () => {
@@ -235,6 +316,7 @@ test("分出的会话带上原会话停下后的变化，原会话不动", async
         project: "web",
         how: "fork",
         sessionId: "old",
+        reason: "它做过",
       },
     ],
   });
@@ -254,14 +336,18 @@ test("接着用的会话收起来了的先取回来", async () => {
         project: "web",
         how: "continue",
         sessionId: "old",
+        reason: "它做过",
       },
     ],
   });
   expect(sv.opened[0]!.resumeSessionId).toBe("old");
   expect(sv.unarchived).toEqual(["old"]);
-  expect(sv.runner.isDispatched({ workspacePath: web, sessionId: "old" })).toBe(
-    true,
-  );
+  expect(
+    sv.runner.isDispatched({
+      workspacePath: web,
+      sessionId: "old",
+    }),
+  ).toBe(true);
 });
 
 test("应用关过：发过交代的叫 Supervisor 看，没发出去的重新开始", async () => {

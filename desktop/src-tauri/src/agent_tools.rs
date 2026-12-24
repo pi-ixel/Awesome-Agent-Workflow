@@ -151,7 +151,7 @@ async fn serve(mut stream: TcpStream, inner: &Inner, app: &AppHandle) -> Result<
     };
     let request = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let response = match set {
-        None => Some(rpc_error(Value::Null, -32001, "UNAUTHORIZED")),
+        None => unauthorized(&request),
         Some(set) => match respond(&request, &set) {
             Step::Reply(reply) => reply,
             Step::Call {
@@ -213,6 +213,16 @@ async fn call(
             tool_result(id, "等得太久，这次没有结果", true)
         }
     }
+}
+
+/// 令牌失效。带上请求的编号，Agent 才读得出原因；编号写空它只会报解析失败。
+fn unauthorized(request: &Value) -> Option<Value> {
+    let id = request.get("id")?.clone();
+    Some(rpc_error(
+        id,
+        -32001,
+        "工具连接已经失效，请让用户重新打开这段对话再试",
+    ))
 }
 
 enum Step {
@@ -311,6 +321,14 @@ mod tests {
         assert_eq!(result["result"]["serverInfo"]["name"], "aaw-test");
         let listed = reply(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
         assert_eq!(listed["result"]["tools"][0]["name"], "task_create");
+    }
+
+    #[test]
+    fn an_expired_token_answers_with_the_request_id() {
+        let error = unauthorized(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call"})).unwrap();
+        assert_eq!(error["id"], 3);
+        assert_eq!(error["error"]["code"], -32001);
+        assert!(unauthorized(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
     }
 
     #[test]

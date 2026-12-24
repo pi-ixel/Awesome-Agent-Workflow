@@ -44,7 +44,16 @@ export function ApprovalModal({ item }: { readonly item: PendingPermission }) {
 }
 
 /** 不限于当前会话：内嵌对话直接交给所属会话处理。 */
-export function ApprovalDialog({ item, actions }: { readonly item: PendingPermission; readonly actions: ApprovalActions }) {
+export function ApprovalDialog({
+  item,
+  actions,
+  onDismiss,
+}: {
+  readonly item: PendingPermission;
+  readonly actions: ApprovalActions;
+  /** 在会话外面打开时，关掉只是先不处理；不给时关掉就是不同意。 */
+  readonly onDismiss?: () => void;
+}) {
   const { decidePermission, cancelPermission } = actions;
 
   // 工具预览（M5）：edit/write 类渲染 diff 或新内容预览，execute 类渲染
@@ -76,7 +85,8 @@ export function ApprovalDialog({ item, actions }: { readonly item: PendingPermis
       label="权限审批"
       dismissOnBackdrop={false}
       onDismiss={() => {
-        if (item.dismissOptionId && !item.stale)
+        if (onDismiss) onDismiss();
+        else if (item.dismissOptionId && !item.stale)
           decidePermission(item.id, item.dismissOptionId);
         else cancelPermission(item.id);
       }}

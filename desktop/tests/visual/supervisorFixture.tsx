@@ -52,6 +52,9 @@ import { TaskEditor } from "../../src/plugins/scheduledTasks/ui/TaskEditor.tsx";
 import { SupervisorSidebar } from "../../src/plugins/supervisor/ui/SupervisorSidebar.tsx";
 import { SupervisorWorkspace } from "../../src/plugins/supervisor/ui/SupervisorWorkspace.tsx";
 import { SupervisorUiContext } from "../../src/plugins/supervisor/ui/supervisorHooks.ts";
+import { createApprovalStore } from "../../src/plugins/project/interactions/approvalStore.ts";
+import { describeRequest } from "../../src/plugins/project/interactions/sessionRequest.ts";
+import { createSessionRequestDialog } from "../../src/plugins/project/interactions/ui/SessionRequestDialog.tsx";
 import { createTestProjectPreferences } from "../helpers/projectPreferences.tsx";
 import { fakeProject } from "../plugins/supervisor/harness.ts";
 import "../../src/shared/styles/index.css";
@@ -245,6 +248,90 @@ const matters: readonly Matter[] = params.has("empty")
           },
         },
       ),
+      matter("m-heard", "把 SDK 推到内部仓库", {
+        approved,
+        criteria: [criterion("c1", "内部仓库的 master 收到这次提交")],
+        waiting: {
+          kind: "question",
+          text: "推送被拒绝，要你在内部仓库上开通写权限。开通后我让会话重新推送。",
+          reply: "权限我去开通，开通后重新推",
+          said: "权限我去开通，开通后重新推",
+          isHeard: true,
+          at,
+        },
+      }),
+      matter("m-long", "优惠券上线：下单、退款、订单页和对账", {
+        goal: "商城下单可用券，订单页、退款和财务日报对同一笔订单的金额一致。",
+        approved,
+        criteria: [
+          ...[
+            "用券门槛：按商品原价判断，会员价低于门槛也能用",
+            "抵扣顺序：先扣会员优惠再抵券，实抵不超过会员价，不抵运费",
+            "免运费：券后商品实付满 99 元免，不满收 10 元",
+            "下单返回：用券时是 coupon: { name, discount }，没用券是 null",
+            "订单页：会员优惠下面显示券名和负的实抵金额，没抵扣不显示",
+            "部分退款：按商品实付分摊，不退运费、不返券",
+            "三个项目的测试都通过",
+          ].map((text, index) => ({
+            id: `c${index + 1}`,
+            text,
+            state: "met" as const,
+            note: "两个边界都验证过",
+            evidence: {
+              kind: "command" as const,
+              quote: "20 passed",
+              from: "npm test（订单服务）",
+              at,
+            },
+            checkedAt: at,
+          })),
+          {
+            id: "c8",
+            text: "日报：新增优惠券总额，原价减优惠减券加运费等于实付，不平时报错",
+            state: "unmet",
+            note: "差 1 分时没有报错",
+            checkedAt: at,
+          },
+          criterion(
+            "c9",
+            "整单取消：没发货的才能取消，全额退，运费也退；已经退过的钱不能再退一次",
+          ),
+        ],
+        decisions: [
+          {
+            id: "d1",
+            text: "退款零头算在第一件上",
+            basis:
+              "对了，退款的零头别留到最后那件了，算在第一件上，这样客服好解释。",
+            at,
+          },
+        ],
+        sources: [
+          {
+            session: session("h-coupon", "优惠券怎么算", api),
+            said: "一单一券，先会员再扣券",
+          },
+        ],
+        works: [
+          work("w1", "下单用券与运费", {
+            project: api,
+            how: "continue",
+            from: session("s-coupon", "优惠券怎么算", api),
+            session: session("s-coupon", "优惠券怎么算", api),
+            reason: "用券规则是它定的",
+            status: "closed",
+            note: "下单 8 项测试通过，单券和包邮的边界都复核过，保留了现有的下单改动",
+          }),
+          work("w2", "日报汇总优惠券", {
+            project: docsPath,
+            session: session("s-daily", "日报汇总优惠券", docsPath),
+            status: "running",
+            note: "在补差 1 分时的报错",
+          }),
+          work("w3", "整单取消", { project: api, status: "queued" }),
+          work("w4", "核对接口文档", { project: api, after: ["w3"] }),
+        ],
+      }),
       matter("m-ask", "加铂金会员折扣", {
         approved,
         criteria: [criterion("c1", "铂金会员按折扣下单")],
@@ -291,7 +378,7 @@ const matters: readonly Matter[] = params.has("empty")
         ],
         waiting: {
           kind: "session",
-          text: "会话在等你允许运行 npm install",
+          text: "「升级依赖」的会话在等你授权或回答",
           workId: "w1",
           at,
         },
@@ -472,6 +559,26 @@ await store.put(
 );
 
 const fake = fakeProject();
+/** 「升级依赖」的会话停在一次授权上。 */
+const approvals = createApprovalStore();
+const decided: string[] = [];
+const filled: string[] = [];
+void approvals
+  .getState()
+  .offerPermission({
+    sessionId: "s-wait",
+    toolCall: {
+      toolCallId: "t-install",
+      kind: "execute",
+      title: "npm install",
+      rawInput: { command: "npm install --save-dev vitest" },
+    },
+    options: [
+      { optionId: "yes", name: "Allow", kind: "allow_once" },
+      { optionId: "no", name: "Reject", kind: "reject_once" },
+    ],
+  })
+  .then((outcome) => decided.push(JSON.stringify(outcome)));
 const opened: string[] = [];
 const saved: string[] = [];
 const workspace = createStore(() => ({
@@ -506,8 +613,20 @@ const project = {
   conversation: {
     ...fake.service.conversation,
     foreground: foreground.snapshot,
+    readRequest: ({ sessionId }: { readonly sessionId: string | null }) => {
+      const [item] = approvals.getState().pending;
+      return sessionId === "s-wait" && item ? describeRequest(item) : undefined;
+    },
+    RequestDialog: createSessionRequestDialog(() => approvals),
   },
-  drafts: { composer: { prefill: () => true } },
+  drafts: {
+    composer: {
+      prefill: (text: string) => {
+        filled.push(text);
+        return true;
+      },
+    },
+  },
 } as unknown as ProjectService;
 /** 真实的主会话视图：和项目会话页同一个组件，只是开在 Supervisor 自己的目录里。 */
 const conversationBinding = {
@@ -1013,10 +1132,18 @@ declare global {
       opened: string[];
       saved: string[];
       sent: typeof fake.sent;
+      decided: string[];
+      filled: string[];
     };
   }
 }
-window.supervisorFixture = { opened, saved, sent: fake.sent };
+window.supervisorFixture = {
+  opened,
+  saved,
+  sent: fake.sent,
+  decided,
+  filled,
+};
 
 const agents = {
   selectedId: "chrys",

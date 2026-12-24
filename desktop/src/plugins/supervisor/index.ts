@@ -35,6 +35,7 @@ import { resolveProject, type KnownProject } from "./agent/projects.ts";
 import { createScheduleTools, isScheduleTool } from "./agent/scheduleTools.ts";
 import { createSessionTools, scopeOf } from "./agent/sessionTools.ts";
 import { createToolset, type ToolRunner } from "./agent/toolset.ts";
+import { countNotices } from "./ui/notice.ts";
 import { createChat } from "./chat/chat.ts";
 import { createMemoryDocs } from "./storage/docs.ts";
 import {
@@ -51,7 +52,6 @@ import { legacyKey, migrateLegacy } from "./matters/migrate.ts";
 import {
   hasMovingWork,
   isOpen,
-  needsYou,
   sameSession,
   statusText,
   type Matter,
@@ -603,6 +603,7 @@ export function apply(ctx: Context) {
         ...(handover ? [`前面说过的：\n${handover}`] : []),
       ].join("\n\n");
     },
+    rulesVersion: (threadId) => promptOf(threadId).version,
     news: (threadId, since) => {
       const matter = matters.get(threadId);
       if (matter)
@@ -622,6 +623,8 @@ export function apply(ctx: Context) {
     scopeOf: ({ agentId, sessionId }, workspacePath) =>
       scopeOf({ agentId, workspacePath, sessionId }),
     isShown: (threadId) => chat.store.getState().shown?.threadId === threadId,
+    isWatched: (threadId) =>
+      document.hasFocus() && chat.store.getState().shown?.threadId === threadId,
     onTurnStarted: (turn) => {
       runs.started(turn);
       // 第一次用时定下用哪个 Agent，之后不跟着应用切换。
@@ -811,10 +814,13 @@ export function apply(ctx: Context) {
       })
     : undefined;
   if (toolset) {
-    ctx.effect(
-      () => sessions.registerSessionTools(toolset.provider),
-      "supervisor:tools",
-    );
+    ctx.effect(() => {
+      const unregister = sessions.registerSessionTools(toolset.provider);
+      return () => {
+        unregister();
+        toolset.release();
+      };
+    }, "supervisor:tools");
     ctx.effect(() => {
       const listening = toolset.listen();
       return () => {
@@ -861,7 +867,6 @@ export function apply(ctx: Context) {
       {
         visible: request.text,
         folded: request.note,
-        foldLabel: "定时任务的说明",
         trigger: { kind: "schedule", text: request.title, id: request.runId },
       },
       scheduleTimeoutMs,
@@ -1185,7 +1190,6 @@ export function apply(ctx: Context) {
       await threads.say(threadId, {
         visible: text,
         folded: "用户刚处理了你的申请，按这个决定接着做。",
-        foldLabel: "说明",
         trigger: { kind: "user", text },
       });
     },
@@ -1212,11 +1216,7 @@ export function apply(ctx: Context) {
         WorkArea: wrap(SupervisorWorkspace),
         unread: {
           getCount: () =>
-            items().filter(
-              (matter) =>
-                needsYou(matter) ||
-                threads.store.getState().asking.includes(matter.id),
-            ).length +
+            countNotices(threads.store.getState(), items()) +
             ledger.store
               .getState()
               .permissions.filter(({ status }) => status === "pending").length +
@@ -1230,7 +1230,11 @@ export function apply(ctx: Context) {
                 if (next.permissions !== previous.permissions) listener();
               }),
               threads.store.subscribe((next, previous) => {
-                if (next.asking !== previous.asking) listener();
+                if (
+                  next.asking !== previous.asking ||
+                  next.threads !== previous.threads
+                )
+                  listener();
               }),
               scheduledTasks.store.subscribe((next, previous) => {
                 if (next.runs !== previous.runs) listener();

@@ -16,7 +16,13 @@ import {
 } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
 import { describeMatter } from "../matters/describe.ts";
-import { hasMovingWork, isOpen, type Matter } from "../matters/model.ts";
+import {
+  hasMovingWork,
+  holdsWorkspace,
+  isOpen,
+  sameProject,
+  type Matter,
+} from "../matters/model.ts";
 import type { MatterStore } from "../matters/store.ts";
 import type { SupervisorSettings } from "../settings/settings.ts";
 import type { EndedTurn, Threads } from "../threads/threads.ts";
@@ -38,6 +44,12 @@ export interface Judgment {
 const eventText = (matter: Matter, event: WorkEvent): string => {
   const work = matter.works.find(({ id }) => id === event.workId);
   const title = `「${work?.title ?? event.workId}」（${event.workId}）`;
+  const beside = matter.works.filter(
+    (other) =>
+      other.id !== event.workId &&
+      holdsWorkspace(other) &&
+      sameProject(other.project, work?.project ?? null),
+  );
   return [
     event.kind === "failed"
       ? `${title}出错了：${work?.note || "没有说明原因"}`
@@ -46,7 +58,17 @@ const eventText = (matter: Matter, event: WorkEvent): string => {
         : `${title}停下了。`,
     ...(event.userSaid.length
       ? [
-          `用户这期间在这个会话里说了：\n${event.userSaid.map((said) => `> ${said.replace(/\n/g, "\n> ")}`).join("\n")}\n先分清是改了要求、只是问一句，还是在指点做法。`,
+          `用户这期间在这个会话里说了：\n${event.userSaid.map((said) => `> ${said.replace(/\n/g, "\n> ")}`).join("\n")}\n先分清是改了要求、只是问一句，还是在指点做法。改了要求的，别的会话做的和已经记成做到的标准也要跟着核对。`,
+        ]
+      : []),
+    ...(event.isReviewWithdrawn
+      ? [
+          "这件事本来在等用户验收，他又在会话里说了话，验收先撤下了。弄清之后重新请他验收，或接着做。",
+        ]
+      : []),
+    ...(beside.length
+      ? [
+          `同一个项目里「${beside.map(({ title }) => title).join("」「")}」也在改，看有没有互相覆盖。`,
         ]
       : []),
     ...(event.dropped
@@ -73,6 +95,11 @@ export function wakeNote(
           "应用关过，你上次可能没看完。没有返回结果的那一步不算做过，现在工具可以正常用了：该核对的重新核对、该说的重新说，不用跟用户解释重启的事。",
         ]),
     ...events.map((event) => eventText(matter, event)),
+    ...(matter.waiting?.kind === "question" || matter.waiting?.kind === "review"
+      ? [
+          "你之前问用户的还挂在「等你」里。已经不用他定了的，用 matter_update 的 isSettled 撤下；情况变了的，用 matter_ask 重新问。",
+        ]
+      : []),
     `现在的记录：\n${describeMatter(matter)}`,
     [
       `放手程度（${label}）：${stanceLabel(stance)}。${stanceRules[stance]}`,
@@ -162,6 +189,9 @@ export function createWaker(deps: {
               ...((event.dropped ?? same?.dropped)
                 ? { dropped: event.dropped ?? same?.dropped }
                 : {}),
+              ...((event.isReviewWithdrawn ?? same?.isReviewWithdrawn)
+                ? { isReviewWithdrawn: true as const }
+                : {}),
             },
           ]
         : []),
@@ -233,7 +263,6 @@ export function createWaker(deps: {
         {
           visible: wakeLine(matter, current),
           folded: wakeNote(matter, current, deps.judgmentOf(matter)),
-          foldLabel: "会话的情况和这件事的记录",
           trigger: {
             kind: "work",
             text: wakeLine(matter, current),
@@ -263,7 +292,9 @@ export function createWaker(deps: {
       return;
     }
     if (isMoving) return;
-    if (turn.outcome !== "failed" && (await actions.askAgain(matter.id)))
+    // 他在这一轮里说过话，已经知道情况；后台来看的才算有新情况。
+    const said = turn.trigger.kind === "user" ? turn.trigger.text : "";
+    if (turn.outcome !== "failed" && (await actions.askAgain(matter.id, said)))
       return;
     const reason =
       turn.outcome === "completed"
@@ -273,6 +304,7 @@ export function createWaker(deps: {
           : `没能看完：${turn.error || "Agent 出错"}`;
     await actions.wait(matter.id, {
       kind: turn.outcome === "failed" ? "failed" : "question",
+      ...(said && turn.outcome !== "failed" ? { isHeard: true as const } : {}),
       text: reason.length > 400 ? `${reason.slice(0, 400)}…` : reason,
     });
     const latest = matters.get(matter.id);

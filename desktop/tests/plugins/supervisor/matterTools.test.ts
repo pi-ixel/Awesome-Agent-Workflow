@@ -150,8 +150,34 @@ test("接着用、分出旧会话只能用在它自己的项目里", async () =>
     sv.plan(work({ project: "api", how: "continue" })),
   ).rejects.toThrow("不能用来做");
   sv.forkSupport.agent = true;
-  const matter = await sv.plan(work({ project: "web", how: "fork" }));
+  await expect(sv.plan(work({ project: "web", how: "fork" }))).rejects.toThrow(
+    "在 reason 写清为什么用它",
+  );
+  const matter = await sv.plan(
+    work({ project: "web", how: "fork", reason: "规则是它定的" }),
+  );
   expect(matter.works[0]!.from?.sessionId).toBe("old");
+});
+
+test("会在用户自己的会话里说话的，提醒它告诉用户", async () => {
+  const sv = await setup({ sessions: [oldSession("old")] });
+  const told = await sv.tool("matter_open", {
+    title: "满减",
+    goal: "满 300 减 50",
+    criteria: ["折后满 300 减 50"],
+    request: "做个满减",
+    works: [
+      {
+        title: "写",
+        task: "写",
+        project: "web",
+        how: "continue",
+        sessionId: "old",
+        reason: "规则是它定的",
+      },
+    ],
+  });
+  expect(told).toContain("会接着用用户的会话「旧会话 old」");
 });
 
 // ---- 改要求 ----
@@ -577,16 +603,34 @@ test("账本里记下用户怎么回的：发出建议的那句算照建议，�
   expect(replied.handled).toEqual([["r1", "replied", "可以叠加，但最多两张"]]);
 });
 
+test("问过用户的不用他定了，能自己撤下；等开始、等授权的撤不了", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  await sv.actions.wait(id, { kind: "question", text: "先放行修改" });
+  expect(await sv.tool("matter_update", { id, isSettled: true }, id)).toContain(
+    "已经撤下",
+  );
+  expect(sv.matter().waiting).toBeUndefined();
+  expect(sv.matter().isUnseen).toBeUndefined();
+  await sv.actions.wait(id, { kind: "session", text: "在等你授权" });
+  expect(await sv.tool("matter_update", { id, isSettled: true }, id)).toBe(
+    "没有要改的。",
+  );
+  expect(sv.matter().waiting?.kind).toBe("session");
+});
+
 test("他先反问：问题接着挂着，定下来之前说的都记在这一条里", async () => {
   const sv = await askedAbout("为什么不能？");
   const { id } = sv.matter();
-  // 解释完了，没有照着办什么：还是等原来那个问题。
-  expect(await sv.actions.askAgain(id)).toBe(true);
+  // 解释完了，没有照着办什么：还是等原来那个问题；他知道这件事了，不再亮提示。
+  expect(await sv.actions.askAgain(id, "为什么不能？")).toBe(true);
   expect(sv.matter().waiting).toMatchObject({
     text: "券能不能叠加？",
     reply: "不能叠加。",
     recordId: "r1",
+    said: "为什么不能？",
   });
+  expect(sv.matter().isUnseen).toBeUndefined();
   sv.say("那最多叠两张", id);
   await sv.actions.answered(id, "那最多叠两张");
   await sv.tool(
@@ -595,7 +639,7 @@ test("他先反问：问题接着挂着，定下来之前说的都记在这一�
     id,
   );
   // 记下了他定的，就不再问；之后说的是别的事。
-  expect(await sv.actions.askAgain(id)).toBe(false);
+  expect(await sv.actions.askAgain(id, "")).toBe(false);
   await sv.actions.answered(id, "顺便改下 README");
   expect(sv.handled).toEqual([
     ["r1", "replied", "为什么不能？"],
@@ -645,6 +689,7 @@ test("接着用用户的会话要他同意，自己派出去的不用", async ()
           project: "web",
           how: "continue",
           sessionId,
+          reason: "它做过",
         },
       ],
       ...extra,

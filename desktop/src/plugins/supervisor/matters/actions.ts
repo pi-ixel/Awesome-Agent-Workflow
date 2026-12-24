@@ -183,7 +183,6 @@ export function createMatterActions(deps: {
               waiting.kind === "question" || waiting.kind === "review"
                 ? undefined
                 : matter.asked,
-            isUnseen: true,
           }
         : null,
     );
@@ -197,13 +196,45 @@ export function createMatterActions(deps: {
       { isQuiet: true },
     );
 
-  /** 他反问了一句、或说了别的，问题还没定下来：接着等他，不用新的话顶掉。 */
-  async function askAgain(id: string): Promise<boolean> {
+  /** 问过他的不用他定了：处理完了，或情况变了。要不要开始、会话在等授权的不归这里管。 */
+  async function unask(id: string): Promise<boolean> {
+    let isAsked = false;
+    await matters.change(id, (matter) => {
+      const { waiting } = matter;
+      isAsked =
+        waiting !== undefined &&
+        waiting.kind !== "start" &&
+        waiting.kind !== "session" &&
+        waiting.kind !== "stopped";
+      return isAsked
+        ? {
+            ...traced(matter, {
+              at: matters.now(),
+              by: "supervisor",
+              text: "问你的那件事不用等了",
+            }),
+            waiting: undefined,
+            asked: undefined,
+          }
+        : null;
+    });
+    return isAsked;
+  }
+
+  /** 他回了话，事情还没定下来（反问、“我去办”）：接着等他，带上他说的，不再催。 */
+  async function askAgain(id: string, said: string): Promise<boolean> {
     let isAsked = false;
     await matters.note(id, (matter) => {
       if (!matter.asked || matter.waiting || !isOpen(matter)) return null;
       isAsked = true;
-      return { ...matter, waiting: matter.asked, asked: undefined };
+      return {
+        ...matter,
+        waiting: {
+          ...matter.asked,
+          ...(said ? { said, isHeard: true as const } : {}),
+        },
+        asked: undefined,
+      };
     });
     return isAsked;
   }
@@ -277,7 +308,7 @@ export function createMatterActions(deps: {
         status: "closed" as const,
         outbox: undefined,
       })),
-      ...(by === "supervisor" ? { isUnseen: true as const } : {}),
+      isUnseen: by === "supervisor" ? true : undefined,
       ...(recordId ? { endRecordId: recordId } : {}),
     }));
     if (saved) deps.onEnded?.(saved);
@@ -314,6 +345,7 @@ export function createMatterActions(deps: {
     undo,
     wait,
     decided,
+    unask,
     askAgain,
     answered,
     finish,

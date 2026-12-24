@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useSyncExternalStore,
   type ComponentType,
 } from "react";
 import { useStore } from "zustand";
@@ -16,6 +17,7 @@ import type { AgentsService } from "../../agents/service.ts";
 import type {
   ProjectConversationViewProps,
   ProjectService,
+  SessionRequest,
 } from "../../project/service.ts";
 import type {
   ScheduledTasksService,
@@ -185,6 +187,34 @@ export function useIsThinking(threadId: string): boolean {
 export function useAsking(): readonly string[] {
   const { threads } = useSupervisor();
   return useStore(threads.store, ({ asking }) => asking);
+}
+
+const watchFocus = (listener: () => void) => {
+  window.addEventListener("focus", listener);
+  window.addEventListener("blur", listener);
+  return () => {
+    window.removeEventListener("focus", listener);
+    window.removeEventListener("blur", listener);
+  };
+};
+/** 应用在前台。 */
+export const useIsFocused = () =>
+  useSyncExternalStore(watchFocus, () => document.hasFocus());
+
+/** 执行会话停下来等用户的那件事，处理完就没有。 */
+export function useRequest(
+  session: WorkSession | undefined,
+): SessionRequest | undefined {
+  const { project } = useSupervisor();
+  // 只用来在有变化时重新读。
+  useStore(project.sessions.activity, ({ entries }) =>
+    session
+      ? Object.values(entries).find(
+          ({ sessionId }) => sessionId === session.sessionId,
+        )?.pending
+      : undefined,
+  );
+  return session && project.conversation.readRequest?.(session);
 }
 
 /** 会话还在做时，它最近说的一句，跟着更新。 */

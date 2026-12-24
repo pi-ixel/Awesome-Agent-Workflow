@@ -29,7 +29,6 @@ export const mainThread = "main";
 /** 用户第一句话附上的工作说明：这句话仍是用户说的。 */
 const rulesSource = "supervisorRules";
 const foldLabel = "Supervisor 工作说明";
-const newsLabel = "这期间的变化";
 
 export type SegmentReason =
   | ""
@@ -76,6 +75,10 @@ export interface Thread {
   readonly seed?: ThreadSeed;
   /** 到什么时候为止的变化它已经知道：之后的随用户下一句话告诉它。 */
   readonly toldAt?: number;
+  /** 有回复用户还没看。 */
+  readonly isUnread?: true;
+  /** 当前这段看过的工作说明是哪一版；应用升级、用户改了准则后要重新说一遍。 */
+  readonly rules?: string;
   readonly updatedAt: number;
 }
 
@@ -157,11 +160,15 @@ export function createThreads(deps: {
     handover: string,
     hasRecord: boolean,
   ) => string;
+  /** 工作说明现在是哪一版。 */
+  readonly rulesVersion?: (threadId: string) => string;
   /** 这个对话该知道的变化，从 since 起；没有时为空。since 为空是还没说过话。 */
   readonly news: (threadId: string, since: number | undefined) => string;
   readonly scopeOf: (segment: Segment, home: string) => string;
-  /** 用户正看着这个对话。 */
+  /** 界面上开着这个对话。 */
   readonly isShown?: (threadId: string) => boolean;
+  /** 用户正看着这个对话：开着，应用也在前台。 */
+  readonly isWatched?: (threadId: string) => boolean;
   /** 放着多久没用就关掉。 */
   readonly restMs?: number;
   readonly onTurnStarted?: (turn: ThreadTurn) => void;
@@ -271,7 +278,7 @@ export function createThreads(deps: {
           running: [...without(running, threadId), threadId],
         }));
         condensed.delete(sessionId);
-        markTalked(threadId, sessionId);
+        markStarted(threadId, sessionId);
         deps.onTurnStarted?.({ threadId, target, trigger, startedAt });
         return;
       }
@@ -293,7 +300,7 @@ export function createThreads(deps: {
         error: event.error ?? "",
         reply: lastReplyOf(live(target)?.items ?? []),
       };
-      markTold(ended);
+      markEnded(ended);
       rest(threadId);
       setTimeout(() => void checkContext(threadId, sessionId), usageDelayMs);
       for (const resolve of [...(waiters.get(sessionId) ?? [])]) resolve(ended);
@@ -310,22 +317,53 @@ export function createThreads(deps: {
     });
   }
 
-  /** 事项自己的对话里，变化多半是它这一轮做的；主对话在回复时，别处可能也在变。 */
-  function markTold({ threadId, startedAt, endedAt }: EndedTurn) {
+  /**
+   * 记下它知道到哪了、用户看到哪了。
+   * 事项自己的对话里，变化多半是它这一轮做的；主对话在回复时，别处可能也在变。
+   * 后台来核对的那几轮不算新回复：要用户处理的由事项自己提醒。
+   */
+  function markEnded({
+    threadId,
+    startedAt,
+    endedAt,
+    trigger,
+    reply,
+    outcome,
+  }: EndedTurn) {
     const thread = get(threadId);
     if (!thread) return;
     const toldAt = threadId === mainThread ? startedAt : endedAt;
-    void save({ ...thread, toldAt }).catch(() => {});
-  }
-
-  function markTalked(threadId: string, sessionId: string) {
-    const thread = get(threadId);
-    if (!thread) return;
-    if (thread.segments.find((s) => s.sessionId === sessionId)?.hasTalked)
-      return;
+    const isNew =
+      (reply !== "" || outcome === "failed") &&
+      (threadId === mainThread || trigger.kind === "user") &&
+      !deps.isWatched?.(threadId);
     void save({
       ...thread,
-      updatedAt: now(),
+      toldAt,
+      ...(isNew ? { isUnread: true as const } : {}),
+    }).catch(() => {});
+  }
+
+  /** 用户看到了。 */
+  function markRead(threadId: string) {
+    const thread = get(threadId);
+    if (!thread?.isUnread) return;
+    void save({ ...thread, isUnread: undefined }).catch(() => {});
+  }
+
+  /** 说过话了，工作说明也跟着这句话送到了。 */
+  function markStarted(threadId: string, sessionId: string) {
+    const thread = get(threadId);
+    if (!thread) return;
+    const rules = deps.rulesVersion?.(threadId);
+    const hasTalked = thread.segments.find(
+      (segment) => segment.sessionId === sessionId,
+    )?.hasTalked;
+    if (hasTalked && thread.rules === rules) return;
+    void save({
+      ...thread,
+      ...(rules === undefined ? {} : { rules }),
+      updatedAt: hasTalked ? thread.updatedAt : now(),
       segments: thread.segments.map((segment) =>
         segment.sessionId === sessionId
           ? { ...segment, hasTalked: true as const }
@@ -538,6 +576,10 @@ export function createThreads(deps: {
 
   const isFresh = (target: SessionTarget) =>
     !(live(target)?.items ?? []).some((item) => item.kind === "user");
+  /** 压缩掉了，或后来换了一版：下一句话重新带上工作说明。 */
+  const needsRules = (threadId: string, sessionId: string) =>
+    condensed.has(sessionId) ||
+    get(threadId)?.rules !== deps.rulesVersion?.(threadId);
 
   /** 还没说过话的一段，先备好要带上的内容：第一句话发出时来不及现读。 */
   async function prepare(threadId: string, target: ThreadTarget) {
@@ -564,14 +606,15 @@ export function createThreads(deps: {
     if (!isHome(target.workspacePath) || !target.sessionId) return undefined;
     const threadId = threadOf(target.sessionId);
     if (!threadId) return undefined;
-    const isWhole = isFirst || condensed.has(target.sessionId);
+    const isWhole = isFirst || needsRules(threadId, target.sessionId);
     const folded = isWhole
       ? preambleOf(threadId, target.sessionId)
       : newsOf(threadId);
     return folded
       ? {
           source: rulesSource,
-          foldLabel: isWhole ? foldLabel : newsLabel,
+          // 变化是说给它听的，用户在简报和事项里看，不摆在自己说的话下面。
+          foldLabel: isWhole ? foldLabel : "",
           folded,
         }
       : undefined;
@@ -634,7 +677,8 @@ export function createThreads(deps: {
     message: {
       readonly visible: string;
       readonly folded: string;
-      readonly foldLabel: string;
+      /** 收起部分的标题；只是说给它听的不写，界面上不显示。 */
+      readonly foldLabel?: string;
       readonly trigger: TurnTrigger;
     },
   ): Promise<ThreadTarget> {
@@ -645,9 +689,9 @@ export function createThreads(deps: {
     const { text, display } = pluginMessage({
       source: supervisorSource,
       visible: message.visible,
-      foldLabel: message.foldLabel,
+      foldLabel: message.foldLabel ?? "",
       folded:
-        isFresh(target) || condensed.has(target.sessionId)
+        isFresh(target) || needsRules(threadId, target.sessionId)
           ? `${message.folded}\n\n${preambleOf(threadId, target.sessionId, message.trigger.kind === "work")}`
           : message.folded,
       isNotice: message.trigger.kind !== "user",
@@ -783,6 +827,7 @@ export function createThreads(deps: {
     threadOfDirectory,
     transcript,
     userMessages,
+    markRead,
     currentTurn: (sessionId: string) => turns.get(sessionId),
     /** 当前一段的会话；还没建立时为空。 */
     targetOf(threadId: string): ThreadTarget | undefined {

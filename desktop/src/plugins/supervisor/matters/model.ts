@@ -168,6 +168,10 @@ export interface Waiting {
   /** 这次交给用户在账本里的记录，处理后标上结果。 */
   readonly recordId?: string;
   readonly workId?: string;
+  /** 用户刚就这件事说过话：他知道了，不再催。 */
+  readonly isHeard?: true;
+  /** 他回了什么，如“我去办，好了告诉你”；事情还没定，留着给他看。 */
+  readonly said?: string;
   readonly at: number;
 }
 
@@ -334,6 +338,20 @@ export const isProven = (criterion: Criterion) =>
   criterion.evidence !== undefined &&
   criterion.evidence.kind !== "reply";
 
+const leadChars = 18;
+/** 「免运费：券后满 99 元免」拆成短句和细节；冒号前太长的不算短句。 */
+export function splitLead(text: string): {
+  readonly lead: string;
+  readonly rest: string;
+} {
+  const at = text.search(/[：:]/);
+  const lead = text.slice(0, at).trim();
+  const rest = text.slice(at + 1).trim();
+  return at > 0 && rest && [...lead].length <= leadChars
+    ? { lead, rest }
+    : { lead: text, rest: "" };
+}
+
 export const sameProject = (a: string | null, b: string | null) =>
   a !== null && b !== null && pathKey(a) === pathKey(b);
 
@@ -367,9 +385,18 @@ export const isReady = (matter: Matter, work: Work) =>
 export const holdsWorkspace = (work: Work) =>
   !work.isReadOnly && (work.status === "running" || work.status === "waiting");
 
-/** 要用户动手的。自己停下的不催。 */
-export const needsYou = (matter: Matter) =>
-  matter.waiting !== undefined && matter.waiting.kind !== "stopped";
+/** 要提醒用户的：自己停下的、已经回过话的不催。 */
+export const isPressing = (waiting: Waiting | undefined) =>
+  waiting !== undefined && waiting.kind !== "stopped" && !waiting.isHeard;
+
+/**
+ * 换了等的事就是有新情况，不用等了提醒也跟着撤；已结束的由结束时自己定。
+ * 提示点只跟着这个亮和灭：用户点开看过就灭，有新情况再亮。
+ */
+export const withNotice = (before: Matter, after: Matter): Matter =>
+  after.outcome || before.waiting?.at === after.waiting?.at
+    ? after
+    : { ...after, isUnseen: isPressing(after.waiting) ? true : undefined };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

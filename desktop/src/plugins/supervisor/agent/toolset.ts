@@ -1,5 +1,7 @@
 /**
- * 把工具交给 Supervisor 的对话：每段对话领自己的一份，调用时知道是哪段对话在用。
+ * 把工具交给 Supervisor 的对话：每个对话领自己的一份，调用时知道是哪个对话在用。
+ * 同一个对话关掉再打开、换一段接着聊，用的还是原来那份：有的 Agent 按目录保留工具连接，
+ * 重新打开时带的仍是旧令牌，换了令牌它就什么工具都调不了。
  * 每次调用都记账，也记进这一次的运行记录。
  */
 import type { McpServerHttp } from "../../../contracts/agent/session.ts";
@@ -33,8 +35,9 @@ export type ToolRunner = (
 
 interface Bound {
   readonly threadId: string;
-  readonly workspacePath: string;
-  readonly agentKey: string;
+  workspacePath: string;
+  agentKey: string;
+  /** 最近打开的那一段。 */
   sessionId: string | null;
 }
 
@@ -78,7 +81,9 @@ export function createToolset(deps: {
 }) {
   const { host, threads, recorder, runs } = deps;
   const now = deps.now ?? Date.now;
+  type Endpoint = Awaited<ReturnType<AgentToolsHost["bind"]>>;
   const tokens = new Map<string, Bound>();
+  const endpoints = new Map<string, Promise<Endpoint>>();
 
   function callerOf(threadId: string, target: ThreadTarget): Caller {
     const turn = threads.currentTurn(target.sessionId)?.trigger;
@@ -92,11 +97,7 @@ export function createToolset(deps: {
   }
 
   const tools = [...supervisorTools, ...deps.extras];
-  const serverOf = ({
-    name,
-    url,
-    token,
-  }: Awaited<ReturnType<AgentToolsHost["bind"]>>): McpServerHttp => ({
+  const serverOf = ({ name, url, token }: Endpoint): McpServerHttp => ({
     type: "http",
     name,
     url,
@@ -120,27 +121,37 @@ export function createToolset(deps: {
       mcp.http === false
     )
       return [];
-    const bound: Bound = {
-      threadId:
-        threads.threadOfDirectory(context.cwd) ??
-        (context.sessionId ? threads.threadOf(context.sessionId) : undefined) ??
-        mainThread,
-      workspacePath: context.workspacePath,
-      agentKey: context.agentKey,
-      sessionId: context.sessionId,
-    };
-    const endpoint = await host.bind({ ...toolServer, tools });
-    const { token } = endpoint;
-    tokens.set(token, bound);
-    context.onEstablished?.((sessionId) => {
-      bound.sessionId = sessionId;
-    });
-    context.onDispose?.(async () => {
-      tokens.delete(token);
-      await host.unbind(token);
+    const threadId =
+      threads.threadOfDirectory(context.cwd) ??
+      (context.sessionId ? threads.threadOf(context.sessionId) : undefined) ??
+      mainThread;
+    const endpoint = await endpointOf(threadId);
+    const { workspacePath, agentKey, sessionId } = context;
+    const bound: Bound = { threadId, workspacePath, agentKey, sessionId };
+    tokens.set(endpoint.token, bound);
+    context.onEstablished?.((established) => {
+      bound.sessionId = established;
     });
     return [serverOf(endpoint)];
   };
+
+  function endpointOf(threadId: string): Promise<Endpoint> {
+    const known = endpoints.get(threadId);
+    if (known) return known;
+    const created = host.bind({ ...toolServer, tools });
+    endpoints.set(threadId, created);
+    // 没领成的不留着，下次再领。
+    created.catch(() => endpoints.delete(threadId));
+    return created;
+  }
+
+  /** 插件停用时全部收回。 */
+  function release() {
+    for (const endpoint of endpoints.values())
+      void endpoint.then(({ token }) => host.unbind(token)).catch(() => {});
+    endpoints.clear();
+    tokens.clear();
+  }
   const provider: SessionToolProvider = Object.assign(provide, {
     isTrustedCall: (
       workspacePath: string,
@@ -243,5 +254,5 @@ export function createToolset(deps: {
     });
   }
 
-  return { provider, listen, observe, probeServer };
+  return { provider, listen, observe, probeServer, release };
 }

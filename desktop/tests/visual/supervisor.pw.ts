@@ -67,7 +67,17 @@ test("侧栏：主对话在最上面，事项按要不要用户处理分组", as
   await expect(groups.getByRole("region")).toHaveCount(4);
   await expect(
     groups.getByRole("region", { name: "等你" }).getByRole("listitem"),
-  ).toHaveCount(5);
+  ).toHaveCount(6);
+  // 只有没看过的亮着；点开就灭，事情仍在「等你」里。
+  const fresh = groups.getByText("加铂金会员折扣");
+  const weight = () =>
+    fresh.evaluate((element) => getComputedStyle(element).fontWeight);
+  expect(await weight()).toBe("600");
+  await fresh.click();
+  await expect.poll(weight).toBe("400");
+  await expect(
+    groups.getByRole("region", { name: "等你" }).getByRole("listitem"),
+  ).toHaveCount(6);
   const ended = groups.getByRole("region", { name: "已结束" });
   await expect(ended.getByRole("listitem")).toHaveCount(0);
   await ended.getByRole("button", { name: /已结束/ }).click();
@@ -90,12 +100,35 @@ test("简报：先写等你的，能点一下就办的直接办", async ({ page 
   const card = (title: string) =>
     brief.getByRole("region").filter({ hasText: title }).last();
   await expect(card("加铂金会员折扣").getByText("打 85 折")).toBeVisible();
-  await card("升级依赖").getByRole("button", { name: "去处理" }).click();
-  expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
-    "s-wait",
-  );
-  // 点「就这样」等于自己在这件事的对话里说。
-  await card("加铂金会员折扣").getByRole("button", { name: "就这样" }).click();
+  // 写明要授权什么，不离开这里就能批；关掉只是先不处理。
+  const install = brief.getByRole("group", {
+    name: "「升级依赖」要你允许",
+  });
+  await expect(
+    install.getByText("运行 npm install --save-dev vitest"),
+  ).toBeVisible();
+  const decided = () =>
+    page.evaluate(() => window.supervisorFixture.decided.length);
+  await install.getByRole("button", { name: "审批" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "权限审批" })).toHaveCount(0);
+  expect(await decided()).toBe(0);
+  await install.getByRole("button", { name: "审批" }).click();
+  await page
+    .getByRole("dialog", { name: "权限审批" })
+    .getByRole("button", { name: "允许" })
+    .click();
+  await expect.poll(decided).toBe(1);
+  // 回过话的排在后面，不再给同一句建议。
+  await expect(card("把 SDK 推到内部仓库").getByText(/你回过/)).toBeVisible();
+  await expect(
+    card("把 SDK 推到内部仓库").getByRole("group", { name: "建议的回答" }),
+  ).toHaveCount(0);
+  // 发送就在建议的那句旁边，等于自己在这件事的对话里说。
+  await card("加铂金会员折扣")
+    .getByRole("group", { name: "建议的回答" })
+    .getByRole("button", { name: "就这样回" })
+    .click();
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -119,7 +152,8 @@ test("事项：做到没有要看证据，改要求留着前后，能撤回", as
   const matter = page
     .getByRole("complementary")
     .getByRole("region", { name: "事项" });
-  const terms = matter.getByRole("region", { name: "目标和标准" });
+  const goal = matter.getByRole("region", { name: "目标", exact: true });
+  const terms = matter.getByRole("region", { name: "完成标准" });
   // 会话自己说做到了的不算。
   await expect(terms.getByText("1/4")).toBeVisible();
   await expect(
@@ -129,7 +163,7 @@ test("事项：做到没有要看证据，改要求留着前后，能撤回", as
   await expect(terms.getByText("24 passed")).toBeVisible();
   await shoot(page, "matter-evidence");
 
-  await terms.getByRole("button", { name: "修改目标和标准" }).click();
+  await goal.getByRole("button", { name: "修改目标和标准" }).click();
   const form = matter.getByRole("region", { name: "修改目标和标准" });
   const lines = form.getByRole("textbox", { name: "完成标准" });
   await lines.fill(`${await lines.inputValue()}\n预售商品不参加`);
@@ -138,7 +172,8 @@ test("事项：做到没有要看证据，改要求留着前后，能撤回", as
   await expect(
     terms.getByText("预售商品不参加", { exact: true }),
   ).toBeVisible();
-  const changes = terms.getByRole("list", { name: "改过的要求" });
+  const changes = matter.getByRole("region", { name: "改过的要求" });
+  await changes.getByText("改过的要求").click();
   await expect(changes.getByRole("listitem")).toHaveCount(2);
   await changes.getByRole("button", { name: "撤回这次改动" }).click();
   await expect(changes.getByRole("listitem")).toHaveCount(1);
@@ -153,15 +188,49 @@ test("事项：做到没有要看证据，改要求留着前后，能撤回", as
   await expect(works.getByText(/赠品不算/)).toHaveCount(0);
 });
 
+test("事项：没做到的在前面写全，做到的收成一行；来龙去脉收着，点开才看", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1300 });
+  await page.goto(url("thread=m-long"));
+  const matter = page
+    .getByRole("complementary")
+    .getByRole("region", { name: "事项" });
+  const terms = matter.getByRole("region", { name: "完成标准" });
+  await expect(terms.getByText("7/9")).toBeVisible();
+  await expect(terms.getByText(/不平时报错/)).toBeVisible();
+  await expect(terms.getByText("差 1 分时没有报错")).toBeVisible();
+  await expect(terms.getByText("免运费")).not.toBeVisible();
+  await terms.getByText("做到的").click();
+  // 只留短句，点开看细节和凭什么。
+  await expect(terms.getByText("免运费", { exact: true })).toBeVisible();
+  await expect(terms.getByText(/满 99 元免/)).toHaveCount(0);
+  await terms.getByRole("button", { name: "免运费" }).click();
+  await expect(terms.getByText(/满 99 元免/)).toBeVisible();
+  await expect(terms.getByText("20 passed")).toBeVisible();
+
+  const works = matter.getByRole("region", { name: "执行会话" });
+  await expect(works.getByText(/8 项测试通过/)).toHaveCount(0);
+  await works.getByRole("button", { name: "下单用券与运费" }).click();
+  await expect(works.getByText(/8 项测试通过/)).toBeVisible();
+  await expect(works.getByText(/用券规则是它定的/)).toBeVisible();
+
+  const said = matter.getByText(/这样客服好解释/);
+  await expect(said).not.toBeVisible();
+  await matter.getByText("定过的").click();
+  await expect(said).toBeVisible();
+  await shoot(page, "matter-long");
+});
+
 test("事项：每种等你的状态都说清要做什么；结束后能重新打开", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   for (const [id, label, action] of [
     ["m-start", "等你确认开始", "开始"],
-    ["m-ask", "等你回答", "就这样"],
+    ["m-ask", "等你回答", "就这样回"],
     ["m-review", "等你验收", "通过"],
-    ["m-session", "会话在等你", "去处理"],
+    ["m-session", "会话在等你", "审批"],
     ["m-failed", "出错了", "再试一次"],
   ] as const) {
     await page.goto(url(`thread=${id}`));

@@ -22,7 +22,7 @@ import { NewSessionHeaderAction, projectHeaders } from "./projectHeaders.tsx";
 import { createProjectSettings } from "./settings.tsx";
 import { createUsageSettingsEntry } from "../usage/settingsEntry.ts";
 import { createLegacyAgentDataView } from "./LegacyAgentDataSection.tsx";
-import { knownWorkspacePaths } from "../workspace/knownPaths.ts";
+import { isPrivateWorkspace, knownWorkspacePaths } from "../workspace/knownPaths.ts";
 import { registerProjectExit } from "../lifecycle/lifecycle.ts";
 import { ProjectViewContext, withProjectView } from "./bindings/projectView.tsx";
 import { withProjectPreferences } from "./preferencesView.tsx";
@@ -249,8 +249,10 @@ export function apply(ctx: Context): void {
       activeIconSrc: activeConversationsIcon,
       View: Sidebar,
       unread: {
+        // 私有工作区的会话不在项目树里，由登记它的插件自己提醒。
         getCount: () => Object.values(project.sessions.activity.getState().unreadReplies)
-          .filter((entry) => entry.agentId === agents.selectedId).length,
+          .filter((entry) => entry.agentId === agents.selectedId &&
+            !isPrivateWorkspace(project.projects.workspace.getState(), entry.project)).length,
         subscribe(listener) {
           const stopActivity = project.sessions.activity.subscribe(listener);
           const stopSelection = agents.subscribeSelection(listener);

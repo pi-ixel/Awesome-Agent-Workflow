@@ -394,6 +394,20 @@ export interface LiveSessionSnapshot {
   readonly model: { readonly id: string; readonly name: string } | null;
 }
 
+/** 会话停下来等用户的一件事。 */
+export interface SessionRequest {
+  readonly id: string;
+  readonly kind: "permission" | "questions";
+  /** 要做什么或要问什么，一句话。 */
+  readonly text: string;
+}
+
+export interface SessionRequestDialogProps {
+  readonly target: SessionTarget;
+  readonly requestId: string;
+  readonly onClose: () => void;
+}
+
 export interface EmbeddedSessionProps {
   readonly target: SessionTarget;
   readonly placeholder?: string;
@@ -414,6 +428,10 @@ export interface ProjectConversation {
   readonly statusView: ReadonlySnapshot<SessionStatusViewState>;
   readonly setStatusMode: (mode: StatusCardMode) => void;
   readonly EmbeddedView?: ComponentType<EmbeddedSessionProps>;
+  /** 会话现在停下来等用户的事，先来的在前；没打开或没有时为空。变化随 `sessions.activity` 通知。 */
+  readRequest?(target: SessionTarget): SessionRequest | undefined;
+  /** 不打开会话，直接处理它的授权。 */
+  readonly RequestDialog?: ComponentType<SessionRequestDialogProps>;
   clear(target: ForegroundSessionTarget): void;
   dismissTurnError(target: ForegroundSessionTarget): void;
   reportCommandFailure(target: ForegroundSessionTarget, reason: string): void;

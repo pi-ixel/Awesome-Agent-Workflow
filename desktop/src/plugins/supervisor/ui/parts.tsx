@@ -1,11 +1,25 @@
 /** 界面各处共用的小块。 */
-import { useMemo, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useStore } from "zustand";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { Spinner, StatusDot } from "../../../shared/ui/controls.tsx";
+import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { FolderGlyph } from "../../../shared/ui/icons.tsx";
 import { markdownPlainText } from "../../../shared/ui/markdown/plainText.ts";
 import { statusOf, statusText, type Matter } from "../matters/model.ts";
-import { useAsking, useIsThinking, useProjects } from "./supervisorHooks.ts";
+import { hasNotice, isUnread } from "./notice.ts";
+import {
+  useAsking,
+  useIsThinking,
+  useProjects,
+  useSupervisor,
+} from "./supervisorHooks.ts";
 
 export const iconClass =
   "rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink";
@@ -30,7 +44,43 @@ export function ProjectTag({ path }: { readonly path: string }) {
   );
 }
 
-/** 事项现在怎么样；在动的转圈，要用户处理的亮起来。 */
+/** 长内容先显示几行，放不下时能展开，不悄悄截掉。 */
+export function Clamped({ children }: { readonly children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [isOpen, setOpen] = useState(false);
+  const [isLong, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || isOpen) return;
+    const measure = () =>
+      setLong(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [children, isOpen]);
+  return (
+    <div className="flex flex-col items-start gap-0.5">
+      <div
+        ref={ref}
+        className={`w-full ${isOpen ? "" : "max-h-32 overflow-hidden"} ${isLong && !isOpen ? "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]" : ""}`}
+      >
+        {children}
+      </div>
+      {isLong && (
+        <TextLink className="text-ui-sm" onClick={() => setOpen(!isOpen)}>
+          {isOpen ? "收起" : "展开"}
+        </TextLink>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 事项现在怎么样；在动的转圈。
+ * 带文字的是状态本身；侧栏里只有一个点，亮不亮看有没有没看过的新情况。
+ */
 export function MatterMark({
   matter,
   hasText = true,
@@ -40,6 +90,11 @@ export function MatterMark({
 }) {
   const isThinking = useIsThinking(matter.id);
   const isAsking = useAsking().includes(matter.id);
+  const { threads } = useSupervisor();
+  const isLit = useStore(threads.store, (state) => hasNotice(state, matter));
+  const isReplied = useStore(threads.store, (state) =>
+    isUnread(state, matter.id),
+  );
   const label = statusText(matter, isThinking, isAsking);
   const status = statusOf(matter);
   const isMoving =
@@ -47,7 +102,7 @@ export function MatterMark({
     (isThinking ||
       (status === "active" &&
         matter.works.some((work) => work.status === "running")));
-  const tone = isAsking
+  const statusTone = isAsking
     ? "warn"
     : status === "waiting"
       ? matter.waiting?.kind === "failed"
@@ -60,6 +115,14 @@ export function MatterMark({
         : status === "idea"
           ? "info"
           : "neutral";
+  const tone =
+    hasText || status === "ended"
+      ? statusTone
+      : isLit
+        ? statusTone === "neutral" && isReplied
+          ? "info"
+          : statusTone
+        : "neutral";
   return (
     <span
       role="status"
@@ -89,7 +152,7 @@ export const SectionTitle = ({
   readonly children?: ReactNode;
 }) => (
   <div className="mb-1.5 flex min-h-7 items-center justify-between gap-2">
-    <h3 className="text-ui-caption font-medium text-ink-soft" data-hint={hint}>
+    <h3 className="text-ui-caption font-semibold text-ink" data-hint={hint}>
       {label}
       {count !== undefined && (
         <span className="ml-1.5 font-normal text-ink-mute tabular-nums">

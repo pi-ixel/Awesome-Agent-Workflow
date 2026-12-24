@@ -1,13 +1,15 @@
 /**
- * 事项的详情，在对话右边：现在要用户做什么，目标和逐条核对的标准，谁在做，
- * 定过什么，凭的是什么。能改的都能亲手改，改动留着前后，可以撤回。
+ * 事项的详情，在对话右边。先回答三件事：要用户做什么、做到哪了、谁在做；
+ * 来龙去脉（改过的要求、定过的、依据、经过）收在下面。没做完的写全，做完的一行带过。
+ * 能改的都能亲手改，改动留着前后，可以撤回。
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import {
@@ -17,6 +19,7 @@ import {
   Spinner,
 } from "../../../shared/ui/controls.tsx";
 import {
+  ArrowUpIcon,
   BanIcon,
   CheckIcon,
   CircleHelpIcon,
@@ -25,21 +28,21 @@ import {
   PanelRightCloseIcon,
   PencilIcon,
   RefreshIcon,
-  ReplyIcon,
   SquareIcon,
-  TriangleAlertIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import {
   fieldSurfaceClass,
   settingsTextareaClass,
 } from "../../../shared/ui/inputStyles.ts";
+import { squash } from "../agent/quotes.ts";
 import { decisionContent } from "../ledger/ledger.ts";
 import {
   evidenceLabels,
   howText,
   isOpen,
   isProven,
+  splitLead,
   waitingLabel,
   workStatusLabels,
   type Criterion,
@@ -48,11 +51,18 @@ import {
   type Work,
 } from "../matters/model.ts";
 import { PendingPermissions } from "./LedgerView.tsx";
-import { iconClass, MarkdownLine, ProjectTag, SectionTitle } from "./parts.tsx";
+import {
+  Clamped,
+  iconClass,
+  MarkdownLine,
+  ProjectTag,
+  SectionTitle,
+} from "./parts.tsx";
 import {
   timeText,
   useDoing,
   useIsThinking,
+  useRequest,
   useRun,
   useSupervisor,
 } from "./supervisorHooks.ts";
@@ -145,10 +155,27 @@ export function MatterView({ matter }: { readonly matter: Matter }) {
           </section>
         )}
         <Terms key={matter.id} matter={matter} />
-        <Works matter={matter} />
-        <Decisions matter={matter} />
-        <Basis matter={matter} />
-        <History matter={matter} />
+        {isActive && (
+          <>
+            <Criteria matter={matter} />
+            <Unsure matter={matter} />
+            <Works matter={matter} />
+          </>
+        )}
+        {/* 来龙去脉平时用不着，收成几行，要查时再点开。 */}
+        <div className="flex flex-col items-start gap-1 border-t border-line pt-3">
+          {/* 结束了的，看结果就够。 */}
+          {!isActive && (
+            <>
+              <Criteria matter={matter} />
+              <Works matter={matter} />
+            </>
+          )}
+          <Changes matter={matter} />
+          <Decisions matter={matter} />
+          <Sources matter={matter} />
+          <History matter={matter} />
+        </div>
       </div>
     </section>
   );
@@ -160,7 +187,106 @@ const Text = ({ children }: { readonly children: string }) => (
   </div>
 );
 
-/** 等用户的事：说清要他定什么，能点一下就办的直接给出来。 */
+/** Supervisor 替用户拟好的回答：看着它点发送，或拿去改了再发。 */
+function Suggestion({
+  text,
+  isBusy,
+  onSend,
+  onEdit,
+}: {
+  readonly text: string;
+  readonly isBusy: boolean;
+  readonly onSend: () => void;
+  readonly onEdit: () => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="建议的回答"
+      className="flex items-end gap-1 rounded-control border border-line bg-surface py-1.5 pr-1.5 pl-3"
+    >
+      <div className="min-w-0 flex-1 pb-0.5">
+        <div className="text-ui-sm text-ink-mute">建议这样回</div>
+        <p className="text-ui-caption text-ink [overflow-wrap:anywhere]">
+          {text}
+        </p>
+      </div>
+      <IconButton
+        iconSize="compact"
+        aria-label="改一改再回"
+        data-hint="填进输入框，改一改再回"
+        className={iconClass}
+        disabled={isBusy}
+        onClick={onEdit}
+      >
+        <PencilIcon className="ui-icon-14" />
+      </IconButton>
+      <IconButton
+        iconSize="compact"
+        aria-label="就这样回"
+        data-hint="就这样回"
+        className="rounded-control bg-brand text-foreground-inverse hover:opacity-90 disabled:opacity-40"
+        disabled={isBusy}
+        onClick={onSend}
+      >
+        <ArrowUpIcon className="ui-icon-14" />
+      </IconButton>
+    </div>
+  );
+}
+
+/** 一个会话停下来等用户：写明要做什么，授权不离开这里就能处理。 */
+function SessionAsk({ work }: { readonly work: Work }) {
+  const { project, openSession } = useSupervisor();
+  const run = useRun();
+  const [reviewing, setReviewing] = useState("");
+  const { session } = work;
+  const request = useRequest(session);
+  const { RequestDialog } = project.conversation;
+  const isPermission = request?.kind === "permission";
+  const label = `「${work.title}」${isPermission ? "要你允许" : request ? "在问你" : "在等你"}`;
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex items-end gap-2 rounded-control border border-line bg-surface py-1.5 pr-1.5 pl-3"
+    >
+      <div className="min-w-0 flex-1 pb-0.5">
+        <div className="text-ui-sm text-ink-mute [overflow-wrap:anywhere]">
+          {label}
+        </div>
+        {(request?.text ?? work.note) && (
+          <p
+            className={`line-clamp-3 text-ui-caption text-ink [overflow-wrap:anywhere] ${isPermission ? "font-mono" : ""}`}
+          >
+            {request?.text ?? work.note}
+          </p>
+        )}
+      </div>
+      {session && (
+        <ActionButton
+          tone="primary"
+          size="compact"
+          onClick={() => {
+            if (isPermission && RequestDialog) setReviewing(request.id);
+            else void run(openSession(session));
+          }}
+        >
+          {isPermission ? "审批" : request ? "去回答" : "去处理"}
+        </ActionButton>
+      )}
+      {session && RequestDialog && reviewing && (
+        <RequestDialog
+          target={session}
+          requestId={reviewing}
+          onClose={() => setReviewing("")}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 等用户的事：说清要他定什么，能点一下就办的直接给出来。他回过话的收着，不再催。 */
 export function WaitingCard({
   matter,
   isBrief = false,
@@ -169,13 +295,12 @@ export function WaitingCard({
   /** 放在简报里：写上名称，点开去事项。 */
   readonly isBrief?: boolean;
 }) {
-  const { actions, threads, openMatter, openSession, waker } = useSupervisor();
+  const { actions, threads, chat, openMatter, waker } = useSupervisor();
   const run = useRun();
   const [isBusy, setBusy] = useState(false);
   const isThinking = useIsThinking(matter.id);
   const { waiting } = matter;
   if (!waiting) return null;
-  const session = matter.works.find(({ id }) => id === waiting.workId)?.session;
   const act = (operation: () => Promise<unknown>) => {
     setBusy(true);
     void run(operation()).then(() => setBusy(false));
@@ -186,6 +311,7 @@ export function WaitingCard({
       await threads.ensure(matter.id, matter.title);
       await threads.tell(matter.id, text);
     });
+  const asking = matter.works.filter(({ status }) => status === "waiting");
   const buttons: Readonly<
     Record<typeof waiting.kind, readonly [string, () => void] | null>
   > = {
@@ -196,8 +322,12 @@ export function WaitingCard({
       "通过",
       () => act(() => actions.finish(matter.id, "completed", "", "user")),
     ],
-    question: waiting.reply ? ["就这样", () => tell(waiting.reply!)] : null,
-    session: session ? ["去处理", () => act(() => openSession(session))] : null,
+    // 有建议的回答时，发送就在那句旁边。
+    question:
+      isBrief && !waiting.reply
+        ? ["去回答", () => openMatter(matter.id)]
+        : null,
+    session: null,
     stopped: ["接着做", () => tell("接着做")],
     failed: [
       "再试一次",
@@ -210,20 +340,28 @@ export function WaitingCard({
     limit: ["接着看", () => tell("接着看")],
   };
   const button = buttons[waiting.kind];
+  // 点过建议那句的不再给；只是反问、说了别的，建议还留着。
+  const suggested =
+    waiting.reply && squash(waiting.said ?? "") !== squash(waiting.reply)
+      ? waiting.reply
+      : "";
+  const reused = matter.works.flatMap(({ how, from }) =>
+    how === "continue" && from ? [`「${from.title}」`] : [],
+  );
   return (
     <section
       aria-label={waitingLabel(waiting.kind)}
-      className="flex flex-col gap-2 rounded-popover border border-warn-line bg-warn-bg/30 px-3.5 py-3"
+      className={`flex flex-col gap-2 rounded-popover border px-3.5 py-3 ${waiting.isHeard ? "border-line bg-surface" : "border-warn-line bg-warn-bg/30"}`}
     >
       <div className="flex items-baseline gap-2">
         {isBrief ? (
           <TextLink onClick={() => openMatter(matter.id)}>
-            <span className="text-ui-caption font-medium [overflow-wrap:anywhere]">
+            <span className="text-ui-caption font-semibold [overflow-wrap:anywhere]">
               {matter.title}
             </span>
           </TextLink>
         ) : (
-          <span className="text-ui-caption font-medium text-ink">
+          <span className="text-ui-caption font-semibold text-ink">
             {waitingLabel(waiting.kind)}
           </span>
         )}
@@ -231,33 +369,54 @@ export function WaitingCard({
           {timeText(waiting.at)}
         </span>
       </div>
-      {isBrief && waiting.kind === "start" ? (
+      {waiting.kind === "session" && asking.length > 0 ? null : isBrief &&
+        waiting.kind === "start" ? (
         // 要确认的就是目标和标准，摆在这里就能定，不用再点进去。
-        <>
+        <Clamped>
           <Text>{matter.goal}</Text>
-          <ul className="flex list-disc flex-col gap-0.5 pl-4 text-ui-caption text-ink-soft [overflow-wrap:anywhere]">
+          <ul className="mt-1.5 flex list-disc flex-col gap-0.5 pl-4 text-ui-caption text-ink-soft [overflow-wrap:anywhere]">
             {matter.criteria.map(({ id, text }) => (
-              <li key={id}>{text}</li>
+              <li key={id}>
+                <CriterionText text={text} />
+              </li>
             ))}
           </ul>
-        </>
-      ) : (
-        <div className={isBrief ? "line-clamp-5" : ""}>
+        </Clamped>
+      ) : isBrief ? (
+        <Clamped>
           <Text>{waiting.text}</Text>
-        </div>
+        </Clamped>
+      ) : (
+        <Text>{waiting.text}</Text>
       )}
-      {waiting.kind === "question" && waiting.reply && (
-        <p className="flex items-start gap-1.5 text-ui-caption text-ink-soft">
-          <ReplyIcon className="ui-icon-14 mt-0.5 shrink-0 text-ink-mute" />
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            {waiting.reply}
-          </span>
+      {asking.map((work) => (
+        <SessionAsk key={work.id} work={work} />
+      ))}
+      {waiting.kind === "start" && reused.length > 0 && (
+        <p className="text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
+          会接着用你的会话{reused.join("")}
         </p>
+      )}
+      {waiting.said && (
+        <p className="text-ui-sm text-ink-mute [overflow-wrap:anywhere]">
+          你回过：{waiting.said}
+        </p>
+      )}
+      {waiting.kind === "question" && suggested && (
+        <Suggestion
+          text={suggested}
+          isBusy={isBusy || isThinking}
+          onSend={() => tell(suggested)}
+          onEdit={() => {
+            openMatter(matter.id);
+            chat.fillIn(matter.id, suggested);
+          }}
+        />
       )}
       {button && (
         <div className="flex justify-end">
           <ActionButton
-            tone="primary"
+            tone={waiting.isHeard ? "secondary" : "primary"}
             size="compact"
             disabled={isBusy || isThinking}
             onClick={button[1]}
@@ -267,6 +426,19 @@ export function WaitingCard({
         </div>
       )}
     </section>
+  );
+}
+
+/** 标准写成「短句：细节」时，短句先看到，细节弱一些。 */
+function CriterionText({ text }: { readonly text: string }) {
+  const { lead, rest } = splitLead(text);
+  return rest ? (
+    <>
+      {lead}
+      <span className="text-ink-soft">：{rest}</span>
+    </>
+  ) : (
+    text
   );
 }
 
@@ -337,7 +509,6 @@ function Terms({ matter }: { readonly matter: Matter }) {
                 visible: "我改了目标或完成标准",
                 folded:
                   "用户在事项里直接改了目标或标准，用 matter_get 看改成了什么。正在做的会话受影响的，用 work_say 告诉它；已经做完的，按新标准重新核对。",
-                foldLabel: "说明",
                 trigger: { kind: "user", text: "我改了目标或完成标准" },
               })
               .catch(() => {});
@@ -394,84 +565,106 @@ function Terms({ matter }: { readonly matter: Matter }) {
         </div>
       </section>
     );
-  const done = matter.criteria.filter(isProven).length;
-  const changes = matter.changes.filter(({ isUndone }) => !isUndone);
   return (
-    <section aria-label="目标和标准" className="flex flex-col gap-4">
-      <div>
-        <SectionTitle label="目标">
-          {isOpen(matter) && (
-            <IconButton
-              iconSize="compact"
-              aria-label="修改目标和标准"
-              data-hint="修改目标和标准"
-              className={iconClass}
-              onClick={() =>
-                setDraft({
-                  title: matter.title,
-                  goal: matter.goal,
-                  criteria: matter.criteria.map(({ text }) => text).join("\n"),
-                })
-              }
-            >
-              <PencilIcon className="ui-icon-14" />
-            </IconButton>
-          )}
-        </SectionTitle>
-        <Text>{matter.goal || "还没谈清"}</Text>
-      </div>
-      {matter.criteria.length > 0 && (
-        <div>
-          <SectionTitle
-            label="完成标准"
-            count={`${done}/${matter.criteria.length}`}
-          />
-          <ul className="flex flex-col gap-2">
-            {matter.criteria.map((item) => (
-              <CriterionRow key={item.id} item={item} />
-            ))}
-          </ul>
+    <section aria-label="目标">
+      <SectionTitle label="目标">
+        {isOpen(matter) && (
+          <IconButton
+            iconSize="compact"
+            aria-label="修改目标和标准"
+            data-hint="修改目标和标准"
+            className={iconClass}
+            onClick={() =>
+              setDraft({
+                title: matter.title,
+                goal: matter.goal,
+                criteria: matter.criteria.map(({ text }) => text).join("\n"),
+              })
+            }
+          >
+            <PencilIcon className="ui-icon-14" />
+          </IconButton>
+        )}
+      </SectionTitle>
+      <Text>{matter.goal || "还没谈清"}</Text>
+    </section>
+  );
+}
+
+const criterionList = "flex flex-col gap-1.5";
+/** 做到的超过几条就收成一行，让没做到的先看到。 */
+const doneRows = 5;
+
+/** 做到哪了：没做到的在前面写全，做到的多了收起来；请用户验收时都摆出来。 */
+function Criteria({ matter }: { readonly matter: Matter }) {
+  const { criteria, waiting } = matter;
+  if (!criteria.length) return null;
+  const rows = (items: readonly Criterion[]) => (
+    <ul className={criterionList}>
+      {items.map((item) => (
+        <CriterionRow key={item.id} item={item} />
+      ))}
+    </ul>
+  );
+  const done = criteria.filter(isProven);
+  const count =
+    matter.approved || done.length
+      ? `${done.length}/${criteria.length}`
+      : criteria.length;
+  if (!isOpen(matter))
+    return (
+      <Fold label="完成标准" count={count}>
+        {rows(criteria)}
+      </Fold>
+    );
+  const isFolded = done.length > doneRows && waiting?.kind !== "review";
+  return (
+    <section aria-label="完成标准">
+      <SectionTitle label="完成标准" count={count} />
+      {isFolded ? (
+        <div className="flex flex-col gap-1.5">
+          {rows(criteria.filter((item) => !isProven(item)))}
+          <Fold label="做到的" count={done.length}>
+            {rows(done)}
+          </Fold>
         </div>
-      )}
-      {changes.length > 0 && (
-        <ul aria-label="改过的要求" className="flex flex-col gap-1.5">
-          {[...changes].reverse().map((change, index) => (
-            <ChangeRow
-              key={change.id}
-              matter={matter}
-              change={change}
-              canUndo={index === 0 && isOpen(matter)}
-            />
-          ))}
-        </ul>
+      ) : (
+        rows(criteria)
       )}
     </section>
   );
 }
 
-/** 一条标准。做到了的点开看凭什么；没做到、只是会话自己说的，直接写出差在哪。 */
+/**
+ * 一条标准。做到了的占一行，点开看全文和凭什么；
+ * 没做到、只是会话自己说的，写全，并写出差在哪。
+ */
 function CriterionRow({ item }: { readonly item: Criterion }) {
   const [isShown, setShown] = useState(false);
-  const { evidence, note } = item;
+  const { evidence, note, text } = item;
   const isDone = isProven(item);
-  const canShow = evidence !== undefined;
+  const canShow = isDone || evidence !== undefined;
+  const isBrief = isDone && !isShown;
   return (
     <li className="flex items-start gap-2">
       <CriterionMark item={item} />
       <div className="min-w-0 flex-1 text-ui-caption text-ink [overflow-wrap:anywhere]">
         {canShow ? (
-          <TextLink
+          <NavigationRow
+            layout="compound"
             aria-expanded={isShown}
             data-hint={isShown ? undefined : "看凭什么"}
-            className="w-full text-ink!"
+            className={`w-full hover:text-ink ${isBrief ? "text-ink-soft" : ""}`}
             onClick={() => setShown(!isShown)}
           >
-            {item.text}
-          </TextLink>
+            <span className={isBrief ? "truncate" : "min-w-0"}>
+              {isBrief ? splitLead(text).lead : <CriterionText text={text} />}
+            </span>
+          </NavigationRow>
         ) : (
-          item.text
+          <CriterionText text={text} />
         )}
-        {note && (!isDone || isShown) && (
+        {note && !isBrief && (
           <p className="mt-0.5 text-ui-sm text-ink-soft">{note}</p>
         )}
         {evidence && isShown && (
@@ -487,6 +680,91 @@ function CriterionRow({ item }: { readonly item: Criterion }) {
         )}
       </div>
     </li>
+  );
+}
+
+/** 还没定、可能让结果不一样的，没结束时摆出来。 */
+function Unsure({ matter }: { readonly matter: Matter }) {
+  if (!matter.unsure.length) return null;
+  return (
+    <section aria-label="还拿不准">
+      <SectionTitle label="还拿不准" />
+      <ul className="flex flex-col gap-1.5 text-ui-caption text-ink">
+        {matter.unsure.map((text) => (
+          <li key={text} className="flex items-start gap-2">
+            <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+              <CircleHelpIcon className="ui-icon-14 text-ink-mute" />
+            </span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{text}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** 收起来的一栏：名称和条数占一行。 */
+function Fold({
+  label,
+  count,
+  note,
+  children,
+}: {
+  readonly label: string;
+  readonly count?: ReactNode;
+  readonly note?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <section aria-label={label} className="w-full">
+      <Disclosure
+        summary={
+          <span className="text-ui-caption text-ink-soft">
+            {label}
+            {count !== undefined && (
+              <span className="ml-1.5 text-ink-mute tabular-nums">{count}</span>
+            )}
+            {note && <span className="ml-2 text-ink-mute">{note}</span>}
+          </span>
+        }
+      >
+        <div className="pb-2">{children}</div>
+      </Disclosure>
+    </section>
+  );
+}
+
+/** 出处多是用户自己说过的话，只留一行，想看再点开。 */
+function Origin({ text }: { readonly text: string }) {
+  const [isShown, setShown] = useState(false);
+  return (
+    <NavigationRow
+      layout="compound"
+      aria-expanded={isShown}
+      className="mt-0.5 w-full text-ui-sm text-ink-mute hover:text-ink-soft"
+      onClick={() => setShown(!isShown)}
+    >
+      <span className={isShown ? "min-w-0" : "truncate"}>{text}</span>
+    </NavigationRow>
+  );
+}
+
+function Changes({ matter }: { readonly matter: Matter }) {
+  const changes = matter.changes.filter(({ isUndone }) => !isUndone);
+  if (!changes.length) return null;
+  return (
+    <Fold label="改过的要求" count={changes.length}>
+      <ul className="flex flex-col gap-1.5">
+        {[...changes].reverse().map((change, index) => (
+          <ChangeRow
+            key={change.id}
+            matter={matter}
+            change={change}
+            canUndo={index === 0 && isOpen(matter)}
+          />
+        ))}
+      </ul>
+    </Fold>
   );
 }
 
@@ -514,10 +792,10 @@ function ChangeRow({
   return (
     <li className="flex items-start gap-1">
       <Disclosure
-        className="min-w-0 flex-1"
+        className="min-w-0 flex-1 [&>summary]:max-w-full"
         summary={
-          <span className="text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
-            {timeText(change.at)} 改过 · {change.basis}
+          <span className="min-w-0 truncate text-ui-sm text-ink-soft">
+            {timeText(change.at)} {change.basis}
           </span>
         }
       >
@@ -554,7 +832,6 @@ function ChangeRow({
                     .say(matter.id, {
                       visible: "我撤回了刚才对要求的改动",
                       folded: `撤回的是：${change.basis}。要求回到了改动之前，用 matter_get 看；已经告诉过执行会话的，用 work_say 改回来。`,
-                      foldLabel: "说明",
                       trigger: {
                         kind: "user",
                         text: "我撤回了刚才对要求的改动",
@@ -579,19 +856,51 @@ function Works({ matter }: { readonly matter: Matter }) {
     ? matter.works
     : matter.works.filter(({ session, run }) => session || run);
   if (!works.length) return null;
-  return (
+  const rows = (
+    <ul className="flex flex-col gap-3">
+      {works.map((work) => (
+        <WorkRow key={work.id} matter={matter} work={work} />
+      ))}
+    </ul>
+  );
+  return isActive ? (
     <section aria-label="执行会话">
-      <SectionTitle label={isActive ? "谁在做" : "谁做的"} />
-      <ul className="flex flex-col gap-2">
-        {works.map((work) => (
-          <WorkCard key={work.id} matter={matter} work={work} />
-        ))}
-      </ul>
+      <SectionTitle
+        label="谁在做"
+        count={works.length > 1 ? works.length : undefined}
+      />
+      {rows}
     </section>
+  ) : (
+    <Fold label="谁做的" count={works.length}>
+      {rows}
+    </Fold>
   );
 }
 
-function WorkCard({
+function WorkMark({ status }: { readonly status: Work["status"] }) {
+  return (
+    <span
+      role="img"
+      aria-label={workStatusLabels[status]}
+      className="mt-0.5 flex size-4 shrink-0 items-center justify-center"
+      {...hintTooltipProps(workStatusLabels[status])}
+    >
+      {status === "running" ? (
+        <Spinner className="ui-icon-12 text-ink-mute" />
+      ) : status === "closed" ? (
+        <CheckIcon className="ui-icon-14 text-ok-ink" />
+      ) : status === "failed" ? (
+        <XIcon className="ui-icon-14 text-danger-ink" />
+      ) : (
+        <StatusDot tone={status === "waiting" ? "warn" : "neutral"} />
+      )}
+    </span>
+  );
+}
+
+/** 一项一行：谁在做、在哪个项目、到哪了。收了工的只留名称，结论点开看。 */
+function WorkRow({
   matter,
   work,
 }: {
@@ -600,114 +909,139 @@ function WorkCard({
 }) {
   const { runner, openSession, matters } = useSupervisor();
   const run = useRun();
+  const [isShown, setShown] = useState(false);
   const doing = useDoing(work);
   const isActive = work.status === "running" || work.status === "waiting";
-  const tone =
-    work.status === "failed"
-      ? "danger"
-      : work.status === "waiting"
-        ? "warn"
-        : work.status === "closed"
-          ? "ok"
-          : "neutral";
+  const isDone = work.status === "closed";
   const { session, outbox } = work;
   const after = work.after
-    .map((id) => matter.works.find((other) => other.id === id)?.title ?? id)
-    .join("、");
-  const detail = doing || work.note;
+    .map((id) => matter.works.find((other) => other.id === id))
+    .filter((other) => other && other.status !== "closed")
+    .map((other) => `「${other!.title}」`)
+    .join("");
+  const state =
+    work.status === "planned"
+      ? after
+        ? `等${after}做完`
+        : "还没开始"
+      : isDone
+        ? ""
+        : workStatusLabels[work.status];
+  const isReused = work.how !== "new";
+  const canShow = Boolean((isDone && work.note) || isReused || work.reason);
+  const detail = isDone ? "" : doing || work.note;
   return (
-    <li className="rounded-popover border border-line bg-surface px-3 py-2">
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="text-ui-caption font-medium text-ink [overflow-wrap:anywhere]">
+    <li className="flex items-start gap-2">
+      <WorkMark status={work.status} />
+      <div className="min-w-0 flex-1">
+        {canShow ? (
+          <NavigationRow
+            layout="compound"
+            aria-expanded={isShown}
+            className="w-full text-ui-caption text-ink [overflow-wrap:anywhere]"
+            onClick={() => setShown(!isShown)}
+          >
+            <span className="min-w-0">{work.title}</span>
+          </NavigationRow>
+        ) : (
+          <div className="text-ui-caption text-ink [overflow-wrap:anywhere]">
             {work.title}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-ui-sm text-ink-soft">
-            <span className="flex items-center gap-1.5">
-              {work.status === "running" ? (
-                <Spinner className="ui-icon-12 text-ink-mute" />
-              ) : (
-                <StatusDot tone={tone} />
-              )}
-              {workStatusLabels[work.status]}
-            </span>
-            <span data-hint={work.reason || undefined}>{howText(work)}</span>
-            <ProjectTag path={work.project} />
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          {isActive && (
-            <IconButton
-              iconSize="compact"
-              aria-label="停下"
-              data-hint="停下"
-              className={iconClass}
-              onClick={() =>
-                void run(
-                  runner
-                    .stop(matter.id, work.id, "user")
-                    .then(() => matters.settled()),
-                )
-              }
-            >
-              <SquareIcon className="ui-icon-14" />
-            </IconButton>
+        )}
+        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-ui-sm text-ink-mute">
+          <ProjectTag path={work.project} />
+          {state && (
+            <span className="min-w-0 [overflow-wrap:anywhere]">{state}</span>
           )}
-          {session && (
-            <IconButton
-              iconSize="compact"
-              aria-label="打开会话"
-              data-hint="打开会话，可以直接在里面说话"
-              className={iconClass}
-              onClick={() => void run(openSession(session))}
-            >
-              <MessageCircleIcon className="ui-icon-14" />
-            </IconButton>
+          {/* 要用到用户自己的会话，开始之前就写出来。 */}
+          {work.status === "planned" && isReused && (
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {howText(work)}
+            </span>
           )}
         </div>
-      </div>
-      {after && work.status === "planned" && (
-        <p className="mt-1 text-ui-sm text-ink-mute">等「{after}」做完</p>
-      )}
-      {detail && (
-        <p className="mt-1 line-clamp-3 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
-          <MarkdownLine text={detail} />
-        </p>
-      )}
-      {outbox && (
-        <div className="mt-2 flex items-start gap-2 border-t border-line pt-2">
-          <p className="min-w-0 flex-1 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
-            <span className="text-ink-mute">
-              {outbox.reason === "busy"
-                ? "等它停下就说："
-                : "等你离开会话就说："}
-            </span>
-            {outbox.text}
+        {detail && (
+          <p className="mt-0.5 line-clamp-2 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
+            <MarkdownLine text={detail} />
           </p>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <IconButton
-              iconSize="compact"
-              aria-label="不发了"
-              data-hint="不发了"
-              className={iconClass}
-              onClick={() => void run(runner.dropOutbox(matter.id, work.id))}
-            >
-              <XIcon className="ui-icon-14" />
-            </IconButton>
-            {outbox.reason === "viewing" && (
-              <IconButton
-                iconSize="compact"
-                aria-label="现在就发"
-                data-hint="现在就发"
-                className={iconClass}
-                onClick={() => void run(runner.sendNow(matter.id, work.id))}
-              >
-                <CheckIcon className="ui-icon-14" />
-              </IconButton>
+        )}
+        {isShown && (
+          <div className="mt-1 flex flex-col gap-1 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
+            {isDone && work.note && <p>{work.note}</p>}
+            {(isReused || work.reason) && (
+              <p className="text-ink-mute">
+                {[isReused && howText(work), work.reason]
+                  .filter(Boolean)
+                  .join("，")}
+              </p>
             )}
           </div>
-        </div>
-      )}
+        )}
+        {outbox && (
+          <div className="mt-1.5 flex items-start gap-2 rounded-control bg-raised py-1 pr-1 pl-2.5">
+            <p className="min-w-0 flex-1 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
+              <span className="text-ink-mute">
+                {outbox.reason === "busy"
+                  ? "等它停下就说："
+                  : "等你离开会话就说："}
+              </span>
+              {outbox.text}
+            </p>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <IconButton
+                iconSize="compact"
+                aria-label="不发了"
+                data-hint="不发了"
+                className={iconClass}
+                onClick={() => void run(runner.dropOutbox(matter.id, work.id))}
+              >
+                <XIcon className="ui-icon-14" />
+              </IconButton>
+              {outbox.reason === "viewing" && (
+                <IconButton
+                  iconSize="compact"
+                  aria-label="现在就发"
+                  data-hint="现在就发"
+                  className={iconClass}
+                  onClick={() => void run(runner.sendNow(matter.id, work.id))}
+                >
+                  <CheckIcon className="ui-icon-14" />
+                </IconButton>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {isActive && (
+          <IconButton
+            iconSize="compact"
+            aria-label="停下"
+            data-hint="停下"
+            className={iconClass}
+            onClick={() =>
+              void run(
+                runner
+                  .stop(matter.id, work.id, "user")
+                  .then(() => matters.settled()),
+              )
+            }
+          >
+            <SquareIcon className="ui-icon-14" />
+          </IconButton>
+        )}
+        {session && (
+          <IconButton
+            iconSize="compact"
+            aria-label="打开会话"
+            data-hint="打开会话，可以直接在里面说话"
+            className={iconClass}
+            onClick={() => void run(openSession(session))}
+          >
+            <MessageCircleIcon className="ui-icon-14" />
+          </IconButton>
+        )}
+      </div>
     </li>
   );
 }
@@ -723,13 +1057,16 @@ function Decisions({ matter }: { readonly matter: Matter }) {
   );
   if (!matter.decisions.length && !own.length) return null;
   return (
-    <section aria-label="定过的">
-      <SectionTitle label="定过的" />
+    <Fold
+      label="定过的"
+      count={matter.decisions.length + own.length}
+      note={own.length ? `${own.length} 条替你定的` : ""}
+    >
       <ul className="flex flex-col gap-2 text-ui-caption text-ink">
         {matter.decisions.map((item) => (
           <li key={item.id} className="[overflow-wrap:anywhere]">
             {item.text}
-            <p className="text-ui-sm text-ink-mute">{item.basis}</p>
+            <Origin text={item.basis} />
           </li>
         ))}
         {own.map((record) => (
@@ -739,7 +1076,7 @@ function Decisions({ matter }: { readonly matter: Matter }) {
               <MarkdownLine
                 text={decisionContent(record).text || record.title}
               />
-              <p className="text-ui-sm text-ink-mute">{record.basis}</p>
+              {record.basis && <Origin text={record.basis} />}
             </div>
             {!record.outcome && isOpen(matter) && (
               <IconButton
@@ -761,23 +1098,22 @@ function Decisions({ matter }: { readonly matter: Matter }) {
           </li>
         ))}
       </ul>
-    </section>
+    </Fold>
   );
 }
 
-/** 读过哪些会话、各自说明了什么，还有什么拿不准。 */
-function Basis({ matter }: { readonly matter: Matter }) {
+/** 读过、用上了哪些会话，各自说明了什么。 */
+function Sources({ matter }: { readonly matter: Matter }) {
   const { openSource } = useSupervisor();
   const run = useRun();
-  if (!matter.sources.length && !matter.unsure.length) return null;
+  if (!matter.sources.length) return null;
   return (
-    <section aria-label="依据">
-      <SectionTitle label="依据" />
+    <Fold label="依据的会话" count={matter.sources.length}>
       <ul className="flex flex-col gap-2 text-ui-caption text-ink">
         {matter.sources.map(({ session, said, isOwn }) => (
           <li key={session.sessionId} className="[overflow-wrap:anywhere]">
             {said}
-            <p className="text-ui-sm text-ink-mute">
+            <p className="mt-0.5 text-ui-sm text-ink-mute">
               {isOwn ? (
                 `和 Supervisor 的对话「${session.title}」`
               ) : (
@@ -788,14 +1124,8 @@ function Basis({ matter }: { readonly matter: Matter }) {
             </p>
           </li>
         ))}
-        {matter.unsure.map((text) => (
-          <li key={text} className="flex items-start gap-1.5">
-            <TriangleAlertIcon className="ui-icon-14 mt-0.5 shrink-0 text-warn-ink" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{text}</span>
-          </li>
-        ))}
       </ul>
-    </section>
+    </Fold>
   );
 }
 
@@ -808,21 +1138,15 @@ function History({ matter }: { readonly matter: Matter }) {
     system: "",
   } as const;
   return (
-    <section aria-label="经过">
-      <Disclosure
-        summary={
-          <span className="text-ui-caption font-medium text-ink-soft">
-            经过
-          </span>
-        }
-      >
-        <ol className="flex flex-col gap-1.5 pt-1 text-ui-sm text-ink-soft">
+    <Fold label="经过">
+      <>
+        <ol className="flex flex-col gap-1.5 text-ui-sm text-ink-soft">
           {[...matter.trace].reverse().map((entry, index) => (
             <li key={index} className="flex gap-2">
               <span className="shrink-0 text-ink-mute tabular-nums">
                 {timeText(entry.at)}
               </span>
-              <span className="line-clamp-4 min-w-0 [overflow-wrap:anywhere]">
+              <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
                 {names[entry.by]}
                 <MarkdownLine text={entry.text} />
               </span>
@@ -838,7 +1162,7 @@ function History({ matter }: { readonly matter: Matter }) {
             Supervisor 每次看了什么、做了什么
           </TextLink>
         </div>
-      </Disclosure>
-    </section>
+      </>
+    </Fold>
   );
 }

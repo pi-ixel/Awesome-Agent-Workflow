@@ -64,13 +64,13 @@ function EmbeddedInteractions({ store }: { readonly store: ApprovalStore }) {
 function EmbeddedUserRow({ item }: { readonly item: UserMessageItem }) {
   const visible = item.display?.visible ?? item.text;
   const folded = item.display ? foldedText(item.text, item.display) : "";
-  const foldLabel = item.display?.foldLabel ?? "附加说明";
+  const foldLabel = item.display?.foldLabel ?? "";
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="max-w-[90%] rounded-popover border border-line bg-raised px-3 py-2 text-ui-sm whitespace-pre-wrap break-words text-ink">
         {visible}
       </div>
-      {folded !== "" && (
+      {folded !== "" && foldLabel !== "" && (
         <Disclosure
           className="max-w-[90%] text-ink-mute"
           summary={<span className="text-ui-xs">{foldLabel}</span>}
