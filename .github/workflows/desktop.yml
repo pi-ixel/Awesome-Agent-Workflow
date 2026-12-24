@@ -681,7 +681,7 @@ jobs:
           path: |
             out/components.exe
             out/components.cache
-          key: win-components-v1-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('desktop/voice-input/bundled.json','desktop/voice-input/src/**','desktop/scripts/cache-components.py','desktop/scripts/build-workflow-service.mjs','desktop/scripts/build-presentation.mjs') }}
+          key: win-components-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('desktop/voice-input/dist/aaw-voice.exe','desktop/workflow-engine-rs/dist/workflow_service.exe','desktop/prototypes/presentation/dist/aaw-slides.exe','desktop/voice-input/bundled.json','desktop/voice-input/src/**','desktop/scripts/cache-components.py','desktop/scripts/build-workflow-service.mjs','desktop/scripts/build-presentation.mjs') }}
 
       - name: Restore incremental Desktop compilation for rehearsal
         if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.release_cache != 'cold'
