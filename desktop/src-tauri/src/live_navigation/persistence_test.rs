@@ -60,15 +60,22 @@ fn navigation_native_restart() {
     let home = private::home(&data, &data, consent);
     assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
     let input = json!({"agent":"demo","id":"S1","project":project,"root":project,"related":[]});
-    bind(data.clone(), input.clone()).unwrap();
+    let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
     if phase == "oversize" {
+        // Use the authorized path returned by bind. Windows TEMP may contain
+        // an 8.3 alias or casing that differs from the canonical grant root.
+        let bound_root = Path::new(binding["root"].as_str().unwrap());
+        assert_eq!(
+            bound_root.canonicalize().unwrap(),
+            root.canonicalize().unwrap()
+        );
         let page = scope
             .query(
                 scope.cancel(),
                 json!({
                     "op":"relations", "source":"interface Api { void run(); }",
-                    "path":display_path(&root.join("Api.java")),
+                    "path":display_path(&bound_root.join("Api.java")),
                     "visible":{"start":{"line":0,"character":0},"end":{"line":0,"character":29}}
                 }),
                 &Windows::default(),
