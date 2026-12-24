@@ -7,8 +7,8 @@ fn main() {
     let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
     assert_eq!(context.config().identifier, identifier);
     if std::env::args().any(|arg| arg == "--installer-ui") {
-        desktop_lib::installer_ui::run();
+        desktop_lib::installer_ui::run(context);
         return;
     }
-    desktop_lib::run();
+    desktop_lib::run_with_context(context);
 }

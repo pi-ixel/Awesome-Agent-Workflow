@@ -60,13 +60,13 @@ if __name__ == "__main__":
         template = (
             Path(__file__).parents[1] / "src-tauri/installer/installer.nsi"
         ).read_text(encoding="utf8")
-        guard = template.split("  !ifndef AAW_DELTA")[1].split("  ; Copy resources")[0]
+        guard = template.split("  ; Copy resources")[0].rsplit("  !ifndef AAW_DELTA", 1)[1]
         lines = [
             "Unicode true",
             "RequestExecutionLevel user",
             "SilentInstall silent",
             'SetCompressor /SOLID "lzma"',
-            "SetCompressorDictSize 64",
+            "SetCompressorDictSize 16",
             '!define OUTFILE "full.exe"',
             'OutFile "${OUTFILE}"',
             "Var UpdateMode",

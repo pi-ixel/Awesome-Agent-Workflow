@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
-test("Cargo 自定义目录首次暂存和缓存命中都执行相同的四组测试", async (t) => {
+test("Cargo 自定义目录首次暂存和缓存命中都执行相同的六组测试", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "aaw-ci-tests-"));
   const saved = { ...process.env };
   const file = join(root, "scripts/test-native-ci.mjs");
@@ -56,10 +56,11 @@ test("Cargo 自定义目录首次暂存和缓存命中都执行相同的四组�
     await import(pathToFileURL(file).href + "?hit=" + hit);
   }
   assert.equal(cargo.mock.callCount(), 1);
-  assert.equal(groups.length, 8);
-  assert.deepEqual(groups.slice(0, 4), groups.slice(4));
+  const count = 6;
+  assert.equal(groups.length, count * 2);
+  assert.deepEqual(groups.slice(0, count), groups.slice(count));
   const filters = [];
-  for (const [i, args] of groups.slice(0, 4).entries()) {
+  for (const [i, args] of groups.slice(0, count).entries()) {
     const positive = args.slice(
       3,
       args.indexOf("--skip", 3) === -1 ? undefined : args.indexOf("--skip", 3),
@@ -71,7 +72,9 @@ test("Cargo 自定义目录首次暂存和缓存命中都执行相同的四组�
       ...positive,
       ...filters.flatMap((x) => ["--skip", x]),
     ]);
-    assert.equal(positive.length === 0, i === 3);
+    assert.equal(positive.length === 0, i === count - 1);
     filters.push(...positive);
   }
+  assert.ok(filters.includes("panel_git::actions::"));
+  assert.ok(filters.includes("codeagent_sdk::"));
 });

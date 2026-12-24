@@ -68,6 +68,9 @@ const isolatedGroups = [
     "notification_links::windows_relay::tests::",
     "panel_git::tests::",
   ],
+  // 两组分别使用临时 Git 仓库与独立的 Agent 进程，不与剩余用例争用同一测试进程。
+  ["panel_git::actions::"],
+  ["codeagent_sdk::"],
 ];
 
 function runTests(args) {

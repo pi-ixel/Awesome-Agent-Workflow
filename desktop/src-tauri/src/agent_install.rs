@@ -175,7 +175,7 @@ fn installed(root: &Path, agent: Agent) -> Option<Installed> {
 fn client() -> Result<reqwest::Client, String> {
     // 安装包有几百 MB，不设总时限；连续 60 秒收不到数据才算断开。
     reqwest::Client::builder()
-        .user_agent(concat!("AAW-Desktop/", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("AAW-Desktop/{}", crate::desktop_version()))
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(60))

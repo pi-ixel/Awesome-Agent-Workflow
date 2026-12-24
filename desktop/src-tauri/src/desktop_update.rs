@@ -113,7 +113,7 @@ impl Updates {
         Self {
             snapshot: Mutex::new(Snapshot {
                 phase: "idle".into(),
-                current_version: env!("CARGO_PKG_VERSION").into(),
+                current_version: crate::desktop_version().into(),
                 ready: None,
                 available: None,
                 voice_updates: vec![],
@@ -227,7 +227,7 @@ fn folder(app: &AppHandle) -> Result<PathBuf, String> {
 }
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(concat!("AAW-Desktop/", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("AAW-Desktop/{}", crate::desktop_version()))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(600))
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -745,7 +745,7 @@ async fn check(app: &AppHandle, download_requested: bool) -> Result<(), String> 
         return Err("相同版本的签名安装包不一致，已停止更新".into());
     }
     let ready = service.snapshot.lock().unwrap().ready.clone();
-    if Version::parse(&data.version).unwrap() <= Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
+    if Version::parse(&data.version).unwrap() <= Version::parse(crate::desktop_version()).unwrap()
         || ready.as_ref().is_some_and(|m| {
             Version::parse(&m.version).unwrap() >= Version::parse(&data.version).unwrap()
         })
@@ -1154,7 +1154,7 @@ pub fn start(app: AppHandle) {
                             .as_deref()
                             != Some(&data.version)
                             && Version::parse(&data.version).unwrap()
-                                > Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
+                                > Version::parse(crate::desktop_version()).unwrap()
                             && verify_file(&dir.join(format!("{}.exe", data.sha256)), &data)
                                 .await
                                 .is_ok()
@@ -1303,7 +1303,7 @@ pub fn update_started(window: tauri::WebviewWindow) -> Result<(), String> {
         let tmp = dir.join(format!("{id}.tmp"));
         std::fs::write(
             &tmp,
-            format!("{}/{}", env!("CARGO_PKG_VERSION"), std::process::id()),
+            format!("{}/{}", crate::desktop_version(), std::process::id()),
         )
         .map_err(|e| e.to_string())?;
         std::fs::rename(tmp, dir.join(format!("{id}.ok"))).map_err(|e| e.to_string())?;

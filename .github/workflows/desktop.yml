@@ -552,6 +552,47 @@ jobs:
             'CARGO_PROFILE_RELEASE_OPT_LEVEL=s' >> $env:GITHUB_ENV
           }
 
+      - name: Validate Desktop version and tag
+        id: version
+        if: env.CACHE_ONLY != 'true'
+        run: |
+          $package = Get-Content package.json -Raw | ConvertFrom-Json
+          $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $cargo = Get-Content src-tauri/Cargo.toml -Raw
+          $section = [regex]::Match($cargo, '(?ms)^\[package\]\s*(.*?)(?=^\[|\z)').Groups[1].Value
+          $rustVersion = [regex]::Match($section, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          $version = $package.version
+          if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "Expected a stable Desktop version, got $version"
+          }
+          if ($version -ne $config.version -or $version -ne $rustVersion) {
+            throw "Desktop package.json, tauri.conf.json and Cargo.toml versions must match"
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -cne "desktop-v$version") {
+              throw "Tag $env:GITHUB_REF_NAME must match desktop-v$version"
+            }
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE -ne 0) { throw 'Release tag must point to a commit on main' }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Keep Cargo package identity stable across releases
+        if: env.CACHE_ONLY != 'true'
+        shell: python
+        run: |
+          import json, pathlib, tomllib
+          version = json.loads(pathlib.Path('package.json').read_bytes())['version']
+          for name in ('Cargo.toml', 'Cargo.lock'):
+              path = pathlib.Path('src-tauri', name)
+              raw = path.read_bytes()
+              data = tomllib.loads(raw.decode())['package']
+              entry = data if isinstance(data, dict) else next(p for p in data if p['name'] == 'desktop')
+              assert entry['version'] == version
+              needle = f'version = "{version}"'.encode()
+              assert raw.count(needle) == 1
+              path.write_bytes(raw.replace(needle, b'version = "0.1.127"'))
+
       - name: Cache Rust dependencies and build output
         id: rust_cache
         if: inputs.release_cache != 'cold'
@@ -611,33 +652,18 @@ jobs:
           go-version: ${{ steps.release_toolchain.outputs.go }}
           cache: false
 
-      - name: Validate Desktop version and tag
-        id: version
-        if: env.CACHE_ONLY != 'true'
-        run: |
-          $package = Get-Content package.json -Raw | ConvertFrom-Json
-          $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          $cargo = Get-Content src-tauri/Cargo.toml -Raw
-          $section = [regex]::Match($cargo, '(?ms)^\[package\]\s*(.*?)(?=^\[|\z)').Groups[1].Value
-          $rustVersion = [regex]::Match($section, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-          $version = $package.version
-          if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-            throw "Expected a stable Desktop version, got $version"
-          }
-          if ($version -ne $config.version -or $version -ne $rustVersion) {
-            throw "Desktop package.json, tauri.conf.json and Cargo.toml versions must match"
-          }
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            if ($env:GITHUB_REF_NAME -cne "desktop-v$version") {
-              throw "Tag $env:GITHUB_REF_NAME must match desktop-v$version"
-            }
-            git merge-base --is-ancestor HEAD origin/main
-            if ($LASTEXITCODE -ne 0) { throw 'Release tag must point to a commit on main' }
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Restore built-in speech engine
+        id: voice_cache
+        if: env.CACHE_ONLY != 'true' && inputs.release_cache != 'cold'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            desktop/voice-input/dist
+            desktop/voice-input/target/engine.sha256
+          key: desktop-voice-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('.cargo/**', 'desktop/.cargo/**', 'desktop/voice-input/**', 'desktop/scripts/*voice*') }}
 
       - name: Cache verified speech resources
-        if: env.CACHE_ONLY != 'true'
+        if: env.CACHE_ONLY != 'true' && steps.voice_cache.outputs.cache-hit != 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: desktop/voice-input/target/model-cache
@@ -645,7 +671,41 @@ jobs:
 
       - name: Stage built-in speech engine and verified model
         if: env.CACHE_ONLY != 'true'
-        run: ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+        env:
+          VOICE_CACHE_HIT: ${{ steps.voice_cache.outputs.cache-hit }}
+        run: |
+          if ($env:VOICE_CACHE_HIT -ne 'true') {
+            ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+          }
+          ./voice-input/check-dist.ps1 -Record:($env:VOICE_CACHE_HIT -ne 'true')
+
+      - name: Save verified speech engine
+        if: >-
+          env.CACHE_ONLY != 'true' && inputs.release_cache != 'cold' &&
+          steps.voice_cache.outputs.cache-hit != 'true' && github.ref_type == 'branch'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            desktop/voice-input/dist
+            desktop/voice-input/target/engine.sha256
+          key: ${{ steps.voice_cache.outputs.cache-primary-key }}
+
+      - name: Restore compressed installer components
+        if: env.CACHE_ONLY != 'true' && inputs.release_cache != 'cold'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            out/components.exe
+            out/components.cache
+          key: win-components-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('desktop/voice-input/dist/aaw-voice.exe','desktop/workflow-engine-rs/dist/workflow_service.exe','desktop/prototypes/presentation/dist/aaw-slides.exe','desktop/voice-input/bundled.json','desktop/voice-input/src/**','desktop/scripts/cache-components.py','desktop/scripts/build-workflow-service.mjs','desktop/scripts/build-presentation.mjs') }}
+
+      - name: Restore incremental Desktop compilation
+        if: env.CACHE_ONLY != 'true' && inputs.release_cache != 'cold'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/incremental
+          key: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/src-tauri/src/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/src-tauri/build.rs') }}
+          restore-keys: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-
 
       - name: Build production executable and NSIS installer
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
@@ -657,6 +717,20 @@ jobs:
           $timer = [Diagnostics.Stopwatch]::StartNew()
           [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis', '--config', 'src-tauri/tauri.full-offline.conf.json') }
           $env:VITE_FULL_OFFLINE = "1"
+          if ($env:CACHE_ONLY -ne 'true') {
+            $env:CARGO_INCREMENTAL = '1'
+            $env:AAW_COMPONENT_ROOT = (Resolve-Path ..).Path
+            $template = Get-Content src-tauri/installer/installer.nsi -Raw
+            $stub = @'
+          !ifndef AAW_DELTA
+          !system 'python "$%AAW_COMPONENT_ROOT%\desktop\scripts\cache-components.py" "${NSISDIR}\makensis.exe"' = 0
+          !define AAW_COMPONENT_CACHE "$%AAW_COMPONENT_ROOT%\out\components.exe"
+          !endif
+          '@
+            ($stub.Replace('$%AAW_COMPONENT_ROOT%', $env:AAW_COMPONENT_ROOT) + "`n" + $template) | Set-Content src-tauri/installer/cached.nsi -Encoding utf8NoBOM
+            $bundle += @('--config', '{"bundle":{"windows":{"nsis":{"template":"installer/cached.nsi"}}}}')
+            "AAW_PACKED_COMPONENTS=true" >> $env:GITHUB_ENV
+          }
           if ($env:CACHE_ONLY -ne 'true') {
             $nsis = Join-Path $PWD 'src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64'
             $deltaJob = Start-Job -ArgumentList $PWD.Path,$nsis,([DateTime]::UtcNow) -ScriptBlock {
@@ -672,9 +746,17 @@ jobs:
                 try { [IO.File]::Open($file,'Open','Read','None').Dispose() } catch { continue }
                 break
               }
+              $ipc = Start-ThreadJob -ArgumentList $desktop -ScriptBlock {
+                param($base)
+                Set-Location -LiteralPath $base
+                node scripts/test-update-command-ipc.mjs 2>&1 | ForEach-Object { $_.ToString() }
+                if ($LASTEXITCODE) { throw 'Release update IPC failed' }
+              }
               # Cargo 的编译进度写入 stderr，转成日志以免 Receive-Job 将其视为终止错误。
               python scripts/build-delta.py $file (Get-AawMakeNsis) 2>&1 | ForEach-Object { $_.ToString() }
               if ($LASTEXITCODE) { throw 'Delta build failed' }
+              Receive-Job -Job $ipc -Wait -ErrorAction Stop
+              if ($ipc.State -ne 'Completed') { throw 'Release update IPC failed' }
             }
           }
           npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
@@ -715,10 +797,6 @@ jobs:
         if: env.CACHE_ONLY != 'true'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-installer-nsis-running.ps1
 
-      - name: Test release update command IPC without installing
-        if: env.CACHE_ONLY != 'true'
-        run: node scripts/test-update-command-ipc.mjs
-
       - name: Stage downloads and SHA256 checksums
         id: package
         if: env.CACHE_ONLY != 'true'
@@ -728,6 +806,10 @@ jobs:
           $output = Join-Path $PWD 'artifacts'
           New-Item -ItemType Directory -Path $output -Force | Out-Null
           $release = Join-Path $PWD 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          $info = (Get-Item "$release/desktop.exe").VersionInfo
+          $actual = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart)"
+          Write-Host "PE product version: $actual"
+          if ($actual -ne $env:DESKTOP_VERSION) { throw 'Incorrect Desktop product version' }
           $installers = @(Get-ChildItem -LiteralPath "$release/bundle/nsis" -Filter '*.exe' -File)
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
           $stem = "AAW-Desktop-$env:DESKTOP_VERSION-windows-x64"
@@ -736,7 +818,9 @@ jobs:
           Copy-Item -LiteralPath "$release/nsis/x64/install-size.json" -Destination $output
           Copy-Item -LiteralPath "$release/nsis/x64/delta-resources.json" -Destination $output
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
-          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
+          $cacheArgs = @{}
+          if ($env:AAW_PACKED_COMPONENTS -eq 'true') { $cacheArgs.ComponentCache = (Resolve-Path ../out/components.exe).Path }
+          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" @cacheArgs -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
           ./scripts/test-package-contents.ps1 -Installer "$output/$stem-delta.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe -Delta
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -821,10 +905,13 @@ jobs:
             ' || { echo '::error::Expected 15 frontend and 4 Rust checks to pass'; exit 1; }
 
       - name: Check out release signing code
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+          sparse-checkout: |
+            desktop/scripts
+            desktop/release-notes
           persist-credentials: false
 
       - name: Download candidate Windows packages
@@ -882,6 +969,15 @@ jobs:
           cd artifacts
           sha256sum -- desktop-update.json desktop-delta.json RELEASE_NOTES.md >> SHA256SUMS
           sha256sum --strict --check SHA256SUMS
+
+      - name: Exercise manifest signing without publishing
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'
+        env:
+          DESKTOP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rehearsal"
+          "$RUNNER_TEMP/rehearsal/bin/python" -m pip install 'cryptography>=44,<47'
+          "$RUNNER_TEMP/rehearsal/bin/python" desktop/scripts/ci-signing-rehearsal.py
 
       - name: Set verified artifact name
         id: verified
