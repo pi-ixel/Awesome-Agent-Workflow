@@ -46,7 +46,10 @@ fn tab_presentation_is_projected_for_desktop_and_reset_on_recovery() {
     assert!(raw.get("title").is_none() && raw.get("favicon").is_none());
     let snapshot = serde_json::to_value(super::host::BrowserSpaceSnapshot::from(&*space)).unwrap();
     assert_eq!(snapshot["tabs"][0]["title"], "页面标题");
-    assert_eq!(snapshot["tabs"][0]["favicon"], "data:image/png;base64,iVBORw0KGgo=");
+    assert_eq!(
+        snapshot["tabs"][0]["favicon"],
+        "data:image/png;base64,iVBORw0KGgo="
+    );
 
     let recovered = runtime.recover_tab("session-a", &tab_id).unwrap();
     assert_eq!(recovered.presentation, Default::default());
@@ -170,10 +173,13 @@ fn td_024_u01e_source_control_is_fail_closed() {
 }
 
 #[test]
-fn td_024_u03a_input_bridge_defaults_idle_and_distinguishes_trusted_input() {
+fn td_024_u03a_takeover_bridge_requires_trusted_current_activity() {
     let script = super::host::control_bridge_script("session-a", "tab-1");
     assert!(script.contains("__aawAgentActive=false"));
-    assert!(script.contains("event.isTrusted"));
+    assert!(script.contains("window.__aawRequestUserTakeover"));
+    assert!(script.contains(
+        "if(!event.isTrusted||!window.__aawAgentActive||window.__aawManualTakeover)return"
+    ));
     assert!(script.contains("preventDefault"));
     assert!(script.contains("stopImmediatePropagation"));
     assert!(script.contains("user-takeover"));
@@ -569,7 +575,8 @@ fn td_04_b06_revoked_endpoint_never_enters_new_session() {
         "ENDPOINT_INVALIDATED"
     );
     assert_eq!(
-        super::mcp::bind_endpoint(&mut registry, &endpoint.endpoint_id, "session-b", None).unwrap_err(),
+        super::mcp::bind_endpoint(&mut registry, &endpoint.endpoint_id, "session-b", None)
+            .unwrap_err(),
         "ENDPOINT_INVALIDATED"
     );
 }
@@ -793,12 +800,18 @@ fn td_06_i04_global_control_switch_is_fail_closed_and_does_not_restore_bindings(
 #[test]
 fn td_032_u03_session_mcp_status_uses_native_endpoint_facts() {
     let mut registry = super::mcp::McpRegistry::default();
-    assert_eq!(super::mcp::session_status(&registry, "session-a"), "not_bound");
+    assert_eq!(
+        super::mcp::session_status(&registry, "session-a"),
+        "not_bound"
+    );
     let old = super::mcp::create_endpoint(&mut registry, 41016).unwrap();
     super::mcp::bind_endpoint(&mut registry, &old.endpoint_id, "session-a", None).unwrap();
     assert_eq!(super::mcp::session_status(&registry, "session-a"), "active");
     super::mcp::revoke_endpoint(&mut registry, &old.endpoint_id).unwrap();
-    assert_eq!(super::mcp::session_status(&registry, "session-a"), "revoked");
+    assert_eq!(
+        super::mcp::session_status(&registry, "session-a"),
+        "revoked"
+    );
     let current = super::mcp::create_endpoint(&mut registry, 41017).unwrap();
     super::mcp::bind_endpoint(&mut registry, &current.endpoint_id, "session-a", None).unwrap();
     assert_eq!(super::mcp::session_status(&registry, "session-a"), "active");
@@ -1005,12 +1018,30 @@ fn td_06_u06_agent_browser_selector_and_session_key_normalization() {
     assert_eq!(super::agent_browser::normalize_selector("e2"), "@e2");
     assert_eq!(super::agent_browser::normalize_selector("ref:3"), "@e3");
     assert_eq!(super::agent_browser::normalize_selector("ref:e4"), "@e4");
-    assert_eq!(super::agent_browser::normalize_selector("css:button:first-child"), "button:first-child");
-    assert_eq!(super::agent_browser::normalize_selector("button:first-child"), "button:first-child");
-    assert_eq!(super::agent_browser::session_key("sess:abc/123"), "s-sess_abc_123");
-    assert_eq!(super::agent_browser::wrap_eval_script("document.title"), "document.title");
-    assert!(super::agent_browser::wrap_eval_script("const x = 1; return x;").starts_with("(async () => {"));
-    assert!(super::agent_browser::wrap_eval_script("await new Promise(r => setTimeout(r, 10));").starts_with("(async () => {"));
+    assert_eq!(
+        super::agent_browser::normalize_selector("css:button:first-child"),
+        "button:first-child"
+    );
+    assert_eq!(
+        super::agent_browser::normalize_selector("button:first-child"),
+        "button:first-child"
+    );
+    assert_eq!(
+        super::agent_browser::session_key("sess:abc/123"),
+        "s-sess_abc_123"
+    );
+    assert_eq!(
+        super::agent_browser::wrap_eval_script("document.title"),
+        "document.title"
+    );
+    assert!(
+        super::agent_browser::wrap_eval_script("const x = 1; return x;")
+            .starts_with("(async () => {")
+    );
+    assert!(
+        super::agent_browser::wrap_eval_script("await new Promise(r => setTimeout(r, 10));")
+            .starts_with("(async () => {")
+    );
     assert_eq!(
         super::agent_browser::wrap_eval_script("(async () => { return 1; })()"),
         "(async () => { return 1; })()"
@@ -1856,7 +1887,13 @@ fn td_040_u03_wait_returns_invalidated() {
     let other_id = id.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(50));
-        other.lock().unwrap().records.get_mut(&other_id).unwrap().status = "invalidated".into();
+        other
+            .lock()
+            .unwrap()
+            .records
+            .get_mut(&other_id)
+            .unwrap()
+            .status = "invalidated".into();
     });
     let result = tauri::async_runtime::block_on(super::security::wait_for_approval(
         &registry,
@@ -1911,19 +1948,37 @@ fn adopt_session_migrates_draft_tabs_and_cdp_targets() {
         .unwrap()
         .create_tab("manual:proj-a", "https://example.com")
         .unwrap();
-    host.labels
-        .lock()
-        .unwrap()
-        .insert(format!("manual:proj-a::{}", tab.tab_id), "browser-tab-1".into());
+    host.labels.lock().unwrap().insert(
+        format!("manual:proj-a::{}", tab.tab_id),
+        "browser-tab-1".into(),
+    );
     host.set_cdp_target_id("manual:proj-a", &tab.tab_id, "TARGET_ABC".into());
 
     let migrated = super::host::adopt_session_impl(&host, "manual:proj-a", "sess-real-1").unwrap();
     assert!(migrated.is_some());
-    assert!(host.runtime.lock().unwrap().spaces.get("manual:proj-a").is_none());
-    let real_space = host.runtime.lock().unwrap().spaces.get("sess-real-1").cloned().unwrap();
+    assert!(
+        host.runtime
+            .lock()
+            .unwrap()
+            .spaces
+            .get("manual:proj-a")
+            .is_none()
+    );
+    let real_space = host
+        .runtime
+        .lock()
+        .unwrap()
+        .spaces
+        .get("sess-real-1")
+        .cloned()
+        .unwrap();
     assert_eq!(real_space.tabs[&tab.tab_id].session_id, "sess-real-1");
     assert_eq!(
-        host.labels.lock().unwrap().get(&format!("sess-real-1::{}", tab.tab_id)).map(String::as_str),
+        host.labels
+            .lock()
+            .unwrap()
+            .get(&format!("sess-real-1::{}", tab.tab_id))
+            .map(String::as_str),
         Some("browser-tab-1")
     );
     assert_eq!(
@@ -1931,31 +1986,53 @@ fn adopt_session_migrates_draft_tabs_and_cdp_targets() {
         Some("TARGET_ABC")
     );
     // 再次调用应幂等返回 None
-    assert!(super::host::adopt_session_impl(&host, "manual:proj-a", "sess-real-1").unwrap().is_none());
+    assert!(
+        super::host::adopt_session_impl(&host, "manual:proj-a", "sess-real-1")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
 fn select_frame_and_get_text_tool_contracts_are_valid() {
-    assert!(super::tool::validate_tool_arguments(
-        "browser_select",
-        &serde_json::json!({"tabId": "tab-1", "selector": "#dropdown", "value": "Option 2"})
-    ).is_ok());
-    assert!(super::tool::validate_tool_arguments(
-        "browser_frame",
-        &serde_json::json!({"tabId": "tab-1", "selector": "main"})
-    ).is_ok());
-    assert!(super::tool::validate_tool_arguments(
-        "browser_get_text",
-        &serde_json::json!({"tabId": "tab-1"})
-    ).is_ok());
-    assert!(super::tool::validate_tool_arguments(
-        "browser_get_text",
-        &serde_json::json!({"tabId": "tab-1", "selector": ".todo-list", "maxChars": 4000})
-    ).is_ok());
+    assert!(
+        super::tool::validate_tool_arguments(
+            "browser_select",
+            &serde_json::json!({"tabId": "tab-1", "selector": "#dropdown", "value": "Option 2"})
+        )
+        .is_ok()
+    );
+    assert!(
+        super::tool::validate_tool_arguments(
+            "browser_frame",
+            &serde_json::json!({"tabId": "tab-1", "selector": "main"})
+        )
+        .is_ok()
+    );
+    assert!(
+        super::tool::validate_tool_arguments(
+            "browser_get_text",
+            &serde_json::json!({"tabId": "tab-1"})
+        )
+        .is_ok()
+    );
+    assert!(
+        super::tool::validate_tool_arguments(
+            "browser_get_text",
+            &serde_json::json!({"tabId": "tab-1", "selector": ".todo-list", "maxChars": 4000})
+        )
+        .is_ok()
+    );
     let defs = super::tool::tool_definitions();
     let tools = defs["tools"].as_array().unwrap();
-    let get_text = tools.iter().find(|t| t["name"] == "browser_get_text").unwrap();
-    assert_eq!(get_text["annotations"]["readOnlyHint"], serde_json::json!(true));
+    let get_text = tools
+        .iter()
+        .find(|t| t["name"] == "browser_get_text")
+        .unwrap();
+    assert_eq!(
+        get_text["annotations"]["readOnlyHint"],
+        serde_json::json!(true)
+    );
     assert!(tools.iter().any(|t| t["name"] == "browser_select"));
     assert!(tools.iter().any(|t| t["name"] == "browser_frame"));
 }

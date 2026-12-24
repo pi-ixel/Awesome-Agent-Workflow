@@ -8,12 +8,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize,
-    Rect, State, WebviewUrl,
-};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, State, WebviewUrl};
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 pub struct NativeBounds {
     pub x: f64,
     pub y: f64,
@@ -103,7 +100,10 @@ pub struct BrowserSpaceSnapshot {
     tabs: Vec<Tab>,
 }
 
-fn serialize_browser_tabs<S: serde::Serializer>(tabs: &[Tab], serializer: S) -> Result<S::Ok, S::Error> {
+fn serialize_browser_tabs<S: serde::Serializer>(
+    tabs: &[Tab],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     #[derive(Serialize)]
     struct BrowserTabDisplay<'a> {
         #[serde(flatten)]
@@ -137,6 +137,16 @@ impl From<&BrowserSpace> for BrowserSpaceSnapshot {
 pub fn control_bridge_script(session_id: &str, tab_id: &str) -> String {
     let session = serde_json::to_string(session_id).unwrap_or_else(|_| "\"\"".into());
     let tab = serde_json::to_string(tab_id).unwrap_or_else(|_| "\"\"".into());
+    #[cfg(not(windows))]
+    let input_blocking = r#"const block=event=>{
+if(!event.isTrusted||!window.__aawAgentActive||window.__aawManualTakeover)return;
+if(event.target instanceof Element&&event.target.closest('[data-aaw-user-takeover]'))return;
+event.preventDefault();
+event.stopImmediatePropagation();
+};
+for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','keydown','keypress','keyup','beforeinput','input','wheel','touchstart','touchmove','touchend','contextmenu','focus','focusin','dragstart','drop','paste','copy','cut'])document.addEventListener(type,block,{capture:true,passive:false});"#;
+    #[cfg(windows)]
+    let input_blocking = "";
     format!(
         r#"(()=>{{
 if(window.__aawControlBridge)return;
@@ -153,6 +163,7 @@ window.__aawControlGeneration=state.controlGeneration;
 window.__aawDiagnostics=[];
 window.addEventListener('error',event=>window.__aawDiagnostics.push({{type:'error',message:String(event.message).slice(0,200)}}));
 window.addEventListener('unhandledrejection',event=>window.__aawDiagnostics.push({{type:'rejection',message:String(event.reason).slice(0,200)}}));
+{input_blocking}
 window.__aawRequestUserTakeover=event=>{{
 if(!event.isTrusted||!window.__aawAgentActive||window.__aawManualTakeover)return;
 event.preventDefault();
@@ -171,9 +182,8 @@ fn control_state_script(agent_active: bool, manual_takeover: bool, generation: u
 
 const IPC_LOCKDOWN_SCRIPT: &str = "(()=>{for(const k of ['__TAURI__','__TAURI_INTERNALS__','__TAURI_IPC__'])try{delete window[k];}catch{}})();";
 
-/// 在 Agent 操作期间渲染柔和的蓝色边缘光晕和底部「Agent 正在操作 / 我来接管」悬浮胶囊。
-/// 注意：外层光晕使用 `pointer-events: none` 且绝不调用 `blur()`，确保不拦截也不干扰
-/// `agent-browser` 的原生 CDP 点击/输入/按键；仅底部胶囊开启 `pointer-events: auto` 供用户随时接管。
+/// 页面内只保留蓝色边缘光晕。Windows 的输入隔离和接管胶囊由原生模块承担，
+/// 避免 DOM 命中与事件监听同时阻断 agent-browser 的 CDP 输入。
 fn agent_glass_script() -> String {
     super::with_overlay_radii(
         r#"(()=>{
@@ -194,38 +204,6 @@ glass.style.inset='0';
 glass.style.zIndex='2147483647';
 glass.style.pointerEvents='none';
 glass.style.background='radial-gradient(ellipse at center, rgba(59,130,246,0) 0%, rgba(59,130,246,0) 42%, rgba(59,130,246,0.08) 68%, rgba(59,130,246,0.24) 100%)';
-const panel=document.createElement('div');
-panel.style.position='absolute';
-panel.style.bottom='24px';
-panel.style.left='50%';
-panel.style.transform='translateX(-50%)';
-panel.style.pointerEvents='auto';
-panel.style.display='flex';
-panel.style.alignItems='center';
-panel.style.gap='16px';
-panel.style.padding='10px 12px 10px 16px';
-panel.style.borderRadius='var(--radius-popover)';
-panel.style.background='rgba(15,23,42,0.88)';
-panel.style.color='rgba(255,255,255,0.92)';
-panel.style.font='13px sans-serif';
-panel.style.boxShadow='0 8px 30px rgba(15,23,42,0.28)';
-const label=document.createElement('span');
-label.textContent='Agent 正在操作';
-label.style.whiteSpace='nowrap';
-const button=document.createElement('button');
-button.type='button';
-button.textContent='我来接管';
-button.setAttribute('data-aaw-user-takeover','');
-button.style.border='1px solid rgba(147,197,253,0.65)';
-button.style.borderRadius='var(--radius-control)';
-button.style.padding='7px 12px';
-button.style.background='rgba(37,99,235,0.92)';
-button.style.color='white';
-button.style.font='13px sans-serif';
-button.style.cursor='pointer';
-button.addEventListener('click',event=>window.__aawRequestUserTakeover?.(event));
-panel.append(label,button);
-glass.append(panel);
 root.append(glass);
 };
 window.__aawSyncAgentGlass=sync;
@@ -284,7 +262,9 @@ fn sync_session_control_bridges(
         let view = match find_webview(app, host, session_id, &tab_id) {
             Ok(view) => view,
             // 窗口仍在创建或已离开原生命令路径时，其他已就绪标签仍可同步。
-            Err(error) if matches!(error.as_str(), "TAB_NOT_FOUND" | "NATIVE_PAGE_NOT_FOUND") => continue,
+            Err(error) if matches!(error.as_str(), "TAB_NOT_FOUND" | "NATIVE_PAGE_NOT_FOUND") => {
+                continue;
+            }
             Err(_) => continue,
         };
         let _ = view.eval(control_state_script(
@@ -307,8 +287,38 @@ pub(crate) fn publish_activity(
         }
     }
     sync_session_control_bridges(app, host, &snapshot.session_id)?;
+    super::native_glass::synchronize_session(app, host, &snapshot.session_id)?;
     app.emit("aaw://browser-activity", snapshot)
         .map_err(|error| error.to_string())
+}
+
+fn sync_native_view(
+    app: &AppHandle,
+    state: &BrowserHost,
+    session_id: &str,
+    tab_id: &str,
+    view: &tauri::Webview,
+    visible: bool,
+) -> Result<(), String> {
+    let (agent_active, generation) = {
+        let runtime = state.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        let space = runtime.spaces.get(session_id).ok_or("SESSION_NOT_FOUND")?;
+        let tab = space.tabs.get(tab_id).ok_or("TAB_NOT_FOUND")?;
+        (
+            space.agent_active && !space.manual_takeover,
+            tab.control.generation,
+        )
+    };
+    super::native_glass::synchronize_view(
+        app,
+        view,
+        session_id,
+        tab_id,
+        agent_active,
+        generation,
+        None,
+        visible,
+    )
 }
 
 pub(super) fn refresh_tab_memory(app: &AppHandle, session_id: &str, tab_id: &str) {
@@ -346,18 +356,26 @@ pub(super) fn update_page(
 ) {
     {
         let host = app.state::<BrowserHost>();
-        let Ok(mut runtime) = host.runtime.lock() else { return };
-        let Some(tab) = runtime.spaces.get_mut(session_id).and_then(|space| space.tabs.get_mut(tab_id))
-            else { return };
+        let Ok(mut runtime) = host.runtime.lock() else {
+            return;
+        };
+        let Some(tab) = runtime
+            .spaces
+            .get_mut(session_id)
+            .and_then(|space| space.tabs.get_mut(tab_id))
+        else {
+            return;
+        };
         if tab.generation != generation || tab.lifecycle != super::model::TabLifecycle::Ready {
             return;
         }
         update(tab);
     }
     let host = app.state::<BrowserHost>();
-    let is_registered = host.labels.lock().is_ok_and(|labels| {
-        labels.contains_key(&format!("{session_id}::{tab_id}"))
-    });
+    let is_registered = host
+        .labels
+        .lock()
+        .is_ok_and(|labels| labels.contains_key(&format!("{session_id}::{tab_id}")));
     if is_registered {
         let _ = app.emit("aaw://browser-page", serde_json::json!({
             "sessionId": session_id, "tabId": tab_id, "tabGeneration": generation, "event": event,
@@ -561,11 +579,17 @@ async fn create_native_tab(
     let open_popup = move |target: &tauri::Url| {
         let host = popup_app.state::<BrowserHost>();
         let can_open = host.runtime.lock().is_ok_and(|runtime| {
-            runtime.assert_session_control(&popup_session, PageSource::User).is_ok()
-                && runtime.spaces.get(&popup_session)
+            runtime
+                .assert_session_control(&popup_session, PageSource::User)
+                .is_ok()
+                && runtime
+                    .spaces
+                    .get(&popup_session)
                     .and_then(|space| space.tabs.get(&popup_tab))
-                    .is_some_and(|tab| tab.generation == popup_generation
-                        && tab.lifecycle == super::model::TabLifecycle::Ready)
+                    .is_some_and(|tab| {
+                        tab.generation == popup_generation
+                            && tab.lifecycle == super::model::TabLifecycle::Ready
+                    })
         });
         if !can_open {
             return;
@@ -589,8 +613,14 @@ async fn create_native_tab(
     let blocked_session = session_id.to_owned();
     let blocked_tab = tab.tab_id.clone();
     let report_blocked = move || {
-        update_page(&blocked_app, &blocked_session, &blocked_tab, page_generation,
-            "LocalPreviewNavigationBlocked", |_| {});
+        update_page(
+            &blocked_app,
+            &blocked_session,
+            &blocked_tab,
+            page_generation,
+            "LocalPreviewNavigationBlocked",
+            |_| {},
+        );
     };
     let navigation_blocked = report_blocked.clone();
     let builder = WebviewBuilder::new(
@@ -620,58 +650,67 @@ async fn create_native_tab(
         }
     };
     #[cfg(not(windows))]
-    let builder = builder.data_directory(super::data::partition_root(app)?.join(session_partition(session_id)));
+    let builder = builder
+        .data_directory(super::data::partition_root(app)?.join(session_partition(session_id)));
     let pointer_token = uuid::Uuid::new_v4().to_string();
-    let pointer_script = format!(r#"(() => {{
+    let pointer_script = format!(
+        r#"(() => {{
       const send = window.chrome?.webview?.postMessage.bind(window.chrome.webview);
       const message = {{type: "native-pointer", token: "{pointer_token}"}};
       if (send) window.addEventListener('pointerdown', event => {{
         if (event.isTrusted) send(message);
       }}, true);
-    }})();"#);
+    }})();"#
+    );
     let builder = builder
-    .initialization_script(IPC_LOCKDOWN_SCRIPT)
-    .initialization_script_for_all_frames(pointer_script)
-    .initialization_script(control_bridge_script(session_id, &tab.tab_id))
-    .initialization_script(agent_glass_script())
-    .zoom_hotkeys_enabled(true)
-    .on_navigation(move |target| {
-        let Some(local) = &local else {
-            return validate_navigation_target(target.as_str()).is_ok();
-        };
-        match local.navigation(target) {
-            PreviewNavigation::InPlace => true,
-            PreviewNavigation::Web => {
-                navigation_blocked();
-                false
-            }
-            PreviewNavigation::Deny => false,
-        }
-    })
-    .on_new_window(move |target, _features| {
-        if validate_navigation_target(target.as_str()).is_ok() {
-            if is_local_preview {
-                report_blocked();
-            } else {
-                open_popup(&target);
-            }
-        }
-        NewWindowResponse::Deny
-    })
-    .on_page_load(move |webview, payload| {
-        let _ = sync_control_bridge(&webview, &page_app, &page_session, &page_tab);
-        let is_loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
-        update_page(&page_app, &page_session, &page_tab, page_generation,
-            if is_loading { "Started" } else { "Finished" }, |tab| {
-                tab.navigation.is_loading = is_loading;
-                if is_loading {
-                    tab.presentation = Default::default();
-                } else {
-                    tab.committed_url = Some(payload.url().to_string());
+        .initialization_script(IPC_LOCKDOWN_SCRIPT)
+        .initialization_script_for_all_frames(pointer_script)
+        .initialization_script(control_bridge_script(session_id, &tab.tab_id))
+        .initialization_script(agent_glass_script())
+        .zoom_hotkeys_enabled(true)
+        .on_navigation(move |target| {
+            let Some(local) = &local else {
+                return validate_navigation_target(target.as_str()).is_ok();
+            };
+            match local.navigation(target) {
+                PreviewNavigation::InPlace => true,
+                PreviewNavigation::Web => {
+                    navigation_blocked();
+                    false
                 }
-            });
-        refresh_memory(&webview, &page_app, &page_session, &page_tab);
-    });
+                PreviewNavigation::Deny => false,
+            }
+        })
+        .on_new_window(move |target, _features| {
+            if validate_navigation_target(target.as_str()).is_ok() {
+                if is_local_preview {
+                    report_blocked();
+                } else {
+                    open_popup(&target);
+                }
+            }
+            NewWindowResponse::Deny
+        })
+        .on_page_load(move |webview, payload| {
+            let _ = sync_control_bridge(&webview, &page_app, &page_session, &page_tab);
+            let is_loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
+            update_page(
+                &page_app,
+                &page_session,
+                &page_tab,
+                page_generation,
+                if is_loading { "Started" } else { "Finished" },
+                |tab| {
+                    tab.navigation.is_loading = is_loading;
+                    if is_loading {
+                        tab.presentation = Default::default();
+                    } else {
+                        tab.committed_url = Some(payload.url().to_string());
+                    }
+                },
+            );
+            refresh_memory(&webview, &page_app, &page_session, &page_tab);
+        });
     let created = window
         .add_child(
             builder,
@@ -681,7 +720,7 @@ async fn create_native_tab(
         .map_err(|error| error.to_string())?;
     #[cfg(windows)]
     crate::resource_monitor::observe_webview(&created, true);
-    let setup = async {
+    let setup: Result<Tab, String> = async {
         created.hide().map_err(|error| error.to_string())?;
         #[cfg(windows)]
         {
@@ -693,8 +732,16 @@ async fn create_native_tab(
             super::profile::initialize(app, &created).await?;
             if shares_site_profile {
                 super::w3_session::restore_for_navigation(app, &created).await;
-                if super::webview2::observe_w3_cookies(app, &created).await.is_err() {
-                    crate::diagnostics::log("warn", "w3-session", "安装浏览器 W3 更新监听失败", serde_json::json!({}));
+                if super::webview2::observe_w3_cookies(app, &created)
+                    .await
+                    .is_err()
+                {
+                    crate::diagnostics::log(
+                        "warn",
+                        "w3-session",
+                        "安装浏览器 W3 更新监听失败",
+                        serde_json::json!({}),
+                    );
                 }
             }
         }
@@ -714,39 +761,82 @@ async fn create_native_tab(
                 tab.control.generation,
             ))
             .map_err(|error| error.to_string())?;
-        register_user_message_bridge(&created, app, session_id, &tab.tab_id, page_generation, pointer_token)?;
+        register_user_message_bridge(
+            &created,
+            app,
+            session_id,
+            &tab.tab_id,
+            page_generation,
+            pointer_token,
+        )?;
         register_permission_bridge(&created, app, session_id, &tab.tab_id)?;
         register_process_failure_bridge(&created, app, session_id, &tab.tab_id)?;
         register_zoom_bridge(&created, app, session_id, &tab.tab_id, tab.generation)?;
         #[cfg(windows)]
-        super::webview2::register_navigation(&created, app, session_id, &tab.tab_id, tab.generation).await?;
+        super::webview2::register_navigation(
+            &created,
+            app,
+            session_id,
+            &tab.tab_id,
+            tab.generation,
+        )
+        .await?;
         super::download::register_native(app, &created, session_id, &tab.tab_id, tab.generation)?;
         super::evidence::call_cdp(&created, "Page.enable", serde_json::json!({})).await?;
-        if let Ok(info) = super::evidence::call_cdp(&created, "Target.getTargetInfo", serde_json::json!({})).await
-            && let Some(target_id) = info.pointer("/targetInfo/targetId").and_then(serde_json::Value::as_str)
+        if let Ok(info) =
+            super::evidence::call_cdp(&created, "Target.getTargetInfo", serde_json::json!({})).await
+            && let Some(target_id) = info
+                .pointer("/targetInfo/targetId")
+                .and_then(serde_json::Value::as_str)
         {
             host.set_cdp_target_id(session_id, &tab.tab_id, target_id.to_owned());
         }
         #[cfg(windows)]
         if initial_url != url {
-            created.navigate(url.parse().map_err(|_| "INVALID_URL")?)
+            created
+                .navigate(url.parse().map_err(|_| "INVALID_URL")?)
                 .map_err(|error| error.to_string())?;
         }
         let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
-        let current = runtime.spaces.get(session_id).and_then(|space| space.tabs.get(&tab.tab_id))
-            .filter(|current| current.generation == tab.generation && current.lifecycle == super::model::TabLifecycle::Ready)
+        let current = runtime
+            .spaces
+            .get(session_id)
+            .and_then(|space| space.tabs.get(&tab.tab_id))
+            .filter(|current| {
+                current.generation == tab.generation
+                    && current.lifecycle == super::model::TabLifecycle::Ready
+            })
             .ok_or("TAB_NOT_FOUND")?;
         host.labels
             .lock()
             .map_err(|_| "BROWSER_LOCK_FAILED")?
             .insert(format!("{session_id}::{}", tab.tab_id), label.clone());
         Ok(current.clone())
-    }.await;
-    let setup = setup.and_then(|current| {
+    }
+    .await;
+    let setup: Result<Tab, String> = async {
         // 创建期间可能开始或结束轮次，此处按登记后的最新控制代次同步。
         sync_control_bridge(&created, app, session_id, &tab.tab_id)?;
+        let current = setup?;
+        let agent_active = {
+            let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+            let space = runtime.spaces.get(session_id).ok_or("SESSION_NOT_FOUND")?;
+            space.agent_active && !space.manual_takeover
+        };
+        super::native_glass::synchronize_view_wait(
+            app,
+            &created,
+            session_id,
+            &tab.tab_id,
+            agent_active,
+            current.control.generation,
+            Some(bounds),
+            false,
+        )
+        .await?;
         Ok(current)
-    });
+    }
+    .await;
     if setup.is_err() {
         if let Ok(mut labels) = host.labels.lock() {
             let key = format!("{session_id}::{}", tab.tab_id);
@@ -754,9 +844,17 @@ async fn create_native_tab(
                 labels.remove(&key);
             }
         }
+        super::native_glass::release_tab(app, session_id, &tab.tab_id);
         created.close().map_err(|error| error.to_string())?;
     } else {
-        update_page(app, session_id, &tab.tab_id, tab.generation, "Ready", |_| {});
+        update_page(
+            app,
+            session_id,
+            &tab.tab_id,
+            tab.generation,
+            "Ready",
+            |_| {},
+        );
         refresh_memory(&created, app, session_id, &tab.tab_id);
     }
     setup
@@ -831,7 +929,9 @@ pub fn browser_navigate(
     tab_id: String,
     url: String,
 ) -> Result<Tab, String> {
-    let url = validate_navigation_target(&url)?.parse().map_err(|_| "INVALID_URL")?;
+    let url = validate_navigation_target(&url)?
+        .parse()
+        .map_err(|_| "INVALID_URL")?;
     navigate_user_tab_to(&app, &state, &session_id, &tab_id, url)
 }
 
@@ -848,9 +948,7 @@ pub(super) fn navigate_user_tab_to(
         .map_err(|_| "BROWSER_LOCK_FAILED")?
         .assert_session_control(session_id, PageSource::User)?;
     let webview = find_webview(app, state, session_id, tab_id)?;
-    webview
-        .navigate(url)
-        .map_err(|error| error.to_string())?;
+    webview.navigate(url).map_err(|error| error.to_string())?;
     let runtime = state.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
     let tab = runtime
         .spaces
@@ -880,6 +978,7 @@ fn close_tab_impl(
     if let Some(webview) = app.get_webview(&label) {
         let _ = webview.close();
     }
+    super::native_glass::release_tab(app, session_id, tab_id);
     state
         .labels
         .lock()
@@ -916,6 +1015,7 @@ pub fn browser_close_session(
     session_id: String,
 ) -> Result<Vec<String>, String> {
     state.cancel_turn_work(&session_id)?;
+    super::native_glass::release_session(&app, &session_id);
     let tab_ids = state
         .runtime
         .lock()
@@ -951,10 +1051,7 @@ pub fn adopt_session_impl(
     from_session_id: &str,
     to_session_id: &str,
 ) -> Result<Option<BrowserSpaceSnapshot>, String> {
-    if from_session_id.is_empty()
-        || to_session_id.is_empty()
-        || from_session_id == to_session_id
-    {
+    if from_session_id.is_empty() || to_session_id.is_empty() || from_session_id == to_session_id {
         return Ok(None);
     }
     let snapshot = {
@@ -1036,6 +1133,7 @@ pub fn browser_adopt_session(
     let Some(snapshot) = adopt_session_impl(&state, &from_session_id, &to_session_id)? else {
         return Ok(false);
     };
+    super::native_glass::release_session(&app, &from_session_id);
     let _ = publish_activity(&app, &state, &snapshot);
     Ok(true)
 }
@@ -1049,18 +1147,34 @@ pub fn browser_set_bounds(
     bounds: NativeBounds,
 ) -> Result<(), String> {
     validate_native_bounds(bounds.width, bounds.height)?;
-    find_webview(&app, &state, &session_id, &tab_id)?
-        .set_bounds(Rect {
-            position: tauri::Position::Physical(PhysicalPosition::new(
-                bounds.x as i32,
-                bounds.y as i32,
-            )),
-            size: tauri::Size::Physical(PhysicalSize::new(
-                bounds.width as u32,
-                bounds.height as u32,
-            )),
-        })
-        .map_err(|error| error.to_string())
+    let view = find_webview(&app, &state, &session_id, &tab_id)?;
+    view.set_bounds(Rect {
+        position: tauri::Position::Physical(PhysicalPosition::new(
+            bounds.x as i32,
+            bounds.y as i32,
+        )),
+        size: tauri::Size::Physical(PhysicalSize::new(bounds.width as u32, bounds.height as u32)),
+    })
+    .map_err(|error| error.to_string())?;
+    let (agent_active, generation) = {
+        let runtime = state.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        let space = runtime.spaces.get(&session_id).ok_or("SESSION_NOT_FOUND")?;
+        let tab = space.tabs.get(&tab_id).ok_or("TAB_NOT_FOUND")?;
+        (
+            space.agent_active && !space.manual_takeover,
+            tab.control.generation,
+        )
+    };
+    super::native_glass::synchronize_view(
+        &app,
+        &view,
+        &session_id,
+        &tab_id,
+        agent_active,
+        generation,
+        Some(bounds),
+        super::native_glass::visible_for(&session_id, &tab_id),
+    )
 }
 
 #[tauri::command]
@@ -1075,6 +1189,7 @@ pub fn browser_set_visible(
     if !visible {
         webview.hide().map_err(|error| error.to_string())?;
         refresh_memory(&webview, &app, &session_id, &tab_id);
+        sync_native_view(&app, &state, &session_id, &tab_id, &webview, false)?;
         return Ok(());
     }
     let target_window = state
@@ -1112,10 +1227,12 @@ pub fn browser_set_visible(
         if let Some(other) = app.get_webview(&label) {
             let _ = other.hide();
             refresh_memory(&other, &app, owner, other_id);
+            sync_native_view(&app, &state, owner, other_id, &other, false)?;
         }
     }
     webview.show().map_err(|error| error.to_string())?;
     refresh_memory(&webview, &app, &session_id, &tab_id);
+    sync_native_view(&app, &state, &session_id, &tab_id, &webview, true)?;
     Ok(())
 }
 
@@ -1128,10 +1245,15 @@ pub async fn browser_set_occlusion(
     tab_id: String,
     overlays: Vec<NativeBounds>,
 ) -> Result<(), String> {
-    if overlays.len() > 32 || overlays.iter().any(|rect| {
-        ![rect.x, rect.y, rect.width, rect.height].into_iter().all(|value| value.is_finite() && value.abs() <= 65536.0)
-            || rect.width <= 0.0 || rect.height <= 0.0
-    }) {
+    if overlays.len() > 32
+        || overlays.iter().any(|rect| {
+            ![rect.x, rect.y, rect.width, rect.height]
+                .into_iter()
+                .all(|value| value.is_finite() && value.abs() <= 65536.0)
+                || rect.width <= 0.0
+                || rect.height <= 0.0
+        })
+    {
         return Err("INVALID_OCCLUSION".into());
     }
     let view = find_webview(&app, &state, &session_id, &tab_id)?;
@@ -1144,7 +1266,8 @@ pub async fn browser_set_occlusion(
                 .map_err(|error| error.to_string())
                 .and_then(|_| apply_occlusion(hwnd, &overlays));
             let _ = send.send(result);
-        }).map_err(|error| error.to_string())?;
+        })
+        .map_err(|error| error.to_string())?;
         receive.await.map_err(|error| error.to_string())?
     }
     #[cfg(not(windows))]
@@ -1155,7 +1278,10 @@ pub async fn browser_set_occlusion(
 }
 
 #[cfg(windows)]
-fn apply_occlusion(hwnd: windows::Win32::Foundation::HWND, overlays: &[NativeBounds]) -> Result<(), String> {
+fn apply_occlusion(
+    hwnd: windows::Win32::Foundation::HWND,
+    overlays: &[NativeBounds],
+) -> Result<(), String> {
     use windows::Win32::{
         Foundation::RECT,
         Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
@@ -1163,15 +1289,26 @@ fn apply_occlusion(hwnd: windows::Win32::Foundation::HWND, overlays: &[NativeBou
     };
     unsafe {
         if overlays.is_empty() {
-            return (SetWindowRgn(hwnd, None, true) != 0).then_some(()).ok_or_else(|| "BROWSER_REGION_FAILED".into());
+            return (SetWindowRgn(hwnd, None, true) != 0)
+                .then_some(())
+                .ok_or_else(|| "BROWSER_REGION_FAILED".into());
         }
         let mut client = RECT::default();
         GetClientRect(hwnd, &mut client).map_err(|error| error.to_string())?;
         let visible = CreateRectRgn(0, 0, client.right, client.bottom);
-        if visible.is_invalid() { return Err("BROWSER_REGION_FAILED".into()); }
+        if visible.is_invalid() {
+            return Err("BROWSER_REGION_FAILED".into());
+        }
         for rect in overlays {
-            let cut = CreateRectRgn(rect.x as i32, rect.y as i32, (rect.x + rect.width) as i32, (rect.y + rect.height) as i32);
-            let combined = if cut.is_invalid() { 0 } else {
+            let cut = CreateRectRgn(
+                rect.x as i32,
+                rect.y as i32,
+                (rect.x + rect.width) as i32,
+                (rect.y + rect.height) as i32,
+            );
+            let combined = if cut.is_invalid() {
+                0
+            } else {
                 let result = CombineRgn(Some(visible), Some(visible), Some(cut), RGN_DIFF).0;
                 let _ = DeleteObject(cut.into());
                 result
@@ -1181,7 +1318,9 @@ fn apply_occlusion(hwnd: windows::Win32::Foundation::HWND, overlays: &[NativeBou
                 return Err("BROWSER_REGION_FAILED".into());
             }
         }
-        if SetWindowRgn(hwnd, Some(visible), true) != 0 { return Ok(()); }
+        if SetWindowRgn(hwnd, Some(visible), true) != 0 {
+            return Ok(());
+        }
         let _ = DeleteObject(visible.into());
     }
     Err("BROWSER_REGION_FAILED".into())
@@ -1245,8 +1384,12 @@ pub(super) async fn navigate_history(view: &tauri::Webview, back: bool) -> Resul
     #[cfg(windows)]
     return super::webview2::go(view, back).await;
     #[cfg(not(windows))]
-    view.eval(if back { "history.back()" } else { "history.forward()" })
-        .map_err(|error| error.to_string())
+    view.eval(if back {
+        "history.back()"
+    } else {
+        "history.forward()"
+    })
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1298,7 +1441,9 @@ pub async fn browser_stop(
     #[cfg(windows)]
     let res = super::webview2::stop(&view).await;
     #[cfg(not(windows))]
-    let res = view.eval("window.stop()").map_err(|error| error.to_string());
+    let res = view
+        .eval("window.stop()")
+        .map_err(|error| error.to_string());
     if let Ok(mut runtime) = state.runtime.lock()
         && let Some(tab) = runtime
             .spaces
@@ -1522,7 +1667,8 @@ fn browser_agent_control_preference_survives_readback() {
     let load = || crate::storage_preferences::read_record::<AgentControlPreference>(&path).unwrap();
     assert!(load().enabled);
     for enabled in [false, true] {
-        crate::storage_preferences::write_record(&path, &AgentControlPreference { enabled }).unwrap();
+        crate::storage_preferences::write_record(&path, &AgentControlPreference { enabled })
+            .unwrap();
         assert_eq!(load().enabled, enabled);
     }
 }
@@ -1545,7 +1691,9 @@ pub(crate) fn initialize_agent_control(app: &AppHandle) {
             false
         }
     };
-    app.state::<BrowserHost>().agent_control.store(enabled, Ordering::Release);
+    app.state::<BrowserHost>()
+        .agent_control
+        .store(enabled, Ordering::Release);
 }
 
 #[tauri::command]
@@ -1558,7 +1706,9 @@ pub fn browser_set_agent_control(
     if webview.label() != "main" {
         return Err("只有主窗口可以修改浏览器 MCP 授权".into());
     }
-    let _writer = AGENT_CONTROL_WRITER.lock().map_err(|_| "浏览器 MCP 授权设置正在使用")?;
+    let _writer = AGENT_CONTROL_WRITER
+        .lock()
+        .map_err(|_| "浏览器 MCP 授权设置正在使用")?;
     let change = (|| {
         if !enabled {
             state.set_agent_control(false)?;
@@ -1613,7 +1763,9 @@ pub async fn browser_cancel_requests(
         .spaces
         .get(&session_id)
         .map(|space| {
-            space.tabs.values()
+            space
+                .tabs
+                .values()
                 .filter(|tab| tab.lifecycle != super::model::TabLifecycle::Closed)
                 .map(|tab| tab.tab_id.clone())
                 .collect::<Vec<_>>()
@@ -1641,7 +1793,8 @@ pub async fn browser_cancel_requests(
             .await;
         }
         if let Ok(mut registry) = state.dialogs.lock()
-            && let Ok(record) = super::dialog::complete_dialog(&mut registry, &dialog.dialog_id, "cancelled")
+            && let Ok(record) =
+                super::dialog::complete_dialog(&mut registry, &dialog.dialog_id, "cancelled")
         {
             refresh_tab_memory(&app, &record.session_id, &record.tab_id);
             let _ = app.emit("aaw://browser-dialog", record);
@@ -1759,159 +1912,185 @@ fn register_user_message_bridge(
     let app = app.clone();
     webview
         .with_webview(move |platform| {
-            let pointer_context = (app.clone(), session.clone(), tab.clone(), pointer_token.clone());
-            let handler = WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
-                let Some(args) = args else { return Ok(()) };
-                let mut message = windows_core::PWSTR::null();
-                if unsafe { args.TryGetWebMessageAsString(&mut message) }.is_err() {
-                    // 对象消息只用于浮窗点击观察，避免进入 Wry 的字符串 IPC。
-                    return observe_native_pointer(&args, &app, &session, &tab, &pointer_token);
-                }
-                let text = CoTaskMemPWSTR::from(message).to_string();
-                let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) else {
-                    return Ok(());
-                };
-                match message.get("type").and_then(serde_json::Value::as_str) {
-                    Some(kind @ ("local-preview-link" | "local-preview-blocked")) => {
-                        let mut source = windows_core::PWSTR::null();
-                        unsafe { args.Source(&mut source)? };
-                        let source = CoTaskMemPWSTR::from(source).to_string();
-                        let Ok(source) = tauri::Url::parse(&source) else { return Ok(()) };
-                        let host = app.state::<BrowserHost>();
-                        let valid = host.runtime.lock().is_ok_and(|runtime| {
-                            runtime.assert_session_control(&session, PageSource::User).is_ok()
-                                && runtime.spaces.get(&session)
-                                    .and_then(|space| space.tabs.get(&tab))
-                                    .is_some_and(|current| current.generation == generation
-                                        && current.lifecycle == super::model::TabLifecycle::Ready
-                                        && current.local_preview.as_ref().is_some_and(|local| local.allows(&source)))
-                        });
-                        if valid && kind == "local-preview-blocked" {
-                            update_page(&app, &session, &tab, generation,
-                                "LocalPreviewNavigationBlocked", |_| {});
-                        } else if valid
-                            && let Some(url) = message.get("url").and_then(serde_json::Value::as_str)
-                            && let Ok(url) = tauri::Url::parse(url)
-                            && matches!(url.scheme(), "http" | "https")
-                        {
-                            let _ = app.emit("aaw://browser-popup", serde_json::json!({
+            let pointer_context = (
+                app.clone(),
+                session.clone(),
+                tab.clone(),
+                pointer_token.clone(),
+            );
+            let handler =
+                WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut message = windows_core::PWSTR::null();
+                    if unsafe { args.TryGetWebMessageAsString(&mut message) }.is_err() {
+                        // 对象消息只用于浮窗点击观察，避免进入 Wry 的字符串 IPC。
+                        return observe_native_pointer(&args, &app, &session, &tab, &pointer_token);
+                    }
+                    let text = CoTaskMemPWSTR::from(message).to_string();
+                    let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) else {
+                        return Ok(());
+                    };
+                    match message.get("type").and_then(serde_json::Value::as_str) {
+                        Some(kind @ ("local-preview-link" | "local-preview-blocked")) => {
+                            let mut source = windows_core::PWSTR::null();
+                            unsafe { args.Source(&mut source)? };
+                            let source = CoTaskMemPWSTR::from(source).to_string();
+                            let Ok(source) = tauri::Url::parse(&source) else {
+                                return Ok(());
+                            };
+                            let host = app.state::<BrowserHost>();
+                            let valid = host.runtime.lock().is_ok_and(|runtime| {
+                                runtime
+                                    .assert_session_control(&session, PageSource::User)
+                                    .is_ok()
+                                    && runtime
+                                        .spaces
+                                        .get(&session)
+                                        .and_then(|space| space.tabs.get(&tab))
+                                        .is_some_and(|current| {
+                                            current.generation == generation
+                                                && current.lifecycle
+                                                    == super::model::TabLifecycle::Ready
+                                                && current
+                                                    .local_preview
+                                                    .as_ref()
+                                                    .is_some_and(|local| local.allows(&source))
+                                        })
+                            });
+                            if valid && kind == "local-preview-blocked" {
+                                update_page(
+                                    &app,
+                                    &session,
+                                    &tab,
+                                    generation,
+                                    "LocalPreviewNavigationBlocked",
+                                    |_| {},
+                                );
+                            } else if valid
+                                && let Some(url) =
+                                    message.get("url").and_then(serde_json::Value::as_str)
+                                && let Ok(url) = tauri::Url::parse(url)
+                                && matches!(url.scheme(), "http" | "https")
+                            {
+                                let _ = app.emit("aaw://browser-popup", serde_json::json!({
                                 "sessionId": session, "sourceTabId": tab, "url": url.as_str(),
                             }));
+                            }
                         }
-                    }
-                    Some("pick")
-                        if message.get("sessionId").and_then(serde_json::Value::as_str)
-                            == Some(session.as_str())
-                            && message.get("tabId").and_then(serde_json::Value::as_str)
-                                == Some(tab.as_str()) =>
-                    {
-                        let Ok(mut element) = serde_json::from_value::<
-                            super::enhancements::BrowserElement,
-                        >(message.clone()) else {
-                            return Ok(());
-                        };
-                        let host = app.state::<BrowserHost>();
-                        let current = host.runtime.lock().ok().and_then(|runtime| {
-                            runtime
-                                .spaces
-                                .get(session.as_str())
-                                .and_then(|space| space.tabs.get(tab.as_str()))
-                                .map(|tab| (tab.generation, tab.committed_url.clone()))
-                        });
-                        let Some((generation, Some(committed_url))) = current else {
-                            return Ok(());
-                        };
-                        let valid = element.tab_generation == generation
-                            && !element.reference_id.is_empty()
-                            && element.reference_id.len() <= 128
-                            && !element.role.is_empty()
-                            && element.role.len() <= 128
-                            && !element.selector.is_empty()
-                            && element.selector.len() <= 4096
-                            && !element.xpath.is_empty()
-                            && element.xpath.len() <= 4096
-                            && element.text.chars().count() <= 200
-                            && [
-                                element.rect.x,
-                                element.rect.y,
-                                element.rect.width,
-                                element.rect.height,
-                            ]
-                            .into_iter()
-                            .all(|value| value.is_finite())
-                            && element.rect.width >= 0.0
-                            && element.rect.height >= 0.0
-                            && !element.style.display.is_empty()
-                            && element.style.display.len() <= 128
-                            && !element.style.position.is_empty()
-                            && element.style.position.len() <= 128
-                            && !element.style.visibility.is_empty()
-                            && element.style.visibility.len() <= 128
-                            && element.frame_path.len() <= 16
-                            && element
-                                .frame_path
-                                .iter()
-                                .all(|frame| !frame.is_empty() && frame.len() <= 512);
-                        if valid {
-                            element.url = committed_url;
-                            let _ = app.emit("aaw://browser-element", element);
-                        }
-                    }
-                    Some("pick-cancel")
-                        if message.get("sessionId").and_then(serde_json::Value::as_str)
-                            == Some(session.as_str())
-                            && message.get("tabId").and_then(serde_json::Value::as_str)
-                                == Some(tab.as_str()) =>
-                    {
-                        let generation = message
-                            .get("tabGeneration")
-                            .and_then(serde_json::Value::as_u64);
-                        let host = app.state::<BrowserHost>();
-                        let current = host.runtime.lock().ok().and_then(|runtime| {
-                            runtime
-                                .spaces
-                                .get(session.as_str())
-                                .and_then(|space| space.tabs.get(tab.as_str()))
-                                .map(|tab| tab.generation)
-                        });
-                        if generation.is_some() && generation == current {
-                            let _ = app.emit(
-                                "aaw://browser-pick-cancel",
-                                serde_json::json!({"sessionId":session,"tabId":tab}),
-                            );
-                        }
-                    }
-                    Some("user-takeover")
-                        if message.get("sessionId").and_then(serde_json::Value::as_str)
-                            == Some(session.as_str())
-                            && message.get("tabId").and_then(serde_json::Value::as_str)
-                                == Some(tab.as_str()) =>
-                    {
-                        let Some(control_generation) = message
-                            .get("controlGeneration")
-                            .and_then(serde_json::Value::as_u64)
-                        else {
-                            return Ok(());
-                        };
-                        let host = app.state::<BrowserHost>();
-                        if let Ok(snapshot) =
-                            host.takeover_active_agent(&session, &tab, control_generation)
+                        Some("pick")
+                            if message.get("sessionId").and_then(serde_json::Value::as_str)
+                                == Some(session.as_str())
+                                && message.get("tabId").and_then(serde_json::Value::as_str)
+                                    == Some(tab.as_str()) =>
                         {
-                            let _ = publish_activity(&app, &host, &snapshot);
-                            let _ = app.emit(
-                                "aaw://browser-user-takeover",
-                                serde_json::json!({
-                                    "sessionId":session,
-                                    "tabId":tab,
-                                    "controlGeneration":control_generation,
-                                }),
-                            );
+                            let Ok(mut element) = serde_json::from_value::<
+                                super::enhancements::BrowserElement,
+                            >(message.clone()) else {
+                                return Ok(());
+                            };
+                            let host = app.state::<BrowserHost>();
+                            let current = host.runtime.lock().ok().and_then(|runtime| {
+                                runtime
+                                    .spaces
+                                    .get(session.as_str())
+                                    .and_then(|space| space.tabs.get(tab.as_str()))
+                                    .map(|tab| (tab.generation, tab.committed_url.clone()))
+                            });
+                            let Some((generation, Some(committed_url))) = current else {
+                                return Ok(());
+                            };
+                            let valid = element.tab_generation == generation
+                                && !element.reference_id.is_empty()
+                                && element.reference_id.len() <= 128
+                                && !element.role.is_empty()
+                                && element.role.len() <= 128
+                                && !element.selector.is_empty()
+                                && element.selector.len() <= 4096
+                                && !element.xpath.is_empty()
+                                && element.xpath.len() <= 4096
+                                && element.text.chars().count() <= 200
+                                && [
+                                    element.rect.x,
+                                    element.rect.y,
+                                    element.rect.width,
+                                    element.rect.height,
+                                ]
+                                .into_iter()
+                                .all(|value| value.is_finite())
+                                && element.rect.width >= 0.0
+                                && element.rect.height >= 0.0
+                                && !element.style.display.is_empty()
+                                && element.style.display.len() <= 128
+                                && !element.style.position.is_empty()
+                                && element.style.position.len() <= 128
+                                && !element.style.visibility.is_empty()
+                                && element.style.visibility.len() <= 128
+                                && element.frame_path.len() <= 16
+                                && element
+                                    .frame_path
+                                    .iter()
+                                    .all(|frame| !frame.is_empty() && frame.len() <= 512);
+                            if valid {
+                                element.url = committed_url;
+                                let _ = app.emit("aaw://browser-element", element);
+                            }
                         }
+                        Some("pick-cancel")
+                            if message.get("sessionId").and_then(serde_json::Value::as_str)
+                                == Some(session.as_str())
+                                && message.get("tabId").and_then(serde_json::Value::as_str)
+                                    == Some(tab.as_str()) =>
+                        {
+                            let generation = message
+                                .get("tabGeneration")
+                                .and_then(serde_json::Value::as_u64);
+                            let host = app.state::<BrowserHost>();
+                            let current = host.runtime.lock().ok().and_then(|runtime| {
+                                runtime
+                                    .spaces
+                                    .get(session.as_str())
+                                    .and_then(|space| space.tabs.get(tab.as_str()))
+                                    .map(|tab| tab.generation)
+                            });
+                            if generation.is_some() && generation == current {
+                                let _ = app.emit(
+                                    "aaw://browser-pick-cancel",
+                                    serde_json::json!({"sessionId":session,"tabId":tab}),
+                                );
+                            }
+                        }
+                        Some("user-takeover")
+                            if cfg!(not(windows))
+                                && message.get("sessionId").and_then(serde_json::Value::as_str)
+                                    == Some(session.as_str())
+                                && message.get("tabId").and_then(serde_json::Value::as_str)
+                                    == Some(tab.as_str()) =>
+                        {
+                            let Some(control_generation) = message
+                                .get("controlGeneration")
+                                .and_then(serde_json::Value::as_u64)
+                            else {
+                                return Ok(());
+                            };
+                            let host = app.state::<BrowserHost>();
+                            if let Ok(snapshot) =
+                                host.takeover_active_agent(&session, &tab, control_generation)
+                            {
+                                let _ = publish_activity(&app, &host, &snapshot);
+                                let _ = app.emit(
+                                    "aaw://browser-user-takeover",
+                                    serde_json::json!({
+                                        "sessionId":session,
+                                        "tabId":tab,
+                                        "controlGeneration":control_generation,
+                                    }),
+                                );
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                }
-                Ok(())
-            }));
+                    Ok(())
+                }));
             unsafe {
                 if let Ok(core) = platform.controller().CoreWebView2() {
                     let mut token = 0;
@@ -1966,9 +2145,13 @@ fn register_frame_pointer_bridge(
     core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
     context: (AppHandle, String, String, String),
 ) {
-    use webview2_com::{FrameCreatedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_4};
+    use webview2_com::{
+        FrameCreatedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_4,
+    };
     use windows_core::Interface;
-    let Ok(core) = core.cast::<ICoreWebView2_4>() else { return; };
+    let Ok(core) = core.cast::<ICoreWebView2_4>() else {
+        return;
+    };
     let handler = FrameCreatedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             attach_frame_pointer_handler(&unsafe { args.Frame()? }, context.clone());
@@ -1983,12 +2166,17 @@ fn attach_frame_pointer_handler(
     frame: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Frame,
     context: (AppHandle, String, String, String),
 ) {
-    use webview2_com::{FrameChildFrameCreatedEventHandler, FrameWebMessageReceivedEventHandler, Microsoft::Web::WebView2::Win32::{ICoreWebView2Frame2, ICoreWebView2Frame7}};
+    use webview2_com::{
+        FrameChildFrameCreatedEventHandler, FrameWebMessageReceivedEventHandler,
+        Microsoft::Web::WebView2::Win32::{ICoreWebView2Frame2, ICoreWebView2Frame7},
+    };
     use windows_core::Interface;
     if let Ok(frame) = frame.cast::<ICoreWebView2Frame2>() {
         let (app, session, tab, pointer_token) = context.clone();
         let handler = FrameWebMessageReceivedEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else { return Ok(()); };
+            let Some(args) = args else {
+                return Ok(());
+            };
             observe_native_pointer(&args, &app, &session, &tab, &pointer_token)
         }));
         let _ = unsafe { frame.add_WebMessageReceived(&handler, &mut 0) };
@@ -2020,13 +2208,16 @@ fn register_zoom_bridge(
     let received_error = registration_error.clone();
     webview
         .with_webview(move |platform| {
-            let handler = ZoomFactorChangedEventHandler::create(Box::new(move |controller, _args| {
-                let Some(controller) = controller else { return Ok(()) };
-                let mut zoom = 0.0;
-                unsafe { controller.ZoomFactor(&mut zoom)? };
-                emit_zoom(&app, &session, &tab, tab_generation, zoom);
-                Ok(())
-            }));
+            let handler =
+                ZoomFactorChangedEventHandler::create(Box::new(move |controller, _args| {
+                    let Some(controller) = controller else {
+                        return Ok(());
+                    };
+                    let mut zoom = 0.0;
+                    unsafe { controller.ZoomFactor(&mut zoom)? };
+                    emit_zoom(&app, &session, &tab, tab_generation, zoom);
+                    Ok(())
+                }));
             let registration = unsafe {
                 platform
                     .controller()

@@ -786,9 +786,15 @@ async fn open_agent_tab(
         host,
         session_id,
         url,
-        super::host::NativeBounds { x: 0.0, y: 0.0, width: 800.0, height: 600.0 },
+        super::host::NativeBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        },
         super::model::PageSource::Agent,
-    ).await?;
+    )
+    .await?;
     show_agent_tab(app, session_id, &tab.tab_id)?;
     Ok(tab)
 }
@@ -798,9 +804,14 @@ fn show_agent_tab(app: &AppHandle, session_id: &str, tab_id: &str) -> Result<(),
         app,
         "aaw://browser-visibility",
         json!({"sessionId":session_id,"visible":true}),
-    ).map_err(|error| error.to_string())?;
-    tauri::Emitter::emit(app, "aaw://browser-select", json!({"sessionId":session_id,"tabId":tab_id}))
-        .map_err(|error| error.to_string())
+    )
+    .map_err(|error| error.to_string())?;
+    tauri::Emitter::emit(
+        app,
+        "aaw://browser-select",
+        json!({"sessionId":session_id,"tabId":tab_id}),
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(windows)]
@@ -1044,12 +1055,35 @@ async fn call_tool(
             &host,
             &super::host::BrowserSpaceSnapshot::from(&activity),
         )?;
+        if let Err(error) =
+            super::native_glass::synchronize_session_wait(app, &host, session_id).await
+        {
+            let _ = host.cancel_turn_work(session_id);
+            if let Some(space) = host
+                .runtime
+                .lock()
+                .map_err(|_| "BROWSER_LOCK_FAILED")?
+                .spaces
+                .get(session_id)
+                .cloned()
+            {
+                let _ = super::host::publish_activity(
+                    app,
+                    &host,
+                    &super::host::BrowserSpaceSnapshot::from(&space),
+                );
+            }
+            return Err(error);
+        }
     }
 
     super::data::ensure_partition_available(&host, session_id)?;
 
     if !is_read_only_tool(name)
-        && !matches!(name, "browser_open" | "browser_set_visibility" | "browser_select_tab")
+        && !matches!(
+            name,
+            "browser_open" | "browser_set_visibility" | "browser_select_tab"
+        )
     {
         let tab_id = arguments
             .get("tabId")
@@ -1154,7 +1188,8 @@ async fn call_tool(
                 "browser_forward" => super::host::navigate_history(&webview, false).await?,
                 "browser_reload" => webview.reload().map_err(|error| error.to_string())?,
                 _ => {
-                    let _ = super::evidence::call_cdp(&webview, "Page.stopLoading", json!({})).await;
+                    let _ =
+                        super::evidence::call_cdp(&webview, "Page.stopLoading", json!({})).await;
                     if let Ok(mut runtime) = host.runtime.lock()
                         && let Some(tab) = runtime
                             .spaces
@@ -1230,7 +1265,9 @@ async fn call_tool(
                 .cloned()
                 .collect();
             let text = serde_json::to_string(&dialogs).map_err(|error| error.to_string())?;
-            Ok(json!({"content":[{"type":"text","text":text}],"structuredContent":{"dialogs":dialogs}}))
+            Ok(
+                json!({"content":[{"type":"text","text":text}],"structuredContent":{"dialogs":dialogs}}),
+            )
         }
         "browser_handle_dialog" => {
             let tab_id = arguments
@@ -1295,7 +1332,9 @@ async fn call_tool(
                 open_agent_tab(app, &host, session_id, url).await?
             } else {
                 super::host::validate_navigation_target(target.as_str())?;
-                if let Ok((port, target_id)) = resolve_cdp_target(app, &host, session_id, tab_id).await {
+                if let Ok((port, target_id)) =
+                    resolve_cdp_target(app, &host, session_id, tab_id).await
+                {
                     super::agent_browser::exec_on_target(
                         Some(app),
                         session_id,
@@ -1510,11 +1549,8 @@ async fn call_tool(
                             .and_then(Value::as_str)
                             .ok_or("MISSING_ARGUMENT")?,
                     );
-                    let value = arguments
-                        .get("value")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    vec!["fill".into(), "--".into(), selector, value.to_owned()]
+                    let value = arguments.get("value").and_then(Value::as_str).unwrap_or("");
+                    vec!["fill".into(), selector, "--".into(), value.to_owned()]
                 }
                 "browser_press" => {
                     let key = arguments
@@ -1524,8 +1560,14 @@ async fn call_tool(
                     vec!["press".into(), "--".into(), key.to_owned()]
                 }
                 _ => {
-                    let dx = arguments.get("deltaX").and_then(Value::as_f64).unwrap_or(0.0);
-                    let dy = arguments.get("deltaY").and_then(Value::as_f64).unwrap_or(0.0);
+                    let dx = arguments
+                        .get("deltaX")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0);
+                    let dy = arguments
+                        .get("deltaY")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0);
                     vec![
                         "mouse".into(),
                         "wheel".into(),
@@ -1683,7 +1725,9 @@ async fn call_tool(
                 .and_then(Value::as_u64)
                 .unwrap_or(70)
                 .clamp(20, 95);
-            let (evidence, mime_type) = if let Ok((port, target_id)) = resolve_cdp_target(app, &host, session_id, tab_id).await {
+            let (evidence, mime_type) = if let Ok((port, target_id)) =
+                resolve_cdp_target(app, &host, session_id, tab_id).await
+            {
                 let (root, artifact_id, out_path) =
                     super::evidence::prepare_screenshot_target(app, session_id, "jpg").await?;
                 super::agent_browser::exec_on_target(
@@ -1710,7 +1754,10 @@ async fn call_tool(
                 .await?;
                 (rec, "image/jpeg")
             } else {
-                (super::evidence::capture_screenshot(app, session_id, tab_id).await?, "image/png")
+                (
+                    super::evidence::capture_screenshot(app, session_id, tab_id).await?,
+                    "image/png",
+                )
             };
             let mut content = Vec::new();
             let send_image = endpoint.image_capable && include_image;
