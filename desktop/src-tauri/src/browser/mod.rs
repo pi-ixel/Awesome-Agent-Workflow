@@ -9,6 +9,7 @@ pub mod host;
 pub mod identity;
 pub mod mcp;
 pub mod model;
+pub mod native_glass;
 pub mod preview;
 pub mod runtime;
 pub mod restore;
@@ -23,6 +24,8 @@ mod webview2;
 #[cfg(all(windows, feature = "webview2-profile-ci"))]
 pub mod bench;
 
+#[cfg(test)]
+mod native_glass_tests;
 #[cfg(test)]
 mod tests;
 

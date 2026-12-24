@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { connectBrowserMain } from "./browserCdpClient.ts";
+import { parseBrowserScriptResult } from "./browserScriptResult.ts";
 import type { BrowserMcpResponse } from "./browserMcpResponse.ts";
 
 const main = await connectBrowserMain();
@@ -114,26 +115,24 @@ try {
       `JSON.stringify({width:document.querySelector("[data-aaw-agent-glass]")?.getBoundingClientRect().width,height:document.querySelector("[data-aaw-agent-glass]")?.getBoundingClientRect().height,innerWidth,innerHeight})`,
     );
     const sizeRaw = sizeResponse.result?.structuredContent?.result;
-    assert.equal(typeof sizeRaw, "string");
-    return JSON.parse(JSON.parse(sizeRaw as string) as string) as {
+    return parseBrowserScriptResult<{
       width: number;
       height: number;
       innerWidth: number;
       innerHeight: number;
-    };
+    }>(sizeRaw);
   };
   const response = await execute(
-    `JSON.stringify({exists:document.querySelector("[data-aaw-agent-glass]")!==null,pointerEvents:document.querySelector("[data-aaw-agent-glass]")?.style.pointerEvents,position:document.querySelector("[data-aaw-agent-glass]")?.style.position,ariaHidden:document.querySelector("[data-aaw-agent-glass]")?.getAttribute("aria-hidden"),text:document.querySelector("[data-aaw-agent-glass]")?.textContent,bridge:window.__aawAgentGlassBridge===true,syncType:typeof window.__aawSyncAgentGlass,manual:window.__aawManualTakeover,diagnostics:window.__aawDiagnostics})`,
+    `JSON.stringify({exists:document.querySelector("[data-aaw-agent-glass]")!==null,pointerEvents:document.querySelector("[data-aaw-agent-glass]")?.style.pointerEvents,position:document.querySelector("[data-aaw-agent-glass]")?.style.position,ariaHidden:document.querySelector("[data-aaw-agent-glass]")?.getAttribute("aria-hidden"),takeoverInDom:document.querySelector("[data-aaw-user-takeover]")!==null,bridge:window.__aawAgentGlassBridge===true,syncType:typeof window.__aawSyncAgentGlass,manual:window.__aawManualTakeover,diagnostics:window.__aawDiagnostics})`,
   );
   const raw = response.result?.structuredContent?.result;
-  assert.equal(typeof raw, "string");
-  const glass = JSON.parse(JSON.parse(raw as string) as string) as {
+  const glass = parseBrowserScriptResult<{
     exists: boolean;
     pointerEvents: string;
     position: string;
     ariaHidden: string | null;
-    text: string;
-  };
+    takeoverInDom: boolean;
+  }>(raw);
   const clicked = await call("browser_click", {
     tabId: tab.tabId,
     selector: "#target",
@@ -147,10 +146,10 @@ try {
     JSON.stringify({ stage: "glass-facts", glass, clicked, glassInSnapshot }),
   );
   assert.equal(glass.exists, true);
-  assert.equal(glass.pointerEvents, "auto");
+  assert.equal(glass.pointerEvents, "none");
   assert.equal(glass.position, "fixed");
   assert.equal(glass.ariaHidden, null);
-  assert.match(glass.text, /Agent 正在操作[\s\S]*我来接管/);
+  assert.equal(glass.takeoverInDom, false);
   assert.equal(clicked.result?.structuredContent?.result === undefined, false);
   assert.equal(glassInSnapshot, false);
   const beforeResize = await readGlassSize();

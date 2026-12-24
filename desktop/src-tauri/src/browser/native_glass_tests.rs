@@ -1,0 +1,126 @@
+use super::host::NativeBounds;
+use super::native_glass::{
+    NativeGlassBackend, NativeGlassCall, capsule_layout, synchronize_native_glass,
+};
+
+fn page_bounds() -> NativeBounds {
+    NativeBounds {
+        x: 100.0,
+        y: 200.0,
+        width: 800.0,
+        height: 600.0,
+    }
+}
+
+#[test]
+fn td_041_u01_capsule_is_centered_at_page_bottom() {
+    let actual = capsule_layout(page_bounds(), 96);
+    assert_eq!(
+        actual,
+        NativeBounds {
+            x: 360.0,
+            y: 720.0,
+            width: 280.0,
+            height: 56.0,
+        }
+    );
+}
+
+#[test]
+fn td_041_u02_capsule_scales_with_dpi_and_clamps_to_small_viewport() {
+    let actual = capsule_layout(page_bounds(), 144);
+    assert_eq!(
+        actual,
+        NativeBounds {
+            x: 290.0,
+            y: 680.0,
+            width: 420.0,
+            height: 84.0,
+        }
+    );
+
+    let narrow = capsule_layout(
+        NativeBounds {
+            width: 200.0,
+            ..page_bounds()
+        },
+        96,
+    );
+    assert_eq!(
+        narrow,
+        NativeBounds {
+            x: 108.0,
+            y: 720.0,
+            width: 184.0,
+            height: 56.0,
+        }
+    );
+}
+
+#[derive(Default)]
+struct FakeBackend {
+    calls: Vec<NativeGlassCall>,
+    fail_show: bool,
+}
+
+impl NativeGlassBackend for FakeBackend {
+    fn disable_page(&mut self) -> Result<(), String> {
+        self.calls.push(NativeGlassCall::DisablePage);
+        Ok(())
+    }
+
+    fn enable_page(&mut self) -> Result<(), String> {
+        self.calls.push(NativeGlassCall::EnablePage);
+        Ok(())
+    }
+
+    fn show_capsule(&mut self) -> Result<(), String> {
+        self.calls.push(NativeGlassCall::ShowCapsule);
+        if self.fail_show {
+            return Err("SHOW_FAILED".into());
+        }
+        Ok(())
+    }
+
+    fn hide_capsule(&mut self) -> Result<(), String> {
+        self.calls.push(NativeGlassCall::HideCapsule);
+        Ok(())
+    }
+}
+
+#[test]
+fn td_041_u03_activity_engages_and_releases_native_shield_in_order() {
+    let mut backend = FakeBackend::default();
+    synchronize_native_glass(&mut backend, true).unwrap();
+    synchronize_native_glass(&mut backend, false).unwrap();
+    assert_eq!(
+        backend.calls,
+        [
+            NativeGlassCall::DisablePage,
+            NativeGlassCall::ShowCapsule,
+            NativeGlassCall::EnablePage,
+            NativeGlassCall::HideCapsule,
+        ]
+    );
+}
+
+#[test]
+fn td_041_u04_failed_capsule_rolls_back_page_input() {
+    let mut backend = FakeBackend {
+        fail_show: true,
+        ..Default::default()
+    };
+    let result = synchronize_native_glass(&mut backend, true);
+    assert_eq!(result, Err("NATIVE_GLASS_UNAVAILABLE".into()));
+    assert_eq!(
+        backend.calls,
+        [
+            NativeGlassCall::DisablePage,
+            NativeGlassCall::ShowCapsule,
+            EnablePage,
+            HideCapsule,
+        ]
+    );
+}
+
+use NativeGlassCall::{EnablePage, HideCapsule};

@@ -34,6 +34,7 @@
     "test:browser:evidence": "tsx scripts/browserEvidenceCdp.ts",
     "test:browser:projection": "tsx scripts/browserProjectionCdp.ts",
     "test:browser:glass": "tsx scripts/browserGlassCdp.ts",
+    "test:browser:input-shield": "tsx scripts/browserInputShieldCdp.ts",
     "test:browser:activity": "tsx scripts/browserActivityCdp.ts",
     "test:browser:control": "tsx scripts/browserControlCdp.ts",
     "test:browser:data": "tsx scripts/browserDataCdp.ts",

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>041 原生输入隔离验证</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        font-family: sans-serif;
+      }
+      #input {
+        display: block;
+        margin-top: 16px;
+        width: 280px;
+      }
+      #scroll-space {
+        height: 1400px;
+        margin-top: 16px;
+        background: linear-gradient(#eff6ff, #dbeafe);
+      }
+    </style>
+  </head>
+  <body>
+    <button
+      id="target"
+      onclick="document.querySelector('#result').textContent = 'CLICK_OK'"
+    >
+      点击验证
+    </button>
+    <span id="result">WAITING</span>
+    <input id="input" aria-label="隔离输入" value="DUMMY_INPUT_VALUE" />
+    <div id="scroll-space">滚动测量区域</div>
+    <script>
+      window.__lastClick = null;
+      document.addEventListener("click", (event) => {
+        window.__lastClick = {
+          target: event.target.id || event.target.tagName,
+          x: event.clientX,
+          y: event.clientY,
+          trusted: event.isTrusted,
+        };
+      });
+    </script>
+  </body>
+</html>
