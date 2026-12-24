@@ -5,7 +5,8 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tauri::{ipc::Channel, Manager, WebviewWindow};
+use crate::caller_window::CallerWindow;
+use tauri::{ipc::Channel, Manager, Window};
 // A secure desktop (including the lock screen) is inaccessible to this process.
 #[cfg(windows)]
 fn input_available() -> bool {
@@ -55,7 +56,7 @@ pub fn close(label: Option<&str>) {
         slot.take();
     }
 }
-fn command(window: &WebviewWindow) -> Result<Command, String> {
+fn command(window: &Window) -> Result<Command, String> {
     if !cfg!(all(
         windows,
         target_arch = "x86_64",
@@ -88,7 +89,7 @@ fn spawn_error(stage: &str, e: std::io::Error) -> String {
     format!("{kind}:{stage}:{}", e.raw_os_error().unwrap_or(0))
 }
 
-fn spawn_worker(window: &WebviewWindow) -> Result<Worker, String> {
+fn spawn_worker(window: &Window) -> Result<Worker, String> {
     let mut cmd = command(window)?;
     if crate::desktop_update::resources::prepare(&mut cmd).is_err() {
         cmd = command(window)?;
@@ -133,7 +134,7 @@ fn expire(pid: u32, epoch: u64, seconds: u64) {
 }
 
 #[tauri::command]
-pub async fn voice_devices(window: WebviewWindow) -> Result<Value, String> {
+pub async fn voice_devices(window: CallerWindow) -> Result<Value, String> {
     let mut cmd = command(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let out = cmd
@@ -160,12 +161,12 @@ pub async fn voice_devices(window: WebviewWindow) -> Result<Value, String> {
     .map_err(|_| "device")?
 }
 #[tauri::command]
-pub async fn voice_control(window: WebviewWindow, op: String, task: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || control_worker(window, op, task))
+pub async fn voice_control(window: CallerWindow, op: String, task: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || control_worker(window.clone(), op, task))
         .await
         .map_err(|_| "process")?
 }
-fn control_worker(window: WebviewWindow, op: String, task: String) -> Result<(), String> {
+fn control_worker(window: Window, op: String, task: String) -> Result<(), String> {
     let mut slot = WORKER.lock().unwrap();
     if op == "idle" || op == "restart" {
         require_idle(&mut slot)?;
@@ -211,16 +212,16 @@ fn control_worker(window: WebviewWindow, op: String, task: String) -> Result<(),
 }
 #[tauri::command]
 pub async fn voice_start(
-    window: WebviewWindow,
+    window: CallerWindow,
     options: Value,
     events: Channel<Value>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || start_worker(window, options, events))
+    tauri::async_runtime::spawn_blocking(move || start_worker(window.clone(), options, events))
         .await
         .map_err(|_| "process")?
 }
 fn start_worker(
-    window: WebviewWindow,
+    window: Window,
     mut options: Value,
     events: Channel<Value>,
 ) -> Result<(), String> {

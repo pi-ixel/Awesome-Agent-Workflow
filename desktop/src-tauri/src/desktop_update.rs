@@ -1279,7 +1279,7 @@ fn valid_server(value: &str) -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
-pub fn update_started(window: tauri::WebviewWindow) -> Result<(), String> {
+pub fn update_started(window: crate::caller_window::CallerWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Ok(());
     }

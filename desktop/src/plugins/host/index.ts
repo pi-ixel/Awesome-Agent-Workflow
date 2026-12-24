@@ -2,12 +2,22 @@ import type { Context } from "cordis";
 import type { HostService } from "./service.ts";
 import type { HostOptions } from "./types.ts";
 import { DesktopHost } from "./lifecycle/runtime.ts";
+import { createInvoke } from "./adapters/invoke.ts";
+import { createLogger } from "../../shared/logging/logger.ts";
 
 export const name = "host";
 export const inject = [];
 
 export async function apply(ctx: Context, options?: HostOptions): Promise<void> {
   const host = new DesktopHost(options);
+  const loggerFactory = options?.createLogger ?? createLogger;
+  const voice =
+    import.meta.env.VITE_FULL_OFFLINE === "1" && host.isNative()
+      ? (await import("./adapters/voice.ts")).createVoiceHost(
+          createInvoke(loggerFactory("host")),
+          loggerFactory("voice"),
+        )
+      : undefined;
   ctx.provide(name, {
     isNative: host.isNative.bind(host),
     trace: host.trace,
@@ -27,7 +37,7 @@ export async function apply(ctx: Context, options?: HostOptions): Promise<void> 
     toolAgent: host.toolAgent,
     presentation: host.presentation,
     turnChanges: host.turnChanges,
-    voice: import.meta.env.VITE_FULL_OFFLINE === "1" && host.isNative() ? (await import("./adapters/voice.ts")).voice : undefined,
+    voice,
     optimization: host.optimization,
     diagnostics: host.diagnostics,
     registerExitDiagnostics: host.registerExitDiagnostics.bind(host),

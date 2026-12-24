@@ -6,9 +6,10 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager};
 
 use super::{ToolsHost, location::tool_partition, store::ToolStore, valid_tool_id};
+use crate::caller_window::CallerWindow;
 use crate::storage_preferences::{read_record, write_record};
 
 pub(crate) const PARKED_PREFIX: &str = ".aaw-uninstall-";
@@ -307,7 +308,7 @@ fn prepare(
 
 #[tauri::command]
 pub async fn tool_purge(
-    window: WebviewWindow,
+    window: CallerWindow,
     app: AppHandle,
     tool_id: String,
     owner: String,
@@ -344,7 +345,7 @@ pub async fn tool_purge(
 
 #[tauri::command]
 pub async fn tool_purge_finish(
-    window: WebviewWindow,
+    window: CallerWindow,
     app: AppHandle,
     tool_id: String,
     owner: String,

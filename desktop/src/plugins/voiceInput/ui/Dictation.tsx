@@ -44,8 +44,10 @@ function serviceMessage(code: string) {
     case "process":
     case "crash":
       return "语音服务运行失败，请右键话筒重启语音服务" + detail;
+    case "unsupported":
+      return "当前版本不包含语音输入";
     default:
-      return "语音暂不可用，请右键话筒重启语音服务";
+      return "语音暂不可用，原因已记入诊断日志";
   }
 }
 

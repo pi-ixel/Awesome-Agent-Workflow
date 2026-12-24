@@ -803,7 +803,7 @@ pub(crate) async fn close_tool(app: &AppHandle, tool_id: &str) -> Result<(), Str
 }
 
 #[tauri::command]
-pub async fn tools_close(window: tauri::WebviewWindow, tool_id: String) -> Result<(), String> {
+pub async fn tools_close(window: crate::caller_window::CallerWindow, tool_id: String) -> Result<(), String> {
     if window.label() != "main" || !valid_tool_id(&tool_id) {
         return Err("无效的关闭工具请求。".into());
     }
@@ -1003,7 +1003,7 @@ fn storage_scope(session: &ToolSession, scope: &str) -> Result<String, String> {
 /// origin，能传任意路径的目录参数之后，绝不能让它也够得着这条命令。
 #[tauri::command]
 pub async fn tools_open(
-    window: tauri::WebviewWindow,
+    window: crate::caller_window::CallerWindow,
     app: AppHandle,
     tool_id: String,
     dir: Option<String>,
@@ -1017,7 +1017,7 @@ pub async fn tools_open(
 
 #[tauri::command]
 pub(crate) fn tools_panel_layout(
-    window: tauri::WebviewWindow,
+    window: crate::caller_window::CallerWindow,
     tool_id: String,
     view_key: String,
     bounds: Option<presentation::Bounds>,
@@ -1041,7 +1041,7 @@ pub(crate) fn tools_panel_layout(
 
 #[tauri::command]
 pub async fn tools_panel_close(
-    window: tauri::WebviewWindow,
+    window: crate::caller_window::CallerWindow,
     tool_id: String,
     view_key: String,
 ) -> Result<(), String> {
@@ -1062,7 +1062,7 @@ pub async fn tools_panel_close(
 /// 免得为了拒绝一个 500 MB 的请求先把它解码进内存。
 #[tauri::command]
 pub fn tools_write_archive(
-    window: tauri::WebviewWindow,
+    window: crate::caller_window::CallerWindow,
     path: String,
     contents: String,
 ) -> Result<(), String> {

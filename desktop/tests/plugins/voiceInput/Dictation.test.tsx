@@ -606,6 +606,8 @@ it.each([
   ["resource:start_spawn:2", 1, "语音组件缺失"],
   ["denied:start_spawn:5", 1, "系统拒绝启动"],
   ["occupied", 1, "其他窗口正在听写"],
+  ["unsupported", 1, "当前版本不包含语音输入"],
+  ["unexpected failure", 1, "语音暂不可用，原因已记入诊断日志"],
 ] as const)("limits recovery for %s", async (code, count, message) => {
   const host = {
     devices: vi.fn(),
