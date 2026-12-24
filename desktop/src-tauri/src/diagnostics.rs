@@ -431,7 +431,7 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
         "info",
         "app",
         "原生日志服务已启动",
-        json!({"version": env!("CARGO_PKG_VERSION")}),
+        json!({"version": crate::desktop_version()}),
     );
     let previous_panic_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

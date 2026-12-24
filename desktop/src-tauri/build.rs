@@ -1,4 +1,10 @@
 fn main() {
+    println!("cargo:rerun-if-changed=tauri.conf.json");
+    let config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json"))
+        .expect("invalid Desktop configuration");
+    let version = config["version"].as_str().expect("missing Desktop version");
+    assert!(!version.contains(['\r', '\n']));
+    println!("cargo:rustc-env=AAW_DESKTOP_VERSION={version}");
     println!("cargo:rerun-if-env-changed=AAW_DESKTOP_UPDATE_PUBLIC_KEY");
     println!("cargo:rerun-if-env-changed=AAW_DESKTOP_UPDATE_SERVER");
     println!("cargo:rerun-if-changed=icons/icon.ico");

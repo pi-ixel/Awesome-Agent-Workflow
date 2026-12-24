@@ -1,5 +1,17 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod voice_input;
+
+static PRODUCT_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn desktop_version() -> &'static str {
+    PRODUCT_VERSION.get().map(String::as_str).unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+fn register_version(context: &tauri::Context<tauri::Wry>) {
+    let version = context.package_info().version.to_string();
+    assert_eq!(PRODUCT_VERSION.get_or_init(|| version.clone()), &version);
+}
+
 mod acp_process;
 #[cfg(windows)]
 mod acp_proxy;
@@ -91,15 +103,14 @@ fn request_window_exit(app: &tauri::AppHandle) {
     }
 }
 
-// Expand and embed the frontend once for both entry points.
-#[inline(never)]
-fn app_context() -> tauri::Context<tauri::Wry> {
-    tauri::generate_context!()
+#[cfg(mobile)]
+#[tauri::mobile_entry_point]
+pub fn run() {
+    run_with_context(tauri::generate_context!());
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let context = app_context();
+pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
+    register_version(&context);
     #[cfg(all(windows, feature = "webview2-profile-ci"))]
     let context = {
         let mut context = context;

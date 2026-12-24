@@ -546,7 +546,17 @@ it("正式安装包包含语音和唯一的 PPTX 编辑器，沿用现有更新�
   expect(verifier).toContain("$setup.Length -gt 512MB");
   expect(verifier).toContain("$editors.Count -ne 1");
   expect(verifier).toContain(
-    "(Get-ArchiveEntrySHA256 $archive.FullName $editors[0]) -cne $builtSlidesHash",
+    "$slidesArchive = if ($ComponentCache) { $ComponentCache } else { $archive.FullName }",
+  );
+  expect(verifier).toContain(
+    "$slidesEntry = if ($ComponentCache) { 'aaw-slides.exe' } else { $editors[0] }",
+  );
+  expect(verifier).toContain(
+    "(Get-ArchiveEntrySHA256 $archive.FullName $inner) -cne (Get-FileHash $ComponentCache).Hash",
+  );
+  expect(verifier).toContain("$setup.Length -gt 191000016");
+  expect(verifier).toContain(
+    "(Get-ArchiveEntrySHA256 $slidesArchive $slidesEntry) -cne $builtSlidesHash",
   );
 });
 

@@ -674,6 +674,22 @@ jobs:
             desktop/voice-input/target/engine.sha256
           key: ${{ steps.voice_cache.outputs.cache-primary-key }}
 
+      - name: Restore compressed installer components for rehearsal
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.release_cache != 'cold'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            out/components.exe
+            out/components.cache
+          key: win-components-v1-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('desktop/voice-input/bundled.json','desktop/voice-input/src/**','desktop/scripts/cache-components.py','desktop/scripts/build-workflow-service.mjs','desktop/scripts/build-presentation.mjs') }}
+
+      - name: Restore incremental Desktop compilation for rehearsal
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.release_cache != 'cold'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/incremental
+          key: desktop-incremental-v1-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/src-tauri/src/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/src-tauri/build.rs') }}
+
       - name: Build production executable and NSIS installer
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
         env:
@@ -684,6 +700,20 @@ jobs:
           $timer = [Diagnostics.Stopwatch]::StartNew()
           [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis', '--config', 'src-tauri/tauri.full-offline.conf.json') }
           $env:VITE_FULL_OFFLINE = "1"
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF_TYPE -eq 'branch' -and $env:GITHUB_REF_NAME -ne 'main') {
+            $env:CARGO_PROFILE_RELEASE_INCREMENTAL = 'true'
+            $env:AAW_COMPONENT_ROOT = (Resolve-Path ..).Path
+            $template = Get-Content src-tauri/installer/installer.nsi -Raw
+            $stub = @'
+          !ifndef AAW_DELTA
+          !system 'python "$%AAW_COMPONENT_ROOT%\desktop\scripts\cache-components.py" "${NSISDIR}\makensis.exe"' = 0
+          !define AAW_COMPONENT_CACHE "$%AAW_COMPONENT_ROOT%\out\components.exe"
+          !endif
+          '@
+            ($stub.Replace('$%AAW_COMPONENT_ROOT%', $env:AAW_COMPONENT_ROOT) + "`n" + $template) | Set-Content src-tauri/installer/benchmark.nsi -Encoding utf8NoBOM
+            $bundle += @('--config', '{"bundle":{"windows":{"nsis":{"template":"installer/benchmark.nsi"}}}}')
+            "AAW_PACKED_REHEARSAL=true" >> $env:GITHUB_ENV
+          }
           if ($env:CACHE_ONLY -ne 'true') {
             $nsis = Join-Path $PWD 'src-tauri/target/x86_64-pc-windows-msvc/release/nsis/x64'
             $deltaJob = Start-Job -ArgumentList $PWD.Path,$nsis,([DateTime]::UtcNow) -ScriptBlock {
@@ -762,7 +792,9 @@ jobs:
           Copy-Item -LiteralPath "$release/nsis/x64/install-size.json" -Destination $output
           Copy-Item -LiteralPath "$release/nsis/x64/delta-resources.json" -Destination $output
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
-          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
+          $cacheArgs = @{}
+          if ($env:AAW_PACKED_REHEARSAL -eq 'true') { $cacheArgs.ComponentCache = (Resolve-Path ../out/components.exe).Path }
+          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" @cacheArgs -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
           ./scripts/test-package-contents.ps1 -Installer "$output/$stem-delta.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe -Delta
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -847,7 +879,7 @@ jobs:
             ' || { echo '::error::Expected 15 frontend and 4 Rust checks to pass'; exit 1; }
 
       - name: Check out release signing code
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
@@ -908,6 +940,15 @@ jobs:
           cd artifacts
           sha256sum -- desktop-update.json desktop-delta.json RELEASE_NOTES.md >> SHA256SUMS
           sha256sum --strict --check SHA256SUMS
+
+      - name: Exercise manifest signing without publishing
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'
+        env:
+          DESKTOP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rehearsal"
+          "$RUNNER_TEMP/rehearsal/bin/python" -m pip install 'cryptography>=44,<47'
+          "$RUNNER_TEMP/rehearsal/bin/python" desktop/scripts/ci-signing-rehearsal.py
 
       - name: Set verified artifact name
         id: verified

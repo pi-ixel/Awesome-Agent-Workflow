@@ -4,6 +4,7 @@ param(
     [string]$SevenZip = '7z',
     [string]$OpsSidecar,
     [string]$SlidesBinary,
+    [string]$ComponentCache,
     [switch]$Delta
 )
 
@@ -56,6 +57,30 @@ $builtSlidesHash = if ($SlidesBinary) {
     $listing = & $SevenZip l -ba -slt -- $archive.FullName
     if ($LASTEXITCODE -ne 0) { throw "Cannot inspect $($archive.Name)" }
     $entries = @($listing | Where-Object { $_ -like 'Path = *' } | ForEach-Object { $_.Substring(7) })
+    if ($ComponentCache) {
+        if ($Delta) { throw "Unexpected nested components in delta" }
+        $inner = '$PLUGINSDIR\components.exe'
+        if (@($entries -eq $inner).Count -ne 1 -or
+            (Get-ArchiveEntrySHA256 $archive.FullName $inner) -cne (Get-FileHash $ComponentCache).Hash) {
+            throw "Incorrect component archive"
+        }
+        $paths = @{
+            'aaw-slides.exe' = 'presentation/aaw-slides.exe'
+            'workflow_service.exe' = 'workflow-engine/workflow_service.exe'
+            'question-tracker.exe' = 'workflow-engine/question-tracker.exe'
+            'aaw-voice.exe' = 'voice-input/aaw-voice.exe'
+        }
+        $nested = & $SevenZip l -ba -slt -- $ComponentCache
+        if ($LASTEXITCODE) { throw "Cannot inspect components" }
+        foreach ($line in $nested) {
+            if ($line -notlike 'Path = *') { continue }
+            $name = $line.Substring(7).Replace('\','/')
+            if ($paths.ContainsKey($name)) { $entries += $paths[$name] }
+            elseif ($name -in 'onnxruntime.dll','sherpa-onnx-c-api.dll','senseready/model.int8.onnx','senseready/tokens.txt') {
+                $entries += '$R8/voice-input/' + $name
+            } else { throw "Unexpected nested entry $name" }
+        }
+    }
     if (-not ($entries -match '(^|[/\\])desktop\.exe$')) { throw "Missing desktop.exe in $($archive.Name)" }
     if (@($entries -match '(^|[/\\])bin[/\\]aaw\.exe$').Count -ne 1) { throw "Missing bin/aaw.exe in $($archive.Name)" }
     foreach ($workflowEntry in @('workflow_service\.exe', 'question-tracker\.exe', 'workflows[/\\][^/\\]+[/\\]workflow\.yaml')) {
@@ -67,8 +92,10 @@ $builtSlidesHash = if ($SlidesBinary) {
     if ($editors.Count -ne 1 -or $editors[0] -notmatch '(^|[/\\])presentation[/\\]aaw-slides\.exe$') {
         throw "Expected exactly one presentation/aaw-slides.exe in $($archive.Name)"
     }
+    $slidesArchive = if ($ComponentCache) { $ComponentCache } else { $archive.FullName }
+    $slidesEntry = if ($ComponentCache) { 'aaw-slides.exe' } else { $editors[0] }
     if ($builtSlidesHash -and
-        (Get-ArchiveEntrySHA256 $archive.FullName $editors[0]) -cne $builtSlidesHash) {
+        (Get-ArchiveEntrySHA256 $slidesArchive $slidesEntry) -cne $builtSlidesHash) {
         throw "PPTX editor in $($archive.Name) does not match the staged build"
     }
     if ($builtSidecarHash) {

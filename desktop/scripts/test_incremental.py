@@ -82,7 +82,7 @@ class Release(unittest.TestCase):
         template = (
             Path(__file__).parents[1] / "src-tauri/installer/installer.nsi"
         ).read_text(encoding="utf8")
-        guard = template.split("  !ifndef AAW_DELTA")[1].split("  ; Copy resources")[0]
+        guard = template.split("  ; Copy resources")[0].rsplit("  !ifndef AAW_DELTA", 1)[1]
         lines.append("  !ifndef AAW_DELTA" + guard)
         for name in [
             "senseready/model.int8.onnx",

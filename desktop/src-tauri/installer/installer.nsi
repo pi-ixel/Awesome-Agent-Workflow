@@ -13,7 +13,16 @@ ManifestDPIAwareness PerMonitorV2
   SetCompress off
 !else
   ; Set the compression algorithm. We default to LZMA.
-  SetCompressor /SOLID "{{compression}}"
+  !ifdef AAW_COMPONENT_CACHE
+    !ifndef AAW_DELTA
+      !define AAW_USE_COMPONENTS
+    !endif
+  !endif
+  !ifdef AAW_USE_COMPONENTS
+    SetCompressor lzma
+  !else
+    SetCompressor /SOLID "{{compression}}"
+  !endif
   !if "{{compression}}" == "lzma"
     ; 让固实压缩覆盖 Desktop 与本机 PPTX 编辑器的共同代码和资源。
     SetCompressorDictSize 16
@@ -1144,6 +1153,16 @@ Section Install
     CreateDirectory "$R8\voice-input\senseready"
     CreateDirectory "$R8\old\senseready"
     IfErrors aawVoiceAbort
+    !ifdef AAW_USE_COMPONENTS
+      InitPluginsDir
+      SetCompress off
+      File "/oname=$PLUGINSDIR\components.exe" "${AAW_COMPONENT_CACHE}"
+      SetCompress auto
+      IfErrors aawVoiceAbort
+      ExecWait '"$PLUGINSDIR\components.exe" /S /D=$R8\voice-input' $0
+      IfErrors aawVoiceAbort
+      StrCmp $0 0 +1 aawVoiceAbort
+    !endif
     !macro AawStage name
       !if "${name}" == "voice-input\senseready\model.int8.onnx"
         SetOutPath "$R8"
@@ -1201,10 +1220,39 @@ Section Install
     CreateDirectory "$INSTDIR\\{{this}}"
   {{/each}}
   {{#each resources}}
-    !ifndef AAW_DELTA
-      !insertmacro AawStage "{{this.[1]}}"
+    !ifdef AAW_USE_COMPONENTS
+      !define AAW_CACHED_FILE
+      !if "{{this.[1]}}" == "voice-input\aaw-voice.exe"
+        CopyFiles /SILENT /FILESONLY "$R8\voice-input\aaw-voice.exe" "$INSTDIR\voice-input"
+      !else if "{{this.[1]}}" == "workflow-engine\workflow_service.exe"
+        CopyFiles /SILENT /FILESONLY "$R8\voice-input\workflow_service.exe" "$INSTDIR\workflow-engine"
+      !else if "{{this.[1]}}" == "workflow-engine\question-tracker.exe"
+        CopyFiles /SILENT /FILESONLY "$R8\voice-input\question-tracker.exe" "$INSTDIR\workflow-engine"
+      !else if "{{this.[1]}}" == "presentation\aaw-slides.exe"
+        CopyFiles /SILENT /FILESONLY "$R8\voice-input\aaw-slides.exe" "$INSTDIR\presentation"
+      !else
+        !insertmacro AawStage "{{this.[1]}}"
+        !if "{{this.[1]}}" != "voice-input\senseready\model.int8.onnx"
+        !if "{{this.[1]}}" != "voice-input\senseready\tokens.txt"
+        !if "{{this.[1]}}" != "voice-input\onnxruntime.dll"
+        !if "{{this.[1]}}" != "voice-input\sherpa-onnx-c-api.dll"
+          !undef AAW_CACHED_FILE
+        !endif
+        !endif
+        !endif
+        !endif
+      !endif
+      IfErrors aawVoiceAbort
+    !else
+      !ifndef AAW_DELTA
+        !insertmacro AawStage "{{this.[1]}}"
+      !endif
     !endif
-    File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+    !ifdef AAW_CACHED_FILE
+      !undef AAW_CACHED_FILE
+    !else
+      File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+    !endif
     SetOutPath "$INSTDIR"
   {{/each}}
   !ifndef AAW_DELTA
