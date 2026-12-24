@@ -226,17 +226,12 @@ fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-fn command(mock: bool, args: &[String]) -> Result<Command, String> {
+mod install;
+
+// 读请求和安装探测共用同一个启动器，Windows 批处理参数只在此处转义。
+fn program_command(program: &str, args: &[String]) -> Result<Command, String> {
     #[cfg(windows)]
     {
-        let program = if mock {
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                r"\..\scripts\codehub-mock\codehub-cli.cmd"
-            )
-        } else {
-            "codehub-cli"
-        };
         let (program, args, tail) =
             crate::acp_process::windows_program_args(program, args.to_vec())?;
         let mut cmd = Command::new(program);
@@ -249,19 +244,49 @@ fn command(mock: bool, args: &[String]) -> Result<Command, String> {
     }
     #[cfg(not(windows))]
     {
-        let mut cmd = if mock {
-            let mut node = Command::new("node");
-            node.arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../scripts/codehub-mock/cli.mjs"
-            ));
-            node
-        } else {
-            Command::new("codehub-cli")
-        };
+        let mut cmd = Command::new(program);
         cmd.args(args);
         Ok(cmd)
     }
+}
+
+fn command(mock: bool, cache: Option<&Path>, args: &[String]) -> Result<Command, String> {
+    if mock {
+        #[cfg(windows)]
+        return program_command(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                r"\..\scripts\codehub-mock\codehub-cli.cmd"
+            ),
+            args,
+        );
+        #[cfg(not(windows))]
+        {
+            let mut cmd = Command::new("node");
+            cmd.arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../scripts/codehub-mock/cli.mjs"
+            ))
+            .args(args);
+            return Ok(cmd);
+        }
+    }
+    install::query(cache, args)
+}
+
+fn cli_cache(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    Some(
+        app.path()
+            .app_local_data_dir()
+            .ok()?
+            .join("codehub-cli-path.json"),
+    )
+}
+
+#[tauri::command]
+pub async fn codehub_install(app: tauri::AppHandle) -> install::InstallResult {
+    install::run(app).await
 }
 
 #[cfg(windows)]
@@ -350,12 +375,13 @@ async fn execute(
 
 #[tauri::command]
 pub async fn codehub_run(
+    app: tauri::AppHandle,
     args: Vec<String>,
     cwd: Option<String>,
     timeout_ms: Option<u64>,
 ) -> Result<CodehubRunResult, String> {
     let args = prepare(args)?;
-    let cmd = command(is_mock(), &args)?;
+    let cmd = command(is_mock(), cli_cache(&app).as_deref(), &args)?;
     Ok(execute(
         cmd,
         auth().await.as_ref(),
@@ -529,7 +555,7 @@ mod tests {
     }
 
     async fn mock(dir: &Path, values: &[&str]) -> serde_json::Value {
-        let mut cmd = command(true, &prepare(args(values)).unwrap()).unwrap();
+        let mut cmd = command(true, None, &prepare(args(values)).unwrap()).unwrap();
         cmd.env("AAW_CODEHUB_MOCK_DIR", dir)
             .env_remove("AAW_CODEHUB_MOCK_FAIL");
         let result = execute(cmd, None, Some(dir), 10000).await;
