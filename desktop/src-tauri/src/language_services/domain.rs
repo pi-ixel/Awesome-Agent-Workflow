@@ -122,7 +122,7 @@ impl Domain {
         match lang {
             Language::Java => {
                 if self.java.is_none() {
-                    // Java v0.1.2 checks 64 KiB + 32 bytes per source byte before
+                    // Java checks 64 KiB + 32 bytes per source byte before
                     // extracting a file. A smaller lease fails the entire relation
                     // query on unrelated files. Core reserves scratch on demand
                     // against the shared budget and retains only the encoded facts.
