@@ -1,0 +1,533 @@
+//! Trusted Desktop host supplies a closed snapshot; UI requests cannot grant paths.
+//! Serialize mutations, begin and commit on the host. Only Pending::resolve goes to a worker.
+use hyper_java_lsp::JavaProvider;
+use hyper_lsp_core::*;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+use url::Url;
+
+pub type Files = BTreeMap<String, Arc<str>>;
+static NEXT: AtomicU64 = AtomicU64::new(1);
+fn nonce() -> u64 {
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+const SLICE: usize = 20_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Language {
+    Java,
+    Web,
+    Rust,
+}
+pub mod bounded;
+pub mod domain;
+pub mod grants;
+pub mod http;
+pub mod outline;
+pub struct Workspace {
+    shared: Option<shared::Runtime>,
+    routes: Option<http::Source>,
+    extension: Arc<dyn hosted::HostedProvider>,
+    language: Language,
+    root: PathBuf,
+    id: String,
+    provider: Arc<dyn LanguageProvider>,
+    handle: Handle,
+    session: String,
+    generation: u64,
+    pending: Option<Cancellation>,
+    valid: bool,
+    _grant: Option<Arc<Lease>>,
+}
+
+pub struct Pending {
+    provider: Arc<dyn LanguageProvider>,
+    handle: Handle,
+    request: Request,
+    token: Cancellation,
+    generation: u64,
+    _grant: Option<Arc<Lease>>,
+}
+pub struct Answer {
+    generation: u64,
+    request: Request,
+    page: Page,
+}
+#[derive(Debug)]
+pub struct Destination {
+    pub path: String,
+    pub range: Range,
+    pub text: Arc<str>,
+}
+
+// Only normalize authorized, workspace-relative Java source names. No filesystem
+// reads from user-provided URLs. In particular, dependency URIs never enter this map.
+fn uri(language: Language, root: &Path, name: &str) -> Result<String> {
+    let supported = match language {
+        Language::Java => name.ends_with(".java"),
+        Language::Web => [".ts", ".tsx", ".js", ".jsx", ".vue"]
+            .iter()
+            .any(|ext| name.ends_with(ext)),
+        Language::Rust => name.ends_with(".rs") || name.rsplit('/').next() == Some("Cargo.toml"),
+    };
+    if !supported
+        || name.contains(['\\', ':', '%', '?', '#', '\0'])
+        || name
+            .split('/')
+            .any(|s| matches!(s, "" | "." | "..") || s.ends_with([' ', '.']))
+    {
+        return Err(Error::Denied);
+    }
+    let path = root.join(name);
+    let mut ancestor = path.as_path();
+    loop {
+        match ancestor.symlink_metadata() {
+            Ok(_) => {
+                if ancestor.canonicalize().map_err(|_| Error::Denied)? != ancestor {
+                    return Err(Error::Denied);
+                }
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                ancestor = ancestor.parent().ok_or(Error::Denied)?
+            }
+            _ => return Err(Error::Denied),
+        }
+    }
+    Url::from_file_path(path)
+        .map(String::from)
+        .map_err(|_| Error::Denied)
+}
+impl Workspace {
+    // A fresh instance per canonical worktree + trusted configuration. All editor
+    // views for that instance feed the same attached handle, including new buffers.
+    pub fn attach(root: &Path, session: &str, files: Files, global: &Budget) -> Result<Self> {
+        Self::for_language(Language::Java, root, session, files, global)
+    }
+    pub fn for_language(
+        language: Language,
+        root: &Path,
+        session: &str,
+        files: Files,
+        global: &Budget,
+    ) -> Result<Self> {
+        Self::for_scope(
+            language,
+            root,
+            session,
+            files,
+            global,
+            format!("desktop-{}", nonce()),
+            1,
+        )
+    }
+    pub fn for_scope(
+        language: Language,
+        root: &Path,
+        session: &str,
+        files: Files,
+        global: &Budget,
+        id: String,
+        revision: u64,
+    ) -> Result<Self> {
+        Self::configured(language, root, session, files, global, id, revision, &[])
+    }
+    /// Host-only. Invalidate and drop the old workspace before replacing the target.
+    /// Never populate this from IPC, workspace metadata alone, or the host OS.
+    pub fn trusted_rust(
+        root: &Path,
+        session: &str,
+        files: Files,
+        global: &Budget,
+        targets: &[hyper_rust_lsp::core::TrustedLibraryTarget],
+    ) -> Result<Self> {
+        Self::configured(
+            Language::Rust,
+            root,
+            session,
+            files,
+            global,
+            format!("desktop-{}", nonce()),
+            1,
+            targets,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn configured(
+        language: Language,
+        root: &Path,
+        session: &str,
+        files: Files,
+        global: &Budget,
+        id: String,
+        revision: u64,
+        targets: &[hyper_rust_lsp::core::TrustedLibraryTarget],
+    ) -> Result<Self> {
+        let root = root.canonicalize().map_err(|_| Error::Denied)?;
+        if !root.is_dir() || session.is_empty() {
+            return Err(Error::Denied);
+        }
+        let base = Url::from_directory_path(&root).map_err(|_| Error::Denied)?;
+        let grant = global.reserve(SLICE)?;
+        let files = files
+            .into_iter()
+            .map(|(p, t)| Ok((uri(language, &root, &p)?, t)))
+            .collect::<Result<_>>()?;
+        let host = Arc::new(MemoryHost::new(base.as_str(), SLICE, revision, files));
+        let mut routes = None;
+        let extension: Arc<dyn hosted::HostedProvider>;
+        let provider: Arc<dyn LanguageProvider> = match language {
+            Language::Java => {
+                let java = Arc::new(JavaProvider::new(&id, host));
+                extension = java.clone();
+                routes = Some(http::Source::Java(java.clone()));
+                java
+            }
+            Language::Web => {
+                let web = Arc::new(hyper_web_lsp::create_provider(
+                    host,
+                    serde_json::json!({"rootUri":base.as_str()}),
+                ));
+                extension = web.clone();
+                routes = Some(http::Source::Web(web.clone()));
+                web
+            }
+            Language::Rust => {
+                let rust = Arc::new(hyper_rust_lsp::core::create_provider_with_targets(
+                    host,
+                    base.as_str(),
+                    targets,
+                )?);
+                extension = rust.clone();
+                rust
+            }
+        };
+        let handle = provider.attach(&id, serde_json::Value::Null, SLICE)?;
+        Ok(Self {
+            routes,
+            extension,
+            language,
+            root,
+            id,
+            provider,
+            handle,
+            session: session.into(),
+            generation: nonce(),
+            pending: None,
+            valid: true,
+            _grant: Some(Arc::new(grant)),
+            shared: None,
+        })
+    }
+    pub fn cancel(&mut self) {
+        self.generation = nonce();
+        if let Some(c) = self.pending.take() {
+            c.cancel()
+        }
+    }
+    // The existing panel watcher can report only a dirty id. Block all delivery
+    // until the trusted host supplies a reconciled base snapshot.
+    pub fn invalidate(&mut self) {
+        self.cancel();
+        self.valid = false
+    }
+    pub fn reconcile(&mut self, base: Files) -> Result<()> {
+        self.invalidate();
+        let files = base
+            .into_iter()
+            .map(|(p, t)| Ok((uri(self.language, &self.root, &p)?, t)))
+            .collect::<Result<_>>()?;
+        self.provider
+            .apply(&self.handle, &[Change::Rescan { files }])?;
+        self.valid = true;
+        Ok(())
+    }
+    pub fn activate(&mut self, session: &str) -> Result<()> {
+        self.cancel();
+        if session.is_empty() {
+            self.valid = false;
+            return Err(Error::Denied);
+        }
+        self.session = session.into();
+        Ok(())
+    }
+    pub fn release_session(&mut self, session: &str) {
+        self.cancel();
+        self.provider
+            .release(&self.handle, Some(session), "last view closed");
+        if self.session == session {
+            self.session.clear()
+        }
+    }
+    pub fn overlay(
+        &mut self,
+        session: &str,
+        path: &str,
+        edit: Option<(i64, Arc<str>)>,
+    ) -> Result<()> {
+        self.cancel();
+        let update = || {
+            let uri = uri(self.language, &self.root, path)?;
+            let change = match edit {
+                Some((version, text)) => Change::Edit {
+                    session: session.into(),
+                    document: Document { uri, version },
+                    text,
+                },
+                None => Change::Close {
+                    session: session.into(),
+                    uri,
+                },
+            };
+            if let Some(rt) = &self.shared {
+                rt.apply(&[change])?;
+            } else {
+                self.provider.apply(&self.handle, &[change])?;
+            }
+            Ok(())
+        };
+        let res = update();
+        if res.is_err() {
+            self.valid = false
+        }
+        res
+    }
+    pub fn begin(&mut self, path: &str, position: Position, rendered: &str) -> Result<Pending> {
+        self.navigate(path, position, rendered, Operation::Definition)
+    }
+    pub fn navigate(
+        &mut self,
+        path: &str,
+        position: Position,
+        rendered: &str,
+        operation: Operation,
+    ) -> Result<Pending> {
+        if !matches!(
+            operation,
+            Operation::Definition
+                | Operation::Implementation
+                | Operation::References
+                | Operation::DocumentSymbol
+        ) {
+            return Err(Error::Invalid);
+        }
+        self.cancel();
+        if !self.valid || self.session.is_empty() {
+            return Err(Error::Stale);
+        }
+        let uri = uri(self.language, &self.root, path)?;
+        let snap = self.handle.read(&self.session, &uri)?;
+        if snap.text.as_ref() != rendered {
+            return Err(Error::Stale);
+        }
+        let token = Cancellation::default();
+        self.pending = Some(token.clone());
+        let request = Request {
+            contract: "H1".into(),
+            request_id: self.generation.to_string(),
+            workspace_id: self.id.clone(),
+            session_id: self.session.clone(),
+            revision: snap.revision,
+            operation,
+            document: Some(Document {
+                uri,
+                version: snap.version,
+            }),
+            position: (operation != Operation::DocumentSymbol).then_some(position),
+            query: None,
+            include_declaration: (operation == Operation::References).then_some(false),
+            limit: Some(if operation == Operation::DocumentSymbol {
+                200
+            } else {
+                50
+            }),
+            cursor: None,
+        };
+        let handle = self
+            .provider
+            .attach(&self.id, serde_json::Value::Null, SLICE)?;
+        Ok(Pending {
+            _grant: self._grant.clone(),
+            provider: self.provider.clone(),
+            handle,
+            request,
+            token,
+            generation: self.generation,
+        })
+    }
+    pub fn symbols(&mut self, query: &str) -> Result<Pending> {
+        if !self.valid || self.session.is_empty() || query.trim().is_empty() || query.len() > 512 {
+            return Err(Error::Invalid);
+        }
+        self.cancel();
+        let token = Cancellation::default();
+        self.pending = Some(token.clone());
+        let request = Request {
+            contract: "H1".into(),
+            request_id: self.generation.to_string(),
+            workspace_id: self.id.clone(),
+            session_id: self.session.clone(),
+            revision: self.handle.revision(),
+            operation: Operation::WorkspaceSymbol,
+            document: None,
+            position: None,
+            query: Some(query.into()),
+            include_declaration: None,
+            limit: Some(100),
+            cursor: None,
+        };
+        Ok(Pending {
+            provider: self.provider.clone(),
+            handle: self
+                .provider
+                .attach(&self.id, serde_json::Value::Null, SLICE)?,
+            token,
+            request,
+            generation: self.generation,
+            _grant: self._grant.clone(),
+        })
+    }
+    pub fn candidates(&mut self, answer: Answer) -> Result<(Vec<(String, Item)>, bool)> {
+        let (_, page) = self.accept(answer)?;
+        let complete = page.complete && page.status == Status::Ok && page.next_cursor.is_none();
+        let mut rows = vec![];
+        for item in page.items {
+            let path = self.target_path(&item)?;
+            self.handle.read(&self.session, &item.uri)?;
+            rows.push((path, item));
+        }
+        Ok((rows, complete))
+    }
+    fn accept(&mut self, answer: Answer) -> Result<(Request, Page)> {
+        let Answer {
+            generation,
+            request,
+            page,
+        } = answer;
+        if !self.valid
+            || generation != self.generation
+            || request.session_id != self.session
+            || request.workspace_id != self.id
+            || request.revision != self.handle.revision()
+        {
+            return Err(Error::Stale);
+        }
+        self.cancel();
+        Ok((request, page))
+    }
+    pub fn commit(&mut self, answer: Answer) -> Result<Option<Destination>> {
+        let (request, page) = self.accept(answer)?;
+        if !matches!(
+            request.operation,
+            Operation::Definition | Operation::Implementation
+        ) {
+            return Err(Error::Invalid);
+        }
+        let Some(item) = page.direct(&request) else {
+            return Ok(None);
+        };
+        let path = self.target_path(item)?;
+        let snap = self.handle.read(&self.session, &item.uri)?;
+        Ok(Some(Destination {
+            path,
+            range: item.range,
+            text: snap.text,
+        }))
+    }
+    fn target_path(&self, item: &Item) -> Result<String> {
+        self.resolve_path(&item.uri)
+    }
+    pub fn resolve_path(&self, value: &str) -> Result<String> {
+        let url = Url::parse(value).map_err(|_| Error::Denied)?;
+        let target = url.to_file_path().map_err(|_| Error::Denied)?;
+        let base = Url::from_directory_path(&self.root)
+            .map_err(|_| Error::Denied)?
+            .to_file_path()
+            .map_err(|_| Error::Denied)?;
+        let path = target
+            .strip_prefix(&base)
+            .map_err(|_| Error::Denied)?
+            .to_str()
+            .ok_or(Error::Denied)?
+            .replace('\\', "/");
+        if uri(self.language, &self.root, &path)? != value {
+            return Err(Error::Denied);
+        }
+        Ok(path)
+    }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        self.cancel();
+        if self.shared.is_none() {
+            self.provider.release(&self.handle, None, "scope revoked")
+        }
+    }
+}
+impl Answer {
+    pub fn status(&self) -> Status {
+        self.page.status
+    }
+}
+impl Pending {
+    pub fn cancellation(&self) -> Cancellation {
+        self.token.clone()
+    }
+    pub fn resolve(self) -> Answer {
+        let mut page = collect(
+            self.provider.as_ref(),
+            &self.handle,
+            &self.request,
+            &self.token,
+        );
+
+        if self.request.operation == Operation::DocumentSymbol {
+            // 只收取当前文件。游标未耗尽时保留 Partial，禁止把截断页当完整结构。
+            let mut request = self.request.clone();
+            let mut seen = std::collections::HashSet::new();
+            while let Some(cursor) = page.next_cursor.clone() {
+                if page.items.len() >= 600
+                    || seen.len() >= 8
+                    || !seen.insert(cursor.clone())
+                    || self.token.cancelled()
+                {
+                    break;
+                }
+                request.cursor = Some(cursor);
+                let next = collect(self.provider.as_ref(), &self.handle, &request, &self.token);
+                if !matches!(next.status, Status::Ok | Status::Partial) {
+                    page = next;
+                    break;
+                }
+                page.complete &= next.complete;
+                if next.status == Status::Partial {
+                    page.status = Status::Partial
+                }
+                page.next_cursor = next.next_cursor;
+                page.items.extend(next.items);
+                if page.items.len() > 600 {
+                    page.items.truncate(600);
+                    page.complete = false;
+                    break;
+                }
+            }
+        }
+        Answer {
+            generation: self.generation,
+            request: self.request.clone(),
+            page,
+        }
+    }
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.provider.release(&self.handle, None, "query released")
+    }
+}
+pub mod search;

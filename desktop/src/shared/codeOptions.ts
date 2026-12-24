@@ -1,0 +1,123 @@
+export type IndexStatus = {
+  allowed: boolean;
+  supported: boolean;
+  mask: number;
+  loaded: number;
+  files: number;
+  stats: [number, number, number] | null;
+  quotaFailed?: boolean;
+  treeBytes?: number | null;
+  parses?: number[] | null;
+  used: number;
+};
+type Action = "status" | "enable" | "disable" | "flags" | "clear";
+type Host = {
+  run: (action: Action, mask?: number) => Promise<IndexStatus>;
+  queries: (next?: string[]) => string[];
+  rebuild: () => Promise<{
+    complete: boolean;
+    indexed: number;
+    limited?: boolean;
+  }>;
+};
+let host: Host | undefined;
+const initial = {
+  shift: true,
+  preview: false,
+  temp: true,
+  inline: true,
+  gutter: true,
+};
+let state = {
+  ...initial,
+  mask: 15,
+  busy: false,
+  error: "",
+  notice: "",
+  status: undefined as IndexStatus | undefined,
+  revision: 0,
+  binding: 0,
+};
+const listeners = new Set<() => void>();
+function update(patch: Partial<typeof state>) {
+  state = { ...state, ...patch };
+  for (const fn of listeners) fn();
+}
+let request = 0;
+async function run(action: Action, mask?: number, rebuild = false) {
+  const target = host;
+  if (!target || state.busy) return false;
+  const id = ++request;
+  if (action !== "status") update({ busy: true, error: "", notice: "" });
+  try {
+    const binding = state.binding;
+    let status = await target.run(action, mask);
+    if (id !== request) return false;
+    let notice = "";
+    if ((rebuild || action === "clear") && binding !== state.binding)
+      throw Error("工作区已切换");
+    if (rebuild) {
+      const result = await target.rebuild();
+      if (id !== request) return false;
+      if (binding !== state.binding) throw Error("工作区已切换");
+      status = await target.run("status");
+      notice = result.limited
+        ? "工作树超出单次重建预算，已停止复用旧索引，将按需读取。"
+        : result.indexed === 0
+          ? "没有可重建的已保存文件"
+          : result.complete
+            ? "已重新分析 " + result.indexed + " 个文件"
+            : "已重建可分析部分，覆盖不完整";
+    } else if (action === "clear")
+      notice = "已停止复用当前项目的旧索引，下次查询时重新生成。";
+    else if (action === "enable" && !status.allowed)
+      notice = "本次仅使用内存，未取得本地缓存授权或私有目录不可用。";
+    if (id !== request) return false;
+    update({
+      status,
+      mask: status.mask,
+      notice: action === "status" ? state.notice : notice,
+      revision: state.revision + Number(action !== "status"),
+    });
+    return true;
+  } catch {
+    if (id === request)
+      update({
+        status: undefined,
+        error:
+          "无法确认索引状态或操作未完成，请检查工作区授权和本地缓存权限后重试。",
+      });
+    return false;
+  } finally {
+    if (id === request && state.busy) update({ busy: false });
+  }
+}
+export const codeOptions = {
+  read: () => state,
+  subscribe: (fn: () => void) => {
+    listeners.add(fn);
+    return () => {
+      listeners.delete(fn);
+    };
+  },
+  changed: () =>
+    update({ binding: state.binding + 1, status: undefined, notice: "" }),
+  attach: (service: Host) => {
+    host = service;
+    return () => {
+      if (host === service) {
+        host = undefined;
+        request++;
+        update({ status: undefined, busy: false, notice: "", error: "" });
+      }
+    };
+  },
+  available: () => !!host,
+  queries: (next?: string[]) => host?.queries(next) ?? [],
+  set: (key: keyof typeof initial, enabled: boolean) =>
+    update({ [key]: enabled }),
+  run,
+  http: () => (state.mask & 11) === 11,
+  allows: (file: string) =>
+    !!(state.mask & (/\.java$/i.test(file) ? 1 : /\.rs$/i.test(file) ? 4 : 2)),
+};

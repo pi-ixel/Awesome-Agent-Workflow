@@ -153,6 +153,7 @@ export function FileTree({
   latestFileTabPath,
   revealDirectory,
   navigate,
+  openCode,
   openExternal,
   treePosition = "right",
   onOpenTreeSettings,
@@ -167,6 +168,7 @@ export function FileTree({
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
+  openCode?: import("../codeNavigation/navigationHistory.ts").CodeOpener;
   navigate?: (
     path: string,
     line: number | undefined,
@@ -1071,6 +1073,7 @@ export function FileTree({
               project={root}
               ownerProject={ownerProject}
               line={preview.line}
+              openCode={openCode}
               onOpen={navigateFile}
               openExternal={openExternal}
               onNavigate={navigateToDirectory}

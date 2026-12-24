@@ -1,3 +1,10 @@
+import { codeOptions } from "../../../shared/codeOptions.ts";
+import { pendingCodeVisit } from "../search/textLocation.ts";
+import {useOutline} from "../codeNavigation/useOutline.tsx";
+import type {CandidatePage} from "../../host/types.ts";
+import { FileStructure } from "../codeNavigation/FileStructure.tsx";
+import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
+import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
 import { inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
 import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
@@ -32,15 +39,19 @@ import { FileDocumentTools } from "./FileDocumentTools.tsx";
  *   destructive 色（ZCode getPreviewPaneErrorTextClass 规则）。
  */
 import {
+  Fragment,
   useCallback,
   useContext,
   useId,
   useEffect,
   useLayoutEffect,
   useMemo,
-  useState,
+  useSyncExternalStore, useState,
 } from "react";
 import { createPortal } from "react-dom";
+import type { Peek } from "../codeNavigation/useCodeNavigation.ts";
+import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
+import { SearchContext } from "../search/SearchContext.tsx";
 import hljs from "highlight.js/lib/common";
 import { CopyIcon, EllipsisIcon, WrapTextIcon } from "../../../shared/ui/icons.tsx";
 import { ContextMenu, type ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
@@ -48,8 +59,11 @@ import { MermaidBlock } from "../../../shared/ui/markdown/MermaidBlock.tsx";
 import { FileMarkdownPreview } from "./FileMarkdownPreview.tsx";
 import { replaceTaskMarker } from "../../../shared/ui/markdown/readingMarkup.ts";
 import { MarkdownAppearance } from "../../../shared/ui/markdown/theme.ts";
+import { NavigationPopup } from "../codeNavigation/NavigationPopup.tsx";
+import { useCodeNavigation } from "../codeNavigation/useCodeNavigation.ts";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import {
+  projectFolderPath,
   insidePath,
   normalizePath,
   pathKey,
@@ -180,6 +194,7 @@ function LocalImage({
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
 function PreviewBody({
+  gutter,peek,choosing,restoring,
   readBlame,onCommit,
   documents,
   toolbar,
@@ -196,6 +211,10 @@ function PreviewBody({
 }: {
   documents: DocumentsService;
   readBlame?:BlameReader;
+  gutter?:(line:number)=>React.ReactNode;
+  peek?:Peek;
+  choosing?:boolean;
+  restoring?:boolean;
   onCommit:(id:string)=>void;
   toolbar: HTMLElement | null;
   scope: string;
@@ -252,8 +271,9 @@ function PreviewBody({
     return ()=>{active=false};
   },[readBlame,path,project,data.content]);
   const blame=readBlame&&result?.content===data.content?result:undefined;
-  useEffect(() => {
-    if (line)
+  // A history visit restores both axes in the parent layout effect.
+  useLayoutEffect(() => {
+    if (line && !restoring)
       document
         .getElementById(`panel-line-${line}`)
         ?.scrollIntoView?.({ block: "center" });
@@ -291,11 +311,14 @@ function PreviewBody({
     [documents, path],
   );
   const showModeToggle = markdown || svg;
+  // Reserve a stable lane before asynchronous markers arrive, including during edits.
+  const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && /\.(java|rs|[jt]sx?|vue)$/i.test(path) ? 22 : 0;
+  const numberWidth = "calc(" + Math.max(2, String(rawLines.length).length) + "ch + 10px)";
   const codeClassName = wrap
-    ? "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere px-3"
-    : "whitespace-pre px-3";
+    ? "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere pl-2 pr-3"
+    : "whitespace-pre pl-2 pr-3";
   const body = (
-    <div
+    <div data-code-scroll
       className={`flex min-h-0 flex-1 flex-col ${markdown && mode === "preview" ? "overflow-hidden" : "overflow-auto"}`}
     >
       {blame?.error&&<p role="alert" className="p-2 text-warn-ink">{blame.error}</p>}
@@ -362,19 +385,21 @@ function PreviewBody({
           className={`font-mono text-xs leading-6 ${wrap ? "" : "w-max min-w-full"}`}
         >
           {rawLines.slice(0, visible).map((text, index) => (
+            <Fragment key={index}>
             <div
               id={`panel-line-${index + 1}`}
               data-file-line={index + 1}
-              key={index}
               className={`flex ${line === index + 1 ? "bg-info-bg" : ""}`}
             >
               {blame?.rows&&<span className="w-40 max-w-[30%] shrink-0 truncate border-r border-line text-ink-faint select-none">
                 {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
               </span>}
+              {markerWidth > 0 && <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{gutter?.(index)}</span>}
               <span
                 data-annotation-line={index + 1}
                 data-annotation-gutter
-                className="sticky left-0 w-12 shrink-0 select-none border-r border-line bg-base pr-2 text-right text-ink-faint"
+                className="sticky shrink-0 select-none border-r border-line bg-base text-right text-ink-faint"
+                style={{left:markerWidth, width:numberWidth, paddingRight:6}}
               >
                 {index + 1}
               </span>
@@ -391,6 +416,15 @@ function PreviewBody({
                 </code>
               )}
             </div>
+            {peek?.line===index+1 && <section aria-label="行内定义" className="sticky left-0 flex h-64 max-h-[42vh] w-full min-w-0 flex-col border-y border-focus-ring bg-surface">
+              <div className="flex shrink-0 items-center gap-2 border-b border-line bg-raised px-3 py-1 text-ui-sm">
+                <span className="min-w-0 flex-1 truncate" title={peek.target.path}>↳ {peek.target.path.split(/[\\/]/).at(-1)} · {peek.target.range.start.line+1}</span>
+                <ActionButton tone="ghost" size="compact" onClick={peek.open}>打开文件 ↗</ActionButton>
+                <ActionButton tone="ghost" size="compact" onClick={peek.close}>关闭</ActionButton>
+              </div>
+              <SearchContext target={peek.target}/>
+            </section>}
+            </Fragment>
           ))}
           {rawLines.length > visible && (
             <ActionButton
@@ -408,6 +442,7 @@ function PreviewBody({
   );
   return data.kind === "text" ? (
     <FileDocumentTools
+      navigating={!!peek || choosing}
       documents={documents}
       toolbar={toolbar}
       editor={markdown && mode === "code" ? editor : null}
@@ -427,6 +462,7 @@ function PreviewBody({
 }
 
 export function FilePreview({
+  openCode,pinTab,
   openGitHistory,readBlame,
   documents,
   path,
@@ -443,6 +479,8 @@ export function FilePreview({
   documents: DocumentsService;
   path: string;
   project: string;
+  openCode?:CodeOpener;
+  pinTab?:()=>void;
   ownerProject?: string;
   line?: number;
   onOpen: (path: string, line?: number, anchor?: HTMLElement) => void;
@@ -458,14 +496,26 @@ export function FilePreview({
   const notify = useFeedback();
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [revision, refreshWindow] = useState(0);
+  const grant = useGrant(documents);
+  const pending = pendingCodeVisit(grant,path);
   const [result, setResult] = useState<{
     path: string;
+    seedGrant?: typeof grant;
     data?: Preview;
     windowInfo?: WindowInfo;
     error?: string;
   }>({ path });
   const currentResult: { data?: Preview; windowInfo?: WindowInfo; error?: string } =
-    result.path === path ? result : {};
+    result.path === path && (!result.seedGrant || (result.seedGrant === grant && grant?.current())) ? result : {};
+  // Keep the verified frame on screen while normal preview/watch setup revalidates it.
+  if (pending && !currentResult.data && !currentResult.error && !currentResult.windowInfo)
+    setResult({path,seedGrant:grant,data:{kind:"text",mime:"text/plain",content:pending.text,
+      bytes:new TextEncoder().encode(pending.text).length}});
+  const { relations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
+    documents, project, path,
+    !currentResult.windowInfo && currentResult.data?.kind === "text" ? currentResult.data.content : undefined,
+    onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode,
+  );
   const initialAnnotation =
     documents.annotationNavigation.getState()?.annotation;
   const [mode, setMode] = useState<"preview" | "code">(
@@ -496,6 +546,7 @@ export function FilePreview({
     (state) => state.documents[pathKey(path)],
   );
   const dirty = document ? markdownDirty(document) : false;
+  useLayoutEffect(()=>{if(dirty||currentResult.windowInfo?.dirty)pinTab?.();},[dirty,currentResult.windowInfo?.dirty,pinTab]);
   const [wrap, setWrap] = useState(true);
   const { menu, open: openMenu, dismiss: dismissMenu } = useMenuController();
 
@@ -725,12 +776,31 @@ export function FilePreview({
         bytes: new TextEncoder().encode(document.text).length,
       }
     : currentResult.data;
+
+  const options=useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
+  const structureText = codeOptions.allows(path) && pureCode && !dirty && !currentResult.windowInfo && effectiveData?.kind === "text" &&
+    /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? effectiveData.content : undefined;
+  const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
+  const structure=useOutline(documents,grant,path,structureText,element,relation);
+  useLayoutEffect(() => { relations.current = structure.relations; }, [relations, structure.relations]);
+  const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
+  const openOutline = () => {
+    if (grant?.current() && structureText !== undefined) setOutline({grant,path,text:structureText});
+  };
+  useEffect(() => {setOutline(undefined);},[grant,path,structureText]);
   const headerInner = (
     <div
       ref={setHeaderRow}
       className="flex min-w-0 flex-1 items-center"
       data-file-search-scope={scope}
     >
+      {grant && <div className="code-history">
+        {([["后退","←",back,previous],["前进","→",forward,next]] as const).map(([label,arrow,move,dest])=>
+          <button type="button" key={label} aria-label={label} disabled={!move} onClick={move}
+            title={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+" (Ctrl+Alt+"+arrow+")"}>
+            <svg viewBox="0 0 20 20" aria-hidden="true" style={{transform:label==="前进"?"rotate(180deg)":undefined}}><path d="M17 10H3m6-6-6 6 6 6"/></svg>
+          </button>)}
+      </div>}
       <Breadcrumb
         scroll
         label="文件路径"
@@ -746,12 +816,23 @@ export function FilePreview({
           })),
           {
             key: path,
+            current:true,
             label: breadcrumb.file.label,
             icon: <FileDisplayIcon name={breadcrumb.file.iconName} className="shrink-0" />,
           },
+          ...structure.crumbs(owner=>{
+            if(grant?.current()&&structureText!==undefined)setOutline({grant,path,text:structureText,owner});
+          }),
         ]}
       />
       <div className="flex shrink-0 items-center gap-2 pr-1.5">
+        {jumpHint && <span role="status" className="inline-flex items-center gap-2 text-ui-sm text-ink-subtle">
+          <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
+          {jumpHint.returnable && previous && <button type="button" className="cursor-pointer rounded-control px-1 text-info-ink hover:bg-surface-hover" onClick={back}>返回</button>}
+        </span>}
+        {structureText !== undefined && <button type="button" className="code-tree" title="文件结构 (Ctrl+F12)" aria-label="文件结构" onClick={openOutline}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h5v4H3zM5 7v9h5m-5-5h5m1-2h6v4h-6zm0 5h6v4h-6z"/></svg>
+        </button>}
         {canSwitchView && !compactHeader && (
           <SegmentedControl
             groupLabel="文件视图"
@@ -816,8 +897,19 @@ export function FilePreview({
   );
   return (
     <aside
+      ref={navigationRef}
+      onContextMenu={routes.context}
+      tabIndex={-1}
       data-file-search-scope={scope}
       onKeyDown={(event) => {
+        if (structureText !== undefined && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+          event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === "F12" &&
+          !outline && !navigationCandidates && !peek && !(event.target as Element).closest("input,textarea,[contenteditable=true],[role=dialog]")) {
+          event.preventDefault();
+          event.stopPropagation();
+          openOutline();
+          return;
+        }
         if (
           markdown &&
           (event.ctrlKey || event.metaKey) &&
@@ -829,10 +921,36 @@ export function FilePreview({
       }}
       className="flex h-full flex-col overflow-hidden bg-base"
     >
+      {outline && element && grant && outline.grant === grant && outline.path === path && outline.text === structureText &&
+        <FileStructure provided={structure.page} owner={outline.owner} selectedId={structure.active?.symbolId} documents={documents} grant={grant} path={path} text={outline.text} view={element} close={()=>setOutline(undefined)} />}
+      {navigationCandidates && <NavigationPopup
+        view={element} close={closeCandidates} page={navigationCandidates.page}
+        anchor={{line:navigationCandidates.line,gutter:navigationCandidates.op==="relations"}}
+        label={navigationCandidates.op==="relations"?"选择关联声明":navigationCandidates.op==="routes"?"HTTP 双向导航":navigationCandidates.op==="references"?"查找引用":"查找实现"}
+      >
+        {navigationCandidates.page.items.map((item,index)=>{
+          const add=canAdd&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
+          return <div key={index} className="route-hit" data-candidate={index}>
+            <button type="button" title={item.path} disabled={item.dirty}
+              onClick={()=>chooseCandidate(item)}
+              onKeyDown={e=>{
+                if(!e.ctrlKey||e.key!=="Enter"||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;
+                e.preventDefault();e.stopPropagation();
+                if(add)chooseCandidate(item,true);
+              }}>
+              <span className="route-file">{pathName(item.path)} · {item.line}</span>
+              <code>{item.name}</code>
+              {item.dirty ? <small>未保存</small> : item.exact===false && <small title="当前代码无法唯一确认该声明关系">候选</small>}
+            </button>
+            {add&&<button type="button" aria-label={"加入草稿 "+item.name} title="加入草稿 · Ctrl+Enter" onClick={()=>chooseCandidate(item,true)}>＋</button>}
+          </div>;
+        })}
+      </NavigationPopup>}
       {headerPortalTo ? createPortal(headerInner, headerPortalTo) : header}
+      {routes.layer}
       {markdown && document ? <MarkdownConflictActions documents={documents} path={path} /> : null}
       {currentResult.windowInfo && !dirty ? (
-        <WindowPreview key={path} documents={documents} path={path} info={currentResult.windowInfo}
+        <WindowPreview pinTab={pinTab} key={path} documents={documents} path={path} info={currentResult.windowInfo}
           reload={() => {setResult({path});refreshWindow(n=>n+1)}} />
       ) : safeError && !document ? (
         <p
@@ -842,7 +960,7 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
-        <PreviewBody
+        <PreviewBody restoring={!!pending?.scroll} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
           readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}
           openExternal={openExternal}

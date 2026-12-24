@@ -1,3 +1,4 @@
+import type { CodeLink } from "../rendering/terminalLinks.ts";
 /**
  * 单个 shell 页签的 xterm 会话视图（TerminalSession）。
  *
@@ -114,6 +115,7 @@ function describeError(error: unknown): string {
 export function TerminalSessionView({
   terminal,
   openExternal,
+  codeLink,
   tab,
   visible,
   project,
@@ -122,6 +124,7 @@ export function TerminalSessionView({
   shouldFocusOnShow,
 }: {
   readonly terminal: TerminalService;
+  readonly codeLink?:CodeLink;
   readonly openExternal?: (url: string) => Promise<void>;
   readonly tab: TerminalTab;
   readonly visible: boolean;
@@ -327,7 +330,7 @@ export function TerminalSessionView({
     term.attachCustomKeyEventHandler((event) =>
       handleCustomKeyEvent(event, term, logger),
     );
-    registerTerminalLinks(term, openLink);
+    registerTerminalLinks(term, openLink,reference=>projectRef.current?codeLink?.(projectRef.current,reference):undefined);
     // 注意：此处不 term.open——隐藏容器里 open 会让 xterm 尺寸测量失败
     //（dimensions undefined），之后 shell 任何输出渲染都会未捕获崩溃。
     // open 延迟到首次可见（组件级 openNow，见下）；PTY 输出在此期间进
@@ -491,7 +494,7 @@ export function TerminalSessionView({
         disposeTerm();
       }
     };
-  }, [terminal, tab.id, openExternal, logger, scheduleFitAndResize]);
+  }, [terminal, tab.id, openExternal, codeLink, logger, scheduleFitAndResize]);
 
   // visible false→true：调度 fit + 聚焦（hidden 期间 fit 为 NaN no-op，
   // 重见时这里补一次）

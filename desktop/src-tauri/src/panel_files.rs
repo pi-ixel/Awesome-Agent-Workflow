@@ -46,8 +46,15 @@ fn file_manager_target(path: &str, action: FileManagerAction) -> Result<PathBuf,
     }
     if matches!(action, FileManagerAction::OpenDocument) {
         let target = absolute(path)?;
-        let supported = |p: &Path| p.extension().and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ["docx", "xlsx", "pptx", "pdf"].iter().any(|item| ext.eq_ignore_ascii_case(item)));
+        let supported = |p: &Path| {
+            p.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    ["docx", "xlsx", "pptx", "pdf"]
+                        .iter()
+                        .any(|item| ext.eq_ignore_ascii_case(item))
+                })
+        };
         if !target.is_file() || !supported(input) || !supported(&target) {
             return Err("此文件不支持使用系统默认应用打开".into());
         }
@@ -65,7 +72,10 @@ fn file_manager_target(path: &str, action: FileManagerAction) -> Result<PathBuf,
 }
 
 #[tauri::command]
-pub async fn panel_open_file_manager(path: String, action: FileManagerAction) -> Result<(), String> {
+pub async fn panel_open_file_manager(
+    path: String,
+    action: FileManagerAction,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let target = file_manager_target(&path, action)?;
         match action {
@@ -309,9 +319,16 @@ pub async fn panel_preview(path: String) -> Result<Preview, String> {
 #[derive(Default)]
 pub struct PanelWatchers(Mutex<HashMap<u64, RecommendedWatcher>>);
 impl PanelWatchers {
+    #[cfg(aaw_navigation)]
+    pub(crate) fn count(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
     pub fn clear(&self) {
         if let Ok(mut watchers) = self.0.lock() {
             watchers.clear();
+            #[cfg(aaw_navigation)]
+            crate::live_navigation::watch_end(None);
         }
     }
 }
@@ -341,6 +358,12 @@ pub fn panel_watch(
     let mut watcher =
         notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
             Ok(event) if !matches!(event.kind, notify::EventKind::Access(_)) => {
+                #[cfg(aaw_navigation)]
+                crate::live_navigation::changed(if event.need_rescan() {
+                    &[]
+                } else {
+                    &event.paths
+                });
                 if last_emit
                     .is_none_or(|time| time.elapsed() >= std::time::Duration::from_millis(80))
                 {
@@ -349,6 +372,11 @@ pub fn panel_watch(
                 }
             }
             Err(error) => {
+                #[cfg(aaw_navigation)]
+                {
+                    crate::live_navigation::watch_end(Some(id));
+                    crate::live_navigation::changed(&[]);
+                }
                 let _ = app.emit(
                     "aaw://panel-files-changed",
                     WatchEvent {
@@ -360,6 +388,8 @@ pub fn panel_watch(
             _ => {}
         })
         .map_err(|e| e.to_string())?;
+    #[cfg(aaw_navigation)]
+    let mut recursive = Vec::new();
     for target in paths {
         let path = absolute(&target.path)?;
         watcher
@@ -372,18 +402,26 @@ pub fn panel_watch(
                 },
             )
             .map_err(|e| format!("监听 {} 失败：{e}", path.display()))?;
+        #[cfg(aaw_navigation)]
+        if target.recursive {
+            recursive.push(path)
+        }
     }
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(id, watcher);
+    let mut registered = state.0.lock().map_err(|e| e.to_string())?;
+    registered.insert(id, watcher);
+    #[cfg(aaw_navigation)]
+    for path in recursive {
+        crate::live_navigation::watch_start(&path, id);
+    }
     Ok(id)
 }
 
 #[tauri::command]
 pub fn panel_unwatch(state: tauri::State<PanelWatchers>, id: u64) -> Result<(), String> {
-    state.0.lock().map_err(|e| e.to_string())?.remove(&id);
+    let mut registered = state.0.lock().map_err(|e| e.to_string())?;
+    #[cfg(aaw_navigation)]
+    crate::live_navigation::watch_end(Some(id));
+    registered.remove(&id);
     Ok(())
 }
 
@@ -399,13 +437,26 @@ mod tests {
         std::fs::write(&file, "内容").unwrap();
         for action in [FileManagerAction::OpenDirectory, FileManagerAction::Reveal] {
             let target = file_manager_target(directory.to_str().unwrap(), action).unwrap();
-            assert_eq!(target, PathBuf::from(display_path(&std::path::absolute(&directory).unwrap())));
+            assert_eq!(
+                target,
+                PathBuf::from(display_path(&std::path::absolute(&directory).unwrap()))
+            );
         }
-        let target = file_manager_target(file.to_str().unwrap(), FileManagerAction::Reveal).unwrap();
+        let target =
+            file_manager_target(file.to_str().unwrap(), FileManagerAction::Reveal).unwrap();
         assert!(target.is_file());
-        assert!(file_manager_target(file.to_str().unwrap(), FileManagerAction::OpenDirectory)
-            .unwrap_err().contains("只能"));
-        assert!(file_manager_target(root.join("missing").to_str().unwrap(), FileManagerAction::Reveal).is_err());
+        assert!(
+            file_manager_target(file.to_str().unwrap(), FileManagerAction::OpenDirectory)
+                .unwrap_err()
+                .contains("只能")
+        );
+        assert!(
+            file_manager_target(
+                root.join("missing").to_str().unwrap(),
+                FileManagerAction::Reveal
+            )
+            .is_err()
+        );
         for invalid in ["relative/file.txt", "https://example.test", ""] {
             assert!(file_manager_target(invalid, FileManagerAction::Reveal).is_err());
         }
@@ -414,22 +465,37 @@ mod tests {
             use std::os::windows::process::CommandExt;
             let forward = file.to_string_lossy().replace('\\', "/");
             let extended = file.canonicalize().unwrap();
-            assert_eq!(file_manager_target(&forward, FileManagerAction::Reveal).unwrap(), target);
-            let from_extended = file_manager_target(extended.to_str().unwrap(), FileManagerAction::Reveal).unwrap();
+            assert_eq!(
+                file_manager_target(&forward, FileManagerAction::Reveal).unwrap(),
+                target
+            );
+            let from_extended =
+                file_manager_target(extended.to_str().unwrap(), FileManagerAction::Reveal).unwrap();
             assert_eq!(from_extended, PathBuf::from(display_path(&extended)));
             // 临时目录可能使用 RUNNER~1 等短路径；规范化后按文件身份比较。
-            assert_eq!(from_extended.canonicalize().unwrap(), target.canonicalize().unwrap());
-            assert_eq!(display_path(Path::new(r"\\?\UNC\server\share\中文 文件.txt")), r"\\server\share\中文 文件.txt");
+            assert_eq!(
+                from_extended.canonicalize().unwrap(),
+                target.canonicalize().unwrap()
+            );
+            assert_eq!(
+                display_path(Path::new(r"\\?\UNC\server\share\中文 文件.txt")),
+                r"\\server\share\中文 文件.txt"
+            );
             let link = root.join("项目联接");
             let status = std::process::Command::new("cmd.exe")
                 .args(["/d", "/c", "mklink", "/J"])
-                .arg(&link).arg(&directory)
+                .arg(&link)
+                .arg(&directory)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .creation_flags(0x0800_0000)
-                .status().unwrap();
+                .status()
+                .unwrap();
             assert!(status.success());
-            assert_eq!(file_manager_target(link.to_str().unwrap(), FileManagerAction::Reveal).unwrap(), link);
+            assert_eq!(
+                file_manager_target(link.to_str().unwrap(), FileManagerAction::Reveal).unwrap(),
+                link
+            );
             std::fs::remove_dir(&link).unwrap();
         }
         assert!(serde_json::from_str::<FileManagerAction>("\"file\"").is_err());
@@ -441,12 +507,16 @@ mod tests {
         for ext in ["docx", "XLSX", "pptx", "pdf", "exe", "lnk"] {
             let path = root.path().join(format!("报告.{ext}"));
             std::fs::write(&path, b"sample").unwrap();
-            let result = file_manager_target(path.to_str().unwrap(), FileManagerAction::OpenDocument);
+            let result =
+                file_manager_target(path.to_str().unwrap(), FileManagerAction::OpenDocument);
             assert_eq!(result.is_ok(), !matches!(ext, "exe" | "lnk"));
         }
         let directory = root.path().join("directory.pdf");
         std::fs::create_dir(&directory).unwrap();
-        assert!(file_manager_target(directory.to_str().unwrap(), FileManagerAction::OpenDocument).is_err());
+        assert!(
+            file_manager_target(directory.to_str().unwrap(), FileManagerAction::OpenDocument)
+                .is_err()
+        );
     }
 
     #[test]

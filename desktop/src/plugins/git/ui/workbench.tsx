@@ -74,6 +74,7 @@ export function gitPanels(
     error: boolean,
     recovery?: { label: string; run: () => void },
   ) => void,
+  locate?:(project:string,path:string,line:number)=>void,
 ): readonly WorkbenchContributions["panels"][] {
   const reveal = createGitRevealCursor();
   return [
@@ -204,6 +205,7 @@ export function gitPanels(
               repoRoot={entry.repoRoot}
               change={entry.change}
               onFile={openPath}
+              onLine={locate ? (path,line)=>locate(project,path,line):undefined}
               watchActivity={watchActivity}
             />
           )
@@ -381,6 +383,11 @@ export function apply(ctx: Context): void {
             }
           : { message, variant: "ok" },
       ),
-  ))
+  (project,path,line)=>{
+ const grant=ctx.host.files.navigationScope?.getSnapshot();
+ if(!grant||pathKey(projectFolderPath(project))!==pathKey(grant.root))return;
+ void grant.location(path).then(target=>{if(target&&grant.current())void workbench.openPath(project,target,line,grant.current)});
+ },
+ ))
     ctx.effect(() => workbench.register("panels", panel));
 }

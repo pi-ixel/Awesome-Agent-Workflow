@@ -1,0 +1,91 @@
+// Separate processes exercise actual Desktop binding, search catalog, hosted providers
+// and the shutdown hook. Native consent is supplied explicitly in this test.
+use super::*;
+#[test]
+fn navigation_native_restart() {
+    let Some(id) = std::env::var_os("AAW_NAV_TEST_NONCE") else {
+        let id = uuid::Uuid::new_v4().to_string();
+        for phase in ["memory", "cold", "warm", "edit", "revoke", "after"] {
+            let ok = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "live_navigation::persistence_test::navigation_native_restart",
+                    "--nocapture",
+                ])
+                .env("AAW_NAV_TEST_NONCE", &id)
+                .env("AAW_NAV_TEST_PHASE", phase)
+                .status()
+                .unwrap();
+            assert!(ok.success(), "{phase}");
+        }
+        return;
+    };
+    let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
+    let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
+    let base = std::env::temp_dir().join(format!("aaw-check-{nonce}"));
+    let root = base.join("root");
+    let data = base.join("host");
+    let project = display_path(&root);
+    let owner = SessionIdentity::new("demo", &project, Some("S1")).unwrap();
+    if phase == "memory" {
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&data).unwrap();
+        owner.ensure(&data).unwrap();
+        let workspace =
+            json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+        crate::storage_preferences::write_record(
+            &data.join("configuration/preferences.json"),
+            &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+        )
+        .unwrap();
+        std::fs::write(root.join("Item.java"), "class Item { void work(){} }").unwrap();
+        std::fs::write(root.join("item.ts"), "export class Item {}").unwrap();
+    }
+    if phase == "edit" {
+        std::fs::write(root.join("item.ts"), "export class Updated {}").unwrap()
+    }
+    let consent = phase != "memory";
+    let home = private::home(&data, &data, consent);
+    assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
+    let input = json!({"agent":"demo","id":"S1","project":project,"root":project,"related":[]});
+    bind(data.clone(), input.clone()).unwrap();
+    let scope = active().unwrap();
+    let result = scope
+        .query(
+            scope.cancel(),
+            json!({"op":"rebuild"}),
+            &Windows::default(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(result["indexed"], 2);
+    {
+        let cache = scope.cache.lock().unwrap();
+        let d = &cache.domain.as_ref().unwrap().0;
+        eprintln!(
+            "host phase={phase} parses={:?} disk={:?}",
+            d.parses(),
+            d.stats()
+        );
+        match phase.as_str() {
+            "warm" => {
+                assert_eq!(d.parses(), [0, 0, 0]);
+                assert!(d.stats().unwrap().0 >= 2)
+            }
+            "edit" => assert_eq!(d.parses(), [0, 1, 0]),
+            "revoke" => assert_eq!(d.parses(), [0, 0, 0]),
+            _ => assert_eq!(d.parses(), [1, 1, 0]),
+        }
+    }
+    if phase == "revoke" {
+        let workspace =
+            json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});
+        workspace_will_change(&data, None, Some(&workspace.to_string()));
+        assert!(scope.verify().is_err());
+        assert!(active().is_none());
+    }
+    drop(scope);
+    shutdown();
+    assert!(released());
+}

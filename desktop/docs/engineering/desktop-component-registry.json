@@ -332,9 +332,13 @@
     },
     "targets": []
   },
+  "plugins/documents/search/GlobalSearch.tsx": {
+    "definitions": { "导航与列表": ["GlobalSearch", "Search", "TextSearch"] },
+    "targets": []
+  },
   "plugins/documents/ui/workbench.tsx": {
     "definitions": {
-      "提示与确认": ["apply/overlays/\"documents-dialogs\"/View"],
+      "提示与确认": ["apply/overlays/\"documents-dialogs\"/View", "apply/overlays/\"documents-global-search\"/View"],
       "布局与操纵": [
         "documentPanels/\"directory\"/View",
         "documentPanels/\"file\"/View",
@@ -345,6 +349,7 @@
     },
     "targets": [
       "apply/overlays/\"documents-dialogs\"/View → (inline)",
+      "apply/overlays/\"documents-global-search\"/View → (inline)",
       "apply/panels → plugins/documents/ui/workbench.tsx#apply/panel",
       "documentPanels/\"directory\"/View → (inline)",
       "documentPanels/\"file\"/View → (inline)",

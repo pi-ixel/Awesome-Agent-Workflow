@@ -1665,7 +1665,7 @@ export function ChatInput({
       ) : null}
       <div
         ref={cardRef}
-        data-workspace-file-drop={!locked && !disabled && imagesLoaded ? "" : undefined}
+        data-workspace-file-drop={!locked && !disabled && imagesLoaded && transferKind === null ? draftKey ?? "" : undefined}
         data-file-drag-over={isFileDragOver && !disabled ? "" : undefined}
         onPaste={(event) => {
           if (locked) {event.preventDefault();return;}

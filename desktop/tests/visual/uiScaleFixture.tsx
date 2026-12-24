@@ -1,3 +1,4 @@
+import { navigationPreference } from "../../src/shared/navigationPreference.ts";
 import { Settings as VoiceSettings } from "../../src/plugins/voiceInput/ui/Settings.tsx";
 import { createRoot } from "react-dom/client";
 import { Disclosure } from "../../src/shared/ui/Disclosure.tsx";
@@ -68,6 +69,7 @@ const TerminalFixture = terminalParams.has("terminal-dock")
 const BrowserFixture = terminalParams.has("browser-appearance")
   ? (await import("./browserAppearanceFixture.tsx")).BrowserAppearanceFixture
   : null;
+if (terminalParams.has("navigation-available")) navigationPreference.supported();
 const updateFixtures = terminalParams.has("update-button") || terminalParams.has("update-settings") || terminalParams.has("switch-settings")
   ? await import("./updateButtonFixture.tsx")
   : null;

@@ -1,3 +1,4 @@
+import { navigationScope } from "./codeNavigation.ts";
 import { dialogHost } from "../window/dialogs.ts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -69,6 +70,7 @@ export function createDocumentFileHost(
     : undefined;
   return {
     textWindow,
+    navigationScope: isTauriEnv() ? navigationScope(invoke) : undefined,
     saveWindowCopy:
       textWindow &&
       (async (path) => {

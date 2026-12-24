@@ -56,6 +56,7 @@ function readOutlineWidth() {
 export function FileDocumentTools({
   documents,
   editor,
+  navigating,
   toolbar,
   project,
   scope,
@@ -68,6 +69,7 @@ export function FileDocumentTools({
 }: {
   documents: DocumentsService;
   editor?: MarkdownEditorApi | null;
+  navigating?: boolean;
   toolbar?: HTMLElement | null;
   project?: string;
   scope: string;
@@ -182,7 +184,7 @@ export function FileDocumentTools({
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
       if (documents.fileFind.owner(event) !== scope) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopImmediatePropagation();
         openFind();
@@ -409,6 +411,7 @@ export function FileDocumentTools({
           source={source}
           instance={scope}
           reveal={reveal}
+          navigating={navigating}
           sourceEditor={editor}
         />
       )}

@@ -47,5 +47,6 @@ export interface DocumentNavigation {
     path: string,
     line?: number,
     isCurrent?: () => boolean,
+    onFileOpened?: () => void,
   ) => Promise<boolean>;
 }

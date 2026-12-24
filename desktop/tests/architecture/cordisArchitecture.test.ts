@@ -768,6 +768,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       ["explorer-project", "window"],
       ["updates-dialog", "window"],
       ["documents-dialogs", "window"],
+      ["documents-global-search", "window"],
       ["remote-project-recovery", "workspace"],
       ["remote-project-add-modal", "window"],
     ]);

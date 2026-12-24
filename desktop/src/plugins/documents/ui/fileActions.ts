@@ -8,6 +8,12 @@ import { getRelativePath } from "./file-tree/model.ts";
 import { copyTextToClipboard, getFileManagerRevealLabel } from "./file-tree/helpers.ts";
 import { insidePath, isRemoteProjectPath, projectFolderPath } from "../../../shared/panelPaths.ts";
 
+export function dropReference(composer:HTMLElement,entry:{type:"file"|"directory";name:string;path:string}){
+  const dataTransfer = new DataTransfer();
+  dataTransfer.setData(WORKSPACE_FILE_MIME,JSON.stringify({type:entry.type,path:entry.path,name:entry.name}));
+  return !composer.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer}));
+}
+
 export function fileActions(
   documents: DocumentsService,
   root: string,
@@ -52,17 +58,7 @@ export function fileActions(
       onSelect: () => {
         const composer = findComposer();
         if (!composer) return;
-        const dataTransfer = new DataTransfer();
-        dataTransfer.setData(WORKSPACE_FILE_MIME, JSON.stringify({
-          type: entry.type,
-          path,
-          name: entry.name,
-        }));
-        composer.dispatchEvent(new DragEvent("drop", {
-          bubbles: true,
-          cancelable: true,
-          dataTransfer,
-        }));
+        dropReference(composer,entry);
       },
     },
   );

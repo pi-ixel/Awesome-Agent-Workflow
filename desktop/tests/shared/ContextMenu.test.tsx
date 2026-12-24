@@ -218,6 +218,20 @@ describe("ContextMenu 子菜单", () => {
     },
     { id: "other", label: "其他操作", onSelect: select },
   ];
+  it("悬停展开子菜单，移入子项保持，移向同级操作收起", async () => {
+    const user = userEvent.setup();
+    select.mockClear();
+    renderMenu(entries, { onDismiss: vi.fn() });
+    const parent = screen.getByRole("menuitem", { name: "打开目录" });
+    await user.hover(parent);
+    const child = screen.getByRole("menuitem", { name: "主项目" });
+    expect(child).not.toHaveFocus();
+    await user.hover(child);
+    expect(parent).toHaveAttribute("aria-expanded","true");
+    await user.hover(screen.getByRole("menuitem", { name: "其他操作" }));
+    expect(screen.queryByRole("menuitem", { name: "主项目" })).toBeNull();
+    expect(select).not.toHaveBeenCalled();
+  });
   it("父项展开不执行；子项的完整指针操作仅执行一次并关闭整棵菜单", async () => {
     const user = userEvent.setup();
     const dismiss = vi.fn();

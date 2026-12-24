@@ -109,6 +109,8 @@ describe("file outline and find", () => {
     );
     fireEvent.pointerDown(screen.getByText("文件顶栏"));
     expect(documents.fileFind.owner(new KeyboardEvent("keydown"))).toBe("file-a");
+    expect(fireEvent.keyDown(window, { key: "F", ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(screen.queryByLabelText("搜索当前文件")).toBeNull();
     fireEvent.keyDown(window, { key: "f", ctrlKey: true });
     expect(reveal).toHaveBeenCalledWith(Number.MAX_SAFE_INTEGER);
     fireEvent.change(screen.getByLabelText("搜索当前文件"), {

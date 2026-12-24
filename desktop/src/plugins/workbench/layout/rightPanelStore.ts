@@ -83,10 +83,18 @@ export function createRightPanelStore(
             active: tab.id,
             tabs: panel.tabs.map((item) =>
               item.id === tab.id
-                ? { ...stamped, openedAt: item.openedAt ?? stamped.openedAt }
+                ? { ...stamped, ...(tab.temporary && item.temporary !== tab.temporary ? {temporary: undefined} : {}), openedAt: item.openedAt ?? stamped.openedAt }
                 : item,
             ),
           };
+        }
+        if (tab.temporary) {
+          const at = panel.tabs.findIndex(item => item.temporary === tab.temporary);
+          if (at >= 0) {
+            const tabs = [...panel.tabs];
+            tabs[at] = stamped;
+            return {...panel, open:true, active:tab.id, tabs};
+          }
         }
         if (panel.active === "new-tab") {
           const index = panel.tabs.findIndex((item) => item.kind === "new-tab");
@@ -112,7 +120,7 @@ export function createRightPanelStore(
       if (closed.length === 0) return panel.recentlyClosed;
       const now = Date.now();
       return [
-        ...closed.map((tab) => ({ tab, closedAt: now })),
+        ...closed.map((tab) => ({ tab:tab.temporary?{...tab,temporary:undefined}:tab, closedAt: now })),
         ...(panel.recentlyClosed ?? []),
       ].slice(0, RECENTLY_CLOSED_CAP);
     };
@@ -153,6 +161,10 @@ export function createRightPanelStore(
               ],
         })),
       openTab,
+      pinTab: (project,id) => {
+        if (!get().projects[pathKey(project)]?.tabs.some(t=>t.id===id && t.temporary)) return;
+        update(project, panel=>({...panel,tabs:panel.tabs.map(t=>t.id===id?{...t,temporary:undefined}:t)}));
+      },
       closeTab: (project, id) =>
         update(project, (panel) => {
           const index = panel.tabs.findIndex((tab) => tab.id === id);

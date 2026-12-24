@@ -72,12 +72,24 @@ struct Index {
 }
 
 #[derive(Default)]
-struct Search {
+pub(crate) struct Search {
+    #[cfg(aaw_navigation)]
+    task: std::sync::OnceLock<std::sync::Weak<Search>>,
     cancelled: AtomicBool,
     index: Mutex<Index>,
 }
 
+impl Search {
+    fn stopped(&self) -> bool {
+        #[cfg(aaw_navigation)]
+        if self.task.get().is_some_and(|weak| weak.strong_count() <= 1) {
+            return true;
+        }
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
 struct SearchResource {
+    shared: bool,
     root: PathBuf,
     search: Arc<Search>,
 }
@@ -86,7 +98,9 @@ impl Resource for SearchResource {}
 
 impl Drop for SearchResource {
     fn drop(&mut self) {
-        self.search.cancelled.store(true, Ordering::Relaxed);
+        if !self.shared {
+            self.search.cancelled.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -141,7 +155,7 @@ fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
     let mut last_publish = Instant::now();
     let mut notices = Notices::default();
     while let Some((dir, depth)) = queue.pop_front() {
-        if search.cancelled.load(Ordering::Relaxed) {
+        if search.stopped() {
             return Ok(notices);
         }
         let listing = match fs::read_dir(root.join(&dir)) {
@@ -161,7 +175,7 @@ fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
         while listing.peek().is_some() {
             let mut entries = Vec::new();
             for entry in listing.by_ref().take(MAX_DIRECTORY_BATCH) {
-                if search.cancelled.load(Ordering::Relaxed) {
+                if search.stopped() {
                     return Ok(notices);
                 }
                 let entry = entry.and_then(|entry| {
@@ -179,7 +193,7 @@ fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
             }
             // 普通目录保持文件树顺序，超大目录按批次增量发布。
             entries.sort_unstable_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
-            if search.cancelled.load(Ordering::Relaxed) {
+            if search.stopped() {
                 return Ok(notices);
             }
             for (name, folded_name, directory, link) in entries {
@@ -216,6 +230,47 @@ fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
     Ok(notices)
 }
 
+#[cfg(aaw_navigation)]
+impl Search {
+    pub(crate) fn start(root: PathBuf) -> Arc<Self> {
+        let search = Arc::new(Self::default());
+        let _ = search.task.set(Arc::downgrade(&search));
+        let task = search.clone();
+        tauri::async_runtime::spawn_blocking(move || finish_scan(&task, &root));
+        search
+    }
+    pub(crate) fn next_file(&self, at: &mut usize) -> Result<(Option<String>, bool, bool), String> {
+        let index = self.index.lock().map_err(|_| "文件索引不可用")?;
+        while let Some(e) = index.entries.get(*at) {
+            *at += 1;
+            if !e.directory {
+                return Ok((Some(e.relative.to_string()), false, false));
+            }
+        }
+        Ok((
+            None,
+            index.done,
+            index.notice.is_some() || index.error.is_some(),
+        ))
+    }
+    pub(crate) fn sources(&self) -> Result<Option<Vec<String>>, String> {
+        let index = self.index.lock().map_err(|_| "文件索引不可用")?;
+        if !index.done {
+            return Ok(None);
+        }
+        if index.notice.is_some() || index.error.is_some() {
+            return Err("文件列表不完整".into());
+        }
+        Ok(Some(
+            index
+                .entries
+                .iter()
+                .filter(|e| !e.directory && crate::live_navigation::language(&e.relative).is_some())
+                .map(|e| e.relative.to_string())
+                .collect(),
+        ))
+    }
+}
 fn finish_scan(search: &Search, root: &Path) {
     let result = scan(search, root);
     let mut index = search.index.lock().unwrap();
@@ -269,12 +324,20 @@ pub fn panel_file_search_start(webview: Webview, path: String) -> Result<Resourc
     if !root.is_absolute() {
         return Err("需要明确的绝对路径".into());
     }
-    let search = Arc::new(Search::default());
+    #[cfg(aaw_navigation)]
+    let shared = crate::live_navigation::catalog(webview.label(), &root);
+    #[cfg(not(aaw_navigation))]
+    let shared: Option<Arc<Search>> = None;
+    let start = shared.is_none();
+    let search = shared.unwrap_or_default();
     let id = webview.resources_table().add(SearchResource {
+        shared: !start,
         root: root.clone(),
         search: search.clone(),
     });
-    tauri::async_runtime::spawn_blocking(move || finish_scan(&search, &root));
+    if start {
+        tauri::async_runtime::spawn_blocking(move || finish_scan(&search, &root));
+    }
     Ok(id)
 }
 
@@ -299,7 +362,9 @@ pub async fn panel_file_search_page(
 #[tauri::command]
 pub fn panel_file_search_stop(webview: Webview, id: ResourceId) {
     if let Ok(resource) = webview.resources_table().take::<SearchResource>(id) {
-        resource.search.cancelled.store(true, Ordering::Relaxed);
+        if !resource.shared {
+            resource.search.cancelled.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -397,7 +462,14 @@ mod tests {
             assert!(result.more && result.entries.is_empty());
         }
         drop(index);
+        drop(SearchResource {
+            shared: true,
+            root: root.path().into(),
+            search: search.clone(),
+        });
+        assert!(!search.cancelled.load(Ordering::Relaxed));
         let resource = SearchResource {
+            shared: false,
             root: root.path().into(),
             search: search.clone(),
         };

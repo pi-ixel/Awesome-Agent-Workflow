@@ -82,6 +82,16 @@ pub fn storage_configuration_write(
     if let Some(Some(next)) = changes.get(key) {
         check_primary_changes(current.get(key).and_then(Option::as_deref), next)?;
     }
+    #[cfg(aaw_navigation)]
+    if let Some(next) = changes.get(key) {
+        if let Some(data) = path.parent().and_then(Path::parent) {
+            crate::live_navigation::workspace_will_change(
+                data,
+                current.get(key).and_then(Option::as_deref),
+                next.as_deref(),
+            );
+        }
+    }
     current.extend(changes);
     write_record(&path, &current)
 }
@@ -231,6 +241,18 @@ fn save_composer(data: &Path, changes: Titles, importing: bool) -> Result<(), St
             load_with_legacy(&path, changes)?;
         } else {
             let mut stored: Titles = read_record(&path)?;
+            #[cfg(aaw_navigation)]
+            for (key, value) in &changes {
+                if key.starts_with("aaw-desktop/session-projects/v3/")
+                    && stored.get(key) != Some(value)
+                {
+                    if let Some(owner) =
+                        crate::session_layout::SessionIdentity::from_composer_key(key)
+                    {
+                        crate::live_navigation::composition_will_change(data, &owner);
+                    }
+                }
+            }
             stored.extend(changes);
             write_record(&path, &stored)?;
         }

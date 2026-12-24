@@ -44,6 +44,13 @@ pub mod installer_ui;
 mod instance_dir;
 pub mod notification_links;
 mod panel_file_search;
+mod code_navigation;
+#[cfg(aaw_navigation)]
+mod language_services;
+#[cfg(aaw_navigation)]
+mod live_navigation;
+#[cfg(feature = "navigation-probe")]
+pub mod navigation_probe;
 mod panel_files;
 mod text_window;
 mod panel_git;
@@ -160,6 +167,8 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             #[cfg(windows)]
             desktop_update::recover_interrupted(app.handle()).map_err(std::io::Error::other)?;
             if let Ok(data_dir) = app.path().app_local_data_dir() {
+                #[cfg(aaw_navigation)]
+                live_navigation::set_local(&data_dir);
                 if let Err(error) = remove_legacy_document_drafts(&data_dir) {
                     eprintln!("清理旧文档草稿失败: {error}");
                 }
@@ -456,6 +465,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             panel_files::panel_stat,
             panel_files::panel_open_file_manager,
             panel_files::panel_directory,
+            code_navigation::code_navigation,
             panel_file_search::panel_file_search_start,
             panel_file_search::panel_file_search_page,
             panel_file_search::panel_file_search_stop,
@@ -630,6 +640,8 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     // `App::run` 不返回（事件循环结束即进程退出），没有可 expect 的返回值。
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            #[cfg(aaw_navigation)]
+            live_navigation::shutdown();
             app_handle.state::<codeagent_sdk::CodeAgentHost>().retire();
             voice_input::close(None);
             tools::shutdown_all_processes(app_handle);

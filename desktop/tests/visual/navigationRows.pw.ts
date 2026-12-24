@@ -873,6 +873,10 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await glass.press("Space");
       await glass.evaluate(element => element.blur());
       await expectSameInk("玻璃效果", glass);
+      const nav = page.getByRole("switch", { name: "本地代码导航与全文搜索", exact: true });
+      await expect(nav).toBeDisabled();
+      await expect(nav).not.toBeChecked();
+      verified.push("本地代码导航与全文搜索");
       await glass.press("Space");
       for (const name of switchCoverage["plugins/updates/ui/DesktopUpdate.tsx"].slice(1).flat())
         await expectSameInk(name);
@@ -941,3 +945,15 @@ for (const deviceScaleFactor of [1, 1.25]) {
     }
   });
 }
+
+test("代码导航在本地支持时按窗口开启和关闭", async ({page})=>{
+  await page.goto("/tests/visual/uiScaleFixture.html?update-settings&navigation-available");
+  const nav = page.getByRole("switch", {name:"本地代码导航与全文搜索",exact:true});
+  await expect(nav).not.toBeChecked();
+  await nav.press("Space");
+  await expect(nav).toBeChecked();
+  await nav.press("Space");
+  await expect(nav).not.toBeChecked();
+  await page.reload();
+  await expect(nav).not.toBeChecked();
+});

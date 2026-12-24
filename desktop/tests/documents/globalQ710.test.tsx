@@ -1,0 +1,572 @@
+// @vitest-environment jsdom
+import "./searchTiming.ts";
+import { fixture, DocumentAnnotationContext } from "./contextFixture.ts";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { it, expect, vi, afterEach } from "vitest";
+import { GlobalSearch } from "../../src/plugins/documents/search/GlobalSearch.tsx";
+import {
+  distinct,
+  recentRows,
+  type Row,
+} from "../../src/plugins/documents/search/globalRows.ts";
+import type { DocumentsService } from "../../src/plugins/documents/service.ts";
+
+const root = "D:/demo",
+  file = root + "/Api.java";
+const symbol: Row = {
+  name: "Api",
+  path: file,
+  kind: "interface",
+  line: 1,
+  epoch: 7,
+  range: { start: { line: 0, character: 10 }, end: { line: 0, character: 13 } },
+};
+const open = () => {
+  for (let i = 0; i < 2; i++) {
+    fireEvent.keyDown(window, { key: "Shift" });
+    fireEvent.keyUp(window, { key: "Shift" });
+  }
+  return screen.getByRole("searchbox");
+};
+const type = (value: string) =>
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+const enter = () =>
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+const result = (items: Row[]) => ({ items, complete: true });
+const entries = [{ path: file, relativePath: "Api.java", directory: false }];
+const found = { entries, next: 1, more: false, done: true, notice: null };
+function setup() {
+  let active = true;
+  const openPath = vi.fn(async () => true),
+    openFileTree = vi.fn();
+  const page = vi.fn(async () => found);
+  const preview = vi.fn(async () => ({
+    kind: "text",
+    content: "interface Api {}",
+  }));
+  const grant = {
+    root,
+    id: "s1",
+    current: () => active,
+    cancel: vi.fn(),
+    invalidate: vi.fn(),
+    confirm: vi.fn(async () => true),
+    location: vi.fn(async () => file),
+    symbols: vi.fn(async () => result([symbol])),
+  };
+  const documents = {
+    codeNavigation: grant,
+    preview,
+    isActive: () => active,
+    watch: async () => () => {},
+    openFileSearch: async () => ({ page, close: async () => {} }),
+    textWindow: vi.fn(async () => ({
+      version: "v1",
+      content: btoa("interface Api {}"),
+      bytes: 16,
+      dirty: false,
+    })),
+  } as unknown as DocumentsService;
+  const draft = fixture(root);
+  render(
+    <DocumentAnnotationContext.Provider value={draft.editor}>
+      <GlobalSearch
+        root={root}
+        documents={documents}
+        navigation={{ openPath, openFileTree }}
+        current={() => active}
+        recentFiles={[file, "D:/other/hidden.java"]}
+        changedFiles={["Api.java", "src/Other.ts", "../secret"]}
+      />
+    </DocumentAnnotationContext.Provider>,
+  );
+  return {
+    openPath,
+    openFileTree,
+    preview,
+    page,
+    grant,
+    draft,
+    documents,
+    revoke: () => {
+      active = false;
+    },
+  };
+}
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem("aaw-desktop/global-search-preview");
+  vi.restoreAllMocks();
+});
+it("双 Shift 显示六分类、当前工作区、去重的最近与会话文件，无预热", () => {
+  const { preview, page, grant } = setup();
+  const field = open();
+  expect(document.activeElement).toBe(field);
+  for (const tab of ["全部", "类", "文件", "符号", "接口", "操作"])
+    expect(screen.getByRole("button", { name: tab })).toBeTruthy();
+  expect(screen.getByText(/当前工作区/)).toBeTruthy();
+  expect(screen.getAllByRole("option").map((r) => r.textContent)).toEqual([
+    "Api.java",
+    "src/Other.ts",
+  ]);
+  expect(screen.getByText("本会话修改")).toBeTruthy();
+  expect(preview).not.toHaveBeenCalled();
+  expect(page).not.toHaveBeenCalled();
+  expect(grant.symbols).not.toHaveBeenCalled();
+});
+it("迟到的文件不抢已选符号，Enter 确认目标，查询记录在输入历史", async () => {
+  const { grant, page, openPath } = setup();
+  let finish!: (r: typeof found) => void;
+  page.mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        finish = r;
+      }),
+  );
+  open();
+  type("Api");
+  const selected = await screen.findByText(/^Api · interface/);
+  await act(async () => finish(found));
+  expect(selected.closest("button")?.getAttribute("aria-selected")).toEqual(
+    "true",
+  );
+  enter();
+  await waitFor(() =>
+    expect(openPath).toHaveBeenCalledWith(
+      root,
+      file,
+      1,
+      expect.any(Function),
+      expect.any(Function),
+    ),
+  );
+  expect(grant.confirm).toHaveBeenCalledWith(file, 7);
+  open();
+  fireEvent.click(screen.getByLabelText("最近查询"));
+  expect(screen.getByRole("option").textContent).toBe("Api");
+  enter();
+  expect(screen.getByDisplayValue("Api")).toBeTruthy();
+});
+it("接口只包含实际接口类型；操作使用已注册文件树与全文入口", async () => {
+  const { grant, openFileTree } = setup();
+  grant.symbols.mockResolvedValue(
+    result([
+      symbol,
+      { ...symbol, name: "Impl", kind: "class", range: undefined },
+    ]),
+  );
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "接口" }));
+  type("Api");
+  await screen.findByText(/^Api · interface/);
+  expect(screen.queryByText(/^Impl ·/)).toBeNull();
+  expect(screen.getByText(/HTTP 路由/)).toBeTruthy();
+  type(">文件树");
+  enter();
+  expect(openFileTree).toHaveBeenCalledWith(root);
+  open();
+  type(">查找");
+  enter();
+  expect(screen.getByLabelText("搜索内容")).toBeTruthy();
+});
+it("范围键保留同名重载，不用行号猜测；不同大小写 Windows 文件去重", () => {
+  const overload = {
+    ...symbol,
+    range: {
+      start: { line: 0, character: 20 },
+      end: { line: 0, character: 23 },
+    },
+  };
+  const unknown = { ...symbol, range: undefined };
+  expect(distinct([symbol, symbol, overload, unknown, unknown])).toHaveLength(
+    4,
+  );
+  expect(
+    distinct(
+      recentRows(
+        root,
+        [file, file.toLowerCase()],
+        ["Api.java", "../bad", "D:/other/x", ".git/config"],
+      ),
+    ),
+  ).toHaveLength(1);
+});
+it("撤权后延迟确认不能打开文件", async () => {
+  const { grant, revoke, openPath } = setup();
+  let finish!: (value: boolean) => void;
+  grant.confirm.mockImplementation(
+    () =>
+      new Promise((r) => {
+        finish = r;
+      }),
+  );
+  open();
+  type("@Api");
+  await screen.findByText(/^Api · interface/);
+  enter();
+  await waitFor(() => expect(finish).toBeDefined());
+  revoke();
+  await act(async () => finish(true));
+  expect(openPath).not.toHaveBeenCalled();
+});
+it("预览默认关，开启后单击不打开；重开保留偏好，文件版本改变拒绝显示", async () => {
+  const { openPath, documents } = setup();
+  const field = open();
+  type("@Api");
+  await screen.findByText(/^Api · interface/);
+  fireEvent.click(screen.getByLabelText("预览搜索结果"));
+  fireEvent.click(screen.getByRole("option"));
+  await screen.findByText("Api", { selector: "mark" });
+  expect(openPath).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Escape" });
+  const reader = vi.mocked(documents.textWindow!);
+  reader.mockResolvedValueOnce({
+    version: "old",
+    bytes: 1,
+    content: btoa("x"),
+    dirty: false,
+    offset: 0,
+    edits: [],
+  });
+  open();
+  expect(
+    screen.getByLabelText("预览搜索结果").getAttribute("aria-pressed"),
+  ).toBe("true");
+  await screen.findByText("此位置无法安全预览");
+  expect(screen.queryByLabelText("代码预览")).toBeNull();
+  fireEvent.click(screen.getByLabelText("预览搜索结果"));
+});
+it("文件先到且选择第二项后不因符号到达而改变，保留常规打开", async () => {
+  const { page, grant, openPath } = setup();
+  let finish!: (r: ReturnType<typeof result>) => void;
+  const other = root + "/ApiImpl.java";
+  page.mockResolvedValue({
+    ...found,
+    entries: [
+      ...entries,
+      { path: other, relativePath: "ApiImpl.java", directory: false },
+    ],
+  });
+  grant.symbols.mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        finish = r;
+      }),
+  );
+  const field = open();
+  type("Api");
+  await screen.findByText("ApiImpl.java");
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(async () => finish(result([symbol])));
+  expect(
+    screen
+      .getByText("ApiImpl.java")
+      .closest("button")
+      ?.getAttribute("aria-selected"),
+  ).toBe("true");
+  enter();
+  await waitFor(() =>
+    expect(openPath).toHaveBeenCalledWith(
+      root,
+      other,
+      undefined,
+      expect.any(Function),
+      undefined,
+    ),
+  );
+});
+it("仅空白差异的同词重查不丢结果，Ctrl+Tab 切类目标，撤销范围不打开最近文件", async () => {
+  const { grant, openPath } = setup();
+  const field = open();
+  type("Api");
+  await screen.findByText(/^Api · interface/);
+  type("Api ");
+  await screen.findByText(/^Api · interface/);
+  fireEvent.keyDown(field, { key: "Tab", ctrlKey: true });
+  expect(
+    screen.getByRole("button", { name: "类" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  await screen.findByText(/^Api · interface/);
+  fireEvent.click(screen.getByRole("button", { name: "全部" }));
+  type("");
+  grant.location.mockResolvedValue("D:/other/Api.java");
+  enter();
+  await screen.findByText(/文件已移动/);
+  expect(openPath).not.toHaveBeenCalled();
+});
+it("切换会话后旧确认不打开，新会话不能看到旧查询和变更", async () => {
+  const first = setup();
+  let finish!: (v: boolean) => void;
+  first.grant.confirm.mockImplementation(
+    () =>
+      new Promise((r) => {
+        finish = r;
+      }),
+  );
+  open();
+  type("@Api");
+  await screen.findByText(/^Api · interface/);
+  enter();
+  await waitFor(() => expect(finish).toBeDefined());
+  first.revoke();
+  cleanup();
+  localStorage.removeItem("aaw-desktop/global-search-preview");
+  const openPath = vi.fn();
+  const docs = {
+    ...first.documents,
+    codeNavigation: { ...first.grant, id: "s2", current: () => true },
+  } as unknown as DocumentsService;
+  render(
+    <GlobalSearch
+      root={root}
+      documents={docs}
+      navigation={{ openPath, openFileTree: vi.fn() }}
+      current={() => true}
+      changedFiles={["feature/New.ts"]}
+    />,
+  );
+  open();
+  await act(async () => finish(true));
+  expect(first.openPath).not.toHaveBeenCalled();
+  expect(openPath).not.toHaveBeenCalled();
+  expect(screen.queryByText("src/Other.ts")).toBeNull();
+  expect(screen.getByText("feature/New.ts")).toBeTruthy();
+  expect(screen.queryByLabelText("最近查询")).toBeNull();
+});
+
+it("缺少文件版本时不读盘预览，持久偏好不含搜索词或路径", async () => {
+  const { documents, preview } = setup();
+  vi.mocked(documents.textWindow!).mockResolvedValue(null);
+  open();
+  fireEvent.click(screen.getByLabelText("预览搜索结果"));
+  await screen.findByText("此位置无法安全预览");
+  expect(preview).not.toHaveBeenCalled();
+  expect(localStorage.getItem("aaw-desktop/global-search-preview")).toBe("1");
+});
+it("接口分类首个符号页没有接口时不误报全局无匹配，可翻到第 151 条", async () => {
+  const { grant } = setup();
+  grant.symbols.mockResolvedValue({
+    ...result(
+      Array.from({ length: 150 }, (_, i) => ({
+        ...symbol,
+        kind: "method",
+        name: "m" + i,
+      })),
+    ),
+    ...{ offset: 0, total: 151, ticket: 3, epoch: 7 },
+  });
+  const symbolsPage = vi.fn(async () => ({
+    ...result([symbol]),
+    offset: 150,
+    total: 151,
+    ticket: 3,
+    epoch: 7,
+  }));
+  Object.assign(grant, { symbolsPage });
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "接口" }));
+  type("Api");
+  await screen.findByText(/当前页没有此类结果/);
+  expect(screen.queryByText("未找到匹配项")).toBeNull();
+  fireEvent.click(screen.getByText("下一页"));
+  await screen.findByText(/^Api · interface/);
+  expect(symbolsPage).toHaveBeenCalledWith("Api", expect.anything(), 150);
+});
+const httpRow: Row = {
+  ...symbol,
+  name: "GET /demo",
+  kind: "HTTP",
+  route: { direction: "definition", uncertain: false },
+};
+it("接口路由区分方法、模块、调用和不确定候选，切回类型不串页", async () => {
+  const { grant } = setup();
+  const routeSearch = vi.fn(async () => ({
+    routeReason: "dynamic route or method",
+    complete: false,
+    items: [
+      httpRow,
+      httpRow,
+      { ...httpRow, name: "POST /demo" },
+      { ...httpRow, path: root + "/sub/Api.java" },
+      {
+        ...httpRow,
+        name: "ANY /demo",
+        route: { direction: "call", uncertain: true },
+      },
+    ],
+  }));
+  Object.assign(grant, { routeSearch });
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "接口" }));
+  type("/demo");
+  expect(await screen.findByText(/Web 调用 · 不确定候选/)).toBeTruthy();
+  expect(screen.getAllByText(/Java 定义/)).toHaveLength(3);
+  expect(
+    screen.getByText(/接口覆盖不完整，包含动态路径或不确定方法/),
+  ).toBeTruthy();
+  expect(routeSearch).toHaveBeenCalledWith("/demo");
+  expect(grant.symbols).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "接口类型" }));
+  expect(screen.queryByText(/Web 调用/)).toBeNull();
+  await waitFor(() => expect(grant.symbols).toHaveBeenCalled());
+});
+it("路由续页后 Enter 打开已复核文件", async () => {
+  const { grant, openPath } = setup();
+  const routePage = vi.fn(async () => ({
+    ...result([httpRow]),
+    offset: 150,
+    total: 151,
+  }));
+  Object.assign(grant, {
+    routeSearch: async () => ({
+      ...result(
+        Array.from({ length: 150 }, (_, i) => ({
+          ...httpRow,
+          name: "GET /demo/" + i,
+        })),
+      ),
+      offset: 0,
+      total: 151,
+      ticket: 1,
+      epoch: 7,
+    }),
+    routePage,
+  });
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "接口" }));
+  type("GET /demo");
+  fireEvent.click(await screen.findByText("下一页"));
+  await screen.findByText(/接口 151/);
+  expect(routePage).toHaveBeenCalledWith(
+    "GET /demo",
+    expect.objectContaining({ ticket: 1 }),
+    150,
+  );
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+  await waitFor(() => expect(openPath).toHaveBeenCalledTimes(1));
+  expect(grant.confirm).toHaveBeenCalledWith(file, 7);
+});
+it("撤权或版本变化不允许打开路由", async () => {
+  const { grant, openPath } = setup();
+  Object.assign(grant, { routeSearch: async () => result([httpRow]) });
+  grant.confirm.mockResolvedValue(false);
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "接口" }));
+  type("GET");
+  await screen.findByText(/Java 定义/);
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+  await screen.findByText(/无法核实接口位置/);
+  expect(openPath).not.toHaveBeenCalled();
+});
+
+it("路由 IPC 拒绝取消后的返回、错票页和切换会话后的旧页", async () => {
+  const { navigationForGrant } =
+    await import("../../src/plugins/host/filesystem/codeNavigation.ts");
+  let current = true;
+  const grant = navigationForGrant(
+    root,
+    "S1",
+    () => current,
+    async <T,>() =>
+      ({ epoch: 7, ticket: 2, offset: 150, items: [], complete: false }) as T,
+  );
+  const pending = grant.routeSearch("/demo");
+  grant.cancel();
+  await expect(pending).rejects.toThrow("失效");
+  await expect(
+    grant.routePage("/demo", { epoch: 7, ticket: 1 }, 150),
+  ).rejects.toThrow("失效");
+  const turn = grant.routePage("/demo", { epoch: 7, ticket: 2 }, 150);
+  current = false;
+  await expect(turn).rejects.toThrow("失效");
+});
+it("符号加号只追加已复核的位置，不切换标签", async () => {
+  const { draft, openPath } = setup();
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "符号" }));
+  type("Api");
+  fireEvent.click(await screen.findByText(/加入草稿/));
+  await waitFor(() =>
+    expect(draft.put).toHaveBeenCalledWith(draft.editor.activeScope!(root), [
+      expect.objectContaining({ quote: "Api", path: file, offset: 10 }),
+    ]),
+  );
+  expect(openPath).not.toHaveBeenCalled();
+});
+it("文件只交给相同草稿的输入框，不能投递给其他会话", async () => {
+  const { draft, openPath } = setup();
+  const current = document.createElement("div"),
+    other = document.createElement("div");
+  other.dataset.workspaceFileDrop = "other";
+  current.dataset.workspaceFileDrop = draft.editor.activeScope!(root);
+  const received = vi.fn(),
+    wrong = vi.fn();
+  const attach = (el: HTMLElement, receive: (value: string) => void) => {
+    el.getClientRects = () => [{}] as unknown as DOMRectList;
+    el.addEventListener("drop", (event) => {
+      event.preventDefault();
+      receive(event.dataTransfer!.getData("application/x-aaw-workspace-file"));
+    });
+    document.body.append(el);
+  };
+  attach(other, wrong);
+  attach(current, received);
+  vi.stubGlobal(
+    "DataTransfer",
+    class extends Map<string, string> {
+      setData = this.set;
+      getData = this.get;
+    },
+  );
+  vi.stubGlobal(
+    "DragEvent",
+    class extends Event {
+      constructor(name: string, options: DragEventInit) {
+        super(name, options);
+        Object.assign(this, { dataTransfer: options.dataTransfer });
+      }
+    },
+  );
+  try {
+    const input = open();
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(received).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(received.mock.calls[0]![0])).toEqual({
+      type: "file",
+      path: file,
+      name: "Api.java",
+    });
+    expect(wrong).not.toHaveBeenCalled();
+    expect(openPath).not.toHaveBeenCalled();
+  } finally {
+    current.remove();
+    other.remove();
+    vi.unstubAllGlobals();
+  }
+});
+it("切换会话后拒绝旧符号核验", async () => {
+  const { draft, grant } = setup();
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "符号" }));
+  type("Api");
+  const button = await screen.findByText(/加入草稿/);
+  let done!: () => void;
+  grant.confirm.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        done = () => resolve(true);
+      }),
+  );
+  fireEvent.click(button);
+  act(() => draft.session.setState({ activeSessionId: "two" }));
+  await act(async () => done());
+  expect(draft.put).not.toHaveBeenCalled();
+});
