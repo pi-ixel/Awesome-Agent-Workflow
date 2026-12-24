@@ -32,6 +32,10 @@ it.each([
   ["version", { stderr: "不支持的参数 --format" }],
   ["auth", { code: 401 }],
   ["auth", { stdout: '{"code":401}' }],
+  ["auth", { stderr: "session expired, please run 'codehub-cli auth login'" }],
+  ["auth", { stderr: "Please run 'codehub-cli auth login'." }],
+  ["auth", { ok: true, stdout: '{"error":{"code":"SESSION_EXPIRED"}}' }],
+  ["auth", { stderr: "会话已过期" }],
   [
     "auth",
     { ok: true, stdout: '{"success":false,"error":{"code":"TOKEN_EXPIRED"}}' },
