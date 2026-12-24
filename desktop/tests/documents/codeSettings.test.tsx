@@ -113,6 +113,16 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
     fireEvent.click(screen.getByText("确认重建索引"));
     await screen.findByText("已重建可分析部分，覆盖不完整");
     expect(rebuild).toHaveBeenCalledOnce();
+    const limited = { complete: false, indexed: 0, analyzed: 10274, persistent: false, limited: true };
+    rebuild.mockResolvedValueOnce(limited);
+    fireEvent.click(screen.getByText("重建索引"));
+    fireEvent.click(screen.getByText("确认重建索引"));
+    await screen.findByText(/仅用内存，已分批分析 10274 份文件/);
+    const partial = { ...limited, indexed: 6981, persistent: true };
+    rebuild.mockResolvedValueOnce(partial);
+    fireEvent.click(screen.getByText("重建索引"));
+    fireEvent.click(screen.getByText("确认重建索引"));
+    await screen.findByText(/可复用 6981 份。索引覆盖不完整/);
     fireEvent.click(screen.getByText("展开诊断"));
     expect(screen.getByText("0.1.2 · ed86aef4")).toBeTruthy();
   } finally {

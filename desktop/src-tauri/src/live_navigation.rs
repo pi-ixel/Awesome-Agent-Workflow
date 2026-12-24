@@ -354,6 +354,40 @@ impl Scope {
         cache.pending = left;
         Ok(())
     }
+    fn rebuild_large(&self, cache: &mut Cache, seq: u64, epoch: u64) -> Result<Value> {
+        let names = cache._catalog.as_ref().ok_or(STALE)?.sources()?.ok_or(STALE)?;
+        self.verify()?;
+        self.check(seq, epoch)?;
+        let cancel = Cancellation::default();
+        {
+            let mut slot = self.token.lock().map_err(|_| STALE)?;
+            if self.request.load(Ordering::Acquire) != seq { return Err(STALE.into()); }
+            *slot = Some(cancel.clone());
+        }
+        // The settings action owns the snapshot under the cache lock. Drop all
+        // resident workers and any transfer before reopening this same grant.
+        let dirty = std::mem::take(&mut cache.dirty);
+        *cache = Cache::default();
+        self.handoff.lock().map_err(|_| STALE)?.remove(&self.root);
+        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let domain = lifecycle::open_domain(
+            &self.data, &self.owner.project, &self.root, &self.root,
+            &private::physical(&self.root).unwrap_or_default(), budget.clone(),
+            || uuid::Uuid::new_v4().as_u128(),
+        )?;
+        let report = domain.rebuild_saved(
+            &self.key, &names, &dirty, language, budget, &cancel,
+            || self.verify().is_ok() && self.check(seq, epoch).is_ok(),
+        ).map_err(|e| match e {
+            hyper_lsp_core::Error::Cancelled | hyper_lsp_core::Error::Stale => STALE.to_owned(),
+            _ => format!("无法完成索引重建：{e:?}"),
+        })?;
+        self.verify()?;
+        self.check(seq,epoch)?;
+        Ok(json!({"complete": report.complete(), "indexed": report.indexed,
+            "analyzed": report.analyzed, "planned": report.planned,
+            "limited": !report.complete(), "persistent":report.persistent}))
+    }
     fn query(
         &self,
         seq: u64,
@@ -497,7 +531,7 @@ impl Scope {
         });
         self.load(&self.root, used, &mut cache, seq, epoch, windows, plan)?;
         if rebuilding && cache.partial {
-            return Ok(json!({"complete":false,"indexed":0,"limited":true}));
+            return self.rebuild_large(&mut cache,seq,epoch);
         }
         let mut indexed = 0usize;
         if symbols && cache.partial && (matches!(plan, ReadPlan::All) || cache.pending.is_empty()) {

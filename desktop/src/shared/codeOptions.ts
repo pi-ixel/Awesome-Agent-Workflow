@@ -17,6 +17,9 @@ type Host = {
   rebuild: () => Promise<{
     complete: boolean;
     indexed: number;
+    analyzed?: number;
+    planned?: number;
+    persistent?: boolean;
     limited?: boolean;
   }>;
 };
@@ -61,7 +64,13 @@ async function run(action: Action, mask?: number, rebuild = false) {
       if (id !== request) return false;
       if (binding !== state.binding) throw Error("工作区已切换");
       status = await target.run("status");
-      notice = result.limited
+      notice = result.analyzed !== undefined
+        ? result.complete
+          ? `已重建 ${result.indexed} 份文件索引`
+          : result.persistent
+            ? `已分析 ${result.analyzed} 份文件，可复用 ${result.indexed} 份。索引覆盖不完整。`
+            : `仅用内存，已分批分析 ${result.analyzed} 份文件。未保留完整索引，查询时会按需读取。`
+        : result.limited
         ? "工作树超出单次重建预算，已停止复用旧索引，将按需读取。"
         : result.indexed === 0
           ? "没有可重建的已保存文件"

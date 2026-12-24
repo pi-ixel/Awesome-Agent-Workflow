@@ -118,16 +118,8 @@ impl Domain {
         }
         Ok(())
     }
-    pub fn bind(
-        &mut self,
-        lang: Language,
-        id: &str,
-        s: Arc<Session>,
-        manifest: Option<&str>,
-    ) -> Result<Workspace> {
-        let mut routes = None;
-        let extension: Arc<dyn hosted::HostedProvider>;
-        let (provider, handle): (Arc<dyn LanguageProvider>, Handle) = match lang {
+    fn install(&mut self, lang: Language, manifest: Option<&str>) -> Result<()> {
+        match lang {
             Language::Java => {
                 if self.java.is_none() {
                     // Java v0.1.2 checks 64 KiB + 32 bytes per source byte before
@@ -141,21 +133,11 @@ impl Domain {
                         "desktop-v1",
                     )?)
                 }
-                let p = Arc::new(self.java.as_ref().unwrap().provider(s));
-                extension = p.clone();
-                routes = Some(http::Source::Java(p.clone()));
-                let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
-                (p, h)
             }
             Language::Web => {
                 if self.web.is_none() {
                     self.web = Some(WebAnalysis::install(&self.rt, &self.base, 2_000_000)?)
                 }
-                let p = Arc::new(self.web.as_ref().unwrap().provider(s)?);
-                extension = p.clone();
-                routes = Some(http::Source::Web(p.clone()));
-                let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
-                (p, h)
             }
             Language::Rust => {
                 if self.rust.is_none() {
@@ -174,6 +156,36 @@ impl Domain {
                         &self.rt, &self.base, &library, 2_000_000,
                     )?)
                 }
+            }
+        }
+        Ok(())
+    }
+    pub fn bind(
+        &mut self,
+        lang: Language,
+        id: &str,
+        s: Arc<Session>,
+        manifest: Option<&str>,
+    ) -> Result<Workspace> {
+        self.install(lang, manifest)?;
+        let mut routes = None;
+        let extension: Arc<dyn hosted::HostedProvider>;
+        let (provider, handle): (Arc<dyn LanguageProvider>, Handle) = match lang {
+            Language::Java => {
+                let p = Arc::new(self.java.as_ref().unwrap().provider(s));
+                extension = p.clone();
+                routes = Some(http::Source::Java(p.clone()));
+                let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
+                (p, h)
+            }
+            Language::Web => {
+                let p = Arc::new(self.web.as_ref().unwrap().provider(s)?);
+                extension = p.clone();
+                routes = Some(http::Source::Web(p.clone()));
+                let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
+                (p, h)
+            }
+            Language::Rust => {
                 let (p, h) = self.rust.as_ref().unwrap().bind(s, SLICE)?;
                 let p = Arc::new(p);
                 extension = p.clone();
@@ -234,3 +246,5 @@ impl Detached {
         Some((self.inner, self.next))
     }
 }
+
+pub mod rebuild;
