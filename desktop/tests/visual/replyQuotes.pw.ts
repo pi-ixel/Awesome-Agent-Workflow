@@ -210,6 +210,10 @@ test("跨段选中表格、公式和代码，引用里是可读的文字", async
 test("只看结论时，跳回会展开收起的过程", async ({ page }) => {
   await open(page, "rounds=0&conclusion");
   const process = page.getByRole("button", { name: /已工作|已处理/ }).first();
+  // 像真人一样滚上去：click 自带的滚动可能被当成排版补偿，展开后又贴回底部。
+  await page.mouse.move(640, 200);
+  await page.mouse.wheel(0, -20_000);
+  await expect(process).toBeInViewport({ ratio: 1 });
   await process.click();
   await drag(page, "note", "旧版在超时后", "重试三次");
   await cite(page).click();
