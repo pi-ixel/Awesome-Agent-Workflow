@@ -225,7 +225,7 @@ Supervisor 的对话用一组工具，MCP 服务名 `aaw-supervisor`，在插件
 | `ledger_list`、`ledger_review`、`ledger_request_permission`、`ledger_record` | 见[账本](#账本)                                                 |
 | `board_*`                                                                    | 看板插件提供，见[任务看板](task-board.md#supervisor-的看板工具) |
 
-引用你的话时，程序核对你真的在这段对话、这件事的对话或它的执行会话里说过。执行会话没有专门的工具，像平时一样在对话里回复。
+引用你的话时，程序核对你真的在这段对话、这件事的对话或它的执行会话里说过。只认你自己写的字：你引用的 Agent 回复、文档选区不算你说的，对引用写的意见算。执行会话没有专门的工具，像平时一样在对话里回复。
 
 ## 数据
 

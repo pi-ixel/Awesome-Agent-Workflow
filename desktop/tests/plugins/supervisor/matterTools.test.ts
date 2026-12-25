@@ -12,6 +12,7 @@ import {
   createHarness,
   ended,
   oldSession,
+  quoting,
   ran,
   said,
   settle,
@@ -864,6 +865,9 @@ test("转达用户的话时核对他真的说过", async () => {
   const { id } = sv.matter();
   const say = (userSaid: string) =>
     sv.tool("work_say", { matterId: id, text: "用整数分", userSaid });
+  await expect(say("金额用整数分存")).rejects.toThrow("没有说过");
+  // 他引用了这句来问，不是他说的。
+  sv.say(quoting("我看过代码了。金额用整数分存。", "为什么要这样？"));
   await expect(say("金额用整数分存")).rejects.toThrow("没有说过");
   sv.say("金额用整数分存");
   expect(await say("金额用整数分存")).toContain("停下就发出");

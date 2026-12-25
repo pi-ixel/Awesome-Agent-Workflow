@@ -104,6 +104,7 @@ import type {
 } from "./types.ts";
 
 import type {} from "cordis";
+export { userWordsOf } from "./composer/userWords.ts";
 
 declare module "cordis" {
   interface Context {

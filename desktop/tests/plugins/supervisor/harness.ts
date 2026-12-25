@@ -53,6 +53,7 @@ import type {
   WorkflowDelegation,
   WorkflowOption,
 } from "../../../src/plugins/workflow/types.ts";
+import { encodeAnnotationMessage } from "../../../src/plugins/project/composer/annotationMessage.ts";
 import type { MessageDisplay } from "../../../src/shared/messageDisplay.ts";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
 
@@ -112,6 +113,14 @@ export const said = (
     createdAt: new Date(at).toISOString(),
     ...(display ? { display } : {}),
   }) as unknown as SessionItem;
+/** 用户选中一段回复，写了意见（可以空着）再发。 */
+export const quoting = (quote: string, comment: string, text = "") =>
+  encodeAnnotationMessage(
+    text,
+    [],
+    [],
+    [{ id: "q1", replyId: "r1", quote, prefix: "", suffix: "", comment }],
+  );
 export const replied = (text: string) =>
   ({ id: `a-${++itemSequence}`, kind: "assistant", text }) as SessionItem;
 export const ran = (
