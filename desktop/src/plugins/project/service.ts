@@ -26,6 +26,7 @@ export { prepareProjectLauncher } from "./workspace/launcherContext.ts";
 import type { ForegroundSessionListener } from "./events.ts";
 import type { WorkspaceToolPaths, WorkspaceView } from "./workspace/types.ts";
 import type { AnnotationDraftSnapshot } from "./composer/annotationTypes.ts";
+import type { ReplyQuote } from "./composer/replyQuotes.ts";
 import type { BrowserElement } from "../../contracts/browser/types.ts";
 import type {
   ConversationExpansion,
@@ -521,6 +522,7 @@ export interface ProjectAnnotationDrafts extends ReadonlySnapshot<
     scope: string,
     elements: readonly BrowserElement[],
   ): boolean;
+  putQuotes(scope: string, quotes: readonly ReplyQuote[]): boolean;
   submit(scope: string, prompt: string): boolean;
   rejectSubmission(scope: string | null, prompt: string): void;
   recover(scope: string, id: string): string | null;

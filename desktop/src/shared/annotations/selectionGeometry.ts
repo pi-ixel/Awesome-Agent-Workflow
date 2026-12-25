@@ -132,3 +132,43 @@ export function visibleSelectionAnchor(range: Range) {
     }
   );
 }
+
+/** 拖选松手的位置，记成相对选区的偏移，滚动和换行后仍贴着同一段文字。 */
+export interface SelectionRelease {
+  readonly dx: number;
+  readonly dy: number;
+  /** 往上拖选时放在选区上方，往下拖选时放在下方，都不盖住已选文字。 */
+  readonly isAbove: boolean;
+}
+
+export function measureSelectionRelease(
+  range: Range,
+  pointer: { readonly x: number; readonly y: number },
+): SelectionRelease | undefined {
+  const lines = range.getClientRects();
+  const first = lines[0];
+  const last = lines[lines.length - 1];
+  if (!first || !last) return undefined;
+  const box = range.getBoundingClientRect();
+  const isAbove =
+    lines.length > 1 &&
+    Math.abs(pointer.y - first.top) < Math.abs(pointer.y - last.bottom);
+  const y = isAbove
+    ? Math.min(pointer.y, first.top)
+    : Math.max(pointer.y, last.bottom);
+  return { dx: pointer.x - box.left, dy: y - box.top, isAbove };
+}
+
+/** 松手位置滚出可视区时返回 undefined。 */
+export function selectionReleaseAnchor(
+  range: Range,
+  release: SelectionRelease,
+  viewport: Element | null,
+) {
+  if (range.collapsed || !range.startContainer.isConnected) return undefined;
+  const box = range.getBoundingClientRect();
+  const y = box.top + release.dy;
+  const bounds = viewport?.getBoundingClientRect();
+  if (bounds && (y < bounds.top || y > bounds.bottom)) return undefined;
+  return { x: box.left + release.dx, top: y, bottom: y };
+}

@@ -30,6 +30,7 @@
 - [界面功能参考](features/ui-reference.md)。
 - 工具专栏：开发规范与红线见仓库内 [工具开发技能手册](../../skills/tool-dev/SKILL.md)；架构设计、变更清单与各轮整改记录统一收录在独立文档仓库，不在本代码仓维护。
 - [文档批注](features/document-annotations.md)。
+- [回复引用](features/reply-quotes.md)。
 - [自动任务](features/automatic-tasks.md)：触发方式、事件监听与运行规则。
 - [Supervisor](features/supervisor.md)：固定的对话、事项、三方配合、核对证据与运行记录。
 - [会话状态悬浮卡](features/session-status-card.md)。

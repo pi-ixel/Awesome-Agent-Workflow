@@ -16,6 +16,7 @@ import {
   decodeAnnotationMessage,
   validBrowserElement,
 } from "./annotationMessage.ts";
+import { replyQuoteLimitError, validReplyQuote } from "./replyQuotes.ts";
 import {
   finishProjectDraftMigration,
   prepareProjectDraft,
@@ -34,6 +35,9 @@ function read(storage: HostStorage, scope: string): AnnotationDraft {
     const browserElements = Array.isArray(data.browserElements)
       ? data.browserElements.filter(validBrowserElement)
       : [];
+    const quotes = Array.isArray(data.quotes)
+      ? data.quotes.filter(validReplyQuote)
+      : [];
     const submissions: Record<string, AnnotationSubmission> = {};
     if (data.submissions && typeof data.submissions === "object") {
       for (const [id, entry] of Object.entries(data.submissions)) {
@@ -50,6 +54,7 @@ function read(storage: HostStorage, scope: string): AnnotationDraft {
       browserElements: browserElementLimitError(browserElements)
         ? []
         : browserElements,
+      quotes: replyQuoteLimitError(quotes) ? [] : quotes,
       submissions,
     };
   } catch {
@@ -64,6 +69,7 @@ type AnnotationDraftState = AnnotationDraftSnapshot &
     | "ensure"
     | "put"
     | "putBrowserElements"
+    | "putQuotes"
     | "submit"
     | "settle"
     | "recover"
@@ -82,6 +88,7 @@ export function createAnnotationDraftStore(storage: HostStorage) {
         if (
           !draft.annotations.length &&
           !draft.browserElements.length &&
+          !draft.quotes.length &&
           !Object.keys(draft.submissions).length
         ) {
           if (storage.removeItem) storage.removeItem(keyOf(scope));
@@ -128,6 +135,15 @@ export function createAnnotationDraftStore(storage: HostStorage) {
         }
         return save(scope, { ...load(scope), browserElements });
       },
+      putQuotes: (scope, quotes) => {
+        if (!active) return false;
+        const error = replyQuoteLimitError(quotes);
+        if (error) {
+          set({ error });
+          return false;
+        }
+        return save(scope, { ...load(scope), quotes });
+      },
       submit: (scope, prompt) => {
         if (!active) return false;
         const message = decodeAnnotationMessage(prompt);
@@ -141,11 +157,13 @@ export function createAnnotationDraftStore(storage: HostStorage) {
         const referenceIds = new Set(
           message.browserElements.map((element) => element.referenceId),
         );
+        const quoteIds = new Set(message.quotes.map((quote) => quote.id));
         return save(scope, {
           annotations: draft.annotations.filter((a) => !ids.has(a.id)),
           browserElements: draft.browserElements.filter(
             (element) => !referenceIds.has(element.referenceId),
           ),
+          quotes: draft.quotes.filter((quote) => !quoteIds.has(quote.id)),
           submissions: {
             ...draft.submissions,
             [message.id]: { prompt, state: "pending" },
@@ -192,16 +210,29 @@ export function createAnnotationDraftStore(storage: HostStorage) {
               ),
           ),
         ];
+        const quotes = [
+          ...draft.quotes,
+          ...parsed.quotes.filter(
+            (quote) =>
+              !draft.quotes.some((existing) => existing.id === quote.id),
+          ),
+        ];
         const error =
           annotationLimitError(annotations) ??
-          browserElementLimitError(browserElements);
+          browserElementLimitError(browserElements) ??
+          replyQuoteLimitError(quotes);
         if (error) {
           set({ error });
           return null;
         }
         const submissions = { ...draft.submissions };
         delete submissions[id];
-        return save(scope, { annotations, browserElements, submissions })
+        return save(scope, {
+          annotations,
+          browserElements,
+          quotes,
+          submissions,
+        })
           ? writeFileReferenceDraft(parsed.text, parsed.files ?? [])
           : null;
       },
@@ -221,6 +252,7 @@ export function createAnnotationDraftStore(storage: HostStorage) {
         if (
           !previous.annotations.length &&
           !previous.browserElements.length &&
+          !previous.quotes.length &&
           !Object.keys(previous.submissions).length
         ) {
           set((s) => ({ migrations: { ...s.migrations, [from]: to } }));
@@ -241,9 +273,17 @@ export function createAnnotationDraftStore(storage: HostStorage) {
               ),
           ),
         ];
+        const mergedQuotes = [
+          ...next.quotes,
+          ...previous.quotes.filter(
+            (quote) =>
+              !next.quotes.some((existing) => existing.id === quote.id),
+          ),
+        ];
         if (
           annotationLimitError(merged) ||
-          browserElementLimitError(mergedBrowserElements)
+          browserElementLimitError(mergedBrowserElements) ||
+          replyQuoteLimitError(mergedQuotes)
         ) {
           set({ error: "新会话批注迁移超出容量，原草稿已保留。" });
           return;
@@ -252,6 +292,7 @@ export function createAnnotationDraftStore(storage: HostStorage) {
           save(to, {
             annotations: merged,
             browserElements: mergedBrowserElements,
+            quotes: mergedQuotes,
             submissions: { ...previous.submissions, ...next.submissions },
           })
         ) {
@@ -270,6 +311,7 @@ export function createAnnotationDraftStore(storage: HostStorage) {
     ensure,
     put,
     putBrowserElements,
+    putQuotes,
     submit,
     settle,
     recover,
@@ -281,6 +323,7 @@ export function createAnnotationDraftStore(storage: HostStorage) {
     ensure,
     put,
     putBrowserElements,
+    putQuotes,
     submit,
     settle,
     recover,
@@ -297,6 +340,7 @@ export function createAnnotationDraftStore(storage: HostStorage) {
     ensure,
     put,
     putBrowserElements,
+    putQuotes,
     submit,
     recover,
     consumeMigration,
