@@ -44,8 +44,10 @@ if (process.env.CODEAGENT3_X_AUTH_TOKEN || process.env.CODEHUB_X_AUTH_TOKEN ||
     !process.env.NPM_CONFIG_GLOBALCONFIG) process.exit(41);
 fs.appendFileSync(full('calls'), JSON.stringify([op,...args])+'\n');
 if (op === '--version') console.log('10.0.0');
-else if (op === 'prefix') console.log(__dirname);
-else if (op === 'install') {
+else if (op === 'prefix') {
+    console.log(__dirname);
+    if (exists('extra-prefix')) console.log('unexpected second line');
+} else if (op === 'install') {
     console.error('npm warn secret-test-token');
     if (exists('fail')) process.exit(42);
     if (exists('wait')) setTimeout(() => {}, 5000);
@@ -64,7 +66,9 @@ else if (op === 'install') {
         };
         fs::write(
             bin.join("cli.cjs"),
-            "console.log(process.argv[2] === '--version' ? 'v2.4.1' : 'cached')",
+            r#"console.log(process.argv[2] === '--version'
+                ? 'codehub-cli version 2.4.1\r\ncommit: abcdef123456\r\nbuilt: 2026-12-25T01:20:00Z'
+                : 'cached')"#,
         )
         .unwrap();
         let cache = root.join("data").join("codehub-cli-path.json");
@@ -148,14 +152,66 @@ async fn verifies_and_reuses_absolute_shim_without_path_refresh() {
     assert_eq!(response.stdout.trim(), "cached");
     // 缓存丢失、全局 bin 不在 PATH 时，从 npm prefix 恢复，不能重复执行安装。
     fs::remove_file(&fixture.cache).unwrap();
-    assert!(fixture.run().await.0.installed);
+    assert_eq!(fixture.run().await.0.version.as_deref(), Some("2.4.1"));
     assert_eq!(fixture.calls().matches("install").count(), 1);
     let calls = fixture.calls();
     fixture.tools.npm = None;
-    assert!(fixture.run().await.0.installed);
+    assert_eq!(fixture.run().await.0.version.as_deref(), Some("2.4.1"));
     assert_eq!(calls, fixture.calls());
     fs::remove_file(cli).unwrap();
     assert!(read_cli(&fixture.cache).is_none());
+}
+
+#[test]
+fn cli_version_uses_only_the_first_line() {
+    for (output, expected) in [
+        ("v2.4.1", "2.4.1"),
+        (
+            "codehub-cli version 3.10.7\ncommit: abc123\nbuilt: 2026-12-25",
+            "3.10.7",
+        ),
+        (
+            "codehub-cli version v4.0.2\r\ncommit: def456\r\nbuilt: 2026-12-26",
+            "4.0.2",
+        ),
+    ] {
+        let result = parse_cli_version(output).unwrap();
+        assert!(result.installed);
+        assert_eq!(result.version.as_deref(), Some(expected));
+    }
+    let internal =
+        parse_cli_version("codehub-cli version dev\ncommit: abc\nbuilt: 2026.12.25").unwrap();
+    assert!(internal.installed);
+    assert_eq!(internal.version, None);
+    assert!(parse_cli_version("unexpected output\nbuilt: 2026.12.25").is_none());
+}
+
+#[tokio::test]
+async fn multiline_version_skips_npm() {
+    let mut fixture = Fixture::new();
+    let root = fixture.dir.path();
+    let cli = if cfg!(windows) {
+        root.join(SHIM)
+    } else {
+        root.join("bin").join(SHIM)
+    };
+    fs::copy(root.join("shim"), &cli).unwrap();
+    fixture.tools.cli = Some(cli);
+    let (result, _) = fixture.run().await;
+    assert!(result.installed, "{:?}", result.failure);
+    assert_eq!(result.version.as_deref(), Some("2.4.1"));
+    assert!(fixture.calls().is_empty());
+}
+
+#[tokio::test]
+async fn multiline_npm_prefix_is_rejected() {
+    let fixture = Fixture::new();
+    fs::write(fixture.dir.path().join("extra-prefix"), "").unwrap();
+    let setup = Setup {
+        tools: &fixture.tools,
+        dir: tempfile::tempdir().unwrap(),
+    };
+    assert!(setup.global_cli().await.is_none());
 }
 
 #[tokio::test]

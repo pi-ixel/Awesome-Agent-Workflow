@@ -224,13 +224,24 @@ impl Setup<'_> {
             return None;
         }
         let value = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-        (!value.is_empty() && !value.contains(['\n', '\r', '\0'])).then_some(value)
+        (!value.is_empty() && !value.contains('\0')).then_some(value)
+    }
+
+    async fn probe_line(&self, program: Option<&Path>, args: &[&str]) -> Option<String> {
+        self.probe(program, args)
+            .await
+            .filter(|value| !value.contains(['\n', '\r']))
+    }
+
+    async fn probe_cli(&self, program: &Path) -> Option<InstallResult> {
+        let output = self.probe(Some(program), &["--version"]).await?;
+        parse_cli_version(&output)
     }
 
     async fn detect_node(&self) -> Vec<&'static str> {
         let (node, npm) = tokio::join!(
-            self.probe(self.tools.node.as_deref(), &["--version"]),
-            self.probe(self.tools.npm.as_deref(), &["--version"]),
+            self.probe_line(self.tools.node.as_deref(), &["--version"]),
+            self.probe_line(self.tools.npm.as_deref(), &["--version"]),
         );
         let mut missing = Vec::new();
         if node.is_none() {
@@ -244,7 +255,7 @@ impl Setup<'_> {
 
     async fn global_cli(&self) -> Option<PathBuf> {
         let prefix = self
-            .probe(self.tools.npm.as_deref(), &["prefix", "-g"])
+            .probe_line(self.tools.npm.as_deref(), &["prefix", "-g"])
             .await?;
         let prefix = PathBuf::from(prefix);
         if !crate::codeagent_config::is_local(&prefix) {
@@ -326,9 +337,11 @@ async fn npm_install(
     status.success().then_some(()).ok_or("install")
 }
 
-fn installed(raw: &str) -> InstallResult {
-    // 不把探测命令的任意输出带入应用，仅接受版本号。
-    let version = raw.split_whitespace().find_map(|part| {
+fn parse_cli_version(output: &str) -> Option<InstallResult> {
+    // CLI 可能在版本行后追加 commit 和 built，只从首行提取版本号。
+    let mut lines = output.lines();
+    let header = lines.next()?.trim();
+    let version = header.split_whitespace().find_map(|part| {
         let value = part.trim_start_matches('v');
         let version = semver::Version::parse(value).ok()?;
         Some(format!(
@@ -336,11 +349,15 @@ fn installed(raw: &str) -> InstallResult {
             version.major, version.minor, version.patch
         ))
     });
-    InstallResult {
+    // 内部构建的版本标签可能不符合语义化版本格式，识别到 CLI 标头仍视为可用。
+    if lines.next().is_some() && version.is_none() && !header.starts_with("codehub-cli version ") {
+        return None;
+    }
+    Some(InstallResult {
         installed: true,
         version,
         ..Default::default()
-    }
+    })
 }
 
 async fn ensure(
@@ -354,10 +371,10 @@ async fn ensure(
     };
     let cached = cache.and_then(read_cli).map(PathBuf::from);
     let known = cached.as_deref().or(tools.cli.as_deref());
-    if let Some(path) = known {
-        if let Some(raw) = setup.probe(Some(path), &["--version"]).await {
-            return Ok(installed(&raw));
-        }
+    if let Some(path) = known
+        && let Some(result) = setup.probe_cli(path).await
+    {
+        return Ok(result);
     }
     let missing = setup.detect_node().await;
     if !missing.is_empty() {
@@ -386,12 +403,9 @@ async fn ensure(
     if !cli.is_file() {
         return Err("verify");
     }
-    let raw = setup
-        .probe(Some(&cli), &["--version"])
-        .await
-        .ok_or("verify")?;
+    let result = setup.probe_cli(&cli).await.ok_or("verify")?;
     remember(cache, &cli).map_err(|_| "persist")?;
-    Ok(installed(&raw))
+    Ok(result)
 }
 
 async fn install(
