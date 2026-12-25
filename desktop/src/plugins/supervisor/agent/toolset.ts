@@ -176,15 +176,23 @@ export function createToolset(deps: {
     };
   }
 
+  /** 换一段没换成时，最近打开的那个没人在用，在说话的还是原来那段。 */
+  function speakerOf({ threadId, sessionId, ...opened }: Bound) {
+    const targets = [
+      ...(sessionId ? [{ ...opened, sessionId }] : []),
+      threads.targetOf(threadId) ?? [],
+    ].flat();
+    return (
+      targets.find((target) => threads.currentTurn(target.sessionId)) ??
+      targets[0]
+    );
+  }
+
   async function run(call: AgentToolCall, bound: Bound): Promise<string> {
-    const sessionId =
-      bound.sessionId ?? threads.targetOf(bound.threadId)?.sessionId;
-    if (!sessionId) throw new Error("这段对话还没有准备好，过一会儿再试");
-    const caller = callerOf(bound.threadId, {
-      workspacePath: bound.workspacePath,
-      agentKey: bound.agentKey,
-      sessionId,
-    });
+    const target = speakerOf(bound);
+    if (!target) throw new Error("这段对话还没有准备好，过一会儿再试");
+    const { sessionId } = target;
+    const caller = callerOf(bound.threadId, target);
     const { name, arguments: args } = call;
     const at = now();
     const step = (output: string, isFailed: boolean) =>

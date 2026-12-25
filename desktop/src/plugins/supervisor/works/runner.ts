@@ -10,10 +10,11 @@
  */
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
-import type {
-  LiveSessionSnapshot,
-  ProjectService,
-  SessionTurnEvent,
+import {
+  userWordsOf,
+  type LiveSessionSnapshot,
+  type ProjectService,
+  type SessionTurnEvent,
 } from "../../project/service.ts";
 import {
   holdsWorkspace,
@@ -89,19 +90,36 @@ const clip = (text: string, limit: number) => {
     : chars.join("");
 };
 
-/** 用户自己说的话；应用替 Supervisor 发的不算。 */
-export const userMessagesOf = (
-  items: readonly SessionItem[],
-  since = 0,
-): readonly string[] =>
+const wordsIn = (items: readonly SessionItem[], since: number) =>
   items.flatMap((item) => {
     if (item.kind !== "user" || item.display?.source === supervisorSource)
       return [];
     const at = Date.parse(item.createdAt);
     if (since && Number.isFinite(at) && at <= since) return [];
-    const text = (item.display?.visible || item.text).trim();
-    return text ? [text] : [];
+    const words = userWordsOf(item.display?.visible || item.text);
+    return words.own || words.quoted.length ? [words] : [];
   });
+
+/** 用户自己写的话；应用替 Supervisor 发的、他引用别人的都不算。 */
+export const userMessagesOf = (
+  items: readonly SessionItem[],
+  since = 0,
+): readonly string[] =>
+  wordsIn(items, since).map(({ own }) => own || "（只引用了一段，没有写别的）");
+
+const quotedLimit = 300;
+/** 同样这些话，写明他引用的是哪段，给 Supervisor 看懂用；引用的不能当成他说的。 */
+const readableMessagesOf = (items: readonly SessionItem[], since: number) =>
+  wordsIn(items, since).map(({ own, quoted }) =>
+    [
+      ...quoted.map(
+        (text) => `（引用的原文，不是他说的：「${clip(text, quotedLimit)}」）`,
+      ),
+      own,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
 
 /** 用户在执行会话里说过的话记进经过，会话关掉以后仍然查得到。 */
 const saidPrefix = "在会话里说：";
@@ -331,7 +349,7 @@ export function createWorkRunner(deps: RunnerDeps) {
     deps.onEvent(matterId, {
       workId,
       kind: isFailed ? "failed" : "stopped",
-      userSaid,
+      userSaid: readableMessagesOf(items, work.seenAt),
       ...(isDropped ? { dropped: outbox.text } : {}),
       ...(reopened?.waiting?.kind === "review"
         ? { isReviewWithdrawn: true as const }

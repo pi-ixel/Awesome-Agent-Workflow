@@ -85,6 +85,21 @@ export const outcomeLabels: Readonly<Record<Outcome, string>> = {
   overridden: "你回了",
 };
 
+/** 对会话说话时，它自己替用户拿的主意；没有时为空。 */
+export function choiceOf({ ownChoice }: Readonly<Record<string, unknown>>) {
+  if (!isRecord(ownChoice)) return undefined;
+  const read = (name: string) => {
+    const value = ownChoice[name];
+    return typeof value === "string" ? value.trim() : "";
+  };
+  const choice = {
+    what: read("what"),
+    basis: read("basis"),
+    category: read("category"),
+  };
+  return choice.what || choice.basis || choice.category ? choice : undefined;
+}
+
 /** 它定了什么，或问了什么、建议怎么回；取自工具收到的内容，太长被截断的读不出来。 */
 export function decisionContent({ input }: LedgerRecord): {
   readonly text: string;
@@ -101,7 +116,10 @@ export function decisionContent({ input }: LedgerRecord): {
     return typeof value === "string" ? value.trim() : "";
   };
   return {
-    text: read("decided") || read("text") || read("result"),
+    text:
+      (isRecord(args) && choiceOf(args)?.what) ||
+      read("text") ||
+      read("result"),
     suggestion: read("reply"),
   };
 }

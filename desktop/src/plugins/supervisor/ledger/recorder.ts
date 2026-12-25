@@ -6,11 +6,12 @@ import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { Caller } from "../agent/caller.ts";
 import { howText, type Matter } from "../matters/model.ts";
-import type {
-  Ledger,
-  LedgerChange,
-  LedgerRecord,
-  LedgerTrigger,
+import {
+  choiceOf,
+  type Ledger,
+  type LedgerChange,
+  type LedgerRecord,
+  type LedgerTrigger,
 } from "./ledger.ts";
 
 export const toolTitles: Readonly<Record<string, string>> = {
@@ -85,7 +86,7 @@ const decisionOf = (
     ? "ask_user"
     : name === "work_say"
       ? // 只是让会话接着做、转达他说过的话，都不算替他定。
-        args.decided
+        choiceOf(args)
         ? "continue"
         : undefined
       : // 用户说了通过的，是他定的。
@@ -258,8 +259,10 @@ export function createRecorder(deps: {
       caller.matterId;
     const environment =
       decision && matterId ? deps.environmentOf?.(matterId) : undefined;
-    const basis = said(args.basis) ?? said(args.userSaid);
-    const category = said(args.category);
+    const choice = choiceOf(args);
+    const basis =
+      said(choice?.basis) ?? said(args.basis) ?? said(args.userSaid);
+    const category = said(choice?.category) ?? said(args.category);
     const entry = {
       by: "supervisor" as const,
       source: "tool" as const,

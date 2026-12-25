@@ -4,6 +4,7 @@ import {
   createHarness,
   ended,
   oldSession,
+  quoting,
   said,
   settle,
   web,
@@ -223,6 +224,19 @@ test("收了工的会话里用户又说了话：重新算在做，等着验收�
     },
   ]);
   expect(sv.matter().works[0]!.status).toBe("idle");
+});
+
+test("用户在会话里引用一段回复再问：经过里只记他写的，叫 Supervisor 来看时写明引用的是哪段", async () => {
+  const sv = await setup();
+  await sv.begin();
+  sv.add("s-1", said(quoting("建议把门槛改成原价", "为什么？")));
+  sv.reply("s-1", "因为更简单");
+  await settle();
+  const own = sv.matter().trace.filter(({ by }) => by === "user");
+  expect(own.at(-1)?.text).toBe("在会话里说：为什么？");
+  expect(sv.events.at(-1)?.event.userSaid).toEqual([
+    "（引用的原文，不是他说的：「建议把门槛改成原价」）\n为什么？",
+  ]);
 });
 
 test("收了工的会话动起来但用户没说话，当没发生过；正被别的事项用着的不算这里的", async () => {
