@@ -4,6 +4,92 @@
   --composer-pet-width: clamp(48px, calc(var(--ui-icon-unit) * 56), 76px);
 }
 
+.composer-garland {
+  position: absolute;
+  inset-inline-start: 16px;
+  inset-block-end: -12px;
+  inline-size: 184px;
+  block-size: 18px;
+  pointer-events: none;
+}
+
+.composer-garland-wire {
+  position: absolute;
+  inset: 0;
+  background-color: var(--color-composer-garland-wire);
+  opacity: 0.78;
+  mask-image: url("./pet/pine-garland.svg");
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  -webkit-mask-image: url("./pet/pine-garland.svg");
+  -webkit-mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+}
+
+.composer-garland-bulb {
+  position: absolute;
+  inline-size: 4px;
+  block-size: 5px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bulb-color);
+  opacity: 0.76;
+  box-shadow:
+    0 0 4px color-mix(in srgb, var(--bulb-color) 80%, transparent),
+    0 0 9px color-mix(in srgb, var(--bulb-color) 42%, transparent);
+}
+
+.composer-garland-bulb::before {
+  position: absolute;
+  inset-block-start: -1.5px;
+  inset-inline-start: 1px;
+  inline-size: 2px;
+  block-size: 2px;
+  background-color: var(--color-composer-garland-wire);
+  content: "";
+}
+
+.composer-garland-bulb[data-bulb-tone="gold"] {
+  --bulb-color: var(--color-composer-bulb-gold);
+}
+
+.composer-garland-bulb[data-bulb-tone="red"] {
+  --bulb-color: var(--color-composer-bulb-red);
+}
+
+.composer-garland-bulb[data-bulb-tone="green"] {
+  --bulb-color: var(--color-composer-bulb-green);
+}
+
+.composer-garland-bulb[data-bulb-slot="0"] {
+  inset-inline-start: 18px;
+  inset-block-start: 7.5px;
+}
+
+.composer-garland-bulb[data-bulb-slot="1"] {
+  inset-inline-start: 46px;
+  inset-block-start: 10.5px;
+}
+
+.composer-garland-bulb[data-bulb-slot="2"] {
+  inset-inline-start: 76px;
+  inset-block-start: 11.5px;
+}
+
+.composer-garland-bulb[data-bulb-slot="3"] {
+  inset-inline-start: 106px;
+  inset-block-start: 11px;
+}
+
+.composer-garland-bulb[data-bulb-slot="4"] {
+  inset-inline-start: 136px;
+  inset-block-start: 9px;
+}
+
+.composer-garland-bulb[data-bulb-slot="5"] {
+  inset-inline-start: 164px;
+  inset-block-start: 6.5px;
+}
+
 .composer-pet {
   position: absolute;
   inset-inline-end: 18px;
@@ -28,11 +114,47 @@
     display: block;
   }
   .composer-pet img.composer-pet-body,
-  .composer-pet img.composer-pet-goggles {
+  .composer-pet img.composer-pet-goggles,
+  .composer-pet img.composer-pet-hat {
     display: none;
   }
   .composer-pet[data-composer-pet="sleeping"]::after {
     animation: composer-pet-zzz 2.8s ease-in-out infinite;
+  }
+  .composer-garland[data-running="true"] .composer-garland-bulb {
+    animation: composer-garland-glow 4.8s ease-in-out infinite;
+  }
+  .composer-garland[data-running="true"]
+    .composer-garland-bulb[data-bulb-slot="1"] {
+    animation-delay: 0.75s;
+  }
+  .composer-garland[data-running="true"]
+    .composer-garland-bulb[data-bulb-slot="2"] {
+    animation-delay: 1.5s;
+  }
+  .composer-garland[data-running="true"]
+    .composer-garland-bulb[data-bulb-slot="3"] {
+    animation-delay: 2.25s;
+  }
+  .composer-garland[data-running="true"]
+    .composer-garland-bulb[data-bulb-slot="4"] {
+    animation-delay: 3s;
+  }
+  .composer-garland[data-running="true"]
+    .composer-garland-bulb[data-bulb-slot="5"] {
+    animation-delay: 3.75s;
+  }
+}
+
+@keyframes composer-garland-glow {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
   }
 }
 
@@ -79,14 +201,28 @@
   transform: translateY(106%);
 }
 
+.composer-pet .composer-pet-hat {
+  position: absolute;
+  inset-inline-start: 27%;
+  inset-block-start: 2%;
+  inline-size: 54%;
+  transform: rotate(-4deg);
+}
+
+.composer-pet[data-composer-pet="sleeping"] .composer-pet-hat {
+  inset-block-start: 24%;
+  transform: rotate(-2deg) scale(0.9);
+}
+
 [data-session-dock]:has([data-question-dock])
   ~ [data-chat-input]
-  .composer-pet {
+  :is(.composer-pet, .composer-garland) {
   display: none;
 }
 
 @container (max-width: 340px) {
-  .composer-pet {
+  .composer-pet,
+  .composer-garland {
     display: none;
   }
 }

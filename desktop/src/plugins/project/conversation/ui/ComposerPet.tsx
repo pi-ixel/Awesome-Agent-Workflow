@@ -16,6 +16,7 @@ import {
 } from "../../ui/bindings/conversationView.ts";
 import restingFox from "./pet/resting-fox.webp";
 import goggles from "./pet/goggles.webp";
+import santaHat from "./pet/santa-hat.webp";
 import typingFox from "./pet/typing-fox.webp";
 import thinkingFox from "./pet/thinking-fox.webp";
 import waitingFox from "./pet/waiting-fox.webp";
@@ -324,6 +325,12 @@ export const ComposerPet = memo(function ComposerPet({
           draggable={false}
         />
       )}
+      <img
+        className="composer-pet-hat"
+        src={santaHat}
+        alt=""
+        draggable={false}
+      />
     </span>
   );
 });

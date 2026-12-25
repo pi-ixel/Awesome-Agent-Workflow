@@ -83,6 +83,14 @@ html.theme-glass {
   html.theme-glass .composer-card textarea {
     background-color: transparent;
   }
+  html.theme-glass .composer-card:focus-within {
+    box-shadow:
+      var(--glass-shadow),
+      inset 0 0 0 1px
+        color-mix(in srgb, var(--color-composer-holiday-glow) 45%, transparent),
+      0 0 14px
+        color-mix(in srgb, var(--color-composer-holiday-glow) 16%, transparent);
+  }
   html.theme-glass [data-glass-layer="chrome"] {
     background-color: var(--glass-sidebar-fill);
   }

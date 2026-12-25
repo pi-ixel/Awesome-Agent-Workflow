@@ -1557,6 +1557,23 @@ export function ChatInput({
         <div
           className={`composer-decoration pointer-events-none absolute inset-x-4 top-0 mx-auto transition-[max-width] duration-150 ease-out ${widthClass}`}
         >
+          <span
+            aria-hidden="true"
+            className="composer-garland"
+            data-running={running ? "true" : undefined}
+          >
+            <span className="composer-garland-wire" />
+            {(["gold", "red", "gold", "green", "gold", "red"] as const).map(
+              (tone, slot) => (
+                <span
+                  key={slot}
+                  className="composer-garland-bulb"
+                  data-bulb-slot={slot}
+                  data-bulb-tone={tone}
+                />
+              ),
+            )}
+          </span>
           {composerDecoration(textareaRef)}
         </div>
       )}
@@ -1966,7 +1983,7 @@ export function ChatInput({
                 ? steering
                   ? "输入补充内容…"
                   : "agent 正在处理，输入内容 Enter 加入队列…"
-                : "输入消息，Enter 发送，Shift+Enter 换行，/ 命令，@ 引用"
+                : "圣诞快乐 🎄 输入消息，Enter 发送，Shift+Enter 换行，/ 命令，@ 引用"
             }
             rows={1}
             style={
