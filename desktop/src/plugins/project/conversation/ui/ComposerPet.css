@@ -30,7 +30,7 @@
   position: absolute;
   inline-size: 4px;
   block-size: 5px;
-  border-radius: 50% 50% 45% 45%;
+  border-radius: var(--radius-pill);
   background-color: var(--bulb-color);
   opacity: 0.76;
   box-shadow:
@@ -44,7 +44,6 @@
   inset-inline-start: 1px;
   inline-size: 2px;
   block-size: 2px;
-  border-radius: 1px;
   background-color: var(--color-composer-garland-wire);
   content: "";
 }
