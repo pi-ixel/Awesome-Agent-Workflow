@@ -1,10 +1,11 @@
 param(
-  [Parameter(Mandatory=$true)][ValidateSet('click','type','wheel','focus','origin','cursor','inspect','capsule-shot','classes')][string]$Action,
+  [Parameter(Mandatory=$true)][ValidateSet('click','type','wheel','focus','move','origin','cursor','inspect','capsule-shot','classes')][string]$Action,
   [int]$X = 0,
   [int]$Y = 0,
   [int]$Delta = 0,
   [string]$Text = '',
-  [string]$ProcessName = 'desktop'
+  [string]$ProcessName = 'desktop',
+  [int]$VisualAssert = 0
 )
 $ErrorActionPreference = 'Stop'
 
@@ -31,6 +32,7 @@ public static class AawNativeInput {
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int count);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
@@ -42,6 +44,7 @@ public static class AawNativeInput {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
   public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hwnd, bool altTab);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
@@ -69,9 +72,25 @@ function Send-Key([uint16]$scan, [bool]$keyUp) {
 }
 
 function Get-AawWindowHandle($process) {
-  $handle = [AawNativeInput]::FindWindow($null, 'Tauri App')
-  if ($handle -eq 0) { return $process.MainWindowHandle }
-  return $handle
+  $script:aawHandle = 0
+  $targetPid = $process.Id
+  $callback = [AawNativeInput+EnumWindowsProc]{
+    param($hwnd, $lParam)
+    $title = New-Object System.Text.StringBuilder 256
+    [void][AawNativeInput]::GetWindowText($hwnd, $title, $title.Capacity)
+    if ($title.ToString() -eq 'Tauri App') {
+      $windowPid = 0
+      [void][AawNativeInput]::GetWindowThreadProcessId($hwnd, [ref]$windowPid)
+      if ($windowPid -eq $targetPid) {
+        $script:aawHandle = $hwnd
+        return $false
+      }
+    }
+    return $true
+  }
+  [void][AawNativeInput]::EnumWindows($callback, [IntPtr]::Zero)
+  if ($script:aawHandle -eq 0) { throw 'AAW_WINDOW_NOT_FOUND' }
+  return $script:aawHandle
 }
 
 switch ($Action) {
@@ -94,6 +113,19 @@ switch ($Action) {
     Start-Sleep -Milliseconds 200
     Write-Output $handle
   }
+  'move' {
+    $process = Get-Process -Name $ProcessName -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1
+    if (-not $process) { throw 'AAW_WINDOW_NOT_FOUND' }
+    $handle = Get-AawWindowHandle $process
+    $outer = New-Object AawNativeInput+RECT
+    $client = New-Object AawNativeInput+POINT
+    [void][AawNativeInput]::GetWindowRect($handle, [ref]$outer)
+    [void][AawNativeInput]::ClientToScreen($handle, [ref]$client)
+    $frameX = $client.X - $outer.Left
+    $frameY = $client.Y - $outer.Top
+    if (-not [AawNativeInput]::SetWindowPos($handle, [IntPtr]::Zero, $X - $frameX, $Y - $frameY, 0, 0, 0x0001 -bor 0x0010)) { throw 'WINDOW_MOVE_FAILED' }
+    Start-Sleep -Milliseconds 300
+  }
   'origin' {
     $process = Get-Process -Name $ProcessName -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1
     if (-not $process) { throw 'AAW_WINDOW_NOT_FOUND' }
@@ -102,7 +134,7 @@ switch ($Action) {
     $rect = New-Object AawNativeInput+RECT
     if (-not [AawNativeInput]::GetClientRect($handle, [ref]$rect)) { throw 'CLIENT_RECT_FAILED' }
     if (-not [AawNativeInput]::ClientToScreen($handle, [ref]$point)) { throw 'CLIENT_ORIGIN_FAILED' }
-    @{ x = $point.X; y = $point.Y; dpi = [AawNativeInput]::GetDpiForWindow($handle) } | ConvertTo-Json -Compress
+    @{ x = $point.X; y = $point.Y; width = $rect.Right - $rect.Left; height = $rect.Bottom - $rect.Top; dpi = [AawNativeInput]::GetDpiForWindow($handle) } | ConvertTo-Json -Compress
   }
   'cursor' {
     $point = New-Object AawNativeInput+POINT
@@ -127,16 +159,24 @@ switch ($Action) {
     $handle = 0
     for ($attempt = 0; $attempt -lt 20 -and $handle -eq 0; $attempt++) {
       $script:items = @()
+      $process = Get-Process -Name $ProcessName -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1
+      $targetPid = $process.Id
       $callback = [AawNativeInput+EnumWindowsProc]{
         param($hwnd, $lParam)
         $name = New-Object System.Text.StringBuilder 256
         [void][AawNativeInput]::GetClassName($hwnd, $name, $name.Capacity)
-        if ($name.ToString() -eq 'AAWBrowserAgentGlass') {
+        $windowPid = 0
+        [void][AawNativeInput]::GetWindowThreadProcessId($hwnd, [ref]$windowPid)
+        if ($name.ToString() -eq 'AAWBrowserAgentGlass' -and $windowPid -eq $targetPid -and [AawNativeInput]::IsWindowVisible($hwnd)) {
           $script:items += $hwnd
         }
         return $true
       }
       [void][AawNativeInput]::EnumWindows($callback, [IntPtr]::Zero)
+      if ($items.Count -eq 0) {
+        $parentHandle = Get-AawWindowHandle $process
+        [void][AawNativeInput]::EnumChildWindows($parentHandle, $callback, [IntPtr]::Zero)
+      }
       if ($items.Count -gt 0) { $handle = $items[-1] }
       if ($handle -eq 0) { Start-Sleep -Milliseconds 500 }
     }
@@ -153,7 +193,47 @@ switch ($Action) {
       $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
       $path = 'C:\code\workspace\Awesome-Agent-Workflow\audit\shots\041-capsule-screen.png'
       $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-      Write-Output $path
+      if ($VisualAssert -eq 1) {
+        $bluePixels = 0
+        for ($y = 0; $y -lt $height; $y++) {
+          for ($x = 0; $x -lt $width; $x++) {
+            $color = $bitmap.GetPixel($x, $y)
+            if ($color.B -gt 140 -and $color.B -gt ($color.R + 40) -and $color.B -gt ($color.G + 20)) {
+              $bluePixels++
+            }
+          }
+        }
+        $panel = $bitmap.GetPixel([Math]::Min($width - 1, [int]($width / 2)), 1)
+        $button = $bitmap.GetPixel([Math]::Max(0, $width - 51), [int]($height / 2))
+        $scale = [AawNativeInput]::GetDpiForWindow($handle) / 96
+        $process = Get-Process -Name $ProcessName -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1
+        $mainHandle = Get-AawWindowHandle $process
+        $mainRect = New-Object AawNativeInput+RECT
+        $mainOrigin = New-Object AawNativeInput+POINT
+        [void][AawNativeInput]::GetClientRect($mainHandle, [ref]$mainRect)
+        [void][AawNativeInput]::ClientToScreen($mainHandle, [ref]$mainOrigin)
+        $mainBitmap = New-Object System.Drawing.Bitmap ($mainRect.Right - $mainRect.Left), ($mainRect.Bottom - $mainRect.Top)
+        $mainGraphics = [System.Drawing.Graphics]::FromImage($mainBitmap)
+        try {
+          $mainGraphics.CopyFromScreen($mainOrigin.X, $mainOrigin.Y, 0, 0, $mainBitmap.Size)
+          $contextPath = 'C:\code\workspace\Awesome-Agent-Workflow\audit\shots\041-capsule-in-window.png'
+          $mainBitmap.Save($contextPath, [System.Drawing.Imaging.ImageFormat]::Png)
+        } finally {
+          $mainGraphics.Dispose()
+          $mainBitmap.Dispose()
+        }
+        @{
+          path = $path
+          contextPath = $contextPath
+          bluePixels = $bluePixels
+          bounds = @{ x = $rect.Left; y = $rect.Top; width = $width; height = $height }
+          takeover = @{ x = [Math]::Round($rect.Left + $width - 51 * $scale); y = [Math]::Round($rect.Top + $height / 2) }
+          panel = @{ r = $panel.R; g = $panel.G; b = $panel.B }
+          button = @{ r = $button.R; g = $button.G; b = $button.B }
+        } | ConvertTo-Json -Compress
+      } else {
+        Write-Output $path
+      }
     } finally {
       $graphics.Dispose()
       $bitmap.Dispose()

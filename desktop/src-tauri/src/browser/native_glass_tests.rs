@@ -1,6 +1,7 @@
 use super::host::NativeBounds;
 use super::native_glass::{
     NativeGlassBackend, NativeGlassCall, capsule_layout, synchronize_native_glass,
+    visible_capsule_layout,
 };
 
 fn page_bounds() -> NativeBounds {
@@ -18,10 +19,10 @@ fn td_041_u01_capsule_is_centered_at_page_bottom() {
     assert_eq!(
         actual,
         NativeBounds {
-            x: 360.0,
-            y: 720.0,
-            width: 280.0,
-            height: 56.0,
+            x: 388.0,
+            y: 724.0,
+            width: 224.0,
+            height: 52.0,
         }
     );
 }
@@ -32,10 +33,10 @@ fn td_041_u02_capsule_scales_with_dpi_and_clamps_to_small_viewport() {
     assert_eq!(
         actual,
         NativeBounds {
-            x: 290.0,
-            y: 680.0,
-            width: 420.0,
-            height: 84.0,
+            x: 332.0,
+            y: 686.0,
+            width: 336.0,
+            height: 78.0,
         }
     );
 
@@ -50,9 +51,37 @@ fn td_041_u02_capsule_scales_with_dpi_and_clamps_to_small_viewport() {
         narrow,
         NativeBounds {
             x: 108.0,
-            y: 720.0,
+            y: 724.0,
             width: 184.0,
-            height: 56.0,
+            height: 52.0,
+        }
+    );
+}
+
+#[test]
+fn td_041_u05_capsule_is_clamped_to_visible_parent() {
+    let actual = visible_capsule_layout(
+        NativeBounds {
+            x: 40.0,
+            y: 40.0,
+            width: 900.0,
+            height: 700.0,
+        },
+        NativeBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 640.0,
+        },
+        96,
+    );
+    assert_eq!(
+        actual,
+        NativeBounds {
+            x: 378.0,
+            y: 564.0,
+            width: 224.0,
+            height: 52.0,
         }
     );
 }

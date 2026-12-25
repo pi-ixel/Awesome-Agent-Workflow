@@ -197,7 +197,13 @@ async function nativeScript(
   return stdout.trim();
 }
 
-async function clientOrigin(): Promise<{ x: number; y: number; dpi: number }> {
+async function clientOrigin(): Promise<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dpi: number;
+}> {
   console.log(
     JSON.stringify({
       stage: "native-focus",
@@ -206,7 +212,13 @@ async function clientOrigin(): Promise<{ x: number; y: number; dpi: number }> {
     }),
   );
   const raw = await nativeScript("origin");
-  return JSON.parse(raw) as { x: number; y: number; dpi: number };
+  return JSON.parse(raw) as {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    dpi: number;
+  };
 }
 
 async function elementScreenPoint(
@@ -260,37 +272,14 @@ async function clickElement(
   return point;
 }
 
-async function clickCapsuleTakeover(bounds = defaultBounds) {
-  const origin = await clientOrigin();
-  const scale = origin.dpi / 96;
-  const capsuleWidth = Math.min(280 * scale, bounds.width - 16 * scale);
-  const capsuleHeight = 56 * scale;
-  const capsuleX = bounds.x + (bounds.width - capsuleWidth) / 2;
-  const capsuleY = bounds.y + bounds.height - 24 * scale - capsuleHeight;
-  const x = Math.round(
-    origin.x + capsuleX + capsuleWidth - 16 * scale - 48 * scale,
-  );
-  const y = Math.round(origin.y + capsuleY + capsuleHeight / 2);
-  console.log(
-    JSON.stringify({
-      stage: "capsule-click",
-      case: caseId,
-      origin,
-      bounds,
-      capsuleX,
-      capsuleY,
-      capsuleWidth,
-      capsuleHeight,
-      x,
-      y,
-    }),
-  );
-  await nativeScript("click", { X: x, Y: y });
+async function clickCapsuleTakeover(point: { x: number; y: number }) {
+  console.log(JSON.stringify({ stage: "capsule-click", case: caseId, point }));
+  await nativeScript("click", { X: point.x, Y: point.y });
   console.log(
     JSON.stringify({
       stage: "capsule-hit",
       case: caseId,
-      hit: await nativeScript("inspect", { X: x, Y: y }),
+      hit: await nativeScript("inspect", { X: point.x, Y: point.y }),
     }),
   );
 }
@@ -377,10 +366,41 @@ async function run(): Promise<number> {
       ),
       true,
     );
+    const visual = JSON.parse(
+      await nativeScript("capsule-shot", { VisualAssert: 1 }),
+    ) as {
+      bluePixels: number;
+      bounds: { x: number; y: number; width: number; height: number };
+      takeover: { x: number; y: number };
+      panel: { r: number; g: number; b: number };
+      button: { r: number; g: number; b: number };
+    };
+    console.log(
+      JSON.stringify({ stage: "capsule-visual", case: caseId, visual }),
+    );
+    assert.ok(visual.bluePixels >= 1000);
+    assert.ok(
+      visual.panel.r > 15 &&
+        visual.panel.r < 100 &&
+        visual.panel.b > visual.panel.r &&
+        visual.panel.b < 150,
+    );
+    assert.ok(
+      visual.button.b > 140 &&
+        visual.button.b > visual.button.r + 40 &&
+        visual.button.b > visual.button.g + 20,
+    );
+    const origin = await clientOrigin();
+    assert.ok(
+      visual.bounds.x >= origin.x &&
+        visual.bounds.y >= origin.y &&
+        visual.bounds.x + visual.bounds.width <= origin.x + origin.width &&
+        visual.bounds.y + visual.bounds.height <= origin.y + origin.height,
+    );
     const targetPoint = await elementScreenPoint(session, tabId, "#target");
     if (process.env.SHIELD_BEFORE_TAKEOVER === "1")
       await new Promise((resolve) => setTimeout(resolve, 5000));
-    await clickCapsuleTakeover();
+    await clickCapsuleTakeover(visual.takeover);
     const current = await snapshot(session);
     assert.equal(current.agentActive, false);
     assert.equal(current.manualTakeover, true);
@@ -404,6 +424,53 @@ async function run(): Promise<number> {
       ),
       "CLICK_OK",
     );
+    return 8;
+  }
+  if (caseId === "B06") {
+    const session = await createSession("b06");
+    const tabId = await createTab(session);
+    await beginActivity(session, tabId);
+    const readBounds = async () => {
+      const visual = JSON.parse(
+        await nativeScript("capsule-shot", { VisualAssert: 1 }),
+      ) as { bounds: { x: number; y: number; width: number; height: number } };
+      return visual.bounds;
+    };
+    const hasCapsule = async () => {
+      try {
+        await nativeScript("capsule-shot", { VisualAssert: 1 });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const before = await readBounds();
+    const origin = await clientOrigin();
+    await nativeScript("move", { X: origin.x + 60, Y: origin.y + 40 });
+    const movedOrigin = await clientOrigin();
+    const moved = await readBounds();
+    assert.deepEqual(
+      { x: movedOrigin.x - origin.x, y: movedOrigin.y - origin.y },
+      { x: 60, y: 40 },
+    );
+    assert.deepEqual(
+      { x: moved.x - before.x, y: moved.y - before.y },
+      { x: 60, y: 40 },
+    );
+    await nativeScript("move", { X: origin.x, Y: origin.y });
+    await invoke("browser_set_visible", {
+      sessionId: session.id,
+      tabId,
+      visible: false,
+    });
+    assert.equal(await hasCapsule(), false);
+    await invoke("browser_set_visible", {
+      sessionId: session.id,
+      tabId,
+      visible: true,
+    });
+    await invoke("browser_close_session", { sessionId: session.id });
+    assert.equal(await hasCapsule(), false);
     return 4;
   }
   if (caseId === "B04") {
