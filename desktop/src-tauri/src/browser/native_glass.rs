@@ -17,14 +17,34 @@ pub trait NativeGlassBackend {
 
 pub fn capsule_layout(bounds: NativeBounds, dpi: u32) -> NativeBounds {
     let scale = f64::from(dpi.max(1)) / 96.0;
-    let width = (280.0 * scale).min((bounds.width - 16.0 * scale).max(1.0));
-    let height = (56.0 * scale).min((bounds.height - 16.0 * scale).max(1.0));
+    let width = (224.0 * scale).min((bounds.width - 16.0 * scale).max(1.0));
+    let height = (52.0 * scale).min((bounds.height - 16.0 * scale).max(1.0));
     NativeBounds {
         x: bounds.x + (bounds.width - width) / 2.0,
         y: bounds.y + (bounds.height - height - 24.0 * scale).max(0.0),
         width,
         height,
     }
+}
+
+pub fn visible_capsule_layout(
+    bounds: NativeBounds,
+    parent: NativeBounds,
+    dpi: u32,
+) -> NativeBounds {
+    let mut layout = capsule_layout(bounds, dpi);
+    let scale = f64::from(dpi.max(1)) / 96.0;
+    let margin = 16.0 * scale;
+    let min_x = parent.x + margin;
+    let max_x = parent.x + parent.width - layout.width - margin;
+    let max_y = parent.y + parent.height - layout.height - 24.0 * scale;
+    layout.x = if max_x >= min_x {
+        layout.x.clamp(min_x, max_x)
+    } else {
+        parent.x
+    };
+    layout.y = layout.y.clamp(parent.y, max_y.max(parent.y));
+    layout
 }
 
 pub fn synchronize_native_glass<B: NativeGlassBackend>(
@@ -47,7 +67,9 @@ pub fn synchronize_native_glass<B: NativeGlassBackend>(
 
 #[cfg(windows)]
 mod platform {
-    use super::{NativeBounds, NativeGlassBackend, capsule_layout, synchronize_native_glass};
+    use super::{
+        NativeBounds, NativeGlassBackend, synchronize_native_glass, visible_capsule_layout,
+    };
     use crate::browser::host::{BrowserHost, find_webview};
     use std::collections::BTreeMap;
     use std::ffi::c_void;
@@ -56,18 +78,22 @@ mod platform {
     use windows::Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            BeginPaint, ClientToScreen, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
-            HGDIOBJ, PAINTSTRUCT,
+            BeginPaint, CLEARTYPE_QUALITY, ClientToScreen, CreateFontW, CreatePen,
+            CreateSolidBrush, DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
+            EndPaint, FillRect, HDC, HGDIOBJ, PAINTSTRUCT, PS_SOLID, RoundRect, SelectObject,
+            SetBkMode, SetTextColor, TRANSPARENT,
         },
+        UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook},
         UI::HiDpi::GetDpiForWindow,
         UI::Input::KeyboardAndMouse::EnableWindow,
         UI::WindowsAndMessaging::{
-            BN_CLICKED, BS_FLAT, BS_PUSHBUTTON, BringWindowToTop, CreateWindowExW, DefWindowProcW,
-            DestroyWindow, GA_ROOT, GWLP_USERDATA, GetAncestor, GetClientRect, GetWindowLongPtrW,
-            HWND_TOPMOST, IsWindow, MoveWindow, RegisterClassW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-            WM_COMMAND, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT, WNDCLASSW, WS_CHILD,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+            BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow,
+            EVENT_OBJECT_LOCATIONCHANGE, GA_ROOT, GWLP_USERDATA, GetAncestor, GetClientRect,
+            GetWindowLongPtrW, HWND_TOPMOST, IsWindow, IsWindowVisible, LWA_ALPHA, LWA_COLORKEY,
+            MoveWindow, RegisterClassW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+            ShowWindow, WINEVENT_OUTOFCONTEXT, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT, WNDCLASSW,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     };
     use windows_core::w;
@@ -102,8 +128,6 @@ mod platform {
         session_id: String,
         tab_id: String,
         control_generation: u64,
-        label: HWND,
-        button: HWND,
     }
 
     struct Win32Backend<'a> {
@@ -157,13 +181,25 @@ mod platform {
                 );
             }
             let capsule = hwnd(self.entry.capsule);
-            let layout = capsule_layout(self.entry.bounds, unsafe { GetDpiForWindow(page) });
-            let flags = if self.visible {
+            let dpi = unsafe { GetDpiForWindow(page) };
+            let parent = unsafe { GetAncestor(page, GA_ROOT) };
+            let mut parent_client = RECT::default();
+            unsafe {
+                let _ = GetClientRect(parent, &mut parent_client);
+            }
+            let parent_bounds = NativeBounds {
+                x: 0.0,
+                y: 0.0,
+                width: (parent_client.right - parent_client.left) as f64,
+                height: (parent_client.bottom - parent_client.top) as f64,
+            };
+            let layout = visible_capsule_layout(self.entry.bounds, parent_bounds, dpi);
+            let should_show = self.visible && unsafe { IsWindowVisible(page) }.as_bool();
+            let flags = if should_show {
                 SWP_SHOWWINDOW | SWP_NOACTIVATE
             } else {
                 SWP_NOACTIVATE
             };
-            let parent = unsafe { GetAncestor(page, GA_ROOT) };
             let mut origin = POINT {
                 x: layout.x.round() as i32,
                 y: layout.y.round() as i32,
@@ -179,7 +215,6 @@ mod platform {
                     true,
                 )
                 .map_err(|_| "NATIVE_GLASS_UNAVAILABLE".to_owned())?;
-                layout_controls(capsule);
                 SetWindowPos(
                     capsule,
                     Some(HWND_TOPMOST),
@@ -190,7 +225,7 @@ mod platform {
                     SWP_NOMOVE | SWP_NOSIZE | flags,
                 )
                 .map_err(|_| "NATIVE_GLASS_UNAVAILABLE".to_owned())?;
-                if self.visible {
+                if should_show {
                     let _ = BringWindowToTop(capsule);
                     let _ = ShowWindow(capsule, SW_SHOW);
                 } else {
@@ -218,6 +253,99 @@ mod platform {
         unsafe { IsWindow(Some(handle)) }.as_bool()
     }
 
+    static LOCATION_HOOK: OnceLock<usize> = OnceLock::new();
+
+    fn ensure_location_hook() -> Result<(), String> {
+        let handle = LOCATION_HOOK.get_or_init(|| {
+            let hook = unsafe {
+                SetWinEventHook(
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    None,
+                    Some(location_hook),
+                    std::process::id(),
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            };
+            if hook.is_invalid() {
+                0
+            } else {
+                hook.0 as usize
+            }
+        });
+        if *handle == 0 {
+            Err("NATIVE_GLASS_UNAVAILABLE".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    unsafe extern "system" fn location_hook(
+        _hook: HWINEVENTHOOK,
+        event: u32,
+        window: HWND,
+        _object_id: i32,
+        _child_id: i32,
+        _event_thread: u32,
+        _event_time: u32,
+    ) {
+        if event != EVENT_OBJECT_LOCATIONCHANGE {
+            return;
+        }
+        let Ok(registry) = registry().lock() else {
+            return;
+        };
+        for entry in registry.values() {
+            if entry.page == 0 || entry.capsule == 0 || window == hwnd(entry.capsule) {
+                continue;
+            }
+            let page = hwnd(entry.page);
+            if unsafe { GetAncestor(page, GA_ROOT) } != window
+                || !entry.visible
+                || !unsafe { IsWindowVisible(page) }.as_bool()
+            {
+                continue;
+            }
+            reposition_capsule(entry);
+        }
+    }
+
+    fn reposition_capsule(entry: &NativeGlassEntry) {
+        let page = hwnd(entry.page);
+        let capsule = hwnd(entry.capsule);
+        let parent = unsafe { GetAncestor(page, GA_ROOT) };
+        let mut parent_client = RECT::default();
+        unsafe {
+            let _ = GetClientRect(parent, &mut parent_client);
+        }
+        let layout = visible_capsule_layout(
+            entry.bounds,
+            NativeBounds {
+                x: 0.0,
+                y: 0.0,
+                width: (parent_client.right - parent_client.left) as f64,
+                height: (parent_client.bottom - parent_client.top) as f64,
+            },
+            unsafe { GetDpiForWindow(page) },
+        );
+        let mut origin = POINT {
+            x: layout.x.round() as i32,
+            y: layout.y.round() as i32,
+        };
+        unsafe {
+            let _ = ClientToScreen(parent, &mut origin);
+            let _ = MoveWindow(
+                capsule,
+                origin.x,
+                origin.y,
+                layout.width.round() as i32,
+                layout.height.round() as i32,
+                true,
+            );
+        }
+    }
+
     fn create_capsule(
         app: AppHandle,
         page: HWND,
@@ -235,13 +363,11 @@ mod platform {
             session_id: session_id.to_owned(),
             tab_id: tab_id.to_owned(),
             control_generation: generation,
-            label: HWND::default(),
-            button: HWND::default(),
         });
         let context = Box::into_raw(context);
         let created = unsafe {
             CreateWindowExW(
-                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 w!("AAWBrowserAgentGlass"),
                 w!("Agent 正在操作"),
                 WS_POPUP,
@@ -261,54 +387,19 @@ mod platform {
             return Err("NATIVE_GLASS_UNAVAILABLE".into());
         }
         unsafe { SetWindowLongPtrW(created, GWLP_USERDATA, context as isize) };
-        let label = create_control(
-            created,
-            w!("STATIC"),
-            w!("Agent 正在操作"),
-            WS_CHILD | WS_VISIBLE,
-        )?;
-        let button = create_control(
-            created,
-            w!("BUTTON"),
-            w!("我来接管"),
-            windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
-                (WS_CHILD | WS_VISIBLE).0 | BS_FLAT as u32 | BS_PUSHBUTTON as u32,
-            ),
-        )?;
-        unsafe {
-            (*context).label = label;
-            (*context).button = button;
+        if unsafe {
+            SetLayeredWindowAttributes(created, COLORREF(0), 230, LWA_COLORKEY | LWA_ALPHA)
         }
-        Ok(created.0 as isize)
-    }
-
-    fn create_control(
-        parent: HWND,
-        class_name: windows_core::PCWSTR,
-        title: windows_core::PCWSTR,
-        style: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE,
-    ) -> Result<HWND, String> {
-        let created = unsafe {
-            CreateWindowExW(
-                Default::default(),
-                class_name,
-                title,
-                style,
-                0,
-                0,
-                1,
-                1,
-                Some(parent),
-                None,
-                None,
-                None,
-            )
-        }
-        .map_err(|_| "NATIVE_GLASS_UNAVAILABLE".to_owned())?;
-        if created.0.is_null() {
+        .is_err()
+        {
+            let _ = unsafe { DestroyWindow(created) };
             return Err("NATIVE_GLASS_UNAVAILABLE".into());
         }
-        Ok(created)
+        if ensure_location_hook().is_err() {
+            let _ = unsafe { DestroyWindow(created) };
+            return Err("NATIVE_GLASS_UNAVAILABLE".into());
+        }
+        Ok(created.0 as isize)
     }
 
     fn update_capsule_context(
@@ -355,12 +446,6 @@ mod platform {
                 let _ = unsafe { EndPaint(capsule, &paint) };
                 LRESULT(0)
             }
-            WM_COMMAND => {
-                if wparam.0 & 0xffff == BN_CLICKED as usize {
-                    takeover(capsule);
-                }
-                LRESULT(0)
-            }
             WM_LBUTTONDOWN => {
                 let x = (lparam.0 & 0xffff) as i16 as i32;
                 let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
@@ -388,9 +473,9 @@ mod platform {
             let _ = GetClientRect(capsule, &mut client);
         }
         let scale = unsafe { GetDpiForWindow(capsule) } as f32 / 96.0;
-        let margin = (16.0 * scale).round() as i32;
-        let width = (96.0 * scale).round() as i32;
-        let vertical = (12.0 * scale).round() as i32;
+        let margin = (12.0 * scale).round() as i32;
+        let width = (78.0 * scale).round() as i32;
+        let vertical = (10.0 * scale).round() as i32;
         RECT {
             left: client.right - margin - width,
             top: vertical,
@@ -399,53 +484,111 @@ mod platform {
         }
     }
 
-    fn layout_controls(capsule: HWND) {
-        let raw = unsafe { GetWindowLongPtrW(capsule, GWLP_USERDATA) } as *mut CapsuleContext;
-        let Some(context) = (unsafe { raw.as_mut() }) else {
-            return;
-        };
-        let button = button_rect(capsule);
-        let mut client = RECT::default();
-        unsafe {
-            let _ = GetClientRect(capsule, &mut client);
-        }
-        let scale = unsafe { GetDpiForWindow(capsule) } as f32 / 96.0;
-        let margin = (16.0 * scale).round() as i32;
-        unsafe {
-            let _ = MoveWindow(
-                context.label,
-                margin,
-                0,
-                (button.left - 2 * margin).max(1),
-                client.bottom,
-                true,
-            );
-            let _ = MoveWindow(
-                context.button,
-                button.left,
-                button.top,
-                button.right - button.left,
-                button.bottom - button.top,
-                true,
-            );
-        }
-    }
-
     fn in_takeover_button(capsule: HWND, x: i32, y: i32) -> bool {
         let button = button_rect(capsule);
         x >= button.left && x < button.right && y >= button.top && y < button.bottom
     }
 
-    fn paint_capsule(capsule: HWND, dc: windows::Win32::Graphics::Gdi::HDC) {
+    fn paint_round_rect(dc: HDC, rect: &RECT, fill: COLORREF, border: COLORREF, radius: i32) {
+        unsafe {
+            let brush = CreateSolidBrush(fill);
+            let pen = CreatePen(PS_SOLID, (radius / 6).max(1), border);
+            let previous_brush = SelectObject(dc, HGDIOBJ(brush.0));
+            let previous_pen = SelectObject(dc, HGDIOBJ(pen.0));
+            let _ = RoundRect(
+                dc,
+                rect.left,
+                rect.top,
+                rect.right,
+                rect.bottom,
+                radius,
+                radius,
+            );
+            SelectObject(dc, previous_brush);
+            SelectObject(dc, previous_pen);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+            let _ = DeleteObject(HGDIOBJ(pen.0));
+        }
+    }
+
+    fn paint_text(
+        dc: HDC,
+        text: &str,
+        mut rect: RECT,
+        color: COLORREF,
+        scale: f32,
+        centered: bool,
+    ) {
+        unsafe {
+            let font = CreateFontW(
+                -(13.0 * scale).round() as i32,
+                0,
+                0,
+                0,
+                500,
+                0,
+                0,
+                0,
+                Default::default(),
+                Default::default(),
+                Default::default(),
+                CLEARTYPE_QUALITY,
+                0,
+                w!("Microsoft YaHei UI"),
+            );
+            let previous_font = SelectObject(dc, HGDIOBJ(font.0));
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, color);
+            let mut wide = text.encode_utf16().collect::<Vec<_>>();
+            let format = if centered {
+                windows::Win32::Graphics::Gdi::DT_CENTER | DT_SINGLELINE | DT_VCENTER
+            } else {
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS
+            };
+            DrawTextW(dc, &mut wide, &mut rect, format);
+            SelectObject(dc, previous_font);
+            let _ = DeleteObject(HGDIOBJ(font.0));
+        }
+    }
+
+    fn paint_capsule(capsule: HWND, dc: HDC) {
         let mut client = RECT::default();
         unsafe {
             let _ = GetClientRect(capsule, &mut client);
         }
-        let dark = unsafe { CreateSolidBrush(COLORREF(0x0026_170f)) };
+        let scale = unsafe { GetDpiForWindow(capsule) } as f32 / 96.0;
+        let panel = COLORREF(0x002a_170f);
+        let background = unsafe { CreateSolidBrush(COLORREF(0)) };
         unsafe {
-            FillRect(dc, &client, dark);
-            let _ = DeleteObject(HGDIOBJ(dark.0));
+            FillRect(dc, &client, background);
+            let _ = DeleteObject(HGDIOBJ(background.0));
         }
+        paint_round_rect(dc, &client, panel, panel, (12.0 * scale).round() as i32);
+        let button = button_rect(capsule);
+        paint_round_rect(
+            dc,
+            &button,
+            COLORREF(0x00eb_6325),
+            COLORREF(0x00f7_a36d),
+            (6.0 * scale).round() as i32,
+        );
+        let left_margin = (16.0 * scale).round() as i32;
+        let gap = (16.0 * scale).round() as i32;
+        let label = RECT {
+            left: client.left + left_margin,
+            top: client.top,
+            right: (button.left - gap).max(client.left + left_margin + 1),
+            bottom: client.bottom,
+        };
+        paint_text(
+            dc,
+            "Agent 正在操作",
+            label,
+            COLORREF(0x00fc_faf8),
+            scale,
+            false,
+        );
+        paint_text(dc, "我来接管", button, COLORREF(0x00ff_ffff), scale, true);
     }
 
     fn release_session_now(app: &AppHandle, session_id: &str) {
