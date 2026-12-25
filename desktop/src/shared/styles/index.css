@@ -847,16 +847,23 @@ html.theme-warm {
   --color-flowchart-amber: #f7be62;
   --color-flowchart-pass: #6edba4;
   --color-flowchart-fail: #ff929b; /* 次级 */
-  --color-pet-kb-body: #3e3852;
-  --color-pet-kb-edge: #211d2d;
-  --color-pet-kb-stroke: #5e557a;
-  --color-pet-kb-key: #82789e;
-  --color-pet-kb-key-shadow: #282336;
-  --color-pet-kb-accent: #a67ef5;
-  --color-pet-kb-hit: #e4d2ff;
-  --color-pet-fx-tick: #d2b8ff;
-  --color-pet-fx-star: #e6d2ff;
-  --color-pet-fx-glow: #a278f8;
+  --color-pet-kb-body: #293b34;
+  --color-pet-kb-edge: #1a2622;
+  --color-pet-kb-stroke: #456356;
+  --color-pet-kb-key: #e5dfd5;
+  --color-pet-kb-key-shadow: #24332d;
+  --color-pet-kb-accent: #d94848;
+  --color-pet-kb-accent-alt: #2f855a;
+  --color-pet-kb-hit: #ffd87a;
+  --color-pet-fx-tick: #f7d388;
+  --color-pet-fx-star: #ffe49e;
+  --color-pet-fx-flake: #e6f4ff;
+  --color-pet-fx-glow: #f0b85c;
+  --color-composer-garland-wire: #3c634f;
+  --color-composer-bulb-gold: #ffd479;
+  --color-composer-bulb-red: #e06c6c;
+  --color-composer-bulb-green: #58b885;
+  --color-composer-holiday-glow: #f2be6b;
 }
 
 html.theme-warm {
@@ -1089,16 +1096,23 @@ html.theme-warm {
   --color-usage-meter-fill: #a8caff;
   --color-usage-meter-ink: #4d535c;
 
-  --color-pet-kb-body: #484058;
-  --color-pet-kb-edge: #2f293c;
-  --color-pet-kb-stroke: #352e44;
-  --color-pet-kb-key: #f5f3fa;
-  --color-pet-kb-key-shadow: #c7bddb;
-  --color-pet-kb-accent: #956ce8;
-  --color-pet-kb-hit: #b794f6;
-  --color-pet-fx-tick: #7c4dd6;
-  --color-pet-fx-star: #875cdb;
-  --color-pet-fx-glow: #956ce8;
+  --color-pet-kb-body: #2f473e;
+  --color-pet-kb-edge: #1f312a;
+  --color-pet-kb-stroke: #3f5c51;
+  --color-pet-kb-key: #faf7f2;
+  --color-pet-kb-key-shadow: #c9c2b8;
+  --color-pet-kb-accent: #cf3c3c;
+  --color-pet-kb-accent-alt: #287a50;
+  --color-pet-kb-hit: #e8a838;
+  --color-pet-fx-tick: #cf8b24;
+  --color-pet-fx-star: #e09b2d;
+  --color-pet-fx-flake: #7db2e8;
+  --color-pet-fx-glow: #e6a63c;
+  --color-composer-garland-wire: #355e49;
+  --color-composer-bulb-gold: #e6a82e;
+  --color-composer-bulb-red: #d45555;
+  --color-composer-bulb-green: #389464;
+  --color-composer-holiday-glow: #dfa13a;
 
   /* 与暗色块同名 token 的浅色值（出处见暗色块注释） */
   --color-border: rgb(13 13 13 / 0.1); /* ZCode zai-light styles.css:531 */
@@ -1551,6 +1565,20 @@ html.theme-glass [data-feedback-tone] > div {
   box-shadow:
     inset 0 0 0 1px var(--color-line),
     0 1px 5px color-mix(in srgb, var(--color-overlay-shade) 6%, transparent);
+}
+
+.composer-card:focus-within {
+  box-shadow:
+    inset 0 0 0 1px
+      color-mix(
+        in srgb,
+        var(--color-composer-holiday-glow) 42%,
+        var(--color-line)
+      ),
+    0 0 0 3px
+      color-mix(in srgb, var(--color-composer-holiday-glow) 11%, transparent),
+    0 2px 12px
+      color-mix(in srgb, var(--color-composer-holiday-glow) 14%, transparent);
 }
 
 .composer-reference-slot {
