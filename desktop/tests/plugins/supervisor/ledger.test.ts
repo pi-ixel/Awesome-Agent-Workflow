@@ -388,7 +388,11 @@ describe("记录", () => {
       await test.recorder.record(
         {
           name: "work_say",
-          args: { id: "m-1", text: "接着做", decided: text, category: "命名" },
+          args: {
+            id: "m-1",
+            text: "接着做",
+            ownChoice: { what: text, basis: "默认处理", category: "命名" },
+          },
         },
         inMatter,
         () => Promise.resolve("说了"),
@@ -937,13 +941,17 @@ it("让会话接着做、转达用户说过的话都不算替他定，写明定�
   await say({ basis: "用户同意了", userSaid: "用整数分" });
   await say({ basis: "标准里写了要有测试输出" });
   await say({});
+  await say({ ownChoice: { what: "", basis: " ", category: "" } });
   await say({
-    decided: "金额用整数分",
-    basis: "默认处理",
-    category: "数值类型",
+    ownChoice: {
+      what: "金额用整数分",
+      basis: "默认处理",
+      category: "数值类型",
+    },
   });
   const own = test.records().filter(isOwnChoice);
   expect(own).toHaveLength(1);
+  expect(own[0]).toMatchObject({ basis: "默认处理", category: "数值类型" });
   expect(test.records().filter(({ decision }) => decision)).toEqual(own);
   // 列给他看的是定了什么，不是对会话说的整段话。
   expect(decisionContent(own[0]!).text).toBe("金额用整数分");
