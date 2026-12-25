@@ -70,6 +70,9 @@ import type {
   AgentSwitchProgressListener,
 } from "../types.ts";
 import { createEmbeddedSessionView } from "../conversation/ui/EmbeddedSessionView.tsx";
+import { describeRequest } from "../interactions/sessionRequest.ts";
+import { describeDoing } from "../conversation/sessionDoing.ts";
+import { createSessionRequestDialog } from "../interactions/ui/SessionRequestDialog.tsx";
 
 interface ProjectSessionView {
   readonly disposed: boolean;
@@ -437,6 +440,24 @@ export class DesktopProject {
           },
           send: (target, text) => this.send(target, text),
           cancel: (target) => this.cancel(target),
+        }),
+        readRequest: (target) => {
+          const view = this.operations.findSession(target);
+          const item =
+            view && !view.disposed
+              ? view.approval.getState().pending.find(({ stale }) => !stale)
+              : undefined;
+          return item && describeRequest(item);
+        },
+        readDoing: (target) => {
+          const view = this.operations.findSession(target);
+          return view && !view.disposed
+            ? describeDoing(view.store.getState().items)
+            : undefined;
+        },
+        RequestDialog: createSessionRequestDialog((target) => {
+          const view = this.operations.findSession(target);
+          return view && !view.disposed ? view.approval : undefined;
         }),
         clear: this.clear.bind(this),
         dismissTurnError: this.dismissTurnError.bind(this),

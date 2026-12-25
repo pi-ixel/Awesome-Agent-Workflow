@@ -83,14 +83,15 @@ const decisionOf = (
 ): LedgerRecord["decision"] =>
   name === "matter_ask"
     ? "ask_user"
-    : // 用户说了通过、转达他说过的话，都不算替他定。
-      args.userSaid
-      ? undefined
-      : name === "matter_end" && args.outcome === "completed"
+    : name === "work_say"
+      ? // 只是让会话接着做、转达他说过的话，都不算替他定。
+        args.decided
+        ? "continue"
+        : undefined
+      : // 用户说了通过的，是他定的。
+        name === "matter_end" && args.outcome === "completed" && !args.userSaid
         ? "complete"
-        : name === "work_say" && args.basis
-          ? "continue"
-          : undefined;
+        : undefined;
 const columns = { todo: "待办", doing: "进行中", done: "已完成" } as const;
 
 const clip = (text: string, limit: number) =>

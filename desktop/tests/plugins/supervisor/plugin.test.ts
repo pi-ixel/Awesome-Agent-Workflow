@@ -162,6 +162,7 @@ async function withRuntime(
       );
       vi.spyOn(sessions, "watchEvents").mockImplementation(() => () => {});
       vi.spyOn(sessions, "openSessionFromEntry").mockResolvedValue();
+      vi.spyOn(conversation, "readDoing").mockReturnValue(undefined);
       vi.spyOn(conversation, "send").mockImplementation((...args) =>
         fake.service.conversation.send(...args),
       );
@@ -267,7 +268,7 @@ it("待办交给 Supervisor：记成事项并在它自己的对话里谈，做�
   });
 });
 
-it("执行会话停下后，它用的环境列进设置，能调替你定多少", async () => {
+it("执行会话停下后记下用的 Agent 和模型；设置里只有一个总的放手程度", async () => {
   await withRuntime(async ({ ctx, fake, tool }) => {
     const view = show(ctx, "supervisor");
     const sidebar = render(
@@ -290,21 +291,16 @@ it("执行会话停下后，它用的环境列进设置，能调替你定多少"
         fake.reply(items(ctx)[0]!.works[0]!.session!.sessionId, "做完了");
         await settle();
       });
-      const environment = await waitFor(
-        () => {
-          const used = items(ctx)[0]!.works[0]!.environment;
-          expect(used).toBeDefined();
-          return used!;
-        },
+      await waitFor(
+        () => expect(items(ctx)[0]!.works[0]!.environment).toBeDefined(),
         { timeout: 5000 },
       );
       await userEvent.click(
         within(sidebar.container).getByRole("button", { name: "设置" }),
       );
-      const stance = await within(view.container).findByRole("region", {
-        name: "替你定多少",
+      const stance = await within(view.container).findByRole("group", {
+        name: "没写明的怎么办",
       });
-      expect(within(stance).getByText(environment.label)).toBeDefined();
       const routine = within(stance).getByRole("button", {
         name: "常规的自己定",
       });
@@ -319,7 +315,7 @@ it("执行会话停下后，它用的环境列进设置，能调替你定多少"
   });
 });
 
-it("用户点通过才算做完；待办上还有别的事没结束时先不动它", async () => {
+it("用户点通过才算做完；提示点开看过就灭，事情仍在「等你」里", async () => {
   const waiting = {
     kind: "review",
     text: "看一下结果",
@@ -327,8 +323,9 @@ it("用户点通过才算做完；待办上还有别的事没结束时先不动�
     at: 1,
   } as const;
   const task = "task-1";
-  const first = seeded({ title: "第一步", approved, waiting, taskId: task });
-  const second = seeded({ title: "第二步", approved, waiting, taskId: task });
+  const fresh = { approved, waiting, taskId: task, isUnseen: true } as const;
+  const first = seeded({ title: "第一步", ...fresh });
+  const second = seeded({ title: "第二步", ...fresh });
   localStorage.setItem("aaw-desktop/supervisor-view.v1", "");
   await withRuntime(
     async ({ ctx }) => {
@@ -358,6 +355,16 @@ it("用户点通过才算做完；待办上还有别的事没结束时先不动�
           outcome: "completed",
           result: "都升好了，测试通过",
         });
+        const left = items(ctx).find(({ outcome }) => !outcome)!;
+        await userEvent.click(
+          within(sidebar.container).getByRole("button", {
+            name: new RegExp(left.title),
+          }),
+        );
+        await waitFor(() => expect(unread?.getCount()).toBe(0));
+        expect(items(ctx).find(({ id }) => id === left.id)?.waiting).toEqual(
+          waiting,
+        );
       } finally {
         sidebar.unmount();
         view.unmount();

@@ -35,15 +35,10 @@ import { resolveProject, type KnownProject } from "./agent/projects.ts";
 import { createScheduleTools, isScheduleTool } from "./agent/scheduleTools.ts";
 import { createSessionTools, scopeOf } from "./agent/sessionTools.ts";
 import { createToolset, type ToolRunner } from "./agent/toolset.ts";
+import { countNotices } from "./ui/notice.ts";
 import { createChat } from "./chat/chat.ts";
 import { createMemoryDocs } from "./storage/docs.ts";
-import {
-  createLedger,
-  permissionsKey,
-  stanceOf,
-  type Environment,
-  type Stance,
-} from "./ledger/ledger.ts";
+import { createLedger, permissionsKey, stanceOf } from "./ledger/ledger.ts";
 import { createRecorder } from "./ledger/recorder.ts";
 import { createMatterActions, newMatterId } from "./matters/actions.ts";
 import { describeMatter, describeNews } from "./matters/describe.ts";
@@ -51,7 +46,6 @@ import { legacyKey, migrateLegacy } from "./matters/migrate.ts";
 import {
   hasMovingWork,
   isOpen,
-  needsYou,
   sameSession,
   statusText,
   type Matter,
@@ -272,7 +266,8 @@ export function apply(ctx: Context) {
     knownAgents(agents).find(({ id }) => agentKeyOf(id) === agentKey)?.id;
   const agentName = (agentId: string) =>
     agents.resolve(agentId)?.displayName ?? agentId;
-  const environmentOf = ({ session, environment }: Work): Environment => {
+  /** 这一项用的 Agent 和模型，记进账本；会话关掉后按最后一次看到的。 */
+  const environmentOf = ({ session, environment }: Work) => {
     if (!session) return { key: "workflow", label: "工作流" };
     const model = sessions.readLiveSession?.(session)?.model;
     const agent = agentName(session.agentId);
@@ -283,41 +278,16 @@ export function apply(ctx: Context) {
         }
       : (environment ?? { key: session.agentId, label: agent });
   };
-  /** 记下这一项用的执行环境：设置里按它分别设替用户定多少。 */
   const noteEnvironment = (matterId: string, workId: string) => {
     const work = matters.get(matterId)?.works.find(({ id }) => id === workId);
     if (!work?.session && !work?.run) return;
     const environment = environmentOf(work);
-    void ledger.noteEnvironment(environment);
     if (work.environment?.key !== environment.key)
       void matters
         .note(matterId, (matter) => withWork(matter, workId, { environment }))
         .catch(() => {});
   };
-  const strictness: readonly Stance[] = ["ask", "routine", "free"];
-  /** 一件事用了几个执行环境时，按最严的那个来。 */
-  const judgmentOf = (matter: Matter) => {
-    const { permissions } = ledger.store.getState();
-    const environments = matter.works
-      .filter((work) => work.session || work.run)
-      .map(environmentOf);
-    const stance = environments.reduce<Stance>(
-      (strictest, { key }) => {
-        const next = stanceOf(permissions, key);
-        return strictness.indexOf(next) < strictness.indexOf(strictest)
-          ? next
-          : strictest;
-      },
-      environments.length ? "free" : "ask",
-    );
-    return {
-      label:
-        [...new Set(environments.map(({ label }) => label))].join("、") ||
-        "还没有执行会话",
-      stance,
-      permissions,
-    };
-  };
+  const stanceNow = () => stanceOf(ledger.store.getState().permissions);
 
   // ---- 项目和看板 ----
 
@@ -390,8 +360,11 @@ export function apply(ctx: Context) {
     ledger,
     userMessages: ({ target }) => userSaidIn(target),
     environmentOf: (matterId) => {
-      const matter = matters.get(matterId);
-      return matter && judgmentOf(matter).label;
+      const labels = matters
+        .get(matterId)
+        ?.works.filter((work) => work.session || work.run)
+        .map((work) => environmentOf(work).label);
+      return [...new Set(labels)].join("、") || undefined;
     },
     tasks: () => taskBoard.store.getState().tasks,
     matters: items,
@@ -603,6 +576,7 @@ export function apply(ctx: Context) {
         ...(handover ? [`前面说过的：\n${handover}`] : []),
       ].join("\n\n");
     },
+    rulesVersion: (threadId) => promptOf(threadId).version,
     news: (threadId, since) => {
       const matter = matters.get(threadId);
       if (matter)
@@ -622,6 +596,8 @@ export function apply(ctx: Context) {
     scopeOf: ({ agentId, sessionId }, workspacePath) =>
       scopeOf({ agentId, workspacePath, sessionId }),
     isShown: (threadId) => chat.store.getState().shown?.threadId === threadId,
+    isWatched: (threadId) =>
+      document.hasFocus() && chat.store.getState().shown?.threadId === threadId,
     onTurnStarted: (turn) => {
       runs.started(turn);
       // 第一次用时定下用哪个 Agent，之后不跟着应用切换。
@@ -668,7 +644,7 @@ export function apply(ctx: Context) {
     actions,
     threads,
     settings: () => settings.store.getState(),
-    judgmentOf,
+    permissions: () => ledger.store.getState().permissions,
     readUsage: () => {
       const { day, used } = parseRecord(host.storage.getItem(usageKey));
       return typeof day === "string" && typeof used === "number"
@@ -743,7 +719,7 @@ export function apply(ctx: Context) {
     live: (target) => sessions.readLiveSession?.(target),
     ...(records ? { toolCalls: (request) => records.toolCalls(request) } : {}),
     gitStatus: (path) => host.git.status(path),
-    stanceOf: (matter) => judgmentOf(matter).stance,
+    stanceOf: stanceNow,
     seedOf,
     onOpened: (matter) => highlight(matter.id),
   });
@@ -811,10 +787,13 @@ export function apply(ctx: Context) {
       })
     : undefined;
   if (toolset) {
-    ctx.effect(
-      () => sessions.registerSessionTools(toolset.provider),
-      "supervisor:tools",
-    );
+    ctx.effect(() => {
+      const unregister = sessions.registerSessionTools(toolset.provider);
+      return () => {
+        unregister();
+        toolset.release();
+      };
+    }, "supervisor:tools");
     ctx.effect(() => {
       const listening = toolset.listen();
       return () => {
@@ -861,7 +840,6 @@ export function apply(ctx: Context) {
       {
         visible: request.text,
         folded: request.note,
-        foldLabel: "定时任务的说明",
         trigger: { kind: "schedule", text: request.title, id: request.runId },
       },
       scheduleTimeoutMs,
@@ -1161,7 +1139,6 @@ export function apply(ctx: Context) {
     taskBoard,
     conversationView,
     home: () => home,
-    judgmentOf,
     openThread,
     openMatter,
     openTask,
@@ -1185,7 +1162,6 @@ export function apply(ctx: Context) {
       await threads.say(threadId, {
         visible: text,
         folded: "用户刚处理了你的申请，按这个决定接着做。",
-        foldLabel: "说明",
         trigger: { kind: "user", text },
       });
     },
@@ -1212,11 +1188,7 @@ export function apply(ctx: Context) {
         WorkArea: wrap(SupervisorWorkspace),
         unread: {
           getCount: () =>
-            items().filter(
-              (matter) =>
-                needsYou(matter) ||
-                threads.store.getState().asking.includes(matter.id),
-            ).length +
+            countNotices(threads.store.getState(), items()) +
             ledger.store
               .getState()
               .permissions.filter(({ status }) => status === "pending").length +
@@ -1230,7 +1202,11 @@ export function apply(ctx: Context) {
                 if (next.permissions !== previous.permissions) listener();
               }),
               threads.store.subscribe((next, previous) => {
-                if (next.asking !== previous.asking) listener();
+                if (
+                  next.asking !== previous.asking ||
+                  next.threads !== previous.threads
+                )
+                  listener();
               }),
               scheduledTasks.store.subscribe((next, previous) => {
                 if (next.runs !== previous.runs) listener();

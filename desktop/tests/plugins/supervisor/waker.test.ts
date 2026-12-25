@@ -53,7 +53,7 @@ async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
       },
     },
     settings: () => settings,
-    judgmentOf: () => ({ label: "Agent", stance: "routine", permissions: [] }),
+    permissions: () => [],
     readUsage: () => control.usage,
     writeUsage: (usage) => (control.usage = usage),
     onNeedsUser: ({ id }) => needs.push(id),
@@ -89,7 +89,7 @@ test("会话停下就去看，带上它最后说的、事项的记录和放手�
   await settle();
   expect(asked).toHaveLength(1);
   expect(asked[0]!.visible).toBe("「写满减」停下了，来核对");
-  for (const part of ["做完了", "折后满 300 减 50", "放手程度（Agent）"])
+  for (const part of ["做完了", "折后满 300 减 50", "没写明的：都问我"])
     expect(asked[0]!.folded).toContain(part);
   expect(control.usage?.used).toBe(1);
 });
@@ -180,7 +180,7 @@ test("看完没有落到任何一处的，转成等用户；让会话接着做�
   expect(needs).toEqual([id]);
 });
 
-test("问题没定下来就一直挂着：反问、说别的都不顶掉它，照着办了才放下", async () => {
+test("问题没定下来就一直挂着：反问、说别的都不顶掉它，也不再催；照着办了才放下", async () => {
   const { sv, waker, id, turn } = await setup();
   await sv.runTool(
     "matter_ask",
@@ -189,10 +189,12 @@ test("问题没定下来就一直挂着：反问、说别的都不顶掉它，�
     "r1",
   );
   const { waiting } = sv.matter();
+  expect(sv.matter().isUnseen).toBe(true);
   for (const said of ["pnpm 有什么不好？", "先跑一下 git log"]) {
     await sv.actions.answered(id, said);
     await waker.settle({ ...turn(), trigger: { kind: "user", text: said } });
-    expect(sv.matter().waiting).toEqual(waiting);
+    expect(sv.matter().waiting).toEqual({ ...waiting, isHeard: true, said });
+    expect(sv.matter().isUnseen).toBeUndefined();
   }
   sv.say("写 pnpm", id);
   await sv.actions.answered(id, "写 pnpm");
@@ -202,6 +204,21 @@ test("问题没定下来就一直挂着：反问、说别的都不顶掉它，�
   await waker.settle(turn());
   expect(sv.matter().waiting).toMatchObject({ text: "看过了，接口还差一条" });
   expect(sv.matter().waiting?.recordId).toBeUndefined();
+});
+
+test("用户改了要求、同项目还有会话在改时，说给它听", async () => {
+  const { sv, asked, waker, id, event } = await setup();
+  await sv.matters.change(id, (matter) => ({
+    ...matter,
+    works: [
+      ...matter.works,
+      { ...matter.works[0]!, id: "w9", title: "改退款", status: "running" },
+    ],
+  }));
+  waker.wake(id, event({ userSaid: ["改一下"], isReviewWithdrawn: true }));
+  await settle();
+  for (const part of ["也要跟着核对", "验收先撤下了", "「改退款」也在改"])
+    expect(asked[0]!.folded).toContain(part);
 });
 
 test("应用重新打开后接着看：说清没返回结果的那一步不算做过", async () => {

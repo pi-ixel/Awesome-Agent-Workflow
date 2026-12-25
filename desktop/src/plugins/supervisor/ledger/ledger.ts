@@ -3,7 +3,7 @@
  *
  * - 记录只追加，一行一条；同一件事先记开始、后记结果，读取时按 ID 合并；
  * - 许可是人的决定，只能由人在界面上给出和撤回，每次变化也记一条；
- * - 许可管三类：动作、一类决定（它自己定或要问人）、某个执行环境的默认处理；
+ * - 许可管三类：一类事不用问人、一类事要先问人、其余的默认怎么处理；
  * - 会改动东西的操作先记再做，记不进去就不做。
  */
 import { createStore } from "zustand/vanilla";
@@ -100,8 +100,17 @@ export function decisionContent({ input }: LedgerRecord): {
     const value = isRecord(args) ? args[name] : undefined;
     return typeof value === "string" ? value.trim() : "";
   };
-  return { text: read("text") || read("result"), suggestion: read("reply") };
+  return {
+    text: read("decided") || read("text") || read("result"),
+    suggestion: read("reply"),
+  };
 }
+
+/** 它替人定的一件事。以前只要写了依据就算，没写是哪类事的多半只是让会话接着做。 */
+export const isOwnChoice = (record: LedgerRecord) =>
+  record.decision === "continue" &&
+  record.status === "done" &&
+  Boolean(record.category);
 
 /** 没登记的决定怎么处理：都问人、常规的自己定、尽量不找人。 */
 export type Stance = "ask" | "routine" | "free";
@@ -116,22 +125,17 @@ export const stances: readonly {
 export const stanceLabel = (stance: Stance) =>
   stances.find(({ value }) => value === stance)?.label ?? "";
 
-/** 派给会话时用的 Agent 和模型；能扛多少事按它分别磨合。 */
-export interface Environment {
-  readonly key: string;
-  readonly label: string;
-}
-
 export interface Permission {
   readonly id: string;
   /** 允许做什么；一类决定时是那类事，默认处理时是档位的名称。 */
   readonly action: string;
-  /** 没有时管的是动作。 */
+  /** 没有时管的是它亲自动手做的事。 */
   readonly scope?: "decision" | "stance";
   /** 一类决定：这类事要问人，不由它定。 */
   readonly isAsk?: true;
-  /** 默认处理：哪个执行环境、哪一档。 */
-  readonly environment?: Environment;
+  /** 人写下的「不用问我」：替人定和亲自动手都算。 */
+  readonly isFree?: true;
+  /** 默认处理是哪一档。 */
   readonly stance?: Stance;
   readonly project: string | null;
   readonly reason: string;
@@ -152,45 +156,34 @@ export const isUsable = (permission: Permission) =>
 /** 给人和它看的一句话。 */
 export function permissionText(permission: Permission): string {
   if (permission.scope === "stance")
-    return `${permission.environment?.label ?? ""} 放手程度：${stanceLabel(permission.stance ?? "ask")}`;
+    return `没写明的事：${stanceLabel(permission.stance ?? "ask")}`;
   if (permission.scope === "decision")
-    return `${permission.isAsk ? "这类事要问我" : "这类事你自己定"}：${permission.action}`;
+    return `${permission.isAsk ? "这类事先问我" : "这类事不用问我"}：${permission.action}`;
   return permission.action;
 }
 
-/** 人对一类决定的授权：它自己定的、要问人的。 */
+/** 人写明的几类事：不用问的、要先问的。 */
 export function decisionRules(permissions: readonly Permission[]) {
-  const rules = permissions.filter(
-    (item) => item.scope === "decision" && item.status === "allowed",
-  );
+  const rules = permissions.filter(({ status }) => status === "allowed");
   return {
-    allowed: rules.filter(({ isAsk }) => !isAsk),
-    asks: rules.filter(({ isAsk }) => isAsk),
+    allowed: rules.filter(
+      ({ scope, isAsk, isFree }) => isFree || (scope === "decision" && !isAsk),
+    ),
+    asks: rules.filter(({ scope, isAsk }) => scope === "decision" && isAsk),
   };
 }
 
-/** 这个执行环境的默认处理；没设过的从都问我起步。 */
-export function stanceOf(
-  permissions: readonly Permission[],
-  environment: string,
-): Stance {
-  return (
-    permissions.find(
-      (item) =>
-        item.scope === "stance" &&
-        item.status === "allowed" &&
-        item.environment?.key === environment,
-    )?.stance ?? "ask"
-  );
-}
+/** 没写明的事怎么处理；没设过的从都问我起步。 */
+export const stanceOf = (permissions: readonly Permission[]): Stance =>
+  permissions.find(
+    ({ scope, status }) => scope === "stance" && status === "allowed",
+  )?.stance ?? "ask";
 
 export interface LedgerState {
   /** 新的在前。 */
   readonly records: readonly LedgerRecord[];
   readonly hasMore: boolean;
   readonly permissions: readonly Permission[];
-  /** 用过的执行环境，新的在前。 */
-  readonly environments: readonly Environment[];
   readonly error: string;
 }
 
@@ -213,7 +206,6 @@ export const permissionsKey = "aaw-desktop/supervisor-permissions.v1";
 const pageSize = 400;
 /** 决定过、已经不能再用的许可留最近这些；全过程在记录里。 */
 const closedPermissionLimit = 50;
-const environmentLimit = 30;
 const saidLimit = 400;
 /** 复盘时最多往回读这么多行。 */
 const maxScan = 25_600;
@@ -246,43 +238,79 @@ export function parseLines(lines: readonly string[]): readonly LedgerRecord[] {
   return [...merged.values()].reverse();
 }
 
+const strictness: readonly Stance[] = ["ask", "routine", "free"];
+
+/**
+ * 以前按执行环境分别设，现在只有一个：取其中最严的，用过但没设的算都问我。
+ * 不能因为合并就比人原来允许的更放手。
+ */
+function mergeStances(
+  permissions: readonly Permission[],
+  environments: readonly unknown[],
+): readonly Permission[] {
+  const isOld = (item: Permission) =>
+    item.scope === "stance" && "environment" in item;
+  const old = permissions.filter(isOld);
+  if (!old.length) return permissions;
+  const rest = permissions.filter((item) => !isOld(item));
+  const active = old.filter(({ status }) => status === "allowed");
+  const strictest =
+    active.length < environments.length
+      ? undefined
+      : [...active].sort(
+          (a, b) =>
+            strictness.indexOf(a.stance ?? "ask") -
+            strictness.indexOf(b.stance ?? "ask"),
+        )[0];
+  const isSet = rest.some(
+    ({ scope, status }) => scope === "stance" && status === "allowed",
+  );
+  if (!strictest || isSet) return rest;
+  const { id, action, stance, project, reason, status, askedAt, decidedAt } =
+    strictest;
+  return [
+    {
+      id,
+      scope: "stance",
+      action,
+      ...(stance ? { stance } : {}),
+      project,
+      reason,
+      status,
+      askedAt,
+      ...(decidedAt === undefined ? {} : { decidedAt }),
+    },
+    ...rest,
+  ];
+}
+
 export function parsePermissions(raw: string | null): readonly Permission[] {
   if (!raw) return [];
   const value: unknown = JSON.parse(raw);
   const list = isRecord(value) ? value.permissions : undefined;
   if (!Array.isArray(list)) throw new Error("格式不对");
-  return list.filter(
-    (item): item is Permission =>
-      isRecord(item) &&
-      typeof item.id === "string" &&
-      typeof item.action === "string" &&
-      typeof item.status === "string",
+  const environments =
+    isRecord(value) && Array.isArray(value.environments)
+      ? value.environments
+      : [];
+  return mergeStances(
+    list.filter(
+      (item): item is Permission =>
+        isRecord(item) &&
+        typeof item.id === "string" &&
+        typeof item.action === "string" &&
+        typeof item.status === "string",
+    ),
+    environments,
   );
-}
-
-export function parseEnvironments(raw: string | null): readonly Environment[] {
-  if (!raw) return [];
-  const value: unknown = JSON.parse(raw);
-  const list = isRecord(value) ? value.environments : undefined;
-  return Array.isArray(list)
-    ? list.filter(
-        (item): item is Environment =>
-          isRecord(item) &&
-          typeof item.key === "string" &&
-          typeof item.label === "string",
-      )
-    : [];
 }
 
 export function createLedger(deps: LedgerDeps) {
   const now = deps.now ?? Date.now;
   let permissions: readonly Permission[] = [];
-  let environments: readonly Environment[] = [];
   let loadError = "";
   try {
-    const raw = deps.readPermissions();
-    permissions = parsePermissions(raw);
-    environments = parseEnvironments(raw);
+    permissions = parsePermissions(deps.readPermissions());
   } catch (cause) {
     loadError = `许可记录无法读取：${reasonOf(cause)}`;
   }
@@ -290,13 +318,10 @@ export function createLedger(deps: LedgerDeps) {
     records: [],
     hasMore: false,
     permissions,
-    environments,
     error: loadError,
   }));
-  const save = (
-    next: Pick<LedgerState, "permissions" | "environments">,
-  ): Promise<void> =>
-    deps.writePermissions(JSON.stringify({ version: 1, ...next }));
+  const save = (next: readonly Permission[]): Promise<void> =>
+    deps.writePermissions(JSON.stringify({ version: 1, permissions: next }));
   let queue: Promise<unknown> = Promise.resolve();
   let limit = pageSize;
 
@@ -425,7 +450,7 @@ export function createLedger(deps: LedgerDeps) {
         permissionId: next.id,
         ...(next.status === "pending" ? { basis: `原因：${next.reason}` } : {}),
       });
-      // 一个环境只有一个默认处理，新设的替掉旧的。
+      // 默认处理只有一个，新设的替掉旧的。
       const isReplacing = next.scope === "stance" && next.status === "allowed";
       const all = (
         current.some(({ id }) => id === next.id)
@@ -435,8 +460,7 @@ export function createLedger(deps: LedgerDeps) {
         isReplacing &&
         item !== next &&
         item.scope === "stance" &&
-        item.status === "allowed" &&
-        item.environment?.key === next.environment?.key
+        item.status === "allowed"
           ? { ...item, status: "revoked" as const, decidedAt: now() }
           : item,
       );
@@ -447,10 +471,7 @@ export function createLedger(deps: LedgerDeps) {
       );
       const kept = all.filter((item) => !dropped.has(item));
       try {
-        await save({
-          permissions: kept,
-          environments: store.getState().environments,
-        });
+        await save(kept);
       } catch (cause) {
         // 许可没有存下，账本里也要写明没做成。
         const failed = {
@@ -472,30 +493,12 @@ export function createLedger(deps: LedgerDeps) {
     return found;
   };
 
-  /** 记下用过的执行环境，账本页按它列出默认处理。 */
-  const noteEnvironment = (environment: Environment) =>
-    enqueue(async () => {
-      if (loadError) return;
-      const state = store.getState();
-      const found = state.environments.find(
-        ({ key }) => key === environment.key,
-      );
-      if (found?.label === environment.label) return;
-      const next = [
-        environment,
-        ...state.environments.filter(({ key }) => key !== environment.key),
-      ].slice(0, environmentLimit);
-      await save({ permissions: state.permissions, environments: next });
-      store.setState({ environments: next });
-    }).catch(() => undefined);
-
   type Entry = Pick<Permission, "action" | "project"> &
-    Partial<Pick<Permission, "scope" | "isAsk" | "environment" | "stance">>;
+    Partial<Pick<Permission, "scope" | "isAsk" | "isFree" | "stance">>;
 
   return {
     store,
     load,
-    noteEnvironment,
     loadMore: () => {
       limit += pageSize;
       return load();

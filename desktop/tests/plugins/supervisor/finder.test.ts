@@ -126,6 +126,7 @@ it("正被一个事项接着用的，别的事项不能再用，指出是哪件�
         project: "web",
         how: "continue",
         sessionId: "a",
+        reason: "它做过",
       },
     ],
   });

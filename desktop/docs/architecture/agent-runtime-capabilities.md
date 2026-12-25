@@ -46,7 +46,7 @@
 
 ### ACP
 
-1. [连接所有权](../../src/plugins/acpRuntime/sessions/connections.ts)保持单一。沿用 [共享池](../../src/plugins/acpConnection/pool/SharedConnectionPool.ts) 的生产默认预热 2、总预算 4。启动中、退出未确认、探针和任务都计入原预算。额外连接沿用 60 秒回收策略。每物理连接保留 iCode 5、CodeAgent 3、其余默认 1 的现有并发约束。保持后台上限及前台优先，取消不排在普通消息后面。
+1. [连接所有权](../../src/plugins/acpRuntime/sessions/connections.ts)保持单一。沿用 [共享池](../../src/plugins/acpConnection/pool/SharedConnectionPool.ts) 的生产默认预热 2、总预算 4。启动中、退出未确认、探针和任务都计入原预算。额外连接沿用 60 秒回收策略。每物理连接的并发约束是 iCode 5、Codex 5、CodeAgent 3、其余默认 1。后台上限只限制预载，不限制对话；保持前台优先，取消不排在普通消息后面。
 2. [协议会话](../../src/plugins/acpRuntime/protocol/session.ts) 保持单通道只初始化一次。保留方言注册、初始化后的技能发现、旧模型与配置能力兼容、工具和权限回调。CodeAgent 取消宽限 5 秒及同 ID 恢复最多 3 次作为原路径回归样本。恢复不得重发提示。
 3. 把 [运行中追加](../codeagent-steering.md)、[压缩](../codeagent-compaction-acceptance.md)、[单轮变更](../features/turn-changes.md) 和 [工作流会话](../workflow/session-as-consumer.md) 的行为锁入对照测试。协议内部无需随公共接口重写。
 

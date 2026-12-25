@@ -47,6 +47,32 @@ describe("UserMessage 操作行", () => {
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 
+  it("复制只复制用户说的；只说给 Agent 听的部分没有标题，不显示", async () => {
+    const user = userEvent.setup();
+    const item = {
+      ...ITEM,
+      text: "帮我跑下测试\n\n内部说明",
+      display: { source: "plugin", visible: "帮我跑下测试", foldLabel: "" },
+    };
+    const { rerender } = render(<UserMessage item={item} />);
+    expect(screen.queryByText("内部说明")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "复制消息" }));
+    expect(await navigator.clipboard.readText()).toBe("帮我跑下测试");
+    rerender(
+      <UserMessage
+        item={{ ...item, display: { ...item.display, foldLabel: "说明" } }}
+      />,
+    );
+    expect(screen.getByText("说明")).toBeInTheDocument();
+    rerender(
+      <UserMessage
+        item={{ ...item, display: { ...item.display, isNotice: true } }}
+      />,
+    );
+    expect(screen.getByText("帮我跑下测试")).toBeInTheDocument();
+    expect(screen.queryByText("内部说明")).not.toBeInTheDocument();
+  });
+
   it("「再次发送」把消息文本预填进输入框（不自动发送）", async () => {
     const onSend = vi.fn();
     render(

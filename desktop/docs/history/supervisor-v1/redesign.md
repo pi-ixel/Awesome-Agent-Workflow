@@ -1,6 +1,6 @@
 # Supervisor 重构设计
 
-状态：第 2 条（Supervisor 有自己的位置）、第 3 条（去掉 follow_up_report）已实现，第 1 条由 [功能设计](feature-design.md) 接续。整体方向见 [演进方案](plan.md)，现有实现见 [Supervisor](../features/supervisor.md)。
+状态：历史记录，已被[功能设计](../../super-agent/feature-design.md)取代。
 
 ## 试用中的问题
 

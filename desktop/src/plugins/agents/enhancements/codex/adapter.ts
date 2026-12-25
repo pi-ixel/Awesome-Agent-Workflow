@@ -15,6 +15,8 @@ export const codexAgentAdapter: AgentAdapter = {
   displayName: "Codex",
   icon: { src: "/model-icons/openai.svg", mono: true },
   supportsSteer: true,
+  // 一个进程同时跑多个会话：不写时一个连接一次只跑一轮，后开的会话要等前一个整轮结束。
+  maxConcurrentRequests: 5,
   cancellationGraceMs: 5000,
   // 每轮结果带本轮 token 用量；上下文占比另由 usage_update 报。
   turnUsageBasis: "prompt-total",

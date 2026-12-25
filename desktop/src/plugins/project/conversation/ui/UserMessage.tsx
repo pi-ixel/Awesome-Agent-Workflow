@@ -46,9 +46,13 @@ function UserMessageBase({
   if (item.display?.isNotice)
     return (
       <div data-item-kind="user" data-item-id={item.id}>
-        <Disclosure summary={visible || item.display.foldLabel} className="w-full text-ink-mute">
-          <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
-        </Disclosure>
+        {item.display.foldLabel ? (
+          <Disclosure summary={visible || item.display.foldLabel} className="w-full text-ink-mute">
+            <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
+          </Disclosure>
+        ) : (
+          <p className="text-ui-sm text-ink-mute">{visible}</p>
+        )}
       </div>
     );
   let offset = 0;
@@ -92,11 +96,6 @@ function UserMessageBase({
           )}
         </div>
       )}
-      {item.display && (
-        <Disclosure summary={item.display.foldLabel} className="w-full text-ink-mute">
-          <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
-        </Disclosure>
-      )}
       {showActions && (text.trim() || quotes.length || annotated?.files?.length) ? (
         <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
           <IconButton iconSize="compact"
@@ -113,9 +112,15 @@ function UserMessageBase({
           >
             <PencilIcon className="ui-icon-14" />
           </IconButton>
-          <CopyButton getText={() => item.text} label="复制消息" iconOnly />
+          {/* 附给 Agent 的说明不是用户写的，不跟着复制。 */}
+          <CopyButton getText={() => (item.display ? visible : item.text)} label="复制消息" iconOnly />
         </div>
       ) : null}
+      {item.display?.foldLabel && (
+        <Disclosure summary={item.display.foldLabel} className="w-full text-ink-mute">
+          <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
+        </Disclosure>
+      )}
     </div>
   );
 }
