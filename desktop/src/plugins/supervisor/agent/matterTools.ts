@@ -259,18 +259,25 @@ export function createMatterTools(deps: MatterToolDeps) {
     });
   }
 
-  /** 标准写编号，或同一次提交里的第几条（written）。 */
+  /** 标准写编号，或同一次提交里的第几条（written）；写了冒号前那个短句、又只对得上一条的也认。 */
   function criterionIds(
     value: unknown,
     criteria: readonly Criterion[],
     who: string,
     written: readonly Criterion[] = criteria,
   ): readonly string[] {
+    const named = (raw: string) => {
+      const same = criteria.filter(
+        ({ text: item }) =>
+          item === raw || item.split(/[：:]/)[0]!.trim() === raw,
+      );
+      return same.length === 1 ? same[0] : undefined;
+    };
     const ids = (Array.isArray(value) ? value : []).map((entry: unknown) => {
       const raw = String(entry).trim();
       const found = /^\d+$/.test(raw)
         ? written[Number(raw) - 1]
-        : criteria.find(({ id }) => id === raw);
+        : (criteria.find(({ id }) => id === raw) ?? named(raw));
       if (!found)
         throw new Error(
           `「${who}」的 criteria 指向了没有的一条：${raw}，有：${criteria.map(({ id, text: item }) => `${id} ${item}`).join("；")}`,

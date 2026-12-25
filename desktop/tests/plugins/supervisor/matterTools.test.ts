@@ -912,6 +912,14 @@ test("分给几个会话时，每条标准都要写明由谁负责；后来加�
   await expect(sv.plan({ works: works([1], [3]) })).rejects.toThrow(
     "指向了没有的一条：3",
   );
+  // 写短句也认，对得上几条的不猜。
+  const criteria = ["满减：折后满 300 减 50", "测试：接口", "测试：页面"];
+  await expect(
+    sv.plan({ criteria, works: works(["满减", 2], ["测试"]) }),
+  ).rejects.toThrow("指向了没有的一条：测试");
+  await expect(
+    sv.plan({ criteria, works: works(["满减"], ["测试：页面"]) }),
+  ).rejects.toThrow("由谁负责：c2 测试：接口。");
   const { id } = await sv.begin({ works: works([1, 2], ["c2"]) });
   expect(sv.matter().works.map(({ criteria }) => criteria)).toEqual([
     ["c1", "c2"],
