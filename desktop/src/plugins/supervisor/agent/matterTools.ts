@@ -649,7 +649,9 @@ export function createMatterTools(deps: MatterToolDeps) {
                 : terms,
             );
     if (works === null)
-      throw new Error("已经开始了，再安排执行会话用 work_add");
+      throw new Error(
+        "这件事已经开始了，这里不能再改 works，去掉它再提交。改某一项要做的，用 work_say 告诉那个会话（还没打开的也行）；再加会话用 work_add",
+      );
     const decisions = decisionsOf(args.addDecisions, matter.next);
     const sources = await sourcesOf(args.addSources);
     const done: string[] = [];

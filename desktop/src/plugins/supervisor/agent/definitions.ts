@@ -272,7 +272,7 @@ const matterTools: readonly AgentToolDefinition[] = [
       ),
       works: listOf(
         plannedWork,
-        "开始之前改安排：只写要改的和新加的几项，其余的保持不变。开始之后用 work_add",
+        "只在用户同意开始之前用，改怎么安排：写要改的和新加的几项，其余的保持不变。已经开始的，改某一项要做的用 work_say，再加会话用 work_add",
       ),
       dropWorks: listOf(
         { type: "string" },
