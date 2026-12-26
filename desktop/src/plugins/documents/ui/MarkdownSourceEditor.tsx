@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
+import { historyField, redoDepth, undoDepth } from "@codemirror/commands";
+import { openHistory } from "../editor/history.ts";
 import {
   bindSourceCommands,
   managedCommands,
@@ -208,6 +210,7 @@ const highlight = syntaxHighlighting(
 );
 export function MarkdownSourceEditor({
   editor,
+  ownerProject,
   path,
   wrap,
   active,
@@ -216,6 +219,7 @@ export function MarkdownSourceEditor({
   sourceExtensions,
 }: {
   editor: DocumentEditor;
+  ownerProject?: string;
   onView?: (view: EditorView | null) => void;
   sourceExtensions?: Extension;
   path: string;
@@ -240,10 +244,15 @@ export function MarkdownSourceEditor({
     (state) => state.documents[pathKey(path)]?.text ?? "",
   );
   useLayoutEffect(() => {
+    const initial = editor.snapshot(path);
+    const owner = initial && !readOnly && ownerProject
+      ? openHistory(editor, initial, ownerProject)
+      : undefined;
+    const history = owner?.history;
     const view = new EditorView({
       parent: root.current!,
       state: EditorState.create({
-        doc: editor.state.getState().documents[pathKey(path)]?.text ?? "",
+        doc: initial?.text ?? "",
         extensions: [
           readOnly
             ? [
@@ -264,6 +273,7 @@ export function MarkdownSourceEditor({
           source.of([]),
           shortcuts ? managedCommands : [],
           basicSetup,
+          history === undefined ? [] : historyField.init(() => history),
           markdownFindExtension,
           EditorState.phrases.of({
             "Go to line": "跳转到行",
@@ -380,6 +390,14 @@ export function MarkdownSourceEditor({
       },
     });
     return () => {
+      const doc = editor.snapshot(path);
+      if (
+        owner &&
+        doc &&
+        (undoDepth(view.state) || redoDepth(view.state)) &&
+        doc.text === view.state.doc.toString()
+      )
+        owner.park(doc, view.state.field(historyField));
       unbindCommands?.();
       unbind();
       onView?.(null);
@@ -390,6 +408,7 @@ export function MarkdownSourceEditor({
     };
   }, [
     editor,
+    ownerProject,
     path,
     onReady,
     wrapping,
@@ -417,12 +436,12 @@ export function MarkdownSourceEditor({
     configure({});
     if (!readOnly) void editor.indentOptions?.(path).then(configure, () => {});
     return () => { current = false; };
-  }, [preferences, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
+  }, [preferences, ownerProject, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
   useLayoutEffect(() => {
     viewRef.current?.dispatch({
       effects: source.reconfigure(sourceExtensions ?? []),
     });
-  }, [source, sourceExtensions, path]);
+  }, [source, sourceExtensions, path, ownerProject]);
   useEffect(() => {
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value)
@@ -440,13 +459,13 @@ export function MarkdownSourceEditor({
     viewRef.current?.dispatch({
       effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []),
     });
-  }, [wrap, wrapping, path, onReady]);
+  }, [wrap, wrapping, path, onReady, ownerProject]);
   useEffect(() => {
     if (active) {
       viewRef.current?.requestMeasure();
       viewRef.current?.focus();
     }
-  }, [active]);
+  }, [active, ownerProject]);
   return (
     <div
       ref={root}
