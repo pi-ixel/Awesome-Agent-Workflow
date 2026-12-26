@@ -155,6 +155,7 @@ export class JsonRpcConnection implements AcpSessionConnection {
       owner?: object;
       cancelOnTimeout?: boolean;
       beforeDispatch?: () => void;
+      afterDispatch?: () => void;
     } = {},
   ): Promise<unknown> {
     if (this.closed) {
@@ -215,8 +216,19 @@ export class JsonRpcConnection implements AcpSessionConnection {
     });
 
     void responsePromise.catch(() => {});
+    let receipt = options.afterDispatch;
+    const delivered = receipt && (() => {
+      if (scope.signal.aborted || !receipt) return;
+      const notify = receipt;
+      receipt = undefined;
+      try {
+        notify();
+      } catch {
+        this.logger?.warn("ACP 投递回执处理失败", context);
+      }
+    });
     try {
-      this.sendLine(payload, options.beforeDispatch);
+      this.sendLine(payload, options.beforeDispatch, delivered);
     } catch (error) {
       this.logger?.error("ACP 请求发送失败", {
         ...context,
@@ -236,6 +248,8 @@ export class JsonRpcConnection implements AcpSessionConnection {
 
     try {
       const result = await responsePromise;
+      // 旧 transport 没有写入回执，匹配本次 RPC 的响应同样证明已经交付。
+      delivered?.();
       this.logger?.info("ACP 请求完成", {
         ...context,
         stage: "success",
@@ -318,11 +332,23 @@ export class JsonRpcConnection implements AcpSessionConnection {
     return this.nextId;
   }
 
-  private sendLine(payload: Readonly<Record<string, unknown>>, beforeDispatch?: () => void): void {
+  private sendLine(
+    payload: Readonly<Record<string, unknown>>,
+    beforeDispatch?: () => void,
+    afterDispatch?: () => void,
+  ): void {
     const line = JSON.stringify(payload);
     beforeDispatch?.();
     try {
-      this.transport.writeLine(line);
+      if (afterDispatch && this.transport.writeLineConfirmed) {
+        // 保留原请求的取消和超时处理，不阻塞在 stdin 写入上。
+        void this.transport.writeLineConfirmed(line).then(
+          afterDispatch,
+          (error: unknown) => this.failChannel(String(error)),
+        );
+      } else {
+        this.transport.writeLine(line);
+      }
     } catch (error) {
       this.failChannel(String(error));
       throw error;

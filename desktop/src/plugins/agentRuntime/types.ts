@@ -213,7 +213,11 @@ export interface SessionPort {
   ): Promise<ListSessionsResult>;
   prompt(
     text: string | readonly ContentBlock[],
-    options?: SessionRequestOptions & { readonly beforeDispatch?: () => void },
+    options?: SessionRequestOptions & {
+      readonly beforeDispatch?: () => void;
+      /** 仅在通道完成写入或收到可归属本条消息的受理证据后通知。 */
+      readonly afterDispatch?: () => void;
+    },
   ): Promise<PromptResult>;
   cancel(): void;
   setMode(modeId: string, options?: SessionRequestOptions): Promise<void>;

@@ -133,8 +133,8 @@ export interface SessionBinding {
   readonly imageOnlyPromptFallback?: boolean;
   readonly promptUsageBasis?: "prompt-total";
   readonly usageScope?: UsageScope;
-  prompt(text: string, beforeDispatch?: () => void): Promise<PromptResult>;
-  promptBlocks?(blocks: readonly ContentBlock[], beforeDispatch?: () => void): Promise<PromptResult>;
+  prompt(text: string, beforeDispatch?: () => void, afterDispatch?: () => void): Promise<PromptResult>;
+  promptBlocks?(blocks: readonly ContentBlock[], beforeDispatch?: () => void, afterDispatch?: () => void): Promise<PromptResult>;
   readonly supportsImages?: boolean;
   cancel(): void;
   /** 可选能力：列出可用模型（会话建立时的 SessionModelState）。 */
@@ -1468,6 +1468,7 @@ export const createSessionStore = (
         settleAnnotation,
         prepareSkillPrompt,
         verifyEditorContext,
+        scheduleSessionLogFlush,
         persistSteer: async () => {
           if (!get().queueStorageScope) throw new Error("会话队列尚未就绪");
           persistQueue();

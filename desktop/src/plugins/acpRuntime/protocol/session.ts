@@ -569,6 +569,7 @@ export class AcpSession implements AcpSessionPort {
     options: {
       timeoutMs?: number;
       beforeDispatch?: () => void;
+      afterDispatch?: () => void;
       /** 插件替用户发的消息：轮次开始后把原文连同显示方式作为用户消息告诉会话视图。 */
       echo?: MessageDisplay;
     } = {},
@@ -612,6 +613,7 @@ export class AcpSession implements AcpSessionPort {
               { sessionId: this.sessionId, prompt: blocks },
               {
                 timeoutMs: options.timeoutMs ?? null,
+                ...(options.afterDispatch && { afterDispatch: options.afterDispatch }),
                 beforeDispatch: () => {
                   options.beforeDispatch?.();
                   if (undispatched.cancelled) throw new PromptCancelledBeforeDispatch();

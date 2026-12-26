@@ -32,6 +32,7 @@ export interface AcpSessionConnection {
     options?: {
       timeoutMs?: number | null;
       beforeDispatch?: () => void;
+      afterDispatch?: () => void;
       scopeReload?: boolean;
     },
   ): Promise<unknown>;

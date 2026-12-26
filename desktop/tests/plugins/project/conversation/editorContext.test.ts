@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { RuntimeDispatchError } from "../../../../src/plugins/agentRuntime/service.ts";
 import {
   createEditorVerifier,
   editorFields,
@@ -296,14 +297,16 @@ it("等待授权、撤权或创建会话失败时，用户消息与本地历史�
 
 it("只有发送通道实际派发后才能在仍运行的轮次里看到选区", async () => {
   let dispatch: (() => void) | undefined;
+  let receipt: (() => void) | undefined;
   let finish!: () => void;
   const store = createSessionStore(undefined, undefined, undefined, undefined, {
     verifyEditorContext: async () => true,
   });
   const state = store.getState;
   state().bindSession({
-    prompt: (_, beforeDispatch) => new Promise((done) => {
+    prompt: (_, beforeDispatch, afterDispatch) => new Promise((done) => {
       dispatch = beforeDispatch;
+      receipt = afterDispatch;
       finish = () => done({ stopReason: "end_turn" });
     }),
     cancel() {},
@@ -313,6 +316,8 @@ it("只有发送通道实际派发后才能在仍运行的轮次里看到选区"
   await vi.waitFor(() => expect(dispatch).toBeDefined());
   expect(current()).toBeUndefined();
   dispatch!();
+  expect(current()).toBeUndefined();
+  receipt!();
   expect(current()).toEqual(editorContext);
   finish();
   await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
@@ -360,4 +365,73 @@ it("无 ID 的相同选区不能抢占后面带 ID 的消息", () => {
     { id: "free", editorContext },
   ]);
   expect(restored.map((item) => item.id)).toEqual(["free", "reserved"]);
+});
+
+it.each(["not_sent", "unknown"] as const)(
+  "派发前钩子已执行但投递状态为 %s 时不在消息和快照中保存选区",
+  async (outcome) => {
+    const scope = "editor-unconfirmed-" + outcome;
+    const store = createSessionStore(undefined, undefined, undefined, undefined, {
+      verifyEditorContext: async () => true,
+    });
+    const state = store.getState;
+    await state().setSessionLogTarget(scope);
+    let reject!: (error: Error) => void;
+    let receipt: (() => void) | undefined;
+    state().bindSession({
+      prompt: (_, before, after) => new Promise((_, fail) => {
+        before?.();
+        reject = fail;
+        receipt = after;
+      }),
+      cancel() {},
+    });
+    const check = async () => {
+      await state().flushSessionLog();
+      const saved = readSessionLog(scope, createLogger("test"), (...[, , records]) =>
+        expect(records).toEqual([]));
+      expect(saved.some((item) => item.kind === "user")).toBe(true);
+      expect(JSON.stringify([saved, state().items])).not.toContain(focus.path);
+    };
+    expect(state().sendPrompt("问题", [], { editorContext })).toBe(true);
+    await vi.waitFor(() => expect(receipt).toBeDefined());
+    await check();
+    reject(new RuntimeDispatchError(outcome, "发送失败"));
+    await vi.waitFor(() => expect(
+      !state().isAgentRunning || state().turnState === "unknown",
+    ).toBe(true));
+    receipt!();
+    await check();
+    state().bindSession(null);
+    await state().setSessionLogTarget(null);
+  },
+);
+
+it("载图消息已交付，直接重试未送达时仍保留原消息的选区", async () => {
+  const store = createSessionStore(undefined, undefined, undefined, undefined, {
+    verifyEditorContext: async () => true,
+  });
+  const state = store.getState;
+  let calls = 0;
+  state().bindSession({
+    supportsImages: true,
+    prompt: () => Promise.reject(new Error("不应走纯文本通道")),
+    async promptBlocks(_, before, after) {
+      before?.();
+      if (++calls > 1) throw new RuntimeDispatchError("not_sent", "重试失败");
+      after?.();
+      return { stopReason: "cancelled" };
+    },
+    cancel() {},
+  });
+  expect(state().sendPrompt("看图", [
+    { type: "image", mimeType: "image/png", data: "YQ==" },
+  ], { editorContext })).toBe(true);
+  await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
+  state().retryLastPrompt();
+  await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
+  expect(calls).toBe(2);
+  expect(state().items.filter((item) => item.kind === "user").map((item) => item.editorContext))
+    .toEqual([editorContext, undefined]);
+  state().bindSession(null);
 });

@@ -333,6 +333,7 @@ export class AcpConnection implements AcpConnectionPort {
           const result = await this.rpc.request(method, params, {
             owner: c,
             beforeDispatch: requestOptions?.beforeDispatch,
+            afterDispatch: requestOptions?.afterDispatch,
             cancelOnTimeout: isModelProbe && isNew,
             timeoutMs:
               requestOptions?.timeoutMs === undefined

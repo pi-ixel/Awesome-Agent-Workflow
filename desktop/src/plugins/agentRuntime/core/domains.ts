@@ -252,7 +252,10 @@ function createChannel(
   const prompt = (
     input: Parameters<SessionPort["prompt"]>[0],
     beforeDispatch?: () => void,
-  ) => (beforeDispatch ? send(input, { beforeDispatch }) : send(input));
+    afterDispatch?: () => void,
+  ) => afterDispatch
+    ? send(input, { beforeDispatch, afterDispatch })
+    : beforeDispatch ? send(input, { beforeDispatch }) : send(input);
   const cancel = () => {
     if (!closed) {
       assertOpen("conversation.cancel");

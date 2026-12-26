@@ -38,6 +38,7 @@ import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 
 interface SessionActionContext {
   verifyEditorContext?: (context: EditorContext) => Promise<boolean>;
+  scheduleSessionLogFlush?: () => void;
   get: () => SessionStoreState;
   prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined;
   persistSteer?: () => Promise<void>;
@@ -659,7 +660,7 @@ export function createSessionActions(
         const markDispatch = editorContext ? () => {
           if (!canDispatchSkill()) throw new Error("已停止发送");
           markDelivery?.();
-          recordEditorDispatch();
+          awaitingReceipt = true;
         } : markDelivery;
         const sendChecked = (wireText: string | undefined) => {
           if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
@@ -668,8 +669,10 @@ export function createSessionActions(
               ...(wireText ? [{ type: "text", text: wireText } as const] : []),
               ...attachments,
             ];
+            if (editorContext) return binding.promptBlocks!(blocks, markDispatch, recordEditorDispatch);
             return markDispatch ? binding.promptBlocks!(blocks, markDispatch) : binding.promptBlocks!(blocks);
           }
+          if (editorContext) return binding.prompt(wireText ?? "", markDispatch, recordEditorDispatch);
           return markDispatch ? binding.prompt(wireText ?? "", markDispatch) : binding.prompt(wireText ?? "");
         };
         if (get().firstPromptPending) {
@@ -818,10 +821,11 @@ export function createSessionActions(
       let editorIndex = editorContext ? submittedItems.length - 1 : -1;
       while (editorIndex >= 0 && submittedItems[editorIndex]?.kind !== "user") editorIndex--;
       const editorItemId = submittedItems[editorIndex]?.id;
-      let recorded = false;
+      let awaitingReceipt = false;
+      let settled = false;
       const recordEditorDispatch = () => {
-        if (!editorContext || !editorItemId || recorded || !isCurrent()) return;
-        recorded = true;
+        if (!editorContext || !editorItemId || settled || !isCurrent()) return;
+        settled = true;
         const items = get().items;
         const index = items[editorIndex]?.id === editorItemId
           ? editorIndex
@@ -831,12 +835,15 @@ export function createSessionActions(
         const next = [...items];
         next[index] = { ...item, editorContext };
         set({ items: next });
+        context.scheduleSessionLogFlush?.();
       };
       if (first) first.generation = generation;
       const isCurrent = (): boolean =>
         generation === context.turnGeneration &&
         binding === context.activeBinding;
       const onFailure = (error: unknown): void => {
+        // 不回滚原来确已发送的消息，也不允许本轮失败后的迟到回调改写历史。
+        settled = true;
         if (!isCurrent()) return;
         const buffered = firstPrompt === first && !!first?.held;
         const quietFailure = buffered || delivery || steering.active ? true : undefined;
@@ -924,8 +931,8 @@ export function createSessionActions(
           : send();
         void started.then((result) => {
           if (!isCurrent()) return;
-          // 兼容未调用 beforeDispatch 的旧通道，取消不能证明已投递。
-          if (result.stopReason !== "cancelled") recordEditorDispatch();
+          // 新通道只认写入或消息回执。旧通道没有派发钩子时，取消也不能证明已投递。
+          if (!awaitingReceipt && result.stopReason !== "cancelled") recordEditorDispatch();
           context.interruptedPrompt = null;
           settleAnnotation(trimmed, false);
           const usage = readUsage(result.usage);

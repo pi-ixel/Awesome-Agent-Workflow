@@ -69,6 +69,22 @@ function collectEvents(
   });
 }
 
+it("ACP prompt 将投递前后钩子传到同一条 RPC，取消前置检查不会产生回执", async () => {
+  const { session } = await makeReadySession();
+  const events: string[] = [];
+  const afterDispatch = () => { events.push("delivered"); };
+  await expect(session.prompt("拦截", {
+    beforeDispatch: () => { throw new Error("未发送"); },
+    afterDispatch,
+  })).rejects.toThrow("未发送");
+  expect(events).toEqual([]);
+  await session.prompt("允许", {
+    beforeDispatch: () => { events.push("before"); },
+    afterDispatch,
+  });
+  expect(events).toEqual(["before", "delivered"]);
+});
+
 describe("握手与版本协商", () => {
   it("initialize 成功：版本 1，agentInfo 回读", async () => {
     const { session } = makeSession();

@@ -154,6 +154,54 @@ describe("CodeAgent SDK 会话", () => {
     await f.session.closeSession();
   });
 
+  it("派发前钩子早于原生归属检查，SDK_NOT_SENT 不产生投递回执", async () => {
+    const f = await ready({}, {
+      "session.promptAsync": () => { throw new Error("SDK_NOT_SENT 归属已变化"); },
+    });
+    const beforeDispatch = vi.fn();
+    const afterDispatch = vi.fn();
+    await expect(f.session.prompt("问题", { beforeDispatch, afterDispatch }))
+      .rejects.toMatchObject({ outcome: "not_sent" });
+    expect(beforeDispatch).toHaveBeenCalledTimes(1);
+    expect(afterDispatch).not.toHaveBeenCalled();
+    await f.session.closeSession();
+  });
+
+  it("SDK 收到受理回执后立即通知投递，事件不重复通知", async () => {
+    const f = await ready();
+    const afterDispatch = vi.fn();
+    const result = f.session.prompt("问题", { afterDispatch });
+    await vi.waitFor(() => expect(afterDispatch).toHaveBeenCalledTimes(1));
+    expect(f.ended()).toHaveLength(0);
+    f.busy();
+    f.idle();
+    await result;
+    expect(afterDispatch).toHaveBeenCalledTimes(1);
+    await f.session.closeSession();
+  });
+
+  it("SDK 只认领同一会话本条消息的证据，忙闲状态不证明投递", async () => {
+    let accept!: () => void;
+    const f = await ready({}, {
+      "session.promptAsync": () => new Promise<void>((resolve) => { accept = resolve; }),
+    });
+    const afterDispatch = vi.fn();
+    const result = f.session.prompt("问题", { afterDispatch });
+    await f.sent();
+    const id = f.calls("session.promptAsync")[0]!.messageID;
+    f.busy();
+    f.emit("message.updated", { info: { id: "old", role: "user", sessionID: "s" } });
+    f.emit("message.updated", { info: { id, role: "user", sessionID: "other" } });
+    expect(afterDispatch).not.toHaveBeenCalled();
+    f.emit("message.updated", { info: { id, role: "user", sessionID: "s" } });
+    expect(afterDispatch).toHaveBeenCalledTimes(1);
+    accept();
+    f.idle();
+    await result;
+    expect(afterDispatch).toHaveBeenCalledTimes(1);
+    await f.session.closeSession();
+  });
+
   it("先订阅再派发，HTTP 返回前发生的事件也能结束对应轮次", async () => {
     let accept!: () => void;
     const accepted = new Promise<void>((resolve) => {
