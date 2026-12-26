@@ -19,6 +19,10 @@ import {
 import { createRightPanelStore } from "../../../../src/plugins/workbench/layout/rightPanelStore.ts";
 import { webviewStorage } from "../../../../src/plugins/host/service.ts";
 import { pathKey } from "../../../../src/shared/panelPaths.ts";
+import { codeOptions } from "../../../../src/shared/codeOptions.ts";
+import { createConfigurationScope } from "../../../../src/plugins/configuration/storage/records.ts";
+import { createShortcuts } from "../../../../src/plugins/workbench/shortcuts/registry.ts";
+import * as workbench from "../../../../src/plugins/workbench/service.ts";
 import {
   trailFor,
   type CodeOpener,
@@ -289,6 +293,115 @@ function definitions(path = b, name = "runImpl"): CandidatePage {
     items: [{ name, line: 1, kind: "method", path, epoch: 7, exact: true, range }],
   };
 }
+async function openTypeMenu() {
+  fireEvent.click(screen.getByRole("button", { name: "更多" }));
+  return screen.findByText("转到类型定义");
+}
+it("自定义类型定义键只在启用当前语言时生效，不占用 Ctrl+B", async () => {
+  let value: string | null = null;
+  const registry = createShortcuts(createConfigurationScope({
+    getItem: () => value, setItem: (_, next) => { value = next; },
+  }, "test"), () => {});
+  const bindings = registry.service;
+  const bind = vi.spyOn(bindings, "bind");
+  bindings.enable("editor.definition", "editor.typeDefinition");
+  expect(bindings.keys("editor.typeDefinition")).toEqual([]);
+  bindings.update("editor.typeDefinition", ["F8"]);
+  expect(bindings.keys("editor.typeDefinition")).toEqual(["F8"]);
+  expect(bindings.keys("editor.definition")).toEqual(["Ctrl+B"]);
+  dispose.push(registry.attach(window), registry.dispose);
+  vi.spyOn(workbench, "useWorkbenchShortcuts").mockReturnValue(bindings);
+  const t = setup();
+  const candidates = vi.fn(() => Promise.resolve(definitions()));
+  t.grant.candidates = candidates;
+  await t.row(a);
+  const content = screen.getByRole("textbox", { name: "文件源码" });
+  expect(bind).toHaveBeenCalledWith("editor.typeDefinition", expect.any(Function));
+  const allows = vi.spyOn(codeOptions, "allows").mockReturnValue(false);
+  fireEvent.keyDown(content, { key: "F8" });
+  expect(candidates).not.toHaveBeenCalled();
+  allows.mockRestore();
+  fireEvent.keyDown(content, { key: "F8" });
+  expect(candidates).toHaveBeenCalledWith("typeDefinition", a, text(a), range.start);
+  await screen.findByRole("dialog", { name: "选择类型定义" });
+});
+it("当前语言关闭时更多菜单不展示类型定义", async () => {
+  const t = setup();
+  await t.row(a);
+  vi.spyOn(codeOptions, "allows").mockReturnValue(false);
+  fireEvent.click(screen.getByRole("button", { name: "更多" }));
+  await screen.findByRole("menu");
+  expect(screen.queryByText("转到类型定义")).toBeNull();
+});
+it("类型定义菜单打开后关闭当前语言，旧命令不可执行", async () => {
+  const t = setup();
+  const candidates = vi.fn(() => Promise.resolve(definitions()));
+  t.grant.candidates = candidates;
+  await t.row(a);
+  const item = await openTypeMenu();
+  vi.spyOn(codeOptions, "allows").mockReturnValue(false);
+  fireEvent.click(item);
+  expect(candidates).not.toHaveBeenCalled();
+});
+it.each(["关闭语言", "切换归属", "撤权"])("等待类型定义时%s，迟到的精确结果不能打开", async (change) => {
+  const t = setup();
+  let resolve!: (page: CandidatePage) => void;
+  const candidates = vi.fn(() => new Promise<CandidatePage>(done => { resolve = done; }));
+  const confirm = vi.fn(() => Promise.resolve(true));
+  t.grant.candidates = candidates;
+  t.grant.confirm = confirm;
+  await t.row(a);
+  fireEvent.click(await openTypeMenu());
+  expect(candidates).toHaveBeenCalledOnce();
+  if (change === "关闭语言") vi.spyOn(codeOptions, "allows").mockReturnValue(false);
+  else if (change === "切换归属") act(() => codeOptions.changed());
+  else t.revoke();
+  await act(async () => resolve({ ...definitions(), complete: true, status: "ok" }));
+  expect(confirm).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "选择类型定义" })).toBeNull();
+  expect(t.panel().tabs).toHaveLength(1);
+});
+it("类型定义使用独立操作，完整且唯一才直达，复核来源和目标", async () => {
+  const t = setup();
+  const candidates = vi.fn(() => Promise.resolve({
+    ...definitions(), complete: true, status: "ok" as const,
+  }));
+  const confirm = vi.fn(() => Promise.resolve(true));
+  t.grant.candidates = candidates;
+  t.grant.confirm = confirm;
+  await t.row(a);
+  fireEvent.click(await openTypeMenu());
+  await t.row(b);
+  expect(candidates).toHaveBeenCalledWith("typeDefinition", a, text(a), range.start);
+  expect(t.resolve).not.toHaveBeenCalled();
+  expect(confirm.mock.calls).toEqual([[b,7],[a,7],[b,7],[a,7]]);
+});
+it("不完整的类型定义须手动确认，并且不展示越权续页", async () => {
+  const t = setup();
+  const first = { ...definitions(), nextOffset: 1 };
+  const next = { ...definitions("D:/other/Key.java", "secretSymbol"), previousOffset: 0, offset: 1 };
+  t.grant.candidates = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(next);
+  await t.row(a);
+  fireEvent.click(await openTypeMenu());
+  await screen.findByRole("dialog", { name: "选择类型定义" });
+  expect(screen.getByText("模块、依赖或源码未能完整解析")).toBeTruthy();
+  expect(t.panel().tabs).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  await waitFor(() => expect(screen.queryByText("runImpl")).toBeNull());
+  expect(document.body.innerHTML).not.toMatch(/secretSymbol|Key\.java/);
+  expect(t.panel().tabs).toHaveLength(1);
+});
+it("打开类型定义菜单后撤权不发请求", async () => {
+  const t = setup();
+  const candidates = vi.fn(() => Promise.resolve(definitions()));
+  t.grant.candidates = candidates;
+  await t.row(a);
+  const item = await openTypeMenu();
+  t.revoke();
+  fireEvent.click(item);
+  expect(candidates).not.toHaveBeenCalled();
+  expect(t.panel().tabs).toHaveLength(1);
+});
 it("定义完整且原生返回直达目标时只查一次", async () => {
   const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
   const t = setup({ resolveOrList });

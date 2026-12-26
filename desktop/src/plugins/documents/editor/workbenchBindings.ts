@@ -67,6 +67,7 @@ export function enableDocumentControls(
     "editor.structure",
     "editor.addToChat",
     "editor.definition",
+    "editor.typeDefinition",
     "editor.implementation",
     "editor.references",
     "editor.quickDefinition",
