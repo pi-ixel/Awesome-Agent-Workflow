@@ -77,7 +77,7 @@ it("编辑器引用仅交给对端，原始诊断不记录请求、通知回放�
     expect(JSON.stringify(notice.mock.calls)).toContain("secret-1");
     expect(lines).toHaveLength(3);
     expect(lines.join("\n")).not.toMatch(/secret-1|secret-2|private-file/);
-    expect(lines.map((line) => JSON.parse(line))).toEqual(
+    expect(lines.map((line): unknown => JSON.parse(line))).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           method: "session/prompt",

@@ -18,7 +18,9 @@ export function createDocuments(
 ): DocumentsService & { dispose(this: void): void } {
   const { dispose: disposeEditor, releaseProject: releaseEditorProject, ...editor } =
     createMarkdownEditor(files);
-  const context = files.editorExclusions ? createChatContext(editor, files.editorExclusions) : undefined;
+  const context = files.editorExclusions
+    ? createChatContext(editor, files.editorExclusions.bind(files))
+    : undefined;
   const { dispose: disposeFileFind, ...fileFind } = createFileFind(
     typeof document === "undefined" ? undefined : document,
   );

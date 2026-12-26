@@ -26,14 +26,14 @@ function setup() {
     ...documentFileHost,
     editorExclusions: rules,
     editorConfig: undefined,
-    preview: async () => ({
-      kind: "text",
+    preview: () => Promise.resolve({
+      kind: "text" as const,
       content: text,
       mime: "text/plain",
       bytes: 23,
     }),
     textWindow: undefined,
-    watch: async () => () => {},
+    watch: () => Promise.resolve(() => {}),
   });
   const source = documents.editorContext!;
   let enabled = true,
@@ -195,7 +195,7 @@ it("drops late authorizations after a tab change", async () => {
   try {
     await waitFor(() => expect(env.rules).toHaveBeenCalled());
     env.setTab("file-2");
-    await act(async () => resolve([]));
+    await act(() => { resolve([]); return Promise.resolve(); });
     expect(env.source.read(project, "a")).toBeUndefined();
   } finally {
     unmount();
