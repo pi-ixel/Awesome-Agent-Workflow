@@ -1,3 +1,4 @@
+import { DependencyCheck } from "./DependencyCheck.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   SettingCard,
@@ -169,6 +170,7 @@ function Environment({
             })}
         </>
       )}
+      {expanded && data && <DependencyCheck tools={tools} token={token} />}
     </SettingCard>
   );
 }
