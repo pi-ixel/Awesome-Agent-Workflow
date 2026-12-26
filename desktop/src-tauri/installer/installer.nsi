@@ -1123,29 +1123,55 @@ Section Install
   Call AawReportStage
 
   ; Copy main executable
-!ifndef AAW_DELTA
-  ; 在覆盖程序之前检查四个文件的重命名权限。只打开句柄，不写文件或读取模型。
-  !macro AawCheckVoiceFile name
-    IfFileExists "$INSTDIR\voice-input\${name}" 0 +5
-    System::Call 'kernel32::CreateFileW(w "$INSTDIR\voice-input\${name}", i 0x10000, i 7, p 0, i 3, i 0, p 0) p.r0'
-    StrCmp $0 -1 aawVoiceLocked
+  ; 只打开已有文件，不截断内容。语音资源需要重命名权限，增量包不会改写它们。
+  !macro AawCheckFile name access
+    IfFileExists "$INSTDIR\${name}" 0 +6
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${name}", i ${access}, i 7, p 0, i 3, i 0, p 0) p.r0 ?e'
+    Pop $1
+    StrCpy $AawStage "file-error:check:$1:${name}"
+    StrCmp $0 -1 aawFileBlocked
     System::Call 'kernel32::CloseHandle(p r0)'
-    ClearErrors
   !macroend
-  !insertmacro AawCheckVoiceFile "senseready\model.int8.onnx"
-  !insertmacro AawCheckVoiceFile "senseready\tokens.txt"
-  !insertmacro AawCheckVoiceFile "onnxruntime.dll"
-  !insertmacro AawCheckVoiceFile "sherpa-onnx-c-api.dll"
-  Goto aawVoiceAvailable
-  aawVoiceLocked:
+  !insertmacro AawCheckFile "desktop.exe" 0x40000000
+  {{#each resources}}
+    !if "{{this.[1]}}" == "voice-input\senseready\model.int8.onnx"
+      !define AAW_REUSED_ASSET
+    !else if "{{this.[1]}}" == "voice-input\senseready\tokens.txt"
+      !define AAW_REUSED_ASSET
+    !else if "{{this.[1]}}" == "voice-input\onnxruntime.dll"
+      !define AAW_REUSED_ASSET
+    !else if "{{this.[1]}}" == "voice-input\sherpa-onnx-c-api.dll"
+      !define AAW_REUSED_ASSET
+    !endif
+    !ifdef AAW_REUSED_ASSET
+      !undef AAW_REUSED_ASSET
+      !ifndef AAW_DELTA
+        !insertmacro AawCheckFile "{{this.[1]}}" 0x10000
+      !endif
+    !else
+      !insertmacro AawCheckFile "{{this.[1]}}" 0x40000000
+    !endif
+  {{/each}}
+  Goto aawFilesAvailable
+  aawResourceFailure:
+    !ifndef AAW_DELTA
+      ; 尚未开始交换模型，没有待恢复的旧文件。
+      SetOutPath "$INSTDIR"
+      RMDir /r "$R8"
+    !endif
+  aawFileBlocked:
+    Call AawReportStage
     SetErrorLevel 2
-    Abort "语音资源正在使用或不可替换，请关闭应用后重试。"
-  aawVoiceAvailable:
-!endif
+    Abort "应用文件正在使用或不可写，请关闭应用后重试。"
+  aawFilesAvailable:
+  StrCpy $AawStage "file-error:write:-:desktop.exe"
+  ClearErrors
   File "${MAINBINARYSRCPATH}"
+  IfErrors aawFileBlocked
 
   !ifndef AAW_DELTA
-    ; Stage on the destination volume, keeping old hard links intact.
+    ; 在目标卷暂存，保留旧版硬链接。
+    StrCpy $AawStage "file-error:mkdir:-:voice-input"
     ClearErrors
     GetTempFileName $R8 "$INSTDIR"
     IfErrors aawVoiceAbort
@@ -1154,14 +1180,16 @@ Section Install
     CreateDirectory "$R8\old\senseready"
     IfErrors aawVoiceAbort
     !ifdef AAW_USE_COMPONENTS
+      StrCpy $AawStage "file-error:unpack:-:components.exe"
       InitPluginsDir
       SetCompress off
       File "/oname=$PLUGINSDIR\components.exe" "${AAW_COMPONENT_CACHE}"
       SetCompress auto
-      IfErrors aawVoiceAbort
+      IfErrors aawVoiceDiscard
       ExecWait '"$PLUGINSDIR\components.exe" /S /D=$R8\voice-input' $0
-      IfErrors aawVoiceAbort
-      StrCmp $0 0 +1 aawVoiceAbort
+      IfErrors aawVoiceDiscard
+      StrCpy $AawStage "file-error:unpack:$0:components.exe"
+      StrCmp $0 0 +1 aawVoiceDiscard
     !endif
     !macro AawStage name
       !if "${name}" == "voice-input\senseready\model.int8.onnx"
@@ -1174,7 +1202,12 @@ Section Install
         SetOutPath "$R8"
       !endif
     !macroend
+    !macro AawRequireAsset name
+      StrCpy $AawStage "file-error:unpack:-:voice-input\${name}"
+      IfFileExists "$R8\voice-input\${name}" 0 aawVoiceDiscard
+    !macroend
     !macro AawSwap name
+      StrCpy $AawStage "file-error:replace:-:voice-input\${name}"
       IfFileExists "$R8\voice-input\${name}" +2 0
       Goto aawVoiceRestore
       IfFileExists "$INSTDIR\voice-input\${name}" 0 +3
@@ -1190,10 +1223,10 @@ Section Install
       Rename "$R8\old\${name}" "$INSTDIR\voice-input\${name}"
     !macroend
     !macro AawCommit
-      IfFileExists "$R8\voice-input\senseready\model.int8.onnx" 0 aawVoiceAbort
-      IfFileExists "$R8\voice-input\senseready\tokens.txt" 0 aawVoiceAbort
-      IfFileExists "$R8\voice-input\onnxruntime.dll" 0 aawVoiceAbort
-      IfFileExists "$R8\voice-input\sherpa-onnx-c-api.dll" 0 aawVoiceAbort
+      !insertmacro AawRequireAsset "senseready\model.int8.onnx"
+      !insertmacro AawRequireAsset "senseready\tokens.txt"
+      !insertmacro AawRequireAsset "onnxruntime.dll"
+      !insertmacro AawRequireAsset "sherpa-onnx-c-api.dll"
       ClearErrors
       !insertmacro AawSwap "senseready\model.int8.onnx"
       !insertmacro AawSwap "senseready\tokens.txt"
@@ -1207,9 +1240,12 @@ Section Install
       !insertmacro AawUndo "onnxruntime.dll"
       !insertmacro AawUndo "senseready\tokens.txt"
       !insertmacro AawUndo "senseready\model.int8.onnx"
+      ; 回滚也失败时必须保留旧文件。
       IfErrors aawVoiceAbort
+      aawVoiceDiscard:
       RMDir /r "$R8"
       aawVoiceAbort:
+      Call AawReportStage
       SetErrorLevel 2
       Abort "语音资源未能完成替换，请关闭应用后重试。"
       aawVoiceDone:
@@ -1217,9 +1253,14 @@ Section Install
   !endif
   ; Copy resources
   {{#each resources_dirs}}
+    StrCpy $AawStage "file-error:mkdir:-:{{this}}"
+    ClearErrors
     CreateDirectory "$INSTDIR\\{{this}}"
+    IfErrors aawResourceFailure
   {{/each}}
   {{#each resources}}
+    StrCpy $AawStage "file-error:write:-:{{this.[1]}}"
+    ClearErrors
     !ifdef AAW_USE_COMPONENTS
       !define AAW_CACHED_FILE
       !if "{{this.[1]}}" == "voice-input\aaw-voice.exe"
@@ -1242,18 +1283,20 @@ Section Install
         !endif
         !endif
       !endif
-      IfErrors aawVoiceAbort
     !else
       !ifndef AAW_DELTA
         !insertmacro AawStage "{{this.[1]}}"
       !endif
     !endif
+    IfErrors aawResourceFailure
     !ifdef AAW_CACHED_FILE
       !undef AAW_CACHED_FILE
     !else
       File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+      IfErrors aawResourceFailure
     !endif
     SetOutPath "$INSTDIR"
+    IfErrors aawResourceFailure
   {{/each}}
   !ifndef AAW_DELTA
     !insertmacro AawCommit

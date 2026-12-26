@@ -173,6 +173,30 @@ fn installer_begin(
                     if !exit.success() {
                         let stage = std::fs::read_to_string(&progress).unwrap_or_default();
                         log_line(&log, &format!("Failed backend stage: {}", stage.trim()));
+                        if let Some(detail) = stage.trim().strip_prefix("file-error:") {
+                            let mut fields = detail.splitn(3, ':');
+                            if let (Some(action), Some(code), Some(path)) =
+                                (fields.next(), fields.next(), fields.next())
+                            {
+                                return Err(match (action, code) {
+                                    ("check", "32" | "33" | "1224") => {
+                                        format!("文件 {path} 正被占用。请关闭使用它的程序后重试。")
+                                    }
+                                    ("check", "5") => format!(
+                                        "无法替换 {path}。请关闭相关程序并检查写入权限后重试。"
+                                    ),
+                                    ("unpack", _) => {
+                                        format!("无法解压安装组件 {path}。请检查剩余空间后重试。")
+                                    }
+                                    ("mkdir", _) => {
+                                        format!("无法创建目录 {path}。请检查安装位置和权限后重试。")
+                                    }
+                                    _ => format!(
+                                        "无法写入 {path}。请检查文件占用、权限和剩余空间后重试。"
+                                    ),
+                                });
+                            }
+                        }
                         if stage.trim() == "cancelled-running" {
                             return Err(
                                 "已取消安装，未替换应用文件。关闭 AAW Desktop 后可重试。".into()
@@ -398,6 +422,68 @@ pub fn run(mut context: tauri::Context<tauri::Wry>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn blocked_update_reports_the_file_and_retry_advice_in_status_and_log() {
+        let error = run_failed_update(r"file-error:check:32:agent-browser\agent-browser.exe");
+        assert!(
+            error.contains("agent-browser.exe") && error.contains("占用"),
+            "{error}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unpack_failure_explains_which_component_could_not_be_extracted() {
+        let error = run_failed_update("file-error:unpack:2:components.exe");
+        assert!(
+            error.contains("解压") && error.contains("components.exe"),
+            "{error}"
+        );
+    }
+
+    #[cfg(windows)]
+    fn run_failed_update(stage: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let setup = dir.path().join("setup.cmd");
+        // 模拟内层 NSIS 的进程协议，输入来自安装脚本集成测试。
+        std::fs::write(
+            &setup,
+            format!("@echo off\r\n> \"%AAW_INSTALL_PROGRESS%\" echo {stage}\r\nexit /b 2\r\n"),
+        )
+        .unwrap();
+        let log = dir.path().join("setup-shell.log");
+        let destination = dir.path().join("AAW Desktop").display().to_string();
+        let app = tauri::test::mock_app();
+        app.manage(Installer {
+            setup,
+            log: log.clone(),
+            progress: dir.path().join("install.status"),
+            status: Arc::new(Mutex::new(Status {
+                phase: "ready".into(),
+                stage: "prepare".into(),
+                busy: false,
+                error: String::new(),
+                destination: destination.clone(),
+                version: "1.0.0".into(),
+                update: true,
+            })),
+        });
+
+        installer_begin(app.state(), destination, false).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while installer_status(app.state()).busy {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let status = installer_status(app.state());
+        assert_eq!(status.phase, "failure");
+        assert!(status.error.contains("重试"), "{}", status.error);
+        let log = std::fs::read_to_string(log).unwrap();
+        assert!(log.contains(stage) && log.contains(&status.error));
+        status.error
+    }
+
     #[test]
     fn rejects_destination_argument_injection() {
         for invalid in ["", "relative", "C:\\Apps\" /S", "C:\\Apps\n/UPDATE"] {

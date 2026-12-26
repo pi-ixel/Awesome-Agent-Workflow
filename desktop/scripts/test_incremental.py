@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -149,23 +150,26 @@ class Release(unittest.TestCase):
             "{{#each resources_dirs}}" + dirs + "{{/each}}",
             dirs.replace("{{this}}", r"voice-input\senseready"),
         )
-        item = block.split("{{#each resources}}")[1].split("{{/each}}")[0]
         targets = sorted(x for x in (dest / "voice-input").rglob("*") if x.is_file())
         files = [dest / "extra.txt", *targets]
-        block = block.replace(
-            "{{#each resources}}" + item + "{{/each}}",
-            "".join(
-                item.replace("{{this.[1]}}", str(x.relative_to(dest))).replace(
+        block = re.sub(
+            r"{{#each resources}}(.*?){{/each}}",
+            lambda m: "".join(
+                m[1].replace("{{this.[1]}}", str(x.relative_to(dest))).replace(
                     "{{no-escape @key}}", str(replacement)
                 )
                 for x in files
             ),
+            block, flags=re.S,
         )
         main = self.root / "desktop.exe"
         main.write_bytes(b"updated")
         full_script = "\n".join(
             lines[: lines.index("  !ifndef AAW_DELTA" + guard)]
             + [f'!define MAINBINARYSRCPATH "{main}"', block, "SectionEnd"]
+        ).replace(
+            "Var UpdateMode",
+            "Var UpdateMode\nVar AawStage\nFunction AawReportStage\nFunctionEnd",
         )
         nsi.write_text(
             full_script.replace("\x24{OUTFILE}", "full.exe"), encoding="utf-8-sig"

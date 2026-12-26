@@ -640,6 +640,8 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     // `App::run` 不返回（事件循环结束即进程退出），没有可 expect 的返回值。
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            #[cfg(windows)]
+            browser::agent_browser::shutdown();
             #[cfg(aaw_navigation)]
             live_navigation::shutdown();
             app_handle.state::<codeagent_sdk::CodeAgentHost>().retire();

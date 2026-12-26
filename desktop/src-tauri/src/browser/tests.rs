@@ -1,6 +1,84 @@
 use super::model::{Controller, PageSource, RequestStatus, TabLifecycle};
 use super::runtime::BrowserRuntime;
 
+#[cfg(windows)]
+#[tokio::test]
+async fn desktop_exit_releases_only_its_own_browser_daemon() {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let can_update =
+        |file: &std::path::Path| std::fs::OpenOptions::new().write(true).open(file).is_ok();
+    if let Some(file) = std::env::var_os("AAW_TEST_BROWSER_DAEMON") {
+        // 模拟 Desktop。命令返回后后台进程仍须可供后续命令复用。
+        super::agent_browser::run_json(None, "test", None, &[], &["tab".into(), "list".into()])
+            .await
+            .unwrap();
+        assert!(!can_update(std::path::Path::new(&file)));
+        std::fs::write(
+            std::path::Path::new(&file).with_extension("ready"),
+            b"ready",
+        )
+        .unwrap();
+        if std::env::var_os("AAW_TEST_BROWSER_SHUTDOWN").is_some() {
+            super::agent_browser::shutdown();
+            let late =
+                super::agent_browser::run_json(None, "test", None, &[], &["close".into()]).await;
+            assert!(late.is_err(), "退出时到达的关闭请求不应再启动浏览器命令");
+        }
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("agent-browser.cmd");
+    let daemon = dir.path().join("agent-browser.exe");
+    let other = dir.path().join("other/agent-browser.exe");
+    std::fs::create_dir(other.parent().unwrap()).unwrap();
+    let ping =
+        std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/ping.exe");
+    std::fs::copy(&ping, &daemon).unwrap();
+    std::fs::copy(&ping, &other).unwrap();
+    // 临时命令模拟 agent-browser 的进程边界，启动后台程序后立即返回。
+    std::fs::write(
+        &cli,
+        r#"@echo off
+python -c "import os,subprocess as sp; sp.Popen([os.environ['AAW_TEST_BROWSER_DAEMON'],'-n','12','127.0.0.1'],stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL,creationflags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP)" || exit /b 1
+echo {"success":true,"data":{"tabs":[]}}
+"#,
+    ).unwrap();
+    let mut independent = Command::new(&other)
+        .args(["-n", "30", "127.0.0.1"])
+        .creation_flags(0x0800_0000)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut host = Command::new(std::env::current_exe().unwrap());
+    host.args([
+        "--exact",
+        "browser::tests::desktop_exit_releases_only_its_own_browser_daemon",
+    ])
+    .env("AGENT_BROWSER_BIN", &cli)
+    .env("AAW_TEST_BROWSER_DAEMON", &daemon);
+    for shutdown in [false, true] {
+        if shutdown {
+            host.env("AAW_TEST_BROWSER_SHUTDOWN", "1");
+        }
+        let status = host.status().unwrap();
+        assert!(status.success());
+        std::fs::remove_file(daemon.with_extension("ready")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !can_update(&daemon) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(can_update(&daemon), "Desktop 退出后后台进程仍占用安装文件");
+    }
+    let other_running = independent.try_wait().unwrap().is_none();
+    let _ = independent.kill();
+    independent.wait().unwrap();
+    assert!(other_running);
+}
+
 fn runtime_with_tab() -> (BrowserRuntime, String) {
     let mut runtime = BrowserRuntime::default();
     runtime

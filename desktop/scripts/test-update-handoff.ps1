@@ -16,6 +16,10 @@ function Start-Process {
    if (!$global:handoffTest_parent.HasExited) { throw 'installer launched before parent exit' }
    if ($global:handoffTest_damage) {
      [IO.File]::WriteAllText($exe, 'broken')
+     if ($global:handoffTest_writerPath) {
+       [IO.File]::WriteAllText($global:handoffTest_writerPath, 'corrupted')
+       $global:handoffTest_writer = [IO.File]::Open($global:handoffTest_writerPath, 'Open', 'Write', 'ReadWrite, Delete')
+     }
      [void][IO.Directory]::CreateDirectory((Join-Path $testRoot 'voice-input'))
      [IO.File]::WriteAllText((Join-Path $testRoot 'voice-input/aaw-voice.exe'), 'new')
      [void][IO.Directory]::CreateDirectory((Join-Path $testRoot 'bin'))
@@ -84,6 +88,37 @@ foreach ($sidecar in 'voice-input/aaw-voice.exe','bin/aaw.exe') {
 }
 
 'PASS: installation failure rolls back the executable and new sidecar'
+
+# 安装被占用的组件拦住后，关闭安装界面仍能还原已改写的主程序并重启旧版。
+$browser = Join-Path $testRoot 'agent-browser\agent-browser.exe'
+[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($browser))
+[IO.File]::WriteAllText($browser, 'unchanged')
+$held = [IO.File]::Open($browser, 'Open', 'Read', 'Read')
+try {
+  $global:handoffTest_exitCode = 1
+  $global:handoffTest_events.Clear()
+  & $scriptPath -ParentPid 1 -Installer $global:handoffTest_installer -Destination $testRoot -Executable $exe -Ready $global:handoffTest_readyPath -Log (Join-Path $testRoot 'install.log') -ExpectedSha256 $installerHash -TargetVersion '1.2.3'
+  if (!$global:handoffTest_events.Contains('desktop-restarted') -or
+      [IO.File]::ReadAllText($exe) -ne 'test' -or [IO.File]::ReadAllText($browser) -ne 'unchanged') {
+    throw 'An unchanged, locked sidecar prevented rollback'
+  }
+  'PASS: locked unchanged component does not prevent rollback and restart'
+} finally { $held.Dispose() }
+
+# 同长度但内容已变。写入者允许替换，独占读校验失败也不能跳过还原。
+$global:handoffTest_writerPath = $browser
+try {
+  $global:handoffTest_exitCode = 1
+  $global:handoffTest_events.Clear()
+  & $scriptPath -ParentPid 1 -Installer $global:handoffTest_installer -Destination $testRoot -Executable $exe -Ready $global:handoffTest_readyPath -Log (Join-Path $testRoot 'install.log') -ExpectedSha256 $installerHash -TargetVersion '1.2.3'
+} finally {
+  $global:handoffTest_writerPath = $null
+  if ($global:handoffTest_writer) { $global:handoffTest_writer.Dispose() }
+}
+if (!$global:handoffTest_events.Contains('desktop-restarted') -or [IO.File]::ReadAllText($browser) -ne 'unchanged') {
+  throw 'Failed to restore a modified file that allows replacement'
+}
+'PASS: rollback replaces a modified component even when the optional comparison fails'
 foreach ($signal in '1.2.2/100','1.2.3/99','1.2.3/100') {
   $global:handoffTest_signal=$signal
   $global:handoffTest_exitCode=0
