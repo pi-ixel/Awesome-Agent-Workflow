@@ -35,6 +35,7 @@ dependencies = [
  "hyper-lsp-core",
  "hyper-rust-lsp",
  "hyper-web-lsp",
+ "rusqlite",
  "serde_json",
  "toml",
  "url",

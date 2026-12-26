@@ -189,21 +189,43 @@ impl Domain {
         drop(saved);
         let revision = s.revision();
         let mut count = 0;
-        for (lang, u) in &keys {
+        for group in keys.chunks(32) {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
             }
-            let id = match lang {
-                Language::Java => self.java.as_ref().ok_or(Error::Invalid)?.analysis(),
-                Language::Web => self.web.as_ref().ok_or(Error::Invalid)?.spec(),
-                Language::Rust => self.rust.as_ref().ok_or(Error::Invalid)?.analysis(),
-            };
-            let view = s.view(id, u)?;
-            match s.facts(&view, cancel) {
-                Ok(_) => count += 1,
-                Err(Error::Cancelled) => return Err(Error::Cancelled),
-                Err(Error::Stale) => return Err(Error::Stale),
-                Err(_) => report.limited = true,
+            if !guard() {
+                return Err(Error::Stale);
+            }
+            let views = group
+                .iter()
+                .map(|(lang, u)| {
+                    let id = match lang {
+                        Language::Java => self.java.as_ref().ok_or(Error::Invalid)?.analysis(),
+                        Language::Web => self.web.as_ref().ok_or(Error::Invalid)?.spec(),
+                        Language::Rust => self.rust.as_ref().ok_or(Error::Invalid)?.analysis(),
+                    };
+                    s.view(id, u)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            #[cfg(windows)]
+            if report.persistent {
+                match s.facts_batch(&views, cancel) {
+                    Ok(items) if items.len() == views.len() => count += items.len(),
+                    Err(
+                        e @ (Error::Cancelled | Error::Stale | Error::Conflict | Error::Denied),
+                    ) => return Err(e),
+                    _ => report.limited = true,
+                }
+                continue;
+            }
+            for view in &views {
+                match s.facts(view, cancel) {
+                    Ok(_) => count += 1,
+                    Err(
+                        e @ (Error::Cancelled | Error::Stale | Error::Conflict | Error::Denied),
+                    ) => return Err(e),
+                    Err(_) => report.limited = true,
+                }
             }
         }
         if !guard() {

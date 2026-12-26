@@ -12,3 +12,6 @@ hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "50d876e0
 hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "6166decdfdc1d06db2012cebd093834f07adc1d5", default-features = false, features = ["sqlite"] }
 serde_json = "1"
 url = "2"
+
+[target.'cfg(windows)'.dev-dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }

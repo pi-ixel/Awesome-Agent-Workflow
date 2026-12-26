@@ -142,6 +142,7 @@ fn restart(size: usize) {
     let (root, names) = fixture(size);
     let (cache, _) = fixture(0);
     let budget = Arc::new(Budget::new(100_000_000));
+    let mut cold = std::time::Duration::ZERO;
     for i in 0..3 {
         if i == 2 {
             fs::write(
@@ -172,11 +173,8 @@ fn restart(size: usize) {
             budget.peak(),
             t.elapsed()
         );
-        if size == TOTAL && i == 0 {
-            assert!(
-                t.elapsed() < std::time::Duration::from_secs(20),
-                "cold 10k exceeded 20 s"
-            );
+        if i == 0 {
+            cold = t.elapsed();
         }
         assert_eq!(r.batches, size.div_ceil(256));
         assert_eq!(r.peak, 256);
@@ -193,6 +191,9 @@ fn restart(size: usize) {
         );
     }
     fs::remove_dir_all(cache).unwrap();
+    if size == TOTAL {
+        assert!(cold.as_secs_f64() <= 20.0, "cold 10k exceeded 20 s");
+    }
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -226,6 +227,71 @@ fn skipped_sources_and_mid_batch_cancel_never_complete() {
     });
     assert!(matches!(result, Err(Error::Cancelled)));
     assert_eq!(b.in_use(), 0);
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(cache).unwrap();
+}
+
+#[test]
+fn failed_persistence_does_not_count_memory_hits_and_recovers() {
+    let (root, names) = fixture(65);
+    let (cache, _) = fixture(0);
+    let budget = Arc::new(Budget::new(100_000_000));
+    let open = || Domain::open(&root, "write-failure", budget.clone(), Some(&cache)).unwrap();
+    let mut domain = open();
+    let token = Cancellation::default();
+    let (name, text, _) = example(0);
+    domain
+        .save(Language::Java, &Files::from([(name.clone(), text.clone())]))
+        .unwrap();
+    let db_path = cache.join("index-v1.sqlite");
+    // Fail one URI, leaving the remaining transactions writable.
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fail_one BEFORE INSERT ON shared_facts_v1
+         WHEN NEW.uri LIKE '%/C0.java' BEGIN SELECT RAISE(ABORT,'test fault'); END;",
+        )
+        .unwrap();
+    let session = domain.session("query").unwrap();
+    let w = domain.bind(Language::Java, "query", session, None).unwrap();
+    for _ in 0..2 {
+        assert!(
+            !w.outline(&name, &text, None, &|| 1, &token)
+                .unwrap()
+                .unwrap()
+                .items
+                .is_empty()
+        );
+    }
+    assert_eq!(domain.parses(), [1, 0, 0]);
+    assert_eq!(domain.stats().unwrap().2, 0);
+    let rebuild = |d: Domain| {
+        d.rebuild_saved(
+            "rebuild",
+            &names,
+            &Files::new(),
+            classify,
+            &budget,
+            &token,
+            || true,
+        )
+    };
+    assert!(matches!(rebuild(domain), Err(Error::Conflict)));
+    drop(w);
+    let partial = rebuild(open()).unwrap();
+    assert!(!partial.complete() && partial.limited);
+    assert_eq!(partial.indexed, 33);
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TRIGGER fail_one;")
+        .unwrap();
+    let repaired = rebuild(open()).unwrap();
+    assert!(repaired.complete());
+    assert_eq!(repaired.indexed, 65);
+    let warm = rebuild(open()).unwrap();
+    assert!(warm.complete());
+    assert_eq!(warm.parses, [0; 3]);
+    assert_eq!(budget.in_use(), 0);
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(cache).unwrap();
 }
