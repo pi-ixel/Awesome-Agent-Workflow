@@ -300,7 +300,17 @@ fn all_three_provider_caches_reopen_and_refresh_independently() {
                 .outline(path, text, None, &|| 1, &Cancellation::default())
                 .unwrap()
                 .unwrap();
-            assert!(!outline.items.is_empty(), "{lang:?} phase={index}");
+            let (present, absent) = if changed[slot] {
+                ("Other", "Item")
+            } else {
+                ("Item", "Other")
+            };
+            let contains = |name: &str| outline.items.iter().any(|item| item["name"] == name);
+            assert!(
+                contains(present) && !contains(absent),
+                "{lang:?} phase={index} expected={present} got={:?}",
+                outline.items
+            );
         }
         let stats = domain.stats().unwrap();
         assert_eq!(domain.parses(), expected, "phase={index} stats={stats:?}");
