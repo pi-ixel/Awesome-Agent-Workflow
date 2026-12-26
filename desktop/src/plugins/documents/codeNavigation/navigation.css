@@ -75,7 +75,7 @@
   background: color-mix(in srgb, currentColor 13%, transparent);
 }
 .code-symbol.method {
-  color: color-mix(in srgb, var(--color-accent) 70%, var(--color-ink));
+  color: color-mix(in srgb, var(--color-accent-ink) 70%, var(--color-ink));
 }
 .code-symbol.field,
 .code-symbol.interface {
