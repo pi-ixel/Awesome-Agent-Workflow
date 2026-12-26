@@ -45,7 +45,7 @@ pub(super) fn check_project(data: &Path, project: &str) -> Result<()> {
     }
     let prefs: std::collections::BTreeMap<String, Option<String>> =
         crate::storage_preferences::read_record(&data.join("configuration/preferences.json"))?;
-    if grants::removed(
+    if !grants::listed(
         prefs
             .get("aaw-desktop/workspace/v1")
             .and_then(Option::as_deref),
@@ -71,16 +71,6 @@ pub(super) fn retire(s: &Scope, revoke: bool) {
     // ACTIVE is already detached. Never hold the dispatch lock while waiting for
     // a reader, which must observe the failed ticket before returning.
     s.cancel();
-    if let Ok(mut pending) = s.handoff.lock() {
-        if revoke {
-            for d in pending.values() {
-                if d.revoke().is_err() {
-                    eprintln!("navigation: detached domain cleanup incomplete")
-                }
-            }
-        }
-        pending.clear();
-    }
     if let Ok(mut cache) = s.cache.lock() {
         release_domains(&mut cache, revoke)
     }
@@ -96,9 +86,7 @@ fn revoke_matching(data: &Path, affected: impl FnOnce(&Scope) -> bool) {
     } else {
         None
     };
-    // Do not wait on a running worker while holding storage's WRITER.
-    // The old ticket is already unreachable. Drop revokes both cache and handoff
-    // after the last in-flight reference releases its read locks.
+    // 持有存储写锁时不等待分析器。旧授权已不可达，最后一个读取者退出后释放缓存。
     if let Some(old) = old {
         old.revoked.store(true, Ordering::Release);
         old.cancel();
@@ -117,22 +105,11 @@ pub(crate) fn workspace_will_change(data: &Path, before: Option<&str>, after: Op
         inactive_change(data, |l| l.transition(before, after));
     }
     revoke_matching(data, |s| {
-        grants::changed(before, after, &s.owner.project)
-            && (grants::removed(after, &s.owner.project)
-                || grants::listed(before, &s.owner.project)
+        grants::changed(before, after, &s.project)
+            && (grants::removed(after, &s.project)
+                || grants::listed(before, &s.project)
                 || !s.links.is_empty())
     });
-}
-pub(crate) fn composition_will_change(data: &Path, owner: &SessionIdentity) {
-    if let Ok(mut slot) = REGISTRY.lock()
-        && let Some((dir, registry)) = slot.as_mut()
-        && dir.as_path() == data
-    {
-        registry.revoke(&owner.project);
-    } else {
-        inactive_change(data, |l| l.revoke(&owner.project));
-    }
-    revoke_matching(data, |s| s.owner == *owner && !s.links.is_empty());
 }
 pub(crate) fn shutdown() {
     EXITING.store(true, Ordering::Release);

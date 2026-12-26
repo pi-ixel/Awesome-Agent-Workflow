@@ -291,10 +291,13 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const binding = ctx.inject(["project"], function documentProjectView(scoped) {
       const { project } = scoped;
+      const workspace = project.projects.workspace;
+      const currentProject = () => workbench.navigation.getState().contextPath
+        ?? workspace.getState().selectedPath ?? workspace.getState().activePath;
       scoped.effect(() => {
         const binding = documents.navigationScope;
         if (!binding) return () => {};
-        // 切换会话或撤权时，旧临时文件留在原工作区，但不再允许被替换。
+        // 切换项目或撤权时，旧临时文件留在原工作区，但不再允许被替换。
         let previousGrant=binding.getSnapshot();
         const stopTemporary=binding.subscribe(()=>{
           const prior=previousGrant;
@@ -307,24 +310,16 @@ export function apply(ctx: Context): void {
             if(tab)panels.pinTab?.(project,tab.id);
           }
         });
-        const session = project.conversation.foreground.session;
-        const workspace = project.projects.workspace;
-        const sync = (retry = false) => {
-          const path = workspace.getState().activePath;
-          const state = session.getState();
-          const source = path && project.sessions.foregroundSessionSource?.(path);
-          if (navigationPreference.read()!=="on" || !path || !source || state.openingSessionId || !state.activeSessionId ||
-              source.sessionId !== state.activeSessionId || isRemoteProjectPath(path) ||
-              pathKey(source.cwd) !== pathKey(projectFolderPath(path))) {
+        const update = () => {
+          const path = currentProject();
+          if (navigationPreference.read() !== "on" || !path || isRemoteProjectPath(path)) {
             binding.select();
             return;
           }
-          const links=state.relatedProjects;
-          const configured=workspace.getState().projectFolders?.[pathKey(path)]?.relatedPaths??[];
-          const related=(!links||links.pending||links.error||links.isApplying)?[]:links.paths.filter(r=>!isRemoteProjectPath(r)&&configured.some(c=>pathKey(c)===pathKey(r)));
-          binding.select({ related, project: path, root: source.cwd, id: source.sessionId, agent: source.agentId },retry);
+          const folders = workspace.getState().projectFolders?.[pathKey(path)];
+          const related = folders?.relatedPaths.filter(p => !isRemoteProjectPath(p)) ?? [];
+          binding.select({ related, project: path, root: projectFolderPath(path) });
         };
-        const update = () => sync();
         const detach=codeOptions.attach({
           run:binding.settings,
           queries(next){
@@ -340,31 +335,39 @@ export function apply(ctx: Context): void {
             return result;
           }
         });
-        const unregister=navigationPreference.register(binding.available, (publish) => {
+        const available = async () => {
+          if (!(await binding.available())) return false;
+          // 在首个项目开始索引前恢复语言开关。
+          const mask = codeOptions.read().mask;
+          if (mask !== 15) await binding.settings("flags", mask);
+          return true;
+        };
+        const unregister=navigationPreference.register(available, (publish) => {
           const refresh = () => {
-            const path = workspace.getState().activePath;
+            const path = currentProject();
             const grant = binding.getSnapshot();
             publish(path && isRemoteProjectPath(path) ? "ssh" :
               path && grant?.current() && pathKey(grant.root) === pathKey(projectFolderPath(path)) ? "ready" : "unbound");
           };
           const offBinding = binding.subscribe(()=>{codeOptions.changed();refresh()});
           const offWorkspace = workspace.subscribe(refresh);
+          const offPage = workbench.navigation.subscribe(refresh);
           refresh();
-          return () => { offBinding(); offWorkspace(); };
+          return () => { offBinding(); offWorkspace(); offPage(); };
         });
         const stopPreference=navigationPreference.subscribe(update);
-        const stopEntry = project.sessions.onSessionEntryOpened?.(() => sync(true));
-        const stopSession = session.subscribe(update);
+        const stopPage = workbench.navigation.subscribe(update);
         const stopWorkspace = workspace.subscribe(update);
         update();
-        return () => { stopPreference();detach();unregister();stopEntry?.(); stopSession(); stopWorkspace(); binding.select(); stopTemporary(); };
+        return () => { stopPreference();detach();unregister();stopPage(); stopWorkspace(); binding.select(); stopTemporary(); };
       });
       scoped.effect(() => workbench.register("overlays", {
         id: "documents-global-search",
         scope: "window",
         View: function SearchOverlay() {
-          const workspace = project.projects.workspace;
-          const root = useStore(workspace, state => state.activePath);
+          const context = useStore(workbench.navigation, state => state.contextPath);
+          const selected = useStore(workspace, state => state.selectedPath ?? state.activePath);
+          const root = context ?? selected;
           const grant = useGrant(documents);
           const session = project.conversation.foreground.session;
           const sessionId = useSyncExternalStore(session.subscribe, () => session.getState().openingSessionId ? undefined : session.getState().activeSessionId);
@@ -379,8 +382,8 @@ export function apply(ctx: Context): void {
             ...panel.tabs.map(tab => ({tab, time: tab.id === panel.active ? Infinity : tab.openedAt ?? 0})),
             ...(panel.recentlyClosed ?? []).map(({tab,closedAt})=>({tab,time:closedAt})),
           ].sort((a,b)=>b.time-a.time).flatMap(({tab})=>readDocumentTab(tab,"file")?.path ?? []) : [];
-          return <DocumentAnnotationContext.Provider value={project.drafts.annotationEditor}><GlobalSearch key={JSON.stringify([root,sessionId,grant?.id])} root={root}
-            current={() => isActive() && workspace.getState().activePath === root && !session.getState().openingSessionId && session.getState().activeSessionId === sessionId}
+          return <DocumentAnnotationContext.Provider value={project.drafts.annotationEditor}><GlobalSearch key={JSON.stringify([root,grant?.id])} root={root}
+            current={() => isActive() && currentProject() === root}
             recentFiles={recent} changedFiles={changes} documents={documents} navigation={navigation} /></DocumentAnnotationContext.Provider>;
         },
       }));
@@ -397,7 +400,7 @@ export function apply(ctx: Context): void {
           id: "documents",
           check: (path) => documents.editor.confirm(path),
           closed: (path) => {
-            if (project.projects.workspace.getState().activePath === path) documents.navigationScope?.select();
+            if (currentProject() === path) documents.navigationScope?.select();
             documents.releaseProject(path);
           },
         }),

@@ -2,7 +2,7 @@ import { it, expect, vi } from "vitest";
 import type { Terminal, ILinkProvider } from "@xterm/xterm";
 import { navigationPreference as preference } from "../../../src/shared/navigationPreference.ts";
 import { registerTerminalLinks } from "../../../src/plugins/terminal/rendering/terminalLinks.ts";
-it("does not contact the host on startup, checks support on settings mount and forgets consent on unload", async () => {
+it("does not contact the host on startup, checks support on settings mount and persists an explicit opt-out", async () => {
   const available = vi.fn(() => Promise.resolve(true));
   const release = preference.register(available);
   expect(available).not.toHaveBeenCalled();
@@ -53,13 +53,14 @@ it("routes explicit source locations separately from URLs, rejects parent traver
   ]);
   expect(url).toHaveBeenCalledWith("https://example.com/a.js:4");
 });
-it("restores an explicit window opt-in only after a new host capability check", async () => {
+it("restores an explicit opt-in after restart only after a new host capability check", async () => {
   const unregister = preference.register(() => Promise.resolve(true));
   const close = preference.inspect();
   await vi.waitFor(() => expect(preference.read()).toBe("off"));
   preference.set(true);
   close();
   unregister();
+  sessionStorage.clear();
   const denied = preference.register(() => Promise.resolve(false));
   await Promise.resolve();
   expect(preference.read()).toBe("unavailable");
@@ -71,4 +72,32 @@ it("restores an explicit window opt-in only after a new host capability check", 
   const probe = vi.fn(() => Promise.resolve(true));
   preference.register(probe)();
   expect(probe).not.toHaveBeenCalled();
+});
+
+it("restores gutter and language switches without restoring host authorization", async () => {
+  const { codeOptions } = await import("../../../src/shared/codeOptions.ts");
+  const detach = codeOptions.attach({
+    run: () =>
+      Promise.resolve({
+        allowed: true,
+        supported: true,
+        mask: 14,
+        loaded: 1,
+        files: 3,
+        used: 1,
+        stats: null,
+      }),
+    rebuild: () => Promise.resolve({ complete: true, indexed: 0 }),
+    queries: () => [],
+  });
+  codeOptions.set("gutter", false);
+  await codeOptions.run("flags", 14);
+  detach();
+  vi.resetModules();
+  const { codeOptions: restored } =
+    await import("../../../src/shared/codeOptions.ts");
+  expect(restored.read().gutter).toBe(false);
+  expect(restored.allows("Service.java")).toBe(false);
+  expect(restored.read().status).toBeUndefined();
+  localStorage.removeItem("aaw.code-navigation.options.v1");
 });

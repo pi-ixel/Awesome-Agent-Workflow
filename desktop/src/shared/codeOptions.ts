@@ -31,9 +31,34 @@ const initial = {
   inline: true,
   gutter: true,
 };
+const storageKey = "aaw.code-navigation.options.v1";
+function preferences() {
+  const defaults = { ...initial, mask: 15 };
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    if (!saved || typeof saved !== "object") return defaults;
+    for (const key of Object.keys(initial) as (keyof typeof initial)[]) {
+      const value: unknown = Reflect.get(saved, key);
+      if (typeof value === "boolean") defaults[key] = value;
+    }
+    if ("mask" in saved && typeof saved.mask === "number" &&
+        Number.isInteger(saved.mask) && saved.mask >= 0 && saved.mask < 16)
+      defaults.mask = saved.mask;
+  } catch {
+    // 受限窗口无法读取存储时使用默认值。
+  }
+  return defaults;
+}
+function persist() {
+  const { shift, preview, temp, inline, gutter, mask } = state;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ shift, preview, temp, inline, gutter, mask }));
+  } catch {
+    // 存储不可用时保留当前窗口的设置。
+  }
+}
 let state = {
-  ...initial,
-  mask: 15,
+  ...preferences(),
   busy: false,
   error: "",
   notice: "",
@@ -88,6 +113,7 @@ async function run(action: Action, mask?: number, rebuild = false) {
       notice: action === "status" ? state.notice : notice,
       revision: state.revision + Number(action !== "status"),
     });
+    if (action === "flags") persist();
     return true;
   } catch {
     if (id === request)
@@ -123,8 +149,10 @@ export const codeOptions = {
   },
   available: () => !!host,
   queries: (next?: string[]) => host?.queries(next) ?? [],
-  set: (key: keyof typeof initial, enabled: boolean) =>
-    update({ [key]: enabled }),
+  set: (key: keyof typeof initial, enabled: boolean) => {
+    update({ [key]: enabled });
+    persist();
+  },
   run,
   http: () => (state.mask & 11) === 11,
   allows: (file: string) =>

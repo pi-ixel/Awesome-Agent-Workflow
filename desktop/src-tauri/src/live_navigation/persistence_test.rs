@@ -28,12 +28,10 @@ fn navigation_native_restart() {
     let root = base.join("root");
     let data = base.join("host");
     let project = display_path(&root);
-    let owner = SessionIdentity::new("demo", &project, Some("S1")).unwrap();
     if phase == "memory" {
         std::fs::create_dir(&base).unwrap();
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&data).unwrap();
-        owner.ensure(&data).unwrap();
         let workspace =
             json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
         crate::storage_preferences::write_record(
@@ -65,7 +63,14 @@ fn navigation_native_restart() {
     let consent = phase != "memory";
     let home = private::home(&data, &data, consent);
     assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
-    let input = json!({"agent":"demo","id":"S1","project":project,"root":project,"related":[]});
+    // 无需会话身份文件。登记项目也不能越权访问其他根目录或未配置的关联目录。
+    let input = json!({"project":project,"root":project,"related":[]});
+    if phase == "memory" {
+        let other = display_path(&data);
+        assert!(bind(data.clone(), json!({"project":other,"root":other})).is_err());
+        assert!(bind(data.clone(), json!({"project":project,"root":other})).is_err());
+        assert!(bind(data.clone(), json!({"project":project,"root":project,"related":[other]})).is_err());
+    }
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
     if phase == "markers" {

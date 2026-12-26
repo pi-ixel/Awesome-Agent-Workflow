@@ -35,7 +35,7 @@ it("代码智能单独注册，默认关闭，绑定、SSH 与注销分开显示
     await screen.findByText("已关闭");
     expect(preference.read()).toBe("off");
     fireEvent.click(toggle);
-    await screen.findByText("未绑定本地会话");
+    await screen.findByText("未授权本地项目");
     act(() => update("ready"));
     await screen.findByText("当前工作区已授权");
     act(() => update("ssh"));

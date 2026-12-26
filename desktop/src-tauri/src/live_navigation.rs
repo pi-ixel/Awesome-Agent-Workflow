@@ -3,17 +3,17 @@ mod linked;
 mod memory;
 mod private;
 mod settings;
-pub(crate) use lifecycle::{composition_will_change, set_local, shutdown, workspace_will_change};
+pub(crate) use lifecycle::{set_local, shutdown, workspace_will_change};
 mod text;
-// Main-window session binding. Never turn an arbitrary renderer path into a grant.
+// 主窗口只能绑定已登记项目，不信任前端传入的任意路径。
 use crate::{
     language_services::{
         Files, Language, Workspace,
-        domain::{Detached, Domain},
+        domain::Domain,
     },
     panel_file_search::Search,
     panel_files::display_path,
-    session_layout::SessionIdentity,
+    session_layout::{primary_project, project_key},
     text_window::Windows,
 };
 use hyper_lsp_core::{Budget, Cancellation, Operation, Position};
@@ -86,7 +86,7 @@ struct Scope {
     root: PathBuf,
     links: Vec<PathBuf>,
     data: PathBuf,
-    owner: SessionIdentity,
+    project: String,
     key: String,
     ticket: String,
     epoch: AtomicU64,
@@ -96,7 +96,6 @@ struct Scope {
     text: Mutex<Option<text::Cursor>>,
     hints: Mutex<crate::language_services::bounded::Hints>,
     cache: Mutex<Cache>,
-    handoff: Mutex<std::collections::BTreeMap<PathBuf, Detached>>,
 }
 fn exceeds_java_limit(name: &str, bytes: u64) -> bool {
     language(name) == Some(Language::Java)
@@ -133,22 +132,12 @@ impl Scope {
         {
             return Err(STALE.into());
         }
-        let path = self.owner.directory(&self.data).join("identity.json");
-        let identity: SessionIdentity =
-            serde_json::from_reader(std::fs::File::open(path).map_err(|_| "会话身份不可用")?)
-                .map_err(|_| "无效身份")?;
-        if identity != self.owner
-            || self
-                .owner
-                .deleted_marker(&self.data)
-                .map_err(|_| STALE)?
-                .try_exists()
-                .map_err(|_| STALE)?
-            || Path::new(self.owner.primary_project().as_ref())
-                .canonicalize()
-                .ok()
-                .as_ref()
-                != Some(&self.root)
+        lifecycle::check_project(&self.data, &self.project)?;
+        if Path::new(primary_project(&self.project).as_ref())
+            .canonicalize()
+            .ok()
+            .as_ref()
+            != Some(&self.root)
         {
             return Err(STALE.into());
         }
@@ -171,9 +160,6 @@ impl Scope {
     fn invalidate(&self) {
         self.epoch.fetch_max(next_view(), Ordering::AcqRel);
         self.cancel();
-        if let Ok(mut h) = self.handoff.lock() {
-            h.clear();
-        }
         if let Ok(mut c) = self.catalog.lock() {
             *c = std::sync::Weak::new();
         }
@@ -378,14 +364,12 @@ impl Scope {
             if self.request.load(Ordering::Acquire) != seq { return Err(STALE.into()); }
             *slot = Some(cancel.clone());
         }
-        // The settings action owns the snapshot under the cache lock. Drop all
-        // resident workers and any transfer before reopening this same grant.
+        // 设置操作持有缓存锁，重新打开当前项目之前先释放常驻分析器。
         let dirty = std::mem::take(&mut cache.dirty);
         *cache = Cache::default();
-        self.handoff.lock().map_err(|_| STALE)?.remove(&self.root);
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
         let domain = lifecycle::open_domain(
-            &self.data, &self.owner.project, &self.root, &self.root,
+            &self.data, &self.project, &self.root, &self.root,
             &private::physical(&self.root).unwrap_or_default(), budget.clone(),
             || uuid::Uuid::new_v4().as_u128(),
         )?;
@@ -692,27 +676,20 @@ impl Scope {
                     if cache.domain.is_none() {
                         // ticket is per binding, never a durable grant. Only opt into
                         // disk when the host supplies a durable grant generation.
-                        let prior = self.handoff.lock().map_err(|_| STALE)?.remove(root);
-                        let (d, session) = match prior.and_then(|p| p.resume(root, &cache.disk)) {
-                            Some(existing) => existing,
-                            None => {
-                                self.verify()?;
-                                let d = lifecycle::open_domain(
-                                    &self.data,
-                                    &self.owner.project,
-                                    &self.root,
-                                    root,
-                                    &private::physical(&self.root).unwrap_or_default(),
-                                    BUDGET
-                                        .get_or_init(|| Arc::new(Budget::new(100_000_000)))
-                                        .clone(),
-                                    || uuid::Uuid::new_v4().as_u128(),
-                                )?;
-                                self.check(seq, epoch)?;
-                                let s = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
-                                (d, s)
-                            }
-                        };
+                        self.verify()?;
+                        let d = lifecycle::open_domain(
+                            &self.data,
+                            &self.project,
+                            &self.root,
+                            root,
+                            &private::physical(&self.root).unwrap_or_default(),
+                            BUDGET
+                                .get_or_init(|| Arc::new(Budget::new(100_000_000)))
+                                .clone(),
+                            || uuid::Uuid::new_v4().as_u128(),
+                        )?;
+                        self.check(seq, epoch)?;
+                        let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
                         for kind in [Language::Java, Language::Web, Language::Rust] {
                             if !settings::enabled(kind) {
                                 continue;
@@ -1295,26 +1272,22 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
     .map_err(|e| e.to_string())?
 }
 fn bind(data: PathBuf, input: Value) -> Result<Value> {
-    let owner = SessionIdentity::new(
-        string(&input, "agent")?,
-        string(&input, "project")?,
-        Some(string(&input, "id")?),
-    )
-    .ok_or(STALE)?;
+    let project = project_key(string(&input, "project")?);
+    lifecycle::check_project(&data, &project)?;
     let raw = string(&input, "root")?;
     let path = Path::new(raw);
     if !path.is_absolute() || raw.starts_with("//") || raw.starts_with(r"\\") || !path.is_dir() {
         return Err(STALE.into());
     }
     let root = path.canonicalize().map_err(|_| STALE)?;
-    let key = serde_json::to_string(&owner).map_err(|_| STALE)?;
+    let key = serde_json::to_string(&("project-v1", &project)).map_err(|_| STALE)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     let scope = Scope {
         revoked: Default::default(),
-        links: linked::requested(&input, &data, &owner)?,
+        links: linked::requested(&input, &data, &project)?,
         root,
         data,
-        owner,
+        project,
         key,
         ticket: ticket.clone(),
         epoch: AtomicU64::new(next_view()),
@@ -1325,52 +1298,18 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
         text: Mutex::default(),
         hints: Mutex::default(),
         cache: Mutex::new(Cache::default()),
-        handoff: Mutex::default(),
     };
     LIVE.fetch_add(1, Ordering::AcqRel);
-    // Serialize grant validation and the ACTIVE swap with preferences and
-    // composer writes. Do not perform any provider work under WRITER.
+    // 项目校验、切换授权和写入工作区共用写锁。持锁期间不运行语言分析。
     let _writer = crate::storage_preferences::WRITER
         .lock()
         .map_err(|_| STALE)?;
-    lifecycle::check_project(&scope.data, &scope.owner.project)?;
     scope.verify()?;
     let related: Vec<_> = scope.links.iter().map(|r| display_path(r)).collect();
     let root = display_path(&scope.root);
     let mut slot = ACTIVE.lock().map_err(|_| STALE)?;
     if lifecycle::closing() {
         return Err(STALE.into());
-    }
-    if let Some(old) = slot.as_ref() {
-        if input["previous"] == old.ticket
-            && old.data == scope.data
-            && old.owner.project == scope.owner.project
-            && old.root == scope.root
-            && old.links == scope.links
-            && old.key != scope.key
-            && old.verify().is_ok()
-        {
-            // Do not wait on in-flight queries while holding ACTIVE.
-            if let Ok(mut cache) = old.cache.try_lock() {
-                let mut dst = scope.handoff.lock().map_err(|_| STALE)?;
-                for root in scope.roots() {
-                    let c = if root == &scope.root {
-                        &mut *cache
-                    } else if let Some(sub) = cache.related.get_mut(root) {
-                        sub
-                    } else {
-                        continue;
-                    };
-                    c.workers.clear();
-                    if let Some((d, session)) = c.domain.take() {
-                        if let Ok(next) = d.transfer(&c.disk, &scope.key) {
-                            dst.insert(root.clone(), next);
-                        }
-                        drop(session);
-                    }
-                }
-            }
-        }
     }
     let old = slot.replace(Arc::new(scope));
     drop(slot);

@@ -1,12 +1,12 @@
-// Window lifetime only. Startup never opts a user in.
+// 重启只恢复用户明确开启的选择，每次重新校验项目权限。
 type Preference = "unavailable" | "off" | "on";
 let probe: (() => Promise<boolean>) | undefined;
 let mounted = 0;
 // A reload can restore an explicit choice, never a session token or grant.
-const preferenceKey = "aaw.code-navigation.window.v1";
+const preferenceKey = "aaw.code-navigation.enabled.v1";
 function optedIn() {
   try {
-    return sessionStorage.getItem(preferenceKey) === "on";
+    return localStorage.getItem(preferenceKey) === "on";
   } catch {
     return false;
   }
@@ -22,7 +22,7 @@ function updateScope(next: Scope) {
 function refresh() {
   const check = probe;
   if ((mounted || optedIn()) && check && value === "unavailable")
-    void check().then((ok) => {
+    void check().catch(() => false).then((ok) => {
       if (ok && probe === check && value === "unavailable") publish(optedIn() ? "on" : "off");
     });
 }
@@ -79,8 +79,8 @@ export const navigationPreference = {
   set: (enabled: boolean) => {
     if (value === "unavailable") return;
     try {
-      if (enabled) sessionStorage.setItem(preferenceKey, "on");
-      else sessionStorage.removeItem(preferenceKey);
+      if (enabled) localStorage.setItem(preferenceKey, "on");
+      else localStorage.removeItem(preferenceKey);
     } catch {
       // Storage disabled: keep this choice in memory only.
     }

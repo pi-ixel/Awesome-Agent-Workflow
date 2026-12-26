@@ -88,7 +88,7 @@ export function CodeIntelligenceSettings() {
           ? "已关闭"
           : local
             ? "当前工作区已授权"
-            : "未绑定本地会话";
+            : "未授权本地项目";
   const recent = local && expanded === "history" ? options.queries() : [];
   const toggle = (key: string) => {
     expand(expanded === key ? "" : key);
@@ -150,7 +150,7 @@ export function CodeIntelligenceSettings() {
     report(
       result.length === next.length
         ? "记录已更新"
-        : "记录更新失败，请检查当前会话。",
+        : "记录更新失败，请检查当前项目。",
     );
     ask("");
     expand("history");
@@ -193,7 +193,7 @@ export function CodeIntelligenceSettings() {
       <Card label="代码智能">
         <Row
           label="启用代码智能"
-          desc="仅在当前窗口生效，首次查询按需加载。首次开启时可选择在本机保存语义索引或仅用内存。"
+          desc="记住此开关，打开本地项目后按需加载，无需新建会话。首次开启时可选择在本机保存语义索引或仅用内存。"
         >
           <ToggleSwitch
             label="本地代码导航与全文搜索"
@@ -208,8 +208,8 @@ export function CodeIntelligenceSettings() {
             scope === "ssh"
               ? "远程项目仅支持文件名搜索，不下载源码建立语义索引。"
               : local
-                ? "搜索限定当前工作树。HTTP 导航可访问本会话已授权的关联目录。"
-                : "请在已授权的本地项目中打开会话。"
+                ? "搜索限定当前工作树。HTTP 导航可访问当前项目配置的本地关联目录。"
+                : "请打开已添加的本地项目。"
           }
         >
           <span
@@ -239,7 +239,7 @@ export function CodeIntelligenceSettings() {
         )}
         <Row
           label="搜索历史"
-          desc="仅保留当前会话和工作树最近 50 条名称查询。"
+          desc="仅保留当前项目和工作树最近 50 条名称查询。"
           footer={
             local && expanded === "history" ? (
               <div className="w-full">
@@ -260,7 +260,7 @@ export function CodeIntelligenceSettings() {
           }
         >
           {!local ? (
-            "未绑定会话"
+            "未授权项目"
           ) : confirm === "清空记录" ? (
             prompt(confirm, () => history([]))
           ) : (

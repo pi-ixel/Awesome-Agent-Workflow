@@ -58,7 +58,7 @@ fn apply(app: tauri::AppHandle, data: PathBuf, local: PathBuf, input: Value) -> 
                 .as_ref()
                 .filter(|s| input["session"] == s.ticket)
                 .ok_or(STALE)?;
-            lifecycle::forget(&data, &s.owner.project);
+            lifecycle::forget(&data, &s.project);
             reset = true;
         }
         "status" => {}

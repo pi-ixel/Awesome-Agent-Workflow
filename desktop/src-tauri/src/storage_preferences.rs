@@ -241,18 +241,6 @@ fn save_composer(data: &Path, changes: Titles, importing: bool) -> Result<(), St
             load_with_legacy(&path, changes)?;
         } else {
             let mut stored: Titles = read_record(&path)?;
-            #[cfg(aaw_navigation)]
-            for (key, value) in &changes {
-                if key.starts_with("aaw-desktop/session-projects/v3/")
-                    && stored.get(key) != Some(value)
-                {
-                    if let Some(owner) =
-                        crate::session_layout::SessionIdentity::from_composer_key(key)
-                    {
-                        crate::live_navigation::composition_will_change(data, &owner);
-                    }
-                }
-            }
             stored.extend(changes);
             write_record(&path, &stored)?;
         }

@@ -85,6 +85,25 @@ fn id_directory(parent: &Path, value: &str) -> PathBuf {
     regular
 }
 
+pub(crate) fn project_key(project: &str) -> String {
+    let mut project = project.replace('\\', "/");
+    if !project.starts_with("//aaw-remote/")
+        && !project.starts_with("//aaw-project/")
+        && (project.starts_with("//") || project.as_bytes().get(1) == Some(&b':'))
+    {
+        project = project.to_lowercase();
+    }
+    project
+}
+
+pub(crate) fn primary_project(project: &str) -> std::borrow::Cow<'_, str> {
+    project
+        .strip_prefix("//aaw-project/")
+        .and_then(|reference| reference.split_once('/'))
+        .and_then(|(_, root)| percent_encoding::percent_decode_str(root).decode_utf8().ok())
+        .unwrap_or_else(|| project.into())
+}
+
 impl SessionIdentity {
     pub(crate) fn from_composer_key(key: &str) -> Option<Self> {
         let key = key
@@ -119,13 +138,7 @@ impl SessionIdentity {
         } else {
             agent.to_owned()
         };
-        let mut project = project.replace('\\', "/");
-        if !project.starts_with("//aaw-remote/")
-            && !project.starts_with("//aaw-project/")
-            && (project.starts_with("//") || project.as_bytes().get(1) == Some(&b':'))
-        {
-            project = project.to_lowercase();
-        }
+        let project = project_key(project);
         if agent_id.is_empty() || project.is_empty() || session_id == Some("") {
             return None;
         }
@@ -152,15 +165,7 @@ impl SessionIdentity {
     }
 
     pub(crate) fn primary_project(&self) -> std::borrow::Cow<'_, str> {
-        self.project
-            .strip_prefix("//aaw-project/")
-            .and_then(|reference| reference.split_once('/'))
-            .and_then(|(_, root)| {
-                percent_encoding::percent_decode_str(root)
-                    .decode_utf8()
-                    .ok()
-            })
-            .unwrap_or_else(|| self.project.as_str().into())
+        primary_project(&self.project)
     }
 
     fn project_directory(&self, data: &Path) -> PathBuf {

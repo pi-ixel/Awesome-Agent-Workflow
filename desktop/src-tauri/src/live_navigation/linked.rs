@@ -38,27 +38,9 @@ impl Scope {
                 .ok_or(STALE)?,
         )
         .map_err(|_| STALE)?;
-        let configured = paths(&workspace["projectFolders"][&self.owner.project]["relatedPaths"])?;
-        let records: Records =
-            read_record(&self.owner.directory(&self.data).join("composer.json"))?;
-        let mut matches = records.iter().filter(|(k, _)| {
-            k.starts_with("aaw-desktop/session-projects/v3/")
-                && SessionIdentity::from_composer_key(k).as_ref() == Some(&self.owner)
-        });
-        let saved: Value = serde_json::from_str(
-            matches
-                .next()
-                .and_then(|(_, v)| v.as_deref())
-                .ok_or(STALE)?,
-        )
-        .map_err(|_| STALE)?;
-        if matches.next().is_some() || saved.get("pending").is_some() {
-            return Err(STALE.into());
-        }
-        let applied = paths(&saved["paths"])?;
+        let configured = paths(&workspace["projectFolders"][&self.project]["relatedPaths"])?;
         for (i, p) in self.links.iter().enumerate() {
             if !configured.contains(p)
-                || !applied.contains(p)
                 || std::iter::once(&self.root)
                     .chain(self.links[..i].iter())
                     .any(|q| p.starts_with(q) || q.starts_with(p))
@@ -93,7 +75,7 @@ impl Scope {
 pub(super) fn requested(
     input: &Value,
     data: &Path,
-    owner: &SessionIdentity,
+    project: &str,
 ) -> Result<Vec<PathBuf>> {
     match input.get("related") {
         Some(v) if v.as_array().is_some_and(|a| a.is_empty()) => Ok(vec![]),
@@ -106,7 +88,7 @@ pub(super) fn requested(
                     .ok_or(STALE)?,
             )
             .map_err(|_| STALE)?;
-            let known = workspace["projectFolders"][&owner.project]["relatedPaths"]
+            let known = workspace["projectFolders"][project]["relatedPaths"]
                 .as_array()
                 .ok_or(STALE)?;
             if v.as_array()

@@ -3,7 +3,7 @@ import { waitFor } from "@testing-library/react";
 import { navigationScope } from "../../../src/plugins/host/filesystem/codeNavigation.ts";
 import type { NativeInvoke } from "../../../src/plugins/host/adapters/invoke.ts";
 import { watchScope } from "../../../src/plugins/documents/codeNavigation/watch.ts";
-it("rejects a late bind and releases the previous generation before reusing a session", async () => {
+it("rejects a late bind and releases the previous generation before switching projects", async () => {
   const calls: string[] = [];
   let resume!: () => void;
   const delayed = new Promise<void>((done) => {
@@ -14,22 +14,17 @@ it("rejects a late bind and releases the previous generation before reusing a se
     args?: Parameters<NativeInvoke>[1],
   ) => {
     const { input } = args as {
-      input: { op: string; session?: string; id?: string; root: string };
+      input: { op: string; session?: string; project?: string; root: string };
     };
-    calls.push(input.op + ":" + (input.id ?? input.session));
+    calls.push(input.op + ":" + (input.project ?? input.session));
     if (calls.length === 1) await delayed;
-    return { session: input.id, root: input.root } as T;
+    return { session: input.project, root: input.root } as T;
   };
   const binding = navigationScope(call);
-  const session = (id: string) => ({
-    project: "D:/demo",
-    root: "D:/demo",
-    agent: "a",
-    id,
-  });
-  binding.select(session("one"));
+  const project = (name: string) => ({ project: name, root: "D:/" + name });
+  binding.select(project("one"));
   await waitFor(() => expect(calls).toEqual(["bind:one"]));
-  binding.select(session("two"));
+  binding.select(project("two"));
   resume();
   await waitFor(() => expect(binding.getSnapshot()).toBeDefined());
   expect(calls).toEqual(["bind:one", "release:one", "bind:two"]);
@@ -53,22 +48,40 @@ it("shares one watcher and releases it after the last subscriber", async () => {
   b();
   expect(stop).toHaveBeenCalledTimes(1);
 });
-it("hands off only a bound ticket and releases it when replacement fails", async () => {
-  const calls: {op:string; previous?:string; session?:string}[] = [];
+it("releases the old ticket when project replacement fails", async () => {
+  const calls: {op:string; project?:string; session?:string}[] = [];
   const scope = navigationScope(<T,>(_command:string,args?: Parameters<NativeInvoke>[1]) => {
-    const {input} = args as {input: {op:string; previous?:string; session?:string}};
+    const {input} = args as {input: {op:string; project?:string; session?:string}};
     calls.push(input);
-    if(input.previous) return Promise.reject(new Error("authorization changed"));
+    if(input.project === "D:/other") return Promise.reject(new Error("authorization changed"));
     return Promise.resolve({session:"native-1",root:"D:/demo"} as T);
   });
-  const project = {agent:"a",project:"D:/demo",root:"D:/demo"};
-  scope.select({...project,id:"one"});
+  const project = {project:"D:/demo",root:"D:/demo"};
+  scope.select(project);
   await waitFor(()=>expect(scope.getSnapshot()).toBeDefined());
   const before=scope.getSnapshot()!;
-  scope.select({...project,id:"two"});
+  scope.select({project:"D:/other",root:"D:/other"});
   expect(before.current()).toBe(false);
   await waitFor(()=>expect(calls.length).toBe(3));
-  expect(calls[1]).toMatchObject({op:"bind",previous:"native-1"});
+  expect(calls[1]).toMatchObject({op:"bind",project:"D:/other"});
   expect(calls[2]).toMatchObject({op:"release",session:"native-1"});
   expect(scope.getSnapshot()).toBeUndefined();
+});
+
+it("keeps the primary project when a linked directory is unavailable", async () => {
+  const calls: unknown[] = [];
+  const scope = navigationScope(<T,>(_command: string, args?: Parameters<NativeInvoke>[1]) => {
+    const { input } = args as { input: { related: string[] } };
+    calls.push(input);
+    if (input.related.length) return Promise.reject(new Error("missing folder"));
+    return Promise.resolve({ session: "ticket", root: "D:/demo" } as T);
+  });
+  const project = { project: "D:/demo", root: "D:/demo", related: ["D:/missing"] };
+  scope.select(project);
+  await waitFor(() => expect(scope.getSnapshot()?.root).toBe(project.root));
+  scope.select(project);
+  expect(calls).toEqual([
+    { op: "bind", ...project },
+    { op: "bind", ...project, related: [] },
+  ]);
 });
