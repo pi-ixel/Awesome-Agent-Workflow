@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { matchesShortcut, type Shortcuts } from "../../workbench/service.ts";
+import { problemSourceKey } from "../editor/workbenchBindings.ts";
+import type { Shortcuts } from "../../workbench/service.ts";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { LocationButton } from "../codeNavigation/NavigationPopup.tsx";
 import type { DocumentEditor } from "../types.ts";
@@ -221,11 +222,7 @@ export function useProjectCheck(
               onClick={() => void navigate(row)}
               onKeyDown={(event) => {
                 if (
-                  !matchesShortcut(
-                    shortcuts,
-                    "problems.source",
-                    event.nativeEvent,
-                  )
+                  !problemSourceKey(shortcuts, event.nativeEvent)
                 )
                   return;
                 event.preventDefault();
