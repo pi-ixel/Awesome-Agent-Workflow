@@ -202,7 +202,7 @@ function PreviewBody({
   ownerProject,
   gutter,peek,choosing,restoring,onView,
   readBlame,onCommit,
-  contextTab,ownerProject,
+  contextTab,
   documents,
   toolbar,
   scope,
