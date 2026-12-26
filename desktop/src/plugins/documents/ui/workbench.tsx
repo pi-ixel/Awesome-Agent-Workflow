@@ -1,4 +1,5 @@
 import { enableDocumentControls } from "../editor/workbenchBindings.ts";
+import { historyTabs } from "./historyTabs.ts";
 import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { readQueries,saveQueries } from "../codeNavigation/historyStorage.ts";
@@ -258,6 +259,8 @@ export const inject = ["documents", "workbench"];
 
 export function apply(ctx: Context): void {
   const { documents, workbench } = ctx;
+  const history = historyTabs(documents.editor, workbench.panels);
+  ctx.effect(() => history.attach());
   ctx.effect(() => enableDocumentControls(workbench, documents.editorContext));
   let active = true;
   const isActive = () => active && documents.isActive() && workbench.navigationGuard.isActive();
@@ -405,6 +408,7 @@ export function apply(ctx: Context): void {
           check: (path) => documents.editor.confirm(path),
           closed: (path) => {
             if (currentProject() === path) documents.navigationScope?.select();
+            history.close(path);
             documents.releaseProject(path);
           },
         }),

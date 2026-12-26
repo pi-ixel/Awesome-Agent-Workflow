@@ -112,6 +112,7 @@ class PeekWidget extends WidgetType {
 
 export function SourceEditor({
   editor,
+  ownerProject,
   path,
   wrap,
   onReady,
@@ -124,6 +125,7 @@ export function SourceEditor({
   restoring,
 }: {
   editor: DocumentEditor;
+  ownerProject?: string;
   path: string;
   wrap: boolean;
   onReady: (view: EditorView | null) => void;
@@ -249,6 +251,7 @@ export function SourceEditor({
     <>
       <MarkdownSourceEditor
         editor={editor}
+        ownerProject={ownerProject}
         path={path}
         wrap={wrap}
         active={!restoring}

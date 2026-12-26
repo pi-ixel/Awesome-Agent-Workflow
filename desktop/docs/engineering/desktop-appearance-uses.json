@@ -89,6 +89,7 @@
   ],
   "plugins/documents/ui/FileTree.tsx": ["FileTree · <canvas>"],
   "plugins/documents/ui/MarkdownSourceEditor.tsx": [
+    "专用渲染依赖 · @codemirror/commands",
     "专用渲染依赖 · @codemirror/lang-markdown",
     "专用渲染依赖 · @codemirror/language",
     "专用渲染依赖 · @codemirror/state",

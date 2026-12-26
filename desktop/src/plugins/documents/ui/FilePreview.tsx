@@ -199,6 +199,7 @@ function LocalImage({
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
 function PreviewBody({
+  ownerProject,
   gutter,peek,choosing,restoring,onView,
   readBlame,onCommit,
   contextTab,ownerProject,
@@ -320,6 +321,7 @@ function PreviewBody({
           className="min-h-0 flex-1 overflow-hidden"
         >
           <MarkdownSourceEditor
+            ownerProject={ownerProject}
             editor={documents.editor}
             path={path}
             wrap={wrap}
@@ -370,6 +372,7 @@ function PreviewBody({
         </div>
       ) : documents.editor.snapshot(path) ? (
         <SourceEditor
+          ownerProject={ownerProject}
           editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
           markerWidth={blame?.rows ? `calc(${attributionWidth} + ${markerWidth}px)` : markerWidth}
           gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
