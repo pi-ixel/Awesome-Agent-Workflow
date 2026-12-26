@@ -66,7 +66,7 @@ export async function turnCandidate(
     next.epoch !== epoch ||
     next.ticket !== ticket ||
     next.offset !== offset ||
-    (op === "definition" && !validDefinitionPage(grant, next, offset)) ||
+    ((op === "definition" || op === "typeDefinition") && !validDefinitionPage(grant, next, offset)) ||
     next.items.some((item) => item.epoch !== epoch) ||
     (offset === previousOffset ? next.nextOffset : next.previousOffset) !==
       page.offset ||

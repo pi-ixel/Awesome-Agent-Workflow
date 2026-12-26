@@ -80,6 +80,7 @@ export const defaults: readonly ShortcutAction[] = [
   action("editor.cursorAbove", "向上添加光标", "Ctrl+Alt+ArrowUp"),
   action("editor.cursorBelow", "向下添加光标", "Ctrl+Alt+ArrowDown"),
   action("editor.definition", "跳转定义", "Ctrl+B", navigation),
+  { id: "editor.typeDefinition", scope: "editor", title: "转到类型定义", defaults: [], group: navigation },
   action("editor.implementation", "查找实现", "Ctrl+Alt+B", navigation),
   action("editor.references", "查找引用", "Alt+F7", navigation),
   action("editor.quickDefinition", "内联定义", "Ctrl+Shift+I", navigation),

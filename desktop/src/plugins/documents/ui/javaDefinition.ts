@@ -29,7 +29,7 @@ export interface JavaDefinitionHost {
     position: Point,
   ) => Promise<DefinitionTarget | CandidatePage | null>;
   candidates?: (
-    op: "implementation" | "references" | "routes",
+    op: "implementation" | "typeDefinition" | "references" | "routes",
     path: string,
     source: string,
     position: Point,
@@ -42,7 +42,7 @@ export interface JavaDefinitionHost {
   ) => void;
   dismiss?: () => void;
   show?: (
-    operation: "definition" | "implementation" | "references" | "routes",
+    operation: "definition" | "implementation" | "typeDefinition" | "references" | "routes",
     page: CandidatePage,
     valid: () => boolean,
     line: number,
@@ -111,7 +111,40 @@ export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, ce
 }
 
 const editors = new WeakMap<HTMLElement,EditorView>();
-type Action = "definition" | "implementation" | "references" | "quickDefinition";
+type Action = "definition" | "implementation" | "typeDefinition" | "references" | "quickDefinition";
+const types = new WeakMap<EditorView, {
+  path: string;
+  epoch: () => number;
+  active: () => boolean;
+  locate: (from: number, to: number) => void;
+}>();
+
+// Re-enabling a language or returning to a project must not revive old actions.
+function typeScope(path: string) {
+  const { binding, revision } = codeOptions.read();
+  return () => codeOptions.allows(path) && codeOptions.read().binding === binding &&
+    codeOptions.read().revision === revision;
+}
+
+export function typeDefinitionMenu(editor: EditorView | null, path: string, shortcut?: string) {
+  if (!editor) return;
+  const owner = types.get(editor);
+  if (!owner || owner.path !== path || !owner.active()) return;
+  const { doc, selection } = editor.state;
+  if (selection.ranges.length !== 1) return;
+  const current = typeScope(path);
+  const epoch = owner.epoch();
+  return {
+    id: "type-definition",
+    label: "转到类型定义",
+    shortcut,
+    onSelect() {
+      if (types.get(editor) !== owner || !owner.active() || !current() || owner.epoch() !== epoch ||
+          editor.state.doc !== doc || !editor.state.selection.eq(selection)) return;
+      owner.locate(selection.main.from, selection.main.to);
+    },
+  };
+}
 
 export function bindJavaDefinition(
   view: HTMLElement,
@@ -211,6 +244,10 @@ export function bindJavaDefinition(
             : null;
     if (!operation) return;
     const cm = host.editor;
+    if (operation === "typeDefinition" && (!cm || !typeAction?.active() ||
+        cm.state.selection.ranges.length !== 1 ||
+        !(event.target instanceof Node && (cm.contentDOM.contains(event.target) ||
+          (event.target === view.ownerDocument.body && cm.hasFocus))))) return;
     if (cm && event.target instanceof Node &&
         (cm.contentDOM.contains(event.target) || (event.target === view.ownerDocument.body && cm.hasFocus))) {
       if (cm.composing || !view.contains(cm.dom)) return;
@@ -277,13 +314,16 @@ export function bindJavaDefinition(
     run(operation,peek,start.line,start.character,end.character-start.character);
   }
   function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number) {
+    const scope = operation === "typeDefinition" ? typeScope(path) : undefined;
+    if (scope && (!scope() || !typeAction?.active())) return;
     inspecting = peek;
     host.begin?.({
       start: { line, character },
       end: { line, character: character + length },
     });
     const ticket = ++epoch;
-    const current = () => live && ready && epoch === ticket && host.current();
+    const current = () => live && ready && epoch === ticket && host.current() &&
+      (!scope || (scope() && !!typeAction?.active()));
     if (operation !== "definition") {
       if (!host.candidates || !host.show) {
         host.unavailable();
@@ -337,7 +377,17 @@ export function bindJavaDefinition(
     if ((event.key === "Escape" && inspecting) || (event.ctrlKey && (event.shiftKey ? event.key.toLowerCase() === "i" : event.key.toLowerCase() === "b")))
       key(event);
   };
-  const bindings = (["definition","implementation","references","quickDefinition"] as const)
+  const cm = host.editor;
+  const typeAction = cm && host.candidates && host.show ? {
+    path,
+    epoch: () => epoch,
+    active: (): boolean => live && ready && host.current() && codeOptions.allows(path) &&
+      types.get(cm) === typeAction && editors.get(view) === cm && !cm.composing &&
+      view.contains(cm.dom) && !view.closest('[hidden],[inert],[aria-hidden="true"]'),
+    locate: (from: number, to: number) => fromEditor(cm, "typeDefinition", false, from, to),
+  } : undefined;
+  if (cm && typeAction) types.set(cm, typeAction);
+  const bindings = (["definition","implementation","references","quickDefinition","typeDefinition"] as const)
     .map(action=>host.shortcuts?.bind("editor."+action, event=>{
       key(event,action);
       return event.defaultPrevented;
@@ -359,6 +409,7 @@ export function bindJavaDefinition(
   return () => {
     live = false;
     if (host.editor && editors.get(view) === host.editor) editors.delete(view);
+    if (cm && types.get(cm) === typeAction) types.delete(cm);
     bindings.forEach(unbind => unbind?.());
     view.removeEventListener("click",click,true);
     epoch++;
