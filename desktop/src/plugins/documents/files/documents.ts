@@ -48,6 +48,8 @@ export function createDocuments(
     fileFind,
     annotationNavigation: annotationNavigation.snapshot,
     isActive: () => !disposed,
+    codeNavigation: files.codeNavigation,
+    navigationScope: files.navigationScope,
     requestAnnotation(destination) {
       if (!disposed)
         setAnnotation({
@@ -157,6 +159,7 @@ export function createDocuments(
     dispose(this: void) {
       if (disposed) return;
       disposed = true;
+      files.navigationScope?.select();
       index.clear();
       annotationNavigation.dispose();
       setAnnotation(null);

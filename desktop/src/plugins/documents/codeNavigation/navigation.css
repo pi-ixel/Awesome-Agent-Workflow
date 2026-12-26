@@ -1,0 +1,152 @@
+.code-history {
+  display: flex;
+  padding: 0 6px;
+  border-right: 1px solid var(--color-line);
+  gap: 1px;
+}
+.code-history button,
+.code-tree,
+.code-route {
+  width: 27px;
+  min-height: 26px;
+  color: var(--color-ink-subtle);
+  cursor: pointer;
+  border-radius: var(--radius-control);
+}
+.code-history button:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+.code-history button:enabled:hover,
+.code-tree:hover,
+.code-route:hover,
+.route-popup button:is(:hover, :focus-visible) {
+  background: var(--color-menu-hover);
+  color: var(--color-ink);
+}
+.code-history svg,
+.code-tree svg,
+.code-route svg {
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 1.55;
+  fill: none;
+}
+.code-route {
+  color: var(--color-info-ink);
+  height: 23px;
+  width: 22px;
+  flex: 1;
+}
+
+/* Keep extra actions on the same row without resizing the source column. */
+.code-gutter > button {
+  flex: 0 0 22px;
+  background-color: var(--color-base);
+}
+.code-gutter:has(> :nth-child(2)):not(:hover):not(:focus-within) {
+  overflow: clip;
+}
+.code-gutter:has(> :nth-child(2)):not(:hover):not(:focus-within)::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 1px;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-ink-subtle);
+}
+.code-gutter:has(> :nth-child(2)):is(:hover, :focus-within) {
+  z-index: 11;
+}
+.code-symbol {
+  font:
+    600 11px/15px Consolas,
+    monospace;
+  text-align: center;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  border: 1px solid;
+  border-radius: var(--radius-pill);
+  color: color-mix(in srgb, var(--color-info-ink) 75%, var(--color-ink));
+  background: color-mix(in srgb, currentColor 13%, transparent);
+}
+.code-symbol.method {
+  color: color-mix(in srgb, var(--color-accent-ink) 70%, var(--color-ink));
+}
+.code-symbol.field,
+.code-symbol.interface {
+  color: color-mix(in srgb, var(--color-ok-ink) 70%, var(--color-ink));
+}
+.code-symbol.field {
+  border-radius: var(--radius-control);
+}
+.code-relation {
+  width: 21px;
+  height: 24px;
+  flex: 0 1 21px;
+  min-width: 0;
+}
+.code-relation svg { max-width: 100%; }
+.route-popup code, .route-file {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.route-hit button:disabled { opacity: .6; cursor: default; }
+.route-popup {
+  position: fixed;
+  z-index: 80;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  color: var(--color-ink);
+  padding: 4px;
+  width: min(522px, calc(100vw - 16px));
+  max-height: min(306px, 90vh);
+  overflow: auto;
+  box-shadow: var(--shadow-floating);
+  border-radius: var(--radius-popover);
+  font-size: var(--text-ui-sm, 13px);
+  line-height: 20px;
+}
+.route-popup button {
+  cursor: pointer;
+  border-radius: var(--radius-control);
+  padding: 6px 8px;
+  min-width: 0;
+}
+.route-popup > button, .route-popup[role=status] > div { padding: 6px 9px; }
+.route-title, .route-hit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.route-popup .route-title {
+  padding: 4px 8px 7px;
+  border-bottom: 1px solid var(--color-line);
+  margin-bottom: 3px;
+  white-space: nowrap;
+}
+.route-title strong { font-weight: 600; }
+.route-title span { color: var(--color-ink-subtle); }
+.route-title code { margin-left: auto; }
+.route-hit { gap: 0; }
+.route-hit > button:first-child { flex: 1; min-height: 34px; }
+.route-hit > button:first-child:focus {
+  background: var(--color-info-bg);
+  color: var(--color-ink);
+  outline: none;
+}
+.route-hit > button + button { color: var(--color-ink-subtle); }
+.route-file { max-width: 54%; flex: none; }
+.route-popup code, .route-hit small {
+  color: var(--color-ink-subtle);
+  font: inherit;
+}
+.route-hit small { margin-left: auto; flex: none; }
+.route-count { display: inline-flex; align-items: center; gap: 5px; }
+.route-count svg { flex: none; }

@@ -37,7 +37,9 @@ export function FileAnnotations({
   instance,
   reveal,
   sourceEditor,
+  navigating,
 }: {
+  navigating?: boolean;
   documents: DocumentsService;
   root: RefObject<HTMLDivElement | null>;
   project: string;
@@ -83,6 +85,9 @@ export function FileAnnotations({
       ? request.annotation
       : null;
   const [editorState, setEditor] = useState<Editor | null>(null);
+  // A passive selection action must not take Escape from a navigation overlay.
+  // Preserve any comment that the user is already writing.
+  if (navigating && editorState && !editorState.open) setEditor(null);
   const editor = editorState?.owner === annotationEditor ? editorState : null;
   const [comment, setComment] = useState("");
   const [notice, setNotice] = useState("");
@@ -101,6 +106,7 @@ export function FileAnnotations({
       }
     };
     const select = (event: PointerEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent && event.key === "Escape") return;
       const selection = window.getSelection();
       if (lineStart !== null && event instanceof PointerEvent) {
         const end = Number(
@@ -412,7 +418,7 @@ export function FileAnnotations({
           </IconButton>
         </div>
       )}
-      {editor && (
+      {editor && (editor.open || !navigating) && (
         <AnnotationPopover
           root={root}
           anchor={editor.anchor}

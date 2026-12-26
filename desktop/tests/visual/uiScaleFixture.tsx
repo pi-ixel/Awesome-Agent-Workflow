@@ -1,3 +1,4 @@
+import { navigationPreference } from "../../src/shared/navigationPreference.ts";
 import { Settings as VoiceSettings } from "../../src/plugins/voiceInput/ui/Settings.tsx";
 import { createRoot } from "react-dom/client";
 import { Disclosure } from "../../src/shared/ui/Disclosure.tsx";
@@ -55,6 +56,7 @@ const workbench = {
   getSnapshot: () => snapshot,
   subscribe: () => () => {},
 } as unknown as WorkbenchService;
+const { View: NavigationSettings } = workbenchSettings.find(item => item.id === "code-intelligence")!;
 const { View: GeneralSettings } = workbenchSettings.find(
   (entry) => entry.id === "general",
 )!;
@@ -68,6 +70,7 @@ const TerminalFixture = terminalParams.has("terminal-dock")
 const BrowserFixture = terminalParams.has("browser-appearance")
   ? (await import("./browserAppearanceFixture.tsx")).BrowserAppearanceFixture
   : null;
+if (terminalParams.has("navigation-available")) navigationPreference.supported();
 const updateFixtures = terminalParams.has("update-button") || terminalParams.has("update-settings") || terminalParams.has("switch-settings")
   ? await import("./updateButtonFixture.tsx")
   : null;
@@ -216,6 +219,7 @@ createRoot(document.querySelector("#root")!).render(
       {TerminalFixture && <TerminalFixture />}
       {BrowserFixture && <BrowserFixture />}
       {UpdateFixture && <UpdateFixture />}
+      {terminalParams.has("update-settings") && <NavigationSettings active />}
       {AdditionalSwitchFixture && <AdditionalSwitchFixture />}
       {AnnotationSummaryFixture && <AnnotationSummaryFixture />}
       {FeedbackFixture && <FeedbackFixture />}

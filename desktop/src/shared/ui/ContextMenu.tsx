@@ -119,6 +119,7 @@ export function ContextMenu({
   header,
   search,
   parentTree,
+  hoverOpened,
   id,
 }: {
   readonly entries: readonly ContextMenuEntry[];
@@ -135,6 +136,7 @@ export function ContextMenu({
   readonly search?: ContextMenuSearch;
   /** 仅供递归子菜单共享浮层边界与根关闭入口。 */
   readonly parentTree?: MenuTree;
+  readonly hoverOpened?: boolean;
   readonly id?: string;
 }) {
   const grouped = variant === "grouped";
@@ -153,6 +155,7 @@ export function ContextMenu({
   const [expanded, setExpanded] = useState<{
     id: string;
     trigger: HTMLButtonElement;
+    hover?: boolean;
   } | null>(null);
   const submenu = entries.find(
     (entry) => !("type" in entry) && entry.id === expanded?.id,
@@ -330,7 +333,7 @@ export function ContextMenu({
   }, [isSelection, isField, placement, trigger]);
 
   useLayoutEffect(() => {
-    if (measured && !closing) {
+    if (measured && !closing && !hoverOpened) {
       (isSearchable
         ? searchRef.current
         : parentTree
@@ -340,7 +343,7 @@ export function ContextMenu({
         preventScroll: true,
       });
     }
-  }, [closing, isSearchable, measured, parentTree]);
+  }, [closing, isSearchable, measured, parentTree, hoverOpened]);
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -564,7 +567,7 @@ export function ContextMenu({
   ) {
     if (entry.children) {
       setExpanded(
-        expanded?.id === entry.id ? null : { id: entry.id, trigger: button },
+        expanded?.id === entry.id && !expanded.hover ? null : { id: entry.id, trigger: button },
       );
       return;
     }
@@ -623,6 +626,13 @@ export function ContextMenu({
         disabled={entry.disabled}
         onFocus={() => {
           if (expanded && expanded.id !== entry.id) setExpanded(null);
+        }}
+        onMouseEnter={(event) => {
+          if (entry.disabled || closing) return;
+          if (entry.children) {
+            if (expanded?.id !== entry.id)
+              setExpanded({ id: entry.id, trigger: event.currentTarget, hover: true });
+          } else if (expanded) setExpanded(null);
         }}
         onClick={(event) => selectEntry(entry, event.currentTarget)}
         className={`relative flex ${grouped ? "min-h-8 text-ui-base/relaxed" : isField ? "min-h-[30px] text-ui-sm aria-selected:font-semibold" : "min-h-7 text-ui-base/relaxed"} w-full shrink-0 cursor-default items-center gap-2 rounded-control text-left text-ink outline-none select-none hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:text-ink disabled:pointer-events-none disabled:text-ink-subtlest [&_svg]:pointer-events-none [&_svg]:ui-icon-16 [&_svg]:shrink-0 ${
@@ -811,6 +821,7 @@ export function ContextMenu({
           portalContainer={portalContainer}
           trigger={expanded.trigger}
           parentTree={tree}
+          hoverOpened={expanded.hover}
         />
       ) : null}
     </>

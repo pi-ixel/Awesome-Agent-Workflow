@@ -12,9 +12,9 @@ $ErrorActionPreference = 'Stop'
 $setup = Get-Item -LiteralPath $Installer
 if ($setup.Length -gt 512MB) { throw "Installer exceeds the updater limit." }
 
-# v0.1.127 full offline installer, measured in bytes.
-if (!$Delta -and $setup.Length -gt 191000016) {
-    throw "Full installer exceeds v0.1.127 size budget: $($setup.Length) > 191000016 bytes."
+# Full offline installer budget: 192 MB in decimal bytes.
+if (!$Delta -and $setup.Length -gt 192000000) {
+    throw "Full installer exceeds 192 MB size budget: $($setup.Length) > 192000000 bytes."
 }
 
 function Assert-CleanPaths([string]$Source, [string[]]$Paths) {

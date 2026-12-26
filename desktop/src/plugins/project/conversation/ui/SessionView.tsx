@@ -647,7 +647,7 @@ export function SessionView({
       if (ownsFindShortcut?.(event)) return;
       // 被别的页面盖住（隐藏）的会话视图不接快捷键，归正在显示的那个
       if (scrollRef.current?.closest("[hidden]")) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopPropagation();
         setFindOpen(true);

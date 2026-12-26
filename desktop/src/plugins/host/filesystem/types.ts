@@ -1,3 +1,4 @@
+import type { NavigationGrant, navigationScope } from "./codeNavigation.ts";
 export interface FileEntry {
   path: string;
   name: string;
@@ -96,6 +97,8 @@ export type WindowAction =
   | { op: "save"; destination?: string | null };
 
 export interface DocumentFileHost {
+  readonly codeNavigation?: NavigationGrant;
+  readonly navigationScope?: ReturnType<typeof navigationScope>;
   textWindow?(path: string, action: WindowAction): Promise<TextChunk | null>;
   saveWindowCopy?(path: string): Promise<boolean>;
   readonly fileClipboard?: {

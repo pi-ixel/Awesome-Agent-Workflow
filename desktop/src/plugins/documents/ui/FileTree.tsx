@@ -1,3 +1,4 @@
+import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { copyFilePath, fileActions } from "./fileActions.ts";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -153,6 +154,7 @@ export function FileTree({
   latestFileTabPath,
   revealDirectory,
   navigate,
+  openCode,
   openExternal,
   treePosition = "right",
   onOpenTreeSettings,
@@ -167,6 +169,7 @@ export function FileTree({
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
+  openCode?: CodeOpener;
   navigate?: (
     path: string,
     line: number | undefined,
@@ -1071,6 +1074,7 @@ export function FileTree({
               project={root}
               ownerProject={ownerProject}
               line={preview.line}
+              openCode={openCode}
               onOpen={navigateFile}
               openExternal={openExternal}
               onNavigate={navigateToDirectory}

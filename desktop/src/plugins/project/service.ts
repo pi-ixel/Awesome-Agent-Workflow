@@ -492,6 +492,7 @@ export interface ProjectConversation {
 }
 
 export interface ProjectAnnotationEditor {
+  readonly activeScope?: (project:string) => string | undefined;
   readonly current: (project: string) => AnnotationDraftTarget | undefined;
   readonly subscribeTarget: (listener: () => void) => () => void;
   readonly read: (

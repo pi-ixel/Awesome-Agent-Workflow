@@ -39,6 +39,8 @@ export interface WorkbenchUiState extends PageActivation {
 export interface PanelTab {
   readonly id: string;
   readonly kind: string;
+  /** 仅在当前授权生命周期内复用，不序列化。 */
+  readonly temporary?: symbol;
   readonly openedAt?: number;
   readonly data?: Readonly<Record<string, unknown>>;
 }
@@ -72,6 +74,7 @@ export interface RightPanelState {
   readonly activate: (project: string, id: string, isCurrent?: () => boolean) => void;
   readonly openNewTab: (project: string) => void;
   readonly openTab: (project: string, tab: PanelTab, isCurrent?: () => boolean, onOpened?: () => void) => void;
+  readonly pinTab?: (project: string, id: string) => void;
   readonly closeTab: (project: string, id: string) => void;
   readonly closeOthers: (project: string, id: string) => void;
   readonly closeAll: (project: string) => void;

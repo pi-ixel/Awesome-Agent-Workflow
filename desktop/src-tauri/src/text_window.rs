@@ -55,6 +55,8 @@ pub struct Windows {
     gate: tokio::sync::Mutex<()>,
 }
 struct Draft {
+    #[cfg(aaw_navigation)]
+    owner: Option<String>,
     original: File,
     dir: TempDir,
     digest: [u8; 32],
@@ -124,6 +126,8 @@ impl Draft {
             version: expected,
             path: Some(path),
             count: 0,
+            #[cfg(aaw_navigation)]
+            owner: None,
         })
     }
     fn log(&self, n: u64) -> PathBuf {
@@ -222,16 +226,7 @@ impl Draft {
             text.to_owned(),
         )))
     }
-    fn save(&mut self, destination: Option<String>) -> Result<()> {
-        let copy = destination.is_some();
-        let path = destination
-            .map(PathBuf::from)
-            .or_else(|| self.path.clone())
-            .ok_or("远程文件请另存到本机")?;
-        if !path.is_absolute() {
-            return Err("请选择绝对路径".into());
-        }
-        let mut tmp = NamedTempFile::new_in(path.parent().ok_or("无效位置")?).map_err(err)?;
+    fn write_contents(&mut self, mut tmp: impl Write) -> Result<()> {
         self.original.rewind().map_err(err)?;
         let mut pos = 0;
         let len = self.original.metadata().map_err(err)?.len();
@@ -259,6 +254,19 @@ impl Draft {
         if io::copy(&mut self.original, &mut tmp).map_err(err)? != len - pos {
             return Err("原始快照不完整".into());
         }
+        Ok(())
+    }
+    fn save(&mut self, destination: Option<String>) -> Result<()> {
+        let copy = destination.is_some();
+        let path = destination
+            .map(PathBuf::from)
+            .or_else(|| self.path.clone())
+            .ok_or("远程文件请另存到本机")?;
+        if !path.is_absolute() {
+            return Err("请选择绝对路径".into());
+        }
+        let mut tmp = NamedTempFile::new_in(path.parent().ok_or("无效位置")?).map_err(err)?;
+        self.write_contents(&mut tmp)?;
         tmp.as_file().sync_all().map_err(err)?;
         if copy {
             tmp.persist_noclobber(path).map_err(|e| err(e.error))?;
@@ -335,6 +343,8 @@ async fn snapshot(ops: &OpsHost, r: &Remote, expected: String) -> Result<Draft> 
         version: expected,
         path: None,
         count: 0,
+        #[cfg(aaw_navigation)]
+        owner: None,
     })
 }
 #[tauri::command]
@@ -350,6 +360,8 @@ pub async fn panel_window(
         return Err("仅主窗口可访问文件".into());
     }
     let _guard = windows.gate.lock().await;
+    #[cfg(aaw_navigation)]
+    let _revision = crate::live_navigation::editing(&path, !matches!(action, Action::Read { .. }));
     let key = path.clone();
     let entry = windows.drafts.lock().unwrap().get(&key).cloned();
     if matches!(action, Action::Discard) {
@@ -375,6 +387,11 @@ pub async fn panel_window(
                 tauri::async_runtime::spawn_blocking(move || Draft::local(&path, version))
                     .await
                     .map_err(|e| e.to_string())??
+            };
+            #[cfg(aaw_navigation)]
+            let draft = Draft {
+                owner: _revision.owner.clone(),
+                ..draft
             };
             windows
                 .drafts
@@ -418,6 +435,52 @@ pub async fn panel_window(
         windows.drafts.lock().unwrap().remove(&key);
     }
     Ok(result)
+}
+
+#[cfg(aaw_navigation)]
+impl Windows {
+    pub(crate) fn overlays(
+        &self,
+        root: &std::path::Path,
+        owner: &str,
+        all_text: bool,
+    ) -> Result<crate::language_services::Files> {
+        let entries = self.drafts.lock().map_err(|_| "编辑器不可用")?.clone();
+        let mut files = crate::language_services::Files::new();
+        for (path, draft) in entries {
+            let path = PathBuf::from(path);
+            let Ok(rel) = path.strip_prefix(crate::panel_files::display_path(root)) else {
+                continue;
+            };
+            let name = rel.to_str().ok_or("无效路径")?.replace('\\', "/");
+            if !all_text && crate::live_navigation::language(&name).is_none() {
+                continue;
+            }
+            let mut draft = draft.lock().map_err(|_| "草稿不可用")?;
+            if draft.count == 0 {
+                continue;
+            }
+            if draft.owner.is_none() {
+                return Err("无法确认草稿归属".into());
+            }
+            if draft.owner.as_deref() != Some(owner) {
+                continue;
+            }
+            if draft.original.metadata().map_err(err)?.len() > 2_000_000 {
+                return Err("草稿过大".into());
+            }
+            let mut text = Vec::new();
+            draft.write_contents(&mut text)?;
+            if files.values().map(|v| v.len()).sum::<usize>() + text.len() > 2_000_000 {
+                return Err("草稿超过预算".into());
+            }
+            files.insert(
+                name,
+                String::from_utf8(text).map_err(|_| "不支持的编码")?.into(),
+            );
+        }
+        Ok(files)
+    }
 }
 
 #[cfg(test)]

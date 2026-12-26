@@ -1,3 +1,4 @@
+import type { CodeLink } from "../rendering/terminalLinks.ts";
 import { IconButton, IconHoverProvider } from "../../../shared/ui/IconButton.tsx";
 import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
@@ -147,6 +148,7 @@ function TerminalTabChip({
 export function TerminalPanel({
   terminal,
   openExternal,
+  codeLink,
   project,
   projectSelector,
   visible,
@@ -155,6 +157,7 @@ export function TerminalPanel({
   storage,
 }: {
   readonly terminal: TerminalService;
+  readonly codeLink?:CodeLink;
   readonly openExternal?: (url: string) => Promise<void>;
   readonly project: string | null;
   readonly projectSelector?: ReactNode;
@@ -362,7 +365,7 @@ export function TerminalPanel({
           <TerminalSessionView
             key={tab.id}
             terminal={terminal}
-            openExternal={openExternal}
+            openExternal={openExternal} codeLink={codeLink}
             tab={tab}
             visible={visible && tab.id === visibleTab?.id}
             project={tab.project}

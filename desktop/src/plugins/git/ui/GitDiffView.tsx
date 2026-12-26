@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import { navigationPreference } from "../../../shared/navigationPreference.ts";
 import type { GitChange, GitDiff } from "../../host/types.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitService } from "../service.ts";
@@ -19,15 +21,22 @@ export function GitDiffView({
   change,
   repoRoot,
   onFile,
+  onLine,
   watchActivity,
 }: {
   project: string;
   gitService: GitService;
   change: GitChange;
   repoRoot: string;
+  onLine?: (path: string, line: number) => void;
   onFile: (path: string) => void;
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
 }) {
+  const enabled =
+    useSyncExternalStore(
+      navigationPreference.subscribe,
+      navigationPreference.read,
+    ) === "on";
   const [result, setResult] = useState<{ data?: GitDiff; error?: string }>({});
   const manualRead = useRef<() => Promise<void>>(() => Promise.resolve());
   const [visible, setVisible] = useState(1000);
@@ -124,7 +133,23 @@ export function GitDiffView({
                 <span
                   className={`w-[max(48px,6ch)] shrink-0 select-none px-2 text-right tabular-nums ${ink}`}
                 >
-                  {row.next}
+                  {row.next &&
+                  enabled &&
+                  onLine &&
+                  !change.path.split(/[\\/]/).includes("..") ? (
+                    <ActionButton
+                      tone="ghost"
+                      size="compact"
+                      title="跳到当前文件对应行"
+                      onClick={() =>
+                        onLine(`${repoRoot}/${change.path}`, row.next!)
+                      }
+                    >
+                      {String(row.next)}
+                    </ActionButton>
+                  ) : (
+                    row.next
+                  )}
                 </span>
                 <code
                   className={`px-3 ${hasWrap ? "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere" : "whitespace-pre"}`}

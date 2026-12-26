@@ -1,4 +1,8 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(aaw_navigation)");
+    if std::env::var_os("CARGO_FEATURE_LOCAL_NAVIGATION").is_some() {
+        println!("cargo:rustc-cfg=aaw_navigation");
+    }
     println!("cargo:rerun-if-changed=tauri.conf.json");
     let config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json"))
         .expect("invalid Desktop configuration");

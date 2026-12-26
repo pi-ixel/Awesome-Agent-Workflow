@@ -25,8 +25,9 @@ function mount(binary = false) {
     openInFileManager: vi.fn(),
   } as unknown as DocumentsService;
   const path = binary ? "C:/demo.exe" : "C:/demo.log";
+  const pinTab=vi.fn();
   const view = render(
-    <WindowPreview
+    <WindowPreview pinTab={pinTab}
       path={path}
       documents={documents}
       info={{
@@ -39,7 +40,7 @@ function mount(binary = false) {
       reload={vi.fn()}
     />,
   );
-  return { view, textWindow, documents };
+  return { view, textWindow, documents, pinTab };
 }
 it("二进制文件显示路径和大小，不执行程序", () => {
   const { textWindow, documents } = mount(true);
@@ -48,12 +49,13 @@ it("二进制文件显示路径和大小，不执行程序", () => {
   expect(documents.openInFileManager).not.toHaveBeenCalled();
 });
 it("切换标签时暂存输入，不写原件", async () => {
-  const { view, textWindow } = mount();
+  const { view, textWindow,pinTab } = mount();
   await screen.findByText("hello");
   fireEvent.click(screen.getByText("编辑本段"));
   fireEvent.change(await screen.findByRole("textbox"), {
     target: { value: "new\n" },
   });
+  expect(pinTab).toHaveBeenCalled();
   view.unmount();
   expect(textWindow).toHaveBeenLastCalledWith("C:/demo.log", {
     op: "edit",

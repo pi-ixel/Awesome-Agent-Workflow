@@ -1,3 +1,4 @@
+import { CodeIntelligenceSettings } from "./CodeIntelligenceSettings.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { version as desktopVersion } from "../../../../package.json";
@@ -16,7 +17,7 @@ import {
 } from "../config.ts";
 import { translateWorkbenchSettings } from "./settingsText.ts";
 import {
-  SlidersHorizontalIcon,
+  CodeIcon, SlidersHorizontalIcon,
 } from "../../../shared/ui/icons";
 import { useOpenExternal, useWorkbenchAppearance, useWorkbenchEntries } from "./bindings/react.ts";
 
@@ -121,5 +122,6 @@ function GeneralSettings() {
 
 const spaced = "flex flex-col gap-5";
 export const workbenchSettings: readonly WorkbenchContributions["settings"][] = [
+  { id: "code-intelligence", order: 5, label: "代码智能", Icon: CodeIcon, View: CodeIntelligenceSettings, layoutClass: spaced },
   { id: "general", order: 0, label: "外观", Icon: SlidersHorizontalIcon, View: GeneralSettings, layoutClass: spaced },
 ];
