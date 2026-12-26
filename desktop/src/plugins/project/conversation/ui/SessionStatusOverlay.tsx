@@ -301,7 +301,7 @@ export function SessionStatusOverlay({
         <ScopedErrorBoundary scope="会话状态" resetKey={project}>
           <aside
             aria-label="会话状态悬浮卡"
-            className="pointer-events-none absolute right-4 top-2 z-20"
+            className="pointer-events-none absolute right-3 top-3 z-20"
           >
               <ActionButton contentLayout="custom"
                 ref={capsule}
