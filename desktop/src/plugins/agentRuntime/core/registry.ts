@@ -5,6 +5,7 @@ import {
   type Activity,
 } from "./domains.ts";
 import { checkDeclarations } from "./capabilities.ts";
+import { createInlineEdit } from "./inlineEdit.ts";
 import type { AgentRuntimeService, RuntimeProvider } from "../service.ts";
 import type { SessionPort, RuntimeResources } from "../types.ts";
 
@@ -32,6 +33,9 @@ export function createRuntime(): AgentRuntimeService {
     { provider: RuntimeProvider; target: RuntimeResources; revision: number }
   >();
   let stopping: Promise<void> | undefined;
+  const inlineEdit = createInlineEdit((agentId) =>
+    stopping || committing ? undefined : preferred(agentId),
+  );
   function assertOpen() {
     if (stopping) throw new Error("Agent runtime stopping");
   }
@@ -104,9 +108,10 @@ export function createRuntime(): AgentRuntimeService {
   async function close(options?: { force?: boolean }) {
     generation++;
     retireAll();
-    await Promise.all(
-      [...providers.values()].map((p) => p.service.protocol.close(options)),
-    );
+    await Promise.all([
+      inlineEdit.retire(),
+      ...[...providers.values()].map((p) => p.service.protocol.close(options)),
+    ]);
   }
   const protocol: RuntimeResources = {
     get selection() {
@@ -205,6 +210,7 @@ export function createRuntime(): AgentRuntimeService {
         assertOpen();
         if (switches.get(id) !== candidate) throw new Error("切换已失效");
         commitPreference?.();
+        void inlineEdit.retire().catch(() => {});
         generation++;
         active = candidate.target;
         switches.delete(id);
@@ -276,6 +282,10 @@ export function createRuntime(): AgentRuntimeService {
   };
   return {
     protocol,
+    inlineEdit: Object.freeze({
+      capabilities: inlineEdit.capabilities,
+      prepare: inlineEdit.prepare,
+    }),
     diagnostics: () =>
       [...activity].map(([provider, counters]) =>
         Object.freeze({ provider: provider.id, ...counters }),
@@ -295,6 +305,7 @@ export function createRuntime(): AgentRuntimeService {
       return () => {
         if (providers.get(provider.id) !== provider) return;
         providers.delete(provider.id);
+        void inlineEdit.retire(provider).catch(() => {});
         activity.delete(provider);
         const target = provider.service.protocol;
         retireAll(target);
@@ -317,9 +328,10 @@ export function createRuntime(): AgentRuntimeService {
     },
     shutdown(options) {
       retireAll();
-      return (stopping ??= Promise.all(
-        [...providers.values()].map((p) => p.service.shutdown(options)),
-      ).then(() => {
+      return (stopping ??= Promise.all([
+        inlineEdit.retire(),
+        ...[...providers.values()].map((p) => p.service.shutdown(options)),
+      ]).then(() => {
         active = undefined;
         switches.clear();
       }));

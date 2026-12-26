@@ -1,4 +1,9 @@
 import type { Declarations } from "./core/capabilities.ts";
+import type { InlineEdit } from "./core/inlineEdit.ts";
+import type { InlineProvider } from "./core/inlineQualification.ts";
+export type * from "./core/inlineEdit.ts";
+export type * from "./core/inlineQualification.ts";
+export { InlineEditError } from "./core/inlineEdit.ts";
 import type { Activity } from "./core/domains.ts";
 export {
   operationKeys,
@@ -61,6 +66,7 @@ export interface RuntimeService {
   shutdown(options?: { force?: boolean }): Promise<void>;
 }
 export interface RuntimeProvider {
+  readonly inlineEdit?: InlineProvider;
   readonly declarations: Declarations;
   readonly isDefault?: boolean;
   defaultFor?(agentId: string): boolean;
@@ -76,6 +82,7 @@ export interface RuntimeProvider {
   ): Promise<string | ConnectionTestResult>;
 }
 export interface AgentRuntimeService extends RuntimeService {
+  readonly inlineEdit: InlineEdit;
   diagnostics(): readonly Readonly<Activity & { provider: string }>[];
   register(provider: RuntimeProvider): () => void;
   probe(
