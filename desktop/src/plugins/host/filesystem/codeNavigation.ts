@@ -124,25 +124,57 @@ export function navigationForGrant(
     }
     pending++;
     try {
-      const result = await sendText<T>("code_navigation", {
-        input: {
-          ...input,
-          root,
-          session,
-          id,
-          ...(first && docs.length
-            ? {
-                drafts: docs.map(({ path, text }) => ({
-                  path: normalizePath(path),
-                  text,
-                })),
-              }
-            : {}),
-        },
-      });
-      if (cursor !== start || !current() || fingerprint(drafts()) !== versions)
-        throw Error("正文查询已失效");
-      return result;
+      const check = () => {
+        if (
+          cursor !== start ||
+          !current() ||
+          fingerprint(drafts()) !== versions
+        )
+          throw Error("正文查询已失效");
+      };
+      const byPath = new Map(docs.map((d) => [pathKey(d.path), d]));
+      const draft = (file: string) => {
+        const doc = byPath.get(pathKey(file));
+        if (!doc) throw Error("正文草稿已变化");
+        return { path: normalizePath(doc.path), text: doc.text };
+      };
+      const row =
+        input.op === "textConfirm" ? (input.row as TextHit) : undefined;
+      let payload: Record<string, unknown> = {
+        ...input,
+        ...(first && docs.length
+          ? { draftPaths: docs.map(({ path }) => normalizePath(path)) }
+          : {}),
+        ...(row?.dirty && byPath.has(pathKey(row.path))
+          ? { draft: draft(row.path) }
+          : {}),
+      };
+      const served = new Set<string>();
+      for (;;) {
+        check();
+        const result = await sendText<
+          T | { needDraft: string; offset: number }
+        >("code_navigation", {
+          input: { ...payload, root, session, id },
+        });
+        check();
+        if (!result || typeof result !== "object" || !("needDraft" in result))
+          return result as T;
+        if (
+          row ||
+          typeof result.needDraft !== "string" ||
+          !Number.isSafeInteger(result.offset) ||
+          result.offset < 0 ||
+          served.has(pathKey(result.needDraft))
+        )
+          throw Error("正文草稿请求无效");
+        served.add(pathKey(result.needDraft));
+        payload = {
+          op: "textPage",
+          offset: result.offset,
+          draft: draft(result.needDraft),
+        };
+      }
     } catch (error) {
       if (cursor === start || cursor?.id !== id) closeText(id);
       throw error;

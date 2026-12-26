@@ -673,7 +673,7 @@ it("BOM、独立 CR、CRLF 和无末换行按原始 UTF-16 坐标交付", () => 
   expect(location({ ...a, line: 4 }, "search", text)).toBeNull();
 });
 
-it("正文草稿只随首次查询发送到当前主根，保留文件名字面值并隔离导航和撤权", async () => {
+it("正文首次只发主根路径，按清单逐份读取，保留文件名字面值并隔离导航和撤权", async () => {
   const calls: Record<string, unknown>[] = [];
   const scope = navigationScope(<T,>(_cmd: string, args?: unknown) => {
     const input = (args as { input: Record<string, unknown> }).input;
@@ -681,7 +681,11 @@ it("正文草稿只随首次查询发送到当前主根，保留文件名字面�
     return Promise.resolve(
       (input.op === "bind"
         ? { root, session: "one", related: ["D:/related"] }
-        : { items: [], done: false, partial: false }) as T,
+        : input.op === "text" && input.id === "id"
+          ? { needDraft: root + "/100%#real.md", offset: 0 }
+          : input.op === "text" && input.id === "outside"
+            ? { needDraft: "D:/related/missing.java", offset: 0 }
+            : { items: [], done: false, partial: false }) as T,
     );
   });
   let version = 1;
@@ -713,20 +717,29 @@ it("正文草稿只随首次查询发送到当前主根，保留文件名字面�
   await grant.textPage("id", form);
   await grant.textPage("id", undefined, 32);
   expect(read).toHaveBeenCalledWith(root);
-  expect(calls.map((c) => c.op)).toEqual(["bind", "text", "textPage"]);
+  expect(calls.map((c) => c.op)).toEqual([
+    "bind",
+    "text",
+    "textPage",
+    "textPage",
+  ]);
   expect(calls[1]).toMatchObject({
     root,
     session: "one",
-    drafts: [
-      { path: root + "/100%#real.md", text: "notes" },
-      { path: root + "/empty.txt", text: "" },
-    ],
+    draftPaths: [root + "/100%#real.md", root + "/empty.txt"],
   });
-  expect(calls[2]).not.toHaveProperty("drafts");
-  expect(calls[2]?.offset).toBe(32);
+  expect(calls[1]).not.toHaveProperty("drafts");
+  expect(calls[2]?.draft).toEqual({
+    path: root + "/100%#real.md",
+    text: "notes",
+  });
+  expect(calls[3]).not.toHaveProperty("draft");
+  expect(calls[3]?.offset).toBe(32);
   version++;
   expect(await grant.textConfirm("id", a)).toBe(false);
   expect(calls.at(-1)?.op).toBe("textClose");
+  await expect(grant.textPage("outside", form)).rejects.toThrow();
+  expect(JSON.stringify(calls)).not.toContain("private");
   await grant.textPage("id2", form);
   grant.cancel();
   expect(calls.some((c) => c.op === "textClose" && c.id === "id2")).toBe(true);

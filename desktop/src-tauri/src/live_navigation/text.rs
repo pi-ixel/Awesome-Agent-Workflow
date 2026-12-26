@@ -109,6 +109,7 @@ struct Stream {
     position: u64,
     buffer: Vec<u8>,
     leases: Vec<hyper_lsp_core::Lease>,
+    over_target: bool,
     skip: bool,
     skip_lf: bool,
     current: Option<Line>,
@@ -140,6 +141,9 @@ pub(super) struct Cursor {
     editor: std::collections::BTreeSet<String>,
     blocked: std::collections::BTreeSet<String>,
     seen_dirty: usize,
+    waiting: Option<PathBuf>,
+    peak_line_bytes: usize,
+    over_target_line_bytes: usize,
     stream: Option<Stream>,
     filters: Filters,
     offset: u64,
@@ -345,6 +349,7 @@ impl Stream {
             position: 0,
             buffer: vec![],
             leases: vec![],
+            over_target: false,
             skip: false,
             skip_lf: false,
             current: None,
@@ -357,19 +362,26 @@ impl Stream {
         }
         self.buffer.clear();
         self.leases.clear();
+        self.over_target = false;
     }
 
     fn append(&mut self, bytes: &[u8]) -> bool {
         // 64 KiB 是每次读入的上限。更长的行跨读、跨页面保留，增量申请全局预算。
         let needed = self.buffer.len().saturating_add(bytes.len());
         if needed > self.buffer.capacity() {
-            let next = needed.next_multiple_of(CHUNK);
+            let next = needed.next_multiple_of(if needed > 1024 * 1024 {
+                1024 * 1024
+            } else {
+                CHUNK
+            });
             if next > CHUNK {
                 let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
-                let Ok(lease) = budget.reserve(next - self.buffer.capacity()) else {
-                    return false;
-                };
-                self.leases.push(lease);
+                // A regular expression can depend on the entire line. Preserve the
+                // match and report an overrun instead of silently skipping the line.
+                match budget.reserve(next - self.buffer.capacity()) {
+                    Ok(lease) => self.leases.push(lease),
+                    Err(_) => self.over_target = true,
+                }
             }
             if self
                 .buffer
@@ -463,6 +475,7 @@ impl Cursor {
     fn rewind(&mut self) {
         self.at = 0;
         self.seen_dirty = 0;
+        self.waiting = None;
         self.offset = 0;
         self.stream = None;
     }
@@ -490,22 +503,34 @@ impl Cursor {
         let mut rows = Vec::with_capacity(PAGE_ROWS);
         while start.elapsed() < Duration::from_millis(32) && rows.len() < PAGE_ROWS {
             check()?;
+            if let Some(path) = self.waiting.as_ref() {
+                if !rows.is_empty() {
+                    break;
+                }
+                return Ok(json!({"needDraft":display_path(path), "offset":target}));
+            }
             if self.stream.is_none() {
                 let (path, end, warning) = self.index.next_file(&mut self.at)?;
                 let Some(name) = path else {
                     done = end;
-                    self.partial |= warning || (end && self.seen_dirty < self.dirty.len());
+                    self.partial |=
+                        warning || (end && self.seen_dirty < self.dirty.len() + self.editor.len());
                     break;
                 };
                 let path = root.join(&name);
                 let key = project_key(&display_path(&path));
                 let draft = self.dirty.get(&key);
-                self.seen_dirty += usize::from(draft.is_some());
+                let editor = self.editor.contains(&key);
+                self.seen_dirty += usize::from(draft.is_some() || editor);
                 if !self.accepts(&name) {
                     continue;
                 }
                 if self.blocked.contains(&key) {
                     self.partial = true;
+                    continue;
+                }
+                if editor {
+                    self.waiting = Some(path);
                     continue;
                 }
                 let Some(stream) = Stream::open(path, draft) else {
@@ -518,6 +543,15 @@ impl Cursor {
             let Some(line) = f.current.as_mut() else {
                 if !f.read_chunk(&mut buf, &mut self.partial) {
                     self.stream = None;
+                } else {
+                    let allocated = f
+                        .current
+                        .as_ref()
+                        .map_or(f.buffer.capacity(), |line| line.raw.capacity());
+                    self.peak_line_bytes = self.peak_line_bytes.max(allocated);
+                    if f.over_target {
+                        self.over_target_line_bytes = self.over_target_line_bytes.max(allocated);
+                    }
                 }
                 continue;
             };
@@ -544,6 +578,7 @@ impl Cursor {
         };
         Ok(json!({
             "items":rows,"done":done,"partial":self.partial,"emptySkipped":self.empty_skipped,
+            "peakLineBytes":self.peak_line_bytes,"overTargetLineBytes":self.over_target_line_bytes,
             "offset":target.min(self.requested),"nextOffset":self.requested,"scanned":self.offset
         }))
     }
@@ -556,7 +591,7 @@ struct TextDraft {
 }
 
 impl Cursor {
-    fn add_drafts(&mut self, root: &Path, segmented: Files, changes: Vec<TextDraft>) {
+    fn add_drafts(&mut self, root: &Path, segmented: Files, changes: Vec<String>) {
         // Match the catalog's literal file names. Only next_file may introduce
         // a search result; a missing draft cannot authorize a new path.
         for (name, text) in segmented {
@@ -568,7 +603,7 @@ impl Cursor {
             project_key(&display_path(root)).trim_end_matches('/')
         );
         for doc in changes {
-            let key = project_key(&doc.path);
+            let key = project_key(&doc);
             let Some(relative) = key.strip_prefix(&prefix) else {
                 continue;
             };
@@ -578,14 +613,28 @@ impl Cursor {
             {
                 continue;
             }
-            if self.dirty.contains_key(&key) || doc.text.contains('\0') {
+            if self.dirty.contains_key(&key) || !self.editor.insert(key.clone()) {
                 self.blocked.insert(key);
                 self.partial = true;
                 continue;
             }
-            self.editor.insert(key.clone());
-            self.dirty.insert(key, doc.text.into());
         }
+    }
+
+    fn supply(&mut self, draft: TextDraft) -> Result<()> {
+        let path = self.waiting.as_ref().ok_or(STALE)?;
+        if project_key(&display_path(path)) != project_key(&draft.path) || draft.text.contains('\0')
+        {
+            return Err(STALE.into());
+        }
+        // A disappeared file must not fall back to the saved copy. Only the
+        // active stream owns the draft. Advancing or rewinding releases it.
+        self.stream = Stream::open(
+            self.waiting.take().ok_or(STALE)?,
+            Some(&Arc::from(draft.text)),
+        );
+        self.partial |= self.stream.is_none();
+        Ok(())
     }
 }
 
@@ -615,7 +664,7 @@ impl Scope {
             }
             let filters = Filters::compile(&input, &query)?;
             let dirty = windows.overlays(&self.root, &self.key, true)?;
-            let changes = match input.get_mut("drafts") {
+            let changes = match input.get_mut("draftPaths") {
                 Some(docs) => serde_json::from_value(docs.take()).map_err(|_| STALE)?,
                 None => vec![],
             };
@@ -629,6 +678,9 @@ impl Scope {
                 editor: Default::default(),
                 blocked: Default::default(),
                 seen_dirty: 0,
+                waiting: None,
+                peak_line_bytes: 0,
+                over_target_line_bytes: 0,
                 stream: None,
                 filters,
                 offset: 0,
@@ -662,6 +714,10 @@ impl Scope {
         let epoch = c.epoch;
         let check = || self.check(seq, epoch);
         check()?;
+        let supplied: Option<TextDraft> = input
+            .get_mut("draft")
+            .map(|v| serde_json::from_value(v.take()).map_err(|_| STALE))
+            .transpose()?;
         let page = if input["op"] == "textConfirm" {
             let row = &input["row"];
             let mut draft = None;
@@ -672,11 +728,17 @@ impl Scope {
                 }
                 let key = project_key(&display_path(&root.join(name)));
                 if c.editor.contains(&key) && !c.blocked.contains(&key) {
-                    draft = c.dirty.get(&key).cloned();
+                    draft = supplied
+                        .as_ref()
+                        .filter(|d| project_key(&d.path) == key)
+                        .map(|d| d.text.as_str());
                 }
             }
-            json!(confirm(&self.root, &c.key, row, draft.as_deref(), check)?)
+            json!(confirm(&self.root, &c.key, row, draft, check)?)
         } else {
+            if let Some(doc) = supplied {
+                c.supply(doc)?;
+            }
             let target = match input.get("offset") {
                 None => c.requested,
                 Some(v) => v.as_u64().ok_or("无效的文本搜索偏移量")?,
@@ -706,6 +768,9 @@ mod tests {
             editor: Default::default(),
             blocked: Default::default(),
             seen_dirty: 0,
+            waiting: None,
+            peak_line_bytes: 0,
+            over_target_line_bytes: 0,
             stream: None,
             filters: Filters::compile(&json!({"regex":true}), query).unwrap(),
             offset: 0,
@@ -887,16 +952,28 @@ mod tests {
             &root,
             Files::new(),
             vec![
-                draft("ok%23#.md", "🧭\rdraft"),
-                draft("empty.txt", ""),
-                draft("conflict.txt", "draft"),
-                draft("conflict.txt", "duplicate"),
-                draft("missing.txt", "draft"),
+                display_path(&root.join("ok%23#.md")),
+                display_path(&root.join("empty.txt")),
+                display_path(&root.join("conflict.txt")),
+                display_path(&root.join("conflict.txt")),
+                display_path(&root.join("missing.txt")),
             ],
         );
         let mut hits = vec![];
         loop {
-            let result = page(&mut c, &root, hits.len() as u64);
+            let result = c.page(&root, hits.len() as u64, || Ok(())).unwrap();
+            if let Some(path) = result["needDraft"].as_str() {
+                assert!(c.supply(draft("missing.txt", "wrong")).is_err());
+                let name = Path::new(path).file_name().unwrap().to_str().unwrap();
+                let text = match name {
+                    "ok%23#.md" => "🧭\rdraft",
+                    "empty.txt" => "",
+                    _ => panic!("unexpected request {path}"),
+                };
+                c.supply(draft(name, text)).unwrap();
+                assert!(c.dirty.is_empty());
+                continue;
+            }
             hits.extend_from_slice(result["items"].as_array().unwrap());
             if result["done"] == true {
                 assert_eq!(result["partial"], true);
