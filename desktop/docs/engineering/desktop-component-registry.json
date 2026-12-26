@@ -2217,6 +2217,12 @@
     },
     "targets": []
   },
+  "plugins/workbench/ui/EditorSettings.tsx": {
+    "definitions": {
+      "编辑输入": ["EditorSettings", "EditorSettings/number"]
+    },
+    "targets": []
+  },
   "plugins/workbench/ui/HeaderIndicators.tsx": {
     "definitions": {
       "状态与统计": ["HeaderIndicators"]
@@ -2227,6 +2233,13 @@
     "definitions": {
       "提示与确认": ["ResetConfirm"],
       "布局与操纵": ["SettingsContent", "SettingsPage", "SettingsPanel"]
+    },
+    "targets": []
+  },
+  "plugins/workbench/ui/ShortcutSettings.tsx": {
+    "definitions": {
+      "编辑输入": ["EditKeys"],
+      "导航与列表": ["ShortcutList", "ShortcutSettings"]
     },
     "targets": []
   },
@@ -2349,14 +2362,19 @@
     "targets": [
       "\"code-intelligence\"/Icon → shared/ui/icons.tsx#CodeIcon",
       "\"code-intelligence\"/View → plugins/workbench/ui/CodeIntelligenceSettings.tsx#CodeIntelligenceSettings",
+      "\"editor\"/Icon → shared/ui/icons.tsx#PencilIcon",
+      "\"editor\"/View → plugins/workbench/ui/EditorSettings.tsx#EditorSettings",
       "\"general\"/Icon → shared/ui/icons.tsx#SlidersHorizontalIcon",
-      "\"general\"/View → plugins/workbench/ui/settingsContributions.tsx#GeneralSettings"
+      "\"general\"/View → plugins/workbench/ui/settingsContributions.tsx#GeneralSettings",
+      "\"shortcuts\"/Icon → shared/ui/icons.tsx#SquareTerminalIcon",
+      "\"shortcuts\"/View → plugins/workbench/ui/ShortcutSettings.tsx#ShortcutSettings"
     ]
   },
   "plugins/workbench/ui/workbench.ts": {
     "definitions": {},
     "targets": [
       "apply/pages/\"settings\"/View → plugins/workbench/ui/SettingsPage.tsx#SettingsPage",
+      "apply/refresh/settings → plugins/workbench/ui/settingsContributions.tsx#editorSettings",
       "apply/settings → plugins/workbench/ui/workbench.ts#apply/settings"
     ]
   },

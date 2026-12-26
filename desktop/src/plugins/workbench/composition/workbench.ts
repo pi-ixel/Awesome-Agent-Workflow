@@ -105,6 +105,8 @@ export class DesktopWorkbench implements WorkbenchService {
     readonly appearance: WorkbenchAppearance,
     private readonly storage: HostStorage,
     private readonly options: {
+      readonly editorPreferences?: WorkbenchService["editorPreferences"];
+      readonly shortcuts?: WorkbenchService["shortcuts"];
       readonly exitGate: HostExitGate;
       readonly Window: ComponentType<{ readonly workbench: WorkbenchService }>;
       readonly shutdownWindow?: (force: boolean) => Promise<void>;
@@ -132,6 +134,8 @@ export class DesktopWorkbench implements WorkbenchService {
     const navigationGuard = this.navigationGuard;
     this.service = {
       Window: this.Window,
+      shortcuts: options.shortcuts,
+      editorPreferences: options.editorPreferences,
       appearance: this.appearance,
       windowClose: this.windowClose,
       windowChrome: this.windowChrome,

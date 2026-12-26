@@ -224,6 +224,10 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
         const terminalFont =
           file === "plugins/terminal/ui/TerminalSessionView.tsx" &&
           value === "readTerminalFontSize(host)";
+        // The code sample previews the explicit editor size, independent of the UI scale.
+        const editorPreview =
+          file === "plugins/workbench/ui/EditorSettings.tsx" &&
+          value === "p.fontSize";
         const mermaidFont =
           file === "shared/ui/markdown/MermaidBlock.tsx" &&
           value === "`${uiFontSize}px`";
@@ -231,6 +235,7 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
           !scalesWithFont.test(value) &&
           !editorDecoration &&
           !terminalFont &&
+          !editorPreview &&
           !mermaidFont
         ) {
           report(node, "derive fontSize from a shared font token");

@@ -22,6 +22,10 @@ import {
 } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
+import { createEditorPreferences } from "../../src/plugins/workbench/appearance/editorPreferences.ts";
+import { createConfigurationScope } from "../../src/plugins/configuration/storage/records.ts";
+import { EditorSettings } from "../../src/plugins/workbench/ui/EditorSettings.tsx";
+import { formatRemoteProjectPath } from "../../src/shared/panelPaths.ts";
 import { workbenchSettings } from "../../src/plugins/workbench/ui/settingsContributions.tsx";
 import { EmptyState } from "../../src/shared/ui/EmptyState.tsx";
 import { ActionButton, Checkbox, rowSelectedClass } from "../../src/shared/ui/controls.tsx";
@@ -57,6 +61,22 @@ const workbench = {
   getSnapshot: () => snapshot,
   subscribe: () => () => {},
 } as unknown as WorkbenchService;
+// The isolated fixture exercises SSH-specific preferences without connecting to a host.
+function editorSurface() {
+  let record: string | null = null;
+  const owner = createEditorPreferences(createConfigurationScope({
+    getItem: () => record,
+    setItem: (_, value) => { record = value; },
+  }, "editor-fixture"));
+  owner.service.enable("autoSave", "remoteAutoSave", "font", "tabSize", "softWrap");
+  const state = { contextPath: formatRemoteProjectPath("fixture", "/sample") };
+  return {
+    ...workbench,
+    navigation: { getState: () => state, subscribe: () => () => {} },
+    editorPreferences: owner.service,
+  } as unknown as WorkbenchService;
+}
+const editorWorkbench = editorSurface();
 const { View: NavigationSettings } = workbenchSettings.find(item => item.id === "code-intelligence")!;
 const { View: GeneralSettings } = workbenchSettings.find(
   (entry) => entry.id === "general",
@@ -231,6 +251,11 @@ createRoot(document.querySelector("#root")!).render(
       {BrowserFixture && <BrowserFixture />}
       {UpdateFixture && <UpdateFixture />}
       {terminalParams.has("update-settings") && <NavigationSettings active />}
+      {terminalParams.has("update-settings") && (
+        <WorkbenchContext.Provider value={editorWorkbench}>
+          <EditorSettings />
+        </WorkbenchContext.Provider>
+      )}
       {AdditionalSwitchFixture && <AdditionalSwitchFixture />}
       {AnnotationSummaryFixture && <AnnotationSummaryFixture />}
       {FeedbackFixture && <FeedbackFixture />}

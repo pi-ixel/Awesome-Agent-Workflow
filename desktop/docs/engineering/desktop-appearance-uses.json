@@ -268,10 +268,12 @@
   "plugins/workbench/appearance/windowAppearance.ts": [
     "bindSecondaryWindowAppearance/theme · 主题分支 saved?.theme === \"warm\""
   ],
+  "plugins/workbench/ui/EditorSettings.tsx": ["EditorSettings · <input>"],
   "plugins/workbench/ui/SettingsPage.tsx": [
     "SettingsContent · <h1>",
     "SettingsContent · role=tab"
   ],
+  "plugins/workbench/ui/ShortcutSettings.tsx": ["EditKeys · <input>"],
   "plugins/workbench/ui/right-panel/PanelTabStrip.tsx": [
     "PanelTabTrigger · role=tab"
   ],

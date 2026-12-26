@@ -1,3 +1,5 @@
+import { createEditorPreferences } from "./appearance/editorPreferences.ts";
+import { createShortcuts } from "./shortcuts/registry.ts";
 import type { Context } from "cordis";
 import type { ConfigurationScope } from "../configuration/types.ts";
 import { desktopSettingsKey } from "../configuration/service.ts";
@@ -46,11 +48,22 @@ export function apply(
   const { window, storage, shell, exitGate } = ctx.host;
   const logger = loggerFactory("ui");
   const chrome = window.chrome ? createWindowChrome(window.chrome, logger) : undefined;
+  const editor = createEditorPreferences(ctx.configuration.register(
+    desktopSettingsKey, ["editorPreferences", "editorRemoteSave", "editorSoftWrap"],
+  ));
+  ctx.effect(() => () => editor.dispose(), "workbench:editor-configuration");
+  const shortcuts = createShortcuts(
+    ctx.configuration.register(desktopSettingsKey, ["shortcutOverrides"]),
+    () => workbench.navigation.getState().openSettingsTab("shortcuts"),
+  );
+  ctx.effect(() => () => shortcuts.dispose(), "workbench:shortcut-configuration");
   const workbench = new DesktopWorkbench(
     window,
     appearance,
     storage,
     {
+      editorPreferences: editor.service,
+      shortcuts: shortcuts.service,
       exitGate,
       Window: WorkbenchWindow,
       shutdownWindow: options?.shutdownWindow,
@@ -61,6 +74,9 @@ export function apply(
     },
   );
   ctx.provide(name, workbench.service);
+  const keyboardWindow = options?.appearanceRoot?.ownerDocument.defaultView ?? globalThis.window;
+  if (keyboardWindow)
+    ctx.effect(() => shortcuts.attach(keyboardWindow), "workbench:shortcut-listener");
   ctx.effect(() => {
     let active = true;
     let stop: (() => void) | undefined;

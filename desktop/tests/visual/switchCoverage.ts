@@ -1,6 +1,7 @@
 /** Each group covers one production declaration. A declaration in a loop can render several cases. */
 export const switchCoverage = {
   "plugins/voiceInput/ui/Settings.tsx": [["启用语音输入"], ["环境降噪"], ["编程术语纠正"]],
+  "plugins/workbench/ui/EditorSettings.tsx": [["本地自动保存"], ["当前 SSH 项目自动保存"], ["默认软换行"]],
   "plugins/workbench/ui/settingsContributions.tsx": [["玻璃效果"]],
   "plugins/workbench/ui/CodeIntelligenceSettings.tsx": [["双击 Shift 打开全局搜索","预览搜索结果","复用临时标签页","内联预览定义","行号导航图标"],["本地代码导航与全文搜索"],["HTTP 双向导航"],["Java","TypeScript / JavaScript","Rust"],["在本机保存索引"]],
   "plugins/updates/ui/DesktopUpdate.tsx": [
