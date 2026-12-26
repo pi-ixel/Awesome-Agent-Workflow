@@ -518,8 +518,9 @@ export function FileDocumentTools({
               onClose={closeFind}
               inputRef={input}
               enterNavigates
-              actions={editorFind && editorMatches && (
-                <div className="flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5">
+            >
+              {editorFind && editorMatches && (
+                <div className="flex min-h-8 flex-wrap items-center justify-end gap-0.5 border-t border-line px-2">
                   {!editor?.readOnly && <ActionButton
                     tone="ghost"
                     aria-expanded={replaceOpen}
@@ -556,7 +557,6 @@ export function FileDocumentTools({
                   </IconButton>
                 </div>
               )}
-            >
               {!editor?.readOnly && editorFind && editorMatches && replaceOpen && (
                 <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2">
                   <input
