@@ -1,4 +1,5 @@
 import { insidePath, normalizePath, pathKey } from "../../../shared/panelPaths.ts";
+import { codeOptions } from "../../../shared/codeOptions.ts";
 import type { NativeInvoke } from "../adapters/invoke.ts";
 
 export type NavigationDraft = {
@@ -15,9 +16,14 @@ export type DraftSource = (project: string) => readonly NavigationDraft[];
 function languageInput(root: string, path: string) {
   if (!insidePath(root, path)) return false;
   const name = normalizePath(path).slice(normalizePath(root).replace(/\/$/, "").length + 1);
-  return /\.(?:java|[jt]sx?|vue|rs)$/.test(name) ||
-    /(?:^|\/)(?:pom\.xml|Cargo\.toml|package\.json|\.prettierrc(?:\.json)?)$/.test(name) ||
-    name === "tsconfig.json" || name === "pnpm-workspace.yaml";
+  const { mask } = codeOptions.read();
+  if (/\.java$|(?:^|\/)pom\.xml$/.test(name)) return !!(mask & 1);
+  if (/\.rs$|(?:^|\/)Cargo\.toml$/.test(name)) return !!(mask & 4);
+  return !!(mask & 2) && (
+    /\.(?:[jt]sx?|vue)$/.test(name) ||
+    /(?:^|\/)(?:package\.json|\.prettierrc(?:\.json)?)$/.test(name) ||
+    name === "tsconfig.json" || name === "pnpm-workspace.yaml"
+  );
 }
 
 // 只记住已确认的标识。源码仍由编辑器持有，直到查询实际需要最新草稿。

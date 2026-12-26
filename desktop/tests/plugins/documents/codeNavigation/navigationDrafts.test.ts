@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { codeOptions } from "../../../../src/shared/codeOptions.ts";
 import {
   withDrafts,
   type NavigationDraft,
@@ -55,6 +56,29 @@ function fixture() {
   };
 }
 describe("项目草稿同步", () => {
+  it("语言开关变化同时释放相应源码和模型覆盖，不阻断其他语言", async () => {
+    const state = codeOptions.read();
+    const mask = vi.spyOn(codeOptions, "read");
+    const t = fixture();
+    const java = draft("D:/app/pom.xml", 1);
+    const web = draft("D:/app/package.json", 1);
+    const rust = draft("D:/app/Cargo.toml", 1);
+    try {
+      t.edit(java, web, rust, draft("D:/app/removed#1.rs", 1));
+      mask.mockReturnValue({ ...state, mask: 3 });
+      await t.query();
+      expect(t.calls[0]).toMatchObject({ changes: [java, web] });
+      mask.mockReturnValue({ ...state, mask: 1 });
+      await t.query();
+      expect(t.calls[2]).toMatchObject({ changes: [], alive: [java.docId] });
+      mask.mockReturnValue({ ...state, mask: 4 });
+      t.edit(java, web, rust);
+      await t.query();
+      expect(t.calls[4]).toMatchObject({ changes: [rust], alive: [rust.docId] });
+    } finally {
+      mask.mockRestore();
+    }
+  });
   it("无关或已删除的普通文档不参与语言请求，也不使在途响应失效", async () => {
     const t = fixture();
     const java = draft("D:/app/Api.java", 1);
