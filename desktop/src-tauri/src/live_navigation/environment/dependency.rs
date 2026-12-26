@@ -134,18 +134,18 @@ pub(super) fn inspect(
     app: &tauri::AppHandle,
     tool: &str,
     dependency: &str,
-    check: impl Fn() -> Result<()>,
+    check: impl Fn() -> Result<Arc<Scope>>,
 ) -> Result<Value> {
     let artifact = resolve(tool, dependency).ok_or(STALE)?;
-    let Some(picked) = app
+    let picked = app
         .dialog()
         .file()
         .set_title(artifact.title)
-        .blocking_pick_folder()
-    else {
+        .blocking_pick_folder();
+    let _scope = check()?;
+    let Some(picked) = picked else {
         return Ok(Value::Null);
     };
-    check()?;
     let value = lookup(&picked.into_path().map_err(|_| STALE)?, artifact)?;
     check()?;
     Ok(value)

@@ -204,18 +204,24 @@ fn detect(root: &Path, current: impl Fn() -> bool) -> Result<(Value, bool)> {
     }
     Ok((detected, paths.next().is_some()))
 }
+// A native picker may outlive workspace shutdown. Keep only a weak reference
+// while the user decides, and never substitute a newer workspace on return.
+fn suspended<T>(scope: Arc<T>, current: impl Fn(&Arc<T>) -> bool) -> impl Fn() -> Result<Arc<T>> {
+    let weak = Arc::downgrade(&scope);
+    move || weak.upgrade().filter(&current).ok_or_else(|| STALE.into())
+}
+
 pub(super) fn inspect(app: tauri::AppHandle, scope: Arc<Scope>, input: Value) -> Result<Value> {
     let epoch = scope.epoch.load(Ordering::Acquire);
-    let current = || {
+    let resume = suspended(scope, move |scope| {
         !scope.revoked.load(Ordering::Acquire)
             && scope.epoch.load(Ordering::Acquire) == epoch
-            && active().is_some_and(|s| Arc::ptr_eq(&s, &scope))
-    };
-    let check = || -> Result<()> {
-        if !current() {
-            return Err(STALE.into());
-        }
-        scope.verify()
+            && active().is_some_and(|s| Arc::ptr_eq(&s, scope))
+    });
+    let check = || -> Result<Arc<Scope>> {
+        let scope = resume()?;
+        scope.verify()?;
+        Ok(scope)
     };
     check()?;
     let request: Inspection =
@@ -232,9 +238,10 @@ pub(super) fn inspect(app: tauri::AppHandle, scope: Arc<Scope>, input: Value) ->
             return dependency::inspect(&app, &tool, &dependency, check);
         }
         Inspection::Probe {} => {
+            let scope = check()?;
             let root = PathBuf::from(display_path(&scope.root));
             let mut metadata = metadata(&root, MANIFESTS.iter().map(|n| n.to_string()), false)?;
-            let (detected, partial) = detect(&root, current)?;
+            let (detected, partial) = detect(&root, || resume().is_ok())?;
             metadata["detected"] = detected;
             if partial {
                 metadata["truncated"] = json!(true)
@@ -244,15 +251,15 @@ pub(super) fn inspect(app: tauri::AppHandle, scope: Arc<Scope>, input: Value) ->
         Inspection::InspectTool { tool } => {
             let tool = tool.as_str();
             let (_, names) = TOOLS.iter().find(|(key, _)| *key == tool).ok_or(STALE)?;
-            let Some(picked) = app
+            let picked = app
                 .dialog()
                 .file()
                 .set_title("选择本机工具安装目录或 bin 目录")
-                .blocking_pick_folder()
-            else {
+                .blocking_pick_folder();
+            let _scope = check()?;
+            let Some(picked) = picked else {
                 return Ok(json!([]));
             };
-            check()?;
             let path = picked.into_path().map_err(|_| STALE)?;
             let names = || names.iter().map(|n| binary(n));
             let root = metadata(&path, names().chain(std::iter::once("bin".to_owned())), true)?;
@@ -271,6 +278,20 @@ pub(super) fn inspect(app: tauri::AppHandle, scope: Arc<Scope>, input: Value) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suspended_picker_rejects_epoch_change_and_does_not_pin_workspace() {
+        let active = Arc::new(AtomicU64::new(7));
+        let resume = suspended(active.clone(), |s| s.load(Ordering::Acquire) == 7);
+        assert_eq!(Arc::strong_count(&active), 1);
+        assert!(Arc::ptr_eq(&active, &resume().unwrap()));
+        active.store(8, Ordering::Release);
+        assert!(resume().is_err());
+        let dropped = Arc::downgrade(&active);
+        drop(active);
+        assert!(dropped.upgrade().is_none());
+        assert!(resume().is_err());
+    }
 
     #[test]
     fn metadata_only_reports_fixed_names_and_skips_wrong_types() {
