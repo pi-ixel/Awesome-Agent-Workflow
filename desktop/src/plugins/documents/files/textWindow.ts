@@ -8,6 +8,52 @@ export interface Page {
   end: number;
   text: string;
 }
+export function utf8Bytes(text: string, end = text.length) {
+  let bytes = 0;
+  for (let i = 0; i < end; i++) {
+    const c = text.codePointAt(i)!;
+    bytes += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+    if (c >= 65536) i++;
+  }
+  return bytes;
+}
+
+// Convert an already verified UTF-16 search target to one segmented read,
+// without keeping its full text or allocating a second full byte buffer.
+export function sourceSegment(
+  text: string,
+  point: { line: number; character: number },
+  length = 1,
+) {
+  let offset = 0;
+  for (let n = 0; n < point.line; n++) {
+    const next = text.indexOf("\n", offset);
+    if (next < 0) return;
+    offset = next + 1;
+  }
+  const start = offset + point.character;
+  if (start < offset || start >= text.length) return;
+  const byte = utf8Bytes(text, start);
+  let index = Math.floor(byte / blockSize);
+  // The previous block consumes through the first LF in the 128-byte overlap.
+  const relative = byte - index * blockSize;
+  if (index > 0 && relative < 128) {
+    const tail = text.slice(start, start + 128);
+    const next = tail.indexOf("\n");
+    if (
+      next >= 0 &&
+      relative + utf8Bytes(tail, next) < 128 &&
+      utf8Bytes(text.slice(Math.max(offset, start - 128), start)) >= relative
+    )
+      index--;
+  }
+  const selected = text.slice(
+    start,
+    start + Math.max(1, Math.min(blockSize, length)),
+  );
+  // Copy a bounded fragment so the JS engine cannot retain the backing file string.
+  return { index, byte, prefix: selected.split("").join("") };
+}
 export interface WindowInfo {
   bytes: number;
   version: string;
@@ -15,6 +61,10 @@ export interface WindowInfo {
   binary: boolean;
   dirty: boolean;
 }
+
+// Display policy only. Search, conflict verification and explicit full editing
+// use editableSource independently and must not truncate at the display boundary.
+export const preferSegments = (bytes: number) => bytes > 10 * 1024 * 1024;
 
 // Keep arbitrary logs and binary formats on the segmented viewer. A selected
 // UTF-8 source file is decoded through the same versioned channel as small

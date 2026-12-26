@@ -7,7 +7,7 @@ import { FileStructure } from "../codeNavigation/FileStructure.tsx";
 import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
 import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
-import { editableSource, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
+import { editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
 import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
@@ -435,6 +435,21 @@ export function FilePreview({
   const notify = useFeedback();
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [revision, refreshWindow] = useState(0);
+  const [fullSource, setFullSource] = useState<{
+    path: string;
+    project: string;
+    owner: string;
+    controller: AbortController;
+    version: string;
+    bytes: number;
+  }>();
+  if (
+    fullSource &&
+    (fullSource.path !== path ||
+      fullSource.project !== project ||
+      fullSource.owner !== ownerProject)
+  )
+    setFullSource(undefined);
   const grant = useGrant(documents);
   const pending = pendingCodeVisit(grant,path);
   // 接收选区后通道会立即清空。后续加载完成时不能再按裸行号覆盖选区和滚动位置。
@@ -448,12 +463,28 @@ export function FilePreview({
     windowInfo?: WindowInfo;
     error?: string;
   }>({ path });
+  const cancelFull = () => {
+    fullSource?.controller.abort();
+    setFullSource(undefined);
+    setResult({path});
+  };
   const currentResult: { data?: Preview; windowInfo?: WindowInfo; error?: string } =
     result.path === path && (!result.seedGrant || (result.seedGrant === grant && grant?.current())) ? result : {};
   // Keep the verified frame on screen while normal preview/watch setup revalidates it.
-  if (pending && !currentResult.data && !currentResult.error && !currentResult.windowInfo)
-    setResult({path,seedGrant:grant,data:{kind:"text",mime:"text/plain",content:pending.text,
-      bytes:new TextEncoder().encode(pending.text).length}});
+  if (
+    pending &&
+    !currentResult.data &&
+    !currentResult.error &&
+    !currentResult.windowInfo
+  ) {
+    const bytes = utf8Bytes(pending.text);
+    if (!preferSegments(bytes))
+      setResult({
+        path,
+        seedGrant: grant,
+        data: { kind: "text", mime: "text/plain", content: pending.text, bytes },
+      });
+  }
   const document = useStore(
     documents.editor.state,
     (state) => state.documents[pathKey(path)],
@@ -546,11 +577,17 @@ export function FilePreview({
           if (!current || request !== generation) return;
           if (chunk) {
             const info = inspect(path, chunk);
-            if (!info || (!remoteSource && editableSource(path,info))) {
+            const open = documents.editor.snapshot(path);
+            const full = fullSource && !fullSource.controller.signal.aborted;
+            if (fullSource && !open && (chunk.version !== fullSource.version || chunk.bytes !== fullSource.bytes))
+              throw Error("文件已变化，请重新确认完整编辑");
+            // Do not strand an existing unsaved editor when the disk version grows.
+            if (!info || (!remoteSource && editableSource(path,info) &&
+              (!preferSegments(info.bytes) || full || (open && markdownDirty(open))))) {
               try {
                 if(info){
                   const read=documents.textWindow;
-                  const content=await sourceContents(chunk,offset=>read(path,{op:"read",offset}),()=>current&&request===generation);
+                  const content=await sourceContents(chunk,offset=>read(path,{op:"read",offset}),()=>current&&request===generation&&!fullSource?.controller.signal.aborted);
                   return {kind:"text" as const,content,mime:"text/plain",bytes:chunk.bytes};
                 }
                 return await documents.preview(path);
@@ -572,7 +609,7 @@ export function FilePreview({
       };
       void fetchPreview()
         .then(async (data) => {
-          if (!data) return;
+          if (!data || fullSource?.controller.signal.aborted) return;
           if (current && request === generation) {
             if (data.kind === "text" && !/\.(mermaid|mmd)$/i.test(path))
               await documents.editor.openFile(path,data.content,ownerProject,()=>current && request===generation);
@@ -582,7 +619,7 @@ export function FilePreview({
           }
         })
         .catch((error: unknown) => {
-          if (current && request === generation) {
+          if (current && request === generation && !fullSource?.controller.signal.aborted) {
             const message = describeUnknownError(error);
             documents.editor.fail(path, message);
             if (nonce !== null) documents.clearAnnotation(nonce);
@@ -633,7 +670,7 @@ export function FilePreview({
       window.removeEventListener("focus", reload);
       unsubscribe();
     };
-  }, [documents, path, project, ownerProject, revision, remoteSource]);
+  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource]);
 
   const safeError = currentResult.error
     ? getSafeErrorMessage(currentResult.error, path)
@@ -972,7 +1009,20 @@ export function FilePreview({
       {document ? <MarkdownConflictActions documents={documents} path={path} /> : null}
       {currentResult.windowInfo && !dirty ? (
         <WindowPreview pinTab={pinTab} key={path} documents={documents} path={path} info={currentResult.windowInfo}
-          reload={() => {setResult({path});refreshWindow(n=>n+1)}} />
+          grant={grant}
+          openFull={!remoteSource && editableSource(path,currentResult.windowInfo) && preferSegments(currentResult.windowInfo.bytes) ? () => {
+            const info=currentResult.windowInfo;
+            if (!info) return;
+            setResult({path});
+            setFullSource({path,project,owner:ownerProject,controller:new AbortController(),
+              version:info.version,bytes:info.bytes});
+          } : undefined}
+          reload={() => {setFullSource(undefined);setResult({path});refreshWindow(n=>n+1)}} />
+      ) : fullSource && !currentResult.data && !dirty ? (
+        <div className="flex flex-wrap items-center gap-2 p-3 text-ui-sm text-ink-subtle">
+          <span role={safeError ? "alert" : "status"}>{safeError ?? "正在读取完整源码…"}</span>
+          <ActionButton tone="secondary" onClick={cancelFull}>{safeError ? "返回分段浏览" : "取消加载"}</ActionButton>
+        </div>
       ) : safeError && !document ? (
         <p
           role="alert"
