@@ -23,6 +23,11 @@ export interface JavaDefinitionHost {
     source: string,
     position: Point,
   ) => Promise<DefinitionTarget | null>;
+  resolveOrList?: (
+    path: string,
+    source: string,
+    position: Point,
+  ) => Promise<DefinitionTarget | CandidatePage | null>;
   candidates?: (
     op: "implementation" | "references" | "routes",
     path: string,
@@ -37,10 +42,11 @@ export interface JavaDefinitionHost {
   ) => void;
   dismiss?: () => void;
   show?: (
-    operation: "implementation" | "references" | "routes",
+    operation: "definition" | "implementation" | "references" | "routes",
     page: CandidatePage,
     valid: () => boolean,
     line: number,
+    previewOnly?: boolean,
   ) => void;
   canRefresh?: boolean;
   cancel: () => void;
@@ -296,13 +302,20 @@ export function bindJavaDefinition(
         });
       return;
     }
-    void host
-      .resolve(path, source, { line, character })
+    const position = { line, character };
+    const result = host.resolveOrList
+      ? host.resolveOrList(path, source, position)
+      : host.resolve(path, source, position);
+    void result
       .then((target) => {
         if (!current()) return;
-        if (!target) {
+        if (!target || ("items" in target && !host.show)) {
           inspecting = false;
           host.unavailable();
+          return;
+        }
+        if ("items" in target) {
+          host.show?.("definition", target, current, line + 1, peek);
           return;
         }
         if (peek) host.inspect?.(target, current, line + 1);

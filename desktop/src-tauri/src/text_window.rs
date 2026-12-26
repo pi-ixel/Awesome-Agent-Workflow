@@ -453,7 +453,7 @@ impl Windows {
                 continue;
             };
             let name = rel.to_str().ok_or("无效路径")?.replace('\\', "/");
-            if !all_text && crate::live_navigation::language(&name).is_none() {
+            if !all_text && crate::live_navigation::input_language(&name).is_none() {
                 continue;
             }
             let mut draft = draft.lock().map_err(|_| "草稿不可用")?;
@@ -466,14 +466,8 @@ impl Windows {
             if draft.owner.as_deref() != Some(owner) {
                 continue;
             }
-            if draft.original.metadata().map_err(err)?.len() > 2_000_000 {
-                return Err("草稿过大".into());
-            }
             let mut text = Vec::new();
             draft.write_contents(&mut text)?;
-            if files.values().map(|v| v.len()).sum::<usize>() + text.len() > 2_000_000 {
-                return Err("草稿超过预算".into());
-            }
             files.insert(
                 name,
                 String::from_utf8(text).map_err(|_| "不支持的编码")?.into(),

@@ -1,0 +1,195 @@
+//! Opt-in Windows acceptance of the native entry points, without a WebView.
+//! Run in its own process. AAW_RUOYI is a read-only input, never a save target.
+use super::*;
+use std::fs;
+
+fn stage(input: &Path, output: &Path) -> (usize, usize) {
+    let (mut count, mut hits) = (0, 0);
+    for entry in fs::read_dir(input).unwrap() {
+        let e = entry.unwrap();
+        let kind = e.file_type().unwrap();
+        use std::os::windows::fs::MetadataExt;
+        if e.metadata().unwrap().file_attributes() & 0x400 != 0 {
+            continue;
+        }
+        let target = output.join(e.file_name());
+        if kind.is_dir() {
+            if matches!(
+                e.file_name().to_str(),
+                Some("target" | "node_modules" | ".git" | ".idea")
+            ) {
+                continue;
+            }
+            fs::create_dir(&target).unwrap();
+            let (n, m) = stage(&e.path(), &target);
+            count += n;
+            hits += m;
+        } else if kind.is_file() && target.extension().is_some_and(|x| x == "java") {
+            let text = fs::read_to_string(e.path()).unwrap();
+            hits += text.matches("selectUserById").count();
+            fs::write(target, text).unwrap();
+            count += 1;
+        }
+    }
+    (count, hits)
+}
+
+fn position(source: &str, needle: &str, within: usize) -> Position {
+    hyper_lsp_core::position(source, source.find(needle).unwrap() + within).unwrap()
+}
+fn items(page: &Value) -> &[Value] {
+    page["items"].as_array().expect("expected a page")
+}
+fn same_path(field: &Value, expected: &str) -> bool {
+    field
+        .as_str()
+        .is_some_and(|actual| Path::new(actual) == Path::new(expected))
+}
+
+#[test]
+#[ignore = "Requires an explicit, authorized AAW_RUOYI source tree, run alone"]
+fn java_native_flow() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("root");
+    let data = temp.path().join("host");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&data).unwrap();
+    let source = PathBuf::from(std::env::var_os("AAW_RUOYI").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert!(!root.canonicalize().unwrap().starts_with(&source));
+    let (count, expected) = stage(&source, &root);
+    assert!(count >= 266);
+    let project = display_path(&root);
+    let workspace =
+        json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    )
+    .unwrap();
+    let home = private::home(&data, &data, true);
+    assert!(lifecycle::policy(&data, home.as_deref(), true));
+    let binding = bind(
+        data.clone(),
+        json!({"project":project,"root":project,"related":[]}),
+    )
+    .unwrap();
+    let bound = Path::new(binding["root"].as_str().unwrap());
+    let api = display_path(
+        &bound.join("ruoyi-system/src/main/java/com/ruoyi/system/service/ISysUserService.java"),
+    );
+    let implementation =
+        display_path(&bound.join(
+            "ruoyi-system/src/main/java/com/ruoyi/system/service/impl/SysUserServiceImpl.java",
+        ));
+    let caller =
+        display_path(&bound.join(
+            "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/SysUserController.java",
+        ));
+    let contract = fs::read_to_string(&api).unwrap();
+    let controller = fs::read_to_string(&caller).unwrap();
+    let scope = active().unwrap();
+    let windows = Windows::default();
+    let query = |input| scope.query(scope.cancel(), input, &windows, None).unwrap();
+    let start = Instant::now();
+    for (path, to, line, dest, down) in [
+        (&api, &implementation, 52, 127, true),
+        (&implementation, &api, 127, 52, false),
+    ] {
+        let text = fs::read_to_string(path).unwrap();
+        let page = scope
+            .query(
+                scope.cancel(),
+                json!({"op":"relations","path":path,"source":text,
+            "visible":{"start":{"line":line-1,"character":0},"end":{"line":line,"character":0}}}),
+                &windows,
+                Some((next_view(), Cancellation::default())),
+            )
+            .unwrap();
+        eprintln!(
+            "arrows down={down} rows={} complete={} ms={}",
+            items(&page).len(),
+            page["complete"],
+            start.elapsed().as_millis()
+        );
+        for r in items(&page) {
+            eprintln!(
+                "match={} down={} line={} target={} exact={}",
+                r["name"] == "selectUserById",
+                r["down"],
+                r["line"],
+                same_path(&r["path"], to),
+                r["exact"]
+            );
+        }
+        assert!(items(&page).iter().any(|r| r["name"] == "selectUserById"
+            && r["down"] == down
+            && r["line"] == dest
+            && same_path(&r["path"], to)
+            && r["exact"] == true));
+    }
+    let method = position(&contract, "selectUserById", 4);
+    let call = position(&controller, "selectUserById(userId)", 4);
+    let params = position(&controller, "selectUserById(userId)", 16);
+    let imp = query(json!({"op":"implementation","path":api,"position":method,"source":contract}));
+    let refs = query(json!({"op":"references","path":api,"position":method,"source":contract}));
+    let def = query(json!({"op":"definition","path":caller,"position":call,"source":controller}));
+    eprintln!(
+        "java={count} impl={} refs={} definition={} ms={}",
+        items(&imp).len(),
+        items(&refs).len(),
+        def["range"]["start"]["line"],
+        start.elapsed().as_millis()
+    );
+    assert!(
+        items(&imp)
+            .iter()
+            .any(|r| same_path(&r["path"], &implementation)
+                && r["line"] == 127
+                && r["exact"] == true)
+    );
+    assert_eq!(items(&refs).len(), 3);
+    assert!(same_path(&def["path"], &api) && def["range"]["start"]["line"] == 51);
+    let textseq = scope.cancel();
+    let text = |input| scope.text_query(textseq, input, &windows).unwrap();
+    let mut page =
+        text(json!({"op":"text","query":"selectUserById","id":"find","extensions":"java"}));
+    let mut found = 0;
+    loop {
+        found += items(&page).len();
+        assert_eq!(page["partial"], false);
+        if page["done"] == true {
+            break;
+        }
+        page = text(json!({"op":"textPage","id":"find"}));
+    }
+    assert_eq!(found, expected);
+    let routes = query(json!({"op":"routeSearch","query":"/system/user"}));
+    eprintln!(
+        "text hits={found}/{expected} routes={} complete={}",
+        items(&routes).len(),
+        routes["complete"]
+    );
+    assert!(
+        items(&routes)
+            .iter()
+            .any(|r| same_path(&r["path"], &caller))
+    );
+
+    let removed =
+        json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});
+    workspace_will_change(
+        &data,
+        Some(&workspace.to_string()),
+        Some(&removed.to_string()),
+    );
+    assert!(scope.verify().is_err() && active().is_none());
+    drop(scope);
+    shutdown();
+    assert!(released());
+    eprintln!(
+        "navigation, revoke and release OK elapsed_ms={}",
+        start.elapsed().as_millis()
+    );
+}

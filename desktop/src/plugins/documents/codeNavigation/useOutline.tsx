@@ -2,11 +2,13 @@ import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { EditorView } from "@codemirror/view";
 import { ArrowDownIcon, ArrowUpIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions } from "../../../shared/codeOptions.ts";
-import { useEffect, useMemo, useState,useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { CandidatePage } from "../../host/types.ts";
 import type { DocumentsService } from "../service.ts";
 import type { Grant } from "../search/textLocation.ts";
 import { insidePath, pathKey, pathName } from "../../../shared/panelPaths.ts";
+import { structurePages } from "./structurePages.ts";
+import { inspectWindow } from "./useOutlineWindow.ts";
 import { watchScope } from "./watch.ts";
 import { revealJavaTarget } from "../ui/javaDefinition.ts";
 type Row = CandidatePage["items"][number];
@@ -18,6 +20,7 @@ type State = {
   source: string;
   page: CandidatePage;
   edges?: CandidatePage;
+  context?: Row[];
   valid: () => boolean;
 };
 type Follow = (page: CandidatePage, origin: Span, valid: () => boolean) => void;
@@ -96,20 +99,37 @@ export function useOutline(
 ) {
   const [state, set] = useState<State>();
   const [point, focus] = useState<Point>({ line: 0, character: 0 });
-  const settingsRevision=useSyncExternalStore(codeOptions.subscribe,codeOptions.read).revision;
+  const settingsRevision = useSyncExternalStore(
+    codeOptions.subscribe,
+    codeOptions.read,
+  ).revision;
   const [revision, refresh] = useState(0);
-  const [owner,setOwner] = useState({grant,path,source,el,revision});
-  if(grant!==owner.grant || path!==owner.path || source!==owner.source || el!==owner.el || revision!==owner.revision){
-    setOwner({grant,path,source,el,revision});
+  const [owner, setOwner] = useState({ grant, path, source, el, revision });
+  if (
+    grant !== owner.grant ||
+    path !== owner.path ||
+    source !== owner.source ||
+    el !== owner.el ||
+    revision !== owner.revision
+  ) {
+    setOwner({ grant, path, source, el, revision });
     set(undefined);
-    focus({line:0,character:0});
+    focus({ line: 0, character: 0 });
   }
   useEffect(() => {
     // Release the previous document, including its snapshot and grant, even
     // when the editor stays mounted after navigation is switched off.
-    if (!grant?.inspectCode || !el || editor === null || !source || !insidePath(grant.root, path))
+    if (
+      !grant?.inspectCode ||
+      !el ||
+      editor === null ||
+      !source ||
+      !insidePath(grant.root, path)
+    )
       return;
     const lines = source.split("\n");
+    let cursor: Point = { line: 0, character: 0 };
+    let covered: Span | undefined;
 
     let live = true,
       view = "",
@@ -120,7 +140,8 @@ export function useOutline(
       live && grant.current() && documents.isActive() && el.isConnected;
     const active = () =>
       valid() && !el.closest('[hidden],[aria-hidden="true"]');
-    const node = editor?.scrollDOM ?? el.querySelector<HTMLElement>("[data-code-scroll]");
+    const node =
+      editor?.scrollDOM ?? el.querySelector<HTMLElement>("[data-code-scroll]");
     function caret(event: Event) {
       const selection = window.getSelection(),
         anchor = selection?.focusNode;
@@ -131,7 +152,16 @@ export function useOutline(
           ? anchor
           : anchor?.parentElement
         )?.closest<HTMLElement>("[data-file-line]");
-      if (!row || !el?.contains(row)) return;
+      if (!row || !el?.contains(row)) {
+        if (editor?.hasFocus && event.type === "selectionchange") {
+          const head = editor.state.selection.main.head;
+          const line = editor.state.doc.lineAt(head);
+          cursor = { line: line.number - 1, character: head - line.from };
+          focus(cursor);
+          if (doc?.page.nextOffset !== undefined) schedule();
+        }
+        return;
+      }
       const line = Number(row.dataset.fileLine) - 1,
         code = row.querySelector("code");
       let character: number;
@@ -141,21 +171,39 @@ export function useOutline(
         range.setEnd(anchor, selection.focusOffset);
         character = range.toString().length;
       } else character = lines[line]?.search(/\S/) ?? 0;
-      focus({ line, character: Math.max(0, character) });
+      cursor = { line, character: Math.max(0, character) };
+      focus(cursor);
+      if (doc?.page.nextOffset !== undefined) schedule();
     }
-    queueMicrotask(() => { if (live) caret(new Event("selectionchange")); });
+    queueMicrotask(() => {
+      if (live) caret(new Event("selectionchange"));
+    });
     let paused = 0;
     let inspecting = false;
+    const blocked = () =>
+      !!document.querySelector(
+        '[role="dialog"][aria-label="文件结构"],[role="dialog"][aria-label="选择关联声明"]',
+      );
     const run = async () => {
-      if (
-        paused || !active() ||
-        document.querySelector('[role="dialog"][aria-label="文件结构"]')
-      )
-        return;
+      if (paused || !active() || blocked()) return;
       const current = crypto.randomUUID();
       const windowRange = visible(el, lines);
       const key = JSON.stringify(windowRange ?? null);
-      if (doc && key === last) return;
+      const target = cursor;
+      const covers = (range: Span | undefined) =>
+        range && !before(target, range.start) && before(target, range.end);
+      const context = covers(windowRange)
+        ? windowRange!
+        : {
+            start: { line: target.line, character: 0 },
+            end: { line: target.line + 1, character: 0 },
+          };
+      if (
+        doc &&
+        key === last &&
+        (doc.page.nextOffset === undefined || covers(covered))
+      )
+        return;
       if (view) grant.cancelView(view);
       view = current;
       inspecting = true;
@@ -187,42 +235,67 @@ export function useOutline(
           doc = { grant, path, source, page, valid };
           set(doc);
         }
-        if (!windowRange || !ok()) return;
-        // Web relations connect types and members. A complete list of
-        // functions and variables has no eligible source for these arrows.
-        if (
-          /\.[jt]sx?$/i.test(path) &&
-          doc.page.complete &&
-          doc.page.items.length > 0 &&
-          doc.page.items.every((item) => item.kind === "function" || item.kind === "variable")
-        )
-          return;
+        if (!ok()) return;
+        // 关系先显示，不等待读取光标附近的后续结构页。
+        if (windowRange && key !== last) {
+          const noTypes =
+            /\.[jt]sx?$/i.test(path) &&
+            doc.page.complete &&
+            doc.page.nextOffset === undefined &&
+            doc.page.previousOffset === undefined &&
+            doc.page.items.length > 0 &&
+            doc.page.items.every(
+              (item) => item.kind === "function" || item.kind === "variable",
+            );
+          if (!noTypes) {
+            const edges = await grant.inspectCode(
+              current,
+              path,
+              source,
+              windowRange,
+            );
+            if (
+              !ok() ||
+              edges.epoch !== doc.page.epoch ||
+              !(await grant.confirm(path, edges.epoch)) ||
+              !ok()
+            )
+              return;
+            if (
+              edges.items.some(
+                (r) =>
+                  !r.origin ||
+                  !r.range ||
+                  r.epoch !== edges.epoch ||
+                  !insidePath(grant.root, r.path),
+              )
+            )
+              return;
+            doc = { ...doc, edges: edges.unsupported ? undefined : edges };
+            set(doc);
+          }
+        }
         last = key;
-        const edges = await grant.inspectCode(
-          current,
-          path,
-          source,
-          windowRange,
-        );
-        if (
-          !ok() ||
-          edges.unsupported ||
-          edges.epoch !== doc.page.epoch ||
-          !(await grant.confirm(path, edges.epoch)) ||
-          !ok()
-        )
-          return;
-        if (
-          edges.items.some(
-            (r) =>
-              !r.origin ||
-              !r.range ||
-              r.epoch !== edges.epoch ||
-              !insidePath(grant.root, r.path),
-          )
-        )
-          return;
-        set({ ...doc, edges });
+        if (doc.page.nextOffset !== undefined && !covers(covered)) {
+          const rows: Row[] = [];
+          const read = (page: CandidatePage, offset: number) =>
+            inspectWindow(grant, current, path, source, page, offset);
+          const scanning = () => ok() && !blocked();
+          for await (const page of structurePages(doc.page, read, scanning)) {
+            for (const row of page.items) {
+              if (
+                row.body &&
+                before(row.body.start, context.end) &&
+                before(context.start, row.body.end)
+              )
+                rows.push(row);
+            }
+          }
+          if (!scanning()) return;
+          covered = context;
+          doc = { ...doc, context: rows };
+          set(doc);
+        }
       } catch {
         if (ok()) last = "";
       } finally {
@@ -284,7 +357,18 @@ export function useOutline(
         () => {},
       );
     };
-  }, [documents, grant, path, source, el, revision,settingsRevision,discovery,registerPause,editor]);
+  }, [
+    documents,
+    grant,
+    path,
+    source,
+    el,
+    revision,
+    settingsRevision,
+    discovery,
+    registerPause,
+    editor,
+  ]);
   const current =
     state &&
     state.grant === grant &&
@@ -294,16 +378,25 @@ export function useOutline(
       ? state
       : undefined;
   const chain = useMemo(
-    () => enclosing(current?.page.items ?? [], point),
+    () => enclosing(current?.context ?? current?.page.items ?? [], point),
     [current, point],
   );
   const groups = useMemo(() => {
-    const byLine = new Map<number, Row[]>();
+    const byLine = new Map<number, Map<string, Row[]>>();
     for (const edge of current?.edges?.items ?? []) {
       const n = edge.origin!.start.line;
-      const items = byLine.get(n) ?? [];
-      items.push(edge);
-      byLine.set(n, items);
+      const groups = byLine.get(n) ?? new Map<string, Row[]>();
+      const origin = edge.origin!;
+      const key = [
+        origin.start.character,
+        origin.end.line,
+        origin.end.character,
+        Number(edge.down),
+      ].join("/");
+      const hits = groups.get(key) ?? [];
+      hits.push(edge);
+      groups.set(key, hits);
+      byLine.set(n, groups);
     }
     return byLine;
   }, [current]);
@@ -311,25 +404,35 @@ export function useOutline(
     const items = groups.get(line);
     if (!items || !current?.edges) return null;
     const edges = current.edges;
-    return [true, false].map((down) => {
-      const hits = items.filter((r) => r.down === down);
-      if (!hits.length) return null;
+    return [...items].map(([key, hits]) => {
+      const down = hits[0]!.down;
+      const count = hits[0]!.targetCount ?? hits.length;
       const label = down
         ? "转到实现"
         : hits[0]?.kind === "Override"
           ? "转到父声明"
           : "转到接口";
-      const info = hits
-        .map((r) => pathName(r.path) + " · " + r.name + " :" + r.line)
-        .join("\n");
-      const uncertain =
-        hits.length > 1 || hits.some((r) => !r.exact);
+      const info =
+        count > hits.length
+          ? count + " 个候选"
+          : hits
+              .map((r) => pathName(r.path) + " · " + r.name + " :" + r.line)
+              .join("\n");
+      const uncertain = count > 1 || hits.some((r) => !r.exact);
       return (
-        <IconButton iconSize="compact"
-          key={String(down)}
+        <IconButton
+          iconSize="compact"
+          key={key}
           type="button"
-          aria-label={label + " " + hits[0]!.name}
-          onMouseDown={e => e.preventDefault()}
+          aria-label={
+            label +
+            " " +
+            hits[0]!.name +
+            (items.size > 1
+              ? " · 第 " + (hits[0]!.origin!.start.character + 1) + " 列"
+              : "")
+          }
+          onMouseDown={(e) => e.preventDefault()}
           data-hint={label + (uncertain ? " · 候选" : "") + "\n" + info}
           className="code-relation cursor-pointer rounded-control hover:bg-surface-hover"
           onClick={(e) => {
@@ -342,7 +445,17 @@ export function useOutline(
               );
           }}
         >
-          {down ? <ArrowDownIcon className="ui-icon-20 text-ok-ink" strokeWidth={2.5} /> : <ArrowUpIcon className="ui-icon-20 text-info-ink" strokeWidth={2.5} />}
+          {down ? (
+            <ArrowDownIcon
+              className="ui-icon-20 text-ok-ink"
+              strokeWidth={2.5}
+            />
+          ) : (
+            <ArrowUpIcon
+              className="ui-icon-20 text-info-ink"
+              strokeWidth={2.5}
+            />
+          )}
         </IconButton>
       );
     });
@@ -369,5 +482,11 @@ export function useOutline(
       },
     }));
   }
-  return { relations: current, page: current?.page, gutter, crumbs, active: chain.at(-1) };
+  return {
+    relations: current,
+    page: current?.page,
+    gutter,
+    crumbs,
+    active: chain.at(-1),
+  };
 }

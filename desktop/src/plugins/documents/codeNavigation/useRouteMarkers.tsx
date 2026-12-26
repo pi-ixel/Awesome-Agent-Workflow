@@ -168,10 +168,11 @@ export function useRouteMarkers(
     async function discover() {
       const lines = new Map<number, Row[]>();
       let page = await grant!.routeSearch("/", path);
-      const epoch = page.epoch;
-      if (epoch === undefined) return;
-      while (valid()) {
-        if (page.epoch !== epoch) return;
+      const { epoch, ticket, total } = page;
+      if (epoch === undefined || (page.offset ?? 0) !== 0) return;
+      while (visible()) {
+        if (page.epoch !== epoch || page.ticket !== ticket || page.total !== total)
+          throw Error();
         for (const row of page.items) {
           if (
             !row.route ||
@@ -187,18 +188,15 @@ export function useRouteMarkers(
           lines.set(row.line, group);
         }
         const next = (page.offset ?? 0) + page.items.length;
-        if (
-          !page.items.length ||
-          next >= (page.total ?? 0) ||
-          !grant!.routePage
-        )
-          break;
+        if (total === undefined || next === total) break;
+        if (next > total || !page.items.length || !grant!.routePage) throw Error();
+        if (!visible()) return;
         page = await grant!.routePage("/", page, next);
-        if (page.offset !== next) return;
+        if (page.offset !== next) throw Error();
       }
       if (
         !lines.size ||
-        !valid() ||
+        !visible() ||
         (await readSmallText(documents, path, valid, true)) !== source ||
         !valid() ||
         !(await grant!.confirm(path, epoch)) ||
@@ -238,7 +236,7 @@ export function useRouteMarkers(
       ? data
       : null;
   const menu = markers && popup?.markers === markers ? popup : null;
-  async function query(at: Popup) {
+  async function query(at: Popup, offset?: number) {
     const { markers: m, rows } = at;
     const token = ++seq.current;
     const valid = () => m.valid() && seq.current === token;
@@ -249,13 +247,15 @@ export function useRouteMarkers(
     try {
       if (!(await m.grant.confirm(path, first.epoch)) || !valid())
         throw Error();
-      const page = await m.grant.candidates(
-        "routes",
-        path,
-        m.source,
-        first.range!.start,
-      );
+      const page = offset === undefined
+        ? await m.grant.candidates("routes", path, m.source, first.range!.start)
+        : await m.grant.routePage("", at.page!, offset);
       if (
+        (page.offset ?? 0) !== (offset ?? 0) ||
+        (offset !== undefined &&
+          (page.ticket !== at.page?.ticket || page.total !== at.page?.total)) ||
+        (page.total !== undefined &&
+          page.items.length !== Math.min(150, page.total - (page.offset ?? 0))) ||
         !valid() ||
         page.epoch !== first.epoch ||
         !(await m.grant.confirm(path, page.epoch)) ||
@@ -269,6 +269,7 @@ export function useRouteMarkers(
           r.epoch === page.epoch &&
           allowed(m.grant, r.path),
       );
+      if (page.items.length && !items.length) throw Error();
       const one = singleTarget("routes", page);
       if (one && items.length === 1 && rows.length === 1 && first.route?.uncertain === false) {
         setPopup(undefined);
@@ -305,6 +306,8 @@ export function useRouteMarkers(
     open(item, menu.rows[0]!.range!, menu.markers.valid, adding);
     close();
   }
+  const start = menu?.page?.offset ?? 0;
+  const total = menu?.page?.total ?? 0;
   return {
     discovery,
     registerPause: useCallback((value: typeof pauseInspection.current) => { pauseInspection.current = value; }, []),
@@ -363,6 +366,15 @@ export function useRouteMarkers(
             <div>{menu.message}</div>
           ) : (
             <>
+              {total > 150 && (
+                <div className="flex items-center justify-between">
+                  <ActionButton tone="ghost" disabled={start === 0}
+                    onClick={() => void query(menu, start - 150)}>上一页</ActionButton>
+                  <span>{start + 1}–{Math.min(start + 150, total)} / {total}</span>
+                  <ActionButton tone="ghost" disabled={start + 150 >= total}
+                    onClick={() => void query(menu, start + 150)}>下一页</ActionButton>
+                </div>
+              )}
               {menu.page?.items.map((r, i) => (
                 <div key={i} className="route-hit">
                   <LocationButton

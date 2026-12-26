@@ -24,6 +24,7 @@ import {
   type CodeOpener,
 } from "../../../../src/plugins/documents/codeNavigation/navigationHistory.ts";
 import type { Grant } from "../../../../src/plugins/documents/search/textLocation.ts";
+import type { CandidatePage } from "../../../../src/plugins/host/types.ts";
 vi.mock("../../../../src/shared/ui/markdown/MermaidBlock.tsx", () => ({
   MermaidBlock: () => null,
 }));
@@ -281,6 +282,147 @@ it("Ctrl+Shift+I 行下预览，Esc 不打开，显式打开才产生历史", as
   await row(b);
   expect(trailFor(grant).can(b, -1)).toBe(true);
 });
+function definitions(path = b, name = "runImpl"): CandidatePage {
+  return {
+    epoch: 7, ticket: 11, offset: 0, status: "partial", complete: false,
+    reason: "missing dependency or invalid source",
+    items: [{ name, line: 1, kind: "method", path, epoch: 7, exact: true, range }],
+  };
+}
+it("定义完整且原生返回直达目标时只查一次", async () => {
+  const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
+  const t = setup({ resolveOrList });
+  await t.jump(a);
+  await t.row(b);
+  expect(resolveOrList).toHaveBeenCalledExactlyOnceWith(a, text(a), range.start);
+  expect(t.resolve).not.toHaveBeenCalled();
+});
+it("跨文件定义即使只有一条精确候选，部分结果也须选择并在读取前后复权", async () => {
+  const resolveOrList = vi.fn(() => Promise.resolve(definitions()));
+  const t = setup({ resolveOrList });
+  const confirm = vi.fn(() => Promise.resolve(true));
+  t.grant.confirm = confirm;
+  await t.jump(a);
+  await screen.findByRole("dialog", { name: "选择定义" });
+  expect(screen.getByRole("img", { name: "部分结果" })).toBeTruthy();
+  expect(screen.getByText("模块、依赖或源码未能完整解析")).toBeTruthy();
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("runImpl"));
+  await t.row(b);
+  expect(confirm.mock.calls).toEqual([[b, 7], [a, 7], [b, 7], [a, 7]]);
+  expect(resolveOrList).toHaveBeenCalledTimes(1);
+  expect(t.resolve).not.toHaveBeenCalled();
+  expect(trailFor(t.grant).can(b, -1)).toBe(true);
+});
+it("快速定义选中候选只行内预览，显式打开时再次复权", async () => {
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
+  const confirm = vi.fn(() => Promise.resolve(true));
+  t.grant.confirm = confirm;
+  await t.jump(a, "i", true);
+  await screen.findByRole("dialog", { name: "预览定义" });
+  fireEvent.click(screen.getByText("runImpl"));
+  const peek = await screen.findByLabelText("行内定义");
+  expect(peek.textContent).toContain("Service.java");
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+  confirm.mockClear();
+  fireEvent.click(screen.getByText(/打开文件 ↗/));
+  await t.row(b);
+  expect(confirm.mock.calls).toEqual([[b, 7], [a, 7]]);
+});
+it("关闭快速定义列表后不再拦截下一次 Escape", async () => {
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
+  await t.jump(a, "i", true);
+  const list = await screen.findByRole("dialog", { name: "预览定义" });
+  fireEvent.keyDown(list, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "预览定义" })).toBeNull();
+  t.cancel.mockClear();
+  fireEvent.keyDown(document.querySelector("aside")!, { key: "Escape" });
+  expect(t.cancel).not.toHaveBeenCalled();
+  expect(t.panel().tabs).toHaveLength(1);
+});
+it("快速定义显式打开时原候选已失效则收起预览", async () => {
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
+  await t.jump(a, "i", true);
+  fireEvent.click(await screen.findByText("runImpl"));
+  await screen.findByLabelText("行内定义");
+  t.grant.confirm = () => Promise.resolve(false);
+  fireEvent.click(screen.getByText(/打开文件 ↗/));
+  await waitFor(() => expect(screen.queryByLabelText("行内定义")).toBeNull());
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
+it("完整定义列表的首尾单条都不可直跳，分页沿用定义位置和票据", async () => {
+  const first: CandidatePage = {
+    ...definitions(), complete: true, status: "ok", reason: null, nextOffset: 1,
+  };
+  const last: CandidatePage = {
+    ...definitions(c, "secondImpl"), complete: true, status: "ok", reason: null,
+    offset: 1, previousOffset: 0,
+  };
+  const resolveOrList = vi.fn(() => Promise.resolve(first));
+  const t = setup({ resolveOrList });
+  const turn = vi.fn().mockResolvedValueOnce(last).mockResolvedValueOnce(first);
+  t.grant.candidates = turn;
+  await t.jump(a);
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  await screen.findByText("secondImpl");
+  expect(screen.queryByText("runImpl")).toBeNull();
+  expect(screen.queryByRole("img", { name: "部分结果" })).toBeNull();
+  expect(t.panel().tabs).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "上一页" }));
+  await screen.findByText("runImpl");
+  expect(turn.mock.calls).toEqual([1, 0].map(offset => [
+    "definition", a, text(a), range.start, { epoch: 7, ticket: 11, offset },
+  ]));
+  expect(resolveOrList).toHaveBeenCalledTimes(1);
+  expect(t.resolve).not.toHaveBeenCalled();
+});
+it("空的部分定义显示实际原因，不丢失组合信息或重发直达请求", async () => {
+  const reason = "工作区文件未能全部读取；未保存覆盖尚不完整";
+  const t = setup({ resolveOrList: () => Promise.resolve({ ...definitions(), reason, items: [] }) });
+  await t.jump(a);
+  await screen.findByText(reason);
+  expect(screen.queryByText("未找到匹配项")).toBeNull();
+  expect(t.resolve).not.toHaveBeenCalled();
+});
+it("定义候选复查失败不导航，不留历史", async () => {
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
+  t.grant.confirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await t.jump(a);
+  fireEvent.click(await screen.findByText("runImpl"));
+  await waitFor(() => expect(screen.queryByText("runImpl")).toBeNull());
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
+it("越权定义的路径、名称和原因均不可显示", async () => {
+  const resolveOrList = vi.fn(() => Promise.resolve({
+    ...definitions("D:/demo/../private/file.rs", "secretSymbol"), reason: "secretReason",
+  }));
+  const t = setup({ resolveOrList });
+  await t.jump(a);
+  await act(async () => {});
+  expect(resolveOrList).toHaveBeenCalledTimes(1);
+  expect(document.body.innerHTML).not.toMatch(/secretSymbol|secretReason|private/);
+  expect(t.resolve).not.toHaveBeenCalled();
+});
+it("翻页的定义不属于授权根时不交付任何候选，诊断不回显外部路径", async () => {
+  const t = setup({ resolveOrList: () => Promise.resolve({
+    ...definitions(), reason: "unreadable C:/private/key.rs", nextOffset: 1,
+  }) });
+  t.grant.candidates = () => Promise.resolve({
+    ...definitions("C:/private/key.rs", "secretSymbol"), offset: 1, previousOffset: 0,
+  });
+  await t.jump(a);
+  await screen.findByText("定义的工作区覆盖不完整");
+  expect(document.body.innerHTML).not.toContain("C:/private");
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  await waitFor(() => expect(screen.queryByText("runImpl")).toBeNull());
+  expect(document.body.innerHTML).not.toMatch(/secretSymbol|C:\/private/);
+  expect(t.panel().tabs).toHaveLength(1);
+});
 it("部分实现即使一条也要确认，过期历史跳过，授权隔离", async () => {
   const { jump, panel, versions, row, grant } = setup();
   await jump(a);
@@ -461,6 +603,8 @@ function richFixture(
   options: {
     partial?: boolean;
     multiple?: boolean;
+    windows?: boolean;
+    wrongOrigin?: boolean;
     exact?: boolean;
     down?: boolean;
   } = {},
@@ -531,7 +675,21 @@ function richFixture(
       path: string,
       _source: string,
       visible?: typeof range,
+      window?: {epoch:number;offset:number;down?:boolean},
     ) => {
+      if (options.windows && path === a) {
+        const offset = window?.offset ?? 0;
+        const paging = { view, epoch: 4, offset, previousOffset:offset ? 0 : undefined, nextOffset:offset ? undefined : 1 };
+        if (!visible) return Promise.resolve({...paging,complete:true,items:offset?declarations.slice(2):declarations.slice(0,2)});
+        if (!window) return Promise.resolve({view,epoch:4,complete:false,items:[
+          {...link,targetCount:2},
+          {...link,name:"other",path:d,origin:span(1,20,22)},
+        ]});
+        return Promise.resolve({...paging,complete:false,items:[{
+          ...link,name:offset?"secondTarget":"firstTarget", path:offset?c:b,
+          origin:options.wrongOrigin ? span(1,20,22) : link.origin,
+        }]});
+      }
       const items = visible
         ? options.multiple
           ? [link, { ...link, path: c }]
@@ -914,4 +1072,154 @@ it("三位数文件从首行起保留三位行号", async () => {
     expect(number.style.width).toContain("3ch");
     expect(number.style.left).toBe("22px");
   }
+});
+
+function pagedGrant(grant: Grant, stale = false) {
+  const query = vi.fn<Grant["candidates"]>((op, path, _source, _position, window) => {
+    const offset = window?.offset ?? 0;
+    const destination = op === "documentSymbol" ? path : offset ? c : b;
+    return Promise.resolve({
+      complete: false, ticket: 7, epoch: stale && offset ? 5 : 4, offset,
+      nextOffset: offset ? undefined : 1,
+      previousOffset: offset ? 0 : undefined,
+      items: [{ path: destination, name: offset ? "secondPage" : "firstPage",
+        kind: "method", line: 1, epoch: 4, range, exact: true }],
+    });
+  });
+  grant.candidates = query;
+  return query;
+}
+
+it("实现候选按需翻页，单条精确末页仍须显式选择", async () => {
+  const t = setup();
+  const query = pagedGrant(t.grant);
+  await t.jump(a, "b", false, true);
+  const first = await screen.findByText("firstPage");
+  expect(query).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(first, {key:"PageDown"});
+  await screen.findByText("secondPage");
+  expect(screen.queryByText("firstPage")).toBeNull();
+  expect(query).toHaveBeenLastCalledWith("implementation",a,text(a),range.start,{ticket:7,epoch:4,offset:1});
+  fireEvent.click(screen.getByRole("button",{name:"上一页"}));
+  await screen.findByText("firstPage");
+  fireEvent.click(screen.getByRole("button",{name:"下一页"}));
+  fireEvent.click(await screen.findByText("secondPage"));
+  await t.row(c);
+});
+
+it("引用翻页后拒绝旧工作区结果", async () => {
+  const t = setup();
+  pagedGrant(t.grant,true);
+  const code = await t.row(a);
+  const node = document.createTreeWalker(code,NodeFilter.SHOW_TEXT).nextNode()!;
+  window.getSelection()!.setBaseAndExtent(node,0,node,2);
+  fireEvent.keyDown(code,{key:"F7",altKey:true});
+  fireEvent.click(await screen.findByRole("button",{name:"下一页"}));
+  await waitFor(()=>expect(screen.queryByRole("dialog",{name:"查找引用"})).toBeNull());
+  expect(screen.queryByText("secondPage")).toBeNull();
+  expect(t.panel().tabs).toHaveLength(1);
+});
+
+it("文件结构 H1 回退只展示当前窗口并能返回首页", async () => {
+  const t = setup();
+  const query = pagedGrant(t.grant);
+  fireEvent.keyDown(await t.row(a), {key:"F12",ctrlKey:true});
+  await screen.findByText("firstPage");
+  fireEvent.click(screen.getByRole("button",{name:"下一页"}));
+  await screen.findByText("secondPage");
+  expect(query).toHaveBeenLastCalledWith("documentSymbol",a,text(a),range.start,{ticket:7,epoch:4,offset:1});
+  expect(screen.queryByText("firstPage")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"上一页"}));
+  await screen.findByText("firstPage");
+});
+
+it("HTTP 第五页仍显示当前文件箭头，多目标可往返分页且末页不自动跳转", async () => {
+  const marker = (offset: number) => ({
+    epoch: 7, ticket: 3, offset, total: 601, complete: false,
+    items: Array.from({length: Math.min(150,601-offset)}, () => ({
+      path: offset === 600 ? a : b, kind:"HTTP", name:"GET /list", line:1, epoch:7, range,
+      route:{direction:"definition" as const,uncertain:false},
+    })),
+  });
+  const hits = (offset: number) => ({
+    epoch: 7, ticket: 4, offset, total: 151, complete: true,
+    items: Array.from({length: Math.min(150,151-offset)}, (_,i) => ({
+      path:b,kind:"HTTP", name:"GET /list · 静态", line:i+offset+1, epoch:7,range,exact:true,
+    })),
+  });
+  const routePage: Grant["routePage"] = vi.fn((q:string, _prior:unknown, offset:number) =>
+    Promise.resolve(q === "/" ? marker(offset) : hits(offset)));
+  const t=setup({routeSearch:() => Promise.resolve(marker(0)),routePage},()=> '@GetMapping("/list")');
+  t.grant.candidates=vi.fn(() => Promise.resolve(hits(0)));
+  fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
+  expect(routePage).toHaveBeenCalledTimes(4);
+  fireEvent.click(await screen.findByText("下一页"));
+  expect(await screen.findByText("151–151 / 151")).toBeTruthy();
+  expect(t.panel().tabs).toHaveLength(1);
+  fireEvent.click(screen.getByText("上一页"));
+  expect(await screen.findByText("1–150 / 151")).toBeTruthy();
+  expect(routePage).toHaveBeenCalledTimes(6);
+  expect(t.grant.candidates).toHaveBeenCalledTimes(1);
+});
+
+it("可见关系按同一行的精确声明区分，展开后只请求当前方向的目标页",async ()=>{
+  const t=richFixture({windows:true});
+  const arrow=await t.ready();
+  expect(screen.getByRole("button",{name:/转到实现 other/})).toBeTruthy();
+  expect(t.inspectCode.mock.calls.filter(call=>call[3] && call[4])).toHaveLength(0);
+  fireEvent.click(arrow);
+  await screen.findByText("firstTarget");
+  const expanded=t.inspectCode.mock.calls.find(call=>call[3] && call[4])!;
+  expect(expanded[3]).toEqual({start:{line:1,character:6},end:{line:1,character:17}});
+  expect(expanded[4]).toEqual({epoch:4,offset:0,down:true});
+  fireEvent.click(screen.getByRole("button",{name:"下一页"}));
+  const target=await screen.findByText("secondTarget");
+  expect(screen.queryByText("firstTarget")).toBeNull();
+  expect(screen.getByRole("img",{name:"部分结果"})).toBeTruthy();
+  fireEvent.click(target);
+  await t.row(c);
+});
+it("多目标关系展开后拒绝同一行另一声明的响应",async ()=>{
+  const t=richFixture({windows:true,wrongOrigin:true});
+  fireEvent.click(await t.ready());
+  await waitFor(()=>expect(t.inspectCode.mock.calls.some(call=>call[3] && call[4])).toBe(true));
+  await waitFor(()=>expect(screen.queryByRole("dialog",{name:"选择关联声明"})).toBeNull());
+  expect(t.panel().tabs).toHaveLength(1);
+});
+it("富大纲跨页保留父声明筛选",async ()=>{
+  const t=richFixture({windows:true});
+  await t.ready();
+  fireEvent.click(document.querySelector('[data-file-line="3"] code')!);
+  fireEvent.click(screen.getByRole("button",{name:"Brand"}));
+  await screen.findByText("Brand · 1 个方法");
+  fireEvent.click(screen.getByRole("button",{name:"下一页"}));
+  await screen.findByText("deleteBrand(List<Long>)");
+  fireEvent.click(screen.getByRole("button",{name:"上一页"}));
+  await waitFor(()=>expect(screen.queryByText("deleteBrand(List<Long>)")).toBeNull());
+});
+
+it("旧结构搜索不翻页也能匹配后页，清空后恢复首页",async ()=>{
+  const t=setup();
+  pagedGrant(t.grant);
+  fireEvent.keyDown(await t.row(a),{key:"F12",ctrlKey:true});
+  await screen.findByText("firstPage");
+  const input=screen.getByRole("searchbox",{name:"筛选文件结构"});
+  fireEvent.change(input,{target:{value:"secondPage"}});
+  await screen.findByText("secondPage");
+  expect(screen.queryByText("firstPage")).toBeNull();
+  fireEvent.change(input,{target:{value:""}});
+  await screen.findByText("firstPage");
+});
+it("后页重载显示父类与准确的方法面包屑，父类列表筛选扫描全文件",async()=>{
+  const t=richFixture({windows:true});
+  await t.ready();
+  const code=document.querySelector('[data-file-line="6"] code')!;
+  fireEvent.click(code);
+  await screen.findByRole("button",{name:"deleteBrand(List<Long>)"});
+  fireEvent.click(screen.getByRole("button",{name:"Brand"}));
+  const input=await screen.findByRole("searchbox",{name:"筛选文件结构"});
+  fireEvent.change(input,{target:{value:"deleteBrand(Long)"}});
+  await screen.findByText("deleteBrand(Long)");
+  fireEvent.change(input,{target:{value:"List<Long>"}});
+  await waitFor(()=>expect(screen.getByRole("dialog",{name:"文件结构"}).textContent).toContain("deleteBrand(List<Long>)"));
 });

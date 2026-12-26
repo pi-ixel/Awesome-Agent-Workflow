@@ -1,8 +1,10 @@
+mod drafts;
+mod environment;
 mod lifecycle;
 mod linked;
 mod memory;
 mod private;
-mod environment;
+mod route_pages;
 mod settings;
 pub(crate) use lifecycle::{set_local, shutdown, workspace_will_change};
 mod text;
@@ -11,6 +13,8 @@ use crate::{
     language_services::{
         Files, Language, Workspace,
         domain::Domain,
+        inventory::{Inventory, ReadControl},
+        maven_model, project_model, web_model,
     },
     panel_file_search::Search,
     panel_files::display_path,
@@ -64,14 +68,19 @@ struct Cache {
     _catalog: Option<Arc<Search>>,
     pending: Vec<String>,
     partial: bool,
-    oversized_java: bool,
+    inventory: Option<Arc<Inventory>>,
+    manifest_has_java_source: bool,
+    manifest_has_web_source: bool,
+    largest_rust_source: u64,
     proofs: std::collections::BTreeMap<String, [u8; 32]>,
     bytes: u64,
-    last_routes: Option<crate::language_services::http::Window>,
+    last_routes: Option<route_pages::Window>,
     last_symbols: Option<(String, Value)>,
+    last_candidates: Option<Value>,
     continuation: Option<(u64, String)>,
     disk: Files,
     dirty: Files,
+    editor: std::collections::BTreeSet<String>,
     related: std::collections::BTreeMap<PathBuf, Cache>,
     workers: Vec<(Language, Workspace)>,
     domain: Option<(Domain, Arc<hyper_lsp_core::shared::Session>)>,
@@ -90,21 +99,61 @@ struct Scope {
     project: String,
     key: String,
     ticket: String,
-    epoch: AtomicU64,
+    epoch: Arc<AtomicU64>,
     request: AtomicU64,
+    reads: Arc<ReadControl>,
     token: Mutex<Option<Cancellation>>,
     catalog: Mutex<std::sync::Weak<Search>>,
     text: Mutex<Option<text::Cursor>>,
+    drafts: Mutex<drafts::Drafts>,
     hints: Mutex<crate::language_services::bounded::Hints>,
     cache: Mutex<Cache>,
 }
-fn exceeds_java_limit(name: &str, bytes: u64) -> bool {
-    language(name) == Some(Language::Java)
-        && bytes > crate::language_services::domain::JAVA_SOURCE_LIMIT as u64
+impl Cache {
+    fn saved(&self, name: &str) -> bool {
+        self.disk.contains_key(name)
+            || self
+                .inventory
+                .as_ref()
+                .is_some_and(|i| input_language(name).is_some_and(|l| i.contains(l, name)))
+    }
+
+    fn read(&self, name: &str) -> Result<Arc<str>> {
+        if let Some(t) = self.dirty.get(name).or_else(|| self.disk.get(name)) {
+            return Ok(t.clone());
+        }
+        self.inventory
+            .as_ref()
+            .ok_or(STALE)?
+            .read_source(input_language(name).ok_or(STALE)?, name)
+            .map_err(|_| STALE.to_owned())
+    }
+    fn has_language(&self, lang: Language) -> bool {
+        self.inventory.as_ref().is_some_and(|i| match lang {
+            Language::Java => self.manifest_has_java_source,
+            Language::Web => self.manifest_has_web_source,
+            _ => i.has_language(lang),
+        }) || self
+            .disk
+            .keys()
+            .chain(self.dirty.keys())
+            .any(|n| language(n) == Some(lang))
+    }
+}
+
+// Keep model inputs out of source selection, symbol scans, hints and rebuild counts.
+pub(crate) fn input_language(name: &str) -> Option<Language> {
+    if maven_model(name) {
+        settings::enabled(Language::Java).then_some(Language::Java)
+    } else if web_model(name) {
+        settings::enabled(Language::Web).then_some(Language::Web)
+    } else {
+        language(name)
+    }
 }
 
 pub fn language(name: &str) -> Option<Language> {
-    match name.rsplit('.').next()? {
+    match name.rsplit_once('.')?.1 {
         "java" => Some(Language::Java),
         "ts" | "tsx" | "js" | "jsx" | "vue" => Some(Language::Web),
         "rs" => Some(Language::Rust),
@@ -113,6 +162,25 @@ pub fn language(name: &str) -> Option<Language> {
     }
     .filter(|kind| settings::enabled(*kind))
 }
+fn candidate_request(input: &Value) -> bool {
+    matches!(
+        input["op"].as_str(),
+        Some("implementation" | "references" | "documentSymbol" | "typeDefinition")
+    ) || (input["op"] == "definition" && input["includeCandidates"] == true)
+}
+
+fn query_error(error: hyper_lsp_core::Error) -> String {
+    use hyper_lsp_core::Error;
+    match error {
+        Error::Stale | Error::Conflict => STALE.into(),
+        Error::BudgetExceeded => "语言服务的分析空间不足，查询未完成".into(),
+        Error::Cancelled => "查询已取消".into(),
+        Error::Denied => "无权读取语言服务所需的文件".into(),
+        Error::Missing => "语言服务所需的文件不可用".into(),
+        Error::Invalid | Error::Unavailable => "语言服务未能完成查询".into(),
+    }
+}
+
 fn active() -> Option<Arc<Scope>> {
     ACTIVE.lock().ok()?.clone()
 }
@@ -151,6 +219,7 @@ impl Scope {
             }
         }
         let seq = self.request.fetch_add(1, Ordering::AcqRel) + 1;
+        self.reads.cancel_before(seq);
         if let Ok(mut t) = self.token.lock() {
             if let Some(t) = t.take() {
                 t.cancel()
@@ -158,9 +227,14 @@ impl Scope {
         }
         seq
     }
-    fn invalidate(&self) {
+    // 先使清单与在途请求失效，不能等待调用方可能仍持有的分析缓存锁。
+    // 撤权时保留 domain，最后一位读取者退出后再清理其持久化授权。
+    fn fence_reads(&self) {
         self.epoch.fetch_max(next_view(), Ordering::AcqRel);
         self.cancel();
+    }
+    fn invalidate(&self) {
+        self.fence_reads();
         if let Ok(mut c) = self.catalog.lock() {
             *c = std::sync::Weak::new();
         }
@@ -181,8 +255,10 @@ impl Scope {
         search
     }
     fn check(&self, seq: u64, epoch: u64) -> Result<()> {
+        let cancelled = self.request.load(Ordering::Acquire) != seq;
         if !active().is_some_and(|a| std::ptr::eq(a.as_ref(), self))
-            || self.request.load(Ordering::Acquire) != seq
+            || cancelled
+            || self.revoked.load(Ordering::Acquire)
             || self.epoch.load(Ordering::Acquire) != epoch
             || EDITS.load(Ordering::Acquire) % 2 != 0
         {
@@ -207,31 +283,85 @@ impl Scope {
             } else {
                 Search::start(root.into())
             };
-            let start = Instant::now();
+            let mut recheck = Instant::now();
             let pending = loop {
                 self.check(seq, epoch)?;
                 if let Some(p) = index.sources()? {
                     break p;
                 }
-                if start.elapsed() > Duration::from_secs(8) {
-                    return Err("文件索引仍在生成".into());
+                if recheck.elapsed() > Duration::from_secs(1) {
+                    self.verify()?;
+                    recheck = Instant::now();
                 }
                 std::thread::sleep(Duration::from_millis(6));
             };
-            let dirty = windows.overlays(root, &self.key, false)?;
+            let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
+            // A text draft under an ignored directory cannot extend the model manifest.
+            dirty.retain(|name, _| !project_model(name) || pending.contains(name));
+            editor.retain(|name| dirty.contains_key(name));
             self.check(seq, epoch)?;
-            let oversized_java = dirty.iter().any(|(k,t)| exceeds_java_limit(k, t.len() as u64));
+            // These are residency thresholds only. The manifest names every
+            // authorized input, including the tail, before any provider binds.
+            let mut total = used.0;
+            let mut largest_rust_source = 0;
+            let mut streamed = pending.len() + used.1 > 4000;
+            for name in &pending {
+                if streamed {
+                    break;
+                }
+                self.check(seq, epoch)?;
+                let path = root.join(name);
+                let meta = path.symlink_metadata().map_err(|_| STALE)?;
+                if !meta.is_file() {
+                    return Err(STALE.into());
+                }
+                if name.ends_with(".rs") {
+                    largest_rust_source = largest_rust_source.max(meta.len());
+                }
+                total = total.saturating_add(meta.len());
+                streamed = total > MAX_BYTES as u64 || meta.len() > 2_000_000;
+            }
+            let inventory = if streamed {
+                Some(Arc::new(
+                    Inventory::capture(
+                        root,
+                        &pending,
+                        input_language,
+                        self.epoch.clone(),
+                        epoch,
+                        self.reads.clone(),
+                        || self.check(seq, epoch).is_ok(),
+                    )
+                    .map_err(|e| format!("无法核实工作区清单：{e:?}"))?,
+                ))
+            } else {
+                None
+            };
+            self.check(seq, epoch)?;
+            if let Some(files) = &inventory {
+                largest_rust_source = files.largest_rust_source();
+            }
+            for (name, text) in &dirty {
+                if name.ends_with(".rs") {
+                    largest_rust_source = largest_rust_source.max(text.len() as u64);
+                }
+            }
             *cache = Cache {
-                oversized_java,
+                largest_rust_source,
+                inventory,
                 epoch,
                 _catalog: Some(index),
-                partial: pending.len() + used.1 > 4000,
-                pending,
+                manifest_has_java_source: streamed
+                    && pending.iter().any(|n| language(n) == Some(Language::Java)),
+                manifest_has_web_source: streamed
+                    && pending.iter().any(|n| language(n) == Some(Language::Web)),
+                pending: if streamed { Vec::new() } else { pending },
                 dirty,
+                editor,
                 ..Cache::default()
             };
         }
-        if matches!(plan, ReadPlan::All) && cache.partial {
+        if cache.inventory.is_some() || (matches!(plan, ReadPlan::All) && cache.partial) {
             return Ok(());
         }
         if cache.pending.is_empty() {
@@ -247,7 +377,9 @@ impl Scope {
             self.check(seq, epoch)?;
             if let Some((domain, _)) = &cache.domain {
                 if let Some(key) = files.keys().next() {
-                    domain.save(language(key).ok_or(STALE)?, files).map_err(|e| format!("{e:?}"))?;
+                    domain
+                        .save(input_language(key).ok_or(STALE)?, files)
+                        .map_err(|e| format!("{e:?}"))?;
                 }
             }
             *bytes += files.values().map(|s| s.len() as u64).sum::<u64>();
@@ -266,7 +398,7 @@ impl Scope {
                 continue;
             }
             let include = match plan {
-                ReadPlan::All => true,
+                ReadPlan::All => !project_model(name),
                 ReadPlan::Document(path) => {
                     name == path
                         || (path.ends_with(".rs")
@@ -276,16 +408,19 @@ impl Scope {
                                 .skip(1)
                                 .any(|dir| dir.join("Cargo.toml") == Path::new(name)))
                 }
-                ReadPlan::Routes => language(name) != Some(Language::Rust),
+                ReadPlan::Routes => {
+                    matches!(input_language(name), Some(Language::Java | Language::Web))
+                }
                 ReadPlan::Visible(l, cancel) => {
                     if cancel.cancelled() {
                         return Err(STALE.into());
                     }
-                    language(name) == Some(l)
+                    input_language(name) == Some(l)
                 }
-                ReadPlan::Single(l) => language(name) == Some(l),
+                ReadPlan::Single(l) => input_language(name) == Some(l),
                 ReadPlan::Focus(q) => {
-                    selected < 32
+                    !project_model(name)
+                        && selected < 32
                         && (cache.dirty.contains_key(name)
                             || shortlist.contains(name)
                             || name
@@ -301,36 +436,37 @@ impl Scope {
                 continue;
             }
             selected += 1;
-            if cache.disk.len() + staged.len() + used.1 >= 4000 {
-                cache.partial = true;
-                continue;
-            }
             let path = root.join(name);
             if name.contains(['%', ':', '\\', '?', '#'])
                 || path.canonicalize().ok().as_ref() != Some(&path)
             {
+                if project_model(name) {
+                    return Err(STALE.into());
+                }
                 cache.partial = true;
                 continue;
             }
             let Ok(file) = std::fs::File::open(&path) else {
+                if project_model(name) {
+                    return Err(STALE.into());
+                }
                 cache.partial = true;
                 continue;
             };
             let len = file.metadata().map_err(|_| STALE)?.len();
-            // Keep oversized overlays as dirty markers. Never expose their saved version.
-            if exceeds_java_limit(name, len)
-                || cache.dirty.get(name).is_some_and(|t| exceeds_java_limit(name, t.len() as u64))
+            if (name.ends_with(".rs") && len > cache.largest_rust_source)
+                || used.0 + cache.bytes + staged_bytes + len > MAX_BYTES as u64
             {
-                cache.oversized_java = true;
-                continue;
-            }
-            if len > 2_000_000 || used.0 + cache.bytes + staged_bytes + len > MAX_BYTES as u64 {
-                cache.partial = true;
-                continue;
+                // File grew since admission. A fresh snapshot must switch to a manifest.
+                self.invalidate();
+                return Err(STALE.into());
             }
             use std::io::Read;
             let mut text = String::with_capacity(len as usize);
             if file.take(len + 1).read_to_string(&mut text).is_err() {
+                if project_model(name) {
+                    return Err(STALE.into());
+                }
                 cache.partial = true;
                 continue;
             }
@@ -339,7 +475,11 @@ impl Scope {
             }
             let text: Arc<str> = text.into();
             cache.last_symbols = None;
-            if staged.keys().next().is_some_and(|k| language(k) != language(name)) {
+            if staged
+                .keys()
+                .next()
+                .is_some_and(|k| input_language(k) != input_language(name))
+            {
                 publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
                 staged_bytes = 0;
             }
@@ -356,47 +496,146 @@ impl Scope {
         Ok(())
     }
     fn rebuild_large(&self, cache: &mut Cache, seq: u64, epoch: u64) -> Result<Value> {
-        let names = cache._catalog.as_ref().ok_or(STALE)?.sources()?.ok_or(STALE)?;
+        let mut names = cache
+            ._catalog
+            .as_ref()
+            .ok_or(STALE)?
+            .sources()?
+            .ok_or(STALE)?;
+        names.retain(|n| !project_model(n));
         self.verify()?;
         self.check(seq, epoch)?;
         let cancel = Cancellation::default();
         {
             let mut slot = self.token.lock().map_err(|_| STALE)?;
-            if self.request.load(Ordering::Acquire) != seq { return Err(STALE.into()); }
+            if self.request.load(Ordering::Acquire) != seq {
+                return Err(STALE.into());
+            }
             *slot = Some(cancel.clone());
         }
         // 设置操作持有缓存锁，重新打开当前项目之前先释放常驻分析器。
-        let dirty = std::mem::take(&mut cache.dirty);
+        let mut dirty = std::mem::take(&mut cache.dirty);
+        dirty.retain(|n, _| !project_model(n));
         *cache = Cache::default();
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
         let domain = lifecycle::open_domain(
-            &self.data, &self.project, &self.root, &self.root,
-            &private::physical(&self.root).unwrap_or_default(), budget.clone(),
+            &self.data,
+            &self.project,
+            &self.root,
+            &self.root,
+            &private::physical(&self.root).unwrap_or_default(),
+            budget.clone(),
             || uuid::Uuid::new_v4().as_u128(),
         )?;
-        let report = domain.rebuild_saved(
-            &self.key, &names, &dirty, language, budget, &cancel,
-            || self.verify().is_ok() && self.check(seq, epoch).is_ok(),
-        ).map_err(|e| match e {
-            hyper_lsp_core::Error::Cancelled | hyper_lsp_core::Error::Stale => STALE.to_owned(),
-            _ => format!("无法完成索引重建：{e:?}"),
-        })?;
+        let report = domain
+            .rebuild_saved(&self.key, &names, &dirty, language, budget, &cancel, || {
+                self.verify().is_ok() && self.check(seq, epoch).is_ok()
+            })
+            .map_err(|e| match e {
+                hyper_lsp_core::Error::Cancelled | hyper_lsp_core::Error::Stale => STALE.to_owned(),
+                _ => format!("无法完成索引重建：{e:?}"),
+            })?;
         self.verify()?;
-        self.check(seq,epoch)?;
-        Ok(json!({"complete": report.complete(), "indexed": report.indexed,
+        self.check(seq, epoch)?;
+        Ok(
+            json!({"complete": report.complete(), "indexed": report.indexed,
             "analyzed": report.analyzed, "planned": report.planned,
-            "limited": !report.complete(), "persistent":report.persistent}))
+            "limited": !report.complete(), "persistent":report.persistent}),
+        )
+    }
+    fn confirm(&self, seq: u64, input: &Value) -> Result<Value> {
+        if input["op"] != "confirm" {
+            return Err(STALE.into());
+        }
+        self.verify()?;
+        let epoch = input["epoch"].as_u64().ok_or(STALE)?;
+        self.check(seq, epoch)?;
+        let path = Path::new(string(input, "path")?);
+        let (root, name) = self.locate(path)?;
+        if project_model(&name) {
+            return Err(STALE.into());
+        }
+        let guard = self.cache.lock().map_err(|_| STALE)?;
+        let _reading = self
+            .reads
+            .begin(seq, Cancellation::default())
+            .map_err(|_| STALE)?;
+        self.check(seq, epoch)?;
+        let cache = if root == &self.root {
+            &*guard
+        } else {
+            guard.related.get(root).ok_or(STALE)?
+        };
+        let target = root.join(&name);
+        if cache.epoch == epoch && cache.editor.contains(&name) && cache.dirty.contains_key(&name) {
+            self.verify()?;
+            self.check(seq, epoch)?;
+            return Ok(Value::Bool(true));
+        }
+        let proof = cache.proofs.get(&name);
+        if let Some(proof) = proof {
+            use sha2::{Digest, Sha256};
+            use std::io::Read;
+            if cache.epoch != epoch
+                || cache.dirty.contains_key(&name)
+                || target.canonicalize().ok().as_ref() != Some(&target)
+            {
+                return Err(STALE.into());
+            }
+            let mut reader = std::fs::File::open(&target).map_err(|_| STALE)?;
+            let mut digest = Sha256::new();
+            let mut bytes = [0; 64 * 1024];
+            loop {
+                self.check(seq, epoch)?;
+                let n = reader.read(&mut bytes).map_err(|_| STALE)?;
+                if n == 0 {
+                    break;
+                }
+                digest.update(&bytes[..n]);
+            }
+            if <[u8; 32]>::from(digest.finalize()) != *proof
+                || target.canonicalize().ok().as_ref() != Some(&target)
+            {
+                return Err(STALE.into());
+            }
+            self.verify()?;
+            self.check(seq, epoch)?;
+            return Ok(Value::Bool(true));
+        }
+        if cache.inventory.is_some() && cache.epoch == epoch && !cache.dirty.contains_key(&name) {
+            cache.read(&name)?;
+            self.verify()?;
+            self.check(seq, epoch)?;
+            return Ok(Value::Bool(true));
+        }
+        let expected = cache.disk.get(&name).ok_or(STALE)?;
+        if cache.epoch != epoch
+            || cache.dirty.contains_key(&name)
+            || target.canonicalize().ok().as_ref() != Some(&target)
+            || target.metadata().map_err(|_| STALE)?.len() != expected.len() as u64
+            || std::fs::read_to_string(target).ok().as_deref() != Some(expected.as_ref())
+        {
+            return Err(STALE.into());
+        }
+        self.verify()?;
+        self.check(seq, epoch)?;
+        Ok(Value::Bool(true))
     }
     fn query(
         &self,
         seq: u64,
-        input: Value,
+        mut input: Value,
         windows: &Windows,
         inspection: Option<(u64, Cancellation)>,
     ) -> Result<Value> {
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
+        let token = inspection
+            .as_ref()
+            .map(|(_, token)| token.clone())
+            .unwrap_or_default();
+        let _reading = self.reads.begin(seq, token).map_err(|_| STALE)?;
         self.check(seq, epoch)?;
         if matches!(
             input["op"].as_str(),
@@ -405,25 +644,7 @@ impl Scope {
         {
             return Err("HTTP 导航已关闭".into());
         }
-        if input["op"] == "routePage" {
-            if input["epoch"].as_u64() != Some(epoch) {
-                return Err(STALE.into());
-            }
-            let page = cache
-                .last_routes
-                .as_mut()
-                .ok_or(STALE)?
-                .turn(
-                    string(&input, "query")?.trim(),
-                    epoch,
-                    seq,
-                    input["offset"].as_u64().ok_or(STALE)?,
-                )
-                .ok_or(STALE)?;
-            self.verify()?;
-            self.check(seq, epoch)?;
-            return Ok(page);
-        }
+        let replay = route_pages::resume(self, &mut input, &cache, epoch, seq)?;
         if inspection.is_none() {
             cache.last_routes = None;
         }
@@ -438,20 +659,40 @@ impl Scope {
                 Operation::WorkspaceSymbol
             }
             Some("definition") => Operation::Definition,
+            Some("typeDefinition") => Operation::TypeDefinition,
             Some("documentSymbol" | "outline" | "relations") => Operation::DocumentSymbol,
             Some("implementation") => Operation::Implementation,
             Some("references" | "routes" | "routeSearch") => Operation::References,
             _ => return Err("无效操作".into()),
+        };
+        let candidate = candidate_request(&input);
+        let list_definitions = candidate && op == Operation::Definition;
+        let mut definition_reason = None;
+        let mut adjacent = None;
+        let candidate_offset = if candidate && input.get("offset").is_some() {
+            let prior = cache.last_candidates.as_ref().ok_or(STALE)?;
+            let at = input["offset"].as_u64().ok_or(STALE)?;
+            if cache.epoch != epoch
+                || input["epoch"].as_u64() != Some(epoch)
+                || prior["epoch"].as_u64() != Some(epoch)
+                || prior["ticket"].as_u64() != Some(seq)
+                || prior["op"] != input["op"]
+                || prior["path"] != input["path"]
+                || prior["position"] != input["position"]
+                || (prior["next"].as_u64() != Some(at) && prior["previous"].as_u64() != Some(at))
+            {
+                return Err(STALE.into());
+            }
+            usize::try_from(at).map_err(|_| STALE)?
+        } else {
+            0
         };
         let rebuilding = input["op"] == "rebuild";
         let symbols = op == Operation::WorkspaceSymbol;
         let catalog = input["op"] == "routeSearch";
         let routes = catalog || input["op"] == "routes";
         let mut rows = vec![];
-        let mut facts = vec![];
-        let mut route_reason = None;
         let query = input["query"].as_str().unwrap_or("").trim();
-        let filter = crate::language_services::http::Filter::parse(query);
         if !rebuilding && (symbols || catalog) && (query.is_empty() || query.len() > 512) {
             return Err("无效搜索条件".into());
         }
@@ -472,7 +713,7 @@ impl Scope {
             if cache.epoch != epoch
                 || input["epoch"].as_u64() != Some(epoch)
                 || key != query
-                || !cache.partial
+                || previous["ticket"].as_u64() != Some(seq)
             {
                 return Err(STALE.into());
             }
@@ -496,7 +737,8 @@ impl Scope {
                         page["ticket"] = json!(seq);
                     }
                     self.check(seq, epoch)?;
-                    return Ok(page.clone());
+                    cache.last_symbols = Some((query.into(), page.clone()));
+                    return Ok(page);
                 }
             }
         }
@@ -506,7 +748,9 @@ impl Scope {
         // across all authorized roots on activation, never on initial paint.
         let marker = if catalog && input["markerPath"].is_string() {
             let (root, relative) = self.locate(Path::new(string(&input, "markerPath")?))?;
-            if root != &self.root || !matches!(language(&relative), Some(Language::Web | Language::Java)) {
+            if root != &self.root
+                || !matches!(language(&relative), Some(Language::Web | Language::Java))
+            {
                 return Err(STALE.into());
             }
             Some(relative)
@@ -542,11 +786,15 @@ impl Scope {
             (bytes + sub.bytes, count + sub.disk.len())
         });
         self.load(&self.root, used, &mut cache, seq, epoch, windows, plan)?;
-        if rebuilding && cache.partial {
-            return self.rebuild_large(&mut cache,seq,epoch);
+        if rebuilding && (cache.partial || cache.inventory.is_some()) {
+            return self.rebuild_large(&mut cache, seq, epoch);
         }
         let mut indexed = 0usize;
-        if symbols && cache.partial && (matches!(plan, ReadPlan::All) || cache.pending.is_empty()) {
+        let pending_sources = symbols && cache.pending.iter().any(|n| !project_model(n));
+        if !rebuilding
+            && symbols
+            && (cache.inventory.is_some() || matches!(plan, ReadPlan::All) || !pending_sources)
+        {
             use sha2::{Digest, Sha256};
             let mut names = cache
                 ._catalog
@@ -559,14 +807,10 @@ impl Scope {
                     names.push(path.clone());
                 }
             }
-            // Evict providers and their source snapshots before opening bounded batches.
-            cache.workers.clear();
-            cache.domain = None;
-            cache.disk.clear();
-            cache.related.clear();
-            cache.bytes = 0;
+            // A small project may still have thousands of matching symbols.
+            // Paging is independent of the residency decision. Keep the editor
+            // binding intact so search cannot invalidate an open completion.
             cache.last_symbols = None;
-            cache.pending = names;
             cache.proofs.clear();
             let mut proofs = std::collections::BTreeMap::new();
             let scan = crate::language_services::bounded::Scan {
@@ -577,29 +821,37 @@ impl Scope {
                 query,
             };
             let mut total = 0usize;
-            scan.visit_indexed(&cache.pending,language,|cancel|{
+            let report=scan.visit_indexed(&names,language,|cancel|{
                 if let Some(c)=cancel{*self.token.lock().map_err(|_|STALE)?=Some(c);}
                 self.check(seq,epoch)
             },|path,item,text|{
                 total+=1;
                 if total<=offset || rows.len()>=150{return}
-                let dirty=cache.dirty.contains_key(&path);
-                if !dirty {proofs.entry(path.clone()).or_insert_with(||<[u8;32]>::from(Sha256::digest(text.as_bytes())));}
-                rows.push(json!({"epoch":epoch,"path":display_path(&self.root.join(&path)),"name":item.name,"kind":item.kind,"line":item.range.start.line+1,"range":item.range,"dirty":dirty}));
+                let draft=cache.editor.contains(&path);
+                let dirty=cache.dirty.contains_key(&path) && !draft;
+                if !dirty && !draft {proofs.entry(path.clone()).or_insert_with(||<[u8;32]>::from(Sha256::digest(text.as_bytes())));}
+                rows.push(json!({"epoch":epoch,"path":display_path(&self.root.join(&path)),"name":item.name,"kind":item.kind,"line":item.range.start.line+1,"range":item.range,"dirty":dirty,"draft":draft}));
             },Some(&self.hints))?;
             self.verify()?;
             self.check(seq, epoch)?;
             cache.proofs = proofs;
-            let page = json!({"items":rows,"complete":false,"epoch":epoch,"ticket":seq,"offset":offset,"total":total});
+            let complete = !cache.partial
+                && report.skipped_files == 0
+                && report.skipped_crates == 0
+                && report.partial_batches == 0
+                && report.budget_failures == 0;
+            let page = json!({"items":rows,"complete":complete,"epoch":epoch,"ticket":seq,"offset":offset,"total":total,
+                "coverage":{"batches":report.batches,"skippedFiles":report.skipped_files,"skippedCrates":report.skipped_crates,
+                    "partialBatches":report.partial_batches,"budgetFailures":report.budget_failures,
+                    "peakEstimateBytes":report.peak_estimate,"overTargetBatches":report.over_target_batches}});
             cache.last_symbols = Some((query.into(), page.clone()));
             return Ok(page);
         }
-        if op == Operation::Definition && (cache.partial || (cache.oversized_java && language(string(&input, "path")?) == Some(Language::Java))) {
+        if op == Operation::Definition && !list_definitions && cache.partial {
             return Err("覆盖不完整，无法确认唯一目标".into());
         }
-        let more = symbols && !cache.pending.is_empty();
-        let mut complete =
-            marker.is_none() && (!routes || (catalog && cache.dirty.is_empty())) && !cache.partial && !more;
+        let more = pending_sources && cache.inventory.is_none();
+        let mut complete = marker.is_none() && !cache.partial && !more;
         let source = if symbols || catalog {
             None
         } else {
@@ -627,19 +879,19 @@ impl Scope {
             } else {
                 return Err(STALE.into());
             };
-            if !c.disk.contains_key(&n) && !c.dirty.contains_key(&n) {
+            if project_model(&n) || (!c.saved(&n) && !c.dirty.contains_key(&n)) {
                 return Err(STALE.into());
             }
-            if routes && c.disk.get(&n).map(AsRef::as_ref) != input["source"].as_str() {
+            if routes && Some(c.read(&n)?.as_ref()) != input["source"].as_str() {
                 return Err(STALE.into());
             }
-            if op == Operation::DocumentSymbol && c.dirty.contains_key(&n) {
+            if op == Operation::DocumentSymbol && c.dirty.contains_key(&n) && !c.editor.contains(&n)
+            {
                 return Err(STALE.into());
             }
             source_name = n;
         }
         let name = source_name;
-        let mut route_view = crate::language_services::http::RouteView::default();
         for root in self
             .roots()
             .take(if routes && !catalog { usize::MAX } else { 1 })
@@ -649,12 +901,6 @@ impl Scope {
             } else {
                 cache.related.get_mut(root).ok_or(STALE)?
             };
-            if cache.oversized_java && (symbols || routes || language(&name) == Some(Language::Java)) {
-                complete = false;
-            }
-            if routes && !catalog && !cache.dirty.is_empty() {
-                return Err("未保存的路由尚未覆盖".into());
-            }
             let mut requested = Vec::new();
             for lang in [Language::Java, Language::Web, Language::Rust] {
                 if !settings::enabled(lang)
@@ -666,19 +912,14 @@ impl Scope {
                 }
                 self.check(seq, epoch)?;
                 if !cache.workers.iter().any(|(l, _)| *l == lang) {
-                    if !cache
-                        .disk
-                        .keys()
-                        .chain(cache.dirty.keys())
-                        .any(|k| language(k) == Some(lang))
-                    {
+                    if !cache.has_language(lang) {
                         continue;
                     }
                     if cache.domain.is_none() {
                         // ticket is per binding, never a durable grant. Only opt into
                         // disk when the host supplies a durable grant generation.
                         self.verify()?;
-                        let d = lifecycle::open_domain(
+                        let mut d = lifecycle::open_domain(
                             &self.data,
                             &self.project,
                             &self.root,
@@ -690,25 +931,36 @@ impl Scope {
                             || uuid::Uuid::new_v4().as_u128(),
                         )?;
                         self.check(seq, epoch)?;
+                        d.plan_rust_input(cache.largest_rust_source)
+                            .map_err(|e| format!("无法核算 Rust 分析所需空间：{e:?}"))?;
                         let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
                         for kind in [Language::Java, Language::Web, Language::Rust] {
-                            if !settings::enabled(kind) {
+                            if !settings::enabled(kind) || !cache.has_language(kind) {
                                 continue;
+                            }
+                            if cache.inventory.is_some() {
+                                let manifest =
+                                    if kind == Language::Rust && cache.saved("Cargo.toml") {
+                                        Some(cache.read("Cargo.toml")?)
+                                    } else {
+                                        None
+                                    };
+                                d.install(kind, manifest.as_deref())
+                                    .map_err(|e| format!("{e:?}"))?;
                             }
                             let files = cache
                                 .disk
                                 .iter()
-                                .filter(|(k, _)| language(k) == Some(kind))
+                                .filter(|(k, _)| input_language(k) == Some(kind))
                                 .map(|(k, t)| (k.clone(), t.clone()))
                                 .collect();
                             d.save(kind, &files).map_err(|e| format!("{e:?}"))?;
                         }
 
                         for (file, text) in &cache.dirty {
-                            if exceeds_java_limit(file, text.len() as u64) {
-                                continue;
-                            }
-                            if let Some(kind) = language(file).filter(|k| settings::enabled(*k)) {
+                            if let Some(kind) =
+                                input_language(file).filter(|k| settings::enabled(*k))
+                            {
                                 d.edit(kind, &self.key, file, 2, text.clone())
                                     .map_err(|e| format!("{e:?}"))?;
                             }
@@ -718,11 +970,15 @@ impl Scope {
                     }
                     let (domain, session) = cache.domain.as_mut().ok_or(STALE)?;
                     let w = domain
-                        .bind(
+                        .bind_snapshot(
                             lang,
                             &self.key,
                             session.clone(),
                             cache.disk.get("Cargo.toml").map(AsRef::as_ref),
+                            cache
+                                .inventory
+                                .clone()
+                                .map(|i| i as Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>),
                         )
                         .map_err(|e| format!("{e:?}"))?;
                     cache.workers.push((lang, w));
@@ -733,18 +989,23 @@ impl Scope {
             // Finish installation before issuing any request in this batch.
             for lang in requested {
                 self.check(seq, epoch)?;
-                if op == Operation::Definition
-                    && lang != Language::Java
-                    && cache.dirty.keys().any(|p| language(p) == Some(lang))
-                {
-                    return Err("未保存覆盖尚不完整".into());
+                if op == Operation::Definition {
+                    if cache.partial {
+                        definition_reason = Some("工作区文件未能全部读取".to_owned());
+                    }
+                    if cache
+                        .dirty
+                        .keys()
+                        .any(|p| input_language(p) == Some(lang) && !cache.editor.contains(p))
+                    {
+                        if !list_definitions {
+                            return Err("未保存覆盖尚不完整".into());
+                        }
+                        complete = false;
+                        definition_reason = Some("未保存覆盖尚不完整".to_owned());
+                    }
                 }
-                let w = &mut cache
-                    .workers
-                    .iter_mut()
-                    .find(|(l, _)| *l == lang)
-                    .unwrap()
-                    .1;
+                let w = &cache.workers.iter().find(|(l, _)| *l == lang).unwrap().1;
                 if rebuilding {
                     let cancel = Cancellation::default();
                     *self.token.lock().map_err(|_| STALE)? = Some(cancel.clone());
@@ -771,45 +1032,6 @@ impl Scope {
                     continue;
                 }
                 if routes {
-                    route_view.register(w).map_err(|_| STALE)?;
-                    let cancel = Cancellation::default();
-                    *self.token.lock().map_err(|_| STALE)? = Some(cancel.clone());
-                    self.check(seq, epoch)?;
-                    let result = if catalog {
-                        w.route_facts(&cancel, &filter, 601)
-                    } else {
-                        w.routes(&cancel).map(|items| (items, None))
-                    };
-                    self.check(seq, epoch)?;
-                    let found = match result {
-                        Ok((found, reason)) => {
-                            if reason.is_some() {
-                                complete = false;
-                                route_reason = reason;
-                            }
-                            found
-                        }
-                        Err(hyper_lsp_core::Error::Unavailable) if catalog => {
-                            complete = false;
-                            continue;
-                        }
-                        Err(_) => return Err(STALE.into()),
-                    };
-                    for r in found {
-                        self.check(seq, epoch)?;
-                        if catalog && !filter.accepts(&r) {
-                            continue;
-                        }
-                        let path = w.resolve_path(&r.uri).map_err(|_| STALE)?;
-                        if marker.as_ref().is_some_and(|p| p != &path) { continue; }
-                        if catalog
-                            && (cache.dirty.contains_key(&path) || !cache.disk.contains_key(&path))
-                        {
-                            complete = false;
-                            continue;
-                        }
-                        facts.push((display_path(&root.join(path)), r))
-                    }
                     continue;
                 }
                 if let Some((generation, cancel)) = &inspection {
@@ -828,15 +1050,37 @@ impl Scope {
                     if current() == 0 {
                         return Err(STALE.into());
                     }
+                    let window = if input.get("offset").is_some() {
+                        if input["epoch"].as_u64() != Some(epoch) {
+                            return Err(STALE.into());
+                        }
+                        crate::language_services::outline::OutlineWindow {
+                            offset: usize::try_from(input["offset"].as_u64().ok_or(STALE)?)
+                                .map_err(|_| STALE)?,
+                            down: if visible.is_some() {
+                                Some(input["down"].as_bool().ok_or(STALE)?)
+                            } else {
+                                None
+                            },
+                        }
+                    } else {
+                        Default::default()
+                    };
+                    let offset = window.offset;
                     let result = w
-                        .outline(
+                        .outline_window(
                             &name,
                             input["source"].as_str().ok_or(STALE)?,
                             visible,
                             &current,
                             cancel,
+                            window,
+                            |p| {
+                                cache.editor.contains(p)
+                                    || (!cache.dirty.contains_key(p) && cache.saved(p))
+                            },
                         )
-                        .map_err(|_| STALE)?;
+                        .map_err(query_error)?;
                     self.verify()?;
                     self.check(seq, epoch)?;
                     if current() == 0 {
@@ -854,31 +1098,44 @@ impl Scope {
                         } else {
                             name.clone()
                         };
-                        if cache.dirty.contains_key(&target) || !cache.disk.contains_key(&target) {
+                        if !cache.editor.contains(&target)
+                            && (cache.dirty.contains_key(&target) || !cache.saved(&target))
+                        {
                             result.reason = Some("dirty".into());
                             continue;
                         }
+                        row["draft"] = json!(cache.editor.contains(&target));
                         row["path"] = json!(display_path(&root.join(target)));
                         row["epoch"] = json!(epoch);
                         output.push(row);
                     }
-                    if visible.is_some() && lang == Language::Java && cache.oversized_java {
-                        result.reason = Some("已跳过超过 512 KiB 的 Java 文件，关联结果可能不完整".into());
-                        for row in &mut output {
-                            row["exact"] = json!(false);
-                        }
-                    }
-                    if visible.is_some() && (cache.partial || !cache.dirty.is_empty()) {
+                    if visible.is_some()
+                        && (cache.partial || cache.dirty.len() != cache.editor.len())
+                    {
                         result.reason.get_or_insert_with(|| "partial".into());
                     }
                     self.check(seq, epoch)?;
                     if current() == 0 {
                         return Err(STALE.into());
                     }
-                    return Ok(
-                        json!({"items":output,"epoch":epoch,"view":input["view"],"generation":generation,"complete":result.reason.is_none(),"reason":result.reason}),
-                    );
+                    let mut page = json!({
+                        "items":output, "epoch":epoch, "view":input["view"], "generation":generation,
+                        "complete":result.reason.is_none(), "reason":result.reason, "offset":offset
+                    });
+                    if let Some(at) = result.previous {
+                        page["previousOffset"] = json!(at);
+                    }
+                    if let Some(at) = result.next {
+                        page["nextOffset"] = json!(at);
+                    }
+                    return Ok(page);
                 }
+                let w = &mut cache
+                    .workers
+                    .iter_mut()
+                    .find(|(l, _)| *l == lang)
+                    .ok_or(STALE)?
+                    .1;
                 let pending = if symbols {
                     w.symbols(query)
                 } else {
@@ -889,15 +1146,35 @@ impl Scope {
                 .map_err(|e| format!("{e:?}"))?;
                 *self.token.lock().map_err(|_| STALE)? = Some(pending.cancellation());
                 self.check(seq, epoch)?;
-                let answer = pending.resolve();
+                let answer = if candidate {
+                    let (answer, previous, next) = pending
+                        .resolve_page(candidate_offset)
+                        .map_err(query_error)?;
+                    adjacent = Some((previous, next));
+                    answer
+                } else {
+                    pending.resolve()
+                };
                 self.check(seq, epoch)?;
-                if op == Operation::Definition {
+                // The legacy API still returns a single destination or null. New
+                // callers may inspect the same checked page when direct() refuses.
+                if op == Operation::Definition
+                    && (!list_definitions
+                        || (complete && input.get("offset").is_none() && answer.allows_direct()))
+                {
                     let Some(dest) = w.commit(answer).map_err(|e| format!("{e:?}"))? else {
                         return Ok(Value::Null);
                     };
                     for p in [&name, &dest.path] {
+                        if cache.editor.contains(p) {
+                            continue;
+                        }
                         if cache.dirty.contains_key(p) {
                             return Err("目标含未保存编辑，请使用候选列表".into());
+                        }
+                        if cache.inventory.is_some() {
+                            cache.read(p)?;
+                            continue;
                         }
                         let file = self.root.join(p);
                         if file.canonicalize().ok().as_ref() != Some(&file)
@@ -921,20 +1198,37 @@ impl Scope {
                 {
                     return Err(STALE.into());
                 }
+                if matches!(op, Operation::TypeDefinition | Operation::Definition) {
+                    if let Some(reason) = answer.reason() {
+                        definition_reason = Some(match definition_reason.take() {
+                            Some(scope) => format!("{scope}。{reason}"),
+                            None => reason.to_owned(),
+                        });
+                    }
+                }
                 let (items, full) = w.candidates(answer).map_err(|e| format!("{e:?}"))?;
                 complete &= full
                     && !cache
                         .dirty
                         .keys()
-                        .any(|p| language(p) == Some(lang) && lang != Language::Java);
+                        .any(|p| input_language(p) == Some(lang) && !cache.editor.contains(p));
                 for (path, item) in items {
                     if op == Operation::DocumentSymbol && path != name {
                         return Err(STALE.into());
                     }
-                    if cache.dirty.contains_key(&path) {
+                    if cache.dirty.contains_key(&path) && !cache.editor.contains(&path) {
                         complete = false
                     }
-                    let mut row = json!({"epoch":epoch,"path":display_path(&self.root.join(&path)),"name":item.name,"kind":item.kind,"line":item.range.start.line+1,"range":item.range,"dirty":cache.dirty.contains_key(&path)});
+                    let draft = cache.editor.contains(&path);
+                    let mut row = json!({"epoch":epoch,"path":display_path(&self.root.join(&path)),"name":item.name,"kind":item.kind,"line":item.range.start.line+1,"range":item.range,"dirty":cache.dirty.contains_key(&path) && !draft,"draft":draft});
+                    if matches!(
+                        op,
+                        Operation::Implementation
+                            | Operation::TypeDefinition
+                            | Operation::Definition
+                    ) {
+                        row["exact"] = json!(item.confidence == hyper_lsp_core::Confidence::Exact);
+                    }
                     if op == Operation::DocumentSymbol && lang == Language::Java {
                         row["owner"] = json!(item.detail)
                     }
@@ -949,51 +1243,46 @@ impl Scope {
                 json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed}),
             );
         }
-        if catalog {
-            let mut window =
-                crate::language_services::http::Window::new(query, epoch, seq, complete, facts);
-            window.reason = window.reason.or(route_reason);
-            let page = window.page();
-            self.verify()?;
-            self.check(seq, epoch)?;
-            cache.last_routes = Some(window);
-            return Ok(page);
-        }
         if routes {
-            let name = string(&input, "path")?;
-            use crate::language_services::http;
-            let pos: Position =
-                serde_json::from_value(input["position"].clone()).map_err(|_| STALE)?;
-            let mut hits = vec![];
-            let others: Vec<_> = facts
-                .iter()
-                .filter(|(p, _)| language(p) != language(name))
-                .map(|(_, r)| r.clone())
-                .collect();
-            let paths: std::collections::HashMap<_, _> =
-                facts.iter().map(|(p, r)| (&r.uri, p)).collect();
-            for (_, a) in facts.iter().filter(|(p, a)| {
-                Path::new(p) == Path::new(name)
-                    && a.range.start.line <= pos.line
-                    && pos.line <= a.range.end.line
-            }) {
-                for b in route_view.matches(a, &others).map_err(|_| STALE)? {
-                    let p = paths.get(&b.uri).ok_or(STALE)?;
-                    let exact = http::precise(a, b);
-                    hits.push((!exact,json!({"epoch":epoch,"path":p,"name":format!("{} {} · {}",b.method,b.path,if exact{"静态"}else{"候选"}),"kind":"HTTP","line":b.range.start.line+1,"range":b.range,"dirty":false})));
-                }
-            }
-            hits.sort_by_key(|h| h.0);
-            for (_, row) in hits {
-                if !rows.contains(&row) {
-                    rows.push(row)
-                }
-            }
+            return route_pages::scan(
+                self,
+                &mut cache,
+                &input,
+                marker.as_deref(),
+                replay,
+                epoch,
+                seq,
+                complete,
+            );
         }
-
         self.verify()?;
         self.check(seq, epoch)?;
         let mut page = json!({"items":rows,"complete":complete,"epoch":epoch});
+        if op == Operation::TypeDefinition || list_definitions {
+            if adjacent.is_none() {
+                return Err(STALE.into());
+            }
+            page["status"] = json!(if complete { "ok" } else { "partial" });
+            if !complete && definition_reason.is_none() {
+                definition_reason = Some("定义的工作区覆盖不完整".into());
+            }
+            page["reason"] = json!(definition_reason);
+        }
+        if let Some((previous, next)) = adjacent {
+            page["ticket"] = json!(seq);
+            page["offset"] = json!(candidate_offset);
+            if let Some(at) = previous {
+                page["previousOffset"] = json!(at);
+            }
+            if let Some(at) = next {
+                page["nextOffset"] = json!(at);
+            }
+            // 跨页只保留原查询身份与相邻页位置，源码和候选仍需按当前快照重新复核。
+            cache.last_candidates = Some(json!({
+                "op": input["op"], "path": input["path"], "position": input["position"],
+                "epoch": epoch, "ticket": seq, "previous": previous, "next": next
+            }));
+        }
         if more {
             cache.continuation = Some((seq, query.into()));
             page["continuation"] = json!(seq)
@@ -1127,10 +1416,18 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         return Err(STALE.into());
     }
     match input["op"].as_str() {
+        Some("drafts") => {
+            return tauri::async_runtime::spawn_blocking(move || s.synchronize(input))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         Some("environment") => {
             let app = view.app_handle().clone();
-            return tauri::async_runtime::spawn_blocking(move || environment::inspect(app, s, input))
-                .await.map_err(|_| STALE.to_owned())?;
+            return tauri::async_runtime::spawn_blocking(move || {
+                environment::inspect(app, s, input)
+            })
+            .await
+            .map_err(|_| STALE.to_owned())?;
         }
         Some("release") => {
             let mut slot = ACTIVE.lock().map_err(|_| STALE)?;
@@ -1190,57 +1487,10 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         .map_err(|e| e.to_string())?;
     }
     if input["op"] == "confirm" {
-        return tauri::async_runtime::spawn_blocking(move || {
-            s.verify()?;
-            let epoch = input["epoch"].as_u64().ok_or(STALE)?;
-            let seq = s.request.load(Ordering::Acquire);
-            s.check(seq, epoch)?;
-            let path = Path::new(string(&input, "path")?);
-            let (root, name) = s.locate(path)?;
-            let guard = s.cache.lock().map_err(|_| STALE)?;
-            let cache = if root == &s.root {
-                &*guard
-            } else {
-                guard.related.get(root).ok_or(STALE)?
-            };
-            let target = root.join(&name);
-            if let Some(proof) = cache.proofs.get(&name) {
-                use sha2::{Digest, Sha256};
-                use std::io::Read;
-                if cache.epoch != epoch
-                    || cache.dirty.contains_key(&name)
-                    || target.canonicalize().ok().as_ref() != Some(&target)
-                {
-                    return Err(STALE.into());
-                }
-                let mut bytes = Vec::new();
-                std::fs::File::open(&target)
-                    .map_err(|_| STALE)?
-                    .take(2_000_001)
-                    .read_to_end(&mut bytes)
-                    .map_err(|_| STALE)?;
-                if <[u8; 32]>::from(Sha256::digest(&bytes)) != *proof {
-                    return Err(STALE.into());
-                }
-                s.verify()?;
-                s.check(seq, epoch)?;
-                return Ok(Value::Bool(true));
-            }
-            let expected = cache.disk.get(&name).ok_or(STALE)?;
-            if cache.epoch != epoch
-                || cache.dirty.contains_key(&name)
-                || target.canonicalize().ok().as_ref() != Some(&target)
-                || target.metadata().map_err(|_| STALE)?.len() != expected.len() as u64
-                || std::fs::read_to_string(target).ok().as_deref() != Some(expected.as_ref())
-            {
-                return Err(STALE.into());
-            }
-            s.verify()?;
-            s.check(seq, epoch)?;
-            Ok(Value::Bool(true))
-        })
-        .await
-        .map_err(|e| e.to_string())?;
+        let seq = s.request.load(Ordering::Acquire);
+        return tauri::async_runtime::spawn_blocking(move || s.confirm(seq, &input))
+            .await
+            .map_err(|e| e.to_string())?;
     }
     if input["op"] == "cancelView" {
         let mut active = s.inspection.lock().map_err(|_| STALE)?;
@@ -1264,7 +1514,10 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
     };
     let seq = if inspection.is_some() {
         s.request.load(Ordering::Acquire)
-    } else if input["op"] == "symbolsPage" || input["op"] == "routePage" {
+    } else if input["op"] == "symbolsPage"
+        || input["op"] == "routePage"
+        || (candidate_request(&input) && input.get("offset").is_some())
+    {
         input["ticket"].as_u64().ok_or(STALE)?
     } else if input["op"] == "symbolsRest" {
         input["continuation"].as_u64().ok_or(STALE)?
@@ -1296,12 +1549,14 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
         project,
         key,
         ticket: ticket.clone(),
-        epoch: AtomicU64::new(next_view()),
+        epoch: Arc::new(AtomicU64::new(next_view())),
         inspection: Mutex::default(),
         request: AtomicU64::new(0),
+        reads: Arc::default(),
         token: Mutex::new(None),
         catalog: Mutex::default(),
         text: Mutex::default(),
+        drafts: Mutex::default(),
         hints: Mutex::default(),
         cache: Mutex::new(Cache::default()),
     };
@@ -1326,4 +1581,12 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
 }
 
 #[cfg(all(test, windows))]
+mod definition_test;
+#[cfg(all(test, windows))]
+mod maven_test;
+#[cfg(all(test, windows))]
 mod persistence_test;
+#[cfg(all(test, windows))]
+mod ruoyi_test;
+#[cfg(all(test, windows))]
+mod web_model_test;

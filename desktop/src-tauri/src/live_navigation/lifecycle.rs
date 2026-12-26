@@ -70,27 +70,24 @@ fn release_domains(c: &mut Cache, revoke: bool) {
 pub(super) fn retire(s: &Scope, revoke: bool) {
     // ACTIVE is already detached. Never hold the dispatch lock while waiting for
     // a reader, which must observe the failed ticket before returning.
-    s.cancel();
+    s.fence_reads();
     if let Ok(mut cache) = s.cache.lock() {
         release_domains(&mut cache, revoke)
     }
     s.invalidate();
 }
 fn revoke_matching(data: &Path, affected: impl FnOnce(&Scope) -> bool) {
-    let old = if let Ok(mut slot) = ACTIVE.lock() {
-        if slot.as_ref().is_some_and(|s| s.data == data && affected(s)) {
-            slot.take()
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    // 持有存储写锁时不等待分析器。旧授权已不可达，最后一个读取者退出后释放缓存。
-    if let Some(old) = old {
-        old.revoked.store(true, Ordering::Release);
-        old.cancel();
+    let Ok(mut slot) = ACTIVE.lock() else { return };
+    let Some(scope) = slot.as_ref() else { return };
+    if scope.data != data || !affected(scope) {
+        return;
     }
+    // 在新授权可绑定之前停止旧清单和在途读取。释放域必须在派发锁之外。
+    scope.revoked.store(true, Ordering::Release);
+    scope.fence_reads();
+    let old = slot.take();
+    drop(slot);
+    drop(old);
 }
 pub(crate) fn workspace_will_change(data: &Path, before: Option<&str>, after: Option<&str>) {
     if before == after {

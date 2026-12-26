@@ -5,8 +5,6 @@ use hyper_lsp_core::shared::{Runtime, Session};
 use hyper_rust_lsp::core::SharedRust;
 use hyper_web_lsp::WebAnalysis;
 
-pub const JAVA_SOURCE_LIMIT: usize = 512 * 1024;
-
 pub struct Domain {
     rt: Runtime,
     root: PathBuf,
@@ -14,6 +12,7 @@ pub struct Domain {
     java: Option<JavaFacts>,
     web: Option<WebAnalysis>,
     rust: Option<SharedRust>,
+    rust_working_bytes: usize,
 }
 impl Domain {
     // Caller supplies an opaque grant identity, not a path or a renderer-controlled key.
@@ -66,6 +65,7 @@ impl Domain {
             java: None,
             web: None,
             rust: None,
+            rust_working_bytes: 2_000_000,
         })
     }
     pub fn revoke(&self) -> Result<()> {
@@ -118,15 +118,30 @@ impl Domain {
         }
         Ok(())
     }
-    fn install(&mut self, lang: Language, manifest: Option<&str>) -> Result<()> {
+    // SharedRust checks this estimate for both cached extraction and a
+    // non-resident temporary parse. Install once for the authorized revision.
+    // Core acquires the lease during extraction, not during installation.
+    pub(crate) fn plan_rust_input(&mut self, bytes: u64) -> Result<()> {
+        let need = usize::try_from(bytes)
+            .ok()
+            .and_then(|n| n.checked_mul(128))
+            .and_then(|n| n.checked_add(4096))
+            .ok_or(Error::BudgetExceeded)?;
+        if need > self.rust_working_bytes {
+            if self.rust.is_some() {
+                return Err(Error::Stale);
+            }
+            self.rust_working_bytes = need;
+        }
+        Ok(())
+    }
+    pub(crate) fn install(&mut self, lang: Language, manifest: Option<&str>) -> Result<()> {
         match lang {
             Language::Java => {
                 if self.java.is_none() {
-                    // Java checks 64 KiB + 32 bytes per source byte before
-                    // extracting a file. A smaller lease fails the entire relation
-                    // query on unrelated files. Core reserves scratch on demand
-                    // against the shared budget and retains only the encoded facts.
-                    const JAVA_SCRATCH: usize = 64 * 1024 + 32 * JAVA_SOURCE_LIMIT;
+                    // Reader admission is independent of source size. This lease
+                    // covers working space for one extraction, never a file filter.
+                    const JAVA_SCRATCH: usize = 16 * 1024 * 1024;
                     self.java = Some(JavaFacts::install_configured(
                         &self.rt,
                         JAVA_SCRATCH,
@@ -153,7 +168,10 @@ impl Domain {
                         .unwrap_or("_unknown_")
                         .replace('-', "_");
                     self.rust = Some(SharedRust::install(
-                        &self.rt, &self.base, &library, 2_000_000,
+                        &self.rt,
+                        &self.base,
+                        &library,
+                        self.rust_working_bytes,
                     )?)
                 }
             }
@@ -167,31 +185,65 @@ impl Domain {
         s: Arc<Session>,
         manifest: Option<&str>,
     ) -> Result<Workspace> {
+        self.bind_snapshot(lang, id, s, manifest, None)
+    }
+    pub(crate) fn bind_snapshot(
+        &mut self,
+        lang: Language,
+        id: &str,
+        s: Arc<Session>,
+        manifest: Option<&str>,
+        files: Option<Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>>,
+    ) -> Result<Workspace> {
         self.install(lang, manifest)?;
+        let needs_manifest = files.is_some();
+        if files.as_ref().is_some_and(|f| !f.current()) {
+            return Err(Error::Stale);
+        }
         let mut routes = None;
         let extension: Arc<dyn hosted::HostedProvider>;
         let (provider, handle): (Arc<dyn LanguageProvider>, Handle) = match lang {
             Language::Java => {
-                let p = Arc::new(self.java.as_ref().unwrap().provider(s));
+                let java = self.java.as_ref().ok_or(Error::Unavailable)?;
+                let p = Arc::new(match files {
+                    Some(f) => java.provider_with_files(s, f),
+                    None => java.provider(s),
+                });
                 extension = p.clone();
                 routes = Some(http::Source::Java(p.clone()));
                 let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
                 (p, h)
             }
             Language::Web => {
-                let p = Arc::new(self.web.as_ref().unwrap().provider(s)?);
+                let p = Arc::new(match files {
+                    Some(f) => hyper_web_lsp::create_provider(
+                        s.handle_with_files(f).host,
+                        serde_json::json!({"rootUri":self.base,"requireManifest":true}),
+                    ),
+                    None => self.web.as_ref().ok_or(Error::Unavailable)?.provider(s)?,
+                });
                 extension = p.clone();
                 routes = Some(http::Source::Web(p.clone()));
                 let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
                 (p, h)
             }
             Language::Rust => {
-                let (p, h) = self.rust.as_ref().unwrap().bind(s, SLICE)?;
+                let rust = self.rust.as_ref().ok_or(Error::Unavailable)?;
+                let (p, h) = match files {
+                    Some(f) => rust.bind_with_files(s, f, SLICE)?,
+                    None => rust.bind(s, SLICE)?,
+                };
                 let p = Arc::new(p);
                 extension = p.clone();
                 (p, h)
             }
         };
+        // A provider bound to a released snapshot must forward the host
+        // capability. Never turn a failed binding into a resident-only query.
+        if needs_manifest && !handle.host.has_manifest() {
+            provider.release(&handle, None, id);
+            return Err(Error::Unavailable);
+        }
         Ok(Workspace {
             routes,
             extension,
@@ -247,4 +299,6 @@ impl Detached {
     }
 }
 
+#[cfg(test)]
+mod host_matrix;
 pub mod rebuild;

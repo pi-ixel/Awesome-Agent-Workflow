@@ -2,12 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { matchesStructure, structureWindow } from "./structurePages.ts";
 import type { DocumentsService } from "../service.ts";
 import type { Grant } from "../search/textLocation.ts";
 import type { CandidatePage } from "../../host/types.ts";
 import { revealJavaTarget } from "../ui/javaDefinition.ts";
 import { caption } from "./useOutline.tsx";
+import { CandidateControls } from "./NavigationPopup.tsx";
+import { inspectWindow } from "./useOutlineWindow.ts";
+import { turnCandidate } from "./candidateWindow.ts";
 import { watchScope } from "./watch.ts";
 
 type Item = CandidatePage["items"][number];
@@ -36,10 +39,16 @@ export function FileStructure({
   close,
 }: Props) {
   const [page, setPage] = useState<CandidatePage>();
+  const [loading, setLoading] = useState(false);
+  const flip = useRef<(offset: number) => void>(() => {});
+  const filter = useRef<(key: string) => void>(() => {});
+  const desired = useRef("");
+  const lines = useMemo(() => text.split("\n"), [text]);
   const [error, fail] = useState("");
   const [query, change] = useState("");
   const [index, select] = useState(0);
   const version = useRef(0);
+  const selection = useRef(0);
   const initial = useRef(selectedId);
   const field = useRef<HTMLInputElement>(null);
   const chosen = useRef<HTMLDivElement>(null);
@@ -63,6 +72,85 @@ export function FileStructure({
         reject();
       }
     });
+    let serial = 0;
+    const firstLegacy = () =>
+      grant.candidates("documentSymbol", path, text, { line: 0, character: 0 });
+    const display = (first: CandidatePage) => {
+      const read = (page: CandidatePage, offset: number) =>
+        legacy
+          ? turnCandidate(
+              grant,
+              "documentSymbol",
+              path,
+              text,
+              { line: 0, character: 0 },
+              page,
+              offset,
+            )
+          : inspectWindow(grant, id, path, text, page, offset);
+      let advanced = false;
+      const run = (key: string, offset: number, selected?: string) => {
+        const request = ++serial;
+        selection.current++;
+        const current = () => valid() && request === serial;
+        if (pending && grant.current()) {
+          if (legacy) grant.cancel();
+          else grant.cancelView(id);
+        }
+        pending = true;
+        setLoading(true);
+        const scan = async () => {
+          // 旧 H1 票据只能相邻翻页。筛选词变化时重启查询，禁止复用已翻过的首页票据。
+          const start = legacy && advanced ? await firstLegacy() : first;
+          if (!current()) return;
+          if (start.epoch !== first.epoch || start.epoch === undefined)
+            throw Error("结构已失效");
+          advanced = true;
+          const result = await structureWindow(start, read, current, {
+            path,
+            lines,
+            key,
+            offset,
+            owner,
+            selected,
+          });
+          if (!result || !current()) return;
+          select(
+            Math.max(
+              0,
+              result.items.findIndex((r) => r.symbolId === selected),
+            ),
+          );
+          setPage(result);
+          flip.current = (at) => {
+            if (
+              !pending &&
+              current() &&
+              (at === result.previousOffset || at === result.nextOffset)
+            )
+              run(key, at);
+          };
+        };
+        void scan()
+          .catch(() => {
+            if (current()) reject();
+          })
+          .finally(() => {
+            if (current()) {
+              pending = false;
+              setLoading(false);
+            }
+          });
+      };
+      filter.current = (key) => {
+        if (first.nextOffset !== undefined && valid()) run(key, 0);
+      };
+      run(
+        first.nextOffset === undefined ? "" : desired.current,
+        0,
+        initial.current,
+      );
+    };
     void ready
       .then(async () => {
         if (!valid()) return;
@@ -74,13 +162,7 @@ export function FileStructure({
             : undefined);
         if (!valid()) return;
         legacy = !rich || !!rich.unsupported;
-        const result =
-          rich && !rich.unsupported
-            ? rich
-            : await grant.candidates("documentSymbol", path, text, {
-                line: 0,
-                character: 0,
-              });
+        const result = rich && !rich.unsupported ? rich : await firstLegacy();
         pending = false;
         if (!valid()) return;
         if (
@@ -91,50 +173,13 @@ export function FileStructure({
           return;
         }
         if (!valid()) return;
-        const items = result.items.filter(
-          (item) =>
-            pathKey(item.path) === pathKey(path) &&
-            item.epoch === result.epoch &&
-            !item.dirty &&
-            item.range &&
-            item.line === item.range.start.line + 1,
-        );
-        items.sort(
-          (a, b) =>
-            a.line - b.line ||
-            a.range!.start.character - b.range!.start.character,
-        );
-        if (owner && result.epoch !== owner.epoch) {
-          reject();
-          return;
-        }
-        const scoped = owner
-          ? items.filter(
-              (r) =>
-                r.parentId === owner.symbolId &&
-                /method|function|constructor/i.test(r.kind),
-            )
-          : items;
-        const byId = new Map(items.map((r) => [r.symbolId, r]));
-        const listed = scoped.map((r) => {
-          const parent = r.parentId ? byId.get(r.parentId) : undefined;
-          return parent ? { ...r, owner: parent.name } : r;
-        });
-        select(
-          Math.max(
-            0,
-            listed.findIndex((r) => r.symbolId === initial.current),
-          ),
-        );
-        setPage({
-          ...result,
-          items: listed,
-          complete: result.complete && items.length === result.items.length,
-        });
+        display(result);
       })
       .catch(reject);
     return () => {
       version.current++;
+      flip.current = () => {};
+      filter.current = () => {};
       void ready.then(
         (release) => release(),
         () => {},
@@ -144,7 +189,7 @@ export function FileStructure({
         else grant.cancelView(id);
       }
     };
-  }, [documents, grant, path, text, provided, owner]);
+  }, [documents, grant, path, text, provided, owner, lines]);
   const depths = useMemo(() => {
     const parents = new Map(page?.items.map((r) => [r.symbolId, r.parentId]));
     return new Map(
@@ -161,25 +206,23 @@ export function FileStructure({
     );
   }, [page, owner]);
   const key = query.trim().toLowerCase();
-  const lines = useMemo(() => text.split("\n"), [text]);
   const rows = (page?.items ?? []).filter((item) =>
-    [
-      item.name,
-      item.owner,
-      item.kind,
-      item.signature,
-      item.returns,
-      lines[item.line - 1],
-    ].some((value) => value?.toLowerCase().includes(key)),
+    matchesStructure(item, key, lines),
   );
   useEffect(() => {
     chosen.current?.scrollIntoView?.({ block: "nearest" });
   }, [index, page, query]);
   async function go(item: Item) {
     const ticket = version.current;
-    if (!item.range || !grant.current()) return;
+    if (loading || !item.range || !grant.current()) return;
+    const selected = ++selection.current;
     const ok = await grant.confirm(path, item.epoch).catch(() => false);
-    if (ticket !== version.current || !grant.current()) return;
+    if (
+      ticket !== version.current ||
+      selected !== selection.current ||
+      !grant.current()
+    )
+      return;
     if (
       !ok ||
       !view.isConnected ||
@@ -230,10 +273,19 @@ export function FileStructure({
           </strong>
           <span role="status" className="text-ui-sm text-ink-subtle">
             {error ||
-              (page
-                ? `${rows.length} / ${page.items.length}${page.complete ? "" : " · 覆盖不完整"}`
-                : "读取中…")}
+              (loading
+                ? "读取中…"
+                : page
+                  ? `${rows.length} / ${page.items.length}${page.complete ? "" : " · 覆盖不完整"}`
+                  : "读取中…")}
           </span>
+          {page && (
+            <CandidateControls
+              page={page}
+              loading={loading}
+              turn={(offset) => flip.current(offset)}
+            />
+          )}
           <ActionButton tone="ghost" aria-label="关闭文件结构" onClick={close}>
             Esc
           </ActionButton>
@@ -244,6 +296,12 @@ export function FileStructure({
           placeholder="搜索类、方法或字段"
           value={query}
           onChange={(value) => {
+            const next = value.trim().toLowerCase();
+            if (next !== desired.current) {
+              selection.current++;
+              desired.current = next;
+              filter.current(next);
+            }
             change(value);
             select(0);
           }}
@@ -309,7 +367,13 @@ export function FileStructure({
               {page.reason === "limit" ? "结构条目达到上限" : page.reason}
             </p>
           )}
-          {page?.complete && !rows.length && <p>没有匹配的文件结构</p>}
+          {!loading && page && !rows.length && (
+            <p>
+              {page.complete
+                ? "没有匹配的文件结构"
+                : "已分析范围内没有匹配的文件结构"}
+            </p>
+          )}
         </div>
         <small className="text-ui-sm text-ink-subtle">
           ↑ ↓ 选择 Enter 跳转 Esc 关闭

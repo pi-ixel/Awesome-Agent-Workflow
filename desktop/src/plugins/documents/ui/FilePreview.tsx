@@ -65,6 +65,7 @@ import { FileMarkdownPreview } from "./FileMarkdownPreview.tsx";
 import { replaceTaskMarker } from "../../../shared/ui/markdown/readingMarkup.ts";
 import { MarkdownAppearance } from "../../../shared/ui/markdown/theme.ts";
 import { LocationButton, NavigationPopup } from "../codeNavigation/NavigationPopup.tsx";
+import { definitionReason } from "../codeNavigation/candidateWindow.ts";
 import { useCodeNavigation } from "../codeNavigation/useCodeNavigation.ts";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import {
@@ -508,9 +509,9 @@ export function FilePreview({
   );
   const navigationText = document ? markdownDirty(document) ? document.text : document.base : currentResult.data?.content;
   const [sourceView,setSourceView] = useState<EditorView|null>(null);
-  const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
+  const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, turn: turnCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
     documents, project, path,
-    !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
+    codeOptions.allows(path) && !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
     onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode, sourceView,
   );
   const initialAnnotation =
@@ -829,7 +830,7 @@ export function FilePreview({
     : currentResult.data;
 
   const options=useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
-  const structureText = codeOptions.allows(path) && pureCode && !dirty && !currentResult.windowInfo && effectiveData?.kind === "text" &&
+  const structureText = codeOptions.allows(path) && pureCode && (!dirty || documents.navigationScope?.provideDrafts) && !currentResult.windowInfo && effectiveData?.kind === "text" &&
     /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? navigationText : undefined;
   const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
   const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
@@ -1000,13 +1001,17 @@ export function FilePreview({
         <FileStructure provided={structure.page} owner={outline.owner} selectedId={structure.active?.symbolId} documents={documents} grant={grant} path={path} text={outline.text} view={element} close={()=>setOutline(undefined)} />}
       {navigationCandidates && <NavigationPopup
         view={element} close={closeCandidates} page={navigationCandidates.page}
+        turn={turnCandidates} loading={navigationCandidates.loading}
         anchor={{line:navigationCandidates.line,gutter:navigationCandidates.op==="relations"}}
-        label={navigationCandidates.op==="relations"?"选择关联声明":navigationCandidates.op==="routes"?"HTTP 双向导航":navigationCandidates.op==="references"?"查找引用":"查找实现"}
+        label={navigationCandidates.op==="definition"
+          ? navigationCandidates.previewOnly ? "预览定义" : "选择定义"
+          : navigationCandidates.op==="relations"?"选择关联声明":navigationCandidates.op==="routes"?"HTTP 双向导航":navigationCandidates.op==="references"?"查找引用":"查找实现"}
+        reason={navigationCandidates.op==="definition" ? definitionReason(navigationCandidates.page) : undefined}
       >
         {navigationCandidates.page.items.map((item,index)=>{
-          const add=canAdd&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
+          const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
           return <div key={index} className="route-hit" data-candidate={index}>
-            <LocationButton data-hint={item.path} disabled={item.dirty}
+            <LocationButton data-hint={item.path} disabled={item.dirty || navigationCandidates.loading}
               onClick={()=>chooseCandidate(item)}
               onKeyDown={e=>{
                 if(!addToChat(e.nativeEvent))return;
@@ -1015,7 +1020,7 @@ export function FilePreview({
               }}>
               <span className="route-file">{pathName(item.path)} · {item.line}</span>
               <code>{item.name}</code>
-              {item.dirty ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
+              {item.dirty || item.draft ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
             </LocationButton>
             {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint={"加入当前会话"+shortcutHint("addToChat","Ctrl+Enter")} onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
           </div>;
