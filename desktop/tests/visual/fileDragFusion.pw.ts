@@ -35,35 +35,47 @@ test("卡片离输入框上沿还有 10px 时松手，真实会话接收一次�
   ).toBeVisible();
 });
 
-test("吸附时合并原色轮廓，卡片尺寸不变，拉开再松手不添加", async ({ page }) => {
-  const { x, y, box, preview, card } = await startDrag(page);
-  await expect(box).toHaveAttribute("data-file-drag-over", "");
-  await expect(box).toHaveCSS("outline-style", "none", { timeout: 1000 });
-  await expect(preview).toContainText("sample.ts");
-  expect(await preview.boundingBox()).toMatchObject({
-    width: card.width,
-    height: card.height,
-  });
-  await expect(preview).toHaveCSS(
-    "background-color",
-    await box.evaluate((el) => getComputedStyle(el).backgroundColor),
-  );
-  const flash = await box.evaluateHandle((el) => {
-    const result = { outlined: false };
-    const observer = new MutationObserver(() => {
-      if (getComputedStyle(el).outlineStyle !== "none") result.outlined = true;
-      if (!el.hasAttribute("data-file-drag-over")) observer.disconnect();
+for (const edge of ["top", "right"]) {
+  test(`吸附后从 ${edge} 拖出不闪蓝框，松手不添加引用`, async ({ page }) => {
+    if (edge === "right") {
+      await page.locator("[data-workspace-file-drop]").evaluate(el => {el.style.maxWidth = "540px";});
+    }
+    const { x, y, box, preview, card } = await startDrag(page);
+    await expect(box).toHaveAttribute("data-file-drag-over", "");
+    await expect(box).toHaveCSS("outline-style", "none", { timeout: 1000 });
+    await expect(preview).toContainText("sample.ts");
+    expect(await preview.boundingBox()).toMatchObject({
+      width: card.width,
+      height: card.height,
     });
-    observer.observe(el, { attributes: true });
-    return result;
+    await expect(preview).toHaveCSS(
+      "background-color",
+      await box.evaluate((el) => getComputedStyle(el).backgroundColor),
+    );
+    const flash = await box.evaluateHandle((el) => {
+      const result = { outlined: false };
+      const observer = new MutationObserver(() => {
+        if (getComputedStyle(el).outlineStyle !== "none") result.outlined = true;
+        if (!el.hasAttribute("data-file-drag-over")) observer.disconnect();
+      });
+      observer.observe(el, { attributes: true });
+      return result;
+    });
+    if (edge === "right") {
+      const rect = (await box.boundingBox())!;
+      const center = rect.y + rect.height / 2;
+      await page.mouse.move(x, center);
+      await page.mouse.move(rect.x + rect.width + card.width + 40, center, { steps: 12 });
+    } else {
+      await page.mouse.move(x, y - 95);
+    }
+    await expect(box).not.toHaveAttribute("data-file-drag-over");
+    expect(await flash.jsonValue()).toEqual({ outlined: false });
+    await page.mouse.up();
+    await expect(preview).toHaveCount(0);
+    await expect(page.getByLabel("文件与目录引用")).toHaveCount(0);
   });
-  await page.mouse.move(x, y - 95);
-  await expect(box).not.toHaveAttribute("data-file-drag-over");
-  expect(await flash.jsonValue()).toEqual({ outlined: false });
-  await page.mouse.up();
-  await expect(preview).toHaveCount(0);
-  await expect(page.getByLabel("文件与目录引用")).toHaveCount(0);
-});
+}
 
 test("框外松手后卡片原尺寸滑入并淡出，结束无残留", async ({ page }) => {
   const { box, preview, card } = await startDrag(page);
