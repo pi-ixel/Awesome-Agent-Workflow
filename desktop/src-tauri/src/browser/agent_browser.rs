@@ -14,7 +14,10 @@ use tauri::{AppHandle, Manager};
 use tokio::process::Command;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+mod process;
+
+#[cfg(windows)]
+pub(crate) use process::shutdown;
 
 static PINNED_TARGETS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
@@ -103,8 +106,6 @@ pub(crate) async fn run_json(
     let bin = resolve_binary(app)?;
     let skey = session_key(session_id);
     let mut cmd = Command::new(&bin);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.arg("--namespace")
         .arg(namespace())
         .arg("--session")
@@ -122,7 +123,11 @@ pub(crate) async fn run_json(
         cmd.arg(arg);
     }
 
-    let output = tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output())
+    #[cfg(windows)]
+    let output = process::output(cmd);
+    #[cfg(not(windows))]
+    let output = cmd.output();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), output)
         .await
         .map_err(|_| "AGENT_BROWSER_TIMEOUT".to_owned())?
         .map_err(|error| format!("AGENT_BROWSER_EXEC_FAILED: {error}"))?;
