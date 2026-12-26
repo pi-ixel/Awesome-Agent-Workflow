@@ -20,20 +20,30 @@ for (const source of ["native", "plan"]) {
       animations: "disabled",
     });
     const top = (await meter.boundingBox())!.y;
-    const offsets = await toggle.evaluate((button) => {
+    const rows = await toggle.evaluate((button) => {
       (button as HTMLButtonElement).click();
-      return new Promise<number[]>((resolve) =>
+      return new Promise<{ delay: number; transforms: unknown[] }[]>((resolve) =>
         requestAnimationFrame(() =>
           resolve(
             Array.from(document.querySelectorAll("[data-task-row]")).map(
-              (row) =>
-                Number(row.getAnimations()[0]?.effect?.getTiming().delay),
+              (row) => {
+                const effect = row.getAnimations()[0]!.effect as KeyframeEffect;
+                return {
+                  delay: Number(effect.getTiming().delay),
+                  transforms: effect.getKeyframes().map((frame) => frame.transform),
+                };
+              },
             ),
           ),
         ),
       );
     });
-    expect(offsets[0]).toBeGreaterThan(offsets[1]!);
+    expect(rows[0]!.delay).toBeGreaterThan(rows[1]!.delay);
+    for (const row of rows) {
+      expect(row.transforms[0]).toContain("scale");
+      expect(row.transforms[0]).toContain("translateY");
+      expect(row.transforms.slice(-2)).toEqual(["none", "none"]);
+    }
     await expect
       .poll(() =>
         card

@@ -46,6 +46,31 @@ export interface BrowserPanelProps {
 
 export type BrowserOpenTarget = { kind: "url" | "html"; path: string };
 
+function isNativeLayerBehindViewport(
+  layer: HTMLElement,
+  viewport: HTMLElement,
+  layerRect: DOMRect,
+  viewportRect: DOMRect,
+): boolean {
+  if (typeof document.elementsFromPoint !== "function") return false;
+  const x =
+    (Math.max(layerRect.left, viewportRect.left) +
+      Math.min(layerRect.right, viewportRect.right)) /
+    2;
+  const y =
+    (Math.max(layerRect.top, viewportRect.top) +
+      Math.min(layerRect.bottom, viewportRect.bottom)) /
+    2;
+  const stack = document.elementsFromPoint(x, y);
+  const layerIndex = stack.findIndex(
+    (element) => element === layer || layer.contains(element),
+  );
+  const viewportIndex = stack.findIndex(
+    (element) => element === viewport || viewport.contains(element),
+  );
+  return layerIndex >= 0 && viewportIndex >= 0 && layerIndex > viewportIndex;
+}
+
 export function BrowserPanel(props: BrowserPanelProps) {
   return <BrowserPanelSession key={JSON.stringify([props.workspaceId, props.sessionId, props.agentKey])} {...props} />;
 }
@@ -630,7 +655,11 @@ function BrowserPanelSession({
           },
           viewportRect,
         );
-        if (!overlaps) continue;
+        if (
+          !overlaps ||
+          isNativeLayerBehindViewport(element, viewport, rect, viewportRect)
+        )
+          continue;
         if (!canClip) {
           occluded = true;
           break;

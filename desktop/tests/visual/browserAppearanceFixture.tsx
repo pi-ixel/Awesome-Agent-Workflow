@@ -100,6 +100,10 @@ const host: typeof adapter = {
     receiveZoom?.({ sessionId, tabId, tabGeneration: 1, zoom });
     return Promise.resolve();
   },
+  setVisible: (sessionId, tabId, visible) => {
+    Object.assign(window, { __aawBrowserNativeVisible: visible });
+    return adapter.setVisible(sessionId, tabId, visible);
+  },
 };
 
 export function BrowserAppearanceFixture({ visible = true } = {}) {

@@ -96,9 +96,9 @@ function TaskRows({ tasks }: { tasks: readonly SessionTask[] }) {
           ref={more && i === limit - 1 ? tail : undefined}
           key={task.id}
           data-task-row=""
-          className="flex items-start gap-2 rounded-control py-1 text-ui-sm leading-relaxed"
+          className="flex items-start gap-2 rounded-control py-1 text-ui-sm leading-[round(nearest,1.625em,1px)]"
         >
-          <span className="flex h-[1.625em] items-center">
+          <span className="flex h-[1lh] items-center">
             <TaskIndicator label={taskLabel(task)} />
           </span>
           <span
@@ -139,7 +139,11 @@ function deal(panel: HTMLElement, opening: boolean) {
     direction: opening ? ("normal" as const) : ("reverse" as const),
   };
   const height = panel.animate(
-    [{ height: "0px" }, { height: box.height + "px" }],
+    [
+      { height: "0px" },
+      { height: box.height + "px", offset: 0.82 },
+      { height: box.height + "px" },
+    ],
     { ...timing, duration, easing: "cubic-bezier(.19,.86,.25,1)" },
   );
   return [
@@ -156,9 +160,9 @@ function deal(panel: HTMLElement, opening: boolean) {
             offset: 0.22,
           },
           {
-            transform: "translateY(2px)",
+            transform: "none",
             opacity: 1,
-            backgroundColor: "var(--color-surface-hover)",
+            backgroundColor: "transparent",
             offset: 0.82,
           },
           { transform: "none", opacity: 1, backgroundColor: "transparent" },
@@ -226,14 +230,19 @@ export function StatusTaskProgress({ model }: { model: Model }) {
     [],
   );
   useLayoutEffect(() => {
-    if (!mounted || !panel.current) return;
+    if (!mounted || !panel.current) {
+      for (const a of motion.current) a.cancel();
+      motion.current = [];
+      return;
+    }
     const running = motion.current;
     if (running.length) for (const a of running) a.reverse();
     else motion.current = deal(panel.current, open);
     const finish = () => {
+      // Keep the zero-height fill until React has removed the rows.
+      if (!open) return mount(false);
       for (const a of motion.current) a.cancel();
       motion.current = [];
-      if (!open) mount(false);
     };
     const first = motion.current[0];
     if (first) first.onfinish = finish;
@@ -249,7 +258,7 @@ export function StatusTaskProgress({ model }: { model: Model }) {
   };
   return (
     <section
-      className="border-b border-line py-2 last:border-b-0"
+      className="border-b border-line py-2 last:border-b-0 last:pb-0"
       data-task-progress=""
     >
       <NavigationRow
@@ -287,7 +296,7 @@ export function StatusTaskProgress({ model }: { model: Model }) {
         {mounted && (
           <div
             data-task-scroll=""
-            className="max-h-[min(40dvh,18rem)] overflow-y-auto overscroll-contain"
+            className="max-h-[min(40dvh,18rem)] overflow-y-auto overscroll-contain will-change-transform"
           >
             <TaskRows tasks={pending} />
             {completed.length > 0 &&

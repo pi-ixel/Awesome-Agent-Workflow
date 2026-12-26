@@ -1385,3 +1385,68 @@ test("右栏切换 Git 和文件时隐藏浏览器，返回保留原地址草稿
   await expect(address).toBeVisible();
   await expect(address).toHaveValue("https://example.test/unsent");
 });
+
+
+test("最大化还原为窄窗时，右栏后方遮罩不隐藏浏览器原生页面", async ({ page }) => {
+  const nativeVisible = () =>
+    page.evaluate(
+      () =>
+        (
+          window as Window & {
+            __aawBrowserNativeVisible?: boolean;
+          }
+        ).__aawBrowserNativeVisible,
+    );
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/tests/visual/layoutMotionFixture.html?panel-visibility");
+  await expect(page.getByRole("textbox", { name: "地址栏" })).toBeVisible();
+  await expect.poll(nativeVisible).toBe(true);
+
+  await page.setViewportSize({ width: 800, height: 600 });
+  const scrim = page.getByRole("button", { name: "关闭右栏遮罩" });
+  const drawer = page.getByRole("complementary", { name: "项目右侧工具栏" });
+  await expect(scrim).toBeVisible();
+  expect(Number(await scrim.evaluate((element) => getComputedStyle(element).zIndex))).toBeLessThan(
+    Number(await drawer.evaluate((element) => getComputedStyle(element).zIndex)),
+  );
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect.poll(nativeVisible).toBe(true);
+
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect(scrim).toHaveCount(0);
+  await expect.poll(nativeVisible).toBe(true);
+});
+
+test("右栏前方非模态浮层仍隐藏浏览器原生页面，移开后恢复", async ({ page }) => {
+  const nativeVisible = () =>
+    page.evaluate(
+      () =>
+        (
+          window as Window & {
+            __aawBrowserNativeVisible?: boolean;
+          }
+        ).__aawBrowserNativeVisible,
+    );
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/tests/visual/layoutMotionFixture.html?panel-visibility");
+  const viewport = page.locator("[data-browser-viewport]");
+  await expect(viewport).toBeVisible();
+  await expect.poll(nativeVisible).toBe(true);
+
+  await viewport.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const overlay = document.createElement("div");
+    overlay.id = "native-occlusion-probe";
+    overlay.style.cssText = `position:fixed;z-index:60;left:${rect.left + 20}px;top:${rect.top + 20}px;width:120px;height:80px;background:black;`;
+    document.body.append(overlay);
+  });
+  await expect.poll(nativeVisible).toBe(false);
+
+  await page.locator("#native-occlusion-probe").evaluate((element) => element.remove());
+  await expect.poll(nativeVisible).toBe(true);
+});

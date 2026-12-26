@@ -48,8 +48,18 @@ test("吸附时合并原色轮廓，卡片尺寸不变，拉开再松手不添�
     "background-color",
     await box.evaluate((el) => getComputedStyle(el).backgroundColor),
   );
+  const flash = await box.evaluateHandle((el) => {
+    const result = { outlined: false };
+    const observer = new MutationObserver(() => {
+      if (getComputedStyle(el).outlineStyle !== "none") result.outlined = true;
+      if (!el.hasAttribute("data-file-drag-over")) observer.disconnect();
+    });
+    observer.observe(el, { attributes: true });
+    return result;
+  });
   await page.mouse.move(x, y - 95);
   await expect(box).not.toHaveAttribute("data-file-drag-over");
+  expect(await flash.jsonValue()).toEqual({ outlined: false });
   await page.mouse.up();
   await expect(preview).toHaveCount(0);
   await expect(page.getByLabel("文件与目录引用")).toHaveCount(0);

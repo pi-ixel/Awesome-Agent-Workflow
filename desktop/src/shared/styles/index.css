@@ -1594,7 +1594,7 @@ html.theme-glass [data-feedback-tone] > div {
   box-shadow: none;
 }
 
-[data-file-drag-over]:not([data-file-fusion]) {
+[data-file-drag-over="native"] {
   outline: 2px solid var(--color-accent-ink);
   outline-offset: -2px;
 }
