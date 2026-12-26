@@ -216,6 +216,8 @@ export function SourceEditor({
                 if (!/^\d+$/.test(number)) continue;
                 el.dataset.annotationLine = number;
                 el.style.width = width;
+                el.style.boxSizing = "border-box";
+                el.style.paddingLeft = "4px";
                 el.style.paddingRight = "6px";
                 el.style.left = markerSize;
               }

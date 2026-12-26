@@ -134,3 +134,37 @@ test("窄屏行内追溯保留至少一半源码宽度，换行后归属与行�
    ).toBeLessThan(2);
  }
 });
+
+for (const [rows, family, size] of [
+  [108, "Consolas", 14],
+  [1008, "Arial", 18],
+  [10008, "Segoe UI Variable", 16],
+] as const) {
+  test(`折行后 ${rows} 行号完整显示并与正文对齐`, async ({ page }) => {
+    await page.goto(`/tests/visual/fileWrapFixture.html?rows=${rows}`);
+    const log = page.getByRole("region", { name: "日志预览" });
+    await page.addStyleTag({
+      content: `.cm-scroller, .cm-lineNumbers .cm-gutterElement {
+        font-family: "${family}", monospace !important;
+        font-size: ${size}px !important;
+      }`,
+    });
+    await log.locator(".cm-content").focus();
+    await page.keyboard.press("Control+End");
+    const line = log.locator(`[data-file-line='${rows}']`);
+    const number = log.locator(`.cm-lineNumbers [data-annotation-line='${rows}']`);
+    await expect(number).toHaveText(String(rows));
+    await expect(line).toBeInViewport();
+    await expect.poll(async () => {
+      const box = await line.boundingBox();
+      return number.evaluate((cell, y) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const text = range.getBoundingClientRect();
+        const column = cell.getBoundingClientRect();
+        return text.left >= column.left + 3 && text.right <= column.right - 5 &&
+          Math.abs(column.y - y) < 2;
+      }, box!.y);
+    }).toBe(true);
+  });
+}
