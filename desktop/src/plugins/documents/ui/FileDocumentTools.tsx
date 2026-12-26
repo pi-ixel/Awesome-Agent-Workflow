@@ -197,7 +197,7 @@ export function FileDocumentTools({
   },[shortcuts,documents,scope,openFind,editorFind,editor?.readOnly]);
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
-      if (documents.fileFind.owner(event) !== scope) return;
+      if (event.isComposing || event.keyCode === 229 || documents.fileFind.owner(event) !== scope) return;
       if (!shortcuts && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -521,6 +521,17 @@ export function FileDocumentTools({
             >
               {editorFind && editorMatches && (
                 <div className="flex min-h-8 flex-wrap items-center justify-end gap-0.5 border-t border-line px-2">
+                  {editorMatches.limited && <ActionButton tone="ghost" aria-label="取消选区限定"
+                    data-hint="取消选区限定" className="shrink-0 bg-selected px-1.5 text-ui-caption text-ink"
+                    onClick={() => editorFind.clearScope()}>选区 ×</ActionButton>}
+                  {markdownFindOptions.map(({key,label}) => (
+                    <IconButton key={key} iconSize="compact" type="button" aria-label={label}
+                      data-hint={label} aria-pressed={editorMatches.query[key]}
+                      className={findActionClass + (editorMatches.query[key] ? " " + rowSelectedClass : "")}
+                      onClick={() => editorFind.setQuery({[key]: !editorMatches.query[key]})}>
+                      <span aria-hidden="true" className="font-mono text-ui-caption">{key === "caseSensitive" ? "Aa" : key === "regexp" ? ".*" : "↔"}</span>
+                    </IconButton>
+                  ))}
                   {!editor?.readOnly && <ActionButton
                     tone="ghost"
                     aria-expanded={replaceOpen}

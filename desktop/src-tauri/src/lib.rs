@@ -54,6 +54,7 @@ pub mod navigation_probe;
 mod panel_files;
 mod panel_text;
 mod editor_recovery;
+mod editor_rules;
 mod text_window;
 mod panel_git;
 mod panel_git_runtime;
@@ -482,6 +483,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             text_window::panel_window,
             panel_files::panel_save_markdown,
             panel_text::panel_save_text,
+            editor_rules::editor_rules,
             editor_recovery::editor_recovery_read,
             editor_recovery::editor_recovery_write,
             panel_files::panel_watch,

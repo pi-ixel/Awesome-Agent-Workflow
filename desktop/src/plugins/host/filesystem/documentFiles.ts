@@ -159,6 +159,14 @@ export function createDocumentFileHost(
           ? requireRemote().preview(path)
           : panel.preview(path),
       ),
+    editorConfig: !isTauriEnv() ? undefined : (project, path) =>
+      guardPanelRequest(isExiting, async () => {
+        if (isRemoteProjectPath(project) || isRemoteProjectPath(path))
+          throw new Error("仅支持读取本地项目规则");
+        return invoke<readonly { directory: string; content: string }[]>(
+          "editor_rules", { project, path, kind: "config" },
+        );
+      }),
     saveText: !isTauriEnv() ? undefined : (root, path, expected, contents) =>
       guardPanelRequest(isExiting, async () => {
         if (isRemoteProjectPath(path) || isRemoteProjectPath(root)) {

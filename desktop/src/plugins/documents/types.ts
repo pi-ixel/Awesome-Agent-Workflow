@@ -1,4 +1,5 @@
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
+import type { IndentOptions } from "./editor/indentation.ts";
 
 import type { DocumentAnnotation } from "../../shared/annotations/types.ts";
 export type { DocumentAnnotation } from "../../shared/annotations/types.ts";
@@ -47,6 +48,7 @@ export interface MarkdownSnapshot {
 }
 
 export interface DocumentEditor {
+  indentOptions?(path: string): Promise<IndentOptions>;
   readonly state: ReadonlySnapshot<MarkdownSnapshot>;
   snapshot(path: string): DocumentSnapshot | undefined;
   subscribeDraft(

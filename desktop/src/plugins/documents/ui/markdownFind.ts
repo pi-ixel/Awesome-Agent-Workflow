@@ -9,9 +9,9 @@ import {
   search,
   SearchQuery,
   searchPanelOpen,
-  selectMatches,
   setSearchQuery,
 } from "@codemirror/search";
+import { EditorSelection, StateField, StateEffect } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 
 // Keep CodeMirror's document search, highlighting and edits. FileDocumentTools
@@ -25,21 +25,58 @@ const searchEngine = search({
   },
 });
 
-type QueryOptions = Pick<SearchQuery, "regexp" | "wholeWord" | "caseSensitive" | "replace">;
+type QueryOptions = Pick<
+  SearchQuery,
+  "regexp" | "wholeWord" | "caseSensitive" | "replace"
+>;
 export type MarkdownFindOption = Exclude<keyof QueryOptions, "replace">;
+
+type Range = { from: number; to: number };
+const restrict = StateEffect.define<Range | null>();
+// 按每次编辑（包括撤销）映射选区。查询、计数、跳转和替换使用同一版本的边界。
+const scope = StateField.define<Range | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects)
+      if (effect.is(restrict)) return effect.value;
+    if (!value || !tr.docChanged) return value;
+    return {
+      from: tr.changes.mapPos(value.from, -1),
+      to: tr.changes.mapPos(value.to, 1),
+    };
+  },
+});
+const inScope: NonNullable<SearchQuery["test"]> = (_, state, from, to) => {
+  const range = state.field(scope);
+  return !range || (from >= range.from && to <= range.to);
+};
 
 function createMarkdownFind(view: EditorView) {
   const listeners = new Set<() => void>();
   let disposed = false;
   let matches: { from: number; to: number }[] = [];
-  let snapshot = { query: getSearchQuery(view.state), matchCount: 0, activeIndex: -1 };
+  let snapshot = {
+    limited: false,
+    query: getSearchQuery(view.state),
+    matchCount: 0,
+    activeIndex: -1,
+  };
 
-  function setQuery(patch: Partial<QueryOptions> & { search?: string }) {
+  function setQuery(
+    patch: Partial<QueryOptions> & { search?: string },
+    range = view.state.field(scope),
+  ) {
     if (disposed) return;
     const current = getSearchQuery(view.state);
-    const query = new SearchQuery({ ...current, ...patch });
-    if (!query.eq(current))
-      view.dispatch({ effects: setSearchQuery.of(query) });
+    const query = new SearchQuery({
+      ...current,
+      ...patch,
+      test: range ? inScope : undefined,
+    });
+    if (!query.eq(current) || range !== view.state.field(scope))
+      view.dispatch({
+        effects: [restrict.of(range), setSearchQuery.of(query)],
+      });
   }
 
   function update({ state, startState, docChanged, selectionSet }: ViewUpdate) {
@@ -47,9 +84,16 @@ function createMarkdownFind(view: EditorView) {
     const open = searchPanelOpen(state);
     const wasOpen = searchPanelOpen(startState);
     const previous = snapshot.query;
-    if (open && (docChanged || !wasOpen || query.search !== previous.search ||
-      query.regexp !== previous.regexp || query.caseSensitive !== previous.caseSensitive ||
-      query.wholeWord !== previous.wholeWord)) {
+    if (
+      open &&
+      (docChanged ||
+        !wasOpen ||
+        query.test !== previous.test ||
+        query.search !== previous.search ||
+        query.regexp !== previous.regexp ||
+        query.caseSensitive !== previous.caseSensitive ||
+        query.wholeWord !== previous.wholeWord)
+    ) {
       matches = [];
       if (query.valid) {
         const cursor = query.getCursor(state);
@@ -59,12 +103,16 @@ function createMarkdownFind(view: EditorView) {
     } else if (!open && wasOpen) {
       matches = [];
     }
-    if (query === previous && !docChanged && !selectionSet && open === wasOpen) return;
+    if (query === previous && !docChanged && !selectionSet && open === wasOpen)
+      return;
     const selection = state.selection.main;
     snapshot = {
+      limited: !!state.field(scope),
       query,
       matchCount: matches.length,
-      activeIndex: matches.findIndex(({ from, to }) => from === selection.from && to === selection.to),
+      activeIndex: matches.findIndex(
+        ({ from, to }) => from === selection.from && to === selection.to,
+      ),
     };
     for (const listener of listeners) listener();
   }
@@ -74,30 +122,53 @@ function createMarkdownFind(view: EditorView) {
     getSnapshot: () => snapshot,
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+      };
     },
     show(text: string) {
       if (disposed) return;
       // Native opening can seed from the editor selection. Apply the shared
       // input afterwards so its value wins when the user switches views.
-      if (!searchPanelOpen(view.state)) openSearchPanel(view);
+      const initial = view.state.selection.main;
+      let range = view.state.field(scope);
+      if (!searchPanelOpen(view.state)) {
+        const doc = view.state.doc;
+        range =
+          doc.lineAt(initial.from).number !== doc.lineAt(initial.to).number
+            ? initial
+            : null;
+        openSearchPanel(view);
+      }
       const changed = getSearchQuery(view.state).search !== text;
-      setQuery({ search: text });
+      setQuery({ search: text }, range);
       if (changed && text && snapshot.matchCount && snapshot.activeIndex < 0) {
         const start = view.state.selection.main.from;
-        const match = matches.find(item=>item.from >= start) ?? matches[0]!;
-        view.dispatch({selection:{anchor:match.from,head:match.to},scrollIntoView:true});
+        const match = matches.find((item) => item.from >= start) ?? matches[0]!;
+        view.dispatch({
+          selection: { anchor: match.from, head: match.to },
+          scrollIntoView: true,
+        });
       }
     },
     close() {
-      if (!disposed) closeSearchPanel(view);
+      if (!disposed && searchPanelOpen(view.state)) {
+        closeSearchPanel(view);
+        setQuery({}, null);
+      }
+    },
+    clearScope() {
+      setQuery({}, null);
     },
     focus() {
       if (!disposed) view.focus();
     },
     selectedText() {
       const { from, to } = view.state.selection.main;
-      return to - from <= 100 ? view.state.sliceDoc(from, to).replaceAll("\n", "\\n") : "";
+      return view.state.doc.lineAt(from).number ===
+        view.state.doc.lineAt(to).number
+        ? view.state.sliceDoc(from, to).replaceAll("\\", "\\\\")
+        : "";
     },
     setQuery,
     move(direction: number) {
@@ -107,7 +178,12 @@ function createMarkdownFind(view: EditorView) {
       if (!disposed) (all ? replaceAll : replaceNext)(view);
     },
     selectAll(this: void) {
-      if (!disposed && selectMatches(view)) view.focus();
+      if (disposed || !matches.length) return;
+      const selection = EditorSelection.create(
+        matches.map(({ from, to }) => EditorSelection.range(from, to)),
+      );
+      view.dispatch({ selection });
+      view.focus();
     },
     destroy() {
       disposed = true;
@@ -118,4 +194,4 @@ function createMarkdownFind(view: EditorView) {
 
 export type MarkdownFind = ReturnType<typeof createMarkdownFind>;
 export const markdownFindView = ViewPlugin.define(createMarkdownFind);
-export const markdownFindExtension = [searchEngine, markdownFindView];
+export const markdownFindExtension = [scope, searchEngine, markdownFindView];
