@@ -894,6 +894,7 @@ export class SdkSession implements SessionPort {
     options: PromptOptions,
     explicitCommand?: Parameters<SessionExtensions["command"]>[0],
   ) {
+    const revision = this.revision;
     if (this.options.onPromptStart) await this.options.onPromptStart(sessionId);
     const context = this.options.onPromptContext
       ? await this.options.onPromptContext(sessionId)
@@ -910,6 +911,11 @@ export class SdkSession implements SessionPort {
           "not_sent",
           "命令清单读取失败，请重新连接后重试",
         );
+    }
+    if (options.verifyDispatch && this.turn === turn) {
+      await options.verifyDispatch();
+      if (this.isClosed || sessionId !== this.sessionId || revision !== this.revision)
+        throw new RuntimeDispatchError("not_sent", "CodeAgent 会话已变化");
     }
     if (this.turn !== turn) return;
     if (this.recovery || !this.unsubscribe || this.isBusy)

@@ -647,6 +647,15 @@ export function createSessionActions(
           : usage;
       };
       const dispatch = (beforeDispatch?: () => void) => {
+        const session = get().activeSessionId;
+        const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
+        const canSendReference = () => canDispatchSkill() && get().activeSessionId === session;
+        // 第一次在组装正文之前；浏览器准备或通道排队后，在实际写入前再核验一次。
+        const verifyDispatch = async () => {
+          if (!editorContext || !canSendReference() ||
+              await context.verifyEditorContext!(editorContext) !== true || !canSendReference())
+            throw new Error("当前编辑器引用不可用，消息未发送");
+        };
         const markDelivery = binding.supportsSteer ? () => {
           beforeDispatch?.();
           if (delivery) {
@@ -658,7 +667,7 @@ export function createSessionActions(
           };
         } : beforeDispatch;
         const markDispatch = editorContext ? () => {
-          if (!canDispatchSkill()) throw new Error("已停止发送");
+          if (!canSendReference()) throw new Error("已停止发送");
           markDelivery?.();
           awaitingReceipt = true;
         } : markDelivery;
@@ -669,10 +678,10 @@ export function createSessionActions(
               ...(wireText ? [{ type: "text", text: wireText } as const] : []),
               ...attachments,
             ];
-            if (editorContext) return binding.promptBlocks!(blocks, markDispatch, recordEditorDispatch);
+            if (editorContext) return binding.promptBlocks!(blocks, markDispatch, recordEditorDispatch, verifyDispatch);
             return markDispatch ? binding.promptBlocks!(blocks, markDispatch) : binding.promptBlocks!(blocks);
           }
-          if (editorContext) return binding.prompt(wireText ?? "", markDispatch, recordEditorDispatch);
+          if (editorContext) return binding.prompt(wireText ?? "", markDispatch, recordEditorDispatch, verifyDispatch);
           return markDispatch ? binding.prompt(wireText ?? "", markDispatch) : binding.prompt(wireText ?? "");
         };
         if (get().firstPromptPending) {
@@ -693,14 +702,9 @@ export function createSessionActions(
             break;
           }
         }
-        const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
         const sendWire = (wireText: string | undefined) => {
           if (!editorContext) return sendChecked(wireText);
-          return context.verifyEditorContext!(editorContext).then((allowed) => {
-            if (!allowed || !canDispatchSkill())
-              throw new Error("当前编辑器引用不可用，消息未发送");
-            return sendChecked(editorWire(wireText ?? "", editorContext));
-          });
+          return verifyDispatch().then(() => sendChecked(editorWire(wireText ?? "", editorContext)));
         };
         const prepared = trimmed ? context.prepareSkillPrompt?.(trimmed, canDispatchSkill) : undefined;
         if (!prepared) return sendWire(trimmed || imageFallbackText);

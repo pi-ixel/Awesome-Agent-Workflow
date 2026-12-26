@@ -80,6 +80,7 @@ const DEFAULT_CLIENT_INFO = { name: "aaw-desktop", version: "0.1.0" } as const;
 // ---------------------------------------------------------------------------
 
 class PromptCancelledBeforeDispatch extends Error {}
+type PendingPrompt = { cancelled: boolean; stopCheck?: (error: Error) => void };
 
 export class AcpSession implements AcpSessionPort {
   private loadingConfigurationSessionId: string | null = null;
@@ -95,7 +96,7 @@ export class AcpSession implements AcpSessionPort {
   private cancellationTimer: ReturnType<typeof setTimeout> | undefined;
   private pendingPrompts = 0;
   /** 还没发给 Agent 的轮次：这时停止，Agent 那边还没有这一轮，得由这里拦下不发。 */
-  private readonly undispatchedPrompts = new Set<{ cancelled: boolean }>();
+  private readonly undispatchedPrompts = new Set<PendingPrompt>();
   private readonly cancellationGraceMs: number | undefined;
   private readonly onCancellationTimeout?: () => Promise<unknown>;
   private clearCancellation(): void {
@@ -201,6 +202,8 @@ export class AcpSession implements AcpSessionPort {
   invalidateConnection(): void {
     if (this.invalidated) return;
     this.invalidated = true;
+    for (const prompt of this.undispatchedPrompts)
+      prompt.stopCheck?.(new Error("会话已失效，消息未发送"));
     this.listeners.clear();
     this.invalidateConfiguration();
     this.invalidateForms();
@@ -570,6 +573,7 @@ export class AcpSession implements AcpSessionPort {
       timeoutMs?: number;
       beforeDispatch?: () => void;
       afterDispatch?: () => void;
+      verifyDispatch?: () => Promise<void>;
       /** 插件替用户发的消息：轮次开始后把原文连同显示方式作为用户消息告诉会话视图。 */
       echo?: MessageDisplay;
     } = {},
@@ -583,7 +587,13 @@ export class AcpSession implements AcpSessionPort {
     const browserTurn = this.retainBrowserTurn(sessionId);
     let result: PromptResult | null = null;
     let hasStarted = false;
-    const undispatched = { cancelled: false };
+    const undispatched: PendingPrompt = { cancelled: false };
+    const verify = options.verifyDispatch;
+    const checkSession = () => {
+      if (undispatched.cancelled) throw new PromptCancelledBeforeDispatch();
+      if (this.invalidated || this.sessionId !== sessionId)
+        throw new Error("会话已失效，消息未发送");
+    };
     this.undispatchedPrompts.add(undispatched);
     try {
       if (browserTurn) await browserTurn;
@@ -614,7 +624,15 @@ export class AcpSession implements AcpSessionPort {
               {
                 timeoutMs: options.timeoutMs ?? null,
                 ...(options.afterDispatch && { afterDispatch: options.afterDispatch }),
+                ...(verify && {
+                  verifyDispatch: () => new Promise<void>((resolve, reject) => {
+                    checkSession();
+                    undispatched.stopCheck = reject;
+                    void verify().then(resolve, reject);
+                  }),
+                }),
                 beforeDispatch: () => {
+                  if (verify) checkSession();
                   options.beforeDispatch?.();
                   if (undispatched.cancelled) throw new PromptCancelledBeforeDispatch();
                   this.undispatchedPrompts.delete(undispatched);
@@ -743,7 +761,10 @@ export class AcpSession implements AcpSessionPort {
     if (this.sessionId === null) {
       return;
     }
-    for (const prompt of this.undispatchedPrompts) prompt.cancelled = true;
+    for (const prompt of this.undispatchedPrompts) {
+      prompt.cancelled = true;
+      prompt.stopCheck?.(new PromptCancelledBeforeDispatch());
+    }
     this.connection.notify(
       ACP_METHOD.sessionCancel,
       {

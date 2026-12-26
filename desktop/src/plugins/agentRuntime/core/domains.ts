@@ -253,8 +253,9 @@ function createChannel(
     input: Parameters<SessionPort["prompt"]>[0],
     beforeDispatch?: () => void,
     afterDispatch?: () => void,
-  ) => afterDispatch
-    ? send(input, { beforeDispatch, afterDispatch })
+    verifyDispatch?: () => Promise<void>,
+  ) => afterDispatch || verifyDispatch
+    ? send(input, { beforeDispatch, afterDispatch, ...(verifyDispatch && { verifyDispatch }) })
     : beforeDispatch ? send(input, { beforeDispatch }) : send(input);
   const cancel = () => {
     if (!closed) {

@@ -133,8 +133,14 @@ export interface SessionBinding {
   readonly imageOnlyPromptFallback?: boolean;
   readonly promptUsageBasis?: "prompt-total";
   readonly usageScope?: UsageScope;
-  prompt(text: string, beforeDispatch?: () => void, afterDispatch?: () => void): Promise<PromptResult>;
-  promptBlocks?(blocks: readonly ContentBlock[], beforeDispatch?: () => void, afterDispatch?: () => void): Promise<PromptResult>;
+  prompt(
+    text: string, beforeDispatch?: () => void, afterDispatch?: () => void,
+    verifyDispatch?: () => Promise<void>,
+  ): Promise<PromptResult>;
+  promptBlocks?(
+    blocks: readonly ContentBlock[], beforeDispatch?: () => void, afterDispatch?: () => void,
+    verifyDispatch?: () => Promise<void>,
+  ): Promise<PromptResult>;
   readonly supportsImages?: boolean;
   cancel(): void;
   /** 可选能力：列出可用模型（会话建立时的 SessionModelState）。 */

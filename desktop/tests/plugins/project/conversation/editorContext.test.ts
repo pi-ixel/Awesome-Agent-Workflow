@@ -300,7 +300,7 @@ it("只有发送通道实际派发后才能在仍运行的轮次里看到选区"
   let receipt: (() => void) | undefined;
   let finish!: () => void;
   const store = createSessionStore(undefined, undefined, undefined, undefined, {
-    verifyEditorContext: async () => true,
+    verifyEditorContext: () => Promise.resolve(true),
   });
   const state = store.getState;
   state().bindSession({
@@ -372,7 +372,7 @@ it.each(["not_sent", "unknown"] as const)(
   async (outcome) => {
     const scope = "editor-unconfirmed-" + outcome;
     const store = createSessionStore(undefined, undefined, undefined, undefined, {
-      verifyEditorContext: async () => true,
+      verifyEditorContext: () => Promise.resolve(true),
     });
     const state = store.getState;
     await state().setSessionLogTarget(scope);
@@ -409,18 +409,18 @@ it.each(["not_sent", "unknown"] as const)(
 
 it("载图消息已交付，直接重试未送达时仍保留原消息的选区", async () => {
   const store = createSessionStore(undefined, undefined, undefined, undefined, {
-    verifyEditorContext: async () => true,
+    verifyEditorContext: () => Promise.resolve(true),
   });
   const state = store.getState;
   let calls = 0;
   state().bindSession({
     supportsImages: true,
     prompt: () => Promise.reject(new Error("不应走纯文本通道")),
-    async promptBlocks(_, before, after) {
+    promptBlocks(_, before, after) {
       before?.();
-      if (++calls > 1) throw new RuntimeDispatchError("not_sent", "重试失败");
+      if (++calls > 1) return Promise.reject(new RuntimeDispatchError("not_sent", "重试失败"));
       after?.();
-      return { stopReason: "cancelled" };
+      return Promise.resolve({ stopReason: "cancelled" });
     },
     cancel() {},
   });
@@ -433,5 +433,79 @@ it("载图消息已交付，直接重试未送达时仍保留原消息的选区"
   expect(calls).toBe(2);
   expect(state().items.filter((item) => item.kind === "user").map((item) => item.editorContext))
     .toEqual([editorContext, undefined]);
+  state().bindSession(null);
+});
+
+it("队列按原顺序核验每条引用，撤权后暂停；普通消息不走引用核验", async () => {
+  let release!: (ok: boolean) => void;
+  const verify = vi.fn(() => Promise.resolve(true))
+    .mockResolvedValueOnce(true)
+    .mockImplementationOnce(() => new Promise<boolean>((done) => { release = done; }))
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  const store = createSessionStore(undefined, undefined, undefined, undefined, {
+    verifyEditorContext: verify,
+  });
+  const state = store.getState;
+  const sent: string[] = [];
+  state().bindSession({
+    async prompt(text, before, after, verifyDispatch) {
+      if (verifyDispatch) await verifyDispatch();
+      before?.();
+      sent.push(text);
+      after?.();
+      return { stopReason: "end_turn" };
+    },
+    cancel() {},
+  });
+  expect(state().sendPrompt("第一条", [], { editorContext })).toBe(true);
+  expect(state().enqueuePrompt("已撤权", [], { editorContext })).toBe(true);
+  expect(state().enqueuePrompt("普通消息")).toBe(true);
+  await vi.waitFor(() => expect(release).toBeDefined());
+  expect(sent).toEqual([]);
+  expect(state().queuedPrompts).toHaveLength(2);
+  release(true);
+  await vi.waitFor(() => expect(state().queuePaused).toBe(true));
+  expect(sent).toEqual([editorWire("第一条", editorContext)]);
+  expect(state().queuedPrompts).toHaveLength(1);
+  state().resumeQueue();
+  await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
+  expect(verify).toHaveBeenCalledTimes(4);
+  expect(sent).toEqual([editorWire("第一条", editorContext), "普通消息"]);
+  state().bindSession(null);
+});
+
+it("带图消息在二次核验中换会话，已冻结的选区和附件均不派发", async () => {
+  let release!: (ok: boolean) => void;
+  const verify = vi.fn(() => Promise.resolve(true))
+    .mockResolvedValueOnce(true)
+    .mockImplementationOnce(() => new Promise<boolean>((done) => { release = done; }));
+  const store = createSessionStore(undefined, undefined, undefined, undefined, {
+    verifyEditorContext: verify,
+  });
+  const state = store.getState;
+  const sent = vi.fn();
+  store.setState({ activeSessionId: "first" });
+  state().bindSession({
+    supportsImages: true,
+    prompt: () => Promise.reject(new Error("不应走纯文本通道")),
+    async promptBlocks(blocks, before, after, verifyDispatch) {
+      await verifyDispatch!();
+      before?.();
+      sent(blocks);
+      after?.();
+      return { stopReason: "end_turn" };
+    },
+    cancel() {},
+  });
+  expect(state().sendPrompt("看图", [
+    { type: "image", mimeType: "image/png", data: "YQ==" },
+  ], { editorContext })).toBe(true);
+  await vi.waitFor(() => expect(release).toBeDefined());
+  store.setState({ activeSessionId: "second" });
+  release(true);
+  await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
+  expect(sent).not.toHaveBeenCalled();
+  expect(JSON.stringify(state().items)).not.toContain(focus.path);
   state().bindSession(null);
 });

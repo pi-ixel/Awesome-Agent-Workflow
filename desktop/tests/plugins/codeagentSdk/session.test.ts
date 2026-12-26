@@ -154,6 +154,54 @@ describe("CodeAgent SDK 会话", () => {
     await f.session.closeSession();
   });
 
+  it.each(["cancel", "close", "disconnect"] as const)(
+    "SDK 最终核验期间 %s 后迟到的授权不能触发投递",
+    async (action) => {
+      const f = await ready();
+      let release!: () => void;
+      const beforeDispatch = vi.fn();
+      const afterDispatch = vi.fn();
+      const pending = f.session.prompt("不得写出", {
+        verifyDispatch: () => new Promise<void>((resolve) => { release = resolve; }),
+        beforeDispatch, afterDispatch,
+      });
+      await vi.waitFor(() => expect(release).toBeDefined());
+      if (action === "cancel") {
+        f.session.cancel();
+        await expect(pending).resolves.toMatchObject({ stopReason: "cancelled" });
+      } else {
+        const closed = expect(pending).rejects.toThrow();
+        if (action === "disconnect") f.emit("transport.disconnected");
+        else await f.session.closeSession();
+        await closed;
+      }
+      release();
+      await Promise.resolve();
+      expect(f.calls("session.promptAsync")).toHaveLength(0);
+      expect(beforeDispatch).not.toHaveBeenCalled();
+      expect(afterDispatch).not.toHaveBeenCalled();
+      await f.session.closeSession();
+    },
+  );
+
+  it("SDK 在浏览器轮次准备后复查，期间撤权时不发请求", async () => {
+    let release!: () => void;
+    const f = await ready({
+      onPromptStart: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    let enabled = true;
+    const verifyDispatch = vi.fn(() =>
+      enabled ? Promise.resolve() : Promise.reject(new Error("撤权")));
+    const pending = f.session.prompt("请求", { verifyDispatch });
+    expect(verifyDispatch).not.toHaveBeenCalled();
+    enabled = false;
+    release();
+    await expect(pending).rejects.toThrow("撤权");
+    expect(verifyDispatch).toHaveBeenCalledTimes(1);
+    expect(f.calls("session.promptAsync")).toHaveLength(0);
+    await f.session.closeSession();
+  });
+
   it("派发前钩子早于原生归属检查，SDK_NOT_SENT 不产生投递回执", async () => {
     const f = await ready({}, {
       "session.promptAsync": () => { throw new Error("SDK_NOT_SENT 归属已变化"); },

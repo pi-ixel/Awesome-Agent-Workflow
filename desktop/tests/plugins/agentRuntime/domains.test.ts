@@ -77,13 +77,14 @@ it("投递前守卫和投递后回执按同一会话传递，不改变普通消�
   const f = await openFixture(acp);
   const beforeDispatch = vi.fn();
   const afterDispatch = vi.fn();
+  const verifyDispatch = vi.fn(() => Promise.resolve());
   const binding = f.api.binding(false);
-  await binding.prompt("问题", beforeDispatch, afterDispatch);
-  await binding.promptBlocks([{ type: "text", text: "附件" }], beforeDispatch, afterDispatch);
+  await binding.prompt("问题", beforeDispatch, afterDispatch, verifyDispatch);
+  await binding.promptBlocks([{ type: "text", text: "附件" }], beforeDispatch, afterDispatch, verifyDispatch);
   await binding.prompt("普通消息");
   expect(f.raw.prompt.mock.calls).toEqual([
-    ["问题", { beforeDispatch, afterDispatch }],
-    [[{ type: "text", text: "附件" }], { beforeDispatch, afterDispatch }],
+    ["问题", { beforeDispatch, afterDispatch, verifyDispatch }],
+    [[{ type: "text", text: "附件" }], { beforeDispatch, afterDispatch, verifyDispatch }],
     ["普通消息"],
   ]);
   expect(afterDispatch).not.toHaveBeenCalled();

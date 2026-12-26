@@ -156,8 +156,11 @@ export class JsonRpcConnection implements AcpSessionConnection {
       cancelOnTimeout?: boolean;
       beforeDispatch?: () => void;
       afterDispatch?: () => void;
+      verifyDispatch?: () => Promise<void>;
     } = {},
   ): Promise<unknown> {
+    // 请求已从连接调度队列取出。只有需要授权复核的请求才进入异步路径。
+    if (options.verifyDispatch && !this.closed) await options.verifyDispatch();
     if (this.closed) {
       throw new AcpClosedError("ACP 连接已关闭，无法发送请求");
     }
