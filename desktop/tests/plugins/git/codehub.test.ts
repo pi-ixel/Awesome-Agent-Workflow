@@ -1,7 +1,11 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, vi } from "vitest";
+import { listen } from "@tauri-apps/api/event";
 import { createCodehubHost } from "../../../src/plugins/host/adapters/codehub.ts";
+import { HostResources } from "../../../src/plugins/host/lifecycle/effects.ts";
 import type {
   CodehubHost,
+  CodehubInstallProgress,
+  CodehubInstallResult,
   CodehubRunResult,
 } from "../../../src/plugins/host/types.ts";
 import { createCodehubCli } from "../../../src/plugins/git/codehub/cli.ts";
@@ -16,6 +20,8 @@ import {
 } from "../../../src/plugins/git/review/codehubReview.ts";
 import { createCodehubReviewWorkspace } from "../../../src/plugins/git/review/githubReviewWorkspace.ts";
 import { createReviewGroupPreferences } from "../../../src/plugins/git/review/reviewGroups.ts";
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 const controller = new AbortController();
 const repository = {
@@ -48,9 +54,18 @@ function fixture(response: (args: readonly string[]) => CodehubRunResult) {
 }
 const after: (() => void)[] = [];
 afterEach(() => {
+  vi.mocked(listen).mockReset();
   after.splice(0).forEach((f) => f());
   sessionStorage.clear();
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 it("宿主传递独立参数和超时，省略的工作目录为 null", async () => {
   const invoke = vi.fn().mockResolvedValue(result({}));
@@ -75,6 +90,98 @@ it("宿主传递独立参数和超时，省略的工作目录为 null", async ()
     ],
   ]);
 });
+it("先订阅再安装，重复进入共享一次安装及最新进度，完成后解除订阅", async () => {
+  const registration = deferred<() => void>();
+  const installation = deferred<CodehubInstallResult>();
+  const stop = vi.fn();
+  vi.mocked(listen).mockReturnValueOnce(registration.promise);
+  const invoke = vi.fn().mockReturnValueOnce(installation.promise);
+  const { install } = createCodehubCli(createCodehubHost(invoke));
+  assert.isDefined(install);
+  const first = vi.fn();
+  const second = vi.fn();
+  const request = install(first);
+  const joined = install(second);
+  await vi.waitFor(() => expect(listen).toHaveBeenCalledOnce());
+  expect(invoke).not.toHaveBeenCalled();
+  registration.resolve(stop);
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("codehub_install"),
+  );
+  const subscription = vi.mocked(listen).mock.calls[0];
+  assert.isDefined(subscription);
+  const [event, receive] = subscription;
+  expect(event).toBe("aaw://codehub-install");
+  const payload: CodehubInstallProgress = {
+    stage: "installing",
+    message: "正在安装 CodeHub CLI",
+    output: "added 1 package",
+  };
+  receive({ event, id: 1, payload });
+  const third = vi.fn();
+  const reopened = install(third);
+  const success = { installed: true, version: "1.2.3" };
+  installation.resolve(success);
+  await expect(Promise.all([request, joined, reopened])).resolves.toEqual([
+    success,
+    success,
+    success,
+  ]);
+  for (const listener of [first, second, third])
+    expect(listener).toHaveBeenCalledExactlyOnceWith(payload);
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("监听失败时不启动安装，调用异常后释放订阅，再次检测仍可返回缺失依赖", async () => {
+  const stop = vi.fn();
+  vi.mocked(listen)
+    .mockRejectedValueOnce(new Error("监听失败"))
+    .mockResolvedValue(stop);
+  const missing = { installed: false, missing: ["npm"] };
+  const invoke = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("敏感内容"))
+    .mockResolvedValueOnce(missing);
+  const { install } = createCodehubCli(createCodehubHost(invoke));
+  assert.isDefined(install);
+  await expect(install(vi.fn())).rejects.toMatchObject({ kind: "unknown" });
+  expect(invoke).not.toHaveBeenCalled();
+  await expect(install(vi.fn())).rejects.not.toThrow("敏感内容");
+  expect(stop).toHaveBeenCalledOnce();
+  const previous = vi.mocked(listen).mock.calls[1];
+  assert.isDefined(previous);
+  const onRetry = vi.fn();
+  const retry = install(onRetry);
+  previous[1]({
+    event: previous[0],
+    id: 1,
+    payload: { stage: "failed", message: "上次安装失败" },
+  });
+  await expect(retry).resolves.toEqual(missing);
+  expect(onRetry).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(fixture(() => result([])).cli.install).toBeUndefined();
+});
+
+it("安装期间卸载宿主立即解除监听，不等待安装结束或重复释放", async () => {
+  const resources = new HostResources();
+  const stop = vi.fn();
+  vi.mocked(listen).mockResolvedValueOnce(stop);
+  const pending = deferred<CodehubInstallResult>();
+  const invoke = vi.fn().mockReturnValueOnce(pending.promise);
+  const { install } = createCodehubHost(invoke, resources);
+  assert.isDefined(install);
+  const result = install(vi.fn());
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  await resources.dispose();
+  expect(stop).toHaveBeenCalledOnce();
+  pending.resolve({ installed: true });
+  await expect(result).rejects.toThrow("宿主实例正在卸载");
+  expect(stop).toHaveBeenCalledOnce();
+});
+
 it("草稿仅从待检视排除，普通标题中提到草稿的开放请求仍可检视", async () => {
   const { review } = fixture((args) => {
     const item = { ...detail, path_with_namespace: "infra/tools/desktop" };

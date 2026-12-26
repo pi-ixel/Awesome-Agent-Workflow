@@ -481,6 +481,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             panel_git::panel_git_commits_since,
             codehub::codehub_auth_status,
             codehub::codehub_run,
+            codehub::codehub_install,
             commands::run_command,
             command_cancellation::run_cancellable_command,
             command_cancellation::cancel_command,

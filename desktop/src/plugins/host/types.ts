@@ -868,6 +868,8 @@ export type CodeAgentTokenResult =
 
 export type {
   CodehubAuthStatus,
+  CodehubInstallProgress,
+  CodehubInstallResult,
   CodehubRunResult,
   CodehubHost,
 } from "./adapters/codehub.ts";

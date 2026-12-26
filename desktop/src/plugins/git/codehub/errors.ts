@@ -40,7 +40,8 @@ export function codehubFailure(diagnostic: string, code?: number) {
     /(?:expired|invalid|missing) token|token (?:is )?(?:invalid|expired|required)/i.test(
       text,
     ) ||
-    /未授权|未登录|请先登录|认证失败|(?:登录|令牌|凭证|token).{0,10}(?:失效|过期|无效)/i.test(
+    /\bsession (?:has |is )?expired\b|\bcodehub cli auth login\b/i.test(text) ||
+    /未授权|未登录|请先登录|认证失败|(?:登录|会话|令牌|凭证|token).{0,10}(?:失效|过期|无效)/i.test(
       text,
     )
   )

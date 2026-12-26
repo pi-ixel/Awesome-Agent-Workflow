@@ -59,7 +59,11 @@ export function GithubPullRequestReview(props: ReviewProps) {
     [repository, number, read],
   );
   return (
-    <GithubReviewResource load={load} loadingLabel="正在读取请求…">
+    <GithubReviewResource
+      load={load}
+      install={read.codehub.install}
+      loadingLabel="正在读取请求…"
+    >
       {(pr) => (
         <GithubPullReviewContent
           key={pr.head.sha + ":" + (viewer ?? "")}
@@ -318,6 +322,7 @@ function GithubPullReviewContent({
           >
             <GithubReviewResource
               load={loadFiles}
+              install={read.codehub.install}
               loadingLabel="正在读取文件变更…"
             >
               {(page) => (

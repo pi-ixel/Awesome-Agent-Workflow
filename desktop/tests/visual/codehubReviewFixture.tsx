@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand";
 import { createCodehubHost } from "../../src/plugins/host/adapters/codehub.ts";
@@ -14,11 +15,14 @@ import {
 } from "../../src/plugins/git/ui/CodeReview.tsx";
 import "../../src/shared/styles/index.css";
 
-const mock = (window as Window & { runMockCodehub?: CodehubHost["run"] })
-  .runMockCodehub;
-const host = mock
+const { runMockCodehub, installMockCodehub } = window as Window & {
+  runMockCodehub?: CodehubHost["run"];
+  installMockCodehub?: CodehubHost["install"];
+};
+const host = runMockCodehub
   ? {
-      run: mock,
+      run: runMockCodehub,
+      install: installMockCodehub,
       authStatus: () =>
         Promise.resolve({ configured: false, masked: null, source: null }),
     }
@@ -47,7 +51,7 @@ const props = {
 };
 const root = createRoot(document.getElementById("root")!);
 function render(isOpen: boolean) {
-  root.render(
+  const content = (
     <main className="grid h-screen grid-cols-[18rem_minmax(0,1fr)] bg-base text-ink">
       <div className="min-h-0 border-r border-line">
         <CodeReviewSidebar {...props} />
@@ -65,7 +69,10 @@ function render(isOpen: boolean) {
           <button onClick={() => render(true)}>进入代码审查</button>
         )}
       </div>
-    </main>,
+    </main>
+  );
+  root.render(
+    installMockCodehub ? <StrictMode>{content}</StrictMode> : content,
   );
 }
 render(!new URLSearchParams(location.search).has("sidebar-only"));
