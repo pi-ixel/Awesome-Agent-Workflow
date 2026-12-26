@@ -580,13 +580,13 @@ it(
 
 function chunks(text: string) {
   const bytes = new TextEncoder().encode(text);
-  return vi.fn<NonNullable<DocumentsService["textWindow"]>>(async (_path, action) => {
+  return vi.fn<NonNullable<DocumentsService["textWindow"]>>((_path, action) => {
     if (action.op !== "read") throw Error();
     const { offset } = action;
-    return {
+    return Promise.resolve({
       bytes: bytes.length, offset, version: "v1", edits: [], dirty: false,
       content: btoa(String.fromCharCode(...bytes.subarray(offset, offset + 8192))),
-    };
+    });
   });
 }
 it("长行预览只读签收的首尾窗口，正式打开再交付完整 UTF-16 位置", async () => {
@@ -604,7 +604,7 @@ it("长行预览只读签收的首尾窗口，正式打开再交付完整 UTF-16
   const field = search("a+");
   const context = await screen.findByLabelText("代码预览");
   expect(context.textContent).toMatch(/before.*🧭 .*….*终点🚀.*after/);
-  expect(context.textContent!.length).toBeLessThan(4096);
+  expect(context.textContent.length).toBeLessThan(4096);
   expect(read).toHaveBeenCalledTimes(2);
   expect(preview).not.toHaveBeenCalled();
   const receive = vi.fn(() => true);
@@ -655,7 +655,7 @@ it("长草稿只显示命中附近，不复制整行到预览 DOM", async () => 
   search();
   const context = await screen.findByLabelText("代码预览");
   expect(context.textContent).toContain("🧭search末");
-  expect(context.textContent!.length).toBeLessThan(4200);
+  expect(context.textContent.length).toBeLessThan(4200);
   expect(preview).not.toHaveBeenCalled();
 });
 it("已核实的普通草稿优先于磁盘，长正则命中以完整 UTF-16 范围打开", async () => {
