@@ -94,6 +94,7 @@ struct Scope {
     revoked: std::sync::atomic::AtomicBool,
     inspection: Mutex<Option<(String, Cancellation)>>,
     editor_requests: Mutex<std::collections::BTreeMap<String, Cancellation>>,
+    editor_cursors: crate::language_services::Continuations,
     root: PathBuf,
     links: Vec<PathBuf>,
     data: PathBuf,
@@ -243,6 +244,7 @@ impl Scope {
             for cancel in requests.values() {
                 cancel.cancel()
             }
+            self.editor_cursors.clear();
         }
         self.cancel();
     }
@@ -572,16 +574,22 @@ impl Scope {
             requests.insert(id.to_owned(), token.clone());
         }
         let result = run(&token);
-        self.editor_requests.lock().map_err(|_| STALE)?.remove(id);
+        let mut requests = self.editor_requests.lock().map_err(|_| STALE)?;
+        requests.remove(id);
+        if result.is_err() || token.cancelled() {
+            self.editor_cursors.cancel(id);
+        }
         if token.cancelled() {
             return Err(STALE.into());
         }
         result
     }
     fn cancel_editor(&self, id: &str) -> Result<()> {
-        if let Some(token) = self.editor_requests.lock().map_err(|_| STALE)?.get(id) {
+        let requests = self.editor_requests.lock().map_err(|_| STALE)?;
+        if let Some(token) = requests.get(id) {
             token.cancel();
         }
+        self.editor_cursors.cancel(id);
         Ok(())
     }
     fn editor_query(&self, seq: u64, input: Value, windows: &Windows) -> Result<Value> {
@@ -1061,7 +1069,7 @@ impl Scope {
                         cache.domain = Some((d, session));
                     }
                     let (domain, session) = cache.domain.as_mut().ok_or(STALE)?;
-                    let w = domain
+                    let mut w = domain
                         .bind_snapshot(
                             lang,
                             &self.key,
@@ -1073,6 +1081,7 @@ impl Scope {
                                 .map(|i| i as Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>),
                         )
                         .map_err(|e| format!("{e:?}"))?;
+                    w.continuations = self.editor_cursors.clone();
                     cache.workers.push((lang, w));
                 }
                 requested.push(lang);
@@ -1713,6 +1722,7 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
         epoch: Arc::new(AtomicU64::new(next_view())),
         inspection: Mutex::default(),
         editor_requests: Mutex::default(),
+        editor_cursors: Default::default(),
         request: AtomicU64::new(0),
         reads: Arc::default(),
         token: Mutex::new(None),

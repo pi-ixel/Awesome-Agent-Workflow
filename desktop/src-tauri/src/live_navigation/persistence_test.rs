@@ -401,6 +401,46 @@ fn navigation_native_restart() {
         assert_eq!(missing["complete"], false);
         assert_eq!(missing["items"], json!([]));
         assert!(missing["reason"].is_string());
+        // Drive real Java provider pagination. A dismissed popup can still own
+        // an idle continuation after the first editor request has returned.
+        let methods = (0..151)
+            .map(|i| format!("void run{i}(Long id);"))
+            .collect::<String>();
+        let many = format!("interface Api {{ void run(Long id); {methods} }}");
+        scope
+            .synchronize(json!({"revision":4,"alive":["api"],"changes":[
+                {"path":api,"docId":"api","bufferVersion":4,"text":many}
+            ]}))
+            .unwrap();
+        let completions = |id: &str, cursor: Option<&str>| {
+            let mut q = query(json!({"op":"completion","position":pos("n(id)")}));
+            q["request"]["requestId"] = json!(id);
+            q["request"]["cursor"] = json!(cursor);
+            run(q)
+        };
+        let dismissed = completions("dismissed", None).unwrap();
+        let kept = completions("kept", None).unwrap();
+        scope.cancel_editor("dismissed").unwrap();
+        assert!(completions("dismissed", Some(dismissed["nextCursor"].as_str().unwrap())).is_err());
+        let seq = scope.cancel();
+        let check = json!({"op":"editorConfirm","path":path,"epoch":kept["epoch"],"id":"kept"});
+        assert_eq!(scope.confirm(seq, &check).unwrap(), true);
+        let cursor = kept["nextCursor"].as_str().unwrap();
+        let tail = completions("kept", Some(cursor)).unwrap();
+        assert!(tail["nextCursor"].is_null());
+        assert_eq!(
+            kept["items"].as_array().unwrap().len() + tail["items"].as_array().unwrap().len(),
+            152
+        );
+        assert!(completions("kept", Some(cursor)).is_err());
+        let revoked = completions("revoked", None).unwrap();
+        let interrupted = scope.with_editor("active", |token| {
+            scope.fence_reads();
+            assert!(token.cancelled());
+            Ok(())
+        });
+        assert!(interrupted.is_err());
+        assert!(completions("revoked", Some(revoked["nextCursor"].as_str().unwrap())).is_err());
         drop(scope);
         shutdown();
         assert!(released());

@@ -4,15 +4,33 @@ type DisplayPath = fn(&std::path::Path) -> String;
 use hyper_lsp_core::{Cancellation, Document, Position, Range, Status, editor::*};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+};
 
 struct Resume {
     id: String,
     fingerprint: [u8; 32],
     skip: usize,
 }
-#[derive(Default)]
-pub(super) struct Continuations(VecDeque<Resume>);
+// A scope and its attached workers share only single-use receipts. Never
+// lock the analyzer cache to cancel an in-flight request or an idle cursor.
+#[derive(Clone, Default)]
+pub(crate) struct Continuations(Arc<Mutex<BTreeMap<String, Resume>>>);
+
+impl Continuations {
+    pub(crate) fn cancel(&self, request_id: &str) {
+        if let Ok(mut entries) = self.0.lock() {
+            entries.remove(request_id);
+        }
+    }
+    pub(crate) fn clear(&self) {
+        if let Ok(mut entries) = self.0.lock() {
+            entries.clear();
+        }
+    }
+}
 
 fn operation(kind: Kind) -> &'static str {
     match kind {
@@ -368,15 +386,19 @@ impl Workspace {
         );
         hash.update(req.text.as_bytes());
         let fingerprint: [u8; 32] = hash.finalize().into();
+        let previous = self
+            .continuations
+            .0
+            .lock()
+            .map_err(|_| Status::Stale)?
+            .remove(req.request_id);
         let skip = match req.cursor {
             None => 0,
             Some(cursor) => {
-                let entries = &mut self.continuations.0;
-                let index = entries
-                    .iter()
-                    .position(|p| p.id == cursor && p.fingerprint == fingerprint)
-                    .ok_or(Status::Stale)?;
-                entries.remove(index).ok_or(Status::Stale)?.skip
+                previous
+                    .filter(|p| p.id == cursor && p.fingerprint == fingerprint)
+                    .ok_or(Status::Stale)?
+                    .skip
             }
         };
         // Core deliberately binds tickets to one borrowed Editor. Resume by
@@ -416,15 +438,18 @@ impl Workspace {
                 return Err(Status::Error);
             }
             let id = super::nonce().to_string();
-            let entries = &mut self.continuations.0;
-            if entries.len() >= 64 {
-                entries.pop_front();
+            let mut entries = self.continuations.0.lock().map_err(|_| Status::Stale)?;
+            if cancel.cancelled() {
+                return Err(Status::Cancelled);
             }
-            entries.push_back(Resume {
-                id: id.clone(),
-                fingerprint,
-                skip: skip + 1,
-            });
+            entries.insert(
+                req.request_id.to_owned(),
+                Resume {
+                    id: id.clone(),
+                    fingerprint,
+                    skip: skip + 1,
+                },
+            );
             Some(id)
         } else {
             None

@@ -26,6 +26,7 @@ pub enum Language {
     Rust,
 }
 mod assistance;
+pub(crate) use assistance::Continuations;
 pub mod bounded;
 pub mod domain;
 pub mod grants;
@@ -35,7 +36,7 @@ pub mod outline;
 mod page_reads;
 pub struct Workspace {
     assistance: Option<Arc<dyn editor::EditorProvider + Send + Sync>>,
-    continuations: assistance::Continuations,
+    pub(crate) continuations: Continuations,
     shared: Option<shared::Runtime>,
     routes: Option<http::Source>,
     extension: Arc<dyn hosted::HostedProvider>,
