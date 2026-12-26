@@ -1,7 +1,7 @@
 import type { IndexStatus } from "../../../shared/codeOptions.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
 import { invoke, type NativeInvoke } from "../adapters/invoke.ts";
-import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 export type SymbolWindow = {
   offset?: number;
   total?: number;
@@ -259,8 +259,6 @@ export type Binding = {
   related?: readonly string[];
   project: string;
   root: string;
-  agent: string;
-  id: string;
 };
 export function navigationScope(call: NativeInvoke) {
   const listeners = new Set<() => void>();
@@ -277,9 +275,9 @@ export function navigationScope(call: NativeInvoke) {
       () => {},
     );
   let bound: { root: string; session: string } | undefined;
-  function select(binding?: Binding, retry = false) {
+  function select(binding?: Binding) {
     const key = binding ? JSON.stringify(binding) : "";
-    if (selected === key && (!retry || value)) return;
+    if (selected === key) return;
     selected = key;
     const ticket = ++version;
     publish();
@@ -291,29 +289,25 @@ export function navigationScope(call: NativeInvoke) {
           if (old) await release(old);
           return;
         }
-        // Native verifies both identities and revokes the previous ticket atomically.
-        // A failed bind must not leave the former grant active.
-        const pair = await call<{
+        // 原生端校验登记项目和真实目录并原子切换授权，绑定失败时也要释放旧授权。
+        const bind = (related = binding.related) => call<{
           root: string;
           session: string;
           related?: string[];
-        }>("code_navigation", { input: { op: "bind", ...binding, previous: old?.session } })
+        }>("code_navigation", { input: { op: "bind", ...binding, related } });
+        // 关联目录不可用时仍允许单独绑定主项目。
+        const pair = await bind()
+          .catch((error: unknown) => {
+            if (binding.related?.length && version === ticket) return bind([]);
+            throw error;
+          })
           .catch(async (error) => {
             if (old) await release(old);
             throw error;
           });
-        const historyKey =
-          binding.agent && binding.project && binding.id && binding.root
-            ? await navigationDigest(
-                JSON.stringify([
-                  binding.agent,
-                  binding.project,
-                  binding.id,
-                  binding.root,
-                  pair.root,
-                ]),
-              )
-            : undefined;
+        const historyKey = await navigationDigest(
+          JSON.stringify(["project-v1", pathKey(binding.project), pathKey(pair.root)]),
+        );
         if (version !== ticket) {
           await release(pair);
           return;

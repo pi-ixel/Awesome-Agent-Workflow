@@ -13,7 +13,7 @@ import {
 import type { DocumentsService } from "../../../../src/plugins/documents/service.ts";
 const root = "D:/demo";
 let nonce = 0;
-async function bind(id = "S", project = root, agent = "A", dir = root) {
+async function bind(project = root, dir = root) {
   const binding = navigationScope(<T>(_cmd: string, args?: unknown) => {
     const input = (args as { input: { op: string; path: string } }).input;
     return Promise.resolve((
@@ -22,7 +22,7 @@ async function bind(id = "S", project = root, agent = "A", dir = root) {
         : { root: dir, session: String(++nonce) }
     ) as T);
   });
-  binding.select({ id, agent, root: dir, project });
+  binding.select({ root: dir, project });
   await vi.waitFor(() =>
     expect(binding.getSnapshot()?.historyKey).toBeTruthy(),
   );
@@ -47,7 +47,7 @@ const make = async (name: string) => ({
   scroll: { top: 32, left: 2 },
   range: { start: { line: 0, character: 0 }, end: { line: 0, character: 7 } },
 });
-it("新授权恢复相同会话，跳过同版本内容变化与已删除位置，撤权后拒绝", async () => {
+it("新授权恢复相同项目，跳过同版本内容变化与已删除位置，撤权后拒绝", async () => {
   const original = await bind();
   const [a, b, c, d] = await Promise.all(["a", "b", "c", "d"].map(make));
   const trail = trailFor(original.grant);
@@ -87,7 +87,7 @@ it("新授权恢复相同会话，跳过同版本内容变化与已删除位置�
   expect(current.current?.path).toBe(d!.path);
   expect(await current.seek(-1, docs, next.grant, () => true)).toBeUndefined();
 });
-it("隔离会话、项目、工作树和 Agent，过滤源码式查询、越界位置和未验证草稿", async () => {
+it("隔离项目和工作树，过滤源码式查询、越界位置和未验证草稿", async () => {
   const { grant } = await bind();
   saveQueries(grant, [
     "a();",
@@ -104,10 +104,8 @@ it("隔离会话、项目、工作树和 Agent，过滤源码式查询、越界�
   );
   expect(restoreTrail(grant)?.entries).toHaveLength(1);
   for (const other of [
-    await bind("S2"),
-    await bind("S", "D:/p"),
-    await bind("S", root, "B"),
-    await bind("S", root, "A", "D:/other"),
+    await bind("D:/p"),
+    await bind(root, "D:/other"),
   ]) {
     expect(readQueries(other.grant)).toEqual([]);
     expect(restoreTrail(other.grant)).toBeUndefined();

@@ -1,5 +1,5 @@
 //! Built only by the local preflight manifest. Never starts Desktop's normal setup.
-use crate::{panel_files, session_layout::SessionIdentity};
+use crate::{panel_files, session_layout::project_key};
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 #[tauri::command]
@@ -114,21 +114,11 @@ public String listing(){return "";}
     for (name, text) in &snapshot {
         std::fs::write(root.join(name), text.as_bytes()).unwrap()
     }
-    for id in ["S1", "S2"] {
-        SessionIdentity::new("demo", &panel_files::display_path(&root), Some(id))
-            .unwrap()
-            .ensure(&data)
-            .unwrap();
-    }
     std::fs::write(
         other.join("Api.java"),
         format!("\n\n{}", snapshot["Api.java"]),
     )
     .unwrap();
-    SessionIdentity::new("demo", &panel_files::display_path(&other), Some("S1"))
-        .unwrap()
-        .ensure(&data)
-        .unwrap();
     for d in [&denied, &other] {
         std::fs::copy(
             peer.join("DemoController.java"),
@@ -136,21 +126,20 @@ public String listing(){return "";}
         )
         .unwrap();
     }
-    let owner =
-        SessionIdentity::new("demo", &panel_files::display_path(&root), Some("S1")).unwrap();
-    let linked = panel_files::display_path(&peer);
-    let key = format!(
-        "aaw-desktop/session-projects/v3/demo/{}/S1",
-        percent_encoding::utf8_percent_encode(&owner.project, percent_encoding::NON_ALPHANUMERIC)
-    );
     use crate::storage_preferences::write_record;
     use serde_json::json;
+    let linked = panel_files::display_path(&peer);
+    let project = panel_files::display_path(&root);
+    let workspace = json!({
+        "version": 1,
+        "recent": [{"path":project}, {"path":panel_files::display_path(&other)}],
+        "favorites": [], "removedProjects": [],
+        "projectFolders": {(project_key(&project)): {"relatedPaths":[linked]}}
+    });
     write_record(
-        &owner.directory(&data).join("composer.json"),
-        &json!({(key):json!({"paths":[linked]}).to_string()}),
-    )
-    .unwrap();
-    write_record(&data.join("configuration/preferences.json"),&json!({"aaw-desktop/workspace/v1":json!({"projectFolders":{(owner.project):{"relatedPaths":[linked]}}}).to_string()})).unwrap();
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    ).unwrap();
     let init = format!(
         "window.__linked={};window.__denied={};window.__other={};window.__probeRoot={}",
         serde_json::to_string(&linked).unwrap(),
