@@ -238,6 +238,82 @@ fn editor_v1_uses_the_h1_session_for_call_info_and_diagnostics() {
 }
 
 #[test]
+#[cfg(windows)]
+fn all_three_provider_caches_reopen_and_refresh_independently() {
+    let root = tempfile::tempdir().unwrap();
+    let private = tempfile::tempdir().unwrap();
+    let budget = Arc::new(Budget::new(100_000_000));
+    // A cache hit for one provider says nothing about the other two. Keep
+    // the authorized root, session identity and provider configuration fixed.
+    let mut changed = [false; 3];
+    for phase in [None, None, Some(0), Some(1), Some(2), None]
+        .into_iter()
+        .enumerate()
+    {
+        let (index, change) = phase;
+        let mut expected = if index == 0 { [1; 3] } else { [0; 3] };
+        if let Some(slot) = change {
+            changed[slot] = true;
+            expected[slot] = 1;
+        }
+        let mut domain = Domain::open(
+            root.path(),
+            "shared-cache-test",
+            budget.clone(),
+            Some(private.path()),
+        )
+        .unwrap();
+        let session = domain.session(SESSION).unwrap();
+        for (slot, (lang, path, initial, updated)) in [
+            (
+                Language::Java,
+                "Item.java",
+                "class Item {}",
+                "class Other {}",
+            ),
+            (
+                Language::Web,
+                "app.ts",
+                "export class Item {}",
+                "export class Other {}",
+            ),
+            (
+                Language::Rust,
+                "src/lib.rs",
+                "pub struct Item;",
+                "pub struct Other;",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = if changed[slot] { updated } else { initial };
+            let mut files: Files = [(path.to_owned(), text.into())].into();
+            if lang == Language::Rust {
+                files.insert("Cargo.toml".into(), CARGO.into());
+            }
+            domain.save(lang, &files).unwrap();
+            let workspace = domain
+                .bind(lang, SESSION, session.clone(), Some(CARGO))
+                .unwrap();
+            let outline = workspace
+                .outline(path, text, None, &|| 1, &Cancellation::default())
+                .unwrap()
+                .unwrap();
+            assert!(!outline.items.is_empty(), "{lang:?} phase={index}");
+        }
+        let stats = domain.stats().unwrap();
+        assert_eq!(domain.parses(), expected, "phase={index} stats={stats:?}");
+        if expected == [0; 3] {
+            assert!(stats.0 >= 3, "phase={index} stats={stats:?}");
+        }
+        drop(session);
+        drop(domain);
+        assert_eq!(budget.in_use(), 0);
+    }
+}
+
+#[test]
 fn three_live_requests_isolate_cancellation_and_share_revocation() {
     let budget = Arc::new(Budget::new(100_000_000));
     let (_dir, domain, mut workspaces) = shared_fixture(budget.clone());
