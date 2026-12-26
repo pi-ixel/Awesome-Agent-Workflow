@@ -159,12 +159,11 @@ export function createDocumentFileHost(
           ? requireRemote().preview(path)
           : panel.preview(path),
       ),
-    saveText: (root, path, expected, contents) =>
+    saveText: !isTauriEnv() ? undefined : (root, path, expected, contents) =>
       guardPanelRequest(isExiting, async () => {
         if (isRemoteProjectPath(path) || isRemoteProjectPath(root)) {
           throw new Error("远端服务尚未提供文本写入授权，已保留修改");
         }
-        if (!isTauriEnv()) throw new Error("保存源码需要桌面客户端");
         return invoke<void>("panel_save_text", {
           root,
           path,
