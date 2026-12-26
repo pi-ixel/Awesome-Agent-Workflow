@@ -1,0 +1,258 @@
+{
+  "format": "desktop-editor-scenarios.v1",
+  "scope": "合成行为样例。用于开发契约测试，非线上报文或实测结果。",
+  "positionUnit": "utf16-zero-based-half-open",
+  "cases": [
+    {
+      "id": "F01",
+      "gate": "V08",
+      "name": "中文、代理对与 CRLF",
+      "source": "// 文件\r\n  输出(\"😀\"); service.selectUsr();\r\n",
+      "edits": [
+        {
+          "range": [1, 20, 1, 29],
+          "expected": "selectUsr",
+          "insert": "selectUser"
+        }
+      ],
+      "result": "// 文件\r\n  输出(\"😀\"); service.selectUser();\r\n",
+      "transactions": 1
+    },
+    {
+      "id": "F02",
+      "gate": "V10",
+      "name": "导入与补全同一次撤销",
+      "source": "package demo;\nclass A { Arr names; }\n",
+      "edits": [
+        {
+          "range": [1, 0, 1, 0],
+          "expected": "",
+          "insert": "import java.util.ArrayList;\n"
+        },
+        {
+          "range": [1, 10, 1, 13],
+          "expected": "Arr",
+          "insert": "ArrayList<String>"
+        }
+      ],
+      "result": "package demo;\nimport java.util.ArrayList;\nclass A { ArrayList<String> names; }\n",
+      "transactions": 1
+    },
+    {
+      "id": "F03",
+      "gate": "V02",
+      "name": "保存期间继续输入",
+      "initial": {
+        "base": "a",
+        "version": 7,
+        "buffer": "b"
+      },
+      "events": ["save(7,b)", "edit(8,c)", "commit(7,b)"],
+      "expect": {
+        "disk": "b",
+        "base": "b",
+        "buffer": "c",
+        "version": 8,
+        "dirty": true,
+        "overlay": 8
+      }
+    },
+    {
+      "id": "F04",
+      "gate": "V03",
+      "name": "改名后到达旧回执",
+      "initial": {
+        "doc": "A",
+        "uri": "old.java",
+        "pathEpoch": 2
+      },
+      "events": ["commitMove(new.java,3)", "oldAck(2)", "oldTimer(2)"],
+      "expect": {
+        "uri": "new.java",
+        "pathEpoch": 3,
+        "oldPathCreated": false,
+        "oldSuggestionAccepted": false
+      }
+    },
+    {
+      "id": "F05",
+      "gate": "V08",
+      "name": "过期候选拒绝应用",
+      "request": {
+        "doc": "A",
+        "version": 7,
+        "revision": 30
+      },
+      "present": {
+        "doc": "A",
+        "version": 8,
+        "revision": 31
+      },
+      "expect": {
+        "status": "Stale",
+        "appliedEdits": 0
+      }
+    },
+    {
+      "id": "F06",
+      "gate": "V09",
+      "name": "检查未覆盖全项目",
+      "expectedFiles": 10001,
+      "checkedFiles": 10000,
+      "pending": 1,
+      "failed": 0,
+      "found": 0,
+      "expect": {
+        "status": "Partial",
+        "complete": false,
+        "showClean": false,
+        "reasonRequired": true
+      }
+    },
+    {
+      "id": "F07",
+      "gate": "V09",
+      "name": "完整检查确为零问题",
+      "expectedFiles": 10001,
+      "checkedFiles": 10001,
+      "pending": 0,
+      "failed": 0,
+      "found": 0,
+      "expect": {
+        "status": "Ok",
+        "complete": true,
+        "showClean": true
+      }
+    },
+    {
+      "id": "F08",
+      "gate": "V06",
+      "name": "SSH 回执丢失、目标内容已落盘",
+      "base": "A",
+      "target": "B",
+      "observed": "B",
+      "expect": {
+        "outcome": "confirmed",
+        "additionalWrites": 0
+      }
+    },
+    {
+      "id": "F09",
+      "gate": "V06",
+      "name": "SSH 回执丢失、第三方又修改",
+      "base": "A",
+      "target": "B",
+      "observed": "C",
+      "expect": {
+        "outcome": "reconcile",
+        "additionalWrites": 0
+      }
+    },
+    {
+      "id": "F10",
+      "gate": "V13",
+      "name": "行内替换保留空白",
+      "source": "fn test() {\n    old();\n}\n",
+      "edits": [
+        {
+          "range": [1, 0, 2, 0],
+          "expected": "    old();\n",
+          "insert": "    new();\n"
+        }
+      ],
+      "result": "fn test() {\n    new();\n}\n",
+      "transactions": 1
+    },
+    {
+      "id": "F11",
+      "gate": "V14",
+      "name": "队列历史使用已提交选区",
+      "sent": {
+        "thread": "s1",
+        "path": "a.ts",
+        "selection": "one()"
+      },
+      "later": {
+        "thread": "s2",
+        "path": "b.ts",
+        "selection": "two()"
+      },
+      "expect": {
+        "replay": "one()",
+        "history": "one()",
+        "folded": true,
+        "afterDelete": null
+      }
+    },
+    {
+      "id": "F12",
+      "gate": "V14",
+      "name": "自动排除受限文件",
+      "input": {
+        "path": ".env",
+        "selection": "DEMO=sample",
+        "ignored": true
+      },
+      "expect": {
+        "autoAttach": false,
+        "copySelectionToHistory": false
+      }
+    },
+    {
+      "id": "F13",
+      "gate": "V13",
+      "name": "未证明只读或取消隔离",
+      "capability": {
+        "writeDenied": true,
+        "commandsDenied": false,
+        "cancelIsolated": false
+      },
+      "expect": {
+        "requestSent": false,
+        "automaticProviderSwitch": false
+      }
+    },
+    {
+      "id": "F14",
+      "gate": "V08",
+      "name": "不同工作树的同名文件不得混用",
+      "request": {
+        "workspace": "w1",
+        "doc": "a.rs",
+        "version": 4,
+        "revision": 3
+      },
+      "present": {
+        "workspace": "w2",
+        "doc": "a.rs",
+        "version": 4,
+        "revision": 3
+      },
+      "expect": {
+        "status": "Stale",
+        "appliedEdits": 0
+      }
+    },
+    {
+      "id": "F15",
+      "gate": "V10",
+      "name": "重叠补丁拒绝整体提交",
+      "source": "abc",
+      "edits": [
+        {
+          "range": [0, 0, 0, 2],
+          "expected": "ab",
+          "insert": "x"
+        },
+        {
+          "range": [0, 1, 0, 3],
+          "expected": "bc",
+          "insert": "y"
+        }
+      ],
+      "result": "abc",
+      "transactions": 0,
+      "rejection": "overlap"
+    }
+  ]
+}

@@ -77,6 +77,7 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
 | 插件架构与依赖         | `docs/architecture/cordis-plugin-architecture.md`、`cordis-plugin-dependencies.md`                        |
 | ACP 与方言             | `docs/architecture/acp-architecture.md`                                                                   |
+| 代码编辑与智能辅助     | [产品定稿、技术设计与五仓实施计划](docs/code-editor/README.md)                                           |
 | Agent 运行方式设计     | [十领域重构方案与验收记录](docs/architecture/agent-runtime-design.md)                                     |
 | CodeAgent SDK 需求     | [会话、用量与工具恢复规格](docs/需求单/002-CodeAgent-SDK-740.md)                                          |
 | CodeAgent ACP 信息流   | [工作组与工具明细规格](docs/需求单/003-CodeAgent-ACP-781.md)                                              |
