@@ -1,3 +1,6 @@
+import type { EditorIntelligence } from "../editor/intelligence.ts";
+import type { Shortcuts } from "../../workbench/service.ts";
+import { editorAssistance, type DiagnosticReport } from "./editorAssistance.ts";
 import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { type Extension, type Range } from "@codemirror/state";
@@ -118,6 +121,9 @@ export function SourceEditor({
   onReady,
   onTools,
   extensions,
+  intelligence,
+  shortcuts,
+  onDiagnostics,
   gutterLane,
   markerWidth,
   peekLine,
@@ -131,6 +137,9 @@ export function SourceEditor({
   onReady: (view: EditorView | null) => void;
   onTools: (api: MarkdownEditorApi | null) => void;
   extensions?: Extension;
+  intelligence?: EditorIntelligence;
+  shortcuts?: Shortcuts;
+  onDiagnostics?: (report: DiagnosticReport | undefined) => void;
   gutterLane?: (index: number) => ReactNode;
   markerWidth: number | string;
   peekLine?: number;
@@ -189,6 +198,20 @@ export function SourceEditor({
     () => syntax(path.split(".").at(-1)?.toLowerCase() ?? "text"),
     [path],
   );
+  const assistance = useMemo(
+    () =>
+      intelligence
+        ? editorAssistance({
+            editor,
+            path,
+            ownerProject,
+            provider: intelligence,
+            shortcuts,
+            onDiagnostics,
+          })
+        : [],
+    [editor, path, ownerProject, intelligence, shortcuts, onDiagnostics],
+  );
   const anchor = useMemo(() => document.createElement("div"), []);
   const extra = useMemo(
     () => [
@@ -230,6 +253,7 @@ export function SourceEditor({
       markerLayout,
       ...(markerWidth ? [lane] : []),
       highlighting,
+      assistance,
       extensions ?? [],
       peekLine
         ? EditorView.decorations.compute(["doc"], (state) => {
@@ -245,7 +269,7 @@ export function SourceEditor({
           })
         : [],
     ],
-    [markerWidth, markerSize, markerLayout, lane, highlighting, extensions, peekLine, anchor],
+    [markerWidth, markerSize, markerLayout, lane, highlighting, assistance, extensions, peekLine, anchor],
   );
   return (
     <>

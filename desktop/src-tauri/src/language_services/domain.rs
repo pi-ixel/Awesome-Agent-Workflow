@@ -202,6 +202,7 @@ impl Domain {
         }
         let mut routes = None;
         let extension: Arc<dyn hosted::HostedProvider>;
+        let assistance: Arc<dyn editor::EditorProvider + Send + Sync>;
         let (provider, handle): (Arc<dyn LanguageProvider>, Handle) = match lang {
             Language::Java => {
                 let java = self.java.as_ref().ok_or(Error::Unavailable)?;
@@ -210,6 +211,7 @@ impl Domain {
                     None => java.provider(s),
                 });
                 extension = p.clone();
+                assistance = p.clone();
                 routes = Some(http::Source::Java(p.clone()));
                 let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
                 (p, h)
@@ -223,6 +225,7 @@ impl Domain {
                     None => self.web.as_ref().ok_or(Error::Unavailable)?.provider(s)?,
                 });
                 extension = p.clone();
+                assistance = p.clone();
                 routes = Some(http::Source::Web(p.clone()));
                 let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
                 (p, h)
@@ -235,6 +238,7 @@ impl Domain {
                 };
                 let p = Arc::new(p);
                 extension = p.clone();
+                assistance = p.clone();
                 (p, h)
             }
         };
@@ -245,6 +249,8 @@ impl Domain {
             return Err(Error::Unavailable);
         }
         Ok(Workspace {
+            assistance: Some(assistance),
+            continuations: Default::default(),
             routes,
             extension,
             language: lang,

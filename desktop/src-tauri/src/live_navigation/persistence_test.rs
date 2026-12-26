@@ -2,6 +2,40 @@
 // and the shutdown hook. Native consent is supplied explicitly in this test.
 use super::*;
 
+// 已登记的查询在等待缓存锁时，模拟 FilePreview 重绑发出的普通导航取消。
+fn while_rebinding(scope: &Scope, input: Value, cancel_editor: bool) -> Result<Value> {
+    std::thread::scope(|threads| {
+        let cache = scope.cache.lock().unwrap();
+        let seq = scope.request.load(Ordering::Acquire);
+        let work = threads.spawn(move || {
+            if input["op"] == "editorConfirm" {
+                scope.confirm(seq, &input)
+            } else {
+                scope.editor_query(seq, input, &Windows::default())
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let token = loop {
+            if let Some(token) = scope.editor_requests.lock().unwrap().get("query").cloned() {
+                break token;
+            }
+            assert!(!work.is_finished() && Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        scope.cancel();
+        assert_ne!(scope.request.load(Ordering::Acquire), seq);
+        assert!(!token.cancelled());
+        if cancel_editor {
+            scope.cancel_editor("query").unwrap();
+            assert!(token.cancelled());
+        }
+        drop(cache);
+        let result = work.join().unwrap();
+        assert!(scope.editor_requests.lock().unwrap().is_empty());
+        result
+    })
+}
+
 #[test]
 fn navigation_native_restart() {
     let Some(id) = std::env::var_os("AAW_NAV_TEST_NONCE") else {
@@ -17,6 +51,7 @@ fn navigation_native_restart() {
             "after",
             "markers",
             "type_definition",
+            "editor_partial",
             "symbol_pages",
             "thresholds",
             "oversize",
@@ -99,7 +134,10 @@ fn navigation_native_restart() {
         )
         .unwrap();
     }
-    if phase == "type_definition" {
+    if phase == "editor_partial" {
+        std::fs::write(root.join("Unreadable.java"), [0xff, 0xfe, 0xff]).unwrap();
+    }
+    if phase == "type_definition" || phase == "editor_partial" {
         std::fs::write(
             root.join("Api.java"),
             "interface Api { void run(Long id); }",
@@ -177,12 +215,160 @@ fn navigation_native_restart() {
         assert!(released());
         return;
     }
-    if phase == "type_definition" {
+    if phase == "type_definition" || phase == "editor_partial" {
         let folder = Path::new(binding["root"].as_str().unwrap());
         let api = display_path(&folder.join("Api.java"));
         let path = display_path(&folder.join("Caller.java"));
         let source = std::fs::read_to_string(&path).unwrap();
         let pos = |s: &str| hyper_lsp_core::position(&source, source.find(s).unwrap()).unwrap();
+        let run = |q| {
+            scope.editor_query(
+                scope.request.load(Ordering::Acquire),
+                q,
+                &Windows::default(),
+            )
+        };
+        let old_seq = scope.request.load(Ordering::Acquire);
+        scope.cancel();
+        let caps = scope
+            .editor_query(
+                old_seq,
+                json!({"op":"editorCapabilities","path":path}),
+                &Windows::default(),
+            )
+            .unwrap();
+        assert_eq!(caps["protocol"], "editor.v1");
+        assert!(
+            caps["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|op| op == "codeActions")
+        );
+        let query = |action: Value| {
+            json!({"op":"editor","path":path,"request":{
+                "path":path,"requestId":"query","docId":"caller","bufferVersion":1,"text":source,"action":action
+            }})
+        };
+        let signature =
+            || run(query(json!({"op":"signatureHelp","position":pos("id);")}))).unwrap();
+        let diagnostics = || run(query(json!({"op":"diagnostics","scope":"file"}))).unwrap();
+        if phase == "editor_partial" {
+            let answer = signature();
+            assert_eq!(answer["items"][0]["signatures"][0], "run(Long)", "{answer}");
+            for page in [answer, diagnostics()] {
+                assert_eq!(page["complete"], false, "{page}");
+                assert!(
+                    page["reason"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("工作区文件未能全部读取")),
+                    "{page}"
+                );
+            }
+            drop(scope);
+            shutdown();
+            assert!(released());
+            std::fs::write(root.join("Unreadable.java"), "class Readable {}").unwrap();
+            return;
+        }
+        let ask = || query(json!({"op":"signatureHelp","position":pos("id);")}));
+        let mut mismatched = ask();
+        mismatched["request"]["path"] = json!(api);
+        assert!(run(mismatched).is_err());
+        let mut outside = ask();
+        let outside_file = data.join("Caller.java");
+        std::fs::write(&outside_file, &source).unwrap();
+        let unauthorized = display_path(&outside_file);
+        outside["path"] = json!(unauthorized);
+        outside["request"]["path"] = json!(unauthorized);
+        assert!(run(outside).is_err());
+        let first = while_rebinding(&scope, ask(), false).unwrap();
+        assert_eq!(first["items"][0]["signatures"][0], "run(Long)", "{first}");
+        let confirm = json!({"op":"editorConfirm","path":path,"epoch":first["epoch"],"id":"query"});
+        assert_eq!(
+            while_rebinding(&scope, confirm.clone(), false).unwrap(),
+            true
+        );
+        assert!(while_rebinding(&scope, confirm.clone(), true).is_err());
+        assert!(while_rebinding(&scope, ask(), true).is_err());
+        assert!(
+            scope
+                .confirm(
+                    old_seq,
+                    &json!({"op":"confirm","path":path,"epoch":first["epoch"]})
+                )
+                .is_err()
+        );
+        assert!(
+            scope
+                .confirm(
+                    old_seq,
+                    &json!({"op":"editorConfirm","path":path,"epoch":first["epoch"]})
+                )
+                .is_err()
+        );
+        assert!(scope.confirm(old_seq, &json!({"op":"editorConfirm","path":project,"epoch":first["epoch"],"id":"query"})).is_err());
+        assert_eq!(diagnostics()["items"], json!([]));
+        scope.synchronize(json!({"revision":1,"alive":["api"],"changes":[{"path":api,"docId":"api","bufferVersion":2,
+            "text":"interface Api { void run(String id); }"}]})).unwrap();
+        let draft_diagnostics = |doc_id: &str, version: u64| {
+            run(json!({
+                "op":"editor","path":api,"request":{
+                    "requestId":"draft-check","docId":doc_id,"bufferVersion":version,
+                    "path":api,"text":"interface Api { void run(String id); }",
+                    "action":{"op":"diagnostics","scope":"file"}
+                }
+            }))
+        };
+        assert!(draft_diagnostics("api", 1).is_err());
+        assert!(draft_diagnostics("caller", 2).is_err());
+        assert_eq!(draft_diagnostics("api", 2).unwrap()["bufferVersion"], 2);
+        let second = signature();
+        assert_ne!(first["epoch"], second["epoch"]);
+        assert!(scope.confirm(old_seq, &confirm).is_err());
+        assert_eq!(
+            second["items"][0]["signatures"][0], "run(String)",
+            "{second}"
+        );
+        let completion = run(query(json!({"op":"completion","position":pos("n(id)")}))).unwrap();
+        assert_eq!(
+            completion["items"][0]["label"], "run(String)",
+            "{completion}"
+        );
+        let errors = diagnostics();
+        let error = &errors["items"][0];
+        assert_eq!(error["rule"], "java.argument.type", "{errors}");
+        let fix=run(query(json!({"op":"codeActions","diagnosticId":error["id"],"range":error["location"]["range"]}))).unwrap();
+        assert_eq!(
+            fix["items"][0]["edits"][0]["insert"], "java.lang.String.valueOf(id)",
+            "{fix}"
+        );
+        assert_eq!(fix["items"][0]["edits"][0]["expected"], "id");
+        let mut invalid = query(json!({"op":"diagnostics","scope":"file"}));
+        invalid["request"]["text"] = json!("old text");
+        assert!(run(invalid).is_err());
+        scope
+            .synchronize(json!({"revision":2,"alive":[],"changes":[]}))
+            .unwrap();
+        assert_eq!(diagnostics()["items"], json!([]));
+        let epoch = scope.epoch.load(Ordering::Acquire);
+        let changed = source.replace("Caller", "Callee");
+        std::fs::write(&path, &changed).unwrap();
+        // 模拟另一次符号搜索在 watcher 到达前读到了新正文。
+        use sha2::{Digest, Sha256};
+        scope.cache.lock().unwrap().proofs.insert(
+            "Caller.java".into(),
+            Sha256::digest(changed.as_bytes()).into(),
+        );
+        assert!(
+            scope
+                .confirm(
+                    old_seq,
+                    &json!({"op":"editorConfirm","path":path,"epoch":epoch,"id":"query"})
+                )
+                .is_err()
+        );
+        std::fs::write(&path, &source).unwrap();
         let types = || {
             scope
                 .query(
@@ -215,6 +401,46 @@ fn navigation_native_restart() {
         assert_eq!(missing["complete"], false);
         assert_eq!(missing["items"], json!([]));
         assert!(missing["reason"].is_string());
+        // Drive real Java provider pagination. A dismissed popup can still own
+        // an idle continuation after the first editor request has returned.
+        let methods = (0..151)
+            .map(|i| format!("void run{i}(Long id);"))
+            .collect::<String>();
+        let many = format!("interface Api {{ void run(Long id); {methods} }}");
+        scope
+            .synchronize(json!({"revision":4,"alive":["api"],"changes":[
+                {"path":api,"docId":"api","bufferVersion":4,"text":many}
+            ]}))
+            .unwrap();
+        let completions = |id: &str, cursor: Option<&str>| {
+            let mut q = query(json!({"op":"completion","position":pos("n(id)")}));
+            q["request"]["requestId"] = json!(id);
+            q["request"]["cursor"] = json!(cursor);
+            run(q)
+        };
+        let dismissed = completions("dismissed", None).unwrap();
+        let kept = completions("kept", None).unwrap();
+        scope.cancel_editor("dismissed").unwrap();
+        assert!(completions("dismissed", Some(dismissed["nextCursor"].as_str().unwrap())).is_err());
+        let seq = scope.cancel();
+        let check = json!({"op":"editorConfirm","path":path,"epoch":kept["epoch"],"id":"kept"});
+        assert_eq!(scope.confirm(seq, &check).unwrap(), true);
+        let cursor = kept["nextCursor"].as_str().unwrap();
+        let tail = completions("kept", Some(cursor)).unwrap();
+        assert!(tail["nextCursor"].is_null());
+        assert_eq!(
+            kept["items"].as_array().unwrap().len() + tail["items"].as_array().unwrap().len(),
+            152
+        );
+        assert!(completions("kept", Some(cursor)).is_err());
+        let revoked = completions("revoked", None).unwrap();
+        let interrupted = scope.with_editor("active", |token| {
+            scope.fence_reads();
+            assert!(token.cancelled());
+            Ok(())
+        });
+        assert!(interrupted.is_err());
+        assert!(completions("revoked", Some(revoked["nextCursor"].as_str().unwrap())).is_err());
         drop(scope);
         shutdown();
         assert!(released());
@@ -426,10 +652,17 @@ fn navigation_native_restart() {
         )
         .unwrap();
         assert!(files.read_source(Language::Java, "Item.java").is_ok());
+        let editor = Cancellation::default();
+        scope
+            .editor_requests
+            .lock()
+            .unwrap()
+            .insert("active".into(), editor.clone());
         let workspace =
             json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});
         workspace_will_change(&data, None, Some(&workspace.to_string()));
         assert!(cache.domain.is_some());
+        assert!(editor.cancelled());
         assert!(!files.valid());
         assert!(files.read_source(Language::Java, "Item.java").is_err());
         drop(_reading);

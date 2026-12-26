@@ -1,6 +1,7 @@
-// Desktop H1 entry points, sharing one authorization,
+// Desktop's actual H1 and editor.v1 entry points, sharing one authorization,
 // one Core runtime and one session. All languages deliberately use the same names.
 use super::*;
+use serde_json::{Value, json};
 
 const CARGO: &str = "[package]\nname='example'\nversion='0.1.0'";
 const SESSION: &str = "workspace-editor";
@@ -157,6 +158,87 @@ fn h1_routes_same_names_to_their_own_language_and_document() {
     }
 }
 
+fn assist(w: &mut Workspace, case: &Case, action: Value) -> Value {
+    let payload = json!({
+        "requestId":"request","docId":case.caller,"bufferVersion":3,
+        "path":w.root.join(case.caller).to_string_lossy(),
+        "text":case.source.replace("\r\n","\n"),"action":action,
+    });
+    let page = w
+        .assist(
+            case.caller,
+            &payload,
+            &|| 9,
+            &Cancellation::default(),
+            |p| p.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+    for key in ["docId", "bufferVersion", "requestId"] {
+        assert_eq!(page[key], payload[key]);
+    }
+    assert!(
+        page["complete"] == true || page["reason"].is_string() || page["nextCursor"].is_string()
+    );
+    page
+}
+
+#[test]
+fn editor_v1_uses_the_h1_session_for_call_info_and_diagnostics() {
+    let (_dir, _domain, mut workspaces) = fixture();
+    for (case, w) in CASES.iter().zip(&mut workspaces) {
+        let caps = w.capabilities().unwrap();
+        assert_eq!(caps["protocol"], "editor.v1");
+        for op in [
+            "completion",
+            "hover",
+            "signatureHelp",
+            "diagnostics",
+            "codeActions",
+            "format",
+        ] {
+            assert!(
+                caps["operations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == op),
+                "{caps}"
+            );
+        }
+        let call = at(case.source, "run(");
+        let hover = assist(w, case, json!({"op":"hover","position":call}));
+        let entry = &hover["items"][0];
+        assert_eq!(entry["op"], "hover", "{:?}: {hover}", case.language);
+        assert_eq!(
+            entry["source"]["path"],
+            w.root.join(case.target).to_string_lossy().into_owned()
+        );
+        assert_eq!(
+            entry["source"]["range"]["start"],
+            json!(at(case.declaration, "run("))
+        );
+        let argument = Position {
+            character: call.character + 4,
+            ..call
+        };
+        let help = assist(w, case, json!({"op":"signatureHelp","position":argument}));
+        let signature = &help["items"][0];
+        assert_eq!(
+            signature["activeParameter"], 0,
+            "{:?}: {help}",
+            case.language
+        );
+        assert_eq!(signature["signatures"][0], entry["signature"]);
+        let diagnostics = assist(w, case, json!({"op":"diagnostics","scope":"file"}));
+        assert_eq!(
+            diagnostics["items"],
+            json!([]),
+            "{:?}: {diagnostics}",
+            case.language
+        );
+    }
+}
+
 #[test]
 fn cancelled_or_superseded_h1_answers_cannot_be_published() {
     let (_dir, domain, mut workspaces) = fixture();
@@ -177,7 +259,88 @@ fn cancelled_or_superseded_h1_answers_cannot_be_published() {
             )
             .unwrap();
         assert!(matches!(w.candidates(late), Err(Error::Stale)));
+        let hover = assist(w, case, json!({"op":"hover","position":call}));
+        assert_eq!(
+            hover["items"][0]["source"]["range"]["start"]["line"], 1,
+            "{:?}: {hover}",
+            case.language
+        );
         let pending = w.begin(case.caller, call, case.source).unwrap();
         assert_eq!(rows(w, pending)[0].1.range.start.line, 1);
+    }
+}
+
+#[test]
+fn member_or_local_completion_and_fix_ranges_follow_the_overlay() {
+    let (_dir, domain, mut workspaces) = fixture();
+    for (case, w) in CASES.iter().zip(&mut workspaces) {
+        // Web's script completion covers local declarations, not arbitrary imports.
+        let mut view = *case;
+        if view.language == Language::Web {
+            view.source = "function run(name: string): void {}\r\n/*🧭*/ run('x');";
+            domain
+                .edit(view.language, SESSION, view.caller, 2, view.source.into())
+                .unwrap();
+        }
+        let start =
+            hyper_lsp_core::position(view.source, view.source.rfind("run(").unwrap()).unwrap();
+        let pos = Position {
+            character: start.character + 2,
+            ..start
+        };
+        let completion = assist(w, &view, json!({"op":"completion","position":pos}));
+        let replace = &completion["items"][0]["replace"];
+        assert_eq!(
+            replace["expected"], "run",
+            "{:?}: {completion}",
+            view.language
+        );
+        assert_eq!(replace["insert"], "run");
+        assert_eq!(replace["range"]["start"], json!(start));
+        let (path, text, expected, insert) = match view.language {
+            Language::Java => (
+                view.target,
+                "interface Api { void run(String id); }",
+                "id",
+                "java.lang.String.valueOf(id)",
+            ),
+            Language::Web => (view.caller, "const x = ';;';;\r\n", ";", ""),
+            Language::Rust => (
+                view.caller,
+                "fn f(){\r\n    let x = 3\r\n    let y = x;\r\n}",
+                "",
+                ";",
+            ),
+        };
+        domain
+            .edit(view.language, SESSION, path, 3, text.into())
+            .unwrap();
+        if path == view.caller {
+            view.source = text;
+        }
+        let page = assist(w, &view, json!({"op":"diagnostics","scope":"file"}));
+        let problem = &page["items"][0];
+        assert!(problem["id"].is_string(), "{:?}: {page}", view.language);
+        let fixes = assist(
+            w,
+            &view,
+            json!({"op":"codeActions","diagnosticId":problem["id"],"range":problem["location"]["range"]}),
+        );
+        let fix = &fixes["items"][0];
+        assert_eq!(
+            fix["id"], problem["fixIds"][0],
+            "{:?}: {fixes}",
+            view.language
+        );
+        let edit = &fix["edits"][0];
+        assert_eq!(edit["expected"], expected);
+        assert_eq!(edit["insert"], insert);
+        let range: Range = serde_json::from_value(edit["range"].clone()).unwrap();
+        let normalized = view.source.replace("\r\n", "\n");
+        let offset = |pos| hyper_lsp_core::byte_offset(&normalized, pos).unwrap();
+        assert_eq!(
+            &normalized[offset(range.start)..offset(range.end)],
+            expected
+        );
     }
 }

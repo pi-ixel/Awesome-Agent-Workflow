@@ -33,6 +33,17 @@ struct Batch {
 }
 
 impl Scope {
+    pub(super) fn draft_matches(&self, root: &Path, name: &str, request: &Value) -> Result<bool> {
+        let drafts = self.drafts.lock().map_err(|_| STALE)?;
+        let doc_id = string(request, "docId")?;
+        let version = request["bufferVersion"].as_u64().ok_or(STALE)?;
+        Ok(drafts.entries.get(doc_id).is_some_and(|d| {
+            d.root == root
+                && d.name == name
+                && d.version == version
+                && Some(d.text.as_ref()) == request["text"].as_str()
+        }))
+    }
     pub(super) fn synchronize(&self, input: Value) -> Result<Value> {
         self.verify()?;
         let batch: Batch = serde_json::from_value(input).map_err(|_| STALE)?;

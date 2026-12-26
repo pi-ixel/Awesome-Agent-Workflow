@@ -73,7 +73,8 @@ fn apply(app: tauri::AppHandle, data: PathBuf, local: PathBuf, input: Value) -> 
     let mut parses = None;
     if let Some(s) = scope {
         if reset {
-            s.cancel();
+            // Revoke independent editor reads before waiting on the analyzer lock.
+            s.fence_reads();
             let mut c = s.cache.lock().map_err(|_| STALE)?;
             if op == "clear" || op == "disable" || op == "enable" && !allowed {
                 if let Some((d, _)) = &c.domain {
