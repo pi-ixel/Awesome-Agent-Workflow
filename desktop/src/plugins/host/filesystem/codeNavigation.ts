@@ -70,6 +70,9 @@ export function navigationForGrant(
   if (!root || !session || isRemoteProjectPath(root))
     throw Error("需要已授权的本地工作区");
   let generation = 0;
+  // FilePreview rebinds navigation listeners on each document change. Their
+  // cleanup cancels jumps, but cannot invalidate a newer editor request.
+  let workspaceGeneration = 0;
   // Automatic gutter discovery uses the same native request slot as jumps.
   // Never let it supersede a pending user action or an outline inspection.
   let pending = 0;
@@ -117,6 +120,13 @@ export function navigationForGrant(
       return next;
     };
   return {
+    editorCall: <T>(input: Record<string, unknown>) => {
+      if (!current()) return Promise.reject<T>(Error("项目授权已变化"));
+      if (!["editor", "editorCapabilities", "editorCancel", "editorConfirm"].includes(String(input.op)))
+        return Promise.reject<T>(Error("不支持的编辑请求"));
+      return call<T>("code_navigation", { input: { ...input, root, session } });
+    },
+    editorGeneration: () => workspaceGeneration,
     canDiscoverRoutes: () => pending === 0,
     id: session,
     rebuild:()=>call<{complete:boolean;indexed:number;limited?:boolean;analyzed?:number;planned?:number;persistent?:boolean}>("code_navigation",{input:{op:"rebuild",root,session}}),
@@ -127,6 +137,7 @@ export function navigationForGrant(
     cancel,
     invalidate: () => {
       generation++;
+      workspaceGeneration++;
       void call("code_navigation", {
         input: { op: "invalidate", root, session },
       }).catch(() => {});

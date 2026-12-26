@@ -75,6 +75,9 @@
   "plugins/documents/editor/chatContext.ts": [
     "专用渲染依赖 · @codemirror/view"
   ],
+  "plugins/documents/editor/editorQuery.ts": [
+    "专用渲染依赖 · @codemirror/state"
+  ],
   "plugins/documents/editor/indentation.ts": [
     "专用渲染依赖 · @codemirror/state"
   ],
@@ -105,6 +108,13 @@
     "WindowPreview · <input>",
     "WindowPreview · <textarea>",
     "专用渲染依赖 · highlight.js/lib/common"
+  ],
+  "plugins/documents/ui/assistancePopups.ts": [
+    "专用渲染依赖 · @codemirror/view"
+  ],
+  "plugins/documents/ui/editorAssistance.ts": [
+    "专用渲染依赖 · @codemirror/state",
+    "专用渲染依赖 · @codemirror/view"
   ],
   "plugins/documents/ui/file-tree/FileTreeRow.tsx": ["FileTreeRow · <canvas>"],
   "plugins/documents/ui/javaDefinition.ts": [
