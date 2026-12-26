@@ -18,6 +18,7 @@ import {
   documentFileHost,
 } from "../../helpers/documents.ts";
 import { createMarkdownEditor } from "../../../src/plugins/documents/editor/editor.ts";
+import { SourceEditor } from "../../../src/plugins/documents/ui/SourceEditor.tsx";
 import { FilePreview } from "../../../src/plugins/documents/ui/FilePreview.tsx";
 
 vi.mock("../../../src/shared/ui/markdown/MermaidBlock.tsx", () => ({
@@ -265,4 +266,43 @@ it("普通源码在旧宿主无写权限时保留草稿且不降级走 Markdown 
   });
   expect(editor.snapshot(path)?.error).toContain("未授权");
   editor.dispose();
+});
+
+it("追溯列展开和收起后重新测量换行，保留视图且相同宽度不反复测量", async () => {
+  const editor = createMarkdownEditor(documentFileHost);
+  editor.receive(path, "long line ".repeat(32) + "\nsecond");
+  const onReady = vi.fn();
+  const onTools = vi.fn();
+  const show = (markerWidth: number | string) => (
+    <SourceEditor
+      editor={editor}
+      path={path}
+      wrap
+      onReady={onReady}
+      onTools={onTools}
+      markerWidth={markerWidth}
+      gutterLane={(i) => <span>{i === 0 ? "Ming" : "Lee"}</span>}
+    />
+  );
+  const ui = render(show(22));
+  try {
+    const marker = await screen.findByText("Ming");
+    const column = marker.closest<HTMLElement>(".aaw-source-markers")!;
+    expect(getComputedStyle(column).width).toBe("22px");
+    const view = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+    const request = vi.spyOn(view, "requestMeasure");
+    ui.rerender(show("calc(min(10rem, 30cqw) + 22px)"));
+    expect(getComputedStyle(column).width).toContain("30cqw");
+    expect(request).toHaveBeenCalled();
+    request.mockClear();
+    ui.rerender(show("calc(min(10rem, 30cqw) + 22px)"));
+    expect(request).not.toHaveBeenCalled();
+    ui.rerender(show(22));
+    expect(getComputedStyle(column).width).toBe("22px");
+    expect(request).toHaveBeenCalled();
+    expect(onReady).toHaveBeenCalledTimes(1);
+  } finally {
+    ui.unmount();
+    editor.dispose();
+  }
 });
