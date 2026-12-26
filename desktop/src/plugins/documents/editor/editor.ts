@@ -6,7 +6,7 @@ import type {
   MarkdownSnapshot,
 } from "../types.ts";
 import type { DocumentFileHost } from "../../host/types.ts";
-import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
+import { insidePath, isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
 import { createRecovery, type RecoveryPort } from "./recovery.ts";
@@ -70,15 +70,8 @@ export const markdownUnsaved = (doc: MarkdownDocument) =>
   markdownDirty(doc) || doc.saving;
 
 export function createMarkdownEditor(
-  files: Pick<DocumentFileHost, "saveMarkdown"> & {
+  files: Pick<DocumentFileHost, "saveMarkdown" | "saveText"> & {
     recovery?: RecoveryPort;
-    saveText?(
-      root: string,
-      path: string,
-      expected: string,
-      contents: string,
-      force: boolean,
-    ): Promise<void>;
   },
 ): DocumentEditor & {
   releaseProject(this: void, project: string): void;
@@ -343,12 +336,12 @@ export function createMarkdownEditor(
       const expected = force ? current!.externalBase : current!.base;
       if (expected === undefined)
         throw new Error("文件已变化，请先重新核对磁盘内容");
-      if (!/\.(md|markdown)$/i.test(path)) {
-        if (!files.saveText)
-          throw new Error("当前宿主未授权普通文件保存，草稿已保留");
+      if (files.saveText && !isRemoteProjectPath(path)) {
         if (!root) throw new Error("文件不在授权项目内");
         return files.saveText(root, path, expected, contents);
       }
+      if (!/\.(md|markdown)$/i.test(path))
+        throw new Error("当前宿主未授权普通文件保存，草稿已保留");
       return files.saveMarkdown(path, expected, contents, false);
     }
     const task = write()

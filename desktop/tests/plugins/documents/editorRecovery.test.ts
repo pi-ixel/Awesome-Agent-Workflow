@@ -41,6 +41,20 @@ function vault() {
   }
   return { read, write, recovery, saveText, records, start };
 }
+it("本地 Markdown 与源码统一校验项目授权，撤权后保留草稿且不换通道", async () => {
+  const name = root + "/README.md";
+  const saveText = vi.fn().mockRejectedValue(new Error("项目授权已撤销"));
+  const saveMarkdown = vi.fn();
+  const editor = createMarkdownEditor({ saveText, saveMarkdown });
+  editor.retain(name, root);
+  await editor.openFile(name, "# one\r\n", root, () => true);
+  editor.edit(name, "# two\n");
+  expect(await editor.save(name)).toBe(false);
+  expect(saveText).toHaveBeenCalledWith(root, name, "# one\r\n", "# two\r\n");
+  expect(saveMarkdown).not.toHaveBeenCalled();
+  expect(editor.snapshot(name)?.text).toBe("# two\n");
+  editor.dispose();
+});
 it("重启按工作区恢复，先保留草稿等待人工核对，保存后条件清理", async () => {
   const { start, saveText, records } = vault();
   const first = await start("\uFEFFa\r\n");
