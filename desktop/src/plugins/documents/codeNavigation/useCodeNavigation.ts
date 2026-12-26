@@ -244,8 +244,13 @@ export function useCodeNavigation(
       },
       show: (op, page, valid, line, previewOnly) => {
         if (!valid()) return;
-        if (op === "definition") {
+        if (op === "definition" || op === "typeDefinition") {
           if (!validDefinitionPage(grant, page, 0)) return actions.current.unavailable();
+          const only = op === "typeDefinition" && singleTarget(op, page);
+          if (only) {
+            choose(only, false, {valid, line, sourcePath: path, grant});
+            return;
+          }
           set({ valid, line, sourcePath: path, grant, op, page, previewOnly });
           return;
         }
@@ -335,7 +340,7 @@ export function useCodeNavigation(
     const { op, page } = candidates;
     if (offset !== page.nextOffset && offset !== page.previousOffset) return;
     if (op === "relations") return loadRelation(candidates,page,offset);
-    if (op !== "definition" && op !== "implementation" && op !== "references") return;
+    if (op !== "definition" && op !== "typeDefinition" && op !== "implementation" && op !== "references") return;
     const ticket = ++revision.current;
     const valid = () => revision.current === ticket && candidates.valid() && current();
     set({ ...candidates, loading: true });
@@ -465,7 +470,8 @@ export function useCodeNavigation(
         !latest.conflict && latest.text === draftDoc.text;
     };
     const range = row.range;
-    const definition = request === candidates && candidates?.op === "definition" ? candidates : undefined;
+    const definition = request === candidates &&
+      (candidates?.op === "definition" || candidates?.op === "typeDefinition") ? candidates : undefined;
     if (row.origin && el)
       origin.current = { path, range: row.origin, scroll: viewport(el) };
     void (async () => {
