@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
+import { historyField, redoDepth, undoDepth } from "@codemirror/commands";
+import { parkHistory, takeHistory } from "../editor/history.ts";
 import {
   bindSourceCommands,
   managedCommands,
@@ -240,10 +242,13 @@ export function MarkdownSourceEditor({
     (state) => state.documents[pathKey(path)]?.text ?? "",
   );
   useLayoutEffect(() => {
+    const initial = editor.snapshot(path);
+    const docId = initial?.docId;
+    const history = initial && !readOnly ? takeHistory(initial) : undefined;
     const view = new EditorView({
       parent: root.current!,
       state: EditorState.create({
-        doc: editor.state.getState().documents[pathKey(path)]?.text ?? "",
+        doc: initial?.text ?? "",
         extensions: [
           readOnly
             ? [
@@ -264,6 +269,7 @@ export function MarkdownSourceEditor({
           source.of([]),
           shortcuts ? managedCommands : [],
           basicSetup,
+          history === undefined ? [] : historyField.init(() => history),
           markdownFindExtension,
           EditorState.phrases.of({
             "Go to line": "跳转到行",
@@ -380,6 +386,15 @@ export function MarkdownSourceEditor({
       },
     });
     return () => {
+      const doc = editor.snapshot(path);
+      if (
+        !readOnly &&
+        doc &&
+        doc.docId === docId &&
+        (undoDepth(view.state) || redoDepth(view.state)) &&
+        doc.text === view.state.doc.toString()
+      )
+        parkHistory(editor, doc, view.state.field(historyField));
       unbindCommands?.();
       unbind();
       onView?.(null);

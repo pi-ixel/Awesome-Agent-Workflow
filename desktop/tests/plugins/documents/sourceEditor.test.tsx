@@ -11,7 +11,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
-import { undo } from "@codemirror/commands";
+import { redo, undo } from "@codemirror/commands";
+import { createRightPanelStore } from "../../../src/plugins/workbench/layout/rightPanelStore.ts";
+import { documentTab } from "../../../src/plugins/documents/ui/documentTabs.tsx";
+import { historyTabs } from "../../../src/plugins/documents/ui/historyTabs.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createTestDocuments,
@@ -93,6 +96,94 @@ it("无聊天会话时 Java 可输入，保存保留 BOM 和换行，整批修�
   expect(view.state.doc.toString()).toBe(doc.text);
   unmount();
   documents.dispose();
+});
+it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名重开不串历史", async () => {
+  const editor = createMarkdownEditor({
+    saveText: vi.fn().mockResolvedValue(undefined),
+    saveMarkdown: vi.fn(),
+  });
+  const panels = createRightPanelStore(sessionStorage, {
+    pending: () => false,
+    confirm: () => Promise.resolve(true),
+    guard: () => true,
+    isActive: () => true,
+    register: () => () => {},
+    run: (action) => action(),
+  });
+  const tabs = historyTabs(editor, panels.snapshot);
+  const stop = tabs.attach();
+  const tab = documentTab(path, false);
+  const other = documentTab(project + "/other.vue", false);
+  const open = (text: string) => {
+    panels.store.getState().openTab(project, tab);
+    const release = editor.retain(path, project);
+    editor.receive(path, text);
+    const ui = render(
+      <SourceEditor
+        editor={editor}
+        path={path}
+        wrap
+        onReady={vi.fn()}
+        onTools={vi.fn()}
+        markerWidth={0}
+      />,
+    );
+    const view = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+    return {
+      view,
+      leave() {
+        panels.store.getState().openTab(project, other);
+        ui.unmount();
+        release();
+      },
+    };
+  };
+  try {
+    let current = open("hello");
+    act(() => current.view.dispatch({ changes: { from: 0, insert: "\n" } }));
+    current.leave();
+    current = open("hello");
+    act(() => {
+      expect(undo(current.view)).toBe(true);
+    });
+    expect(editor.snapshot(path)?.text).toBe("hello");
+    current.leave();
+    current = open("hello");
+    act(() => {
+      expect(redo(current.view)).toBe(true);
+    });
+    current.leave();
+    expect(await editor.save(path)).toBe(true);
+    current = open("\nhello");
+    act(() => {
+      expect(undo(current.view)).toBe(true);
+    });
+    expect(editor.snapshot(path)?.text).toBe("hello");
+    act(() => {
+      expect(redo(current.view)).toBe(true);
+    });
+    current.leave();
+    current = open("changed");
+    expect(undo(current.view)).toBe(false);
+    act(() => current.view.dispatch({ changes: { from: 0, insert: "!" } }));
+    current.leave();
+    await editor.save(path);
+    panels.store.getState().closeTab(project, tab.id);
+    expect(editor.snapshot(path)).toBeUndefined();
+    current = open("!changed");
+    expect(undo(current.view)).toBe(false);
+    act(() => current.view.dispatch({ changes: { from: 0, insert: "!" } }));
+    await act(async () => {
+      await editor.save(path);
+    });
+    tabs.close(project);
+    current.leave();
+    expect(editor.snapshot(path)).toBeUndefined();
+  } finally {
+    stop();
+    panels.dispose();
+    editor.dispose();
+  }
 });
 it("校验旧快照、重开同名文件、重叠编辑和 UTF-16 边界", () => {
   const editor = createMarkdownEditor({ saveMarkdown: vi.fn() });

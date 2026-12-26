@@ -11,6 +11,7 @@ import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
 import { editorOptions } from "./indentation.ts";
 import { createRecovery, type RecoveryPort } from "./recovery.ts";
+import { carryHistory } from "./history.ts";
 import { normalizedText, restoreLineBreaks, mergeText } from "./textChanges.ts";
 export const markdownText = normalizedText;
 export const markdownDirty = (doc: MarkdownDocument) =>
@@ -119,7 +120,10 @@ export function createMarkdownEditor(
     if (state.documents === previous.documents) return;
     for (const [key, prior] of Object.entries(previous.documents)) {
       const doc = state.documents[key];
-      if (doc !== prior) recovery.observe(doc, prior);
+      if (doc !== prior) {
+        carryHistory(prior, doc);
+        recovery.observe(doc, prior);
+      }
     }
   });
   async function openFile(
