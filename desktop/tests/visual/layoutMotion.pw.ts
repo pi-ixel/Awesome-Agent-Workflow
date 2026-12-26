@@ -534,7 +534,7 @@ test("Markdown 统计固定在预览底部，正文滚动时总数保持可见",
   await expect(stats).toBeVisible();
 });
 
-test("Markdown 源码编辑器随主题和字号原位更新，草稿、选区和焦点保留", async ({
+test("Markdown 源码编辑器切换主题和界面字号时保留独立字号，草稿、选区和焦点保留", async ({
   page,
   context,
 }) => {
@@ -567,7 +567,7 @@ test("Markdown 源码编辑器随主题和字号原位更新，草稿、选区�
     await page.getByRole("button", { name: theme, exact: true }).click();
     await font.fill(String(px));
     await font.press("Enter");
-    await expect(editor).toHaveCSS("font-size", px + "px");
+    await expect(editor).toHaveCSS("font-size", "14px");
     await expect(editor).toBeFocused();
     await expect(editor).toContainText("草稿");
     expect(await editor.evaluate(() => window.getSelection()?.toString())).toBe(
@@ -1174,7 +1174,7 @@ test("file find floats above the document and keeps the query when switching to 
   await expect(page.getByLabel("预览区")).toBeVisible();
 });
 
-test("文件代码预览随主题和字号更新，保留查找焦点与当前命中", async ({ page, context }) => {
+test("文件代码预览切换主题和界面字号时保留独立字号，保留查找焦点与当前命中", async ({ page, context }) => {
   await page.goto("/tests/visual/uiScaleFixture.html");
   const workspace = await context.newPage();
   await workspace.setViewportSize({ width: 1500, height: 780 });
@@ -1197,7 +1197,8 @@ test("文件代码预览随主题和字号更新，保留查找焦点与当前�
     await page.getByRole("button", { name: theme, exact: true }).click();
     await font.fill(String(px));
     await font.press("Enter");
-    await expect(keyword).toHaveCSS("font-size", `${px - 2}px`);
+    await expect(input).toHaveCSS("font-size", px + "px");
+    await expect(keyword).toHaveCSS("font-size", "14px");
     await expect(input).toHaveValue("release");
     await expect(input).toBeFocused();
     await expect(count).toHaveText("2/2");
