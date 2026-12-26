@@ -14,8 +14,6 @@ import {
 import { chord, validKey } from "../shortcuts/keyboard.ts";
 import { useWorkbenchShortcuts } from "./bindings/react.ts";
 
-const button = "min-h-7 px-2 text-ui-sm";
-
 export function ShortcutSettings({ active }: { active: boolean }) {
   const shortcuts = useWorkbenchShortcuts();
   if (!shortcuts || !active) return null;
@@ -83,10 +81,10 @@ function ShortcutList({
         </div>
         <ActionButton
           tone="ghost"
-          contentLayout="custom"
+          size="compact"
           type="button"
           aria-pressed={recording}
-          className={button + " shrink-0 aria-pressed:bg-surface-subtle"}
+          className="aria-pressed:bg-surface-subtle"
           onClick={() => {
             record(!recording);
             search("");
@@ -125,23 +123,15 @@ function ShortcutList({
             >
               <ActionButton
                 tone="ghost"
-                contentLayout="custom"
+                size="compact"
                 type="button"
-                className={button + " flex min-w-0 flex-wrap justify-end gap-1"}
+                className="min-w-0 max-w-full font-mono"
+                labelOverflow="wrap"
                 aria-label={"编辑快捷键 " + title}
                 aria-expanded={editing === id}
                 onClick={() => edit(editing === id ? "" : id)}
               >
-                {keys.length
-                  ? keys.map((key) => (
-                      <kbd
-                        key={key}
-                        className="rounded-control border border-line bg-surface-subtle px-1.5 py-0.5 text-ink"
-                      >
-                        {key}
-                      </kbd>
-                    ))
-                  : "添加快捷键"}
+                {keys.length ? keys.join(" / ") : "添加快捷键"}
               </ActionButton>
             </SettingRow>
           );
@@ -185,11 +175,11 @@ function EditKeys({
         {keys.map((key, i) => (
           <ActionButton
             tone="ghost"
-            contentLayout="custom"
+            size="compact"
             key={key}
             type="button"
             aria-pressed={i === index}
-            className={button + " aria-pressed:bg-base"}
+            className="aria-pressed:bg-base"
             onClick={() => {
               select(i);
               warn("");
@@ -200,9 +190,9 @@ function EditKeys({
         ))}
         <ActionButton
           tone="ghost"
-          contentLayout="custom"
+          size="compact"
           type="button"
-          className={button + " aria-pressed:bg-base"}
+          className="aria-pressed:bg-base"
           aria-pressed={index === keys.length}
           onClick={() => {
             select(keys.length);
@@ -214,9 +204,9 @@ function EditKeys({
         {index < keys.length && (
           <ActionButton
             tone="ghost"
-            contentLayout="custom"
+            size="compact"
             type="button"
-            className={button}
+
             onClick={() => {
               setDraft(keys.filter((_, i) => i !== index));
               select(keys.length - 1);
@@ -228,9 +218,9 @@ function EditKeys({
         )}
         <ActionButton
           tone="ghost"
-          contentLayout="custom"
+          size="compact"
           type="button"
-          className={button}
+
           onClick={() => {
             setDraft([]);
             select(0);
@@ -241,9 +231,9 @@ function EditKeys({
         </ActionButton>
         <ActionButton
           tone="ghost"
-          contentLayout="custom"
+          size="compact"
           type="button"
-          className={button}
+
           onClick={() => {
             setDraft(undefined);
             select(action.defaults.length);
@@ -296,9 +286,9 @@ function EditKeys({
       <div className="flex justify-end gap-2">
         <ActionButton
           tone="ghost"
-          contentLayout="custom"
+          size="compact"
           type="button"
-          className={button}
+
           onClick={close}
         >
           取消

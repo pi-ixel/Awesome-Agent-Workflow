@@ -16,6 +16,8 @@ import {
 } from "../../../src/plugins/workbench/shortcuts/keyboard.ts";
 import { WorkbenchContext } from "../../../src/plugins/workbench/ui/bindings/react.ts";
 import { ShortcutSettings } from "../../../src/plugins/workbench/ui/ShortcutSettings.tsx";
+import { CodeIntelligenceSettings } from "../../../src/plugins/workbench/ui/CodeIntelligenceSettings.tsx";
+import { projectFind } from "../../../src/plugins/documents/search/projectFind.ts";
 import { EditorSettings } from "../../../src/plugins/workbench/ui/EditorSettings.tsx";
 import { SidebarToggle } from "../../../src/plugins/workbench/ui/SidebarToggle.tsx";
 
@@ -181,6 +183,121 @@ describe("工作台快捷键", () => {
       target.remove();
       detach();
       registry.dispose();
+    }
+  });
+  it("全局动作让既有项目搜索、默认与自定义听写、输入框及终端优先", () => {
+    let value = JSON.stringify({
+      shortcutOverrides: {
+        "global.settings": [
+          "Ctrl+Shift+F",
+          "Ctrl+Shift+D",
+          "Ctrl+Alt+M",
+          "Ctrl+Z",
+        ],
+      },
+    });
+    const owner = createShortcuts(
+      createConfigurationScope(
+        {
+          getItem: () => value,
+          setItem: (_, next) => {
+            value = next;
+          },
+        },
+        "test",
+      ),
+      () => {},
+    );
+    const s = owner.service;
+    s.enable("global.settings");
+    const global = vi.fn(() => true);
+    s.bind("global.settings", global);
+    const release = owner.attach(window);
+    const search = vi.fn(),
+      voice = vi.fn();
+    let voiceKey = "d";
+    const legacy = (e: KeyboardEvent) => {
+      if (projectFind(e)) search();
+      else if (
+        e.ctrlKey &&
+        e.key === voiceKey &&
+        (voiceKey === "d" ? e.shiftKey : e.altKey)
+      )
+        voice();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", legacy, true);
+    const { container, unmount } = render(
+      <>
+        <input />
+        <textarea />
+        <div contentEditable />
+        <div className="xterm" />
+      </>,
+    );
+    try {
+      expect(() => s.update("global.settings", ["Ctrl+Shift+F"], true)).toThrow(
+        "项目全文搜索",
+      );
+      fireEvent.keyDown(document.body, {
+        key: "f",
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      fireEvent.keyDown(document.body, {
+        key: "d",
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      voiceKey = "m";
+      fireEvent.keyDown(document.body, {
+        key: "m",
+        ctrlKey: true,
+        altKey: true,
+      });
+      expect(search).toHaveBeenCalledTimes(1);
+      expect(voice).toHaveBeenCalledTimes(2);
+      for (const input of container.querySelectorAll(
+        "input,textarea,[contenteditable]",
+      )) {
+        expect(fireEvent.keyDown(input, { key: "z", ctrlKey: true })).toBe(
+          true,
+        );
+      }
+      expect(global).not.toHaveBeenCalled();
+      const term = vi.fn(() => true);
+      s.register({
+        id: "terminal.focus",
+        title: "终端操作",
+        scope: "terminal",
+        defaults: ["F8"],
+      });
+      s.bind("terminal.focus", term);
+      expect(s.conflicts("global.settings", ["F8"])).toEqual([]);
+      s.update("global.settings", ["F8"], true);
+      expect(s.conflicts("terminal.focus", ["F8"])).toEqual([]);
+      expect(s.keys("terminal.focus")).toEqual(["F8"]);
+      fireEvent.keyDown(container.querySelector(".xterm")!, { key: "F8" });
+      expect(term).toHaveBeenCalledOnce();
+      expect(global).not.toHaveBeenCalled();
+      fireEvent.keyDown(document.body, { key: "F8" });
+      expect(global).toHaveBeenCalledOnce();
+    } finally {
+      unmount();
+      window.removeEventListener("keydown", legacy, true);
+      release();
+      owner.dispose();
+    }
+  });
+  it("导航动作尚未接入时仍可展开原有按键说明", () => {
+    const ui = render(<CodeIntelligenceSettings />);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "全部快捷键" }));
+      expect(screen.getByText("Ctrl + Shift + F")).toBeInTheDocument();
+      expect(screen.getByText("Ctrl + F12")).toBeInTheDocument();
+    } finally {
+      ui.unmount();
     }
   });
   it("真实插件打开设置、按键查找、重绑后触发侧栏并同步提示，卸载后释放", async () => {

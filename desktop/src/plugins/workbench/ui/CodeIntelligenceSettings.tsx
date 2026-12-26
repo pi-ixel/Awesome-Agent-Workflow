@@ -313,9 +313,38 @@ export function CodeIntelligenceSettings() {
         </Row>
         {shortcuts
           ?.getSnapshot()
-          .actions.some((action) => action.group === "代码导航") && (
+          .actions.some((action) => action.group === "代码导航") ? (
           <Row label="导航快捷键" desc="设置已启用的代码导航和搜索操作的按键。">
             <Btn onClick={() => shortcuts.open("代码导航")}>全部快捷键</Btn>
+          </Row>
+        ) : (
+          <Row
+            label="导航快捷键"
+            desc="Ctrl + B 跳转定义，Ctrl + Alt + B 查找实现，Alt + F7 查找引用。"
+            footer={
+              expanded === "keys" ? (
+                <div className="w-full">
+                  {[
+                    ["项目全文搜索", "Ctrl + Shift + F"],
+                    ["文件结构", "Ctrl + F12"],
+                    ["后退 / 前进", "Ctrl + Alt + ← / →"],
+                    ["加入当前会话", "Ctrl + Enter"],
+                  ].map(([a, b]) => (
+                    <div
+                      key={a}
+                      className="flex justify-between py-1 text-ink-subtle"
+                    >
+                      <span>{a}</span>
+                      <kbd>{b}</kbd>
+                    </div>
+                  ))}
+                </div>
+              ) : null
+            }
+          >
+            <Btn onClick={() => toggle("keys")}>
+              {expanded === "keys" ? "收起" : "全部快捷键"}
+            </Btn>
           </Row>
         )}
       </Card>

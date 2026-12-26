@@ -2,11 +2,28 @@ import type { ConfigurationScope } from "../../configuration/types.ts";
 import {
   defaults,
   type ShortcutHandler,
+  type ShortcutScope,
   type ShortcutOverrides,
   type Shortcuts,
   type ShortcutSnapshot,
 } from "./catalog.ts";
 import { chord, focusScope, isComposing, validKey } from "./keyboard.ts";
+
+// A terminal owns its keyboard exclusively. Other scoped views share global actions.
+function applies(scope: ShortcutScope, focus: ShortcutScope) {
+  return scope === focus || (scope === "global" && focus !== "terminal");
+}
+function overlaps(a: ShortcutScope, b: ShortcutScope) {
+  return applies(a, b) || applies(b, a);
+}
+function editingText(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    !!target.closest(
+      "input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox]",
+    )
+  );
+}
 
 export function readOverrides(value: unknown): ShortcutOverrides {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -59,12 +76,11 @@ export function createShortcuts(
   }
   function conflicts(id: string, candidate: readonly string[]) {
     const action = find(id);
+    if (!action) return [];
     return snapshot.actions.filter(
       (other) =>
         other.id !== id &&
-        (other.scope === "global" ||
-          action?.scope === "global" ||
-          action?.scope === other.scope) &&
+        overlaps(action.scope, other.scope) &&
         keys(other.id).some((key) => candidate.includes(key)),
     );
   }
@@ -144,6 +160,12 @@ export function createShortcuts(
       if (!action) throw Error("动作已移除");
       const values = [...new Set(next ?? action.defaults)];
       if (!values.every(validKey)) throw Error("系统保留或不支持的快捷键");
+      if (
+        action.scope !== "terminal" &&
+        values.includes("Ctrl+Shift+F") &&
+        !find("global.projectSearch")
+      )
+        throw Error("项目全文搜索正在使用 Ctrl+Shift+F");
       const clashes = conflicts(id, values);
       if (clashes.length && !replace) throw Error("快捷键冲突");
       const patch = { ...snapshot.overrides };
@@ -163,7 +185,7 @@ export function createShortcuts(
     const end = () => {
       composing = false;
     };
-    function handle(event: KeyboardEvent) {
+    function handle(event: KeyboardEvent, global: boolean) {
       if (composing || event.defaultPrevented || isComposing(event)) return;
       if (!event.ctrlKey && !event.altKey && !event.key.startsWith("F")) return;
       const key = chord(event);
@@ -174,37 +196,50 @@ export function createShortcuts(
         host.document.querySelector("[aria-modal=true]:not([hidden])")
       )
         return;
-      const candidates =
-        focus === "terminal" || focus === "global"
-          ? [focus]
-          : [focus, "global"];
-      for (const scope of candidates) {
-        for (const action of snapshot.actions) {
-          if (
-            action.scope !== scope ||
-            !(snapshot.overrides[action.id] ?? action.defaults).includes(key)
-          )
-            continue;
-          const group = handlers.get(action.id);
-          if (!group) continue;
-          for (const run of [...group].reverse()) {
-            if (!run(event)) continue;
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            return;
-          }
+      if (
+        key === "Ctrl+Shift+F" &&
+        focus !== "terminal" &&
+        !find("global.projectSearch")
+      )
+        return;
+      for (const action of snapshot.actions) {
+        if (
+          (action.scope === "global") !== global ||
+          !applies(action.scope, focus) ||
+          !(snapshot.overrides[action.id] ?? action.defaults).includes(key)
+        )
+          continue;
+        if (
+          global &&
+          action.id !== "global.projectSearch" &&
+          editingText(event.target)
+        )
+          continue;
+        const group = handlers.get(action.id);
+        if (!group) continue;
+        for (const run of [...group].reverse()) {
+          if (!run(event)) continue;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
         }
       }
     }
+    // Capture scoped commands before the editor's own keymap. Run global
+    // fallback only after voice, existing search and focused controls had first refusal.
+    const scoped = (event: KeyboardEvent) => handle(event, false);
+    const fallback = (event: KeyboardEvent) => handle(event, true);
     host.addEventListener("compositionstart", start, true);
     host.addEventListener("compositionend", end, true);
     host.addEventListener("blur", end);
-    host.addEventListener("keydown", handle, true);
+    host.addEventListener("keydown", scoped, true);
+    host.addEventListener("keydown", fallback);
     return () => {
       host.removeEventListener("compositionstart", start, true);
       host.removeEventListener("compositionend", end, true);
       host.removeEventListener("blur", end);
-      host.removeEventListener("keydown", handle, true);
+      host.removeEventListener("keydown", scoped, true);
+      host.removeEventListener("keydown", fallback);
     };
   }
   return {
