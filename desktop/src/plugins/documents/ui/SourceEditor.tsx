@@ -130,7 +130,7 @@ export function SourceEditor({
   onTools: (api: MarkdownEditorApi | null) => void;
   extensions?: Extension;
   gutterLane?: (index: number) => ReactNode;
-  markerWidth: number;
+  markerWidth: number | string;
   peekLine?: number;
   peek?: ReactNode;
   restoring?: boolean;
@@ -210,7 +210,7 @@ export function SourceEditor({
                 el.dataset.annotationLine = number;
                 el.style.width = width;
                 el.style.paddingRight = "6px";
-                el.style.left = markerWidth + "px";
+                el.style.left = typeof markerWidth === "number" ? markerWidth + "px" : markerWidth;
               }
             });
           }
@@ -246,7 +246,7 @@ export function SourceEditor({
         onView={onReady}
         sourceExtensions={extra}
       />
-      {markerWidth > 0 &&
+      {markerWidth !== 0 &&
         slots.map((slot) =>
           createPortal(
             gutterLane?.(Number(slot.dataset.codeGutterLine) - 1),

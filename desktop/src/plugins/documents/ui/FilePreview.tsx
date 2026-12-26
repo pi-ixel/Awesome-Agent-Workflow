@@ -296,6 +296,8 @@ function PreviewBody({
   // Reserve a stable lane before asynchronous markers arrive, including during edits.
   const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && /\.(java|rs|[jt]sx?|vue)$/i.test(path) ? 22 : 0;
   const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
+  // Resolve against the document pane. The gutter itself sizes to its content.
+  const attributionWidth = "min(10rem, 30cqw)";
   const body = (
     <div data-code-scroll={isSource ? undefined : ""}
       className={`flex min-h-0 flex-1 flex-col ${(isSource || (markdown && mode === "preview")) ? "overflow-hidden" : "overflow-auto"}`}
@@ -359,8 +361,8 @@ function PreviewBody({
       ) : documents.editor.snapshot(path) ? (
         <SourceEditor
           editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
-          markerWidth={markerWidth + (blame?.rows ? 160 : 0)}
-          gutterLane={index=><>{blame?.rows&&<span className="w-40 max-w-[30%] shrink-0 truncate border-r border-line text-ink-faint select-none">
+          markerWidth={blame?.rows ? `calc(${attributionWidth} + ${markerWidth}px)` : markerWidth}
+          gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
                 {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
               </span>}
               {markerWidth > 0 && <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{gutter?.(index)}</span>}
