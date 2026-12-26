@@ -309,7 +309,7 @@ it("自定义类型定义键只在启用当前语言时生效，不占用 Ctrl+B
   bindings.update("editor.typeDefinition", ["F8"]);
   expect(bindings.keys("editor.typeDefinition")).toEqual(["F8"]);
   expect(bindings.keys("editor.definition")).toEqual(["Ctrl+B"]);
-  dispose.push(registry.attach(window), registry.dispose);
+  dispose.push(registry.attach(window), () => registry.dispose());
   vi.spyOn(workbench, "useWorkbenchShortcuts").mockReturnValue(bindings);
   const t = setup();
   const candidates = vi.fn(() => Promise.resolve(definitions()));
@@ -356,7 +356,7 @@ it.each(["关闭语言", "切换归属", "撤权"])("等待类型定义时%s，�
   if (change === "关闭语言") vi.spyOn(codeOptions, "allows").mockReturnValue(false);
   else if (change === "切换归属") act(() => codeOptions.changed());
   else t.revoke();
-  await act(async () => resolve({ ...definitions(), complete: true, status: "ok" }));
+  await act(() => Promise.resolve(resolve({ ...definitions(), complete: true, status: "ok" })));
   expect(confirm).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog", { name: "选择类型定义" })).toBeNull();
   expect(t.panel().tabs).toHaveLength(1);
