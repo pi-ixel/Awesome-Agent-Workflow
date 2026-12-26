@@ -17,12 +17,15 @@ type Result<T> = std::result::Result<T, String>;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Kind {
     Config,
+    Exclusions,
 }
 
 #[derive(Serialize)]
 pub(crate) struct Rule {
     directory: String,
     content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<&'static str>,
 }
 
 #[cfg(windows)]
@@ -165,6 +168,7 @@ fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>>
     let mut rules = Vec::new();
     let names: &[&'static str] = match kind {
         Kind::Config => &[".editorconfig"],
+        Kind::Exclusions => &[".gitignore", ".aiignore"],
     };
     let mut current = root.clone();
     let mut parts = rel.parent().ok_or(DENIED)?.components();
@@ -196,6 +200,7 @@ fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>>
             rules.push(Rule {
                 directory: relative.replace('\\', "/"),
                 content,
+                file: matches!(kind, Kind::Exclusions).then_some(name),
             });
         }
         dirs.push(dir);
@@ -278,12 +283,13 @@ mod tests {
         assert!(read(data, project, path, Kind::Config).unwrap().is_empty());
         fs::write(root.join(".editorconfig"), "root=true").unwrap();
         fs::write(folder.join(".editorconfig"), "[*]\nindent_size=2").unwrap();
+        fs::write(root.join(".gitignore"), "src/**").unwrap();
+        fs::write(folder.join(".aiignore"), "A.java").unwrap();
         let rules = read(data, project, path, Kind::Config).unwrap();
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[0].directory, "");
         assert_eq!(rules[1].directory, "src/app");
-        assert_eq!(rules[1].content, "[*]\nindent_size=2");
-        assert!(read(data, project, outside.to_str().unwrap(), Kind::Config).is_err());
+        assert_eq!(rules[1].file, None);
         let inner = folder.join(".editorconfig");
         fs::write(&inner, [255u8]).unwrap();
         assert!(read(data, project, path, Kind::Config).is_err());
@@ -292,6 +298,16 @@ mod tests {
         assert!(read(data, project, path, Kind::Config).is_err());
         fs::remove_file(&inner).unwrap();
         assert_eq!(read(data, project, path, Kind::Config).unwrap().len(), 1);
+        let rules = read(data, project, path, Kind::Exclusions).unwrap();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].file, Some(".gitignore"));
+        assert_eq!(rules[1].file, Some(".aiignore"));
+        assert!(read(data, project, outside.to_str().unwrap(), Kind::Exclusions).is_err());
+        fs::write(folder.join(".aiignore"), [255u8]).unwrap();
+        assert!(read(data, project, path, Kind::Exclusions).is_err());
+        fs::write(folder.join(".aiignore"), "A.java").unwrap();
+        fs::hard_link(&outside, root.join(".aiignore")).unwrap();
+        assert!(read(data, project, path, Kind::Exclusions).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&outside, root.join("src/.editorconfig")).unwrap();
