@@ -646,7 +646,7 @@ export function createSessionActions(
           : usage;
       };
       const dispatch = (beforeDispatch?: () => void) => {
-        const markDispatch = binding.supportsSteer ? () => {
+        const markDelivery = binding.supportsSteer ? () => {
           beforeDispatch?.();
           if (delivery) {
             if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
@@ -656,6 +656,11 @@ export function createSessionActions(
             generation, binding, sessionId: get().activeSessionId, delivery, progress: false,
           };
         } : beforeDispatch;
+        const markDispatch = editorContext ? () => {
+          if (!canDispatchSkill()) throw new Error("已停止发送");
+          markDelivery?.();
+          recordEditorDispatch();
+        } : markDelivery;
         const sendChecked = (wireText: string | undefined) => {
           if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
           if (attachments.length) {
@@ -780,7 +785,7 @@ export function createSessionActions(
           actualModel,
         });
       };
-      beginTurn(trimmed, editorContext ? { ...options, editorContext } : options);
+      beginTurn(trimmed, options);
       // 引导发出的消息标记为「补充」；立即发送的消息是独立的一轮，不标。
       if (delivery && !delivery.ownTurn)
         set({
@@ -807,6 +812,26 @@ export function createSessionActions(
       get().turnChanges?.submitted();
       logger.info("用户消息已提交", { length: trimmed.length });
       const generation = context.turnGeneration;
+      // 乐观消息不携带选区。只在最终复核后由发送通道登记，不能把排队、
+      // 建会话或检查权限时的原文提前写进历史。重连复用原来的用户消息。
+      const submittedItems = get().items;
+      let editorIndex = editorContext ? submittedItems.length - 1 : -1;
+      while (editorIndex >= 0 && submittedItems[editorIndex]?.kind !== "user") editorIndex--;
+      const editorItemId = submittedItems[editorIndex]?.id;
+      let recorded = false;
+      const recordEditorDispatch = () => {
+        if (!editorContext || !editorItemId || recorded || !isCurrent()) return;
+        recorded = true;
+        const items = get().items;
+        const index = items[editorIndex]?.id === editorItemId
+          ? editorIndex
+          : items.findIndex((item) => item.id === editorItemId);
+        const item = items[index];
+        if (item?.kind !== "user" || item.editorContext) return;
+        const next = [...items];
+        next[index] = { ...item, editorContext };
+        set({ items: next });
+      };
       if (first) first.generation = generation;
       const isCurrent = (): boolean =>
         generation === context.turnGeneration &&
@@ -899,6 +924,8 @@ export function createSessionActions(
           : send();
         void started.then((result) => {
           if (!isCurrent()) return;
+          // 兼容未调用 beforeDispatch 的旧通道，取消不能证明已投递。
+          if (result.stopReason !== "cancelled") recordEditorDispatch();
           context.interruptedPrompt = null;
           settleAnnotation(trimmed, false);
           const usage = readUsage(result.usage);

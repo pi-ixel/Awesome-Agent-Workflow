@@ -1179,7 +1179,6 @@ export const createSessionStore = (
             performance: beginPerformance(Date.now()),
             createdAt: new Date().toISOString(),
             ...(options?.display ? { display: options.display } : {}),
-            ...editorFields(options?.editorContext),
             ...(options?.skillReferences?.length
               ? { skillReferences: options.skillReferences }
               : {}),

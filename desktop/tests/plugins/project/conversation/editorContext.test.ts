@@ -265,3 +265,57 @@ it("长会话按消息保留裁剪的旧选区，复开和换项目不混用记�
   await store.getState().setSessionLogTarget(null);
   readSessionLog("other", logger, (...[, , refs]) => expect(refs).toEqual([]));
 });
+
+it("等待授权、撤权或创建会话失败时，用户消息与本地历史都不保存未投递的选区", async () => {
+  const scope = "editor-unverified";
+  let resolve!: (value: boolean) => void;
+  const store = createSessionStore(undefined, undefined, undefined, undefined, {
+    verifyEditorContext: () => new Promise<boolean>((done) => { resolve = done; }),
+  });
+  const state = store.getState;
+  const prompt = vi.fn().mockResolvedValue({ stopReason: "end_turn" });
+  await state().setSessionLogTarget(scope);
+  state().bindSession({ prompt, cancel() {} });
+  expect(state().sendPrompt("问题", [], { editorContext })).toBe(true);
+  expect(state().items.find((item) => item.kind === "user")?.editorContext).toBeUndefined();
+  resolve(false);
+  await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
+  state().bindSession({ prompt, cancel() {}, ensureSession: async () => { throw new Error("失败"); } });
+  expect(state().sendPrompt("其他问题", [], { editorContext })).toBe(true);
+  await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
+  expect(prompt).not.toHaveBeenCalled();
+  await state().setSessionLogTarget(null);
+  const saved = readSessionLog(scope, createLogger("test"), (...[, , records]) => {
+    expect(records).toEqual([]);
+  });
+  expect(saved.filter((item) => item.kind === "user").map((item) => item.text))
+    .toEqual(["问题", "其他问题"]);
+  expect(JSON.stringify(saved)).not.toContain(focus.path);
+  state().bindSession(null);
+});
+
+it("只有发送通道实际派发后才能在仍运行的轮次里看到选区", async () => {
+  let dispatch: (() => void) | undefined;
+  let finish!: () => void;
+  const store = createSessionStore(undefined, undefined, undefined, undefined, {
+    verifyEditorContext: async () => true,
+  });
+  const state = store.getState;
+  state().bindSession({
+    prompt: (_, beforeDispatch) => new Promise((done) => {
+      dispatch = beforeDispatch;
+      finish = () => done({ stopReason: "end_turn" });
+    }),
+    cancel() {},
+  });
+  const current = () => state().items.find((item) => item.kind === "user")?.editorContext;
+  expect(state().sendPrompt("问题", [], { editorContext })).toBe(true);
+  await vi.waitFor(() => expect(dispatch).toBeDefined());
+  expect(current()).toBeUndefined();
+  dispatch!();
+  expect(current()).toEqual(editorContext);
+  finish();
+  await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
+  expect(current()).toEqual(editorContext);
+  state().bindSession(null);
+});
