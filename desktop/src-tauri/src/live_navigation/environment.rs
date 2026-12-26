@@ -109,22 +109,38 @@ fn local(path: &Path) -> bool {
 }
 // Validate parents before inspecting a child; do not follow junctions in PATH.
 fn folder(path: &Path) -> bool {
+    matches!(probe_folder(path), Ok(true))
+}
+
+// Absence is a complete result for the optional project-local node_modules/.bin.
+// Invalid paths, unreadable parents and junctions are never evidence of absence.
+fn probe_folder(path: &Path) -> Result<bool> {
     if !local(path) {
-        return false;
+        return Err(STALE.into());
     }
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component);
-        if matches!(component, Component::Normal(_))
-            && !prefix
-                .symlink_metadata()
-                .is_ok_and(|m| plain(&m) && m.is_dir())
-        {
-            return false;
+        if matches!(component, Component::Normal(_)) {
+            match prefix.symlink_metadata() {
+                Ok(m) if plain(&m) && m.is_dir() => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                _ => return Err(STALE.into()),
+            }
         }
     }
-    true
+    Ok(true)
 }
+
+fn search_folder(path: &Path, source: &str, partial: &mut bool) -> bool {
+    match probe_folder(path) {
+        Ok(true) => return true,
+        Ok(false) if source == "project" => {}
+        _ => *partial = true,
+    }
+    false
+}
+
 fn entry(path: &Path, name: &str, directory: bool) -> Value {
     json!({"path":display_path(path),"name":name,"directory":directory,"symlink":false})
 }
@@ -165,11 +181,12 @@ fn metadata(
 }
 fn detect(root: &Path, current: impl Fn() -> bool) -> Result<(Value, bool)> {
     let mut detected = json!({});
+    let mut partial = false;
     let mut visit = |dir: &Path, source: &str, only: &[&str]| -> Result<()> {
         if !current() {
             return Err(STALE.into());
         }
-        if !folder(dir) {
+        if !search_folder(dir, source, &mut partial) {
             return Ok(());
         }
         for &(tool, names) in TOOLS {
@@ -177,9 +194,14 @@ fn detect(root: &Path, current: impl Fn() -> bool) -> Result<(Value, bool)> {
                 continue;
             }
             if names.iter().all(|n| {
-                dir.join(binary(n))
-                    .symlink_metadata()
-                    .is_ok_and(|m| candidate(&m))
+                match dir.join(binary(n)).symlink_metadata() {
+                    Ok(m) if candidate(&m) => true,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                    _ => {
+                        partial = true;
+                        false
+                    }
+                }
             }) {
                 detected[tool] = json!(source);
             }
@@ -202,7 +224,7 @@ fn detect(root: &Path, current: impl Fn() -> bool) -> Result<(Value, bool)> {
     for dir in paths.by_ref().take(128) {
         visit(&dir, "PATH", &[])?;
     }
-    Ok((detected, paths.next().is_some()))
+    Ok((detected, partial || paths.next().is_some()))
 }
 // A native picker may outlive workspace shutdown. Keep only a weak reference
 // while the user decides, and never substitute a newer workspace on return.
@@ -291,6 +313,25 @@ mod tests {
         drop(active);
         assert!(dropped.upgrade().is_none());
         assert!(resume().is_err());
+    }
+
+    #[test]
+    fn skipped_search_directories_are_not_complete_negative_results() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = PathBuf::from(display_path(&fixture.path().canonicalize().unwrap()));
+        let missing = root.join("node_modules/.bin");
+        let mut partial = false;
+        assert!(!search_folder(&missing, "project", &mut partial));
+        assert!(!partial);
+        assert!(!search_folder(&missing, "PATH", &mut partial));
+        assert!(partial);
+        partial = false;
+        fs::write(root.join("node_modules"), "not a directory").unwrap();
+        assert!(!search_folder(&missing, "project", &mut partial));
+        assert!(partial);
+        partial = false;
+        assert!(!search_folder(Path::new("relative"), "PATH", &mut partial));
+        assert!(partial);
     }
 
     #[test]
