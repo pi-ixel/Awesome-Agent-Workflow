@@ -289,7 +289,7 @@ export function ChatInput({
     }
   }, [preview]);
   const [draft, setDraft] = useState("");
-  const [isFileDragOver, setIsFileDragOver] = useState(false);
+  const [fileDragMode, setFileDragMode] = useState<"fusion" | "native" | null>(null);
   const supportsSteer =
     useSessionValue((state) => state.supportsSteer) && !!onSteer;
   const steerAgentId = useSessionValue((state) => state.steerAgentId);
@@ -1702,7 +1702,7 @@ export function ChatInput({
       <div
         ref={cardRef}
         data-workspace-file-drop={!locked && !disabled && imagesLoaded ? "" : undefined}
-        data-file-drag-over={isFileDragOver && !disabled ? "" : undefined}
+        data-file-drag-over={!disabled && fileDragMode ? (fileDragMode === "fusion" ? "" : "native") : undefined}
         onPaste={(event) => {
           if (locked) {event.preventDefault();return;}
           if (disabled) return;
@@ -1750,17 +1750,17 @@ export function ChatInput({
             event.preventDefault();
             event.dataTransfer.dropEffect = "copy";
             if (event.dataTransfer.types.includes(WORKSPACE_FILE_MIME))
-              setIsFileDragOver(true);
+              setFileDragMode(event.currentTarget.hasAttribute("data-file-fusion") ? "fusion" : "native");
           }
         }}
         onDragLeave={(event) => {
           if (!(event.relatedTarget instanceof Node) ||
               !event.currentTarget.contains(event.relatedTarget))
-            setIsFileDragOver(false);
+            setFileDragMode(null);
         }}
         onDrop={(event) => {
           if (locked) {event.preventDefault();return;}
-          setIsFileDragOver(false);
+          setFileDragMode(null);
           if (disabled) return;
           const files = Array.from(event.dataTransfer.files);
           const reference = parseWorkspaceFileReference(
