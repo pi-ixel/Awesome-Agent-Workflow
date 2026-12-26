@@ -1,5 +1,5 @@
 import { sessionDomains } from "../../agentRuntime/service.ts";
-import { editorWire } from "./editorContext.ts";
+import { restoreEditorWires, type EditorRecord } from "./editorHistory.ts";
 import { restoreSetup, type SessionToolsResolution } from "../sessions/sessionTools.ts";
 import type { TaskSnapshot } from "./sessionTasks.ts";
 import type { HistoryEvidence } from "../../host/types.ts";
@@ -244,12 +244,14 @@ export class SessionFactory {
       taskSnapshot,
     };
     const localUsers = store.activeSessionId === sessionId ? store.items : [];
+    let retainedContexts: readonly EditorRecord[] = [];
     let performanceTotals: PerformanceTotals | undefined;
     let replayStarted = false;
     let unsubscribe: (() => void) | undefined;
     try {
       const [saved, savedImages, hints] = await Promise.all([
-        readPersistedSessionLog(imageScope, this.logger, (totals, tasks) => {
+        readPersistedSessionLog(imageScope, this.logger, (totals, tasks, references) => {
+          retainedContexts = references ?? [];
           performanceTotals = totals;
           if (session.runtimeId !== "sdk" && tasks?.sessionId === sessionId) taskSnapshot ??= tasks;
         }),
@@ -367,6 +369,7 @@ export class SessionFactory {
             },
           ),
           savedItems.filter(user),
+          retainedContexts,
         ),
         savedItems,
       );
@@ -475,32 +478,13 @@ function restoreAssistantDates(
   });
 }
 
-/** 远端文本仅用于匹配本地已发送的引用，不把消息正文解析成新的外发授权。 */
-function restoreEditorWires(
-  items: readonly SessionItem[],
-  saved: readonly Extract<SessionItem, { kind: "user" }>[],
-) {
-  const sent = new Map<string, (typeof saved)[number]>();
-  for (const item of saved) {
-    if (item.editorContext)
-      sent.set(editorWire(item.text || item.imageFallbackText || "", item.editorContext), item);
-  }
-  if (!sent.size) return items;
-  return items.map((item) => {
-    if (item.kind !== "user") return item;
-    const match = sent.get(item.text);
-    if (!match || (item.messageId && match.messageId && item.messageId !== match.messageId))
-      return item;
-    return { ...item, text: match.text, editorContext: match.editorContext };
-  });
-}
-
 /** Reattach local turn metadata only when the user-message mapping is unambiguous. */
 export function restoreStoppedTurns(
   items: readonly SessionItem[],
   saved: readonly Extract<SessionItem, { kind: "user" }>[],
+  retained: readonly EditorRecord[] = [],
 ): readonly SessionItem[] {
-  items = restoreEditorWires(items, saved);
+  items = restoreEditorWires(items, saved, retained);
   const users = items.filter(
     (item): item is Extract<SessionItem, { kind: "user" }> =>
       item.kind === "user",

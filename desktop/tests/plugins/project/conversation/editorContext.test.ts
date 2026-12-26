@@ -10,7 +10,13 @@ import {
   prepareEditorSubmission,
   readCandidate,
 } from "../../../../src/plugins/project/conversation/editorSubmission.ts";
-import { createSessionStore } from "../../../../src/plugins/project/conversation/sessionStore.ts";
+import {
+  createSessionStore,
+  readSessionLog,
+  SESSION_LOG_ITEM_LIMIT,
+} from "../../../../src/plugins/project/conversation/sessionStore.ts";
+import type { EditorRecord } from "../../../../src/plugins/project/conversation/editorHistory.ts";
+import { createLogger } from "../../../../src/shared/logging/logger.ts";
 import { restoreStoppedTurns } from "../../../../src/plugins/project/conversation/SessionFactory.ts";
 import {
   readPromptQueue,
@@ -165,4 +171,47 @@ it("等待复查时注销文档域，旧授权不能复活", async () => {
   const result = verifier.verify(project, agentKey, editorContext);
   release();
   await expect(result).resolves.toBe(false);
+});
+
+it("长会话按消息保留裁剪的旧选区，复开和换项目不混用记录", async () => {
+  const scope = "editor-history";
+  const logger = createLogger("test");
+  const store = createSessionStore();
+  const original = {
+    kind: "user" as const, id: "question-id", text: "初始提问",
+    createdAt: "", messageId: "remote-id", editorContext,
+  };
+  await store.getState().setSessionLogTarget(scope);
+  store.setState({
+    items: [
+      original,
+      ...Array.from({ length: 2010 }, (_, i) => ({
+        kind: "user" as const, id: String(i), text: "其他消息", createdAt: "",
+      })),
+    ],
+  });
+  await store.getState().setSessionLogTarget(null);
+  let records: readonly EditorRecord[] = [];
+  const recent = readSessionLog(scope, logger, (...[, , refs]) => {
+    records = refs ?? [];
+  });
+  expect(recent).toHaveLength(SESSION_LOG_ITEM_LIMIT);
+  expect(records).toEqual([{
+    id: "question-id", messageId: "remote-id", editorContext,
+  }]);
+  const replay = {
+    kind: "user" as const, id: "replayed", createdAt: "",
+    text: editorWire(original.text, editorContext), messageId: "remote-id",
+  };
+  expect(restoreStoppedTurns([replay], [], records)).toEqual([original]);
+  expect(restoreStoppedTurns([replay], [])).toEqual([replay]);
+  await store.getState().setSessionLogTarget(scope);
+  await store.getState().restoreSessionLog(scope);
+  store.getState().beginTurn("后续消息");
+  await store.getState().setSessionLogTarget(null);
+  readSessionLog(scope, logger, (...[, , refs]) => expect(refs).toEqual(records));
+  await store.getState().setSessionLogTarget("other");
+  store.getState().beginTurn("其他会话");
+  await store.getState().setSessionLogTarget(null);
+  readSessionLog("other", logger, (...[, , refs]) => expect(refs).toEqual([]));
 });

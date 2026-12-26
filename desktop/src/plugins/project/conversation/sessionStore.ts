@@ -19,6 +19,7 @@ import { createSessionActions } from "./actions.ts";
 import { MessageParts } from "./messageParts.ts";
 import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 import { editorFields, readEditorContext, type EditorContext } from "./editorContext.ts";
+import { readEditorRecords, retainEditorRecords, type EditorRecord } from "./editorHistory.ts";
 import type { createMessageImageHistory } from "./messageImageHistory.ts";
 import { readPersistedPromptQueue, readPromptQueue, writePromptQueue } from "./queuePersistence.ts";
 import { nativeSnapshots, sessionLogKey } from "./snapshotStorage.ts";
@@ -472,8 +473,13 @@ export const SESSION_LOG_ITEM_LIMIT = 200;
 const SESSION_LOG_THROTTLE_MS = 2000;
 
 /** 快照持久化形状（带版本号，形状变更时升版本）。 */
-type SnapshotReader = (totals: PerformanceTotals | undefined, tasks?: TaskSnapshot) => void;
+type SnapshotReader = (
+  totals: PerformanceTotals | undefined,
+  tasks?: TaskSnapshot,
+  editorRecords?: readonly EditorRecord[],
+) => void;
 interface SessionLogPayload {
+  readonly editorRecords?: readonly EditorRecord[];
   readonly taskSnapshot?: TaskSnapshot;
   readonly performanceTotals?: PerformanceTotals;
   readonly version: 1;
@@ -509,6 +515,7 @@ function writeSessionLog(
   logger: Logger,
   performanceTotals?: PerformanceTotals,
   taskSnapshot?: TaskSnapshot,
+  previousRecords: readonly EditorRecord[] = [],
 ): string | null | Promise<string | null> {
   function failed(error: unknown): string {
     const reason = error instanceof Error ? error.message : String(error);
@@ -529,12 +536,15 @@ function writeSessionLog(
         persisted: persisted.length,
       });
     }
+    const preview = snapshotItems(persisted);
+    const editorRecords = retainEditorRecords(previousRecords, items, preview);
     const payload: SessionLogPayload = {
       version: 1,
+      ...(editorRecords.length ? { editorRecords } : {}),
       performanceTotals,
       taskSnapshot,
       savedAt: new Date().toISOString(),
-      items: snapshotItems(persisted).map((item) =>
+      items: preview.map((item) =>
         item.kind === "user" && item.attachments?.length
           ? { ...item, attachments: undefined }
           : item,
@@ -796,7 +806,11 @@ function parseSessionLog(raw: string | null, onTotals?: SnapshotReader): Session
     if (record["version"] !== 1 || !Array.isArray(record["items"])) {
       return [];
     }
-    onTotals?.(parsePerformanceTotals(record.performanceTotals), readTasks(record.taskSnapshot));
+    onTotals?.(
+      parsePerformanceTotals(record.performanceTotals),
+      readTasks(record.taskSnapshot),
+      readEditorRecords(record.editorRecords),
+    );
     const items: SessionItem[] = [];
     for (const entry of record["items"]) {
       const item = sanitizeRestoredItem(entry);
@@ -918,9 +932,11 @@ export const createSessionStore = (
     };
     // 消息快照的持久化目标（null = 不持久化）与节流定时器
     let logTargetPath: string | null = null;
+    let editorRecords: readonly EditorRecord[] = [];
     let queueTargetPath: string | null = null;
     let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
     type Checkpoint = {
+      editorRecords: readonly EditorRecord[];
       source: readonly SessionItem[];
       revision: number;
       items: readonly SessionItem[];
@@ -937,7 +953,7 @@ export const createSessionStore = (
         logger.warn("消息图片保存失败", { reason: String(error) });
         get().pushNotice("warn", "消息图片保存失败，重新加载后可能无法显示");
       });
-      return writeSessionLog(target, items, logger, totals, checkpoint.taskSnapshot);
+      return writeSessionLog(target, items, logger, totals, checkpoint.taskSnapshot, checkpoint.editorRecords);
     };
 
     const finishCheckpoint = (target: string, checkpoint: Checkpoint, error: string | null) => {
@@ -977,7 +993,7 @@ export const createSessionStore = (
           : base
         : collectPerformance(items, false, Date.now());
       const target = logTargetPath;
-      const checkpoint = { source, revision: streamRevision, items, totals, taskSnapshot: state.taskSnapshot };
+      const checkpoint = { source, revision: streamRevision, items, totals, taskSnapshot: state.taskSnapshot, editorRecords };
       lastCheckpoint = { source, revision: streamRevision };
       if (nativeSnapshots.available()) {
         pendingWrites.set(target, checkpoint);
@@ -2268,6 +2284,7 @@ export const createSessionStore = (
       requestCancel: actions.requestCancel,
 
       clear: () => {
+        editorRecords = [];
         replayTasksForLabels = undefined;
         toolOrder = 0;
         dropPendingChunks();
@@ -2370,12 +2387,15 @@ export const createSessionStore = (
         dropPendingChunks();
         let totals: PerformanceTotals | undefined;
         let tasks: TaskSnapshot | undefined;
-        const onTotals: SnapshotReader = (value, snapshot) => {
+        let retained: readonly EditorRecord[] = [];
+        const onTotals: SnapshotReader = (value, snapshot, references) => {
           totals = value;
           tasks = snapshot;
+          retained = references ?? [];
         };
         const restore = (restored: SessionItem[]) => {
           if (!restored.length) return;
+          if (logTargetPath === workspacePath) editorRecords = retained;
           get().restoreItems(restored, true, undefined, tasks);
           set({ performanceTotals: totals });
           logger.info("已灌回本地消息快照", { workspacePath, count: restored.length });
@@ -2404,6 +2424,7 @@ export const createSessionStore = (
         const previousQueueTarget = queueTargetPath;
         queueTargetPath = scope;
         logTargetPath = workspacePath;
+        editorRecords = [];
         lastCheckpoint = undefined;
         retryQueueRead = undefined;
         const mergeQueue = (restored: readonly QueuedPrompt[]) => {
