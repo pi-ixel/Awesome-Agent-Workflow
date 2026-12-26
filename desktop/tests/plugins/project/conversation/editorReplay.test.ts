@@ -58,10 +58,8 @@ it("回放先认领本地记录；缺失、重复或内容冲突都不能退为�
     [{ ...local, editorContext: { ...context, references: [other] } }],
   ]) {
     const restored = replay(records);
-    expect(restored).toMatchObject({
-      editorReplayBlocked: true,
-      text: expect.stringContaining("question"),
-    });
+    expect(restored).toMatchObject({ editorReplayBlocked: true });
+    expect(restored).toHaveProperty("text", expect.stringContaining("question"));
     expect(JSON.stringify(restored)).not.toMatch(/secret|App\.java/);
   }
 });
@@ -77,7 +75,7 @@ it("旧快照、断开的历史引用和自动队列禁止原样重投或发送�
   };
   const snapshot = read(read([item]));
   expect(snapshot[0]).toMatchObject({ editorReplayBlocked: true });
-  const prompt = vi.fn(async () => ({ stopReason: "end_turn" as const }));
+  const prompt = vi.fn(() => Promise.resolve({ stopReason: "end_turn" as const }));
   const store = createSessionStore("agent");
   const state = () => store.getState();
   state().bindSession({ prompt, cancel() {} });
