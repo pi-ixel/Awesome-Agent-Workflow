@@ -1,6 +1,7 @@
 import type { IndexStatus } from "../../../shared/codeOptions.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
 import { invoke, type NativeInvoke } from "../adapters/invoke.ts";
+import { withDrafts, type DraftSource } from "./navigationDrafts.ts";
 import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 export type SymbolWindow = {
   offset?: number;
@@ -9,6 +10,9 @@ export type SymbolWindow = {
   epoch?: number;
 };
 export type CandidatePage = SymbolWindow & {
+  status?: "ok" | "partial";
+  nextOffset?: number;
+  previousOffset?: number;
   routeReason?: string | null;
   view?: string;
   generation?: number;
@@ -27,6 +31,7 @@ export type CandidatePage = SymbolWindow & {
     parameters?: (string | null)[] | null;
     returns?: string | null;
     targetId?: string;
+    targetCount?: number;
     origin?: Destination["range"];
     down?: boolean;
     exact?: boolean;
@@ -34,6 +39,7 @@ export type CandidatePage = SymbolWindow & {
     range?: Destination["range"];
     line: number;
     dirty?: boolean;
+    draft?: boolean;
     epoch?: number;
   }[];
 };
@@ -174,6 +180,7 @@ export function navigationForGrant(
       path: string,
       source: string,
       visible?: Destination["range"],
+      window?: { epoch: number; offset: number; down?: boolean },
     ) => {
       const version = generation;
       if (!current()) throw Error("视图失效");
@@ -186,12 +193,14 @@ export function navigationForGrant(
           path,
           source,
           visible,
+          ...(window && {epoch: window.epoch, offset: window.offset, down: window.down}),
         },
       });
       if (
         !current() ||
         generation !== version ||
         page.view !== view ||
+        (window && (page.epoch !== window.epoch || page.offset !== window.offset)) ||
         page.epoch === undefined
       )
         throw Error("视图失效");
@@ -201,15 +210,26 @@ export function navigationForGrant(
       void call("code_navigation", {
         input: { op: "cancelView", view, root, session },
       }).catch(() => {}),
-    candidates: (
-      op: "implementation" | "references" | "routes" | "documentSymbol",
+    candidates: async (
+      op: "definition" | "implementation" | "typeDefinition" | "references" | "routes" | "documentSymbol",
       path: string,
       source: string,
       position: Point,
-    ) =>
-      call<CandidatePage>("code_navigation", {
-        input: { op, root, session, path, source, position },
-      }),
+      window?: { epoch: number; ticket: number; offset: number },
+    ) => {
+      const version = generation;
+      if (!current()) throw Error("视图失效");
+      if (op === "definition" && !window) throw Error("定义查询缺少翻页凭据");
+      const page = await call<CandidatePage>("code_navigation", {
+        input: { op, root, session, path, source, position,
+          ...(op === "definition" && { includeCandidates: true }),
+          ...(window && {epoch: window.epoch, ticket: window.ticket, offset: window.offset}) },
+      });
+      if (!current() || generation !== version || (window &&
+          (page.ticket !== window.ticket || page.epoch !== window.epoch ||
+           page.offset !== window.offset))) throw Error("候选已失效");
+      return page;
+    },
     symbolsPage: turnPage("symbolsPage"),
     routePage: turnPage("routePage"),
     routeSearch: async (query: string, markerPath?: string) => {
@@ -251,9 +271,20 @@ export function navigationForGrant(
       call<Destination | null>("code_navigation", {
         input: { op: "definition", root, session, path, source, position },
       }),
+    resolveOrList: async (path: string, source: string, position: Point) => {
+      const version = generation;
+      if (!current()) throw Error("视图失效");
+      const result = await call<Destination | CandidatePage | null>("code_navigation", {
+        input: { op: "definition", root, session, path, source, position, includeCandidates: true },
+      });
+      if (!current() || generation !== version) throw Error("候选已失效");
+      return result;
+    },
   };
 }
-export type NavigationGrant = ReturnType<typeof navigationForGrant>;
+type NativeGrant = ReturnType<typeof navigationForGrant>;
+export type NavigationGrant = Omit<NativeGrant, "resolveOrList"> &
+  Partial<Pick<NativeGrant, "resolveOrList">>;
 
 export type Binding = {
   related?: readonly string[];
@@ -261,6 +292,7 @@ export type Binding = {
   root: string;
 };
 export function navigationScope(call: NativeInvoke) {
+  let draftSource: DraftSource | undefined;
   const listeners = new Set<() => void>();
   let selected = "",
     version = 0,
@@ -318,7 +350,7 @@ export function navigationScope(call: NativeInvoke) {
             pair.root,
             pair.session,
             () => version === ticket,
-            call,
+            withDrafts(call, binding.project, pair, () => draftSource, () => version === ticket),
             pair.related,
             historyKey,
           ),
@@ -329,6 +361,12 @@ export function navigationScope(call: NativeInvoke) {
       });
   }
   return {
+    provideDrafts(reader: DraftSource) {
+      draftSource = reader;
+      return () => {
+        if (draftSource === reader) draftSource = undefined;
+      };
+    },
     settings: (action:string,mask?:number) => call<IndexStatus>("code_navigation",{input:{op:"settings",action,mask,session:value?.id}}),
     available: () =>
       call<boolean>("code_navigation", { input: { op: "available" } }).catch(

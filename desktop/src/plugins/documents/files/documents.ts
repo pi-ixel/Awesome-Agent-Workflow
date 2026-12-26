@@ -5,7 +5,7 @@ import type { DocumentFileHost } from "../../host/types.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
 import { createFileFind } from "../search/fileFind.ts";
-import { createMarkdownEditor } from "../editor/editor.ts";
+import { createMarkdownEditor, markdownDirty } from "../editor/editor.ts";
 import { DIRECTORY_READ_CONCURRENCY } from "../config.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
@@ -17,6 +17,12 @@ export function createDocuments(
 ): DocumentsService & { dispose(this: void): void } {
   const { dispose: disposeEditor, releaseProject: releaseEditorProject, ...editor } =
     createMarkdownEditor(files);
+  const releaseDrafts = files.navigationScope?.provideDrafts?.((project) =>
+    editor.unsaved(project).flatMap(({ path }) => {
+      const doc = editor.snapshot(path);
+      return doc && markdownDirty(doc) ? [doc] : [];
+    }),
+  );
   const { dispose: disposeFileFind, ...fileFind } = createFileFind(
     typeof document === "undefined" ? undefined : document,
   );
@@ -163,6 +169,7 @@ export function createDocuments(
       if (disposed) return;
       disposed = true;
       files.navigationScope?.select();
+      releaseDrafts?.();
       index.clear();
       annotationNavigation.dispose();
       setAnnotation(null);

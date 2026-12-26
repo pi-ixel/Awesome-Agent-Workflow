@@ -2,6 +2,8 @@ import { useCallback } from "react";
 import type { EditorView } from "@codemirror/view";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import type { useOutline } from "./useOutline.tsx";
+import { inspectWindow } from "./useOutlineWindow.ts";
+import { turnCandidate, validDefinitionPage } from "./candidateWindow.ts";
 import { singleTarget } from "./singleTarget.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
 import { useDraftContext } from "./draftContext.ts";
@@ -43,6 +45,13 @@ export type Peek = {
   close: () => void;
   open: () => void;
 };
+async function confirmPair(grant: Grant, path: string, target: string, epoch?: number) {
+  if (path === target) return grant.confirm(path, epoch);
+  return (await Promise.all([
+    grant.confirm(target, epoch),
+    grant.confirm(path, epoch),
+  ])).every(Boolean);
+}
 export function useCodeNavigation(
   documents: DocumentsService,
   root: string,
@@ -67,20 +76,24 @@ export function useCodeNavigation(
   const draft = useDraftContext(root);
   const trail = grant && trailFor(grant);
   const [list, set] = useState<
-    (Request & { op: string; page: CandidatePage }) | null
+    (Request & { op: string; page: CandidatePage; loading?: boolean; previewOnly?: boolean }) | null
   >(null);
   const [peek, inspect] = useState<
-    (Request & { target: DefinitionTarget }) | null
+    (Request & { target: Visit; candidateEpoch?: number }) | null
   >(null);
   const [, refresh] = useState(0);
   const origin = useRef<Place | undefined>(undefined);
   const revision = useRef(0);
+  const inspecting = useRef<(() => void) | undefined>(undefined);
   const relations = useRef<ReturnType<typeof useOutline>["relations"]>(undefined);
   const actions = useRef({ open, unavailable, openCode });
   useLayoutEffect(() => {
     actions.current = { open, unavailable, openCode };
   });
   const close = () => {
+    if (list?.previewOnly) el?.dispatchEvent(new Event("dismiss-code-peek"));
+    inspecting.current?.();
+    inspecting.current = undefined;
     revision.current++;
     set(null);
   };
@@ -152,6 +165,7 @@ export function useCodeNavigation(
     target: Visit,
     check: () => boolean,
     confirmedVersion?: string,
+    candidateEpoch?: number,
   ) {
     const from = origin.current;
     if (
@@ -179,7 +193,10 @@ export function useCodeNavigation(
       ]);
       if (!valid()) return;
       const after = snapshot?.version;
-      if (!before || !after || snapshot?.text !== target.text) {
+      const authorized = candidateEpoch === undefined ||
+        await confirmPair(grant, path, target.path, candidateEpoch);
+      if (!valid()) return;
+      if (!authorized || !before || !after || snapshot?.text !== target.text) {
         dismiss();
         actions.current.unavailable();
         return;
@@ -225,8 +242,13 @@ export function useCodeNavigation(
         inspect(null);
         origin.current = { path, range, scroll: viewport(el) };
       },
-      show: (op, page, valid, line) => {
+      show: (op, page, valid, line, previewOnly) => {
         if (!valid()) return;
+        if (op === "definition") {
+          if (!validDefinitionPage(grant, page, 0)) return actions.current.unavailable();
+          set({ valid, line, sourcePath: path, grant, op, page, previewOnly });
+          return;
+        }
         // The legacy implementation IPC omits confidence. Require an independent
         // exact visible relation for the same declaration, epoch and destination.
         const doc = relations.current;
@@ -239,7 +261,7 @@ export function useCodeNavigation(
             e.origin.start.line === point.line && e.origin.end.line === point.line &&
             e.origin.start.character <= point.character && point.character < e.origin.end.character);
           const edge = edges[0];
-          if (edges.length === 1 && edge?.exact && edge.range &&
+          if (edges.length === 1 && edge?.exact && (edge.targetCount ?? 1) === 1 && edge.range &&
               pathKey(edge.path) === pathKey(row.path) &&
               edge.range.start.line === row.range.start.line &&
               edge.range.start.character === row.range.start.character) {
@@ -269,6 +291,8 @@ export function useCodeNavigation(
     });
     return () => {
       revision.current++;
+      inspecting.current?.();
+      inspecting.current = undefined;
       origin.current = undefined;
       set(null);
       inspect(null);
@@ -279,6 +303,52 @@ export function useCodeNavigation(
     list && list.grant === grant && list.sourcePath === path && list.valid()
       ? list
       : null;
+  function loadRelation(request: Request, page: CandidatePage, offset: number) {
+    const row = page.items[0];
+    if (!grant || !row?.origin || row.down === undefined || source === undefined ||
+        !request.valid() || !current()) return;
+    const count = page.total ?? row.targetCount;
+    if (!count) return;
+    const ticket = ++revision.current;
+    const valid = () => revision.current === ticket && request.valid() && current();
+    const id = crypto.randomUUID();
+    const cancel = () => grant.cancelView(id);
+    inspecting.current = cancel;
+    set({...request, op:"relations", page, loading:true});
+    void inspectWindow(grant,id,path,source,page,offset,{origin:row.origin,down:row.down,count})
+      .then(next => {
+        if (valid()) set({...request, op:"relations",page:{...next,total:count},loading:false});
+      })
+      .catch(() => {
+        if (!valid()) return;
+        close();
+        actions.current.unavailable();
+      })
+      .finally(() => {
+        if (inspecting.current === cancel) inspecting.current = undefined;
+      });
+  }
+  function turn(offset: number) {
+    const point = origin.current?.range.start;
+    if (!candidates || !grant || !point || source === undefined || candidates.loading ||
+        !candidates.valid() || !current()) return;
+    const { op, page } = candidates;
+    if (offset !== page.nextOffset && offset !== page.previousOffset) return;
+    if (op === "relations") return loadRelation(candidates,page,offset);
+    if (op !== "definition" && op !== "implementation" && op !== "references") return;
+    const ticket = ++revision.current;
+    const valid = () => revision.current === ticket && candidates.valid() && current();
+    set({ ...candidates, loading: true });
+    void turnCandidate(grant, op, path, source, point, page, offset)
+      .then(next => {
+        if (valid()) set({ ...candidates, page: next, loading: false });
+      })
+      .catch(() => {
+        if (!valid()) return;
+        close();
+        actions.current.unavailable();
+      });
+  }
   const preview: Peek | undefined =
     peek && peek.grant === grant && peek.sourcePath === path && peek.valid()
       ? {
@@ -289,7 +359,8 @@ export function useCodeNavigation(
             el?.focus({ preventScroll: true });
           },
           open: () => {
-            if (peek.valid() && current()) void visit(peek.target, peek.valid);
+            if (peek.valid() && current())
+              void visit(peek.target, peek.valid, undefined, peek.candidateEpoch);
           },
         }
       : undefined;
@@ -371,28 +442,35 @@ export function useCodeNavigation(
     if (adding && (!append || row.epoch === undefined)) return;
     if (
       row.dirty ||
+      (request === candidates && candidates && (candidates.loading ||
+        (candidates.page.epoch !== undefined && row.epoch !== candidates.page.epoch))) ||
       !grant ||
       !allowed(grant, row.path) ||
       !request?.valid() ||
       !row.range
     )
       return;
+    const draftDoc = row.draft ? documents.editor.snapshot(row.path) : undefined;
+    if (row.draft && (!draftDoc || draftDoc.conflict)) {
+      close();
+      actions.current.unavailable();
+      return;
+    }
     const ticket = ++revision.current;
-    const valid = () =>
-      ticket === revision.current && current() && request.valid();
+    const valid = () => ticket === revision.current && current() && request.valid();
+    const draftValid = () => {
+      if (!draftDoc) return true;
+      const latest = documents.editor.snapshot(row.path);
+      return latest?.docId === draftDoc.docId && latest.bufferVersion === draftDoc.bufferVersion &&
+        !latest.conflict && latest.text === draftDoc.text;
+    };
     const range = row.range;
+    const definition = request === candidates && candidates?.op === "definition" ? candidates : undefined;
     if (row.origin && el)
       origin.current = { path, range: row.origin, scroll: viewport(el) };
     void (async () => {
       const confirmed = async () =>
-        valid() &&
-        (
-          await Promise.all([
-            grant.confirm(row.path, row.epoch),
-            grant.confirm(path, row.epoch),
-          ])
-        ).every(Boolean) &&
-        valid();
+        valid() && await confirmPair(grant, path, row.path, row.epoch) && valid();
       if (!(await confirmed())) throw Error("过期");
       const snapshot = await readSmallSnapshot(
         documents,
@@ -400,16 +478,25 @@ export function useCodeNavigation(
         valid,
         true,
       );
-      if (!snapshot || !(await confirmed())) throw Error("过期");
+      if (!snapshot || !(await confirmed()) || !draftValid() ||
+          (draftDoc && snapshot.text !== draftDoc.text)) throw Error("过期");
       if (append) {
         append(row.path, { path: row.path, text: snapshot.text, range });
         return;
       }
-      await visit(
-        { path: row.path, text: snapshot.text, range, partialJump },
-        request.valid,
-        snapshot.version,
-      );
+      const target = {
+        path: row.path, text: snapshot.text, range,
+        partialJump: definition ? !definition.page.complete : partialJump,
+      };
+      const stillValid = () => request.valid() && draftValid();
+      if (definition?.previewOnly) {
+        set(null);
+        inspect({ grant, sourcePath: path, target, line: request.line,
+          valid: stillValid, candidateEpoch: row.epoch });
+        el?.focus({ preventScroll: true });
+        return;
+      }
+      await visit(target, stillValid, snapshot.version);
     })().catch(() => {
       if (valid()) {
         close();
@@ -426,6 +513,7 @@ export function useCodeNavigation(
     forward,
     preview,
     candidates,
+    turn,
     close,
     previous: trail?.destination(path, -1),
     next: trail?.destination(path, 1),
@@ -462,6 +550,7 @@ export function useCodeNavigation(
         valid,
         line: range.start.line + 1,
       };
+      if ((page.items[0]?.targetCount ?? 1) > 1) return loadRelation(request,page,0);
       const first = singleTarget("relations", page);
       if (first) choose(first, false, request, !page.complete);
       else set({ ...request, op: "relations", page });

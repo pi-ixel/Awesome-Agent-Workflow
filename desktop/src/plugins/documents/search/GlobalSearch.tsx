@@ -614,9 +614,7 @@ function Search({
     files.notice ||
     (page && !page.complete
       ? http
-        ? page.routeReason === "limit"
-          ? "接口覆盖不完整，仅展示前 600 条，请缩小路径范围"
-          : page.routeReason === "dynamic route or method"
+        ? page.routeReason === "dynamic route or method"
             ? "接口覆盖不完整，包含动态路径或不确定方法"
             : "接口覆盖不完整，可能缺少调用或草稿，请缩小路径范围"
         : "符号覆盖不完整，可能缺少未保存内容"

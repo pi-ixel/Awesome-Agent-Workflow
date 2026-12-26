@@ -14,7 +14,10 @@ export function NavigationPopup({
   page,
   heading,
   summary,
+  reason,
   status,
+  turn,
+  loading,
   close,
   children,
 }: {
@@ -24,11 +27,24 @@ export function NavigationPopup({
   page?: CandidatePage;
   heading?: string;
   summary?: string;
+  reason?: string;
   status?: boolean;
+  turn?: (offset: number) => void;
+  loading?: boolean;
   close: () => void;
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (panel.current && page?.offset !== undefined) {
+      panel.current.scrollTop = 0;
+      panel.current
+        .querySelector<HTMLButtonElement>(
+          ".route-hit > button:first-child:enabled",
+        )
+        ?.focus({ preventScroll: true });
+    }
+  }, [page?.offset]);
   useLayoutEffect(() => {
     const box = panel.current!;
     let x, y;
@@ -88,13 +104,33 @@ export function NavigationPopup({
     };
   }, [view, close]);
   return createPortal(
-    <HintSurface open surfaceKind="card"
+    <HintSurface
+      open
+      surfaceKind="card"
       ref={panel}
       className="route-popup"
       role={status ? "status" : "dialog"}
       aria-label={label}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+        if (
+          turn &&
+          page &&
+          !loading &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          !e.metaKey &&
+          !e.shiftKey &&
+          (e.key === "PageDown" || e.key === "PageUp")
+        ) {
+          const at =
+            e.key === "PageDown" ? page.nextOffset : page.previousOffset;
+          if (at === undefined) return;
+          e.preventDefault();
+          e.stopPropagation();
+          turn(at);
+          return;
+        }
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
         const buttons = Array.from(
           e.currentTarget.querySelectorAll<HTMLButtonElement>(
@@ -112,33 +148,89 @@ export function NavigationPopup({
       }}
     >
       {page && (
-        <div className="route-title">
+        <div className="route-title flex-wrap">
           <strong>{heading ?? label}</strong>
           <span className="route-count">
             {page.items.length}
             {!page.complete && (
-              <span role="img" aria-label="部分结果"><TriangleAlertIcon className="ui-icon-14" /></span>
+              <span role="img" aria-label="部分结果">
+                <TriangleAlertIcon className="ui-icon-14" />
+              </span>
             )}
           </span>
           {summary && <code>{summary}</code>}
+          {turn && (
+            <CandidateControls page={page} turn={turn} loading={loading} />
+          )}
         </div>
       )}
-      {page && !page.items.length ? (
+      {reason && (
+        <div role="status" className="break-words px-2 py-1 text-ink-subtle">
+          {reason}
+        </div>
+      )}
+      {page && !page.items.length && !reason ? (
         <div role="status" className="px-2 py-3 text-center text-ink-subtle">
           {page.complete ? "未找到匹配项" : "已分析范围内没有可打开的匹配项"}
         </div>
-      ) : children}
+      ) : (
+        children
+      )}
     </HintSurface>,
     document.body,
   );
 }
 
 /** Keep the location, declaration and optional confidence label on the same row. */
-export function LocationButton({children, ...props}: Pick<ComponentProps<typeof ActionButton>,
-  "children" | "disabled" | "onClick" | "onKeyDown"> & {"data-hint": string}) {
+export function LocationButton({
+  children,
+  ...props
+}: Pick<
+  ComponentProps<typeof ActionButton>,
+  "children" | "disabled" | "onClick" | "onKeyDown"
+> & { "data-hint": string }) {
   return (
-    <ActionButton {...props} tone="ghost" contentLayout="custom" className="flex min-w-0 items-center gap-2 text-left">
+    <ActionButton
+      {...props}
+      tone="ghost"
+      contentLayout="custom"
+      className="flex min-w-0 items-center gap-2 text-left"
+    >
       {children}
     </ActionButton>
+  );
+}
+
+export function CandidateControls({
+  page,
+  turn,
+  loading,
+}: {
+  page: CandidatePage;
+  turn: (offset: number) => void;
+  loading?: boolean;
+}) {
+  const { previousOffset, nextOffset, offset = 0 } = page;
+  if (previousOffset === undefined && nextOffset === undefined) return null;
+  return (
+    <div className="ml-auto flex items-center gap-1" aria-busy={loading}>
+      <span aria-live="polite">
+        {loading ? "读取中…" : offset + 1 + "–" + (offset + page.items.length)}
+      </span>
+      <ActionButton
+        tone="ghost"
+        disabled={loading || previousOffset === undefined}
+        onClick={() => previousOffset !== undefined && turn(previousOffset)}
+      >
+        上一页
+      </ActionButton>
+      <ActionButton
+        tone="ghost"
+        disabled={loading || nextOffset === undefined}
+        onClick={() => nextOffset !== undefined && turn(nextOffset)}
+      >
+        下一页
+      </ActionButton>
+    </div>
   );
 }
