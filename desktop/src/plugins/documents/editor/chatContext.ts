@@ -46,7 +46,10 @@ function relative(project: string, path: string) {
     !isAbsolutePath(path)
   )
     return;
-  const name = normalizePath(path).slice(root.length + 1);
+  // A sensitive directory may itself be the workspace or an ancestor.
+  const full = normalizePath(path);
+  if (!safe(full.replace(/^(?:[a-z]:\/|\/\/?)/i, ""))) return;
+  const name = full.slice(root.length + 1);
   if (!safe(name)) return;
   return name;
 }

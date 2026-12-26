@@ -20,7 +20,7 @@ const frozen: EditorFocus = {
   path: "src/A.java",
   cursor: { line: 0, column: 0 },
 };
-function setup() {
+function setup(owner = project) {
   const rules = vi.fn().mockResolvedValue([]);
   const documents = createTestDocuments({
     ...documentFileHost,
@@ -42,7 +42,7 @@ function setup() {
   const binding = contextBindings(source)!;
   const off = binding.controls({
     enabled: () => enabled,
-    active: (root, tab) => project === root && tab === selected,
+    active: (root, tab) => owner === root && tab === selected,
     subscribe(fn) {
       refresh = fn;
       return () => {};
@@ -120,6 +120,38 @@ it("publishes only the foreground CM view and verifies the frozen path after the
     env.dispose();
   }
 });
+it("checks sensitive ancestors before publishing and again at dispatch", async () => {
+  const owner = "D:/home/.KuBe/nested";
+  const env = setup(owner);
+  const { unmount } = render(
+    <FilePreview
+      documents={env.documents}
+      contextTab="file-1"
+      path={owner + "/src/A.java"}
+      project={owner}
+      onOpen={() => {}}
+    />,
+  );
+  try {
+    const content = await screen.findByRole("textbox", { name: "文件源码" });
+    const view = EditorView.findFromDOM(content)!;
+    act(() => view.dispatch({ selection: { anchor: 7, head: 5 } }));
+    expect(env.source.read(owner, "agent")).toBeUndefined();
+    for (const [root, name] of [
+      [owner, frozen.path],
+      ["D:\\home\\.kube", "config"],
+      ["/home/.config", "gcloud/config"],
+      ["/home/.ssh/nested", "config"],
+    ] as const) {
+      expect(await env.source.verify!(root, "agent", { ...frozen, path: name })).toBe(false);
+    }
+    expect(env.rules).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    env.dispose();
+  }
+});
+
 it("denies remote, sensitive, escaping and ignored paths, including on retry after grant revocation", async () => {
   const env = setup();
   const { rules, source } = env;
