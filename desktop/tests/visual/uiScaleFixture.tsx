@@ -68,7 +68,7 @@ function editorSurface() {
     getItem: () => record,
     setItem: (_, value) => { record = value; },
   }, "editor-fixture"));
-  owner.service.enable("autoSave", "remoteAutoSave", "font", "tabSize", "softWrap");
+  owner.service.enable("autoSave", "remoteAutoSave", "font", "tabSize", "softWrap", "editorContext");
   const state = { contextPath: formatRemoteProjectPath("fixture", "/sample") };
   return {
     ...workbench,
