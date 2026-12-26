@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
-import { matchesShortcut, type Shortcuts } from "../../workbench/service.ts";
+import { problemSourceKey } from "../editor/workbenchBindings.ts";
+import type { Shortcuts } from "../../workbench/service.ts";
 import type { EditorIntelligence } from "../editor/intelligence.ts";
 import {
   NavigationPopup,
@@ -101,11 +102,7 @@ export function useFileProblems(
                   key={item.id}
                   onKeyDown={(event) => {
                     if (
-                      !matchesShortcut(
-                        shortcuts,
-                        "problems.source",
-                        event.nativeEvent,
-                      ) ||
+                      !problemSourceKey(shortcuts, event.nativeEvent) ||
                       !active?.current()
                     )
                       return;
