@@ -49,6 +49,7 @@ const files = new Map([
 function setup(
   items: Hit[] = [a, b],
   editor?: Partial<DocumentsService["editor"]>,
+  textWindow?: DocumentsService["textWindow"],
 ) {
   let active = true;
   let change = () => {};
@@ -69,6 +70,7 @@ function setup(
   })));
   const documents = {
     editor,
+    textWindow,
     codeNavigation: grant,
     isActive: () => active,
     preview,
@@ -576,6 +578,86 @@ it(
   },
 );
 
+function chunks(text: string) {
+  const bytes = new TextEncoder().encode(text);
+  return vi.fn<NonNullable<DocumentsService["textWindow"]>>(async (_path, action) => {
+    if (action.op !== "read") throw Error();
+    const { offset } = action;
+    return {
+      bytes: bytes.length, offset, version: "v1", edits: [], dirty: false,
+      content: btoa(String.fromCharCode(...bytes.subarray(offset, offset + 8192))),
+    };
+  });
+}
+it("长行预览只读签收的首尾窗口，正式打开再交付完整 UTF-16 位置", async () => {
+  const prefix = "\uFEFFbefore\r\n🧭 ";
+  const match = "a".repeat(300000) + "终点";
+  const text = prefix + match + "🚀\r\nafter";
+  const hitByte = new TextEncoder().encode(prefix).length;
+  const row = {
+    ...b, endColumn: 4 + match.length, matched: "a".repeat(256),
+    matchedTruncated: true, proof: "signed", hitByte,
+    endByte: hitByte + new TextEncoder().encode(match).length,
+  };
+  const read = chunks(text);
+  const { grant, preview, search } = setup([row], undefined, read);
+  const field = search("a+");
+  const context = await screen.findByLabelText("代码预览");
+  expect(context.textContent).toMatch(/before.*🧭 .*….*终点🚀.*after/);
+  expect(context.textContent!.length).toBeLessThan(4096);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(preview).not.toHaveBeenCalled();
+  const receive = vi.fn(() => true);
+  const stop = receiveLocation(grant as unknown as Grant, receive);
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(receive).toHaveBeenCalledWith({
+    path: b.path, text, range: {
+      start: { line: 1, character: 3 }, end: { line: 1, character: 3 + match.length },
+    },
+  }));
+  stop();
+});
+it.each([true, false])("旧宿主和新宿主均能预览跨块字符，命中坐标 %s", async (modern) => {
+  const prefix = "\uFEFF" + "x".repeat(8185) + "\r\n🧭 ";
+  const bytes = new TextEncoder().encode(prefix).length;
+  const row = {
+    ...b, matched: "search", proof: "signed",
+    ...(modern ? { hitByte: bytes, endByte: bytes+6 } : {}),
+  };
+  const read = chunks(prefix + "search\rafter");
+  const { search } = setup([row], undefined, read);
+  search();
+  const context = await screen.findByLabelText("代码预览");
+  expect(context.querySelector("mark")?.textContent).toBe("search");
+  expect(context.textContent).toContain("🧭 search3after");
+  if (modern) expect(read).toHaveBeenCalledTimes(1);
+});
+it.each(["未签收", "版本变化"])("未签收偏移不可读取，窗口版本不一致时不展示 · %s", async (mode) => {
+  const row = { ...a, matched: "a", matchedTruncated: true, endColumn: 9001, hitByte: 0, endByte: 9000 };
+  const source = chunks("a".repeat(9000));
+  const read: DocumentsService["textWindow"] = async (path, action) => {
+    const chunk = await source(path, action);
+    return chunk?.offset ? { ...chunk, version: "v2" } : chunk;
+  };
+  const { search } = setup([mode === "未签收" ? row : {...row, proof:"signed"}], undefined, read);
+  search("a+");
+  await screen.findByText("无法安全预览该位置，请重新搜索");
+  expect(source).toHaveBeenCalledTimes(mode === "未签收" ? 0 : 2);
+});
+it("长草稿只显示命中附近，不复制整行到预览 DOM", async () => {
+  const left = "🧭".repeat(160000);
+  const text = left + "search" + "末".repeat(140000);
+  const doc = {
+    path: a.path, base: "disk", text, docId: "draft", bufferVersion: 2,
+    savedVersion: 1, conflict: false, saving: false, error: null,
+  };
+  const { search, preview } = setup([{ ...a, column:left.length+1, dirty:true, proof:"signed" }], {snapshot:()=>doc});
+  search();
+  const context = await screen.findByLabelText("代码预览");
+  expect(context.textContent).toContain("🧭search末");
+  expect(context.textContent!.length).toBeLessThan(4200);
+  expect(preview).not.toHaveBeenCalled();
+});
 it("已核实的普通草稿优先于磁盘，长正则命中以完整 UTF-16 范围打开", async () => {
   const text = "🧭 " + "a".repeat(700);
   const row = {

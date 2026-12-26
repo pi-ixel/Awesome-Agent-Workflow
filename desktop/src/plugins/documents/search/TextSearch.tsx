@@ -23,7 +23,7 @@ import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { watchScope } from "../codeNavigation/watch.ts";
 import { markdownDirty } from "../editor/editor.ts";
 import type { DocumentNavigation, DocumentsService } from "../service.ts";
-import type { DefinitionTarget } from "../ui/javaDefinition.ts";
+import { previewHit, type HitPreview } from "./textPreview.ts";
 import {
   groupHits,
   hitKey,
@@ -132,7 +132,7 @@ export function TextSearch({
   const [version, bump] = useState(0);
   const [preview, display] = useState<{
     row: Hit;
-    target: DefinitionTarget | null;
+    target: HitPreview | null;
   }>();
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -374,7 +374,7 @@ export function TextSearch({
     let live = true;
     const active = () => live && generation === revision.current && valid();
     const timer = window.setTimeout(() => {
-      void readHit(documents, grant, id, selected, query, active)
+      void previewHit(documents, grant, id, selected, query, active)
         .catch(() => null)
         .then((target) => {
           if (active()) display({ row: selected, target });
@@ -402,10 +402,8 @@ export function TextSearch({
     const active = () => ticket === request.current && valid();
     setOpening(true);
     try {
-      const target =
-        !row.dirty && preview?.row === row
-          ? preview.target
-          : await readHit(documents, grant, id, row, query, active);
+      // A preview is a bounded excerpt, never a navigation or chat target.
+      const target = await readHit(documents, grant, id, row, query, active);
       if (!active()) return;
       if (!target || !(await grant.textConfirm(id, row))) {
         if (active()) report("无法核实匹配位置，请重新搜索");
@@ -707,7 +705,7 @@ export function TextSearch({
             </div>
           )}
           {selected && preview?.row === selected && preview.target ? (
-            <SearchContext target={preview.target} />
+            <SearchContext target={preview.target} firstLine={preview.target.firstLine} />
           ) : (
             <p className="m-auto px-4 text-ui-sm text-ink-subtle">
               {!selected

@@ -7,7 +7,10 @@ import type { DefinitionTarget } from "../ui/javaDefinition.ts";
 import type { useGrant } from "../codeNavigation/useGrant.ts";
 
 export type Grant = NonNullable<ReturnType<typeof useGrant>>;
-export type Hit = Awaited<ReturnType<Grant["textPage"]>>["items"][number];
+export type Hit = Awaited<ReturnType<Grant["textPage"]>>["items"][number] & {
+  hitByte?: number;
+  endByte?: number;
+};
 export const hitKey = (row: Hit) =>
   JSON.stringify([row.path, row.line, row.column]);
 
@@ -84,6 +87,20 @@ export async function readHit(
   query: string,
   active: () => boolean,
 ) {
+  return verifiedHit(documents, grant, id, row, active, async (draft, valid) => {
+    const text = draft ?? await readSmallText(documents, row.path, valid);
+    return text == null ? null : location(row, query, text);
+  });
+}
+
+export async function verifiedHit<T>(
+  documents: DocumentsService,
+  grant: Grant,
+  id: string,
+  row: Hit,
+  active: () => boolean,
+  read: (draft: string | undefined, valid: () => boolean) => Promise<T | null>,
+) {
   const valid = () =>
     active() && grant.current() && insidePath(grant.root, row.path);
   const confirm = async () =>
@@ -95,10 +112,9 @@ export async function readHit(
   // 分段窗口没有普通文档快照，不能以磁盘正文替代未保存的命中。
   if (row.dirty && (!row.proof || before?.conflict)) return null;
   if (!(await confirm())) return null;
-  const text = row.dirty
-    ? before?.text
-    : await readSmallText(documents, row.path, valid);
-  if (text == null || !(await confirm())) return null;
+  if (row.dirty && !before) return null;
+  const result = await read(row.dirty ? before?.text : undefined, valid);
+  if (result == null || !(await confirm())) return null;
   const after = draft();
   if (
     after?.conflict ||
@@ -107,7 +123,7 @@ export async function readHit(
     row.dirty !== !!(after && markdownDirty(after))
   )
     return null;
-  return location(row, query, text);
+  return result;
 }
 
 export async function readSmallText(
