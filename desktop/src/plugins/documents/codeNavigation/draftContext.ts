@@ -58,7 +58,7 @@ export function useDraftContext(project: string) {
         editor.current(project) !== target ||
         !insidePath(projectFolderPath(project), path)
       )
-        return warn("草稿或工作区已变化，请重新选择");
+        return warn("会话输入内容或工作区已变化，请重新选择");
       if (!location) {
         const composers = Array.from(
           document.querySelectorAll<HTMLElement>("[data-workspace-file-drop]"),
@@ -114,10 +114,10 @@ export function useDraftContext(project: string) {
               a.quote === annotation.quote,
           )
       )
-        return warn("此位置已在草稿中");
+        return warn("此位置已在当前会话输入框中");
       const error = editor.upsert(target, annotation);
       if (error) return warn(error);
-      notify?.({ message: "已加入当前 Agent 草稿", variant: "ok" });
+      notify?.({ message: "已加入当前会话", variant: "ok" });
     };
   };
 }

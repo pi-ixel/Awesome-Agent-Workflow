@@ -352,7 +352,7 @@ it("延迟挂载的文件视图兼容 Windows 路径，正文不一致时不交�
     if (old) Object.defineProperty(HTMLElement.prototype,"scrollIntoView",old); else Reflect.deleteProperty(HTMLElement.prototype,"scrollIntoView");
   }
 });
-it("全文加入草稿保留 CRLF 和 UTF-16 位置，不打开或发送", async () => {
+it("全文加入当前会话保留 CRLF 和 UTF-16 位置，不打开或发送", async () => {
   const { draft, search, openPath } = setup([b]);
   const field = search();
   await screen.findByRole("option");
@@ -477,4 +477,25 @@ it("同一行两个变长命中可分别预览和定位，UTF16 以实际文本�
     ),
   );
   stop();
+});
+
+it("物理 KeyF 在非英文布局可用，输入法合成及终端快捷键不被抢走", () => {
+  const { el } = setup();
+  const key = {key:"ф", code:"KeyF", ctrlKey:true, shiftKey:true};
+  expect(fireEvent.keyDown(el, {...key,isComposing:true})).toBe(true);
+  el.classList.add("xterm");
+  expect(fireEvent.keyDown(el,key)).toBe(true);
+  el.classList.remove("xterm");
+  expect(fireEvent.keyDown(el,key)).toBe(false);
+  expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+});
+
+it("再次按下全文快捷键重新聚焦并选中查询，不重开浮层", () => {
+  const {search} = setup();
+  const field = search("search");
+  const button = screen.getByRole("button", {name:"全字匹配"});
+  act(() => button.focus());
+  fireEvent.keyDown(button, {key:"F",ctrlKey:true,shiftKey:true});
+  expect(field).toHaveFocus();
+  expect(screen.getByLabelText("搜索内容")).toBe(field);
 });

@@ -380,7 +380,7 @@ export function useRouteMarkers(
                   </LocationButton>
                   {canAdd && insidePath(menu.markers.grant.root, r.path) && (
                     <IconButton iconSize="compact"
-                      aria-label={"加入草稿 " + r.name.replace(/ · 静态$/, "")}
+                      aria-label={"加入当前会话 " + r.name.replace(/ · 静态$/, "")}
                       onClick={() => go(r, true)}
                     >
                       ＋
