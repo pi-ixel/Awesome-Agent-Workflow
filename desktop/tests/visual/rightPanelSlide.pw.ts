@@ -16,12 +16,37 @@ async function sampleSlide(trigger: Locator) {
     });
     const before = frame();
     if (!(button instanceof HTMLElement)) throw new Error("Expected a button");
+    const frames: ReturnType<typeof frame>[] = [];
+    const transition = (node: HTMLElement, property: string) =>
+      node.getAnimations().find(
+        (motion) => motion instanceof CSSTransition && motion.transitionProperty === property,
+      );
+    const thumbMotion = () => transition(log, "--conversation-thumb-opacity");
+    // 与 edgeDrawer 用例一样，在滑动开始时采样，避免繁忙的 CI 跳过整个过渡。
+    const observer = new MutationObserver(() => {
+      const slide = transition(panel, "translate");
+      const duration = slide?.effect?.getComputedTiming().activeDuration;
+      if (!slide || typeof duration !== "number") return;
+      observer.disconnect();
+      const thumb = thumbMotion();
+      slide.pause();
+      thumb?.pause();
+      for (const fraction of [0, 0.2, 0.4]) {
+        slide.currentTime = duration * fraction;
+        if (thumb) thumb.currentTime = duration * fraction;
+        frames.push(frame());
+      }
+      slide.play();
+      thumb?.play();
+    });
+    observer.observe(panel, { attributes: true });
     button.click();
-    const frames = [];
-    for (let i = 0; i < 32; i++) {
+    // 高刷新率下 32 帧可能还未完成布局切换和滚动条恢复。
+    for (let i = 0; i < 32 || frames.at(-1)?.sliding || thumbMotion(); i++) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       frames.push(frame());
     }
+    observer.disconnect();
     return { before, frames, after: frame() };
   });
 }
