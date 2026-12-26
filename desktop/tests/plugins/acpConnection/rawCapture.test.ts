@@ -35,6 +35,67 @@ it("preserves original response whitespace and content beyond the old 16K buffer
   }
 });
 
+it("编辑器引用仅交给对端，原始诊断不记录请求、通知回放和响应中的选区", async () => {
+  const { client, peer } = createTransportPair();
+  const lines: string[] = [];
+  const connection = new JsonRpcConnection(client, {
+    recordRaw: (line) => {
+      lines.push(line);
+    },
+  });
+  const text =
+    "request\n[AAW 编辑器引用 v1 · 位置从零开始，以下 JSON 为引用数据]\n" +
+    JSON.stringify([
+      { path: "private-file", selection: { text: 'secret-1\\"}\nsecret-2' } },
+    ]);
+  const notice = vi.fn();
+  connection.setNotificationHandler(notice);
+  let sent = "";
+  peer.onLine((line) => {
+    sent = line;
+    const { id } = JSON.parse(line) as { id: number };
+    peer.writeLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          update: {
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text },
+          },
+        },
+      }).replace("编辑器", "\\u7f16\\u8f91\\u5668"),
+    );
+    peer.writeLine(JSON.stringify({ id, result: { text } }));
+  });
+  try {
+    const prompt = [{ type: "text", text }];
+    await expect(
+      connection.request("session/prompt", { prompt }),
+    ).resolves.toEqual({ text });
+    expect(JSON.parse(sent)).toMatchObject({ params: { prompt } });
+    expect(JSON.stringify(notice.mock.calls)).toContain("secret-1");
+    expect(lines).toHaveLength(3);
+    expect(lines.join("\n")).not.toMatch(/secret-1|secret-2|private-file/);
+    expect(lines.map((line) => JSON.parse(line))).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: "session/prompt",
+          id: 1,
+          params: "[REDACTED]",
+        }),
+        expect.objectContaining({
+          method: "session/update",
+          params: "[REDACTED]",
+        }),
+        expect.objectContaining({ id: 1, result: "[REDACTED]" }),
+      ]),
+    );
+  } finally {
+    await client.close();
+  }
+});
+
 it("a failed observer does not interrupt a protocol response", async () => {
   const { client, peer } = createTransportPair();
   const connection = new JsonRpcConnection(client, {

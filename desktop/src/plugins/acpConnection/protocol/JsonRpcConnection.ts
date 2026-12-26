@@ -25,6 +25,7 @@ import type {
  */
 
 import { createLogger, type Logger } from "../../../shared/logging/logger.ts";
+import { redactEditorReference } from "../../../shared/logging/logPrivacy.ts";
 import type { AcpRawDirection, AcpRawWriter } from "../../diagnostics/types.ts";
 import {
   AcpClosedError,
@@ -353,7 +354,7 @@ export class JsonRpcConnection implements AcpSessionConnection {
 
   private traceRaw(line: string, direction: AcpRawDirection): void {
     try {
-      this.recordRaw?.(line, this.connectionId, direction);
+      this.recordRaw?.(redactEditorReference(line), this.connectionId, direction);
     } catch {
       /* Diagnostics never interrupts the protocol. */
     }
