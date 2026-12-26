@@ -26,6 +26,7 @@ import { CopyButton } from "../../../../shared/ui/CopyButton.tsx";
 import { formatClock } from "./clock.ts";
 import { FileReferenceList } from "./FileReferenceList.tsx";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
+import { EditorReferences } from "./EditorReferences.tsx";
 
 const foldedClass =
   "max-h-80 overflow-y-auto rounded-control border border-line bg-surface px-3 py-2 text-ui-sm leading-relaxed whitespace-pre-wrap break-words text-ink-soft";
@@ -74,6 +75,7 @@ function UserMessageBase({
     >
       {item.steer && <span className="text-ui-caption text-ink-mute">补充</span>}
       <MessageAttachments blocks={item.attachments} compact />
+      {item.editorContext && <EditorReferences context={item.editorContext} />}
       {!!annotated?.files?.length && (
         <FileReferenceList files={annotated.files} />
       )}

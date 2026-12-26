@@ -146,6 +146,7 @@ function writeSplitPref(root: string, pref: FileSplitPref): void {
 export function FileTree({
   documents,
   root,
+  contextTab,
   ownerProject = root,
   external = false,
   readBlame,openGitHistory,
@@ -162,6 +163,7 @@ export function FileTree({
 }: {
   documents: DocumentsService;
   root: string;
+  contextTab?: string;
   ownerProject?: string;
   external?: boolean;
   readBlame?:BlameReader;
@@ -1066,6 +1068,7 @@ export function FileTree({
         >
           {preview ? (
             <FilePreview
+              contextTab={contextTab}
               readBlame={readBlame}
               openGitHistory={external||isRemoteProjectPath(root)?undefined:openGitHistory}
               documents={documents}

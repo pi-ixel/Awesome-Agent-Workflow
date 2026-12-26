@@ -133,6 +133,11 @@ export interface DocumentFileHost {
     directory: string;
     content: string;
   }[]>;
+  editorExclusions?(project: string, path: string): Promise<readonly {
+    directory: string;
+    content: string;
+    file: ".gitignore" | ".aiignore";
+  }[]>;
   saveText?(
     root: string,
     path: string,

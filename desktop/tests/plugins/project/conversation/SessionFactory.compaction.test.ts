@@ -388,6 +388,40 @@ describe("CodeAgent compaction loading", () => {
     expect(read).not.toHaveBeenCalled();
     expect(runtime.store.getState().items[1]?.kind).toBe("user");
   });
+  it("preserves older sent selections on offline preview saves only for the same agent and session", async () => {
+    const { runtime, factory, read } = await setup();
+    read.mockResolvedValue(null);
+    const scope = "d:/repo#session-1";
+    const key = (id: string) => sessionLogKey(JSON.stringify(["codeagent", id]));
+    const records = [{
+      id: "older",
+      messageId: "first",
+      editorContext: { version: 1, references: [{
+        docId: "former", version: 2, path: "src/App.java",
+        cursor: { line: 1, column: 2 },
+        selection: { from: { line: 1, column: 1 }, to: { line: 1, column: 2 }, text: "x" },
+      }] },
+    }];
+    localStorage.setItem(key(scope), JSON.stringify({
+      version: 1, savedAt: "2024-01-04T00:00:00Z",
+      items: [user("latest", "new")], editorRecords: records,
+    }));
+    await runtime.store.getState().setSessionLogTarget(scope);
+    await factory.restorePreview(runtime, sid);
+    expect(runtime.store.getState().items).toMatchObject([{ text: "latest" }]);
+    runtime.store.setState({ items: [user("next", "newer")] });
+    await runtime.store.getState().flushSessionLog();
+    expect(JSON.parse(localStorage.getItem(key(scope)) ?? "null")).toMatchObject({
+      items: [{ text: "next" }], editorRecords: records,
+    });
+    const different = "d:/repo#session-2";
+    await runtime.store.getState().setSessionLogTarget(different);
+    await factory.restorePreview(runtime, sid);
+    runtime.store.setState({ items: [user("other", "separate")] });
+    await runtime.store.getState().flushSessionLog();
+    expect(JSON.parse(localStorage.getItem(key(different)) ?? "null")).not.toHaveProperty("editorRecords");
+    await runtime.store.getState().setSessionLogTarget(null);
+  });
   it("normalizes old snapshots before showing them; unavailable evidence preserves them", async () => {
     const { runtime, factory, read } = await setup();
     await runtime.store.getState().setSessionLogTarget("d:/repo#session-1");

@@ -8,7 +8,7 @@ import { createOwnedSession, sessionConnection } from "../../helpers/ownedSessio
  * 事件夹具覆盖 tool_call、tool_call_update 和嵌套 content。
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AcpResponseError,
@@ -68,6 +68,77 @@ function collectEvents(
     });
   });
 }
+
+it("ACP prompt 将投递前后钩子传到同一条 RPC，取消前置检查不会产生回执", async () => {
+  const { session } = await makeReadySession();
+  const events: string[] = [];
+  const afterDispatch = () => { events.push("delivered"); };
+  await expect(session.prompt("拦截", {
+    beforeDispatch: () => { throw new Error("未发送"); },
+    afterDispatch,
+  })).rejects.toThrow("未发送");
+  expect(events).toEqual([]);
+  await session.prompt("允许", {
+    beforeDispatch: () => { events.push("before"); },
+    afterDispatch,
+  });
+  expect(events).toEqual(["before", "delivered"]);
+});
+
+it.each(["cancel", "close", "disconnect"] as const)(
+  "ACP 在最终核验期间 %s 立即收口，迟到的授权不能写出",
+  async (action) => {
+    const { session, agent, peer } = await makeReadySession();
+    let release!: () => void;
+    const beforeDispatch = vi.fn();
+    const afterDispatch = vi.fn();
+    const pending = session.prompt("不得写出", {
+      verifyDispatch: () => new Promise<void>((resolve) => { release = resolve; }),
+      beforeDispatch,
+      afterDispatch,
+    });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    if (action === "cancel") {
+      session.cancel();
+      await expect(pending).resolves.toMatchObject({ stopReason: "cancelled" });
+    } else {
+      const closed = expect(pending).rejects.toThrow();
+      if (action === "disconnect") peer.exit(1);
+      else await session.closeSession();
+      await closed;
+    }
+    release();
+    await Promise.resolve();
+    expect(agent.receivedRequests.some((r) => r.method === "session/prompt")).toBe(false);
+    expect(beforeDispatch).not.toHaveBeenCalled();
+    expect(afterDispatch).not.toHaveBeenCalled();
+  },
+);
+
+it("ACP 占用全部调度名额后，排队的请求须等实际准入才复核授权", async () => {
+  const { session, agent } = await makeReadySession();
+  const gates: (() => void)[] = [];
+  const occupying = Array.from({ length: 5 }, () => session.prompt("占用通道", {
+    verifyDispatch: () => new Promise<void>((_, reject) => {
+      gates.push(() => reject(new Error("释放名额")));
+    }),
+  }));
+  const drained = Promise.allSettled(occupying);
+  await vi.waitFor(() => expect(gates).toHaveLength(5));
+  let allowed = true;
+  const verifyDispatch = vi.fn(() =>
+    allowed ? Promise.resolve() : Promise.reject(new Error("权限已撤销")));
+  const waiting = session.prompt("曾获授权", { verifyDispatch });
+  await Promise.resolve();
+  expect(verifyDispatch).not.toHaveBeenCalled();
+  allowed = false;
+  gates.forEach((release) => release());
+  await expect(waiting).rejects.toThrow("权限已撤销");
+  await drained;
+  expect(verifyDispatch).toHaveBeenCalledTimes(1);
+  expect(agent.receivedRequests.some((r) => r.method === "session/prompt")).toBe(false);
+  await expect(session.prompt("普通消息")).resolves.toMatchObject({ stopReason: "end_turn" });
+});
 
 describe("握手与版本协商", () => {
   it("initialize 成功：版本 1，agentInfo 回读", async () => {

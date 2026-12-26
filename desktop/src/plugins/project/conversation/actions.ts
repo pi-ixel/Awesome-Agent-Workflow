@@ -1,4 +1,6 @@
 import { createSteering } from "./steering.ts";
+import { blockedEditorReplay, blockedReference } from "./editorReplay.ts";
+import { editorFields, editorWire, readEditorContext, type EditorContext } from "./editorContext.ts";
 import { beginPerformance } from "./sessionPerformance.ts";
 import { parseTurnUsage, sessionUsageDelta, type TurnUsage } from "./turnUsage.ts";
 import { recordUsage, type UsageStart } from "../usage/service.ts";
@@ -21,6 +23,7 @@ import type {
 } from "./sessionStore.ts";
 import type {
   ContentBlock,
+  PromptReceipt,
   PromptResult,
 } from "../../../contracts/agent/session.ts";
 import { RuntimeDispatchError, SessionClosedError, SessionError } from "../../agentRuntime/service.ts";
@@ -36,6 +39,9 @@ import { isRelatedScopeBlocked } from "../sessions/relatedProjects.ts";
 import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 
 interface SessionActionContext {
+  readonly receiptRevision: number;
+  verifyEditorContext?: (context: EditorContext) => Promise<boolean>;
+  scheduleSessionLogFlush?: () => void;
   get: () => SessionStoreState;
   prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined;
   persistSteer?: () => Promise<void>;
@@ -44,6 +50,7 @@ interface SessionActionContext {
   activeBinding: SessionBinding | null;
   turnGeneration: number;
   interruptedPrompt: {
+    editorContext?: EditorContext;
     text: string;
     attachments?: readonly ContentBlock[];
     skillReferences?: readonly PromptSkillReference[];
@@ -121,6 +128,7 @@ export function createSessionActions(
     !!prompt.id &&
     !!get().activeSteerIds?.includes(prompt.id);
   type HeldSteer = {
+    readonly editorContext?: EditorContext;
     readonly id: string;
     readonly originalId: string;
     readonly parts: readonly string[];
@@ -129,6 +137,7 @@ export function createSessionActions(
     readonly skillReferences?: readonly PromptSkillReference[];
   };
   type FirstPrompt = {
+    readonly editorContext?: EditorContext;
     readonly binding: SessionBinding;
     readonly text: string;
     readonly attachments: readonly ContentBlock[];
@@ -192,6 +201,11 @@ export function createSessionActions(
     const queue = get().queuedPrompts;
     const index = queue.indexOf(next);
     if (index < 0) return;
+    if (blockedEditorReplay(next)) {
+      set({ queuePaused: true });
+      pushSystemItem("warn", blockedReference);
+      return;
+    }
     set({
       queuedPrompts: queue.filter((_, position) => position !== index),
       queuePaused: keepPaused,
@@ -407,6 +421,7 @@ export function createSessionActions(
         text: merged,
         parts: [...(previous?.parts ?? []), part],
         attachments: [...(previous?.attachments ?? []), ...attachments],
+        ...editorFields(previous?.editorContext, options?.editorContext),
         skillReferences,
       };
       first.held = held;
@@ -414,6 +429,7 @@ export function createSessionActions(
         id: held.id,
         text: held.text,
         attachments: held.attachments,
+        ...editorFields(held.editorContext),
         ...(held.skillReferences
           ? { skillReferences: held.skillReferences }
           : {}),
@@ -423,6 +439,7 @@ export function createSessionActions(
         id: held.originalId,
         text: first.text,
         attachments: first.attachments,
+        ...editorFields(first.editorContext),
         ...(first.skillReferences
           ? { skillReferences: first.skillReferences }
           : {}),
@@ -552,6 +569,18 @@ export function createSessionActions(
     },
     drainNextQueued,
     sendPrompt: (text, attachments = [], options = {}) => {
+      if (context.replaying && blockedEditorReplay(text)) {
+        pushSystemItem("warn", blockedReference);
+        return false;
+      }
+      const rawEditor = context.replaying
+        ? context.interruptedPrompt?.editorContext
+        : options.editorContext;
+      const editorContext = readEditorContext(rawEditor);
+      if (rawEditor && (!editorContext || !context.verifyEditorContext)) {
+        pushSystemItem("warn", "无法确认原编辑器引用，消息未发送");
+        return false;
+      }
       const trimmed = text.trim();
       if (
         (steering.active && !steering.dispatching) ||
@@ -591,6 +620,7 @@ export function createSessionActions(
         const queued = identifyQueuedPrompt({
           text: trimmed,
           attachments,
+          ...editorFields(editorContext),
           skillReferences: options.skillReferences,
           display: options.display,
           waitsForModel: true,
@@ -629,7 +659,18 @@ export function createSessionActions(
           : usage;
       };
       const dispatch = (beforeDispatch?: () => void) => {
-        const markDispatch = binding.supportsSteer ? () => {
+        const session = get().activeSessionId;
+        const revision = context.receiptRevision;
+        const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
+        const canSendReference = () => canDispatchSkill() &&
+          get().activeSessionId === session && context.receiptRevision === revision;
+        // 第一次在组装正文之前；浏览器准备或通道排队后，在实际写入前再核验一次。
+        const verifyDispatch = async () => {
+          if (!editorContext || !canSendReference() ||
+              await context.verifyEditorContext!(editorContext) !== true || !canSendReference())
+            throw new Error("当前编辑器引用不可用，消息未发送");
+        };
+        const markDelivery = binding.supportsSteer ? () => {
           beforeDispatch?.();
           if (delivery) {
             if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
@@ -639,15 +680,23 @@ export function createSessionActions(
             generation, binding, sessionId: get().activeSessionId, delivery, progress: false,
           };
         } : beforeDispatch;
-        const sendWire = (wireText: string | undefined) => {
+        const markDispatch = editorContext ? () => {
+          if (!canSendReference()) throw new Error("已停止发送");
+          markDelivery?.();
+          awaitingReceipt = true;
+          receiptOwner = { session, revision };
+        } : markDelivery;
+        const sendChecked = (wireText: string | undefined) => {
           if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
           if (attachments.length) {
             const blocks: readonly ContentBlock[] = [
               ...(wireText ? [{ type: "text", text: wireText } as const] : []),
               ...attachments,
             ];
+            if (editorContext) return binding.promptBlocks!(blocks, markDispatch, recordEditorDispatch, verifyDispatch);
             return markDispatch ? binding.promptBlocks!(blocks, markDispatch) : binding.promptBlocks!(blocks);
           }
+          if (editorContext) return binding.prompt(wireText ?? "", markDispatch, recordEditorDispatch, verifyDispatch);
           return markDispatch ? binding.prompt(wireText ?? "", markDispatch) : binding.prompt(wireText ?? "");
         };
         if (get().firstPromptPending) {
@@ -668,7 +717,10 @@ export function createSessionActions(
             break;
           }
         }
-        const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
+        const sendWire = (wireText: string | undefined) => {
+          if (!editorContext) return sendChecked(wireText);
+          return verifyDispatch().then(() => sendChecked(editorWire(wireText ?? "", editorContext)));
+        };
         const prepared = trimmed ? context.prepareSkillPrompt?.(trimmed, canDispatchSkill) : undefined;
         if (!prepared) return sendWire(trimmed || imageFallbackText);
         return prepared.then(async ({ text, release }) => {
@@ -687,6 +739,7 @@ export function createSessionActions(
       if (!context.replaying) {
         context.interruptedPrompt = {
           text: trimmed,
+          ...editorFields(editorContext),
           attachments,
           skillReferences: options.skillReferences,
           imageFallbackText,
@@ -705,6 +758,7 @@ export function createSessionActions(
           ? {
               binding,
               text: trimmed,
+              ...editorFields(editorContext),
               attachments,
               skillReferences: options.skillReferences,
               stopped: false,
@@ -780,11 +834,49 @@ export function createSessionActions(
       get().turnChanges?.submitted();
       logger.info("用户消息已提交", { length: trimmed.length });
       const generation = context.turnGeneration;
+      // 乐观消息不携带选区。只在最终复核后由发送通道登记，不能把排队、
+      // 建会话或检查权限时的原文提前写进历史。重连复用原来的用户消息。
+      const submittedItems = get().items;
+      let editorIndex = editorContext ? submittedItems.length - 1 : -1;
+      while (editorIndex >= 0 && submittedItems[editorIndex]?.kind !== "user") editorIndex--;
+      const editorItemId = submittedItems[editorIndex]?.id;
+      let awaitingReceipt = false;
+      let receiptOwner: { session: string | null; revision: number } | undefined;
+      let completedRequest: string | undefined;
+      let settled = false;
+      const recordEditorDispatch = (receipt?: PromptReceipt) => {
+        if (!editorContext || !editorItemId || settled) return;
+        // 事件流可能早于 HTTP 结束本轮。迟到回执必须可归属同一绑定、会话和原消息。
+        const late = !isCurrent();
+        if (late && (!completedRequest || receipt?.requestMessageId !== completedRequest)) return;
+        if (receiptOwner && (binding !== context.activeBinding ||
+            receiptOwner.revision !== context.receiptRevision ||
+            receiptOwner.session !== get().activeSessionId)) return;
+        if (receipt && (!receiptOwner?.session || receipt.sessionId !== receiptOwner.session ||
+            !receipt.messageId.trim())) return;
+        const items = get().items;
+        const index = items[editorIndex]?.id === editorItemId
+          ? editorIndex
+          : items.findIndex((item) => item.id === editorItemId);
+        const item = items[index];
+        if (item?.kind !== "user" || item.editorContext) return;
+        if (receipt && (item.messageId !== receipt.requestMessageId || item.text !== trimmed ||
+            item.stopped || item.performance?.interrupted ||
+            items.some((other) => other !== item && other.kind === "user" &&
+              other.messageId === receipt.messageId))) return;
+        settled = true;
+        const next = [...items];
+        next[index] = { ...item, editorContext, ...(receipt && { messageId: receipt.messageId }) };
+        set({ items: next });
+        context.scheduleSessionLogFlush?.();
+      };
       if (first) first.generation = generation;
       const isCurrent = (): boolean =>
         generation === context.turnGeneration &&
         binding === context.activeBinding;
       const onFailure = (error: unknown): void => {
+        // 不回滚原来确已发送的消息，也不允许本轮失败后的迟到回调改写历史。
+        settled = true;
         if (!isCurrent()) return;
         const buffered = firstPrompt === first && !!first?.held;
         const quietFailure = buffered || delivery || steering.active ? true : undefined;
@@ -802,7 +894,9 @@ export function createSessionActions(
           (failure?.kind === "write" || failure?.kind === "closed" || failure?.kind === "unknown");
         if (disconnected) steering.suspend();
         else steering.originalFinished(null);
-        const message = error instanceof Error ? error.message : String(error);
+        const message = editorContext
+          ? "含编辑器引用的消息发送失败，请确认权限和会话状态"
+          : error instanceof Error ? error.message : String(error);
         logger.warn("本轮 prompt 失败", { reason: message });
         if (disconnected) {
           set({
@@ -823,6 +917,7 @@ export function createSessionActions(
           // 保留拒绝的这条输入及附件，用户可能已经开始写下一条，不能覆盖它。
           const queued = identifyQueuedPrompt({
             text: trimmed,
+            ...editorFields(editorContext),
             attachments,
             skillReferences: options.skillReferences,
             display: options.display,
@@ -869,6 +964,11 @@ export function createSessionActions(
           : send();
         void started.then((result) => {
           if (!isCurrent()) return;
+          // 新通道只认写入或消息回执。旧通道没有派发钩子时，取消也不能证明已投递。
+          if (!awaitingReceipt && result.stopReason !== "cancelled") recordEditorDispatch();
+          if (!settled && awaitingReceipt && !context.cancelledByUser &&
+              result.stopReason === "end_turn" && result.userMessageId)
+            completedRequest = result.userMessageId;
           context.interruptedPrompt = null;
           settleAnnotation(trimmed, false);
           const usage = readUsage(result.usage);
@@ -906,6 +1006,7 @@ export function createSessionActions(
           identifyQueuedPrompt({
             text: trimmed,
             attachments,
+            ...editorFields(options?.editorContext),
             ...(options?.skillReferences?.length
               ? { skillReferences: options.skillReferences }
               : {}),
@@ -1050,11 +1151,18 @@ export function createSessionActions(
         .reverse()
         .find((item) => item.kind === "user");
       if (lastUser !== undefined) {
+        if (blockedEditorReplay(lastUser)) {
+          pushSystemItem("warn", blockedReference);
+          return;
+        }
         get().sendPrompt(
           lastUser.text,
           lastUser.attachments as readonly ContentBlock[] | undefined,
-          lastUser.skillReferences
-            ? { skillReferences: lastUser.skillReferences }
+          lastUser.skillReferences || lastUser.editorContext
+            ? {
+                skillReferences: lastUser.skillReferences,
+                ...editorFields(lastUser.editorContext),
+              }
             : undefined,
         );
       }

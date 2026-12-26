@@ -4,6 +4,7 @@ import type {
   WatchPath,
 } from "../host/types.ts";
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
+import type { EditorContextSource } from "../../contracts/composer/editorContext.ts";
 import type {
   AnnotationDestination,
   AnnotationRequest,
@@ -23,6 +24,7 @@ export interface DocumentsService extends Omit<
   DocumentFileHost,
   "directory" | "watch" | "saveMarkdown" | "saveText" | "listWorkspaceFiles"
 > {
+  readonly editorContext?: EditorContextSource;
   readonly usesPointerFileDrag?: boolean;
   readonly editor: DocumentEditor;
   readonly fileFind: {

@@ -20,6 +20,7 @@ export function projectOperationsFrom(
 ): ProjectOperations {
   return {
     promptSkills: coordinator.promptSkills,
+    registerEditorContext: coordinator.registerEditorContext,
     registerProject: (path, folders) =>
       workspace.getState().registerProject(path, folders),
     beginDraft: coordinator.beginDraftWorkspace,

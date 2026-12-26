@@ -131,6 +131,13 @@ export interface MessageUsage {
   readonly endedAt?: number;
 }
 
+/** 身份明确的投递回执。服务端可能为本次请求另分配消息 ID。 */
+export interface PromptReceipt {
+  readonly sessionId: string;
+  readonly requestMessageId: string;
+  readonly messageId: string;
+}
+
 export interface PromptResult {
   readonly modelId?: string;
   readonly stopReason: StopReason;

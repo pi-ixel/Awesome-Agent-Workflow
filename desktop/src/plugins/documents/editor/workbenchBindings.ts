@@ -1,4 +1,7 @@
 // 文档插件的工作台适配层。编辑器内核与文件端口不需要加载工作台。
+import { contextBindings } from "./chatContext.ts";
+import { pathKey } from "../../../shared/panelPaths.ts";
+import type { DocumentsService } from "../service.ts";
 import {
   matchesShortcut,
   useEditorPreferenceService,
@@ -7,7 +10,34 @@ import {
   type WorkbenchService,
 } from "../../workbench/service.ts";
 
-export function enableDocumentControls(workbench: WorkbenchService) {
+export function enableDocumentControls(
+  workbench: WorkbenchService,
+  context?: DocumentsService["editorContext"],
+) {
+  const preferences = workbench.editorPreferences;
+  const binding = contextBindings(context);
+  const releaseContext =
+    preferences &&
+    binding?.controls({
+      enabled: () => preferences.read().editorContext,
+      active(project, tab) {
+        const current = workbench.navigation.getState().contextPath;
+        if (current && pathKey(project) !== pathKey(current)) return false;
+        const panel = workbench.panels.getState().projects[pathKey(project)];
+        return !!panel?.open && panel.active === tab;
+      },
+      subscribe(refresh) {
+        const panels = workbench.panels.subscribe(refresh);
+        const navigation = workbench.navigation.subscribe(refresh);
+        const settings = preferences.subscribe(refresh);
+        return () => {
+          panels();
+          navigation();
+          settings();
+        };
+      },
+    });
+  const releaseOption = binding && preferences?.enable("editorContext");
   const settings = workbench.editorPreferences?.enable(
     "autoSave",
     "font",
@@ -42,6 +72,8 @@ export function enableDocumentControls(workbench: WorkbenchService) {
     "editor.forward",
   );
   return () => {
+    releaseContext?.();
+    releaseOption?.();
     shortcuts?.();
     settings?.();
   };

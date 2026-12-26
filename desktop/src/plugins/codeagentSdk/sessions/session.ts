@@ -7,6 +7,7 @@ import {
 import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
 import { redactText } from "../../../shared/logging/logPrivacy.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
+import type { PromptReceipt } from "../../../contracts/agent/session.ts";
 import type {
   RuntimeCatalog,
   SessionExtensions,
@@ -50,11 +51,13 @@ import { SessionMcp, activateSessionTools, gatewayContext } from "./mcp.ts";
 
 type Data = Readonly<Record<string, unknown>>;
 type Result = Awaited<ReturnType<SessionPort["prompt"]>>;
+type PromptOptions = NonNullable<Parameters<SessionPort["prompt"]>[1]>;
 type Turn = {
   messageID: string;
   isActive: boolean;
   isCancelling: boolean;
   hasDispatched: boolean;
+  afterDispatch?: PromptOptions["afterDispatch"];
   resolve: (result: Result) => void;
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
@@ -801,14 +804,14 @@ export class SdkSession implements SessionPort {
 
   prompt(
     input: Parameters<SessionPort["prompt"]>[0],
-    options: { timeoutMs?: number; beforeDispatch?: () => void } = {},
+    options: PromptOptions = {},
   ) {
     return this.send(input, options);
   }
 
   private send(
     input: Parameters<SessionPort["prompt"]>[0],
-    options: { timeoutMs?: number; beforeDispatch?: () => void } = {},
+    options: PromptOptions = {},
     command?: Parameters<SessionExtensions["command"]>[0],
   ): Promise<Result> {
     const sessionId = this.sessionId;
@@ -832,6 +835,7 @@ export class SdkSession implements SessionPort {
         isActive: false,
         isCancelling: false,
         hasDispatched: false,
+        afterDispatch: options.afterDispatch,
         resolve,
         reject,
       };
@@ -874,13 +878,24 @@ export class SdkSession implements SessionPort {
     });
   }
 
+  private accepted(turn: Turn, receipt?: PromptReceipt) {
+    const notify = turn.afterDispatch;
+    turn.afterDispatch = undefined;
+    try {
+      notify?.(receipt);
+    } catch {
+      this.warn("CodeAgent 投递回执处理失败");
+    }
+  }
+
   private async dispatch(
     sessionId: string,
     turn: Turn,
     input: Parameters<SessionPort["prompt"]>[0],
-    options: { timeoutMs?: number; beforeDispatch?: () => void },
+    options: PromptOptions,
     explicitCommand?: Parameters<SessionExtensions["command"]>[0],
   ) {
+    const revision = this.revision;
     if (this.options.onPromptStart) await this.options.onPromptStart(sessionId);
     const context = this.options.onPromptContext
       ? await this.options.onPromptContext(sessionId)
@@ -897,6 +912,11 @@ export class SdkSession implements SessionPort {
           "not_sent",
           "命令清单读取失败，请重新连接后重试",
         );
+    }
+    if (options.verifyDispatch && this.turn === turn) {
+      await options.verifyDispatch();
+      if (this.isClosed || sessionId !== this.sessionId || revision !== this.revision)
+        throw new RuntimeDispatchError("not_sent", "CodeAgent 会话已变化");
     }
     if (this.turn !== turn) return;
     if (this.recovery || !this.unsubscribe || this.isBusy)
@@ -958,26 +978,25 @@ export class SdkSession implements SessionPort {
       const info = asRecord(response?.info);
       if (!response || info?.sessionID !== sessionId)
         throw new Error("命令响应的会话身份不匹配");
+      this.accepted(turn);
       this.messages?.history([response]);
       turn.modelId = sdkReplyModel(info);
       if (info.error) this.sessionError(info.error);
       else this.finish("end_turn");
     } else {
-      const receipt = asRecord(
-        await this.transport.request("session.promptAsync", {
-          ...scope,
-          permission_mode: "default",
-          ...gatewayContext(this.transport),
-          parts,
-          ...(model && {
-            model: {
-              providerID: model.slice(0, model.indexOf("/")),
-              modelID: model.slice(model.indexOf("/") + 1),
-            },
-          }),
+      const value = await this.transport.request("session.promptAsync", {
+        ...scope,
+        permission_mode: "default",
+        ...gatewayContext(this.transport),
+        parts,
+        ...(model && {
+          model: {
+            providerID: model.slice(0, model.indexOf("/")),
+            modelID: model.slice(model.indexOf("/") + 1),
+          },
         }),
-      );
-      if (this.turn !== turn || turn.isCancelling) return;
+      });
+      const receipt = asRecord(value);
       // 1.2616.01 返回 202，可能以服务分配的消息 ID 记入历史。204 沿用客户端 ID。
       if (receipt?.session_id && receipt.session_id !== sessionId)
         throw new RuntimeDispatchError(
@@ -985,8 +1004,22 @@ export class SdkSession implements SessionPort {
           "CodeAgent 受理回执与当前会话不符",
         );
       const confirmed = asString(receipt?.message_id);
+      // 原生接口将 204 映射为 null。其他响应必须有可归属的会话、请求和消息身份。
+      const accepted = value === null || (
+        receipt?.session_id === sessionId &&
+        !!asString(receipt.prompt_id)?.trim() && !!confirmed?.trim() &&
+        (receipt.status === undefined || receipt.status === "started" || receipt.status === "accepted")
+      );
+      if (accepted && !this.isClosed && this.revision === revision && this.sessionId === sessionId)
+        this.accepted(turn, {
+          sessionId,
+          requestMessageId: scope.messageID,
+          messageId: confirmed ?? scope.messageID,
+        });
+      if (this.turn !== turn || turn.isCancelling) return;
       if (
         confirmed &&
+        (!turn.afterDispatch || accepted) &&
         receipt?.session_id === sessionId &&
         confirmed !== turn.messageID
       ) {
@@ -1317,8 +1350,13 @@ export class SdkSession implements SessionPort {
     if (
       turn?.hasDispatched &&
       (info?.id === turn.messageID || info?.parentID === turn.messageID)
-    )
+    ) {
+      if (info && (type === "message.updated" || type === "message.created") &&
+          ((info.role === "user" && info.id === turn.messageID) ||
+           (info.role === "assistant" && info.parentID === turn.messageID)))
+        this.accepted(turn);
       turn.isActive = true;
+    }
     this.messages?.handle(type, props);
     if (info && turn && isMainReply(info)) {
       if (info.error) return this.sessionError(info.error);
@@ -1571,6 +1609,10 @@ export class SdkSession implements SessionPort {
           (info) =>
             info?.role === "assistant" && info.parentID === turn?.messageID,
         );
+      if (turn?.afterDispatch && turn.hasDispatched && (last || messages.entries.some((entry) => {
+        const info = asRecord(entry.info);
+        return info?.role === "user" && info.id === turn.messageID;
+      }))) this.accepted(turn);
       if (turn && last && !last.error && isMainReply(last))
         turn.modelId = sdkReplyModel(last) ?? turn.modelId;
       if (isActiveStatus(state)) {

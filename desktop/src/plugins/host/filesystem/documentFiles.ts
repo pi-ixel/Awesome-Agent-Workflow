@@ -33,6 +33,12 @@ export function createDocumentFileHost(
   getRemoteProvider: () => RemoteDocumentFileProvider | undefined = () =>
     undefined,
 ): DocumentFileHost {
+  const rules = <T,>(project: string, path: string, kind: "config" | "exclusions") =>
+    guardPanelRequest(isExiting, async () => {
+      if (isRemoteProjectPath(project) || isRemoteProjectPath(path))
+        throw new Error("仅支持读取本地项目规则");
+      return invoke<T>("editor_rules", { project, path, kind });
+    });
   const requireRemote = (): RemoteDocumentFileProvider => {
     const provider = getRemoteProvider();
     if (!provider) {
@@ -162,14 +168,8 @@ export function createDocumentFileHost(
           ? requireRemote().preview(path)
           : panel.preview(path),
       ),
-    editorConfig: !isTauriEnv() ? undefined : (project, path) =>
-      guardPanelRequest(isExiting, async () => {
-        if (isRemoteProjectPath(project) || isRemoteProjectPath(path))
-          throw new Error("仅支持读取本地项目规则");
-        return invoke<readonly { directory: string; content: string }[]>(
-          "editor_rules", { project, path, kind: "config" },
-        );
-      }),
+    editorConfig: !isTauriEnv() ? undefined : (project, path) => rules(project, path, "config"),
+    editorExclusions: !isTauriEnv() ? undefined : (project, path) => rules(project, path, "exclusions"),
     saveText: !isTauriEnv() ? undefined : (root, path, expected, contents) =>
       guardPanelRequest(isExiting, async () => {
         if (isRemoteProjectPath(path) || isRemoteProjectPath(root)) {

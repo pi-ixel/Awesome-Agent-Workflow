@@ -378,9 +378,93 @@ const useWorkspaceStore = createTestWorkspace();
 import type { DocumentFileHost } from "../../../../src/plugins/host/types.ts";
 import { documentFileHost } from "../../../helpers/documents.ts";
 import { createTestDocuments } from "../../../helpers/documents.ts";
+import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
 import { createTestProjectWorkbench } from "../../../helpers/projectWorkbench.tsx";
 
 const listWorkspaceFiles = vi.fn<DocumentFileHost["listWorkspaceFiles"]>();
+
+describe("ChatInput 编辑器自动引用", () => {
+  const focus = {
+    docId: "doc",
+    path: "src/File.java",
+    version: 8,
+    cursor: { line: 1, column: 3 },
+    selection: {
+      from: { line: 1, column: 0 },
+      to: { line: 1, column: 3 },
+      text: " x ",
+    },
+  };
+  const owner = () => {
+    useWorkspaceStore.setState({ activePath: "D:/example" });
+    useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
+    const verify = vi.fn(() => Promise.resolve(true));
+    const read = vi.fn(() => ({ ...focus, before: "不发送", after: "不发送" }));
+    const editorContext = { verify, read, subscribe: () => () => {} };
+    const fileContext = { fileReferences: { ...documentFileHost, editorContext } };
+    return { ...setup({ fileContext }), verify };
+  };
+  afterEach(() => {
+    act(() => {
+      useWorkspaceStore.setState({ activePath: null });
+      useSessionStore.setState({ agentKey: undefined, activeSessionId: null });
+    });
+  });
+  it("提交才复核，移除只影响当前输入，历史不混入源码", async () => {
+    const { onSend, verify } = owner();
+    const remove = screen.getByRole("button", { name: "移除本次编辑器引用" });
+    expect(verify).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    await userEvent.type(getTextarea(), "一次{Enter}");
+    expect(onSend).toHaveBeenCalledWith("一次");
+    await userEvent.type(getTextarea(), "二次{Enter}");
+    expect(verify).toHaveBeenCalledWith("D:/example", "agent", focus);
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("二次", undefined, {
+      editorContext: { version: 1, references: [focus] },
+    }));
+    await userEvent.type(getTextarea(), "{ArrowUp}");
+    expect(getTextarea()).toHaveValue("二次");
+  });
+  it("复核期间切换会话不会投递到新会话", async () => {
+    const { onSend, verify } = owner();
+    let complete!: (ok: boolean) => void;
+    verify.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    await userEvent.type(getTextarea(), "旧输入{Enter}");
+    expect(verify).toHaveBeenCalledOnce();
+    act(() => useSessionStore.setState({ activeSessionId: "two" }));
+    await act(() => { complete(true); return Promise.resolve(); });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("未保存的手动模式先提醒，取消保留草稿，保存成功才发送", async () => {
+    const project = formatRemoteProjectPath("fixture", "/repo");
+    const path = project + "/A.java";
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
+    const documents = createTestDocuments();
+    try {
+      const { editor } = documents;
+      editor.receive(path, "initial");
+      editor.edit(path, "draft");
+      const save = vi.spyOn(editor, "save").mockImplementation(() => {
+        editor.receive(path, "draft");
+        return Promise.resolve(true);
+      });
+      const { onSend } = setup({ fileContext: { fileReferences: documents } });
+      await userEvent.type(getTextarea(), "检查{Enter}");
+      expect(onSend).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(getTextarea()).toHaveValue("检查");
+      expect(save).not.toHaveBeenCalled();
+      await userEvent.type(getTextarea(), "{Enter}");
+      await userEvent.click(screen.getByRole("button", { name: "保存后发送" }));
+      expect(save).toHaveBeenCalledWith(path);
+      expect(onSend).toHaveBeenCalledWith("检查");
+    } finally {
+      documents.dispose();
+    }
+  });
+});
 
 describe("ChatInput 输入历史", () => {
   it("空输入按 ↑ 回溯最近发送，↑↑ 再上一条，↓ 前进并回到空草稿", async () => {

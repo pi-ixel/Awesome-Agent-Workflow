@@ -56,6 +56,7 @@ import type { Peek } from "../codeNavigation/useCodeNavigation.ts";
 import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { SearchContext } from "../search/SearchContext.tsx";
 import type { EditorView } from "@codemirror/view";
+import { contextBindings } from "../editor/chatContext.ts";
 import { SourceEditor } from "./SourceEditor.tsx";
 import { CopyIcon, EllipsisIcon, WrapTextIcon } from "../../../shared/ui/icons.tsx";
 import { ContextMenu, type ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
@@ -201,6 +202,7 @@ function PreviewBody({
   ownerProject,
   gutter,peek,choosing,restoring,onView,
   readBlame,onCommit,
+  contextTab,
   documents,
   toolbar,
   scope,
@@ -216,6 +218,7 @@ function PreviewBody({
 }: {
   documents: DocumentsService;
   readBlame?:BlameReader;
+  contextTab?:string;
   ownerProject:string;
   onView:(view:EditorView|null)=>void;
   gutter?:(line:number)=>React.ReactNode;
@@ -300,6 +303,12 @@ function PreviewBody({
   const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
   // Resolve against the document pane. The gutter itself sizes to its content.
   const attributionWidth = "min(10rem, 30cqw)";
+  const sharing = !restoring && (isSource || (markdown && mode === "code"));
+  useLayoutEffect(()=>{
+    const source=editor?.contextView;
+    if(!sharing || !source || !contextTab || source.path!==path || editor?.readOnly)return;
+    return contextBindings(documents.editorContext)?.attach({project:ownerProject,tab:contextTab,path,view:source.view});
+  },[sharing,editor,documents,contextTab,ownerProject,path]);
   const body = (
     <div data-code-scroll={isSource ? undefined : ""}
       className={`flex min-h-0 flex-1 flex-col ${(isSource || (markdown && mode === "preview")) ? "overflow-hidden" : "overflow-auto"}`}
@@ -412,6 +421,7 @@ export function FilePreview({
   documents,
   path,
   project,
+  contextTab,
   ownerProject = project,
   line,
   onOpen,
@@ -426,6 +436,7 @@ export function FilePreview({
   project: string;
   openCode?:CodeOpener;
   pinTab?:()=>void;
+  contextTab?:string;
   ownerProject?: string;
   line?: number;
   onOpen: (path: string, line?: number, anchor?: HTMLElement) => void;
@@ -1037,7 +1048,7 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
-        <PreviewBody ownerProject={ownerProject} onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
+        <PreviewBody contextTab={contextTab} ownerProject={ownerProject} onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
           readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}
           openExternal={openExternal}
