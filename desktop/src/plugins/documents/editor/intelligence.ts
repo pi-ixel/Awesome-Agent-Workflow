@@ -99,7 +99,7 @@ export interface EditorPage {
   readonly reason?: string | null;
   readonly nextCursor?: string | null;
   /** 跨页面、跨授权期、跨工作区快照的结果不得再使用。 */
-  current?(): boolean;
+  current?(this: void): boolean;
 }
 export interface EditorIntelligence {
   readonly operations: readonly EditorOperation[];

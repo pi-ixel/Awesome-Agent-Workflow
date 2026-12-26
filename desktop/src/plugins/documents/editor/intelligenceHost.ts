@@ -17,8 +17,8 @@ import type {
 import { useIntelligenceControls } from "./workbenchBindings.ts";
 
 type EditorGrant = Grant & {
-  editorCall?<T>(input: Record<string, unknown>): Promise<T>;
-  editorGeneration?(): number;
+  editorCall?<T>(this: void, input: Record<string, unknown>): Promise<T>;
+  editorGeneration?(this: void): number;
 };
 type Capabilities = { operations: EditorOperation[]; epoch: number };
 const known: EditorOperation[] = [

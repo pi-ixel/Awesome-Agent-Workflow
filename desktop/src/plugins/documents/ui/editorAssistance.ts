@@ -487,12 +487,40 @@ export function editorAssistance({
       });
       return true;
     }
-    async completions(head: number, action: EditorAction) {
-      const page = await this.ask(action);
-      if (page) this.completionPage(head, page, []);
+    async completions(head: number, action: EditorAction, index = 0) {
+      const generation = this.generation;
+      let page = await this.ask(action);
+      try {
+        // Going back re-queries the same snapshot. Native continuation tokens
+        // are single use. Do not retain every page of imports, edits and DOM.
+        for (let i = 0; i < index; i++) {
+          if (!page?.current() || !page.next) return;
+          page = await page.next();
+        }
+      } catch {
+        return;
+      }
+      if (page && generation === this.generation)
+        this.completionPage(head, action, page, index);
     }
-    completionPage(head: number, page: QueryResult, choices: Choice[]) {
+    completionPage(
+      head: number,
+      action: EditorAction,
+      page: QueryResult,
+      index: number,
+    ) {
       if (!page.current()) return;
+      const choices: Choice[] = [];
+      if (index > 0)
+        choices.push({
+          label: "上一页补全",
+          keepOpen: true,
+          run: () => {
+            if (!page.current()) return;
+            this.close();
+            void this.completions(head, action, index - 1);
+          },
+        });
       const start = choices.length;
       const ticket = { snapshot: page.snapshot, current: page.current };
       const items = page.items
@@ -564,8 +592,7 @@ export function editorAssistance({
               .then((result) => {
                 if (!ticket.current()) return;
                 if (!result) return this.close();
-                choices.pop();
-                this.completionPage(head, result, choices);
+                this.completionPage(head, action, result, index + 1);
               })
               .catch(() => {
                 if (ticket.current()) this.close();

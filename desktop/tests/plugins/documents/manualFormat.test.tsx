@@ -214,9 +214,7 @@ const invalid: [string, Partial<EditorPage>][] = [
 it.each(invalid)("拒绝%s时不产生任何写入", async (_, extra) => {
   const { view, select, query, fire, editor } = setup(extra);
   select();
-  await act(async () => {
-    fire();
-  });
+  await act(() => Promise.resolve(fire()));
   expect(query).toHaveBeenCalledOnce();
   expect(view.state.doc.toString()).toBe(original);
   expect(editor.snapshot(file)?.bufferVersion).toBe(1);
@@ -235,9 +233,7 @@ it.each(["esc", "edit", "selection", "dispose"])(
       act(() => view.dispatch({ changes: { from: 0, insert: "!" } }));
     else ui.unmount();
     expect(query.mock.calls[0]?.[1].aborted).toBe(true);
-    await act(async () => {
-      finish();
-    });
+    await act(() => Promise.resolve(finish()));
     expect(editor.snapshot(file)?.text).toBe(
       (reason === "edit" ? "!" : "") + original,
     );

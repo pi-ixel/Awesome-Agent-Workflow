@@ -143,13 +143,12 @@ export function choicePopup(
     },
   };
   for (const choice of choices) {
-    const option = document.createElement("button");
+    // The editor keeps keyboard focus and drives selection for this listbox.
+    const option = element("div");
     option.append(element("span", choice.label));
     option.dataset.hint = [choice.label, choice.detail]
       .filter(Boolean)
       .join("\n");
-    option.type = "button";
-    option.tabIndex = -1;
     option.setAttribute("role", "option");
     if (choice.detail) option.append(element("small", choice.detail));
     option.onmousedown = (e) => e.preventDefault();

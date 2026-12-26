@@ -23,8 +23,8 @@ export interface QueryResult {
   readonly items: readonly EditorEntry[];
   readonly complete: boolean;
   readonly reason?: string;
-  current(): boolean;
-  next?(): Promise<QueryResult | undefined>;
+  current(this: void): boolean;
+  next?(this: void): Promise<QueryResult | undefined>;
 }
 
 export function position(text: Text, index: number): EditorPosition {

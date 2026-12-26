@@ -360,11 +360,13 @@ it.each([
 ] as const)(
   "Ctrl 悬停命中首尾字符 %i，松开后恢复说明",
   async (at, side, expected) => {
-    const { view, content, query } = setup("value", ["hover"], async (q) =>
-      page(q, [call], {
-        complete: false,
-        reason: "Only uniquely resolved direct calls are covered",
-      }),
+    const { view, content, query } = setup("value", ["hover"], (q) =>
+      Promise.resolve(
+        page(q, [call], {
+          complete: false,
+          reason: "Only uniquely resolved direct calls are covered",
+        }),
+      ),
     );
     await act(() => Promise.resolve());
     fireEvent.mouseMove(content, { ctrlKey: true });
@@ -402,12 +404,12 @@ it.each(
     ] as EditorEntry[][]
   ).map((items) => ({ items })),
 )("Ctrl 悬停不猜测或暴露越界位置 %#", async ({ items }) => {
-  const { view, content, query } = setup("value", ["hover"], async (q) =>
-    page(q, items),
+  const { view, content, query } = setup("value", ["hover"], (q) =>
+    Promise.resolve(page(q, items)),
   );
   await act(() => Promise.resolve());
   fireEvent.keyDown(content, { key: "Control", ctrlKey: true });
-  await act(async () => activateHover(view, 0, 1));
+  await act(() => Promise.resolve(activateHover(view, 0, 1)));
   expect(query).toHaveBeenCalledOnce();
   expect(screen.queryByText(/声明位置|secret/)).toBeNull();
 });
@@ -457,7 +459,7 @@ it("鼠标停留时按 Ctrl 重查，松开后丢弃迟到的位置", async () =
   expect(query).toHaveBeenCalledTimes(2);
   fireEvent.keyUp(content, { key: "Control" });
   expect(query.mock.calls[1]![1].aborted).toBe(true);
-  await act(async () => reply());
+  await act(() => Promise.resolve(reply()));
   expect(await screen.findByText("普通说明")).toBeTruthy();
   expect(screen.queryByText(/声明位置/)).toBeNull();
 });
@@ -481,7 +483,7 @@ it("输入时自动滚动到可见光标不取消补全，离开视口才收起"
   await waitFor(() => expect(query).toHaveBeenCalledTimes(1));
   fireEvent.scroll(view.scrollDOM);
   await waitFor(() => expect(coords).toHaveBeenCalled());
-  await act(async () => done());
+  await act(() => Promise.resolve(done()));
   expect(await screen.findByRole("option")).toBeTruthy();
   coords.mockReturnValue(new DOMRect(10, 320, 1, 16));
   fireEvent.scroll(view.scrollDOM);
@@ -560,6 +562,7 @@ it("补全按需续页，键盘激活新的一页并应用", async () => {
   key("ArrowDown");
   key("Enter");
   await screen.findByText("ListB");
+  expect(screen.queryByText("ListA")).toBeNull();
   expect(query).toHaveBeenCalledTimes(2);
   expect(query.mock.calls[1]![0].requestId).toBe(
     query.mock.calls[0]![0].requestId,
@@ -567,6 +570,31 @@ it("补全按需续页，键盘激活新的一页并应用", async () => {
   expect(query.mock.calls[1]![0].cursor).toBe("b");
   key("Tab");
   expect(editor.snapshot(path)?.text).toBe("ListB");
+});
+
+it("补全可回到上一页并重新验证，不驻留已经离开的选项", async () => {
+  const { query, key, editor, caret } = setup("Li", ["completion"], (q) =>
+    Promise.resolve(
+      page(
+        q,
+        [completion(0, "Li", q.cursor ? "ListB" : "ListA")],
+        q.cursor ? {} : { complete: false, nextCursor: "b" },
+      ),
+    ),
+  );
+  caret(2);
+  key("/", true);
+  fireEvent.click(await screen.findByText("加载更多补全"));
+  await screen.findByText("ListB");
+  key("ArrowUp");
+  key("Enter");
+  await screen.findByText("ListA");
+  expect(screen.queryByText("ListB")).toBeNull();
+  expect(query.mock.calls[2]![0].requestId).not.toBe(
+    query.mock.calls[0]![0].requestId,
+  );
+  key("Tab");
+  expect(editor.snapshot(path)?.text).toBe("ListA");
 });
 
 it("多页查询线性校验，仍保留各页独立的失效通知", async () => {
