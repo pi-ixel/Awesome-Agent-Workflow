@@ -48,6 +48,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useSyncExternalStore, useState,
 } from "react";
 import { createPortal } from "react-dom";
@@ -499,19 +500,23 @@ export function FilePreview({
   const preferenceRoot=isRemoteProjectPath(path) ? path : ownerProject;
   const { preferences, preferenceService, shortcuts, addToChat } = useDocumentControls(preferenceRoot,fileType);
 
+  // 输入法候选会触发 CM 文档更新，但候选尚未提交，计时器和失焦都不能把它写回文件。
+  const composing = useRef<string | null>(null);
+  const [compositionEnd, resumeAutoSave] = useState(0);
   const canAutoSave = hasDocument && preferences.autoSave && insidePath(project, path);
   const flush = useCallback(() => {
+    if (composing.current === path) return;
     // 用户关闭自动保存时，旧 effect 的清理不能触发一次额外写盘。
     if (preferenceService && !preferenceService.read(preferenceRoot,fileType).autoSave) return;
     const current = editor.snapshot(path);
-    if (canAutoSave && current && !current.recovered && !current.conflict && !current.error && markdownDirty(current))
+    if (canAutoSave && current && !current.saving && !current.recovered && !current.conflict && !current.error && markdownDirty(current))
       void editor.save(path);
   },[canAutoSave,editor,path,preferenceService,preferenceRoot,fileType]);
   useEffect(()=>{
-    if(!canAutoSave || !dirty || document?.recovered || document?.conflict || document?.error) return;
+    if(!canAutoSave || !dirty || document?.saving || document?.recovered || document?.conflict || document?.error) return;
     const timer = setTimeout(flush,preferences.autoSaveDelayMs);
     return ()=>clearTimeout(timer);
-  },[dirty,canAutoSave,document?.bufferVersion,document?.recovered,document?.conflict,document?.error,flush,preferences.autoSaveDelayMs]);
+  },[dirty,canAutoSave,compositionEnd,document?.saving,document?.bufferVersion,document?.recovered,document?.conflict,document?.error,flush,preferences.autoSaveDelayMs]);
   useEffect(()=>{
     if(!canAutoSave || !preferences.saveOnBlur) return;
     window.addEventListener("blur",flush);
@@ -663,6 +668,7 @@ export function FilePreview({
       if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === "s" &&
+        !event.isComposing && composing.current !== path &&
         documents.fileFind.owner(event) === scope
       ) {
         event.preventDefault();
@@ -904,6 +910,14 @@ export function FilePreview({
       onContextMenu={(event)=>routes.context(event)}
       tabIndex={-1}
       data-shortcut-scope="editor"
+      onCompositionStartCapture={event=>{
+        if(event.target instanceof Element && event.target.closest(".cm-content")) composing.current = path;
+      }}
+      onCompositionEndCapture={event=>{
+        if(composing.current !== path || !(event.target instanceof Element) || !event.target.closest(".cm-content")) return;
+        composing.current = null;
+        resumeAutoSave(value => value + 1);
+      }}
       onBlur={event => {
         if(preferences.saveOnBlur && event.target instanceof Element && event.target.closest(".cm-content") && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) flush();
       }}
@@ -918,7 +932,7 @@ export function FilePreview({
           return;
         }
         if (
-          !shortcuts && hasDocument &&
+          !shortcuts && hasDocument && !event.nativeEvent.isComposing && composing.current !== path &&
           (event.ctrlKey || event.metaKey) &&
           event.key.toLowerCase() === "s"
         ) {

@@ -224,9 +224,15 @@ it("工作台保存键改绑、注销旧键、输入法和按类型换行与实�
       act(() =>
         wb.editorPreferences!.update({ autoSave: true, autoSaveDelayMs: 100 }),
       );
+      fireEvent.compositionStart(content);
       act(() =>
         view.dispatch({ changes: { from: 6, to: 11, insert: "Again" } }),
       );
+      fireEvent.blur(window);
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 200)));
+      expect(saveText).toHaveBeenCalledTimes(1);
+      // 即使最后一次输入的内容和候选一致，也要重新启动自动保存。
+      fireEvent.compositionEnd(content);
       await waitFor(() => expect(saveText).toHaveBeenCalledTimes(2));
       act(() =>
         view.dispatch({ changes: { from: 6, to: 11, insert: "Final" } }),
