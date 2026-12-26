@@ -915,6 +915,10 @@ impl Draft {
     }
 
     pub fn checkpoint(&self, path: &Path) -> Result<()> {
+        // The history performance runner sets this for the isolated fixture.
+        // Emit only timings, after the durable write and atomic replacement.
+        let timing = std::env::var_os("AAW_SLIDES_PERF_DIR").map(|_| std::time::Instant::now());
+        let elapsed = || timing.map_or(0, |start| start.elapsed().as_micros());
         let directory = path.parent().context("缺少草稿目录")?;
         let has_unsaved_edits = self.has_unsaved_human_edits();
         if has_unsaved_edits {
@@ -1037,6 +1041,7 @@ impl Draft {
             None
         };
         self.encode_history()?;
+        let prepare = elapsed();
         let history = self.encoded_history.borrow();
         let data = Snapshot {
             cell_pictures: self.cell_pictures.values().cloned().collect(),
@@ -1212,6 +1217,7 @@ impl Draft {
                 .collect(),
         };
         let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("草稿目录不存在")?)?;
+        let snapshot = elapsed();
         // 合并序列化器产生的小写入，刷新成功后再同步落盘和原子替换。
         {
             // 大型历史有数百段已编码的表格数据，合并成大块写入，仍在同步落盘后才确认操作。
@@ -1221,8 +1227,17 @@ impl Draft {
             serde_json::to_writer(&mut writer, &data)?;
             writer.flush()?;
         }
+        let written = elapsed();
         tmp.as_file().sync_all()?;
+        let synced = elapsed();
         tmp.persist(path)?;
+        if timing.is_some() {
+            eprintln!(
+                "slides-perf rev={} prepare_us={} snapshot_us={} write_us={} sync_us={} replace_us={}",
+                self.rev, prepare, snapshot - prepare, written - snapshot, synced - written,
+                elapsed() - synced
+            );
+        }
         Ok(())
     }
     pub fn recover(&mut self, path: &Path) -> Result<()> {
