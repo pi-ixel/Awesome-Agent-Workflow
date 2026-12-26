@@ -328,6 +328,26 @@ it("工作区失效后立即输入，保留本次自动补全", async () => {
   key("Tab");
   expect(view.state.doc.toString()).toBe("fresh");
 });
+it("隐藏检查面板不取消任务，显式取消只终止该次项目请求", async () => {
+  const {provider,editor,query}=setup("bad",["diagnostics"],(q,signal)=>
+    q.action.op==="diagnostics" && q.action.scope==="project"
+      ? new Promise(resolve=>signal.addEventListener("abort",()=>resolve(page(q,[]))))
+      : Promise.resolve(page(q,[])));
+  function Project({visible}:{visible:boolean}){
+    const controls=useProjectCheck(provider,editor,path,()=>{},()=>{});
+    return visible?controls:null;
+  }
+  const ui=render(<Project visible/>);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  const signal=query.mock.calls[0]![1];
+  ui.rerender(<Project visible={false}/>);
+  expect(signal.aborted).toBe(false);
+  ui.rerender(<Project visible/>);
+  fireEvent.click(screen.getByText("取消检查"));
+  expect(signal.aborted).toBe(true);
+  await act(()=>Promise.resolve());
+  expect(screen.getByText("检查已取消")).toBeTruthy();
+});
 it("主动检查保持独立，翻页保留部分原因，撤权后不能定位", async () => {
   const {provider,editor,query,revoke}=setup("bad",["diagnostics"],q=>Promise.resolve(page(q,[
     {op:"diagnostics",id:"x",location:{path,range:range(0,1)},severity:"error",message:q.cursor?"末页":"首页",rule:"rule",related:[],fixIds:[]},
