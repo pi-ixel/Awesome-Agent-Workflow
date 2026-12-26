@@ -2,6 +2,9 @@ import { FileDisplayIcon } from "./file-icons/fileDisplay.tsx";
 import { resolveIconName } from "./file-icons/fileDisplayHelpers.ts";
 import { useHintImage, type ReadHintImage } from "./controls/hintImage.ts";
 import { TextLink } from "./TextLink.tsx";
+import { copyText } from "./clipboard.ts";
+import { ContextMenu } from "./ContextMenu.tsx";
+import { remarkWebReferences } from "./markdown/webLinks.ts";
 /**
  * Markdown 渲染(移植 ZCode 的管线形态):streamdown 流式 markdown 组件
  * + 官方插件族(@streamdown/cjk 中日韩排版、code shiki 双主题高亮、math
@@ -57,6 +60,7 @@ import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethr
 import type { Logger } from "../logging/logger.ts";
 import { LoggerContext, useLogger } from "../logging/react.ts";
 import { MarkdownAppearance } from "./markdown/theme.ts";
+import { MarkdownSystemBrowser } from "./markdown/systemBrowser.ts";
 import {
   isAbsolutePath,
   pathKey,
@@ -185,6 +189,21 @@ function normalizeSingleDollarMathInText(text: string): string {
   if (!text.includes("$")) {
     return text;
   }
+  // 网址里的美元符号属于原始参数，不能补上公式转义符。
+  if (text.includes("://")) {
+    let cursor = 0;
+    let result = "";
+    for (const match of text.matchAll(/https?:\/\/[^\s<>`]+/giu)) {
+      result += normalizeDollarSegment(text.slice(cursor, match.index), true) + match[0];
+      cursor = match.index + match[0].length;
+    }
+    return result + normalizeDollarSegment(text.slice(cursor));
+  }
+  return normalizeDollarSegment(text);
+}
+
+function normalizeDollarSegment(text: string, beforeUrl = false): string {
+  if (!text.includes("$")) return text;
   let output = "";
   for (let index = 0; index < text.length; index++) {
     if (!isSingleDollarDelimiter(text, index)) {
@@ -193,7 +212,8 @@ function normalizeSingleDollarMathInText(text: string): string {
     }
     const closingIndex = findClosingSingleDollarDelimiter(text, index + 1);
     if (closingIndex === -1) {
-      output += text[index];
+      // 不让未闭合的价格符号和后面网址中的美元符号配成公式。
+      output += beforeUrl ? "\\$" : text[index];
       continue;
     }
     const content = text.slice(index + 1, closingIndex);
@@ -241,8 +261,13 @@ function normalizeSingleDollarMathOutsideInlineCode(line: string): string {
 
 /** 围栏外的伪 `$...$` 转义,真 LaTeX 才放行给 KaTeX。 */
 function normalizeMessageSingleDollarMath(markdown: string): string {
-  if (!markdown.includes("$")) {
-    return markdown;
+  if (!markdown.includes("$")) return markdown;
+  // 仅网址带有美元符号时，无需逐行扫描代码围栏、公式再重建整条消息。
+  if (markdown.includes("://")) {
+    const parts = /https?:\/\/[^\s<>\x60]+|\$/gi;
+    let part = parts.exec(markdown);
+    while (part && part[0] !== "$") part = parts.exec(markdown);
+    if (!part) return markdown;
   }
   let output = "";
   let cursor = 0;
@@ -312,6 +337,7 @@ const markdownRemarkPlugins: PluggableList = Object.entries(
 ).map(([name, plugin]) =>
   name === "gfm" ? disableSingleTilde(plugin) : plugin,
 );
+markdownRemarkPlugins.push(remarkWebReferences);
 
 // CJK 删除线扩展(singleTilde 缺省 true)随 cjk 插件的 remarkPluginsAfter
 // 注入,须重建 cjk 插件对象替换该条目。
@@ -378,6 +404,7 @@ function parseFileUrlTargetPath(href: string): string | null {
  * 带扩展名的裸相对路径。锚点、外链 scheme(https:、mailto:)不动。
  */
 function shouldRewriteMarkdownFileTarget(href: string): boolean {
+  if (/^https?:\/\//i.test(href)) return false;
   const path = decodeMarkdownHref(href);
   if (fileUrlProtocolPattern.test(path)) {
     return parseFileUrlTargetPath(path) !== null;
@@ -542,6 +569,7 @@ function createReplyChecks(files: ReplyFiles | undefined) {
 
 const ReplyFilesContext = createContext<ReturnType<typeof createReplyChecks>>(undefined);
 const ReplyStreamEnd = createContext(Number.POSITIVE_INFINITY);
+const IsStreamingTail = createContext(false);
 
 const ReplyMarkdownBlock = memo(function ReplyMarkdownBlock(props: BlockProps) {
   const checks = useContext(ReplyFilesContext);
@@ -549,7 +577,9 @@ const ReplyMarkdownBlock = memo(function ReplyMarkdownBlock(props: BlockProps) {
   const isComplete = !props.isIncomplete && props.index < openBlock;
   return (
     <ReplyFilesContext.Provider value={isComplete ? checks : undefined}>
-      <Block {...props} />
+      <IsStreamingTail.Provider value={props.index >= openBlock}>
+        <Block {...props} />
+      </IsStreamingTail.Provider>
     </ReplyFilesContext.Provider>
   );
 });
@@ -793,12 +823,24 @@ function trimTrailingNewlinesInCodeTree(node: ReactNode): ReactNode {
 
 type MarkupProps = { children?: ReactNode; node?: Element };
 type TaskChange = (line: number, source: string, checked: boolean) => void;
-// 正文不变时 Streamdown 会复用旧的组件映射。恢复会话后，链接仍需读取当前项目的操作。
-const MarkdownActions = createContext<{
+// 正文不变时 Streamdown 会复用旧的组件映射，链接和图片需从上下文读取当前文档的路径和操作。
+interface MarkdownActionProps {
+  readonly fileRoot?: string;
+  readonly fileBase?: string;
+  readonly onOpenFile?: (
+    path: string,
+    line?: number,
+    anchor?: HTMLElement,
+  ) => void;
+  readonly assetUrl?: (path: string) => string | undefined;
+  readonly renderLocalImage?: (src: string, alt: string) => ReactNode;
   readonly onToggleTask?: TaskChange;
   readonly onOpenExternal?: (url: string) => Promise<void>;
   readonly canOpenUrl?: ReplyFiles["canOpenUrl"];
-}>({});
+}
+const MarkdownActions = createContext<MarkdownActionProps & { isSystemBrowser: boolean }>({
+  isSystemBrowser: false,
+});
 
 function MarkdownHeading({
   level: Heading,
@@ -910,25 +952,11 @@ function MarkdownTask({
 
 function buildMarkdownComponents(options: {
   logger: Logger;
-  fileRoot?: string;
-  fileBase?: string;
-  onOpenFile?: (path: string, line?: number, anchor?: HTMLElement) => void;
-  assetUrl?: (path: string) => string | undefined;
-  renderLocalImage?: (src: string, alt: string) => ReactNode;
   canRenderMedia: boolean;
   /** 消息级 streaming 透传 CodeBlock:流式期跳过 mermaid 分支。 */
   streaming: boolean;
 }): Components {
-  const {
-    fileRoot,
-    fileBase,
-    onOpenFile,
-    assetUrl,
-    renderLocalImage,
-    canRenderMedia,
-    streaming,
-    logger,
-  } = options;
+  const { canRenderMedia, streaming, logger } = options;
   return {
     pre: function MarkdownPre({ children, node }) {
       const isIncomplete = useIsCodeFenceIncomplete();
@@ -972,7 +1000,9 @@ function buildMarkdownComponents(options: {
     },
     code: MarkdownCode,
     ...(canRenderMedia ? { p: MarkdownImageParagraph } : {}),
-    img: ({ src, alt, ...props }) => {
+    img: function MarkdownImageContent({ src, alt, ...props }) {
+      const { fileRoot, fileBase, renderLocalImage, assetUrl } =
+        useContext(MarkdownActions);
       if (!canRenderMedia) return alt ? <span>{alt}</span> : null;
       if (typeof src === "string" && fileRoot !== undefined) {
         const reference = resolveLocalReference(fileRoot, src, fileBase);
@@ -991,9 +1021,13 @@ function buildMarkdownComponents(options: {
         />
       );
     },
-    a: function MarkdownLink({ children, href }) {
+    a: function MarkdownLink({ children, href, node }) {
+      const isStreamingTail = useContext(IsStreamingTail);
+      const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement }>();
       const checks = useContext(ReplyFilesContext);
-      const { onOpenExternal, canOpenUrl } = useContext(MarkdownActions);
+      const notify = useFeedback();
+      const { fileRoot, fileBase, onOpenFile, onOpenExternal, canOpenUrl, isSystemBrowser } =
+        useContext(MarkdownActions);
       const label = (
         <LinkLabelContext.Provider value={true}>
           {children}
@@ -1036,7 +1070,7 @@ function buildMarkdownComponents(options: {
           </VerifiedReplyFile>
         ) : label;
       }
-      if (fileRoot !== undefined && typeof href === "string") {
+      if (fileRoot !== undefined && typeof href === "string" && !/^https?:\/\//i.test(href)) {
         const reference = resolveLocalReference(fileRoot, href, fileBase);
         if (reference !== null && onOpenFile !== undefined) {
           return (
@@ -1052,15 +1086,27 @@ function buildMarkdownComponents(options: {
           );
         }
       }
-      if (onOpenExternal && typeof href === "string" && isExternalWebHref(href) && (canOpenUrl?.(href) ?? true)) {
-        return (
+      const url = node?.data?.originalWebUrl ?? href;
+      if (isStreamingTail && node?.data?.isBareUrlAtEnd) return label;
+      if (onOpenExternal && typeof url === "string" && isExternalWebHref(url) && (canOpenUrl?.(url) ?? true)) {
+        const link = (
           <TextLink
             type="button"
             className="wrap-anywhere font-medium"
-            data-hint={href}
+            data-hint={url}
+            aria-description={isSystemBrowser ? "用系统浏览器打开" : undefined}
+            onContextMenu={(event) => {
+              if (window.getSelection()?.isCollapsed === false) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setMenu({ x: event.clientX, y: event.clientY, trigger: event.currentTarget });
+            }}
             onClick={() => {
-              void onOpenExternal(href).catch((error: unknown) => {
-                logger.warn("打开外链失败", { url: href, error });
+              void onOpenExternal(url).catch((error: unknown) => {
+                logger.warn("打开外链失败", { error });
+                if (isSystemBrowser) {
+                  notify?.({ message: "无法用系统浏览器打开链接", variant: "danger" });
+                }
               });
             }}
           >
@@ -1069,18 +1115,42 @@ function buildMarkdownComponents(options: {
               aria-hidden="true"
               data-markdown-count-ignore
               data-file-find-ignore
-              className="ml-0.5 text-ui-caption"
+              className="ml-0.5 text-ui-caption whitespace-nowrap select-none"
             >
-              ↗
+              {isSystemBrowser ? "↗ 系统浏览器" : "↗"}
             </span>
           </TextLink>
+        );
+        if (!menu) return link;
+        return (
+          <>
+            {link}
+            <ContextMenu
+              label="链接菜单"
+              trigger={menu.trigger}
+              placement={{ x: menu.x, y: menu.y, side: "bottom" }}
+              closing={false}
+              onDismiss={() => setMenu(undefined)}
+              entries={[{
+                id: "copy-link",
+                label: "复制链接",
+                onSelect: () => {
+                  void copyText(url).then((ok) =>
+                    notify?.(ok
+                      ? { message: "已复制链接", variant: "ok" }
+                      : { message: "复制链接失败", variant: "danger" }),
+                  );
+                },
+              }]}
+            />
+          </>
         );
       }
       // 锚点/自定义 scheme/无法解析的目标:不可点 span(ZCode 同款降级)
       return (
         <span
-          className="wrap-anywhere font-medium text-accent-ink no-underline"
-          data-hint={typeof href === "string" ? href : undefined}
+          className="wrap-anywhere"
+          data-hint={typeof url === "string" ? url : undefined}
         >
           {label}
         </span>
@@ -1235,7 +1305,7 @@ function MarkdownViewBase({
   replyFiles,
   onOpenFile,
   onOpenExternal,
-  canOpenUrl = replyFiles?.canOpenUrl,
+  canOpenUrl,
   assetUrl,
   renderLocalImage,
   canRenderMedia = true,
@@ -1243,19 +1313,11 @@ function MarkdownViewBase({
   streaming = false,
   canUseCodeRenderers = false,
   size = "base",
-}: {
+}: MarkdownActionProps & {
   readonly text: string;
-  readonly fileRoot?: string;
-  readonly fileBase?: string;
   readonly replyFiles?: ReplyFiles;
-  readonly onOpenFile?: (path: string, line?: number, anchor?: HTMLElement) => void;
-  readonly onOpenExternal?: (url: string) => Promise<void>;
-  readonly canOpenUrl?: (url: string) => boolean;
-  readonly assetUrl?: (path: string) => string | undefined;
-  readonly renderLocalImage?: (src: string, alt: string) => ReactNode;
   /** 关闭时，图片使用替代文字，图表围栏使用普通代码块。 */
   readonly canRenderMedia?: boolean;
-  readonly onToggleTask?: TaskChange;
   /** 流式输出中:streaming 解析模式 + remend 补全未闭合 markdown。 */
   readonly streaming?: boolean;
   /**
@@ -1266,42 +1328,26 @@ function MarkdownViewBase({
   /** compact 用在卡片里：小一号字，标题不放大，段落贴紧。 */
   readonly size?: "base" | "compact";
 }) {
-  const checks = useMemo(() => createReplyChecks(replyFiles), [replyFiles]);
+  const systemBrowser = useContext(MarkdownSystemBrowser);
+  // 独立页面嵌入的回复不能借用后台会话检查文件或打开隐藏的项目面板。
+  const projectFiles = systemBrowser ? undefined : replyFiles;
+  const checks = useMemo(() => createReplyChecks(projectFiles), [projectFiles]);
   useEffect(() => () => checks?.dispose(), [checks]);
   const { theme } = useContext(MarkdownAppearance);
   const registeredRenderers = useContext(MarkdownCodeRenderers);
   const logger = useLogger("markdown");
   // 保持组件类型稳定，正文或外层布局更新不能把已加载图片重新挂载。
   const components = useMemo(
-    () =>
-      buildMarkdownComponents({
-        fileRoot,
-        fileBase,
-        onOpenFile,
-        assetUrl,
-        renderLocalImage,
-        canRenderMedia,
-        logger,
-        streaming,
-      }),
-    [
-      fileRoot,
-      fileBase,
-      onOpenFile,
-      assetUrl,
-      renderLocalImage,
-      canRenderMedia,
-      streaming,
-      logger,
-    ],
+    () => buildMarkdownComponents({ canRenderMedia, logger, streaming }),
+    [canRenderMedia, streaming, logger],
   );
   const { normalized, toggleTask } = useMemo(() => {
     const originalLines =
       onToggleTask && !streaming ? ([] as number[]) : undefined;
-    const normalized = normalizeConsecutiveMarkdownImageBlocks(
-      normalizeMessageSingleDollarMath(text),
-      originalLines,
-    );
+    const content = normalizeMessageSingleDollarMath(text);
+    const normalized = content.includes("![")
+      ? normalizeConsecutiveMarkdownImageBlocks(content, originalLines)
+      : content;
     const toggleTask: TaskChange | undefined =
       originalLines && onToggleTask
         ? (line, _renderedSource, checked) => {
@@ -1314,12 +1360,33 @@ function MarkdownViewBase({
     return { normalized, toggleTask };
   }, [onToggleTask, streaming, text]);
   const actions = useMemo(
-    () => ({ onToggleTask: toggleTask, onOpenExternal, canOpenUrl }),
-    [toggleTask, onOpenExternal, canOpenUrl],
+    () => ({
+      fileRoot,
+      fileBase,
+      onOpenFile,
+      assetUrl,
+      renderLocalImage,
+      onToggleTask: toggleTask,
+      onOpenExternal: systemBrowser ?? onOpenExternal,
+      isSystemBrowser: Boolean(systemBrowser),
+      canOpenUrl: canOpenUrl ?? projectFiles?.canOpenUrl,
+    }),
+    [
+      fileRoot,
+      fileBase,
+      onOpenFile,
+      assetUrl,
+      renderLocalImage,
+      toggleTask,
+      onOpenExternal,
+      systemBrowser,
+      projectFiles?.canOpenUrl,
+      canOpenUrl,
+    ],
   );
   const blocks = useMemo(
-    () => replyFiles && streaming ? parseMarkdownIntoBlocks(normalized) : undefined,
-    [replyFiles, streaming, normalized],
+    () => streaming ? parseMarkdownIntoBlocks(normalized) : undefined,
+    [streaming, normalized],
   );
   // 段落分隔符落定后，正在输出的回复也能逐段验证路径。
   const openBlock = blocks
@@ -1350,9 +1417,9 @@ function MarkdownViewBase({
                     replyFiles ? replyRehypePlugins : markdownRehypePlugins
                   }
                   remarkPlugins={markdownRemarkPlugins}
-                  BlockComponent={replyFiles ? ReplyMarkdownBlock : undefined}
+                  BlockComponent={replyFiles || streaming ? ReplyMarkdownBlock : undefined}
                   parseMarkdownIntoBlocksFn={
-                    replyFiles ? parseReplyBlocks : undefined
+                    replyFiles || streaming ? parseReplyBlocks : undefined
                   }
                 >
                   {normalized}

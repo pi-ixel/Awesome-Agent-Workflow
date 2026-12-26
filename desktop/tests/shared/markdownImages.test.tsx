@@ -8,6 +8,40 @@ import {
 } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { MarkdownView } from "../../src/shared/ui/MarkdownView";
+import { MarkdownSystemBrowser } from "../../src/shared/ui/markdown/systemBrowser.ts";
+import { Feedback } from "../../src/shared/ui/feedback.ts";
+
+it("独立页面打开失败时提示用户，不会尝试后台项目或外部协议", async () => {
+  const notify = vi.fn();
+  const system = vi.fn().mockRejectedValue(new Error("无法启动"));
+  const project = vi.fn();
+  const verify = vi
+    .fn()
+    .mockResolvedValue({ kind: "file", path: "D:/repo/main.ts" });
+  render(
+    <Feedback.Provider value={notify}>
+      <MarkdownSystemBrowser.Provider value={system}>
+        <MarkdownView
+          text="[报告](https://example.test/report) [邮件](mailto:me@example.test) [源码](./main.ts)"
+          replyFiles={{ root: "D:/repo", verify, open: project }}
+          onOpenExternal={project}
+        />
+      </MarkdownSystemBrowser.Provider>
+    </Feedback.Provider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "报告" }));
+  await waitFor(() =>
+    expect(notify).toHaveBeenCalledExactlyOnceWith({
+      variant: "danger",
+      message: "无法用系统浏览器打开链接",
+    }),
+  );
+  expect(screen.queryByRole("button", { name: "邮件" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "源码" })).toBeNull();
+  expect(system).toHaveBeenCalledExactlyOnceWith("https://example.test/report");
+  expect(verify).not.toHaveBeenCalled();
+  expect(project).not.toHaveBeenCalled();
+});
 
 it("only links verified reply paths and opens the canonical file at its line", async () => {
   const root = "D:/repo/.worktrees/task";
@@ -338,6 +372,58 @@ it("Markdown 文本更新不重挂已加载的远程图片", () => {
   expect(
     screen.queryByRole("status", { name: "加载中" }),
   ).not.toBeInTheDocument();
+});
+
+it("正文不变时，本地链接按当前目录解析并调用最新的打开操作", () => {
+  const text = "[入口](./main.ts#L8)";
+  const previous = vi.fn();
+  const current = vi.fn();
+  const { rerender } = render(
+    <MarkdownView text={text} fileRoot="D:/old" onOpenFile={previous} />,
+  );
+  const props = { text, fileRoot: "D:/new", fileBase: "D:/new/src" };
+  rerender(<MarkdownView {...props} onOpenFile={current} />);
+  const link = screen.getByRole("button", { name: "入口" });
+  fireEvent.click(link);
+  expect(previous).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledExactlyOnceWith(
+    "D:/new/src/main.ts",
+    8,
+    link,
+  );
+  rerender(<MarkdownView {...props} />);
+  expect(screen.queryByRole("button", { name: "入口" })).toBeNull();
+});
+
+it("正文不变时，本地图片预览跟随当前项目及资源服务", () => {
+  const text = "![项目图片](./img.png)";
+  const next = "https://asset.localhost/new.png";
+  const assetUrl = vi.fn(() => next);
+  const { rerender } = render(
+    <MarkdownView
+      text={text}
+      fileRoot="D:/old"
+      assetUrl={() => "https://asset.localhost/old.png"}
+    />,
+  );
+  rerender(<MarkdownView text={text} fileRoot="D:/new" assetUrl={assetUrl} />);
+  expect(assetUrl).toHaveBeenCalledWith("D:/new/img.png");
+  fireEvent.load(screen.getByAltText("项目图片"));
+  fireEvent.click(screen.getByRole("button", { name: "打开图片预览" }));
+  expect(
+    document.querySelector("[data-image-preview-viewport] img"),
+  ).toHaveAttribute("src", next);
+});
+
+it("正文不变时，文件预览使用当前文档的本地图片渲染器", () => {
+  const props = { text: "![示例](./img.png)", fileRoot: "D:/repo" };
+  const { rerender } = render(
+    <MarkdownView {...props} renderLocalImage={() => "旧图"} />,
+  );
+  const current = vi.fn(() => "新图");
+  rerender(<MarkdownView {...props} renderLocalImage={current} />);
+  expect(current).toHaveBeenCalledWith("./img.png", "示例");
+  expect(screen.getByText("新图")).toBeVisible();
 });
 
 it("回复正文不变时，网页链接跟随浏览器的可用性与当前打开操作", () => {

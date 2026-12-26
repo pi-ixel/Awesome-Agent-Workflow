@@ -10,19 +10,7 @@ import { CheckIcon, CopyIcon } from "./icons.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { ActionButton } from "./controls.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-
-async function copyText(text: string): Promise<boolean> {
-  const clipboard = navigator.clipboard;
-  if (clipboard === undefined || typeof clipboard.writeText !== "function") {
-    return false;
-  }
-  try {
-    await clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { copyText } from "./clipboard.ts";
 
 export interface CopyButtonProps {
   /** 延迟取文本：点击瞬间才读取最新内容（流式消息也能复制完整文本）。 */

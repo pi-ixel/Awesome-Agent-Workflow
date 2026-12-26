@@ -2690,6 +2690,7 @@
     "definitions": {
       "布局与操纵": [
         "BlockCodeContext",
+        "IsStreamingTail",
         "LinkLabelContext",
         "MarkdownActions",
         "ReplyFilesContext",
@@ -3104,6 +3105,12 @@
   "shared/ui/markdown/codeRenderers.ts": {
     "definitions": {
       "布局与操纵": ["MarkdownCodeRenderers"]
+    },
+    "targets": []
+  },
+  "shared/ui/markdown/systemBrowser.ts": {
+    "definitions": {
+      "布局与操纵": ["MarkdownSystemBrowser"]
     },
     "targets": []
   },
