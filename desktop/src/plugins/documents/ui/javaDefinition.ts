@@ -1,5 +1,8 @@
 import { codeOptions } from "../../../shared/codeOptions.ts";
+import type { EditorView } from "@codemirror/view";
+import type { Shortcuts } from "../../workbench/service.ts";
 import type { CandidatePage } from "../../host/types.ts";
+import { sourceCoordinates } from "../codeNavigation/sourceCoordinates.ts";
 import { watchScope } from "../codeNavigation/watch.ts";
 import type { DocumentsService } from "../service.ts";
 
@@ -10,6 +13,8 @@ export type DefinitionTarget = {
   range: { start: Point; end: Point };
 };
 export interface JavaDefinitionHost {
+  editor?: EditorView | null;
+  shortcuts?: Shortcuts;
   related?: readonly string[];
   // Scope is bound by the host, never derived from a returned workspace id.
   current: () => boolean;
@@ -63,8 +68,17 @@ function boundary(view: HTMLElement, p: Point): [Text, number] | null {
 }
 
 // DOM text offsets and H1 positions are both UTF-16 code units. Never count the gutter.
-export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, center = true) {
+export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, center = true, editor?: EditorView | null) {
   const { start, end } = target.range;
+  const current = editor ?? editors.get(view);
+  if (current && view.contains(current.dom)) {
+    const positions = sourceCoordinates(target.text,current.state.doc);
+    const anchor = positions?.offset(start), head = positions?.offset(end);
+    if (anchor === undefined || head === undefined || head < anchor) return false;
+    current.dispatch({selection:{anchor,head},scrollIntoView:center});
+    current.focus();
+    return true;
+  }
   const from = boundary(view, start),
     to = boundary(view, end);
   if (!from || !to) return false;
@@ -89,6 +103,9 @@ export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, ce
   if (center) from[0].parentElement?.scrollIntoView({ block: "center" });
   return true;
 }
+
+const editors = new WeakMap<HTMLElement,EditorView>();
+type Action = "definition" | "implementation" | "references" | "quickDefinition";
 
 export function bindJavaDefinition(
   view: HTMLElement,
@@ -140,7 +157,8 @@ export function bindJavaDefinition(
       ready = false;
     });
   let inspecting = false;
-  function key(event: KeyboardEvent) {
+  if (host.editor) editors.set(view, host.editor);
+  function key(event: KeyboardEvent, requested?: Action) {
     if (
       event.defaultPrevented ||
       event.isComposing ||
@@ -149,7 +167,7 @@ export function bindJavaDefinition(
       view.closest('[hidden],[inert],[aria-hidden="true"]') ||
       (event.target instanceof Element &&
         event.target.closest(
-          "input,textarea,[contenteditable=true],[role=dialog],.xterm,[data-browser-viewport]",
+          "input,textarea,[contenteditable=true]:not(.cm-content),[role=dialog],.xterm,[data-browser-viewport]",
         ))
     )
       return;
@@ -161,21 +179,23 @@ export function bindJavaDefinition(
       return;
     if (event.key === "Escape" && inspecting) {
       event.preventDefault();
+      event.stopPropagation();
       inspecting = false;
       epoch++;
       host.cancel();
       host.dismiss?.();
       return;
     }
-    const peek =
-      codeOptions.read().inline && !!host.inspect &&
-      event.ctrlKey &&
+    if (host.shortcuts && !requested) return;
+    const peek = requested ? requested === "quickDefinition" : event.ctrlKey &&
       event.shiftKey &&
       !event.altKey &&
       event.key.toLowerCase() === "i";
-    if (event.shiftKey && !peek) return;
+    if (peek && (!codeOptions.read().inline || !host.inspect)) return;
+    if (!requested && event.shiftKey && !peek) return;
     const operation = peek
       ? "definition"
+      : requested && requested !== "quickDefinition" ? requested
       : event.altKey && event.key === "F7" && !event.ctrlKey
           ? "references"
           : event.ctrlKey && event.key.toLowerCase() === "b"
@@ -184,22 +204,36 @@ export function bindJavaDefinition(
               : "definition"
             : null;
     if (!operation) return;
-    if (
-      event.target instanceof Element &&
-      event.target.closest(
-        "input,textarea,[contenteditable=true],[role=dialog]",
-      )
-    )
+    const cm = host.editor;
+    if (cm && event.target instanceof Node &&
+        (cm.contentDOM.contains(event.target) || (event.target === view.ownerDocument.body && cm.hasFocus))) {
+      if (cm.composing || !view.contains(cm.dom)) return;
+      let {from,to}=cm.state.selection.main;
+      // 键盘焦点在可编辑根节点时，CM 的光标是唯一依据。嵌套元素发出事件时只接受该元素中的显式选区。
+      if (event.target !== cm.contentDOM && cm.contentDOM.contains(event.target)) {
+        const selected = view.ownerDocument.getSelection();
+        if (selected?.rangeCount && !selected.isCollapsed) {
+          const range = selected.getRangeAt(0);
+          if (event.target.contains(range.startContainer) && event.target.contains(range.endContainer)) {
+            from=cm.posAtDOM(range.startContainer,range.startOffset);
+            to=cm.posAtDOM(range.endContainer,range.endOffset);
+          }
+        }
+      }
+      event.preventDefault();
+      if (peek || event.ctrlKey) event.stopPropagation();
+      fromEditor(cm,operation,peek,from,to);
       return;
+    }
     const selected = window.getSelection();
     if (!selected?.rangeCount) return;
     const range = selected.getRangeAt(0);
-    const code = (
+    const row = (
       range.startContainer instanceof Element
         ? range.startContainer
         : range.startContainer.parentElement
-    )?.closest("code");
-    const row = code?.closest<HTMLElement>("[data-file-line]");
+    )?.closest<HTMLElement>("[data-file-line]");
+    const code = row?.matches(".cm-line") ? row : row?.querySelector("code");
     if (
       !code ||
       !row ||
@@ -225,10 +259,22 @@ export function bindJavaDefinition(
     before.selectNodeContents(code);
     before.setEnd(range.startContainer, range.startOffset);
     const character = before.toString().length;
+    run(operation, peek, line, character, range.toString().length);
+  }
+  function fromEditor(cm:EditorView,operation:Exclude<Action,"quickDefinition">,peek:boolean,from:number,to:number) {
+    const positions = sourceCoordinates(source,cm.state.doc);
+    const start=positions?.point(from), end=positions?.point(to);
+    if (!ready || !host.current() || !start || !end || start.line !== end.line) {
+      host.unavailable();
+      return;
+    }
+    run(operation,peek,start.line,start.character,end.character-start.character);
+  }
+  function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number) {
     inspecting = peek;
     host.begin?.({
       start: { line, character },
-      end: { line, character: character + range.toString().length },
+      end: { line, character: character + length },
     });
     const ticket = ++epoch;
     const current = () => live && ready && epoch === ticket && host.current();
@@ -240,7 +286,7 @@ export function bindJavaDefinition(
       void host
         .candidates(operation, path, source, {
           line,
-          character: before.toString().length,
+          character,
         })
         .then((page) => {
           if (current()) host.show?.(operation, page, current, line + 1);
@@ -251,7 +297,7 @@ export function bindJavaDefinition(
       return;
     }
     void host
-      .resolve(path, source, { line, character: before.toString().length })
+      .resolve(path, source, { line, character })
       .then((target) => {
         if (!current()) return;
         if (!target) {
@@ -275,14 +321,33 @@ export function bindJavaDefinition(
     }
   };
   const captureNavigation = (event: KeyboardEvent) => {
-    if (event.ctrlKey && (event.shiftKey ? event.key.toLowerCase() === "i" : event.key.toLowerCase() === "b"))
+    if ((event.key === "Escape" && inspecting) || (event.ctrlKey && (event.shiftKey ? event.key.toLowerCase() === "i" : event.key.toLowerCase() === "b")))
       key(event);
   };
+  const bindings = (["definition","implementation","references","quickDefinition"] as const)
+    .map(action=>host.shortcuts?.bind("editor."+action, event=>{
+      key(event,action);
+      return event.defaultPrevented;
+    }));
+  const click = (event: MouseEvent) => {
+    if (!host.editor || !event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0 ||
+        event.defaultPrevented || !(event.target instanceof Element) ||
+        !host.editor.contentDOM.contains(event.target) || !event.target.closest("[data-file-line]")) return;
+    const at = host.editor.posAtCoords({x:event.clientX,y:event.clientY});
+    if (at === null) return;
+    if (host.editor.composing) return;
+    event.preventDefault();
+    fromEditor(host.editor,"definition",false,at,at);
+  };
+  view.addEventListener("click",click,true);
   view.ownerDocument.addEventListener("keydown", captureNavigation, true);
   view.addEventListener("dismiss-code-peek", dismiss);
   view.ownerDocument.addEventListener("keydown", key);
   return () => {
     live = false;
+    if (host.editor && editors.get(view) === host.editor) editors.delete(view);
+    bindings.forEach(unbind => unbind?.());
+    view.removeEventListener("click",click,true);
     epoch++;
     stop?.();
     host.cancel();

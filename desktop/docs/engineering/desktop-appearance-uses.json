@@ -63,6 +63,15 @@
   ],
   "plugins/diagnostics/ui/StorageSettings.tsx": ["ThresholdInput · <input>"],
   "plugins/diagnostics/ui/perf/MemoryChart.tsx": ["MemoryChart · <svg>"],
+  "plugins/documents/codeNavigation/sourceCoordinates.ts": [
+    "专用渲染依赖 · @codemirror/state"
+  ],
+  "plugins/documents/codeNavigation/useCodeNavigation.ts": [
+    "专用渲染依赖 · @codemirror/view"
+  ],
+  "plugins/documents/codeNavigation/useOutline.tsx": [
+    "专用渲染依赖 · @codemirror/view"
+  ],
   "plugins/documents/ui/FileDocumentTools.tsx": [
     "FileDocumentTools · <input>",
     "FileDocumentTools · 内嵌图形",
@@ -70,7 +79,7 @@
   ],
   "plugins/documents/ui/FilePreview.tsx": [
     "FilePreview/headerInner · 内嵌图形",
-    "专用渲染依赖 · highlight.js/lib/common"
+    "专用渲染依赖 · @codemirror/view"
   ],
   "plugins/documents/ui/FileTree.tsx": ["FileTree · <canvas>"],
   "plugins/documents/ui/MarkdownSourceEditor.tsx": [
@@ -80,14 +89,29 @@
     "专用渲染依赖 · @codemirror/view",
     "专用渲染依赖 · @lezer/highlight"
   ],
+  "plugins/documents/ui/SourceEditor.tsx": [
+    "专用渲染依赖 · @codemirror/state",
+    "专用渲染依赖 · @codemirror/view",
+    "专用渲染依赖 · highlight.js/lib/common"
+  ],
   "plugins/documents/ui/WindowPreview.tsx": [
     "WindowPreview · <input>",
     "WindowPreview · <textarea>",
     "专用渲染依赖 · highlight.js/lib/common"
   ],
   "plugins/documents/ui/file-tree/FileTreeRow.tsx": ["FileTreeRow · <canvas>"],
+  "plugins/documents/ui/javaDefinition.ts": [
+    "专用渲染依赖 · @codemirror/view"
+  ],
   "plugins/documents/ui/markdownFind.ts": [
     "专用渲染依赖 · @codemirror/search",
+    "专用渲染依赖 · @codemirror/view"
+  ],
+  "plugins/documents/ui/sourceCommands.ts": [
+    "专用渲染依赖 · @codemirror/commands",
+    "专用渲染依赖 · @codemirror/language",
+    "专用渲染依赖 · @codemirror/search",
+    "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
   ],
   "plugins/mcp/ui/McpEditor.tsx": [

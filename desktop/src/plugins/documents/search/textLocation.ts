@@ -1,5 +1,6 @@
 import { insidePath } from "../../../shared/panelPaths.ts";
-import { inspect } from "../files/textWindow.ts";
+import { markdownDirty } from "../editor/editor.ts";
+import { editableSource, inspect, sourceContents } from "../files/textWindow.ts";
 import type { DocumentsService } from "../service.ts";
 import type { Visit } from "../codeNavigation/navigationHistory.ts";
 import type { DefinitionTarget } from "../ui/javaDefinition.ts";
@@ -79,6 +80,12 @@ export async function readSmallText(
   );
 }
 
+export function draftSnapshot(documents: DocumentsService,path:string) {
+  const doc=documents.editor?.snapshot?.(path);
+  if (!doc || !markdownDirty(doc)) return undefined;
+  return doc.conflict ? null : {text:doc.text,version:"draft/"+doc.docId+"/"+doc.bufferVersion};
+}
+
 export async function readSmallSnapshot(
   documents: DocumentsService,
   path: string,
@@ -86,13 +93,22 @@ export async function readSmallSnapshot(
   requireVersion = false,
 ) {
   if (!valid()) return null;
+  const draft=draftSnapshot(documents,path);
+  if(draft!==undefined)return draft;
   const chunk = await documents.textWindow?.(path, { op: "read", offset: 0 });
+  const info=chunk && inspect(path,chunk);
   if (
     !valid() ||
     (requireVersion && !chunk?.version) ||
-    (chunk && inspect(path, chunk))
+    (info && !editableSource(path,info))
   )
     return null;
+  const read=documents.textWindow;
+  if (chunk && info && read) {
+    const text=await sourceContents(chunk,offset=>read(path,{op:"read",offset}),valid);
+    if(!valid() || draftSnapshot(documents,path)!==undefined) return null;
+    return {text,version:chunk.version};
+  }
   const data = await documents.preview(path);
   if (data.kind !== "text" || !valid()) return null;
   if (chunk) {
@@ -100,7 +116,7 @@ export async function readSmallSnapshot(
     if (!valid() || !after || after.dirty || chunk.version !== after.version)
       return null;
   }
-  return { text: data.content, version: chunk?.version };
+  return draftSnapshot(documents,path)===undefined ? { text: data.content, version: chunk?.version } : null;
 }
 
 // 短暂交接给同一授权下的正式文件视图，兼容目标标签已经挂载的情况。

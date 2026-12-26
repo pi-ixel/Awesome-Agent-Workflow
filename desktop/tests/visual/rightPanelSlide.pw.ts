@@ -16,13 +16,36 @@ async function sampleSlide(trigger: Locator) {
     });
     const before = frame();
     if (!(button instanceof HTMLElement)) throw new Error("Expected a button");
+    // A busy CI renderer can skip every intermediate paint of a 200ms slide.
+    // Sample the real CSS transition at known offsets, then observe normal completion.
+    const samples: ReturnType<typeof frame>[] = [];
+    const observer = new MutationObserver(() => {
+      const slide = panel.getAnimations().find(
+        (animation) => animation instanceof CSSTransition && animation.transitionProperty === "translate",
+      );
+      if (!slide?.effect) return;
+      observer.disconnect();
+      const thumb = log.getAnimations().find(
+        (animation) => animation instanceof CSSTransition && animation.transitionProperty === "--conversation-thumb-opacity",
+      );
+      const duration = Number(slide.effect.getTiming().duration);
+      for (const fraction of [0, 0.25, 0.5, 0.75]) {
+        slide.currentTime = fraction * duration;
+        if (thumb) thumb.currentTime = fraction * duration;
+        samples.push(frame());
+      }
+      slide.currentTime = 0;
+      if (thumb) thumb.currentTime = 0;
+    });
+    observer.observe(panel, { attributes: true, attributeFilter: ["data-edge-drawer-sliding"] });
     button.click();
     const frames = [];
     for (let i = 0; i < 32; i++) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       frames.push(frame());
     }
-    return { before, frames, after: frame() };
+    observer.disconnect();
+    return { before, samples, frames: [...samples, ...frames], after: frame() };
   });
 }
 
@@ -33,8 +56,8 @@ test("file panel slides at fixed width and chat stays pinned to its latest messa
   const input = page.getByRole("textbox", { name: "消息输入框" });
   await input.fill("保留草稿");
   for (const trigger of [toggle, page.getByRole("button", { name: "关闭右栏", exact: true })]) {
-    const { before, frames, after } = await sampleSlide(trigger);
-    const moving = frames.filter((frame) => frame.sliding);
+    const { before, samples: moving, frames, after } = await sampleSlide(trigger);
+    expect(moving.every((frame) => frame.sliding)).toBe(true);
     expect(new Set(moving.map((frame) => frame.panelLeft)).size).toBeGreaterThan(2);
     const closing = before.panelWidth > 0;
     if (closing) {
@@ -44,13 +67,14 @@ test("file panel slides at fixed width and chat stays pinned to its latest messa
       expect(moving[0]!.panelLeft).toBeGreaterThan(moving.at(-1)!.panelLeft);
       expect(moving[0]!.panelRight).toBeGreaterThan(after.panelRight);
     }
-    expect(new Set(moving.map((frame) => frame.panelWidth)).size).toBe(1);
-    expect(moving.every((frame) => frame.chatWidth === before.chatWidth)).toBe(true);
+    const sliding = frames.filter((frame) => frame.sliding);
+    expect(new Set(sliding.map((frame) => frame.panelWidth)).size).toBe(1);
+    expect(sliding.every((frame) => frame.chatWidth === before.chatWidth)).toBe(true);
     expect(new Set(frames.map((frame) => frame.chatWidth)).size).toBe(2);
     expect(Math.abs(after.chatWidth - before.chatWidth)).toBeGreaterThan(500);
     expect(frames.every((frame) => Math.abs(frame.bottomGap) <= 2 && frame.gutter === before.gutter)).toBe(true);
     if (before.panelWidth > 0) {
-      expect(moving.some((frame) => frame.thumb !== before.thumb)).toBe(true);
+      expect(sliding.some((frame) => frame.thumb !== before.thumb)).toBe(true);
       expect(after.thumb).toBe(before.thumb);
     }
   }

@@ -1,6 +1,14 @@
-import type { DirectoryResult, DocumentFileHost, WatchPath } from "../host/types.ts";
+import type {
+  DirectoryResult,
+  DocumentFileHost,
+  WatchPath,
+} from "../host/types.ts";
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
-import type { AnnotationDestination, AnnotationRequest, DocumentEditor } from "./types.ts";
+import type {
+  AnnotationDestination,
+  AnnotationRequest,
+  DocumentEditor,
+} from "./types.ts";
 
 import type {} from "cordis";
 
@@ -13,7 +21,7 @@ declare module "cordis" {
 
 export interface DocumentsService extends Omit<
   DocumentFileHost,
-  "directory" | "watch" | "saveMarkdown" | "listWorkspaceFiles"
+  "directory" | "watch" | "saveMarkdown" | "saveText" | "listWorkspaceFiles"
 > {
   readonly usesPointerFileDrag?: boolean;
   readonly editor: DocumentEditor;

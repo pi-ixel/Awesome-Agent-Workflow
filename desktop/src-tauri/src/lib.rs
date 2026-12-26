@@ -52,6 +52,8 @@ mod live_navigation;
 #[cfg(feature = "navigation-probe")]
 pub mod navigation_probe;
 mod panel_files;
+mod panel_text;
+mod editor_recovery;
 mod text_window;
 mod panel_git;
 mod panel_git_runtime;
@@ -479,6 +481,9 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             panel_files::panel_preview,
             text_window::panel_window,
             panel_files::panel_save_markdown,
+            panel_text::panel_save_text,
+            editor_recovery::editor_recovery_read,
+            editor_recovery::editor_recovery_write,
             panel_files::panel_watch,
             panel_files::panel_unwatch,
             panel_git::actions::panel_git_action,

@@ -1,29 +1,88 @@
 import { createStore } from "zustand";
-import type { DocumentEditor, MarkdownDocument, MarkdownSnapshot } from "../types.ts";
+import type {
+  DocumentEditor,
+  DocumentSnapshot,
+  MarkdownDocument,
+  MarkdownSnapshot,
+} from "../types.ts";
 import type { DocumentFileHost } from "../../host/types.ts";
-import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
+import { insidePath, isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
-export const markdownText = (raw: string) =>
-  raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+import { createRecovery, type RecoveryPort } from "./recovery.ts";
+import { normalizedText, restoreLineBreaks, mergeText } from "./textChanges.ts";
+export const markdownText = normalizedText;
 export const markdownDirty = (doc: MarkdownDocument) =>
-  doc.text !== markdownText(doc.base);
+  doc.conflict || doc.text !== markdownText(doc.base);
 export function markdownBytes(doc: MarkdownDocument, text = doc.text): string {
-  return (
-    (doc.base.startsWith("\uFEFF") ? "\uFEFF" : "") +
-    text.replace(/\r?\n/g, doc.base.includes("\r\n") ? "\r\n" : "\n")
-  );
+  return restoreLineBreaks(doc.base, text);
 }
+
+function loaded(
+  path: string,
+  base: string,
+  previous?: DocumentSnapshot,
+): DocumentSnapshot {
+  const disk = markdownText(base);
+  const version = previous
+    ? previous.bufferVersion + Number(previous.base !== base)
+    : 1;
+  if (previous && markdownDirty(previous)) {
+    if (previous.base === base)
+      return {
+        ...previous,
+        conflict: false,
+        externalBase: undefined,
+        error: null,
+      };
+    const merged = previous.recovered
+      ? undefined
+      : mergeText(markdownText(previous.base), previous.text, disk);
+    if (merged === undefined)
+      return { ...previous, conflict: true, externalBase: base, error: null };
+    return {
+      ...previous,
+      base,
+      text: merged,
+      conflict: false,
+      externalBase: undefined,
+      error: null,
+      bufferVersion: version,
+      savedVersion: merged === disk ? version : previous.savedVersion,
+    };
+  }
+  return {
+    path,
+    base,
+    docId: previous?.docId ?? crypto.randomUUID(),
+    text: disk,
+    bufferVersion: version,
+    savedVersion: version,
+    saving: false,
+    conflict: false,
+    error: null,
+    recoveryError: previous?.recoveryError,
+    receipt: previous?.receipt,
+  };
+}
+
 export const markdownUnsaved = (doc: MarkdownDocument) =>
   markdownDirty(doc) || doc.saving;
 
 export function createMarkdownEditor(
-  files: Pick<DocumentFileHost, "saveMarkdown">,
+  files: Pick<DocumentFileHost, "saveMarkdown" | "saveText"> & {
+    recovery?: RecoveryPort;
+  },
 ): DocumentEditor & {
   releaseProject(this: void, project: string): void;
   dispose(this: void): void;
 } {
   let disposed = false;
+  const roots = new Map<string, string>();
+  const bindings = new Map<
+    string,
+    Parameters<DocumentEditor["bindTransactions"]>[1]
+  >();
   const projects = new Map<string, Set<string>>();
   const store = createStore<MarkdownSnapshot>(() => ({
     documents: {},
@@ -31,34 +90,143 @@ export function createMarkdownEditor(
     promptError: null,
   }));
   const view = createSnapshotView(store, (snapshot) => snapshot);
-  const set = (update: (state: MarkdownSnapshot) => Partial<MarkdownSnapshot>) => {
+  const set = (
+    update: (state: MarkdownSnapshot) => Partial<MarkdownSnapshot>,
+  ) => {
     if (!disposed) store.setState(update);
+  };
+  function snapshot(path: string) {
+    return disposed ? undefined : store.getState().documents[pathKey(path)];
+  }
+  const recovery = createRecovery(
+    files.recovery,
+    ({ path, docId }, message) => {
+      set((state) => {
+        const key = pathKey(path),
+          doc = state.documents[key];
+        if (!doc || doc.docId !== docId) return {};
+        return {
+          documents: {
+            ...state.documents,
+            [key]: { ...doc, recoveryError: message },
+          },
+        };
+      });
+    },
+  );
+  const stopRecovery = store.subscribe((state, previous) => {
+    if (state.documents === previous.documents) return;
+    for (const [key, prior] of Object.entries(previous.documents)) {
+      const doc = state.documents[key];
+      if (doc !== prior) recovery.observe(doc, prior);
+    }
+  });
+  async function openFile(
+    path: string,
+    raw: string,
+    workspace: string,
+    current: () => boolean,
+  ) {
+    if (disposed || !current()) return;
+    if (!files.recovery || snapshot(path)) {
+      edits.receive(path, raw);
+      return;
+    }
+    const key = pathKey(path);
+    const valid = () =>
+      !disposed && current() && !snapshot(path) && roots.get(key) === workspace;
+    const doc = await recovery.open(workspace, loaded(path, raw), valid);
+    if (doc && valid())
+      set((state) => ({ documents: { ...state.documents, [key]: doc } }));
+  }
+  const applyEdits: DocumentEditor["applyEdits"] = (
+    expected,
+    changes,
+    origin,
+  ) => {
+    const doc = snapshot(expected.path);
+    if (
+      !doc ||
+      doc.docId !== expected.docId ||
+      doc.bufferVersion !== expected.bufferVersion ||
+      doc.base !== expected.base ||
+      doc.conflict ||
+      !changes.length
+    )
+      return false;
+    const sorted = [...changes].sort((a, b) => a.from - b.from || a.to - b.to);
+    let end = 0;
+    let previous = -1;
+    const valid = (n: number) =>
+      Number.isInteger(n) &&
+      n >= 0 &&
+      n <= doc.text.length &&
+      !(
+        n > 0 &&
+        /[\uD800-\uDBFF]/.test(doc.text[n - 1]!) &&
+        /[\uDC00-\uDFFF]/.test(doc.text[n] ?? "")
+      );
+    for (const { from, to, insert } of sorted) {
+      if (
+        !valid(from) ||
+        !valid(to) ||
+        from < end ||
+        from === previous ||
+        to < from ||
+        typeof insert !== "string" ||
+        /[\r\0]/.test(insert)
+      )
+        return false;
+      previous = from;
+      end = to;
+    }
+    const apply = bindings.get(pathKey(doc.path));
+    if (apply) return apply(sorted, origin);
+    const parts: string[] = [];
+    end = 0;
+    for (const { from, to, insert } of sorted) {
+      parts.push(doc.text.slice(end, from), insert);
+      end = to;
+    }
+    edits.edit(doc.path, parts.join("") + doc.text.slice(end));
+    return true;
   };
   const edits: Pick<DocumentEditor, "receive" | "edit" | "discard" | "fail"> = {
     receive: (path, base) =>
       set((state) => {
         const key = pathKey(path),
           previous = state.documents[key];
-        if (previous?.saving) return {};
-        const dirty = previous && markdownDirty(previous);
-        const next: MarkdownDocument = dirty
-          ? { ...previous, conflict: base !== previous.base, error: null }
-          : {
-              path,
-              base,
-              text: markdownText(base),
-              conflict: false,
-              saving: false,
-              error: null,
-            };
+        if (previous?.saving) {
+          if (base === previous.base || base === previous.pendingSave?.contents)
+            return {};
+          return {
+            documents: {
+              ...state.documents,
+              [key]: { ...previous, conflict: true, externalBase: base },
+            },
+          };
+        }
+        if (
+          previous &&
+          previous.base === base &&
+          !previous.conflict &&
+          !previous.error
+        )
+          return {};
+        const next = loaded(path, base, previous);
         return { documents: { ...state.documents, [key]: next } };
       }),
     edit: (path, text) =>
       set((state) => {
         const key = pathKey(path),
           doc = state.documents[key];
-        return doc
-          ? { documents: { ...state.documents, [key]: { ...doc, text } } }
+        return doc && text !== doc.text
+          ? {
+              documents: {
+                ...state.documents,
+                [key]: { ...doc, text, bufferVersion: doc.bufferVersion + 1 },
+              },
+            }
           : {};
       }),
     discard: (path) =>
@@ -72,6 +240,9 @@ export function createMarkdownEditor(
                 [key]: {
                   ...doc,
                   text: markdownText(doc.base),
+                  recovered: false,
+                  externalBase: undefined,
+                  bufferVersion: doc.bufferVersion + 1,
                   error: null,
                   conflict: false,
                 },
@@ -95,6 +266,8 @@ export function createMarkdownEditor(
     if (owners.get(key) !== 0 || (doc && (markdownDirty(doc) || doc.saving)))
       return;
     owners.delete(key);
+    roots.delete(key);
+    bindings.delete(key);
     projects.delete(key);
     store.setState((state) => {
       const documents = { ...state.documents };
@@ -105,6 +278,7 @@ export function createMarkdownEditor(
   function retain(path: string, project?: string): () => void {
     const key = pathKey(path);
     if (disposed) return () => {};
+    if (project) roots.set(key, project);
     owners.set(key, (owners.get(key) ?? 0) + 1);
     if (project) {
       const scopes = projects.get(key) ?? new Set<string>();
@@ -125,46 +299,108 @@ export function createMarkdownEditor(
     const key = pathKey(path),
       current = store.getState().documents[key];
     const pending = saves.get(key);
-    if (pending) return pending;
+    if (pending) return pending.then((ok) => ok && save(path));
+    if (
+      current?.saving ||
+      (current?.receipt?.status === "unknown" && current.error)
+    )
+      return Promise.resolve(false);
+    if (current?.conflict && !force) return Promise.resolve(false);
     if (!current || (!markdownDirty(current) && !force))
       return Promise.resolve(true);
     const contents = markdownBytes(current);
+    const operationId = crypto.randomUUID();
+    const identity = {
+      docId: current.docId,
+      bufferVersion: current.bufferVersion,
+      operationId,
+    };
     store.setState((state) => ({
       documents: {
         ...state.documents,
-        [key]: { ...current, saving: true, error: null },
+        [key]: {
+          ...current,
+          saving: true,
+          error: null,
+          pendingSave: {
+            operationId,
+            contents,
+            bufferVersion: current.bufferVersion,
+          },
+        },
       },
     }));
-    const task = files
-      .saveMarkdown(path, current.base, contents, force)
-      .then(() => {
-        if (disposed) return false;
+    const root = roots.get(key);
+    async function write() {
+      // “覆盖”只允许替换用户刚确认的磁盘内容，不跳过宿主的最后一次内容比较。
+      const expected = force ? current!.externalBase : current!.base;
+      if (expected === undefined)
+        throw new Error("文件已变化，请先重新核对磁盘内容");
+      if (files.saveText && !isRemoteProjectPath(path)) {
+        if (!root) throw new Error("文件不在授权项目内");
+        return files.saveText(root, path, expected, contents);
+      }
+      if (!/\.(md|markdown)$/i.test(path))
+        throw new Error("当前宿主未授权普通文件保存，草稿已保留");
+      return files.saveMarkdown(path, expected, contents, false);
+    }
+    const task = write()
+      .then(async () => {
+        const latest = snapshot(path);
+        if (
+          !latest ||
+          latest.docId !== identity.docId ||
+          latest.pendingSave?.operationId !== operationId
+        )
+          return false;
+        const conflict =
+          latest.externalBase !== current.externalBase &&
+          latest.externalBase !== undefined &&
+          latest.externalBase !== contents;
         store.setState((state) => ({
           documents: {
             ...state.documents,
             [key]: {
-              ...state.documents[key]!,
+              ...latest,
               base: contents,
+              savedVersion: current.bufferVersion,
               saving: false,
-              conflict: false,
+              pendingSave: undefined,
+              receipt: { ...identity, status: "saved" },
+              recovered: false,
+              externalBase: conflict ? latest.externalBase : undefined,
+              conflict,
               error: null,
             },
           },
         }));
-        return true;
+        await recovery.flush(path);
+        return !conflict;
       })
       .catch((error: unknown) => {
-        if (disposed) return false;
+        const latest = snapshot(path);
+        if (
+          !latest ||
+          latest.docId !== identity.docId ||
+          latest.pendingSave?.operationId !== operationId
+        )
+          return false;
         const message = error instanceof Error ? error.message : String(error);
+        const conflict = latest.conflict || message.includes("文件已变化");
+        const status = conflict
+          ? "conflict"
+          : /断开|断线|回执|超时|未知/.test(message)
+            ? "unknown"
+            : "failed";
         store.setState((state) => ({
           documents: {
             ...state.documents,
             [key]: {
-              ...state.documents[key]!,
+              ...latest,
               saving: false,
-              conflict:
-                state.documents[key]!.conflict ||
-                message.includes("文件已变化"),
+              conflict,
+              pendingSave: undefined,
+              receipt: { ...identity, status },
               error: message,
             },
           },
@@ -216,6 +452,7 @@ export function createMarkdownEditor(
         if (decision !== pending) return;
         if (choice === "discard") {
           edits.discard(doc.path);
+          await recovery.flush(doc.path);
           releaseCleanDocument(key);
         } else if (!(await save(doc.path))) {
           if (decision === pending)
@@ -250,6 +487,31 @@ export function createMarkdownEditor(
   return {
     state: view.snapshot,
     ...edits,
+    openFile,
+    flushRecovery: recovery.flush,
+    snapshot,
+    subscribeDraft(listener) {
+      return view.snapshot.subscribe(({ documents }, previous) => {
+        if (documents === previous.documents) return;
+        const keys = new Set([
+          ...Object.keys(documents),
+          ...Object.keys(previous.documents),
+        ]);
+        for (const key of keys) {
+          const doc = documents[key],
+            old = previous.documents[key];
+          if (doc !== old) listener(doc?.path ?? old!.path, doc);
+        }
+      });
+    },
+    applyEdits,
+    bindTransactions(path, apply) {
+      const key = pathKey(path);
+      bindings.set(key, apply);
+      return () => {
+        if (bindings.get(key) === apply) bindings.delete(key);
+      };
+    },
     retain,
     save,
     unsaved,
@@ -269,10 +531,13 @@ export function createMarkdownEditor(
     dispose() {
       if (disposed) return;
       disposed = true;
+      stopRecovery();
       view.dispose();
       decision?.resolve(false);
       decision = undefined;
       owners.clear();
+      roots.clear();
+      bindings.clear();
       saves.clear();
       projects.clear();
       store.setState({

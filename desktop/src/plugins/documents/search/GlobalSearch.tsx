@@ -1,4 +1,5 @@
 import { projectFind } from "./projectFind.ts";
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { readQueries, saveQueries } from "../codeNavigation/historyStorage.ts";
 import { useDraftContext } from "../codeNavigation/draftContext.ts";
@@ -63,6 +64,7 @@ function startSearchTiming() {
 }
 
 export function GlobalSearch(props: Props) {
+  const { shortcuts } = useDocumentControls();
   const [open, set] = useState<boolean | string>(false);
   const grant = useGrant(props.documents);
   const local =
@@ -80,7 +82,7 @@ export function GlobalSearch(props: Props) {
       )
         return;
       if (
-        projectFind(e) && local?.current() &&
+        (shortcuts || projectFind(e)) && local?.current() &&
         !document.querySelector('[aria-modal="true"]')
       ) {
         e.preventDefault();
@@ -88,9 +90,13 @@ export function GlobalSearch(props: Props) {
         set(local?.id ?? false);
       }
     }
+    if (shortcuts) return shortcuts.bind("global.projectSearch", (e) => {
+      key(e);
+      return e.defaultPrevented;
+    });
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [local]);
+  }, [local, shortcuts]);
 
   const [memory, storeHistory] = useState<{
     grant: typeof local;

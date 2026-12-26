@@ -93,7 +93,7 @@ export function saveTrail(
   let at = -1;
   const items: Place[] = [];
   entries.forEach((entry, i) => {
-    if (!insidePath(root, entry.path)) return;
+    if (!insidePath(root, entry.path) || entry.version?.startsWith("draft/")) return;
     const path = normalizePath(entry.path).slice(root.length + 1);
     const place = relative(path) && clean(entry, path);
     if (!place) return;

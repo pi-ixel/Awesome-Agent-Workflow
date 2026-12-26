@@ -16,7 +16,8 @@ import hljs from "highlight.js/lib/common";
 import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { describeUnknownError } from "../../../shared/errors.ts";
-import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { receiveLocation, type Grant } from "../search/textLocation.ts";
+import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 import type { DocumentsService } from "../service.ts";
 import {
   advance,
@@ -24,6 +25,7 @@ import {
   markdownPrefix,
   type Context,
   blockSize,
+  sourceSegment,
   editedText,
   decodePage,
   type Page,
@@ -89,12 +91,16 @@ export function WindowPreview({
   path,
   info,
   pinTab,
+  grant,
+  openFull,
   reload,
 }: {
   documents: DocumentsService;
   path: string;
   info: WindowInfo;
   pinTab?:()=>void;
+  grant?: Grant;
+  openFull?: () => void;
   reload: () => void;
 }) {
   const remote = isRemoteProjectPath(path);
@@ -104,8 +110,10 @@ export function WindowPreview({
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(info.dirty);
   const [failure, setFailure] = useState("");
+  const [location, locate] = useState<ReturnType<typeof sourceSegment>>();
+  const [confirmFull, setConfirmFull] = useState(false);
   const [editing, setEditing] = useState<Page | null>(null);
-  useEffect(()=>{if (dirty || editing) pinTab?.();},[dirty,editing,pinTab]);
+  useLayoutEffect(()=>{if (dirty || editing) pinTab?.();},[dirty,editing,pinTab]);
   const viewport = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const language = path.split(".").at(-1)?.toLowerCase() ?? "text";
@@ -150,6 +158,30 @@ export function WindowPreview({
     [encoding, language, path, info.version, remember, send],
   );
 
+  useLayoutEffect(() => {
+    if (!openFull || !grant || dirty || editing || encoding !== "utf-8") return;
+    return receiveLocation(grant, (target) => {
+      if (
+        !grant.current() ||
+        !documents.isActive() ||
+        pathKey(target.path) !== pathKey(path) ||
+        !viewport.current?.isConnected ||
+        viewport.current.closest('[hidden],[aria-hidden="true"]')
+      )
+        return false;
+      const { start, end } = target.range;
+      const hit = sourceSegment(
+        target.text,
+        start,
+        end.line === start.line ? end.character - start.character : 1,
+      );
+      if (!hit || hit.byte >= info.bytes) return false;
+      // Plain source needs no syntax context scan through preceding blocks.
+      setFormatted(false);
+      locate(hit);
+      return true;
+    });
+  }, [grant, openFull, dirty, editing, encoding, path, info.bytes, documents]);
   const generation = useRef(0);
   const anchor = useRef<{ index: number; top: number } | null>(null);
   const [position, setPosition] = useState(0);
@@ -237,14 +269,14 @@ export function WindowPreview({
     jump.current = null;
     const frame = requestAnimationFrame(() => {
       setContext(null);
-      void load(0);
+      void load(location?.index ?? 0);
     });
     return () => {
       cancelAnimationFrame(frame);
       invalidate();
       pending.current = false;
     };
-  }, [load]);
+  }, [load,location]);
   useEffect(() => {
     const index = pages[0]?.index;
     if (
@@ -335,7 +367,11 @@ export function WindowPreview({
     if (old) {
       const item = el.querySelector('[data-part="' + old.index + '"]');
       if (item) el.scrollTop += item.getBoundingClientRect().top - old.top;
-    } else el.scrollTop = 0;
+    } else {
+      el.scrollTop = 0;
+      const marker=el.querySelector<HTMLElement>("[data-search-hit]");
+      if(marker)el.scrollTop=Math.max(0,marker.getBoundingClientRect().top-el.getBoundingClientRect().top-el.clientHeight/3);
+    }
     anchor.current = null;
   }, [pages]);
   useEffect(() => {
@@ -410,6 +446,7 @@ export function WindowPreview({
       setDirty(false);
       reload();
     });
+  const allowFull = openFull && !remote && !editing && !dirty && encoding === "utf-8";
   if (info.binary)
     return (
       <div className="space-y-3 overflow-auto p-4 text-ui-sm">
@@ -476,6 +513,7 @@ export function WindowPreview({
               }),
             !active,
           )}
+        {allowFull && !confirmFull && button(busy, "完整编辑…", () => setConfirmFull(true))}
         {editing && button(busy, "应用到草稿", () => void run(apply))}
         {editing &&
           button(
@@ -519,6 +557,13 @@ export function WindowPreview({
               }),
           )}
       </div>
+      {allowFull && openFull && confirmFull && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line p-2 text-ui-sm">
+          <span>完整编辑会载入全部 {(info.bytes / 1024 / 1024).toFixed(1)} MiB 源码。编辑和撤销可能占用大量内存或导致卡顿。</span>
+          {button(busy, "继续分段浏览", () => setConfirmFull(false))}
+          {button(busy, "载入完整源码", openFull)}
+        </div>
+      )}
       {failure && (
         <p role="alert" className="p-2 text-ui-sm text-danger-ink">
           {failure}
@@ -554,6 +599,28 @@ export function WindowPreview({
               : ctx.comment
                 ? "/*\n"
                 : "";
+            if (
+              !formatted &&
+              location?.index === p.index &&
+              p.start <= location.byte &&
+              location.byte < p.end
+            ) {
+              const bytes = new TextEncoder().encode(p.text);
+              const start = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+                bytes.subarray(0, location.byte - p.start),
+              ).length;
+              const end = Math.min(p.text.length, start + location.prefix.length);
+              if (location.prefix.startsWith(p.text.slice(start, end)))
+                return (
+                  <div key={p.index} data-part={p.index}>
+                    <pre className="m-0 whitespace-pre-wrap break-all">
+                      {p.text.slice(0, start)}
+                      <mark data-search-hit>{p.text.slice(start, end)}</mark>
+                      {p.text.slice(end)}
+                    </pre>
+                  </div>
+                );
+            }
             return (
               <div key={p.index} data-part={p.index}>
                 <Block

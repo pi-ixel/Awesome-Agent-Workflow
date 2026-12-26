@@ -1,3 +1,4 @@
+import { enableDocumentControls } from "../editor/workbenchBindings.ts";
 import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { readQueries,saveQueries } from "../codeNavigation/historyStorage.ts";
@@ -255,6 +256,7 @@ export const inject = ["documents", "workbench"];
 
 export function apply(ctx: Context): void {
   const { documents, workbench } = ctx;
+  ctx.effect(() => enableDocumentControls(workbench));
   let active = true;
   const isActive = () => active && documents.isActive() && workbench.navigationGuard.isActive();
   const navigation: DocumentNavigation = {

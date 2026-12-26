@@ -239,11 +239,11 @@ fn read_preview(path: &str) -> Result<Preview, String> {
 }
 
 // 保存串行检查基线，先写同目录临时文件再替换，避免写入失败截断原文。
-static MARKDOWN_WRITES: Mutex<()> = Mutex::new(());
+pub(crate) static TEXT_WRITES: Mutex<()> = Mutex::new(());
 static MARKDOWN_SAVE_ID: AtomicU64 = AtomicU64::new(1);
 fn save_markdown(path: &str, expected: &str, contents: &str, force: bool) -> Result<(), String> {
     use std::io::Write;
-    let _lock = MARKDOWN_WRITES.lock().map_err(|e| e.to_string())?;
+    let _lock = TEXT_WRITES.lock().map_err(|e| e.to_string())?;
     let ext = Path::new(path)
         .extension()
         .unwrap_or_default()

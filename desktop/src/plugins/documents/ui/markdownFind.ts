@@ -81,7 +81,13 @@ function createMarkdownFind(view: EditorView) {
       // Native opening can seed from the editor selection. Apply the shared
       // input afterwards so its value wins when the user switches views.
       if (!searchPanelOpen(view.state)) openSearchPanel(view);
+      const changed = getSearchQuery(view.state).search !== text;
       setQuery({ search: text });
+      if (changed && text && snapshot.matchCount && snapshot.activeIndex < 0) {
+        const start = view.state.selection.main.from;
+        const match = matches.find(item=>item.from >= start) ?? matches[0]!;
+        view.dispatch({selection:{anchor:match.from,head:match.to},scrollIntoView:true});
+      }
     },
     close() {
       if (!disposed) closeSearchPanel(view);
