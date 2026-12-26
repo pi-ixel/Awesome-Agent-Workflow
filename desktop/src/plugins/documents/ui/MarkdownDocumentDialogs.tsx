@@ -1,10 +1,21 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import type { DocumentEditor } from "../types.ts";
+import type { DocumentEditor, DocumentSnapshot } from "../types.ts";
 import type { DocumentsService } from "../service.ts";
 
 import { pathKey, pathName } from "../../../shared/panelPaths.ts";
+import {
+  editableSource,
+  inspect,
+  sourceContents,
+} from "../files/textWindow.ts";
 import { markdownUnsaved } from "../editor/editor.ts";
 import { ActionButton, DangerButton } from "../../../shared/ui/controls.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
@@ -143,6 +154,34 @@ export function MarkdownDocumentDialogs({
     </DocumentDialog>
   );
 }
+// 同一份已打开的源码可能超过普通预览上限。重载与覆盖前必须读取完整且版本一致的磁盘内容。
+async function readConflictDisk(
+  documents: DocumentsService,
+  path: string,
+  valid: () => boolean,
+) {
+  const read = documents.textWindow;
+  if (read) {
+    const chunk = await read(path, { op: "read", offset: 0 });
+    if (!valid()) throw Error("文件状态已变化，请重新确认");
+    if (chunk) {
+      const info = inspect(path, chunk);
+      if (info) {
+        if (!editableSource(path, info))
+          throw Error("文件编码、格式或分段编辑状态已变化，已保留本地内容");
+        return sourceContents(
+          chunk,
+          (offset) => read(path, { op: "read", offset }),
+          valid,
+        );
+      }
+    }
+  }
+  const disk = await documents.preview(path);
+  if (disk.kind !== "text") throw Error("文件不再是文本，未放弃编辑内容");
+  return disk.content;
+}
+
 export function MarkdownConflictActions({
   documents,
   path,
@@ -152,51 +191,62 @@ export function MarkdownConflictActions({
 }) {
   const { editor } = documents;
   const doc = useStore(editor.state, (state) => state.documents[pathKey(path)]);
-  const [decision, setDecision] = useState<"reload" | "overwrite" | null>(null),
-    [busy, setBusy] = useState(false);
+  const [decision, setDecision] = useState<{
+    action: "reload" | "overwrite";
+    snapshot: DocumentSnapshot;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const lifetime = useRef(0);
+  useLayoutEffect(() => {
+    return () => {
+      lifetime.current++;
+    };
+  }, [editor, path]);
+  if (decision && decision.snapshot.docId !== doc?.docId) setDecision(null);
   if (!doc) return null;
   const execute = async () => {
+    if (!decision || busy) return;
+    const { snapshot: before, action } = decision;
+    const ticket = lifetime.current;
+    const valid = () => {
+      const current = editor.snapshot(path);
+      return (
+        lifetime.current === ticket &&
+        current?.docId === before.docId &&
+        !current.saving &&
+        current.bufferVersion === before.bufferVersion &&
+        current.base === before.base &&
+        current.externalBase === before.externalBase
+      );
+    };
     setBusy(true);
     try {
-      if (decision === "overwrite") {
-        const disk = await documents.preview(path);
-        const current = editor.snapshot(path);
-        if (
-          !current ||
-          current.docId !== doc.docId ||
-          current.saving ||
-          current.bufferVersion !== doc.bufferVersion ||
-          disk.kind !== "text"
-        ) {
-          setDecision(null);
-          throw new Error("文件状态已变化，请重新确认");
-        }
-        if (
-          disk.content !== doc.externalBase ||
-          current.externalBase !== doc.externalBase
-        ) {
-          editor.receive(path, disk.content);
+      if (!valid()) throw Error("文件状态已变化，请重新确认");
+      const disk = await readConflictDisk(documents, path, valid);
+      if (!valid()) throw Error("文件状态已变化，请重新确认");
+      if (action === "overwrite") {
+        if (disk !== before.externalBase) {
+          editor.receive(path, disk);
           setDecision(null);
           return;
         }
         if (await editor.save(path, true)) setDecision(null);
       } else {
-        const disk = await documents.preview(path);
-        const current = editor.snapshot(path);
-        if (
-          current?.docId !== doc.docId ||
-          current.bufferVersion !== doc.bufferVersion ||
-          current.saving
-        )
-          throw new Error("载入期间编辑内容已变化，请重新确认");
-        if (disk.kind !== "text")
-          throw new Error("文件不再是文本，未放弃编辑内容");
         editor.discard(path);
-        editor.receive(path, disk.content);
+        editor.receive(path, disk);
         setDecision(null);
       }
     } catch (error) {
-      editor.fail(path, String(error));
+      if (
+        lifetime.current === ticket &&
+        editor.snapshot(path)?.docId === before.docId
+      ) {
+        if (!valid()) setDecision(null);
+        editor.fail(
+          path,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -227,7 +277,7 @@ export function MarkdownConflictActions({
           <ActionButton
             tone="ghost"
             disabled={doc.saving}
-            onClick={() => setDecision("reload")}
+            onClick={() => setDecision({ action: "reload", snapshot: doc })}
           >
             放弃恢复
           </ActionButton>
@@ -239,14 +289,15 @@ export function MarkdownConflictActions({
           className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-ui-sm text-danger-ink"
         >
           <span className="min-w-0 flex-1 break-words">
-            {doc.conflict ? "磁盘文件已变化，本地编辑已保留。" : doc.error}
+            {doc.conflict && "磁盘文件已变化，本地编辑已保留。"}
+            {doc.error}
           </span>
           <ActionButton
             tone="secondary"
             type="submit"
             className="px-2 py-1"
             disabled={doc.saving}
-            onClick={() => setDecision("reload")}
+            onClick={() => setDecision({ action: "reload", snapshot: doc })}
           >
             重新载入
           </ActionButton>
@@ -254,7 +305,9 @@ export function MarkdownConflictActions({
             <DangerButton
               className="px-2 py-1"
               disabled={doc.saving}
-              onClick={() => setDecision("overwrite")}
+              onClick={() =>
+                setDecision({ action: "overwrite", snapshot: doc })
+              }
             >
               覆盖保存…
             </DangerButton>
@@ -264,7 +317,7 @@ export function MarkdownConflictActions({
       {decision ? (
         <DocumentDialog
           label={
-            decision === "reload"
+            decision.action === "reload"
               ? "放弃本地修改并重新载入？"
               : "覆盖磁盘文件？"
           }
@@ -274,7 +327,7 @@ export function MarkdownConflictActions({
         >
           <p className="mb-4 break-all">{path}</p>
           <p className="mb-4 text-ink-subtle">
-            {decision === "reload"
+            {decision.action === "reload"
               ? "重新载入将放弃此文件未保存的编辑。"
               : "磁盘上其他程序的修改将被当前编辑内容替换。"}
           </p>
@@ -301,7 +354,7 @@ export function MarkdownConflictActions({
             >
               {busy
                 ? "处理中…"
-                : decision === "reload"
+                : decision.action === "reload"
                   ? "放弃并重新载入"
                   : "覆盖保存"}
             </DangerButton>
