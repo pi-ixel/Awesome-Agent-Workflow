@@ -18,6 +18,7 @@ fn navigation_native_restart() {
             "markers",
             "type_definition",
             "symbol_pages",
+            "thresholds",
             "oversize",
             "manifest_warm",
             "maven",
@@ -41,6 +42,9 @@ fn navigation_native_restart() {
     };
     let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
     let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
+    if phase == "thresholds" {
+        return admission_boundaries();
+    }
     if phase == "definition" {
         return definition_test::run();
     }
@@ -433,6 +437,89 @@ fn navigation_native_restart() {
         assert!(scope.verify().is_err());
         assert!(active().is_none());
     }
+    drop(scope);
+    shutdown();
+    assert!(released());
+}
+
+// One isolated child, one temporary grant. Reuse the tiny filler files and
+// invalidate the snapshot between cases; no warm cache or prior phases needed.
+fn admission_boundaries() {
+    use std::fs;
+    const API: &str = "interface Api { void run(); }";
+    const IMPL: &str = "class Impl implements Api { public void run() {} }";
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let data = tmp.path().join("host");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&data).unwrap();
+    let project = display_path(&root.canonicalize().unwrap());
+    let workspace =
+        json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    )
+    .unwrap();
+    lifecycle::policy(&data, None, false);
+    bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let api = display_path(&scope.root.join("Api.java"));
+    let target = scope.root.join("zzImpl.java");
+    fs::write(root.join("Api.java"), API).unwrap();
+    let verify = |case: &str, streamed: bool, implementation: &str| {
+        fs::write(&target, implementation).unwrap();
+        scope.invalidate();
+        let seq = scope.cancel();
+        let page = scope.query(seq, json!({
+            "op":"relations","path":api,"source":API,
+            "visible":{"start":{"line":0,"character":0},"end":{"line":0,"character":API.len()}}
+        }), &Windows::default(), Some((next_view(), Cancellation::default()))).unwrap();
+        assert_eq!(
+            scope.cache.lock().unwrap().inventory.is_some(),
+            streamed,
+            "{case}"
+        );
+        let hit = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["name"] == "run"
+                    && row["down"] == true
+                    && row["exact"] == true
+                    && row["path"] == display_path(&target)
+            })
+            .unwrap_or_else(|| panic!("{case}: {page}"));
+        let confirm = json!({"op":"confirm","path":hit["path"],"epoch":hit["epoch"]});
+        assert_eq!(scope.confirm(seq, &confirm).unwrap(), true, "{case}");
+        // Change the same number of bytes before any watcher notification.
+        fs::write(&target, implementation.replace("run", "old")).unwrap();
+        assert!(scope.confirm(seq, &confirm).is_err(), "{case}");
+    };
+
+    for extra in 0..=1 {
+        let padded = format!("{}\n{IMPL}", " ".repeat(2_000_000 + extra - IMPL.len() - 1));
+        verify("single file", extra == 1, &padded);
+    }
+
+    let filler = |i: usize| root.join(format!("aa{i:04}.ts"));
+    for i in 0..3 {
+        fs::write(filler(i), " ".repeat(1_500_000)).unwrap();
+    }
+    for extra in 0..=1 {
+        let remainder = 6_000_000 + extra - 4_500_000 - API.len() - IMPL.len();
+        fs::write(filler(3), " ".repeat(remainder)).unwrap();
+        verify("aggregate bytes", extra == 1, IMPL);
+    }
+
+    // 3,998 one-byte TypeScript files and the two Java sources above.
+    for i in 0..3998 {
+        fs::write(filler(i), " ").unwrap();
+    }
+    verify("4000 files", false, IMPL);
+    fs::write(filler(3998), " ").unwrap();
+    verify("4001 files", true, IMPL);
     drop(scope);
     shutdown();
     assert!(released());
