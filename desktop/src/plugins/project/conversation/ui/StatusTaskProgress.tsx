@@ -112,17 +112,52 @@ function TaskRows({ tasks }: { tasks: readonly SessionTask[] }) {
   );
 }
 
-// Only measure during an explicit toggle. Read geometry before starting any animation.
-function deal(panel: HTMLElement, opening: boolean) {
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
+function trajectory(from: number, velocity: number, target: number) {
+  const delta = target - from;
+  const duration = 380 * Math.max(0.32, Math.sqrt(Math.abs(delta)));
+  // Carry momentum through a reversal, keeping the cubic inside [0, 1].
+  const slope =
+    Math.sign(velocity) *
+    Math.min(
+      Math.abs(velocity * duration),
+      3 * (velocity > 0 ? 1 - from : from),
+    );
+  return {
+    duration,
+    position: (u: number) =>
+      from + delta * smooth(u) + slope * u * (1 - u) ** 2,
+    velocity: (u: number) =>
+      (6 * delta * u * (1 - u) + slope * (1 - u) * (1 - 3 * u)) / duration,
+  };
+}
+
+type Motion = { animations: Animation[]; path: ReturnType<typeof trajectory> };
+
+function stop(motion: Motion | null) {
+  motion?.animations.forEach((animation) => animation.cancel());
+}
+
+function deal(panel: HTMLElement, opening: boolean, previous: Motion | null) {
+  const elapsed = Number(previous?.animations[0]?.currentTime ?? 0);
+  const u = previous ? Math.min(1, elapsed / previous.path.duration) : 0;
+  const path = trajectory(
+    previous?.path.position(u) ?? (opening ? 0 : 1),
+    previous?.path.velocity(u) ?? 0,
+    opening ? 1 : 0,
+  );
+  // Measure untransformed rows and replace the old motion before the next paint.
+  stop(previous);
   const list = panel.firstElementChild;
   if (
     !list ||
     !panel.animate ||
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
   )
-    return [];
+    return null;
   const box = list.getBoundingClientRect();
-  if (!box.height) return [];
+  if (!box.height) return null;
   const visible = [];
   for (const row of list.querySelectorAll<HTMLElement>(
     "[data-task-row],button",
@@ -132,51 +167,40 @@ function deal(panel: HTMLElement, opening: boolean) {
     if (rect.bottom > box.top && rect.height)
       visible.push({ row, dy: box.top - rect.top - rect.height / 2 });
   }
-  const gap = Math.min(68, 400 / Math.max(1, visible.length - 1));
-  const duration = 360 + gap * Math.max(0, visible.length - 1);
-  const timing = {
-    fill: "both" as const,
-    direction: opening ? ("normal" as const) : ("reverse" as const),
-  };
-  const height = panel.animate(
-    [
-      { height: "0px" },
-      { height: box.height + "px", offset: 0.82 },
-      { height: box.height + "px" },
-    ],
-    { ...timing, duration, easing: "cubic-bezier(.19,.86,.25,1)" },
+  // Sample one shared timeline so the frame and cards stay in sync.
+  const steps = Math.ceil(path.duration / 8);
+  const progress = Array.from({ length: steps + 1 }, (_, i) =>
+    path.position(i / steps),
   );
-  return [
-    height,
-    ...visible.map(({ row, dy }, index) => {
-      const delay = (opening ? visible.length - 1 - index : index) * gap;
-      return row.animate(
-        [
-          { transform: `translateY(${dy}px) scale(.64,.06)`, opacity: 0 },
-          {
-            transform: `translateY(${dy * 0.8}px) scale(.86,.48)`,
-            opacity: 0.96,
-            backgroundColor: "var(--color-selected)",
-            offset: 0.22,
-          },
-          {
-            transform: "none",
-            opacity: 1,
-            backgroundColor: "transparent",
-            offset: 0.82,
-          },
-          { transform: "none", opacity: 1, backgroundColor: "transparent" },
-        ],
-        {
-          ...timing,
-          duration: 360,
-          delay,
-          endDelay: Math.max(0, duration - 360 - delay),
-          easing: "cubic-bezier(.24,.6,.31,1)",
-        },
-      );
-    }),
-  ];
+  const timing = { duration: path.duration, fill: "both" as const };
+  const height = panel.animate(
+    progress.map((x) => ({ height: box.height * smooth(x) + "px" })),
+    timing,
+  );
+  const gap = 0.21 / Math.max(2, visible.length - 1);
+  const rows = visible.map(({ row, dy }, index) => {
+    const delay = (visible.length - 1 - index) * gap;
+    return row.animate(
+      progress.map((x) => {
+        const t = Math.min(1, Math.max(0, (x - delay) / 0.79));
+        const p = smooth(t);
+        const y = dy * (1 - p) ** 2;
+        return {
+          transform:
+            p >= 0.99999
+              ? "none"
+              : `translateY(${y}px) scale(${0.64 + 0.36 * p},${0.06 + 0.94 * p})`,
+          opacity: Math.min(1, t * 3),
+          backgroundColor:
+            p === 0 || p === 1
+              ? "transparent"
+              : `color-mix(in srgb, var(--color-selected) ${Math.sin(Math.PI * p) * 80}%, transparent)`,
+        };
+      }),
+      timing,
+    );
+  });
+  return { animations: [height, ...rows], path };
 }
 
 export function StatusTaskProgress({ model }: { model: Model }) {
@@ -187,7 +211,7 @@ export function StatusTaskProgress({ model }: { model: Model }) {
     () => ("tasks" in model ? model.tasks.length : model.total) <= 6,
   );
   const panel = useRef<HTMLDivElement>(null);
-  const motion = useRef<Animation[]>([]);
+  const motion = useRef<Motion | null>(null);
   const tasks = "tasks" in model ? model.tasks : undefined;
   const entries = "entries" in model ? model.entries : undefined;
   const { pending, completed } = useMemo(() => {
@@ -222,33 +246,25 @@ export function StatusTaskProgress({ model }: { model: Model }) {
         : label === "进行中"
           ? "text-info-ink"
           : "text-warn-ink";
-  useLayoutEffect(
-    () => () => {
-      for (const a of motion.current) a.cancel();
-      motion.current = [];
-    },
-    [],
-  );
+  useLayoutEffect(() => () => stop(motion.current), []);
   useLayoutEffect(() => {
     if (!mounted || !panel.current) {
-      for (const a of motion.current) a.cancel();
-      motion.current = [];
+      stop(motion.current);
+      motion.current = null;
       return;
     }
-    const running = motion.current;
-    if (running.length) for (const a of running) a.reverse();
-    else motion.current = deal(panel.current, open);
+    motion.current = deal(panel.current, open, motion.current);
     const finish = () => {
       // Keep the zero-height fill until React has removed the rows.
       if (!open) return mount(false);
-      for (const a of motion.current) a.cancel();
-      motion.current = [];
+      stop(motion.current);
+      motion.current = null;
     };
-    const first = motion.current[0];
-    if (first) first.onfinish = finish;
+    const first = motion.current?.animations[0];
+    if (first) first.addEventListener("finish", finish);
     else finish();
     return () => {
-      if (first) first.onfinish = null;
+      first?.removeEventListener("finish", finish);
     };
   }, [mounted, open]);
   if (!total) return null;
@@ -257,10 +273,7 @@ export function StatusTaskProgress({ model }: { model: Model }) {
     setOpen((v) => !v);
   };
   return (
-    <section
-      className="border-b border-line py-2 last:border-b-0 last:pb-0"
-      data-task-progress=""
-    >
+    <section data-status-rows="" data-task-progress="">
       <NavigationRow
         layout="tree"
         aria-expanded={open}
