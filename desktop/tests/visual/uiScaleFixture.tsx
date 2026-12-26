@@ -5,6 +5,7 @@ import { Disclosure } from "../../src/shared/ui/Disclosure.tsx";
 import { BrandLoading } from "../../src/shared/ui/BrandLoading.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { MarkdownAppearance } from "../../src/shared/ui/markdown/theme.ts";
+import { MarkdownSystemBrowser } from "../../src/shared/ui/markdown/systemBrowser.ts";
 import { observeAppearance } from "../../src/shared/ui/observeAppearance.ts";
 import { FileDisplayIcon } from "../../src/shared/ui/file-icons/fileDisplay.tsx";
 import { ICON_VARIANTS } from "../../src/shared/ui/file-icons/fileDisplayHelpers.ts";
@@ -163,6 +164,16 @@ function MarkdownSample() {
             ].join("\n\n")}
           />
         </div>
+      ) : terminalParams.has("signed-link") ? (
+        <MarkdownView
+          replyFiles={{ root: "/project" }}
+          onOpenExternal={reportSampleLink}
+          text={"https://example.org/report?a[]=1&amp;b=A+B&range=$5-$10&sig=abc_"}
+        />
+      ) : terminalParams.has("system-browser") ? (
+        <MarkdownSystemBrowser.Provider value={reportSampleLink}>
+          <MarkdownView text="[工作流文档](https://example.org/guide) 和 http://localhost:5173/demo" />
+        </MarkdownSystemBrowser.Provider>
       ) : linkSample ? (
         <MarkdownView fileRoot="/project" onOpenFile={reportSampleFile} onOpenExternal={reportSampleLink}
           replyFiles={{
