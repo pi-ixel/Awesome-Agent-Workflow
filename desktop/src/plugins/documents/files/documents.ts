@@ -43,6 +43,9 @@ export function createDocuments(
   }
 
   return {
+    editorConfig: files.editorConfig
+      ? (project, path) => read(() => files.editorConfig!(project, path))
+      : undefined,
     fileClipboard: files.fileClipboard,
     editor,
     fileFind,

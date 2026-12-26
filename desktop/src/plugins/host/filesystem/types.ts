@@ -127,6 +127,10 @@ export interface DocumentFileHost {
   openFileSearch?(path: string): Promise<FileSearchSession>;
   preview(path: string): Promise<FilePreview>;
   listWorkspaceFiles(path: string): Promise<readonly string[] | null>;
+  editorConfig?(project: string, path: string): Promise<readonly {
+    directory: string;
+    content: string;
+  }[]>;
   saveText?(
     root: string,
     path: string,
