@@ -378,6 +378,7 @@ const useWorkspaceStore = createTestWorkspace();
 import type { DocumentFileHost } from "../../../../src/plugins/host/types.ts";
 import { documentFileHost } from "../../../helpers/documents.ts";
 import { createTestDocuments } from "../../../helpers/documents.ts";
+import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
 import { createTestProjectWorkbench } from "../../../helpers/projectWorkbench.tsx";
 
 const listWorkspaceFiles = vi.fn<DocumentFileHost["listWorkspaceFiles"]>();
@@ -433,6 +434,35 @@ describe("ChatInput 编辑器自动引用", () => {
     act(() => useSessionStore.setState({ activeSessionId: "two" }));
     await act(() => { complete(true); return Promise.resolve(); });
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("未保存的手动模式先提醒，取消保留草稿，保存成功才发送", async () => {
+    const project = formatRemoteProjectPath("fixture", "/repo");
+    const path = project + "/A.java";
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
+    const documents = createTestDocuments();
+    try {
+      const { editor } = documents;
+      editor.receive(path, "initial");
+      editor.edit(path, "draft");
+      const save = vi.spyOn(editor, "save").mockImplementation(() => {
+        editor.receive(path, "draft");
+        return Promise.resolve(true);
+      });
+      const { onSend } = setup({ fileContext: { fileReferences: documents } });
+      await userEvent.type(getTextarea(), "检查{Enter}");
+      expect(onSend).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(getTextarea()).toHaveValue("检查");
+      expect(save).not.toHaveBeenCalled();
+      await userEvent.type(getTextarea(), "{Enter}");
+      await userEvent.click(screen.getByRole("button", { name: "保存后发送" }));
+      expect(save).toHaveBeenCalledWith(path);
+      expect(onSend).toHaveBeenCalledWith("检查");
+    } finally {
+      documents.dispose();
+    }
   });
 });
 

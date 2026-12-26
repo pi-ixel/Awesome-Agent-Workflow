@@ -62,7 +62,16 @@ export function editorFields(...groups: (EditorContext | undefined)[]) {
 }
 
 export function sameFocus(a?: EditorFocus, b?: EditorFocus) {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
+  if (!a || !b) return a === b;
+  return (
+    a.docId === b.docId && a.path === b.path && a.version === b.version &&
+    a.cursor.line === b.cursor.line && a.cursor.column === b.cursor.column &&
+    a.selection?.from.line === b.selection?.from.line &&
+    a.selection?.from.column === b.selection?.from.column &&
+    a.selection?.to.line === b.selection?.to.line &&
+    a.selection?.to.column === b.selection?.to.column &&
+    a.selection?.text === b.selection?.text
+  );
 }
 
 export function readEditorContext(raw: unknown): EditorContext | undefined {
@@ -88,23 +97,25 @@ export function editorWire(text: string, context: EditorContext): string {
 }
 
 export function createEditorVerifier() {
-  let active: EditorContextSource | undefined;
+  let active: { source: EditorContextSource } | undefined;
   return {
     register(this: void, source: EditorContextSource) {
-      active = source;
+      const registration = { source };
+      active = registration;
       return () => {
-        if (active === source) active = undefined;
+        if (active === registration) active = undefined;
       };
     },
     async verify(project: string, agentKey: string, context: EditorContext) {
-      const source = active;
+      const registration = active;
+      const source = registration?.source;
       if (!source?.verify || !project || !agentKey) return false;
       try {
         for (const focus of context.references) {
-          if (source !== active || await source.verify(project, agentKey, focus) !== true)
+          if (registration !== active || await source.verify(project, agentKey, focus) !== true)
             return false;
         }
-        return source === active && context.references.length > 0;
+        return registration === active && context.references.length > 0;
       } catch {
         return false;
       }

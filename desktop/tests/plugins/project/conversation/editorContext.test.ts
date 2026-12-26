@@ -170,7 +170,57 @@ it("等待复查时注销文档域，旧授权不能复活", async () => {
   const release = verifier.register(source);
   const result = verifier.verify(project, agentKey, editorContext);
   release();
+  const releaseAgain = verifier.register(source);
   await expect(result).resolves.toBe(false);
+  releaseAgain();
+});
+
+it("运行中插话保留多次提交时的原选区，合并去重后再次复核", async () => {
+  vi.useFakeTimers();
+  const other = { ...focus, path: "src/Other.java", docId: "other" };
+  const second = { version: 1 as const, references: [other] };
+  const verify = vi.fn(() => Promise.resolve(true));
+  const store = createSessionStore(undefined, undefined, undefined, undefined, {
+    verifyEditorContext: verify,
+  });
+  const payloads: string[] = [];
+  let finish!: () => void;
+  try {
+    await store.getState().setSessionLogTarget("scope");
+    store.setState({ activeSessionId: "session" });
+    store.getState().bindSession({
+      supportsSteer: true,
+      prompt(text, beforeDispatch) {
+        payloads.push(text);
+        beforeDispatch?.();
+        store.getState().handleEvent({
+          type: "agent_message_chunk", sessionId: "session", text: "进行中",
+        });
+        return payloads.length > 1
+          ? Promise.resolve({ stopReason: "end_turn" })
+          : new Promise((resolve) => {
+              finish = () => resolve({ stopReason: "cancelled" });
+            });
+      },
+      cancel() {},
+    });
+    const state = store.getState;
+    expect(state().sendPrompt("原提问")).toBe(true);
+    expect(state().steerPrompt("补充", [], { editorContext })).toBe(true);
+    expect(state().steerPrompt("再看另一个", [], { editorContext: second })).toBe(true);
+    expect(state().steerPrompt("继续", [], { editorContext: second })).toBe(true);
+    const merged = { version: 1 as const, references: [focus, other] };
+    expect(state().queuedPrompts[0]).toMatchObject({ editorContext: merged });
+    await vi.advanceTimersByTimeAsync(0);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(payloads[1]).toBe(editorWire("补充\n\n再看另一个\n\n继续", merged));
+    expect(verify).toHaveBeenCalledWith(merged);
+  } finally {
+    store.getState().stopSteering();
+    await store.getState().setSessionLogTarget(null);
+    vi.useRealTimers();
+  }
 });
 
 it("长会话按消息保留裁剪的旧选区，复开和换项目不混用记录", async () => {

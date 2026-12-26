@@ -560,6 +560,7 @@ export function ChatInput({
     attachments: imagesByScope,
     annotationDraft,
     running,
+    hideDetails,
     blocked: sendBlocked || transferKind !== null || !imagesLoaded || targetBusy,
     extension: sendTarget,
     report: setAttachmentError,
@@ -1795,7 +1796,7 @@ export function ChatInput({
         }}
         className={
           compact
-            ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core]):not([data-file-references])]:hidden" : ""}`
+            ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core]):not([data-file-references]):not([data-editor-submission])]:hidden" : ""}`
             : `composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-composer bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:13px] ${widthClass}`
         }
       >
@@ -1947,7 +1948,6 @@ export function ChatInput({
             }))
           }
         />
-        {editorSubmission.controls}
         {transferKind === "attachment" && (
           <p className="px-3 pt-2 text-ui-caption text-ink-mute">正在添加…</p>
         )}
@@ -1958,6 +1958,7 @@ export function ChatInput({
           </p>
         )}
         </div>
+        {editorSubmission.controls}
         {/* 左侧内距对齐审批按钮的盾牌描边，包含按钮内距和 SVG 留白。 */}
         <div
           data-composer-core=""

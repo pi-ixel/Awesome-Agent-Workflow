@@ -28,6 +28,7 @@ interface Input {
   readonly annotationDraft: object;
   readonly running: boolean;
   readonly blocked: boolean;
+  readonly hideDetails: boolean;
   readonly extension: object | null;
   readonly report: (message: string) => void;
 }
@@ -38,12 +39,23 @@ function duplicate(input: Input, focus: EditorFocus) {
   const path = pathKey(root + "/" + focus.path);
   const selection = focus.selection;
   if (!selection) return input.files.some((file) => pathKey(file.path) === path);
-  return input.annotations.some((annotation) =>
-    !annotation.diff && annotation.project === input.project &&
-    pathKey(annotation.path) === path && annotation.quote === selection.text &&
-    annotation.startLine === selection.from.line + 1 &&
-    annotation.endLine === selection.to.line + 1,
-  );
+  return input.annotations.some((annotation) => {
+    if (
+      annotation.diff || annotation.project !== input.project ||
+      pathKey(annotation.path) !== path || annotation.quote !== selection.text ||
+      annotation.startLine !== selection.from.line + 1 ||
+      annotation.endLine !== selection.to.line + 1
+    ) return false;
+    const doc = input.documents?.editor?.snapshot(annotation.path);
+    if (!doc || doc.docId !== focus.docId || doc.bufferVersion !== focus.version)
+      return false;
+    const text = doc.text.replace(/\r\n?/g, "\n");
+    const start = annotation.offset;
+    return (
+      text.slice(start, start + selection.text.length) === selection.text &&
+      start - text.lastIndexOf("\n", start - 1) - 1 === selection.from.column
+    );
+  });
 }
 
 interface Decision {
@@ -54,7 +66,8 @@ interface Decision {
 export function useEditorSubmission(input: Input) {
   const { documents, project, agentKey, sessionId, scope, extension } = input;
   const preferences = useEditorPreferences(project);
-  const enabled = !("editorContext" in preferences) || preferences.editorContext === true;
+  const enabled = !input.hideDetails &&
+    (!("editorContext" in preferences) || preferences.editorContext === true);
   const source = documents?.editorContext;
   const workspace = useWorkspaceService();
   const session = useConversation()?.session;
@@ -130,7 +143,7 @@ export function useEditorSubmission(input: Input) {
   }
 
   const controls = decision ? (
-    <div className="flex items-center gap-2 px-3 pt-2 text-ui-caption text-ink-soft">
+    <div data-editor-submission="" className="flex items-center gap-2 px-3 pt-2 text-ui-caption text-ink-soft">
       <span>当前项目有 {decision.count} 个文件未保存</span>
       <ActionButton type="button" tone="secondary" size="compact"
         onClick={() => { setDecision(undefined); decision.choose(true); }}>
