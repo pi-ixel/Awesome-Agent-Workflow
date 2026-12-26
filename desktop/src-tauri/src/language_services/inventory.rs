@@ -18,7 +18,7 @@ use std::{
 // 同步查询清单，主根和关联根共用该次请求。读取令牌独立于 cache 锁，撤销不等待 I/O。
 #[derive(Default)]
 pub(crate) struct ReadControl {
-    current: Mutex<Option<(u64, Cancellation)>>,
+    current: Mutex<Option<(Option<u64>, Cancellation)>>,
 }
 
 pub(crate) struct ActiveRead<'a>(&'a ReadControl);
@@ -33,6 +33,14 @@ impl Drop for ActiveRead<'_> {
 
 impl ReadControl {
     pub(crate) fn begin(&self, seq: u64, token: Cancellation) -> Result<ActiveRead<'_>> {
+        self.bind(Some(seq), token)
+    }
+
+    pub(crate) fn begin_editor(&self, token: Cancellation) -> Result<ActiveRead<'_>> {
+        self.bind(None, token)
+    }
+
+    fn bind(&self, seq: Option<u64>, token: Cancellation) -> Result<ActiveRead<'_>> {
         let mut active = self.current.lock().map_err(|_| Error::Stale)?;
         if active.is_some() {
             return Err(Error::Stale);
@@ -46,7 +54,10 @@ impl ReadControl {
 
     pub(crate) fn cancel_before(&self, seq: u64) {
         if let Ok(active) = self.current.lock() {
-            if let Some((_, token)) = active.as_ref().filter(|(id, _)| *id < seq) {
+            if let Some((_, token)) = active
+                .as_ref()
+                .filter(|(id, _)| id.is_some_and(|v| v < seq))
+            {
                 token.cancel();
             }
         }
@@ -419,6 +430,17 @@ mod tests {
                 .unwrap();
             assert_eq!(files.read_uri(key), Err(Error::Denied));
         }
+    }
+
+    #[test]
+    fn editor_read_ignores_navigation_cancel_but_honors_its_own_token() {
+        let reads = ReadControl::default();
+        let editor = Cancellation::default();
+        let _active = reads.begin_editor(editor.clone()).unwrap();
+        reads.cancel_before(u64::MAX);
+        assert_eq!(reads.check(), Ok(()));
+        editor.cancel();
+        assert_eq!(reads.check(), Err(Error::Cancelled));
     }
 
     #[test]

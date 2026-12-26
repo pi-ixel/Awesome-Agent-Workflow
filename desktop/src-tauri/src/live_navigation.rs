@@ -93,6 +93,7 @@ fn next_view() -> u64 {
 struct Scope {
     revoked: std::sync::atomic::AtomicBool,
     inspection: Mutex<Option<(String, Cancellation)>>,
+    editor_requests: Mutex<std::collections::BTreeMap<String, Cancellation>>,
     root: PathBuf,
     links: Vec<PathBuf>,
     data: PathBuf,
@@ -184,6 +185,13 @@ fn query_error(error: hyper_lsp_core::Error) -> String {
 fn active() -> Option<Arc<Scope>> {
     ACTIVE.lock().ok()?.clone()
 }
+// 仅原生编辑入口能选择独立的取消令牌。IPC 数字票据始终属于普通导航。
+#[derive(Clone, Copy)]
+enum QueryLane<'a> {
+    Navigation(u64),
+    Editor(&'a Cancellation),
+}
+
 #[derive(Clone, Copy)]
 enum ReadPlan<'a> {
     Focus(&'a str),
@@ -231,6 +239,11 @@ impl Scope {
     // 撤权时保留 domain，最后一位读取者退出后再清理其持久化授权。
     fn fence_reads(&self) {
         self.epoch.fetch_max(next_view(), Ordering::AcqRel);
+        if let Ok(requests) = self.editor_requests.lock() {
+            for cancel in requests.values() {
+                cancel.cancel()
+            }
+        }
         self.cancel();
     }
     fn invalidate(&self) {
@@ -255,7 +268,13 @@ impl Scope {
         search
     }
     fn check(&self, seq: u64, epoch: u64) -> Result<()> {
-        let cancelled = self.request.load(Ordering::Acquire) != seq;
+        self.check_lane(QueryLane::Navigation(seq), epoch)
+    }
+    fn check_lane(&self, lane: QueryLane<'_>, epoch: u64) -> Result<()> {
+        let cancelled = match lane {
+            QueryLane::Navigation(seq) => self.request.load(Ordering::Acquire) != seq,
+            QueryLane::Editor(token) => token.cancelled(),
+        };
         if !active().is_some_and(|a| std::ptr::eq(a.as_ref(), self))
             || cancelled
             || self.revoked.load(Ordering::Acquire)
@@ -271,7 +290,7 @@ impl Scope {
         root: &Path,
         used: (u64, usize),
         cache: &mut Cache,
-        seq: u64,
+        lane: QueryLane<'_>,
         epoch: u64,
         windows: &Windows,
         plan: ReadPlan<'_>,
@@ -285,7 +304,7 @@ impl Scope {
             };
             let mut recheck = Instant::now();
             let pending = loop {
-                self.check(seq, epoch)?;
+                self.check_lane(lane, epoch)?;
                 if let Some(p) = index.sources()? {
                     break p;
                 }
@@ -299,7 +318,7 @@ impl Scope {
             // A text draft under an ignored directory cannot extend the model manifest.
             dirty.retain(|name, _| !project_model(name) || pending.contains(name));
             editor.retain(|name| dirty.contains_key(name));
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             // These are residency thresholds only. The manifest names every
             // authorized input, including the tail, before any provider binds.
             let mut total = used.0;
@@ -309,7 +328,7 @@ impl Scope {
                 if streamed {
                     break;
                 }
-                self.check(seq, epoch)?;
+                self.check_lane(lane, epoch)?;
                 let path = root.join(name);
                 let meta = path.symlink_metadata().map_err(|_| STALE)?;
                 if !meta.is_file() {
@@ -330,14 +349,14 @@ impl Scope {
                         self.epoch.clone(),
                         epoch,
                         self.reads.clone(),
-                        || self.check(seq, epoch).is_ok(),
+                        || self.check_lane(lane, epoch).is_ok(),
                     )
                     .map_err(|e| format!("无法核实工作区清单：{e:?}"))?,
                 ))
             } else {
                 None
             };
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             if let Some(files) = &inventory {
                 largest_rust_source = files.largest_rust_source();
             }
@@ -374,7 +393,7 @@ impl Scope {
         let mut staged = Files::new();
         let mut staged_bytes = 0;
         let publish = |files: &mut Files, disk: &mut Files, bytes: &mut u64| -> Result<()> {
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             if let Some((domain, _)) = &cache.domain {
                 if let Some(key) = files.keys().next() {
                     domain
@@ -393,7 +412,7 @@ impl Scope {
             _ => Default::default(),
         };
         for name in &cache.pending {
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             if cache.disk.contains_key(name) {
                 continue;
             }
@@ -491,7 +510,7 @@ impl Scope {
             }
         }
         publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
-        self.check(seq, epoch)?;
+        self.check_lane(lane, epoch)?;
         cache.pending = left;
         Ok(())
     }
@@ -543,24 +562,64 @@ impl Scope {
             "limited": !report.complete(), "persistent":report.persistent}),
         )
     }
-    fn confirm(&self, seq: u64, input: &Value) -> Result<Value> {
-        if input["op"] != "confirm" {
+    fn with_editor<T>(&self, id: &str, run: impl FnOnce(&Cancellation) -> Result<T>) -> Result<T> {
+        let token = Cancellation::default();
+        {
+            let mut requests = self.editor_requests.lock().map_err(|_| STALE)?;
+            if requests.contains_key(id) {
+                return Err(STALE.into());
+            }
+            requests.insert(id.to_owned(), token.clone());
+        }
+        let result = run(&token);
+        self.editor_requests.lock().map_err(|_| STALE)?.remove(id);
+        if token.cancelled() {
             return Err(STALE.into());
         }
+        result
+    }
+    fn cancel_editor(&self, id: &str) -> Result<()> {
+        if let Some(token) = self.editor_requests.lock().map_err(|_| STALE)?.get(id) {
+            token.cancel();
+        }
+        Ok(())
+    }
+    fn editor_query(&self, seq: u64, input: Value, windows: &Windows) -> Result<Value> {
+        if input["op"] == "editorCapabilities" {
+            return self.query(seq, input, windows, None);
+        }
+        let id = string(&input["request"], "requestId")?.to_owned();
+        self.with_editor(&id, |_| self.query(seq, input, windows, None))
+    }
+    fn confirm(&self, seq: u64, input: &Value) -> Result<Value> {
+        match input["op"].as_str() {
+            Some("editorConfirm") => self.with_editor(string(input, "id")?, |token| {
+                self.confirm_file(QueryLane::Editor(token), input)
+            }),
+            Some("confirm") => self.confirm_file(QueryLane::Navigation(seq), input),
+            _ => Err(STALE.into()),
+        }
+    }
+    fn confirm_file(&self, lane: QueryLane<'_>, input: &Value) -> Result<Value> {
         self.verify()?;
         let epoch = input["epoch"].as_u64().ok_or(STALE)?;
-        self.check(seq, epoch)?;
+        self.check_lane(lane, epoch)?;
         let path = Path::new(string(input, "path")?);
         let (root, name) = self.locate(path)?;
         if project_model(&name) {
             return Err(STALE.into());
         }
+        if matches!(lane, QueryLane::Editor(_)) && (root != &self.root || language(&name).is_none())
+        {
+            return Err(STALE.into());
+        }
         let guard = self.cache.lock().map_err(|_| STALE)?;
-        let _reading = self
-            .reads
-            .begin(seq, Cancellation::default())
-            .map_err(|_| STALE)?;
-        self.check(seq, epoch)?;
+        let _reading = match lane {
+            QueryLane::Navigation(seq) => self.reads.begin(seq, Cancellation::default()),
+            QueryLane::Editor(token) => self.reads.begin_editor(token.clone()),
+        }
+        .map_err(|_| STALE)?;
+        self.check_lane(lane, epoch)?;
         let cache = if root == &self.root {
             &*guard
         } else {
@@ -569,10 +628,14 @@ impl Scope {
         let target = root.join(&name);
         if cache.epoch == epoch && cache.editor.contains(&name) && cache.dirty.contains_key(&name) {
             self.verify()?;
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             return Ok(Value::Bool(true));
         }
-        let proof = cache.proofs.get(&name);
+        // 符号搜索可以在同一代次重新采集证明，不能用它替代编辑请求读取的正文。
+        let proof = match lane {
+            QueryLane::Navigation(_) => cache.proofs.get(&name),
+            QueryLane::Editor(_) => None,
+        };
         if let Some(proof) = proof {
             use sha2::{Digest, Sha256};
             use std::io::Read;
@@ -586,7 +649,7 @@ impl Scope {
             let mut digest = Sha256::new();
             let mut bytes = [0; 64 * 1024];
             loop {
-                self.check(seq, epoch)?;
+                self.check_lane(lane, epoch)?;
                 let n = reader.read(&mut bytes).map_err(|_| STALE)?;
                 if n == 0 {
                     break;
@@ -599,13 +662,13 @@ impl Scope {
                 return Err(STALE.into());
             }
             self.verify()?;
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             return Ok(Value::Bool(true));
         }
         if cache.inventory.is_some() && cache.epoch == epoch && !cache.dirty.contains_key(&name) {
             cache.read(&name)?;
             self.verify()?;
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             return Ok(Value::Bool(true));
         }
         let expected = cache.disk.get(&name).ok_or(STALE)?;
@@ -618,7 +681,7 @@ impl Scope {
             return Err(STALE.into());
         }
         self.verify()?;
-        self.check(seq, epoch)?;
+        self.check_lane(lane, epoch)?;
         Ok(Value::Bool(true))
     }
     fn query(
@@ -631,12 +694,37 @@ impl Scope {
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
-        let token = inspection
-            .as_ref()
-            .map(|(_, token)| token.clone())
-            .unwrap_or_default();
-        let _reading = self.reads.begin(seq, token).map_err(|_| STALE)?;
-        self.check(seq, epoch)?;
+        let editing = matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
+        let read_token = if input["op"] == "editor" {
+            let id = string(&input["request"], "requestId")?;
+            self.editor_requests
+                .lock()
+                .map_err(|_| STALE)?
+                .get(id)
+                .cloned()
+                .ok_or(STALE)?
+        } else {
+            inspection
+                .as_ref()
+                .map(|(_, token)| token.clone())
+                .unwrap_or_default()
+        };
+        let (lane, _reading) = if editing {
+            (
+                QueryLane::Editor(&read_token),
+                self.reads
+                    .begin_editor(read_token.clone())
+                    .map_err(|_| STALE)?,
+            )
+        } else {
+            (
+                QueryLane::Navigation(seq),
+                self.reads
+                    .begin(seq, read_token.clone())
+                    .map_err(|_| STALE)?,
+            )
+        };
+        self.check_lane(lane, epoch)?;
         if matches!(
             input["op"].as_str(),
             Some("routePage" | "routes" | "routeSearch")
@@ -645,7 +733,7 @@ impl Scope {
             return Err("HTTP 导航已关闭".into());
         }
         let replay = route_pages::resume(self, &mut input, &cache, epoch, seq)?;
-        if inspection.is_none() {
+        if inspection.is_none() && !editing {
             cache.last_routes = None;
         }
         if inspection
@@ -660,7 +748,9 @@ impl Scope {
             }
             Some("definition") => Operation::Definition,
             Some("typeDefinition") => Operation::TypeDefinition,
-            Some("documentSymbol" | "outline" | "relations") => Operation::DocumentSymbol,
+            Some("documentSymbol" | "outline" | "relations" | "editor" | "editorCapabilities") => {
+                Operation::DocumentSymbol
+            }
             Some("implementation") => Operation::Implementation,
             Some("references" | "routes" | "routeSearch") => Operation::References,
             _ => return Err("无效操作".into()),
@@ -726,7 +816,7 @@ impl Scope {
         } else {
             0
         };
-        if inspection.is_none() {
+        if inspection.is_none() && !editing {
             cache.continuation = None;
         }
         if !rebuilding && symbols && cache.epoch == epoch {
@@ -736,7 +826,7 @@ impl Scope {
                     if page["total"].is_number() {
                         page["ticket"] = json!(seq);
                     }
-                    self.check(seq, epoch)?;
+                    self.check_lane(lane, epoch)?;
                     cache.last_symbols = Some((query.into(), page.clone()));
                     return Ok(page);
                 }
@@ -765,7 +855,9 @@ impl Scope {
                 return Err(STALE.into());
             }
             doc_name = relative;
-            if input["op"] == "relations" {
+            if input["op"] == "editor" {
+                ReadPlan::Single(language(&doc_name).ok_or(STALE)?)
+            } else if input["op"] == "relations" {
                 ReadPlan::Visible(
                     language(&doc_name).ok_or(STALE)?,
                     &inspection.as_ref().ok_or(STALE)?.1,
@@ -785,7 +877,7 @@ impl Scope {
         let used = cache.related.values().fold((0, 0), |(bytes, count), sub| {
             (bytes + sub.bytes, count + sub.disk.len())
         });
-        self.load(&self.root, used, &mut cache, seq, epoch, windows, plan)?;
+        self.load(&self.root, used, &mut cache, lane, epoch, windows, plan)?;
         if rebuilding && (cache.partial || cache.inventory.is_some()) {
             return self.rebuild_large(&mut cache, seq, epoch);
         }
@@ -823,7 +915,7 @@ impl Scope {
             let mut total = 0usize;
             let report=scan.visit_indexed(&names,language,|cancel|{
                 if let Some(c)=cancel{*self.token.lock().map_err(|_|STALE)?=Some(c);}
-                self.check(seq,epoch)
+                self.check_lane(lane,epoch)
             },|path,item,text|{
                 total+=1;
                 if total<=offset || rows.len()>=150{return}
@@ -833,7 +925,7 @@ impl Scope {
                 rows.push(json!({"epoch":epoch,"path":display_path(&self.root.join(&path)),"name":item.name,"kind":item.kind,"line":item.range.start.line+1,"range":item.range,"dirty":dirty,"draft":draft}));
             },Some(&self.hints))?;
             self.verify()?;
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             cache.proofs = proofs;
             let complete = !cache.partial
                 && report.skipped_files == 0
@@ -865,7 +957,7 @@ impl Scope {
             );
             for root in &self.links {
                 let sub = cache.related.entry(root.clone()).or_default();
-                self.load(root, used, sub, seq, epoch, windows, ReadPlan::Routes)?;
+                self.load(root, used, sub, lane, epoch, windows, ReadPlan::Routes)?;
                 used.0 += sub.disk.values().map(|v| v.len() as u64).sum::<u64>();
                 used.1 += sub.disk.len();
             }
@@ -910,7 +1002,7 @@ impl Scope {
                 {
                     continue;
                 }
-                self.check(seq, epoch)?;
+                self.check_lane(lane, epoch)?;
                 if !cache.workers.iter().any(|(l, _)| *l == lang) {
                     if !cache.has_language(lang) {
                         continue;
@@ -930,7 +1022,7 @@ impl Scope {
                                 .clone(),
                             || uuid::Uuid::new_v4().as_u128(),
                         )?;
-                        self.check(seq, epoch)?;
+                        self.check_lane(lane, epoch)?;
                         d.plan_rust_input(cache.largest_rust_source)
                             .map_err(|e| format!("无法核算 Rust 分析所需空间：{e:?}"))?;
                         let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
@@ -965,7 +1057,7 @@ impl Scope {
                                     .map_err(|e| format!("{e:?}"))?;
                             }
                         }
-                        self.check(seq, epoch)?;
+                        self.check_lane(lane, epoch)?;
                         cache.domain = Some((d, session));
                     }
                     let (domain, session) = cache.domain.as_mut().ok_or(STALE)?;
@@ -988,7 +1080,7 @@ impl Scope {
             // Installing another analyzer advances the shared session revision.
             // Finish installation before issuing any request in this batch.
             for lang in requested {
-                self.check(seq, epoch)?;
+                self.check_lane(lane, epoch)?;
                 if op == Operation::Definition {
                     if cache.partial {
                         definition_reason = Some("工作区文件未能全部读取".to_owned());
@@ -1013,7 +1105,7 @@ impl Scope {
                         if language(path) != Some(lang) || path.ends_with("Cargo.toml") {
                             continue;
                         }
-                        self.check(seq, epoch)?;
+                        self.check_lane(lane, epoch)?;
                         if cache.dirty.contains_key(path) {
                             complete = false;
                             continue;
@@ -1034,6 +1126,39 @@ impl Scope {
                 if routes {
                     continue;
                 }
+                if editing {
+                    let mut result = if input["op"] == "editorCapabilities" {
+                        w.capabilities()
+                    } else {
+                        let req = &input["request"];
+                        if req["path"] != input["path"]
+                            || (cache.editor.contains(&name)
+                                && !self.draft_matches(root, &name, req)?)
+                        {
+                            return Err(STALE.into());
+                        }
+                        let current = || {
+                            if self.check_lane(lane, epoch).is_ok() {
+                                epoch
+                            } else {
+                                0
+                            }
+                        };
+                        let worker = &mut cache
+                            .workers
+                            .iter_mut()
+                            .find(|(l, _)| *l == lang)
+                            .ok_or(STALE)?
+                            .1;
+                        worker.assist(&name, req, &current, &read_token, display_path)
+                    }
+                    .map_err(|e| format!("编辑请求未完成：{e:?}"))?;
+                    self.verify()?;
+                    self.check_lane(lane, epoch)?;
+                    result["epoch"] = json!(epoch);
+                    return Ok(result);
+                }
+
                 if let Some((generation, cancel)) = &inspection {
                     let visible = if input["op"] == "relations" {
                         Some(serde_json::from_value(input["visible"].clone()).map_err(|_| STALE)?)
@@ -1082,7 +1207,7 @@ impl Scope {
                         )
                         .map_err(query_error)?;
                     self.verify()?;
-                    self.check(seq, epoch)?;
+                    self.check_lane(lane, epoch)?;
                     if current() == 0 {
                         return Err(STALE.into());
                     }
@@ -1114,7 +1239,7 @@ impl Scope {
                     {
                         result.reason.get_or_insert_with(|| "partial".into());
                     }
-                    self.check(seq, epoch)?;
+                    self.check_lane(lane, epoch)?;
                     if current() == 0 {
                         return Err(STALE.into());
                     }
@@ -1145,7 +1270,7 @@ impl Scope {
                 }
                 .map_err(|e| format!("{e:?}"))?;
                 *self.token.lock().map_err(|_| STALE)? = Some(pending.cancellation());
-                self.check(seq, epoch)?;
+                self.check_lane(lane, epoch)?;
                 let answer = if candidate {
                     let (answer, previous, next) = pending
                         .resolve_page(candidate_offset)
@@ -1155,7 +1280,7 @@ impl Scope {
                 } else {
                     pending.resolve()
                 };
-                self.check(seq, epoch)?;
+                self.check_lane(lane, epoch)?;
                 // The legacy API still returns a single destination or null. New
                 // callers may inspect the same checked page when direct() refuses.
                 if op == Operation::Definition
@@ -1185,7 +1310,7 @@ impl Scope {
                         }
                     }
                     self.verify()?;
-                    self.check(seq, epoch)?;
+                    self.check_lane(lane, epoch)?;
                     return Ok(
                         json!({"path":display_path(&self.root.join(dest.path)),"range":dest.range,"text":dest.text.as_ref()}),
                     );
@@ -1238,7 +1363,7 @@ impl Scope {
         }
         if rebuilding {
             self.verify()?;
-            self.check(seq, epoch)?;
+            self.check_lane(lane, epoch)?;
             return Ok(
                 json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed}),
             );
@@ -1256,7 +1381,7 @@ impl Scope {
             );
         }
         self.verify()?;
-        self.check(seq, epoch)?;
+        self.check_lane(lane, epoch)?;
         let mut page = json!({"items":rows,"complete":complete,"epoch":epoch});
         if op == Operation::TypeDefinition || list_definitions {
             if adjacent.is_none() {
@@ -1486,11 +1611,24 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         .await
         .map_err(|e| e.to_string())?;
     }
-    if input["op"] == "confirm" {
+    if matches!(input["op"].as_str(), Some("confirm" | "editorConfirm")) {
         let seq = s.request.load(Ordering::Acquire);
         return tauri::async_runtime::spawn_blocking(move || s.confirm(seq, &input))
             .await
             .map_err(|e| e.to_string())?;
+    }
+    if input["op"] == "editorCancel" {
+        let id = string(&input, "id")?;
+        s.cancel_editor(id)?;
+        return Ok(Value::Null);
+    }
+    if matches!(input["op"].as_str(), Some("editor" | "editorCapabilities")) {
+        let seq = s.request.load(Ordering::Acquire);
+        return tauri::async_runtime::spawn_blocking(move || {
+            s.editor_query(seq, input, &view.state::<Windows>())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     }
     if input["op"] == "cancelView" {
         let mut active = s.inspection.lock().map_err(|_| STALE)?;
@@ -1551,6 +1689,7 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
         ticket: ticket.clone(),
         epoch: Arc::new(AtomicU64::new(next_view())),
         inspection: Mutex::default(),
+        editor_requests: Mutex::default(),
         request: AtomicU64::new(0),
         reads: Arc::default(),
         token: Mutex::new(None),

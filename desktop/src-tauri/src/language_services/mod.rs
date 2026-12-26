@@ -25,6 +25,7 @@ pub enum Language {
     Web,
     Rust,
 }
+mod assistance;
 pub mod bounded;
 pub mod domain;
 pub mod grants;
@@ -33,6 +34,8 @@ pub(crate) mod inventory;
 pub mod outline;
 mod page_reads;
 pub struct Workspace {
+    assistance: Option<Arc<dyn editor::EditorProvider + Send + Sync>>,
+    continuations: assistance::Continuations,
     shared: Option<shared::Runtime>,
     routes: Option<http::Source>,
     extension: Arc<dyn hosted::HostedProvider>,
@@ -241,6 +244,8 @@ impl Workspace {
         };
         let handle = provider.attach(&id, serde_json::Value::Null, SLICE)?;
         Ok(Self {
+            assistance: None,
+            continuations: Default::default(),
             routes,
             extension,
             language,
