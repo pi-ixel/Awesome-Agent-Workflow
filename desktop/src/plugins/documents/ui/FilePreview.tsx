@@ -21,6 +21,7 @@ import {
 } from "./MarkdownSourceEditor.tsx";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
+import { useEditorIntelligence } from "../editor/intelligenceHost.ts";
 import { MarkdownConflictActions } from "./MarkdownDocumentDialogs.tsx";
 import { useStore } from "zustand";
 import type { DocumentsService } from "../service.ts";
@@ -57,6 +58,7 @@ import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { SearchContext } from "../search/SearchContext.tsx";
 import type { EditorView } from "@codemirror/view";
 import { contextBindings } from "../editor/chatContext.ts";
+import { formatMenu } from "./editorAssistance.ts";
 import { SourceEditor } from "./SourceEditor.tsx";
 import { CopyIcon, EllipsisIcon, WrapTextIcon } from "../../../shared/ui/icons.tsx";
 import { ContextMenu, type ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
@@ -200,10 +202,10 @@ function LocalImage({
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
 function PreviewBody({
-  ownerProject,
+  intelligence, shortcuts,
   gutter,peek,choosing,restoring,onView,
   readBlame,onCommit,
-  contextTab,
+  contextTab,ownerProject,
   documents,
   toolbar,
   scope,
@@ -217,6 +219,8 @@ function PreviewBody({
   wrap,
   canEditTasks,
 }: {
+  intelligence?: ReturnType<typeof useEditorIntelligence>;
+  shortcuts?: ReturnType<typeof useDocumentControls>["shortcuts"];
   documents: DocumentsService;
   readBlame?:BlameReader;
   contextTab?:string;
@@ -302,14 +306,14 @@ function PreviewBody({
   // Reserve a stable lane before asynchronous markers arrive, including during edits.
   const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && /\.(java|rs|[jt]sx?|vue)$/i.test(path) ? 22 : 0;
   const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
-  // Resolve against the document pane. The gutter itself sizes to its content.
-  const attributionWidth = "min(10rem, 30cqw)";
   const sharing = !restoring && (isSource || (markdown && mode === "code"));
   useLayoutEffect(()=>{
     const source=editor?.contextView;
     if(!sharing || !source || !contextTab || source.path!==path || editor?.readOnly)return;
     return contextBindings(documents.editorContext)?.attach({project:ownerProject,tab:contextTab,path,view:source.view});
   },[sharing,editor,documents,contextTab,ownerProject,path]);
+  // Resolve against the document pane. The gutter itself sizes to its content.
+  const attributionWidth = "min(10rem, 30cqw)";
   const body = (
     <div data-code-scroll={isSource ? undefined : ""}
       className={`flex min-h-0 flex-1 flex-col ${(isSource || (markdown && mode === "preview")) ? "overflow-hidden" : "overflow-auto"}`}
@@ -374,6 +378,7 @@ function PreviewBody({
       ) : documents.editor.snapshot(path) ? (
         <SourceEditor
           ownerProject={ownerProject}
+          intelligence={intelligence} shortcuts={shortcuts}
           editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
           markerWidth={blame?.rows ? `calc(${attributionWidth} + ${markerWidth}px)` : markerWidth}
           gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
@@ -834,6 +839,7 @@ export function FilePreview({
     /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? navigationText : undefined;
   const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
   const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
+  const intelligence = useEditorIntelligence(documents,path,structureText === undefined ? undefined : grant,structure.page?.epoch);
   useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
   const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
   const openOutline = useCallback(() => {
@@ -946,7 +952,9 @@ export function FilePreview({
               dismissMenu();
               return;
             }
-            openMenu("preview-more", "更多", menuEntries, { trigger: event.currentTarget });
+            const format = formatMenu(sourceView, path, shortcuts?.label("editor.format") ?? "Ctrl+Alt+L");
+            const entries: ContextMenuEntry[] = format ? [format, { type: "separator" }, ...menuEntries] : menuEntries;
+            openMenu("preview-more", "更多", entries, { trigger: event.currentTarget });
           }}
         >
           <EllipsisIcon className="ui-icon-14" />
@@ -1053,7 +1061,8 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
-        <PreviewBody contextTab={contextTab} ownerProject={ownerProject} onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
+        <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts}
+          onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
           readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}
           openExternal={openExternal}

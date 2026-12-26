@@ -9,6 +9,7 @@ import {
   toggleLineComment,
   undo,
   indentWithTab,
+  isolateHistory,
 } from "@codemirror/commands";
 import {
   gotoLine,
@@ -19,6 +20,8 @@ import { EditorView, keymap, type Command } from "@codemirror/view";
 import { Prec, EditorState, EditorSelection } from "@codemirror/state";
 import { indentService, indentUnit } from "@codemirror/language";
 import type { Shortcuts } from "../../workbench/service.ts";
+
+export const separateHistory = isolateHistory.of("full");
 
 const commands: Readonly<Record<string, Command>> = {
   undo,
