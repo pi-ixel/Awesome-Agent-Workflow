@@ -189,14 +189,14 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
 it("独立预览由外部持有文件时，切回相同项目仍能撤销首行插入", async () => {
   const documents = createTestDocuments({
     ...documentFileHost,
-    preview: async () => ({
+    preview: () => Promise.resolve({
       kind: "text",
       content: base,
       mime: "text/plain",
       bytes: base.length,
     }),
     textWindow: undefined,
-    watch: async () => () => {},
+    watch: () => Promise.resolve(() => {}),
   });
   const release = documents.editor.retain(path, project);
   const open = async () => {
