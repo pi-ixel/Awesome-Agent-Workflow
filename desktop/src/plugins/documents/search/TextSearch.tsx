@@ -1,7 +1,14 @@
 import { projectFind } from "./projectFind.ts";
 import { useDraftContext } from "../codeNavigation/draftContext.ts";
 import { SearchContext } from "./SearchContext.tsx";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { insidePath } from "../../../shared/panelPaths.ts";
 import {
   ActionButton,
@@ -14,6 +21,7 @@ import { ListFilterIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { watchScope } from "../codeNavigation/watch.ts";
+import { markdownDirty } from "../editor/editor.ts";
 import type { DocumentNavigation, DocumentsService } from "../service.ts";
 import type { DefinitionTarget } from "../ui/javaDefinition.ts";
 import {
@@ -38,6 +46,8 @@ type Form = {
 };
 type Page = {
   id: string;
+  offset: number;
+  more: boolean;
   items: Hit[];
   done: boolean;
   partial: boolean;
@@ -54,8 +64,16 @@ type Props = {
 // 只记筛选和位置。重开必须重新搜索，不能复用旧游标、内容或授权。
 const saved = new WeakMap<
   Grant,
-  { form: Form; key?: string; scroll: number; expanded: boolean }
+  {
+    form: Form;
+    key?: string;
+    scroll: number;
+    expanded: boolean;
+    offset: number;
+  }
 >();
+// 限制活动列表和预取行数，不限制整个项目的匹配总数。
+const windowSize = 128;
 const empty = {
   query: "",
   folder: "",
@@ -84,7 +102,11 @@ function snippet(row: Hit) {
     <>
       {row.snippet.slice(0, i).trimStart()}
       <mark>{row.matched}</mark>
-      {row.snippet.slice(i + row.matched.length)}
+      {row.matchedTruncated ? (
+        <span aria-label="仅显示匹配前缀">…</span>
+      ) : (
+        row.snippet.slice(i + row.matched.length)
+      )}
     </>
   );
 }
@@ -118,23 +140,34 @@ export function TextSearch({
   const scroll = useRef(initial?.scroll ?? 0);
   const revision = useRef(0);
   const request = useRef(0);
+  const offset = useRef(initial?.offset ?? 0);
+  const turn = useRef<((at: number, last?: boolean) => void) | undefined>(
+    undefined,
+  );
   const [opening, setOpening] = useState(false);
   const groups = useMemo(() => groupHits(page?.items ?? []), [page]);
   const rows = useMemo(() => Array.from(groups.values()).flat(), [groups]);
   const index = rows.findIndex((row) => hitKey(row) === wanted);
   const selected = rows[index] ?? (!wanted || page?.done ? rows[0] : undefined);
   const query = form.query;
-  const valid = () => grant.current() && current() && documents.isActive();
-  const invalidate = () => {
+  const valid = useCallback(
+    () => grant.current() && current() && documents.isActive(),
+    [grant, current, documents],
+  );
+  const cancelPending = useCallback(() => {
     revision.current++;
     request.current++;
+  }, []);
+  const invalidate = useCallback(() => {
+    cancelPending();
     show(undefined);
     display(undefined);
     report("");
     setOpening(false);
-  };
+  }, [cancelPending]);
   const change = (patch: Partial<Form>) => {
     invalidate();
+    offset.current = 0;
     restore.current = undefined;
     scroll.current = 0;
     select(undefined);
@@ -149,19 +182,17 @@ export function TextSearch({
   };
   useLayoutEffect(() => {
     input.current?.focus();
-    return () => {
-      revision.current++;
-      request.current++;
-    };
-  }, []);
+    return cancelPending;
+  }, [cancelPending]);
   useLayoutEffect(() => {
     saved.set(grant, {
       form,
       key: selected ? hitKey(selected) : wanted,
       scroll: scroll.current,
+      offset: offset.current,
       expanded,
     });
-  }, [grant, form, selected, wanted, expanded]);
+  }, [grant, form, selected, wanted, expanded, page?.offset]);
   // 后续页追加时不抢走用户正在浏览的滚动位置。
   const lastSelection = useRef<Hit | undefined>(undefined);
   useLayoutEffect(() => {
@@ -184,6 +215,15 @@ export function TextSearch({
   useEffect(() => {
     let live = true,
       stop: (() => void) | undefined;
+    const dirty = new Set(documents.editor?.unsaved?.().map((doc) => doc.path));
+    const stopDraft = documents.editor?.subscribeDraft?.((path, doc) => {
+      if (!live || !insidePath(grant.root, path)) return;
+      const wasDirty = dirty.delete(path);
+      if (doc && markdownDirty(doc)) dirty.add(path);
+      else if (!wasDirty) return;
+      invalidate();
+      bump((v) => v + 1);
+    });
     void watchScope(documents, grant.root, (failed) => {
       if (!live) return;
       invalidate();
@@ -202,9 +242,10 @@ export function TextSearch({
       });
     return () => {
       live = false;
+      stopDraft?.();
       stop?.();
     };
-  }, [documents, grant]);
+  }, [documents, grant, invalidate]);
   useEffect(() => {
     if (!watching || !form.query) return;
     const id = crypto.randomUUID(),
@@ -212,52 +253,123 @@ export function TextSearch({
     const started = performance.now();
     let live = true;
     const active = () => live && generation === revision.current && valid();
-    const items: Hit[] = [];
-    let timer = window.setTimeout(() => void read(true), 150);
-    async function read(first: boolean) {
-      if (!active()) return;
-      try {
-        const result = await grant.textPage(id, first ? form : undefined);
-        if (!active()) return;
-        const accepted = result.items.filter((row) =>
-          insidePath(grant.root, row.path),
-        );
-        if (!items.length && accepted.length)
-          performance.measure("search.text.first", { start: started });
-        items.push(...accepted);
-        show({
-          id,
-          items: [...items],
-          done: result.done,
-          partial: result.partial,
-          emptySkipped: result.emptySkipped,
-        });
-        if (!result.done) timer = window.setTimeout(() => void read(false), 12);
-      } catch (error) {
-        if (active()) {
-          grant.textClose(id);
-          invalidate();
-          const message =
-            error instanceof Error ? error.message : String(error);
-          report(
-            /^(正则表达式|文件掩码|仅支持单行文本|仅支持项目相对目录)/.test(
-              message,
-            )
-              ? message
-              : "搜索未完成，请检查范围或重新搜索",
-          );
+    type Result = Awaited<ReturnType<Grant["textPage"]>>;
+    let ahead: Result | undefined;
+    let first = true;
+    let measured = false;
+    let job = 0;
+    let timer: number;
+    const move = (at: number, last = false, restoring = false) => {
+      if (!active() || at < 0) return;
+      const ticket = ++job;
+      const currentPage = () => active() && ticket === job;
+      window.clearTimeout(timer);
+      if (!restoring) {
+        request.current++;
+        restore.current = undefined;
+        scroll.current = 0;
+        if (list.current) list.current.scrollTop = 0;
+        select(undefined);
+        show(undefined);
+        display(undefined);
+        report("");
+        setOpening(false);
+      }
+      offset.current = at;
+      const items: Hit[] = [];
+      let next = at;
+      let partial = false;
+      let emptySkipped = false;
+      async function read() {
+        if (!currentPage()) return;
+        try {
+          // 宿主按时间片交付，空页也可能仍在读文件或追赶旧偏移。
+          const result: Result =
+            ahead?.offset === next
+              ? ahead
+              : first && next === 0
+                ? await grant.textPage(id, form)
+                : await grant.textPage(id, first ? form : undefined, next);
+          if (!currentPage()) return;
+          first = false;
+          ahead = undefined;
+          if (result.done && !items.length && !result.items.length && at > 0) {
+            move(0);
+            return;
+          }
+          const following = next + result.items.length;
+          if (
+            (result.offset !== undefined && result.offset !== next) ||
+            (result.nextOffset !== undefined && result.nextOffset !== following)
+          )
+            throw Error("搜索页已失效");
+          partial ||= result.partial;
+          emptySkipped ||= !!result.emptySkipped;
+          const available = windowSize - (next - at);
+          const batch = result.items.slice(0, available);
+          for (const row of batch) {
+            if (insidePath(grant.root, row.path)) items.push(row);
+            else partial = true;
+          }
+          const more = result.items.length > available;
+          if (more) {
+            // 多读到的原始行（含 proof）仅保留到下一页，避免顺序翻页重复扫描。
+            ahead = {
+              ...result,
+              items: result.items.slice(available),
+              offset: at + windowSize,
+            };
+          }
+          next = following;
+          const done = result.done || more;
+          if (!measured && items.length) {
+            measured = true;
+            performance.measure("search.text.first", { start: started });
+          }
+          if (done || batch.length) {
+            if (last && done && items.length)
+              select(hitKey(items[items.length - 1]!));
+            show({
+              id,
+              offset: at,
+              items: [...items],
+              done,
+              more,
+              partial,
+              emptySkipped,
+            });
+          }
+          if (!done) timer = window.setTimeout(() => void read(), 12);
+        } catch (error) {
+          if (currentPage()) {
+            grant.textClose(id);
+            invalidate();
+            const message =
+              error instanceof Error ? error.message : String(error);
+            report(
+              /^(正则表达式|文件掩码|仅支持单行文本|仅支持项目相对目录)/.test(
+                message,
+              )
+                ? message
+                : "搜索未完成，请检查范围或重新搜索",
+            );
+          }
         }
       }
-    }
+      timer = window.setTimeout(() => void read(), first ? 150 : 0);
+    };
+    turn.current = move;
+    move(offset.current, false, true);
     return () => {
       live = false;
+      turn.current = undefined;
       window.clearTimeout(timer);
       grant.textClose(id);
     };
-  }, [watching, grant, form, version]);
+  }, [watching, grant, form, version, valid, invalidate]);
   const id = page?.id;
   useEffect(() => {
-    if (!selected || !id || selected.dirty) return;
+    if (!selected || !id) return;
     const generation = revision.current;
     let live = true;
     const active = () => live && generation === revision.current && valid();
@@ -272,7 +384,7 @@ export function TextSearch({
       live = false;
       window.clearTimeout(timer);
     };
-  }, [id, documents, grant, selected, query]);
+  }, [id, documents, grant, selected, query, valid]);
   const draft = useDraftContext(root);
   async function open(row: Hit, adding = false) {
     const append = adding ? draft?.() : undefined;
@@ -281,7 +393,7 @@ export function TextSearch({
       !id ||
       !valid() ||
       opening ||
-      row.dirty ||
+      (row.dirty && !documents.editor?.snapshot?.(row.path)) ||
       !insidePath(grant.root, row.path)
     )
       return;
@@ -291,7 +403,7 @@ export function TextSearch({
     setOpening(true);
     try {
       const target =
-        preview?.row === row
+        !row.dirty && preview?.row === row
           ? preview.target
           : await readHit(documents, grant, id, row, query, active);
       if (!active()) return;
@@ -331,7 +443,7 @@ export function TextSearch({
         : !page?.done
           ? "正在搜索…"
           : page.partial
-            ? "部分结果 · 存在跳过项或达到 500 行、1500 处或 1 MiB 结果上限"
+            ? "部分结果 · 有内容未能检索"
             : page.emptySkipped
               ? "已跳过零长度匹配"
               : !rows.length
@@ -375,8 +487,33 @@ export function TextSearch({
         ) {
           e.preventDefault();
           if (selected) void open(selected);
+        } else if (e.key === "PageUp" || e.key === "PageDown") {
+          if (!page?.done) return;
+          e.preventDefault();
+          if (e.key === "PageDown" && page.more)
+            turn.current?.(page.offset + windowSize);
+          if (e.key === "PageUp" && page.offset)
+            turn.current?.(page.offset - windowSize);
         } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
+          if (
+            page?.done &&
+            e.key === "ArrowDown" &&
+            page.more &&
+            selected === rows.at(-1)
+          ) {
+            turn.current?.(page.offset + windowSize);
+            return;
+          }
+          if (
+            page?.done &&
+            e.key === "ArrowUp" &&
+            page.offset &&
+            selected === rows[0]
+          ) {
+            turn.current?.(page.offset - windowSize, true);
+            return;
+          }
           const next =
             rows[
               Math.min(
@@ -575,17 +712,18 @@ export function TextSearch({
             <p className="m-auto px-4 text-ui-sm text-ink-subtle">
               {!selected
                 ? "选择匹配行查看上下文"
-                : selected.dirty
-                  ? "未保存内容仅显示匹配片段"
-                  : preview?.row === selected
-                    ? "无法安全预览该位置，请重新搜索"
-                    : "正在读取上下文…"}
+                : preview?.row === selected
+                  ? selected.dirty
+                    ? "未能核实草稿版本，仅显示匹配片段"
+                    : "无法安全预览该位置，请重新搜索"
+                  : "正在读取上下文…"}
             </p>
           )}
         </div>
       </div>
       <footer className="flex min-h-8 shrink-0 items-center justify-between gap-2 border-t border-line px-3 text-ui-sm text-ink-subtle">
-        <span role="status">
+        <span role="status" className="min-w-0 truncate">
+          {page && (page.offset > 0 || page.more) ? "本页 " : ""}
           {groups.size} 个文件 ·{" "}
           {
             new Set(rows.map((row) => JSON.stringify([row.path, row.line])))
@@ -593,15 +731,37 @@ export function TextSearch({
           }{" "}
           行 · {rows.length} 处 {status}
         </span>
-        {draft && selected && !selected.dirty && (
-          <ActionButton
-            tone="menu"
-            disabled={opening}
-            onClick={() => void open(selected, true)}
-          >
-            ＋ 加入当前会话 · Ctrl+Enter
-          </ActionButton>
+        {page && (page.offset > 0 || page.more) && (
+          <div className="flex shrink-0 items-center gap-1">
+            <ActionButton
+              tone="menu"
+              disabled={!page.done || !page.offset}
+              onClick={() => turn.current?.(page.offset - windowSize)}
+            >
+              上一页
+            </ActionButton>
+            <span>第 {page.offset / windowSize + 1} 页</span>
+            <ActionButton
+              tone="menu"
+              disabled={!page.done || !page.more}
+              onClick={() => turn.current?.(page.offset + windowSize)}
+            >
+              下一页
+            </ActionButton>
+          </div>
         )}
+        {draft &&
+          selected &&
+          (!selected.dirty ||
+            (preview?.row === selected && preview.target)) && (
+            <ActionButton
+              tone="menu"
+              disabled={opening}
+              onClick={() => void open(selected, true)}
+            >
+              ＋ 加入当前会话 · Ctrl+Enter
+            </ActionButton>
+          )}
         <span className="hidden shrink-0 sm:inline">
           ↑ ↓ 选择 Enter 打开 Esc 关闭
         </span>

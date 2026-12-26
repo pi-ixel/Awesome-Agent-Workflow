@@ -10,6 +10,7 @@ import {
   waitFor,
   act,
 } from "@testing-library/react";
+import { navigationScope } from "../../../../src/plugins/host/filesystem/codeNavigation.ts";
 import { GlobalSearch } from "../../../../src/plugins/documents/search/GlobalSearch.tsx";
 import {
   hitKey,
@@ -45,14 +46,19 @@ const files = new Map([
   [a.path, "search()\nnext"],
   [b.path, "before\r\n😀 search()\r\nafter"],
 ]);
-function setup(items: Hit[] = [a, b]) {
+function setup(
+  items: Hit[] = [a, b],
+  editor?: Partial<DocumentsService["editor"]>,
+) {
   let active = true;
   let change = () => {};
   const grant = {
     id: "s1",
     root,
     current: () => active,
-    textPage: vi.fn(() => Promise.resolve(({ items, done: true, partial: false }))),
+    textPage: vi.fn<Grant["textPage"]>(() =>
+      Promise.resolve({ items, done: true, partial: false }),
+    ),
     textConfirm: vi.fn(() => Promise.resolve(true)),
     textClose: vi.fn(),
     invalidate: vi.fn(),
@@ -62,6 +68,7 @@ function setup(items: Hit[] = [a, b]) {
     content: files.get(path)!,
   })));
   const documents = {
+    editor,
     codeNavigation: grant,
     isActive: () => active,
     preview,
@@ -498,4 +505,232 @@ it("再次按下全文快捷键重新聚焦并选中查询，不重开浮层", (
   fireEvent.keyDown(button, {key:"F",ctrlKey:true,shiftKey:true});
   expect(field).toHaveFocus();
   expect(screen.getByLabelText("搜索内容")).toBe(field);
+});
+it(
+  "1501 个命中逐页可达，空时间片不跳号，回翻不保留整个列表",
+  { timeout: 20_000 },
+  async () => {
+    const path = root + "/src/Many.java";
+    files.set(path, "search\n".repeat(1501));
+    const { search, grant, openPath } = setup();
+    const offsets: number[] = [];
+    grant.textPage.mockImplementation((_id, _filters, offset = 0) => {
+      offsets.push(offset);
+      const count = offsets.length === 2 ? 0 : Math.min(32, 1501 - offset);
+      const items = Array.from({ length: count }, (_, i) => ({
+        ...a,
+        path,
+        line: offset + i + 1,
+        proof: "proof-" + (offset + i + 1),
+      }));
+      return Promise.resolve({
+        items,
+        offset,
+        nextOffset: offset + count,
+        done: offset + count === 1501,
+        partial: false,
+      });
+    });
+    const field = search();
+    const rendered = () =>
+      Array.from(document.querySelectorAll('[role="option"]'), (row) =>
+        row.getAttribute("title"),
+      );
+    for (let n = 1; n <= 12; n++) {
+      await waitFor(() => {
+        expect(screen.queryByText("第 " + n + " 页")).not.toBeNull();
+        expect(screen.getByText("下一页").closest("button")?.disabled).toBe(
+          n === 12,
+        );
+        const rows = rendered();
+        expect(rows.length).toBe(n === 12 ? 93 : 128);
+        expect(rows[0]).toBe("src/Many.java:" + ((n - 1) * 128 + 1) + ":1");
+        expect(rows.at(-1)).toBe(
+          "src/Many.java:" + Math.min(n * 128, 1501) + ":1",
+        );
+      });
+      if (n === 1) {
+        expect(offsets).toEqual([0, 32, 32, 64, 96, 128]);
+        fireEvent.click(screen.getByText("下一页"));
+      } else if (n < 12) fireEvent.keyDown(field, { key: "PageDown" });
+    }
+    expect(offsets.slice(2)).toEqual(
+      Array.from({ length: 46 }, (_, i) => (i + 1) * 32),
+    );
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+    await waitFor(() =>
+      expect(
+        document.querySelector('[aria-selected="true"]')?.getAttribute("title"),
+      ).toBe("src/Many.java:1408:1"),
+    );
+    expect(offsets).toContain(1280);
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    await screen.findByTitle("src/Many.java:1501:1");
+    fireEvent.doubleClick(screen.getByTitle("src/Many.java:1501:1"));
+    await waitFor(() => expect(openPath).toHaveBeenCalled());
+    expect(grant.textConfirm).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ line: 1501, proof: "proof-1501" }),
+    );
+    files.delete(path);
+  },
+);
+
+it("已核实的普通草稿优先于磁盘，长正则命中以完整 UTF-16 范围打开", async () => {
+  const text = "🧭 " + "a".repeat(700);
+  const row = {
+    ...a,
+    dirty: true,
+    column: 4,
+    endColumn: 704,
+    matched: "a".repeat(256),
+    snippet: "a".repeat(376),
+    snippetOffset: 0,
+    matchedTruncated: true,
+    proof: "draft-receipt",
+  };
+  const doc = {
+    path: a.path,
+    base: "disk",
+    text,
+    docId: "draft",
+    bufferVersion: 2,
+    savedVersion: 1,
+    conflict: false,
+    saving: false,
+    error: null,
+  };
+  const { search, grant, preview } = setup([row], { snapshot: () => doc });
+  const field = search("a+");
+  await screen.findByLabelText("仅显示匹配前缀");
+  const result = await screen.findByLabelText("代码预览");
+  expect(result.querySelector("mark")?.textContent).toBe(text.slice(3));
+  expect(location({ ...row, proof: undefined }, "a+", text)).toBeNull();
+  expect(location({ ...row, endColumn: 705 }, "a+", text)).toBeNull();
+  const receive = vi.fn(() => true);
+  const stop = receiveLocation(grant as unknown as Grant, receive);
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() =>
+    expect(receive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text,
+        range: {
+          start: { line: 0, character: 3 },
+          end: { line: 0, character: 703 },
+        },
+      }),
+    ),
+  );
+  expect(grant.textConfirm).toHaveBeenCalledWith(expect.any(String), row);
+  expect(preview).not.toHaveBeenCalled();
+  stop();
+});
+
+it("跨草稿版本的迟到正文不展示，也不以磁盘替代", async () => {
+  let version = 2;
+  const { search, grant, preview } = setup(
+    [{ ...a, dirty: true, proof: "proof" }],
+    {
+      snapshot: () => ({
+        path: a.path,
+        base: "disk",
+        text: "search()",
+        docId: "draft",
+        bufferVersion: version,
+        savedVersion: 1,
+        conflict: false,
+        saving: false,
+        error: null,
+      }),
+    },
+  );
+  grant.textConfirm.mockImplementationOnce(() => {
+    version++;
+    return Promise.resolve(true);
+  });
+  search();
+  await screen.findByText(/未能核实草稿版本/);
+  expect(screen.queryByLabelText("代码预览")).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
+});
+
+it("BOM、独立 CR、CRLF 和无末换行按原始 UTF-16 坐标交付", () => {
+  const text = "\uFEFFsearch\r🧭search\r\nsearch";
+  expect(location(a, "search", text)?.range.start).toEqual({
+    line: 0,
+    character: 1,
+  });
+  expect(location({ ...a, line: 2, column: 3 }, "search", text)?.range).toEqual(
+    {
+      start: { line: 0, character: 10 },
+      end: { line: 0, character: 16 },
+    },
+  );
+  expect(location({ ...a, line: 3 }, "search", text)?.range.start).toEqual({
+    line: 1,
+    character: 0,
+  });
+  expect(location({ ...a, line: 4 }, "search", text)).toBeNull();
+});
+
+it("正文草稿只随首次查询发送到当前主根，保留文件名字面值并隔离导航和撤权", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const scope = navigationScope(<T,>(_cmd: string, args?: unknown) => {
+    const input = (args as { input: Record<string, unknown> }).input;
+    calls.push(input);
+    return Promise.resolve(
+      (input.op === "bind"
+        ? { root, session: "one", related: ["D:/related"] }
+        : { items: [], done: false, partial: false }) as T,
+    );
+  });
+  let version = 1;
+  const read = vi.fn((project: string) => [
+    {
+      path: project + "/100%#real.md",
+      text: "notes",
+      docId: "md",
+      bufferVersion: version,
+    },
+    {
+      path: project + "/empty.txt",
+      text: "",
+      docId: "empty",
+      bufferVersion: 3,
+    },
+    {
+      path: "D:/related/missing.java",
+      text: "private",
+      docId: "other",
+      bufferVersion: 1,
+    },
+  ]);
+  scope.provideDrafts(read);
+  scope.select({ project: root, root, related: ["D:/related"] });
+  await vi.waitFor(() => expect(scope.getSnapshot()).toBeTruthy());
+  const grant = scope.getSnapshot()!;
+  const form = { query: "notes", folder: "", extensions: "", exclude: "" };
+  await grant.textPage("id", form);
+  await grant.textPage("id", undefined, 32);
+  expect(read).toHaveBeenCalledWith(root);
+  expect(calls.map((c) => c.op)).toEqual(["bind", "text", "textPage"]);
+  expect(calls[1]).toMatchObject({
+    root,
+    session: "one",
+    drafts: [
+      { path: root + "/100%#real.md", text: "notes" },
+      { path: root + "/empty.txt", text: "" },
+    ],
+  });
+  expect(calls[2]).not.toHaveProperty("drafts");
+  expect(calls[2]?.offset).toBe(32);
+  version++;
+  expect(await grant.textConfirm("id", a)).toBe(false);
+  expect(calls.at(-1)?.op).toBe("textClose");
+  await grant.textPage("id2", form);
+  grant.cancel();
+  expect(calls.some((c) => c.op === "textClose" && c.id === "id2")).toBe(true);
+  scope.select();
+  await expect(grant.textPage("id3", form)).rejects.toThrow();
+  expect(calls.some((c) => c.id === "id3")).toBe(false);
 });

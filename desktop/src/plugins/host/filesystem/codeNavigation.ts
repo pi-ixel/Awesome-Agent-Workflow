@@ -2,7 +2,7 @@ import type { IndexStatus } from "../../../shared/codeOptions.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
 import { invoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { withDrafts, type DraftSource } from "./navigationDrafts.ts";
-import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
+import { insidePath, isRemoteProjectPath, normalizePath, pathKey } from "../../../shared/panelPaths.ts";
 export type SymbolWindow = {
   offset?: number;
   total?: number;
@@ -50,6 +50,8 @@ type TextHit = {
   snippet: string;
   endColumn?: number;
   matched?: string;
+  matchedTruncated?: boolean;
+  proof?: string;
   snippetOffset?: number;
   dirty: boolean;
 };
@@ -66,6 +68,7 @@ export function navigationForGrant(
   call: NativeInvoke = invoke,
   related: readonly string[] = [],
   historyKey?: string,
+  text?: { invoke: NativeInvoke; drafts: () => ReturnType<DraftSource> },
 ) {
   if (!root || !session || isRemoteProjectPath(root))
     throw Error("需要已授权的本地工作区");
@@ -82,7 +85,71 @@ export function navigationForGrant(
       pending--;
     }
   };
+  // Text cursors are project-local. Never flush unrelated language or linked-root
+  // overlays for a text page, and never retain draft contents in the grant.
+  const sendText = text?.invoke ?? call;
+  let cursor: { id: string; versions: string } | undefined;
+  const closeText = (id: string) => {
+    if (cursor?.id === id) cursor = undefined;
+    void sendText("code_navigation", {
+      input: { op: "textClose", root, session, id },
+    }).catch(() => {});
+  };
+  const drafts = () =>
+    (text?.drafts() ?? []).filter(
+      (d) => !isRemoteProjectPath(d.path) && insidePath(root, d.path),
+    );
+  const fingerprint = (docs: ReturnType<DraftSource>) =>
+    JSON.stringify(
+      docs.map((d) => [pathKey(d.path), d.docId, d.bufferVersion]),
+    );
+  async function requestText<T>(
+    id: string,
+    input: Record<string, unknown>,
+  ): Promise<T> {
+    if (!current()) throw Error("项目授权已变化");
+    const first = input.op === "text";
+    const docs = drafts();
+    const versions = fingerprint(docs);
+    if (first) {
+      if (cursor && cursor.id !== id) closeText(cursor.id);
+      cursor = { id, versions };
+    }
+    const start = cursor;
+    if (!start || start.id !== id || start.versions !== versions) {
+      if (start?.id === id) closeText(id);
+      throw Error("正文查询已失效");
+    }
+    pending++;
+    try {
+      const result = await sendText<T>("code_navigation", {
+        input: {
+          ...input,
+          root,
+          session,
+          id,
+          ...(first && docs.length
+            ? {
+                drafts: docs.map(({ path, text }) => ({
+                  path: normalizePath(path),
+                  text,
+                })),
+              }
+            : {}),
+        },
+      });
+      if (cursor !== start || !current() || fingerprint(drafts()) !== versions)
+        throw Error("正文查询已失效");
+      return result;
+    } catch (error) {
+      if (cursor === start || cursor?.id !== id) closeText(id);
+      throw error;
+    } finally {
+      pending--;
+    }
+  }
   const cancel = () => {
+    if (cursor) closeText(cursor.id);
     generation++;
     void call("code_navigation", {
       input: { op: "cancel", root, session },
@@ -126,6 +193,7 @@ export function navigationForGrant(
     current,
     cancel,
     invalidate: () => {
+      if (cursor) closeText(cursor.id);
       generation++;
       void call("code_navigation", {
         input: { op: "invalidate", root, session },
@@ -144,29 +212,24 @@ export function navigationForGrant(
         excludeMask?: string;
         exclude: string;
       },
+      offset?: number,
     ) =>
-      call<{
+      requestText<{
         items: TextHit[];
+        offset?: number;
+        nextOffset?: number;
+        scanned?: number;
         done: boolean;
         partial: boolean;
         emptySkipped?: boolean;
-      }>("code_navigation", {
-        input: {
-          op: filters ? "text" : "textPage",
-          root,
-          session,
-          id,
-          ...filters,
-        },
+      }>(id, {
+        op: filters ? "text" : "textPage",
+        ...filters,
+        ...(offset === undefined ? {} : { offset }),
       }),
     textConfirm: (id: string, row: TextHit) =>
-      call<boolean>("code_navigation", {
-        input: { op: "textConfirm", root, session, id, row },
-      }).catch(() => false),
-    textClose: (id: string) =>
-      void call("code_navigation", {
-        input: { op: "textClose", root, session, id },
-      }).catch(() => {}),
+      requestText<boolean>(id, { op: "textConfirm", row }).catch(() => false),
+    textClose: closeText,
     location: (path: string) =>
       call<string>("code_navigation", {
         input: { op: "location", root, session, path },
@@ -353,6 +416,7 @@ export function navigationScope(call: NativeInvoke) {
             withDrafts(call, binding.project, pair, () => draftSource, () => version === ticket),
             pair.related,
             historyKey,
+            { invoke: call, drafts: () => draftSource?.(binding.project) ?? [] },
           ),
         );
       })
