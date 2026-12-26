@@ -65,6 +65,7 @@ import { isAbsolutePath, pathKey } from "../../../shared/panelPaths.ts";
 import type { createProjectForeground } from "../conversation/foreground.ts";
 import { createSessionStore, flushSavedSessionLog } from "../conversation/sessionStore.ts";
 import { createPromptSkills } from "../composer/promptSkills.ts";
+import { createEditorVerifier } from "../conversation/editorContext.ts";
 import { replyForkPoint, type SessionItem } from "../conversation/types.ts";
 import { restoreMessageImages } from "../conversation/messageImageHistory.ts";
 import { createApprovalStore } from "../interactions/approvalStore.ts";
@@ -205,6 +206,7 @@ export function createSessionCoordinator({
   const projectFactory = new ProjectFactory<SessionRuntime>();
   const sessionTools = createSessionTools(logger);
   const promptSkills = createPromptSkills();
+  const editorVerifier = createEditorVerifier();
   const toolDisposals = new WeakMap<
     SessionPort,
     Set<(strict?: boolean) => Promise<void>>
@@ -2918,6 +2920,8 @@ export function createSessionCoordinator({
           {
             playbackActive: false,
             workspacePath,
+            verifyEditorContext: (context) =>
+              editorVerifier.verify(workspacePath, agentKey, context),
             prepareSkillPrompt: (text, isCurrent) => {
               for (const skill of promptSkills.getState()) {
                 const prepared = skill.prepare(text, { workspacePath, cwd: resolvedCwd, isCurrent });
@@ -4816,6 +4820,7 @@ export function createSessionCoordinator({
     closeProjectRuntime,
     findSessionRuntime,
     promptSkills,
+    registerEditorContext: editorVerifier.register,
     closeSessionRuntime,
     deleteArchivedSession,
     canDeleteArchivedSession: (agentKey: string) =>

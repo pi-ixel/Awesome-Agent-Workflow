@@ -17,12 +17,15 @@ type Result<T> = std::result::Result<T, String>;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Kind {
     Config,
+    Exclusions,
 }
 
 #[derive(Serialize)]
 pub(crate) struct Rule {
     directory: String,
     content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<&'static str>,
 }
 
 #[cfg(windows)]
@@ -112,6 +115,46 @@ fn open(path: &Path, parent: Option<&File>, directory: bool) -> io::Result<File>
     Ok(file)
 }
 
+// Keep a handle to prevent file ID reuse, without blocking saves during rule reads.
+#[cfg(windows)]
+fn source_identity(path: &Path, _parent: Option<&File>) -> Result<(File, (u32, u32, u32))> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        GetFileInformationByHandle,
+    };
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| DENIED)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file owns the handle and info is writable for the duration of the call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+        || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || info.nNumberOfLinks != 1
+        || !file.metadata().map_err(|_| DENIED)?.is_file()
+    {
+        return Err(DENIED.into());
+    }
+    Ok((
+        file,
+        (
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ),
+    ))
+}
+
+#[cfg(not(windows))]
+fn source_identity(path: &Path, parent: Option<&File>) -> Result<(File, (u64, u64))> {
+    use std::os::unix::fs::MetadataExt;
+    let file = open(path, parent, false).map_err(|_| DENIED)?;
+    let meta = file.metadata().map_err(|_| DENIED)?;
+    Ok((file, (meta.dev(), meta.ino())))
+}
+
 fn read_rule(reader: &mut impl Read, check: impl Fn() -> Result<()>) -> Result<String> {
     // Don't reserve based on an untrusted length. Read through to EOF, and
     // recheck permission between chunks without pinning the configuration.
@@ -161,10 +204,16 @@ fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>>
     if root.join(rel) != dest {
         return Err(DENIED.into());
     }
+    // Check identity, not contents: unsaved edits to an existing file are valid.
+    let source = match kind {
+        Kind::Config => None,
+        Kind::Exclusions => Some(source_identity(&dest, None)?),
+    };
     let mut dirs = Vec::<File>::new();
     let mut rules = Vec::new();
     let names: &[&'static str] = match kind {
         Kind::Config => &[".editorconfig"],
+        Kind::Exclusions => &[".gitignore", ".aiignore"],
     };
     let mut current = root.clone();
     let mut parts = rel.parent().ok_or(DENIED)?.components();
@@ -196,6 +245,7 @@ fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>>
             rules.push(Rule {
                 directory: relative.replace('\\', "/"),
                 content,
+                file: matches!(kind, Kind::Exclusions).then_some(name),
             });
         }
         dirs.push(dir);
@@ -205,6 +255,12 @@ fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>>
         current.push(part);
     }
     verify()?;
+    if let Some((_held, original)) = source {
+        let (_current, identity) = source_identity(&dest, dirs.last())?;
+        if identity != original {
+            return Err(DENIED.into());
+        }
+    }
     Ok(rules)
 }
 
@@ -278,10 +334,13 @@ mod tests {
         assert!(read(data, project, path, Kind::Config).unwrap().is_empty());
         fs::write(root.join(".editorconfig"), "root=true").unwrap();
         fs::write(folder.join(".editorconfig"), "[*]\nindent_size=2").unwrap();
+        fs::write(root.join(".gitignore"), "src/**").unwrap();
+        fs::write(folder.join(".aiignore"), "A.java").unwrap();
         let rules = read(data, project, path, Kind::Config).unwrap();
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[0].directory, "");
         assert_eq!(rules[1].directory, "src/app");
+        assert_eq!(rules[1].file, None);
         assert_eq!(rules[1].content, "[*]\nindent_size=2");
         assert!(read(data, project, outside.to_str().unwrap(), Kind::Config).is_err());
         let inner = folder.join(".editorconfig");
@@ -292,6 +351,25 @@ mod tests {
         assert!(read(data, project, path, Kind::Config).is_err());
         fs::remove_file(&inner).unwrap();
         assert_eq!(read(data, project, path, Kind::Config).unwrap().len(), 1);
+        let rules = read(data, project, path, Kind::Exclusions).unwrap();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].file, Some(".gitignore"));
+        assert_eq!(rules[1].file, Some(".aiignore"));
+        assert!(read(data, project, outside.to_str().unwrap(), Kind::Exclusions).is_err());
+        // A source replaced after the first check cannot be sent on retry.
+        fs::remove_file(&file).unwrap();
+        assert!(read(data, project, path, Kind::Exclusions).is_err());
+        fs::hard_link(&outside, &file).unwrap();
+        assert!(read(data, project, path, Kind::Exclusions).is_err());
+        assert!(read(data, project, path, Kind::Config).is_ok());
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, "class A{}").unwrap();
+        assert!(read(data, project, path, Kind::Exclusions).is_ok());
+        fs::write(folder.join(".aiignore"), [255u8]).unwrap();
+        assert!(read(data, project, path, Kind::Exclusions).is_err());
+        fs::write(folder.join(".aiignore"), "A.java").unwrap();
+        fs::hard_link(&outside, root.join(".aiignore")).unwrap();
+        assert!(read(data, project, path, Kind::Exclusions).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&outside, root.join("src/.editorconfig")).unwrap();

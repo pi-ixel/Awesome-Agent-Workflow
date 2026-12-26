@@ -6,6 +6,7 @@ import { pathKey } from "../../../shared/panelPaths.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
 import { createFileFind } from "../search/fileFind.ts";
 import { createMarkdownEditor, markdownDirty } from "../editor/editor.ts";
+import { createChatContext } from "../editor/chatContext.ts";
 import { DIRECTORY_READ_CONCURRENCY } from "../config.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
@@ -23,6 +24,9 @@ export function createDocuments(
       return doc && markdownDirty(doc) ? [doc] : [];
     }),
   );
+  const context = files.editorExclusions
+    ? createChatContext(editor, files.editorExclusions.bind(files))
+    : undefined;
   const { dispose: disposeFileFind, ...fileFind } = createFileFind(
     typeof document === "undefined" ? undefined : document,
   );
@@ -49,8 +53,12 @@ export function createDocuments(
   }
 
   return {
+    editorContext: context?.source,
     editorConfig: files.editorConfig
       ? (project, path) => read(() => files.editorConfig!(project, path))
+      : undefined,
+    editorExclusions: files.editorExclusions
+      ? (project, path) => read(() => files.editorExclusions!(project, path))
       : undefined,
     fileClipboard: files.fileClipboard,
     editor,
@@ -155,6 +163,7 @@ export function createDocuments(
       }
     },
     releaseProject(project) {
+      context?.release(project);
       const key = pathKey(project);
       index.delete(key);
       for (const [release, owner] of watches) {
@@ -168,6 +177,7 @@ export function createDocuments(
     dispose(this: void) {
       if (disposed) return;
       disposed = true;
+      context?.dispose();
       files.navigationScope?.select();
       releaseDrafts?.();
       index.clear();

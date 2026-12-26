@@ -834,6 +834,12 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/EditorReferences.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["EditorReferences"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/EmbeddedSessionView.tsx": {
     "definitions": {
       "布局与操纵": [

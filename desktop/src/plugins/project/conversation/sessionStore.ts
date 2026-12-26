@@ -18,6 +18,9 @@ export type { SessionSummary } from "../sessions/indexTypes.ts";
 import { createSessionActions } from "./actions.ts";
 import { MessageParts } from "./messageParts.ts";
 import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
+import { editorFields, readEditorContext, type EditorContext } from "./editorContext.ts";
+import { readEditorRecords, retainEditorRecords, type EditorRecord } from "./editorHistory.ts";
+import { protectEditorReplay } from "./editorReplay.ts";
 import type { createMessageImageHistory } from "./messageImageHistory.ts";
 import { readPersistedPromptQueue, readPromptQueue, writePromptQueue } from "./queuePersistence.ts";
 import { nativeSnapshots, sessionLogKey } from "./snapshotStorage.ts";
@@ -68,6 +71,7 @@ import type {
   ModelInfo,
   SessionMode,
   PlanEntry,
+  PromptReceipt,
   PromptResult,
   StopReason,
   ToolCallStatus,
@@ -131,8 +135,14 @@ export interface SessionBinding {
   readonly imageOnlyPromptFallback?: boolean;
   readonly promptUsageBasis?: "prompt-total";
   readonly usageScope?: UsageScope;
-  prompt(text: string, beforeDispatch?: () => void): Promise<PromptResult>;
-  promptBlocks?(blocks: readonly ContentBlock[], beforeDispatch?: () => void): Promise<PromptResult>;
+  prompt(
+    text: string, beforeDispatch?: () => void, afterDispatch?: (receipt?: PromptReceipt) => void,
+    verifyDispatch?: () => Promise<void>,
+  ): Promise<PromptResult>;
+  promptBlocks?(
+    blocks: readonly ContentBlock[], beforeDispatch?: () => void, afterDispatch?: (receipt?: PromptReceipt) => void,
+    verifyDispatch?: () => Promise<void>,
+  ): Promise<PromptResult>;
   readonly supportsImages?: boolean;
   cancel(): void;
   /** 可选能力：列出可用模型（会话建立时的 SessionModelState）。 */
@@ -303,6 +313,7 @@ export const TURN_IDLE_NOTICE_MS = 90_000;
 
 /** 发送消息的附加选项。 */
 export interface SendOptions {
+  readonly editorContext?: EditorContext;
   /** 插件替用户发的消息：会话里怎么显示（见 shared/messageDisplay.ts）。 */
   readonly display?: MessageDisplay;
   readonly skillReferences?: readonly PromptSkillReference[];
@@ -437,6 +448,7 @@ export interface SessionStoreState extends ConversationViewState {
     preserveQueue?: boolean,
     replay?: { sessionId: string; preview: NonNullable<SessionStoreState["historyPreview"]> },
     tasks?: TaskSnapshot,
+    history?: { scope: string; records: readonly EditorRecord[] },
   ) => void;
   /**
    * 灌回某工作区的本地消息快照（无快照为 no-op，不清空现有条目）。
@@ -470,8 +482,13 @@ export const SESSION_LOG_ITEM_LIMIT = 200;
 const SESSION_LOG_THROTTLE_MS = 2000;
 
 /** 快照持久化形状（带版本号，形状变更时升版本）。 */
-type SnapshotReader = (totals: PerformanceTotals | undefined, tasks?: TaskSnapshot) => void;
+type SnapshotReader = (
+  totals: PerformanceTotals | undefined,
+  tasks?: TaskSnapshot,
+  editorRecords?: readonly EditorRecord[],
+) => void;
 interface SessionLogPayload {
+  readonly editorRecords?: readonly EditorRecord[];
   readonly taskSnapshot?: TaskSnapshot;
   readonly performanceTotals?: PerformanceTotals;
   readonly version: 1;
@@ -507,6 +524,7 @@ function writeSessionLog(
   logger: Logger,
   performanceTotals?: PerformanceTotals,
   taskSnapshot?: TaskSnapshot,
+  previousRecords: readonly EditorRecord[] = [],
 ): string | null | Promise<string | null> {
   function failed(error: unknown): string {
     const reason = error instanceof Error ? error.message : String(error);
@@ -527,12 +545,15 @@ function writeSessionLog(
         persisted: persisted.length,
       });
     }
+    const preview = snapshotItems(persisted);
+    const editorRecords = retainEditorRecords(previousRecords, items, preview);
     const payload: SessionLogPayload = {
       version: 1,
+      ...(editorRecords.length ? { editorRecords } : {}),
       performanceTotals,
       taskSnapshot,
       savedAt: new Date().toISOString(),
-      items: snapshotItems(persisted).map((item) =>
+      items: preview.map((item) =>
         item.kind === "user" && item.attachments?.length
           ? { ...item, attachments: undefined }
           : item,
@@ -631,6 +652,8 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
         id,
         text,
         ...(skillReferences ? { skillReferences } : {}),
+        ...editorFields(readEditorContext(record.editorContext)),
+        ...(record.editorReplayBlocked === true ? { editorReplayBlocked: true as const } : {}),
         ...(record.stopped === true ? { stopped: true as const } : {}),
         ...(record.steer === true ? { steer: true as const } : {}),
         ...(parseDisplay(record.display) ? { display: parseDisplay(record.display) } : {}),
@@ -793,12 +816,16 @@ function parseSessionLog(raw: string | null, onTotals?: SnapshotReader): Session
     if (record["version"] !== 1 || !Array.isArray(record["items"])) {
       return [];
     }
-    onTotals?.(parsePerformanceTotals(record.performanceTotals), readTasks(record.taskSnapshot));
+    onTotals?.(
+      parsePerformanceTotals(record.performanceTotals),
+      readTasks(record.taskSnapshot),
+      readEditorRecords(record.editorRecords),
+    );
     const items: SessionItem[] = [];
     for (const entry of record["items"]) {
       const item = sanitizeRestoredItem(entry);
       if (item !== null) {
-        items.push(item);
+        items.push(protectEditorReplay(item));
       }
     }
     return items.slice(-SESSION_LOG_ITEM_LIMIT);
@@ -844,11 +871,14 @@ export const createSessionStore = (
   annotationDrafts?: AnnotationDraftService,
   messageImages?: ReturnType<typeof createMessageImageHistory>,
   logger = createLogger("session"),
-  { playbackActive: playbackInitiallyActive = true, workspacePath: ownerPath, prepareSkillPrompt }:
+  { playbackActive: playbackInitiallyActive = true, workspacePath: ownerPath, prepareSkillPrompt, verifyEditorContext }:
     { readonly playbackActive?: boolean; readonly workspacePath?: string;
+      readonly verifyEditorContext?: (context: EditorContext) => Promise<boolean>;
       readonly prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined } = {},
 ) => {
   const storeId = crypto.randomUUID();
+  // 普通轮次更替不影响已受理的旧消息。切换、重连或重建历史时作废所有旧回执。
+  let receiptRevision = 0;
   let itemSequence = 0;
   const nextItemId = (prefix: string) =>
     `${prefix}-${storeId}-${++itemSequence}`;
@@ -892,6 +922,7 @@ export const createSessionStore = (
     // 完整响应处理 usage/统计/错误后收尾，不能被提前到达的事件截断。
     let eventDrivenTurnGeneration: number | null = null;
     let interruptedPrompt: {
+      editorContext?: EditorContext;
       text: string;
       attachments?: readonly ContentBlock[];
       skillReferences?: readonly PromptSkillReference[];
@@ -913,9 +944,11 @@ export const createSessionStore = (
     };
     // 消息快照的持久化目标（null = 不持久化）与节流定时器
     let logTargetPath: string | null = null;
+    let editorRecords: readonly EditorRecord[] = [];
     let queueTargetPath: string | null = null;
     let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
     type Checkpoint = {
+      editorRecords: readonly EditorRecord[];
       source: readonly SessionItem[];
       revision: number;
       items: readonly SessionItem[];
@@ -932,7 +965,7 @@ export const createSessionStore = (
         logger.warn("消息图片保存失败", { reason: String(error) });
         get().pushNotice("warn", "消息图片保存失败，重新加载后可能无法显示");
       });
-      return writeSessionLog(target, items, logger, totals, checkpoint.taskSnapshot);
+      return writeSessionLog(target, items, logger, totals, checkpoint.taskSnapshot, checkpoint.editorRecords);
     };
 
     const finishCheckpoint = (target: string, checkpoint: Checkpoint, error: string | null) => {
@@ -972,7 +1005,7 @@ export const createSessionStore = (
           : base
         : collectPerformance(items, false, Date.now());
       const target = logTargetPath;
-      const checkpoint = { source, revision: streamRevision, items, totals, taskSnapshot: state.taskSnapshot };
+      const checkpoint = { source, revision: streamRevision, items, totals, taskSnapshot: state.taskSnapshot, editorRecords };
       lastCheckpoint = { source, revision: streamRevision };
       if (nativeSnapshots.available()) {
         pendingWrites.set(target, checkpoint);
@@ -1445,6 +1478,8 @@ export const createSessionStore = (
       {
         settleAnnotation,
         prepareSkillPrompt,
+        verifyEditorContext,
+        scheduleSessionLogFlush,
         persistSteer: async () => {
           if (!get().queueStorageScope) throw new Error("会话队列尚未就绪");
           persistQueue();
@@ -1462,7 +1497,11 @@ export const createSessionStore = (
           return activeBinding;
         },
         set activeBinding(value) {
+          if (value !== activeBinding) receiptRevision++;
           activeBinding = value;
+        },
+        get receiptRevision() {
+          return receiptRevision;
         },
         get turnGeneration() {
           return turnGeneration;
@@ -1519,6 +1558,7 @@ export const createSessionStore = (
 
       bindSession: (binding) => {
         if (binding !== activeBinding) {
+          receiptRevision++;
           actions.resetSteering();
           updatePerformance((value) => ({ ...value, interrupted: true }));
           turnGeneration += 1;
@@ -2122,6 +2162,7 @@ export const createSessionStore = (
         if (reason !== null) {
           actions.resetSteering();
           actions.resetModelSelection();
+          receiptRevision++;
           activeBinding = null;
           set({ isBound: false });
           if (get().isAgentRunning)
@@ -2261,6 +2302,8 @@ export const createSessionStore = (
       requestCancel: actions.requestCancel,
 
       clear: () => {
+        receiptRevision++;
+        editorRecords = [];
         replayTasksForLabels = undefined;
         toolOrder = 0;
         dropPendingChunks();
@@ -2313,7 +2356,11 @@ export const createSessionStore = (
         });
       },
 
-      restoreItems: (items, preserveQueue = false, replay, tasks) => {
+      restoreItems: (items, preserveQueue = false, replay, tasks, history) => {
+        receiptRevision++;
+        // Offline previews contain only recent turns. Preserve older sent
+        // selections exclusively in the snapshot they were read from.
+        if (history && history.scope === logTargetPath) editorRecords = history.records;
         replayTasksForLabels = replay?.preview.taskSnapshot ? createTaskHistory() : undefined;
         toolOrder = items.reduce((max, item) =>
           item.kind === "tool" ? Math.max(max, item.updateOrder ?? 0) : max, 0);
@@ -2363,12 +2410,15 @@ export const createSessionStore = (
         dropPendingChunks();
         let totals: PerformanceTotals | undefined;
         let tasks: TaskSnapshot | undefined;
-        const onTotals: SnapshotReader = (value, snapshot) => {
+        let retained: readonly EditorRecord[] = [];
+        const onTotals: SnapshotReader = (value, snapshot, references) => {
           totals = value;
           tasks = snapshot;
+          retained = references ?? [];
         };
         const restore = (restored: SessionItem[]) => {
           if (!restored.length) return;
+          if (logTargetPath === workspacePath) editorRecords = retained;
           get().restoreItems(restored, true, undefined, tasks);
           set({ performanceTotals: totals });
           logger.info("已灌回本地消息快照", { workspacePath, count: restored.length });
@@ -2391,12 +2441,14 @@ export const createSessionStore = (
           ? null
           : JSON.stringify([agentKey, draftPath, "draft"]));
         if (workspacePath === logTargetPath && scope === queueTargetPath) return;
+        receiptRevision++;
         // 切换前以旧目标收口落盘（flushSessionLogNow 读的是旧目标）
         flushSessionLogNow();
         const previousTarget = logTargetPath;
         const previousQueueTarget = queueTargetPath;
         queueTargetPath = scope;
         logTargetPath = workspacePath;
+        editorRecords = [];
         lastCheckpoint = undefined;
         retryQueueRead = undefined;
         const mergeQueue = (restored: readonly QueuedPrompt[]) => {
@@ -2478,6 +2530,7 @@ export const createSessionStore = (
     }
   }
   store.subscribe((state, previous) => {
+    if (state.activeSessionId !== previous.activeSessionId) receiptRevision++;
     if (state.recovery.state !== previous.recovery.state &&
       (state.recovery.state === "failed" || state.recovery.state === "stopped")) state.stopSteering();
     if (state.steerPhase && (state.operationsBlocked || state.isConnecting || state.isAwaitingUser ||

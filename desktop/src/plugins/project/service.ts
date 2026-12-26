@@ -1,5 +1,6 @@
 import type { Inventory } from "../agentRuntime/service.ts";
 import type { PromptSkills } from "./composer/promptSkills.ts";
+import type { EditorContextSource } from "../../contracts/composer/editorContext.ts";
 import type { RuntimeMcp } from "../../contracts/mcp/runtime.ts";
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
 import type { ComponentType, ReactNode } from "react";
@@ -434,6 +435,7 @@ export interface EmbeddedSessionProps {
 }
 
 export interface ProjectConversation {
+  readonly registerEditorContext?: (source: EditorContextSource) => () => void;
   readonly promptSkills?: PromptSkills;
   readonly foreground: ProjectForeground;
   readonly expansion: ConversationExpansion;

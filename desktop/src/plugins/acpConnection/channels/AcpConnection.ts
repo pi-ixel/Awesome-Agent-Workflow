@@ -332,7 +332,13 @@ export class AcpConnection implements AcpConnectionPort {
         try {
           const result = await this.rpc.request(method, params, {
             owner: c,
-            beforeDispatch: requestOptions?.beforeDispatch,
+            verifyDispatch: requestOptions?.verifyDispatch,
+            beforeDispatch: requestOptions?.verifyDispatch ? () => {
+              if (c.closed || c.closing || c.controller.signal.aborted || c.id !== promptSession)
+                throw new AcpClosedError("会话已失效，消息未发送");
+              requestOptions.beforeDispatch?.();
+            } : requestOptions?.beforeDispatch,
+            afterDispatch: requestOptions?.afterDispatch,
             cancelOnTimeout: isModelProbe && isNew,
             timeoutMs:
               requestOptions?.timeoutMs === undefined

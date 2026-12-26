@@ -1,6 +1,7 @@
 const privateKey =
   /password|token|secret|authorization|cookie|api[_-]?key|private[_-]?key|prompt|content|payload|stdin|stdout|stderr|args|^text$|^line$/i;
 export function redactText(value: string): string {
+  if (containsEditorReference(value)) return "[REDACTED]";
   return value
     .slice(0, 4096)
     .replace(
@@ -11,8 +12,53 @@ export function redactText(value: string): string {
       url.includes("@") ? "[REDACTED URL]" : url.split(/[?#]/)[0]!,
     );
 }
+const editorReference = "[AAW 编辑器引用 v1";
+
+function containsEditorReference(line: string): boolean {
+  if (line.includes(editorReference)) return true;
+  if (!line.includes("\\u")) return false;
+  // 只在检测副本还原转义，包括外层 JSON 对反斜杠的再次转义。
+  const decoded = line.replace(
+    /\\+(?:u([0-9a-fA-F]{4}))?/g,
+    (slashes, hex?: string) =>
+      hex ? String.fromCharCode(parseInt(hex, 16)) : slashes,
+  );
+  return decoded.includes(editorReference);
+}
+
+// 引用正文可能包含任意引号、换行和嵌套 JSON。只识别标记，整条诊断只留
+// RPC 信封，不尝试用结束符推算选区边界。普通帧保持原始空白和编码。
+export function redactEditorReference(line: string): string {
+  if (!containsEditorReference(line)) return line;
+  try {
+    const frame: unknown = JSON.parse(line);
+    if (frame && typeof frame === "object" && !Array.isArray(frame)) {
+      const { id, method } = frame as Record<string, unknown>;
+      return JSON.stringify({
+        jsonrpc: "2.0",
+        id:
+          typeof id === "number" ||
+          (typeof id === "string" && /^[\w.-]{1,128}$/.test(id))
+            ? id
+            : undefined,
+        method:
+          typeof method === "string" && /^[\w./-]{1,128}$/.test(method)
+            ? method
+            : undefined,
+        ["error" in frame ? "error" : "result" in frame ? "result" : "params"]:
+          "[REDACTED]",
+      });
+    }
+  } catch {
+    // 截断的原始输出也不能原样写入日志。
+  }
+  return "[REDACTED]";
+}
 export function redactAcpRaw(value: string): string {
-  return value.replace(/(bearer\s+)[^\s"',;}\\]+/gi, "$1[REDACTED]");
+  return redactEditorReference(value).replace(
+    /(bearer\s+)[^\s"',;}\\]+/gi,
+    "$1[REDACTED]",
+  );
 }
 
 /** Agent 的连接错误可能回显完整地址、请求头或命令参数。 */

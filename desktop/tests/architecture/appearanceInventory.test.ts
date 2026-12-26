@@ -108,6 +108,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/documents/codeNavigation/sourceCoordinates.ts",
     "plugins/documents/codeNavigation/useCodeNavigation.ts",
     "plugins/documents/codeNavigation/useOutline.tsx",
+    "plugins/documents/editor/chatContext.ts",
     "plugins/documents/editor/indentation.ts",
     "plugins/documents/ui/FilePreview.tsx",
     "plugins/documents/ui/FileTree.tsx",
