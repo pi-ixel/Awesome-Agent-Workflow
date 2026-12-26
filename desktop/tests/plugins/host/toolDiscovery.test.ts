@@ -128,6 +128,8 @@ it("未选目录、远端、UNC、别名或非规范目录不会被枚举", asyn
     "//server/share",
     "D:/tools/../other",
     "D:/bin:stream",
+    "D:/tools/NUL.txt",
+    "D:/tools/COM1",
   ]) {
     const { host, read, picker, signal } = fixture(path);
     const result = await host.chooseInstallation("jdk", signal);

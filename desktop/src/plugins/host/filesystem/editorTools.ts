@@ -63,6 +63,7 @@ const manifests = [
   "Cargo.toml",
   "Cargo.lock",
   "rust-toolchain.toml",
+  "rust-toolchain",
 ] as const;
 type Manifest = (typeof manifests)[number];
 

@@ -25,6 +25,7 @@ const MANIFESTS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
+    "rust-toolchain",
 ];
 const TOOLS: &[(&str, &[&str])] = &[
     ("jdk", &["javac", "java"]),
@@ -57,7 +58,23 @@ fn plain(meta: &fs::Metadata) -> bool {
     }
     !meta.is_symlink()
 }
+#[cfg(windows)]
+fn device_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return true;
+    }
+    stem.strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| {
+            matches!(suffix, "\u{b9}" | "\u{b2}" | "\u{b3}")
+                || (suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit())
+        })
+}
+
 fn local(path: &Path) -> bool {
+    let Some(raw) = path.to_str() else { return false };
+    if raw.starts_with("//") || raw.contains('\0') { return false }
     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return false;
     }
@@ -68,7 +85,14 @@ fn local(path: &Path) -> bool {
         {
             return false;
         }
-        if path.components().any(|c|matches!(c,Component::Normal(s) if s.to_string_lossy().contains(':')||s.to_string_lossy().ends_with(['.',' ']))) {return false}
+        for part in path.components() {
+            if let Component::Normal(name) = part {
+                let name = name.to_string_lossy();
+                if name.contains(':') || name.ends_with(['.', ' ']) || device_name(&name) {
+                    return false;
+                }
+            }
+        }
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn GetDriveTypeW(path: *const u16) -> u32;
@@ -104,7 +128,15 @@ fn folder(path: &Path) -> bool {
 fn entry(path: &Path, name: &str, directory: bool) -> Value {
     json!({"path":display_path(path),"name":name,"directory":directory,"symlink":false})
 }
-fn metadata(dir: &Path, names: impl IntoIterator<Item = String>) -> Result<Value> {
+fn candidate(meta: &fs::Metadata) -> bool {
+    plain(meta) && meta.is_file() && meta.len() > 0
+}
+
+fn metadata(
+    dir: &Path,
+    names: impl IntoIterator<Item = String>,
+    installation: bool,
+) -> Result<Value> {
     if !folder(dir) {
         return Err(STALE.into());
     }
@@ -117,6 +149,8 @@ fn metadata(dir: &Path, names: impl IntoIterator<Item = String>) -> Result<Value
                 if plain(&m)
                     && (if name == "bin" {
                         m.is_dir()
+                    } else if installation {
+                        candidate(&m)
                     } else {
                         m.is_file()
                     }) =>
@@ -145,7 +179,7 @@ fn detect(root: &Path, current: impl Fn() -> bool) -> Result<(Value, bool)> {
             if names.iter().all(|n| {
                 dir.join(binary(n))
                     .symlink_metadata()
-                    .is_ok_and(|m| plain(&m) && m.is_file())
+                    .is_ok_and(|m| candidate(&m))
             }) {
                 detected[tool] = json!(source);
             }
@@ -199,7 +233,7 @@ pub(super) fn inspect(app: tauri::AppHandle, scope: Arc<Scope>, input: Value) ->
         }
         Inspection::Probe {} => {
             let root = PathBuf::from(display_path(&scope.root));
-            let mut metadata = metadata(&root, MANIFESTS.iter().map(|n| n.to_string()))?;
+            let mut metadata = metadata(&root, MANIFESTS.iter().map(|n| n.to_string()), false)?;
             let (detected, partial) = detect(&root, current)?;
             metadata["detected"] = detected;
             if partial {
@@ -221,11 +255,11 @@ pub(super) fn inspect(app: tauri::AppHandle, scope: Arc<Scope>, input: Value) ->
             check()?;
             let path = picked.into_path().map_err(|_| STALE)?;
             let names = || names.iter().map(|n| binary(n));
-            let root = metadata(&path, names().chain(std::iter::once("bin".to_owned())))?;
+            let root = metadata(&path, names().chain(std::iter::once("bin".to_owned())), true)?;
             let mut folders = vec![root];
             let bin = path.join("bin");
             if folder(&bin) {
-                folders.push(metadata(&bin, names())?)
+                folders.push(metadata(&bin, names(), true)?)
             }
             folders
         }
@@ -245,11 +279,22 @@ mod tests {
         fs::write(root.join("pom.xml"), "<project/>").unwrap();
         fs::write(root.join(".npmrc"), "private-setting").unwrap();
         fs::create_dir(root.join("Cargo.toml")).unwrap();
-        let data = metadata(root, MANIFESTS.iter().map(|v| v.to_string())).unwrap();
+        let data = metadata(root, MANIFESTS.iter().map(|v| v.to_string()), false).unwrap();
         assert_eq!(data["entries"].as_array().unwrap().len(), 1);
         assert_eq!(data["entries"][0]["name"], "pom.xml");
         assert_eq!(data["truncated"], true);
         assert!(!data.to_string().contains("private-setting"));
+    }
+
+    #[test]
+    fn empty_placeholder_is_not_a_tool_candidate() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = PathBuf::from(display_path(&fixture.path().canonicalize().unwrap()));
+        let name = binary("node");
+        fs::write(root.join(&name), "").unwrap();
+        let data = metadata(&root, [name], true).unwrap();
+        assert_eq!(data["entries"], json!([]));
+        assert_eq!(data["truncated"], true);
     }
 
     #[test]
@@ -267,11 +312,14 @@ mod tests {
     #[test]
     fn reject_relative_or_parent_components_before_access() {
         assert!(!local(Path::new("../bin")));
+        assert!(!local(Path::new("//server/share")));
         assert!(!local(&std::env::temp_dir().join("tools/../outside")));
         #[cfg(windows)]
         {
             assert!(!local(Path::new(r"\\server\share\jdk")));
             assert!(!local(Path::new(r"C:\tools:alias")));
+            assert!(!local(Path::new(r"C:\tools\NUL.txt")));
+            assert!(!local(Path::new(r"C:\tools\COM1")));
         }
     }
 }

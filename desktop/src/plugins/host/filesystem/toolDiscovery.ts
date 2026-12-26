@@ -34,6 +34,11 @@ export function isLocalPath(path: string) {
     /^(?:[a-z]:\/|\/(?!\/))/i.test(raw) &&
     raw === normalizePath(raw) &&
     !raw.includes("\0") &&
+    !(/^[a-z]:/i.test(raw) && raw.split("/").some((part) =>
+      /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i.test(
+        part.split(".")[0]!.trimEnd(),
+      ),
+    )) &&
     !raw.split("/").some((part) => part.endsWith(".") || part.endsWith(" ")) &&
     !raw.replace(/^[a-z]:/i, "").includes(":")
   );

@@ -38,6 +38,7 @@ it("只枚举已授权本地根一次，仅返回已知配置名，不读取内�
       file("package.json"),
       file("pom.xml"),
       file("Cargo.toml"),
+      file("rust-toolchain"),
       file(".npmrc"),
       file("mvnw", { symlink: true }),
       file("Cargo.lock", { directory: true }),
@@ -46,7 +47,7 @@ it("只枚举已授权本地根一次，仅返回已知配置名，不读取内�
     truncated: false,
   });
   expect(await tools.probe(signal)).toEqual({
-    manifests: ["pom.xml", "package.json", "Cargo.toml"],
+    manifests: ["pom.xml", "package.json", "Cargo.toml", "rust-toolchain"],
     partial: true,
   });
   expect(directory).toHaveBeenCalledExactlyOnceWith("D:/project");
