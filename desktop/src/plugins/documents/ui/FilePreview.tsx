@@ -59,6 +59,7 @@ import { SearchContext } from "../search/SearchContext.tsx";
 import type { EditorView } from "@codemirror/view";
 import { contextBindings } from "../editor/chatContext.ts";
 import { formatMenu } from "./editorAssistance.ts";
+import { useFileProblems } from "./fileProblems.tsx";
 import { SourceEditor } from "./SourceEditor.tsx";
 import { CopyIcon, EllipsisIcon, WrapTextIcon } from "../../../shared/ui/icons.tsx";
 import { ContextMenu, type ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
@@ -203,7 +204,7 @@ function LocalImage({
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
 function PreviewBody({
-  intelligence, shortcuts,
+  intelligence, shortcuts, onDiagnostics,
   gutter,peek,choosing,restoring,onView,
   readBlame,onCommit,
   contextTab,ownerProject,
@@ -221,6 +222,7 @@ function PreviewBody({
   canEditTasks,
 }: {
   intelligence?: ReturnType<typeof useEditorIntelligence>;
+  onDiagnostics: ReturnType<typeof useFileProblems>["report"];
   shortcuts?: ReturnType<typeof useDocumentControls>["shortcuts"];
   documents: DocumentsService;
   readBlame?:BlameReader;
@@ -379,7 +381,7 @@ function PreviewBody({
       ) : documents.editor.snapshot(path) ? (
         <SourceEditor
           ownerProject={ownerProject}
-          intelligence={intelligence} shortcuts={shortcuts}
+          intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={onDiagnostics}
           editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
           markerWidth={blame?.rows ? `calc(${attributionWidth} + ${markerWidth}px)` : markerWidth}
           gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
@@ -841,6 +843,7 @@ export function FilePreview({
   const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
   const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
   const intelligence = useEditorIntelligence(documents,path,structureText === undefined ? undefined : grant,structure.page?.epoch);
+  const problems = useFileProblems(intelligence, shortcuts, element);
   useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
   const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
   const openOutline = useCallback(() => {
@@ -899,6 +902,7 @@ export function FilePreview({
           <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
           {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
         </span>}
+        {problems.button}
         {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
           <FileTreeIcon className="ui-icon-16" />
         </IconButton>}
@@ -1067,7 +1071,7 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
-        <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts}
+        <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={problems.report}
           onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
           readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}

@@ -212,6 +212,7 @@ export function createShortcuts(
         if (
           global &&
           action.id !== "global.projectSearch" &&
+          !(action.id === "global.problems" && focus === "editor") &&
           editingText(event.target)
         )
           continue;
