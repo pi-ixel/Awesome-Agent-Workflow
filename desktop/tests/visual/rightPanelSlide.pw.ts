@@ -25,12 +25,17 @@ async function sampleSlide(trigger: Locator) {
       );
       if (!slide?.effect) return;
       observer.disconnect();
+      const thumb = log.getAnimations().find(
+        (animation) => animation instanceof CSSTransition && animation.transitionProperty === "--conversation-thumb-opacity",
+      );
       const duration = Number(slide.effect.getTiming().duration);
       for (const fraction of [0, 0.25, 0.5, 0.75]) {
         slide.currentTime = fraction * duration;
+        if (thumb) thumb.currentTime = fraction * duration;
         samples.push(frame());
       }
       slide.currentTime = 0;
+      if (thumb) thumb.currentTime = 0;
     });
     observer.observe(panel, { attributes: true, attributeFilter: ["data-edge-drawer-sliding"] });
     button.click();
@@ -69,7 +74,7 @@ test("file panel slides at fixed width and chat stays pinned to its latest messa
     expect(Math.abs(after.chatWidth - before.chatWidth)).toBeGreaterThan(500);
     expect(frames.every((frame) => Math.abs(frame.bottomGap) <= 2 && frame.gutter === before.gutter)).toBe(true);
     if (before.panelWidth > 0) {
-      expect(moving.some((frame) => frame.thumb !== before.thumb)).toBe(true);
+      expect(sliding.some((frame) => frame.thumb !== before.thumb)).toBe(true);
       expect(after.thumb).toBe(before.thumb);
     }
   }
