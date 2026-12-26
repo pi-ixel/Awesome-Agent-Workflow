@@ -446,10 +446,10 @@ it("文件结构保留同名落点、排除跨根项并拒绝打开时失效的�
   fireEvent.keyDown(input, { key: "Enter" });
   await screen.findByText("文件结构已失效，请重新打开");
 });
-it("候选加号只加入当前草稿", async () => {
+it("候选加号只加入当前会话", async () => {
   const { draft, jump, panel } = setup();
   await jump(a, "b", false, true);
-  fireEvent.click(await screen.findByRole("button", { name: "加入草稿 go" }));
+  fireEvent.click(await screen.findByRole("button", { name: "加入当前会话 go" }));
   await waitFor(() =>
     expect(draft.put).toHaveBeenCalledWith(draft.editor.activeScope!(root), [
       expect.objectContaining({ path: c, quote: "go" }),

@@ -591,7 +591,7 @@ export function TextSearch({
             disabled={opening}
             onClick={() => void open(selected, true)}
           >
-            ＋ 加入草稿 · Ctrl+Enter
+            ＋ 加入当前会话 · Ctrl+Enter
           </ActionButton>
         )}
         <span className="hidden shrink-0 sm:inline">

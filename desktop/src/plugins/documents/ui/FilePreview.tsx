@@ -943,7 +943,7 @@ export function FilePreview({
               <code>{item.name}</code>
               {item.dirty ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
             </LocationButton>
-            {add&&<IconButton iconSize="compact" type="button" aria-label={"加入草稿 "+item.name} data-hint="加入草稿 · Ctrl+Enter" onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
+            {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint="加入当前会话 · Ctrl+Enter" onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
           </div>;
         })}
       </NavigationPopup>}

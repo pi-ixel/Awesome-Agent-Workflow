@@ -969,7 +969,7 @@ function Search({
             className="float-right"
             onClick={() => void choose(row, true)}
           >
-            ＋ 加入草稿 · Ctrl+Enter
+            ＋ 加入当前会话 · Ctrl+Enter
           </ActionButton>
         )}
         {isHistory

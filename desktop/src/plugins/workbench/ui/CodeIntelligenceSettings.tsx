@@ -319,7 +319,7 @@ export function CodeIntelligenceSettings() {
                   ["项目全文搜索", "Ctrl + Shift + F"],
                   ["文件结构", "Ctrl + F12"],
                   ["后退 / 前进", "Ctrl + Alt + ← / →"],
-                  ["加入 Agent 草稿", "Ctrl + Enter"],
+                  ["加入当前会话", "Ctrl + Enter"],
                 ].map(([a, b]) => (
                   <div
                     key={a}

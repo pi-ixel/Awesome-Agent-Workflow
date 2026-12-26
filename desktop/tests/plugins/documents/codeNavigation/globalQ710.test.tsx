@@ -493,7 +493,7 @@ it("符号加号只追加已复核的位置，不切换标签", async () => {
   open();
   fireEvent.click(screen.getByRole("button", { name: "符号" }));
   type("Api");
-  fireEvent.click(await screen.findByText(/加入草稿/));
+  fireEvent.click(await screen.findByText(/加入当前会话/));
   await waitFor(() =>
     expect(draft.put).toHaveBeenCalledWith(draft.editor.activeScope!(root), [
       expect.objectContaining({ quote: "Api", path: file, offset: 10 }),
@@ -557,7 +557,7 @@ it("切换会话后拒绝旧符号核验", async () => {
   open();
   fireEvent.click(screen.getByRole("button", { name: "符号" }));
   type("Api");
-  const button = await screen.findByText(/加入草稿/);
+  const button = await screen.findByText(/加入当前会话/);
   let done!: () => void;
   grant.confirm.mockImplementationOnce(
     () =>

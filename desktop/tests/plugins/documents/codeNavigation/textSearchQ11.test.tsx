@@ -352,7 +352,7 @@ it("延迟挂载的文件视图兼容 Windows 路径，正文不一致时不交�
     if (old) Object.defineProperty(HTMLElement.prototype,"scrollIntoView",old); else Reflect.deleteProperty(HTMLElement.prototype,"scrollIntoView");
   }
 });
-it("全文加入草稿保留 CRLF 和 UTF-16 位置，不打开或发送", async () => {
+it("全文加入当前会话保留 CRLF 和 UTF-16 位置，不打开或发送", async () => {
   const { draft, search, openPath } = setup([b]);
   const field = search();
   await screen.findByRole("option");
