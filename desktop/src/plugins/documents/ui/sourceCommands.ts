@@ -13,11 +13,11 @@ import {
 import {
   gotoLine,
   selectNextOccurrence,
-  selectSelectionMatches,
+  SearchCursor,
 } from "@codemirror/search";
 import { EditorView, keymap, type Command } from "@codemirror/view";
-import { Prec, EditorState } from "@codemirror/state";
-import { indentUnit } from "@codemirror/language";
+import { Prec, EditorState, EditorSelection } from "@codemirror/state";
+import { indentService, indentUnit } from "@codemirror/language";
 import type { Shortcuts } from "../../workbench/service.ts";
 
 const commands: Readonly<Record<string, Command>> = {
@@ -30,7 +30,33 @@ const commands: Readonly<Record<string, Command>> = {
   copyLineUp,
   copyLineDown,
   selectNext: selectNextOccurrence,
-  selectAllMatches: selectSelectionMatches,
+  selectAllMatches(view) {
+    const state = view.state;
+    const selection = state.selection.main;
+    const word = selection.empty ? state.wordAt(selection.head) : selection;
+    if (!word) return false;
+    const cursor = new SearchCursor(
+      state.doc,
+      state.sliceDoc(word.from, word.to),
+    );
+    const ranges = [];
+    let main = 0;
+    for (let match = cursor.next(); !match.done; match = cursor.next()) {
+      const { from, to } = match.value;
+      if (selection.empty) {
+        const whole = state.wordAt(from);
+        if (whole?.from !== from || whole.to !== to) continue;
+      }
+      if (from === word.from) main = ranges.length;
+      ranges.push(EditorSelection.range(from, to));
+    }
+    if (!ranges.length) return false;
+    view.dispatch({
+      selection: EditorSelection.create(ranges, main),
+      userEvent: "select.search.matches",
+    });
+    return true;
+  },
   cursorAbove: addCursorAbove,
   cursorBelow: addCursorBelow,
 };
@@ -96,6 +122,7 @@ export function sourcePreferences(
   tabSize: number,
   fontSize: number,
   fontFamily: string,
+  unit = " ".repeat(tabSize),
 ) {
   const line = /\.(py|sh|rb|ya?ml|toml|pl|ps1)$/i.test(path)
     ? "#"
@@ -106,18 +133,33 @@ export function sourcePreferences(
       : undefined;
   return [
     EditorState.tabSize.of(tabSize),
-    indentUnit.of(" ".repeat(tabSize)),
+    indentUnit.of(unit),
+    indentService.of((context, pos) => {
+      if (
+        context.simulatedBreak !== pos ||
+        pos === 0 ||
+        pos === context.state.doc.length
+      )
+        return undefined;
+      const pair = context.state.sliceDoc(pos - 1, pos + 1);
+      if (pair !== "{}" && pair !== "[]" && pair !== "()") return undefined;
+      const line = context.state.doc.lineAt(pos);
+      return context.lineIndent(line.from, -1) + context.unit;
+    }),
     keymap.of([indentWithTab]),
-    EditorView.clickAddsSelectionRange.of((event) => event.altKey),
+    EditorView.clickAddsSelectionRange.of(
+      (event) => event.altKey && !event.shiftKey,
+    ),
     line
       ? EditorState.languageData.of(() => [{ commentTokens: { line } }])
       : [],
     EditorView.theme({
       // 只在源码与行号共用的滚动区应用编辑器字号。查找框和浮层保留工作台缩放。
       ".cm-scroller": {
-        "--aaw-source-font-size": Number.isFinite(fontSize) && fontSize > 0
-          ? `${fontSize}px`
-          : "initial",
+        "--aaw-source-font-size":
+          Number.isFinite(fontSize) && fontSize > 0
+            ? `${fontSize}px`
+            : "initial",
         fontSize: "var(--aaw-source-font-size, var(--text-ui-base))",
         fontFamily,
       },

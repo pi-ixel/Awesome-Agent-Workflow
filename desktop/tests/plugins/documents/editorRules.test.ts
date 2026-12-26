@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createDocumentFileHost } from "../../../src/plugins/host/filesystem/documentFiles.ts";
 import { createDocuments } from "../../../src/plugins/documents/files/documents.ts";
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); });
 it("routes only local rules, propagating every denial and refusing disposed requests", async () => {
   const invoke = vi
     .fn()

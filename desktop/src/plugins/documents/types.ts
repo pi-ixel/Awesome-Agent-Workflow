@@ -47,6 +47,7 @@ export interface MarkdownSnapshot {
 }
 
 export interface DocumentEditor {
+  indentOptions?(path: string): Promise<import("./editor/indentation.ts").IndentOptions>;
   readonly state: ReadonlySnapshot<MarkdownSnapshot>;
   snapshot(path: string): DocumentSnapshot | undefined;
   subscribeDraft(

@@ -6,9 +6,10 @@ import type {
   MarkdownSnapshot,
 } from "../types.ts";
 import type { DocumentFileHost } from "../../host/types.ts";
-import { insidePath, isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
+import { insidePath, isRemoteProjectPath, pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
+import { editorOptions } from "./indentation.ts";
 import { createRecovery, type RecoveryPort } from "./recovery.ts";
 import { normalizedText, restoreLineBreaks, mergeText } from "./textChanges.ts";
 export const markdownText = normalizedText;
@@ -70,7 +71,7 @@ export const markdownUnsaved = (doc: MarkdownDocument) =>
   markdownDirty(doc) || doc.saving;
 
 export function createMarkdownEditor(
-  files: Pick<DocumentFileHost, "saveMarkdown" | "saveText"> & {
+  files: Pick<DocumentFileHost, "saveMarkdown" | "saveText" | "editorConfig"> & {
     recovery?: RecoveryPort;
   },
 ): DocumentEditor & {
@@ -487,6 +488,13 @@ export function createMarkdownEditor(
   return {
     state: view.snapshot,
     ...edits,
+    async indentOptions(path) {
+      const root = roots.get(pathKey(path));
+      if (!root || !files.editorConfig || isRemoteProjectPath(root) || !insidePath(root, path)) return {};
+      const configs = await files.editorConfig(root, path);
+      if (disposed || roots.get(pathKey(path)) !== root) return {};
+      return editorOptions(path.slice(projectFolderPath(root).length).replaceAll("\\", "/").replace(/^\/+/, ""), configs);
+    },
     openFile,
     flushRecovery: recovery.flush,
     snapshot,

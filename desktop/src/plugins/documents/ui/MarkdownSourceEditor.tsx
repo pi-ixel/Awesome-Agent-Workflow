@@ -5,6 +5,7 @@ import {
   managedCommands,
   sourcePreferences,
 } from "./sourceCommands.ts";
+import { indentation, inferIndent } from "../editor/indentation.ts";
 import { basicSetup } from "codemirror";
 import { markdown } from "@codemirror/lang-markdown";
 import {
@@ -400,12 +401,23 @@ export function MarkdownSourceEditor({
     preferences,
   ]);
   useLayoutEffect(() => {
-    viewRef.current?.dispatch({
-      effects: preferences.reconfigure(
-        sourcePreferences(path, tabSize, fontSize, fontFamily),
-      ),
-    });
-  }, [preferences, path, tabSize, fontSize, fontFamily, shortcuts]);
+    const view = viewRef.current;
+    if (!view) return;
+    const inferred = inferIndent(view.state.doc);
+    let current = true;
+    function configure(options: Parameters<typeof indentation>[0]) {
+      if (!current || !view || view !== viewRef.current) return;
+      const indent = indentation(options, inferred, tabSize);
+      view.dispatch({
+        effects: preferences.reconfigure(
+          sourcePreferences(path, indent.tabSize, fontSize, fontFamily, indent.unit),
+        ),
+      });
+    }
+    configure({});
+    if (!readOnly) void editor.indentOptions?.(path).then(configure, () => {});
+    return () => { current = false; };
+  }, [preferences, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
   useLayoutEffect(() => {
     viewRef.current?.dispatch({
       effects: source.reconfigure(sourceExtensions ?? []),
