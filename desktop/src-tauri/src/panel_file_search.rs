@@ -41,6 +41,8 @@ struct IndexedEntry {
     // 全小写路径直接复用原文。
     folded: Option<Box<str>>,
     directory: bool,
+    #[cfg(aaw_navigation)]
+    link: bool,
 }
 
 #[derive(Default)]
@@ -200,17 +202,21 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
                 }
                 let entry = entry.and_then(|entry| {
                     let kind = entry.file_type()?;
-                    if is_link(&entry, kind)? {
-                        return Ok(None);
-                    }
-                    let directory = kind.is_dir();
+                    // 面板仍能搜索链接本身。正文与语义扫描不读取链接目标。
+                    let link = is_link(&entry, kind)?;
+                    #[cfg(windows)]
+                    let directory = {
+                        use std::os::windows::fs::FileTypeExt;
+                        kind.is_dir() || kind.is_symlink_dir()
+                    };
+                    #[cfg(not(windows))]
+                    let directory = kind.is_dir() || (link && entry.path().is_dir());
                     let name = entry.file_name();
                     let folded_name = name.to_string_lossy().to_lowercase();
-                    Ok(Some((name, folded_name, directory)))
+                    Ok((name, folded_name, directory, link))
                 });
                 match entry {
-                    Ok(Some(entry)) => entries.push(entry),
-                    Ok(None) => continue,
+                    Ok(entry) => entries.push(entry),
                     Err(_) => notices.unreadable = true,
                 }
             }
@@ -226,8 +232,8 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
                 notices.unreadable = true;
                 break;
             }
-            for (name, folded_name, directory) in entries {
-                if directory && !SKIP.contains(&folded_name.as_str()) {
+            for (name, folded_name, directory, link) in entries {
+                if directory && !link && !SKIP.contains(&folded_name.as_str()) {
                     queue.push_back(dir.join(&name));
                 }
                 let name = name.to_string_lossy();
@@ -240,6 +246,8 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
                     relative: [prefix.as_str(), &name].concat().into_boxed_str(),
                     folded,
                     directory,
+                    #[cfg(aaw_navigation)]
+                    link,
                 });
                 if pending.len() >= PAGE_SIZE {
                     publish(search, &mut pending);
@@ -269,7 +277,7 @@ impl Search {
         let index = self.index.lock().map_err(|_| "文件索引不可用")?;
         while let Some(e) = index.entries.get(*at) {
             *at += 1;
-            if !e.directory {
+            if !e.directory && !e.link {
                 return Ok((Some(e.relative.to_string()), false, false));
             }
         }
@@ -291,7 +299,11 @@ impl Search {
             index
                 .entries
                 .iter()
-                .filter(|e| !e.directory && crate::live_navigation::language(&e.relative).is_some())
+                .filter(|e| {
+                    !e.directory
+                        && !e.link
+                        && crate::live_navigation::language(&e.relative).is_some()
+                })
                 .map(|e| e.relative.to_string())
                 .collect(),
         ))
@@ -436,6 +448,8 @@ mod tests {
             relative: name.into(),
             folded: None,
             directory: false,
+            #[cfg(aaw_navigation)]
+            link: false,
         };
         publish(&search, &mut vec![sample("a.html"), sample("b.ts")]);
         let initial = page(&search.index.lock().unwrap(), root, "html", 0).unwrap();
@@ -470,6 +484,8 @@ mod tests {
                 relative: format!("{i}.ts").into_boxed_str(),
                 folded: None,
                 directory: false,
+                #[cfg(aaw_navigation)]
+                link: false,
             })
             .collect();
         publish(&search, &mut entries);
@@ -569,13 +585,34 @@ mod tests {
         assert!(read_directory(&queued).is_err());
         assert!(read_directory(&queued.join("nested")).is_err());
         link(&root, root.join("loop")).unwrap();
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as link_file;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file as link_file;
+        link_file(
+            outside.join("nested/private.java"),
+            root.join("shortcut.java"),
+        )
+        .unwrap();
         let search = Search::default();
         finish_scan(&search, &root);
         let index = search.index.lock().unwrap();
         let result = page(&index, &root, "java", 0).unwrap();
         assert!(result.done && result.notice.is_none());
-        assert_eq!(result.entries.len(), 1);
+        assert_eq!(result.entries.len(), 2);
         assert_eq!(result.entries[0].relative_path, "public.java");
+        assert_eq!(result.entries[1].relative_path, "shortcut.java");
+        drop(index);
+        #[cfg(aaw_navigation)]
+        {
+            assert_eq!(search.sources().unwrap().unwrap(), vec!["public.java"]);
+            let mut offset = 0;
+            assert_eq!(
+                search.next_file(&mut offset).unwrap().0.as_deref(),
+                Some("public.java")
+            );
+            assert_eq!(search.next_file(&mut offset).unwrap(), (None, true, false));
+        }
     }
 
     #[test]
