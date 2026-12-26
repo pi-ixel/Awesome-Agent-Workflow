@@ -36,7 +36,7 @@ export function useFileProblems(
       ? providerReason(active.reason) || "当前文件仅完成部分检查"
       : undefined;
   const close = () => setPanel(undefined);
-  const project = useProjectCheck(provider, editor, path, onOpen, close);
+  const project = useProjectCheck(provider, editor, path, onOpen, close, shortcuts);
   const source = (index: number, fix = false) => {
     if (active?.open(index, fix)) close();
   };

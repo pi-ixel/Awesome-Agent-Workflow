@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { matchesShortcut, type Shortcuts } from "../../workbench/service.ts";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { LocationButton } from "../codeNavigation/NavigationPopup.tsx";
 import type { DocumentEditor } from "../types.ts";
@@ -17,6 +18,7 @@ type Page = {
   message: string;
   current: () => boolean;
   next?: () => void;
+  confirm(file: string): Promise<boolean>;
 };
 
 export function useProjectCheck(
@@ -25,8 +27,10 @@ export function useProjectCheck(
   path: string | undefined,
   onOpen: ((file: string, line?: number) => void) | undefined,
   close: () => void,
+  shortcuts?: Shortcuts,
 ) {
   const running = useRef<Job | undefined>(undefined);
+  const visit = useRef(0);
   const [page, setPage] = useState<Page>();
   const [busy, setBusy] = useState<Job>();
   const [error, setError] = useState<string>();
@@ -61,8 +65,25 @@ export function useProjectCheck(
   )
     return null;
   const active =
-    page?.job.owner === provider && page.job.path === path && page.current() ? page : undefined;
-  const checking = busy?.owner === provider && busy.path === path && !busy.abort.signal.aborted;
+    page?.job.owner === provider && page.job.path === path && page.current()
+      ? page
+      : undefined;
+  const checking =
+    busy?.owner === provider &&
+    busy.path === path &&
+    !busy.abort.signal.aborted;
+  async function navigate(row: Row) {
+    if (!active?.current() || !onOpen) return;
+    const attempt = ++visit.current;
+    const allowed = await active.confirm(row.path);
+    if (attempt !== visit.current || !active.current()) return;
+    if (!allowed) {
+      setError("目标已变化，请重新检查");
+      return;
+    }
+    close();
+    onOpen(row.path, row.line);
+  }
   function start() {
     if (!editor || !path || !provider?.current()) return;
     const doc = editor.snapshot(path);
@@ -147,6 +168,8 @@ export function useProjectCheck(
           rows,
           message,
           current: valid,
+          confirm: (file) =>
+            answer.confirmTarget?.(file) ?? Promise.resolve(false),
           next: next ? () => void advance(next) : undefined,
         });
       } catch {
@@ -195,11 +218,19 @@ export function useProjectCheck(
           <div key={i} className="route-hit">
             <LocationButton
               data-hint={row.path + " · " + row.message}
-              onClick={() => {
-                if (active.current()) {
-                  close();
-                  onOpen(row.path, row.line);
-                }
+              onClick={() => void navigate(row)}
+              onKeyDown={(event) => {
+                if (
+                  !matchesShortcut(
+                    shortcuts,
+                    "problems.source",
+                    event.nativeEvent,
+                  )
+                )
+                  return;
+                event.preventDefault();
+                event.stopPropagation();
+                void navigate(row);
               }}
             >
               <span className="route-file">
