@@ -28,10 +28,11 @@ import {
 } from "./markdownFind.ts";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 import { useStore } from "zustand";
 import type { DocumentEditor } from "../types.ts";
 export interface MarkdownEditorApi {
+  readonly readOnly?: boolean;
   reveal: (line: number) => void;
   find: MarkdownFind;
   selection: () => {
@@ -224,9 +225,13 @@ export function MarkdownSourceEditor({
   const root = useRef<HTMLDivElement>(null),
     viewRef = useRef<EditorView | null>(null);
 
-  const { preferences: { fontSize, fontFamily, tabSize }, shortcuts } = useDocumentControls();
+  const {
+    preferences: { fontSize, fontFamily, tabSize },
+    shortcuts,
+  } = useDocumentControls();
   const preferences = useMemo(() => new Compartment(), []);
   const isSource = !!sourceExtensions;
+  const readOnly = isSource && isRemoteProjectPath(path);
   const source = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
   const value = useStore(
@@ -239,6 +244,21 @@ export function MarkdownSourceEditor({
       state: EditorState.create({
         doc: editor.state.getState().documents[pathKey(path)]?.text ?? "",
         extensions: [
+          readOnly
+            ? [
+                EditorState.readOnly.of(true),
+                EditorView.editable.of(false),
+                EditorView.contentAttributes.of({
+                  "aria-readonly": "true",
+                  tabindex: "0",
+                }),
+                EditorState.changeFilter.of(
+                  (tr) =>
+                    !tr.docChanged ||
+                    tr.annotation(Transaction.remote) === true,
+                ),
+              ]
+            : [],
           preferences.of([]),
           source.of([]),
           shortcuts ? managedCommands : [],
@@ -269,7 +289,7 @@ export function MarkdownSourceEditor({
             "aria-label": isSource ? "文件源码" : "Markdown 源码编辑器",
             "aria-multiline": "true",
           }),
-          shortcuts
+          shortcuts || readOnly
             ? []
             : keymap.of([
                 {
@@ -282,7 +302,7 @@ export function MarkdownSourceEditor({
                 },
               ]),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged)
+            if (!readOnly && update.docChanged)
               editor.edit(path, update.state.doc.toString());
           }),
         ],
@@ -292,6 +312,7 @@ export function MarkdownSourceEditor({
     if (isSource) view.scrollDOM.dataset.codeScroll = "";
     const unbind = editor.bindTransactions(path, (changes, origin) => {
       if (
+        readOnly ||
         view.composing ||
         view.state.doc.toString() !== editor.snapshot(path)?.text
       )
@@ -308,6 +329,7 @@ export function MarkdownSourceEditor({
       ?.setAttribute("data-annotation-gutter", "");
     const disconnectHints = connectEditorHints(view.dom);
     onReady({
+      readOnly,
       find: view.plugin(markdownFindView)!,
       selection: () => {
         const selected = view.state.selection.main;
@@ -371,6 +393,7 @@ export function MarkdownSourceEditor({
     onReady,
     wrapping,
     isSource,
+    readOnly,
     source,
     onView,
     shortcuts,
@@ -393,7 +416,10 @@ export function MarkdownSourceEditor({
     if (view && view.state.doc.toString() !== value)
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
-        annotations: Transaction.addToHistory.of(false),
+        annotations: [
+          Transaction.addToHistory.of(false),
+          Transaction.remote.of(true),
+        ],
       });
   }, [value]);
   // A new document/view needs the current preference even when wrap itself

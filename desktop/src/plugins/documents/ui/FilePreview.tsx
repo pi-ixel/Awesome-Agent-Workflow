@@ -492,7 +492,8 @@ export function FilePreview({
   const dirty = document ? markdownDirty(document) : false;
   useLayoutEffect(()=>{if(dirty||currentResult.windowInfo?.dirty)pinTab?.();},[dirty,currentResult.windowInfo?.dirty,pinTab]);
   const editor = documents.editor;
-  const hasDocument = !!document;
+  const remoteSource = isRemoteProjectPath(path) && !/\.(md|markdown)$/i.test(path);
+  const hasDocument = !!document && !remoteSource;
   const fileType=pathName(path).split(".").at(-1)?.toLowerCase()??"text";
 
   const preferenceRoot=isRemoteProjectPath(path) ? path : ownerProject;
@@ -540,7 +541,7 @@ export function FilePreview({
           if (!current || request !== generation) return;
           if (chunk) {
             const info = inspect(path, chunk);
-            if (!info || editableSource(path,info)) {
+            if (!info || (!remoteSource && editableSource(path,info))) {
               try {
                 if(info){
                   const read=documents.textWindow;
@@ -627,7 +628,7 @@ export function FilePreview({
       window.removeEventListener("focus", reload);
       unsubscribe();
     };
-  }, [documents, path, project, ownerProject, revision]);
+  }, [documents, path, project, ownerProject, revision, remoteSource]);
 
   const safeError = currentResult.error
     ? getSafeErrorMessage(currentResult.error, path)
@@ -846,7 +847,9 @@ export function FilePreview({
             未保存
           </span>
         ) : null}
-        {document ? (
+        {remoteSource && document ? (
+          <span className="text-ui-xs text-ink-subtle" data-hint="SSH 普通源码仅支持浏览">只读</span>
+        ) : document ? (
           <IconButton
             type="button"
             aria-label={markdown ? "保存 Markdown" : "保存文件"}
@@ -915,7 +918,7 @@ export function FilePreview({
           return;
         }
         if (
-          !shortcuts && document &&
+          !shortcuts && hasDocument &&
           (event.ctrlKey || event.metaKey) &&
           event.key.toLowerCase() === "s"
         ) {

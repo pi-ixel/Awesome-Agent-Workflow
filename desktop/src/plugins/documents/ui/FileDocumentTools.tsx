@@ -187,14 +187,14 @@ export function FileDocumentTools({
   useEffect(()=>{
     if(!shortcuts)return;
     const bindFind=(replace:boolean)=>shortcuts.bind(replace?"editor.replace":"editor.find",event=>{
-      if(documents.fileFind.owner(event)!==scope || (replace&&!editorFind)) return false;
+      if(documents.fileFind.owner(event)!==scope || (replace&&(!editorFind||editor?.readOnly))) return false;
       setReplaceOpen(replace);
       openFind();
       return true;
     });
     const find=bindFind(false),replace=bindFind(true);
     return ()=>{find();replace();};
-  },[shortcuts,documents,scope,openFind,editorFind]);
+  },[shortcuts,documents,scope,openFind,editorFind,editor?.readOnly]);
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
       if (documents.fileFind.owner(event) !== scope) return;
@@ -520,14 +520,14 @@ export function FileDocumentTools({
               enterNavigates
               actions={editorFind && editorMatches && (
                 <div className="flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5">
-                  <ActionButton
+                  {!editor?.readOnly && <ActionButton
                     tone="ghost"
                     aria-expanded={replaceOpen}
                     className="shrink-0 px-1.5 text-ui-caption"
                     onClick={() => setReplaceOpen((expanded) => !expanded)}
                   >
                     替换
-                  </ActionButton>
+                  </ActionButton>}
                   <IconButton iconSize="compact"
                     type="button"
                     aria-label="更多查找选项"
@@ -557,7 +557,7 @@ export function FileDocumentTools({
                 </div>
               )}
             >
-              {editorFind && editorMatches && replaceOpen && (
+              {!editor?.readOnly && editorFind && editorMatches && replaceOpen && (
                 <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2">
                   <input
                     aria-label="替换为"
