@@ -105,6 +105,7 @@ export class DesktopWorkbench implements WorkbenchService {
     readonly appearance: WorkbenchAppearance,
     private readonly storage: HostStorage,
     private readonly options: {
+      readonly editorTools?: WorkbenchService["editorTools"];
       readonly editorPreferences?: WorkbenchService["editorPreferences"];
       readonly shortcuts?: WorkbenchService["shortcuts"];
       readonly exitGate: HostExitGate;
@@ -135,6 +136,7 @@ export class DesktopWorkbench implements WorkbenchService {
     this.service = {
       Window: this.Window,
       shortcuts: options.shortcuts,
+      editorTools: options.editorTools,
       editorPreferences: options.editorPreferences,
       appearance: this.appearance,
       windowClose: this.windowClose,

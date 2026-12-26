@@ -1,3 +1,4 @@
+import { EnvironmentSettings } from "./EnvironmentSettings.tsx";
 import { useWorkbenchShortcuts } from "./bindings/react.ts";
 import { downloadText } from "../../../shared/ui/markdown/downloadText.ts";
 import {
@@ -230,6 +231,7 @@ export function CodeIntelligenceSettings() {
           </span>
         </Row>
       </Card>
+      {local && <EnvironmentSettings />}
       <Card label="全局搜索">
         {option(
           "shift",

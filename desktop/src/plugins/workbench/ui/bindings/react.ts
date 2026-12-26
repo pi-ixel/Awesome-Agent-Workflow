@@ -30,6 +30,10 @@ export function useWorkbenchShortcuts() {
   return shortcuts;
 }
 
+export function useEditorTools() {
+  return useContext(WorkbenchContext)?.editorTools;
+}
+
 export function useOpenExternal() {
   return useContext(WorkbenchContext)?.openExternal;
 }

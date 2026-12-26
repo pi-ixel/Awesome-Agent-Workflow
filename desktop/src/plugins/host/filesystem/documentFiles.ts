@@ -1,3 +1,4 @@
+import { nativeEditorTools } from "./nativeEditorTools.ts";
 import { navigationScope } from "./codeNavigation.ts";
 import { createEditorRecovery } from "./editorRecovery.ts";
 import { dialogHost } from "../window/dialogs.ts";
@@ -69,10 +70,12 @@ export function createDocumentFileHost(
           }
         })
     : undefined;
+  const scope = isTauriEnv() ? navigationScope(invoke) : undefined;
   return {
     textWindow,
     recovery: isTauriEnv() ? createEditorRecovery(invoke) : undefined,
-    navigationScope: isTauriEnv() ? navigationScope(invoke) : undefined,
+    navigationScope: scope,
+    editorTools: scope && nativeEditorTools(scope, invoke, isExiting),
     saveWindowCopy:
       textWindow &&
       (async (path) => {

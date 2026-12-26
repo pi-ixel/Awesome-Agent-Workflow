@@ -1,3 +1,4 @@
+import type { ProjectTools } from "./nativeEditorTools.ts";
 import type { NavigationGrant, navigationScope } from "./codeNavigation.ts";
 import type { EditorRecovery } from "./editorRecovery.ts";
 export interface FileEntry {
@@ -99,6 +100,7 @@ export type WindowAction =
 
 export interface DocumentFileHost {
   readonly recovery?: EditorRecovery;
+  readonly editorTools?: ProjectTools;
   readonly codeNavigation?: NavigationGrant;
   readonly navigationScope?: ReturnType<typeof navigationScope>;
   textWindow?(path: string, action: WindowAction): Promise<TextChunk | null>;
