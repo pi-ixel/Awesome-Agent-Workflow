@@ -129,6 +129,10 @@ it("denies remote, sensitive, escaping and ignored paths, including on retry aft
     for (const name of [
       ".env.local",
       "id_rsa",
+      "id_ed25519_sk",
+      "src/id_ecdsa_sk.bak",
+      ".git-credentials.bak",
+      "src/.npmrc.bak",
       "src/.ssh/config",
       "token.json",
       "credentials.yml",
@@ -155,6 +159,16 @@ it("denies remote, sensitive, escaping and ignored paths, including on retry aft
     expect(await verify()).toBe(false);
     rules.mockResolvedValueOnce([{ ...ai, content: "\uFEFFA.java" }]);
     expect(await verify()).toBe(false);
+    for (const file of [".gitignore", ".aiignore"]) {
+      rules.mockResolvedValueOnce([
+        { ...git, file, content: "*.java\n!a.java" },
+      ]);
+      expect(await verify()).toBe(false);
+      rules.mockResolvedValueOnce([
+        { ...git, file, content: "*.JAVA\n!b.java" },
+      ]);
+      expect(await verify()).toBe(false);
+    }
     rules.mockRejectedValueOnce(new Error("已撤权"));
     expect(await verify()).toBe(false);
   } finally {
@@ -183,6 +197,56 @@ it("drops late authorizations after a tab change", async () => {
     env.setTab("file-2");
     await act(async () => resolve([]));
     expect(env.source.read(project, "a")).toBeUndefined();
+  } finally {
+    unmount();
+    env.dispose();
+  }
+});
+
+it("普通路径选中密钥正文也不自动附带，冻结引用派发时复查标记", async () => {
+  const env = setup();
+  const { unmount } = render(
+    <FilePreview
+      documents={env.documents}
+      contextTab="file-1"
+      path={path}
+      project={project}
+      onOpen={() => {}}
+    />,
+  );
+  try {
+    const view = EditorView.findFromDOM(
+      await screen.findByRole("textbox", { name: "文件源码" }),
+    )!;
+    const read = () => env.source.read(project, "agent");
+    await waitFor(() => expect(read()?.path).toBe(frozen.path));
+    const header = "-----BEGIN OPENSSH PRIVATE KEY-----\n";
+    act(() =>
+      view.dispatch({
+        changes: { from: 0, insert: header },
+        selection: { anchor: header.length, head: header.length + 2 },
+      }),
+    );
+    expect(read()).toBeUndefined();
+    act(() => view.dispatch({ changes: { from: 0, to: header.length } }));
+    expect(read()?.selection?.text).toBe("前文");
+    for (const marker of [
+      "-----BEGIN PRIVATE KEY-----",
+      "-----END RSA PRIVATE KEY-----",
+      "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+      "PuTTY-User-Key-File-3:",
+    ]) {
+      expect(
+        await env.source.verify!(project, "agent", {
+          ...frozen,
+          selection: {
+            from: frozen.cursor,
+            to: { line: 0, column: marker.length },
+            text: marker,
+          },
+        }),
+      ).toBe(false);
+    }
   } finally {
     unmount();
     env.dispose();

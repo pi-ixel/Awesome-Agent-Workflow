@@ -62,7 +62,7 @@ function safe(name: string) {
         (part) =>
           !!part &&
           !/[. ]$/.test(part) &&
-          !/^(?:\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.azure|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.aiignore|\.gitignore|\.envrc|\.env(?:[.-].*)?|\.vault|\.htpasswd|\.pgpass|\.yarnrc(?:\.yml)?|authorized_keys|known_hosts|\.authinfo|\.terraform|terraform\.tfstate(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?)$/i.test(
+          !/^(?:\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.azure|(?:\.netrc|\.npmrc|\.pypirc|\.git-credentials)(?:[.~-].*)?|\.aiignore|\.gitignore|\.envrc|\.env(?:[.-].*)?|\.vault|\.htpasswd|\.pgpass|\.yarnrc(?:\.yml)?|authorized_keys|known_hosts|\.authinfo|\.terraform|terraform\.tfstate(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?:[.~-].*)?)$/i.test(
             part,
           ) &&
           !/(?:^|[_.-])(?:secrets?|credentials?|passwords?|passwd|private[_-]?keys?|api[_-]?keys?|access[_-]?keys?|access[_-]?tokens?|tokens?|oauth|client[_-]?secrets?|keystore|service[_-]?account)(?:$|[_.-])/i.test(
@@ -75,31 +75,45 @@ function safe(name: string) {
   );
 }
 
+// 只限自动关联。检查整份当前缓冲区，避免单选密钥正文时漏掉首尾标记。
+function privateKey(text: string) {
+  return /-----(?:BEGIN|END) (?:[A-Z0-9-]+ )*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-\d+:/i.test(
+    text,
+  );
+}
+
 async function authorized(rules: Rules, project: string, name: string) {
   if (!safe(name) || isRemoteProjectPath(project)) return false;
   const path =
     normalizePath(projectFolderPath(project)).replace(/\/$/, "") + "/" + name;
   if (relative(project, path) !== name) return false;
-  // 两类规则各自处理反选。子目录不能重新包含已被父级排除的整个目录。
-  const ignored = new Set<string>();
-  for (const { file, directory, content } of await rules(project, path)) {
-    if (
-      (file !== ".gitignore" && file !== ".aiignore") ||
-      typeof content !== "string" ||
-      typeof directory !== "string" ||
-      (directory && (!safe(directory) || !name.startsWith(directory + "/")))
-    )
-      return false;
-    const target = directory ? name.slice(directory.length + 1) : name;
-    const matcher = ignore().add(content.replace(/^\uFEFF/, ""));
-    const parts = target.split("/");
-    for (let i = 1; i < parts.length; i++)
-      if (matcher.ignores(parts.slice(0, i).join("/") + "/")) return false;
-    const result = matcher.test(target);
-    if (result.ignored) ignored.add(file);
-    if (result.unignored) ignored.delete(file);
+  const entries = await rules(project, path);
+  // 不能从路径推断卷的大小写规则。两种匹配都允许时才自动关联。
+  for (const ignoreCase of [false, true]) {
+    // 两类规则各自处理反选。子目录不能重新包含已被父级排除的整个目录。
+    const ignored = new Set<string>();
+    for (const { file, directory, content } of entries) {
+      if (
+        (file !== ".gitignore" && file !== ".aiignore") ||
+        typeof content !== "string" ||
+        typeof directory !== "string" ||
+        (directory && (!safe(directory) || !name.startsWith(directory + "/")))
+      )
+        return false;
+      const target = directory ? name.slice(directory.length + 1) : name;
+      const matcher = ignore({ ignoreCase }).add(
+        content.replace(/^\uFEFF/, ""),
+      );
+      const parts = target.split("/");
+      for (let i = 1; i < parts.length; i++)
+        if (matcher.ignores(parts.slice(0, i).join("/") + "/")) return false;
+      const result = matcher.test(target);
+      if (result.ignored) ignored.add(file);
+      if (result.unignored) ignored.delete(file);
+    }
+    if (ignored.size) return false;
   }
-  return ignored.size === 0;
+  return true;
 }
 
 export function createChatContext(editor: DocumentEditor, rules: Rules) {
@@ -110,6 +124,8 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
   let controls: Controls | undefined, detach: (() => void) | undefined;
   let active: Mount | undefined;
   let mountedId: string | undefined;
+  let checkedVersion: number | undefined;
+  let sensitive = false;
   let allowed = false,
     visible = false,
     disposed = false,
@@ -142,13 +158,20 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
         doc.text.length === text.length &&
         selection.ranges.length === 1
       ) {
+        if (checkedVersion !== doc.bufferVersion) {
+          checkedVersion = doc.bufferVersion;
+          sensitive = privateKey(doc.text);
+        }
         const { head, from, to } = selection.main;
         const point = (pos: number) => {
           const line = text.lineAt(pos);
           return { line: line.number - 1, column: pos - line.from };
         };
         const selected = doc.text.slice(from, to);
-        if (!selected || selected === text.sliceString(from, to)) {
+        if (
+          !sensitive &&
+          (!selected || selected === text.sliceString(from, to))
+        ) {
           focus = {
             path,
             docId: doc.docId,
@@ -216,7 +239,8 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     },
     // 排队、重发时标签可能已关闭。仅以发送目标和冻结的相对路径重新访问授权端口。
     async verify(project, agentKey, frozen) {
-      if (!agentKey || !enabled()) return false;
+      if (!agentKey || !enabled() || privateKey(frozen.selection?.text ?? ""))
+        return false;
       try {
         return (await authorized(rules, project, frozen.path)) && enabled();
       } catch {
@@ -241,6 +265,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     },
     attach(m) {
       active = m;
+      checkedVersion = undefined;
       mountedId = editor.snapshot(m.path)?.docId;
       const change = () => {
         if (active === m) update();
