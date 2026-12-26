@@ -51,7 +51,7 @@ function Environment({
   const [snapshot, setSnapshot] = useState<Environment | "failed">();
   const [expanded, expand] = useState(false);
   const [busy, setBusy] = useState<{
-    tool: Tool;
+    tool: Tool | "dependency";
     controller: AbortController;
   }>();
   const [notes, setNotes] = useState<Partial<Record<Tool, string>>>({});
@@ -136,6 +136,7 @@ function Environment({
           >
             <ActionButton
               tone="secondary"
+              disabled={!!busy}
               onClick={() => expand(!expanded)}
               aria-expanded={expanded}
             >
@@ -170,7 +171,17 @@ function Environment({
             })}
         </>
       )}
-      {expanded && data && <DependencyCheck tools={tools} token={token} />}
+      {expanded && data && (
+        <DependencyCheck
+          tools={tools}
+          token={token}
+          busy={!!busy}
+          pending={busy?.tool === "dependency"}
+          setPending={(controller) =>
+            setBusy(controller ? { tool: "dependency", controller } : undefined)
+          }
+        />
+      )}
     </SettingCard>
   );
 }

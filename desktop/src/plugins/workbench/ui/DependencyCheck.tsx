@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import type { WorkbenchService } from "../service.ts";
 import {
   SettingRow,
@@ -18,19 +18,23 @@ const examples = {
 export function DependencyCheck({
   tools,
   token,
+  busy,
+  pending,
+  setPending,
 }: {
   tools: Tools;
   token: string;
+  busy: boolean;
+  pending: boolean;
+  setPending: (controller?: AbortController) => void;
 }) {
   const [tool, setTool] = useState<Ecosystem>("maven");
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
-  const [pending, setPending] = useState<AbortController>();
-  useEffect(() => () => pending?.abort(), [pending]);
   const [directory, example] = examples[tool];
   const allowed = tools.validCoordinate(tool, name);
   async function check() {
-    if (!allowed || pending || token !== tools.getSnapshot()) return;
+    if (!allowed || busy || token !== tools.getSnapshot()) return;
     const controller = new AbortController();
     setPending(controller);
     setMessage("");
@@ -68,7 +72,7 @@ export function DependencyCheck({
               autoComplete="off"
               aria-label="依赖坐标或包名"
               placeholder={example}
-              disabled={!!pending}
+              disabled={busy}
               onChange={(e) => {
                 setName(e.target.value);
                 setMessage("");
@@ -76,7 +80,7 @@ export function DependencyCheck({
             />
             <ActionButton
               tone="secondary"
-              disabled={!allowed || !!pending}
+              disabled={!allowed || busy}
               onClick={() => void check()}
             >
               选择目录核对
@@ -102,7 +106,7 @@ export function DependencyCheck({
           { value: "cargo", label: "Cargo" },
         ]}
         onChange={(next: Ecosystem) => {
-          if (!pending && next !== tool) {
+          if (!busy && next !== tool) {
             setTool(next);
             setName("");
             setMessage("");

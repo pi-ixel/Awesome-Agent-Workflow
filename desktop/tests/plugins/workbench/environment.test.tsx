@@ -101,3 +101,30 @@ it("仅在输入坐标并选择目录时核对依赖，修改名称即清空旧�
   fireEvent.change(input, { target: { value: "org.demo:other:2" } });
   expect(screen.queryByText("已找到 jar、pom")).toBeNull();
 });
+
+it("工具和依赖目录选择共用忙碌状态，切换项目时中止旧选择", async () => {
+  const { tools, switchTo } = fixture();
+  fireEvent.click(await screen.findByText("核对目录"));
+  fireEvent.change(screen.getByLabelText("依赖坐标或包名"), {
+    target: { value: "org.demo:lib:1" },
+  });
+  const dependency = screen.getByRole("button", { name: "选择目录核对" });
+  const jdk = screen.getByRole("button", { name: "核对 JDK 目录" });
+  tools.chooseInstallation.mockResolvedValue(null);
+  fireEvent.click(jdk);
+  expect(dependency).toBeDisabled();
+  fireEvent.click(dependency);
+  expect(tools.request).not.toHaveBeenCalled();
+  await waitFor(() => expect(dependency).toBeEnabled());
+  tools.request.mockImplementation(() => new Promise(() => {}));
+  fireEvent.click(dependency);
+  expect(jdk).toBeDisabled();
+  expect(screen.getByRole("button", { name: "重新识别" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "收起" })).toBeDisabled();
+  fireEvent.click(jdk);
+  expect(tools.chooseInstallation).toHaveBeenCalledTimes(1);
+  const signal = tools.request.mock.calls[0]![1];
+  switchTo("B");
+  expect(signal.aborted).toBe(true);
+  await screen.findByText("核对目录");
+});
