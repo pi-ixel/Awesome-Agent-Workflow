@@ -873,6 +873,17 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await glass.press("Space");
       await glass.evaluate(element => element.blur());
       await expectSameInk("玻璃效果", glass);
+      // 编辑器在长设置页末尾。125% 下 #root 滚动后的半个物理像素会改变边缘灰度。
+      // 保持原宽度和缩放，仅把视口临时放高到无需滚动的位置。
+      const viewport = page.viewportSize()!;
+      const contentHeight = await page.locator("#root > main").evaluate(async main => {
+        await document.fonts.ready;
+        return Math.ceil(main.getBoundingClientRect().height);
+      });
+      await page.setViewportSize({ ...viewport, height: Math.max(viewport.height, contentHeight) });
+      await page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ));
       for (const name of switchCoverage["plugins/workbench/ui/EditorSettings.tsx"].flat()) {
         const control = page.getByRole("switch", { name, exact: true });
         if (name === "当前 SSH 项目自动保存") {
@@ -882,6 +893,7 @@ for (const deviceScaleFactor of [1, 1.25]) {
         }
         await expectSameInk(name, control);
       }
+      await page.setViewportSize(viewport);
       const nav = page.getByRole("switch", { name: "本地代码导航与全文搜索", exact: true });
       await expect(nav).toBeDisabled();
       await expect(nav).not.toBeChecked();
