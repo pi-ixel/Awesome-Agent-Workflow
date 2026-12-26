@@ -70,6 +70,9 @@ export function useRouteMarkers(
   const settingsRevision=useSyncExternalStore(codeOptions.subscribe,codeOptions.read).revision;
   const [revision, refresh] = useState(0);
   const seq = useRef(0);
+  // Only this editor's initial discovery gets priority over its background
+  // relationship scan. Never block a user-initiated navigation.
+  const discovery = useRef<Promise<void> | undefined>(undefined);
 
   const close = () => {
     seq.current++;
@@ -109,17 +112,30 @@ export function useRouteMarkers(
     let loading = false;
     let done = false;
     let retries = 0;
+    let finish: (() => void) | undefined;
+    function release() {
+      finish?.();
+      finish = undefined;
+      discovery.current = undefined;
+    }
     const schedule = (delay = 32) => {
       window.clearTimeout(timer);
       if (watching && !done && !loading && visible())
         timer = window.setTimeout(() => void load(), delay);
     };
     async function load() {
-      if (!visible() || loading || done) return;
+      if (!visible()) {
+        release();
+        return;
+      }
+      if (loading || done) return;
       if (grant!.canDiscoverRoutes?.() === false) {
+        release();
         schedule(65);
         return;
       }
+      if (!finish)
+        discovery.current = new Promise<void>((resolve) => { finish = resolve; });
       loading = true;
       try {
         await discover();
@@ -130,12 +146,15 @@ export function useRouteMarkers(
         done = ++retries > 1;
       } finally {
         loading = false;
-        if (!done) schedule(500);
+        if (live) {
+          if (!done && visible()) schedule(90);
+          else release();
+        }
       }
     }
     async function discover() {
       const lines = new Map<number, Row[]>();
-      let page = await grant!.routeSearch("/");
+      let page = await grant!.routeSearch("/", path);
       const epoch = page.epoch;
       if (epoch === undefined) return;
       for (let pageNo = 0; pageNo < 4 && valid(); pageNo++) {
@@ -183,6 +202,7 @@ export function useRouteMarkers(
 
     return () => {
       live = false;
+      release();
       visibility.disconnect();
       window.clearTimeout(timer);
       void ready.then(
@@ -265,6 +285,7 @@ export function useRouteMarkers(
     close();
   }
   return {
+    discovery,
     hasMarkers: !!markers,
     active: !!menu,
     context(e: React.MouseEvent) {

@@ -211,11 +211,11 @@ export function navigationForGrant(
       }),
     symbolsPage: turnPage("symbolsPage"),
     routePage: turnPage("routePage"),
-    routeSearch: async (query: string) => {
+    routeSearch: async (query: string, markerPath?: string) => {
       const version = generation;
       if (!current()) throw Error("搜索已失效");
       const page = await call<CandidatePage>("code_navigation", {
-        input: { op: "routeSearch", root, session, query },
+        input: { op: "routeSearch", root, session, query, markerPath },
       });
       if (!current() || version !== generation) throw Error("搜索已失效");
       return page;

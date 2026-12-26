@@ -83,6 +83,7 @@ export function useOutline(
   source: string | undefined,
   el: HTMLElement | null,
   follow: Follow,
+  discovery: { readonly current?: Promise<void> },
 ) {
   const [state, set] = useState<State>();
   const [point, focus] = useState<Point>({ line: 0, character: 0 });
@@ -143,6 +144,10 @@ export function useOutline(
       view = current;
       const ok = () => active() && view === current;
       try {
+        if (discovery.current) {
+          await discovery.current;
+          if (!ok()) return;
+        }
         if (!doc) {
           const page = await grant.inspectCode(current, path, source);
           if (
@@ -166,6 +171,15 @@ export function useOutline(
           set(doc);
         }
         if (!windowRange || !ok()) return;
+        // Web relations connect types and members. A complete list of
+        // top-level functions has no eligible source for these arrows.
+        if (
+          /\.[jt]sx?$/i.test(path) &&
+          doc.page.complete &&
+          doc.page.items.length > 0 &&
+          doc.page.items.every((item) => item.kind === "function" && !item.parentId)
+        )
+          return;
         last = key;
         const edges = await grant.inspectCode(
           current,
@@ -237,7 +251,7 @@ export function useOutline(
         () => {},
       );
     };
-  }, [documents, grant, path, source, el, revision,settingsRevision]);
+  }, [documents, grant, path, source, el, revision,settingsRevision,discovery]);
   const current =
     state &&
     state.grant === grant &&

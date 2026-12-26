@@ -254,6 +254,19 @@ impl Scope {
         // may leave a prefix already charged to disk, never an unaccounted hole.
         let mut left = Vec::new();
         let mut selected = 0;
+        let mut staged = Files::new();
+        let mut staged_bytes = 0;
+        let publish = |files: &mut Files, disk: &mut Files, bytes: &mut u64| -> Result<()> {
+            self.check(seq, epoch)?;
+            if let Some((domain, _)) = &cache.domain {
+                if let Some(key) = files.keys().next() {
+                    domain.save(language(key).ok_or(STALE)?, files).map_err(|e| format!("{e:?}"))?;
+                }
+            }
+            *bytes += files.values().map(|s| s.len() as u64).sum::<u64>();
+            disk.extend(std::mem::take(files));
+            Ok(())
+        };
         let shortlist = match plan {
             ReadPlan::Focus(q) if cache.partial && root == self.root => {
                 self.hints.lock().map_err(|_| STALE)?.shortlist(q)
@@ -301,7 +314,7 @@ impl Scope {
                 continue;
             }
             selected += 1;
-            if cache.disk.len() + used.1 >= 4000 {
+            if cache.disk.len() + staged.len() + used.1 >= 4000 {
                 cache.partial = true;
                 continue;
             }
@@ -324,7 +337,7 @@ impl Scope {
                 cache.oversized_java = true;
                 continue;
             }
-            if len > 2_000_000 || used.0 + cache.bytes + len > MAX_BYTES as u64 {
+            if len > 2_000_000 || used.0 + cache.bytes + staged_bytes + len > MAX_BYTES as u64 {
                 cache.partial = true;
                 continue;
             }
@@ -338,18 +351,19 @@ impl Scope {
                 return Err(STALE.into());
             }
             let text: Arc<str> = text.into();
-            if let Some((domain, _)) = &cache.domain {
-                domain
-                    .save(
-                        language(name).ok_or(STALE)?,
-                        &[(name.clone(), text.clone())].into(),
-                    )
-                    .map_err(|e| format!("{e:?}"))?;
-            }
             cache.last_symbols = None;
-            cache.bytes += len;
-            cache.disk.insert(name.clone(), text);
+            if staged.keys().next().is_some_and(|k| language(k) != language(name)) {
+                publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
+                staged_bytes = 0;
+            }
+            staged_bytes += len;
+            staged.insert(name.clone(), text);
+            if staged.len() == 32 {
+                publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
+                staged_bytes = 0;
+            }
         }
+        publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
         self.check(seq, epoch)?;
         cache.pending = left;
         Ok(())
@@ -503,7 +517,20 @@ impl Scope {
         }
         let needle = query.to_lowercase();
         let doc_name;
-        let plan = if op == Operation::DocumentSymbol {
+        // A gutter marker is a hint for this saved file only. Revalidate
+        // across all authorized roots on activation, never on initial paint.
+        let marker = if catalog && input["markerPath"].is_string() {
+            let (root, relative) = self.locate(Path::new(string(&input, "markerPath")?))?;
+            if root != &self.root || !matches!(language(&relative), Some(Language::Web | Language::Java)) {
+                return Err(STALE.into());
+            }
+            Some(relative)
+        } else {
+            None
+        };
+        let plan = if let Some(path) = &marker {
+            ReadPlan::Document(path)
+        } else if op == Operation::DocumentSymbol {
             let (root, relative) = self.locate(Path::new(string(&input, "path")?))?;
             if root != &self.root || language(&relative).is_none() {
                 return Err(STALE.into());
@@ -587,7 +614,7 @@ impl Scope {
         }
         let more = symbols && !cache.pending.is_empty();
         let mut complete =
-            (!routes || (catalog && cache.dirty.is_empty())) && !cache.partial && !more;
+            marker.is_none() && (!routes || (catalog && cache.dirty.is_empty())) && !cache.partial && !more;
         let source = if symbols || catalog {
             None
         } else {
@@ -646,6 +673,7 @@ impl Scope {
             let mut requested = Vec::new();
             for lang in [Language::Java, Language::Web, Language::Rust] {
                 if !settings::enabled(lang)
+                    || marker.as_ref().is_some_and(|p| language(p) != Some(lang))
                     || (routes && lang == Language::Rust)
                     || (!routes && !symbols && language(&name) != Some(lang))
                 {
@@ -795,6 +823,7 @@ impl Scope {
                             continue;
                         }
                         let path = w.resolve_path(&r.uri).map_err(|_| STALE)?;
+                        if marker.as_ref().is_some_and(|p| p != &path) { continue; }
                         if catalog
                             && (cache.dirty.contains_key(&path) || !cache.disk.contains_key(&path))
                         {

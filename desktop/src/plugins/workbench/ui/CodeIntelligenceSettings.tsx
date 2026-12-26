@@ -36,7 +36,7 @@ const versions = {
   Core: "0.1.4 · 8e1b28e5",
   Java: "0.1.4 · 75d63e6b",
   Web: "0.1.4 · 671919b6",
-  Rust: "0.1.4 · d9954581",
+  Rust: "0.1.5 · 08ef98af",
 };
 function Btn({
   children,

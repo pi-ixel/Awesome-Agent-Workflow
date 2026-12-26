@@ -781,7 +781,7 @@ export function FilePreview({
   const structureText = codeOptions.allows(path) && pureCode && !dirty && !currentResult.windowInfo && effectiveData?.kind === "text" &&
     /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? effectiveData.content : undefined;
   const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
-  const structure=useOutline(documents,grant,path,structureText,element,relation);
+  const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery);
   useLayoutEffect(() => { relations.current = structure.relations; }, [relations, structure.relations]);
   const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
   const openOutline = () => {

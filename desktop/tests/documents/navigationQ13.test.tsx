@@ -718,6 +718,30 @@ it("普通类不添加 HTTP 入口，历史按钮保持占位，Ctrl+Alt+左右�
   expect(routeSearch).not.toHaveBeenCalled();
   expect(screen.queryByText("返回来源")).toBeNull();
 });
+it("路由标记在当前编辑器先读取，完成后继续查询声明关系", async () => {
+  let done!: () => void;
+  const pending = new Promise<void>((resolve) => { done = resolve; });
+  const routeSearch = vi.fn(async () => {
+    await pending;
+    return { epoch: 7, complete: false, items: [] };
+  });
+  const inspectCode = vi.fn(async (view: string) => ({
+    epoch: 7, view, complete: true, items: [],
+  }));
+  setup({ routeSearch, inspectCode, cancelView: vi.fn() }, () => '@GetMapping("/list")');
+  await waitFor(() => expect(routeSearch).toHaveBeenCalledWith("/", a));
+  const body = document.querySelector<HTMLElement>("[data-code-scroll]")!;
+  Object.defineProperty(body, "clientHeight", { value: 300 });
+  body.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  body.querySelector<HTMLElement>("[data-file-line]")!.getBoundingClientRect =
+    () => ({ top: 0, bottom: 20 }) as DOMRect;
+  fireEvent.scroll(body);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)); });
+  expect(inspectCode).not.toHaveBeenCalled();
+  done();
+  await waitFor(() => expect(inspectCode).toHaveBeenCalledTimes(2));
+});
+
 it("路由翻页后使用当前文件的事实，迟到候选在撤权后丢弃",async()=>{
   const routeSearch=vi.fn(async()=>({epoch:7,complete:false,ticket:3,offset:0,total:2,items:[{path:b,name:"GET /list",kind:"HTTP",line:1,epoch:7,range}]}));
   const routePage=vi.fn(async()=>({epoch:7,complete:false,ticket:3,offset:1,total:2,items:[{path:a,name:"GET /list",kind:"HTTP",line:1,epoch:7,range,route:{direction:"definition" as const,uncertain:false}}]}));
@@ -727,6 +751,7 @@ it("路由翻页后使用当前文件的事实，迟到候选在撤权后丢弃"
   t.grant.candidates=vi.fn(async()=>{await pending;return {epoch:7,complete:false,items:[{path:b,name:"GET /list",kind:"HTTP",line:1,epoch:7,range}]}});
   fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
   await waitFor(()=>expect(t.grant.candidates).toHaveBeenCalledTimes(1));
+  expect(routeSearch).toHaveBeenCalledWith("/", a);
   expect(routePage).toHaveBeenCalledTimes(1);
   t.revoke();
   await act(async()=>done());

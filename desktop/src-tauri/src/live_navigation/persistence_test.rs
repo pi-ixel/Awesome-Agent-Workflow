@@ -6,7 +6,7 @@ fn navigation_native_restart() {
     let Some(id) = std::env::var_os("AAW_NAV_TEST_NONCE") else {
         let id = uuid::Uuid::new_v4().to_string();
         for phase in [
-            "memory", "cold", "warm", "edit", "revoke", "after", "oversize",
+            "memory", "cold", "warm", "edit", "revoke", "after", "oversize", "markers",
         ] {
             let ok = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
@@ -56,12 +56,35 @@ fn navigation_native_restart() {
         .unwrap();
         std::fs::write(root.join("Large.java"), " ".repeat(512 * 1024 + 1)).unwrap();
     }
+    if phase == "markers" {
+        std::fs::write(root.join("client.js"), "export function list() { return request({ url: '/demo/list', method: 'get' }) }").unwrap();
+        for i in 0..67 {
+            std::fs::write(root.join(format!("other{i}.js")), "export const example = 42").unwrap();
+        }
+    }
     let consent = phase != "memory";
     let home = private::home(&data, &data, consent);
     assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
     let input = json!({"agent":"demo","id":"S1","project":project,"root":project,"related":[]});
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
+    if phase == "markers" {
+        let bound = Path::new(binding["root"].as_str().unwrap());
+        let search = |input| scope.query(scope.cancel(), input, &Windows::default(), None);
+        let path = display_path(&bound.join("client.js"));
+        let marker = search(json!({"op":"routeSearch","query":"/","markerPath":path})).unwrap();
+        assert_eq!(marker["complete"], false);
+        assert_eq!(marker["items"][0]["path"], path, "{marker}");
+        assert_eq!(scope.cache.lock().unwrap().disk.len(), 1);
+        assert!(search(json!({"op":"routeSearch","query":"/","markerPath":display_path(&base.join("outside.js"))})).is_err());
+        let all = search(json!({"op":"routeSearch","query":"/"})).unwrap();
+        assert!(all["items"].as_array().unwrap().iter().any(|row| row["path"] == path));
+        assert!(scope.cache.lock().unwrap().disk.len() >= 68);
+        drop(scope);
+        shutdown();
+        assert!(released());
+        return;
+    }
     if phase == "oversize" {
         // Use the authorized path returned by bind. Windows TEMP may contain
         // an 8.3 alias or casing that differs from the canonical grant root.

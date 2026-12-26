@@ -25,7 +25,7 @@ toml = { version = "0.9", optional = true }
 hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "8e1b28e568a1364865430d124597695585d1404b", default-features = false, features = ["sqlite"], optional = true }
 hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "75d63e6bdfcc882d9dcf04cd3b6b5032e8394244", default-features = false, features = ["persistent"], optional = true }
 hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "671919b64bc0e37af4a6623a4e64a75501e3abff", default-features = false, optional = true }
-hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "d9954581aa9a316d6504d71b592403b64e05ba18", default-features = false, features = ["sqlite"], optional = true }
+hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "08ef98affee27da7ae522e090faa96ed58d83059", default-features = false, features = ["sqlite"], optional = true }
 url = { version = "2", optional = true }
 tauri = { version = "2.13.0", features = ["protocol-asset", "tray-icon", "unstable"] }
 tauri-plugin-opener = "2"
