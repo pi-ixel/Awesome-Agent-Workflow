@@ -643,7 +643,11 @@ for (const width of [1550, 950]) {
     await expect(input).toBeVisible();
     await input.fill("输入区草稿");
     await messages.hover({ position: { x: 120, y: 150 } });
+    // The return button can appear before the compositor applies the wheel delta.
+    const scrollTop = () => messages.evaluate((el) => el.scrollTop);
+    const beforeWheel = await scrollTop();
     await page.mouse.wheel(0, -550);
+    await expect.poll(scrollTop).toBeCloseTo(beforeWheel - 550, 0);
     await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
 
     const layout = () => page.evaluate(() => {
