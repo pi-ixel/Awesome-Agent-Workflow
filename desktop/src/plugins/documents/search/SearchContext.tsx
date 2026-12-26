@@ -1,6 +1,12 @@
 import { useLayoutEffect, useRef } from "react";
 import type { DefinitionTarget } from "../ui/javaDefinition.ts";
-export function SearchContext({ target }: { target: DefinitionTarget }) {
+export function SearchContext({
+  target,
+  firstLine = 1,
+}: {
+  target: Pick<DefinitionTarget, "text" | "range">;
+  firstLine?: number;
+}) {
   const { start, end } = target.range;
   const from = Math.max(0, start.line - 10);
   const lines = target.text.split("\n").slice(from, start.line + 11);
@@ -26,7 +32,7 @@ export function SearchContext({ target }: { target: DefinitionTarget }) {
             }
           >
             <span className="w-12 shrink-0 pr-3 text-right text-ink-faint select-none">
-              {line + 1}
+              {line + firstLine}
             </span>
             <code className="pr-4">
               {active &&
