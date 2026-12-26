@@ -522,7 +522,7 @@ export function FileDocumentTools({
               {editorFind && editorMatches && (
                 <div className="flex min-h-8 flex-wrap items-center justify-end gap-0.5 border-t border-line px-2">
                   {editorMatches.limited && <ActionButton tone="ghost" aria-label="取消选区限定"
-                    data-hint="取消选区限定" className="shrink-0 px-1.5 text-ui-caption text-accent"
+                    data-hint="取消选区限定" className="shrink-0 bg-selected px-1.5 text-ui-caption text-ink"
                     onClick={() => editorFind.clearScope()}>选区 ×</ActionButton>}
                   {markdownFindOptions.map(({key,label}) => (
                     <IconButton key={key} iconSize="compact" type="button" aria-label={label}
