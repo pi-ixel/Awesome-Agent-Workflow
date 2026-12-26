@@ -152,19 +152,19 @@ fn ruoyi() {
             );
         }
         assert_eq!((defs.len(), calls.len()), (146, 121));
-        let facts = defs
-            .iter()
-            .chain(&calls)
-            .map(|r| (r.uri.clone(), r.clone()))
-            .collect();
-        let mut pages = http::Window::new("/", 1, 2, false, facts);
-        let first = pages.page();
+        let fill = |mut page: http::RoutePage| {
+            for r in defs.iter().chain(&calls) {
+                page.push(&r.uri, r, None)
+            }
+            page.finish(false, None).unwrap()
+        };
+        let (pages, first) = fill(http::RoutePage::new("/", 1, 2));
         assert_eq!(first["total"], 267);
         let mut rows = first["items"].as_array().unwrap().clone();
         assert_eq!(rows.len(), 150);
         assert!(pages.turn("/", 2, 2, 150).is_none());
         rows.extend(
-            pages.turn("/", 1, 2, 150).unwrap()["items"]
+            fill(pages.turn("/", 1, 2, 150).unwrap()).1["items"]
                 .as_array()
                 .unwrap()
                 .iter()

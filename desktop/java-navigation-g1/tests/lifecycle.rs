@@ -1,6 +1,6 @@
 //! Compile the production lifecycle module against a narrow stand-in for Tauri.
 //! The runtime, Session, domain retirement and project membership checks are real.
-use desktop_java_g1::domain::{Detached, Domain};
+use desktop_java_g1::domain::Domain;
 use hyper_lsp_core::{Budget, shared::Session};
 use std::{
     collections::BTreeMap,
@@ -27,10 +27,6 @@ static ACTIVE: Mutex<Option<Arc<Scope>>> = Mutex::new(None);
 fn released() -> bool {
     ACTIVE.lock().unwrap().is_none()
 }
-#[derive(PartialEq)]
-struct SessionIdentity {
-    project: String,
-}
 #[derive(Default)]
 struct Cache {
     domain: Option<(Domain, Arc<Session>)>,
@@ -38,19 +34,18 @@ struct Cache {
 }
 struct Scope {
     data: PathBuf,
-    owner: SessionIdentity,
+    project: String,
     links: Vec<PathBuf>,
     revoked: AtomicBool,
     cache: Mutex<Cache>,
-    handoff: Mutex<BTreeMap<PathBuf, Detached>>,
     cancelled: AtomicBool,
 }
 impl Scope {
-    fn cancel(&self) {
+    fn fence_reads(&self) {
         self.cancelled.store(true, Ordering::Release)
     }
     fn invalidate(&self) {
-        self.cancel()
+        self.fence_reads()
     }
 }
 impl Drop for Scope {
@@ -91,9 +86,7 @@ fn last_reader_and_exit() {
         let s = d.session("current").unwrap();
         let grant = Arc::new(Scope {
             data: root.clone(),
-            owner: SessionIdentity {
-                project: project.into(),
-            },
+            project: project.into(),
             links: vec![root.join("related")],
             revoked: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
@@ -101,7 +94,6 @@ fn last_reader_and_exit() {
                 domain: Some((d, s.clone())),
                 ..Default::default()
             }),
-            handoff: Mutex::default(),
         });
         *ACTIVE.lock().unwrap() = Some(grant.clone());
         (grant, s)
@@ -120,7 +112,12 @@ fn last_reader_and_exit() {
     assert!(lifecycle::check_project(&root, project).is_err());
     prefs(prior);
     let (live, _s) = attach();
-    lifecycle::composition_will_change(&root, &live.owner);
+    // Changing conversations does not change this grant. A changed project
+    // folder set must revoke both the main and related roots.
+    lifecycle::workspace_will_change(&root, Some(prior), Some(prior));
+    assert!(!released());
+    let changed = r#"{"version":1,"recent":[{"path":"D:/demo"}],"favorites":[],"removedProjects":[],"projectFolders":{"d:/demo":{"relatedPaths":["d:/other"]}}}"#;
+    lifecycle::workspace_will_change(&root, Some(prior), Some(changed));
     assert!(released());
     drop(live);
     let (live, _s) = attach();

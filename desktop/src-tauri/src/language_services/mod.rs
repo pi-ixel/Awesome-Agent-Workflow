@@ -29,7 +29,9 @@ pub mod bounded;
 pub mod domain;
 pub mod grants;
 pub mod http;
+pub(crate) mod inventory;
 pub mod outline;
+mod page_reads;
 pub struct Workspace {
     shared: Option<shared::Runtime>,
     routes: Option<http::Source>,
@@ -66,14 +68,43 @@ pub struct Destination {
     pub text: Arc<str>,
 }
 
-// Only normalize authorized, workspace-relative Java source names. No filesystem
+// Maven descriptors are workspace inputs, never Java source or navigation targets.
+pub(crate) fn maven_model(name: &str) -> bool {
+    name.rsplit('/').next() == Some("pom.xml")
+}
+
+// Only admit configuration that this Web provider can actually consume.
+// A config reference cannot add a path outside the authorized file catalog.
+pub(crate) fn web_model(name: &str) -> bool {
+    matches!(name, "tsconfig.json" | "pnpm-workspace.yaml")
+        || matches!(
+            name.rsplit('/').next(),
+            Some("package.json" | ".prettierrc" | ".prettierrc.json")
+        )
+}
+
+pub(crate) fn project_model(name: &str) -> bool {
+    maven_model(name) || web_model(name)
+}
+
+fn source_uri(language: Language, root: &Path, name: &str) -> Result<String> {
+    if project_model(name) {
+        return Err(Error::Denied);
+    }
+    uri(language, root, name)
+}
+
+// Only normalize authorized, workspace-relative input names. No filesystem
 // reads from user-provided URLs. In particular, dependency URIs never enter this map.
 fn uri(language: Language, root: &Path, name: &str) -> Result<String> {
     let supported = match language {
-        Language::Java => name.ends_with(".java"),
-        Language::Web => [".ts", ".tsx", ".js", ".jsx", ".vue"]
-            .iter()
-            .any(|ext| name.ends_with(ext)),
+        Language::Java => name.ends_with(".java") || maven_model(name),
+        Language::Web => {
+            web_model(name)
+                || [".ts", ".tsx", ".js", ".jsx", ".vue"]
+                    .iter()
+                    .any(|ext| name.ends_with(ext))
+        }
         Language::Rust => name.ends_with(".rs") || name.rsplit('/').next() == Some("Cargo.toml"),
     };
     if !supported
@@ -311,6 +342,7 @@ impl Workspace {
         if !matches!(
             operation,
             Operation::Definition
+                | Operation::TypeDefinition
                 | Operation::Implementation
                 | Operation::References
                 | Operation::DocumentSymbol
@@ -321,7 +353,7 @@ impl Workspace {
         if !self.valid || self.session.is_empty() {
             return Err(Error::Stale);
         }
-        let uri = uri(self.language, &self.root, path)?;
+        let uri = source_uri(self.language, &self.root, path)?;
         let snap = self.handle.read(&self.session, &uri)?;
         if snap.text.as_ref() != rendered {
             return Err(Error::Stale);
@@ -394,14 +426,23 @@ impl Workspace {
         })
     }
     pub fn candidates(&mut self, answer: Answer) -> Result<(Vec<(String, Item)>, bool)> {
-        let (_, page) = self.accept(answer)?;
-        let complete = page.complete && page.status == Status::Ok && page.next_cursor.is_none();
+        let (request, page) = self.accept(answer)?;
+        // Definition pages expose coverage and pagination separately.
+        // Preserve the original single-page flag for legacy candidate consumers.
+        let complete = page.complete
+            && page.status == Status::Ok
+            && (matches!(
+                request.operation,
+                Operation::TypeDefinition | Operation::Definition
+            ) || (request.cursor.is_none() && page.next_cursor.is_none()));
         let mut rows = vec![];
+        let mut targets = page_reads::Targets::new(self, request.revision, |_| ());
         for item in page.items {
             let path = self.target_path(&item)?;
-            self.handle.read(&self.session, &item.uri)?;
+            targets.read(&item.uri)?;
             rows.push((path, item));
         }
+        targets.check()?;
         Ok((rows, complete))
     }
     fn accept(&mut self, answer: Answer) -> Result<(Request, Page)> {
@@ -425,7 +466,7 @@ impl Workspace {
         let (request, page) = self.accept(answer)?;
         if !matches!(
             request.operation,
-            Operation::Definition | Operation::Implementation
+            Operation::Definition | Operation::Implementation | Operation::TypeDefinition
         ) {
             return Err(Error::Invalid);
         }
@@ -456,7 +497,7 @@ impl Workspace {
             .to_str()
             .ok_or(Error::Denied)?
             .replace('\\', "/");
-        if uri(self.language, &self.root, &path)? != value {
+        if source_uri(self.language, &self.root, &path)? != value {
             return Err(Error::Denied);
         }
         Ok(path)
@@ -471,6 +512,13 @@ impl Drop for Workspace {
     }
 }
 impl Answer {
+    /// Inspect the same page used for commit. Never infer uniqueness from row count.
+    pub(crate) fn allows_direct(&self) -> bool {
+        self.page.direct(&self.request).is_some()
+    }
+    pub(crate) fn reason(&self) -> Option<&str> {
+        self.page.reason.as_deref()
+    }
     pub fn status(&self) -> Status {
         self.page.status
     }
@@ -479,49 +527,74 @@ impl Pending {
     pub fn cancellation(&self) -> Cancellation {
         self.token.clone()
     }
+    /// Resolve one H1 page. Multi-page consumers use resolve_page to obtain
+    /// validated adjacent offsets without accumulating the entire symbol table.
     pub fn resolve(self) -> Answer {
-        let mut page = collect(
-            self.provider.as_ref(),
-            &self.handle,
-            &self.request,
-            &self.token,
-        );
+        self.resolve_request(self.request.clone())
+    }
 
-        if self.request.operation == Operation::DocumentSymbol {
-            // 只收取当前文件。游标未耗尽时保留 Partial，禁止把截断页当完整结构。
-            let mut request = self.request.clone();
-            let mut seen = std::collections::HashSet::new();
-            while let Some(cursor) = page.next_cursor.clone() {
-                if page.items.len() >= 600
-                    || seen.len() >= 8
-                    || !seen.insert(cursor.clone())
-                    || self.token.cancelled()
-                {
-                    break;
-                }
-                request.cursor = Some(cursor);
-                let next = collect(self.provider.as_ref(), &self.handle, &request, &self.token);
-                if !matches!(next.status, Status::Ok | Status::Partial) {
-                    page = next;
-                    break;
-                }
-                page.complete &= next.complete;
-                if next.status == Status::Partial {
-                    page.status = Status::Partial
-                }
-                page.next_cursor = next.next_cursor;
-                page.items.extend(next.items);
-                if page.items.len() > 600 {
-                    page.items.truncate(600);
-                    page.complete = false;
-                    break;
-                }
-            }
-        }
+    fn resolve_request(&self, request: Request) -> Answer {
+        let page = collect(self.provider.as_ref(), &self.handle, &request, &self.token);
         Answer {
             generation: self.generation,
-            request: self.request.clone(),
+            request,
             page,
+        }
+    }
+
+    /// H1 游标不跨请求暴露。只保留当前页和相邻偏移，按同一份快照重放到目标页。
+    pub fn resolve_page(self, offset: usize) -> Result<(Answer, Option<usize>, Option<usize>)> {
+        if !matches!(
+            self.request.operation,
+            Operation::DocumentSymbol
+                | Operation::Definition
+                | Operation::Implementation
+                | Operation::References
+                | Operation::TypeDefinition
+        ) {
+            return Err(Error::Invalid);
+        }
+        let mut request = self.request.clone();
+        let mut at = 0usize;
+        let mut previous = None;
+        let mut checkpoint = None;
+        let mut steps = 0usize;
+        loop {
+            if self.token.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let answer = self.resolve_request(request.clone());
+            let page = &answer.page;
+            match page.status {
+                Status::Ok | Status::Partial => {}
+                Status::BudgetExceeded => return Err(Error::BudgetExceeded),
+                Status::Stale => return Err(Error::Stale),
+                Status::Cancelled => return Err(Error::Cancelled),
+                Status::Unsupported | Status::Error => return Err(Error::Unavailable),
+            }
+            let next = if let Some(cursor) = page.next_cursor.as_deref() {
+                // 按 2 的幂保存检查点检测环，避免随页数累积令牌。
+                if cursor.is_empty()
+                    || page.items.is_empty()
+                    || Some(cursor) == request.cursor.as_deref()
+                    || Some(cursor) == checkpoint.as_deref()
+                {
+                    return Err(Error::Invalid);
+                }
+                steps += 1;
+                if steps.is_power_of_two() {
+                    checkpoint = Some(cursor.to_owned());
+                }
+                Some(at.checked_add(page.items.len()).ok_or(Error::Invalid)?)
+            } else {
+                None
+            };
+            if at == offset {
+                return Ok((answer, previous, next));
+            }
+            previous = Some(at);
+            at = next.filter(|n| *n <= offset).ok_or(Error::Stale)?;
+            request.cursor = answer.page.next_cursor;
         }
     }
 }
@@ -531,3 +604,65 @@ impl Drop for Pending {
     }
 }
 pub mod search;
+
+#[test]
+fn pom_uri_is_an_input_only_for_its_authorized_java_workspace() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    for name in ["pom.xml", "app/pom.xml"] {
+        assert!(uri(Language::Java, &root, name).is_ok());
+        assert!(source_uri(Language::Java, &root, name).is_err());
+        assert!(uri(Language::Web, &root, name).is_err());
+        assert!(uri(Language::Rust, &root, name).is_err());
+    }
+    for name in [
+        "other.xml",
+        "lib/notpom.xml",
+        "lib/POM.XML",
+        "../pom.xml",
+        "file:///outside/pom.xml",
+        "/absolute/pom.xml",
+        "lib/%2e%2e/pom.xml",
+    ] {
+        assert!(uri(Language::Java, &root, name).is_err(), "{name}");
+    }
+}
+
+#[cfg(test)]
+mod type_definition_tests;
+
+#[test]
+fn web_config_uris_are_inputs_only_and_do_not_admit_arbitrary_json() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    for name in [
+        "tsconfig.json",
+        "pnpm-workspace.yaml",
+        "package.json",
+        "app/package.json",
+        ".prettierrc",
+        "lib/.prettierrc.json",
+    ] {
+        assert!(uri(Language::Web, &root, name).is_ok(), "{name}");
+        assert!(source_uri(Language::Web, &root, name).is_err());
+        assert!(uri(Language::Java, &root, name).is_err());
+        assert!(uri(Language::Rust, &root, name).is_err());
+    }
+    for name in [
+        "tsconfig.build.json",
+        "nested/tsconfig.json",
+        "nested/pnpm-workspace.yaml",
+        "jsconfig.json",
+        "package-lock.json",
+        ".prettier",
+        ".PRETTIERRC",
+        ".prettierrc.yaml",
+        "file:///outside/package.json",
+        "/absolute/package.json",
+        "../package.json",
+        "lib/%2e%2e/package.json",
+        "app//package.json",
+    ] {
+        assert!(uri(Language::Web, &root, name).is_err(), "{name}");
+    }
+}

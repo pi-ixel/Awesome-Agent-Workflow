@@ -62,20 +62,18 @@ fn ruoyi() {
                 .any(|r| http::Filter::parse("PATCH /system/user/list").accepts(r))
         );
     }
-    let facts = calls
-        .iter()
-        .chain(&defs)
-        .map(|r| (r.uri.clone(), r.clone()))
-        .collect();
-    let mut window = http::Window::new("GET", 7, 8, false, facts);
-    assert_eq!(
-        window.page()["items"][0]["route"]["direction"],
-        "definition"
-    );
+    let fill = |mut page: http::RoutePage| {
+        for r in calls.iter().chain(&defs) {
+            page.push(&r.uri, r, None)
+        }
+        page.finish(false, None).unwrap()
+    };
+    let (window, first) = fill(http::RoutePage::new("GET", 7, 8));
+    assert_eq!(first["items"][0]["route"]["direction"], "definition");
     assert!(window.turn("GET", 8, 8, 150).is_none());
     assert!(window.turn("GET", 7, 9, 150).is_none());
     assert!(window.turn("POST", 7, 8, 150).is_none());
-    let page = window.turn("GET", 7, 8, 150).unwrap();
+    let (_, page) = fill(window.turn("GET", 7, 8, 150).unwrap());
     assert_eq!(page["complete"], false);
     assert_eq!(page["items"][0]["route"]["direction"], "call");
     println!(
@@ -176,7 +174,7 @@ public String listing(){return "";}
 
 #[test]
 fn web_pages() {
-    for (count, dynamic) in [(251, false), (251, true), (602, false)] {
+    for (count, dynamic) in [(251, false), (251, true), (751, false)] {
         let mut text: String = (1..=count)
             .map(|i| format!("fetch('/api/{i:03}');\n"))
             .collect();
@@ -196,36 +194,56 @@ fn web_pages() {
         .unwrap();
         let c = Cancellation::default();
         let filter = http::Filter::parse("/api/");
-        let (items, reason) = web.route_facts(&c, &filter, 601).unwrap();
-        assert_eq!(items.len(), if dynamic { 252 } else { count.min(601) });
-        if dynamic {
-            assert_eq!(reason.as_deref(), Some("dynamic route or method"));
-            assert!(items.iter().any(|r| r.method == "ANY"));
-            let (any, _) = web
-                .route_facts(&c, &http::Filter::parse("ANY /api/"), 601)
+        let fill = |mut page: http::RoutePage| {
+            let reason = web
+                .visit_routes(&c, &filter, |name, r| {
+                    page.push(name, &r, None);
+                    Ok(())
+                })
                 .unwrap();
-            assert_eq!(any.len(), 1);
-        } else {
-            assert_eq!(reason.is_some(), count > 600)
+            page.finish(true, reason).unwrap()
+        };
+        let (mut w, first) = fill(http::RoutePage::new("/api/", 7, 1));
+        assert_eq!(first["items"].as_array().unwrap().len(), 150);
+        assert_eq!(first["total"], count + usize::from(dynamic));
+        assert_eq!(first["complete"], !dynamic);
+        if dynamic {
+            assert_eq!(first["routeReason"], "dynamic route or method");
+            let mut any = 0;
+            web.visit_routes(&c, &http::Filter::parse("ANY /api/"), |_, r| {
+                assert_eq!(r.method, "ANY");
+                any += 1;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(any, 1);
         }
-        let mut w = http::Window::new(
-            "/api/",
-            7,
-            1,
-            reason.is_none(),
-            items.into_iter().map(|r| (r.uri.clone(), r)).collect(),
-        );
-        assert_eq!(w.page()["items"].as_array().unwrap().len(), 150);
         assert!(w.turn("/api/", 8, 1, 150).is_none());
-        let page = w.turn("/api/", 7, 1, 150).unwrap();
-        assert_eq!(page["items"][50]["name"], "GET /api/201");
-        assert_eq!(page["items"][100]["name"], "GET /api/251");
-        assert_eq!(page["complete"], !dynamic && count <= 600);
-        if count > 600 {
-            assert_eq!(page["total"], 600);
-            assert_eq!(page["routeReason"], "limit");
+        assert!(w.turn("/api/", 7, 1, 300).is_none());
+        for offset in (150..count).step_by(150) {
+            let (next, page) = fill(w.turn("/api/", 7, 1, offset as u64).unwrap());
+            assert_eq!(
+                page["items"][0]["name"],
+                format!("GET /api/{:03}", offset + 1)
+            );
+            assert_eq!(page["complete"], !dynamic);
+            if offset == 150 {
+                assert_eq!(page["items"][50]["name"], "GET /api/201");
+                assert_eq!(page["items"][100]["name"], "GET /api/251");
+            }
+            assert!(
+                next.turn("/api/", 7, 1, offset as u64 - 150)
+                    .unwrap()
+                    .finish(true, None)
+                    .is_none()
+            );
+            w = next;
+        }
+        if count == 751 {
+            let (_, prev) = fill(w.turn("/api/", 7, 1, 600).unwrap());
+            assert_eq!(prev["items"][149]["name"], "GET /api/750");
         }
         c.cancel();
-        assert!(web.route_facts(&c, &filter, 601).is_err());
+        assert!(web.visit_routes(&c, &filter, |_, _| Ok(())).is_err());
     }
 }

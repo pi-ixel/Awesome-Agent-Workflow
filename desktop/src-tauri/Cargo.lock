@@ -1852,7 +1852,7 @@ dependencies = [
 [[package]]
 name = "hyper-java-lsp"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-java-lsp?rev=75d63e6bdfcc882d9dcf04cd3b6b5032e8394244#75d63e6bdfcc882d9dcf04cd3b6b5032e8394244"
+source = "git+https://github.com/Hok1/hyper-java-lsp?rev=4ea0c2a39adbcfc5cca1ef5ee0296ddc4a1709fe#4ea0c2a39adbcfc5cca1ef5ee0296ddc4a1709fe"
 dependencies = [
  "hyper-lsp-core",
  "roxmltree",
@@ -1866,7 +1866,7 @@ dependencies = [
 [[package]]
 name = "hyper-lsp-core"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-lsp-core?rev=8e1b28e568a1364865430d124597695585d1404b#8e1b28e568a1364865430d124597695585d1404b"
+source = "git+https://github.com/Hok1/hyper-lsp-core?rev=0c2e919038b9dbe7b289537f44462633cb418255#0c2e919038b9dbe7b289537f44462633cb418255"
 dependencies = [
  "rusqlite",
  "serde",
@@ -1876,7 +1876,7 @@ dependencies = [
 [[package]]
 name = "hyper-rust-lsp"
 version = "0.1.5"
-source = "git+https://github.com/Hok1/hyper-rust-lsp?rev=08ef98affee27da7ae522e090faa96ed58d83059#08ef98affee27da7ae522e090faa96ed58d83059"
+source = "git+https://github.com/Hok1/hyper-rust-lsp?rev=5e8b88334380615328fc3c3f83419664da9abe18#5e8b88334380615328fc3c3f83419664da9abe18"
 dependencies = [
  "hyper-lsp-core",
  "percent-encoding",
@@ -1949,7 +1949,7 @@ dependencies = [
 [[package]]
 name = "hyper-web-lsp"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-web-lsp?rev=671919b64bc0e37af4a6623a4e64a75501e3abff#671919b64bc0e37af4a6623a4e64a75501e3abff"
+source = "git+https://github.com/Hok1/hyper-web-lsp?rev=faea7ab63df662d72374c75a5892d63307e1bde1#faea7ab63df662d72374c75a5892d63307e1bde1"
 dependencies = [
  "hyper-lsp-core",
  "percent-encoding",

@@ -264,3 +264,85 @@ fn web_import_cross_file() {
         2,
     );
 }
+
+#[test]
+fn rich_outline_is_bounded_and_can_visit_the_fourth_window() {
+    let src = format!(
+        "class Many {{\n{}\n}}",
+        (1..=620)
+            .map(|i| format!("void run{i}() {{}}\n"))
+            .collect::<String>()
+    );
+    let w = workspace(Language::Java, "Many.java", &src, &[]);
+    for offset in [0usize, 200, 400, 600] {
+        let page = w
+            .outline_window(
+                "Many.java",
+                &src,
+                None,
+                &|| 17,
+                &Cancellation::default(),
+                outline::OutlineWindow { offset, down: None },
+                |_| true,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.previous, offset.checked_sub(200));
+        assert_eq!(page.next, (offset < 600).then_some(offset + 200));
+        assert_eq!(page.items.len(), (621 - offset).min(200));
+        assert!(page.reason.is_none());
+        if offset == 600 {
+            assert!(page.items.iter().any(|r| r["name"] == "run620"));
+        }
+    }
+}
+
+#[test]
+fn visible_origins_do_not_merge_on_the_same_line_or_stop_after_600_edges() {
+    let api = "package p; interface Api { void alpha(); void beta(); }";
+    let classes = format!("package p;\n{}", (0..201)
+        .map(|i| format!("class Impl{i} implements Api {{ public void alpha(){{}} public void beta(){{}} }}\n"))
+        .collect::<String>());
+    let w = workspace(Language::Java, "Api.java", api, &[("Impl.java", &classes)]);
+    let visible = Range {
+        start: Position {
+            line: 0,
+            character: 0,
+        },
+        end: Position {
+            line: 0,
+            character: api.len() as u32,
+        },
+    };
+    let cancel = Cancellation::default();
+    let summary = w
+        .outline("Api.java", api, Some(visible), &|| 18, &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(summary.items.len(), 3);
+    for name in ["alpha", "beta"] {
+        let row = summary.items.iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(row["targetCount"], 201);
+        let origin: Range = serde_json::from_value(row["origin"].clone()).unwrap();
+        let second = w
+            .outline_window(
+                "Api.java",
+                api,
+                Some(origin),
+                &|| 18,
+                &cancel,
+                outline::OutlineWindow {
+                    offset: 200,
+                    down: Some(true),
+                },
+                |_| true,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0]["name"], name);
+        assert_eq!(second.previous, Some(0));
+        assert!(second.next.is_none());
+        assert!(second.reason.is_some());
+    }
+}

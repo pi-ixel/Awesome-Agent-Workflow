@@ -9,16 +9,21 @@ impl Workspace {
         self.routes_matching(cancel, "")
     }
     pub fn routes_matching(&self, cancel: &Cancellation, path: &str) -> Result<Vec<Route>> {
-        Ok(self
-            .route_facts(cancel, &Filter { method: None, path }, usize::MAX)?
-            .0)
+        let mut facts = vec![];
+        self.visit_routes(cancel, &Filter { method: None, path }, |_, fact| {
+            facts.push(fact);
+            Ok(())
+        })?;
+        Ok(facts)
     }
-    pub fn route_facts(
+
+    /// Consume the complete authorized stream. A filtered provider page can be empty.
+    pub fn visit_routes(
         &self,
         cancel: &Cancellation,
         filter: &Filter<'_>,
-        limit: usize,
-    ) -> Result<(Vec<Route>, Option<String>)> {
+        mut visit: impl FnMut(&str, Route) -> Result<()>,
+    ) -> Result<Option<String>> {
         if !self.valid || self.session.is_empty() {
             return Err(Error::Stale);
         }
@@ -28,10 +33,10 @@ impl Workspace {
             "limit":200,"requestId":nonce().to_string()
         }))
         .map_err(|_| Error::Invalid)?;
-        let mut facts = vec![];
         let mut reason = None;
         let source = self.routes.as_ref().ok_or(Error::Unavailable)?;
-        let mut cursors = std::collections::HashSet::new();
+        let mut cursors = CursorGuard::default();
+        let mut previous = None::<(String, String)>;
         loop {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
@@ -69,17 +74,20 @@ impl Workspace {
                 if f.workspace_id != r.workspace_id || f.revision != r.revision {
                     return Err(Error::Stale);
                 }
-                self.resolve_path(&f.uri)?;
-                self.handle.read(&self.session, &f.uri)?;
-                if filter.accepts(&f) {
-                    if facts.len() == limit {
-                        return Ok((facts, Some("limit".into())));
+                if previous.as_ref().is_none_or(|(uri, _)| uri != &f.uri) {
+                    let path = self.resolve_path(&f.uri)?;
+                    let snapshot = self.handle.read(&self.session, &f.uri)?;
+                    if snapshot.revision != r.revision {
+                        return Err(Error::Stale);
                     }
-                    facts.push(f);
+                    previous = Some((f.uri.clone(), path));
+                }
+                if filter.accepts(&f) {
+                    visit(&previous.as_ref().ok_or(Error::Stale)?.1, f)?;
                 }
             }
             let Some(cursor) = next else { break };
-            if !cursors.insert(cursor.clone()) {
+            if !cursors.advance(&cursor) {
                 return Err(Error::Invalid);
             }
             r.cursor = Some(cursor);
@@ -91,7 +99,7 @@ impl Workspace {
         if self.handle.revision() != r.revision {
             return Err(Error::Stale);
         }
-        Ok((facts, reason))
+        Ok(reason)
     }
 }
 pub fn precise(a: &Route, b: &Route) -> bool {
@@ -149,76 +157,30 @@ impl<'a> Filter<'a> {
         self.method.as_ref().is_none_or(|m| m == &r.method) && r.path.contains(self.path)
     }
 }
-type Value = serde_json::Value;
-const PAGE: usize = 150;
-pub struct Window {
-    key: String,
-    epoch: u64,
-    ticket: u64,
-    offset: usize,
-    complete: bool,
-    pub reason: Option<String>,
-    items: Vec<Value>,
+// Brent cycle detection retains one opaque cursor even on a long provider stream.
+#[derive(Default)]
+struct CursorGuard {
+    anchor: Option<String>,
+    period: usize,
+    span: usize,
 }
-impl Window {
-    pub fn new(
-        query: &str,
-        epoch: u64,
-        ticket: u64,
-        complete: bool,
-        mut facts: Vec<(String, Route)>,
-    ) -> Self {
-        // 先按声明和精确性排序。保留相同落点的不同方法与路径。
-        facts.sort_by_cached_key(|(file, r)| {
-            (
-                json!(r.direction) != "definition",
-                !precise(r, r),
-                r.path.clone(),
-                r.method.clone(),
-                file.clone(),
-                r.range.start.line,
-                r.range.start.character,
-                r.range.end.line,
-                r.range.end.character,
-            )
-        });
-        facts.dedup_by(|(p, a), (q, b)| {
-            p == q
-                && a.method == b.method
-                && a.path == b.path
-                && a.range == b.range
-                && a.direction == b.direction
-        });
-        let reason = (facts.len() > 600).then(|| "limit".to_owned());
-        let complete = complete && reason.is_none();
-        let items=facts.into_iter().take(600).map(|(file,r)|json!({"path":file,"name":format!("{} {}",r.method,r.path),"kind":"HTTP","epoch":epoch,"range":r.range,"line":r.range.start.line+1,"route":{"direction":r.direction,"uncertain":!precise(&r,&r)}})).collect();
-        Self {
-            key: query.to_owned(),
-            epoch,
-            ticket,
-            reason,
-            offset: 0,
-            complete,
-            items,
+impl CursorGuard {
+    fn advance(&mut self, cursor: &str) -> bool {
+        if cursor.is_empty() || self.anchor.as_deref() == Some(cursor) {
+            return false;
         }
-    }
-    pub fn page(&self) -> Value {
-        json!({"routeReason":self.reason,"ticket":self.ticket,"epoch":self.epoch,"offset":self.offset,"total":self.items.len(),"complete":self.complete,"items":&self.items[self.offset..self.items.len().min(self.offset+PAGE)]})
-    }
-    pub fn turn(&mut self, query: &str, epoch: u64, ticket: u64, to: u64) -> Option<Value> {
-        let to = usize::try_from(to).ok()?;
-        if self.key != query
-            || self.epoch != epoch
-            || self.ticket != ticket
-            || to >= self.items.len()
-            || self.offset.abs_diff(to) != PAGE
-        {
-            return None;
+        if self.span == self.period {
+            self.anchor = Some(cursor.into());
+            self.period = self.period.saturating_mul(2).max(1);
+            self.span = 0;
         }
-        self.offset = to;
-        Some(self.page())
+        self.span += 1;
+        true
     }
 }
+
+mod pages;
+pub use pages::{Page as RoutePage, Window};
 
 // Each root has its own H1 identity. Cross-root comparison is only legal inside a
 // single host request after verifying the primary and all associated roots.
@@ -244,30 +206,37 @@ impl RouteView {
         {
             return Err(Error::Stale);
         }
-        let mut hits: Vec<_> = others
-            .iter()
-            .filter(|b| {
-                if a.workspace_id == b.workspace_id {
-                    return a.compatible(b);
-                }
-                if a.direction == b.direction
-                    || !(a.method == b.method || a.method == "ANY" || b.method == "ANY")
-                {
-                    return false;
-                }
-                fn parts(path: &str) -> impl Iterator<Item = &str> {
-                    path.split(['?', '#']).next().unwrap_or_default().split('/')
-                }
-                let parameter = |s: &str| s.len() > 2 && s.starts_with('{') && s.ends_with('}');
-                let mut rhs = parts(&b.path);
-                parts(&a.path).all(|s| {
-                    rhs.next().is_some_and(|t| {
-                        s == t || (!s.is_empty() && !t.is_empty() && (parameter(s) || parameter(t)))
-                    })
-                }) && rhs.next().is_none()
-            })
-            .collect();
+        let mut hits: Vec<_> = others.iter().filter(|b| compatible(a, b)).collect();
         hits.sort_by_key(|b| (!precise(a, b), a.path != b.path, a.method != b.method));
         Ok(hits)
     }
+    pub fn accepts(&self, a: &Route, b: &Route) -> Result<bool> {
+        if [a, b]
+            .iter()
+            .any(|r| self.0.get(&r.workspace_id) != Some(&r.revision))
+        {
+            return Err(Error::Stale);
+        }
+        Ok(compatible(a, b))
+    }
+}
+fn compatible(a: &Route, b: &Route) -> bool {
+    if a.workspace_id == b.workspace_id {
+        return a.compatible(b);
+    }
+    if a.direction == b.direction
+        || !(a.method == b.method || a.method == "ANY" || b.method == "ANY")
+    {
+        return false;
+    }
+    fn parts(path: &str) -> impl Iterator<Item = &str> {
+        path.split(['?', '#']).next().unwrap_or_default().split('/')
+    }
+    let parameter = |s: &str| s.len() > 2 && s.starts_with('{') && s.ends_with('}');
+    let mut rhs = parts(&b.path);
+    parts(&a.path).all(|s| {
+        rhs.next().is_some_and(|t| {
+            s == t || (!s.is_empty() && !t.is_empty() && (parameter(s) || parameter(t)))
+        })
+    }) && rhs.next().is_none()
 }

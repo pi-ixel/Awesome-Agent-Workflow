@@ -97,7 +97,7 @@ fn bounded_modes() {
         .unwrap();
     assert_eq!(
         (r.analyzed, r.indexed, r.batches, r.peak, r.complete()),
-        (258, 0, 2, 256, false)
+        (258, 0, 9, 32, false)
     );
     let counter = std::cell::Cell::new(0);
     let stale = open().rebuild_saved(
@@ -176,8 +176,8 @@ fn restart(size: usize) {
         if i == 0 {
             cold = t.elapsed();
         }
-        assert_eq!(r.batches, size.div_ceil(256));
-        assert_eq!(r.peak, 256);
+        assert_eq!(r.batches, size.div_ceil(32));
+        assert_eq!(r.peak, 32);
         assert_eq!(r.indexed, size);
         assert!(r.complete());
         assert_eq!(budget.in_use(), 0);
@@ -215,7 +215,7 @@ fn skipped_sources_and_mid_batch_cancel_never_complete() {
         .unwrap();
     assert_eq!(
         (r.planned, r.analyzed, r.indexed, r.complete()),
-        (262, 258, 258, false)
+        (262, 259, 259, false)
     );
     let calls = std::cell::Cell::new(0);
     let result = open().rebuild_saved("session", &names, &dirty, classify, &b, &token, || {

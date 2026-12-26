@@ -109,8 +109,52 @@ fn second_document_page() {
         12,
     )
     .unwrap();
-    let answer = w
-        .navigate(
+    let mut offset = 0;
+    let mut names = std::collections::HashSet::new();
+    loop {
+        let (answer, _, next) = w
+            .navigate(
+                "Many.java",
+                Position {
+                    line: 0,
+                    character: 0,
+                },
+                &src,
+                Operation::DocumentSymbol,
+            )
+            .unwrap()
+            .resolve_page(offset)
+            .unwrap();
+        let (rows, full) = w.candidates(answer).unwrap();
+        assert!(!full, "one page cannot prove the full document");
+        for (_, r) in rows {
+            assert!(names.insert(r.name));
+        }
+        let Some(cursor) = next else { break };
+        offset = cursor;
+    }
+    assert_eq!(names.len(), 221);
+    assert!(names.contains("run220"));
+}
+
+#[test]
+fn bounded_document_windows_skip_no_members_and_reject_unaligned_offsets() {
+    let src = format!(
+        "class Many {{\n{}\n}}",
+        (1..=620)
+            .map(|i| format!("void run{i}() {{}}\n"))
+            .collect::<String>()
+    );
+    let budget = Budget::new(100_000_000);
+    let mut w = Workspace::attach(
+        Path::new("fixture"),
+        "s1",
+        [("Many.java".into(), src.clone().into())].into(),
+        &budget,
+    )
+    .unwrap();
+    let window = |w: &mut Workspace, at| {
+        w.navigate(
             "Many.java",
             Position {
                 line: 0,
@@ -120,9 +164,24 @@ fn second_document_page() {
             Operation::DocumentSymbol,
         )
         .unwrap()
-        .resolve();
-    let (rows, full) = w.candidates(answer).unwrap();
-    assert_eq!(rows.len(), 221);
-    assert!(full);
-    assert!(rows.iter().any(|(_, r)| r.name == "run220"));
+        .resolve_page(at)
+    };
+    let mut names = std::collections::HashSet::new();
+    for at in [0usize, 200, 400, 600] {
+        let (answer, previous, next) = window(&mut w, at).unwrap();
+        assert_eq!(previous, at.checked_sub(200));
+        assert_eq!(next, (at < 600).then_some(at + 200));
+        let (rows, full) = w.candidates(answer).unwrap();
+        assert!(!full);
+        assert!(rows.len() <= 200);
+        for (_, item) in rows {
+            assert!(names.insert(item.name));
+        }
+    }
+    assert_eq!(names.len(), 621);
+    assert!(names.contains("run620"));
+    assert!(window(&mut w, 199).is_err());
+    let (answer, _, _) = window(&mut w, 200).unwrap();
+    w.release_session("s1");
+    assert!(w.candidates(answer).is_err());
 }

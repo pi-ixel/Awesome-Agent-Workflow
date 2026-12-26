@@ -99,13 +99,15 @@ fn unsupported_and_budget() {
         lib.push_str(&format!("pub mod dummy{i};"));
     }
     f.insert("src/lib.rs".into(), lib.into());
-    assert!(memory(&f).is_empty());
+    let rows = memory(&f);
+    assert_eq!(rows.len(), 255);
+    assert_eq!(rows.last(), Some(&("src/tail.rs".into(), 11, 19)));
     let mut f = fixture();
     f.insert(
         "src/tail.rs".into(),
         ("pub struct Crossing;".to_owned() + &" ".repeat(2_000_001)).into(),
     );
-    assert!(memory(&f).is_empty());
+    assert_eq!(memory(&f), [("src/tail.rs".into(), 11, 19)]);
 }
 #[test]
 fn disk_nested_overlay_epoch() {

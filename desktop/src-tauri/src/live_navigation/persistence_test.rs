@@ -1,12 +1,28 @@
 // Separate processes exercise actual Desktop binding, search catalog, hosted providers
 // and the shutdown hook. Native consent is supplied explicitly in this test.
 use super::*;
+
 #[test]
 fn navigation_native_restart() {
     let Some(id) = std::env::var_os("AAW_NAV_TEST_NONCE") else {
         let id = uuid::Uuid::new_v4().to_string();
+        let fixture = tempfile::tempdir().unwrap();
         for phase in [
-            "memory", "cold", "warm", "edit", "revoke", "after", "oversize", "markers",
+            "memory",
+            "drafts",
+            "cold",
+            "warm",
+            "edit",
+            "revoke",
+            "after",
+            "markers",
+            "type_definition",
+            "symbol_pages",
+            "oversize",
+            "manifest_warm",
+            "maven",
+            "web_model",
+            "definition",
         ] {
             let ok = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
@@ -15,6 +31,7 @@ fn navigation_native_restart() {
                     "--nocapture",
                 ])
                 .env("AAW_NAV_TEST_NONCE", &id)
+                .env("AAW_NAV_TEST_PARENT", fixture.path())
                 .env("AAW_NAV_TEST_PHASE", phase)
                 .status()
                 .unwrap();
@@ -24,7 +41,17 @@ fn navigation_native_restart() {
     };
     let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
     let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
-    let base = std::env::temp_dir().join(format!("aaw-check-{nonce}"));
+    if phase == "definition" {
+        return definition_test::run();
+    }
+    if phase == "web_model" {
+        return web_model_test::run();
+    }
+    if phase == "maven" {
+        return maven_test::run();
+    }
+    let base = PathBuf::from(std::env::var_os("AAW_NAV_TEST_PARENT").unwrap())
+        .join(format!("aaw-check-{nonce}"));
     let root = base.join("root");
     let data = base.join("host");
     let project = display_path(&root);
@@ -45,22 +72,56 @@ fn navigation_native_restart() {
     if phase == "edit" {
         std::fs::write(root.join("item.ts"), "export class Updated {}").unwrap()
     }
+    if phase == "symbol_pages" {
+        let source = (0..321)
+            .map(|i| format!("class Needle{i:03} {{}}\n"))
+            .collect::<String>();
+        std::fs::write(root.join("Needle.java"), source).unwrap();
+    }
     if phase == "oversize" {
+        // Exercise admission by count and bytes, and keep the only method
+        // implementation beyond the former per-file boundary.
+        let filler = " ".repeat(1024);
+        for i in 0..4001 {
+            std::fs::write(root.join(format!("aa{i:04}.ts")), &filler).unwrap();
+        }
         std::fs::write(root.join("Api.java"), "interface Api { void run(); }").unwrap();
         std::fs::write(
-            root.join("Impl.java"),
-            "class Impl implements Api { public void run() {} }",
+            root.join("zzImpl.java"),
+            format!(
+                "{}\nclass Impl implements Api {{ public void run() {{}} }}",
+                " ".repeat(2_000_001)
+            ),
         )
         .unwrap();
-        std::fs::write(root.join("Large.java"), " ".repeat(512 * 1024 + 1)).unwrap();
+    }
+    if phase == "type_definition" {
+        std::fs::write(
+            root.join("Api.java"),
+            "interface Api { void run(Long id); }",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("Caller.java"),
+            "class Caller { Api api; void go(Long id){ api.run(id); } }",
+        )
+        .unwrap();
     }
     if phase == "markers" {
-        std::fs::write(root.join("client.js"), "export function list() { return request({ url: '/demo/list', method: 'get' }) }").unwrap();
+        std::fs::write(
+            root.join("client.js"),
+            "export function list() { return request({ url: '/demo/list', method: 'get' }) }",
+        )
+        .unwrap();
         for i in 0..67 {
-            std::fs::write(root.join(format!("other{i}.js")), "export const example = 42").unwrap();
+            std::fs::write(
+                root.join(format!("other{i}.js")),
+                "export const example = 42",
+            )
+            .unwrap();
         }
     }
-    let consent = phase != "memory";
+    let consent = !matches!(phase.as_str(), "memory" | "drafts");
     let home = private::home(&data, &data, consent);
     assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
     // 无需会话身份文件。登记项目也不能越权访问其他根目录或未配置的关联目录。
@@ -69,10 +130,160 @@ fn navigation_native_restart() {
         let other = display_path(&data);
         assert!(bind(data.clone(), json!({"project":other,"root":other})).is_err());
         assert!(bind(data.clone(), json!({"project":project,"root":other})).is_err());
-        assert!(bind(data.clone(), json!({"project":project,"root":project,"related":[other]})).is_err());
+        assert!(
+            bind(
+                data.clone(),
+                json!({"project":project,"root":project,"related":[other]})
+            )
+            .is_err()
+        );
     }
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
+    if phase == "symbol_pages" {
+        let search = |seq, input| scope.query(seq, input, &Windows::default(), None);
+        let seq = scope.cancel();
+        let first = search(seq, json!({"op":"symbolsFirst","query":"Needle"})).unwrap();
+        let page = if first["continuation"].is_number() {
+            search(seq,json!({"op":"symbolsRest","query":"Needle","epoch":first["epoch"],"continuation":seq})).unwrap()
+        } else {
+            first
+        };
+        assert_eq!(page["total"], 321);
+        let next = |offset| {
+            search(
+                seq,
+                json!({"op":"symbolsPage","query":"Needle","offset":offset,"epoch":page["epoch"],"ticket":seq}),
+            )
+        };
+        assert!(next(300).is_err());
+        let middle = next(150).unwrap();
+        let last = next(300).unwrap();
+        assert_eq!(last["items"].as_array().unwrap().len(), 21);
+        let names = [&page, &middle, &last]
+            .into_iter()
+            .flat_map(|p| p["items"].as_array().unwrap())
+            .map(|r| r["name"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names.len(), 321);
+        scope.invalidate();
+        assert!(next(150).is_err());
+        drop(scope);
+        shutdown();
+        assert!(released());
+        return;
+    }
+    if phase == "type_definition" {
+        let folder = Path::new(binding["root"].as_str().unwrap());
+        let api = display_path(&folder.join("Api.java"));
+        let path = display_path(&folder.join("Caller.java"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let pos = |s: &str| hyper_lsp_core::position(&source, source.find(s).unwrap()).unwrap();
+        let types = || {
+            scope
+                .query(
+                    scope.cancel(),
+                    json!({
+                        "op":"typeDefinition","path":path,"position":pos("api;"),"source":source
+                    }),
+                    &Windows::default(),
+                    None,
+                )
+                .unwrap()
+        };
+        let page = types();
+        assert_eq!(page["items"][0]["name"], "Api", "{page}");
+        assert_eq!(page["items"][0]["exact"], true);
+        assert_eq!(page["status"], "ok");
+        assert_eq!(page["complete"], true);
+        assert_eq!(page["offset"], 0);
+        let verify = json!({"op":"confirm","path":api,"epoch":page["epoch"]});
+        let ticket = page["ticket"].as_u64().unwrap();
+        assert_eq!(scope.confirm(ticket, &verify).unwrap(), true);
+        scope
+            .synchronize(json!({"revision":3,"alive":["api"],"changes":[
+                {"path":api,"docId":"api","bufferVersion":3,"text":"interface Other {}"}
+            ]}))
+            .unwrap();
+        assert!(scope.confirm(ticket, &verify).is_err());
+        let missing = types();
+        assert_eq!(missing["status"], "partial", "{missing}");
+        assert_eq!(missing["complete"], false);
+        assert_eq!(missing["items"], json!([]));
+        assert!(missing["reason"].is_string());
+        drop(scope);
+        shutdown();
+        assert!(released());
+        return;
+    }
+    if phase == "drafts" {
+        let folder = Path::new(binding["root"].as_str().unwrap());
+        let path = display_path(&folder.join("Item.java"));
+        let source = "class Item { void pendingEdit(){} }";
+        let update = |revision, version, path: &str, text: &str| {
+            json!({
+                "revision":revision, "alive":["a"], "changes":[
+                    {"docId":"a","path":path,"text":text,"bufferVersion":version}
+                ]
+            })
+        };
+        let epoch = scope.epoch.load(Ordering::Acquire);
+        assert_eq!(scope.synchronize(update(1, 2, &path, source)).unwrap(), 1);
+        assert_ne!(epoch, scope.epoch.load(Ordering::Acquire));
+        assert!(scope.synchronize(update(1, 3, &path, "")).is_err());
+        assert!(scope.synchronize(update(2, 1, &path, "")).is_err());
+        assert!(scope.synchronize(update(2, 2, &path, "stale")).is_err());
+        assert!(
+            scope
+                .synchronize(update(
+                    2,
+                    3,
+                    &display_path(&data.join("configuration/preferences.json")),
+                    source
+                ))
+                .is_err()
+        );
+        let response = scope
+            .query(
+                scope.cancel(),
+                json!({
+                    "op":"outline","path":path,"source":source
+                }),
+                &Windows::default(),
+                Some((next_view(), Cancellation::default())),
+            )
+            .unwrap();
+        assert!(
+            response["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "pendingEdit"),
+            "{response}"
+        );
+        let (drafts, _) = scope
+            .overlays(&Windows::default(), &scope.root, true)
+            .unwrap();
+        assert_eq!(drafts["Item.java"].as_ref(), source);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "class Item { void work(){} }"
+        );
+        scope
+            .synchronize(json!({"revision":3,"alive":[],"changes":[]}))
+            .unwrap();
+        assert!(
+            scope
+                .overlays(&Windows::default(), &scope.root, true)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        drop(scope);
+        shutdown();
+        assert!(released());
+        return;
+    }
     if phase == "markers" {
         let bound = Path::new(binding["root"].as_str().unwrap());
         let search = |input| scope.query(scope.cancel(), input, &Windows::default(), None);
@@ -83,14 +294,20 @@ fn navigation_native_restart() {
         assert_eq!(scope.cache.lock().unwrap().disk.len(), 1);
         assert!(search(json!({"op":"routeSearch","query":"/","markerPath":display_path(&base.join("outside.js"))})).is_err());
         let all = search(json!({"op":"routeSearch","query":"/"})).unwrap();
-        assert!(all["items"].as_array().unwrap().iter().any(|row| row["path"] == path));
+        assert!(
+            all["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["path"] == path)
+        );
         assert!(scope.cache.lock().unwrap().disk.len() >= 68);
         drop(scope);
         shutdown();
         assert!(released());
         return;
     }
-    if phase == "oversize" {
+    if matches!(phase.as_str(), "oversize" | "manifest_warm") {
         // Use the authorized path returned by bind. Windows TEMP may contain
         // an 8.3 alias or casing that differs from the canonical grant root.
         let bound_root = Path::new(binding["root"].as_str().unwrap());
@@ -110,16 +327,47 @@ fn navigation_native_restart() {
                 Some((next_view(), Cancellation::default())),
             )
             .unwrap();
-        assert_eq!(page["complete"], false);
-        assert!(page["reason"].as_str().unwrap().contains("512 KiB"));
+        let files = {
+            let cache = scope.cache.lock().unwrap();
+            assert!(cache.disk.is_empty());
+            let d = &cache.domain.as_ref().unwrap().0;
+            let (hits, misses, writes) = d.stats().unwrap();
+            let parses = d.parses()[0];
+            eprintln!(
+                "phase={phase} nonresident java parses={parses} hits={hits} misses={misses} writes={writes}"
+            );
+            if phase == "manifest_warm" {
+                assert_eq!(parses, 0);
+                assert!(hits >= 2);
+            } else {
+                assert!(parses >= 2 && writes >= 2);
+            }
+            cache.inventory.clone().unwrap()
+        };
+        // The provider proves direct overrides but deliberately does not
+        // claim complete knowledge of inherited bodies or external mappings.
+        assert_eq!(page["complete"], false, "{page}");
+        assert!(
+            page["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("Explicit overrides")),
+            "{page}"
+        );
         assert!(
             page["items"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|r| r["name"] == "run" && r["down"] == true && r["exact"] == false),
+                .any(|r| r["name"] == "run"
+                    && r["down"] == true
+                    && r["exact"] == true
+                    && r["line"] == 2
+                    && r["relative"] == "zzImpl.java"),
             "{page}"
         );
+        scope.invalidate();
+        assert!(!files.valid());
+        assert!(files.read_source(Language::Java, "Api.java").is_err());
         drop(scope);
         shutdown();
         assert!(released());
@@ -153,9 +401,35 @@ fn navigation_native_restart() {
         }
     }
     if phase == "revoke" {
+        // 模拟已进入语言查询的读取者：撤权不得等待缓存锁或提前丢掉待清理的域。
+        let epoch = scope.epoch.load(Ordering::Acquire);
+        let cache = scope.cache.lock().unwrap();
+        let _reading = scope
+            .reads
+            .begin(
+                scope.request.load(Ordering::Acquire),
+                Cancellation::default(),
+            )
+            .unwrap();
+        let files = Inventory::capture(
+            &scope.root,
+            &["Item.java".to_owned()],
+            language,
+            scope.epoch.clone(),
+            epoch,
+            scope.reads.clone(),
+            || true,
+        )
+        .unwrap();
+        assert!(files.read_source(Language::Java, "Item.java").is_ok());
         let workspace =
             json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});
         workspace_will_change(&data, None, Some(&workspace.to_string()));
+        assert!(cache.domain.is_some());
+        assert!(!files.valid());
+        assert!(files.read_source(Language::Java, "Item.java").is_err());
+        drop(_reading);
+        drop(cache);
         assert!(scope.verify().is_err());
         assert!(active().is_none());
     }

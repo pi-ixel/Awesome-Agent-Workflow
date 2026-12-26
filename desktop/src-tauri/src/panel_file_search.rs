@@ -302,7 +302,7 @@ impl Search {
                 .filter(|e| {
                     !e.directory
                         && !e.link
-                        && crate::live_navigation::language(&e.relative).is_some()
+                        && crate::live_navigation::input_language(&e.relative).is_some()
                 })
                 .map(|e| e.relative.to_string())
                 .collect(),
