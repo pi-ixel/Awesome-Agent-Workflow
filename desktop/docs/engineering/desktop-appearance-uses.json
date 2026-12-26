@@ -72,6 +72,9 @@
   "plugins/documents/codeNavigation/useOutline.tsx": [
     "专用渲染依赖 · @codemirror/view"
   ],
+  "plugins/documents/editor/indentation.ts": [
+    "专用渲染依赖 · @codemirror/state"
+  ],
   "plugins/documents/ui/FileDocumentTools.tsx": [
     "FileDocumentTools · <input>",
     "FileDocumentTools · 内嵌图形",
@@ -105,6 +108,7 @@
   ],
   "plugins/documents/ui/markdownFind.ts": [
     "专用渲染依赖 · @codemirror/search",
+    "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
   ],
   "plugins/documents/ui/sourceCommands.ts": [
