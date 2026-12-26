@@ -68,6 +68,7 @@ import { replaceTaskMarker } from "../../../shared/ui/markdown/readingMarkup.ts"
 import { MarkdownAppearance } from "../../../shared/ui/markdown/theme.ts";
 import { LocationButton, NavigationPopup } from "../codeNavigation/NavigationPopup.tsx";
 import { definitionReason } from "../codeNavigation/candidateWindow.ts";
+import { typeDefinitionMenu } from "./javaDefinition.ts";
 import { useCodeNavigation } from "../codeNavigation/useCodeNavigation.ts";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import {
@@ -953,7 +954,11 @@ export function FilePreview({
               return;
             }
             const format = formatMenu(sourceView, path, shortcuts?.label("editor.format") ?? "Ctrl+Alt+L");
-            const entries: ContextMenuEntry[] = format ? [format, { type: "separator" }, ...menuEntries] : menuEntries;
+            const type = typeDefinitionMenu(sourceView, path, shortcuts?.label("editor.typeDefinition"));
+            const commands: ContextMenuEntry[] = [];
+            if (type) commands.push(type);
+            if (format) commands.push(format);
+            const entries: ContextMenuEntry[] = commands.length ? [...commands, { type: "separator" }, ...menuEntries] : menuEntries;
             openMenu("preview-more", "更多", entries, { trigger: event.currentTarget });
           }}
         >
@@ -1013,8 +1018,9 @@ export function FilePreview({
         anchor={{line:navigationCandidates.line,gutter:navigationCandidates.op==="relations"}}
         label={navigationCandidates.op==="definition"
           ? navigationCandidates.previewOnly ? "预览定义" : "选择定义"
+          : navigationCandidates.op==="typeDefinition"?"选择类型定义"
           : navigationCandidates.op==="relations"?"选择关联声明":navigationCandidates.op==="routes"?"HTTP 双向导航":navigationCandidates.op==="references"?"查找引用":"查找实现"}
-        reason={navigationCandidates.op==="definition" ? definitionReason(navigationCandidates.page) : undefined}
+        reason={navigationCandidates.op==="definition" || navigationCandidates.op==="typeDefinition" ? definitionReason(navigationCandidates.page) : undefined}
       >
         {navigationCandidates.page.items.map((item,index)=>{
           const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
