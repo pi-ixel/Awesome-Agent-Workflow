@@ -78,6 +78,7 @@ export function useFileProblems(
             tone="ghost"
             size="compact"
             type="button"
+            className="text-warn-ink"
             aria-label={label}
             data-hint={[label, reason, shortcuts?.label("global.problems")]
               .filter(Boolean)
@@ -92,10 +93,7 @@ export function useFileProblems(
               });
             }}
           >
-            <span className="text-warn-ink">
-              {total || "!"}
-              {reason && total > 0 ? "*" : ""}
-            </span>
+            {total ? String(total) + (reason ? "+" : "") : "!"}
           </ActionButton>
         )}
         {panel?.owner === provider && (

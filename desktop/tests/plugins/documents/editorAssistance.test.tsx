@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -11,6 +12,9 @@ import { undo } from "@codemirror/commands";
 import { Text } from "@codemirror/state";
 import { afterEach, expect, it, vi } from "vitest";
 import { SourceEditor } from "../../../src/plugins/documents/ui/SourceEditor.tsx";
+import {useFileProblems} from "../../../src/plugins/documents/ui/fileProblems.tsx";
+import {createShortcuts} from "../../../src/plugins/workbench/shortcuts/registry.ts";
+import {createConfigurationScope} from "../../../src/plugins/configuration/storage/records.ts";
 import { createMarkdownEditor } from "../../../src/plugins/documents/editor/editor.ts";
 import {
   checkedEdits,
@@ -322,6 +326,32 @@ it("工作区失效后立即输入，保留本次自动补全", async () => {
   await screen.findByRole("option");
   key("Tab");
   expect(view.state.doc.toString()).toBe("fresh");
+});
+it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作", () => {
+  const registry = createShortcuts(createConfigurationScope({
+    getItem: () => null, setItem: () => {},
+  }, "test"), () => {});
+  disposers.push(registry.attach(window), () => registry.dispose());
+  const {provider,content,revoke}=setup("bad",["diagnostics"],q=>Promise.resolve(page(q,[])));
+  const hook=renderHook(()=>useFileProblems(provider,registry.service,content));
+  const open=vi.fn(()=>true);
+  const items=Array.from({length:41},(_,i)=>({
+    op:"diagnostics" as const,id:String(i),location:{path,range:range(0,3)},severity:"error" as const,
+    rule:"type",message:"错误"+i,related:[],fixIds:[],
+  }));
+  act(()=>hook.result.current.report({items,complete:false,reason:"缺少依赖",open,current:()=>provider.current()}));
+  const ui=render(<>{hook.result.current.button}</>);
+  fireEvent.keyDown(content,{key:"6",code:"Digit6",altKey:true});
+  ui.rerender(<>{hook.result.current.button}</>);
+  expect(screen.getByText("缺少依赖")).toBeTruthy();
+  expect(screen.queryByText("错误40")).toBeNull();
+  fireEvent.click(screen.getByText("下一页"));
+  ui.rerender(<>{hook.result.current.button}</>);
+  fireEvent.click(screen.getByText("错误40"));
+  expect(open).toHaveBeenCalledWith(40,false);
+  revoke();
+  hook.rerender();
+  expect(hook.result.current.button).toBeNull();
 });
 it.each([true, false])(
   "覆盖完整度为 %s 时只展示已核对的修复，用户确认后一次撤销",
