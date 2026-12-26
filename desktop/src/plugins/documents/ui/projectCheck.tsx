@@ -61,8 +61,8 @@ export function useProjectCheck(
   )
     return null;
   const active =
-    page?.job === running.current && page?.current() ? page : undefined;
-  const checking = busy && running.current === busy;
+    page?.job.owner === provider && page.job.path === path && page.current() ? page : undefined;
+  const checking = busy?.owner === provider && busy.path === path && !busy.abort.signal.aborted;
   function start() {
     if (!editor || !path || !provider?.current()) return;
     const doc = editor.snapshot(path);
@@ -130,7 +130,7 @@ export function useProjectCheck(
             message: item.message,
           };
         });
-        reason = providerReason(answer.reason) || reason;
+        reason = providerReason(answer.reason ?? undefined) || reason;
         const message =
           reason ||
           (next

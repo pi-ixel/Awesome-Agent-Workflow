@@ -13,6 +13,7 @@ import { Text } from "@codemirror/state";
 import { afterEach, expect, it, vi } from "vitest";
 import { SourceEditor } from "../../../src/plugins/documents/ui/SourceEditor.tsx";
 import {useFileProblems} from "../../../src/plugins/documents/ui/fileProblems.tsx";
+import {useProjectCheck} from "../../../src/plugins/documents/ui/projectCheck.tsx";
 import {createShortcuts} from "../../../src/plugins/workbench/shortcuts/registry.ts";
 import {createConfigurationScope} from "../../../src/plugins/configuration/storage/records.ts";
 import { createMarkdownEditor } from "../../../src/plugins/documents/editor/editor.ts";
@@ -326,6 +327,26 @@ it("工作区失效后立即输入，保留本次自动补全", async () => {
   await screen.findByRole("option");
   key("Tab");
   expect(view.state.doc.toString()).toBe("fresh");
+});
+it("主动检查保持独立，翻页保留部分原因，撤权后不能定位", async () => {
+  const {provider,editor,query,revoke}=setup("bad",["diagnostics"],q=>Promise.resolve(page(q,[
+    {op:"diagnostics",id:"x",location:{path,range:range(0,1)},severity:"error",message:q.cursor?"末页":"首页",rule:"rule",related:[],fixIds:[]},
+  ],{current:()=>provider.current(),complete:false,nextCursor:q.cursor?null:"second",reason:q.cursor?undefined:"仅部分依赖"})));
+  const open=vi.fn();
+  function Project(){
+    return useProjectCheck(provider,editor,path,open,()=>{});
+  }
+  render(<Project/>);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  await screen.findByText("首页");
+  expect(query.mock.calls[0]?.[0].action).toEqual({op:"diagnostics",scope:"project"});
+  fireEvent.click(screen.getByText("下一页检查结果"));
+  const last=await screen.findByText("末页");
+  expect(screen.queryByText("首页")).toBeNull();
+  expect(screen.getByText("仅部分依赖")).toBeTruthy();
+  revoke();
+  fireEvent.click(last);
+  expect(open).not.toHaveBeenCalled();
 });
 it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作", () => {
   const registry = createShortcuts(createConfigurationScope({
