@@ -278,7 +278,12 @@ describe("项目右栏", () => {
     expect(screen.getByRole("textbox", { name: "聊天草稿" })).toBe(input);
     expect(input).toHaveValue("未发送的草稿");
   });
-  it("切项目使迟到文件读取失效，预览不建立 watcher", async () => {
+  it("切项目使迟到文件读取失效，释放旧预览监听并保留当前监听", async () => {
+    const stopA = vi.fn();
+    const stopB = vi.fn();
+    const watch = vi.spyOn(panelService, "watch").mockImplementation(async (paths) =>
+      paths[0]?.path === "D:/a" ? stopA : stopB,
+    );
     let finish: ((data: FilePreview) => void) | undefined;
     vi.spyOn(panelService, "preview").mockImplementation((path) =>
       path.startsWith("D:/a")
@@ -314,7 +319,14 @@ describe("项目右栏", () => {
       await Promise.resolve();
     });
     expect(screen.queryByText("迟到的项目 A")).not.toBeInTheDocument();
-    expect(vi.spyOn(panelService, "watch")).not.toHaveBeenCalled();
+    expect(watch.mock.calls.map(([paths]) => paths)).toEqual([
+      [{ path: "D:/a", recursive: false }],
+      [{ path: "D:/b", recursive: false }],
+    ]);
+    expect(stopA).toHaveBeenCalledTimes(1);
+    expect(stopB).not.toHaveBeenCalled();
+    view.unmount();
+    expect(stopB).toHaveBeenCalledTimes(1);
   });
   it("目录监听在关闭后释放，包括异步注册晚于组件卸载", async () => {
     let complete: ((stop: () => void) => void) | undefined;
