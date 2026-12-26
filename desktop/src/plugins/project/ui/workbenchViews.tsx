@@ -1,6 +1,7 @@
 import type { WorkbenchService } from "../../workbench/service.ts";
 import { useApprovalValue } from "./bindings/conversationView.ts";
-import { useMemo, useSyncExternalStore } from "react";
+import { useWorkspaceValue } from "./bindings/workspaceView.ts";
+import { useMemo, useRef, useSyncExternalStore } from "react";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import type {
   ProjectViewProps,
@@ -19,6 +20,7 @@ import {
   SessionView,
   type DraftPrompt,
 } from "../conversation/ui/SessionView.tsx";
+import type { ProjectResume, ProjectResumeRef } from "../conversation/ui/sessionResume.ts";
 import { ConversationDocumentContext, type ConversationDocumentView } from "../conversation/ui/documentView.ts";
 import { ArchiveNotice } from "./ArchiveNotice.tsx";
 import ProjectOverview from "./ProjectOverview.tsx";
@@ -27,6 +29,7 @@ import {
   projectConversationPageId,
   projectOverviewPageId,
 } from "../workspace/pageIds.ts";
+import { isPrivateWorkspace } from "../workspace/knownPaths.ts";
 import { useDiffAnnotationReview } from "../conversation/changes/DiffAnnotationReview.tsx";
 
 function ProjectDialogs() {
@@ -62,6 +65,7 @@ export interface ProjectPageDeps {
 
 /** 会话视图的可选替换：在项目页以外（例如 Supervisor 页面）显示时用自己的扩展位。 */
 export interface ConversationPageProps {
+  readonly projectResume?: ProjectResumeRef;
   /** 给了就用它代替项目界面共用的扩展；null 表示不显示扩展位。 */
   readonly extension?: ProjectExtension | null;
   /** 空会话下方的建议；不给时用项目会话的默认建议。 */
@@ -84,6 +88,7 @@ export function createConversationPage({
   workbench,
 }: ProjectPageDeps) {
   return function SessionPage({
+    projectResume,
     extension: override,
     draftPrompts,
     lead,
@@ -124,6 +129,7 @@ export function createConversationPage({
     return (
       <ConversationDocumentContext.Provider value={links}>
         <SessionView
+          projectResume={projectResume}
           fileCandidates={documents?.fileCandidates}
           ownsFindShortcut={documents?.ownsFindShortcut}
           skillCandidates={candidates}
@@ -150,7 +156,10 @@ export function createProjectPages(
   const { extension, openArchiveSettings } = deps;
   const ConversationPage = createConversationPage(deps);
   function SessionPage() {
-    return <ConversationPage />;
+    const projectResume = useRef<ProjectResume | null>(null);
+    const isPrivate = useWorkspaceValue((state) => isPrivateWorkspace(state, state.activePath));
+    // 私有工作区由插件自己的会话页显示，项目页只保留归还时的阅读位置。
+    return isPrivate ? null : <ConversationPage projectResume={projectResume} />;
   }
   function OverviewPage({ project }: ProjectViewProps) {
     const ExtensionOverview = useStore(extension, (state) => state.view?.Overview);

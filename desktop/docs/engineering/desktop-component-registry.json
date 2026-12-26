@@ -769,7 +769,7 @@
   },
   "plugins/project/conversation/ui/AssistantMessage.tsx": {
     "definitions": {
-      "内容与专用绘制": ["AssistantMessage", "AssistantMessageBase"]
+      "内容与专用绘制": ["AssistantMessage", "AssistantMessageBase", "ReplyForkAction"]
     },
     "targets": []
   },

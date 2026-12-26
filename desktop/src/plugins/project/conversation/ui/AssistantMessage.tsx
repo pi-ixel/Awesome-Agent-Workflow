@@ -27,6 +27,60 @@ import {
 import { formatClock } from "./clock.ts";
 import { MarkdownView } from "../../../../shared/ui/MarkdownView.tsx";
 
+/** 忙闲切换只更新可见的分支按钮，历史回复无需重新渲染或遍历会话列表。 */
+function ReplyForkAction({
+  item,
+  target,
+}: {
+  readonly item: AssistantMessageItem;
+  readonly target: SessionForkSelection["target"];
+}) {
+  const session = useConversation()?.session;
+  const status = useSessionValue((state) => {
+    if (!state.isBound || !state.supportsFork) return null;
+    const canFork = replyForkPoint(state, item) !== undefined;
+    if (!canFork && !(state.supportsForkCursor && state.requiresReplyCursor))
+      return null;
+    if (state.isAgentRunning || state.isAwaitingUser) return "busy";
+    return canFork ? "ready" : "missing";
+  });
+  const [confirmFork, setConfirmFork] = useState<SessionForkSelection | null>(
+    null,
+  );
+  return (
+    <>
+      {status && (
+        <IconButton
+          aria-label={sessionForkLabel}
+          data-hint={
+            status === "busy"
+              ? "会话运行中，结束后可分支"
+              : status === "missing"
+                ? "无法定位已完成的回复，请刷新历史后重试"
+                : sessionForkLabel
+          }
+          disabled={status !== "ready"}
+          iconSize="compact"
+          onClick={() => {
+            const title = session
+              ?.getState()
+              .sessions.find((entry) => entry.id === target.sessionId)?.title;
+            setConfirmFork({ target, title: title ?? "", replyId: item.id });
+          }}
+        >
+          <ForkArrowIcon className="ui-icon-15" />
+        </IconButton>
+      )}
+      {confirmFork && (
+        <SessionForkDialog
+          {...confirmFork}
+          onClose={() => setConfirmFork(null)}
+        />
+      )}
+    </>
+  );
+}
+
 function AssistantMessageBase({
   item: layoutItem,
   showActions = true,
@@ -45,31 +99,6 @@ function AssistantMessageBase({
   const sessionId = useSessionValue((state) => state.activeSessionId ?? state.openingSessionId);
   const agentKey = useSessionValue((state) => state.agentKey);
   const workingDirectory = useSessionValue((state) => state.workingDirectory);
-  const canForkReply = useSessionValue(
-    (state) =>
-      showActions &&
-      state.isBound &&
-      replyForkPoint(state, layoutItem) !== undefined,
-  );
-  const isCursorMissing = useSessionValue(
-    (state) =>
-      showActions &&
-      state.isBound &&
-      state.supportsFork &&
-      state.supportsForkCursor &&
-      state.requiresReplyCursor &&
-      !layoutItem.isStreaming &&
-      !canForkReply,
-  );
-  const isForkBusy = useSessionValue(
-    (state) => state.isAgentRunning || state.isAwaitingUser,
-  );
-  const sessionTitle = useSessionValue(
-    (state) => state.sessions.find((entry) => entry.id === sessionId)?.title,
-  );
-  const [confirmFork, setConfirmFork] = useState<SessionForkSelection | null>(
-    null,
-  );
   const [fileError, setFileError] = useState<string | null>(null);
   const onOpenFile = useCallback(async (path: string, line?: number, anchor?: HTMLElement) => {
     if (!project || !openPath) return;
@@ -138,28 +167,11 @@ function AssistantMessageBase({
             tone="muted"
             icon={<CopyIcon className="ui-icon-15" strokeWidth={1.8} />}
           />
-          {project && agentKey && sessionId && (canForkReply || isCursorMissing) && (
-            <IconButton
-              aria-label={sessionForkLabel}
-              data-hint={
-                isForkBusy
-                  ? "会话运行中，结束后可分支"
-                  : isCursorMissing
-                    ? "无法定位已完成的回复，请刷新历史后重试"
-                    : sessionForkLabel
-              }
-              disabled={isForkBusy || isCursorMissing}
-              iconSize="compact"
-              onClick={() =>
-                setConfirmFork({
-                  target: { workspacePath: project, agentKey, sessionId },
-                  title: sessionTitle ?? "",
-                  replyId: item.id,
-                })
-              }
-            >
-              <ForkArrowIcon className="ui-icon-15" />
-            </IconButton>
+          {project && agentKey && sessionId && !layoutItem.isStreaming && (
+            <ReplyForkAction
+              item={layoutItem}
+              target={{ workspacePath: project, agentKey, sessionId }}
+            />
           )}
           {usage !== undefined && <TurnUsageBadge usage={usage} />}
           {(() => {
@@ -174,12 +186,6 @@ function AssistantMessageBase({
             ) : null;
           })()}
         </div>
-      )}
-      {confirmFork && (
-        <SessionForkDialog
-          {...confirmFork}
-          onClose={() => setConfirmFork(null)}
-        />
       )}
     </div>
   );
