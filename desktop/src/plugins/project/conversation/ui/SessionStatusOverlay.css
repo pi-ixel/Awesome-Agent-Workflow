@@ -30,6 +30,29 @@
   scale: calc(0.94 + 0.06 * var(--status-panel-visible));
 }
 
+/* The card owns the outer gutter and dividers. Navigation rows supply
+   their own second half-rem of horizontal padding. */
+.session-status-sections {
+  padding: 0 0.5rem 0.5rem;
+}
+
+.session-status-sections > * {
+  margin: 0;
+  padding: 0.5rem;
+}
+
+.session-status-sections > [data-status-rows] {
+  padding-inline: 0;
+}
+
+.session-status-sections > :not(:last-child) {
+  border-bottom: 1px solid var(--color-line);
+}
+
+.session-status-sections > :last-child {
+  padding-bottom: 0;
+}
+
 .session-git-viewport {
   container-type: inline-size;
 }

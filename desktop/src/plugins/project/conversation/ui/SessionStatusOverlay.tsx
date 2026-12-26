@@ -44,7 +44,7 @@ function Section({
   const [open, setOpen] = useState(true);
   const branchId = useId();
   return (
-    <section className="border-b border-line py-2 last:border-b-0">
+    <section data-status-rows="">
       <NavigationRow
         layout="tree"
         aria-expanded={open}
@@ -409,12 +409,12 @@ export function SessionStatusOverlay({
                     />
                   )}
                 </div>
-                <div className="max-h-[min(64dvh,32rem)] overflow-y-auto px-2 pb-2">
+                <div className="session-status-sections max-h-[min(64dvh,32rem)] overflow-y-auto">
                   {(gitLabel ||
                     git.error ||
                     git.watchError ||
                     (git.loading && !git.data)) && (
-                    <section className="border-b border-line py-2 last:border-b-0">
+                    <section data-status-rows="">
                       {gitLabel ? (
                         <GitEntry
                           key={project}
