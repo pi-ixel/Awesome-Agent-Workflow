@@ -52,13 +52,14 @@ test("批注根据日志可见首行对齐，横向滚动后重算并保留已�
   const code = log.locator("[data-file-line='1'] code");
   await expect(code).toBeVisible();
   const select = (end: number) =>
-    code.evaluate((element, last) => {
-      const range = document.createRange();
-      range.setStart(element.firstChild!, 12);
-      range.setEnd(element.firstChild!, last);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
+    code.evaluate(async (element, last) => {
+      element.closest<HTMLElement>(".cm-content")!.focus();
+      const text = element.firstChild!;
+      // Give CodeMirror the native selectionchange before the pointer is released.
+      window.getSelection()!.setBaseAndExtent(text, last, text, 12);
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
       element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     }, end);
   const popup = page.getByRole("group", { name: "选区操作" });
