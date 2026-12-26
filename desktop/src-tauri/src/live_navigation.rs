@@ -1155,6 +1155,29 @@ impl Scope {
                     .map_err(|e| format!("编辑请求未完成：{e:?}"))?;
                     self.verify()?;
                     self.check_lane(lane, epoch)?;
+                    // The provider only sees successfully admitted inputs. Its coverage
+                    // does not certify files omitted by the host or missing overlays.
+                    if input["op"] == "editor" && input["request"]["action"]["op"] != "format" {
+                        let missing_draft = cache
+                            .dirty
+                            .keys()
+                            .any(|p| input_language(p) == Some(lang) && !cache.editor.contains(p));
+                        if cache.partial || missing_draft {
+                            let mut reasons = Vec::new();
+                            if cache.partial {
+                                reasons.push("工作区文件未能全部读取");
+                            }
+                            if missing_draft {
+                                reasons.push("未保存覆盖尚不完整");
+                            }
+                            if let Some(reason) = result["reason"].as_str() {
+                                reasons.push(reason);
+                            }
+                            let reason = reasons.join("。");
+                            result["reason"] = json!(reason);
+                            result["complete"] = json!(false);
+                        }
+                    }
                     result["epoch"] = json!(epoch);
                     return Ok(result);
                 }

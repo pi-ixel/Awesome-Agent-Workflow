@@ -51,6 +51,7 @@ fn navigation_native_restart() {
             "after",
             "markers",
             "type_definition",
+            "editor_partial",
             "symbol_pages",
             "thresholds",
             "oversize",
@@ -133,7 +134,10 @@ fn navigation_native_restart() {
         )
         .unwrap();
     }
-    if phase == "type_definition" {
+    if phase == "editor_partial" {
+        std::fs::write(root.join("Unreadable.java"), [0xff, 0xfe, 0xff]).unwrap();
+    }
+    if phase == "type_definition" || phase == "editor_partial" {
         std::fs::write(
             root.join("Api.java"),
             "interface Api { void run(Long id); }",
@@ -211,7 +215,7 @@ fn navigation_native_restart() {
         assert!(released());
         return;
     }
-    if phase == "type_definition" {
+    if phase == "type_definition" || phase == "editor_partial" {
         let folder = Path::new(binding["root"].as_str().unwrap());
         let api = display_path(&folder.join("Api.java"));
         let path = display_path(&folder.join("Caller.java"));
@@ -249,6 +253,24 @@ fn navigation_native_restart() {
         let signature =
             || run(query(json!({"op":"signatureHelp","position":pos("id);")}))).unwrap();
         let diagnostics = || run(query(json!({"op":"diagnostics","scope":"file"}))).unwrap();
+        if phase == "editor_partial" {
+            let answer = signature();
+            assert_eq!(answer["items"][0]["signatures"][0], "run(Long)", "{answer}");
+            for page in [answer, diagnostics()] {
+                assert_eq!(page["complete"], false, "{page}");
+                assert!(
+                    page["reason"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("工作区文件未能全部读取")),
+                    "{page}"
+                );
+            }
+            drop(scope);
+            shutdown();
+            assert!(released());
+            std::fs::write(root.join("Unreadable.java"), "class Readable {}").unwrap();
+            return;
+        }
         let ask = || query(json!({"op":"signatureHelp","position":pos("id);")}));
         let mut mismatched = ask();
         mismatched["request"]["path"] = json!(api);
