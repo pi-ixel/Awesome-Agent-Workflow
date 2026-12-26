@@ -347,8 +347,15 @@ it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作"
   expect(screen.queryByText("错误40")).toBeNull();
   fireEvent.click(screen.getByText("下一页"));
   ui.rerender(<>{hook.result.current.button}</>);
-  fireEvent.click(screen.getByText("错误40"));
+  fireEvent.keyDown(screen.getByText("错误40"), {key:"F4",code:"F4"});
   expect(open).toHaveBeenCalledWith(40,false);
+  act(()=>registry.service.update("problems.source",["F8"]));
+  fireEvent.keyDown(content,{key:"6",code:"Digit6",altKey:true});
+  ui.rerender(<>{hook.result.current.button}</>);
+  fireEvent.keyDown(screen.getByText("错误0"),{key:"F4",code:"F4"});
+  expect(open).toHaveBeenCalledOnce();
+  fireEvent.keyDown(screen.getByText("错误0"),{key:"F8",code:"F8"});
+  expect(open).toHaveBeenLastCalledWith(0,false);
   revoke();
   hook.rerender();
   expect(hook.result.current.button).toBeNull();
