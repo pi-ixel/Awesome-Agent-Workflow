@@ -268,11 +268,13 @@
         "FilePreview",
         "LocalImage",
         "PreviewBody",
+        "PreviewBody/plugins/documents/ui/SourceEditor.tsx#SourceEditor@gutterLane",
         "PreviewBody/renderLocalImage"
       ]
     },
     "targets": [
-      "PreviewBody/plugins/documents/ui/FileMarkdownPreview.tsx#FileMarkdownPreview@renderLocalImage → plugins/documents/ui/FilePreview.tsx#PreviewBody/renderLocalImage"
+      "PreviewBody/plugins/documents/ui/FileMarkdownPreview.tsx#FileMarkdownPreview@renderLocalImage → plugins/documents/ui/FilePreview.tsx#PreviewBody/renderLocalImage",
+      "PreviewBody/plugins/documents/ui/SourceEditor.tsx#SourceEditor@gutterLane → (inline)"
     ]
   },
   "plugins/documents/ui/FileTree.tsx": {
@@ -291,6 +293,12 @@
   "plugins/documents/ui/MarkdownSourceEditor.tsx": {
     "definitions": {
       "编辑输入": ["MarkdownSourceEditor"]
+    },
+    "targets": []
+  },
+  "plugins/documents/ui/SourceEditor.tsx": {
+    "definitions": {
+      "编辑输入": ["SourceEditor"]
     },
     "targets": []
   },
