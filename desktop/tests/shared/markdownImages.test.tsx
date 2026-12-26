@@ -340,6 +340,38 @@ it("Markdown 文本更新不重挂已加载的远程图片", () => {
   ).not.toBeInTheDocument();
 });
 
+it("回复正文不变时，网页链接跟随浏览器的可用性与当前打开操作", () => {
+  const text = "[报告](https://example.test/report)";
+  const previous = vi.fn(() => Promise.resolve());
+  const current = vi.fn(() => Promise.resolve());
+  const unavailable = () => false;
+  const { rerender } = render(
+    <MarkdownView
+      text={text}
+      onOpenExternal={previous}
+      canOpenUrl={unavailable}
+    />,
+  );
+  const link = () => screen.queryByRole("button", { name: "报告" });
+  expect(link()).toBeNull();
+  rerender(<MarkdownView text={text} onOpenExternal={previous} />);
+  expect(link()).toBeVisible();
+  rerender(<MarkdownView text={text} onOpenExternal={current} />);
+  fireEvent.click(screen.getByRole("button", { name: "报告" }));
+  expect(previous).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledExactlyOnceWith(
+    "https://example.test/report",
+  );
+  rerender(
+    <MarkdownView
+      text={text}
+      onOpenExternal={current}
+      canOpenUrl={unavailable}
+    />,
+  );
+  expect(link()).toBeNull();
+});
+
 it("通过传入的打开操作处理网页链接，并由文档服务解析本地图", () => {
   const openExternal = vi.fn<(url: string) => Promise<void>>(() =>
     Promise.resolve(),

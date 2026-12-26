@@ -793,7 +793,12 @@ function trimTrailingNewlinesInCodeTree(node: ReactNode): ReactNode {
 
 type MarkupProps = { children?: ReactNode; node?: Element };
 type TaskChange = (line: number, source: string, checked: boolean) => void;
-const MarkdownTaskChange = createContext<TaskChange | undefined>(undefined);
+// 正文不变时 Streamdown 会复用旧的组件映射。恢复会话后，链接仍需读取当前项目的操作。
+const MarkdownActions = createContext<{
+  readonly onToggleTask?: TaskChange;
+  readonly onOpenExternal?: (url: string) => Promise<void>;
+  readonly canOpenUrl?: ReplyFiles["canOpenUrl"];
+}>({});
 
 function MarkdownHeading({
   level: Heading,
@@ -883,7 +888,7 @@ function MarkdownTask({
   checked,
   type,
 }: ComponentProps<"input"> & { node?: Element }) {
-  const change = useContext(MarkdownTaskChange);
+  const { onToggleTask: change } = useContext(MarkdownActions);
   const line = node?.properties["data-task-line"];
   const source = node?.properties["data-task-source"];
   if (type !== "checkbox") return null;
@@ -907,9 +912,7 @@ function buildMarkdownComponents(options: {
   logger: Logger;
   fileRoot?: string;
   fileBase?: string;
-  canOpenUrl?: ReplyFiles["canOpenUrl"];
   onOpenFile?: (path: string, line?: number, anchor?: HTMLElement) => void;
-  onOpenExternal?: (url: string) => Promise<void>;
   assetUrl?: (path: string) => string | undefined;
   renderLocalImage?: (src: string, alt: string) => ReactNode;
   canRenderMedia: boolean;
@@ -919,9 +922,7 @@ function buildMarkdownComponents(options: {
   const {
     fileRoot,
     fileBase,
-    canOpenUrl,
     onOpenFile,
-    onOpenExternal,
     assetUrl,
     renderLocalImage,
     canRenderMedia,
@@ -992,6 +993,7 @@ function buildMarkdownComponents(options: {
     },
     a: function MarkdownLink({ children, href }) {
       const checks = useContext(ReplyFilesContext);
+      const { onOpenExternal, canOpenUrl } = useContext(MarkdownActions);
       const label = (
         <LinkLabelContext.Provider value={true}>
           {children}
@@ -1275,9 +1277,7 @@ function MarkdownViewBase({
       buildMarkdownComponents({
         fileRoot,
         fileBase,
-        canOpenUrl,
         onOpenFile,
-        onOpenExternal,
         assetUrl,
         renderLocalImage,
         canRenderMedia,
@@ -1287,9 +1287,7 @@ function MarkdownViewBase({
     [
       fileRoot,
       fileBase,
-      canOpenUrl,
       onOpenFile,
-      onOpenExternal,
       assetUrl,
       renderLocalImage,
       canRenderMedia,
@@ -1315,6 +1313,10 @@ function MarkdownViewBase({
         : undefined;
     return { normalized, toggleTask };
   }, [onToggleTask, streaming, text]);
+  const actions = useMemo(
+    () => ({ onToggleTask: toggleTask, onOpenExternal, canOpenUrl }),
+    [toggleTask, onOpenExternal, canOpenUrl],
+  );
   const blocks = useMemo(
     () => replyFiles && streaming ? parseMarkdownIntoBlocks(normalized) : undefined,
     [replyFiles, streaming, normalized],
@@ -1335,7 +1337,7 @@ function MarkdownViewBase({
         <MarkdownCodeRenderers.Provider value={canUseCodeRenderers ? registeredRenderers : noCodeRenderers}>
           <ReplyFilesContext.Provider value={checks}>
             <ReplyStreamEnd.Provider value={openBlock}>
-              <MarkdownTaskChange.Provider value={toggleTask}>
+              <MarkdownActions.Provider value={actions}>
                 <Streamdown
                   animated={false}
                   isAnimating={streaming}
@@ -1355,7 +1357,7 @@ function MarkdownViewBase({
                 >
                   {normalized}
                 </Streamdown>
-              </MarkdownTaskChange.Provider>
+              </MarkdownActions.Provider>
             </ReplyStreamEnd.Provider>
           </ReplyFilesContext.Provider>
         </MarkdownCodeRenderers.Provider>
