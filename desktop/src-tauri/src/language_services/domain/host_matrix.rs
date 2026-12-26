@@ -183,6 +183,18 @@ fn assist(w: &mut Workspace, case: &Case, action: Value) -> Value {
 }
 
 #[test]
+fn java_project_diagnostics_use_the_session_without_a_document_filter() {
+    let (_dir, _domain, mut workers) = fixture();
+    let (case, w) = CASES
+        .iter()
+        .zip(&mut workers)
+        .find(|(case, _)| case.language == Language::Java)
+        .unwrap();
+    let page = assist(w, case, json!({"op":"diagnostics", "scope":"project"}));
+    assert!(page["items"].is_array());
+}
+
+#[test]
 fn editor_v1_uses_the_h1_session_for_call_info_and_diagnostics() {
     let (_dir, _domain, mut workspaces) = fixture();
     for (case, w) in CASES.iter().zip(&mut workspaces) {

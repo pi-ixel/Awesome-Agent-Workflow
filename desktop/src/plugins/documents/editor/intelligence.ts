@@ -20,7 +20,7 @@ export type EditorAction =
   | { op: "completion"; position: EditorPosition; trigger?: string }
   | { op: "signatureHelp"; position: EditorPosition }
   | { op: "hover"; position: EditorPosition }
-  | { op: "diagnostics"; scope: "file" }
+  | { op: "diagnostics"; scope: "file" | "project" }
   | {
       op: "format";
       selection?: EditorRange;
