@@ -347,7 +347,7 @@ export function createMarkdownEditor(
         if (!files.saveText)
           throw new Error("当前宿主未授权普通文件保存，草稿已保留");
         if (!root) throw new Error("文件不在授权项目内");
-        return files.saveText(root, path, expected, contents, false);
+        return files.saveText(root, path, expected, contents);
       }
       return files.saveMarkdown(path, expected, contents, false);
     }

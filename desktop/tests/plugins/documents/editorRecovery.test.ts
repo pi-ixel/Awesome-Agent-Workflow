@@ -63,7 +63,6 @@ it("重启按工作区恢复，先保留草稿等待人工核对，保存后条�
     path,
     "\uFEFFa\r\n",
     "\uFEFF中文😸\r\n",
-    false,
   );
   expect(records.size).toBe(0);
   next.dispose();
@@ -180,7 +179,7 @@ it("保存中发生另一写入不清除冲突，覆盖仅按已确认版本比�
     conflict: true,
   });
   expect(await editor.save(path, true)).toBe(true);
-  expect(saveText).toHaveBeenLastCalledWith(root, path, "external", "d", false);
+  expect(saveText).toHaveBeenLastCalledWith(root, path, "external", "d");
   editor.dispose();
 });
 it("混合行尾、孤立 CR 和代理对保持原文，独立外部修改三方合并", async () => {
@@ -201,7 +200,6 @@ it("混合行尾、孤立 CR 和代理对保持原文，独立外部修改三方
     path,
     external,
     external.replace("a", "changed"),
-    false,
   );
   expect(restoreLineBreaks(base, "a\ninsert\nline\nmid\nfinal\n")).toBe(
     "\uFEFFa\r\ninsert\r\nline\nmid\rfinal\r\n",

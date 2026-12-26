@@ -132,7 +132,6 @@ export interface DocumentFileHost {
     path: string,
     expected: string,
     contents: string,
-    force: boolean,
   ): Promise<void>;
   saveMarkdown(
     path: string,

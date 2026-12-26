@@ -72,7 +72,6 @@ it("超过普通预览上限的源码可覆盖已确认的精确版本", async (
     path,
     disk,
     "\uFEFFlocal\r\n",
-    false,
   );
   expect(preview).not.toHaveBeenCalled();
 });

@@ -159,7 +159,7 @@ export function createDocumentFileHost(
           ? requireRemote().preview(path)
           : panel.preview(path),
       ),
-    saveText: (root, path, expected, contents, force) =>
+    saveText: (root, path, expected, contents) =>
       guardPanelRequest(isExiting, async () => {
         if (isRemoteProjectPath(path) || isRemoteProjectPath(root)) {
           throw new Error("远端服务尚未提供文本写入授权，已保留修改");
@@ -170,7 +170,6 @@ export function createDocumentFileHost(
           path,
           expected,
           contents,
-          force,
         });
       }),
     saveMarkdown: (path, expected, contents, force) =>

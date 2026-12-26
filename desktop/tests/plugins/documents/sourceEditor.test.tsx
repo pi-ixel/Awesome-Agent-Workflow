@@ -69,7 +69,6 @@ it("无聊天会话时 Java 可输入，保存保留 BOM 和换行，整批修�
       path,
       base,
       "\uFEFFclass World {\r\n}\r\n",
-      false,
     ),
   );
   const saved = documents.editor.snapshot(path)!;
@@ -140,8 +139,8 @@ it("保存期间再次保存，写回不同版本且使用成功回执推进的�
   resolve();
   await Promise.all([one, two]);
   expect(saveText.mock.calls).toEqual([
-    [project, path, "a", "b", false],
-    [project, path, "b", "c", false],
+    [project, path, "a", "b"],
+    [project, path, "b", "c"],
   ]);
   expect(editor.unsaved()).toHaveLength(0);
   editor.dispose();
