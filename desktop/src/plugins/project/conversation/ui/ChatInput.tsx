@@ -45,6 +45,7 @@ import {
   encodeAnnotationMessage,
 } from "../../composer/annotationMessage.ts";
 import { AnnotationSummary } from "./AnnotationSummary.tsx";
+import { ComposerReplyQuotes } from "./ReplyQuotes.tsx";
 import { BrowserElementSummary } from "./BrowserElementSummary.tsx";
 import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
 /**
@@ -542,6 +543,7 @@ export function ChatInput({
     draft.trim().length > 0 ||
     annotationDraft.annotations.length > 0 ||
     annotationDraft.browserElements.length > 0 ||
+    annotationDraft.quotes.length > 0 ||
     images.length > 0;
   const sendBlocked = locked || disabled || sendDisabled || steerDisabled || !hasContent || hasUnsupportedImages;
   const draftTextRef = useRef("");
@@ -796,6 +798,8 @@ export function ChatInput({
           !imagesLoaded ||
           (imagesRef.current[attachmentScope]?.length ?? 0) > 0 ||
           (annotationDrafts?.getState().drafts[attachmentScope]?.annotations
+            .length ?? 0) > 0 ||
+          (annotationDrafts?.getState().drafts[attachmentScope]?.quotes
             .length ?? 0) > 0)
       )
         return false;
@@ -818,7 +822,9 @@ export function ChatInput({
       if (
         parsed &&
         scope &&
-        (parsed.annotations.length || parsed.browserElements.length)
+        (parsed.annotations.length ||
+          parsed.browserElements.length ||
+          parsed.quotes.length)
       ) {
         const store = annotationDrafts;
         if (!store) return false;
@@ -843,6 +849,17 @@ export function ChatInput({
                 !existingElements.some(
                   (existing) => existing.referenceId === element.referenceId,
                 ),
+            ),
+          ])
+        )
+          return false;
+        const existingQuotes = draft?.quotes ?? [];
+        if (
+          !store.putQuotes(scope, [
+            ...existingQuotes,
+            ...parsed.quotes.filter(
+              (quote) =>
+                !existingQuotes.some((existing) => existing.id === quote.id),
             ),
           ])
         )
@@ -1241,6 +1258,7 @@ export function ChatInput({
         message.text,
         annotationDraft.annotations,
         annotationDraft.browserElements,
+        annotationDraft.quotes,
       ),
       fileReferences,
     );
@@ -1249,6 +1267,7 @@ export function ChatInput({
       annotationDrafts &&
       (annotationDraft.annotations.length ||
         annotationDraft.browserElements.length ||
+        annotationDraft.quotes.length ||
         fileReferences.length) &&
       (!submittedScope || !annotationDrafts.submit(submittedScope, prompt))
     )
@@ -1538,6 +1557,23 @@ export function ChatInput({
         <div
           className={`composer-decoration pointer-events-none absolute inset-x-4 top-0 mx-auto transition-[max-width] duration-150 ease-out ${widthClass}`}
         >
+          <span
+            aria-hidden="true"
+            className="composer-garland"
+            data-running={running ? "true" : undefined}
+          >
+            <span className="composer-garland-wire" />
+            {(["gold", "red", "gold", "green", "gold", "red"] as const).map(
+              (tone, slot) => (
+                <span
+                  key={slot}
+                  className="composer-garland-bulb"
+                  data-bulb-slot={slot}
+                  data-bulb-tone={tone}
+                />
+              ),
+            )}
+          </span>
           {composerDecoration(textareaRef)}
         </div>
       )}
@@ -1792,6 +1828,17 @@ export function ChatInput({
             {annotationError}
           </p>
         )}
+        {draftKey && annotationDrafts && (
+          <ComposerReplyQuotes
+            key={`quotes-${draftKey}`}
+            quotes={annotationDraft.quotes}
+            onChange={(quotes) =>
+              annotationDrafts.putQuotes(draftKey, quotes)
+                ? null
+                : (annotationDrafts.getState().error ?? "引用未保存")
+            }
+          />
+        )}
         <AnnotationSummary
           key={draftKey}
           annotations={annotationDraft.annotations}
@@ -1936,7 +1983,7 @@ export function ChatInput({
                 ? steering
                   ? "输入补充内容…"
                   : "agent 正在处理，输入内容 Enter 加入队列…"
-                : "输入消息，Enter 发送，Shift+Enter 换行，/ 命令，@ 引用"
+                : "圣诞快乐 🎄 输入消息，Enter 发送，Shift+Enter 换行，/ 命令，@ 引用"
             }
             rows={1}
             style={

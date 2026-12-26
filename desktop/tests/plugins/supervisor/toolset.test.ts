@@ -22,6 +22,8 @@ async function setup() {
   const callers: Caller[] = [];
   const steps: (readonly [string, { name: string; isFailed?: true }])[] = [];
   const triggers = new Map<string, TurnTrigger>();
+  /** 各段对话存下的当前一段。 */
+  const saved = new Map<string, string>();
   const observed = vi.fn();
   const run = vi.fn<ToolRunner>((name, _args, caller) => {
     callers.push(caller);
@@ -57,7 +59,12 @@ async function setup() {
         const trigger = triggers.get(sessionId);
         return trigger && ({ trigger } as never);
       },
-      targetOf: () => undefined,
+      targetOf: (threadId) => {
+        const sessionId = saved.get(threadId);
+        return sessionId
+          ? { workspacePath: home, agentKey: "agent", sessionId }
+          : undefined;
+      },
     },
     isMatter: (threadId) => threadId.startsWith("m-"),
     extras: [],
@@ -111,6 +118,7 @@ async function setup() {
     callers,
     steps,
     triggers,
+    saved,
     observed,
   };
 }
@@ -155,6 +163,22 @@ it("每段对话领自己的一份，调用时认得出是哪段在用、有没�
   ]);
 });
 
+it("换一段没换成（如选的模型打不开），接着原来那段聊，认的还是原来那段", async () => {
+  const test = await setup();
+  await test.open({ sessionId: "s-main" });
+  test.saved.set("main", "s-main");
+  const next = await test.open({ cwd: `${home}/threads/main` });
+  next.establish("s-broken");
+  test.triggers.set("s-main", { kind: "user", text: "可以，开始吧" });
+  await test.call("t-1", "matter_start");
+  expect(test.callers[0]).toMatchObject({
+    target: { sessionId: "s-main" },
+    turn: { text: "可以，开始吧" },
+    isUnattended: false,
+  });
+  expect(test.steps[0]![0]).toBe("s-main");
+});
+
 it("做成和没做成都回给它，也都记进运行记录；别人的令牌不理", async () => {
   const test = await setup();
   await test.open({ sessionId: "s-main" });
@@ -177,7 +201,7 @@ it("做成和没做成都回给它，也都记进运行记录；别人的令牌�
   ]);
 });
 
-it("只给自己目录里的会话；不支持的 Agent 不给；会话关掉就收回令牌", async () => {
+it("只给自己目录里的会话；不支持的 Agent 不给；停用时收回令牌", async () => {
   const test = await setup();
   expect((await test.open({ workspacePath: web })).servers).toEqual([]);
   const http = (isSupported: boolean) =>
@@ -186,14 +210,33 @@ it("只给自己目录里的会话；不支持的 Agent 不给；会话关掉就
     }) as unknown as Context["agent"];
   expect((await test.open({ agent: http(false) })).servers).toEqual([]);
   expect(test.bound.size).toBe(0);
-  const opened = await test.open({ agent: http(true) });
+  await test.open({ agent: http(true) });
   expect(test.bound.size).toBe(1);
-  await opened.close();
+  test.toolset.release();
+  await settle(0);
   expect(test.bound.size).toBe(0);
   const { release } = await test.toolset.probeServer();
   expect(test.bound.size).toBe(1);
   await release();
   expect(test.bound.size).toBe(0);
+});
+
+it("对话关掉再打开、换一段接着聊，令牌不变：Agent 还带着原来的也能用", async () => {
+  const test = await setup();
+  const cwd = `${home}/threads/m-1`;
+  const first = await test.open({ cwd });
+  first.establish("s-old");
+  await first.close();
+  const again = await test.open({ cwd, sessionId: "s-old" });
+  expect(again.servers).toEqual(first.servers);
+  const next = await test.open({ cwd });
+  next.establish("s-new");
+  expect(next.servers).toEqual(first.servers);
+  await test.call("t-1", "matter_list");
+  expect(test.callers.at(-1)).toMatchObject({
+    threadId: "m-1",
+    target: { sessionId: "s-new" },
+  });
 });
 
 it("自己的工具不用逐次批准：认各 Agent 的写法，改文件、跑命令和别人的照常问", async () => {

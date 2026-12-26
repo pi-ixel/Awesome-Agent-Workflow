@@ -1,11 +1,18 @@
 import { afterEach, expect, test } from "vitest";
 import type { SessionRecordsHost } from "../../../src/plugins/host/types.ts";
-import { statusOf } from "../../../src/plugins/supervisor/matters/model.ts";
+import {
+  nextSteps,
+  statusOf,
+  unowned,
+  type Matter,
+  type Work,
+} from "../../../src/plugins/supervisor/matters/model.ts";
 import {
   api,
   createHarness,
   ended,
   oldSession,
+  quoting,
   ran,
   said,
   settle,
@@ -89,7 +96,7 @@ test("开始要有用户在记下之后说的原话，之前说的和编的都�
   ]);
   await expect(
     sv.tool("matter_start", { id, userSaid: "可以，开始吧" }),
-  ).rejects.toThrow("没有说过");
+  ).rejects.toThrow("还没听过你的安排");
   sv.say("可以，开始吧");
   await sv.tool("matter_start", { id, userSaid: "可以，开始吧" });
   await settle();
@@ -112,7 +119,7 @@ test("听完方案说了开始，才记下来的事直接开始，不用再说�
       turn: { kind: "work", text: "" },
       isUnattended: true,
     }),
-  ).rejects.toThrow("没有说过");
+  ).rejects.toThrow("还没听过你的安排");
   await sv.tool("matter_start", start);
   expect(sv.matter().approved?.basis).toContain("就按这个做，开始吧");
 });
@@ -150,8 +157,34 @@ test("接着用、分出旧会话只能用在它自己的项目里", async () =>
     sv.plan(work({ project: "api", how: "continue" })),
   ).rejects.toThrow("不能用来做");
   sv.forkSupport.agent = true;
-  const matter = await sv.plan(work({ project: "web", how: "fork" }));
+  await expect(sv.plan(work({ project: "web", how: "fork" }))).rejects.toThrow(
+    "在 reason 写清为什么用它",
+  );
+  const matter = await sv.plan(
+    work({ project: "web", how: "fork", reason: "规则是它定的" }),
+  );
   expect(matter.works[0]!.from?.sessionId).toBe("old");
+});
+
+test("会在用户自己的会话里说话的，提醒它告诉用户", async () => {
+  const sv = await setup({ sessions: [oldSession("old")] });
+  const told = await sv.tool("matter_open", {
+    title: "满减",
+    goal: "满 300 减 50",
+    criteria: ["折后满 300 减 50"],
+    request: "做个满减",
+    works: [
+      {
+        title: "写",
+        task: "写",
+        project: "web",
+        how: "continue",
+        sessionId: "old",
+        reason: "规则是它定的",
+      },
+    ],
+  });
+  expect(told).toContain("会接着用用户的会话「旧会话 old」");
 });
 
 // ---- 改要求 ----
@@ -202,7 +235,102 @@ test("开始前改了内容，之前说的同意作废", async () => {
   await sv.tool("matter_update", { id, goal: "满 200 减 30" });
   await expect(
     sv.tool("matter_start", { id, userSaid: "可以，开始吧" }),
+  ).rejects.toThrow("要求又改过");
+});
+
+test("他同意时又加了一条：写明是照他哪句话改的，就能直接开始", async () => {
+  const sv = await setup();
+  const { id } = await sv.plan();
+  sv.reply("main-session", "这样做：满 300 减 50。做吗？");
+  sv.say("可以开始。再加一条：README 写上怎么用券");
+  await settle();
+  const start = () => sv.tool("matter_start", { id, userSaid: "可以开始" });
+  const criteria = [{ text: "README 写了怎么用券" }];
+  expect(await sv.tool("matter_update", { id, criteria })).toContain(
+    "原话填进 userSaid",
+  );
+  await expect(start()).rejects.toThrow("要求又改过");
+  await expect(
+    sv.tool("matter_update", { id, userSaid: "文档也写上" }),
   ).rejects.toThrow("没有说过");
+  await sv.tool("matter_update", {
+    id,
+    userSaid: "再加一条：README 写上怎么用券",
+  });
+  await start();
+  expect(sv.matter().approved?.basis).toContain("可以开始");
+  expect(sv.matter().changes[0]!.basis).toContain("README 写上怎么用券");
+});
+
+test("改标准只写要改的几条，别的不动；去掉的要点名，编号不再用", async () => {
+  const sv = await setup();
+  const { id } = await sv.plan();
+  const listed = () => sv.matter().criteria.map((item) => [item.id, item.text]);
+  const output = await sv.tool("matter_update", {
+    id,
+    criteria: [
+      { text: "README 写了怎么用券" },
+      { id: "c1", text: "折后满 200 减 30" },
+    ],
+    // 只写要改的那一栏；新标准写第几条，等谁写编号。
+    works: [
+      { id: "w1", title: "算价", criteria: ["c1", "c2"] },
+      {
+        title: "文档",
+        task: "写",
+        project: "api",
+        criteria: ["1"],
+        after: ["w1"],
+      },
+    ],
+  });
+  expect(listed()).toEqual([
+    ["c1", "折后满 200 减 30"],
+    ["c2", "测试全部通过"],
+    ["c3", "README 写了怎么用券"],
+  ]);
+  expect(output).toContain("c3 README 写了怎么用券");
+  expect(sv.matter().works).toMatchObject([
+    { id: "w1", title: "算价", task: "实现满减", criteria: ["c1", "c2"] },
+    { id: "w2", title: "文档", criteria: ["c3"], after: ["w1"] },
+  ]);
+  const works = (args: object) => sv.tool("matter_update", { id, ...args });
+  await expect(works({ works: [{ id: "w9", task: "写" }] })).rejects.toThrow(
+    "没有这几项：w9",
+  );
+  await expect(works({ works: [{ id: "w1", after: ["w2"] }] })).rejects.toThrow(
+    "互相等着",
+  );
+  await expect(works({ dropWorks: ["w1", "w2"] })).rejects.toThrow(
+    "至少留一项",
+  );
+  await works({ works: [{ title: "补测试", task: "补", project: "web" }] });
+  await works({
+    dropWorks: ["w1"],
+    works: [{ id: "w2", criteria: ["c1", "c2", "c3"] }],
+  });
+  expect(sv.matter().works).toMatchObject([
+    { id: "w2", after: [] },
+    { id: "w3" },
+  ]);
+  // 加了标准却没说归谁：当场提醒，开始时挡住。
+  expect(await works({ criteria: [{ text: "上线说明写了" }] })).toContain(
+    "c4 上线说明写了。开始之前",
+  );
+  sv.say("可以，开始吧");
+  await expect(
+    sv.tool("matter_start", { id, userSaid: "可以，开始吧" }),
+  ).rejects.toThrow("由谁负责：c4");
+  await sv.tool("matter_update", { id, dropCriteria: ["c4"] });
+  await expect(
+    sv.tool("matter_update", { id, dropCriteria: ["c9"] }),
+  ).rejects.toThrow("没有这几条：c9");
+  await sv.tool("matter_update", { id, dropCriteria: ["c3"] });
+  await sv.tool("matter_update", { id, criteria: [{ text: "接口文档写了" }] });
+  expect(listed().map(([key]) => key)).toEqual(["c1", "c2", "c5"]);
+  await expect(
+    sv.tool("matter_update", { id, dropCriteria: ["c1", "c2", "c5"] }),
+  ).rejects.toThrow("至少留一条");
 });
 
 test("同意的同时改了要求，照他的话改完直接开始；没说过的话不能当依据", async () => {
@@ -372,6 +500,57 @@ test("Supervisor 自己跑的验证算证据；它查到的会话记录、自己
   expect(sv.matter().criteria[0]!.evidence?.from).toContain(
     "Supervisor 自己跑的",
   );
+});
+
+test("Supervisor 自己在一个项目里跑的验证，别的项目后来改了文件不影响", async () => {
+  let edited = "";
+  const sv = await tested({
+    records: {
+      findQuote: () => Promise.resolve([]),
+      toolCalls: ({ scope }) =>
+        Promise.resolve({
+          calls: scope.includes(edited)
+            ? [{ turn: 2, kind: "edit", title: "改", files: ["src/a.ts"] }]
+            : [],
+          total: 0,
+        } as never),
+    },
+  });
+  edited = "没有改";
+  await sv.tool("work_add", {
+    matterId: sv.matter().id,
+    works: [{ title: "写接口", task: "写接口", project: "api" }],
+  });
+  await settle();
+  sv.reply("s-2", "写完了");
+  await settle();
+  const verify = async (rawInput: object, quote: string) => {
+    sv.add("main-session", {
+      ...ran("npm test", quote),
+      toolKind: "execute",
+      rawInput,
+    } as never);
+    return sv.tool("matter_check", {
+      id: sv.matter().id,
+      ...check("c1", { kind: "command", quote }),
+    });
+  };
+  edited = "s-2";
+  // 各 Agent 写目录的地方不同，有的写在命令里。
+  const inWeb = [
+    { command: "npm test", workdir: web },
+    { command: "cd /d/work/web && npm test" },
+    { command: "npm test", cwd: "D:\\work\\web\\" },
+  ];
+  for (const [index, input] of inWeb.entries())
+    expect(await verify(input, `1${index} passed`)).toContain("1/2");
+  const elsewhere = [
+    { command: "npm test", workdir: api },
+    { command: "npm test", workdir: `${web}-admin` },
+    { command: "npm test" },
+  ];
+  for (const [index, input] of elsewhere.entries())
+    expect(await verify(input, `2${index} passed`)).toContain("又改过");
 });
 
 test("引的输出在好几次运行里都有：过时的当场说，重新跑过就取新的那次", async () => {
@@ -577,16 +756,34 @@ test("账本里记下用户怎么回的：发出建议的那句算照建议，�
   expect(replied.handled).toEqual([["r1", "replied", "可以叠加，但最多两张"]]);
 });
 
+test("问过用户的不用他定了，能自己撤下；等开始、等授权的撤不了", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  await sv.actions.wait(id, { kind: "question", text: "先放行修改" });
+  expect(await sv.tool("matter_update", { id, isSettled: true }, id)).toContain(
+    "已经撤下",
+  );
+  expect(sv.matter().waiting).toBeUndefined();
+  expect(sv.matter().isUnseen).toBeUndefined();
+  await sv.actions.wait(id, { kind: "session", text: "在等你授权" });
+  expect(await sv.tool("matter_update", { id, isSettled: true }, id)).toBe(
+    "没有要改的。",
+  );
+  expect(sv.matter().waiting?.kind).toBe("session");
+});
+
 test("他先反问：问题接着挂着，定下来之前说的都记在这一条里", async () => {
   const sv = await askedAbout("为什么不能？");
   const { id } = sv.matter();
-  // 解释完了，没有照着办什么：还是等原来那个问题。
-  expect(await sv.actions.askAgain(id)).toBe(true);
+  // 解释完了，没有照着办什么：还是等原来那个问题；他知道这件事了，不再亮提示。
+  expect(await sv.actions.askAgain(id, "为什么不能？")).toBe(true);
   expect(sv.matter().waiting).toMatchObject({
     text: "券能不能叠加？",
     reply: "不能叠加。",
     recordId: "r1",
+    said: "为什么不能？",
   });
+  expect(sv.matter().isUnseen).toBeUndefined();
   sv.say("那最多叠两张", id);
   await sv.actions.answered(id, "那最多叠两张");
   await sv.tool(
@@ -595,7 +792,7 @@ test("他先反问：问题接着挂着，定下来之前说的都记在这一�
     id,
   );
   // 记下了他定的，就不再问；之后说的是别的事。
-  expect(await sv.actions.askAgain(id)).toBe(false);
+  expect(await sv.actions.askAgain(id, "")).toBe(false);
   await sv.actions.answered(id, "顺便改下 README");
   expect(sv.handled).toEqual([
     ["r1", "replied", "为什么不能？"],
@@ -645,6 +842,7 @@ test("接着用用户的会话要他同意，自己派出去的不用", async ()
           project: "web",
           how: "continue",
           sessionId,
+          reason: "它做过",
         },
       ],
       ...extra,
@@ -660,8 +858,14 @@ test("接手的一项替下旧的，等着旧的改为等它", async () => {
   const sv = await setup();
   await sv.begin({
     works: [
-      { title: "写接口", task: "写接口", project: "api" },
-      { title: "接上接口", task: "接上", project: "web", after: [1] },
+      { title: "写接口", task: "写接口", project: "api", criteria: [1] },
+      {
+        title: "接上接口",
+        task: "接上",
+        project: "web",
+        after: [1],
+        criteria: [2],
+      },
     ],
   });
   const { id, works } = sv.matter();
@@ -685,6 +889,107 @@ test("接手的一项替下旧的，等着旧的改为等它", async () => {
   expect(old).toMatchObject({ status: "closed", note: "由「重写接口」接手" });
   expect(next!.after).toEqual([heir!.id]);
   expect(heir!.status).toBe("running");
+  // 没另外写的，接着负责它原来那几条。
+  expect(heir!.criteria).toEqual(["c1"]);
+  // 被接手的没有做完，交代里不能说它做完了。
+  const brief = sv.sent.at(-1)!.text;
+  expect(brief).toContain("接上接口");
+  expect(brief).not.toContain("已做完");
+});
+
+test("分给几个会话时，每条标准都要写明由谁负责；后来加的也要交出去", async () => {
+  const sv = await setup();
+  const works = (first?: readonly unknown[], second?: readonly unknown[]) => [
+    { title: "写接口", task: "写接口", project: "api", criteria: first },
+    { title: "写页面", task: "写页面", project: "web", criteria: second },
+  ];
+  await expect(sv.plan({ works: works() })).rejects.toThrow(
+    "还没写由谁负责：c1 折后满 300 减 50；c2 测试全部通过",
+  );
+  await expect(sv.plan({ works: works([1], [1]) })).rejects.toThrow(
+    "c2 测试全部通过",
+  );
+  await expect(sv.plan({ works: works([1], [3]) })).rejects.toThrow(
+    "指向了没有的一条：3",
+  );
+  // 写短句也认，对得上几条的不猜。
+  const criteria = ["满减：折后满 300 减 50", "测试：接口", "测试：页面"];
+  await expect(
+    sv.plan({ criteria, works: works(["满减", 2], ["测试"]) }),
+  ).rejects.toThrow("指向了没有的一条：测试");
+  await expect(
+    sv.plan({ criteria, works: works(["满减"], ["测试：页面"]) }),
+  ).rejects.toThrow("由谁负责：c2 测试：接口。");
+  const { id } = await sv.begin({ works: works([1, 2], ["c2"]) });
+  expect(sv.matter().works.map(({ criteria }) => criteria)).toEqual([
+    ["c1", "c2"],
+    ["c2"],
+  ]);
+  // 交代里分开写哪几条归它。
+  expect(sv.sent[1]!.text).toContain("这几条由你负责：\n- 测试全部通过");
+  expect(sv.sent[1]!.text).toContain("别的会话负责：\n- 折后满 300 减 50");
+
+  sv.say("接口文档也要跟着改", id);
+  const updated = await sv.tool("matter_update", {
+    id,
+    criteria: [
+      { id: "c1", text: "折后满 300 减 50" },
+      { id: "c2", text: "测试全部通过" },
+      { text: "接口文档写明满减" },
+    ],
+    userSaid: "接口文档也要跟着改",
+  });
+  const added = sv.matter().criteria[2]!;
+  expect(updated).toContain(`还没有会话负责：${added.id} 接口文档写明满减`);
+  await sv.tool("work_say", {
+    matterId: id,
+    workId: sv.matter().works[0]!.id,
+    text: "把文档也改了",
+    criteria: [added.id],
+  });
+  expect(sv.matter().works[0]!.criteria).toEqual(["c1", "c2", added.id]);
+  expect(unowned(sv.matter())).toEqual([]);
+});
+
+test("原来只有一个会话，又加了一个：没交给新会话的还是它负责", async () => {
+  const sv = await setup();
+  const { id } = await sv.begin();
+  await sv.tool("work_add", {
+    matterId: id,
+    works: [{ title: "补测试", task: "补", project: "api", criteria: ["c2"] }],
+  });
+  expect(sv.matter().works.map(({ criteria }) => criteria)).toEqual([
+    ["c1"],
+    ["c2"],
+  ]);
+});
+
+test("接着会怎样按安排推出来", () => {
+  const work = (status: Work["status"], title = "写") =>
+    ({ status, title }) as Work;
+  const next = (
+    works: readonly Work[],
+    extra: Partial<Parameters<typeof nextSteps>[1]> = {},
+    criteria: Matter["criteria"] = [],
+  ) =>
+    nextSteps(
+      { works, criteria },
+      { isAuto: true, endsWithUser: true, ...extra },
+    );
+  expect(next([work("running")])).toEqual(["Supervisor 核对", "你验收"]);
+  expect(
+    next([work("running"), work("queued", "接上"), work("planned", "文档")]),
+  ).toEqual(["Supervisor 核对", "开始「接上」等 2 项", "你验收"]);
+  expect(next([work("closed")])).toEqual(["你验收"]);
+  // 都停下了还有没做到的，不能只说等验收。
+  expect(
+    next([work("idle")], {}, [
+      { id: "c1", text: "能用", state: "open", note: "" },
+    ]),
+  ).toEqual(["没做到的接着做", "你验收"]);
+  expect(
+    next([work("running")], { isAuto: false, endsWithUser: false }),
+  ).toEqual(["叫你来看", "全部做到就结束"]);
 });
 
 test("用户停下的会话，他说接着做之后才能再说话", async () => {
@@ -714,6 +1019,9 @@ test("转达用户的话时核对他真的说过", async () => {
   const { id } = sv.matter();
   const say = (userSaid: string) =>
     sv.tool("work_say", { matterId: id, text: "用整数分", userSaid });
+  await expect(say("金额用整数分存")).rejects.toThrow("没有说过");
+  // 他引用了这句来问，不是他说的。
+  sv.say(quoting("我看过代码了。金额用整数分存。", "为什么要这样？"));
   await expect(say("金额用整数分存")).rejects.toThrow("没有说过");
   sv.say("金额用整数分存");
   expect(await say("金额用整数分存")).toContain("停下就发出");

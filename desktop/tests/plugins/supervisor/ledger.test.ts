@@ -7,8 +7,11 @@ import { createLedgerTools } from "../../../src/plugins/supervisor/agent/ledgerT
 import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
 import {
   createLedger,
+  decisionContent,
   decisionRules,
+  isOwnChoice,
   parseLines,
+  parsePermissions,
   permissionsKey,
   stanceOf,
 } from "../../../src/plugins/supervisor/ledger/ledger.ts";
@@ -206,7 +209,9 @@ describe("许可", () => {
       trigger: { text: "写日报", isScheduled: true, id: "run:run-1" },
     });
     await test.ledger.decide(pending.id, "once");
-    expect(await test.scheduled("ledger_list")).toContain("还没有另外允许你做");
+    expect(await test.scheduled("ledger_list")).toContain(
+      "没有另外允许你亲自动手做",
+    );
     await expect(
       test.scheduled("ledger_record", { ...action, permissionId: pending.id }),
     ).rejects.toThrow("用户在场时");
@@ -381,7 +386,14 @@ describe("记录", () => {
     const inMatter = { ...caller, threadId: "m-1", matterId: "m-1" };
     for (const text of ["变量叫 total", "文案用「满减」"])
       await test.recorder.record(
-        { name: "work_say", args: { id: "m-1", text, basis: "常规命名" } },
+        {
+          name: "work_say",
+          args: {
+            id: "m-1",
+            text: "接着做",
+            ownChoice: { what: text, basis: "默认处理", category: "命名" },
+          },
+        },
         inMatter,
         () => Promise.resolve("说了"),
       );
@@ -530,51 +542,138 @@ describe("记录", () => {
 });
 
 describe("授权", () => {
-  const environment = { key: "opencode/gpt-5", label: "OpenCode · GPT-5" };
-
-  it("默认处理按环境存在账本里，新设的替掉旧的；用过的环境记下来", async () => {
+  it("没写明的事只有一个总的处理，新设的替掉旧的", async () => {
     const test = setup();
-    expect(stanceOf(test.permissions(), environment.key)).toBe("ask");
-    await test.ledger.noteEnvironment(environment);
-    await test.ledger.noteEnvironment(environment);
+    expect(stanceOf(test.permissions())).toBe("ask");
     const setTo = (stance: "routine" | "free") =>
       test.ledger.allow({
         scope: "stance",
-        environment,
         stance,
         action: stance,
         project: null,
       });
     await setTo("routine");
     await setTo("free");
-    expect(stanceOf(test.permissions(), environment.key)).toBe("free");
-    expect(stanceOf(test.permissions(), "other")).toBe("ask");
+    expect(stanceOf(test.permissions())).toBe("free");
     expect(
       test.permissions().filter(({ status }) => status === "allowed"),
     ).toHaveLength(1);
-    expect(test.records()[0]!.title).toBe(
-      "设定：OpenCode · GPT-5 放手程度：尽量别找我",
+    expect(test.records()[0]!.title).toBe("设定：没写明的事：尽量别找我");
+    expect(stanceOf(test.open().store.getState().permissions)).toBe("free");
+  });
+
+  it("以前按 Agent 和模型分别设的合成一个：取最严的，用过没设的算都问我", async () => {
+    const stanceIn = (key: string, stance: string, status = "allowed") => ({
+      id: `p-${key}`,
+      scope: "stance",
+      stance,
+      action: stance,
+      environment: { key, label: key },
+      project: null,
+      reason: "",
+      status,
+      askedAt: 1,
+      decidedAt: 2,
+    });
+    const read = (
+      environments: readonly string[],
+      permissions: readonly object[],
+    ) =>
+      parsePermissions(
+        JSON.stringify({
+          version: 1,
+          environments: environments.map((key) => ({ key, label: key })),
+          permissions,
+        }),
+      );
+    const both = [stanceIn("a", "free"), stanceIn("b", "routine")];
+    expect(stanceOf(read(["a", "b"], both))).toBe("routine");
+    expect(stanceOf(read(["a", "b", "c"], both))).toBe("ask");
+    expect(stanceOf(read(["a"], [stanceIn("a", "free")]))).toBe("free");
+    // 等决定的那条说的是某个模型，不再有意义；别的授权都留着。
+    const name = {
+      id: "p-name",
+      scope: "decision",
+      action: "变量命名",
+      project: null,
+      reason: "",
+      status: "allowed",
+      askedAt: 1,
+    };
+    expect(read(["a"], [stanceIn("a", "free", "pending"), name])).toEqual([
+      name,
+    ]);
+    // 合成之后再存，读出来还是它。
+    const test = setup();
+    test.disk.permissions = JSON.stringify({
+      version: 1,
+      environments: [{ key: "a", label: "a" }],
+      permissions: [stanceIn("a", "routine")],
+    });
+    const ledger = test.open();
+    await ledger.allow({ isFree: true, action: "运行测试", project: null });
+    expect(stanceOf(parsePermissions(test.disk.permissions))).toBe("routine");
+  });
+
+  it("写明不用问的，替人定和亲自动手都算；要先问的排在最前", async () => {
+    const test = setup();
+    const free = await test.ledger.allow({
+      isFree: true,
+      action: "运行测试",
+      project: null,
+    });
+    await test.ledger.allow({
+      scope: "decision",
+      isAsk: true,
+      action: "改接口",
+      project: null,
+    });
+    const rules = decisionRules(test.permissions());
+    expect(rules.allowed.map(({ action }) => action)).toEqual(["运行测试"]);
+    expect(
+      await test.tool("ledger_record", {
+        action: "跑一遍测试",
+        permissionId: free.id,
+      }),
+    ).toContain("已登记");
+    const listed = await test.tool("ledger_list");
+    expect(listed.indexOf("要先问他的")).toBeLessThan(
+      listed.indexOf("不用问的"),
     );
-    const reopened = test.open().store.getState();
-    expect(reopened.environments).toEqual([environment]);
-    expect(stanceOf(reopened.permissions, environment.key)).toBe("free");
+  });
+
+  it("人在对话里说了以后先问他，直接记下；编的话和要放宽的都不行", async () => {
+    const test = setup();
+    test.said.push("以后改接口都要先问我");
+    const ask = (extra: object) =>
+      test.tool("ledger_request_permission", {
+        kind: "ask",
+        action: "改接口",
+        reason: "他要求的",
+        ...extra,
+      });
+    await expect(ask({ userSaid: "以后什么都要问我" })).rejects.toThrow(
+      "没有说过",
+    );
+    expect(await ask({ userSaid: "以后改接口都要先问我" })).toContain(
+      "已经记下",
+    );
+    expect(decisionRules(test.permissions()).asks).toMatchObject([
+      { action: "改接口", reason: "你说：以后改接口都要先问我" },
+    ]);
+    await ask({
+      kind: "decision",
+      action: "变量命名",
+      userSaid: "以后改接口都要先问我",
+    });
+    expect(decisionRules(test.permissions()).allowed).toEqual([]);
   });
 
   it("它能申请一类事自己定、要问人、调整默认处理；人批准后才生效，不能只允许一次", async () => {
     const test = setup();
-    await test.ledger.noteEnvironment(environment);
-    await expect(
-      test.tool("ledger_request_permission", {
-        kind: "stance",
-        environment: "nope",
-        stance: "free",
-        reason: "验收都直接通过",
-      }),
-    ).rejects.toThrow("执行环境");
     expect(
       await test.tool("ledger_request_permission", {
         kind: "stance",
-        environment: environment.key,
         stance: "routine",
         reason: "最近 12 次验收都直接通过",
       }),
@@ -596,14 +695,14 @@ describe("授权", () => {
         reason: "再申请一次",
       }),
     ).toContain("还在等");
-    expect(stanceOf(test.permissions(), environment.key)).toBe("ask");
+    expect(stanceOf(test.permissions())).toBe("ask");
     const [ask, decision, stance] = test.permissions();
     await expect(test.ledger.decide(stance!.id, "once")).rejects.toThrow(
       "不能只允许一次",
     );
     for (const item of [ask, decision, stance])
       await test.ledger.decide(item!.id, "always");
-    expect(stanceOf(test.permissions(), environment.key)).toBe("routine");
+    expect(stanceOf(test.permissions())).toBe("routine");
     const rules = decisionRules(test.permissions());
     expect(rules.allowed.map(({ action }) => action)).toEqual(["变量命名"]);
     expect(rules.asks.map(({ action }) => action)).toEqual(["改动数据库结构"]);
@@ -616,10 +715,11 @@ describe("授权", () => {
     ).rejects.toThrow("不是允许你动手");
 
     const listed = await test.tool("ledger_list");
-    expect(listed).toContain("[opencode/gpt-5] OpenCode · GPT-5：常规的自己定");
-    expect(listed).toContain("这几类事你自己定：");
-    expect(listed).toContain("这几类事要问用户：");
-    expect(listed).toContain("用户还没有另外允许你做什么");
+    expect(listed).toContain("没写明的：常规的自己定");
+    expect(listed).toContain("用户写明不用问的：");
+    expect(listed).toContain("只管替他定，不包括你亲自动手");
+    expect(listed).toContain("用户写明要先问他的");
+    expect(listed).toContain("用户没有另外允许你亲自动手做什么");
   });
 
   it("替人做的决定记下类别和环境，列出后来怎样了", async () => {
@@ -631,7 +731,7 @@ describe("授权", () => {
       matters: () => [],
       schedules: () => new Map(),
       agentId: () => "any",
-      environmentOf: () => environment.label,
+      environmentOf: () => "OpenCode · GPT-5",
     });
     const look: Caller = {
       ...caller,
@@ -656,23 +756,17 @@ describe("授权", () => {
     expect(test.records()[0]).toMatchObject({
       title: "结束事项",
       category: "类别b",
-      environment: environment.label,
+      environment: "OpenCode · GPT-5",
     });
     await test.ledger.markOutcome(test.records()[0]!.id, "withdrawn");
     const listed = await test.tool("ledger_list");
-    expect(listed).toContain(
-      "类别：类别b；环境：OpenCode · GPT-5；后来：用户撤回了",
-    );
-    expect(listed).toContain(
-      "类别：类别a；环境：OpenCode · GPT-5；后来：没有异议",
-    );
+    expect(listed).toContain("类别：类别b；后来：用户撤回了");
+    expect(listed).toContain("类别：类别a；后来：没有异议");
   });
 });
 
 describe("复盘", () => {
-  const environment = { key: "opencode/gpt-5", label: "OpenCode · GPT-5" };
-
-  it("按环境和类别数好决定和人的反应，往回读到够早为止", async () => {
+  it("按类别数好决定和人的反应，往回读到够早为止", async () => {
     const now = Date.now();
     const lines: string[] = [];
     const decision = (
@@ -693,7 +787,6 @@ describe("复盘", () => {
           status: "done",
           decision: kind,
           category,
-          environment: environment.label,
           ...(outcome ? { outcome } : {}),
           ...extra,
         }),
@@ -745,7 +838,6 @@ describe("复盘", () => {
       readPermissions: () =>
         JSON.stringify({
           version: 1,
-          environments: [environment],
           permissions: [
             {
               id: "p-no",
@@ -772,9 +864,7 @@ describe("复盘", () => {
     });
     const report = await run("ledger_review", {}, caller);
     expect(reads).toEqual([400, 800]);
-    expect(report).toContain(
-      "## OpenCode · GPT-5（替你定多少：都问我，key opencode/gpt-5）",
-    );
+    expect(report).toContain("现在没写明的事：都问我");
     expect(report).toContain(
       "- 测试全过即可验收的改动：交给用户 3（直接通过 2、还没处理 1）",
     );
@@ -789,7 +879,7 @@ describe("复盘", () => {
     expect(report).toContain(
       [
         "用户自己回了话的，逐条和你的建议比：意思一样的算照建议回，不一样的看他改了什么：",
-        "- 折扣比例（OpenCode · GPT-5）你问：会员打几折？",
+        "- 折扣比例：你问：会员打几折？",
         "  你的建议：按 85 折",
         "  他说：85 折吧 新会员 9 折",
       ].join("\n"),
@@ -797,7 +887,7 @@ describe("复盘", () => {
     expect(report).toContain(
       [
         "你定的被用户撤回或纠正，他接着说了为什么：",
-        "- 变量命名（OpenCode · GPT-5）你定的：变量叫 total",
+        "- 变量命名：你定的：变量叫 total",
         "  他说：应该叫 amount",
       ].join("\n"),
     );
@@ -840,7 +930,7 @@ describe("复盘", () => {
   });
 });
 
-it("转达用户说过的话不算替他定，自己拿的主意才算", async () => {
+it("让会话接着做、转达用户说过的话都不算替他定，写明定了什么的才算", async () => {
   const test = setup();
   const say = (args: Record<string, unknown>) =>
     test.recorder.record(
@@ -849,10 +939,20 @@ it("转达用户说过的话不算替他定，自己拿的主意才算", async (
       () => Promise.resolve("已经告诉它了"),
     );
   await say({ basis: "用户同意了", userSaid: "用整数分" });
-  await say({ basis: "默认处理", category: "数值类型" });
+  await say({ basis: "标准里写了要有测试输出" });
   await say({});
-  expect(test.records().map(({ decision }) => decision)).toEqual(
-    expect.arrayContaining([undefined, "continue", undefined]),
-  );
-  expect(test.records().filter(({ decision }) => decision)).toHaveLength(1);
+  await say({ ownChoice: { what: "", basis: " ", category: "" } });
+  await say({
+    ownChoice: {
+      what: "金额用整数分",
+      basis: "默认处理",
+      category: "数值类型",
+    },
+  });
+  const own = test.records().filter(isOwnChoice);
+  expect(own).toHaveLength(1);
+  expect(own[0]).toMatchObject({ basis: "默认处理", category: "数值类型" });
+  expect(test.records().filter(({ decision }) => decision)).toEqual(own);
+  // 列给他看的是定了什么，不是对会话说的整段话。
+  expect(decisionContent(own[0]!).text).toBe("金额用整数分");
 });

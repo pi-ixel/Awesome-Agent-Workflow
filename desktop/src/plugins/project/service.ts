@@ -26,6 +26,7 @@ export { prepareProjectLauncher } from "./workspace/launcherContext.ts";
 import type { ForegroundSessionListener } from "./events.ts";
 import type { WorkspaceToolPaths, WorkspaceView } from "./workspace/types.ts";
 import type { AnnotationDraftSnapshot } from "./composer/annotationTypes.ts";
+import type { ReplyQuote } from "./composer/replyQuotes.ts";
 import type { BrowserElement } from "../../contracts/browser/types.ts";
 import type {
   ConversationExpansion,
@@ -103,6 +104,7 @@ import type {
 } from "./types.ts";
 
 import type {} from "cordis";
+export { userWordsOf } from "./composer/userWords.ts";
 
 declare module "cordis" {
   interface Context {
@@ -394,6 +396,30 @@ export interface LiveSessionSnapshot {
   readonly model: { readonly id: string; readonly name: string } | null;
 }
 
+/** 会话停下来等用户的一件事。 */
+export interface SessionRequest {
+  readonly id: string;
+  readonly kind: "permission" | "questions";
+  /** 要做什么或要问什么，一句话。 */
+  readonly text: string;
+}
+
+/** 会话这一轮做到哪了。 */
+export interface SessionDoing {
+  /** 最近说的一句；这一轮还没说话时为空。 */
+  readonly said: string;
+  /** 说完之后在做的那一步，几个字，如「跑测试」；没有时为空。 */
+  readonly step: string;
+  /** 这一轮从什么时候开始。 */
+  readonly since: number | null;
+}
+
+export interface SessionRequestDialogProps {
+  readonly target: SessionTarget;
+  readonly requestId: string;
+  readonly onClose: () => void;
+}
+
 export interface EmbeddedSessionProps {
   readonly target: SessionTarget;
   readonly placeholder?: string;
@@ -414,6 +440,12 @@ export interface ProjectConversation {
   readonly statusView: ReadonlySnapshot<SessionStatusViewState>;
   readonly setStatusMode: (mode: StatusCardMode) => void;
   readonly EmbeddedView?: ComponentType<EmbeddedSessionProps>;
+  /** 会话现在停下来等用户的事，先来的在前；没打开或没有时为空。变化随 `sessions.activity` 通知。 */
+  readRequest?(target: SessionTarget): SessionRequest | undefined;
+  /** 会话这一轮做到哪了；没打开时为空。变化随 `sessions.watchEvents` 通知。 */
+  readDoing?(target: SessionTarget): SessionDoing | undefined;
+  /** 不打开会话，直接处理它的授权。 */
+  readonly RequestDialog?: ComponentType<SessionRequestDialogProps>;
   clear(target: ForegroundSessionTarget): void;
   dismissTurnError(target: ForegroundSessionTarget): void;
   reportCommandFailure(target: ForegroundSessionTarget, reason: string): void;
@@ -492,6 +524,7 @@ export interface ProjectAnnotationDrafts extends ReadonlySnapshot<
     scope: string,
     elements: readonly BrowserElement[],
   ): boolean;
+  putQuotes(scope: string, quotes: readonly ReplyQuote[]): boolean;
   submit(scope: string, prompt: string): boolean;
   rejectSubmission(scope: string | null, prompt: string): void;
   recover(scope: string, id: string): string | null;

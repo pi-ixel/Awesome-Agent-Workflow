@@ -17,7 +17,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { mainThread } from "../threads/threads.ts";
 import { iconClass, MatterMark } from "./parts.tsx";
-import { useRun, useSupervisor } from "./supervisorHooks.ts";
+import { useIsFocused, useRun, useSupervisor } from "./supervisorHooks.ts";
 import { MatterOrigin, PreviousSegment, Transcript } from "./Transcript.tsx";
 
 const approvalNote =
@@ -40,9 +40,21 @@ export function ThreadView() {
   const [isBarOpen, setBarOpen] = useState(false);
   const isEarlier = earlierOf === threadId;
 
+  // 开着但应用不在前台，不算看过。
+  const isFocused = useIsFocused();
   useEffect(() => {
+    if (!isFocused) return;
     if (matter?.isUnseen) void actions.markSeen(matter.id);
-  }, [actions, matter?.isUnseen, matter?.id]);
+    if (thread?.isUnread) threads.markRead(thread.id);
+  }, [
+    actions,
+    threads,
+    isFocused,
+    matter?.isUnseen,
+    matter?.id,
+    thread?.isUnread,
+    thread?.id,
+  ]);
 
   const segments = (thread?.segments ?? []).filter(
     ({ hasTalked }) => hasTalked,

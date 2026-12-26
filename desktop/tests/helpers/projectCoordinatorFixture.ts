@@ -105,6 +105,7 @@ export const {
     put: (scope, annotations) => annotationDrafts.put(scope, annotations),
     putBrowserElements: (scope, elements) =>
       annotationDrafts.putBrowserElements(scope, elements),
+    putQuotes: (scope, quotes) => annotationDrafts.putQuotes(scope, quotes),
     submit: (scope, prompt) => annotationDrafts.submit(scope, prompt),
     settle: (prompt, failed) => annotationDrafts.settle(prompt, failed),
     recover: (scope, id) => annotationDrafts.recover(scope, id),

@@ -1,6 +1,6 @@
 # 迭代 3 设计：自己转
 
-状态：四步均已实现。范围见 [迭代计划](iterations.md#迭代-3自己转)，整体方向见 [演进方案](plan.md)，现有实现见 [Supervisor](../features/supervisor.md)。
+状态：历史记录，已被[功能设计](../../super-agent/feature-design.md)取代。
 
 ## 目标
 

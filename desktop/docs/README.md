@@ -2,11 +2,9 @@
 
 ## 演进方向
 
-- [SuperAgent 演进方案](super-agent/plan.md)说明定位、架构决定和分阶段路线。
-- [Supervisor 功能设计](super-agent/feature-design.md)说明需求背景、愿景、功能、架构、性能、评测和后续迭代。
-- [SuperAgent 迭代计划](super-agent/iterations.md)说明第一阶段各迭代的范围和完成标准。
-- [SuperAgent 迭代 1 设计](super-agent/iteration-1-design.md)说明界面、状态、关键设计和验收用例，实现见 [Supervisor](features/supervisor.md)。
-- [SuperAgent 迭代 2 设计](super-agent/iteration-2-design.md)说明怎么用上过去的会话，以及验收用例。
+- [进度与迭代](super-agent/iterations.md)：Supervisor 做到哪一步、试用看什么、已知问题和后续迭代。接着做从这里看起。
+- [Supervisor 功能设计](super-agent/feature-design.md)：要做到什么，包括需求、功能、智能体、架构、性能和评测，问答在文末。
+- [SuperAgent 演进方案](super-agent/plan.md)：长远的定位、架构决定和路线。
 
 ## 架构
 
@@ -32,7 +30,9 @@
 - [界面功能参考](features/ui-reference.md)。
 - 工具专栏：开发规范与红线见仓库内 [工具开发技能手册](../../skills/tool-dev/SKILL.md)；架构设计、变更清单与各轮整改记录统一收录在独立文档仓库，不在本代码仓维护。
 - [文档批注](features/document-annotations.md)。
+- [回复引用](features/reply-quotes.md)。
 - [自动任务](features/automatic-tasks.md)：触发方式、事件监听与运行规则。
+- [Supervisor](features/supervisor.md)：固定的对话、事项、三方配合、核对证据与运行记录。
 - [会话状态悬浮卡](features/session-status-card.md)。
 - [会话整轮工作区变更](features/turn-changes.md)：轮末净 diff、消息边界、撤销与恢复。
 - [CodeAgent 压缩历史验收](codeagent-compaction-acceptance.md)。
@@ -44,3 +44,4 @@
 - [Cordis 迁移与验收记录](history/cordis-plugin-migration.md)。
 - [ACP Runtime 阶段设计与实施记录](history/acp-runtime-design.md)。
 - [迁移前架构](history/architecture.md)、[历史交接手册](history/HANDBOOK.md)、[旧界面参考](history/ui-reference-legacy.md)和[右栏第一版规则](history/right-panel-v1.md)。这些记录保留当时的状态和验证证据。
+- 旧版 Supervisor 的[迭代计划](history/supervisor-v1/iterations.md)、[重构设计](history/supervisor-v1/redesign.md)，以及迭代 [1](history/supervisor-v1/iteration-1-design.md)、[2](history/supervisor-v1/iteration-2-design.md)、[3](history/supervisor-v1/iteration-3-design.md)、[4](history/supervisor-v1/iteration-4-design.md) 的设计。

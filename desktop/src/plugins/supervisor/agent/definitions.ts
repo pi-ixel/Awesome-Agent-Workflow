@@ -54,7 +54,7 @@ const session = string("会话 ID，来自 session_find");
 const decision = shape(
   {
     text: string("定了什么，一句话"),
-    basis: string("出处：用户的原话，或哪个会话定的"),
+    basis: string("出处：用户原话里关键的那半句，或哪个会话定的"),
   },
   ["text", "basis"],
 );
@@ -80,6 +80,10 @@ const work = shape(
       "continue 或 fork 时用哪个旧会话，来自 session_find，要在同一个项目里",
     ),
     workflow: string("workflow 时用哪个，来自 workflow_list"),
+    criteria: listOf(
+      { type: "string" },
+      "负责哪几条完成标准：已有的写编号如 c1；同一次提交里新写的写第几条，如 1。有几项时必填，每条标准都要有人负责，几项都要做到的各写一遍",
+    ),
     after: listOf(
       { type: "string" },
       "要等哪几项做完才开始：已有的写编号如 w1；同一次提交里的写第几项，如 1",
@@ -89,10 +93,34 @@ const work = shape(
       { type: "string" },
       "带给它的背景：session_ask 的提问 ID",
     ),
-    reason: string("安排有讲究时说明原因，一句话"),
+    reason: string(
+      "为什么这么安排，一句话。用 continue、fork 时必填：为什么要用这个旧会话",
+    ),
   },
   ["title", "task", "project"],
 );
+const plannedWork = shape({
+  id: string("改原来的哪一项就写它的编号，如 w1，再只写要改的几栏；新加的不写"),
+  ...(work.properties as Readonly<Record<string, Schema>>),
+});
+/** 名字和说明都要让人一眼看出是「它替用户定的」：叫 decided 时，用户自己定的也会被写进来。 */
+const ownChoice = {
+  ...shape(
+    {
+      what: string(
+        "你定成了什么，一句话写结果，会单独列给用户看，要看得懂，例如「错误提示用中文」，不写「选 A」",
+      ),
+      basis: string(
+        "凭什么能由你定：目标、标准或决定里的哪句，哪条授权，或「默认处理」",
+      ),
+      category: string("这是哪类事，几个字，例如「提示文案」"),
+      permissionId: string("依据是账本里的授权时填它的 ID"),
+    },
+    ["what", "basis", "category"],
+  ),
+  description:
+    "这句话里有你自己拿的主意时才填，只写你定的那部分。用户说过的、刚回答你的，是他定的，放在 userSaid，不写在这里；让它接着做、补证据也不填",
+};
 const addedWork = {
   ...work,
   properties: {
@@ -199,7 +227,7 @@ const matterTools: readonly AgentToolDefinition[] = [
       goal: string("做成什么样，一两句；加上用户提的限制。不写做法和代码现状"),
       criteria: listOf(
         { type: "string" },
-        "完成标准，每条一句，只写一件能检验的事。用户在意的都写上，不重复目标",
+        "完成标准，每条只写一件能检验的事。用户在意的都写上，不重复目标。写成「短句：细节」，短句几个字说清是哪一点，细节够检验就行，例如「免运费：券后实付满 99 元免，不满收 10 元」；没有细节的只写短句，例如「三个项目的测试都通过」",
       ),
       request: string("用户当时的原话"),
       decisions: listOf(decision, "已经定下的，每条带出处"),
@@ -218,7 +246,7 @@ const matterTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "matter_update",
-    "改事项的记录，没写的部分不变。开始之后改名称、目标或标准，必须是用户要求的，并在 userSaid 照抄他的原话（在哪个对话或执行会话里说的都算）；改动会显示给用户，他可以撤回。",
+    "改事项的记录，没写的部分不变。开始之后改名称、目标或标准，必须是用户要求的，并在 userSaid 照抄他的原话（在哪个对话或执行会话里说的都算）；改动会显示给用户，他可以撤回。新要求推翻了别人定的规则（如财务、运营给的口径）时照用户说的改，同时告诉他和谁定的不一样。",
     {
       id: matterId,
       title: string("名称"),
@@ -226,22 +254,33 @@ const matterTools: readonly AgentToolDefinition[] = [
       criteria: listOf(
         shape(
           {
-            id: string("保留或改写的那条的编号，如 c1；新加的不写"),
-            text: string("这一条的内容"),
+            id: string("改写哪一条就写它的编号，如 c1；新加的不写"),
+            text: string("这一条的内容，写成「短句：细节」"),
           },
           ["text"],
         ),
-        "改完之后的全部完成标准，没列出来的就是去掉了",
+        "只写要改写的和新加的几条，其余的保持不变",
       ),
-      userSaid: string(userSaid),
-      reason: string("开始之前改的，说明为什么，一句话"),
+      dropCriteria: listOf({ type: "string" }, "用户不要了的标准，写编号如 c3"),
+      userSaid: string(`照用户的话改时必填，开始之前也一样；${userSaid}`),
+      reason: string("开始之前你自己要改的，说明为什么，一句话"),
       addDecisions: listOf(decision, "新定下的"),
       addSources: listOf(source, "新用上的会话"),
       unsure: listOf(
         { type: "string" },
         "现在还拿不准的，整组替换；都清楚了传空数组",
       ),
-      works: listOf(work, "开始之前重新安排：整组替换。开始之后用 work_add"),
+      works: listOf(
+        plannedWork,
+        "只在用户同意开始之前用，改怎么安排：写要改的和新加的几项，其余的保持不变。已经开始的，改某一项要做的用 work_say，再加会话用 work_add",
+      ),
+      dropWorks: listOf(
+        { type: "string" },
+        "开始之前不要了的几项，写编号如 w2",
+      ),
+      isSettled: flag(
+        "你之前问用户的那件事已经不用他定了（他处理完了，或情况变了）时填 true，从「等你」撤下",
+      ),
     },
   ),
   tool(
@@ -273,7 +312,7 @@ const matterTools: readonly AgentToolDefinition[] = [
                   "command 命令的输出，说明行为和测试的用它；file 文件里的内容，说明文案、配置、写法的用它，测试文件不算；user 用户说的；reply 只是会话自己说的",
                 ),
                 quote: string(
-                  "照抄原文里能说明问题的一小段，例如「Tests  42 passed」",
+                  "照抄原文里能说明问题的连续一小段，不把几段拼在一起，例如「Tests  42 passed」",
                 ),
                 path: string("file 时写文件路径，相对项目目录或完整路径"),
                 isFailureExpected: flag(
@@ -292,7 +331,7 @@ const matterTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "matter_ask",
-    "停下来请用户决定、验收或处理，事项进入「等你」并提醒他。能自己定的、能查到的不要问。",
+    "停下来请用户决定、验收或处理，事项进入「等你」并提醒他。能自己定的、能查到的不要问。会话停在等授权的，程序已经请他处理，不用你再问。",
     {
       id: matterId,
       kind: oneOf(
@@ -300,10 +339,10 @@ const matterTools: readonly AgentToolDefinition[] = [
         "question 要他决定或补充；review 每条标准都核对过了，剩下没做到的只有他能判断。都有证据的不用问，直接 matter_end",
       ),
       text: string(
-        "两三句：第一句就是要他定的事，再说你的建议和依据。验收时写去哪里看、看什么",
+        "第一句就是要他定的事，或要他去办什么；再用一两句写你的建议和依据。有几件就分条，每条一行，以「- 」开头。验收时写去哪里看、看什么；会出问题、要他拿主意的（如可能重复退款）放在最前面，不放在末尾。只写要他定的，你自己已经定了的不写",
       ),
       result: string(
-        "review 时必填：做成了什么、有什么要留意的，两三句，写成陈述。他通过后留作这件事的结果",
+        "review 时必填，他通过后留作这件事的结果。第一句说做成了什么；要留意的每条一行，以「- 」开头。写成陈述，不罗列测试数量和核对过程",
       ),
       reply: string(
         "照你的建议，他可以直接点一下就发出的那句回答，例如「按 85 折」；没有倾向就不写",
@@ -320,7 +359,9 @@ const matterTools: readonly AgentToolDefinition[] = [
     {
       id: matterId,
       outcome: oneOf(["completed", "dropped"], "做成了，或不做了"),
-      result: string("做成了什么、有什么要留意的，两三句；不做了写原因"),
+      result: string(
+        "第一句说做成了什么；要留意的每条一行，以「- 」开头，不罗列测试数量和核对过程。不做了写原因",
+      ),
       userSaid: string(userSaid),
     },
     ["outcome", "result"],
@@ -360,17 +401,17 @@ const workTools: readonly AgentToolDefinition[] = [
       text: string(
         "直接对它说的话，第一句就是回答或要做的事；要证据时说清要看到什么命令的输出",
       ),
+      criteria: listOf(
+        { type: "string" },
+        "交给它新负责的标准，写编号如 c3；本来就归它的不写",
+      ),
       isUrgent: flag(
         "它正按过时的要求在做、等它做完就白做了时填 true：先让它停下再说",
       ),
       userSaid: string(
         "转达用户定的事时照抄他那句原话；他停下过这个会话时必填，抄他说接着做的那句",
       ),
-      basis: string(
-        "你替用户拿主意时写依据：目标、标准或决定里的哪句，哪条授权，或「默认处理」；转达他说的不填，写 userSaid",
-      ),
-      category: string("你替用户拿主意时写这类事是什么，几个字"),
-      permissionId: string("依据是账本里的授权时填它的 ID"),
+      ownChoice,
     },
     ["text"],
   ),
@@ -380,7 +421,9 @@ const workTools: readonly AgentToolDefinition[] = [
     {
       matterId,
       workId,
-      summary: string("结果是什么，一两句；后面几项需要知道的写在这里"),
+      summary: string(
+        "结果是什么，一句话；改了对外接口的写明改成什么样，后面几项需要知道的也写在这里",
+      ),
     },
     ["summary"],
   ),
@@ -452,23 +495,23 @@ const ledgerTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "ledger_review",
-    "复盘用：按执行环境和类别，数好一段时间里你替用户做的决定和他的反应，以及现在的授权、等决定和被拒绝过的申请。数字照它给的写。",
+    "复盘用：按类别数好一段时间里你替用户做的决定和他的反应，以及现在的授权、等决定和被拒绝过的申请。数字照它给的写。",
     { days: whole("看最近几天，默认 7，最多 31") },
     [],
     true,
   ),
   tool(
     "ledger_request_permission",
-    "向用户申请：做一件还没允许过的事、一类事以后由你自己定或要问用户、调整某个执行环境的放手程度。用户批准后才生效；申请做事后停下等回复。",
+    "向用户申请：做一件还没允许过的事、一类事以后不用问他或要先问他、调整没写明的事放手到什么程度。用户批准后才生效；申请做事后停下等回复。他明确说了某类事以后先问他的，用 ask 并在 userSaid 照抄原话，直接生效。",
     {
       kind: oneOf(
         ["action", "decision", "ask", "stance"],
-        "action 做一件事（默认）；decision 这类事以后你自己定；ask 这类事以后要问用户；stance 调整一个执行环境的放手程度",
+        "action 做一件事（默认）；decision 这类事以后不用问；ask 这类事以后先问用户；stance 调整没写明的事放手到什么程度",
       ),
       action: string(
         "action 时写要做什么，一句话写到能看出范围，例如「运行 npm install」；decision、ask 时写哪类事，例如「变量命名」；stance 时不填",
       ),
-      environment: string("stance 时填执行环境的 key，来自 ledger_list"),
+      userSaid: string(`ask 时，用户要求以后先问他的那句话；${userSaid}`),
       stance: oneOf(
         ["ask", "routine", "free"],
         "stance 时填改成哪一档：ask 都问我、routine 常规的自己定、free 尽量别找我",

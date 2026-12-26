@@ -1,28 +1,48 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { COMMENT_LIMIT } from "../annotations/types.ts";
-import { visibleSelectionAnchor } from "../annotations/selectionGeometry.ts";
+import {
+  selectionReleaseAnchor,
+  visibleSelectionAnchor,
+  type SelectionRelease,
+} from "../annotations/selectionGeometry.ts";
 import { ActionButton, DangerButton } from "./controls.tsx";
 import { HintSurface } from "./controls/HintSurface.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { settingsTextareaClass } from "./inputStyles.ts";
 
 export type AnnotationAnchor =
-  | { readonly range: Range }
+  | {
+      readonly range: Range;
+      /** 给出时贴着松手的位置，否则对齐选区可见的首行。 */
+      readonly release?: SelectionRelease;
+    }
   | {
       readonly x: number;
       readonly bottom: number;
-      readonly top?: undefined;
+      /** 给出时优先放在上方。 */
+      readonly top?: number;
     };
 
 export function AnnotationPopover({
   root,
   anchor,
+  label = "文档批注",
+  action,
   file,
   location,
   quote,
   comment,
   error,
   isSaving,
+  saveLabel = "添加到会话",
+  canSaveWithEnter = false,
   onOpen,
   onComment,
   onSave,
@@ -31,12 +51,22 @@ export function AnnotationPopover({
 }: {
   readonly root: RefObject<HTMLElement | null>;
   readonly anchor: AnnotationAnchor;
-  readonly file: string;
-  readonly location: string;
+  readonly label?: string;
+  /** 选区旁的入口按钮；不给时是「批注」。 */
+  readonly action?: {
+    readonly label: string;
+    readonly icon: ReactNode;
+    readonly isDisabled?: boolean;
+  };
+  readonly file?: string;
+  readonly location?: string;
   readonly quote: string;
   readonly comment: string;
   readonly error?: string | null;
   readonly isSaving?: boolean;
+  readonly saveLabel?: string;
+  /** Enter 直接保存、Shift+Enter 换行；Ctrl+Enter 始终可以保存。 */
+  readonly canSaveWithEnter?: boolean;
   readonly onOpen?: () => void;
   readonly onComment: (comment: string) => void;
   readonly onSave: () => void;
@@ -62,8 +92,11 @@ export function AnnotationPopover({
     if (!element) return;
     let frame = 0;
     const position = () => {
-      const resolved =
-        "range" in anchor ? visibleSelectionAnchor(anchor.range) : anchor;
+      const resolved = !("range" in anchor)
+        ? anchor
+        : anchor.release
+          ? selectionReleaseAnchor(anchor.range, anchor.release, root.current)
+          : visibleSelectionAnchor(anchor.range);
       if (!resolved) {
         if (!isOpen) element.style.visibility = "hidden";
         return;
@@ -80,11 +113,13 @@ export function AnnotationPopover({
         Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) - 8;
       const below = anchorBottom + 6;
       const above = (anchorTop ?? anchorBottom) - 6 - element.offsetHeight;
-      const prefersAbove = anchorTop !== undefined;
+      const release = "range" in anchor ? anchor.release : undefined;
+      const isCentered = anchorTop !== undefined;
+      const prefersAbove = release ? release.isAbove : isCentered;
       const placeAbove = prefersAbove
         ? above >= top
         : below + element.offsetHeight > bottom;
-      const alignedLeft = prefersAbove ? x - element.offsetWidth / 2 : x;
+      const alignedLeft = isCentered ? x - element.offsetWidth / 2 : x;
       element.style.left = `${Math.max(left, Math.min(alignedLeft, right - element.offsetWidth))}px`;
       element.style.top = `${Math.max(top, Math.min(placeAbove ? above : below, bottom - element.offsetHeight))}px`;
     };
@@ -113,7 +148,7 @@ export function AnnotationPopover({
       ref={surface}
       open
       role={isOpen ? "dialog" : "group"}
-      aria-label={isOpen ? "文档批注" : "选区操作"}
+      aria-label={isOpen ? label : "选区操作"}
       data-file-find-ignore
       data-annotation-overlay
       className={`fixed z-[100] max-w-[calc(100vw-16px)] ${isOpen ? "p-2.5 text-ui-base" : "annotation-rainbow-border p-0.5 text-ui-caption"}`}
@@ -121,10 +156,12 @@ export function AnnotationPopover({
     >
       {isOpen ? (
         <>
-          <p className="mb-2 truncate text-ui-caption text-ink-mute">
-            {file}
-            <span className="ml-2">{location}</span>
-          </p>
+          {file && (
+            <p className="mb-2 truncate text-ui-caption text-ink-mute">
+              {file}
+              <span className="ml-2">{location}</span>
+            </p>
+          )}
           <blockquote className="mb-2 max-h-16 overflow-auto whitespace-pre-wrap border-l-2 border-info-line pl-2 text-ui-caption text-ink-mute">
             {quote}
           </blockquote>
@@ -137,7 +174,9 @@ export function AnnotationPopover({
             onChange={(event) => onComment(event.target.value)}
             onKeyDown={(event) => {
               if (
-                (event.ctrlKey || event.metaKey) &&
+                (event.ctrlKey ||
+                  event.metaKey ||
+                  (canSaveWithEnter && !event.shiftKey)) &&
                 event.key === "Enter" &&
                 !event.nativeEvent.isComposing &&
                 !isSaving
@@ -179,10 +218,20 @@ export function AnnotationPopover({
               disabled={isSaving}
               onClick={onSave}
             >
-              添加到会话
+              {saveLabel}
             </ActionButton>
           </div>
         </>
+      ) : action ? (
+        <IconButton
+          aria-label={action.label}
+          data-hint={action.label}
+          disabled={action.isDisabled}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={onOpen}
+        >
+          {action.icon}
+        </IconButton>
       ) : (
         <ActionButton
           tone="ghost"

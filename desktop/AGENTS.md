@@ -95,6 +95,7 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | 自动任务               | [触发方式、事件监听与运行规则](docs/features/automatic-tasks.md)                                          |
 | Supervisor             | [固定的对话、事项、三方配合、核对证据与运行记录](docs/features/supervisor.md)                             |
 | 玻璃效果               | [材质分层、多窗口同步与回退](docs/features/glass.md)                                                      |
+| Supervisor 进度与迭代  | [做到哪一步、试用、已知问题与后续迭代](docs/super-agent/iterations.md)                                    |
 | SuperAgent 演进方向    | [定位、架构决定与分阶段路线（规划，非现状）](docs/super-agent/plan.md)                                    |
 | 发布                   | `docs/engineering/CI-CD.md`                                                                               |
 

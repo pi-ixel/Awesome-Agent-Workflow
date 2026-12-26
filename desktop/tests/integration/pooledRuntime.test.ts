@@ -1241,6 +1241,28 @@ async function openNodeSession(cwd = "/project"): Promise<string> {
   return target.sessionId!;
 }
 
+it("插件打开的几个会话落在同一条连接上时同时跑，不会一个等一个", async () => {
+  await openRealWorkspace("/project", { forceNew: true });
+  const ids = [];
+  for (let index = 0; index < 4; index++) ids.push(await openNodeSession());
+  const never = new Promise<never>(() => {});
+  for (const peer of peers) peer.handlers.set("session/prompt", () => never);
+  for (const id of ids)
+    [...projectFactory.sessions()]
+      .find(({ session }) => session.sessionId === id)!
+      .store.getState()
+      .sendPrompt(`交代 ${id}`);
+  // 前一个还没结束，后面的也已经真正发给了 Agent。
+  await vi.waitFor(() =>
+    expect(
+      peers
+        .flatMap(({ received }) => received)
+        .filter(({ method }) => method === "session/prompt"),
+    ).toHaveLength(4),
+  );
+  expect(peers).toHaveLength(2);
+});
+
 it("A1 聊天与节点会话混住同一支队伍：复用两条预热连接", async () => {
   await openRealWorkspace("/project", { forceNew: true });
   await openNodeSession();

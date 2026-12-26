@@ -20,20 +20,31 @@ const newId = (prefix: string) =>
   `${prefix}-${Math.random().toString(36).slice(2, 8).padEnd(6, "0")}`;
 export const newMatterId = () => newId("m");
 
-/** 改写后的标准：内容没变的保留核对结果，改了的重新核对。 */
+/** 接着用过的最大编号往下排：原来有 c1 到 c8，新的就是 c9。 */
+export const nextNumber = (ids: readonly string[]) =>
+  1 + Math.max(0, ...ids.map((id) => Number(/\d+$/.exec(id)?.[0] ?? 0)));
+
+/** 改写后的标准：内容没变的保留核对结果，改了的重新核对；去掉过、撤回过的编号不再用。 */
 export function mergeCriteria(
-  matter: Pick<Matter, "criteria" | "next">,
+  { criteria, changes }: Pick<Matter, "criteria" | "changes">,
   wanted: readonly { readonly id?: string; readonly text: string }[],
-): { readonly criteria: readonly Criterion[]; readonly next: number } {
-  let { next } = matter;
-  const criteria = wanted.map(({ id, text }): Criterion => {
+): readonly Criterion[] {
+  let next = nextNumber(
+    [
+      ...criteria,
+      ...changes.flatMap(({ before, after }) => [
+        ...before.criteria,
+        ...after.criteria,
+      ]),
+    ].map(({ id }) => id),
+  );
+  return wanted.map(({ id, text }): Criterion => {
     const same =
-      matter.criteria.find((item) => item.id === id) ??
-      matter.criteria.find((item) => item.text === text);
+      criteria.find((item) => item.id === id) ??
+      criteria.find((item) => item.text === text);
     if (same) return same.text === text ? same : { ...blank(same.id), text };
     return { ...blank(`c${next++}`), text };
   });
-  return { criteria, next };
 }
 const blank = (id: string): Criterion => ({
   id,
@@ -109,13 +120,12 @@ export function createMatterActions(deps: {
   ): Promise<boolean> {
     let isChanged = false;
     await matters.change(id, (matter) => {
-      const merged = wanted.criteria
-        ? mergeCriteria(matter, wanted.criteria)
-        : { criteria: matter.criteria, next: matter.next };
       const after: MatterTerms = {
         title: wanted.title?.trim() || matter.title,
         goal: wanted.goal?.trim() || matter.goal,
-        criteria: merged.criteria,
+        criteria: wanted.criteria
+          ? mergeCriteria(matter, wanted.criteria)
+          : matter.criteria,
       };
       if (sameTerms(matter, after)) return null;
       isChanged = true;
@@ -126,11 +136,11 @@ export function createMatterActions(deps: {
           text: `改了要求：${basis}`,
         }),
         ...after,
-        next: merged.next + 1,
+        next: matter.next + 1,
         changes: [
           ...matter.changes,
           {
-            id: `v${merged.next}`,
+            id: `v${matter.next}`,
             at: matters.now(),
             by,
             basis,
@@ -183,7 +193,6 @@ export function createMatterActions(deps: {
               waiting.kind === "question" || waiting.kind === "review"
                 ? undefined
                 : matter.asked,
-            isUnseen: true,
           }
         : null,
     );
@@ -197,13 +206,45 @@ export function createMatterActions(deps: {
       { isQuiet: true },
     );
 
-  /** 他反问了一句、或说了别的，问题还没定下来：接着等他，不用新的话顶掉。 */
-  async function askAgain(id: string): Promise<boolean> {
+  /** 问过他的不用他定了：处理完了，或情况变了。要不要开始、会话在等授权的不归这里管。 */
+  async function unask(id: string): Promise<boolean> {
+    let isAsked = false;
+    await matters.change(id, (matter) => {
+      const { waiting } = matter;
+      isAsked =
+        waiting !== undefined &&
+        waiting.kind !== "start" &&
+        waiting.kind !== "session" &&
+        waiting.kind !== "stopped";
+      return isAsked
+        ? {
+            ...traced(matter, {
+              at: matters.now(),
+              by: "supervisor",
+              text: "问你的那件事不用等了",
+            }),
+            waiting: undefined,
+            asked: undefined,
+          }
+        : null;
+    });
+    return isAsked;
+  }
+
+  /** 他回了话，事情还没定下来（反问、“我去办”）：接着等他，带上他说的，不再催。 */
+  async function askAgain(id: string, said: string): Promise<boolean> {
     let isAsked = false;
     await matters.note(id, (matter) => {
       if (!matter.asked || matter.waiting || !isOpen(matter)) return null;
       isAsked = true;
-      return { ...matter, waiting: matter.asked, asked: undefined };
+      return {
+        ...matter,
+        waiting: {
+          ...matter.asked,
+          ...(said ? { said, isHeard: true as const } : {}),
+        },
+        asked: undefined,
+      };
     });
     return isAsked;
   }
@@ -277,7 +318,7 @@ export function createMatterActions(deps: {
         status: "closed" as const,
         outbox: undefined,
       })),
-      ...(by === "supervisor" ? { isUnseen: true as const } : {}),
+      isUnseen: by === "supervisor" ? true : undefined,
       ...(recordId ? { endRecordId: recordId } : {}),
     }));
     if (saved) deps.onEnded?.(saved);
@@ -314,6 +355,7 @@ export function createMatterActions(deps: {
     undo,
     wait,
     decided,
+    unask,
     askAgain,
     answered,
     finish,

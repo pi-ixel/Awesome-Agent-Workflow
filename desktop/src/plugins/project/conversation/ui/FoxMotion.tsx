@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { observeAppearance } from "../../../../shared/ui/observeAppearance.ts";
 import frames from "./pet/fox-frames.webp";
+import santaHat from "./pet/santa-hat.webp";
 import type { ComposerPetPose, PetKeystroke } from "./ComposerPet.tsx";
 
 const FOX_W = 96;
@@ -40,12 +41,21 @@ interface KeyRect {
   readonly w: number;
   readonly h: number;
   readonly r: number;
-  readonly isAccent?: boolean;
+  readonly accent?: "primary" | "secondary";
 }
 
 const BACK_KEYS: readonly KeyRect[] = [
   // 上排键帽
-  { id: 0, side: "L", x: 15, y: 4.5, w: 7.2, h: 4.4, r: 1.2, isAccent: true },
+  {
+    id: 0,
+    side: "L",
+    x: 15,
+    y: 4.5,
+    w: 7.2,
+    h: 4.4,
+    r: 1.2,
+    accent: "primary",
+  },
   { id: 1, side: "L", x: 23.6, y: 4.5, w: 6.8, h: 4.4, r: 1.2 },
   { id: 2, side: "L", x: 31.8, y: 4.5, w: 6.8, h: 4.4, r: 1.2 },
   { id: 3, side: "L", x: 40, y: 4.5, w: 6.8, h: 4.4, r: 1.2 },
@@ -72,7 +82,7 @@ const BACK_KEYS: readonly KeyRect[] = [
     w: 14.5,
     h: 4.6,
     r: 1.2,
-    isAccent: true,
+    accent: "secondary",
   },
 ];
 
@@ -103,9 +113,11 @@ interface PetPalette {
   readonly kbKey: string;
   readonly kbKeyShadow: string;
   readonly kbAccent: string;
+  readonly kbAccentAlt: string;
   readonly kbHit: string;
   readonly fxTick: string;
   readonly fxStar: string;
+  readonly fxFlake: string;
   readonly fxGlow: string;
 }
 
@@ -132,7 +144,21 @@ interface StarParticle {
   readonly life: number;
 }
 
-type PetParticle = BurstParticle | StarParticle;
+interface FlakeParticle {
+  readonly kind: "flake";
+  readonly x: number;
+  readonly y: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly r: number;
+  readonly spin: number;
+  readonly phase: number;
+  readonly power: number;
+  age: number;
+  readonly life: number;
+}
+
+type PetParticle = BurstParticle | StarParticle | FlakeParticle;
 
 interface ActiveKeyHit {
   readonly until: number;
@@ -146,6 +172,7 @@ interface QueuedStrike {
 }
 
 let cachedSheet: HTMLImageElement | null = null;
+let cachedHat: HTMLImageElement | null = null;
 
 function getSpriteSheet(): HTMLImageElement | null {
   if (typeof Image === "undefined") return null;
@@ -153,6 +180,15 @@ function getSpriteSheet(): HTMLImageElement | null {
   const image = new Image();
   image.src = frames;
   cachedSheet = image;
+  return image;
+}
+
+function getHatImage(): HTMLImageElement | null {
+  if (typeof Image === "undefined") return null;
+  if (cachedHat) return cachedHat;
+  const image = new Image();
+  image.src = santaHat;
+  cachedHat = image;
   return image;
 }
 
@@ -307,11 +343,93 @@ function readPalette(element: HTMLElement): PetPalette {
     kbKey: pick("--color-pet-kb-key"),
     kbKeyShadow: pick("--color-pet-kb-key-shadow"),
     kbAccent: pick("--color-pet-kb-accent"),
+    kbAccentAlt: pick("--color-pet-kb-accent-alt"),
     kbHit: pick("--color-pet-kb-hit"),
     fxTick: pick("--color-pet-fx-tick"),
     fxStar: pick("--color-pet-fx-star"),
+    fxFlake: pick("--color-pet-fx-flake"),
     fxGlow: pick("--color-pet-fx-glow"),
   };
+}
+
+interface HatPose {
+  readonly x: number;
+  readonly y: number;
+  readonly rot: number;
+  readonly scale: number;
+}
+
+const DEG = Math.PI / 180;
+const HAT_BASE_W = 48;
+const HAT_BASE_H = (118 / 192) * HAT_BASE_W;
+
+/** 根据精灵帧区间定位小狐狸头顶锚点，确保歪头、敲字、趴睡时 3D 圣诞帽下沿弧度自然贴合耳间。 */
+function resolveHatPose(frame: number): HatPose {
+  if (frame <= 41) {
+    return { x: 49.5, y: 29.5, rot: -3 * DEG, scale: 1 };
+  }
+  if (frame <= 74) {
+    const t = Math.min(1, (frame - 41) / 18);
+    return {
+      x: 49.5 + t * 8.5,
+      y: 29.5 - t * 2.5,
+      rot: (-3 + t * 18) * DEG,
+      scale: 1 - t * 0.02,
+    };
+  }
+  if (frame <= 84) {
+    const t = (frame - 74) / 10;
+    return {
+      x: 49.5 + t,
+      y: 29.5 + t * 2.5,
+      rot: (-3 + t) * DEG,
+      scale: 1,
+    };
+  }
+  if (frame <= 121) {
+    return { x: 50.5, y: 32, rot: -2 * DEG, scale: 1 };
+  }
+  if (frame <= 145) {
+    const bob = Math.sin(((frame - 122) / 23) * Math.PI * 2);
+    return {
+      x: 50,
+      y: 30 + bob * 0.45,
+      rot: (-3 + bob * 2.2) * DEG,
+      scale: 1,
+    };
+  }
+  const sleepT = Math.max(0, Math.min(1, (frame - 156) / 28));
+  return {
+    x: 49.5 - sleepT * 0.5,
+    y: 29.5 + sleepT * 22.5,
+    rot: (-3 + sleepT) * DEG,
+    scale: 1 - sleepT * 0.1,
+  };
+}
+
+function paintSantaHat(
+  context: CanvasRenderingContext2D,
+  hat: HTMLImageElement | null,
+  frame: number,
+  sway: number,
+  bounceY: number,
+) {
+  if (!hat || !hat.complete || !hat.naturalWidth) return;
+  const anchor = resolveHatPose(frame);
+  const clampedSway = Math.max(-1, Math.min(1, sway));
+
+  context.save();
+  context.translate(PAD_X + anchor.x, PAD_TOP + anchor.y + bounceY * 0.4);
+  context.rotate(anchor.rot + clampedSway * 0.12);
+  context.scale(anchor.scale, anchor.scale);
+  context.drawImage(
+    hat,
+    -HAT_BASE_W * 0.42,
+    -HAT_BASE_H * 0.88,
+    HAT_BASE_W,
+    HAT_BASE_H,
+  );
+  context.restore();
 }
 
 function drawRoundedRect(
@@ -340,9 +458,11 @@ function paintKeycap(
   drawRoundedRect(context, key.x, y, key.w, h, key.r);
   context.fillStyle = hit
     ? palette.kbHit
-    : key.isAccent
-      ? palette.kbAccent
-      : palette.kbKey;
+    : key.accent === "secondary"
+      ? palette.kbAccentAlt || palette.kbAccent
+      : key.accent === "primary"
+        ? palette.kbAccent
+        : palette.kbKey;
   context.fill();
   if (hasStroke && palette.kbKeyShadow) {
     context.strokeStyle = palette.kbKeyShadow;
@@ -503,6 +623,29 @@ function paintParticles(
         context.stroke();
       }
       context.restore();
+    } else if (particle.kind === "flake" && palette.fxFlake) {
+      const swayX = Math.sin(particle.age * 0.011 + particle.phase) * 2.2;
+      const x = particle.x + particle.vx * particle.age + swayX;
+      const y =
+        particle.y + particle.vy * particle.age + 0.000045 * particle.age ** 2;
+      const r = particle.r * (1.1 - t * 0.35);
+      context.save();
+      context.globalAlpha = alpha;
+      context.translate(x, y);
+      context.rotate(particle.phase + particle.age * particle.spin);
+      context.strokeStyle = palette.fxFlake;
+      context.lineWidth = Math.max(0.85, r * 0.34);
+      context.lineCap = "round";
+      for (let i = 0; i < 3; i++) {
+        const angle = (i * Math.PI) / 3;
+        const dx = Math.cos(angle) * r;
+        const dy = Math.sin(angle) * r;
+        context.beginPath();
+        context.moveTo(-dx, -dy);
+        context.lineTo(dx, dy);
+        context.stroke();
+      }
+      context.restore();
     } else if (particle.kind === "star" && palette.fxStar) {
       const x = particle.x + particle.vx * particle.age;
       const y =
@@ -562,6 +705,8 @@ export function FoxMotion({
     bounceY: number;
     bounceRot: number;
     bounceUntil: number;
+    hatSway: number;
+    hatSwayVel: number;
     underglowAlpha: number;
     underglowSide: "L" | "R";
     underglowUntil: number;
@@ -591,6 +736,8 @@ export function FoxMotion({
     bounceY: 0,
     bounceRot: 0,
     bounceUntil: 0,
+    hatSway: 0,
+    hatSwayVel: 0,
     underglowAlpha: 0,
     underglowSide: "L",
     underglowUntil: 0,
@@ -670,6 +817,7 @@ export function FoxMotion({
     if (!element || typeof window.matchMedia !== "function") return;
     const context = element.getContext("2d");
     const sheet = getSpriteSheet();
+    const hat = getHatImage();
     if (!context || !sheet) return;
 
     const state = engineRef.current;
@@ -713,12 +861,13 @@ export function FoxMotion({
           Math.PI) /
         180;
       state.bounceUntil = now + Math.round(105 - power * 30);
+      state.hatSwayVel += (side === "L" ? -1 : 1) * (0.0055 + power * 0.0085);
 
       state.underglowAlpha = Math.min(1, 0.14 + power * 0.9);
       state.underglowSide = side;
       state.underglowUntil = now + Math.round(160 + power * 85);
 
-      // 避开白毛区域，在键盘左右外侧弹出“咔哒”短线与小星点。
+      // 避开白毛区域，在键盘左右外侧弹出“咔哒”短线、冰晶雪花与暖金星芒。
       const dir: -1 | 1 = side === "L" ? -1 : 1;
       const edgeX = side === "L" ? PAD_X - 2 : PAD_X + FOX_W + 2;
       const edgeY = PAD_TOP + FOX_H - 9;
@@ -733,16 +882,31 @@ export function FoxMotion({
         age: 0,
         life: 210 + power * 115,
       });
-      if (power >= 0.34) {
-        const count = power >= 0.72 ? 2 : 1;
+      if (power >= 0.14) {
+        state.particles.push({
+          kind: "flake",
+          x: edgeX + dir * 5.5,
+          y: edgeY - 5,
+          vx: dir * (0.018 + power * 0.022),
+          vy: -(0.03 + power * 0.028),
+          r: 2.3 + power * 1.5,
+          spin: dir * 0.0042,
+          phase: (now % 628) / 100,
+          power,
+          age: 0,
+          life: 360 + power * 170,
+        });
+      }
+      if (power >= 0.4) {
+        const count = power >= 0.76 ? 2 : 1;
         for (let i = 0; i < count; i++) {
           state.particles.push({
             kind: "star",
-            x: edgeX + dir * (6 + i * 5),
-            y: edgeY - 4 - i * 5,
-            vx: dir * (0.022 + power * 0.028 + i * 0.008),
-            vy: -(0.038 + power * 0.038 + i * 0.012),
-            r: 2 + power * 1.8 - i * 0.45,
+            x: edgeX + dir * (9 + i * 5),
+            y: edgeY - 7 - i * 4.5,
+            vx: dir * (0.022 + power * 0.026 + i * 0.008),
+            vy: -(0.036 + power * 0.034 + i * 0.01),
+            r: 1.85 + power * 1.6 - i * 0.4,
             power,
             age: 0,
             life: 270 + power * 130,
@@ -805,6 +969,8 @@ export function FoxMotion({
         FOX_W,
         FOX_H,
       );
+
+      paintSantaHat(context, hat, frame, state.hatSway, bounceY);
 
       paintKeyboardFront(
         context,
@@ -873,6 +1039,27 @@ export function FoxMotion({
           particle.age += dt;
           return particle.age < particle.life;
         });
+      }
+
+      // 帽尖弹性阻尼回中，静置后完全归零不占 rAF。
+      const isHatMoving =
+        Math.abs(state.hatSway) > 0.002 || Math.abs(state.hatSwayVel) > 0.0004;
+      if (isHatMoving) {
+        fxMutated = true;
+        const accel = -0.00024 * state.hatSway;
+        state.hatSwayVel =
+          (state.hatSwayVel + accel * dt) * Math.pow(0.992, dt);
+        state.hatSway = Math.max(
+          -1,
+          Math.min(1, state.hatSway + state.hatSwayVel * dt),
+        );
+        if (
+          Math.abs(state.hatSway) <= 0.002 &&
+          Math.abs(state.hatSwayVel) <= 0.0004
+        ) {
+          state.hatSway = 0;
+          state.hatSwayVel = 0;
+        }
       }
 
       // 停顿到期后继续下一段自然循环
@@ -977,7 +1164,9 @@ export function FoxMotion({
         state.particles.length > 0 ||
         state.activeKeys.size > 0 ||
         now < state.bounceUntil ||
-        now < state.underglowUntil;
+        now < state.underglowUntil ||
+        Math.abs(state.hatSway) > 0.002 ||
+        Math.abs(state.hatSwayVel) > 0.0004;
       const hasPending =
         state.pose === "typing" &&
         !state.isPreview &&
@@ -1071,6 +1260,9 @@ export function FoxMotion({
     } else {
       sheet.addEventListener("load", onReady, { once: true });
     }
+    if (hat && (!hat.complete || !hat.naturalWidth)) {
+      hat.addEventListener("load", onReady, { once: true });
+    }
 
     return () => {
       disposed = true;
@@ -1081,6 +1273,7 @@ export function FoxMotion({
       unwatch();
       media.removeEventListener("change", onReady);
       sheet.removeEventListener("load", onReady);
+      hat?.removeEventListener("load", onReady);
     };
   }, []);
 

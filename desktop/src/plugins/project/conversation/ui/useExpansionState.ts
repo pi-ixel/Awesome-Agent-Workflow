@@ -13,6 +13,16 @@ export const ExpansionScope = createContext<{
   readonly state: ConversationExpansion;
 } | null>(null);
 
+export const expansionScope = (
+  project: string,
+  sessionId: string,
+  agentKey?: string,
+) => JSON.stringify([project, sessionId, agentKey]);
+export const expansionKey = (scope: string, id: string) =>
+  JSON.stringify([scope, id]);
+/** 一轮里被收起的过程。 */
+export const turnHistoryId = (turnId: string) => `turn-history-${turnId}`;
+
 /** In-memory state survives remounts; absent scope uses local component state. */
 export function useExpansionState(
   id: string,
@@ -20,7 +30,7 @@ export function useExpansionState(
 ): [boolean, (value: SetStateAction<boolean>) => void] {
   const context = useContext(ExpansionScope);
   const state = context?.state;
-  const key = context ? JSON.stringify([context.scope, id]) : null;
+  const key = context ? expansionKey(context.scope, id) : null;
   const [local, setLocal] = useState(defaultOpen);
   const subscribe = useCallback(
     (listener: () => void) =>

@@ -6,11 +6,12 @@ import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { Caller } from "../agent/caller.ts";
 import { howText, type Matter } from "../matters/model.ts";
-import type {
-  Ledger,
-  LedgerChange,
-  LedgerRecord,
-  LedgerTrigger,
+import {
+  choiceOf,
+  type Ledger,
+  type LedgerChange,
+  type LedgerRecord,
+  type LedgerTrigger,
 } from "./ledger.ts";
 
 export const toolTitles: Readonly<Record<string, string>> = {
@@ -83,14 +84,15 @@ const decisionOf = (
 ): LedgerRecord["decision"] =>
   name === "matter_ask"
     ? "ask_user"
-    : // 用户说了通过、转达他说过的话，都不算替他定。
-      args.userSaid
-      ? undefined
-      : name === "matter_end" && args.outcome === "completed"
+    : name === "work_say"
+      ? // 只是让会话接着做、转达他说过的话，都不算替他定。
+        choiceOf(args)
+        ? "continue"
+        : undefined
+      : // 用户说了通过的，是他定的。
+        name === "matter_end" && args.outcome === "completed" && !args.userSaid
         ? "complete"
-        : name === "work_say" && args.basis
-          ? "continue"
-          : undefined;
+        : undefined;
 const columns = { todo: "待办", doing: "进行中", done: "已完成" } as const;
 
 const clip = (text: string, limit: number) =>
@@ -257,8 +259,10 @@ export function createRecorder(deps: {
       caller.matterId;
     const environment =
       decision && matterId ? deps.environmentOf?.(matterId) : undefined;
-    const basis = said(args.basis) ?? said(args.userSaid);
-    const category = said(args.category);
+    const choice = choiceOf(args);
+    const basis =
+      said(choice?.basis) ?? said(args.basis) ?? said(args.userSaid);
+    const category = said(choice?.category) ?? said(args.category);
     const entry = {
       by: "supervisor" as const,
       source: "tool" as const,

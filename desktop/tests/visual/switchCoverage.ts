@@ -8,11 +8,8 @@ export const switchCoverage = {
   "plugins/scheduledTasks/index.ts": [["关闭窗口时留在托盘"]],
   "plugins/scheduledTasks/ui/TaskViews.tsx": [["启用任务"]],
   "plugins/experiments/ui/ExperimentsSettings.tsx": [["Supervisor"]],
-  "plugins/supervisor/ui/SettingsView.tsx": [
-    ["会话停下时自己接着推进", "等你处理时发系统通知", "事项做完时发系统通知"],
-    ["使用「商量」"],
-    ["让它看 商城"],
-  ],
+  "plugins/supervisor/ui/Abilities.tsx": [["会话停下时自己接着推进"], ["使用「商量」的做法"]],
+  "plugins/supervisor/ui/SettingsView.tsx": [["等你处理时发系统通知", "事项做完时发系统通知"]],
   "plugins/supervisor/ui/SchedulesView.tsx": [["启用 写日报"]],
   "plugins/browser/ui/settings.tsx": [["重启后恢复标签"], ["Agent 浏览器控制"]],
   "plugins/project/ui/settings.tsx": [["在消息流中显示任务步骤"], ["问答自动应答"], ["自动归档闲置会话"]],

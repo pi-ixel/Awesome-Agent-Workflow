@@ -119,6 +119,10 @@ export interface Work {
   };
   /** 为什么这么安排。 */
   readonly reason: string;
+  /** 负责哪几条完成标准；只有一项时不用写。 */
+  readonly criteria?: readonly string[];
+  /** 没做成，由别的一项接手了；结束了不等于做完。 */
+  readonly isReplaced?: true;
   /** 只查看、不改文件，不用排队。 */
   readonly isReadOnly?: true;
   /** 要等哪几项做完。 */
@@ -168,6 +172,10 @@ export interface Waiting {
   /** 这次交给用户在账本里的记录，处理后标上结果。 */
   readonly recordId?: string;
   readonly workId?: string;
+  /** 用户刚就这件事说过话：他知道了，不再催。 */
+  readonly isHeard?: true;
+  /** 他回了什么，如“我去办，好了告诉你”；事情还没定，留着给他看。 */
+  readonly said?: string;
   readonly at: number;
 }
 
@@ -334,6 +342,20 @@ export const isProven = (criterion: Criterion) =>
   criterion.evidence !== undefined &&
   criterion.evidence.kind !== "reply";
 
+const leadChars = 18;
+/** 「免运费：券后满 99 元免」拆成短句和细节；冒号前太长的不算短句。 */
+export function splitLead(text: string): {
+  readonly lead: string;
+  readonly rest: string;
+} {
+  const at = text.search(/[：:]/);
+  const lead = text.slice(0, at).trim();
+  const rest = text.slice(at + 1).trim();
+  return at > 0 && rest && [...lead].length <= leadChars
+    ? { lead, rest }
+    : { lead: text, rest: "" };
+}
+
 export const sameProject = (a: string | null, b: string | null) =>
   a !== null && b !== null && pathKey(a) === pathKey(b);
 
@@ -364,12 +386,68 @@ export const isReady = (matter: Matter, work: Work) =>
     return !previous || previous.status === "closed";
   });
 
+/** 这条标准由哪几项负责；只有一项时就是它。 */
+export const ownersOf = (
+  { works }: Pick<Matter, "works">,
+  criterionId: string,
+): readonly Work[] =>
+  works.length === 1
+    ? works
+    : works.filter(({ criteria }) => criteria?.includes(criterionId));
+
+/** 没有哪一项负责的标准；没写过分工的旧事项不算。 */
+export const unowned = (matter: Pick<Matter, "works" | "criteria">) =>
+  matter.works.some(({ criteria }) => criteria?.length)
+    ? matter.criteria.filter(({ id }) => !ownersOf(matter, id).length)
+    : [];
+
+/** 会话停下之后会怎样，按安排推出来，写给用户看。 */
+export function nextSteps(
+  { works, criteria }: Pick<Matter, "works" | "criteria">,
+  {
+    isAuto,
+    endsWithUser,
+  }: {
+    /** 会话停下时 Supervisor 自己去看。 */
+    readonly isAuto: boolean;
+    /** 做完由用户通过。 */
+    readonly endsWithUser: boolean;
+  },
+): readonly string[] {
+  const running = works.filter(
+    ({ status }) => status === "running" || status === "waiting",
+  );
+  const coming = works.filter(
+    ({ status }) => status === "planned" || status === "queued",
+  );
+  const isLeft = criteria.some((item) => !isProven(item));
+  return [
+    ...(running.length ? [isAuto ? "Supervisor 核对" : "叫你来看"] : []),
+    ...(!running.length && !coming.length && isLeft ? ["没做到的接着做"] : []),
+    ...(coming.length
+      ? [
+          `开始「${coming[0]!.title}」${coming.length > 1 ? `等 ${coming.length} 项` : ""}`,
+        ]
+      : []),
+    endsWithUser ? "你验收" : "全部做到就结束",
+  ];
+}
+
 export const holdsWorkspace = (work: Work) =>
   !work.isReadOnly && (work.status === "running" || work.status === "waiting");
 
-/** 要用户动手的。自己停下的不催。 */
-export const needsYou = (matter: Matter) =>
-  matter.waiting !== undefined && matter.waiting.kind !== "stopped";
+/** 要提醒用户的：自己停下的、已经回过话的不催。 */
+export const isPressing = (waiting: Waiting | undefined) =>
+  waiting !== undefined && waiting.kind !== "stopped" && !waiting.isHeard;
+
+/**
+ * 换了等的事就是有新情况，不用等了提醒也跟着撤；已结束的由结束时自己定。
+ * 提示点只跟着这个亮和灭：用户点开看过就灭，有新情况再亮。
+ */
+export const withNotice = (before: Matter, after: Matter): Matter =>
+  after.outcome || before.waiting?.at === after.waiting?.at
+    ? after
+    : { ...after, isUnseen: isPressing(after.waiting) ? true : undefined };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

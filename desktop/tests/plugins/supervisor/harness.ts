@@ -53,6 +53,7 @@ import type {
   WorkflowDelegation,
   WorkflowOption,
 } from "../../../src/plugins/workflow/types.ts";
+import { encodeAnnotationMessage } from "../../../src/plugins/project/composer/annotationMessage.ts";
 import type { MessageDisplay } from "../../../src/shared/messageDisplay.ts";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
 
@@ -112,6 +113,14 @@ export const said = (
     createdAt: new Date(at).toISOString(),
     ...(display ? { display } : {}),
   }) as unknown as SessionItem;
+/** 用户选中一段回复，写了意见（可以空着）再发。 */
+export const quoting = (quote: string, comment: string, text = "") =>
+  encodeAnnotationMessage(
+    text,
+    [],
+    [],
+    [{ id: "q1", replyId: "r1", quote, prefix: "", suffix: "", comment }],
+  );
 export const replied = (text: string) =>
   ({ id: `a-${++itemSequence}`, kind: "assistant", text }) as SessionItem;
 export const ran = (
@@ -141,6 +150,7 @@ export function fakeProject() {
     readonly display?: MessageDisplay;
   }[] = [];
   const cancelled: string[] = [];
+  const queued: { readonly sessionId: string; readonly text: string }[] = [];
   const recovered: string[] = [];
   const closed: string[] = [];
   const unarchived: string[] = [];
@@ -288,6 +298,13 @@ export function fakeProject() {
         emit(sessionId, { type: "started" });
         return true;
       },
+      /** 还在回复就排着，否则直接发，和真实的一样。 */
+      enqueue: (target: { readonly sessionId: string }, text: string) => {
+        if (!busy.has(target.sessionId))
+          return service.conversation.send(target as never, text);
+        queued.push({ sessionId: target.sessionId, text });
+        return true;
+      },
       cancel: ({ sessionId }: { readonly sessionId: string }) => {
         cancelled.push(sessionId);
         emit(sessionId, ended("cancelled"));
@@ -301,6 +318,7 @@ export function fakeProject() {
     forked,
     sent,
     cancelled,
+    queued,
     recovered,
     closed,
     unarchived,

@@ -463,8 +463,12 @@ export class AcpConnection implements AcpConnectionPort {
         ].includes(method)
       ) {
         if (this.admissionError) return Promise.reject(this.admissionError);
+        const isPrompt = method === "session/prompt";
+        // 后台上限只管预载。开始对话的会话不再受它限制，否则没被用户打开过的几个会话
+        // （插件打开的、启动时预载的）落在同一条连接上，会一轮等一轮。
+        if (isPrompt) c.background = false;
         const admission = {
-          prompt: method === "session/prompt",
+          prompt: isPrompt,
           background: c.background,
           signal: c.controller.signal,
         };

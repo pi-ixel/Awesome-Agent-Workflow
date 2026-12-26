@@ -19,6 +19,7 @@ import {
   type WorkSession,
 } from "../matters/model.ts";
 import { userMessagesOf } from "../works/runner.ts";
+import { pathKey } from "../../../shared/panelPaths.ts";
 import { includesQuote, isQuoteOf, textsOf } from "./quotes.ts";
 import { scopeOf } from "./sessionTools.ts";
 
@@ -64,7 +65,7 @@ export function createEvidence(deps: {
     readonly isFailed: boolean;
     /** 在哪个会话里跑的。 */
     readonly by: string;
-    readonly project?: string;
+    readonly project?: string | undefined;
   }
 
   /** 输出里有这段话的最近一次。记录可能还没写到磁盘，先看打开着的会话。 */
@@ -72,7 +73,7 @@ export function createEvidence(deps: {
     items: readonly SessionItem[],
     quote: string,
     since: number,
-  ): Omit<Run, "by"> | undefined {
+  ): (Omit<Run, "by"> & { readonly item: SessionItem }) | undefined {
     for (let index = items.length - 1; index >= 0; index--) {
       const item = items[index]!;
       if (item.kind !== "tool") continue;
@@ -82,6 +83,7 @@ export function createEvidence(deps: {
       if (!includesQuote(output, quote)) continue;
       const exitCode = exitCodeOf(item.rawOutput);
       return {
+        item,
         title: item.title,
         at: at || now(),
         isFailed: item.status === "failed" || (exitCode ?? 0) !== 0,
@@ -132,6 +134,29 @@ export function createEvidence(deps: {
     });
   }
 
+  /** Supervisor 自己跑的命令写着在哪个项目里跑；认不出或写了几个时不限定。 */
+  function ranIn(matter: Matter, item: SessionItem): string | undefined {
+    if (item.kind !== "tool") return undefined;
+    const input = `${textsOf(item.rawInput)}\n${item.title}`
+      .replaceAll("\\", "/")
+      .toLowerCase();
+    const projects = [
+      ...new Map(
+        matter.works.map(({ project }) => [pathKey(project), project]),
+      ),
+    ].filter(([key]) => {
+      const path = key.toLowerCase();
+      // Git Bash 里 D:/a 写成 /d/a。
+      return [path, path.replace(/^([a-z]):/, "/$1")].some((form) =>
+        input
+          .split(form)
+          .slice(1)
+          .some((rest) => !/^[\w.-]/.test(rest)),
+      );
+    });
+    return projects.length === 1 ? projects[0]![1] : undefined;
+  }
+
   /** 从最近的一次看起，取第一个成功、之后又没改过文件的。 */
   async function command(
     matter: Matter,
@@ -168,7 +193,15 @@ export function createEvidence(deps: {
       );
     const found =
       (await pick([
-        ...(ownRun ? [{ ...ownRun, by: "Supervisor 自己跑的" }] : []),
+        ...(ownRun
+          ? [
+              {
+                ...ownRun,
+                by: "Supervisor 自己跑的",
+                project: ranIn(matter, ownRun.item),
+              },
+            ]
+          : []),
         ...sessions.flatMap((session) => {
           const run = lastRun(deps.live(session)?.items ?? [], quote, since);
           return run

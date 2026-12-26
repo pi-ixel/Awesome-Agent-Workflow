@@ -843,6 +843,30 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/ReplyQuotePopover.tsx": {
+    "definitions": {
+      "提示与确认": ["ReplyQuotePopover"]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/ReplyQuoteSelection.tsx": {
+    "definitions": {
+      "布局与操纵": ["ReplyQuoteSelection"]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/ReplyQuotes.tsx": {
+    "definitions": {
+      "图标与内容标识": ["ComposerReplyQuotes", "SentReplyQuotes"]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/replyQuoteView.ts": {
+    "definitions": {
+      "布局与操纵": ["ReplyQuoteNavigation"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/SessionDock.tsx": {
     "definitions": {
       "布局与操纵": ["SessionDock"]
@@ -1043,6 +1067,15 @@
     "definitions": {
       "选择控件": ["QuestionChoices"],
       "布局与操纵": ["QuestionPanel"]
+    },
+    "targets": []
+  },
+  "plugins/project/interactions/ui/SessionRequestDialog.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "BoundDialog",
+        "createSessionRequestDialog/SessionRequestDialog"
+      ]
     },
     "targets": []
   },
@@ -1612,15 +1645,10 @@
       "布局与操纵": [
         "PendingPermissions",
         "LedgerHistory",
-        "LedgerRules",
-        "Stances",
-        "Rules",
-        "RuleRow",
-        "Permissions",
         "GroupCard",
         "RecordRow"
       ],
-      "内容与专用绘制": ["Scope", "sectionTitle", "Input", "Detail", "Change"]
+      "内容与专用绘制": ["Scope", "Input", "Detail", "Change"]
     },
     "targets": []
   },
@@ -1652,10 +1680,46 @@
     },
     "targets": []
   },
+  "plugins/supervisor/ui/Abilities.tsx": {
+    "definitions": {
+      "布局与操纵": ["Abilities", "Field"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/Boundaries.tsx": {
+    "definitions": {
+      "命令按钮": ["AskNextTime"],
+      "编辑输入": ["AddRule"],
+      "布局与操纵": ["Boundaries", "Column", "RecentChoices"],
+      "导航与列表": ["Rule"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/Progress.tsx": {
+    "definitions": {
+      "布局与操纵": ["NowCard"],
+      "状态与统计": [
+        "Line",
+        "WorkLine",
+        "SupervisorLine",
+        "Said",
+        "Meta",
+        "SupervisorNow",
+        "WorkNow"
+      ]
+    },
+    "targets": []
+  },
   "plugins/supervisor/ui/BriefView.tsx": {
     "definitions": {
       "布局与操纵": ["BriefView"],
-      "导航与列表": ["MatterList", "MatterLine"]
+      "导航与列表": [
+        "WaitingList",
+        "WaitingLine",
+        "MovingLine",
+        "MatterList",
+        "MatterLine"
+      ]
     },
     "targets": []
   },
@@ -1664,16 +1728,27 @@
       "布局与操纵": [
         "MatterView",
         "WaitingCard",
+        "WaitingBody",
+        "LetDecide",
+        "SessionAsk",
+        "Suggestion",
+        "Criteria",
+        "Criteria/rows",
         "Works",
-        "WorkCard",
+        "WorkRow",
+        "Fold",
+        "Changes",
         "ChangeRow"
       ],
       "编辑输入": ["Terms"],
-      "状态与统计": ["CriterionMark"],
+      "状态与统计": ["CriterionMark", "WorkMark"],
       "内容与专用绘制": [
         "CriterionRow",
-        "Basis",
+        "CriterionText",
+        "Unsure",
+        "Origin",
         "Decisions",
+        "Sources",
         "History",
         "Text"
       ]
@@ -1689,12 +1764,7 @@
   },
   "plugins/supervisor/ui/SettingsView.tsx": {
     "definitions": {
-      "布局与操纵": [
-        "SettingsView",
-        "SettingsView/toggle",
-        "AgentCard",
-        "ScopeCard"
-      ],
+      "布局与操纵": ["SettingsView", "SettingsView/toggle", "AgentRow"],
       "编辑输入": ["RulesCard"]
     },
     "targets": []
@@ -2889,6 +2959,7 @@
         "PlusIcon",
         "ProjectGlyph",
         "PuzzleIcon",
+        "QuoteIcon",
         "RefreshIcon",
         "ReplyIcon",
         "SearchIcon",
