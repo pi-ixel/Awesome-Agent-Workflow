@@ -72,6 +72,7 @@ export function useRouteMarkers(
   const seq = useRef(0);
   // Only this editor's initial discovery gets priority over its background
   // relationship scan. Never block a user-initiated navigation.
+  const pauseInspection = useRef<(() => () => void) | undefined>(undefined);
   const discovery = useRef<Promise<void> | undefined>(undefined);
 
   const close = () => {
@@ -227,6 +228,7 @@ export function useRouteMarkers(
     const first = rows[0]!;
     if (!valid()) return;
     setPopup({ ...at, context: false, message: "正在查找关联接口…" });
+    const resume = pauseInspection.current?.();
     try {
       if (!(await m.grant.confirm(path, first.epoch)) || !valid())
         throw Error();
@@ -272,6 +274,8 @@ export function useRouteMarkers(
           context: false,
           message: "接口位置已变化，请重新查找",
         });
+    } finally {
+      resume?.();
     }
   }
   useEffect(() => {
@@ -286,6 +290,7 @@ export function useRouteMarkers(
   }
   return {
     discovery,
+    pauseInspection,
     hasMarkers: !!markers,
     active: !!menu,
     context(e: React.MouseEvent) {

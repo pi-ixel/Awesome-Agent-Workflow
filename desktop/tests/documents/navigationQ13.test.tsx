@@ -742,6 +742,37 @@ it("路由标记在当前编辑器先读取，完成后继续查询声明关系"
   await waitFor(() => expect(inspectCode).toHaveBeenCalledTimes(2));
 });
 
+it("点击地球让未完成的视图查询让路，并且只打开一次候选列表", async () => {
+  const cancelView = vi.fn();
+  let finish!: () => void;
+  const wait = new Promise<void>((resolve) => { finish = resolve; });
+  const inspectCode = vi.fn(async (view: string) => {
+    await wait;
+    return { epoch: 7, view, complete: true, items: [] };
+  });
+  const t = setup({
+    inspectCode, cancelView,
+    routeSearch: async () => ({
+      epoch: 7, complete: false,
+      items: [{ path: a, name: "GET /list", kind: "HTTP", line: 1, epoch: 7,
+        range, route: { direction: "definition" as const, uncertain: false } }],
+    }),
+  }, () => '@GetMapping("/list")');
+  const candidates = vi.fn(async () => {
+    return { epoch: 7, complete: false, items: [] };
+  });
+  t.grant.candidates = candidates;
+  const globe = await screen.findByRole("button", { name: /查找前端调用/ });
+  await waitFor(() => expect(inspectCode).toHaveBeenCalledTimes(1));
+  fireEvent.click(globe);
+  await waitFor(() => expect(candidates).toHaveBeenCalledTimes(1));
+  expect(cancelView).toHaveBeenCalledWith(inspectCode.mock.calls[0]![0]);
+  expect(cancelView.mock.invocationCallOrder[0]).toBeLessThan(candidates.mock.invocationCallOrder[0]!);
+  finish();
+  await waitFor(() => expect(inspectCode).toHaveBeenCalledTimes(2));
+  expect(candidates).toHaveBeenCalledTimes(1);
+});
+
 it("路由翻页后使用当前文件的事实，迟到候选在撤权后丢弃",async()=>{
   const routeSearch=vi.fn(async()=>({epoch:7,complete:false,ticket:3,offset:0,total:2,items:[{path:b,name:"GET /list",kind:"HTTP",line:1,epoch:7,range}]}));
   const routePage=vi.fn(async()=>({epoch:7,complete:false,ticket:3,offset:1,total:2,items:[{path:a,name:"GET /list",kind:"HTTP",line:1,epoch:7,range,route:{direction:"definition" as const,uncertain:false}}]}));

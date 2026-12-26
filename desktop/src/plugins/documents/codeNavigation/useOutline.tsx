@@ -84,6 +84,7 @@ export function useOutline(
   el: HTMLElement | null,
   follow: Follow,
   discovery: { readonly current?: Promise<void> },
+  pauseInspection: { current: (() => () => void) | undefined },
 ) {
   const [state, set] = useState<State>();
   const [point, focus] = useState<Point>({ line: 0, character: 0 });
@@ -130,9 +131,11 @@ export function useOutline(
       focus({ line, character: Math.max(0, character) });
     }
     caret(new Event("selectionchange"));
+    let paused = 0;
+    let inspecting = false;
     const run = async () => {
       if (
-        !active() ||
+        paused || !active() ||
         document.querySelector('[role="dialog"][aria-label="文件结构"]')
       )
         return;
@@ -142,6 +145,7 @@ export function useOutline(
       if (doc && key === last) return;
       if (view) grant.cancelView(view);
       view = current;
+      inspecting = true;
       const ok = () => active() && view === current;
       try {
         if (discovery.current) {
@@ -172,12 +176,12 @@ export function useOutline(
         }
         if (!windowRange || !ok()) return;
         // Web relations connect types and members. A complete list of
-        // top-level functions has no eligible source for these arrows.
+        // functions and variables has no eligible source for these arrows.
         if (
           /\.[jt]sx?$/i.test(path) &&
           doc.page.complete &&
           doc.page.items.length > 0 &&
-          doc.page.items.every((item) => item.kind === "function" && !item.parentId)
+          doc.page.items.every((item) => item.kind === "function" || item.kind === "variable")
         )
           return;
         last = key;
@@ -208,11 +212,26 @@ export function useOutline(
         set({ ...doc, edges });
       } catch {
         if (ok()) last = "";
+      } finally {
+        if (view === current) inspecting = false;
       }
     };
     const schedule = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => void run(), 100);
+    };
+    // The foreground confirm also needs the host snapshot lock. Cancel only
+    // this editor's unfinished inspection before requesting that lock.
+    pauseInspection.current = () => {
+      paused++;
+      if (inspecting && view) {
+        grant.cancelView(view);
+        view = last = "";
+        inspecting = false;
+      }
+      return () => {
+        if (--paused === 0 && active()) schedule();
+      };
     };
     let observer: ResizeObserver | undefined;
     const ready = watchScope(documents, grant.root, (failed) => {
@@ -240,6 +259,7 @@ export function useOutline(
     return () => {
       live = false;
       window.clearTimeout(timer);
+      pauseInspection.current = undefined;
       observer?.disconnect();
       el.removeEventListener("focusin", schedule);
       node?.removeEventListener("scroll", schedule);
@@ -251,7 +271,7 @@ export function useOutline(
         () => {},
       );
     };
-  }, [documents, grant, path, source, el, revision,settingsRevision,discovery]);
+  }, [documents, grant, path, source, el, revision,settingsRevision,discovery,pauseInspection]);
   const current =
     state &&
     state.grant === grant &&
