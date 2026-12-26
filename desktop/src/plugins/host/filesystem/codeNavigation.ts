@@ -73,6 +73,7 @@ export function navigationForGrant(
   // FilePreview rebinds navigation listeners on each document change. Their
   // cleanup cancels jumps, but cannot invalidate a newer editor request.
   let workspaceGeneration = 0;
+  const editorListeners = new Set<() => void>();
   // Automatic gutter discovery uses the same native request slot as jumps.
   // Never let it supersede a pending user action or an outline inspection.
   let pending = 0;
@@ -127,6 +128,12 @@ export function navigationForGrant(
       return call<T>("code_navigation", { input: { ...input, root, session } });
     },
     editorGeneration: () => workspaceGeneration,
+    subscribeEditorInvalidation: (notify: () => void) => {
+      editorListeners.add(notify);
+      return () => {
+        editorListeners.delete(notify);
+      };
+    },
     canDiscoverRoutes: () => pending === 0,
     id: session,
     rebuild:()=>call<{complete:boolean;indexed:number;limited?:boolean;analyzed?:number;planned?:number;persistent?:boolean}>("code_navigation",{input:{op:"rebuild",root,session}}),
@@ -141,6 +148,7 @@ export function navigationForGrant(
       void call("code_navigation", {
         input: { op: "invalidate", root, session },
       }).catch(() => {});
+      for (const notify of editorListeners) notify();
     },
     textPage: (
       id: string,
@@ -294,8 +302,9 @@ export function navigationForGrant(
   };
 }
 type NativeGrant = ReturnType<typeof navigationForGrant>;
-export type NavigationGrant = Omit<NativeGrant, "resolveOrList"> &
-  Partial<Pick<NativeGrant, "resolveOrList">>;
+type OptionalGrantFeatures = "resolveOrList" | "subscribeEditorInvalidation";
+export type NavigationGrant = Omit<NativeGrant, OptionalGrantFeatures> &
+  Partial<Pick<NativeGrant, OptionalGrantFeatures>>;
 
 export type Binding = {
   related?: readonly string[];

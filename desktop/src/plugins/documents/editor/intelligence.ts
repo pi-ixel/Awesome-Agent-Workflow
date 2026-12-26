@@ -104,5 +104,7 @@ export interface EditorPage {
 export interface EditorIntelligence {
   readonly operations: readonly EditorOperation[];
   current(): boolean;
+  /** 其他文件或工作区快照变化。当前文档输入由编辑器自身处理。 */
+  subscribeInvalidation?(listener: () => void): () => void;
   query(request: EditorRequest, signal: AbortSignal): Promise<EditorPage>;
 }

@@ -205,6 +205,10 @@ export function editorAssistance({
         view.contentDOM.removeEventListener("mouseleave", leave);
       });
       this.check();
+      if (provider.subscribeInvalidation)
+        this.release.push(
+          provider.subscribeInvalidation(() => this.invalidate()),
+        );
       let snapshot = editor.snapshot(path);
       this.release.push(
         editor.subscribeDraft((changed, next) => {
@@ -213,17 +217,11 @@ export function editorAssistance({
           snapshot = next;
           if (
             !next ||
+            previous?.docId !== next.docId ||
             previous?.base !== next.base ||
             previous?.conflict !== next.conflict
-          ) {
-            this.cancel();
-            this.check();
-            queueMicrotask(() => {
-              if (this.disposed) return;
-              this.close();
-              view.dispatch({ effects: problems.of(Decoration.none) });
-            });
-          }
+          )
+            this.invalidate();
         }),
       );
       if (this.queries.supports("format")) {
@@ -375,6 +373,22 @@ export function editorAssistance({
           hasHoverTooltips(this.view.state))
       )
         this.view.dispatch({ effects: [popup.of(null), closeHoverTooltips] });
+    }
+    invalidate() {
+      this.cancel();
+      this.check();
+      const generation = this.generation;
+      // 草稿通知可能来自 CM6 事务内部。延后清除装饰，不能取消之后刚输入的新请求。
+      queueMicrotask(() => {
+        if (this.disposed) return;
+        const clear = problems.of(Decoration.none);
+        this.view.dispatch({
+          effects:
+            generation === this.generation
+              ? [clear, popup.of(null), closeHoverTooltips]
+              : clear,
+        });
+      });
     }
     modifier(ctrl: boolean) {
       if (this.ctrl === ctrl) return false;

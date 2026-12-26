@@ -6,7 +6,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import { codeOptions } from "../../../shared/codeOptions.ts";
-import { insidePath, isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import {
+  insidePath,
+  isRemoteProjectPath,
+  pathKey,
+} from "../../../shared/panelPaths.ts";
 import type { DocumentsService } from "../service.ts";
 import type { Grant } from "../search/textLocation.ts";
 import type {
@@ -56,9 +60,42 @@ function connect(
     live && documents.isActive() && grant.current() && authorized();
   if (!current()) return;
   let drafts = 0;
-  const unsubscribe = documents.editor.subscribeDraft((file) => {
-    if (includes(file)) drafts++;
-  });
+  const key = pathKey(path);
+  const listeners = new Set<() => void>();
+  const invalidate = () => {
+    if (!current()) return;
+    for (const notify of listeners) notify();
+  };
+  const stopWatching = grant.subscribeEditorInvalidation?.(invalidate);
+  const unsubscribe = documents.editor.state.subscribe(
+    ({ documents: next }, { documents: previous }) => {
+      if (previous === next) return;
+      const ids = new Set([...Object.keys(previous), ...Object.keys(next)]);
+      let hasExternalChange = false;
+      for (const id of ids) {
+        const a = previous[id];
+        const b = next[id];
+        // 仅保存进度、错误提示等状态变化不会改变语言服务的输入。
+        if (
+          a === b ||
+          (a &&
+            b &&
+            a.docId === b.docId &&
+            a.bufferVersion === b.bufferVersion &&
+            a.base === b.base &&
+            a.text === b.text &&
+            a.conflict === b.conflict &&
+            a.path === b.path)
+        )
+          continue;
+        if (!includes(b?.path ?? a!.path)) continue;
+        drafts++;
+        // CM6 已取消当前文档的旧请求并排入本次输入触发的新补全。
+        if (id !== key) hasExternalChange = true;
+      }
+      if (hasExternalChange) invalidate();
+    },
+  );
   const pending = new Set<() => void>();
   const tickets = new WeakMap<
     AbortSignal,
@@ -74,6 +111,12 @@ function connect(
     return {
       operations,
       current,
+      subscribeInvalidation(listener) {
+        if (live) listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
       async query(request, signal) {
         const ticket = tickets.get(signal);
         const generation = editorGeneration();
@@ -231,6 +274,8 @@ function connect(
     dispose() {
       live = false;
       unsubscribe();
+      stopWatching?.();
+      listeners.clear();
       for (const abort of pending) abort();
     },
   };

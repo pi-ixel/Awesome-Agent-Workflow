@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createTestDocuments } from "../../helpers/documents.ts";
+import { createTestDocuments, documentFileHost } from "../../helpers/documents.ts";
 import { navigationForGrant } from "../../../src/plugins/host/filesystem/codeNavigation.ts";
 import { withDrafts } from "../../../src/plugins/host/filesystem/navigationDrafts.ts";
 import { useEditorIntelligence } from "../../../src/plugins/documents/editor/intelligenceHost.ts";
@@ -20,7 +20,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 function setup(operations = ["completion", "diagnostics", "codeActions"], first?: Promise<never>) {
-  const documents = createTestDocuments();
+  const documents = createTestDocuments({
+    ...documentFileHost,
+    saveText: () => Promise.resolve(),
+  });
   dispose.add(documents.dispose);
   documents.editor.receive(path, "class App {}");
   const pair = { root, session: "grant" };
@@ -193,6 +196,57 @@ it("替换导航监听不取消同一草稿的补全，工作区失效后不再�
   expect(completion.current?.()).toBe(true);
   grant.invalidate();
   expect(completion.current?.()).toBe(false);
+});
+it("保存进度不作废同一版本的建议，实际基线更新后作废", async () => {
+  const { result, request, documents } = setup();
+  await waitFor(() => expect(result.current).toBeDefined());
+  const editor = documents.editor;
+  const release = editor.retain(path, root);
+  editor.edit(path, "class App { int x; }");
+  const provider = result.current!;
+  const page = await provider.query(request(), new AbortController().signal);
+  const saving = editor.save(path);
+  expect(editor.snapshot(path)?.saving).toBe(true);
+  expect(page.current?.()).toBe(true);
+  expect(await saving).toBe(true);
+  expect(page.current?.()).toBe(false);
+  release();
+});
+it("仅其他文档的实际变化和工作区失效通知视图，普通取消、当前输入及重复保存状态不通知", async () => {
+  const { result, grant, request, documents, unmount } = setup();
+  await waitFor(() => expect(result.current).toBeDefined());
+  const provider = result.current!;
+  const editor = documents.editor;
+  const other = root + "/Other.java";
+  const release = editor.retain(other, root);
+  editor.receive(other, "interface Other {}");
+  const notify = vi.fn();
+  const stop = provider.subscribeInvalidation!(notify);
+  editor.receive("C:/outside/file.java", "class Outside {}");
+  editor.edit(path, "class App { int x; }");
+  grant.cancel();
+  expect(notify).not.toHaveBeenCalled();
+  const first = await provider.query(request(), new AbortController().signal);
+  editor.edit(other, "interface Other { void run(); }");
+  expect(notify).toHaveBeenCalledOnce();
+  expect(first.current?.()).toBe(false);
+  const second = await provider.query(request(), new AbortController().signal);
+  const saving = editor.save(other);
+  expect(notify).toHaveBeenCalledOnce();
+  expect(second.current?.()).toBe(true);
+  expect(await saving).toBe(true);
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(second.current?.()).toBe(false);
+  grant.invalidate();
+  expect(notify).toHaveBeenCalledTimes(3);
+  stop();
+  editor.edit(other, "interface Other {}");
+  grant.invalidate();
+  provider.subscribeInvalidation!(notify);
+  unmount();
+  grant.invalidate();
+  expect(notify).toHaveBeenCalledTimes(3);
+  release();
 });
 it("拒绝跨 epoch 分页、确认失败和已过期的结果", async () => {
   const { result, host, request, grant } = setup();

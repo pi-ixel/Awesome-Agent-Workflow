@@ -82,9 +82,16 @@ function setup(
   disposers.push(editor.dispose);
   const query = vi.fn(handle);
   let active = true;
+  const listeners = new Set<() => void>();
   const provider: EditorIntelligence = {
     operations,
     current: () => active,
+    subscribeInvalidation(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     query,
   };
   const diagnostics = vi.fn();
@@ -127,6 +134,9 @@ function setup(
     input,
     key,
     diagnostics,
+    invalidate: () => {
+      for (const notify of listeners) notify();
+    },
     revoke: () => {
       active = false;
     },
@@ -252,6 +262,66 @@ it("撤权、版本变化和输入法组合时不接受旧建议", async () => {
   input("y");
   await act(() => Promise.resolve());
   expect(query).toHaveBeenCalledTimes(1);
+});
+it("工作区变化立即作废菜单和下划线，合并重查诊断并拒绝旧选项", async () => {
+  let inspections = 0;
+  const { invalidate, caret, key, view, content, diagnostics } = setup(
+    "bad",
+    ["completion", "diagnostics"],
+    (q) => {
+      if (q.action.op === "completion")
+        return Promise.resolve(page(q, [completion(0, "bad", "old")]));
+      inspections++;
+      const items: EditorEntry[] = [];
+      if (inspections === 1)
+        items.push({
+          op: "diagnostics",
+          id: "d",
+          location: { path, range: range(0, 3) },
+          severity: "error",
+          message: "未知类型",
+          rule: "undefined",
+          related: [],
+          fixIds: [],
+        });
+      return Promise.resolve(page(q, items));
+    },
+  );
+  await waitFor(() =>
+    expect(content.querySelector(".aaw-problem-error")).toBeTruthy(),
+  );
+  caret(3);
+  key("/", true);
+  const old = await screen.findByRole("option");
+  await act(async () => {
+    invalidate();
+    invalidate();
+    await Promise.resolve();
+  });
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(content.querySelector(".aaw-problem-error")).toBeNull();
+  expect(diagnostics).toHaveBeenLastCalledWith(undefined);
+  fireEvent.click(old);
+  expect(view.state.doc.toString()).toBe("bad");
+  await waitFor(() =>
+    expect(diagnostics).toHaveBeenLastCalledWith(
+      expect.objectContaining({ items: [] }),
+    ),
+  );
+  expect(inspections).toBe(2);
+});
+it("工作区失效后立即输入，保留本次自动补全", async () => {
+  const { caret, input, invalidate, key, view } = setup(
+    "x",
+    ["completion"],
+    (q) => Promise.resolve(page(q, [completion(0, "xy", "fresh")])),
+  );
+  caret(1);
+  invalidate();
+  input("y");
+  await screen.findByRole("option");
+  key("Tab");
+  expect(view.state.doc.toString()).toBe("fresh");
 });
 it.each([true, false])(
   "覆盖完整度为 %s 时只展示已核对的修复，用户确认后一次撤销",
