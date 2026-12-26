@@ -34,6 +34,7 @@ export type QueuedPrompt =
       readonly attachments: readonly ContentBlock[];
       readonly skillReferences?: readonly PromptSkillReference[];
       readonly editorContext?: EditorContext;
+      readonly editorReplayBlocked?: true;
       readonly display?: MessageDisplay;
       readonly waitsForModel?: true;
       /** 引导请求的持久化投递状态；未知状态必须由用户确认，不能自动重发。 */
@@ -71,6 +72,7 @@ export interface UserMessageItem {
   readonly display?: MessageDisplay;
   readonly skillReferences?: readonly PromptSkillReference[];
   readonly editorContext?: EditorContext;
+  readonly editorReplayBlocked?: true;
 }
 
 /** 助手消息：text 为累计的 Markdown 源文本。 */

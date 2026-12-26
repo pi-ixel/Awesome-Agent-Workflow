@@ -20,6 +20,7 @@ import { MessageParts } from "./messageParts.ts";
 import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 import { editorFields, readEditorContext, type EditorContext } from "./editorContext.ts";
 import { readEditorRecords, retainEditorRecords, type EditorRecord } from "./editorHistory.ts";
+import { protectEditorReplay } from "./editorReplay.ts";
 import type { createMessageImageHistory } from "./messageImageHistory.ts";
 import { readPersistedPromptQueue, readPromptQueue, writePromptQueue } from "./queuePersistence.ts";
 import { nativeSnapshots, sessionLogKey } from "./snapshotStorage.ts";
@@ -652,6 +653,7 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
         text,
         ...(skillReferences ? { skillReferences } : {}),
         ...editorFields(readEditorContext(record.editorContext)),
+        ...(record.editorReplayBlocked === true ? { editorReplayBlocked: true as const } : {}),
         ...(record.stopped === true ? { stopped: true as const } : {}),
         ...(record.steer === true ? { steer: true as const } : {}),
         ...(parseDisplay(record.display) ? { display: parseDisplay(record.display) } : {}),
@@ -823,7 +825,7 @@ function parseSessionLog(raw: string | null, onTotals?: SnapshotReader): Session
     for (const entry of record["items"]) {
       const item = sanitizeRestoredItem(entry);
       if (item !== null) {
-        items.push(item);
+        items.push(protectEditorReplay(item));
       }
     }
     return items.slice(-SESSION_LOG_ITEM_LIMIT);

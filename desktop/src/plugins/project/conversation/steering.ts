@@ -1,5 +1,6 @@
 import type { StoreApi } from "zustand";
 import { editorFields, type EditorContext } from "./editorContext.ts";
+import { blockedEditorReplay } from "./editorReplay.ts";
 import type {
   ContentBlock,
   StopReason,
@@ -183,6 +184,10 @@ export function createSteering(context: {
       if (!(await save(intent))) return;
       const item = entry(intent);
       if (!item || typeof item === "string") return;
+      if (blockedEditorReplay(item)) {
+        abort();
+        return;
+      }
       pending = undefined;
       sending = intent;
       deliveries.add(intent);
@@ -258,6 +263,7 @@ export function createSteering(context: {
     flags: TurnFlags,
   ): boolean => {
     if (
+      blockedEditorReplay(entry) ||
       !binding?.supportsSteer ||
       !state.activeSessionId ||
       !state.queueStorageScope ||

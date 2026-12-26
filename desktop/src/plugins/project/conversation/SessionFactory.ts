@@ -1,5 +1,6 @@
 import { sessionDomains } from "../../agentRuntime/service.ts";
 import { restoreEditorWires, type EditorRecord } from "./editorHistory.ts";
+import { protectEditorReplay } from "./editorReplay.ts";
 import { restoreSetup, type SessionToolsResolution } from "../sessions/sessionTools.ts";
 import type { TaskSnapshot } from "./sessionTasks.ts";
 import type { HistoryEvidence } from "../../host/types.ts";
@@ -375,7 +376,7 @@ export class SessionFactory {
           retainedContexts,
         ),
         savedItems,
-      );
+      ).map(protectEditorReplay);
       if (fork) await this.messageImages?.save(imageScope, restored);
       check();
       if (viewStore.getState().items !== original) return;

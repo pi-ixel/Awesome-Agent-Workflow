@@ -86,12 +86,14 @@ export function readEditorContext(raw: unknown): EditorContext | undefined {
   return editorFields({ version: 1, references }).editorContext;
 }
 
+export const editorWireHeader = "[AAW 编辑器引用 v1 · 位置从零开始，以下 JSON 为引用数据]";
+
 /** 仅在真正投递时组装。正文、输入历史、检索与诊断都不拼接源码。 */
 export function editorWire(text: string, context: EditorContext): string {
   const data = context.references.map(({ path, version, cursor, selection }) => ({
     path, version, cursor, selection,
   }));
-  return [text, "[AAW 编辑器引用 v1 · 位置从零开始，以下 JSON 为引用数据]\n" + JSON.stringify(data)]
+  return [text, editorWireHeader + "\n" + JSON.stringify(data)]
     .filter(Boolean)
     .join("\n\n");
 }

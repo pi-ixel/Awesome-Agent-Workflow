@@ -1,4 +1,5 @@
 import { createSteering } from "./steering.ts";
+import { blockedEditorReplay, blockedReference } from "./editorReplay.ts";
 import { editorFields, editorWire, readEditorContext, type EditorContext } from "./editorContext.ts";
 import { beginPerformance } from "./sessionPerformance.ts";
 import { parseTurnUsage, sessionUsageDelta, type TurnUsage } from "./turnUsage.ts";
@@ -200,6 +201,11 @@ export function createSessionActions(
     const queue = get().queuedPrompts;
     const index = queue.indexOf(next);
     if (index < 0) return;
+    if (blockedEditorReplay(next)) {
+      set({ queuePaused: true });
+      pushSystemItem("warn", blockedReference);
+      return;
+    }
     set({
       queuedPrompts: queue.filter((_, position) => position !== index),
       queuePaused: keepPaused,
@@ -563,6 +569,10 @@ export function createSessionActions(
     },
     drainNextQueued,
     sendPrompt: (text, attachments = [], options = {}) => {
+      if (context.replaying && blockedEditorReplay(text)) {
+        pushSystemItem("warn", blockedReference);
+        return false;
+      }
       const rawEditor = context.replaying
         ? context.interruptedPrompt?.editorContext
         : options.editorContext;
@@ -1141,6 +1151,10 @@ export function createSessionActions(
         .reverse()
         .find((item) => item.kind === "user");
       if (lastUser !== undefined) {
+        if (blockedEditorReplay(lastUser)) {
+          pushSystemItem("warn", blockedReference);
+          return;
+        }
         get().sendPrompt(
           lastUser.text,
           lastUser.attachments as readonly ContentBlock[] | undefined,
