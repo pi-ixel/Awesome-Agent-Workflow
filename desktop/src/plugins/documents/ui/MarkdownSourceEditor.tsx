@@ -5,6 +5,7 @@ import { openHistory } from "../editor/history.ts";
 import {
   bindSourceCommands,
   managedCommands,
+  separateHistory,
   sourcePreferences,
 } from "./sourceCommands.ts";
 import { indentation, inferIndent } from "../editor/indentation.ts";
@@ -331,7 +332,11 @@ export function MarkdownSourceEditor({
         view.state.doc.toString() !== editor.snapshot(path)?.text
       )
         return false;
-      view.dispatch({ changes, userEvent: "input." + origin });
+      view.dispatch({
+        changes,
+        userEvent: "input." + origin,
+        annotations: origin === "format" ? separateHistory : undefined,
+      });
       return true;
     });
     const unbindCommands = shortcuts

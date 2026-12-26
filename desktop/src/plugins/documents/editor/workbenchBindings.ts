@@ -1,3 +1,5 @@
+import { useLayoutEffect } from "react";
+import type { EditorOperation } from "./intelligence.ts";
 // 文档插件的工作台适配层。编辑器内核与文件端口不需要加载工作台。
 import { contextBindings } from "./chatContext.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -90,4 +92,21 @@ export function useDocumentControls(root?: string | null, fileType?: string) {
     addToChat: (event: KeyboardEvent) =>
       matchesShortcut(shortcuts, "editor.addToChat", event),
   };
+}
+
+export function useIntelligenceControls(
+  operations?: readonly EditorOperation[],
+) {
+  const shortcuts = useWorkbenchShortcuts();
+  useLayoutEffect(() => {
+    if (!shortcuts || !operations) return;
+    const ids: string[] = [];
+    if (operations.includes("format")) ids.push("editor.format");
+    if (operations.includes("completion")) ids.push("editor.completion");
+    if (operations.includes("diagnostics")) {
+      ids.push("editor.nextProblem", "editor.previousProblem");
+      if (operations.includes("codeActions")) ids.push("editor.quickFix");
+    }
+    if (ids.length) return shortcuts.enable(...ids);
+  }, [operations, shortcuts]);
 }

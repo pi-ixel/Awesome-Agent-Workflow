@@ -82,7 +82,7 @@ fn revoke_matching(data: &Path, affected: impl FnOnce(&Scope) -> bool) {
     if scope.data != data || !affected(scope) {
         return;
     }
-    // 在新授权可绑定之前停止旧清单和在途读取。释放域必须在派发锁之外。
+    // 在新授权可绑定之前停止旧清单和编辑请求。释放域必须在派发锁之外。
     scope.revoked.store(true, Ordering::Release);
     scope.fence_reads();
     let old = slot.take();

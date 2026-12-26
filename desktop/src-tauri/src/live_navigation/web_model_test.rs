@@ -107,6 +107,15 @@ pub(super) fn run() {
             .is_err()
     );
 
+    assert!(
+        scope
+            .editor_query(
+                scope.request.load(Ordering::Acquire),
+                json!({"op":"editorCapabilities","path":config}),
+                &Windows::default()
+            )
+            .is_err()
+    );
     let mut revision = 0u64;
     for streamed in [false, true] {
         if streamed {
