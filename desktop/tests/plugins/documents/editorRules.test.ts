@@ -7,9 +7,8 @@ it("routes only local rules, propagating every denial and refusing disposed requ
     .fn()
     .mockResolvedValueOnce([{ directory: "", content: "root=true" }])
     .mockRejectedValueOnce(new Error("授权已失效"));
-  expect(
-    createDocumentFileHost(() => false, undefined, invoke).editorConfig,
-  ).toBeUndefined();
+  expect(createDocumentFileHost(() => false, undefined, invoke))
+    .toHaveProperty("editorConfig", undefined);
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   const host = createDocumentFileHost(() => false, undefined, invoke);
   const service = createDocuments(host);
