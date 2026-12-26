@@ -533,7 +533,12 @@ export function restoreStoppedTurns(
         ? byQuestion.get(item.text)
         : undefined;
     const identified = item.messageId ? byId.get(item.messageId) : byResponse.get(item);
-    const match = identified ?? (item.messageId && byText?.messageId ? undefined : byText);
+    const candidate = identified ?? (item.messageId && byText?.messageId ? undefined : byText);
+    // 正文匹配只补充普通元数据，不能覆盖已认领的引用，也不能绕过冲突检查。
+    const match = candidate && (
+      (item.editorContext && item.id !== candidate.id) ||
+      (!item.editorContext && candidate.editorContext)
+    ) ? undefined : candidate;
     return match
       ? {
           ...item,
@@ -541,8 +546,8 @@ export function restoreStoppedTurns(
           createdAt: item.createdAt || match.createdAt,
           ...(match.stopped ? { stopped: true as const } : {}),
           ...(match.display ? { display: match.display } : {}),
-          ...(identified?.editorContext
-            ? { text: identified.text, editorContext: identified.editorContext }
+          ...(item.editorContext && identified?.editorContext
+            ? { text: identified.text }
             : {}),
           ...(match.skillReferences
             ? { skillReferences: match.skillReferences }

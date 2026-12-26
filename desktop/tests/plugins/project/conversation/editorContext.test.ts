@@ -15,7 +15,7 @@ import {
   readSessionLog,
   SESSION_LOG_ITEM_LIMIT,
 } from "../../../../src/plugins/project/conversation/sessionStore.ts";
-import type { EditorRecord } from "../../../../src/plugins/project/conversation/editorHistory.ts";
+import { retainEditorRecords, type EditorRecord } from "../../../../src/plugins/project/conversation/editorHistory.ts";
 import { createLogger } from "../../../../src/shared/logging/logger.ts";
 import { restoreStoppedTurns } from "../../../../src/plugins/project/conversation/SessionFactory.ts";
 import {
@@ -318,4 +318,46 @@ it("只有发送通道实际派发后才能在仍运行的轮次里看到选区"
   await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
   expect(current()).toEqual(editorContext);
   state().bindSession(null);
+});
+
+it("重放两次相同引用各消费一条裁剪记录，重复开关不增加副本", () => {
+  const original = ["早", "晚"].map((id) => ({ id, editorContext }));
+  let records: readonly EditorRecord[] = original;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const replay = [1, 2, 3].map((n) => ({
+      kind: "user" as const, id: String(attempt) + "-" + n, createdAt: "",
+      text: editorWire("问题" + n, editorContext),
+    }));
+    const restored = restoreStoppedTurns(replay, [], records);
+    expect(restored.map((item) => item.id)).toEqual(["早", "晚", replay[2]!.id]);
+    expect(restored[2]).toEqual(replay[2]);
+    records = retainEditorRecords(records, restored, []);
+    expect(records).toEqual(original);
+  }
+});
+
+it("裁剪消息以唯一 ID 认领无引用正文，拒绝冲突、异会话和歧义", () => {
+  const original = { kind: "user" as const, id: "local", createdAt: "", messageId: "m", text: "问题", editorContext };
+  const replay = { kind: "user" as const, id: "new", createdAt: "", messageId: "m", text: "问题" };
+  const record = { id: original.id, messageId: "m", editorContext };
+  expect(restoreStoppedTurns([replay], [], [record])).toEqual([original]);
+  expect(restoreStoppedTurns([replay], [], [])).toEqual([replay]);
+  const conflicting = { ...replay, text: editorWire("问题", {
+    version: 1, references: [{ ...focus, path: "src/Other.java" }],
+  }) };
+  expect(restoreStoppedTurns([conflicting], [], [record])).toEqual([conflicting]);
+  expect(restoreStoppedTurns([conflicting], [original])).toEqual([conflicting]);
+  const duplicated = [replay, { ...replay, id: "new-2" }];
+  expect(restoreStoppedTurns(duplicated, [original])).toEqual(duplicated);
+  expect(restoreStoppedTurns([replay], [original], [{ ...record, id: "other" }])).toEqual([replay]);
+});
+
+it("无 ID 的相同选区不能抢占后面带 ID 的消息", () => {
+  const message = { kind: "user" as const, createdAt: "", text: editorWire("相同", editorContext) };
+  const replay = [{ ...message, id: "1" }, { ...message, id: "2", messageId: "m" }];
+  const restored = restoreStoppedTurns(replay, [], [
+    { id: "reserved", messageId: "m", editorContext },
+    { id: "free", editorContext },
+  ]);
+  expect(restored.map((item) => item.id)).toEqual(["free", "reserved"]);
 });
