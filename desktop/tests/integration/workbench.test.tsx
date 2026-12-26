@@ -929,6 +929,60 @@ describe("会话内 AAW 面板", () => {
     } finally { stat.mockRestore(); directories.mockRestore(); }
   });
 
+  it.each([
+    { mode: "历史消息先于项目恢复", initialPath: null, isFullView: false },
+    { mode: "从另一项目恢复历史消息", initialPath: PATH_B, isFullView: false },
+    { mode: "完整视图停在对话页", initialPath: PATH, isFullView: true },
+  ])("$mode，点击回复中的网址在当前会话浏览器打开一次", async ({ initialPath, isFullView }) => {
+    seedSessionView();
+    const url = "http://localhost:5173/preview?tab=report#summary";
+    const name = initialPath === null ? url : "预览报告";
+    const text = initialPath === null ? `预览 ${url}` : `[预览报告](${url})`;
+    useSessionStore.setState({
+      workingDirectory: PATH,
+      items: [{
+        kind: "assistant", id: "url-message", text, isStreaming: false, createdAt: "",
+      }],
+    });
+    useWorkspaceStore.setState({ activePath: initialPath });
+    if (isFullView) {
+      const panel = useRightPanelStore.getState();
+      panel.tool(PATH, "browser");
+      panel.fullViewOpen(PATH, "conversation");
+    }
+    const space = vi.spyOn(browserHost, "createSpace").mockResolvedValue({
+      browserId: "browser", windowId: "main", workspaceId: PATH, sessionId: "sess-1",
+      generation: 1, agentActive: false, manualTakeover: false, tabs: [],
+    });
+    const restore = vi.spyOn(browserHost, "readRestore").mockResolvedValue({
+      epoch: "", revision: null, urls: [],
+    });
+    const createTab = vi.spyOn(browserHost, "createTab").mockResolvedValue({
+      tabId: "preview", sessionId: "sess-1", generation: 1, lifecycle: "ready", committedUrl: url,
+      control: { controller: "user", generation: 1, ownerSessionId: "sess-1" },
+    });
+    try {
+      renderDesktopApp(services.workbench);
+      if (initialPath !== PATH) {
+        // 冷启动时，历史正文可能在 openWorkspace 发布当前项目之前挂载。
+        expect(await screen.findByRole("button", { name })).toBeVisible();
+        act(() => useWorkspaceStore.getState().openWorkspace(PATH));
+      }
+      await userEvent.click(await screen.findByRole("button", { name }));
+      await waitFor(() =>
+        expect(createTab).toHaveBeenCalledExactlyOnceWith("sess-1", url, expect.anything()),
+      );
+      expect(space).toHaveBeenCalledWith("main", PATH, "sess-1");
+      const panel = useRightPanelStore.getState().projects[pathKey(PATH)];
+      expect(panel).toMatchObject({ open: true, active: "browser" });
+      expect(panel?.fullView?.surface).toBe(isFullView ? "side-pane" : undefined);
+    } finally {
+      createTab.mockRestore();
+      restore.mockRestore();
+      space.mockRestore();
+    }
+  });
+
   it("网页引用进入会话浏览器；远程路径保留主机身份，切换会话后丢弃迟到的检查", async () => {
     seedSessionView();
     const project = "//aaw-remote/demo/worktree";
