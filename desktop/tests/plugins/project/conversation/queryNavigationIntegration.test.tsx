@@ -120,7 +120,8 @@ describe("提问导航与正文窗口", () => {
     expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
   });
   it("回底按钮只有图标，点击立即定位并解除导航阅读锁", async () => {
-    render(<SessionView />);
+    const projectResume = { current: null };
+    render(<SessionView projectResume={projectResume} />);
     const log = screen.getByRole("log");
     Object.defineProperties(log, {
       scrollHeight: { value: 1000, configurable: true },
@@ -131,9 +132,12 @@ describe("提问导航与正文窗口", () => {
     expect(button).toHaveAttribute("data-hint", "回到底部");
     expect(button.textContent).toBe("");
     expect(log).not.toContainElement(button);
+    expect(projectResume.current).not.toBeNull();
     const smoothScroll = vi.fn();
     log.scrollTo = smoothScroll;
     await userEvent.click(button);
+    // 位于底部时浏览器不会再派发 scroll，借出前台也应保持跟随。
+    expect(projectResume.current).toBeNull();
     expect(log.scrollTop).toBe(1000);
     expect(smoothScroll).not.toHaveBeenCalled();
     expect(
@@ -176,7 +180,7 @@ describe("提问导航与正文窗口", () => {
     });
     expect(within(log).queryByText("提问内容 0")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "跳转 1" }));
-    expect(within(log).getByText("提问内容 0")).toBeInTheDocument();
+    const first = within(log).getByText("提问内容 0");
     log.scrollTop = 500;
     fireEvent.scroll(log);
     act(() =>
@@ -194,7 +198,7 @@ describe("提问导航与正文窗口", () => {
       }),
     );
     expect(log.scrollTop).toBe(500);
-    expect(within(log).getByText("提问内容 0")).toBeInTheDocument();
+    expect(within(log).getByText("提问内容 0")).toBe(first);
     expect(
       screen.getByRole("button", { name: "回到底部" }),
     ).toBeInTheDocument();

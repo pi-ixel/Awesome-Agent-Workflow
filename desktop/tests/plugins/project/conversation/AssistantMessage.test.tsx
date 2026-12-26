@@ -127,6 +127,99 @@ describe("AssistantMessage", () => {
     }
   });
 
+  it("忙闲与标题变化只更新分支操作，点击时才读当前标题，不重读历史正文", async () => {
+    const readBody = vi.fn(() => "已完成的回复");
+    const readTitle = vi.fn(() => "刚改过的标题");
+    const trackedReply = (id: string): AssistantMessageItem => ({
+      ...makeItem({ id }),
+      get text() {
+        return readBody();
+      },
+    });
+    const intermediate = trackedReply("a-1");
+    const reply = trackedReply("a-2");
+    const workspacePath = "D:/dev/fork";
+    const agentKey = "chrys";
+    const sessionId = "source";
+    const workspace = createTestWorkspace();
+    workspace.setState({ activePath: workspacePath });
+    const forkSession = vi.fn().mockResolvedValue(undefined);
+    const fixture = createTestProjectWorkbench({
+      projects: { workspace },
+      sessions: { forkSession },
+    });
+    const previous = useSessionStore.getState();
+    useSessionStore.setState({
+      agentKey,
+      activeSessionId: sessionId,
+      sessions: [{ id: sessionId, title: "旧标题", updatedAt: null }],
+      supportsFork: true,
+      requiresReplyCursor: false,
+      isBound: true,
+      isAgentRunning: false,
+      isAwaitingUser: false,
+      items: [intermediate, reply],
+    });
+    const view = render(
+      <>
+        <AssistantMessage item={intermediate} showActions={false} />
+        <AssistantMessage item={reply} />
+      </>,
+      { wrapper: fixture.Wrapper },
+    );
+    try {
+      expect(readBody).toHaveBeenCalled();
+      readBody.mockClear();
+      const action = screen.getByRole("button", { name: "分支到新聊天" });
+      expect(action).toBeEnabled();
+      act(() => useSessionStore.setState({ isAgentRunning: true }));
+      expect(action).toBeDisabled();
+      act(() =>
+        useSessionStore.setState({
+          isAgentRunning: false,
+          isAwaitingUser: true,
+        }),
+      );
+      expect(action).toBeDisabled();
+      act(() => useSessionStore.setState({ isAwaitingUser: false }));
+      expect(action).toBeEnabled();
+      act(() =>
+        useSessionStore.setState({
+          sessions: [
+            {
+              id: sessionId,
+              get title() {
+                return readTitle();
+              },
+              updatedAt: null,
+            },
+          ],
+        }),
+      );
+      expect(readBody).not.toHaveBeenCalled();
+      expect(readTitle).not.toHaveBeenCalled();
+      fireEvent.click(action);
+      expect(readTitle).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("button", { name: "确认分支" }));
+      await waitFor(() =>
+        expect(forkSession).toHaveBeenCalledExactlyOnceWith(
+          { workspacePath, agentKey, sessionId },
+          "刚改过的标题",
+          reply.id,
+          expect.any(Object),
+        ),
+      );
+      expect(readBody).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      useSessionStore.setState({
+        ...previous,
+        requiresReplyCursor: previous.requiresReplyCursor,
+      });
+      fixture.dispose();
+    }
+  });
+
   it("在复制旁从指定旧回复分支，任何回合运行中均禁用", async () => {
     const reply = makeItem({ messageId: "agent-first" });
     const latest = makeItem({ id: "a-2", messageId: "agent-latest" });
