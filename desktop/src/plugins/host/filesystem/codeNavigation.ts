@@ -159,7 +159,7 @@ export function navigationForGrant(
         });
         check();
         if (!result || typeof result !== "object" || !("needDraft" in result))
-          return result as T;
+          return result;
         if (
           row ||
           typeof result.needDraft !== "string" ||
