@@ -177,6 +177,8 @@ fn signed_row(row: &Value, evidence: &str) -> Result<Vec<u8>> {
         &row["line"],
         &row["column"],
         &row["endColumn"],
+        &row["hitByte"],
+        &row["endByte"],
         &row["matched"],
         &row["matchedTruncated"],
         &row["snippet"],
@@ -298,6 +300,7 @@ impl Line {
         let right = text.floor_char_boundary((shown + 120).min(text.len()));
         let mut row = json!({
             "path":display_path(path),"line":line,"column":column,"endColumn":end_column,
+            "hitByte":self.offset + start as u64,"endByte":self.offset + end as u64,
             "matched":&text[start..shown],"matchedTruncated":shown!=end,"snippet":&text[left..right],
             "snippetOffset":text[left..start].encode_utf16().count(),"dirty":version.is_none()
         });
@@ -842,6 +845,14 @@ mod tests {
             assert_eq!(hit["line"], offset + 1, "{result}");
             assert_eq!(hit["column"], column, "{result}");
             assert_eq!(hit["endColumn"], column + 6);
+            let index = raw.match_indices("needle").nth(offset).unwrap().0;
+            assert_eq!(hit["hitByte"], index);
+            assert_eq!(hit["endByte"], index + 6);
+            for field in ["hitByte", "endByte"] {
+                let mut changed = hit.clone();
+                changed[field] = json!(index + 1);
+                assert!(!confirm(&root, &cursor.key, &changed, None, || Ok(())).unwrap());
+            }
             assert!(confirm(&root, &cursor.key, hit, None, || Ok(())).unwrap());
             assert!(confirm(&root, &cursor.key, hit, None, || Err(STALE.into())).is_err());
         }

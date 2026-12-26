@@ -49,6 +49,8 @@ type TextHit = {
   column: number;
   snippet: string;
   endColumn?: number;
+  hitByte?: number;
+  endByte?: number;
   matched?: string;
   matchedTruncated?: boolean;
   proof?: string;
