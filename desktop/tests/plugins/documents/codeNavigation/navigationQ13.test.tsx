@@ -252,7 +252,7 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
   centered.mockRestore();
   expect(restored.scrollTop).toBe(1545);
   expect(restored.scrollLeft).toBe(23);
-  expect(document.activeElement?.tagName).toBe("ASIDE");
+  expect(document.activeElement?.closest("aside")).toBeTruthy();
   arrow("ArrowRight");
   await row(b);
   fireEvent.mouseUp(document.querySelector("aside")!, { button: 4 });
@@ -269,7 +269,7 @@ it("Ctrl+Shift+I 行下预览，Esc 不打开，显式打开才产生历史", as
     document.removeEventListener("keydown", devtools);
   }
   const peek = await screen.findByLabelText("行内定义");
-  expect(peek.previousElementSibling?.getAttribute("data-file-line")).toBe("1");
+  expect(peek.parentElement?.previousElementSibling?.getAttribute("data-file-line")).toBe("1");
   expect(peek.textContent).toContain("Service.java");
   expect(panel().tabs).toHaveLength(1);
   expect(trailFor(grant).current).toBeUndefined();
@@ -577,7 +577,7 @@ it("Hosted 可见范围一次查询，类名筛选重载，方法空行不误归
   expect(
     screen.getByRole("button", { name: "deleteBrand(Long)" }),
   ).toBeTruthy();
-  fireEvent.click(document.querySelector('[data-file-line="5"] code')!);
+  fireEvent.click(document.querySelector('[data-file-line="5"]')!);
   expect(
     screen.queryByRole("button", { name: "deleteBrand(Long)" }),
   ).toBeNull();
@@ -907,9 +907,10 @@ it("行号栏在异步标记到达前后保持固定偏移和两位最小宽度"
 });
 it("三位数文件从首行起保留三位行号", async () => {
   setup({}, () => Array(125).fill("go();").join("\n"));
-  await waitFor(() => expect(document.querySelector('[data-annotation-line="125"]')).toBeTruthy());
-  for (const n of [1,125]) {
-    const number = document.querySelector<HTMLElement>('[data-annotation-line="'+n+'"]')!;
+  await waitFor(() => expect(document.querySelector('[data-annotation-line="1"]')).toBeTruthy());
+  const numbers = document.querySelectorAll<HTMLElement>('[data-annotation-line]');
+  expect(numbers.length).toBeGreaterThan(1);
+  for (const number of numbers) {
     expect(number.style.width).toContain("3ch");
     expect(number.style.left).toBe("22px");
   }

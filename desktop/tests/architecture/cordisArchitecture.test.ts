@@ -751,6 +751,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "browser",
       "browser-data",
       "code-intelligence",
+      "editor",
       "experiments",
       "general",
       "remote-hosts",
@@ -780,6 +781,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
     expect(view.headerIndicators.map(({ id }) => id)).toEqual(["updates"]);
     expect(view.settingsReset.map(({ id }) => id).sort()).toEqual([
       "agents",
+      "editor",
       "project",
       "shortcuts",
       "skills",

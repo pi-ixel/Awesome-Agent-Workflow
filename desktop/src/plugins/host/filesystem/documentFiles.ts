@@ -1,4 +1,5 @@
 import { navigationScope } from "./codeNavigation.ts";
+import { createEditorRecovery } from "./editorRecovery.ts";
 import { dialogHost } from "../window/dialogs.ts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -70,6 +71,7 @@ export function createDocumentFileHost(
     : undefined;
   return {
     textWindow,
+    recovery: isTauriEnv() ? createEditorRecovery(invoke) : undefined,
     navigationScope: isTauriEnv() ? navigationScope(invoke) : undefined,
     saveWindowCopy:
       textWindow &&
@@ -157,6 +159,20 @@ export function createDocumentFileHost(
           ? requireRemote().preview(path)
           : panel.preview(path),
       ),
+    saveText: (root, path, expected, contents, force) =>
+      guardPanelRequest(isExiting, async () => {
+        if (isRemoteProjectPath(path) || isRemoteProjectPath(root)) {
+          throw new Error("远端服务尚未提供文本写入授权，已保留修改");
+        }
+        if (!isTauriEnv()) throw new Error("保存源码需要桌面客户端");
+        return invoke<void>("panel_save_text", {
+          root,
+          path,
+          expected,
+          contents,
+          force,
+        });
+      }),
     saveMarkdown: (path, expected, contents, force) =>
       guardPanelRequest(isExiting, () => {
         if (isRemoteProjectPath(path)) {

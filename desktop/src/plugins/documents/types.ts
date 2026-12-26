@@ -12,8 +12,35 @@ export interface MarkdownDocument {
   readonly error: string | null;
 }
 
+export interface SaveReceipt {
+  readonly docId: string;
+  readonly operationId: string;
+  readonly bufferVersion: number;
+  readonly status: "saved" | "conflict" | "failed" | "unknown";
+}
+export interface DocumentSnapshot extends MarkdownDocument {
+  readonly recovered?: boolean;
+  readonly recoveryError?: string;
+  readonly externalBase?: string;
+  readonly pendingSave?: {
+    readonly operationId: string;
+    readonly bufferVersion: number;
+    readonly contents: string;
+  };
+  readonly receipt?: SaveReceipt;
+  readonly docId: string;
+  readonly bufferVersion: number;
+  readonly savedVersion: number;
+}
+
+export interface DocumentEdit {
+  readonly from: number;
+  readonly to: number;
+  readonly insert: string;
+}
+
 export interface MarkdownSnapshot {
-  readonly documents: Readonly<Record<string, MarkdownDocument>>;
+  readonly documents: Readonly<Record<string, DocumentSnapshot>>;
   readonly confirmation: boolean;
   readonly confirmationProject?: string;
   readonly promptError: string | null;
@@ -21,6 +48,26 @@ export interface MarkdownSnapshot {
 
 export interface DocumentEditor {
   readonly state: ReadonlySnapshot<MarkdownSnapshot>;
+  snapshot(path: string): DocumentSnapshot | undefined;
+  subscribeDraft(
+    listener: (path: string, doc: DocumentSnapshot | undefined) => void,
+  ): () => void;
+  applyEdits(
+    expected: DocumentSnapshot,
+    edits: readonly DocumentEdit[],
+    origin: string,
+  ): boolean;
+  bindTransactions(
+    path: string,
+    apply: (edits: readonly DocumentEdit[], origin: string) => boolean,
+  ): () => void;
+  openFile(
+    path: string,
+    raw: string,
+    workspace: string,
+    current: () => boolean,
+  ): Promise<void>;
+  flushRecovery(path: string): Promise<void>;
   receive(path: string, raw: string): void;
   edit(path: string, text: string): void;
   discard(path: string): void;

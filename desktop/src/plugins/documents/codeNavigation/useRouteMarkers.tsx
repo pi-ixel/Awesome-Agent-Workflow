@@ -4,6 +4,7 @@ import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { GlobeIcon } from "../../../shared/ui/icons.tsx";
 import { singleTarget } from "./singleTarget.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { useEffect, useRef, useState,useSyncExternalStore } from "react";
 import { LocationButton, NavigationPopup } from "./NavigationPopup.tsx";
 import { insidePath, pathKey, pathName } from "../../../shared/panelPaths.ts";
@@ -70,6 +71,7 @@ export function useRouteMarkers(
   canAdd: boolean,
 ) {
   const [data, setData] = useState<Markers>();
+  const { addToChat } = useDocumentControls();
   const [popup, setPopup] = useState<Popup>();
   const settingsRevision=useSyncExternalStore(codeOptions.subscribe,codeOptions.read).revision;
   const [revision, refresh] = useState(0);
@@ -123,6 +125,7 @@ export function useRouteMarkers(
     let done = false;
     let retries = 0;
     let finish: (() => void) | undefined;
+    discovery.current = new Promise<void>((resolve) => { finish = resolve; });
     function release() {
       finish?.();
       finish = undefined;
@@ -167,7 +170,7 @@ export function useRouteMarkers(
       let page = await grant!.routeSearch("/", path);
       const epoch = page.epoch;
       if (epoch === undefined) return;
-      for (let pageNo = 0; pageNo < 4 && valid(); pageNo++) {
+      while (valid()) {
         if (page.epoch !== epoch) return;
         for (const row of page.items) {
           if (
@@ -187,11 +190,11 @@ export function useRouteMarkers(
         if (
           !page.items.length ||
           next >= (page.total ?? 0) ||
-          !grant!.routePage ||
-          pageNo === 3
+          !grant!.routePage
         )
           break;
         page = await grant!.routePage("/", page, next);
+        if (page.offset !== next) return;
       }
       if (
         !lines.size ||
@@ -208,7 +211,12 @@ export function useRouteMarkers(
     const visibility = new MutationObserver(() => schedule());
     for (let node: HTMLElement | null = el; node; node = node.parentElement)
       visibility.observe(node, { attributeFilter: ["hidden", "inert", "aria-hidden"] });
-    void ready.then(() => { watching = true; schedule(); }, () => {});
+    void ready.then(() => {
+      if (!live) return;
+      watching = true;
+      if (!visible()) release();
+      schedule();
+    }, () => { if (finish) release(); });
 
     return () => {
       live = false;
@@ -362,8 +370,7 @@ export function useRouteMarkers(
                     onClick={() => go(r)}
                     onKeyDown={(e) => {
                       if (
-                        e.ctrlKey &&
-                        e.key === "Enter" &&
+                        addToChat(e.nativeEvent) &&
                         canAdd &&
                         insidePath(menu.markers.grant.root, r.path)
                       ) {

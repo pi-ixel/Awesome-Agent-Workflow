@@ -105,7 +105,7 @@ export function WindowPreview({
   const [dirty, setDirty] = useState(info.dirty);
   const [failure, setFailure] = useState("");
   const [editing, setEditing] = useState<Page | null>(null);
-  useEffect(()=>{if (dirty || editing) pinTab?.();},[dirty,editing,pinTab]);
+  useLayoutEffect(()=>{if (dirty || editing) pinTab?.();},[dirty,editing,pinTab]);
   const viewport = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const language = path.split(".").at(-1)?.toLowerCase() ?? "text";

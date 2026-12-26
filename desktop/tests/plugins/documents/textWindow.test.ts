@@ -7,6 +7,8 @@ import {
   blockSize,
   decodePage,
   inspect,
+  editableSource,
+  sourceContents,
 } from "../../../src/plugins/documents/files/textWindow.ts";
 function chunk(bytes: Uint8Array, index = 0) {
   const start = index * blockSize;
@@ -21,6 +23,19 @@ function chunk(bytes: Uint8Array, index = 0) {
     ),
   };
 }
+it("大源码跨块还原 BOM、换行和多字节字符，版本变化时拒绝拼接", async () => {
+  const text="\ufeff"+"a".repeat(blockSize-4)+"🧭\r\n"+"中".repeat(700000)+"\nclass Tail {}";
+  const bytes=new TextEncoder().encode(text);
+  const first=chunk(bytes,0);
+  const info=inspect("Tail.java",first)!;
+  expect(editableSource("Tail.java",info)).toBe(true);
+  expect(editableSource("Tail.log",info)).toBe(false);
+  expect(editableSource("Tail.java",{...info,dirty:true})).toBe(false);
+  const read=async (offset:number)=>chunk(bytes,offset/blockSize);
+  expect(await sourceContents(first,read,()=>true)).toBe(text);
+  await expect(sourceContents(first,async offset=>({...await read(offset),version:"new"}),()=>true)).rejects.toThrow("变化");
+  await expect(sourceContents(first,read,()=>false)).rejects.toThrow("切换");
+});
 it("按文件格式、BOM 和 NUL 判定预览，保留小文件旧路径", () => {
   expect(inspect("a.EXE", chunk(new Uint8Array(1000000)))?.binary).toBe(true);
   expect(

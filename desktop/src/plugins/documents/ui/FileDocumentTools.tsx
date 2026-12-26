@@ -1,3 +1,4 @@
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
 import { CollapsibleTreePane, TreeBranch, treeChevronClass } from "../../../shared/ui/TreeMotion.tsx";
@@ -113,6 +114,8 @@ export function FileDocumentTools({
   const searchButton = useRef<HTMLButtonElement>(null);
   const { menu, open: openMenu, dismiss: dismissMenu } = useMenuController();
   const editorFind = editor?.find;
+  const { shortcuts } = useDocumentControls();
+  const findKeys=shortcuts?.label("editor.find")??"Ctrl+F";
   const editorMatches = useSyncExternalStore(
     editorFind?.subscribe ?? noFindSubscription,
     editorFind?.getSnapshot ?? noFindSnapshot,
@@ -181,10 +184,21 @@ export function FileDocumentTools({
       ranges.length ? (i + direction + ranges.length) % ranges.length : 0,
     );
   }, [editorFind, ranges.length]);
+  useEffect(()=>{
+    if(!shortcuts)return;
+    const bindFind=(replace:boolean)=>shortcuts.bind(replace?"editor.replace":"editor.find",event=>{
+      if(documents.fileFind.owner(event)!==scope || (replace&&!editorFind)) return false;
+      setReplaceOpen(replace);
+      openFind();
+      return true;
+    });
+    const find=bindFind(false),replace=bindFind(true);
+    return ()=>{find();replace();};
+  },[shortcuts,documents,scope,openFind,editorFind]);
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
       if (documents.fileFind.owner(event) !== scope) return;
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
+      if (!shortcuts && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopImmediatePropagation();
         openFind();
@@ -192,7 +206,7 @@ export function FileDocumentTools({
         event.preventDefault();
         event.stopImmediatePropagation();
         closeFind();
-      } else if ((event.key === "F3" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")) &&
+      } else if ((event.key === "F3" || (!shortcuts && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")) &&
         (open || editorFind)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -202,7 +216,7 @@ export function FileDocumentTools({
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
-  }, [documents, scope, open, openFind, closeFind, editorFind, editorMatches?.query.valid, menu, move]);
+  }, [documents, scope, open, openFind, closeFind, editorFind, editorMatches?.query.valid, menu, move, shortcuts]);
   useEffect(() => {
     if (open) input.current?.focus({ preventScroll: true });
   }, [open, source]);
@@ -391,7 +405,7 @@ export function FileDocumentTools({
                 ref={searchButton}
                 type="button"
                 aria-label="搜索文件"
-                data-hint="搜索文件（Ctrl+F）"
+                data-hint={findKeys?"搜索文件（"+findKeys+"）":"搜索文件"}
                 className={`${iconButton} ${open ? "bg-selected text-ink" : ""}`}
                 onClick={openFind}
               >

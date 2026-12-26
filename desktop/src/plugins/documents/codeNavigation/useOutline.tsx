@@ -1,4 +1,5 @@
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import type { EditorView } from "@codemirror/view";
 import { ArrowDownIcon, ArrowUpIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { useEffect, useMemo, useState,useSyncExternalStore } from "react";
@@ -68,9 +69,13 @@ function visible(el: HTMLElement, lines: string[]) {
     }
     return a;
   }
-  const line = first(top),
-    last = Math.min(first(bottom), nodes.length - 1);
-  if (line > last) return;
+  // CM 只挂载可见区与少量缓冲行。DOM 下标随滚动改变，协议始终使用文档行号。
+  const startIndex = first(top);
+  const endIndex = Math.min(first(bottom), nodes.length - 1);
+  if (startIndex > endIndex) return;
+  const line = Number(nodes[startIndex]?.dataset.fileLine) - 1;
+  const last = Number(nodes[endIndex]?.dataset.fileLine) - 1;
+  if (!(line >= 0 && last >= line && last < lines.length)) return;
   const start = { line, character: 0 };
   const end =
     last + 1 < lines.length
@@ -87,6 +92,7 @@ export function useOutline(
   follow: Follow,
   discovery: { readonly current?: Promise<void> },
   registerPause: (pause: (() => () => void) | undefined) => void,
+  editor?: EditorView | null,
 ) {
   const [state, set] = useState<State>();
   const [point, focus] = useState<Point>({ line: 0, character: 0 });
@@ -101,7 +107,7 @@ export function useOutline(
   useEffect(() => {
     // Release the previous document, including its snapshot and grant, even
     // when the editor stays mounted after navigation is switched off.
-    if (!grant?.inspectCode || !el || !source || !insidePath(grant.root, path))
+    if (!grant?.inspectCode || !el || editor === null || !source || !insidePath(grant.root, path))
       return;
     const lines = source.split("\n");
 
@@ -114,7 +120,7 @@ export function useOutline(
       live && grant.current() && documents.isActive() && el.isConnected;
     const active = () =>
       valid() && !el.closest('[hidden],[aria-hidden="true"]');
-    const node = el.querySelector<HTMLElement>("[data-code-scroll]");
+    const node = editor?.scrollDOM ?? el.querySelector<HTMLElement>("[data-code-scroll]");
     function caret(event: Event) {
       const selection = window.getSelection(),
         anchor = selection?.focusNode;
@@ -278,7 +284,7 @@ export function useOutline(
         () => {},
       );
     };
-  }, [documents, grant, path, source, el, revision,settingsRevision,discovery,registerPause]);
+  }, [documents, grant, path, source, el, revision,settingsRevision,discovery,registerPause,editor]);
   const current =
     state &&
     state.grant === grant &&

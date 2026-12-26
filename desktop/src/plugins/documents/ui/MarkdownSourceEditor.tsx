@@ -1,7 +1,18 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
+import {
+  bindSourceCommands,
+  managedCommands,
+  sourcePreferences,
+} from "./sourceCommands.ts";
 import { basicSetup } from "codemirror";
 import { markdown } from "@codemirror/lang-markdown";
-import { Compartment, EditorState } from "@codemirror/state";
+import {
+  Compartment,
+  EditorState,
+  Transaction,
+  type Extension,
+} from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -10,7 +21,11 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { markdownFindExtension, markdownFindView, type MarkdownFind } from "./markdownFind.ts";
+import {
+  markdownFindExtension,
+  markdownFindView,
+  type MarkdownFind,
+} from "./markdownFind.ts";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -73,6 +88,7 @@ const lineNumbers = ViewPlugin.fromClass(
             Decoration.line({
               attributes: {
                 "data-file-line": String(view.state.doc.lineAt(at).number),
+                id: `panel-line-${view.state.doc.lineAt(at).number}`,
               },
             }).range(at),
           ),
@@ -194,8 +210,12 @@ export function MarkdownSourceEditor({
   wrap,
   active,
   onReady,
+  onView,
+  sourceExtensions,
 }: {
   editor: DocumentEditor;
+  onView?: (view: EditorView | null) => void;
+  sourceExtensions?: Extension;
   path: string;
   wrap: boolean;
   active: boolean;
@@ -203,20 +223,30 @@ export function MarkdownSourceEditor({
 }) {
   const root = useRef<HTMLDivElement>(null),
     viewRef = useRef<EditorView | null>(null);
+
+  const { preferences: { fontSize, fontFamily, tabSize }, shortcuts } = useDocumentControls();
+  const preferences = useMemo(() => new Compartment(), []);
+  const isSource = !!sourceExtensions;
+  const source = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
   const value = useStore(
     editor.state,
     (state) => state.documents[pathKey(path)]?.text ?? "",
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     const view = new EditorView({
       parent: root.current!,
       state: EditorState.create({
         doc: editor.state.getState().documents[pathKey(path)]?.text ?? "",
         extensions: [
+          preferences.of([]),
+          source.of([]),
+          shortcuts ? managedCommands : [],
           basicSetup,
           markdownFindExtension,
           EditorState.phrases.of({
+            "Go to line": "跳转到行",
+            go: "跳转",
             Find: "查找",
             Replace: "替换",
             next: "下一个",
@@ -231,25 +261,26 @@ export function MarkdownSourceEditor({
             "Fold line": "折叠此处",
             "Unfold line": "展开此处",
           }),
-          markdown(),
-          highlight,
+          isSource ? [] : [markdown(), highlight],
           editorTheme,
           lineNumbers,
           wrapping.of(EditorView.lineWrapping),
           EditorView.contentAttributes.of({
-            "aria-label": "Markdown 源码编辑器",
+            "aria-label": isSource ? "文件源码" : "Markdown 源码编辑器",
             "aria-multiline": "true",
           }),
-          keymap.of([
-            {
-              key: "Mod-s",
-              preventDefault: true,
-              run: () => {
-                void editor.save(path);
-                return true;
-              },
-            },
-          ]),
+          shortcuts
+            ? []
+            : keymap.of([
+                {
+                  key: "Mod-s",
+                  preventDefault: true,
+                  run: () => {
+                    void editor.save(path);
+                    return true;
+                  },
+                },
+              ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged)
               editor.edit(path, update.state.doc.toString());
@@ -258,7 +289,23 @@ export function MarkdownSourceEditor({
       }),
     });
     viewRef.current = view;
-    view.scrollDOM.querySelector(".cm-gutters")?.setAttribute("data-annotation-gutter", "");
+    if (isSource) view.scrollDOM.dataset.codeScroll = "";
+    const unbind = editor.bindTransactions(path, (changes, origin) => {
+      if (
+        view.composing ||
+        view.state.doc.toString() !== editor.snapshot(path)?.text
+      )
+        return false;
+      view.dispatch({ changes, userEvent: "input." + origin });
+      return true;
+    });
+    const unbindCommands = shortcuts
+      ? bindSourceCommands(shortcuts, view)
+      : undefined;
+    onView?.(view);
+    view.scrollDOM
+      .querySelector(".cm-gutters")
+      ?.setAttribute("data-annotation-gutter", "");
     const disconnectHints = connectEditorHints(view.dom);
     onReady({
       find: view.plugin(markdownFindView)!,
@@ -310,17 +357,43 @@ export function MarkdownSourceEditor({
       },
     });
     return () => {
+      unbindCommands?.();
+      unbind();
+      onView?.(null);
       disconnectHints();
       onReady(null);
       viewRef.current = null;
       view.destroy();
     };
-  }, [editor, path, onReady, wrapping]);
+  }, [
+    editor,
+    path,
+    onReady,
+    wrapping,
+    isSource,
+    source,
+    onView,
+    shortcuts,
+    preferences,
+  ]);
+  useLayoutEffect(() => {
+    viewRef.current?.dispatch({
+      effects: preferences.reconfigure(
+        sourcePreferences(path, tabSize, fontSize, fontFamily),
+      ),
+    });
+  }, [preferences, path, tabSize, fontSize, fontFamily, shortcuts]);
+  useLayoutEffect(() => {
+    viewRef.current?.dispatch({
+      effects: source.reconfigure(sourceExtensions ?? []),
+    });
+  }, [source, sourceExtensions, path]);
   useEffect(() => {
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value)
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
+        annotations: Transaction.addToHistory.of(false),
       });
   }, [value]);
   // A new document/view needs the current preference even when wrap itself
@@ -340,7 +413,9 @@ export function MarkdownSourceEditor({
     <div
       ref={root}
       className="h-full min-h-0 min-w-0 flex-1 overflow-hidden"
-      data-markdown-editor
+      data-shortcut-scope="editor"
+      data-source-editor={isSource || undefined}
+      data-markdown-editor={!isSource || undefined}
     />
   );
 }

@@ -3,7 +3,7 @@ import { restoreTrail, saveTrail } from "./historyStorage.ts";
 import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
 import type { DocumentsService } from "../service.ts";
 import type { DefinitionTarget } from "../ui/javaDefinition.ts";
-import { readSmallSnapshot, type Grant } from "../search/textLocation.ts";
+import { draftSnapshot, readSmallSnapshot, type Grant } from "../search/textLocation.ts";
 
 export type CodeOpener = (
   path: string,
@@ -28,8 +28,10 @@ export function viewport(el: HTMLElement) {
   return { top: body?.scrollTop ?? 0, left: body?.scrollLeft ?? 0 };
 }
 export async function versionOf(documents: DocumentsService, path: string) {
+  const draft=draftSnapshot(documents,path);
+  if(draft!==undefined)return draft?.version;
   const chunk = await documents.textWindow?.(path, { op: "read", offset: 0 });
-  return chunk && !chunk.dirty ? chunk.version : undefined;
+  return chunk && !chunk.dirty && draftSnapshot(documents,path)===undefined ? chunk.version : undefined;
 }
 // 只恢复位置元数据。实际跳转必须经当前授权和快照复核。
 export class Trail {

@@ -1,4 +1,6 @@
 import { useCallback } from "react";
+import type { EditorView } from "@codemirror/view";
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import type { useOutline } from "./useOutline.tsx";
 import { singleTarget } from "./singleTarget.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
@@ -49,7 +51,9 @@ export function useCodeNavigation(
   open: (path: string, line?: number) => void,
   unavailable: () => void,
   openCode?: CodeOpener,
+  editor?: EditorView | null,
 ) {
+  const { shortcuts } = useDocumentControls();
   const grant = useGrant(documents);
   const [hint, setHint] = useState<{grant: Grant; path: string; message: string; returnable: boolean}>();
   useLayoutEffect(() => {
@@ -87,7 +91,8 @@ export function useCodeNavigation(
   const current = () =>
     !!grant && grant.current() && documents.isActive() && !!el?.isConnected;
   useLayoutEffect(() => {
-    if (!grant || !el || source === undefined || !allowed(grant, path)) return;
+    if (!grant || !el || editor === null || (editor && !el.contains(editor.dom)) ||
+        source === undefined || !allowed(grant, path)) return;
     return receiveLocation(grant, (target) => {
       if (
         !current() ||
@@ -97,8 +102,8 @@ export function useCodeNavigation(
       )
         return false;
       el.focus({ preventScroll: true });
-      const restored = revealJavaTarget(el, target, !target.scroll);
-      if (restored || target.scroll) {
+      const restored = revealJavaTarget(el, target, !target.scroll, editor);
+      if (restored) {
         setHint(target.partialJump ? {grant, path, message:"可能还有其他匹配", returnable:true} : undefined);
         if (target.scroll) {
           const body = el.querySelector<HTMLElement>("[data-code-scroll]");
@@ -108,9 +113,9 @@ export function useCodeNavigation(
           }
         }
       }
-      return restored || !!target.scroll;
+      return restored;
     });
-  }, [documents, grant, el, path, source]);
+  }, [documents, grant, el, path, source, editor]);
 
   // 标签切换可能等待未保存确认。直到工作台真正接收目标才移动历史指针。
   function present(target: Visit, valid: () => boolean, commit: () => void) {
@@ -198,6 +203,7 @@ export function useCodeNavigation(
     if (
       !el ||
       !grant ||
+      editor === null || (editor && !el.contains(editor.dom)) ||
       ![grant.root, ...(grant.related ?? [])].some(
         (r) => pathKey(r) === pathKey(projectFolderPath(root)),
       ) ||
@@ -208,6 +214,8 @@ export function useCodeNavigation(
       return;
     const stop = bindJavaDefinition(el, documents, grant.root, path, source, {
       ...grant,
+      editor,
+      shortcuts,
       canRefresh: true,
       current,
       begin(range) {
@@ -266,7 +274,7 @@ export function useCodeNavigation(
       inspect(null);
       stop();
     };
-  }, [el, grant, documents, root, path, source]);
+  }, [el, grant, documents, root, path, source, editor, shortcuts]);
   const candidates =
     list && list.grant === grant && list.sourcePath === path && list.valid()
       ? list
@@ -303,21 +311,21 @@ export function useCodeNavigation(
   const forward = trail?.can(path, 1) ? () => move(1) : undefined;
   useLayoutEffect(() => {
     if (!el || !grant || (!back && !forward)) return;
-    const navigate = (event: KeyboardEvent | MouseEvent) => {
+    const navigate = (event: KeyboardEvent | MouseEvent, requested?: () => void) => {
       if (
         !current() ||
         event.defaultPrevented ||
         (event instanceof MouseEvent && event.ctrlKey) ||
         event.metaKey ||
-        event.shiftKey ||
+        (!requested && event.shiftKey) ||
         !(event.target instanceof Element) ||
         event.target.closest(
-          "input,textarea,select,[contenteditable=true],[role=dialog],.xterm,[data-browser-viewport]",
+          "input,textarea,select,[contenteditable=true]:not(.cm-content),[role=dialog],.xterm,[data-browser-viewport]",
         ) ||
         el.closest('[hidden],[inert],[aria-hidden="true"]')
       )
         return;
-      const action =
+      const action = requested ?? (
         event instanceof KeyboardEvent
           ? !event.altKey || event.isComposing || event.repeat
             ? null
@@ -330,17 +338,26 @@ export function useCodeNavigation(
             ? back
             : event.button === 4
               ? forward
-              : null;
+              : null);
       if (action) {
         event.preventDefault();
         event.stopPropagation();
         action();
       }
     };
-    el.addEventListener("keydown", navigate);
+    const bind = (id: string, action?: () => void) => action && shortcuts?.bind(id, (e) => {
+      if (!(e.target instanceof Element) || !el.contains(e.target)) return false;
+      navigate(e, action);
+      return e.defaultPrevented;
+    });
+    const unbindBack = bind("editor.back", back);
+    const unbindForward = bind("editor.forward", forward);
+    if (!shortcuts) el.addEventListener("keydown", navigate, true);
     el.addEventListener("mouseup", navigate);
     return () => {
-      el.removeEventListener("keydown", navigate);
+      unbindBack?.();
+      unbindForward?.();
+      el.removeEventListener("keydown", navigate, true);
       el.removeEventListener("mouseup", navigate);
     };
   });

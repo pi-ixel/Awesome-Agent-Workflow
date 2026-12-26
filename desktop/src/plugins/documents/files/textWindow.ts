@@ -15,6 +15,44 @@ export interface WindowInfo {
   binary: boolean;
   dirty: boolean;
 }
+
+// Keep arbitrary logs and binary formats on the segmented viewer. A selected
+// UTF-8 source file is decoded through the same versioned channel as small
+// documents, without raising the native preview limit for unrelated callers.
+export const editableSource = (path: string, info: WindowInfo) =>
+  !info.binary && !info.dirty && info.encoding === "utf-8" &&
+  /\.(?:java|[cm]?[jt]sx?|vue|rs|tsx|svelte|css|less|scss|html?|py|go|c|cpp|cc|h|hpp|cs|kt|kts|scala|groovy|rb|php|sql|sh|ps1|jsonc?|ya?ml|toml|xml|properties)$/i.test(path);
+
+export async function sourceContents(
+  first: TextChunk,
+  read: (offset: number) => Promise<TextChunk | null>,
+  valid: () => boolean,
+) {
+  const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
+  const parts: string[] = [];
+  const verify = (chunk: TextChunk | null, offset: number): TextChunk => {
+    if (!valid() || !chunk || chunk.offset !== offset || chunk.bytes !== first.bytes ||
+      chunk.version !== first.version || chunk.dirty || chunk.edits.length) {
+      throw Error("文件已变化，请重新打开");
+    }
+    return chunk;
+  };
+  for (let offset=0; offset<first.bytes; offset+=blockSize) {
+    if (!valid()) throw Error("文件已切换");
+    const chunk = verify(offset===0 ? first : await read(offset),offset);
+    const size = Math.min(first.bytes-offset,blockSize);
+    const bytes=raw(chunk).subarray(0,size);
+    if(bytes.length!==size) throw Error("源码读取不完整");
+    if(bytes.includes(0)) throw Error("文件含二进制数据");
+    try {
+      parts.push(decoder.decode(bytes,{stream:offset+size<first.bytes}));
+    } catch {
+      throw Error("文件不是有效 UTF-8 编码");
+    }
+  }
+  verify(await read(0),0);
+  return parts.join("");
+}
 export const imagePath = /\.(?:apng|png|jpe?g|gif|webp|bmp|ico|avif)$/i;
 
 function raw(chunk: TextChunk) {

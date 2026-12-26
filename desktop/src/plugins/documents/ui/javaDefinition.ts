@@ -1,4 +1,6 @@
 import { codeOptions } from "../../../shared/codeOptions.ts";
+import type { EditorView } from "@codemirror/view";
+import type { Shortcuts } from "../../workbench/service.ts";
 import type { CandidatePage } from "../../host/types.ts";
 import { watchScope } from "../codeNavigation/watch.ts";
 import type { DocumentsService } from "../service.ts";
@@ -10,6 +12,8 @@ export type DefinitionTarget = {
   range: { start: Point; end: Point };
 };
 export interface JavaDefinitionHost {
+  editor?: EditorView | null;
+  shortcuts?: Shortcuts;
   related?: readonly string[];
   // Scope is bound by the host, never derived from a returned workspace id.
   current: () => boolean;
@@ -63,8 +67,23 @@ function boundary(view: HTMLElement, p: Point): [Text, number] | null {
 }
 
 // DOM text offsets and H1 positions are both UTF-16 code units. Never count the gutter.
-export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, center = true) {
+export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, center = true, editor?: EditorView | null) {
   const { start, end } = target.range;
+  const current = editor ?? editors.get(view);
+  if (current && view.contains(current.dom)) {
+    const doc = current.state.doc;
+    if (start.line < 0 || end.line < start.line || end.line >= doc.lines) return false;
+    const first = doc.line(start.line + 1);
+    const last = doc.line(end.line + 1);
+    if (start.character < 0 || start.character > first.length ||
+      end.character < 0 || end.character > last.length) return false;
+    const anchor = first.from + start.character;
+    const head = last.from + end.character;
+    if (head <= anchor || doc.toString() !== target.text.replace(/^\uFEFF/,"").replace(/\r\n/g,"\n")) return false;
+    current.dispatch({selection:{anchor,head},scrollIntoView:center});
+    current.focus();
+    return true;
+  }
   const from = boundary(view, start),
     to = boundary(view, end);
   if (!from || !to) return false;
@@ -89,6 +108,9 @@ export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, ce
   if (center) from[0].parentElement?.scrollIntoView({ block: "center" });
   return true;
 }
+
+const editors = new WeakMap<HTMLElement,EditorView>();
+type Action = "definition" | "implementation" | "references" | "quickDefinition";
 
 export function bindJavaDefinition(
   view: HTMLElement,
@@ -140,7 +162,8 @@ export function bindJavaDefinition(
       ready = false;
     });
   let inspecting = false;
-  function key(event: KeyboardEvent) {
+  if (host.editor) editors.set(view, host.editor);
+  function key(event: KeyboardEvent, requested?: Action) {
     if (
       event.defaultPrevented ||
       event.isComposing ||
@@ -149,7 +172,7 @@ export function bindJavaDefinition(
       view.closest('[hidden],[inert],[aria-hidden="true"]') ||
       (event.target instanceof Element &&
         event.target.closest(
-          "input,textarea,[contenteditable=true],[role=dialog],.xterm,[data-browser-viewport]",
+          "input,textarea,[contenteditable=true]:not(.cm-content),[role=dialog],.xterm,[data-browser-viewport]",
         ))
     )
       return;
@@ -161,21 +184,23 @@ export function bindJavaDefinition(
       return;
     if (event.key === "Escape" && inspecting) {
       event.preventDefault();
+      event.stopPropagation();
       inspecting = false;
       epoch++;
       host.cancel();
       host.dismiss?.();
       return;
     }
-    const peek =
-      codeOptions.read().inline && !!host.inspect &&
-      event.ctrlKey &&
+    if (host.shortcuts && !requested) return;
+    const peek = requested ? requested === "quickDefinition" : event.ctrlKey &&
       event.shiftKey &&
       !event.altKey &&
       event.key.toLowerCase() === "i";
-    if (event.shiftKey && !peek) return;
+    if (peek && (!codeOptions.read().inline || !host.inspect)) return;
+    if (!requested && event.shiftKey && !peek) return;
     const operation = peek
       ? "definition"
+      : requested && requested !== "quickDefinition" ? requested
       : event.altKey && event.key === "F7" && !event.ctrlKey
           ? "references"
           : event.ctrlKey && event.key.toLowerCase() === "b"
@@ -184,22 +209,15 @@ export function bindJavaDefinition(
               : "definition"
             : null;
     if (!operation) return;
-    if (
-      event.target instanceof Element &&
-      event.target.closest(
-        "input,textarea,[contenteditable=true],[role=dialog]",
-      )
-    )
-      return;
     const selected = window.getSelection();
     if (!selected?.rangeCount) return;
     const range = selected.getRangeAt(0);
-    const code = (
+    const row = (
       range.startContainer instanceof Element
         ? range.startContainer
         : range.startContainer.parentElement
-    )?.closest("code");
-    const row = code?.closest<HTMLElement>("[data-file-line]");
+    )?.closest<HTMLElement>("[data-file-line]");
+    const code = row?.matches(".cm-line") ? row : row?.querySelector("code");
     if (
       !code ||
       !row ||
@@ -225,10 +243,13 @@ export function bindJavaDefinition(
     before.selectNodeContents(code);
     before.setEnd(range.startContainer, range.startOffset);
     const character = before.toString().length;
+    run(operation, peek, line, character, range.toString().length);
+  }
+  function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number) {
     inspecting = peek;
     host.begin?.({
       start: { line, character },
-      end: { line, character: character + range.toString().length },
+      end: { line, character: character + length },
     });
     const ticket = ++epoch;
     const current = () => live && ready && epoch === ticket && host.current();
@@ -240,7 +261,7 @@ export function bindJavaDefinition(
       void host
         .candidates(operation, path, source, {
           line,
-          character: before.toString().length,
+          character,
         })
         .then((page) => {
           if (current()) host.show?.(operation, page, current, line + 1);
@@ -251,7 +272,7 @@ export function bindJavaDefinition(
       return;
     }
     void host
-      .resolve(path, source, { line, character: before.toString().length })
+      .resolve(path, source, { line, character })
       .then((target) => {
         if (!current()) return;
         if (!target) {
@@ -275,14 +296,37 @@ export function bindJavaDefinition(
     }
   };
   const captureNavigation = (event: KeyboardEvent) => {
-    if (event.ctrlKey && (event.shiftKey ? event.key.toLowerCase() === "i" : event.key.toLowerCase() === "b"))
+    if ((event.key === "Escape" && inspecting) || (event.ctrlKey && (event.shiftKey ? event.key.toLowerCase() === "i" : event.key.toLowerCase() === "b")))
       key(event);
   };
+  const bindings = (["definition","implementation","references","quickDefinition"] as const)
+    .map(action=>host.shortcuts?.bind("editor."+action, event=>{
+      key(event,action);
+      return event.defaultPrevented;
+    }));
+  const click = (event: MouseEvent) => {
+    if (!host.editor || !event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0 ||
+        event.defaultPrevented || !(event.target instanceof Element) ||
+        !host.editor.contentDOM.contains(event.target) || !event.target.closest("[data-file-line]")) return;
+    const at = host.editor.posAtCoords({x:event.clientX,y:event.clientY});
+    if (at === null) return;
+    const line = host.editor.state.doc.lineAt(at);
+    event.preventDefault();
+    if (!ready || !host.current() || source.split("\n")[line.number-1]?.replace(/\r$/,"") !== line.text) {
+      host.unavailable();
+      return;
+    }
+    run("definition", false, line.number - 1, at - line.from, 0);
+  };
+  view.addEventListener("click",click,true);
   view.ownerDocument.addEventListener("keydown", captureNavigation, true);
   view.addEventListener("dismiss-code-peek", dismiss);
   view.ownerDocument.addEventListener("keydown", key);
   return () => {
     live = false;
+    if (host.editor && editors.get(view) === host.editor) editors.delete(view);
+    bindings.forEach(unbind => unbind?.());
+    view.removeEventListener("click",click,true);
     epoch++;
     stop?.();
     host.cancel();

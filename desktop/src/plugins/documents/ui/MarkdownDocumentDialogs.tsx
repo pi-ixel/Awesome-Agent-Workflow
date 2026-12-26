@@ -57,7 +57,10 @@ function DocumentDialog({
   }, []);
   return createPortal(
     <ModalShell label={label} layer="foreground" onDismiss={onCancel}>
-      <div ref={root} className="space-y-4 p-5 text-sm leading-relaxed text-ink-soft">
+      <div
+        ref={root}
+        className="space-y-4 p-5 text-sm leading-relaxed text-ink-soft"
+      >
         <h2 className="text-ui-lg font-semibold text-ink">{label}</h2>
         {children}
       </div>
@@ -87,7 +90,11 @@ export function MarkdownDocumentDialogs({
   };
   return (
     <DocumentDialog
-      label="保存 Markdown 修改？"
+      label={
+        unsaved.every((doc) => /\.(md|markdown)$/i.test(doc.path))
+          ? "保存 Markdown 修改？"
+          : "保存文件修改？"
+      }
       onCancel={() => choose("cancel")}
     >
       <p className="text-ink-subtle">
@@ -152,9 +159,36 @@ export function MarkdownConflictActions({
     setBusy(true);
     try {
       if (decision === "overwrite") {
+        const disk = await documents.preview(path);
+        const current = editor.snapshot(path);
+        if (
+          !current ||
+          current.docId !== doc.docId ||
+          current.saving ||
+          current.bufferVersion !== doc.bufferVersion ||
+          disk.kind !== "text"
+        ) {
+          setDecision(null);
+          throw new Error("文件状态已变化，请重新确认");
+        }
+        if (
+          disk.content !== doc.externalBase ||
+          current.externalBase !== doc.externalBase
+        ) {
+          editor.receive(path, disk.content);
+          setDecision(null);
+          return;
+        }
         if (await editor.save(path, true)) setDecision(null);
       } else {
         const disk = await documents.preview(path);
+        const current = editor.snapshot(path);
+        if (
+          current?.docId !== doc.docId ||
+          current.bufferVersion !== doc.bufferVersion ||
+          current.saving
+        )
+          throw new Error("载入期间编辑内容已变化，请重新确认");
         if (disk.kind !== "text")
           throw new Error("文件不再是文本，未放弃编辑内容");
         editor.discard(path);
@@ -169,6 +203,36 @@ export function MarkdownConflictActions({
   };
   return (
     <>
+      {doc.recoveryError && (
+        <p
+          role="alert"
+          className="border-b border-line px-3 py-2 text-ui-sm text-warn-ink"
+        >
+          {doc.recoveryError}
+        </p>
+      )}
+      {doc.recovered && !doc.conflict && (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-b border-line px-3 py-2 text-ui-sm"
+        >
+          <span>已恢复未保存内容。请核对后保存，自动保存已暂停。</span>
+          <ActionButton
+            tone="secondary"
+            disabled={doc.saving}
+            onClick={() => void editor.save(path)}
+          >
+            保存
+          </ActionButton>
+          <ActionButton
+            tone="ghost"
+            disabled={doc.saving}
+            onClick={() => setDecision("reload")}
+          >
+            放弃恢复
+          </ActionButton>
+        </div>
+      )}
       {doc.conflict || doc.error ? (
         <div
           role="alert"

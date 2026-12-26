@@ -7,7 +7,7 @@ import { FileStructure } from "../codeNavigation/FileStructure.tsx";
 import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
 import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
-import { inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
+import { editableSource, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
 import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
@@ -19,6 +19,8 @@ import {
   MarkdownSourceEditor,
   type MarkdownEditorApi,
 } from "./MarkdownSourceEditor.tsx";
+import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { MarkdownConflictActions } from "./MarkdownDocumentDialogs.tsx";
 import { useStore } from "zustand";
 import type { DocumentsService } from "../service.ts";
@@ -40,7 +42,6 @@ import { FileDocumentTools } from "./FileDocumentTools.tsx";
  *   destructive 色（ZCode getPreviewPaneErrorTextClass 规则）。
  */
 import {
-  Fragment,
   useCallback,
   useContext,
   useId,
@@ -53,7 +54,8 @@ import { createPortal } from "react-dom";
 import type { Peek } from "../codeNavigation/useCodeNavigation.ts";
 import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { SearchContext } from "../search/SearchContext.tsx";
-import hljs from "highlight.js/lib/common";
+import type { EditorView } from "@codemirror/view";
+import { SourceEditor } from "./SourceEditor.tsx";
 import { CopyIcon, EllipsisIcon, WrapTextIcon } from "../../../shared/ui/icons.tsx";
 import { ContextMenu, type ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
 import { MermaidBlock } from "../../../shared/ui/markdown/MermaidBlock.tsx";
@@ -195,7 +197,7 @@ function LocalImage({
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
 function PreviewBody({
-  gutter,peek,choosing,restoring,
+  gutter,peek,choosing,restoring,onView,
   readBlame,onCommit,
   documents,
   toolbar,
@@ -212,6 +214,7 @@ function PreviewBody({
 }: {
   documents: DocumentsService;
   readBlame?:BlameReader;
+  onView:(view:EditorView|null)=>void;
   gutter?:(line:number)=>React.ReactNode;
   peek?:Peek;
   choosing?:boolean;
@@ -233,32 +236,10 @@ function PreviewBody({
   const [sourceMounted, setSourceMounted] = useState(mode === "code");
   if (mode === "code" && !sourceMounted) setSourceMounted(true);
   const [imageFailed, setImageFailed] = useState(false);
-  const [visible, setVisible] = useState(
-    Math.max(1000, Math.min(line ?? 0, 10000)),
-  );
   const markdown = /\.(md|markdown)$/i.test(path);
   const svg = /\.svg$/i.test(path);
   const mermaid = /\.(mermaid|mmd)$/i.test(path);
   const { theme } = useContext(MarkdownAppearance);
-  const language = path.split(".").at(-1) ?? "text";
-  const lines = useMemo(() => {
-    // 超大/未知语言使用纯文本；避免高亮器在长单行上占满 UI。
-    if (
-      markdown ||
-      data.kind !== "text" ||
-      data.content.length > 100_000 ||
-      !hljs.getLanguage(language)
-    )
-      return null;
-    try {
-      return hljs
-        .highlight(data.content, { language, ignoreIllegals: true })
-        .value.split("\n");
-    } catch {
-      return null;
-    }
-  }, [data, language, markdown]);
-  const rawLines = data.content.split("\n");
   const [result,setBlame]=useState<{content:string;rows?:Awaited<ReturnType<BlameReader>>;error?:string}>();
   useEffect(()=>{
     if(!readBlame)return;
@@ -278,18 +259,17 @@ function PreviewBody({
       document
         .getElementById(`panel-line-${line}`)
         ?.scrollIntoView?.({ block: "center" });
-  }, [line, mode]);
+  }, [line, mode, restoring]);
   const reveal = useCallback(
     (target: number) => {
       if (editor) editor.reveal(target);
-      else
-        setVisible((old) => Math.max(old, Math.min(target, rawLines.length)));
+
     },
-    [editor, rawLines.length],
+    [editor],
   );
   useEffect(() => {
-    if (line && editor && mode === "code") editor.reveal(line);
-  }, [line, editor, mode]);
+    if (line && editor && !restoring && (!markdown || mode === "code")) editor.reveal(line);
+  }, [line, editor, mode, restoring, markdown]);
   const base = parentPath(path);
   const root = insidePath(project, path) ? project : base;
   const renderLocalImage = useCallback(
@@ -314,13 +294,10 @@ function PreviewBody({
   const showModeToggle = markdown || svg;
   // Reserve a stable lane before asynchronous markers arrive, including during edits.
   const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && /\.(java|rs|[jt]sx?|vue)$/i.test(path) ? 22 : 0;
-  const numberWidth = "calc(" + Math.max(2, String(rawLines.length).length) + "ch + 10px)";
-  const codeClassName = wrap
-    ? "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere pl-2 pr-3"
-    : "whitespace-pre pl-2 pr-3";
+  const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
   const body = (
-    <div data-code-scroll
-      className={`flex min-h-0 flex-1 flex-col ${markdown && mode === "preview" ? "overflow-hidden" : "overflow-auto"}`}
+    <div data-code-scroll={isSource ? undefined : ""}
+      className={`flex min-h-0 flex-1 flex-col ${(isSource || (markdown && mode === "preview")) ? "overflow-hidden" : "overflow-auto"}`}
     >
       {blame?.error&&<p role="alert" className="p-2 text-warn-ink">{blame.error}</p>}
       {markdown && sourceMounted ? (
@@ -378,47 +355,18 @@ function PreviewBody({
             <MermaidBlock code={data.content} theme={theme} />
           </div>
         </div>
-      ) : data.content.length === 0 ? (
-        <p className="p-3 text-sm text-ink-subtle">文件为空</p>
-      ) : (
-        <div
-          aria-label="文件源码"
-          data-wrap-source={wrap || undefined}
-          className={`font-mono text-xs leading-6 ${wrap ? "" : "w-max min-w-full"}`}
-        >
-          {rawLines.slice(0, visible).map((text, index) => (
-            <Fragment key={index}>
-            <div
-              id={`panel-line-${index + 1}`}
-              data-file-line={index + 1}
-              className={`flex ${line === index + 1 ? "bg-info-bg" : ""}`}
-            >
-              {blame?.rows&&<span className="w-40 max-w-[30%] shrink-0 truncate border-r border-line text-ink-faint select-none">
+      ) : documents.editor.snapshot(path) ? (
+        <SourceEditor
+          editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
+          markerWidth={markerWidth + (blame?.rows ? 160 : 0)}
+          gutterLane={index=><>{blame?.rows&&<span className="w-40 max-w-[30%] shrink-0 truncate border-r border-line text-ink-faint select-none">
                 {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
               </span>}
               {markerWidth > 0 && <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{gutter?.(index)}</span>}
-              <span
-                data-annotation-line={index + 1}
-                data-annotation-gutter
-                className="sticky shrink-0 select-none border-r border-line bg-base text-right text-ink-faint"
-                style={{left:markerWidth, width:numberWidth, paddingRight:6}}
-              >
-                {index + 1}
-              </span>
-              {lines?.[index] !== undefined ? (
-                <code
-                  className={codeClassName}
-                  dangerouslySetInnerHTML={{ __html: lines[index] }}
-                />
-              ) : (
-                <code
-                  className={codeClassName}
-                >
-                  {text || " "}
-                </code>
-              )}
-            </div>
-            {peek?.line===index+1 && <section aria-label="行内定义" className="sticky left-0 flex h-64 max-h-[42vh] w-full min-w-0 flex-col border-y border-focus-ring bg-surface">
+</>}
+          restoring={restoring}
+          peekLine={peek?.line}
+          peek={peek && <section aria-label="行内定义" className="sticky left-0 flex h-64 max-h-[42vh] w-full min-w-0 flex-col border-y border-focus-ring bg-surface">
               <div className="flex shrink-0 items-center gap-2 border-b border-line bg-raised px-3 py-1 text-ui-sm">
                 <span className="min-w-0 flex-1 truncate" data-hint={peek.target.path}>↳ {peek.target.path.split(/[\\/]/).at(-1)} · {peek.target.range.start.line+1}</span>
                 <ActionButton tone="ghost" size="compact" onClick={peek.open}>打开文件 ↗</ActionButton>
@@ -426,20 +374,8 @@ function PreviewBody({
               </div>
               <SearchContext target={peek.target}/>
             </section>}
-            </Fragment>
-          ))}
-          {rawLines.length > visible && (
-            <ActionButton
-              tone="ghost"
-              type="submit"
-              className="p-3 text-sm"
-              onClick={() => setVisible((old) => old + 1000)}
-            >
-              继续显示（共 {rawLines.length} 行）
-            </ActionButton>
-          )}
-        </div>
-      )}
+        />
+      ) : <pre className="whitespace-pre-wrap">{data.content}</pre>}
     </div>
   );
   return data.kind === "text" ? (
@@ -447,7 +383,7 @@ function PreviewBody({
       navigating={!!peek || choosing}
       documents={documents}
       toolbar={toolbar}
-      editor={markdown && mode === "code" ? editor : null}
+      editor={isSource || (markdown && mode === "code") ? editor : null}
       project={project}
       scope={scope}
       path={path}
@@ -500,6 +436,10 @@ export function FilePreview({
   const [revision, refreshWindow] = useState(0);
   const grant = useGrant(documents);
   const pending = pendingCodeVisit(grant,path);
+  // 接收选区后通道会立即清空。后续加载完成时不能再按裸行号覆盖选区和滚动位置。
+  const [initialVisit] = useState(() => pending ? {path, line, grant} : undefined);
+  const restoring = !!initialVisit && initialVisit.path === path &&
+    initialVisit.line === line && initialVisit.grant === grant;
   const [result, setResult] = useState<{
     path: string;
     seedGrant?: typeof grant;
@@ -513,10 +453,16 @@ export function FilePreview({
   if (pending && !currentResult.data && !currentResult.error && !currentResult.windowInfo)
     setResult({path,seedGrant:grant,data:{kind:"text",mime:"text/plain",content:pending.text,
       bytes:new TextEncoder().encode(pending.text).length}});
+  const document = useStore(
+    documents.editor.state,
+    (state) => state.documents[pathKey(path)],
+  );
+  const navigationText = document ? markdownDirty(document) ? document.text : document.base : currentResult.data?.content;
+  const [sourceView,setSourceView] = useState<EditorView|null>(null);
   const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
     documents, project, path,
-    !currentResult.windowInfo && currentResult.data?.kind === "text" ? currentResult.data.content : undefined,
-    onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode,
+    !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
+    onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode, sourceView,
   );
   const initialAnnotation =
     documents.annotationNavigation.getState()?.annotation;
@@ -543,13 +489,38 @@ export function FilePreview({
     )
       setMode(requestedMode);
   }
-  const document = useStore(
-    documents.editor.state,
-    (state) => state.documents[pathKey(path)],
-  );
   const dirty = document ? markdownDirty(document) : false;
   useLayoutEffect(()=>{if(dirty||currentResult.windowInfo?.dirty)pinTab?.();},[dirty,currentResult.windowInfo?.dirty,pinTab]);
-  const [wrap, setWrap] = useState(true);
+  const editor = documents.editor;
+  const hasDocument = !!document;
+  const fileType=pathName(path).split(".").at(-1)?.toLowerCase()??"text";
+
+  const preferenceRoot=isRemoteProjectPath(path) ? path : ownerProject;
+  const { preferences, preferenceService, shortcuts, addToChat } = useDocumentControls(preferenceRoot,fileType);
+
+  const canAutoSave = hasDocument && preferences.autoSave && insidePath(project, path);
+  const flush = useCallback(() => {
+    // 用户关闭自动保存时，旧 effect 的清理不能触发一次额外写盘。
+    if (preferenceService && !preferenceService.read(preferenceRoot,fileType).autoSave) return;
+    const current = editor.snapshot(path);
+    if (canAutoSave && current && !current.recovered && !current.conflict && !current.error && markdownDirty(current))
+      void editor.save(path);
+  },[canAutoSave,editor,path,preferenceService,preferenceRoot,fileType]);
+  useEffect(()=>{
+    if(!canAutoSave || !dirty || document?.recovered || document?.conflict || document?.error) return;
+    const timer = setTimeout(flush,preferences.autoSaveDelayMs);
+    return ()=>clearTimeout(timer);
+  },[dirty,canAutoSave,document?.bufferVersion,document?.recovered,document?.conflict,document?.error,flush,preferences.autoSaveDelayMs]);
+  useEffect(()=>{
+    if(!canAutoSave || !preferences.saveOnBlur) return;
+    window.addEventListener("blur",flush);
+    return ()=>{
+      window.removeEventListener("blur",flush);
+      flush();
+    };
+  },[canAutoSave,flush,preferences.saveOnBlur]);
+  const [localWrap, setWrap] = useState<boolean>();
+  const wrap=localWrap ?? preferences.softWrap;
   const { menu, open: openMenu, dismiss: dismissMenu } = useMenuController();
 
   useEffect(() => {
@@ -569,8 +540,13 @@ export function FilePreview({
           if (!current || request !== generation) return;
           if (chunk) {
             const info = inspect(path, chunk);
-            if (!info) {
+            if (!info || editableSource(path,info)) {
               try {
+                if(info){
+                  const read=documents.textWindow;
+                  const content=await sourceContents(chunk,offset=>read(path,{op:"read",offset}),()=>current&&request===generation);
+                  return {kind:"text" as const,content,mime:"text/plain",bytes:chunk.bytes};
+                }
                 return await documents.preview(path);
               } catch (e) {
                 if (!/UTF-8|二进制|编码/.test(describeUnknownError(e))) throw e;
@@ -589,11 +565,12 @@ export function FilePreview({
         return documents.preview(path);
       };
       void fetchPreview()
-        .then((data) => {
+        .then(async (data) => {
           if (!data) return;
           if (current && request === generation) {
-            if (/\.(md|markdown)$/i.test(path) && data.kind === "text")
-              documents.editor.receive(path, data.content);
+            if (data.kind === "text" && !/\.(mermaid|mmd)$/i.test(path))
+              await documents.editor.openFile(path,data.content,ownerProject,()=>current && request===generation);
+            if(!current || request!==generation)return;
             setResult({ path, data });
             if (nonce !== null) documents.finishAnnotation(nonce);
           }
@@ -607,9 +584,7 @@ export function FilePreview({
           }
         });
     };
-    const releaseDocument = /\.(md|markdown)$/i.test(path)
-      ? documents.editor.retain(path, ownerProject)
-      : () => {};
+    const releaseDocument = documents.editor.retain(path, ownerProject);
     load();
     let timer: ReturnType<typeof setTimeout>;
     let stopWatch: (() => void) | null = null;
@@ -617,7 +592,7 @@ export function FilePreview({
       clearTimeout(timer);
       timer = setTimeout(load, 100);
     };
-    if (/\.(md|markdown)$/i.test(path)) {
+    if (!imagePath.test(path)) {
       void documents
         .watch(
           ownerProject,
@@ -669,7 +644,20 @@ export function FilePreview({
     !svg &&
     !/\.(mermaid|mmd)$/i.test(path);
   useEffect(() => {
-    if (!markdown) return;
+    if (!hasDocument) return;
+    if (shortcuts) {
+      const save=shortcuts.bind("editor.save",event=>{
+        if(documents.fileFind.owner(event)!==scope) return false;
+        void editor.save(path);
+        return true;
+      });
+      const all=shortcuts.bind("editor.saveAll",event=>{
+        if(documents.fileFind.owner(event)!==scope) return false;
+        for(const file of editor.unsaved(ownerProject)) void editor.save(file.path);
+        return true;
+      });
+      return ()=>{save();all();};
+    }
     const handle = (event: KeyboardEvent) => {
       if (
         (event.ctrlKey || event.metaKey) &&
@@ -683,7 +671,7 @@ export function FilePreview({
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
-  }, [documents, markdown, path, scope]);
+  }, [documents, hasDocument, path, scope, shortcuts, editor,ownerProject]);
   // 「自动换行」只在存在可换行文本时出现：纯代码，或 md/svg 的源码模式。
   const canToggleWrap = pureCode || ((markdown || svg) && mode === "code");
   const canSwitchView = markdown || svg;
@@ -745,7 +733,7 @@ export function FilePreview({
         icon: <WrapTextIcon className="ui-icon-16" />,
         radio: true,
         selected: wrap,
-        onSelect: () => setWrap(!wrap),
+        onSelect: () => preferenceService ? preferenceService.setSoftWrap(fileType,!wrap) : setWrap(!wrap),
       });
     }
     if (entries.length > 0) entries.push({ type: "separator" });
@@ -766,7 +754,7 @@ export function FilePreview({
     if(openGitHistory)entries.push({type:"separator"},{id:"history",label:"文件历史",onSelect:()=>openGitHistory(project,relativePath)},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(project,relativePath,true)});
     if(readBlame&&openGitHistory&&pureCode)entries.push({id:"inline-blame",label:"行内追溯",checked:blameFile===path,onSelect:()=>toggleBlame(blameFile===path?undefined:path)});
     return entries;
-  }, [readBlame,pureCode,blameFile,project,openGitHistory,canSwitchView, canToggleWrap, compactHeader, copyPath, mode, path, relativePath, wrap]);
+  }, [preferenceService,fileType,readBlame,pureCode,blameFile,project,openGitHistory,canSwitchView, canToggleWrap, compactHeader, copyPath, mode, path, relativePath, wrap]);
 
   // 头部内片段（面包屑视口 + 动作钮）：独占形态包 h-10 壳内联；portal 形态
   // 只传片段，壳（h-10/border-b/bg）由宿主头部行提供，避免双层壳。
@@ -781,25 +769,35 @@ export function FilePreview({
 
   const options=useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
   const structureText = codeOptions.allows(path) && pureCode && !dirty && !currentResult.windowInfo && effectiveData?.kind === "text" &&
-    /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? effectiveData.content : undefined;
+    /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? navigationText : undefined;
   const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
-  const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause);
+  const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
   useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
   const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
-  const openOutline = () => {
+  const openOutline = useCallback(() => {
     if (grant?.current() && structureText !== undefined) setOutline({grant,path,text:structureText});
-  };
+  },[grant,path,structureText]);
+  useEffect(()=>shortcuts?.bind("editor.structure",event=>{
+    if (documents.fileFind.owner(event)!==scope || !structureText || outline || navigationCandidates || peek) return false;
+    openOutline();
+    return true;
+  }),[shortcuts,documents,scope,structureText,outline,navigationCandidates,peek,openOutline]);
   if (outline && (outline.grant !== grant || outline.path !== path || outline.text !== structureText)) setOutline(undefined);
+  const shortcutHint=(action:string,fallback:string) => {
+    const label=shortcuts?.label("editor."+action)??fallback;
+    return label ? " ("+label+")" : "";
+  };
   const headerInner = (
     <div
       ref={setHeaderRow}
       className="flex min-w-0 flex-1 items-center"
+      data-shortcut-scope="editor"
       data-file-search-scope={scope}
     >
       {grant && <div className="code-history">
         {([["后退","←",back,previous],["前进","→",forward,next]] as const).map(([label,arrow,move,dest])=>
           <IconButton iconSize="compact" type="button" key={label} aria-label={label} disabled={!move} onClick={move}
-            data-hint={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+" (Ctrl+Alt+"+arrow+")"}>
+            data-hint={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+shortcutHint(arrow==="←"?"back":"forward","Ctrl+Alt+"+arrow)}>
             {label==="前进" ? <ArrowRightIcon className="ui-icon-16" /> : <ArrowLeftIcon className="ui-icon-16" />}
           </IconButton>)}
       </div>}
@@ -832,7 +830,7 @@ export function FilePreview({
           <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
           {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
         </span>}
-        {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint="文件结构 (Ctrl+F12)" aria-label="文件结构" onClick={openOutline}>
+        {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
           <FileTreeIcon className="ui-icon-16" />
         </IconButton>}
         {canSwitchView && !compactHeader && (
@@ -848,11 +846,11 @@ export function FilePreview({
             未保存
           </span>
         ) : null}
-        {markdown ? (
+        {document ? (
           <IconButton
             type="button"
-            aria-label="保存 Markdown"
-            data-hint="保存（Ctrl+S）"
+            aria-label={markdown ? "保存 Markdown" : "保存文件"}
+            data-hint={"保存"+shortcutHint("save","Ctrl+S")}
             disabled={!dirty || document?.saving}
             className="flex items-center justify-center rounded-control text-ink-subtle hover:bg-surface-hover disabled:opacity-40"
             onClick={() => {
@@ -902,18 +900,22 @@ export function FilePreview({
       ref={navigationRef}
       onContextMenu={(event)=>routes.context(event)}
       tabIndex={-1}
+      data-shortcut-scope="editor"
+      onBlur={event => {
+        if(preferences.saveOnBlur && event.target instanceof Element && event.target.closest(".cm-content") && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) flush();
+      }}
       data-file-search-scope={scope}
       onKeyDown={(event) => {
-        if (structureText !== undefined && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+        if (!shortcuts && structureText !== undefined && !event.defaultPrevented && !event.nativeEvent.isComposing &&
           event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === "F12" &&
-          !outline && !navigationCandidates && !peek && !(event.target as Element).closest("input,textarea,[contenteditable=true],[role=dialog]")) {
+          !outline && !navigationCandidates && !peek && !(event.target as Element).closest("input,textarea,[role=dialog]")) {
           event.preventDefault();
           event.stopPropagation();
           openOutline();
           return;
         }
         if (
-          markdown &&
+          !shortcuts && document &&
           (event.ctrlKey || event.metaKey) &&
           event.key.toLowerCase() === "s"
         ) {
@@ -936,7 +938,7 @@ export function FilePreview({
             <LocationButton data-hint={item.path} disabled={item.dirty}
               onClick={()=>chooseCandidate(item)}
               onKeyDown={e=>{
-                if(!e.ctrlKey||e.key!=="Enter"||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;
+                if(!addToChat(e.nativeEvent))return;
                 e.preventDefault();e.stopPropagation();
                 if(add)chooseCandidate(item,true);
               }}>
@@ -944,13 +946,13 @@ export function FilePreview({
               <code>{item.name}</code>
               {item.dirty ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
             </LocationButton>
-            {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint="加入当前会话 · Ctrl+Enter" onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
+            {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint={"加入当前会话"+shortcutHint("addToChat","Ctrl+Enter")} onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
           </div>;
         })}
       </NavigationPopup>}
       {headerPortalTo ? createPortal(headerInner, headerPortalTo) : header}
       {routes.layer}
-      {markdown && document ? <MarkdownConflictActions documents={documents} path={path} /> : null}
+      {document ? <MarkdownConflictActions documents={documents} path={path} /> : null}
       {currentResult.windowInfo && !dirty ? (
         <WindowPreview pinTab={pinTab} key={path} documents={documents} path={path} info={currentResult.windowInfo}
           reload={() => {setResult({path});refreshWindow(n=>n+1)}} />
@@ -962,7 +964,7 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
-        <PreviewBody restoring={!!pending?.scroll} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
+        <PreviewBody onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
           readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}
           openExternal={openExternal}
