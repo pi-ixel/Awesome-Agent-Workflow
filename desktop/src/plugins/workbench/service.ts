@@ -1,3 +1,4 @@
+import type { HostService } from "../host/service.ts";
 import type { Shortcuts } from "./shortcuts/catalog.ts";
 import type { EditorPreferenceService } from "./appearance/editorPreferences.ts";
 export type { EditorPreferences, EditorPreferenceService, EditorCapability } from "./appearance/editorPreferences.ts";
@@ -32,6 +33,7 @@ export { useWorkbenchShortcuts, useEditorPreferences, useEditorPreferenceService
 export interface WorkbenchService extends WorkbenchExit, WorkbenchLayout {
   readonly shortcuts?: Shortcuts;
   readonly editorPreferences?: EditorPreferenceService;
+  readonly editorTools?: HostService["files"]["editorTools"];
   readonly Window: ComponentType;
   readonly appearance: WorkbenchAppearance;
   readonly windowClose: WorkbenchWindowClose;

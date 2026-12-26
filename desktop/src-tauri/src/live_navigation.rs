@@ -2,6 +2,7 @@ mod lifecycle;
 mod linked;
 mod memory;
 mod private;
+mod environment;
 mod settings;
 pub(crate) use lifecycle::{set_local, shutdown, workspace_will_change};
 mod text;
@@ -1126,6 +1127,11 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         return Err(STALE.into());
     }
     match input["op"].as_str() {
+        Some("environment") => {
+            let app = view.app_handle().clone();
+            return tauri::async_runtime::spawn_blocking(move || environment::inspect(app, s, input))
+                .await.map_err(|_| STALE.to_owned())?;
+        }
         Some("release") => {
             let mut slot = ACTIVE.lock().map_err(|_| STALE)?;
             if slot.as_ref().is_some_and(|a| Arc::ptr_eq(a, &s)) {

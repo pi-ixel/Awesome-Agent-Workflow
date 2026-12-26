@@ -2225,9 +2225,21 @@
     },
     "targets": []
   },
+  "plugins/workbench/ui/DependencyCheck.tsx": {
+    "definitions": {
+      "编辑输入": ["DependencyCheck"]
+    },
+    "targets": []
+  },
   "plugins/workbench/ui/EditorSettings.tsx": {
     "definitions": {
       "编辑输入": ["EditorSettings", "EditorSettings/number"]
+    },
+    "targets": []
+  },
+  "plugins/workbench/ui/EnvironmentSettings.tsx": {
+    "definitions": {
+      "布局与操纵": ["BoundEnvironment", "Environment", "EnvironmentSettings"]
     },
     "targets": []
   },

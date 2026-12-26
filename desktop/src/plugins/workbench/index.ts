@@ -62,6 +62,7 @@ export function apply(
     appearance,
     storage,
     {
+      editorTools: ctx.host.files?.editorTools,
       editorPreferences: editor.service,
       shortcuts: shortcuts.service,
       exitGate,
