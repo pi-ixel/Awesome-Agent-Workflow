@@ -207,6 +207,10 @@ export function apply(ctx: Context): void {
     const binding = ctx.inject(["documents", "documentsUi"], function projectDocumentView(scoped) {
       const { documents, documentsUi } = scoped;
       scoped.effect(() => {
+        const source: ConversationDocumentView["fileReferences"] = documents;
+        const releaseEditor = source.editorContext
+          ? project.conversation.registerEditorContext?.(source.editorContext)
+          : undefined;
         let active = true;
         const isCurrent = () => active && projectView.isActive();
         const annotationNavigation = {
@@ -231,6 +235,7 @@ export function apply(ctx: Context): void {
         });
         return () => {
           active = false;
+          releaseEditor?.();
           documentView.setState({}, true);
         };
       });

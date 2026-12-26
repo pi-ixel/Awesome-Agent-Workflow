@@ -83,7 +83,7 @@ interface ProjectSessionView {
 
 /** 项目操作与现有会话资源之间的装配端口。 */
 export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
-  Pick<ProjectConversation, "promptSkills"> &
+  Pick<ProjectConversation, "promptSkills" | "registerEditorContext"> &
   Pick<
     ProjectSessions,
     | "renameSession"
@@ -425,6 +425,7 @@ export class DesktopProject {
       },
       conversation: {
         promptSkills: this.operations.promptSkills,
+        registerEditorContext: this.operations.registerEditorContext,
         foreground: foregroundOwner.snapshot,
         expansion: this.expansion,
         statusView: this.statusViewOwner.view,
