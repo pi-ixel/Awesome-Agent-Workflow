@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { type Extension, type Range } from "@codemirror/state";
 import {
@@ -136,21 +136,13 @@ export function SourceEditor({
   restoring?: boolean;
 }) {
   const [slots, setSlots] = useState<readonly HTMLElement[]>([]);
-  const sourceView = useRef<EditorView | null>(null);
-  const connectView = useCallback((view: EditorView | null) => {
-    sourceView.current = view;
-    onReady(view);
-  }, [onReady]);
   const markerSize = typeof markerWidth === "number" ? markerWidth + "px" : markerWidth;
-  useLayoutEffect(() => {
-    const view = sourceView.current;
-    if (!view) return;
-    // CM 建好边栏后，React 才将追溯和导航控件挂进各行。先固定整列宽度，
-    // 再让 CM 在下一帧按剩余正文宽度复测软换行；测量本身不更新 React 状态。
-    const column = view.scrollDOM.querySelector<HTMLElement>(".aaw-source-markers");
-    if (column) column.style.width = markerSize;
-    view.requestMeasure();
-  }, [markerSize, slots, path, connectView]);
+  // 仅请求测量不足以令 CM 复测可见行：展开标记列时滚动容器尺寸可能不变。
+  // 通过主题同步预留整列，切换主题时 CM 会重新测量正文，再更新所有边栏行高。
+  const markerLayout = useMemo(
+    () => EditorView.theme({ ".aaw-source-markers": { width: markerSize } }),
+    [markerSize],
+  );
   const lane = useMemo(() => {
     const elements = new Set<HTMLElement>();
     let queued = false;
@@ -231,6 +223,7 @@ export function SourceEditor({
           }
         },
       ),
+      markerLayout,
       ...(markerWidth ? [lane] : []),
       highlighting,
       extensions ?? [],
@@ -248,7 +241,7 @@ export function SourceEditor({
           })
         : [],
     ],
-    [markerWidth, markerSize, lane, highlighting, extensions, peekLine, anchor],
+    [markerWidth, markerSize, markerLayout, lane, highlighting, extensions, peekLine, anchor],
   );
   return (
     <>
@@ -258,7 +251,7 @@ export function SourceEditor({
         wrap={wrap}
         active={!restoring}
         onReady={onTools}
-        onView={connectView}
+        onView={onReady}
         sourceExtensions={extra}
       />
       {markerWidth !== 0 &&
