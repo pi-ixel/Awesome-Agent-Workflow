@@ -290,7 +290,7 @@ function definitions(path = b, name = "runImpl"): CandidatePage {
   };
 }
 it("定义完整且原生返回直达目标时只查一次", async () => {
-  const resolveOrList = vi.fn(async () => target(b));
+  const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
   const t = setup({ resolveOrList });
   await t.jump(a);
   await t.row(b);
@@ -298,9 +298,9 @@ it("定义完整且原生返回直达目标时只查一次", async () => {
   expect(t.resolve).not.toHaveBeenCalled();
 });
 it("跨文件定义即使只有一条精确候选，部分结果也须选择并在读取前后复权", async () => {
-  const resolveOrList = vi.fn(async () => definitions());
+  const resolveOrList = vi.fn(() => Promise.resolve(definitions()));
   const t = setup({ resolveOrList });
-  const confirm = vi.fn(async () => true);
+  const confirm = vi.fn(() => Promise.resolve(true));
   t.grant.confirm = confirm;
   await t.jump(a);
   await screen.findByRole("dialog", { name: "选择定义" });
@@ -316,8 +316,8 @@ it("跨文件定义即使只有一条精确候选，部分结果也须选择并�
   expect(trailFor(t.grant).can(b, -1)).toBe(true);
 });
 it("快速定义选中候选只行内预览，显式打开时再次复权", async () => {
-  const t = setup({ resolveOrList: async () => definitions() });
-  const confirm = vi.fn(async () => true);
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
+  const confirm = vi.fn(() => Promise.resolve(true));
   t.grant.confirm = confirm;
   await t.jump(a, "i", true);
   await screen.findByRole("dialog", { name: "预览定义" });
@@ -332,7 +332,7 @@ it("快速定义选中候选只行内预览，显式打开时再次复权", asyn
   expect(confirm.mock.calls).toEqual([[b, 7], [a, 7]]);
 });
 it("关闭快速定义列表后不再拦截下一次 Escape", async () => {
-  const t = setup({ resolveOrList: async () => definitions() });
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
   await t.jump(a, "i", true);
   const list = await screen.findByRole("dialog", { name: "预览定义" });
   fireEvent.keyDown(list, { key: "Escape" });
@@ -343,11 +343,11 @@ it("关闭快速定义列表后不再拦截下一次 Escape", async () => {
   expect(t.panel().tabs).toHaveLength(1);
 });
 it("快速定义显式打开时原候选已失效则收起预览", async () => {
-  const t = setup({ resolveOrList: async () => definitions() });
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
   await t.jump(a, "i", true);
   fireEvent.click(await screen.findByText("runImpl"));
   await screen.findByLabelText("行内定义");
-  t.grant.confirm = async () => false;
+  t.grant.confirm = () => Promise.resolve(false);
   fireEvent.click(screen.getByText(/打开文件 ↗/));
   await waitFor(() => expect(screen.queryByLabelText("行内定义")).toBeNull());
   expect(t.panel().tabs).toHaveLength(1);
@@ -361,7 +361,7 @@ it("完整定义列表的首尾单条都不可直跳，分页沿用定义位置�
     ...definitions(c, "secondImpl"), complete: true, status: "ok", reason: null,
     offset: 1, previousOffset: 0,
   };
-  const resolveOrList = vi.fn(async () => first);
+  const resolveOrList = vi.fn(() => Promise.resolve(first));
   const t = setup({ resolveOrList });
   const turn = vi.fn().mockResolvedValueOnce(last).mockResolvedValueOnce(first);
   t.grant.candidates = turn;
@@ -381,14 +381,14 @@ it("完整定义列表的首尾单条都不可直跳，分页沿用定义位置�
 });
 it("空的部分定义显示实际原因，不丢失组合信息或重发直达请求", async () => {
   const reason = "工作区文件未能全部读取；未保存覆盖尚不完整";
-  const t = setup({ resolveOrList: async () => ({ ...definitions(), reason, items: [] }) });
+  const t = setup({ resolveOrList: () => Promise.resolve({ ...definitions(), reason, items: [] }) });
   await t.jump(a);
   await screen.findByText(reason);
   expect(screen.queryByText("未找到匹配项")).toBeNull();
   expect(t.resolve).not.toHaveBeenCalled();
 });
 it("定义候选复查失败不导航，不留历史", async () => {
-  const t = setup({ resolveOrList: async () => definitions() });
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
   t.grant.confirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(true)
     .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await t.jump(a);
@@ -398,7 +398,7 @@ it("定义候选复查失败不导航，不留历史", async () => {
   expect(trailFor(t.grant).current).toBeUndefined();
 });
 it("越权定义的路径、名称和原因均不可显示", async () => {
-  const resolveOrList = vi.fn(async () => ({
+  const resolveOrList = vi.fn(() => Promise.resolve({
     ...definitions("D:/demo/../private/file.rs", "secretSymbol"), reason: "secretReason",
   }));
   const t = setup({ resolveOrList });
@@ -409,10 +409,10 @@ it("越权定义的路径、名称和原因均不可显示", async () => {
   expect(t.resolve).not.toHaveBeenCalled();
 });
 it("翻页的定义不属于授权根时不交付任何候选，诊断不回显外部路径", async () => {
-  const t = setup({ resolveOrList: async () => ({
+  const t = setup({ resolveOrList: () => Promise.resolve({
     ...definitions(), reason: "unreadable C:/private/key.rs", nextOffset: 1,
   }) });
-  t.grant.candidates = async () => ({
+  t.grant.candidates = () => Promise.resolve({
     ...definitions("C:/private/key.rs", "secretSymbol"), offset: 1, previousOffset: 0,
   });
   await t.jump(a);
@@ -1147,10 +1147,10 @@ it("HTTP 第五页仍显示当前文件箭头，多目标可往返分页且末�
       path:b,kind:"HTTP", name:"GET /list · 静态", line:i+offset+1, epoch:7,range,exact:true,
     })),
   });
-  const routePage: Grant["routePage"] = vi.fn(async (q:string, _prior:unknown, offset:number) =>
-    q === "/" ? marker(offset) : hits(offset));
-  const t=setup({routeSearch:async()=>marker(0),routePage},()=> '@GetMapping("/list")');
-  t.grant.candidates=vi.fn(async()=>hits(0));
+  const routePage: Grant["routePage"] = vi.fn((q:string, _prior:unknown, offset:number) =>
+    Promise.resolve(q === "/" ? marker(offset) : hits(offset)));
+  const t=setup({routeSearch:() => Promise.resolve(marker(0)),routePage},()=> '@GetMapping("/list")');
+  t.grant.candidates=vi.fn(() => Promise.resolve(hits(0)));
   fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
   expect(routePage).toHaveBeenCalledTimes(4);
   fireEvent.click(await screen.findByText("下一页"));

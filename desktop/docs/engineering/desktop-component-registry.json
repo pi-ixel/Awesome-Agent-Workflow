@@ -352,7 +352,7 @@
   "plugins/documents/codeNavigation/NavigationPopup.tsx": {
     "definitions": {
       "提示与确认": [
-        "LocationButton", "NavigationPopup"
+        "CandidateControls", "LocationButton", "NavigationPopup"
       ]
     },
     "targets": []
