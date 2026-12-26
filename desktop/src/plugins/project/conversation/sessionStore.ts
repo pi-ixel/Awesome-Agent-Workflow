@@ -440,6 +440,7 @@ export interface SessionStoreState extends ConversationViewState {
     preserveQueue?: boolean,
     replay?: { sessionId: string; preview: NonNullable<SessionStoreState["historyPreview"]> },
     tasks?: TaskSnapshot,
+    history?: { scope: string; records: readonly EditorRecord[] },
   ) => void;
   /**
    * 灌回某工作区的本地消息快照（无快照为 no-op，不清空现有条目）。
@@ -2336,7 +2337,10 @@ export const createSessionStore = (
         });
       },
 
-      restoreItems: (items, preserveQueue = false, replay, tasks) => {
+      restoreItems: (items, preserveQueue = false, replay, tasks, history) => {
+        // Offline previews contain only recent turns. Preserve older sent
+        // selections exclusively in the snapshot they were read from.
+        if (history && history.scope === logTargetPath) editorRecords = history.records;
         replayTasksForLabels = replay?.preview.taskSnapshot ? createTaskHistory() : undefined;
         toolOrder = items.reduce((max, item) =>
           item.kind === "tool" ? Math.max(max, item.updateOrder ?? 0) : max, 0);

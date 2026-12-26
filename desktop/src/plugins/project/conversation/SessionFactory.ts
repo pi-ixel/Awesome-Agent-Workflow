@@ -177,8 +177,10 @@ export class SessionFactory {
     const { matchesImageReplaySuffix } = runtime.adapter;
     let taskSnapshot: TaskSnapshot | undefined;
     let totals: PerformanceTotals | undefined;
+    let retained: readonly EditorRecord[] = [];
     const [saved, evidence, images] = await Promise.all([
-      readPersistedSessionLog(imageScope, this.logger, (value, tasks) => {
+      readPersistedSessionLog(imageScope, this.logger, (value, tasks, references) => {
+        retained = references ?? [];
         totals = value;
         if (session.runtimeId !== "sdk" && tasks?.sessionId === sessionId) taskSnapshot = tasks;
       }),
@@ -195,7 +197,7 @@ export class SessionFactory {
       images
         ? restoreMessageImages(items, images, { matchesImageReplaySuffix })
         : items,
-      true, undefined, taskSnapshot,
+      true, undefined, taskSnapshot, { scope: imageScope, records: retained },
     );
     runtime.store.setState({ performanceTotals: totals });
   }
@@ -277,7 +279,8 @@ export class SessionFactory {
       if (!preview.items.length)
         preview = { items: saved, performanceTotals, taskSnapshot };
       else preview.taskSnapshot = taskSnapshot;
-      store.restoreItems([], true, { sessionId, preview });
+      store.restoreItems([], true, { sessionId, preview }, undefined,
+        fork ? undefined : { scope: imageScope, records: retainedContexts });
       replayStarted = true;
       for (const event of archive) {
         replay.receive(event);
