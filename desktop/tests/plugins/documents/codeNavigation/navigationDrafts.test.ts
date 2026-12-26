@@ -55,6 +55,31 @@ function fixture() {
   };
 }
 describe("项目草稿同步", () => {
+  it("无关或已删除的普通文档不参与语言请求，也不使在途响应失效", async () => {
+    const t = fixture();
+    const java = draft("D:/app/Api.java", 1);
+    const notes = draft("D:/app/notes#1.md", 1);
+    t.edit(java, notes, draft("D:/app/100%.txt", 1));
+    const request = t.query();
+    t.edit(java, draft(notes.path, 2));
+    await expect(request).resolves.toBe("answer");
+    expect(t.calls[0]).toMatchObject({ changes: [java], alive: [java.docId] });
+    t.edit(java);
+    await t.query();
+    expect(t.calls.map(c => c.op)).toEqual(["drafts", "outline", "outline"]);
+  });
+  it("保留授权根内的声明、构建描述与前端配置，限制仅根配置的位置", async () => {
+    const t = fixture();
+    const sources = [
+      "module/pom.xml", "pkg/Cargo.toml", "pkg/src/lib.rs", "a/App.vue",
+      "a/t.ts", "a/t.tsx", "a/t.js", "a/t.jsx", "pkg/package.json",
+      "pkg/.prettierrc", "pkg/.prettierrc.json", "tsconfig.json", "pnpm-workspace.yaml",
+    ].map(name => draft("D:/app/" + name, 1));
+    sources.push(draft("D:\\linked\\tsconfig.json", 1));
+    t.edit(...sources, draft("D:/app/pkg/tsconfig.json", 1), draft("D:/app/package-lock.json", 1));
+    await t.query();
+    expect(t.calls[0]).toMatchObject({ changes: sources, alive: sources.map(d => d.docId) });
+  });
   it("只发送本项目和已授权关联目录内的增量，保存后清除覆盖", async () => {
     const t = fixture();
     const a = draft("D:/app/Api.java", 1),

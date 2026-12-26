@@ -1,4 +1,4 @@
-import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
+import { insidePath, normalizePath, pathKey } from "../../../shared/panelPaths.ts";
 import type { NativeInvoke } from "../adapters/invoke.ts";
 
 export type NavigationDraft = {
@@ -9,6 +9,16 @@ export type NavigationDraft = {
 };
 
 export type DraftSource = (project: string) => readonly NavigationDraft[];
+
+// 与原生 input_language 的输入集合一致。文档、日志等无关草稿既不应
+// 发送给语言服务，也不能因保存路径失效而阻断整个项目的导航。
+function languageInput(root: string, path: string) {
+  if (!insidePath(root, path)) return false;
+  const name = normalizePath(path).slice(normalizePath(root).replace(/\/$/, "").length + 1);
+  return /\.(?:java|[jt]sx?|vue|rs)$/.test(name) ||
+    /(?:^|\/)(?:pom\.xml|Cargo\.toml|package\.json|\.prettierrc(?:\.json)?)$/.test(name) ||
+    name === "tsconfig.json" || name === "pnpm-workspace.yaml";
+}
 
 // 只记住已确认的标识。源码仍由编辑器持有，直到查询实际需要最新草稿。
 export function withDrafts(
@@ -21,7 +31,7 @@ export function withDrafts(
   const roots = [pair.root, ...(pair.related ?? [])];
   const entries = () =>
     (source()?.(project) ?? []).filter((d) =>
-      roots.some((root) => insidePath(root, d.path)),
+      roots.some((root) => languageInput(root, d.path)),
     );
   const id = (doc: NavigationDraft) => doc.docId + "/" + doc.bufferVersion;
   let sent = new Map<string, string>();
