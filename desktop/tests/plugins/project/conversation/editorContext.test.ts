@@ -281,7 +281,7 @@ it("等待授权、撤权或创建会话失败时，用户消息与本地历史�
   expect(state().items.find((item) => item.kind === "user")?.editorContext).toBeUndefined();
   resolve(false);
   await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
-  state().bindSession({ prompt, cancel() {}, ensureSession: async () => { throw new Error("失败"); } });
+  state().bindSession({ prompt, cancel() {}, ensureSession: () => Promise.reject(new Error("失败")) });
   expect(state().sendPrompt("其他问题", [], { editorContext })).toBe(true);
   await vi.waitFor(() => expect(state().isAgentRunning).toBe(false));
   expect(prompt).not.toHaveBeenCalled();

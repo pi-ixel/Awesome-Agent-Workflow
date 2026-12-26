@@ -290,6 +290,8 @@ mod tests {
         assert_eq!(rules[0].directory, "");
         assert_eq!(rules[1].directory, "src/app");
         assert_eq!(rules[1].file, None);
+        assert_eq!(rules[1].content, "[*]\nindent_size=2");
+        assert!(read(data, project, outside.to_str().unwrap(), Kind::Config).is_err());
         let inner = folder.join(".editorconfig");
         fs::write(&inner, [255u8]).unwrap();
         assert!(read(data, project, path, Kind::Config).is_err());
