@@ -12,7 +12,6 @@ pub struct Domain {
     java: Option<JavaFacts>,
     web: Option<WebAnalysis>,
     rust: Option<SharedRust>,
-    rust_working_bytes: usize,
 }
 impl Domain {
     // Caller supplies an opaque grant identity, not a path or a renderer-controlled key.
@@ -65,7 +64,6 @@ impl Domain {
             java: None,
             web: None,
             rust: None,
-            rust_working_bytes: 2_000_000,
         })
     }
     pub fn revoke(&self) -> Result<()> {
@@ -118,23 +116,6 @@ impl Domain {
         }
         Ok(())
     }
-    // SharedRust checks this estimate for both cached extraction and a
-    // non-resident temporary parse. Install once for the authorized revision.
-    // Core acquires the lease during extraction, not during installation.
-    pub(crate) fn plan_rust_input(&mut self, bytes: u64) -> Result<()> {
-        let need = usize::try_from(bytes)
-            .ok()
-            .and_then(|n| n.checked_mul(128))
-            .and_then(|n| n.checked_add(4096))
-            .ok_or(Error::BudgetExceeded)?;
-        if need > self.rust_working_bytes {
-            if self.rust.is_some() {
-                return Err(Error::Stale);
-            }
-            self.rust_working_bytes = need;
-        }
-        Ok(())
-    }
     pub(crate) fn install(&mut self, lang: Language, manifest: Option<&str>) -> Result<()> {
         match lang {
             Language::Java => {
@@ -168,10 +149,8 @@ impl Domain {
                         .unwrap_or("_unknown_")
                         .replace('-', "_");
                     self.rust = Some(SharedRust::install(
-                        &self.rt,
-                        &self.base,
-                        &library,
-                        self.rust_working_bytes,
+                        &self.rt, &self.base, &library,
+                        2_000_000, // Per-file scratch floor. SharedRust sizes each extraction.
                     )?)
                 }
             }
