@@ -124,7 +124,7 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
     fireEvent.click(screen.getByText("确认重建索引"));
     await screen.findByText(/可复用 6981 份。索引覆盖不完整/);
     fireEvent.click(screen.getByText("展开诊断"));
-    expect(screen.getByText("0.1.3 · 27de6fd9")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 8e1b28e5")).toBeTruthy();
   } finally {
     act(() => {
       preference.set(false);
