@@ -1,0 +1,267 @@
+import { Context } from "cordis";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { installDesktopFoundation } from "../../../src/bootstrap/foundation.ts";
+import { desktopSettingsKey } from "../../../src/plugins/configuration/config.ts";
+import { createConfigurationScope } from "../../../src/plugins/configuration/storage/records.ts";
+import * as workbenchPlugin from "../../../src/plugins/workbench/index.ts";
+import { defaults } from "../../../src/plugins/workbench/shortcuts/catalog.ts";
+import {
+  createShortcuts,
+  readOverrides,
+} from "../../../src/plugins/workbench/shortcuts/registry.ts";
+import {
+  matchesShortcut,
+  validKey,
+} from "../../../src/plugins/workbench/shortcuts/keyboard.ts";
+import { WorkbenchContext } from "../../../src/plugins/workbench/ui/bindings/react.ts";
+import { ShortcutSettings } from "../../../src/plugins/workbench/ui/ShortcutSettings.tsx";
+import { EditorSettings } from "../../../src/plugins/workbench/ui/EditorSettings.tsx";
+import { SidebarToggle } from "../../../src/plugins/workbench/ui/SidebarToggle.tsx";
+
+describe("工作台快捷键", () => {
+  it("仅对有效按键迁移，保留清除、已卸载插件和其他配置", () => {
+    expect(
+      defaults
+        .flatMap((action) => action.defaults)
+        .filter((key) => !validKey(key)),
+    ).toEqual([]);
+    expect(
+      readOverrides({
+        "editor.save": "Ctrl+S",
+        "editor.redo": [],
+        "extension.open": ["F8", "F8"],
+        "tree.rename": ["Alt+F4"],
+        "chat.submit": ["Meta+R"],
+      }),
+    ).toEqual({
+      "editor.save": ["Ctrl+S"],
+      "editor.redo": [],
+      "extension.open": ["F8"],
+    });
+    let value = JSON.stringify({
+      other: 1,
+      shortcutOverrides: { "extension.open": "F8" },
+    });
+    const make = () =>
+      createShortcuts(
+        createConfigurationScope(
+          {
+            getItem: () => value,
+            setItem: (_, next) => {
+              value = next;
+            },
+          },
+          "test",
+          new Set(["shortcutOverrides"]),
+        ),
+        () => {},
+      );
+    const first = make();
+    first.service.enable("editor.save", "editor.undo");
+    first.service.update("editor.save", ["Ctrl+S", "Ctrl+Alt+S"]);
+    first.service.update("editor.undo", []);
+    first.dispose();
+    const second = make();
+    expect(second.service.getSnapshot().actions).toEqual([]);
+    expect(second.service.keys("editor.save")).toEqual([]);
+    second.service.enable("global.settings");
+    second.service.update("global.settings", ["F9"]);
+    expect(second.service.conflicts("global.settings", ["Ctrl+Alt+S"])).toEqual(
+      [],
+    );
+    const release = second.service.enable("editor.save", "editor.undo");
+    const other = second.service.enable("editor.save");
+    const unregister = second.service.register({
+      id: "extension.open",
+      title: "扩展",
+      scope: "global",
+      defaults: [],
+    });
+    expect(second.service.label("editor.save")).toBe("Ctrl+S / Ctrl+Alt+S");
+    expect(second.service.keys("editor.undo")).toEqual([]);
+    expect(second.service.keys("extension.open")).toEqual(["F8"]);
+    const detach = second.attach(window);
+    const handler = vi.fn(() => true);
+    second.service.bind("extension.open", handler);
+    fireEvent.keyDown(window, { key: "F8" });
+    unregister();
+    fireEvent.keyDown(window, { key: "F8" });
+    expect(handler).toHaveBeenCalledTimes(1);
+    detach();
+    release();
+    release();
+    expect(second.service.keys("editor.save")).toContain("Ctrl+Alt+S");
+    other();
+    expect(second.service.keys("editor.save")).toEqual([]);
+    expect(JSON.parse(value)).toMatchObject({
+      other: 1,
+      shortcutOverrides: {
+        "extension.open": ["F8"],
+        "editor.undo": [],
+        "editor.save": ["Ctrl+S", "Ctrl+Alt+S"],
+      },
+    });
+    second.dispose();
+  });
+  it("同键不同域、替换冲突、恢复，屏蔽输入法和终端", () => {
+    let value: string | null = null;
+    const registry = createShortcuts(
+      createConfigurationScope(
+        {
+          getItem: () => value,
+          setItem: (_, next) => {
+            value = next;
+          },
+        },
+        "test",
+      ),
+      () => {},
+    );
+    const s = registry.service;
+    s.enable(
+      "editor.nextProblem",
+      "tree.rename",
+      "global.shortcuts",
+      "editor.find",
+    );
+    const enter = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true });
+    expect(matchesShortcut(undefined, "editor.addToChat", enter)).toBe(true);
+    expect(matchesShortcut(s, "editor.addToChat", enter)).toBe(false);
+    const release = s.enable("editor.addToChat");
+    expect(matchesShortcut(s, "editor.addToChat", enter)).toBe(true);
+    expect(
+      matchesShortcut(
+        s,
+        "editor.addToChat",
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          ctrlKey: true,
+          isComposing: true,
+        }),
+      ),
+    ).toBe(false);
+    s.update("editor.addToChat", ["F9"]);
+    expect(matchesShortcut(s, "editor.addToChat", enter)).toBe(false);
+    release();
+    const detach = registry.attach(window);
+    const editor = vi.fn(() => true),
+      tree = vi.fn(() => true),
+      global = vi.fn(() => true);
+    s.bind("editor.nextProblem", editor);
+    s.bind("tree.rename", tree);
+    s.bind("global.shortcuts", global);
+    const target = document.createElement("div");
+    document.body.append(target);
+    try {
+      target.dataset.shortcutScope = "editor";
+      expect(fireEvent.keyDown(target, { key: "F2" })).toBe(false);
+      fireEvent.compositionStart(target);
+      fireEvent.keyDown(target, { key: "F2" });
+      fireEvent.compositionEnd(target);
+      fireEvent.keyDown(target, { key: "F2", keyCode: 229 });
+      fireEvent.keyDown(target, { key: "F2", isComposing: true });
+      target.dataset.shortcutScope = "tree";
+      fireEvent.keyDown(target, { key: "F2" });
+      expect(editor).toHaveBeenCalledTimes(1);
+      expect(tree).toHaveBeenCalledTimes(1);
+      expect(s.conflicts("editor.nextProblem", ["F2"])).toEqual([]);
+      expect(() => s.update("global.shortcuts", ["F2"])).toThrow("冲突");
+      s.update("global.shortcuts", ["F2"], true);
+      expect(s.keys("tree.rename")).toEqual([]);
+      expect(s.keys("editor.nextProblem")).toEqual([]);
+      fireEvent.keyDown(target, { key: "F2" });
+      target.dataset.shortcutScope = "terminal";
+      fireEvent.keyDown(target, { key: "F2" });
+      expect(global).toHaveBeenCalledTimes(1);
+      expect(() => s.update("editor.find", ["Alt+F4"])).toThrow("保留");
+      s.reset();
+      expect(s.keys("tree.rename")).toEqual(["F2"]);
+    } finally {
+      target.remove();
+      detach();
+      registry.dispose();
+    }
+  });
+  it("真实插件打开设置、按键查找、重绑后触发侧栏并同步提示，卸载后释放", async () => {
+    const context = new Context();
+    try {
+      await installDesktopFoundation(context);
+      await context.plugin(workbenchPlugin, {
+        appearanceRoot: document.documentElement,
+      });
+      await workbenchPlugin.installWorkbench(context);
+      const wb = context.workbench;
+      const ui = render(
+        <WorkbenchContext.Provider value={wb}>
+          <SidebarToggle collapsed={false} />
+          <EditorSettings />
+          <ShortcutSettings active />
+        </WorkbenchContext.Provider>,
+      );
+      try {
+        expect(wb.getSnapshot().settings.map((tab) => tab.id)).not.toContain(
+          "editor",
+        );
+        expect(
+          wb.getSnapshot().settingsReset.map((tab) => tab.id),
+        ).not.toContain("editor");
+        expect(screen.queryByLabelText("本地自动保存")).not.toBeInTheDocument();
+        let release: (() => void) | undefined;
+        act(() => {
+          release = wb.editorPreferences?.enable("autoSave");
+        });
+        expect(wb.getSnapshot().settings.map((tab) => tab.id)).toContain(
+          "editor",
+        );
+        expect(screen.queryByLabelText("代码字体")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByLabelText("本地自动保存"));
+        expect(wb.editorPreferences?.read().autoSave).toBe(false);
+        const delay = screen.getByLabelText("自动保存延迟（毫秒）");
+        fireEvent.change(delay, { target: { value: "1700" } });
+        fireEvent.blur(delay);
+        expect(wb.editorPreferences?.read().autoSaveDelayMs).toBe(1700);
+        act(() => {
+          release?.();
+        });
+        expect(wb.getSnapshot().settings.map((tab) => tab.id)).not.toContain(
+          "editor",
+        );
+        expect(screen.queryByLabelText("本地自动保存")).not.toBeInTheDocument();
+        fireEvent.keyDown(window, { key: ",", ctrlKey: true, altKey: true });
+        expect(wb.navigation.getState().settingsInitialTab).toBe("shortcuts");
+        expect(screen.queryByText("重命名")).not.toBeInTheDocument();
+        expect(screen.queryByText("主动补全")).not.toBeInTheDocument();
+        expect(screen.queryByText("AI 行内修改")).not.toBeInTheDocument();
+        act(() => {
+          wb.shortcuts?.enable("tree.rename", "editor.nextProblem");
+        });
+        fireEvent.click(screen.getByText("按键搜索"));
+        fireEvent.keyDown(screen.getByRole("searchbox"), { key: "F2" });
+        expect(screen.getByText("重命名")).toBeInTheDocument();
+        expect(screen.getByText("下一个问题")).toBeInTheDocument();
+        const toggle = screen.getByRole("button", { name: "展开/收起侧边栏" });
+        fireEvent.contextMenu(toggle);
+        fireEvent.click(screen.getByLabelText("编辑快捷键 展开/收起侧边栏"));
+        fireEvent.keyDown(screen.getByLabelText("录入快捷键 展开/收起侧边栏"), {
+          key: "F8",
+        });
+        fireEvent.click(screen.getByRole("button", { name: "保存" }));
+        expect(toggle).toHaveAttribute("data-hint", "展开/收起侧边栏 · F8");
+        act(() => wb.navigation.getState().closeOverlay());
+        const before = wb.navigation.getState().sidebarCollapsed;
+        fireEvent.keyDown(window, { key: "F8" });
+        expect(wb.navigation.getState().sidebarCollapsed).toBe(!before);
+        act(() => wb.shortcuts?.update("global.settings", ["F9"]));
+        fireEvent.keyDown(window, { key: "F9" });
+        expect(wb.navigation.getState().settingsInitialTab).toBe("general");
+      } finally {
+        ui.unmount();
+      }
+    } finally {
+      await context.fiber.dispose();
+      window.localStorage.removeItem(desktopSettingsKey);
+    }
+    expect(fireEvent.keyDown(window, { key: "F8" })).toBe(true);
+  });
+});

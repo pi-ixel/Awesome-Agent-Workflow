@@ -756,11 +756,15 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "remote-hosts",
       "scheduled-tasks",
       "session",
+      "shortcuts",
       "storage",
       "tools",
       "updates",
     ]);
-    expect(view.helpItems.map(({ id }) => id)).toEqual(["diagnostics"]);
+    expect(view.helpItems.map(({ id }) => id).sort()).toEqual([
+      "diagnostics",
+      "shortcuts",
+    ]);
     expect(view.overlays.map(({ id, scope }) => [id, scope])).toEqual([
       ["resource-anomaly-modal", "window"],
       ["storage-monitor", "sidebar"],
@@ -777,6 +781,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
     expect(view.settingsReset.map(({ id }) => id).sort()).toEqual([
       "agents",
       "project",
+      "shortcuts",
       "skills",
     ]);
     expect(view.headers.map(({ id }) => id).sort()).toEqual([

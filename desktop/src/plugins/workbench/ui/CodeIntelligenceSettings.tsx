@@ -1,3 +1,4 @@
+import { useWorkbenchShortcuts } from "./bindings/react.ts";
 import { downloadText } from "../../../shared/ui/markdown/downloadText.ts";
 import {
   useEffect,
@@ -60,6 +61,7 @@ function Btn({
   );
 }
 export function CodeIntelligenceSettings() {
+  const shortcuts = useWorkbenchShortcuts();
   useEffect(pref.inspect, []);
   const code = useSyncExternalStore(pref.subscribe, pref.read);
   const scope = useSyncExternalStore(pref.subscribeScope, pref.scope);
@@ -95,9 +97,13 @@ export function CodeIntelligenceSettings() {
     ask("");
     report("");
   };
-  const [owner,setOwner] = useState({code,scope,binding:p.binding});
-  if(code!==owner.code || scope!==owner.scope || p.binding!==owner.binding){
-    setOwner({code,scope,binding:p.binding});
+  const [owner, setOwner] = useState({ code, scope, binding: p.binding });
+  if (
+    code !== owner.code ||
+    scope !== owner.scope ||
+    p.binding !== owner.binding
+  ) {
+    setOwner({ code, scope, binding: p.binding });
     ask("");
     expand("");
   }
@@ -284,11 +290,7 @@ export function CodeIntelligenceSettings() {
           "复用临时标签页",
           "连续跳转复用一个斜体标签，双击或编辑后固定。",
         )}
-        {option(
-          "inline",
-          "内联预览定义",
-          "按 Ctrl + Shift + I 在调用行下方查看定义。",
-        )}
+        {option("inline", "内联预览定义", "在调用行下方查看定义。")}
         {option(
           "gutter",
           "行号导航图标",
@@ -309,34 +311,13 @@ export function CodeIntelligenceSettings() {
             onChange={() => void options.run("flags", p.mask ^ 8)}
           />
         </Row>
-        <Row
-          label="导航快捷键"
-          desc="Ctrl + B 跳转定义，Ctrl + Alt + B 查找实现，Alt + F7 查找引用。"
-          footer={
-            expanded === "keys" ? (
-              <div className="w-full">
-                {[
-                  ["项目全文搜索", "Ctrl + Shift + F"],
-                  ["文件结构", "Ctrl + F12"],
-                  ["后退 / 前进", "Ctrl + Alt + ← / →"],
-                  ["加入当前会话", "Ctrl + Enter"],
-                ].map(([a, b]) => (
-                  <div
-                    key={a}
-                    className="flex justify-between py-1 text-ink-subtle"
-                  >
-                    <span>{a}</span>
-                    <kbd>{b}</kbd>
-                  </div>
-                ))}
-              </div>
-            ) : null
-          }
-        >
-          <Btn onClick={() => toggle("keys")}>
-            {expanded === "keys" ? "收起" : "全部快捷键"}
-          </Btn>
-        </Row>
+        {shortcuts
+          ?.getSnapshot()
+          .actions.some((action) => action.group === "代码导航") && (
+          <Row label="导航快捷键" desc="设置已启用的代码导航和搜索操作的按键。">
+            <Btn onClick={() => shortcuts.open("代码导航")}>全部快捷键</Btn>
+          </Row>
+        )}
       </Card>
       <Card label="语言支持">
         {languages.map(([bit, label, desc]) => (

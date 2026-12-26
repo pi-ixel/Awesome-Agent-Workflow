@@ -1,3 +1,4 @@
+import { useWorkbenchShortcuts } from "./bindings/react.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
 import { readWorkbenchUi, useWorkbenchLayout } from "./bindings/layoutView.ts";
@@ -21,6 +22,8 @@ import {
 
 export function SidebarToggle({ collapsed }: { readonly collapsed: boolean }) {
   const workbenchLayout = useWorkbenchLayout();
+  const shortcuts = useWorkbenchShortcuts();
+  const key = shortcuts?.label("global.toggleSidebar");
   const Icon = collapsed ? PanelLeftOpenIcon : PanelLeftCloseIcon;
   return (
     <IconButton
@@ -30,7 +33,13 @@ export function SidebarToggle({ collapsed }: { readonly collapsed: boolean }) {
       aria-controls="workbench-sidebar"
       aria-expanded={!collapsed}
       data-sidebar-toggle={collapsed ? "collapsed" : "expanded"}
-      data-hint="展开/收起侧边栏"
+      data-hint={key ? "展开/收起侧边栏 · " + key : "展开/收起侧边栏"}
+      onContextMenu={(event) => {
+        if (!shortcuts) return;
+        event.preventDefault();
+        event.stopPropagation();
+        shortcuts.open("global.toggleSidebar");
+      }}
       onClick={(event) => {
         const trigger = event.currentTarget;
         readWorkbenchUi(workbenchLayout).toggleSidebarCollapsed();
