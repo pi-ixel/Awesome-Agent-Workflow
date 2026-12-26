@@ -112,9 +112,37 @@ fn open(path: &Path, parent: Option<&File>, directory: bool) -> io::Result<File>
     Ok(file)
 }
 
+fn read_rule(reader: &mut impl Read, check: impl Fn() -> Result<()>) -> Result<String> {
+    // Don't reserve based on an untrusted length. Read through to EOF, and
+    // recheck permission between chunks without pinning the configuration.
+    let mut content = Vec::new();
+    let mut chunk = [0; 64 * 1024];
+    loop {
+        check()?;
+        let n = reader.read(&mut chunk).map_err(|_| DENIED)?;
+        if n == 0 {
+            return String::from_utf8(content).map_err(|_| DENIED.into());
+        }
+        if chunk[..n].contains(&0) {
+            return Err(DENIED.into());
+        }
+        content.try_reserve(n).map_err(|_| DENIED)?;
+        content.extend_from_slice(&chunk[..n]);
+    }
+}
+
 fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>> {
-    let _lock = configuration_lock(data)?;
-    let dest = target(data, project, path)?;
+    let authorized = || {
+        let _lock = configuration_lock(data)?;
+        target(data, project, path)
+    };
+    let dest = authorized()?;
+    let verify = || {
+        if authorized()? != dest {
+            return Err(DENIED.into());
+        }
+        Ok(())
+    };
     let primary = primary_project(project);
     let raw = Path::new(primary.as_ref());
     let rel = Path::new(path).strip_prefix(raw).map_err(|_| DENIED)?;
@@ -141,6 +169,7 @@ fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>>
     let mut current = root.clone();
     let mut parts = rel.parent().ok_or(DENIED)?.components();
     loop {
+        verify()?;
         let dir = open(&current, dirs.last(), true).map_err(|_| DENIED)?;
         let relative = current
             .strip_prefix(&root)
@@ -156,11 +185,9 @@ fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>>
             }
             let mut file = open(&candidate, Some(&dir), false).map_err(|_| DENIED)?;
             let before = file.metadata().map_err(|_| DENIED)?;
-            let mut content = String::new();
-            file.read_to_string(&mut content).map_err(|_| DENIED)?;
+            let content = read_rule(&mut file, verify)?;
             let after = file.metadata().map_err(|_| DENIED)?;
-            if content.contains('\0')
-                || before.len() != content.len() as u64
+            if before.len() != content.len() as u64
                 || after.len() != before.len()
                 || before.modified().map_err(|_| DENIED)? != after.modified().map_err(|_| DENIED)?
             {
@@ -177,9 +204,7 @@ fn read(data: &Path, project: &str, path: &str, kind: Kind) -> Result<Vec<Rule>>
         };
         current.push(part);
     }
-    if target(data, project, path)? != dest {
-        return Err(DENIED.into());
-    }
+    verify()?;
     Ok(rules)
 }
 
@@ -202,6 +227,27 @@ pub(crate) async fn editor_rules(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn rules_check_revocation_between_reads_and_keep_utf8_across_chunks() {
+        let text = format!("{}中\n[*]\nindent_size=4", "#".repeat(65_535));
+        let mut reader = text.as_bytes();
+        assert_eq!(read_rule(&mut reader, || Ok(())).unwrap(), text);
+        let mut reader = text.as_bytes();
+        let revoked = std::cell::Cell::new(false);
+        assert!(
+            read_rule(&mut reader, || {
+                if revoked.replace(true) {
+                    Err(DENIED.into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
+        assert!(!reader.is_empty());
+        let mut binary = std::io::repeat(0);
+        assert!(read_rule(&mut binary, || Ok(())).is_err());
+    }
     fn grant(data: &Path, root: &str, other: &str, removed: bool) {
         let key = crate::session_layout::project_key(root);
         let doc = json!({"version":1,"favorites":[],"recent":[{"path":root}],
