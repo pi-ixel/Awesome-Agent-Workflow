@@ -873,6 +873,15 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await glass.press("Space");
       await glass.evaluate(element => element.blur());
       await expectSameInk("玻璃效果", glass);
+      for (const name of switchCoverage["plugins/workbench/ui/EditorSettings.tsx"].flat()) {
+        const control = page.getByRole("switch", { name, exact: true });
+        if (name === "当前 SSH 项目自动保存") {
+          await expect(control).not.toBeChecked();
+          await control.press("Space");
+          await control.evaluate(element => element.blur());
+        }
+        await expectSameInk(name, control);
+      }
       const nav = page.getByRole("switch", { name: "本地代码导航与全文搜索", exact: true });
       await expect(nav).toBeDisabled();
       await expect(nav).not.toBeChecked();

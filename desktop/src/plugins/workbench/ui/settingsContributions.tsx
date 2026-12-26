@@ -1,3 +1,5 @@
+import { EditorSettings } from "./EditorSettings.tsx";
+import { ShortcutSettings } from "./ShortcutSettings.tsx";
 import { CodeIntelligenceSettings } from "./CodeIntelligenceSettings.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { ToggleSwitch } from "../../../shared/ui/controls.tsx";
@@ -17,7 +19,7 @@ import {
 } from "../config.ts";
 import { translateWorkbenchSettings } from "./settingsText.ts";
 import {
-  CodeIcon, SlidersHorizontalIcon,
+  CodeIcon, SlidersHorizontalIcon, SquareTerminalIcon, PencilIcon,
 } from "../../../shared/ui/icons";
 import { useOpenExternal, useWorkbenchAppearance, useWorkbenchEntries } from "./bindings/react.ts";
 
@@ -121,7 +123,10 @@ function GeneralSettings() {
 }
 
 const spaced = "flex flex-col gap-5";
+export const editorSettings: WorkbenchContributions["settings"] =
+  { id: "editor", order: 4, label: "编辑器", Icon: PencilIcon, View: EditorSettings, layoutClass: spaced };
 export const workbenchSettings: readonly WorkbenchContributions["settings"][] = [
+  { id: "shortcuts", order: 6, label: "快捷键", Icon: SquareTerminalIcon, View: ShortcutSettings, layoutClass: spaced },
   { id: "code-intelligence", order: 5, label: "代码智能", Icon: CodeIcon, View: CodeIntelligenceSettings, layoutClass: spaced },
   { id: "general", order: 0, label: "外观", Icon: SlidersHorizontalIcon, View: GeneralSettings, layoutClass: spaced },
 ];
