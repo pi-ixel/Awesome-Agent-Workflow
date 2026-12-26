@@ -348,6 +348,25 @@ it("隐藏检查面板不取消任务，显式取消只终止该次项目请求"
   await act(()=>Promise.resolve());
   expect(screen.getByText("检查已取消")).toBeTruthy();
 });
+it.each(["关闭","翻页"])("复核期间%s不会打开原检查目标",async change=>{
+  let confirm!:(ok:boolean)=>void;
+  const {provider,editor}=setup("bad",["diagnostics"],q=>Promise.resolve(page(q,[
+    {op:"diagnostics",id:"x",location:{path,range:range(0,1)},severity:"error",message:q.cursor?"第二条":"第一条",rule:"type",related:[],fixIds:[]},
+  ],{current:()=>true,complete:false,nextCursor:q.cursor?null:"next",confirmTarget:()=>new Promise<boolean>(resolve=>{confirm=resolve;})})));
+  const open=vi.fn();
+  const panel={};
+  function Project({visible}:{visible:boolean}){
+    const controls=useProjectCheck(provider,editor,path,open,()=>{},undefined,visible?panel:undefined);
+    return visible?controls:null;
+  }
+  const ui=render(<Project visible/>);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  fireEvent.click(await screen.findByText("第一条"));
+  if(change==="关闭")ui.rerender(<Project visible={false}/>);
+  else fireEvent.click(screen.getByText("下一页检查结果"));
+  await act(()=>Promise.resolve(confirm(true)));
+  expect(open).not.toHaveBeenCalled();
+});
 it("主动检查保持独立，翻页保留部分原因，撤权后不能定位", async () => {
   const {provider,editor,query,revoke}=setup("bad",["diagnostics"],q=>Promise.resolve(page(q,[
     {op:"diagnostics",id:"x",location:{path,range:range(0,1)},severity:"error",message:q.cursor?"末页":"首页",rule:"rule",related:[],fixIds:[]},

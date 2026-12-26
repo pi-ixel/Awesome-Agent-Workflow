@@ -29,9 +29,14 @@ export function useProjectCheck(
   onOpen: ((file: string, line?: number) => void) | undefined,
   close: () => void,
   shortcuts?: Shortcuts,
+  panel?: object,
 ) {
   const running = useRef<Job | undefined>(undefined);
   const visit = useRef(0);
+  useLayoutEffect(() => {
+    // Closing or changing the panel invalidates navigation, not the inspection.
+    visit.current++;
+  }, [panel]);
   const [page, setPage] = useState<Page>();
   const [busy, setBusy] = useState<Job>();
   const [error, setError] = useState<string>();
@@ -107,6 +112,7 @@ export function useProjectCheck(
       job.owner.current() &&
       currentPage?.() !== false;
     const advance = async (cursor?: string) => {
+      visit.current++;
       if (!valid()) return;
       setBusy(job);
       try {
