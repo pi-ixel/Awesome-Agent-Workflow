@@ -6,6 +6,7 @@ import {
   sourcePreferences,
 } from "./sourceCommands.ts";
 import { indentation, inferIndent } from "../editor/indentation.ts";
+import { editorFocusChanged } from "../editor/chatContext.ts";
 import { basicSetup } from "codemirror";
 import { markdown } from "@codemirror/lang-markdown";
 import {
@@ -33,6 +34,7 @@ import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 import { useStore } from "zustand";
 import type { DocumentEditor } from "../types.ts";
 export interface MarkdownEditorApi {
+  readonly contextView?: {view: EditorView; path:string};
   readonly readOnly?: boolean;
   reveal: (line: number) => void;
   find: MarkdownFind;
@@ -305,6 +307,7 @@ export function MarkdownSourceEditor({
           EditorView.updateListener.of((update) => {
             if (!readOnly && update.docChanged)
               editor.edit(path, update.state.doc.toString());
+            if (update.docChanged || update.selectionSet) editorFocusChanged(update.view);
           }),
         ],
       }),
@@ -330,6 +333,7 @@ export function MarkdownSourceEditor({
       ?.setAttribute("data-annotation-gutter", "");
     const disconnectHints = connectEditorHints(view.dom);
     onReady({
+      contextView: {view,path},
       readOnly,
       find: view.plugin(markdownFindView)!,
       selection: () => {

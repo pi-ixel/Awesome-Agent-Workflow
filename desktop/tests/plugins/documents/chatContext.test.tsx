@@ -1,0 +1,190 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { expect, it, vi } from "vitest";
+import {
+  createTestDocuments,
+  documentFileHost,
+} from "../../helpers/documents.ts";
+import { contextBindings } from "../../../src/plugins/documents/editor/chatContext.ts";
+import { FilePreview } from "../../../src/plugins/documents/ui/FilePreview.tsx";
+import type { EditorFocus } from "../../../src/contracts/composer/editorContext.ts";
+vi.mock("../../../src/shared/ui/markdown/MermaidBlock.tsx", () => ({
+  MermaidBlock: () => null,
+}));
+const project = "D:/root";
+const path = project + "/src/A.java";
+const text = "前文\n🙂甲乙\n后文";
+const frozen: EditorFocus = {
+  docId: "doc",
+  version: 1,
+  path: "src/A.java",
+  cursor: { line: 0, column: 0 },
+};
+function setup() {
+  const rules = vi.fn().mockResolvedValue([]);
+  const documents = createTestDocuments({
+    ...documentFileHost,
+    editorExclusions: rules,
+    editorConfig: undefined,
+    preview: async () => ({
+      kind: "text",
+      content: text,
+      mime: "text/plain",
+      bytes: 23,
+    }),
+    textWindow: undefined,
+    watch: async () => () => {},
+  });
+  const source = documents.editorContext!;
+  let enabled = true,
+    selected = "file-1",
+    refresh: () => void = () => {};
+  const binding = contextBindings(source)!;
+  const off = binding.controls({
+    enabled: () => enabled,
+    active: (root, tab) => project === root && tab === selected,
+    subscribe(fn) {
+      refresh = fn;
+      return () => {};
+    },
+  });
+  return {
+    documents,
+    source,
+    rules,
+    setTab(tab: string) {
+      selected = tab;
+      refresh();
+    },
+    toggle() {
+      enabled = !enabled;
+      refresh();
+    },
+    dispose() {
+      off();
+      documents.dispose();
+    },
+  };
+}
+
+it("publishes only the foreground CM view and verifies the frozen path after the editor closes", async () => {
+  const env = setup();
+  const { source, documents, rules } = env;
+  const read = () => source.read(project, "agent");
+  const spy = vi.fn();
+  const stop = source.subscribe(spy);
+  const { unmount } = render(
+    <FilePreview
+      documents={documents}
+      contextTab="file-1"
+      path={path}
+      project={project}
+      onOpen={() => {}}
+    />,
+  );
+  try {
+    const content = await screen.findByRole("textbox", { name: "文件源码" });
+    const view = EditorView.findFromDOM(content)!;
+    await waitFor(() => expect(read()?.path).toBe("src/A.java"));
+    expect(read()?.selection).toBeUndefined();
+    expect(source.read("D:/other", "agent")).toBeUndefined();
+    act(() => view.dispatch({ selection: { anchor: 7, head: 5 } }));
+    const selected = read()!;
+    expect(selected).toMatchObject({
+      path: "src/A.java",
+      cursor: { line: 1, column: 2 },
+      selection: {
+        from: { line: 1, column: 2 },
+        to: { line: 1, column: 4 },
+        text: "甲乙",
+      },
+    });
+    expect(read()).toBe(selected);
+    expect(JSON.stringify(selected)).not.toContain("前文");
+    expect(spy).toHaveBeenCalled();
+    act(() => view.dispatch({ changes: { from: 0, insert: "!" } }));
+    expect(read()?.version).toBeGreaterThan(selected.version);
+    expect(rules).toHaveBeenCalledTimes(1);
+    env.setTab("file-2");
+    expect(read()).toBeUndefined();
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    expect(read()).toBeUndefined();
+    unmount();
+    expect(await source.verify!(project, "agent", selected)).toBe(true);
+    expect(rules).toHaveBeenLastCalledWith(project, path);
+    env.toggle();
+    expect(await source.verify!(project, "agent", selected)).toBe(false);
+  } finally {
+    unmount();
+    stop();
+    env.dispose();
+  }
+});
+it("denies remote, sensitive, escaping and ignored paths, including on retry after grant revocation", async () => {
+  const env = setup();
+  const { rules, source } = env;
+  const verify = (p = frozen.path, root = project) =>
+    source.verify!(root, "a", { ...frozen, path: p });
+  try {
+    for (const name of [
+      ".env.local",
+      "id_rsa",
+      "src/.ssh/config",
+      "token.json",
+      "credentials.yml",
+      "secret.key",
+      "../A.java",
+      "C:/secret",
+      "/a",
+      "d\\f",
+      ".git/config",
+    ])
+      expect(await verify(name)).toBe(false);
+    expect(await verify("A.java", "//aaw-remote/a/home")).toBe(false);
+    expect(rules).not.toHaveBeenCalled();
+    const git = { file: ".gitignore", directory: "", content: "*.java" };
+    const ai = { file: ".aiignore", directory: "src", content: "!A.java" };
+    rules.mockResolvedValueOnce([git, ai]);
+    expect(await verify()).toBe(false);
+    rules.mockResolvedValueOnce([git, { ...ai, file: ".gitignore" }]);
+    expect(await verify()).toBe(true);
+    rules.mockResolvedValueOnce([
+      { ...git, content: "src/" },
+      { ...ai, file: ".gitignore" },
+    ]);
+    expect(await verify()).toBe(false);
+    rules.mockResolvedValueOnce([{ ...ai, content: "\uFEFFA.java" }]);
+    expect(await verify()).toBe(false);
+    rules.mockRejectedValueOnce(new Error("已撤权"));
+    expect(await verify()).toBe(false);
+  } finally {
+    env.dispose();
+  }
+});
+it("drops late authorizations after a tab change", async () => {
+  const env = setup();
+  let resolve!: (value: unknown[]) => void;
+  env.rules.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  const { unmount } = render(
+    <FilePreview
+      documents={env.documents}
+      contextTab="file-1"
+      path={path}
+      project={project}
+      onOpen={() => {}}
+    />,
+  );
+  try {
+    await waitFor(() => expect(env.rules).toHaveBeenCalled());
+    env.setTab("file-2");
+    await act(async () => resolve([]));
+    expect(env.source.read(project, "a")).toBeUndefined();
+  } finally {
+    unmount();
+    env.dispose();
+  }
+});

@@ -23,6 +23,7 @@ export interface DocumentsService extends Omit<
   DocumentFileHost,
   "directory" | "watch" | "saveMarkdown" | "saveText" | "listWorkspaceFiles"
 > {
+  readonly editorContext?: import("../../contracts/composer/editorContext.ts").EditorContextSource;
   readonly usesPointerFileDrag?: boolean;
   readonly editor: DocumentEditor;
   readonly fileFind: {

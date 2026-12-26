@@ -200,7 +200,7 @@ export function documentPanels(
       key: ({ project }) => project,
       View: function FilesPanel({project,openPath,tab}){
         const reveal=useNavigationOnce(typeof tab?.data?.directory==="string"?tab.data:undefined)
-        return <WorkbenchFileTree documents={documents} revealDirectory={reveal?tab:undefined} root={project} onOpen={entry=>openPath(entry.path)}/>
+        return <WorkbenchFileTree contextTab={tab?.id} documents={documents} revealDirectory={reveal?tab:undefined} root={project} onOpen={entry=>openPath(entry.path)}/>
       },
     },
     {
@@ -223,6 +223,7 @@ export function documentPanels(
         const reveal=useNavigationOnce(entry?.line?tab?.data:undefined)
         return entry && (
           <WorkbenchFilePreview
+            contextTab={tab?.id}
             documents={documents}
             path={entry.path}
             line={reveal?entry.line:undefined}
@@ -239,6 +240,7 @@ export function documentPanels(
         const entry = readDocumentTab(tab, "directory");
         return entry && (
           <WorkbenchFileTree
+            contextTab={tab?.id}
             documents={documents}
             root={entry.path}
             ownerProject={project}
@@ -256,7 +258,7 @@ export const inject = ["documents", "workbench"];
 
 export function apply(ctx: Context): void {
   const { documents, workbench } = ctx;
-  ctx.effect(() => enableDocumentControls(workbench));
+  ctx.effect(() => enableDocumentControls(workbench, documents.editorContext));
   let active = true;
   const isActive = () => active && documents.isActive() && workbench.navigationGuard.isActive();
   const navigation: DocumentNavigation = {
