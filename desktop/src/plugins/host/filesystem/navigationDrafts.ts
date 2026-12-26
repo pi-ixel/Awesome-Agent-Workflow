@@ -13,8 +13,9 @@ export type DraftSource = (project: string) => readonly NavigationDraft[];
 
 // 与原生 input_language 的输入集合一致。文档、日志等无关草稿既不应
 // 发送给语言服务，也不能因保存路径失效而阻断整个项目的导航。
-function languageInput(root: string, path: string) {
-  if (!insidePath(root, path)) return false;
+function languageInput(roots: readonly string[], path: string) {
+  const root = roots.find(owner => insidePath(owner, path));
+  if (!root) return false;
   const name = normalizePath(path).slice(normalizePath(root).replace(/\/$/, "").length + 1);
   const { mask } = codeOptions.read();
   if (/\.java$|(?:^|\/)pom\.xml$/.test(name)) return !!(mask & 1);
@@ -37,7 +38,7 @@ export function withDrafts(
   const roots = [pair.root, ...(pair.related ?? [])];
   const entries = () =>
     (source()?.(project) ?? []).filter((d) =>
-      roots.some((root) => languageInput(root, d.path)),
+      languageInput(roots, d.path),
     );
   const id = (doc: NavigationDraft) => doc.docId + "/" + doc.bufferVersion;
   let sent = new Map<string, string>();
@@ -111,9 +112,13 @@ export function withDrafts(
     // A disabled language must not send it, including after waiting for another file.
     const carriesSource = "source" in input || input.op === "editor";
     const path = "path" in input ? input.path : undefined;
-    const permitted = () => !carriesSource || (
-      typeof path === "string" && roots.some(root => languageInput(root, path))
-    );
+    const options = codeOptions.read();
+    const permitted = () => {
+      const now = codeOptions.read();
+      return now.binding === options.binding && now.revision === options.revision &&
+        now.mask === options.mask &&
+        (!carriesSource || (typeof path === "string" && languageInput(roots, path)));
+    };
     if (!permitted()) throw stale();
     await flush();
     if (!permitted() || !unchanged()) throw stale();

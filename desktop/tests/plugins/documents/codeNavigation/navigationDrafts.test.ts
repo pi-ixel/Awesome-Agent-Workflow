@@ -58,6 +58,20 @@ function fixture() {
   };
 }
 describe("项目草稿同步", () => {
+  it("请求在途时先关闭再开启同一语言也不交付旧回执", async () => {
+    const state = codeOptions.read();
+    const read = vi.spyOn(codeOptions, "read");
+    try {
+      const t = fixture();
+      const pending = t.source("definition", "D:/app/Api.java");
+      await Promise.resolve();
+      expect(t.calls.map(c => c.op)).toEqual(["definition"]);
+      read.mockReturnValue({ ...state, revision: state.revision + 2 });
+      await expect(pending).rejects.toThrow();
+    } finally {
+      read.mockRestore();
+    }
+  });
   it("关闭语言后直接跳转、候选和大纲均不得发送原文，包括其他文件同步期间关闭", async () => {
     const state = codeOptions.read();
     const mask = vi.spyOn(codeOptions, "read");
