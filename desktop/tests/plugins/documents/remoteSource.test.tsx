@@ -30,7 +30,7 @@ function setup(name: string, large = false) {
   const path = root + "/" + name;
   const saveText = vi.fn().mockResolvedValue(undefined);
   const saveMarkdown = vi.fn().mockResolvedValue(undefined);
-  const preview = vi.fn(async () => ({
+  const preview = vi.fn(() => Promise.resolve({
     kind: "text" as const,
     mime: "text/plain",
     bytes: 9,

@@ -31,7 +31,7 @@ it("大源码跨块还原 BOM、换行和多字节字符，版本变化时拒绝
   expect(editableSource("Tail.java",info)).toBe(true);
   expect(editableSource("Tail.log",info)).toBe(false);
   expect(editableSource("Tail.java",{...info,dirty:true})).toBe(false);
-  const read=async (offset:number)=>chunk(bytes,offset/blockSize);
+  const read=(offset:number)=>Promise.resolve(chunk(bytes,offset/blockSize));
   expect(await sourceContents(first,read,()=>true)).toBe(text);
   await expect(sourceContents(first,async offset=>({...await read(offset),version:"new"}),()=>true)).rejects.toThrow("变化");
   await expect(sourceContents(first,read,()=>false)).rejects.toThrow("切换");
