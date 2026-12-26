@@ -67,12 +67,14 @@ fn directory(data: &Path, create: bool) -> Result<PathBuf> {
     let folder = config.join("editor-recovery-v1");
     for path in [&config, &folder] {
         if !check(path, true, path == &folder)? && create {
-            let mut builder = fs::DirBuilder::new();
+            let builder = fs::DirBuilder::new();
             #[cfg(unix)]
-            {
+            let builder = {
                 use std::os::unix::fs::DirBuilderExt;
+                let mut builder = builder;
                 builder.mode(0o700);
-            }
+                builder
+            };
             builder.create(path).map_err(|_| IO)?;
             if !check(path, true, path == &folder)? {
                 return Err(UNSAFE.into());

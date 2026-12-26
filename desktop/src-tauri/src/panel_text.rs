@@ -147,7 +147,6 @@ fn save(
     path: &str,
     expected: &str,
     contents: &str,
-    force: bool,
     before_commit: impl FnOnce(),
 ) -> Result<(), String> {
     if contents.contains('\0') {
@@ -159,7 +158,8 @@ fn save(
         target(data, root, path)?
     };
     let (digest, permissions) = baseline(&dest)?;
-    if !force && digest[..] != Sha256::digest(expected.as_bytes())[..] {
+    // 外部冲突的覆盖确认只更新 expected，任何请求都不能跳过版本比较。
+    if digest[..] != Sha256::digest(expected.as_bytes())[..] {
         return Err(CONFLICT.into());
     }
     let mut draft = tempfile::Builder::new()
@@ -194,14 +194,13 @@ pub async fn panel_save_text(
     path: String,
     expected: String,
     contents: String,
-    force: bool,
 ) -> Result<(), String> {
     if window.label() != "main" {
         return Err(DENIED.into());
     }
     let data = crate::storage_location::data_dir(window.app_handle())?;
     tauri::async_runtime::spawn_blocking(move || {
-        save(&data, &root, &path, &expected, &contents, force, || {})
+        save(&data, &root, &path, &expected, &contents, || {})
     })
     .await
     .map_err(|e| e.to_string())?
@@ -230,23 +229,23 @@ mod tests {
         let path = file.to_str().unwrap();
         let source = format!("{}中😀\r\n{}", "x".repeat(32767), "y".repeat(2_000_001));
         fs::write(path, &source).unwrap();
-        assert!(save(data, root, path, &source, "a", false, || {}).is_err());
+        assert!(save(data, root, path, &source, "a", || {}).is_err());
         workspace(data, root, false);
         assert_eq!(
-            save(data, root, path, "old", "a", false, || {}).unwrap_err(),
+            save(data, root, path, "old", "a", || {}).unwrap_err(),
             CONFLICT
         );
-        save(data, root, path, &source, "\u{feff}代码\r\n", false, || {}).unwrap();
+        save(data, root, path, &source, "\u{feff}代码\r\n", || {}).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), "\u{feff}代码\r\n");
         assert!(
-            save(data, root, path, "old", "a", true, || fs::write(
+            save(data, root, path, "\u{feff}代码\r\n", "a", || fs::write(
                 path, "external"
             )
             .unwrap())
             .is_err()
         );
         assert!(
-            save(data, root, path, "external", "a", false, || workspace(
+            save(data, root, path, "external", "a", || workspace(
                 data, root, true
             ))
             .is_err()
@@ -266,15 +265,14 @@ mod tests {
         let path = file.to_str().unwrap();
         let outside = data.join("other.rs");
         fs::write(&outside, "outside").unwrap();
-        assert!(save(data, root, outside.to_str().unwrap(), "", "a", true, || {}).is_err());
+        assert!(save(data, root, outside.to_str().unwrap(), "outside", "a", || {}).is_err());
         assert!(
             save(
                 data,
                 root,
                 dir.join("../other.rs").to_str().unwrap(),
-                "",
+                "outside",
                 "a",
-                true,
                 || {}
             )
             .is_err()
@@ -282,17 +280,12 @@ mod tests {
         assert_eq!(fs::read_to_string(outside).unwrap(), "outside");
         for b in [b"x\0".as_slice(), b"\xff", b"\xc3"] {
             fs::write(path, b).unwrap();
-            assert_eq!(
-                save(data, root, path, "", "a", true, || {}).unwrap_err(),
-                INVALID
-            );
+            assert_eq!(save(data, root, path, "", "a", || {}).unwrap_err(), INVALID);
         }
         fs::write(path, "txt").unwrap();
         assert!(
-            save(data, root, path, "txt", "a", false, || fs::remove_file(
-                path
-            )
-            .unwrap())
+            save(data, root, path, "txt", "a", || fs::remove_file(path)
+                .unwrap())
             .is_err()
         );
         assert!(!file.exists());
