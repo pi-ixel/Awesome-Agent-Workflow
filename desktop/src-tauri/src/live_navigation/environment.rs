@@ -1,0 +1,241 @@
+//! Read-only metadata for local tools. No command line, URL, caller-supplied
+//! directory, file contents, version subprocess or dependency cache access.
+use super::*;
+use std::{fs, path::Component};
+use tauri_plugin_dialog::DialogExt;
+
+const MANIFESTS: &[&str] = &[
+    "pom.xml",
+    "mvnw",
+    "mvnw.cmd",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "tsconfig.json",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+];
+const TOOLS: &[(&str, &[&str])] = &[
+    ("jdk", &["javac", "java"]),
+    ("maven", &["mvn"]),
+    ("node", &["node"]),
+    ("cargo", &["cargo"]),
+    ("rustfmt", &["rustfmt"]),
+    ("prettier", &["prettier"]),
+];
+fn binary(name: &str) -> String {
+    if !cfg!(windows) {
+        return name.into();
+    }
+    format!(
+        "{name}.{}",
+        if matches!(name, "mvn" | "prettier") {
+            "cmd"
+        } else {
+            "exe"
+        }
+    )
+}
+fn plain(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    !meta.is_symlink()
+}
+fn local(path: &Path) -> bool {
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::{os::windows::ffi::OsStrExt, path::Prefix};
+        if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
+        {
+            return false;
+        }
+        if path.components().any(|c|matches!(c,Component::Normal(s) if s.to_string_lossy().contains(':')||s.to_string_lossy().ends_with(['.',' ']))) {return false}
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetDriveTypeW(path: *const u16) -> u32;
+        }
+        let Some(root) = path.ancestors().last() else {
+            return false;
+        };
+        let wide: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
+        if unsafe { GetDriveTypeW(wide.as_ptr()) } != 3 {
+            return false;
+        }
+    }
+    true
+}
+// Validate parents before inspecting a child; do not follow junctions in PATH.
+fn folder(path: &Path) -> bool {
+    if !local(path) {
+        return false;
+    }
+    let mut prefix = PathBuf::new();
+    for component in path.components() {
+        prefix.push(component);
+        if matches!(component, Component::Normal(_))
+            && !prefix
+                .symlink_metadata()
+                .is_ok_and(|m| plain(&m) && m.is_dir())
+        {
+            return false;
+        }
+    }
+    true
+}
+fn entry(path: &Path, name: &str, directory: bool) -> Value {
+    json!({"path":display_path(path),"name":name,"directory":directory,"symlink":false})
+}
+fn metadata(dir: &Path, names: impl IntoIterator<Item = String>) -> Result<Value> {
+    if !folder(dir) {
+        return Err(STALE.into());
+    }
+    let mut entries = Vec::new();
+    let mut partial = false;
+    for name in names {
+        let file = dir.join(&name);
+        match file.symlink_metadata() {
+            Ok(m)
+                if plain(&m)
+                    && (if name == "bin" {
+                        m.is_dir()
+                    } else {
+                        m.is_file()
+                    }) =>
+            {
+                entries.push(entry(&file, &name, m.is_dir()))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => partial = true,
+        }
+    }
+    Ok(json!({"folder":entry(dir,"",true),"entries":entries,"truncated":partial}))
+}
+fn detect(root: &Path, current: impl Fn() -> bool) -> Result<(Value, bool)> {
+    let mut detected = json!({});
+    let mut visit = |dir: &Path, source: &str, only: &[&str]| -> Result<()> {
+        if !current() {
+            return Err(STALE.into());
+        }
+        if !folder(dir) {
+            return Ok(());
+        }
+        for &(tool, names) in TOOLS {
+            if !detected[tool].is_null() || (!only.is_empty() && !only.contains(&tool)) {
+                continue;
+            }
+            if names.iter().all(|n| {
+                dir.join(binary(n))
+                    .symlink_metadata()
+                    .is_ok_and(|m| plain(&m) && m.is_file())
+            }) {
+                detected[tool] = json!(source);
+            }
+        }
+        Ok(())
+    };
+    visit(&root.join("node_modules/.bin"), "project", &["prettier"])?;
+    for (name, tools) in [
+        ("JAVA_HOME", &["jdk"][..]),
+        ("MAVEN_HOME", &["maven"][..]),
+        ("M2_HOME", &["maven"][..]),
+        ("CARGO_HOME", &["cargo", "rustfmt"][..]),
+    ] {
+        if let Some(home) = std::env::var_os(name) {
+            visit(&PathBuf::from(home).join("bin"), name, tools)?;
+        }
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = std::env::split_paths(&path);
+    for dir in paths.by_ref().take(128) {
+        visit(&dir, "PATH", &[])?;
+    }
+    Ok((detected, paths.next().is_some()))
+}
+pub(super) fn inspect(app: tauri::AppHandle, scope: Arc<Scope>, input: Value) -> Result<Value> {
+    let epoch = scope.epoch.load(Ordering::Acquire);
+    let current = || {
+        !scope.revoked.load(Ordering::Acquire)
+            && scope.epoch.load(Ordering::Acquire) == epoch
+            && active().is_some_and(|s| Arc::ptr_eq(&s, &scope))
+    };
+    let check = || -> Result<()> {
+        if !current() {
+            return Err(STALE.into());
+        }
+        scope.verify()
+    };
+    check()?;
+    let result = if input["tool"].is_null() {
+        let root = PathBuf::from(display_path(&scope.root));
+        let mut metadata = metadata(&root, MANIFESTS.iter().map(|n| n.to_string()))?;
+        let (detected, partial) = detect(&root, current)?;
+        metadata["detected"] = detected;
+        if partial {
+            metadata["truncated"] = json!(true)
+        }
+        vec![metadata]
+    } else {
+        let tool = input["tool"].as_str().ok_or(STALE)?;
+        let (_, names) = TOOLS.iter().find(|(key, _)| *key == tool).ok_or(STALE)?;
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_title("选择本机工具安装目录或 bin 目录")
+            .blocking_pick_folder()
+        else {
+            return Ok(json!([]));
+        };
+        check()?;
+        let path = picked.into_path().map_err(|_| STALE)?;
+        let names = || names.iter().map(|n| binary(n));
+        let root = metadata(&path, names().chain(std::iter::once("bin".to_owned())))?;
+        let mut folders = vec![root];
+        let bin = path.join("bin");
+        if folder(&bin) {
+            folders.push(metadata(&bin, names())?)
+        }
+        folders
+    };
+    check()?;
+    Ok(json!(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_only_reports_fixed_names_and_skips_wrong_types() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        fs::write(root.join("pom.xml"), "<project/>").unwrap();
+        fs::write(root.join(".npmrc"), "private-setting").unwrap();
+        fs::create_dir(root.join("Cargo.toml")).unwrap();
+        let data = metadata(root, MANIFESTS.iter().map(|v| v.to_string())).unwrap();
+        assert_eq!(data["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(data["entries"][0]["name"], "pom.xml");
+        assert_eq!(data["truncated"], true);
+        assert!(!data.to_string().contains("private-setting"));
+    }
+
+    #[test]
+    fn reject_relative_or_parent_components_before_access() {
+        assert!(!local(Path::new("../bin")));
+        assert!(!local(&std::env::temp_dir().join("tools/../outside")));
+        #[cfg(windows)]
+        {
+            assert!(!local(Path::new(r"\\server\share\jdk")));
+            assert!(!local(Path::new(r"C:\tools:alias")));
+        }
+    }
+}
