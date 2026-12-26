@@ -131,6 +131,7 @@ async function measureColors(frame, count) {
       await tick();
       await tick();
       const times = { homeHighlight: [], homeColor: [], menu: [] };
+      const phases = [];
       for (let i = 0; i < 7; i++) {
         for (const [id, color] of [
           ["homeHighlight", i % 2 ? "#92D050" : "#FFFF00"],
@@ -162,6 +163,7 @@ async function measureColors(frame, count) {
           );
           const start = now();
           item.click();
+          const dispatched = now();
           const name =
             id === "homeColor"
               ? "pptx-pending-color"
@@ -175,6 +177,7 @@ async function measureColors(frame, count) {
           )
             throw Error(id + " 未立即在所选文字上预览颜色");
           while (state.rev === rev && now() - start < 2500) await tick();
+          const committed = now();
           if (
             state.rev !== rev + 1 ||
             CSS.highlights.has(name) ||
@@ -201,8 +204,11 @@ async function measureColors(frame, count) {
             )
           )
             throw Error(id + " 画布颜色未更新");
+          const verified = now();
           await tick();
-          times[id].push(now() - start);
+          const end = now();
+          times[id].push(end - start);
+          phases.push({ id, start, dispatched, committed, verified, end });
         }
       }
       // 人为阻塞一次提交，检查预览确实跨帧可见，并且拒绝写入后能回退。
@@ -269,7 +275,22 @@ async function measureColors(frame, count) {
         window.fetch = originalFetch;
         notice.textContent = originalText;
       }
-      return times;
+      // Read the performance timeline only after all timed samples. Include
+      // durations and overlap, never request names, URLs or slide content.
+      const requests = performance.getEntriesByType("resource");
+      return {
+        ...times,
+        colorPhases: phases.map(({ id, start, dispatched, committed, verified, end }) => ({
+          id,
+          dispatchMs: dispatched - start,
+          revisionWaitMs: committed - dispatched,
+          verifyMs: verified - committed,
+          nextFrameMs: end - verified,
+          overlaps: requests
+            .filter((r) => r.startTime < end && r.responseEnd > start)
+            .map((r) => [r.startTime - start, r.responseEnd - start]),
+        })),
+      };
     },
     { count, pages: cases[count].pages },
   );
