@@ -1,6 +1,15 @@
 //! Read-only metadata for local tools. No command line, URL, caller-supplied
 //! directory, file contents, version subprocess or dependency cache access.
 use super::*;
+mod dependency;
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
+enum Inspection {
+    Probe {},
+    InspectTool { tool: String },
+    ReadDependency { tool: String, dependency: String },
+}
 use std::{fs, path::Component};
 use tauri_plugin_dialog::DialogExt;
 
@@ -175,36 +184,51 @@ pub(super) fn inspect(app: tauri::AppHandle, scope: Arc<Scope>, input: Value) ->
         scope.verify()
     };
     check()?;
-    let result = if input["tool"].is_null() {
-        let root = PathBuf::from(display_path(&scope.root));
-        let mut metadata = metadata(&root, MANIFESTS.iter().map(|n| n.to_string()))?;
-        let (detected, partial) = detect(&root, current)?;
-        metadata["detected"] = detected;
-        if partial {
-            metadata["truncated"] = json!(true)
-        }
-        vec![metadata]
+    let request: Inspection =
+        serde_json::from_value(input["request"].clone()).map_err(|_| STALE)?;
+    // Never queue a native picker behind a superseded request.
+    static PICKER: Mutex<()> = Mutex::new(());
+    let _picker = if matches!(&request, Inspection::Probe {}) {
+        None
     } else {
-        let tool = input["tool"].as_str().ok_or(STALE)?;
-        let (_, names) = TOOLS.iter().find(|(key, _)| *key == tool).ok_or(STALE)?;
-        let Some(picked) = app
-            .dialog()
-            .file()
-            .set_title("选择本机工具安装目录或 bin 目录")
-            .blocking_pick_folder()
-        else {
-            return Ok(json!([]));
-        };
-        check()?;
-        let path = picked.into_path().map_err(|_| STALE)?;
-        let names = || names.iter().map(|n| binary(n));
-        let root = metadata(&path, names().chain(std::iter::once("bin".to_owned())))?;
-        let mut folders = vec![root];
-        let bin = path.join("bin");
-        if folder(&bin) {
-            folders.push(metadata(&bin, names())?)
+        Some(PICKER.try_lock().map_err(|_| STALE)?)
+    };
+    let result = match request {
+        Inspection::ReadDependency { tool, dependency } => {
+            return dependency::inspect(&app, &tool, &dependency, check);
         }
-        folders
+        Inspection::Probe {} => {
+            let root = PathBuf::from(display_path(&scope.root));
+            let mut metadata = metadata(&root, MANIFESTS.iter().map(|n| n.to_string()))?;
+            let (detected, partial) = detect(&root, current)?;
+            metadata["detected"] = detected;
+            if partial {
+                metadata["truncated"] = json!(true)
+            }
+            vec![metadata]
+        }
+        Inspection::InspectTool { tool } => {
+            let tool = tool.as_str();
+            let (_, names) = TOOLS.iter().find(|(key, _)| *key == tool).ok_or(STALE)?;
+            let Some(picked) = app
+                .dialog()
+                .file()
+                .set_title("选择本机工具安装目录或 bin 目录")
+                .blocking_pick_folder()
+            else {
+                return Ok(json!([]));
+            };
+            check()?;
+            let path = picked.into_path().map_err(|_| STALE)?;
+            let names = || names.iter().map(|n| binary(n));
+            let root = metadata(&path, names().chain(std::iter::once("bin".to_owned())))?;
+            let mut folders = vec![root];
+            let bin = path.join("bin");
+            if folder(&bin) {
+                folders.push(metadata(&bin, names())?)
+            }
+            folders
+        }
     };
     check()?;
     Ok(json!(result))
@@ -226,6 +250,18 @@ mod tests {
         assert_eq!(data["entries"][0]["name"], "pom.xml");
         assert_eq!(data["truncated"], true);
         assert!(!data.to_string().contains("private-setting"));
+    }
+
+    #[test]
+    fn only_known_read_actions_are_accepted() {
+        for request in [
+            json!({"action":"execute","tool":"node"}),
+            json!({"action":"download"}),
+            json!({"action":"probe","allowed":true}),
+            json!({"action":"inspect-tool","tool":"node","path":"other"}),
+        ] {
+            assert!(serde_json::from_value::<Inspection>(request).is_err())
+        }
     }
 
     #[test]

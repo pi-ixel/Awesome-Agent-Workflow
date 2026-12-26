@@ -1,3 +1,7 @@
+import {
+  validCoordinate,
+  type DependencyMetadata,
+} from "./dependencyMetadata.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { NativeInvoke } from "../adapters/invoke.ts";
 import type { navigationScope } from "./codeNavigation.ts";
@@ -22,19 +26,29 @@ export function nativeEditorTools(
   const current = () => (isExiting() ? undefined : scope.getSnapshot());
   // The native picker owns its one-shot permission. No renderer path, command,
   // environment variable or credential is accepted by this command.
-  async function inspect(tool?: string) {
+  async function inspect<T>(request: object) {
     const grant = current();
     if (!grant?.current()) throw new EditorToolError("stale");
-    return invoke<Metadata[]>("code_navigation", {
-      input: { op: "environment", root: grant.root, session: grant.id, tool },
+    return invoke<T>("code_navigation", {
+      input: {
+        op: "environment",
+        root: grant.root,
+        session: grant.id,
+        request,
+      },
     });
   }
-  const base = createEditorTools(current, async () => {
-    const [root] = await inspect();
-    if (!root || pathKey(root.folder.path) !== pathKey(current()?.root ?? ""))
-      throw new EditorToolError("stale");
-    return root;
-  });
+  const base = createEditorTools(
+    current,
+    async () => {
+      const [root] = await inspect<Metadata[]>({ action: "probe" });
+      if (!root || pathKey(root.folder.path) !== pathKey(current()?.root ?? ""))
+        throw new EditorToolError("stale");
+      return root;
+    },
+    undefined,
+    (request) => inspect<DependencyMetadata | null>(request),
+  );
   const chooseInstallation: EditorTools["chooseInstallation"] = (
     tool,
     signal,
@@ -50,7 +64,7 @@ export function nativeEditorTools(
     }
     return createEditorTools(current, directory, {
       pickDirectory: async () => {
-        folders = await inspect(tool);
+        folders = await inspect<Metadata[]>({ action: "inspect-tool", tool });
         return folders[0]?.folder.path ?? null;
       },
       stat: async (path) => (await directory(path)).folder,
@@ -58,6 +72,7 @@ export function nativeEditorTools(
   };
   return {
     ...base,
+    validCoordinate,
     chooseInstallation,
     subscribe: scope.subscribe,
     getSnapshot: () => current()?.id,

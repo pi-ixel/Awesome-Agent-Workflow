@@ -1,3 +1,8 @@
+import {
+  validCoordinate,
+  type DependencyRequest,
+  type DependencyMetadata,
+} from "./dependencyMetadata.ts";
 import type { NavigationGrant } from "./codeNavigation.ts";
 import type { DirectoryResult, FileEntry } from "./types.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -10,9 +15,10 @@ import {
 
 type LocalGrant = Pick<NavigationGrant, "id" | "root" | "current">;
 export type EditorToolRequest =
+  | DependencyRequest
   | { readonly action: "inspect-tool"; readonly tool: Tool }
   | {
-      readonly action: "read-dependency" | "download";
+      readonly action: "download";
       readonly tool: "maven" | "node" | "cargo";
       readonly dependency: string;
     }
@@ -76,7 +82,10 @@ export interface EditorTools {
     tool: Tool,
     signal: AbortSignal,
   ): Promise<ToolDiscovery | null>;
-  request(input: EditorToolRequest, signal: AbortSignal): Promise<never>;
+  request(
+    input: EditorToolRequest,
+    signal: AbortSignal,
+  ): Promise<DependencyMetadata | null>;
 }
 
 // 工作区授权不包括工作区外的缓存、用户配置、下载或执行。将来由原生宿主核实
@@ -90,6 +99,7 @@ export function createEditorTools(
     pickDirectory(title: string): Promise<string | null>;
     stat(path: string): Promise<FileEntry>;
   },
+  read?: (input: DependencyRequest) => Promise<DependencyMetadata | null>,
 ): EditorTools {
   function check(signal: AbortSignal, owner?: LocalGrant) {
     if (signal.aborted) throw new EditorToolError("cancelled");
@@ -169,15 +179,27 @@ export function createEditorTools(
         partial,
       };
     },
-    request(input, signal) {
-      return Promise.resolve().then(() => {
-        check(signal);
-        if (input.action === "execute")
-          throw new EditorToolError("execution-denied");
-        if (input.action === "download")
-          throw new EditorToolError("download-denied");
-        throw new EditorToolError("read-denied");
-      });
+    async request(input, signal) {
+      const grant = check(signal);
+      if (
+        input.action === "read-dependency" &&
+        read &&
+        Object.keys(input).length === 3 &&
+        validCoordinate(input.tool, input.dependency)
+      ) {
+        return verify(grant, signal, () =>
+          read({
+            action: "read-dependency",
+            tool: input.tool,
+            dependency: input.dependency,
+          }),
+        );
+      }
+      if (input.action === "execute")
+        throw new EditorToolError("execution-denied");
+      if (input.action === "download")
+        throw new EditorToolError("download-denied");
+      throw new EditorToolError("read-denied");
     },
   };
 }
