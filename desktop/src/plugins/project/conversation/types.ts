@@ -3,6 +3,7 @@ import type { MessageDisplay } from "../../../shared/messageDisplay.ts";
 import type { TurnChangesSession } from "./changes/service.ts";
 import type { SessionFileDiff } from "../../agentRuntime/service.ts";
 import type { PromptSkillReference } from "../composer/skillReferences.ts";
+import type { EditorContext } from "./editorContext.ts";
 import type {
   TurnPerformance,
   PerformanceTotals,
@@ -32,6 +33,7 @@ export type QueuedPrompt =
       readonly text: string;
       readonly attachments: readonly ContentBlock[];
       readonly skillReferences?: readonly PromptSkillReference[];
+      readonly editorContext?: EditorContext;
       readonly display?: MessageDisplay;
       readonly waitsForModel?: true;
       /** 引导请求的持久化投递状态；未知状态必须由用户确认，不能自动重发。 */
@@ -68,6 +70,7 @@ export interface UserMessageItem {
   /** 插件替用户发的消息怎么显示（不是用户自己打的字）。 */
   readonly display?: MessageDisplay;
   readonly skillReferences?: readonly PromptSkillReference[];
+  readonly editorContext?: EditorContext;
 }
 
 /** 助手消息：text 为累计的 Markdown 源文本。 */

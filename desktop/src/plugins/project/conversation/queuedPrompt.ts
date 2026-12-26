@@ -1,4 +1,5 @@
 import type { ConversationViewState, QueuedPrompt } from "./types.ts";
+import { editorFields } from "./editorContext.ts";
 import type { ContentBlock } from "../../../contracts/agent/session.ts";
 
 export function isSteerOutboxEntry(prompt: QueuedPrompt): prompt is Exclude<QueuedPrompt, string> & { steerDelivery: "pending" | "unknown" } {
@@ -23,8 +24,12 @@ export const queuedAttachments = (
 
 export const queuedSkillOptions = (prompt: QueuedPrompt) =>
   typeof prompt !== "string" &&
-  (prompt.skillReferences?.length || prompt.display)
-    ? { skillReferences: prompt.skillReferences, display: prompt.display }
+  (prompt.skillReferences?.length || prompt.display || prompt.editorContext)
+    ? {
+        skillReferences: prompt.skillReferences,
+        display: prompt.display,
+        ...editorFields(prompt.editorContext),
+      }
     : undefined;
 
 export const identifyQueuedPrompt = (prompt: QueuedPrompt): QueuedPrompt =>

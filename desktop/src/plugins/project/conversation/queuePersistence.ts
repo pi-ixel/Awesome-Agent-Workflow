@@ -1,4 +1,5 @@
 import type { QueuedPrompt } from "./types.ts";
+import { editorFields, readEditorContext } from "./editorContext.ts";
 import { identifyQueuedPrompt } from "./queuedPrompt.ts";
 import { nativePromptQueue } from "./snapshotStorage.ts";
 import { readPromptSkillReferences } from "../composer/skillReferences.ts";
@@ -63,6 +64,10 @@ function parsePromptQueue(raw: string | null): readonly QueuedPrompt[] {
     return valid.map((entry) => {
       let identified = identifyQueuedPrompt(entry);
       if (typeof identified === "string") return identified;
+      if ("editorContext" in identified) {
+        const { editorContext, ...rest } = identified;
+        identified = { ...rest, ...editorFields(readEditorContext(editorContext)) };
+      }
       if ("skillReferences" in identified) {
         const { skillReferences, ...rest } = identified;
         const references = readPromptSkillReferences(

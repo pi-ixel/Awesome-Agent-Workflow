@@ -1,4 +1,5 @@
 import { sessionDomains } from "../../agentRuntime/service.ts";
+import { editorWire } from "./editorContext.ts";
 import { restoreSetup, type SessionToolsResolution } from "../sessions/sessionTools.ts";
 import type { TaskSnapshot } from "./sessionTasks.ts";
 import type { HistoryEvidence } from "../../host/types.ts";
@@ -474,11 +475,32 @@ function restoreAssistantDates(
   });
 }
 
+/** 远端文本仅用于匹配本地已发送的引用，不把消息正文解析成新的外发授权。 */
+function restoreEditorWires(
+  items: readonly SessionItem[],
+  saved: readonly Extract<SessionItem, { kind: "user" }>[],
+) {
+  const sent = new Map<string, (typeof saved)[number]>();
+  for (const item of saved) {
+    if (item.editorContext)
+      sent.set(editorWire(item.text || item.imageFallbackText || "", item.editorContext), item);
+  }
+  if (!sent.size) return items;
+  return items.map((item) => {
+    if (item.kind !== "user") return item;
+    const match = sent.get(item.text);
+    if (!match || (item.messageId && match.messageId && item.messageId !== match.messageId))
+      return item;
+    return { ...item, text: match.text, editorContext: match.editorContext };
+  });
+}
+
 /** Reattach local turn metadata only when the user-message mapping is unambiguous. */
 export function restoreStoppedTurns(
   items: readonly SessionItem[],
   saved: readonly Extract<SessionItem, { kind: "user" }>[],
 ): readonly SessionItem[] {
+  items = restoreEditorWires(items, saved);
   const users = items.filter(
     (item): item is Extract<SessionItem, { kind: "user" }> =>
       item.kind === "user",
@@ -532,6 +554,9 @@ export function restoreStoppedTurns(
           createdAt: item.createdAt || match.createdAt,
           ...(match.stopped ? { stopped: true as const } : {}),
           ...(match.display ? { display: match.display } : {}),
+          ...(identified?.editorContext
+            ? { text: identified.text, editorContext: identified.editorContext }
+            : {}),
           ...(match.skillReferences
             ? { skillReferences: match.skillReferences }
             : {}),

@@ -34,6 +34,8 @@ import {
   withSkillReferences,
 } from "../../composer/skillReferences.ts";
 import type { SendOptions } from "../sessionStore.ts";
+import type { EditorContext } from "../editorContext.ts";
+import { useEditorSubmission } from "./useEditorSubmission.tsx";
 import type { ProjectSlashEntry } from "../../ui/extension.ts";
 import { ImageAttachments } from "./ImageAttachments.tsx";
 import { imageLimitError } from "./imageFiles.ts";
@@ -546,6 +548,22 @@ export function ChatInput({
     annotationDraft.quotes.length > 0 ||
     images.length > 0;
   const sendBlocked = locked || disabled || sendDisabled || steerDisabled || !hasContent || hasUnsupportedImages;
+  const editorSubmission = useEditorSubmission({
+    documents: fileContext?.fileReferences,
+    project: activePath,
+    agentKey,
+    sessionId: activeSessionId,
+    scope: draftKey,
+    files: fileReferences,
+    annotations: annotationDraft.annotations,
+    draft,
+    attachments: imagesByScope,
+    annotationDraft,
+    running,
+    blocked: sendBlocked || transferKind !== null || !imagesLoaded || targetBusy,
+    extension: sendTarget,
+    report: setAttachmentError,
+  });
   const draftTextRef = useRef("");
   // 草稿镜像（渲染外维护）：scope 切换 effect 落旧盘时取最新草稿。
   // 声明在切换 effect 之前——同一 commit 内先镜像后切换，读到的总是新值
@@ -1218,6 +1236,9 @@ export function ChatInput({
     !awaitingUser &&
     turnState === "running";
   const submit = (sendNow = false): void => {
+    editorSubmission.submit((context) => dispatchInput(sendNow, context));
+  };
+  const dispatchInput = (sendNow: boolean, editorContext?: EditorContext): void => {
     if (locked || steerDisabled) return;
     if (sendTarget) {
       submitToTarget(sendTarget);
@@ -1291,8 +1312,9 @@ export function ChatInput({
           ? { sendNow: true as const }
           : undefined;
       const send = () =>
-        message.skillReferences.length || sendNowOption
+        message.skillReferences.length || sendNowOption || editorContext
           ? dispatch(prompt, attachments, {
+              ...(editorContext ? { editorContext } : {}),
               ...(message.skillReferences.length
                 ? { skillReferences: message.skillReferences }
                 : {}),
@@ -1315,6 +1337,7 @@ export function ChatInput({
       return;
     }
     const sentSessionId = foregroundSession?.getState().activeSessionId ?? null;
+    editorSubmission.accepted();
     promptHistory?.setScope(activePath, sentSessionId ?? "__new__", agentKey);
     if (sentSessionId !== null || activePath === null) {
       promptHistory?.record(
@@ -1924,6 +1947,7 @@ export function ChatInput({
             }))
           }
         />
+        {editorSubmission.controls}
         {transferKind === "attachment" && (
           <p className="px-3 pt-2 text-ui-caption text-ink-mute">正在添加…</p>
         )}
@@ -2112,8 +2136,8 @@ export function ChatInput({
                 type="button"
                 ref={sendButtonRef}
                 onClick={() => submit()}
-                disabled={sendBlocked || transferKind !== null}
-                aria-busy={transferKind !== null || undefined}
+                disabled={sendBlocked || transferKind !== null || editorSubmission.busy}
+                aria-busy={transferKind !== null || editorSubmission.busy || undefined}
                 aria-label={running && !steering ? "加入队列" : "发送"}
                 className={`flex shrink-0 items-center justify-center transition-colors disabled:pointer-events-none ${transferKind === "reference" && !sendBlocked ? "disabled:opacity-100!" : "disabled:opacity-50"} ${onSendWithMotion && !running && !sendTarget ? "rounded-pill bg-conversation-send text-conversation-send-ink" : "rounded-control bg-brand text-foreground-inverse hover:bg-brand/80"}`}
               >

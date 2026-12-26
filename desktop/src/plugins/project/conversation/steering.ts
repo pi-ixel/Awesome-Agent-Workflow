@@ -1,4 +1,5 @@
 import type { StoreApi } from "zustand";
+import { editorFields, type EditorContext } from "./editorContext.ts";
 import type {
   ContentBlock,
   StopReason,
@@ -57,6 +58,7 @@ export function createSteering(context: {
   /** 立即发送前的模型准备：先应用待生效的模型选择；返回 false 表示失败，消息保留并暂停队列。 */
   prepareModel?: () => Promise<boolean>;
   original: () => {
+    editorContext?: EditorContext;
     text: string;
     attachments?: readonly ContentBlock[];
     skillReferences?: readonly PromptSkillReference[];
@@ -286,6 +288,7 @@ export function createSteering(context: {
             {
               id: intent.originalId,
               text: original.text,
+              ...editorFields(original.editorContext),
               attachments: original.attachments ?? [],
               ...(original.skillReferences
                 ? { skillReferences: original.skillReferences }
@@ -452,6 +455,7 @@ export function createSteering(context: {
               ...item,
               text: [item.text, supplement].filter(Boolean).join("\n\n"),
               attachments: [...item.attachments, ...attachments],
+              ...editorFields(item.editorContext, options?.editorContext),
               ...(skillReferences ? { skillReferences } : {}),
             };
           }),
@@ -463,6 +467,7 @@ export function createSteering(context: {
           id: crypto.randomUUID(),
           text: text.trim(),
           attachments,
+          ...editorFields(options?.editorContext),
           ...(options?.skillReferences?.length
             ? { skillReferences: options.skillReferences }
             : {}),

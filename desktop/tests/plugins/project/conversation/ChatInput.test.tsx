@@ -382,6 +382,60 @@ import { createTestProjectWorkbench } from "../../../helpers/projectWorkbench.ts
 
 const listWorkspaceFiles = vi.fn<DocumentFileHost["listWorkspaceFiles"]>();
 
+describe("ChatInput 编辑器自动引用", () => {
+  const focus = {
+    docId: "doc",
+    path: "src/File.java",
+    version: 8,
+    cursor: { line: 1, column: 3 },
+    selection: {
+      from: { line: 1, column: 0 },
+      to: { line: 1, column: 3 },
+      text: " x ",
+    },
+  };
+  const owner = () => {
+    useWorkspaceStore.setState({ activePath: "D:/example" });
+    useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
+    const verify = vi.fn(() => Promise.resolve(true));
+    const read = vi.fn(() => ({ ...focus, before: "不发送", after: "不发送" }));
+    const editorContext = { verify, read, subscribe: () => () => {} };
+    const fileContext = { fileReferences: { ...documentFileHost, editorContext } };
+    return { ...setup({ fileContext }), verify };
+  };
+  afterEach(() => {
+    act(() => {
+      useWorkspaceStore.setState({ activePath: null });
+      useSessionStore.setState({ agentKey: undefined, activeSessionId: null });
+    });
+  });
+  it("提交才复核，移除只影响当前输入，历史不混入源码", async () => {
+    const { onSend, verify } = owner();
+    const remove = screen.getByRole("button", { name: "移除本次编辑器引用" });
+    expect(verify).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    await userEvent.type(getTextarea(), "一次{Enter}");
+    expect(onSend).toHaveBeenCalledWith("一次");
+    await userEvent.type(getTextarea(), "二次{Enter}");
+    expect(verify).toHaveBeenCalledWith("D:/example", "agent", focus);
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("二次", undefined, {
+      editorContext: { version: 1, references: [focus] },
+    }));
+    await userEvent.type(getTextarea(), "{ArrowUp}");
+    expect(getTextarea()).toHaveValue("二次");
+  });
+  it("复核期间切换会话不会投递到新会话", async () => {
+    const { onSend, verify } = owner();
+    let complete!: (ok: boolean) => void;
+    verify.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    await userEvent.type(getTextarea(), "旧输入{Enter}");
+    expect(verify).toHaveBeenCalledOnce();
+    act(() => useSessionStore.setState({ activeSessionId: "two" }));
+    await act(() => { complete(true); return Promise.resolve(); });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
 describe("ChatInput 输入历史", () => {
   it("空输入按 ↑ 回溯最近发送，↑↑ 再上一条，↓ 前进并回到空草稿", async () => {
     testComposer.history.setScope("reset-test");

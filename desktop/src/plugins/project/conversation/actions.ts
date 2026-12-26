@@ -1,4 +1,5 @@
 import { createSteering } from "./steering.ts";
+import { editorFields, editorWire, readEditorContext, type EditorContext } from "./editorContext.ts";
 import { beginPerformance } from "./sessionPerformance.ts";
 import { parseTurnUsage, sessionUsageDelta, type TurnUsage } from "./turnUsage.ts";
 import { recordUsage, type UsageStart } from "../usage/service.ts";
@@ -36,6 +37,7 @@ import { isRelatedScopeBlocked } from "../sessions/relatedProjects.ts";
 import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 
 interface SessionActionContext {
+  verifyEditorContext?: (context: EditorContext) => Promise<boolean>;
   get: () => SessionStoreState;
   prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined;
   persistSteer?: () => Promise<void>;
@@ -44,6 +46,7 @@ interface SessionActionContext {
   activeBinding: SessionBinding | null;
   turnGeneration: number;
   interruptedPrompt: {
+    editorContext?: EditorContext;
     text: string;
     attachments?: readonly ContentBlock[];
     skillReferences?: readonly PromptSkillReference[];
@@ -121,6 +124,7 @@ export function createSessionActions(
     !!prompt.id &&
     !!get().activeSteerIds?.includes(prompt.id);
   type HeldSteer = {
+    readonly editorContext?: EditorContext;
     readonly id: string;
     readonly originalId: string;
     readonly parts: readonly string[];
@@ -129,6 +133,7 @@ export function createSessionActions(
     readonly skillReferences?: readonly PromptSkillReference[];
   };
   type FirstPrompt = {
+    readonly editorContext?: EditorContext;
     readonly binding: SessionBinding;
     readonly text: string;
     readonly attachments: readonly ContentBlock[];
@@ -407,6 +412,7 @@ export function createSessionActions(
         text: merged,
         parts: [...(previous?.parts ?? []), part],
         attachments: [...(previous?.attachments ?? []), ...attachments],
+        ...editorFields(previous?.editorContext, options?.editorContext),
         skillReferences,
       };
       first.held = held;
@@ -414,6 +420,7 @@ export function createSessionActions(
         id: held.id,
         text: held.text,
         attachments: held.attachments,
+        ...editorFields(held.editorContext),
         ...(held.skillReferences
           ? { skillReferences: held.skillReferences }
           : {}),
@@ -423,6 +430,7 @@ export function createSessionActions(
         id: held.originalId,
         text: first.text,
         attachments: first.attachments,
+        ...editorFields(first.editorContext),
         ...(first.skillReferences
           ? { skillReferences: first.skillReferences }
           : {}),
@@ -552,6 +560,14 @@ export function createSessionActions(
     },
     drainNextQueued,
     sendPrompt: (text, attachments = [], options = {}) => {
+      const rawEditor = context.replaying
+        ? context.interruptedPrompt?.editorContext
+        : options.editorContext;
+      const editorContext = readEditorContext(rawEditor);
+      if (rawEditor && (!editorContext || !context.verifyEditorContext)) {
+        pushSystemItem("warn", "无法确认原编辑器引用，消息未发送");
+        return false;
+      }
       const trimmed = text.trim();
       if (
         (steering.active && !steering.dispatching) ||
@@ -591,6 +607,7 @@ export function createSessionActions(
         const queued = identifyQueuedPrompt({
           text: trimmed,
           attachments,
+          ...editorFields(editorContext),
           skillReferences: options.skillReferences,
           display: options.display,
           waitsForModel: true,
@@ -639,7 +656,7 @@ export function createSessionActions(
             generation, binding, sessionId: get().activeSessionId, delivery, progress: false,
           };
         } : beforeDispatch;
-        const sendWire = (wireText: string | undefined) => {
+        const sendChecked = (wireText: string | undefined) => {
           if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
           if (attachments.length) {
             const blocks: readonly ContentBlock[] = [
@@ -669,6 +686,14 @@ export function createSessionActions(
           }
         }
         const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
+        const sendWire = (wireText: string | undefined) => {
+          if (!editorContext) return sendChecked(wireText);
+          return context.verifyEditorContext!(editorContext).then((allowed) => {
+            if (!allowed || !canDispatchSkill())
+              throw new Error("当前编辑器引用不可用，消息未发送");
+            return sendChecked(editorWire(wireText ?? "", editorContext));
+          });
+        };
         const prepared = trimmed ? context.prepareSkillPrompt?.(trimmed, canDispatchSkill) : undefined;
         if (!prepared) return sendWire(trimmed || imageFallbackText);
         return prepared.then(async ({ text, release }) => {
@@ -687,6 +712,7 @@ export function createSessionActions(
       if (!context.replaying) {
         context.interruptedPrompt = {
           text: trimmed,
+          ...editorFields(editorContext),
           attachments,
           skillReferences: options.skillReferences,
           imageFallbackText,
@@ -705,6 +731,7 @@ export function createSessionActions(
           ? {
               binding,
               text: trimmed,
+              ...editorFields(editorContext),
               attachments,
               skillReferences: options.skillReferences,
               stopped: false,
@@ -753,7 +780,7 @@ export function createSessionActions(
           actualModel,
         });
       };
-      beginTurn(trimmed, options);
+      beginTurn(trimmed, editorContext ? { ...options, editorContext } : options);
       // 引导发出的消息标记为「补充」；立即发送的消息是独立的一轮，不标。
       if (delivery && !delivery.ownTurn)
         set({
@@ -802,7 +829,9 @@ export function createSessionActions(
           (failure?.kind === "write" || failure?.kind === "closed" || failure?.kind === "unknown");
         if (disconnected) steering.suspend();
         else steering.originalFinished(null);
-        const message = error instanceof Error ? error.message : String(error);
+        const message = editorContext
+          ? "含编辑器引用的消息发送失败，请确认权限和会话状态"
+          : error instanceof Error ? error.message : String(error);
         logger.warn("本轮 prompt 失败", { reason: message });
         if (disconnected) {
           set({
@@ -823,6 +852,7 @@ export function createSessionActions(
           // 保留拒绝的这条输入及附件，用户可能已经开始写下一条，不能覆盖它。
           const queued = identifyQueuedPrompt({
             text: trimmed,
+            ...editorFields(editorContext),
             attachments,
             skillReferences: options.skillReferences,
             display: options.display,
@@ -906,6 +936,7 @@ export function createSessionActions(
           identifyQueuedPrompt({
             text: trimmed,
             attachments,
+            ...editorFields(options?.editorContext),
             ...(options?.skillReferences?.length
               ? { skillReferences: options.skillReferences }
               : {}),
@@ -1053,8 +1084,11 @@ export function createSessionActions(
         get().sendPrompt(
           lastUser.text,
           lastUser.attachments as readonly ContentBlock[] | undefined,
-          lastUser.skillReferences
-            ? { skillReferences: lastUser.skillReferences }
+          lastUser.skillReferences || lastUser.editorContext
+            ? {
+                skillReferences: lastUser.skillReferences,
+                ...editorFields(lastUser.editorContext),
+              }
             : undefined,
         );
       }

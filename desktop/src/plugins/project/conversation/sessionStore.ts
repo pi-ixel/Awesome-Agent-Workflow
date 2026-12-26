@@ -18,6 +18,7 @@ export type { SessionSummary } from "../sessions/indexTypes.ts";
 import { createSessionActions } from "./actions.ts";
 import { MessageParts } from "./messageParts.ts";
 import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
+import { editorFields, readEditorContext, type EditorContext } from "./editorContext.ts";
 import type { createMessageImageHistory } from "./messageImageHistory.ts";
 import { readPersistedPromptQueue, readPromptQueue, writePromptQueue } from "./queuePersistence.ts";
 import { nativeSnapshots, sessionLogKey } from "./snapshotStorage.ts";
@@ -303,6 +304,7 @@ export const TURN_IDLE_NOTICE_MS = 90_000;
 
 /** 发送消息的附加选项。 */
 export interface SendOptions {
+  readonly editorContext?: EditorContext;
   /** 插件替用户发的消息：会话里怎么显示（见 shared/messageDisplay.ts）。 */
   readonly display?: MessageDisplay;
   readonly skillReferences?: readonly PromptSkillReference[];
@@ -631,6 +633,7 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
         id,
         text,
         ...(skillReferences ? { skillReferences } : {}),
+        ...editorFields(readEditorContext(record.editorContext)),
         ...(record.stopped === true ? { stopped: true as const } : {}),
         ...(record.steer === true ? { steer: true as const } : {}),
         ...(parseDisplay(record.display) ? { display: parseDisplay(record.display) } : {}),
@@ -844,8 +847,9 @@ export const createSessionStore = (
   annotationDrafts?: AnnotationDraftService,
   messageImages?: ReturnType<typeof createMessageImageHistory>,
   logger = createLogger("session"),
-  { playbackActive: playbackInitiallyActive = true, workspacePath: ownerPath, prepareSkillPrompt }:
+  { playbackActive: playbackInitiallyActive = true, workspacePath: ownerPath, prepareSkillPrompt, verifyEditorContext }:
     { readonly playbackActive?: boolean; readonly workspacePath?: string;
+      readonly verifyEditorContext?: (context: EditorContext) => Promise<boolean>;
       readonly prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined } = {},
 ) => {
   const storeId = crypto.randomUUID();
@@ -892,6 +896,7 @@ export const createSessionStore = (
     // 完整响应处理 usage/统计/错误后收尾，不能被提前到达的事件截断。
     let eventDrivenTurnGeneration: number | null = null;
     let interruptedPrompt: {
+      editorContext?: EditorContext;
       text: string;
       attachments?: readonly ContentBlock[];
       skillReferences?: readonly PromptSkillReference[];
@@ -1158,6 +1163,7 @@ export const createSessionStore = (
             performance: beginPerformance(Date.now()),
             createdAt: new Date().toISOString(),
             ...(options?.display ? { display: options.display } : {}),
+            ...editorFields(options?.editorContext),
             ...(options?.skillReferences?.length
               ? { skillReferences: options.skillReferences }
               : {}),
@@ -1445,6 +1451,7 @@ export const createSessionStore = (
       {
         settleAnnotation,
         prepareSkillPrompt,
+        verifyEditorContext,
         persistSteer: async () => {
           if (!get().queueStorageScope) throw new Error("会话队列尚未就绪");
           persistQueue();

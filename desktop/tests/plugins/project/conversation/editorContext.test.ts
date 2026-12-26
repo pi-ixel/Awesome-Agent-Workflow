@@ -1,0 +1,168 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createEditorVerifier,
+  editorFields,
+  editorWire,
+  freezeEditorFocus,
+  readEditorContext,
+} from "../../../../src/plugins/project/conversation/editorContext.ts";
+import {
+  prepareEditorSubmission,
+  readCandidate,
+} from "../../../../src/plugins/project/conversation/editorSubmission.ts";
+import { createSessionStore } from "../../../../src/plugins/project/conversation/sessionStore.ts";
+import { restoreStoppedTurns } from "../../../../src/plugins/project/conversation/SessionFactory.ts";
+import {
+  readPromptQueue,
+  writePromptQueue,
+} from "../../../../src/plugins/project/conversation/queuePersistence.ts";
+import { queuedSkillOptions } from "../../../../src/plugins/project/conversation/queuedPrompt.ts";
+
+const focus = {
+  docId: "private-doc",
+  path: "src/App.java",
+  version: 8,
+  cursor: { line: 8, column: 1 },
+  selection: {
+    from: { line: 7, column: 1 },
+    to: { line: 8, column: 1 },
+    text: " x🙂\r\n ",
+  },
+};
+const editorContext = { version: 1 as const, references: [focus] };
+const project = "D:/project";
+const agentKey = "agent";
+const document = {
+  path: "D:/project/src/App.java",
+  docId: focus.docId,
+  bufferVersion: focus.version,
+  savedVersion: 7,
+  base: "",
+  text: "相邻正文",
+  error: null,
+  saving: false,
+  conflict: false,
+};
+function submission() {
+  let dirty = true;
+  const save = vi.fn(() => { dirty = false; return Promise.resolve(true); });
+  return {
+    project, agentKey, focus,
+    editor: {
+      save,
+      unsaved: vi.fn(() => dirty ? [document] : []),
+      snapshot: vi.fn(() => document),
+    },
+    source: {
+      read: vi.fn(() => focus),
+      verify: vi.fn(() => Promise.resolve(true)),
+      subscribe: () => () => {},
+    },
+    current: vi.fn(() => true),
+    autoSave: true,
+    confirm: vi.fn(() => Promise.resolve(true)),
+  };
+}
+
+afterEach(() => localStorage.clear());
+
+it("只冻结实际选区及相对位置，任一字段非法不得部分解析", () => {
+  const clean = freezeEditorFocus({
+    ...focus,
+    text: document.text,
+    selection: { ...focus.selection, prefix: "不发送" },
+  });
+  expect(clean).toEqual(focus);
+  expect(Object.isFrozen(clean?.selection)).toBe(true);
+  for (const invalid of [
+    { path: "../App.java" },
+    { path: "D:/project/App.java" },
+    { path: "/App.java" },
+    { version: -1 },
+    { cursor: { line: 1.5, column: 2 } },
+    { selection: { ...focus.selection, text: "不在选区内" } },
+  ]) {
+    expect(readEditorContext({
+      version: 1, references: [focus, { ...focus, ...invalid }],
+    })).toBeUndefined();
+  }
+  expect(readCandidate({ read: () => focus, subscribe: () => () => {} },
+    project, agentKey)).toBeUndefined();
+});
+
+it("保存当前项目后才异步复查授权，手动取消不写盘", async () => {
+  const input = submission();
+  await expect(prepareEditorSubmission(input)).resolves.toBe(true);
+  expect(input.editor.unsaved).toHaveBeenCalledWith(project);
+  expect(input.editor.save).toHaveBeenCalledWith(document.path);
+  expect(input.confirm).not.toHaveBeenCalled();
+  expect(input.source.verify).toHaveBeenCalledWith(project, agentKey, focus);
+  expect(input.editor.save.mock.invocationCallOrder[0]!).toBeLessThan(
+    input.source.verify.mock.invocationCallOrder[0]!,
+  );
+  const manual = submission();
+  manual.confirm.mockResolvedValue(false);
+  await expect(prepareEditorSubmission({ ...manual, autoSave: false })).resolves.toBe(false);
+  expect(manual.editor.save).not.toHaveBeenCalled();
+});
+
+it.each(["conflict", "save", "permission", "scope", "selection", "missing"] as const)(
+  "保存或授权发生变化即停止发送 %s", async (caseName) => {
+    const input = submission();
+    if (caseName === "conflict")
+      input.editor.snapshot.mockReturnValue({ ...document, conflict: true });
+    if (caseName === "save") input.editor.save.mockResolvedValue(false);
+    if (caseName === "permission") input.source.verify.mockResolvedValue(false);
+    if (caseName === "scope") input.current.mockReturnValueOnce(true).mockReturnValue(false);
+    if (caseName === "selection")
+      input.source.read.mockReturnValueOnce(focus).mockReturnValue({ ...focus, version: 9 });
+    await expect(prepareEditorSubmission({
+      ...input, source: caseName === "missing" ? undefined : input.source,
+    })).rejects.toThrow();
+  },
+);
+
+it("队列、补充与直接重试保留原选区，原始位置不写入提问正文", async () => {
+  const context = editorFields(editorContext, editorContext);
+  expect(context.editorContext?.references).toHaveLength(1);
+  await writePromptQueue("draft", [{ ...context, text: "问题", attachments: [] }]);
+  const queued = readPromptQueue("draft")[0]!;
+  const options = queuedSkillOptions(queued);
+  expect(options?.editorContext).toEqual(editorContext);
+  const verifier = createEditorVerifier();
+  const { source } = submission();
+  const remove = verifier.register(source);
+  const store = createSessionStore(agentKey, undefined, undefined, undefined, {
+    workspacePath: project,
+    verifyEditorContext: (value) => verifier.verify(project, agentKey, value),
+  });
+  const prompt = vi.fn<(text: string) => Promise<{ stopReason: "end_turn" }>>()
+    .mockResolvedValue({ stopReason: "end_turn" });
+  store.getState().bindSession({ prompt, cancel() {} });
+  expect(store.getState().sendPrompt("问题", [], options)).toBe(true);
+  await vi.waitFor(() => expect(store.getState().isAgentRunning).toBe(false));
+  const wire = editorWire("问题", editorContext);
+  expect(wire).not.toContain(focus.docId);
+  expect(prompt.mock.calls[0]?.[0]).toBe(wire);
+  const user = store.getState().items.find((item) => item.kind === "user")!;
+  expect(user).toMatchObject({ text: "问题", editorContext });
+  const restored = restoreStoppedTurns([{ ...user, text: wire, editorContext: undefined }], [user]);
+  expect(restored[0]).toMatchObject({ text: "问题", editorContext });
+  store.getState().retryLastPrompt();
+  await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
+  expect(prompt.mock.calls[1]?.[0]).toBe(wire);
+  remove();
+  store.getState().retryLastPrompt();
+  await vi.waitFor(() => expect(store.getState().isAgentRunning).toBe(false));
+  expect(prompt).toHaveBeenCalledTimes(2);
+  store.getState().bindSession(null);
+});
+
+it("等待复查时注销文档域，旧授权不能复活", async () => {
+  const verifier = createEditorVerifier();
+  const { source } = submission();
+  const release = verifier.register(source);
+  const result = verifier.verify(project, agentKey, editorContext);
+  release();
+  await expect(result).resolves.toBe(false);
+});
