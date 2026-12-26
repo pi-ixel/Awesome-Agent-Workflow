@@ -570,3 +570,10 @@ it("切换会话后拒绝旧符号核验", async () => {
   await act(() => Promise.resolve(done()));
   expect(draft.put).not.toHaveBeenCalled();
 });
+
+it("全局搜索框中 Ctrl+Shift+F 进入当前工作区全文搜索", () => {
+  setup();
+  const input = open();
+  fireEvent.keyDown(input, {key:"F", code:"KeyF", ctrlKey:true, shiftKey:true});
+  expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+});

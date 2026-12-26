@@ -1,3 +1,4 @@
+import { projectFind } from "./projectFind.ts";
 import { useDraftContext } from "../codeNavigation/draftContext.ts";
 import { SearchContext } from "./SearchContext.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -342,6 +343,13 @@ export function TextSearch({
       size="fileSearch"
       onDismiss={close}
       onPanelKeyDown={(e) => {
+        if (projectFind(e.nativeEvent) && valid()) {
+          e.preventDefault();
+          e.stopPropagation();
+          input.current?.focus();
+          input.current?.select();
+          return;
+        }
         if (
           e.nativeEvent.isComposing ||
           e.nativeEvent.keyCode === 229 ||

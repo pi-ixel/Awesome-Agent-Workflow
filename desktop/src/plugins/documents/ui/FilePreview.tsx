@@ -383,6 +383,7 @@ function PreviewBody({
       ) : (
         <div
           aria-label="文件源码"
+          data-wrap-source={wrap || undefined}
           className={`font-mono text-xs leading-6 ${wrap ? "" : "w-max min-w-full"}`}
         >
           {rawLines.slice(0, visible).map((text, index) => (
