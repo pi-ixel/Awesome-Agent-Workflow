@@ -72,6 +72,9 @@
   "plugins/documents/codeNavigation/useOutline.tsx": [
     "专用渲染依赖 · @codemirror/view"
   ],
+  "plugins/documents/editor/chatContext.ts": [
+    "专用渲染依赖 · @codemirror/view"
+  ],
   "plugins/documents/editor/indentation.ts": [
     "专用渲染依赖 · @codemirror/state"
   ],
