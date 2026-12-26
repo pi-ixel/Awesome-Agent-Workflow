@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
-import type { Shortcuts } from "../../workbench/service.ts";
+import { matchesShortcut, type Shortcuts } from "../../workbench/service.ts";
 import type { EditorIntelligence } from "../editor/intelligence.ts";
 import {
   NavigationPopup,
@@ -60,20 +60,6 @@ export function useFileProblems(
       unbind();
     };
   }, [enabled, provider, shortcuts, view]);
-  useEffect(() => {
-    if (!panel || !active || !shortcuts || panel.owner !== provider) return;
-    return shortcuts.bind("problems.source", (event) => {
-      const node =
-        event.target instanceof Element
-          ? event.target.closest<HTMLElement>("[data-problem-index]")
-          : null;
-      if (!node || event.isComposing || !active.current()) return false;
-      const index = Number(node.dataset.problemIndex);
-      if (!active.open(index, false)) return false;
-      setPanel(undefined);
-      return true;
-    });
-  }, [panel, active, shortcuts, provider]);
   const label = total ? "当前文件有 " + total + " 个问题" : "检查不完整";
   const start = panel && panel.start < total ? panel.start : 0;
   const button =
@@ -120,7 +106,20 @@ export function useFileProblems(
                 <div
                   className="route-hit"
                   key={item.id}
-                  data-problem-index={start + i}
+                  onKeyDown={(event) => {
+                    if (
+                      !matchesShortcut(
+                        shortcuts,
+                        "problems.source",
+                        event.nativeEvent,
+                      ) ||
+                      !active?.current()
+                    )
+                      return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    source(start + i);
+                  }}
                 >
                   <LocationButton
                     data-hint={item.message + " · " + item.rule}
