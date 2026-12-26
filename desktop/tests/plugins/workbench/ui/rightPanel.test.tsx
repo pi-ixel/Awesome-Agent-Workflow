@@ -281,8 +281,8 @@ describe("项目右栏", () => {
   it("切项目使迟到文件读取失效，释放旧预览监听并保留当前监听", async () => {
     const stopA = vi.fn();
     const stopB = vi.fn();
-    const watch = vi.spyOn(panelService, "watch").mockImplementation(async (paths) =>
-      paths[0]?.path === "D:/a" ? stopA : stopB,
+    const watch = vi.spyOn(panelService, "watch").mockImplementation((paths) =>
+      Promise.resolve(paths[0]?.path === "D:/a" ? stopA : stopB),
     );
     let finish: ((data: FilePreview) => void) | undefined;
     vi.spyOn(panelService, "preview").mockImplementation((path) =>
