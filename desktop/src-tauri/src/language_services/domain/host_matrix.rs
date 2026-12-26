@@ -47,14 +47,12 @@ const CASES: [Case; 3] = [
 ];
 
 fn fixture() -> (tempfile::TempDir, Domain, Vec<Workspace>) {
+    shared_fixture(Arc::new(Budget::new(100_000_000)))
+}
+
+fn shared_fixture(budget: Arc<Budget>) -> (tempfile::TempDir, Domain, Vec<Workspace>) {
     let dir = tempfile::tempdir().unwrap();
-    let mut domain = Domain::open(
-        dir.path(),
-        "matrix",
-        Arc::new(Budget::new(100_000_000)),
-        None,
-    )
-    .unwrap();
+    let mut domain = Domain::open(dir.path(), "matrix", budget, None).unwrap();
     let session = domain.session(SESSION).unwrap();
     for case in &CASES {
         let mut files = Files::from([
@@ -249,6 +247,42 @@ fn editor_v1_uses_the_h1_session_for_call_info_and_diagnostics() {
             case.language
         );
     }
+}
+
+#[test]
+fn three_live_requests_isolate_cancellation_and_share_revocation() {
+    let budget = Arc::new(Budget::new(100_000_000));
+    let (_dir, domain, mut workspaces) = shared_fixture(budget.clone());
+    let begin_all = |workers: &mut [Workspace]| {
+        workers
+            .iter_mut()
+            .zip(CASES)
+            .map(|(worker, case)| {
+                worker
+                    .begin(case.caller, at(case.source, "run("), case.source)
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let pending = begin_all(&mut workspaces);
+    workspaces[1].cancel();
+    for (i, (w, p)) in workspaces.iter_mut().zip(pending).enumerate() {
+        assert_eq!(p.cancellation().cancelled(), i == 1);
+        if i == 1 {
+            assert!(w.candidates(p.resolve()).is_err());
+        } else {
+            assert_eq!(rows(w, p)[0].0, CASES[i].target);
+        }
+    }
+    let pending = begin_all(&mut workspaces);
+    domain.revoke().unwrap();
+    for (w, p) in workspaces.iter_mut().zip(pending) {
+        assert!(w.candidates(p.resolve()).is_err());
+    }
+    drop(workspaces);
+    drop(domain);
+    assert!(budget.peak() > 0);
+    assert_eq!(budget.in_use(), 0);
 }
 
 #[test]

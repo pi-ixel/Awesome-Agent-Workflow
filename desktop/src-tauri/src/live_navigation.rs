@@ -1031,8 +1031,6 @@ impl Scope {
                             || uuid::Uuid::new_v4().as_u128(),
                         )?;
                         self.check_lane(lane, epoch)?;
-                        d.plan_rust_input(cache.largest_rust_source)
-                            .map_err(|e| format!("无法核算 Rust 分析所需空间：{e:?}"))?;
                         let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
                         for kind in [Language::Java, Language::Web, Language::Rust] {
                             if !settings::enabled(kind) || !cache.has_language(kind) {
