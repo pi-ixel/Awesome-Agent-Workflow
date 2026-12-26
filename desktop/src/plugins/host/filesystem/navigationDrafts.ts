@@ -107,11 +107,19 @@ export function withDrafts(
       )
     )
       return call<T>(...args);
+    // The cursor's source is a separate IPC field, independent of dirty overlays.
+    // A disabled language must not send it, including after waiting for another file.
+    const carriesSource = "source" in input || input.op === "editor";
+    const path = "path" in input ? input.path : undefined;
+    const permitted = () => !carriesSource || (
+      typeof path === "string" && roots.some(root => languageInput(root, path))
+    );
+    if (!permitted()) throw stale();
     await flush();
-    if (!unchanged()) throw stale();
+    if (!permitted() || !unchanged()) throw stale();
     const expected = revision;
     const result = await call<T>(...args);
-    if (expected !== revision || !unchanged()) throw stale();
+    if (expected !== revision || !permitted() || !unchanged()) throw stale();
     return result;
   };
 }

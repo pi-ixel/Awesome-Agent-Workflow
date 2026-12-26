@@ -44,6 +44,8 @@ function fixture() {
     calls,
     gate,
     query: () => call("code_navigation", { input: { op: "outline" } }),
+    source: (op: string, path: string) =>
+      call("code_navigation", { input: { op, path, source: "private source" } }),
     edit: (...items: NavigationDraft[]) => {
       docs = items;
     },
@@ -56,6 +58,31 @@ function fixture() {
   };
 }
 describe("项目草稿同步", () => {
+  it("关闭语言后直接跳转、候选和大纲均不得发送原文，包括其他文件同步期间关闭", async () => {
+    const state = codeOptions.read();
+    const mask = vi.spyOn(codeOptions, "read");
+    const t = fixture();
+    const file = "D:/app/Controller.java";
+    try {
+      mask.mockReturnValue({ ...state, mask: 2 });
+      for (const op of ["definition", "typeDefinition", "references", "outline"]) {
+        await expect(t.source(op, file)).rejects.toThrow();
+      }
+      expect(t.calls).toEqual([]);
+      mask.mockReturnValue({ ...state, mask: 3 });
+      t.edit(draft("D:/app/Router.ts", 1));
+      t.gate.mockImplementationOnce(() => {
+        mask.mockReturnValue({ ...state, mask: 2 });
+        return Promise.resolve();
+      });
+      await expect(t.source("definition", file)).rejects.toThrow();
+      expect(t.calls.map(c => c.op)).toEqual(["drafts"]);
+      expect(JSON.stringify(t.calls)).not.toContain("private source");
+      await expect(t.source("definition", "D:/linked/test.ts")).resolves.toBe("answer");
+    } finally {
+      mask.mockRestore();
+    }
+  });
   it("语言开关变化同时释放相应源码和模型覆盖，不阻断其他语言", async () => {
     const state = codeOptions.read();
     const mask = vi.spyOn(codeOptions, "read");

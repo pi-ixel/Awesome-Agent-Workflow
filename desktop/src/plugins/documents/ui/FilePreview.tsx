@@ -511,7 +511,7 @@ export function FilePreview({
   const [sourceView,setSourceView] = useState<EditorView|null>(null);
   const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, turn: turnCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
     documents, project, path,
-    !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
+    codeOptions.allows(path) && !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
     onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode, sourceView,
   );
   const initialAnnotation =
