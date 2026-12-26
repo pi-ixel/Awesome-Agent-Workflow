@@ -1,7 +1,11 @@
+import { useCallback } from "react";
+import { ActionButton } from "../../../shared/ui/controls.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { GlobeIcon } from "../../../shared/ui/icons.tsx";
 import { singleTarget } from "./singleTarget.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { useEffect, useRef, useState,useSyncExternalStore } from "react";
-import { NavigationPopup } from "./NavigationPopup.tsx";
+import { LocationButton, NavigationPopup } from "./NavigationPopup.tsx";
 import { insidePath, pathKey, pathName } from "../../../shared/panelPaths.ts";
 import type { CandidatePage } from "../../host/types.ts";
 import type { DocumentsService } from "../service.ts";
@@ -73,6 +77,12 @@ export function useRouteMarkers(
   // Only this editor's initial discovery gets priority over its background
   // relationship scan. Never block a user-initiated navigation.
   const pauseInspection = useRef<(() => () => void) | undefined>(undefined);
+  const [owner,setOwner] = useState({grant,path,source,el,revision,settingsRevision});
+  if (grant!==owner.grant || path!==owner.path || source!==owner.source || el!==owner.el || revision!==owner.revision || settingsRevision!==owner.settingsRevision) {
+    setOwner({grant,path,source,el,revision,settingsRevision});
+    setData(undefined);
+    setPopup(undefined);
+  }
   const discovery = useRef<Promise<void> | undefined>(undefined);
 
   const close = () => {
@@ -80,8 +90,7 @@ export function useRouteMarkers(
     setPopup(undefined);
   };
   useEffect(() => {
-    setData(undefined);
-    close();
+    seq.current++;
     if (!grant?.routeSearch || !source || !el || !insidePath(grant.root, path))
       return;
     // This inexpensive screen never supplies locations. Only validated H1 facts do.
@@ -193,7 +202,7 @@ export function useRouteMarkers(
         !valid()
       )
         return;
-      setData({ path, grant: grant!, source: source!, valid, lines });
+      setData({ path, grant: grant!, source: source, valid, lines });
     }
     // Settings and inactive tabs can hide an already mounted editor.
     const visibility = new MutationObserver(() => schedule());
@@ -290,7 +299,7 @@ export function useRouteMarkers(
   }
   return {
     discovery,
-    pauseInspection,
+    registerPause: useCallback((value: typeof pauseInspection.current) => { pauseInspection.current = value; }, []),
     hasMarkers: !!markers,
     active: !!menu,
     context(e: React.MouseEvent) {
@@ -313,7 +322,7 @@ export function useRouteMarkers(
           ? "查找前端调用"
           : "转到后端接口";
       return (
-        <button
+        <IconButton iconSize="compact"
           type="button"
           className="code-route"
           aria-label={label + " " + rows[0]!.name}
@@ -326,12 +335,8 @@ export function useRouteMarkers(
             void query({ markers, rows, x: r.right, y: r.bottom });
           }}
         >
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <circle cx="10" cy="10" r="8" />
-            <ellipse cx="10" cy="10" rx="3.5" ry="8" />
-            <path d="M2 10h16" />
-          </svg>
-        </button>
+          <GlobeIcon className="ui-icon-16" />
+        </IconButton>
       );
     },
     layer:
@@ -340,20 +345,20 @@ export function useRouteMarkers(
         page={menu.page} heading={menu.rows[0]!.route?.direction === "definition" ? "前端调用" : "后端接口"}
         summary={menu.rows.map((r) => r.name).join(" / ")}>
           {menu.context ? (
-            <button onClick={() => void query(menu)}>
+            <ActionButton tone="ghost" onClick={() => void query(menu)}>
               {menu.rows[0]!.route!.direction === "definition"
                 ? "查找前端调用"
                 : "转到后端接口"}
-              　{menu.rows[0]!.name}
-            </button>
+               {menu.rows[0]!.name}
+            </ActionButton>
           ) : menu.message ? (
             <div>{menu.message}</div>
           ) : (
             <>
               {menu.page?.items.map((r, i) => (
                 <div key={i} className="route-hit">
-                  <button
-                    title={r.path}
+                  <LocationButton
+                    data-hint={r.path}
                     onClick={() => go(r)}
                     onKeyDown={(e) => {
                       if (
@@ -370,16 +375,16 @@ export function useRouteMarkers(
                     <span className="route-file">{pathName(r.path)} · {r.line}</span>
                     <code>{r.name.split(" · ")[0]}</code>
                     {!r.name.endsWith(" · 静态") && (
-                      <small title={candidateReason(menu.rows[0]!.name, r.name)}>候选</small>
+                      <small data-hint={candidateReason(menu.rows[0]!.name, r.name)}>候选</small>
                     )}
-                  </button>
+                  </LocationButton>
                   {canAdd && insidePath(menu.markers.grant.root, r.path) && (
-                    <button
+                    <IconButton iconSize="compact"
                       aria-label={"加入草稿 " + r.name.replace(/ · 静态$/, "")}
                       onClick={() => go(r, true)}
                     >
                       ＋
-                    </button>
+                    </IconButton>
                   )}
                 </div>
               ))}

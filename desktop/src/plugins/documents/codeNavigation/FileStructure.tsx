@@ -283,7 +283,7 @@ export function FileStructure({
                   {!item.body && (
                     <span
                       className="block truncate font-mono text-ink-subtle"
-                      title={lines[item.line - 1]?.trim()}
+                      data-hint={lines[item.line - 1]?.trim()}
                     >
                       {lines[item.line - 1]?.trim()}
                     </span>
@@ -291,13 +291,13 @@ export function FileStructure({
                 </span>
                 <span
                   className="max-w-28 truncate text-ink-subtle"
-                  title={item.returns ?? undefined}
+                  data-hint={item.returns ?? undefined}
                 >
                   {item.returns}
                 </span>
                 <span
                   className="min-w-6 shrink-0 text-right text-ink-faint tabular-nums"
-                  title={"第 " + item.line + " 行"}
+                  data-hint={"第 " + item.line + " 行"}
                 >
                   {item.line}
                 </span>
@@ -312,7 +312,7 @@ export function FileStructure({
           {page?.complete && !rows.length && <p>没有匹配的文件结构</p>}
         </div>
         <small className="text-ui-sm text-ink-subtle">
-          ↑ ↓ 选择　Enter 跳转　Esc 关闭
+          ↑ ↓ 选择 Enter 跳转 Esc 关闭
         </small>
       </div>
     </ModalShell>
@@ -332,7 +332,7 @@ function SymbolIcon({ item, depth }: { item: Item; depth: number }) {
   return (
     <span
       aria-hidden="true"
-      title={label}
+      data-hint={label}
       style={{ marginLeft: depth * 20 }}
       className={`code-symbol ${tone}`}
     >

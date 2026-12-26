@@ -332,8 +332,73 @@
     },
     "targets": []
   },
+  "plugins/documents/codeNavigation/FileStructure.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "FileStructure",
+        "SymbolIcon"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/documents/codeNavigation/NavigationPopup.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "LocationButton", "NavigationPopup"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/documents/codeNavigation/useOutline.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "useOutline/gutter"
+      ]
+    },
+    "targets": [
+      "useOutline/gutter → plugins/documents/codeNavigation/useOutline.tsx#useOutline/gutter"
+    ]
+  },
+  "plugins/documents/codeNavigation/useRouteMarkers.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "useRouteMarkers/gutter"
+      ]
+    },
+    "targets": [
+      "useRouteMarkers/gutter → (inline)"
+    ]
+  },
+  "plugins/documents/search/SearchContext.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "SearchContext"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/documents/search/TextSearch.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "TextSearch",
+        "snippet"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/workbench/ui/CodeIntelligenceSettings.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "Btn",
+        "CodeIntelligenceSettings",
+        "CodeIntelligenceSettings/option",
+        "CodeIntelligenceSettings/prompt"
+      ]
+    },
+    "targets": []
+  },
   "plugins/documents/search/GlobalSearch.tsx": {
-    "definitions": { "导航与列表": ["GlobalSearch", "Search", "TextSearch"] },
+    "definitions": { "导航与列表": ["GlobalSearch", "Search"] },
     "targets": []
   },
   "plugins/documents/ui/workbench.tsx": {
@@ -2282,6 +2347,8 @@
       "布局与操纵": ["GeneralSettings"]
     },
     "targets": [
+      "\"code-intelligence\"/Icon → shared/ui/icons.tsx#CodeIcon",
+      "\"code-intelligence\"/View → plugins/workbench/ui/CodeIntelligenceSettings.tsx#CodeIntelligenceSettings",
       "\"general\"/Icon → shared/ui/icons.tsx#SlidersHorizontalIcon",
       "\"general\"/View → plugins/workbench/ui/settingsContributions.tsx#GeneralSettings"
     ]

@@ -54,21 +54,21 @@ it("routes explicit source locations separately from URLs, rejects parent traver
   expect(url).toHaveBeenCalledWith("https://example.com/a.js:4");
 });
 it("restores an explicit window opt-in only after a new host capability check", async () => {
-  const unregister = preference.register(async () => true);
+  const unregister = preference.register(() => Promise.resolve(true));
   const close = preference.inspect();
   await vi.waitFor(() => expect(preference.read()).toBe("off"));
   preference.set(true);
   close();
   unregister();
-  const denied = preference.register(async () => false);
+  const denied = preference.register(() => Promise.resolve(false));
   await Promise.resolve();
   expect(preference.read()).toBe("unavailable");
   denied();
-  const release = preference.register(async () => true);
+  const release = preference.register(() => Promise.resolve(true));
   await vi.waitFor(() => expect(preference.read()).toBe("on"));
   preference.set(false);
   release();
-  const probe = vi.fn(async () => true);
+  const probe = vi.fn(() => Promise.resolve(true));
   preference.register(probe)();
   expect(probe).not.toHaveBeenCalled();
 });

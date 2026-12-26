@@ -55,11 +55,11 @@ it("shares one watcher and releases it after the last subscriber", async () => {
 });
 it("hands off only a bound ticket and releases it when replacement fails", async () => {
   const calls: {op:string; previous?:string; session?:string}[] = [];
-  const scope = navigationScope(async <T,>(_command:string,args?: Parameters<NativeInvoke>[1]) => {
+  const scope = navigationScope(<T,>(_command:string,args?: Parameters<NativeInvoke>[1]) => {
     const {input} = args as {input: {op:string; previous?:string; session?:string}};
     calls.push(input);
-    if(input.previous) throw new Error("authorization changed");
-    return {session:"native-1",root:"D:/demo"} as T;
+    if(input.previous) return Promise.reject(new Error("authorization changed"));
+    return Promise.resolve({session:"native-1",root:"D:/demo"} as T);
   });
   const project = {agent:"a",project:"D:/demo",root:"D:/demo"};
   scope.select({...project,id:"one"});

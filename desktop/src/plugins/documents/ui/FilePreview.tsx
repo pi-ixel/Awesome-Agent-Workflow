@@ -1,3 +1,4 @@
+import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { pendingCodeVisit } from "../search/textLocation.ts";
 import {useOutline} from "../codeNavigation/useOutline.tsx";
@@ -59,7 +60,7 @@ import { MermaidBlock } from "../../../shared/ui/markdown/MermaidBlock.tsx";
 import { FileMarkdownPreview } from "./FileMarkdownPreview.tsx";
 import { replaceTaskMarker } from "../../../shared/ui/markdown/readingMarkup.ts";
 import { MarkdownAppearance } from "../../../shared/ui/markdown/theme.ts";
-import { NavigationPopup } from "../codeNavigation/NavigationPopup.tsx";
+import { LocationButton, NavigationPopup } from "../codeNavigation/NavigationPopup.tsx";
 import { useCodeNavigation } from "../codeNavigation/useCodeNavigation.ts";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import {
@@ -418,7 +419,7 @@ function PreviewBody({
             </div>
             {peek?.line===index+1 && <section aria-label="行内定义" className="sticky left-0 flex h-64 max-h-[42vh] w-full min-w-0 flex-col border-y border-focus-ring bg-surface">
               <div className="flex shrink-0 items-center gap-2 border-b border-line bg-raised px-3 py-1 text-ui-sm">
-                <span className="min-w-0 flex-1 truncate" title={peek.target.path}>↳ {peek.target.path.split(/[\\/]/).at(-1)} · {peek.target.range.start.line+1}</span>
+                <span className="min-w-0 flex-1 truncate" data-hint={peek.target.path}>↳ {peek.target.path.split(/[\\/]/).at(-1)} · {peek.target.range.start.line+1}</span>
                 <ActionButton tone="ghost" size="compact" onClick={peek.open}>打开文件 ↗</ActionButton>
                 <ActionButton tone="ghost" size="compact" onClick={peek.close}>关闭</ActionButton>
               </div>
@@ -511,7 +512,7 @@ export function FilePreview({
   if (pending && !currentResult.data && !currentResult.error && !currentResult.windowInfo)
     setResult({path,seedGrant:grant,data:{kind:"text",mime:"text/plain",content:pending.text,
       bytes:new TextEncoder().encode(pending.text).length}});
-  const { relations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
+  const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
     documents, project, path,
     !currentResult.windowInfo && currentResult.data?.kind === "text" ? currentResult.data.content : undefined,
     onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode,
@@ -781,13 +782,13 @@ export function FilePreview({
   const structureText = codeOptions.allows(path) && pureCode && !dirty && !currentResult.windowInfo && effectiveData?.kind === "text" &&
     /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? effectiveData.content : undefined;
   const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
-  const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.pauseInspection);
-  useLayoutEffect(() => { relations.current = structure.relations; }, [relations, structure.relations]);
+  const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause);
+  useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
   const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
   const openOutline = () => {
     if (grant?.current() && structureText !== undefined) setOutline({grant,path,text:structureText});
   };
-  useEffect(() => {setOutline(undefined);},[grant,path,structureText]);
+  if (outline && (outline.grant !== grant || outline.path !== path || outline.text !== structureText)) setOutline(undefined);
   const headerInner = (
     <div
       ref={setHeaderRow}
@@ -796,10 +797,10 @@ export function FilePreview({
     >
       {grant && <div className="code-history">
         {([["后退","←",back,previous],["前进","→",forward,next]] as const).map(([label,arrow,move,dest])=>
-          <button type="button" key={label} aria-label={label} disabled={!move} onClick={move}
-            title={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+" (Ctrl+Alt+"+arrow+")"}>
-            <svg viewBox="0 0 20 20" aria-hidden="true" style={{transform:label==="前进"?"rotate(180deg)":undefined}}><path d="M17 10H3m6-6-6 6 6 6"/></svg>
-          </button>)}
+          <IconButton iconSize="compact" type="button" key={label} aria-label={label} disabled={!move} onClick={move}
+            data-hint={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+" (Ctrl+Alt+"+arrow+")"}>
+            {label==="前进" ? <ArrowRightIcon className="ui-icon-16" /> : <ArrowLeftIcon className="ui-icon-16" />}
+          </IconButton>)}
       </div>}
       <Breadcrumb
         scroll
@@ -828,11 +829,11 @@ export function FilePreview({
       <div className="flex shrink-0 items-center gap-2 pr-1.5">
         {jumpHint && <span role="status" className="inline-flex items-center gap-2 text-ui-sm text-ink-subtle">
           <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
-          {jumpHint.returnable && previous && <button type="button" className="cursor-pointer rounded-control px-1 text-info-ink hover:bg-surface-hover" onClick={back}>返回</button>}
+          {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
         </span>}
-        {structureText !== undefined && <button type="button" className="code-tree" title="文件结构 (Ctrl+F12)" aria-label="文件结构" onClick={openOutline}>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h5v4H3zM5 7v9h5m-5-5h5m1-2h6v4h-6zm0 5h6v4h-6z"/></svg>
-        </button>}
+        {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint="文件结构 (Ctrl+F12)" aria-label="文件结构" onClick={openOutline}>
+          <FileTreeIcon className="ui-icon-16" />
+        </IconButton>}
         {canSwitchView && !compactHeader && (
           <SegmentedControl
             groupLabel="文件视图"
@@ -898,7 +899,7 @@ export function FilePreview({
   return (
     <aside
       ref={navigationRef}
-      onContextMenu={routes.context}
+      onContextMenu={(event)=>routes.context(event)}
       tabIndex={-1}
       data-file-search-scope={scope}
       onKeyDown={(event) => {
@@ -931,7 +932,7 @@ export function FilePreview({
         {navigationCandidates.page.items.map((item,index)=>{
           const add=canAdd&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
           return <div key={index} className="route-hit" data-candidate={index}>
-            <button type="button" title={item.path} disabled={item.dirty}
+            <LocationButton data-hint={item.path} disabled={item.dirty}
               onClick={()=>chooseCandidate(item)}
               onKeyDown={e=>{
                 if(!e.ctrlKey||e.key!=="Enter"||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;
@@ -940,9 +941,9 @@ export function FilePreview({
               }}>
               <span className="route-file">{pathName(item.path)} · {item.line}</span>
               <code>{item.name}</code>
-              {item.dirty ? <small>未保存</small> : item.exact===false && <small title="当前代码无法唯一确认该声明关系">候选</small>}
-            </button>
-            {add&&<button type="button" aria-label={"加入草稿 "+item.name} title="加入草稿 · Ctrl+Enter" onClick={()=>chooseCandidate(item,true)}>＋</button>}
+              {item.dirty ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
+            </LocationButton>
+            {add&&<IconButton iconSize="compact" type="button" aria-label={"加入草稿 "+item.name} data-hint="加入草稿 · Ctrl+Enter" onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
           </div>;
         })}
       </NavigationPopup>}

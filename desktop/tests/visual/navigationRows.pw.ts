@@ -876,7 +876,15 @@ for (const deviceScaleFactor of [1, 1.25]) {
       const nav = page.getByRole("switch", { name: "本地代码导航与全文搜索", exact: true });
       await expect(nav).toBeDisabled();
       await expect(nav).not.toBeChecked();
-      verified.push("本地代码导航与全文搜索");
+      for (const name of switchCoverage["plugins/workbench/ui/CodeIntelligenceSettings.tsx"].flat()) {
+        const control = page.getByRole("switch", {name, exact:true});
+        if (await control.isEnabled()) await expectSameInk(name,control);
+        else {
+          await expect(control).toBeDisabled();
+          await expect(control).toBeVisible();
+          verified.push(name);
+        }
+      }
       await glass.press("Space");
       for (const name of switchCoverage["plugins/updates/ui/DesktopUpdate.tsx"].slice(1).flat())
         await expectSameInk(name);

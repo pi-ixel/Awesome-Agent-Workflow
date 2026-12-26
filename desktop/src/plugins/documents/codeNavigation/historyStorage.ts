@@ -40,7 +40,7 @@ export const saveQueries = (grant: Grant | undefined, queries: string[]) =>
 function relative(path: string) {
   return (
     path.length <= 512 &&
-    !/[\\:\x00-\x1f]/.test(path) &&
+    !/[\\:]/.test(path) && !Array.from(path).some(c => c.charCodeAt(0) < 32) &&
     path
       .split("/")
       .every((p) => p && p !== "." && p !== ".." && !/[. ]$/.test(p))

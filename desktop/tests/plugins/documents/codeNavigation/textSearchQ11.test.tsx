@@ -10,16 +10,16 @@ import {
   waitFor,
   act,
 } from "@testing-library/react";
-import { GlobalSearch } from "../../src/plugins/documents/search/GlobalSearch.tsx";
+import { GlobalSearch } from "../../../../src/plugins/documents/search/GlobalSearch.tsx";
 import {
   hitKey,
   location,
   receiveLocation,
   type Grant,
   type Hit,
-} from "../../src/plugins/documents/search/textLocation.ts";
-import type { DocumentsService } from "../../src/plugins/documents/service.ts";
-import { revealJavaTarget } from "../../src/plugins/documents/ui/javaDefinition.ts";
+} from "../../../../src/plugins/documents/search/textLocation.ts";
+import type { DocumentsService } from "../../../../src/plugins/documents/service.ts";
+import { revealJavaTarget } from "../../../../src/plugins/documents/ui/javaDefinition.ts";
 
 afterEach(() => {
   cleanup();
@@ -52,35 +52,35 @@ function setup(items: Hit[] = [a, b]) {
     id: "s1",
     root,
     current: () => active,
-    textPage: vi.fn(async () => ({ items, done: true, partial: false })),
-    textConfirm: vi.fn(async () => true),
+    textPage: vi.fn(() => Promise.resolve(({ items, done: true, partial: false }))),
+    textConfirm: vi.fn(() => Promise.resolve(true)),
     textClose: vi.fn(),
     invalidate: vi.fn(),
   };
-  const preview = vi.fn(async (path: string) => ({
+  const preview = vi.fn((path: string) => Promise.resolve(({
     kind: "text",
     content: files.get(path)!,
-  }));
+  })));
   const documents = {
     codeNavigation: grant,
     isActive: () => active,
     preview,
-    watch: vi.fn(async (_root: string, _paths: unknown, fn: () => void) => {
+    watch: vi.fn((_root: string, _paths: unknown, fn: () => void) => {
       change = fn;
-      return () => {};
+      return Promise.resolve(() => {});
     }),
   } as unknown as DocumentsService;
   const openPath = vi.fn(
-    async (
+    (
       _project: string,
       _path: string,
       _line?: number,
       active?: () => boolean,
       opened?: () => void,
     ) => {
-      if (!active?.()) return false;
+      if (!active?.()) return Promise.resolve(false);
       opened?.();
-      return true;
+      return Promise.resolve(true);
     },
   );
   const el = document.createElement("button");
@@ -219,7 +219,7 @@ it("文件变化或撤权后拒绝迟到的预览与打开", async () => {
   fireEvent.keyDown(field, { key: "Enter" });
   change();
   revoke();
-  await act(async () => resolve(true));
+  await act(() => Promise.resolve(resolve(true)));
   expect(preview).not.toHaveBeenCalled();
   expect(openPath).not.toHaveBeenCalled();
   expect(screen.queryAllByRole("option")).toHaveLength(0);
@@ -260,9 +260,9 @@ it("UTF-16 校验拒绝陈旧列，实际选区不包含行号", () => {
 it("正式标签未激活前保留浮层，换词后拒绝延迟激活", async () => {
   const { search, openPath } = setup();
   let delivered: (() => void) | undefined;
-  openPath.mockImplementation(async (_p, _f, _line, _active, done) => {
+  openPath.mockImplementation((_p, _f, _line, _active, done) => {
     delivered = done;
-    return true;
+    return Promise.resolve(true);
   });
   const field = search();
   await screen.findAllByRole("option");
@@ -289,7 +289,7 @@ it("空首页继续读取，不完整页显示状态，旧查询回包不能覆�
   await waitFor(() => expect(grant.textPage).toHaveBeenCalledTimes(1));
   fireEvent.change(field, { target: { value: "search" } });
   await screen.findByRole("option");
-  await act(async () => late({ items: [a], done: true, partial: false }));
+  await act(() => Promise.resolve(late({ items: [a], done: true, partial: false })));
   expect(screen.getByRole("group").getAttribute("aria-label")).toBe(
     "src/B.java",
   );
@@ -302,8 +302,8 @@ it("目标读取期间失效，丢弃正文，不显示高亮", async () => {
   await screen.findByText(/无法安全预览/);
   expect(screen.queryByLabelText("代码预览")).toBeNull();
 });
-import { useCodeNavigation } from "../../src/plugins/documents/codeNavigation/useCodeNavigation.ts";
-import { revealLocation } from "../../src/plugins/documents/search/textLocation.ts";
+import { useCodeNavigation } from "../../../../src/plugins/documents/codeNavigation/useCodeNavigation.ts";
+import { revealLocation } from "../../../../src/plugins/documents/search/textLocation.ts";
 it("延迟挂载的文件视图兼容 Windows 路径，正文不一致时不交付选区", () => {
   const { grant } = setup();
   const typed = grant as unknown as Grant;
@@ -311,7 +311,7 @@ it("延迟挂载的文件视图兼容 Windows 路径，正文不一致时不交�
   const docs = {
     codeNavigation: typed,
     isActive: () => true,
-    watch: async () => () => {},
+    watch: () => Promise.resolve(() => {}),
   } as unknown as DocumentsService;
   const text = files.get(b.path)!;
   const target = location(
@@ -319,7 +319,7 @@ it("延迟挂载的文件视图兼容 Windows 路径，正文不一致时不交�
     "search",
     text,
   )!;
-  const old = HTMLElement.prototype.scrollIntoView;
+  const old = Object.getOwnPropertyDescriptor(HTMLElement.prototype,"scrollIntoView");
   HTMLElement.prototype.scrollIntoView = vi.fn();
   function View({ source }: { source: string }) {
     const { view } = useCodeNavigation(
@@ -349,7 +349,7 @@ it("延迟挂载的文件视图兼容 Windows 路径，正文不一致时不交�
     expect(window.getSelection()?.toString()).toBe("search");
     mounted.unmount();
   } finally {
-    HTMLElement.prototype.scrollIntoView = old;
+    if (old) Object.defineProperty(HTMLElement.prototype,"scrollIntoView",old); else Reflect.deleteProperty(HTMLElement.prototype,"scrollIntoView");
   }
 });
 it("全文加入草稿保留 CRLF 和 UTF-16 位置，不打开或发送", async () => {
@@ -388,7 +388,7 @@ it("全文核验中切换工作区再返回，不能追加旧位置", async () =
     draft.workspace.setState({ activePath: "D:/else" });
     draft.workspace.setState({ activePath: root });
   });
-  await act(async () => done());
+  await act(() => Promise.resolve(done()));
   expect(draft.put).not.toHaveBeenCalled();
 });
 it("匹配开关和文件掩码进入首个请求，重开保留，正则错误不算空结果", async () => {
@@ -424,7 +424,7 @@ it("匹配开关和文件掩码进入首个请求，重开保留，正则错误�
     "true",
   );
   expect(
-    (screen.getByLabelText("排除文件掩码") as HTMLInputElement).value,
+    screen.getByLabelText<HTMLInputElement>("排除文件掩码").value,
   ).toBe("**/test/**");
 });
 it("同一行两个变长命中可分别预览和定位，UTF16 以实际文本计", async () => {

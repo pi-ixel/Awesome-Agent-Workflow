@@ -10,13 +10,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { it, expect, vi, afterEach } from "vitest";
-import { GlobalSearch } from "../../src/plugins/documents/search/GlobalSearch.tsx";
+import { GlobalSearch } from "../../../../src/plugins/documents/search/GlobalSearch.tsx";
 import {
   distinct,
   recentRows,
   type Row,
-} from "../../src/plugins/documents/search/globalRows.ts";
-import type { DocumentsService } from "../../src/plugins/documents/service.ts";
+} from "../../../../src/plugins/documents/search/globalRows.ts";
+import type { DocumentsService } from "../../../../src/plugins/documents/service.ts";
 
 const root = "D:/demo",
   file = root + "/Api.java";
@@ -44,35 +44,35 @@ const entries = [{ path: file, relativePath: "Api.java", directory: false }];
 const found = { entries, next: 1, more: false, done: true, notice: null };
 function setup() {
   let active = true;
-  const openPath = vi.fn(async () => true),
+  const openPath = vi.fn(() => Promise.resolve(true)),
     openFileTree = vi.fn();
-  const page = vi.fn(async () => found);
-  const preview = vi.fn(async () => ({
+  const page = vi.fn(() => Promise.resolve(found));
+  const preview = vi.fn(() => Promise.resolve(({
     kind: "text",
     content: "interface Api {}",
-  }));
+  })));
   const grant = {
     root,
     id: "s1",
     current: () => active,
     cancel: vi.fn(),
     invalidate: vi.fn(),
-    confirm: vi.fn(async () => true),
-    location: vi.fn(async () => file),
-    symbols: vi.fn(async () => result([symbol])),
+    confirm: vi.fn(() => Promise.resolve(true)),
+    location: vi.fn(() => Promise.resolve(file)),
+    symbols: vi.fn(() => Promise.resolve(result([symbol]))),
   };
   const documents = {
     codeNavigation: grant,
     preview,
     isActive: () => active,
-    watch: async () => () => {},
-    openFileSearch: async () => ({ page, close: async () => {} }),
-    textWindow: vi.fn(async () => ({
+    watch: () => Promise.resolve(() => {}),
+    openFileSearch: () => Promise.resolve(({ page, close: async () => {} })),
+    textWindow: vi.fn(() => Promise.resolve(({
       version: "v1",
       content: btoa("interface Api {}"),
       bytes: 16,
       dirty: false,
-    })),
+    }))),
   } as unknown as DocumentsService;
   const draft = fixture(root);
   render(
@@ -133,7 +133,7 @@ it("迟到的文件不抢已选符号，Enter 确认目标，查询记录在输�
   open();
   type("Api");
   const selected = await screen.findByText(/^Api · interface/);
-  await act(async () => finish(found));
+  await act(() => Promise.resolve(finish(found)));
   expect(selected.closest("button")?.getAttribute("aria-selected")).toEqual(
     "true",
   );
@@ -213,7 +213,7 @@ it("撤权后延迟确认不能打开文件", async () => {
   enter();
   await waitFor(() => expect(finish).toBeDefined());
   revoke();
-  await act(async () => finish(true));
+  await act(() => Promise.resolve(finish(true)));
   expect(openPath).not.toHaveBeenCalled();
 });
 it("预览默认关，开启后单击不打开；重开保留偏好，文件版本改变拒绝显示", async () => {
@@ -265,7 +265,7 @@ it("文件先到且选择第二项后不因符号到达而改变，保留常规�
   await screen.findByText("ApiImpl.java");
   fireEvent.keyDown(field, { key: "ArrowDown" });
   await waitFor(() => expect(finish).toBeDefined());
-  await act(async () => finish(result([symbol])));
+  await act(() => Promise.resolve(finish(result([symbol]))));
   expect(
     screen
       .getByText("ApiImpl.java")
@@ -334,7 +334,7 @@ it("切换会话后旧确认不打开，新会话不能看到旧查询和变更"
     />,
   );
   open();
-  await act(async () => finish(true));
+  await act(() => Promise.resolve(finish(true)));
   expect(first.openPath).not.toHaveBeenCalled();
   expect(openPath).not.toHaveBeenCalled();
   expect(screen.queryByText("src/Other.ts")).toBeNull();
@@ -363,13 +363,13 @@ it("接口分类首个符号页没有接口时不误报全局无匹配，可翻�
     ),
     ...{ offset: 0, total: 151, ticket: 3, epoch: 7 },
   });
-  const symbolsPage = vi.fn(async () => ({
+  const symbolsPage = vi.fn(() => Promise.resolve(({
     ...result([symbol]),
     offset: 150,
     total: 151,
     ticket: 3,
     epoch: 7,
-  }));
+  })));
   Object.assign(grant, { symbolsPage });
   open();
   fireEvent.click(screen.getByRole("button", { name: "接口" }));
@@ -388,7 +388,7 @@ const httpRow: Row = {
 };
 it("接口路由区分方法、模块、调用和不确定候选，切回类型不串页", async () => {
   const { grant } = setup();
-  const routeSearch = vi.fn(async () => ({
+  const routeSearch = vi.fn(() => Promise.resolve(({
     routeReason: "dynamic route or method",
     complete: false,
     items: [
@@ -402,7 +402,7 @@ it("接口路由区分方法、模块、调用和不确定候选，切回类型�
         route: { direction: "call", uncertain: true },
       },
     ],
-  }));
+  })));
   Object.assign(grant, { routeSearch });
   open();
   fireEvent.click(screen.getByRole("button", { name: "接口" }));
@@ -420,13 +420,13 @@ it("接口路由区分方法、模块、调用和不确定候选，切回类型�
 });
 it("路由续页后 Enter 打开已复核文件", async () => {
   const { grant, openPath } = setup();
-  const routePage = vi.fn(async () => ({
+  const routePage = vi.fn(() => Promise.resolve(({
     ...result([httpRow]),
     offset: 150,
     total: 151,
-  }));
+  })));
   Object.assign(grant, {
-    routeSearch: async () => ({
+    routeSearch: () => Promise.resolve(({
       ...result(
         Array.from({ length: 150 }, (_, i) => ({
           ...httpRow,
@@ -437,7 +437,7 @@ it("路由续页后 Enter 打开已复核文件", async () => {
       total: 151,
       ticket: 1,
       epoch: 7,
-    }),
+    })),
     routePage,
   });
   open();
@@ -456,7 +456,7 @@ it("路由续页后 Enter 打开已复核文件", async () => {
 });
 it("撤权或版本变化不允许打开路由", async () => {
   const { grant, openPath } = setup();
-  Object.assign(grant, { routeSearch: async () => result([httpRow]) });
+  Object.assign(grant, { routeSearch: () => Promise.resolve(result([httpRow])) });
   grant.confirm.mockResolvedValue(false);
   open();
   fireEvent.click(screen.getByRole("button", { name: "接口" }));
@@ -469,14 +469,14 @@ it("撤权或版本变化不允许打开路由", async () => {
 
 it("路由 IPC 拒绝取消后的返回、错票页和切换会话后的旧页", async () => {
   const { navigationForGrant } =
-    await import("../../src/plugins/host/filesystem/codeNavigation.ts");
+    await import("../../../../src/plugins/host/filesystem/codeNavigation.ts");
   let current = true;
   const grant = navigationForGrant(
     root,
     "S1",
     () => current,
-    async <T,>() =>
-      ({ epoch: 7, ticket: 2, offset: 150, items: [], complete: false }) as T,
+    <T,>() =>
+      Promise.resolve(({ epoch: 7, ticket: 2, offset: 150, items: [], complete: false }) as T),
   );
   const pending = grant.routeSearch("/demo");
   grant.cancel();
@@ -522,8 +522,8 @@ it("文件只交给相同草稿的输入框，不能投递给其他会话", asyn
   vi.stubGlobal(
     "DataTransfer",
     class extends Map<string, string> {
-      setData = this.set;
-      getData = this.get;
+      setData = this.set.bind(this);
+      getData = this.get.bind(this);
     },
   );
   vi.stubGlobal(
@@ -539,7 +539,7 @@ it("文件只交给相同草稿的输入框，不能投递给其他会话", asyn
     const input = open();
     fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
     await waitFor(() => expect(received).toHaveBeenCalledTimes(1));
-    expect(JSON.parse(received.mock.calls[0]![0])).toEqual({
+    expect(JSON.parse(String(received.mock.calls[0]![0]))).toEqual({
       type: "file",
       path: file,
       name: "Api.java",
@@ -567,6 +567,6 @@ it("切换会话后拒绝旧符号核验", async () => {
   );
   fireEvent.click(button);
   act(() => draft.session.setState({ activeSessionId: "two" }));
-  await act(async () => done());
+  await act(() => Promise.resolve(done()));
   expect(draft.put).not.toHaveBeenCalled();
 });

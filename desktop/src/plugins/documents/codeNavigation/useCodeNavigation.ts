@@ -1,3 +1,5 @@
+import { useCallback } from "react";
+import type { useOutline } from "./useOutline.tsx";
 import { singleTarget } from "./singleTarget.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
 import { useDraftContext } from "./draftContext.ts";
@@ -52,7 +54,7 @@ export function useCodeNavigation(
   const [hint, setHint] = useState<{grant: Grant; path: string; message: string; returnable: boolean}>();
   useLayoutEffect(() => {
     if (!hint) return;
-    if (hint.path !== path || hint.grant !== grant) { setHint(undefined); return; }
+
     const timer = setTimeout(() => setHint(undefined), 3200);
     return () => clearTimeout(timer);
   }, [hint, path, grant]);
@@ -69,7 +71,7 @@ export function useCodeNavigation(
   const [, refresh] = useState(0);
   const origin = useRef<Place | undefined>(undefined);
   const revision = useRef(0);
-  const relations = useRef<ReturnType<typeof import("./useOutline.tsx").useOutline>["relations"]>(undefined);
+  const relations = useRef<ReturnType<typeof useOutline>["relations"]>(undefined);
   const actions = useRef({ open, unavailable, openCode });
   useLayoutEffect(() => {
     actions.current = { open, unavailable, openCode };
@@ -342,12 +344,12 @@ export function useCodeNavigation(
       el.removeEventListener("mouseup", navigate);
     };
   });
-  const choose = (
+  function choose(
     row: CandidatePage["items"][number],
     adding = false,
     request: Request | null = candidates,
     partialJump = false,
-  ) => {
+  ) {
     const append = adding ? draft?.() : undefined;
     if (adding && (!append || row.epoch === undefined)) return;
     if (
@@ -399,7 +401,7 @@ export function useCodeNavigation(
     });
   };
   return {
-    relations,
+    bindRelations: useCallback((value: typeof relations.current) => { relations.current = value; }, []),
     hint: hint && hint.grant === grant && hint.path === path && grant?.current() ? hint : undefined,
     element: el,
     view,

@@ -1,3 +1,4 @@
+import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { copyFilePath, fileActions } from "./fileActions.ts";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -168,7 +169,7 @@ export function FileTree({
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
-  openCode?: import("../codeNavigation/navigationHistory.ts").CodeOpener;
+  openCode?: CodeOpener;
   navigate?: (
     path: string,
     line: number | undefined,

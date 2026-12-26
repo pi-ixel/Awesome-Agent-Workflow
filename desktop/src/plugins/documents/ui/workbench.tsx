@@ -1,3 +1,4 @@
+import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { readQueries,saveQueries } from "../codeNavigation/historyStorage.ts";
 import { trailFor } from "../codeNavigation/navigationHistory.ts";
@@ -94,7 +95,7 @@ export function documentPanels(
   git?: GitReader,
   projectView?: ReadonlySnapshot<DocumentProjectView>,
 ): readonly WorkbenchContributions["panels"][] {
-  function codeOpener(project:string): import("../codeNavigation/navigationHistory.ts").CodeOpener {
+  function codeOpener(project:string): CodeOpener {
     return (path,line,temporary,valid,accepted) => openPath(project,path,line,valid,{
       present(tab) {
         const file=readDocumentTab(tab,"file");

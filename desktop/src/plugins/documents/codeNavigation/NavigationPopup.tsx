@@ -1,3 +1,7 @@
+import { ActionButton } from "../../../shared/ui/controls.tsx";
+import type { ComponentProps } from "react";
+import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
+import { TriangleAlertIcon } from "../../../shared/ui/icons.tsx";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { CandidatePage } from "../../host/types.ts";
@@ -84,7 +88,7 @@ export function NavigationPopup({
     };
   }, [view, close]);
   return createPortal(
-    <div
+    <HintSurface open surfaceKind="card"
       ref={panel}
       className="route-popup"
       role={status ? "status" : "dialog"}
@@ -113,21 +117,7 @@ export function NavigationPopup({
           <span className="route-count">
             {page.items.length}
             {!page.complete && (
-              <svg
-                role="img"
-                aria-label="部分结果"
-                width="14"
-                height="14"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              >
-                <path d="M8 2a6 6 0 1 0 6 6" />
-                <path strokeDasharray="1 2.2" d="M8 2a6 6 0 0 1 6 6" />
-                <path d="M5 7h6M5 10h4" />
-              </svg>
+              <span role="img" aria-label="部分结果"><TriangleAlertIcon className="ui-icon-14" /></span>
             )}
           </span>
           {summary && <code>{summary}</code>}
@@ -138,7 +128,17 @@ export function NavigationPopup({
           {page.complete ? "未找到匹配项" : "已分析范围内没有可打开的匹配项"}
         </div>
       ) : children}
-    </div>,
+    </HintSurface>,
     document.body,
+  );
+}
+
+/** Keep the location, declaration and optional confidence label on the same row. */
+export function LocationButton({children, ...props}: Pick<ComponentProps<typeof ActionButton>,
+  "children" | "disabled" | "onClick" | "onKeyDown"> & {"data-hint": string}) {
+  return (
+    <ActionButton {...props} tone="ghost" contentLayout="custom" className="flex min-w-0 items-center gap-2 text-left">
+      {children}
+    </ActionButton>
   );
 }

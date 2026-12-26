@@ -10,21 +10,21 @@ import {
 } from "@testing-library/react";
 import { useStore } from "zustand";
 import { it, expect, vi, afterEach } from "vitest";
-import { createTestDocuments, documentFileHost } from "../helpers/documents.ts";
-import { FilePreview } from "../../src/plugins/documents/ui/FilePreview.tsx";
+import { createTestDocuments, documentFileHost } from "../../../helpers/documents.ts";
+import { FilePreview } from "../../../../src/plugins/documents/ui/FilePreview.tsx";
 import {
   documentTab,
   readDocumentTab,
-} from "../../src/plugins/documents/ui/documentTabs.tsx";
-import { createRightPanelStore } from "../../src/plugins/workbench/layout/rightPanelStore.ts";
-import { webviewStorage } from "../../src/plugins/host/service.ts";
-import { pathKey } from "../../src/shared/panelPaths.ts";
+} from "../../../../src/plugins/documents/ui/documentTabs.tsx";
+import { createRightPanelStore } from "../../../../src/plugins/workbench/layout/rightPanelStore.ts";
+import { webviewStorage } from "../../../../src/plugins/host/service.ts";
+import { pathKey } from "../../../../src/shared/panelPaths.ts";
 import {
   trailFor,
   type CodeOpener,
-} from "../../src/plugins/documents/codeNavigation/navigationHistory.ts";
-import type { Grant } from "../../src/plugins/documents/search/textLocation.ts";
-vi.mock("../../src/shared/ui/markdown/MermaidBlock.tsx", () => ({
+} from "../../../../src/plugins/documents/codeNavigation/navigationHistory.ts";
+import type { Grant } from "../../../../src/plugins/documents/search/textLocation.ts";
+vi.mock("../../../../src/shared/ui/markdown/MermaidBlock.tsx", () => ({
   MermaidBlock: () => null,
 }));
 const root = "D:/demo";
@@ -51,12 +51,12 @@ function panels() {
   const host = createRightPanelStore(webviewStorage, {
     guard,
     pending: () => false,
-    confirm: async () => true,
+    confirm: () => Promise.resolve(true),
     isActive: () => true,
     register: () => () => {},
     run: (action) => action(),
   });
-  dispose.push(host.dispose);
+  dispose.push(() => host.dispose());
   const state = () => host.store.getState();
   const panel = () => state().projects[pathKey(root)]!;
   const add = (path: string, temporary?: symbol) =>
@@ -98,8 +98,8 @@ function setup(hosted?: Partial<Grant>, content = text) {
   const { state, panel, store } = panels();
   const versions = new Map(paths.map((p) => [p, "v1"]));
   let active = true;
-  const resolve = vi.fn(async (path: string) =>
-    target(paths[paths.indexOf(path) + 1] ?? a),
+  const resolve = vi.fn((path: string) =>
+    Promise.resolve(target(paths[paths.indexOf(path) + 1] ?? a)),
   );
   const cancel = vi.fn();
   const grant = {
@@ -107,47 +107,47 @@ function setup(hosted?: Partial<Grant>, content = text) {
     root,
     id: "s1",
     current: () => active,
-    location: async (p: string) => p,
+    location: (p: string) => Promise.resolve(p),
     resolve,
     cancel,
     invalidate: vi.fn(),
-    confirm: async () => true,
-    candidates: async () => ({
+    confirm: () => Promise.resolve(true),
+    candidates: () => Promise.resolve(({
       complete: false,
       items: [
         { name: "go", line: 1, kind: "method", path: c, epoch: 1, range },
       ],
-    }),
+    })),
   } as unknown as Grant;
   const docs = createTestDocuments({
     ...documentFileHost,
     navigationScope: undefined,
     codeNavigation: grant,
-    watch: async () => () => {},
-    preview: async (path) => ({
+    watch: () => Promise.resolve(() => {}),
+    preview: (path) => Promise.resolve(({
       kind: "text",
       content: content(path),
       bytes: content(path).length,
       mime: "text/plain",
-    }),
-    textWindow: async (path) => ({
+    })),
+    textWindow: (path) => Promise.resolve(({
       offset: 0,
       bytes: text(path).length,
       content: btoa(content(path)),
       version: versions.get(path) ?? "removed",
       dirty: false,
       edits: [],
-    }),
+    })),
   });
   dispose.push(() => docs.dispose());
-  const open: CodeOpener = async (path, line, temporary, valid, accepted) => {
+  const open: CodeOpener = (path, line, temporary, valid, accepted) => {
     state().openTab(
       root,
       { ...documentTab(path, false, line), temporary },
       valid,
       accepted,
     );
-    return true;
+    return Promise.resolve(true);
   };
   function View() {
     const tab = useStore(store, (s) =>
@@ -168,10 +168,10 @@ function setup(hosted?: Partial<Grant>, content = text) {
       />
     );
   }
-  const scroll = HTMLElement.prototype.scrollIntoView;
+  const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype,"scrollIntoView");
   HTMLElement.prototype.scrollIntoView = vi.fn();
   dispose.push(() => {
-    HTMLElement.prototype.scrollIntoView = scroll;
+    if (scroll) Object.defineProperty(HTMLElement.prototype,"scrollIntoView",scroll); else Reflect.deleteProperty(HTMLElement.prototype,"scrollIntoView");
   });
   const draft = fixture(root);
   render(
@@ -312,11 +312,11 @@ it("撤权或取消时丢弃迟到的内联结果", async () => {
   await jump(a, "i", true);
   fireEvent.keyDown(document.querySelector("aside")!, { key: "Escape" });
   expect(cancel).toHaveBeenCalled();
-  await act(async () => finish(target(b)));
+  await act(() => Promise.resolve(finish(target(b))));
   expect(screen.queryByLabelText("行内定义")).toBeNull();
   await jump(a, "i", true);
   revoke();
-  await act(async () => finish(target(b)));
+  await act(() => Promise.resolve(finish(target(b))));
   expect(screen.queryByLabelText("行内定义")).toBeNull();
   expect(panel().tabs).toHaveLength(1);
 });
@@ -352,7 +352,7 @@ it("历史上限 200，方向键不拦截会话输入", async () => {
 it("文件结构按需读取当前文件、过滤并用 Enter 在原标签定位", async () => {
   const { grant, row, panel } = setup();
   const code = await row(a);
-  const query = vi.fn(async () => ({
+  const query = vi.fn(() => Promise.resolve(({
     epoch: 7,
     complete: true,
     items: [
@@ -366,7 +366,7 @@ it("文件结构按需读取当前文件、过滤并用 Enter 在原标签定位
         epoch: 7,
       },
     ],
-  }));
+  })));
   grant.candidates = query;
   expect(query).not.toHaveBeenCalled();
   fireEvent.keyDown(code, { key: "F12", ctrlKey: true });
@@ -404,7 +404,7 @@ it("文件结构撤权后不展示迟到结果，Esc 释放请求", async () => 
   fireEvent.click(screen.getByRole("button", { name: "文件结构" }));
   await waitFor(() => expect(finish).toBeDefined());
   revoke();
-  await act(async () => finish());
+  await act(() => Promise.resolve(finish()));
   expect(screen.queryByText("secret")).toBeNull();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -421,7 +421,7 @@ it("文件结构保留同名落点、排除跨根项并拒绝打开时失效的�
     range,
     epoch: 7,
   };
-  grant.candidates = async () => ({
+  grant.candidates = () => Promise.resolve(({
     epoch: 7,
     complete: true,
     items: [
@@ -435,11 +435,11 @@ it("文件结构保留同名落点、排除跨根项并拒绝打开时失效的�
       },
       { ...item, name: "outside", path: "D:/other/Bad.java" },
     ],
-  });
+  }));
   fireEvent.click(screen.getByRole("button", { name: "文件结构" }));
   await screen.findByText("2 / 2 · 覆盖不完整");
   expect(screen.queryByText("outside")).toBeNull();
-  grant.confirm = async () => false;
+  grant.confirm = () => Promise.resolve(false);
   const input = screen.getByRole("searchbox", { name: "筛选文件结构" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(input.getAttribute("aria-activedescendant")).toBe("outline-1");
@@ -526,7 +526,7 @@ function richFixture(
     exact: options.exact ?? true,
   };
   const inspectCode = vi.fn(
-    async (
+    (
       view: string,
       path: string,
       _source: string,
@@ -537,12 +537,12 @@ function richFixture(
           ? [link, { ...link, path: c }]
           : [link]
         : declarations;
-      return {
+      return Promise.resolve({
         view,
         epoch: 4,
         complete: !options.partial,
         items: path === a ? items : [],
-      };
+      });
     },
   );
   const result = setup({ inspectCode, cancelView: vi.fn() }, (p) =>
@@ -628,20 +628,20 @@ it("Hosted 撤权后拒绝箭头", async () => {
 });
 it("Hosted 不支持时仅回退到旧文件结构，不显示推测箭头", async () => {
   const t = setup({
-    inspectCode: async (view) => ({
+    inspectCode: (view) => Promise.resolve(({
       view,
       epoch: 7,
       items: [],
       unsupported: true,
       complete: false,
-    }),
+    })),
     cancelView: vi.fn(),
   });
-  t.grant.candidates = async () => ({
+  t.grant.candidates = () => Promise.resolve(({
     epoch: 7,
     complete: true,
     items: [{ path: a, range, epoch: 7, name: "go", kind: "method", line: 1 }],
-  });
+  }));
   const code = await t.row(a);
   fireEvent.keyDown(code, { key: "F12", ctrlKey: true });
   await screen.findByText("go", { selector: "button span" });
@@ -649,12 +649,12 @@ it("Hosted 不支持时仅回退到旧文件结构，不显示推测箭头", asy
 });
 it("Hosted 调用返回错视图或失效代次时不交付", async () => {
   const { navigationForGrant } =
-    await import("../../src/plugins/host/filesystem/codeNavigation.ts");
+    await import("../../../../src/plugins/host/filesystem/codeNavigation.ts");
   const grant = navigationForGrant(
     root,
     "S1",
     () => true,
-    async <T,>() => ({ view: "A", epoch: 7, items: [], complete: true }) as T,
+    <T,>() => Promise.resolve(({ view: "A", epoch: 7, items: [], complete: true }) as T),
   );
   await expect(grant.inspectCode("B", a, text(a))).rejects.toThrow("失效");
   const pending = grant.inspectCode("A", a, text(a));
@@ -678,11 +678,11 @@ it("选区批注浮钮不截获行内定义的一次 Escape", async () => {
 });
 it("文件预览仅显示已验证的路由，右键和行号使用同一位置，旧快捷键不再触发", async () => {
   const source = '@GetMapping("/list")';
-  const routeSearch = vi.fn(async () => ({
+  const routeSearch = vi.fn(() => Promise.resolve(({
     epoch: 4, complete: true, items:[{path:a,kind:"HTTP",name:"GET /list",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:false}}]
-  }));
+  })));
   const t = setup({ routeSearch }, () => source);
-  const query = vi.fn(async () => ({complete:false,epoch:4,items:[b,c].map(path=>({path,kind:"HTTP",name:"GET /list · 静态",line:1,epoch:4,range}))}));
+  const query = vi.fn(() => Promise.resolve(({complete:false,epoch:4,items:[b,c].map(path=>({path,kind:"HTTP",name:"GET /list · 静态",line:1,epoch:4,range}))})));
   t.grant.candidates=query;
   const code = await screen.findByText("GetMapping",{exact:false}).catch(()=>document.querySelector("code")!);
   const marker=await screen.findByRole("button",{name:/查找前端调用/});
@@ -725,9 +725,9 @@ it("路由标记在当前编辑器先读取，完成后继续查询声明关系"
     await pending;
     return { epoch: 7, complete: false, items: [] };
   });
-  const inspectCode = vi.fn(async (view: string) => ({
+  const inspectCode = vi.fn((view: string) => Promise.resolve(({
     epoch: 7, view, complete: true, items: [],
-  }));
+  })));
   setup({ routeSearch, inspectCode, cancelView: vi.fn() }, () => '@GetMapping("/list")');
   await waitFor(() => expect(routeSearch).toHaveBeenCalledWith("/", a));
   const body = document.querySelector<HTMLElement>("[data-code-scroll]")!;
@@ -752,14 +752,14 @@ it("点击地球让未完成的视图查询让路，并且只打开一次候选�
   });
   const t = setup({
     inspectCode, cancelView,
-    routeSearch: async () => ({
+    routeSearch: () => Promise.resolve(({
       epoch: 7, complete: false,
       items: [{ path: a, name: "GET /list", kind: "HTTP", line: 1, epoch: 7,
         range, route: { direction: "definition" as const, uncertain: false } }],
-    }),
+    })),
   }, () => '@GetMapping("/list")');
-  const candidates = vi.fn(async () => {
-    return { epoch: 7, complete: false, items: [] };
+  const candidates = vi.fn(() => {
+    return Promise.resolve({ epoch: 7, complete: false, items: [] });
   });
   t.grant.candidates = candidates;
   const globe = await screen.findByRole("button", { name: /查找前端调用/ });
@@ -774,8 +774,8 @@ it("点击地球让未完成的视图查询让路，并且只打开一次候选�
 });
 
 it("路由翻页后使用当前文件的事实，迟到候选在撤权后丢弃",async()=>{
-  const routeSearch=vi.fn(async()=>({epoch:7,complete:false,ticket:3,offset:0,total:2,items:[{path:b,name:"GET /list",kind:"HTTP",line:1,epoch:7,range}]}));
-  const routePage=vi.fn(async()=>({epoch:7,complete:false,ticket:3,offset:1,total:2,items:[{path:a,name:"GET /list",kind:"HTTP",line:1,epoch:7,range,route:{direction:"definition" as const,uncertain:false}}]}));
+  const routeSearch=vi.fn(()=>Promise.resolve(({epoch:7,complete:false,ticket:3,offset:0,total:2,items:[{path:b,name:"GET /list",kind:"HTTP",line:1,epoch:7,range}]})));
+  const routePage=vi.fn(()=>Promise.resolve(({epoch:7,complete:false,ticket:3,offset:1,total:2,items:[{path:a,name:"GET /list",kind:"HTTP",line:1,epoch:7,range,route:{direction:"definition" as const,uncertain:false}}]})));
   const t=setup({routeSearch,routePage},()=> '@GetMapping("/list")');
   let done!:()=>void;
   const pending=new Promise<void>(resolve=>{done=resolve});
@@ -785,15 +785,15 @@ it("路由翻页后使用当前文件的事实，迟到候选在撤权后丢弃"
   expect(routeSearch).toHaveBeenCalledWith("/", a);
   expect(routePage).toHaveBeenCalledTimes(1);
   t.revoke();
-  await act(async()=>done());
+  await act(()=>Promise.resolve(done()));
   expect(screen.queryByText(/Service.java · 1/)).toBeNull();
   expect(t.panel().tabs).toHaveLength(1);
 });
 it("设置遮挡的文件恢复后再检索路由，避让待处理请求并重新验证过期页", async () => {
   let busy = true;
-  const routeSearch = vi.fn(async () => ({
+  const routeSearch = vi.fn(() => Promise.resolve(({
     epoch: 4, complete: true, items: [{path:a,kind:"HTTP",name:"GET /list",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:false}}]
-  })).mockRejectedValueOnce(Error("会话或文件已变化"));
+  }))).mockRejectedValueOnce(Error("会话或文件已变化"));
   setup({routeSearch, canDiscoverRoutes: () => !busy}, () => '@GetMapping("/list")');
   const panel = document.querySelector("aside")!;
   panel.setAttribute("inert", "");
@@ -807,9 +807,9 @@ it("设置遮挡的文件恢复后再检索路由，避让待处理请求并重�
   expect(routeSearch).toHaveBeenCalledTimes(2);
 });
 it("HTTP 首次点击后，其他面板的滚动不应关闭正在加载的候选", async () => {
-  const t = setup({routeSearch: async () => ({
+  const t = setup({routeSearch: () => Promise.resolve(({
     epoch: 4, complete: true, items: [{path:a,kind:"HTTP",name:"GET /list",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:false}}]
-  })}, () => '@GetMapping("/list")');
+  }))}, () => '@GetMapping("/list")');
   let finish!: () => void;
   const ready = new Promise<void>(resolve => {finish = resolve;});
   t.grant.candidates = vi.fn(async () => {
@@ -819,27 +819,27 @@ it("HTTP 首次点击后，其他面板的滚动不应关闭正在加载的候�
   fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
   await screen.findByText(/正在查找关联接口/);
   fireEvent.scroll(document.body);
-  await act(async () => finish());
+  await act(() => Promise.resolve(finish()));
   await screen.findByText(/可能还有其他匹配/);
   await waitFor(() => expect(t.panel().tabs).toHaveLength(2));
   expect(t.grant.candidates).toHaveBeenCalledTimes(1);
 });
 
 it("动态参数只标候选并解释具体路径段，完整列表不显示部分结果图标", async () => {
-  const t = setup({routeSearch: async () => ({
+  const t = setup({routeSearch: () => Promise.resolve(({
     epoch:4,complete:true,items:[{path:a,name:"GET /system/user/{userId}",kind:"HTTP",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:true}}]
-  })}, () => '@GetMapping("/{userId}")');
-  t.grant.candidates=vi.fn(async()=>({complete:true,epoch:4,items:[{path:b,name:"GET /system/user/list · 候选",kind:"HTTP",line:1,epoch:4,range}]}));
+  }))}, () => '@GetMapping("/{userId}")');
+  t.grant.candidates=vi.fn(()=>Promise.resolve(({complete:true,epoch:4,items:[{path:b,name:"GET /system/user/list · 候选",kind:"HTTP",line:1,epoch:4,range}]})));
   fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
-  expect((await screen.findByText("候选")).title).toContain("「list」可能匹配「{userId}」");
+  expect((await screen.findByText("候选")).getAttribute("data-hint")).toContain("「list」可能匹配「{userId}」");
   expect(screen.queryByRole("img",{name:"部分结果"})).toBeNull();
 });
 
 it("Ctrl+Alt+B 复核同版本可见声明与实现落点后直达", async () => {
   const t = richFixture();
-  t.grant.candidates = async () => ({complete:true,epoch:4,items:[
+  t.grant.candidates = () => Promise.resolve(({complete:true,epoch:4,items:[
     {path:b,name:"go",kind:"method",line:1,epoch:4,range}
-  ]});
+  ]}));
   await t.ready();
   const code = document.querySelector('[data-file-line="2"] code')!;
   const walker = document.createTreeWalker(code,NodeFilter.SHOW_TEXT);
@@ -856,9 +856,9 @@ it("Ctrl+Alt+B 复核同版本可见声明与实现落点后直达", async () =>
 });
 it("Alt+F7 单条精确引用仍列出，空实现复用结果浮窗", async () => {
   const t = setup();
-  t.grant.candidates = async (op) => ({complete:true,epoch:4,items:op === "implementation" ? [] : [
+  t.grant.candidates = (op) => Promise.resolve(({complete:true,epoch:4,items:op === "implementation" ? [] : [
     {path:b,name:"go",kind:"method",line:1,epoch:4,range,exact:true}
-  ]});
+  ]}));
   const code = await t.row(a);
   const node = document.createTreeWalker(code,NodeFilter.SHOW_TEXT).nextNode()!;
   window.getSelection()!.setBaseAndExtent(node,0,node,2);
@@ -873,10 +873,10 @@ it("Alt+F7 单条精确引用仍列出，空实现复用结果浮窗", async () 
 });
 
 it("HTTP 空结果保留原地浮窗、路由、数量和部分覆盖标识", async () => {
-  const t = setup({routeSearch: async () => ({
+  const t = setup({routeSearch: () => Promise.resolve(({
     epoch:4,complete:true,items:[{path:a,name:"GET /system/user/{id}",kind:"HTTP",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:true}}]
-  })}, () => '@GetMapping("/system/user/{id}")');
-  t.grant.candidates = async () => ({complete:false,epoch:4,items:[]});
+  }))}, () => '@GetMapping("/system/user/{id}")');
+  t.grant.candidates = () => Promise.resolve(({complete:false,epoch:4,items:[]}));
   fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
   const empty = await screen.findByText("已分析范围内没有可打开的匹配项");
   const dialog = screen.getByRole("dialog",{name:"HTTP 接口"});

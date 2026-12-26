@@ -57,6 +57,10 @@ type Props = {
   current: () => boolean;
 };
 type History = { files: Row[]; queries: string[] };
+function startSearchTiming() {
+  return { start: performance.now(), files: false, symbols: false };
+}
+
 export function GlobalSearch(props: Props) {
   const [open, set] = useState<boolean | string>(false);
   const grant = useGrant(props.documents);
@@ -408,8 +412,8 @@ function Search({
   const selected = rows[index];
   const row = selected?.row;
   const activeKey = selected?.key;
+  if (activeKey !== selectedKey && activeKey !== undefined) focus(activeKey);
   useLayoutEffect(() => {
-    if (activeKey !== selectedKey && activeKey !== undefined) focus(activeKey);
     if (activeKey)
       list.current
         ?.querySelector('[aria-selected="true"]')
@@ -439,7 +443,6 @@ function Search({
       row.dirty ||
       !activeKey
     ) {
-      display(undefined);
       return;
     }
     let live = true;
@@ -497,11 +500,7 @@ function Search({
       revision.current++;
       set(null);
       display(undefined);
-      first.current = {
-        start: performance.now(),
-        files: false,
-        symbols: false,
-      };
+      first.current = startSearchTiming();
     }
   };
   useEffect(
@@ -713,10 +712,10 @@ function Search({
       <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-ui-sm">
         <h2 className="shrink-0 font-medium">全局搜索</h2>
         <span
-          title={base}
+          data-hint={base}
           className="min-w-0 flex-1 truncate text-center text-ink-subtle"
         >
-          {pathName(base)}　/　当前工作区
+          {pathName(base)} / 当前工作区
         </span>
         {semantic && mode !== "操作" && (
           <IconButton
@@ -812,7 +811,11 @@ function Search({
                   onClick={() => {
                     field.current?.focus();
                     if (types === typesOnly) return;
-                    reset(input);
+                    confirmation.current++;
+                    report("");
+                    historyMode(false);
+                    turn(false);
+                    focus(undefined);
                     revision.current++;
                     set(null);
                     display(undefined);
@@ -837,7 +840,7 @@ function Search({
           role="listbox"
           aria-label="搜索结果"
           ref={list}
-          className="min-w-0 flex-1 overflow-auto p-2"
+          className="selection-popup min-w-0 flex-1 overflow-auto p-2"
         >
           {isHistory
             ? history.queries.map((q, i) => (

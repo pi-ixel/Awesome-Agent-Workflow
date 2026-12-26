@@ -750,6 +750,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "archive",
       "browser",
       "browser-data",
+      "code-intelligence",
       "experiments",
       "general",
       "remote-hosts",

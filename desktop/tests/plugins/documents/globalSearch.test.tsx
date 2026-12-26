@@ -1,4 +1,4 @@
-import "../../documents/searchTiming.ts";
+import "./codeNavigation/searchTiming.ts";
 import {
   act,
   fireEvent,
@@ -100,21 +100,21 @@ it("符号分页可以前后切换，保留覆盖提示", async () => {
     root,
     "s",
     () => true,
-    async <T,>(_op: string, args?: unknown) =>
-      data((args as { input: { offset?: number } }).input.offset ?? 0) as T,
+    <T,>(_op: string, args?: unknown) =>
+      Promise.resolve(data((args as { input: { offset?: number } }).input.offset ?? 0) as T),
   );
   const docs = {
-    watch: async () => vi.fn(),
-    openFileSearch: async () => ({
-      page: async () => ({
+    watch: () => Promise.resolve(vi.fn()),
+    openFileSearch: () => Promise.resolve(({
+      page: () => Promise.resolve(({
         entries: [],
         more: false,
         done: true,
         next: 0,
         notice: null,
-      }),
+      })),
       close: async () => {},
-    }),
+    })),
     codeNavigation: grant,
   } as unknown as DocumentsService;
   render(
@@ -148,14 +148,14 @@ it.each(["cancel", "session", "overlay", "epoch"])(
       "D:/fixture",
       "s",
       () => active,
-      async <T,>() =>
-        ({
+      <T,>() =>
+        Promise.resolve(({
           epoch: reason === "epoch" ? 3 : 2,
           ticket: 7,
           offset: 150,
           items: [],
           complete: false,
-        }) as T,
+        }) as T),
     );
     const p = grant.symbolsPage("hit", { epoch: 2, ticket: 7 }, 150);
     if (reason === "cancel") grant.cancel();

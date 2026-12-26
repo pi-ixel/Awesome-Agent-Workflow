@@ -87,9 +87,7 @@ export function FileAnnotations({
   const [editorState, setEditor] = useState<Editor | null>(null);
   // A passive selection action must not take Escape from a navigation overlay.
   // Preserve any comment that the user is already writing.
-  useEffect(() => {
-    if (navigating) setEditor(current => current?.open ? current : null);
-  }, [navigating]);
+  if (navigating && editorState && !editorState.open) setEditor(null);
   const editor = editorState?.owner === annotationEditor ? editorState : null;
   const [comment, setComment] = useState("");
   const [notice, setNotice] = useState("");

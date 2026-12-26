@@ -71,7 +71,7 @@ export function recentRows(
       if (
         !file ||
         file.split(/[\\/]/).includes("..") ||
-        /[\x00-\x1f]/.test(file)
+        Array.from(file).some(c => c.charCodeAt(0) < 32)
       )
         continue;
       const path = normalizePath(

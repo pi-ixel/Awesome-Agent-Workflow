@@ -1,3 +1,4 @@
+import type { IndexStatus } from "../../../shared/codeOptions.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
 import { invoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
@@ -334,7 +335,7 @@ export function navigationScope(call: NativeInvoke) {
       });
   }
   return {
-    settings: (action:string,mask?:number) => call<import("../../../shared/codeOptions.ts").IndexStatus>("code_navigation",{input:{op:"settings",action,mask,session:value?.id}}),
+    settings: (action:string,mask?:number) => call<IndexStatus>("code_navigation",{input:{op:"settings",action,mask,session:value?.id}}),
     available: () =>
       call<boolean>("code_navigation", { input: { op: "available" } }).catch(
         () => false,

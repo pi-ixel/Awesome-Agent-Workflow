@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import { createStore } from "zustand/vanilla";
-import { createAnnotationEditing } from "../../src/plugins/project/composer/annotationEditing.ts";
-export { DocumentAnnotationContext } from "../../src/plugins/documents/ui/annotationView.ts";
+import { createAnnotationEditing } from "../../../../src/plugins/project/composer/annotationEditing.ts";
+export { DocumentAnnotationContext } from "../../../../src/plugins/documents/ui/annotationView.ts";
 export function fixture(root: string) {
   const workspace = createStore(() => ({ activePath: root }));
   const session = createStore(() => ({

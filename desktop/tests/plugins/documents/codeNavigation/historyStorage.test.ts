@@ -1,26 +1,26 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
-import { navigationDigest } from "../../src/shared/navigationDigest.ts";
-import { navigationScope } from "../../src/plugins/host/filesystem/codeNavigation.ts";
-import { trailFor } from "../../src/plugins/documents/codeNavigation/navigationHistory.ts";
+import { navigationDigest } from "../../../../src/shared/navigationDigest.ts";
+import { navigationScope } from "../../../../src/plugins/host/filesystem/codeNavigation.ts";
+import { trailFor } from "../../../../src/plugins/documents/codeNavigation/navigationHistory.ts";
 import {
   readQueries,
   saveQueries,
   restoreTrail,
   saveTrail,
-} from "../../src/plugins/documents/codeNavigation/historyStorage.ts";
-import type { DocumentsService } from "../../src/plugins/documents/service.ts";
+} from "../../../../src/plugins/documents/codeNavigation/historyStorage.ts";
+import type { DocumentsService } from "../../../../src/plugins/documents/service.ts";
 const root = "D:/demo";
 let nonce = 0;
 async function bind(id = "S", project = root, agent = "A", dir = root) {
-  const binding = navigationScope(async <T>(_cmd: string, args?: unknown) => {
+  const binding = navigationScope(<T>(_cmd: string, args?: unknown) => {
     const input = (args as { input: { op: string; path: string } }).input;
-    return (
+    return Promise.resolve((
       input.op === "location"
         ? input.path
         : { root: dir, session: String(++nonce) }
-    ) as T;
+    ) as T);
   });
   binding.select({ id, agent, root: dir, project });
   await vi.waitFor(() =>
@@ -63,20 +63,20 @@ it("新授权恢复相同会话，跳过同版本内容变化与已删除位置�
   expect(storage).not.toContain(src);
   expect(storage).not.toContain(root);
   const docs = {
-    textWindow: async () => ({
+    textWindow: () => Promise.resolve(({
       bytes: 14,
       version: "v1",
       content: btoa(src),
       dirty: false,
       offset: 0,
       edits: [],
-    }),
-    preview: async (path: string) => {
-      if (path === c!.path) throw Error("deleted");
-      return {
+    })),
+    preview: (path: string) => {
+      if (path === c!.path) return Promise.reject(Error("deleted"));
+      return Promise.resolve({
         kind: "text",
         content: path === b!.path ? "changed source" : src,
-      };
+      });
     },
   } as unknown as DocumentsService;
   const step = await current.seek(-1, docs, next.grant, () => true);

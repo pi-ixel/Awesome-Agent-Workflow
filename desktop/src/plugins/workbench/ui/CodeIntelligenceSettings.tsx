@@ -1,3 +1,4 @@
+import { downloadText } from "../../../shared/ui/markdown/downloadText.ts";
 import {
   useEffect,
   useState,
@@ -94,9 +95,13 @@ export function CodeIntelligenceSettings() {
     ask("");
     report("");
   };
-  useEffect(() => {
+  const [owner,setOwner] = useState({code,scope,binding:p.binding});
+  if(code!==owner.code || scope!==owner.scope || p.binding!==owner.binding){
+    setOwner({code,scope,binding:p.binding});
     ask("");
     expand("");
+  }
+  useEffect(() => {
     if (code !== "unavailable") void options.run("status");
   }, [code, scope, p.binding]);
   async function master(next: boolean) {
@@ -181,13 +186,7 @@ export function CodeIntelligenceSettings() {
       null,
       2,
     );
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(
-      new Blob([data], { type: "application/json" }),
-    );
-    link.download = "desktop-code-diagnostics.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    downloadText("desktop-code-diagnostics.json", data, "application/json");
   }
   return (
     <>
@@ -200,7 +199,7 @@ export function CodeIntelligenceSettings() {
             label="本地代码导航与全文搜索"
             checked={on}
             disabled={p.busy || code === "unavailable"}
-            onChange={master}
+            onChange={(next) => void master(next)}
           />
         </Row>
         <Row
@@ -220,7 +219,7 @@ export function CodeIntelligenceSettings() {
               (local ? "text-ok-ink" : "text-ink-subtle")
             }
           >
-            <span className="size-1.5 rounded-full bg-current" />
+            <span className="size-1.5 rounded-pill bg-current" />
             {text}
           </span>
         </Row>

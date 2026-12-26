@@ -56,6 +56,7 @@ const workbench = {
   getSnapshot: () => snapshot,
   subscribe: () => () => {},
 } as unknown as WorkbenchService;
+const { View: NavigationSettings } = workbenchSettings.find(item => item.id === "code-intelligence")!;
 const { View: GeneralSettings } = workbenchSettings.find(
   (entry) => entry.id === "general",
 )!;
@@ -218,6 +219,7 @@ createRoot(document.querySelector("#root")!).render(
       {TerminalFixture && <TerminalFixture />}
       {BrowserFixture && <BrowserFixture />}
       {UpdateFixture && <UpdateFixture />}
+      {terminalParams.has("update-settings") && <NavigationSettings active />}
       {AdditionalSwitchFixture && <AdditionalSwitchFixture />}
       {AnnotationSummaryFixture && <AnnotationSummaryFixture />}
       {FeedbackFixture && <FeedbackFixture />}

@@ -36,7 +36,7 @@ export function SearchContext({ target }: { target: DefinitionTarget }) {
                   {text.slice(0, start.character)}
                   <mark
                     ref={mark}
-                    className="rounded-sm bg-warn-bg text-warn-ink ring-1 ring-warn-line"
+                    className="rounded-control bg-warn-bg text-warn-ink ring-1 ring-warn-line"
                   >
                     {text.slice(start.character, end.character)}
                   </mark>

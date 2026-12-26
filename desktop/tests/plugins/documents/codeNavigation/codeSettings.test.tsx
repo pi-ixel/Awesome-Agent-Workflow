@@ -8,8 +8,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
-import { navigationPreference as preference } from "../../src/shared/navigationPreference.ts";
-import { workbenchSettings } from "../../src/plugins/workbench/ui/settingsContributions.tsx";
+import { navigationPreference as preference } from "../../../../src/shared/navigationPreference.ts";
+import { workbenchSettings } from "../../../../src/plugins/workbench/ui/settingsContributions.tsx";
 const entry = workbenchSettings.find(
   (item) => item.id === "code-intelligence",
 )!;
@@ -23,7 +23,7 @@ it("代码智能单独注册，默认关闭，绑定、SSH 与注销分开显示
   let update!: (value: "ready" | "ssh" | "unbound") => void;
   const stop = vi.fn();
   const release = preference.register(
-    async () => true,
+    () => Promise.resolve(true),
     (publish) => {
       update = publish;
       return stop;
@@ -49,13 +49,13 @@ it("代码智能单独注册，默认关闭，绑定、SSH 与注销分开显示
   expect(stop).toHaveBeenCalledOnce();
 });
 it("构建无服务时禁用开关", async () => {
-  const check = vi.fn(async () => false);
+  const check = vi.fn(() => Promise.resolve(false));
   const release = preference.register(check);
   try {
     panel();
     await waitFor(() => expect(check).toHaveBeenCalledOnce());
     expect(
-      (screen.getByLabelText("本地代码导航与全文搜索") as HTMLButtonElement)
+      screen.getByLabelText<HTMLButtonElement>("本地代码导航与全文搜索")
         .disabled,
     ).toBe(true);
     expect(preference.read()).toBe("unavailable");
@@ -64,14 +64,14 @@ it("构建无服务时禁用开关", async () => {
   }
 });
 it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内存，维护操作二次确认", async () => {
-  const { codeOptions } = await import("../../src/shared/codeOptions.ts");
+  const { codeOptions } = await import("../../../../src/shared/codeOptions.ts");
   let allowed = false,
     mask = 15;
-  const run = vi.fn(async (action: string, bits?: number) => {
+  const run = vi.fn((action: string, bits?: number) => {
     if (action === "enable") allowed = true;
     if (action === "disable") allowed = false;
     if (action === "flags") mask = bits!;
-    return {
+    return Promise.resolve({
       allowed,
       mask,
       loaded: 1,
@@ -79,12 +79,12 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
       supported: true,
       used: 3000000,
       stats: null,
-    };
+    });
   });
-  const rebuild = vi.fn(async () => ({ complete: false, indexed: 1 }));
+  const rebuild = vi.fn(() => Promise.resolve(({ complete: false, indexed: 1 })));
   const detach = codeOptions.attach({ run, rebuild, queries: () => [] });
   const off = preference.register(
-    async () => true,
+    () => Promise.resolve(true),
     (publish) => {
       publish("ready");
       return () => {};
@@ -101,7 +101,7 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
     click("Java");
     await screen.findByText("请同时启用 Java 和 TypeScript / JavaScript。");
     expect(
-      (screen.getByLabelText("HTTP 双向导航") as HTMLButtonElement).disabled,
+      screen.getByLabelText<HTMLButtonElement>("HTTP 双向导航").disabled,
     ).toBe(true);
     click("Java");
     await waitFor(() => expect(codeOptions.http()).toBe(true));

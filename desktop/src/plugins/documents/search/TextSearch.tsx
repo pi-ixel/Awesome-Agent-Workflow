@@ -386,10 +386,10 @@ export function TextSearch({
       <div className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3 text-ui-sm">
         <h2 className="shrink-0 font-medium">在文件中查找</h2>
         <span
-          title={grant.root}
+          data-hint={grant.root}
           className="min-w-0 flex-1 truncate text-center text-ink-subtle"
         >
-          {basename(grant.root)}　/　当前工作区
+          {basename(grant.root)} / 当前工作区
         </span>
         <IconButton aria-label="关闭" onClick={close}>
           <XIcon className="ui-icon-14" />
@@ -445,9 +445,9 @@ export function TextSearch({
           form.includeMask ||
           form.excludeMask) && (
           <div className="truncate border-b border-line px-3 py-1 text-ui-sm text-ink-subtle">
-            {form.folder && "目录 " + form.folder}　
-            {form.exclude && "排除 " + form.exclude}　
-            {form.includeMask && "包含文件 " + form.includeMask}　
+            {form.folder && "目录 " + form.folder}{" "}
+            {form.exclude && "排除 " + form.exclude}{" "}
+            {form.includeMask && "包含文件 " + form.includeMask}{" "}
             {form.excludeMask && "排除文件 " + form.excludeMask}
           </div>
         )}
@@ -494,7 +494,7 @@ export function TextSearch({
             const memory = saved.get(grant);
             if (memory) memory.scroll = scroll.current;
           }}
-          className="min-h-0 overflow-auto border-b border-line p-2 sm:border-r sm:border-b-0"
+          className="selection-popup min-h-0 overflow-auto border-b border-line p-2 sm:border-r sm:border-b-0"
         >
           {!rows.length && (
             <p className="p-3 text-ui-sm text-ink-subtle">{status}</p>
@@ -509,7 +509,7 @@ export function TextSearch({
                 className="mb-1"
               >
                 <div
-                  title={file}
+                  data-hint={file}
                   className="flex items-center gap-1.5 px-2 py-1 text-ui-sm"
                 >
                   <FileDisplayIcon
@@ -557,7 +557,7 @@ export function TextSearch({
         <div className="flex min-h-0 min-w-0 flex-col">
           {selected && (
             <div className="truncate border-b border-line px-3 py-2 text-ui-sm text-ink-subtle">
-              {relative(grant, selected.path)}　·　{selected.line}:
+              {relative(grant, selected.path)} · {selected.line}:
               {selected.column}
             </div>
           )}
@@ -583,7 +583,7 @@ export function TextSearch({
             new Set(rows.map((row) => JSON.stringify([row.path, row.line])))
               .size
           }{" "}
-          行 · {rows.length} 处　{status}
+          行 · {rows.length} 处 {status}
         </span>
         {draft && selected && !selected.dirty && (
           <ActionButton
@@ -595,7 +595,7 @@ export function TextSearch({
           </ActionButton>
         )}
         <span className="hidden shrink-0 sm:inline">
-          ↑ ↓ 选择　Enter 打开　Esc 关闭
+          ↑ ↓ 选择 Enter 打开 Esc 关闭
         </span>
       </footer>
     </ModalShell>

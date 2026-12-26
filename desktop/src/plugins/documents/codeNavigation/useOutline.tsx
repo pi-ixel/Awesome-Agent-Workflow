@@ -1,3 +1,5 @@
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { ArrowDownIcon, ArrowUpIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { useEffect, useMemo, useState,useSyncExternalStore } from "react";
 import type { CandidatePage } from "../../host/types.ts";
@@ -84,20 +86,25 @@ export function useOutline(
   el: HTMLElement | null,
   follow: Follow,
   discovery: { readonly current?: Promise<void> },
-  pauseInspection: { current: (() => () => void) | undefined },
+  registerPause: (pause: (() => () => void) | undefined) => void,
 ) {
   const [state, set] = useState<State>();
   const [point, focus] = useState<Point>({ line: 0, character: 0 });
   const settingsRevision=useSyncExternalStore(codeOptions.subscribe,codeOptions.read).revision;
   const [revision, refresh] = useState(0);
+  const [owner,setOwner] = useState({grant,path,source,el,revision});
+  if(grant!==owner.grant || path!==owner.path || source!==owner.source || el!==owner.el || revision!==owner.revision){
+    setOwner({grant,path,source,el,revision});
+    set(undefined);
+    focus({line:0,character:0});
+  }
   useEffect(() => {
     // Release the previous document, including its snapshot and grant, even
     // when the editor stays mounted after navigation is switched off.
-    set(undefined);
     if (!grant?.inspectCode || !el || !source || !insidePath(grant.root, path))
       return;
     const lines = source.split("\n");
-    focus({ line: 0, character: 0 });
+
     let live = true,
       view = "",
       timer: number | undefined,
@@ -121,7 +128,7 @@ export function useOutline(
       if (!row || !el?.contains(row)) return;
       const line = Number(row.dataset.fileLine) - 1,
         code = row.querySelector("code");
-      let character = 0;
+      let character: number;
       if (code && anchor && selection && code.contains(anchor)) {
         const range = document.createRange();
         range.selectNodeContents(code);
@@ -130,7 +137,7 @@ export function useOutline(
       } else character = lines[line]?.search(/\S/) ?? 0;
       focus({ line, character: Math.max(0, character) });
     }
-    caret(new Event("selectionchange"));
+    queueMicrotask(() => { if (live) caret(new Event("selectionchange")); });
     let paused = 0;
     let inspecting = false;
     const run = async () => {
@@ -222,7 +229,7 @@ export function useOutline(
     };
     // The foreground confirm also needs the host snapshot lock. Cancel only
     // this editor's unfinished inspection before requesting that lock.
-    pauseInspection.current = () => {
+    registerPause(() => {
       paused++;
       if (inspecting && view) {
         grant.cancelView(view);
@@ -232,7 +239,7 @@ export function useOutline(
       return () => {
         if (--paused === 0 && active()) schedule();
       };
-    };
+    });
     let observer: ResizeObserver | undefined;
     const ready = watchScope(documents, grant.root, (failed) => {
       if (!live) return;
@@ -259,7 +266,7 @@ export function useOutline(
     return () => {
       live = false;
       window.clearTimeout(timer);
-      pauseInspection.current = undefined;
+      registerPause(undefined);
       observer?.disconnect();
       el.removeEventListener("focusin", schedule);
       node?.removeEventListener("scroll", schedule);
@@ -271,7 +278,7 @@ export function useOutline(
         () => {},
       );
     };
-  }, [documents, grant, path, source, el, revision,settingsRevision,discovery,pauseInspection]);
+  }, [documents, grant, path, source, el, revision,settingsRevision,discovery,registerPause]);
   const current =
     state &&
     state.grant === grant &&
@@ -312,16 +319,13 @@ export function useOutline(
       const uncertain =
         hits.length > 1 || hits.some((r) => !r.exact);
       return (
-        <button
+        <IconButton iconSize="compact"
           key={String(down)}
           type="button"
           aria-label={label + " " + hits[0]!.name}
           onMouseDown={e => e.preventDefault()}
-          title={label + (uncertain ? " · 候选" : "") + "\n" + info}
-          className={
-            "code-relation cursor-pointer rounded-control hover:bg-surface-hover " +
-            (down ? "text-ok-ink" : "text-info-ink")
-          }
+          data-hint={label + (uncertain ? " · 候选" : "") + "\n" + info}
+          className="code-relation cursor-pointer rounded-control hover:bg-surface-hover"
           onClick={(e) => {
             e.stopPropagation();
             if (current.valid())
@@ -332,10 +336,8 @@ export function useOutline(
               );
           }}
         >
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d={down ? "M10 3v14m-6-6 6 6 6-6" : "M10 17V3m-6 6 6-6 6 6"} />
-          </svg>
-        </button>
+          {down ? <ArrowDownIcon className="ui-icon-20 text-ok-ink" strokeWidth={2.5} /> : <ArrowUpIcon className="ui-icon-20 text-info-ink" strokeWidth={2.5} />}
+        </IconButton>
       );
     });
   }

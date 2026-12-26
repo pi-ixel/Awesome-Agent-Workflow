@@ -7,13 +7,11 @@
 .code-history button,
 .code-tree,
 .code-route {
-  display: grid;
-  place-items: center;
   width: 27px;
-  height: 26px;
+  min-height: 26px;
   color: var(--color-ink-subtle);
   cursor: pointer;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
 }
 .code-history button:disabled {
   opacity: 0.34;
@@ -29,7 +27,6 @@
 .code-history svg,
 .code-tree svg,
 .code-route svg {
-  width: 17px;
   stroke: currentColor;
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -37,33 +34,31 @@
   fill: none;
 }
 .code-route {
-  color: var(--color-info-ink, #589ce1);
+  color: var(--color-info-ink);
   height: 23px;
   width: 22px;
   flex: 1;
 }
-.code-route svg {
-  width: 16px;
-}
+
 /* Keep extra actions on the same row without resizing the source column. */
 .code-gutter > button {
   flex: 0 0 22px;
   background-color: var(--color-base);
 }
-.code-gutter:has(> button + button):not(:hover):not(:focus-within) {
+.code-gutter:has(> :nth-child(2)):not(:hover):not(:focus-within) {
   overflow: clip;
 }
-.code-gutter:has(> button + button):not(:hover):not(:focus-within)::after {
+.code-gutter:has(> :nth-child(2)):not(:hover):not(:focus-within)::after {
   content: "";
   position: absolute;
   top: 3px;
   right: 1px;
   width: 4px;
   height: 4px;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: var(--color-ink-subtle);
 }
-.code-gutter:has(> button + button):is(:hover, :focus-within) {
+.code-gutter:has(> :nth-child(2)):is(:hover, :focus-within) {
   z-index: 11;
 }
 .code-symbol {
@@ -75,23 +70,21 @@
   width: 17px;
   height: 17px;
   border: 1px solid;
-  border-radius: 50%;
-  color: color-mix(in srgb, #5698ec 75%, var(--color-ink));
+  border-radius: var(--radius-pill);
+  color: color-mix(in srgb, var(--color-info-ink) 75%, var(--color-ink));
   background: color-mix(in srgb, currentColor 13%, transparent);
 }
 .code-symbol.method {
-  color: color-mix(in srgb, #ae76f3 70%, var(--color-ink));
+  color: color-mix(in srgb, var(--color-accent) 70%, var(--color-ink));
 }
 .code-symbol.field,
 .code-symbol.interface {
-  color: color-mix(in srgb, #41b982 70%, var(--color-ink));
+  color: color-mix(in srgb, var(--color-ok-ink) 70%, var(--color-ink));
 }
 .code-symbol.field {
-  border-radius: 4px;
+  border-radius: var(--radius-control);
 }
 .code-relation {
-  display: grid;
-  place-items: center;
   width: 21px;
   height: 24px;
   flex: 0 1 21px;
@@ -115,20 +108,19 @@
   width: min(522px, calc(100vw - 16px));
   max-height: min(306px, 90vh);
   overflow: auto;
-  box-shadow: 0 6px 22px #0004;
-  border-radius: 7px;
+  box-shadow: var(--shadow-floating);
+  border-radius: var(--radius-popover);
   font-size: var(--text-ui-sm, 13px);
   line-height: 20px;
 }
 .route-popup button {
   cursor: pointer;
-  border-radius: 4px;
-  text-align: left;
+  border-radius: var(--radius-control);
   padding: 6px 8px;
   min-width: 0;
 }
 .route-popup > button, .route-popup[role=status] > div { padding: 6px 9px; }
-.route-title, .route-hit, .route-hit > button:first-child {
+.route-title, .route-hit {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -143,7 +135,7 @@
 .route-title span { color: var(--color-ink-subtle); }
 .route-title code { margin-left: auto; }
 .route-hit { gap: 0; }
-.route-hit > button:first-child { flex: 1; height: 34px; }
+.route-hit > button:first-child { flex: 1; min-height: 34px; }
 .route-hit > button:first-child:focus {
   background: var(--color-info-bg);
   color: var(--color-ink);
