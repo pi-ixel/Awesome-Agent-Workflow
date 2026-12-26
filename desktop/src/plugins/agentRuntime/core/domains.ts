@@ -1,4 +1,5 @@
 import type { Inventory } from "../../../contracts/agent/inventory.ts";
+import type { PromptReceipt } from "../../../contracts/agent/session.ts";
 import type {
   RuntimeResources,
   SessionPort,
@@ -252,7 +253,7 @@ function createChannel(
   const prompt = (
     input: Parameters<SessionPort["prompt"]>[0],
     beforeDispatch?: () => void,
-    afterDispatch?: () => void,
+    afterDispatch?: (receipt?: PromptReceipt) => void,
     verifyDispatch?: () => Promise<void>,
   ) => afterDispatch || verifyDispatch
     ? send(input, { beforeDispatch, afterDispatch, ...(verifyDispatch && { verifyDispatch }) })

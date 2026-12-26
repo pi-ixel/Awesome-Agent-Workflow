@@ -70,6 +70,7 @@ import type {
   ModelInfo,
   SessionMode,
   PlanEntry,
+  PromptReceipt,
   PromptResult,
   StopReason,
   ToolCallStatus,
@@ -134,11 +135,11 @@ export interface SessionBinding {
   readonly promptUsageBasis?: "prompt-total";
   readonly usageScope?: UsageScope;
   prompt(
-    text: string, beforeDispatch?: () => void, afterDispatch?: () => void,
+    text: string, beforeDispatch?: () => void, afterDispatch?: (receipt?: PromptReceipt) => void,
     verifyDispatch?: () => Promise<void>,
   ): Promise<PromptResult>;
   promptBlocks?(
-    blocks: readonly ContentBlock[], beforeDispatch?: () => void, afterDispatch?: () => void,
+    blocks: readonly ContentBlock[], beforeDispatch?: () => void, afterDispatch?: (receipt?: PromptReceipt) => void,
     verifyDispatch?: () => Promise<void>,
   ): Promise<PromptResult>;
   readonly supportsImages?: boolean;
@@ -874,6 +875,8 @@ export const createSessionStore = (
       readonly prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined } = {},
 ) => {
   const storeId = crypto.randomUUID();
+  // 普通轮次更替不影响已受理的旧消息。切换、重连或重建历史时作废所有旧回执。
+  let receiptRevision = 0;
   let itemSequence = 0;
   const nextItemId = (prefix: string) =>
     `${prefix}-${storeId}-${++itemSequence}`;
@@ -1492,7 +1495,11 @@ export const createSessionStore = (
           return activeBinding;
         },
         set activeBinding(value) {
+          if (value !== activeBinding) receiptRevision++;
           activeBinding = value;
+        },
+        get receiptRevision() {
+          return receiptRevision;
         },
         get turnGeneration() {
           return turnGeneration;
@@ -1549,6 +1556,7 @@ export const createSessionStore = (
 
       bindSession: (binding) => {
         if (binding !== activeBinding) {
+          receiptRevision++;
           actions.resetSteering();
           updatePerformance((value) => ({ ...value, interrupted: true }));
           turnGeneration += 1;
@@ -2152,6 +2160,7 @@ export const createSessionStore = (
         if (reason !== null) {
           actions.resetSteering();
           actions.resetModelSelection();
+          receiptRevision++;
           activeBinding = null;
           set({ isBound: false });
           if (get().isAgentRunning)
@@ -2291,6 +2300,7 @@ export const createSessionStore = (
       requestCancel: actions.requestCancel,
 
       clear: () => {
+        receiptRevision++;
         editorRecords = [];
         replayTasksForLabels = undefined;
         toolOrder = 0;
@@ -2345,6 +2355,7 @@ export const createSessionStore = (
       },
 
       restoreItems: (items, preserveQueue = false, replay, tasks, history) => {
+        receiptRevision++;
         // Offline previews contain only recent turns. Preserve older sent
         // selections exclusively in the snapshot they were read from.
         if (history && history.scope === logTargetPath) editorRecords = history.records;
@@ -2428,6 +2439,7 @@ export const createSessionStore = (
           ? null
           : JSON.stringify([agentKey, draftPath, "draft"]));
         if (workspacePath === logTargetPath && scope === queueTargetPath) return;
+        receiptRevision++;
         // 切换前以旧目标收口落盘（flushSessionLogNow 读的是旧目标）
         flushSessionLogNow();
         const previousTarget = logTargetPath;
@@ -2516,6 +2528,7 @@ export const createSessionStore = (
     }
   }
   store.subscribe((state, previous) => {
+    if (state.activeSessionId !== previous.activeSessionId) receiptRevision++;
     if (state.recovery.state !== previous.recovery.state &&
       (state.recovery.state === "failed" || state.recovery.state === "stopped")) state.stopSteering();
     if (state.steerPhase && (state.operationsBlocked || state.isConnecting || state.isAwaitingUser ||

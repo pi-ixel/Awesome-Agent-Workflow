@@ -216,7 +216,7 @@ describe("CodeAgent SDK 会话", () => {
   });
 
   it("SDK 收到受理回执后立即通知投递，事件不重复通知", async () => {
-    const f = await ready();
+    const f = await ready({}, { "session.promptAsync": () => null });
     const afterDispatch = vi.fn();
     const result = f.session.prompt("问题", { afterDispatch });
     await vi.waitFor(() => expect(afterDispatch).toHaveBeenCalledTimes(1));
@@ -227,6 +227,42 @@ describe("CodeAgent SDK 会话", () => {
     expect(afterDispatch).toHaveBeenCalledTimes(1);
     await f.session.closeSession();
   });
+
+  it.each(["204", "202", "wrong", "missing", "invalid", "rejected"] as const)(
+    "忙闲事件结束轮次后的 HTTP 回执仍须确认同一请求实际受理 %s",
+    async (kind) => {
+      let accept!: (value: unknown) => void;
+      const f = await ready({}, {
+        "session.promptAsync": () => new Promise<unknown>((resolve) => { accept = resolve; }),
+      });
+      const afterDispatch = vi.fn();
+      const result = f.session.prompt("问题", { afterDispatch });
+      await f.sent();
+      const requestMessageId = f.calls("session.promptAsync")[0]!.messageID;
+      f.busy();
+      f.idle();
+      await expect(result).resolves.toMatchObject({ stopReason: "end_turn", userMessageId: requestMessageId });
+      expect(afterDispatch).not.toHaveBeenCalled();
+      const receipt = {
+        status: kind === "rejected" ? "rejected" : "started",
+        session_id: kind === "wrong" ? "other" : "s",
+        message_id: "server",
+        prompt_id: kind === "invalid" ? "" : "prompt",
+      };
+      accept(kind === "204" ? null : kind === "missing" ? undefined : receipt);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (kind === "204" || kind === "202") {
+        expect(afterDispatch).toHaveBeenCalledExactlyOnceWith({
+          sessionId: "s", requestMessageId,
+          messageId: kind === "204" ? requestMessageId : "server",
+        });
+      } else {
+        expect(afterDispatch).not.toHaveBeenCalled();
+      }
+      expect(f.ended()).toHaveLength(1);
+      await f.session.closeSession();
+    },
+  );
 
   it("SDK 只认领同一会话本条消息的证据，忙闲状态不证明投递", async () => {
     let accept!: () => void;

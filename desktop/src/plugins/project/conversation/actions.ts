@@ -22,6 +22,7 @@ import type {
 } from "./sessionStore.ts";
 import type {
   ContentBlock,
+  PromptReceipt,
   PromptResult,
 } from "../../../contracts/agent/session.ts";
 import { RuntimeDispatchError, SessionClosedError, SessionError } from "../../agentRuntime/service.ts";
@@ -37,6 +38,7 @@ import { isRelatedScopeBlocked } from "../sessions/relatedProjects.ts";
 import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 
 interface SessionActionContext {
+  readonly receiptRevision: number;
   verifyEditorContext?: (context: EditorContext) => Promise<boolean>;
   scheduleSessionLogFlush?: () => void;
   get: () => SessionStoreState;
@@ -648,8 +650,10 @@ export function createSessionActions(
       };
       const dispatch = (beforeDispatch?: () => void) => {
         const session = get().activeSessionId;
+        const revision = context.receiptRevision;
         const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
-        const canSendReference = () => canDispatchSkill() && get().activeSessionId === session;
+        const canSendReference = () => canDispatchSkill() &&
+          get().activeSessionId === session && context.receiptRevision === revision;
         // 第一次在组装正文之前；浏览器准备或通道排队后，在实际写入前再核验一次。
         const verifyDispatch = async () => {
           if (!editorContext || !canSendReference() ||
@@ -670,6 +674,7 @@ export function createSessionActions(
           if (!canSendReference()) throw new Error("已停止发送");
           markDelivery?.();
           awaitingReceipt = true;
+          receiptOwner = { session, revision };
         } : markDelivery;
         const sendChecked = (wireText: string | undefined) => {
           if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
@@ -826,18 +831,32 @@ export function createSessionActions(
       while (editorIndex >= 0 && submittedItems[editorIndex]?.kind !== "user") editorIndex--;
       const editorItemId = submittedItems[editorIndex]?.id;
       let awaitingReceipt = false;
+      let receiptOwner: { session: string | null; revision: number } | undefined;
+      let completedRequest: string | undefined;
       let settled = false;
-      const recordEditorDispatch = () => {
-        if (!editorContext || !editorItemId || settled || !isCurrent()) return;
-        settled = true;
+      const recordEditorDispatch = (receipt?: PromptReceipt) => {
+        if (!editorContext || !editorItemId || settled) return;
+        // 事件流可能早于 HTTP 结束本轮。迟到回执必须可归属同一绑定、会话和原消息。
+        const late = !isCurrent();
+        if (late && (!completedRequest || receipt?.requestMessageId !== completedRequest)) return;
+        if (receiptOwner && (binding !== context.activeBinding ||
+            receiptOwner.revision !== context.receiptRevision ||
+            receiptOwner.session !== get().activeSessionId)) return;
+        if (receipt && (!receiptOwner?.session || receipt.sessionId !== receiptOwner.session ||
+            !receipt.messageId.trim())) return;
         const items = get().items;
         const index = items[editorIndex]?.id === editorItemId
           ? editorIndex
           : items.findIndex((item) => item.id === editorItemId);
         const item = items[index];
         if (item?.kind !== "user" || item.editorContext) return;
+        if (receipt && (item.messageId !== receipt.requestMessageId || item.text !== trimmed ||
+            item.stopped || item.performance?.interrupted ||
+            items.some((other) => other !== item && other.kind === "user" &&
+              other.messageId === receipt.messageId))) return;
+        settled = true;
         const next = [...items];
-        next[index] = { ...item, editorContext };
+        next[index] = { ...item, editorContext, ...(receipt && { messageId: receipt.messageId }) };
         set({ items: next });
         context.scheduleSessionLogFlush?.();
       };
@@ -937,6 +956,9 @@ export function createSessionActions(
           if (!isCurrent()) return;
           // 新通道只认写入或消息回执。旧通道没有派发钩子时，取消也不能证明已投递。
           if (!awaitingReceipt && result.stopReason !== "cancelled") recordEditorDispatch();
+          if (!settled && awaitingReceipt && !context.cancelledByUser &&
+              result.stopReason === "end_turn" && result.userMessageId)
+            completedRequest = result.userMessageId;
           context.interruptedPrompt = null;
           settleAnnotation(trimmed, false);
           const usage = readUsage(result.usage);

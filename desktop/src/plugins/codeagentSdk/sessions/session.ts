@@ -7,6 +7,7 @@ import {
 import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
 import { redactText } from "../../../shared/logging/logPrivacy.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
+import type { PromptReceipt } from "../../../contracts/agent/session.ts";
 import type {
   RuntimeCatalog,
   SessionExtensions,
@@ -56,7 +57,7 @@ type Turn = {
   isActive: boolean;
   isCancelling: boolean;
   hasDispatched: boolean;
-  afterDispatch?: () => void;
+  afterDispatch?: PromptOptions["afterDispatch"];
   resolve: (result: Result) => void;
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
@@ -877,11 +878,11 @@ export class SdkSession implements SessionPort {
     });
   }
 
-  private accepted(turn: Turn) {
+  private accepted(turn: Turn, receipt?: PromptReceipt) {
     const notify = turn.afterDispatch;
     turn.afterDispatch = undefined;
     try {
-      notify?.();
+      notify?.(receipt);
     } catch {
       this.warn("CodeAgent 投递回执处理失败");
     }
@@ -983,32 +984,42 @@ export class SdkSession implements SessionPort {
       if (info.error) this.sessionError(info.error);
       else this.finish("end_turn");
     } else {
-      const receipt = asRecord(
-        await this.transport.request("session.promptAsync", {
-          ...scope,
-          permission_mode: "default",
-          ...gatewayContext(this.transport),
-          parts,
-          ...(model && {
-            model: {
-              providerID: model.slice(0, model.indexOf("/")),
-              modelID: model.slice(model.indexOf("/") + 1),
-            },
-          }),
+      const value = await this.transport.request("session.promptAsync", {
+        ...scope,
+        permission_mode: "default",
+        ...gatewayContext(this.transport),
+        parts,
+        ...(model && {
+          model: {
+            providerID: model.slice(0, model.indexOf("/")),
+            modelID: model.slice(model.indexOf("/") + 1),
+          },
         }),
-      );
+      });
+      const receipt = asRecord(value);
       // 1.2616.01 返回 202，可能以服务分配的消息 ID 记入历史。204 沿用客户端 ID。
       if (receipt?.session_id && receipt.session_id !== sessionId)
         throw new RuntimeDispatchError(
           "unknown",
           "CodeAgent 受理回执与当前会话不符",
         );
-      // 事件可先于 HTTP 响应结束轮次。只有同一请求的 202/204 或消息归属能证明已送达。
-      this.accepted(turn);
-      if (this.turn !== turn || turn.isCancelling) return;
       const confirmed = asString(receipt?.message_id);
+      // 原生接口将 204 映射为 null。其他响应必须有可归属的会话、请求和消息身份。
+      const accepted = value === null || (
+        receipt?.session_id === sessionId &&
+        !!asString(receipt.prompt_id)?.trim() && !!confirmed?.trim() &&
+        (receipt.status === undefined || receipt.status === "started" || receipt.status === "accepted")
+      );
+      if (accepted && !this.isClosed && this.revision === revision && this.sessionId === sessionId)
+        this.accepted(turn, {
+          sessionId,
+          requestMessageId: scope.messageID,
+          messageId: confirmed ?? scope.messageID,
+        });
+      if (this.turn !== turn || turn.isCancelling) return;
       if (
         confirmed &&
+        (!turn.afterDispatch || accepted) &&
         receipt?.session_id === sessionId &&
         confirmed !== turn.messageID
       ) {
