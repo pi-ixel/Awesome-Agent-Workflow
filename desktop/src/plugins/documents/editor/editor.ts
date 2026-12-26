@@ -11,7 +11,7 @@ import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
 import { editorOptions } from "./indentation.ts";
 import { createRecovery, type RecoveryPort } from "./recovery.ts";
-import { carryHistory } from "./history.ts";
+import { carryHistory, forgetHistory, holdHistory } from "./history.ts";
 import { normalizedText, restoreLineBreaks, mergeText } from "./textChanges.ts";
 export const markdownText = normalizedText;
 export const markdownDirty = (doc: MarkdownDocument) =>
@@ -285,6 +285,7 @@ export function createMarkdownEditor(
     if (disposed) return () => {};
     if (project) roots.set(key, project);
     owners.set(key, (owners.get(key) ?? 0) + 1);
+    const releaseHistory = project ? holdHistory(view.snapshot, path, project) : undefined;
     if (project) {
       const scopes = projects.get(key) ?? new Set<string>();
       scopes.add(pathKey(project));
@@ -294,6 +295,7 @@ export function createMarkdownEditor(
     return () => {
       if (released || disposed) return;
       released = true;
+      releaseHistory?.();
       owners.set(key, Math.max(0, (owners.get(key) ?? 1) - 1));
       releaseCleanDocument(key);
     };
@@ -534,6 +536,7 @@ export function createMarkdownEditor(
       const scope = pathKey(project);
       for (const [key, scopes] of projects) {
         const document = store.getState().documents[key];
+        if (scopes.has(scope)) forgetHistory(view.snapshot, key, project);
         if (scopes.has(scope) && (!document || !markdownUnsaved(document))) {
           scopes.delete(scope);
           releaseCleanDocument(key);

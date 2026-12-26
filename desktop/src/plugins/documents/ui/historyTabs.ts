@@ -1,55 +1,62 @@
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { WorkbenchService } from "../../workbench/service.ts";
-import { retainHistory } from "../editor/history.ts";
-import type { DocumentEditor } from "../types.ts";
+import { historyOwners } from "../editor/history.ts";
+import type { DocumentEditor, DocumentSnapshot } from "../types.ts";
 import { readDocumentTab } from "./documentTabs.tsx";
 
-// 文件面板只挂载活动标签。仅在有历史的视图卸载时增加持有者，不预读后台文件。
+interface Owner {
+  project: string;
+  path: string;
+  docId: string;
+  release?: () => void;
+}
+
+// 只跟踪实际挂载过的文件。关闭后注销所有权，使延迟卸载的旧视图不能写回。
 export function historyTabs(
   editor: DocumentEditor,
   panels: WorkbenchService["panels"],
 ) {
-  const held = new Map<string, { project: string; release: () => void }>();
-  // 项目关闭回调可能先于活动编辑器卸载，旧视图不得重新持有已关闭项目。
-  const closed = new WeakSet<object>();
-  function release(key: string) {
-    const owner = held.get(key);
+  const held = new Map<string, Owner>();
+  function release(key: string, owner: Owner) {
     held.delete(key);
-    owner?.release();
+    owner.release?.();
   }
-  function open(key: string, project: string) {
-    const tabs = panels.getState().projects[project]?.tabs;
-    return tabs?.some((tab) => {
-      const file = readDocumentTab(tab, "file");
-      return file && pathKey(file.path) === key;
-    });
-  }
-  function retain(path: string) {
-    const key = pathKey(path);
-    const doc = editor.snapshot(path);
-    if (!doc || closed.has(doc) || held.has(key)) return;
-    const project = Object.keys(panels.getState().projects).find((id) =>
-      open(key, id),
-    );
-    if (project) held.set(key, { project, release: editor.retain(path) });
+  function acquire(project: string, { path, docId }: DocumentSnapshot) {
+    const fileKey = pathKey(path);
+    const key = JSON.stringify([project, fileKey]);
+    const previous = held.get(key);
+    if (previous && previous.docId !== docId) release(key, previous);
+    if (
+      !panels.getState().projects[project]?.tabs.some((tab) => {
+        const file = readDocumentTab(tab, "file");
+        return file && pathKey(file.path) === fileKey;
+      })
+    )
+      return;
+    const owner: Owner = held.get(key) ?? { project, path, docId };
+    held.set(key, owner);
+    return {
+      token: owner,
+      retain() {
+        if (held.get(key) !== owner || editor.snapshot(path)?.docId !== docId)
+          return false;
+        owner.release ??= editor.retain(path);
+        return true;
+      },
+    };
   }
   return {
     close(project: string) {
-      for (const tab of panels.getState().projects[pathKey(project)]?.tabs ??
-        []) {
-        const file = readDocumentTab(tab, "file");
-        const doc = file && editor.snapshot(file.path);
-        if (doc) closed.add(doc);
-      }
       for (const [key, owner] of held)
-        if (owner.project === pathKey(project)) release(key);
+        if (owner.project === pathKey(project)) release(key, owner);
     },
     attach() {
-      retainHistory.set(editor, retain);
+      historyOwners.set(editor, acquire);
       const unsubscribe = panels.subscribe(({ projects }, previous) => {
         if (projects === previous.projects) return;
         const remaining = new Map<string, Set<string>>();
-        for (const [key, { project }] of held) {
+        for (const [key, owner] of held) {
+          const { project, path } = owner;
           const tabs = projects[project]?.tabs;
           if (tabs === previous.projects[project]?.tabs) continue;
           let files = remaining.get(project);
@@ -61,13 +68,13 @@ export function historyTabs(
             }
             remaining.set(project, files);
           }
-          if (!files.has(key)) release(key);
+          if (!files.has(pathKey(path))) release(key, owner);
         }
       });
       return () => {
         unsubscribe();
-        retainHistory.delete(editor);
-        for (const key of held.keys()) release(key);
+        historyOwners.delete(editor);
+        for (const [key, owner] of held) release(key, owner);
       };
     },
   };

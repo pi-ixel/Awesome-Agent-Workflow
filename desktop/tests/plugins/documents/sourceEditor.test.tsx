@@ -121,6 +121,7 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
     const ui = render(
       <SourceEditor
         editor={editor}
+        ownerProject={project}
         path={path}
         wrap
         onReady={vi.fn()}
@@ -185,6 +186,130 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
     editor.dispose();
   }
 });
+it("独立预览由外部持有文件时，切回相同项目仍能撤销首行插入", async () => {
+  const documents = createTestDocuments({
+    ...documentFileHost,
+    preview: async () => ({
+      kind: "text",
+      content: base,
+      mime: "text/plain",
+      bytes: base.length,
+    }),
+    textWindow: undefined,
+    watch: async () => () => {},
+  });
+  const release = documents.editor.retain(path, project);
+  const open = async () => {
+    const ui = render(
+      <FilePreview
+        documents={documents}
+        path={path}
+        project={project}
+        onOpen={() => {}}
+      />,
+    );
+    const content = await screen.findByRole("textbox", { name: "文件源码" });
+    return { view: EditorView.findFromDOM(content)!, unmount: ui.unmount };
+  };
+  try {
+    const first = await open();
+    act(() => first.view.dispatch({ changes: { from: 0, insert: "\n" } }));
+    first.unmount();
+    const next = await open();
+    expect(next.view.state.doc.toString()).toBe("\nclass Hello {\n}\n");
+    act(() => {
+      expect(undo(next.view)).toBe(true);
+    });
+    expect(next.view.state.doc.toString()).toBe("class Hello {\n}\n");
+    next.unmount();
+  } finally {
+    release();
+    documents.dispose();
+  }
+});
+it.each(["project", "tab", "detached"] as const)(
+  "父子项目共用文件时，历史只属于原项目，关闭后立即失效 (%s)",
+  async (mode) => {
+    const editor = createMarkdownEditor({
+      saveText: vi.fn().mockResolvedValue(undefined),
+      saveMarkdown: vi.fn(),
+    });
+    const panels = createRightPanelStore(sessionStorage, {
+      pending: () => false,
+      confirm: () => Promise.resolve(true),
+      guard: () => true,
+      isActive: () => true,
+      register: () => () => {},
+      run: (action) => action(),
+    });
+    const child = project + "/child";
+    const file = child + "/user.js";
+    const tab = documentTab(file, false);
+    const tabs = historyTabs(editor, panels.snapshot);
+    const stop = mode === "detached" ? undefined : tabs.attach();
+    const keep = editor.retain(file, child);
+    const original = editor.retain(file, project);
+    if (stop) {
+      panels.store.getState().openTab(child, tab);
+      panels.store.getState().openTab(project, tab);
+    }
+    editor.receive(file, "private:hello");
+    const onReady = vi.fn();
+    const onTools = vi.fn();
+    const renderSource = (ownerProject: string) => (
+      <SourceEditor
+        editor={editor}
+        ownerProject={ownerProject}
+        path={file}
+        wrap
+        onReady={onReady}
+        onTools={onTools}
+        markerWidth={0}
+      />
+    );
+    const ui = render(renderSource(project));
+    const view = () =>
+      EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+    try {
+      act(() => view().dispatch({ changes: { from: 0, to: 8 } }));
+      await act(async () => {
+        expect(await editor.save(file)).toBe(true);
+      });
+      ui.rerender(renderSource(child));
+      expect(undo(view())).toBe(false);
+      expect(view().state.doc.toString()).toBe("hello");
+      ui.rerender(renderSource(project));
+      act(() => {
+        expect(undo(view())).toBe(true);
+      });
+      expect(view().state.doc.toString()).toBe("private:hello");
+      act(() => {
+        expect(redo(view())).toBe(true);
+      });
+      ui.rerender(renderSource(child));
+      if (mode === "tab") panels.store.getState().closeTab(project, tab.id);
+      else {
+        if (stop) tabs.close(project);
+        editor.releaseProject(project);
+      }
+      original();
+      expect(undo(view())).toBe(false);
+      if (stop) panels.store.getState().openTab(project, tab);
+      const reopen = editor.retain(file, project);
+      ui.rerender(renderSource(project));
+      expect(undo(view())).toBe(false);
+      expect(view().state.doc.toString()).toBe("hello");
+      reopen();
+    } finally {
+      ui.unmount();
+      original();
+      keep();
+      stop?.();
+      panels.dispose();
+      editor.dispose();
+    }
+  },
+);
 it("校验旧快照、重开同名文件、重叠编辑和 UTF-16 边界", () => {
   const editor = createMarkdownEditor({ saveMarkdown: vi.fn() });
   const onChange = vi.fn();
