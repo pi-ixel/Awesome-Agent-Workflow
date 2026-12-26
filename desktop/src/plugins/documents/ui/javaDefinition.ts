@@ -2,6 +2,7 @@ import { codeOptions } from "../../../shared/codeOptions.ts";
 import type { EditorView } from "@codemirror/view";
 import type { Shortcuts } from "../../workbench/service.ts";
 import type { CandidatePage } from "../../host/types.ts";
+import { sourceCoordinates } from "../codeNavigation/sourceCoordinates.ts";
 import { watchScope } from "../codeNavigation/watch.ts";
 import type { DocumentsService } from "../service.ts";
 
@@ -71,15 +72,9 @@ export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, ce
   const { start, end } = target.range;
   const current = editor ?? editors.get(view);
   if (current && view.contains(current.dom)) {
-    const doc = current.state.doc;
-    if (start.line < 0 || end.line < start.line || end.line >= doc.lines) return false;
-    const first = doc.line(start.line + 1);
-    const last = doc.line(end.line + 1);
-    if (start.character < 0 || start.character > first.length ||
-      end.character < 0 || end.character > last.length) return false;
-    const anchor = first.from + start.character;
-    const head = last.from + end.character;
-    if (head <= anchor || doc.toString() !== target.text.replace(/^\uFEFF/,"").replace(/\r\n/g,"\n")) return false;
+    const positions = sourceCoordinates(target.text,current.state.doc);
+    const anchor = positions?.offset(start), head = positions?.offset(end);
+    if (anchor === undefined || head === undefined || head < anchor) return false;
     current.dispatch({selection:{anchor,head},scrollIntoView:center});
     current.focus();
     return true;
@@ -209,6 +204,27 @@ export function bindJavaDefinition(
               : "definition"
             : null;
     if (!operation) return;
+    const cm = host.editor;
+    if (cm && event.target instanceof Node &&
+        (cm.contentDOM.contains(event.target) || (event.target === view.ownerDocument.body && cm.hasFocus))) {
+      if (cm.composing || !view.contains(cm.dom)) return;
+      let {from,to}=cm.state.selection.main;
+      // 键盘焦点在可编辑根节点时，CM 的光标是唯一依据。嵌套元素发出事件时只接受该元素中的显式选区。
+      if (event.target !== cm.contentDOM && cm.contentDOM.contains(event.target)) {
+        const selected = view.ownerDocument.getSelection();
+        if (selected?.rangeCount && !selected.isCollapsed) {
+          const range = selected.getRangeAt(0);
+          if (event.target.contains(range.startContainer) && event.target.contains(range.endContainer)) {
+            from=cm.posAtDOM(range.startContainer,range.startOffset);
+            to=cm.posAtDOM(range.endContainer,range.endOffset);
+          }
+        }
+      }
+      event.preventDefault();
+      if (peek || event.ctrlKey) event.stopPropagation();
+      fromEditor(cm,operation,peek,from,to);
+      return;
+    }
     const selected = window.getSelection();
     if (!selected?.rangeCount) return;
     const range = selected.getRangeAt(0);
@@ -244,6 +260,15 @@ export function bindJavaDefinition(
     before.setEnd(range.startContainer, range.startOffset);
     const character = before.toString().length;
     run(operation, peek, line, character, range.toString().length);
+  }
+  function fromEditor(cm:EditorView,operation:Exclude<Action,"quickDefinition">,peek:boolean,from:number,to:number) {
+    const positions = sourceCoordinates(source,cm.state.doc);
+    const start=positions?.point(from), end=positions?.point(to);
+    if (!ready || !host.current() || !start || !end || start.line !== end.line) {
+      host.unavailable();
+      return;
+    }
+    run(operation,peek,start.line,start.character,end.character-start.character);
   }
   function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number) {
     inspecting = peek;
@@ -310,13 +335,9 @@ export function bindJavaDefinition(
         !host.editor.contentDOM.contains(event.target) || !event.target.closest("[data-file-line]")) return;
     const at = host.editor.posAtCoords({x:event.clientX,y:event.clientY});
     if (at === null) return;
-    const line = host.editor.state.doc.lineAt(at);
+    if (host.editor.composing) return;
     event.preventDefault();
-    if (!ready || !host.current() || source.split("\n")[line.number-1]?.replace(/\r$/,"") !== line.text) {
-      host.unavailable();
-      return;
-    }
-    run("definition", false, line.number - 1, at - line.from, 0);
+    fromEditor(host.editor,"definition",false,at,at);
   };
   view.addEventListener("click",click,true);
   view.ownerDocument.addEventListener("keydown", captureNavigation, true);
