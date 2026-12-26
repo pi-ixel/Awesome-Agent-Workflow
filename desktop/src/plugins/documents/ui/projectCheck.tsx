@@ -60,6 +60,9 @@ export function useProjectCheck(
       off?.();
       release?.();
       stop();
+      setBusy(undefined);
+      setPage(undefined);
+      setError(undefined);
     };
   }, [provider, editor, path]);
   if (

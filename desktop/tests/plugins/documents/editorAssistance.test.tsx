@@ -348,6 +348,17 @@ it("隐藏检查面板不取消任务，显式取消只终止该次项目请求"
   await act(()=>Promise.resolve());
   expect(screen.getByText("检查已取消")).toBeTruthy();
 });
+it("切换文件后不保留上一份项目检查的错误", async () => {
+  const {provider,editor}=setup("bad",["diagnostics"],()=>Promise.reject(Error()));
+  function Project({file}:{file:string}){
+    return useProjectCheck(provider,editor,file,()=>{},()=>{});
+  }
+  const ui=render(<Project file={path}/>);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  await screen.findByText(/检查未完成/);
+  ui.rerender(<Project file="Other.java"/>);
+  expect(screen.queryByText(/检查未完成/)).toBeNull();
+});
 it.each(["关闭","翻页"])("复核期间%s不会打开原检查目标",async change=>{
   let confirm!:(ok:boolean)=>void;
   const {provider,editor}=setup("bad",["diagnostics"],q=>Promise.resolve(page(q,[
