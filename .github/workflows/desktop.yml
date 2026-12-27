@@ -484,6 +484,24 @@ jobs:
           AAW_NATIVE_TEST_CACHE_HIT: ${{ steps.native_test.outputs.cache-hit }}
         run: node scripts/test-native-ci.mjs
 
+      - name: Build the unbundled Desktop dev executable
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-preview-930'
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --locked --bin desktop --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = 'src-tauri/target/x86_64-pc-windows-msvc/debug/desktop.exe'
+          Write-Output "dev-sha256=$((Get-FileHash $exe).Hash) bytes=$((Get-Item $exe).Length)"
+      - name: Retain debug executable for local Vite
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-preview-930'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dev-desktop-${{ github.sha }}
+          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/desktop.exe
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Save native test executable
         if: >-
           steps.native_inputs.outputs.key != '' && steps.native_test.outputs.cache-hit != 'true' &&
