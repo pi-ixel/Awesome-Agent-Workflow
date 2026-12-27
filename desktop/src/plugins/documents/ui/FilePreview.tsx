@@ -595,7 +595,7 @@ export function FilePreview({
   const wrap=localWrap ?? preferences.softWrap;
   const { menu, open: openMenu, dismiss: dismissMenu } = useMenuController();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let current = true,
       fullLoaded = false,
       generation = 0;
