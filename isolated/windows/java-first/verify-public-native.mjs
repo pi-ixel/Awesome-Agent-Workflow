@@ -11,7 +11,7 @@ import tailwind from "@tailwindcss/vite";
 const release=process.argv[2]==="--release";
 const profile=release?"release":"debug";
 assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
-assert.equal(process.env.GITHUB_REF,"refs/heads/codex/desktop-java-pws-10a16d27");
+assert.equal(process.env.GITHUB_REF,"refs/heads/codex/desktop-release-preflight-10a16d27");
 assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
 assert.equal(process.env.CHECKS_ONLY,"true");
 const desktop = fileURLToPath(new URL("../", import.meta.url));
@@ -104,12 +104,12 @@ const pair=path.join(process.env.RUNNER_TEMP,"public-ui.sha");
 if(release) assert.equal(bundleSha256,fs.readFileSync(pair,"utf8"));
 else fs.writeFileSync(pair,bundleSha256,{flag:"wx"});
 console.log("PUBLIC_AB",profile,commit,exeSha256,bundleSha256);
-if(process.argv[2]==="--prepare-release"){assert.ok(!release);console.log("Prepared Release bundle only",bundleSha256);process.exit(0)}
-assert.ok(release||process.argv[2]==="--prepare-debug");
+const preparing = process.argv[2]==="--prepare-release";
+assert.ok(release||preparing);
 const checks = [], failed = [];
 console.log("Runtime", process.version, "CPU and OS");
 execFileSync("pwsh",["-NoProfile","-Command",'Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,FreePhysicalMemory|Format-List; Get-CimInstance Win32_Processor|Select-Object Name,NumberOfLogicalProcessors|Format-List; Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Directory|Select-Object Name|Format-List'],{stdio:"inherit"});
-for (const name of ["preflight", "editor-off", "editor-on", "composer", "composer", "editor-on", "editor-off", "editor-on", "editor-off", "composer"]) {
+for (const name of preparing ? ["preflight"] : ["preflight", "editor-off", "editor-on", "composer", "composer", "editor-on", "editor-off", "editor-on", "editor-off", "composer"]) {
   const previous = new Set(fs.readdirSync(root));
   try {
   execFileSync(
