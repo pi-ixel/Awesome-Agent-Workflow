@@ -26,6 +26,8 @@ export interface EditorContextSource {
     project: string,
     agentKey: string,
   ): EditorFocus | undefined;
+  /** 当前选区的短期身份。只在内存中比较，不能写入消息或历史。 */
+  selectionToken?(this: void, project: string, agentKey: string): object | undefined;
   /** 按冻结路径重新检查根、排除规则和远端授权。没有此能力不得发送。 */
   verify?(
     this: void,

@@ -97,7 +97,7 @@ it("无聊天会话时 Java 可输入，保存保留 BOM 和换行，整批修�
   unmount();
   documents.dispose();
 });
-it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名重开不串历史", async () => {
+it.each(["file", "files", "directory"])("%s 跨标签和保存回执保留撤销重做，关闭、外部修改和同名重开不串历史", async (kind) => {
   const editor = createMarkdownEditor({
     saveText: vi.fn().mockResolvedValue(undefined),
     saveMarkdown: vi.fn(),
@@ -112,7 +112,9 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
   });
   const tabs = historyTabs(editor, panels.snapshot);
   const stop = tabs.attach();
-  const tab = documentTab(path, false);
+  const tab = kind === "files"
+    ? { kind, id: kind }
+    : kind === "directory" ? documentTab(project, true) : documentTab(path, false);
   const other = documentTab(project + "/other.vue", false);
   const open = (text: string) => {
     panels.store.getState().openTab(project, tab);
@@ -121,6 +123,7 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
     const ui = render(
       <SourceEditor
         editor={editor}
+        contextTab={tab.id}
         ownerProject={project}
         path={path}
         wrap
@@ -186,6 +189,112 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
     editor.dispose();
   }
 });
+function treePreview(save = false) {
+  let disk = Promise.resolve("hello");
+  const documents = createTestDocuments({
+    ...documentFileHost,
+    ...(save ? { saveText: vi.fn().mockResolvedValue(undefined) } : {}),
+    preview: (file) => (file === path ? disk : Promise.resolve("other")).then((content) => ({
+      kind: "text" as const,
+      content,
+      mime: "text/plain",
+      bytes: content.length,
+    })),
+    textWindow: undefined,
+    watch: () => Promise.resolve(() => {}),
+  });
+  const panels = createRightPanelStore(sessionStorage, {
+    pending: () => false,
+    confirm: () => Promise.resolve(true),
+    guard: () => true,
+    isActive: () => true,
+    register: () => () => {},
+    run: (action) => action(),
+  });
+  const stop = historyTabs(documents.editor, panels.snapshot).attach();
+  const tree = { id: "files", kind: "files" };
+  const preview = (file: string) => (
+    <FilePreview
+      key={file}
+      project={project}
+      contextTab={tree.id}
+      documents={documents}
+      path={file}
+      onOpen={() => {}}
+    />
+  );
+  const view = async () => EditorView.findFromDOM(await screen.findByLabelText("文件源码"))!;
+  panels.store.getState().openTab(project, tree);
+  const ui = render(preview(path));
+  return {
+    ui, preview, view, documents, panels, tree,
+    read: (next: Promise<string>) => { disk = next; },
+    close: () => {
+      ui.unmount();
+      stop();
+      panels.dispose();
+      documents.dispose();
+    },
+  };
+}
+
+it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不复用撤销记录", async () => {
+  const { ui, preview, view, panels, tree, read, close } = treePreview();
+  try {
+    const original = await view();
+    act(() => original.dispatch({ changes: { from: 2, insert: "Z" } }));
+    ui.rerender(preview(project + "/Other.java"));
+    expect((await view()).state.doc.toString()).toBe("other");
+    let resume!: () => void;
+    read(new Promise<string>((resolve) => { resume = () => resolve("hello"); }));
+    ui.rerender(preview(path));
+    const back = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+    expect(back.state.doc.toString()).toBe("heZllo");
+    act(() => back.focus());
+    fireEvent.keyDown(back.contentDOM, { key: "z", code: "KeyZ", ctrlKey: true });
+    expect(back.state.doc.toString()).toBe("hello");
+    expect(back.dom.isConnected).toBe(true);
+    act(resume);
+    ui.rerender(preview(project + "/Other.java"));
+    await view();
+    panels.store.getState().closeTab(project, tree.id);
+    panels.store.getState().openTab(project, tree);
+    ui.rerender(preview(path));
+    expect(redo(await view())).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+it.each(["相同", "替换", "删除"])("文件树回访保存过的文件先核对磁盘版本再恢复撤销 (%s)", async (state) => {
+  const { ui, preview, view, documents, read, close } = treePreview(true);
+  try {
+    const original = await view();
+    act(() => original.dispatch({ changes: { from: 2, insert: "Z" } }));
+    await act(async () => { expect(await documents.editor.save(path)).toBe(true); });
+    ui.rerender(preview(project + "/Other.java"));
+    await view();
+    let finish!: () => void;
+    read(new Promise<string>((resolve, reject) => {
+      finish = () => state === "删除" ? reject(Error("ENOENT")) : resolve(state === "相同" ? "heZllo" : "changed");
+    }));
+    ui.rerender(preview(path));
+    expect(screen.queryByLabelText("文件源码")).toBeNull();
+    act(finish);
+    if (state === "删除") {
+      await screen.findByRole("alert");
+      expect(screen.queryByLabelText("文件源码")).toBeNull();
+      return;
+    }
+    const back = await view();
+    expect(back.state.doc.toString()).toBe(state === "相同" ? "heZllo" : "changed");
+    act(() => { expect(undo(back)).toBe(state === "相同"); });
+    expect(back.state.doc.toString()).toBe(state === "相同" ? "hello" : "changed");
+  } finally {
+    close();
+  }
+});
+
 it("独立预览由外部持有文件时，切回相同项目仍能撤销首行插入", async () => {
   const documents = createTestDocuments({
     ...documentFileHost,

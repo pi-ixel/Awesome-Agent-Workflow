@@ -395,20 +395,87 @@ describe("ChatInput 编辑器自动引用", () => {
       text: " x ",
     },
   };
-  const owner = () => {
+  const owner = (isAgentRunning = false) => {
     useWorkspaceStore.setState({ activePath: "D:/example" });
     useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
     const verify = vi.fn(() => Promise.resolve(true));
-    const read = vi.fn(() => ({ ...focus, before: "不发送", after: "不发送" }));
-    const editorContext = { verify, read, subscribe: () => () => {} };
+    let selected = focus;
+    let token = {};
+    const alternateToken = {};
+    const read = vi.fn(() => ({ ...selected, before: "不发送", after: "不发送" }));
+    const listeners = new Set<() => void>();
+    const editorContext = {
+      verify, read,
+      selectionToken: (project: string) => project === "D:/other" ? alternateToken : token,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    };
+    const select = (next = focus) => {
+      token = {};
+      selected = next;
+      listeners.forEach((notify) => notify());
+    };
     const fileContext = { fileReferences: { ...documentFileHost, editorContext } };
-    return { ...setup({ fileContext }), verify };
+    return { ...setup({ fileContext, isAgentRunning }), verify, select };
   };
   afterEach(() => {
     act(() => {
       useWorkspaceStore.setState({ activePath: null });
       useSessionStore.setState({ agentKey: undefined, activeSessionId: null });
     });
+  });
+  it("发送成功后清除自动引用，下一条消息不重复发送原选区", async () => {
+    const { onSend } = owner();
+    await userEvent.type(getTextarea(), "一次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    await userEvent.type(getTextarea(), "二次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("二次"));
+  });
+  it("拒绝或抛错保留引用，成功入队后可以重新选择完全相同的代码", async () => {
+    const { onEnqueue, select } = owner(true);
+    onEnqueue.mockReturnValueOnce(false).mockImplementationOnce(() => { throw new Error("拒绝"); });
+    await userEvent.type(getTextarea(), "排队");
+    for (const count of [1, 2]) {
+      await userEvent.type(getTextarea(), "{Enter}");
+      await waitFor(() => expect(onEnqueue).toHaveBeenCalledTimes(count));
+      expect(getTextarea()).toHaveValue("排队");
+      expect(screen.getByLabelText("移除本次编辑器引用")).toBeTruthy();
+    }
+    await userEvent.type(getTextarea(), "{Enter}");
+    await waitFor(() => expect(onEnqueue).toHaveBeenCalledTimes(3));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => select());
+    await userEvent.type(getTextarea(), "再次{Enter}");
+    await waitFor(() => expect(onEnqueue).toHaveBeenLastCalledWith("再次", undefined, {
+      editorContext: { version: 1, references: [focus] },
+    }));
+  });
+  it("发送过程中新增的选区仍可随下一条消息发送", async () => {
+    const { onSend, select } = owner();
+    const next = { ...focus, path: "next.java", docId: "next" };
+    onSend.mockImplementationOnce(() => { select(next); });
+    await userEvent.type(getTextarea(), "首次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    expect(screen.getByLabelText("移除本次编辑器引用")).toBeTruthy();
+    await userEvent.type(getTextarea(), "后续{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("后续", undefined, {
+      editorContext: { version: 1, references: [next] },
+    }));
+  });
+  it("切换项目不会屏蔽另一项目的引用，也不会复活已经发送的旧引用", async () => {
+    const { onSend } = owner();
+    await userEvent.type(getTextarea(), "首次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    act(() => useWorkspaceStore.setState({ activePath: "D:/other" }));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).not.toBeNull();
+    await userEvent.type(getTextarea(), "另一项目{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => useWorkspaceStore.setState({ activePath: "D:/example" }));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
   });
   it("提交才复核，移除只影响当前输入，历史不混入源码", async () => {
     const { onSend, verify } = owner();

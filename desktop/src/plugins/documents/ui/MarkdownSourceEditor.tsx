@@ -214,6 +214,7 @@ const highlight = syntaxHighlighting(
 export function MarkdownSourceEditor({
   editor,
   ownerProject,
+  contextTab,
   path,
   wrap,
   active,
@@ -223,6 +224,7 @@ export function MarkdownSourceEditor({
 }: {
   editor: DocumentEditor;
   ownerProject?: string;
+  contextTab?: string;
   onView?: (view: EditorView | null) => void;
   sourceExtensions?: Extension;
   path: string;
@@ -249,7 +251,7 @@ export function MarkdownSourceEditor({
   useLayoutEffect(() => {
     const initial = editor.snapshot(path);
     const owner = initial && !readOnly && ownerProject
-      ? openHistory(editor, initial, ownerProject)
+      ? openHistory(editor, initial, ownerProject, contextTab)
       : undefined;
     const history = owner?.history;
     const view = new EditorView({
@@ -318,7 +320,11 @@ export function MarkdownSourceEditor({
           EditorView.updateListener.of((update) => {
             if (!readOnly && update.docChanged)
               editor.edit(path, update.state.doc.toString());
-            if (update.docChanged || update.selectionSet) editorFocusChanged(update.view);
+            if (update.docChanged || update.selectionSet) {
+              // 恢复光标也会触发 selectionSet，不能因此重复发送上次引用。
+              editorFocusChanged(update.view, update.docChanged ||
+                update.transactions.some((tr) => tr.isUserEvent("select")));
+            }
           }),
         ],
       }),
@@ -418,6 +424,7 @@ export function MarkdownSourceEditor({
   }, [
     editor,
     ownerProject,
+    contextTab,
     path,
     onReady,
     wrapping,
