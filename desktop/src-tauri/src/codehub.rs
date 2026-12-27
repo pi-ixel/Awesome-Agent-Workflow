@@ -42,7 +42,11 @@ fn token(value: &str) -> Option<String> {
     #[cfg(not(windows))]
     {
         let value = value.trim();
-        (!value.is_empty() && value.bytes().all(|b| b.is_ascii_graphic())).then(|| value.to_owned())
+        // 跨平台迁移的 DPAPI 密文不能作为明文凭证转交 CLI。
+        (!value.is_empty()
+            && !value.starts_with("AQAAANCMnd8BFdER")
+            && value.bytes().all(|b| b.is_ascii_graphic()))
+        .then(|| value.to_owned())
     }
 }
 
@@ -57,20 +61,68 @@ fn from_env(codehub: Option<String>, codeagent: Option<String>) -> Option<Auth> 
         })
 }
 
+fn is_production(record: &serde_json::Value) -> bool {
+    // 与企业市场保持一致，旧版 CodeAgent 可能未标记环境。
+    record.get("env").is_none_or(|value| {
+        value.is_null()
+            || value.as_str().is_some_and(|name| {
+                let name = name.trim();
+                name.eq_ignore_ascii_case("prod") || name.eq_ignore_ascii_case("production")
+            })
+    })
+}
+
 fn from_file(raw: &[u8]) -> Option<Auth> {
     let file: serde_json::Value = serde_json::from_slice(raw).ok()?;
-    let login = file.get("idaasOAuth")?;
-    if login
-        .get("xAuthExpires")
-        .and_then(|value| value.as_i64())
-        .is_some_and(|time| time <= chrono::Utc::now().timestamp_millis())
-    {
+    if !is_production(&file) {
         return None;
     }
-    Some(Auth {
-        token: token(login.get("xAuthToken")?.as_str()?)?,
-        source: "codeagent",
+    let now = chrono::Utc::now().timestamp_millis();
+    [
+        ("devUCOAuth", "accessToken", "expiresAt"),
+        ("idaasOAuth", "xAuthToken", "xAuthExpires"),
+    ]
+    .into_iter()
+    .find_map(|(source, field, expiry)| {
+        let login = file.get(source)?;
+        if !is_production(login) {
+            return None;
+        }
+        if let Some(time) = login.get(expiry).filter(|value| !value.is_null())
+            && time.as_i64()? <= now
+        {
+            return None;
+        }
+        Some(Auth {
+            token: token(login.get(field)?.as_str()?)?,
+            source: "codeagent",
+        })
     })
+}
+
+async fn codeagent_auth(home: &Path) -> Option<Auth> {
+    use tokio::io::AsyncReadExt;
+
+    const MAX_FILE_BYTES: u64 = 256 * 1024;
+    let root = crate::codeagent_config::root(home).ok()?;
+    // 仅当标准文件不存在时兼容无点文件名，避免使用另一份旧登录态。
+    let file = match tokio::fs::File::open(root.join(".credentials.json")).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tokio::fs::File::open(root.join("credentials.json"))
+                .await
+                .ok()?
+        }
+        result => result.ok()?,
+    };
+    let mut raw = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut raw)
+        .await
+        .ok()?;
+    if raw.len() as u64 > MAX_FILE_BYTES {
+        return None;
+    }
+    from_file(&raw)
 }
 
 fn is_mock() -> bool {
@@ -87,11 +139,7 @@ async fn auth() -> Option<Auth> {
     ) {
         return Some(value);
     }
-    let home = env::home_dir()?;
-    let raw = tokio::fs::read(home.join(".cac").join(".credentials.json"))
-        .await
-        .ok()?;
-    from_file(&raw)
+    codeagent_auth(&env::home_dir()?).await
 }
 
 fn status(auth: Option<&Auth>) -> CodehubAuthStatus {
@@ -178,17 +226,12 @@ fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-fn command(mock: bool, args: &[String]) -> Result<Command, String> {
+mod install;
+
+// 读请求和安装探测共用同一个启动器，Windows 批处理参数只在此处转义。
+fn program_command(program: &str, args: &[String]) -> Result<Command, String> {
     #[cfg(windows)]
     {
-        let program = if mock {
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                r"\..\scripts\codehub-mock\codehub-cli.cmd"
-            )
-        } else {
-            "codehub-cli"
-        };
         let (program, args, tail) =
             crate::acp_process::windows_program_args(program, args.to_vec())?;
         let mut cmd = Command::new(program);
@@ -201,19 +244,49 @@ fn command(mock: bool, args: &[String]) -> Result<Command, String> {
     }
     #[cfg(not(windows))]
     {
-        let mut cmd = if mock {
-            let mut node = Command::new("node");
-            node.arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../scripts/codehub-mock/cli.mjs"
-            ));
-            node
-        } else {
-            Command::new("codehub-cli")
-        };
+        let mut cmd = Command::new(program);
         cmd.args(args);
         Ok(cmd)
     }
+}
+
+fn command(mock: bool, cache: Option<&Path>, args: &[String]) -> Result<Command, String> {
+    if mock {
+        #[cfg(windows)]
+        return program_command(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                r"\..\scripts\codehub-mock\codehub-cli.cmd"
+            ),
+            args,
+        );
+        #[cfg(not(windows))]
+        {
+            let mut cmd = Command::new("node");
+            cmd.arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../scripts/codehub-mock/cli.mjs"
+            ))
+            .args(args);
+            return Ok(cmd);
+        }
+    }
+    install::query(cache, args)
+}
+
+fn cli_cache(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    Some(
+        app.path()
+            .app_local_data_dir()
+            .ok()?
+            .join("codehub-cli-path.json"),
+    )
+}
+
+#[tauri::command]
+pub async fn codehub_install(app: tauri::AppHandle) -> install::InstallResult {
+    install::run(app).await
 }
 
 #[cfg(windows)]
@@ -302,12 +375,13 @@ async fn execute(
 
 #[tauri::command]
 pub async fn codehub_run(
+    app: tauri::AppHandle,
     args: Vec<String>,
     cwd: Option<String>,
     timeout_ms: Option<u64>,
 ) -> Result<CodehubRunResult, String> {
     let args = prepare(args)?;
-    let cmd = command(is_mock(), &args)?;
+    let cmd = command(is_mock(), cli_cache(&app).as_deref(), &args)?;
     Ok(execute(
         cmd,
         auth().await.as_ref(),
@@ -344,6 +418,58 @@ mod tests {
         assert_eq!(wire["source"], "codeagent");
         assert!(!wire.to_string().contains(&file.token));
         assert!(!status(None).configured);
+    }
+
+    #[test]
+    fn codehub_prefers_valid_production_devuc_and_falls_back_to_idaas() {
+        let mut file = serde_json::json!({
+            "env": "production",
+            "devUCOAuth": {"accessToken": "first", "expiresAt": 4102444800000_i64, "env": "PROD"},
+            "idaasOAuth": {"xAuthToken": "second", "xAuthExpires": 4102444800000_i64}
+        });
+        let read = |value: &serde_json::Value| from_file(value.to_string().as_bytes());
+        assert_eq!(read(&file).unwrap().token, "first");
+        for invalid in [
+            serde_json::json!({"accessToken":"wrong-env", "env":"test"}),
+            serde_json::json!({"accessToken":"expired", "expiresAt":1}),
+            serde_json::json!({"accessToken":"invalid-expiry", "expiresAt":"invalid"}),
+            serde_json::json!({"accessToken":"AQAAANCMnd8BFdER!"}),
+        ] {
+            file["devUCOAuth"] = invalid;
+            assert_eq!(read(&file).unwrap().token, "second");
+        }
+        file["idaasOAuth"]["env"] = "beta".into();
+        assert!(read(&file).is_none());
+        file["idaasOAuth"]["env"] = "prod".into();
+        file["env"] = "test".into();
+        assert!(read(&file).is_none());
+    }
+
+    #[tokio::test]
+    async fn codehub_reads_devuc_only_login_without_shell_environment() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".cac");
+        tokio::fs::create_dir(&folder).await.unwrap();
+        assert!(codeagent_auth(home.path()).await.is_none());
+        tokio::fs::write(
+            folder.join("credentials.json"),
+            br#"{"idaasOAuth":{"xAuthToken":"legacy"}}"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(codeagent_auth(home.path()).await.unwrap().token, "legacy");
+        let current = folder.join(".credentials.json");
+        tokio::fs::write(&current, br#"{"devUCOAuth":{"accessToken":"current"}}"#)
+            .await
+            .unwrap();
+        assert_eq!(codeagent_auth(home.path()).await.unwrap().token, "current");
+        tokio::fs::write(
+            &current,
+            br#"{"env":"test","devUCOAuth":{"accessToken":"wrong"}}"#,
+        )
+        .await
+        .unwrap();
+        assert!(codeagent_auth(home.path()).await.is_none());
     }
 
     #[test]
@@ -429,7 +555,7 @@ mod tests {
     }
 
     async fn mock(dir: &Path, values: &[&str]) -> serde_json::Value {
-        let mut cmd = command(true, &prepare(args(values)).unwrap()).unwrap();
+        let mut cmd = command(true, None, &prepare(args(values)).unwrap()).unwrap();
         cmd.env("AAW_CODEHUB_MOCK_DIR", dir)
             .env_remove("AAW_CODEHUB_MOCK_FAIL");
         let result = execute(cmd, None, Some(dir), 10000).await;
