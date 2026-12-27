@@ -1,4 +1,5 @@
-import { codeOptions } from "../../../shared/codeOptions.ts";
+import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
+import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
 import { EditorView } from "@codemirror/view";
 import type { Shortcuts } from "../../workbench/service.ts";
 import type { CandidatePage } from "../../host/types.ts";
@@ -362,6 +363,16 @@ export function bindJavaDefinition(
         }
         if ("items" in target) {
           host.show?.("definition", target, current, line + 1, peek);
+          return;
+        }
+        // Mapper 不能越过主根，也不能把当前 XML 的声明本身当作一次跳转。
+        const { start, end } = target.range;
+        if ((/\.xml$/i.test(target.path) && !isMapperXml(root, target.path)) ||
+            (mapper && (!insidePath(root, target.path) ||
+              (pathKey(target.path) === pathKey(path) && start.line === line && end.line === line &&
+               start.character <= character && character < end.character)))) {
+          inspecting = false;
+          host.unavailable();
           return;
         }
         if (peek) host.inspect?.(target, current, line + 1);
