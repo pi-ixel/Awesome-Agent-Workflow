@@ -49,22 +49,22 @@ pub(super) fn run() {
     let query = |source: &str, line: u64| {
         let offset = source.find("api::").unwrap() + 6;
         let position = hyper_lsp_core::position(source, offset).unwrap();
+        let ticket = scope.cancel();
+        let epoch = scope.epoch.load(Ordering::Acquire);
         let page = scope
             .query(
-                scope.cancel(),
+                ticket,
                 json!({
-                    "op":"definition", "includeCandidates":true, "path":path,
+                    "op":"definition", "includeCandidates":false, "path":path,
                     "source":source, "position":position
                 }),
                 &Windows::default(),
                 None,
             )
             .unwrap();
-        assert_eq!(page["items"].as_array().unwrap().len(), 1, "{page}");
-        assert_eq!(page["items"][0]["path"], dest, "{page}");
-        assert_eq!(page["items"][0]["line"], line, "{page}");
-        let ticket = page["ticket"].as_u64().unwrap();
-        let verify = json!({"op":"confirm","path":dest,"epoch":page["epoch"]});
+        assert_eq!(page["path"], dest, "{page}");
+        assert_eq!(page["range"]["start"]["line"], line - 1, "{page}");
+        let verify = json!({"op":"confirm","path":dest,"epoch":epoch});
         assert_eq!(scope.confirm(ticket, &verify).unwrap(), true);
         let cache = scope.cache.lock().unwrap();
         assert!(cache.inventory.is_none());
