@@ -193,3 +193,55 @@ fn java_native_flow() {
         start.elapsed().as_millis()
     );
 }
+
+#[test]
+#[ignore = "Only locked public RuoYi fixture in an isolated process"]
+fn java_mapper_host_contract() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("root");
+    let data = temp.path().join("host");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&data).unwrap();
+    let source = PathBuf::from(std::env::var_os("AAW_RUOYI").unwrap());
+    let java = "ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java";
+    let xml = "ruoyi-system/src/main/resources/mapper/system/SysUserMapper.xml";
+    let other = "ruoyi-system/src/main/resources/mapper/system/OtherMapper.xml";
+    for file in [java, xml, "pom.xml", "ruoyi-system/pom.xml"] {
+        let dest = root.join(file);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::copy(source.join(file), dest).unwrap();
+    }
+    fs::write(root.join(other), r#"<unrelated><select id="selectUserById"/></unrelated>"#).unwrap();
+    let project = display_path(&root);
+    let workspace =
+        json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    ).unwrap();
+    let home = private::home(&data, &data, true);
+    assert!(lifecycle::policy(&data, home.as_deref(), true));
+    let binding = bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let bound = Path::new(binding["root"].as_str().unwrap());
+    let scope = active().unwrap();
+    let mut failures = Vec::new();
+    for (file, line, target, dest) in [(java,53,xml,129),(xml,129,java,53),(other,1,"",0)] {
+        let text = fs::read_to_string(bound.join(file)).unwrap();
+        let pos = position(&text, "selectUserById", 1);
+        assert_eq!(pos.line as usize + 1, line);
+        let result = scope.query(scope.cancel(), json!({"op":"definition",
+            "path":display_path(&bound.join(file)),"position":pos,"source":text}), &Windows::default(), None);
+        eprintln!("MAPPER {file}:{line} => {:?}", result.as_ref().map(|v| (&v["path"], &v["range"])));
+        if file == other {
+            assert!(result.is_err());
+            assert!(!scope.cache.lock().unwrap().saved(other));
+        } else if !result.is_ok_and(|v| same_path(&v["path"], &display_path(&bound.join(target)))
+            && v["range"]["start"]["line"] == dest - 1) {
+            failures.push(file);
+        }
+    }
+    drop(scope);
+    shutdown();
+    assert!(released());
+    assert!(failures.is_empty(), "missing definitions from {failures:?}");
+}

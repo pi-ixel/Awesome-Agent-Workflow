@@ -264,6 +264,14 @@ impl Inventory {
         })
     }
 
+    // Keep rejected resources out of the provider's WorkspaceFiles::visit.
+    pub(crate) fn exclude(&mut self, language: Language, name: &str) -> Result<()> {
+        self.entries
+            .remove(&uri(language, &self.root, name)?)
+            .ok_or(Error::Stale)?;
+        Ok(())
+    }
+
     pub(crate) fn has_language(&self, lang: Language) -> bool {
         self.entries.values().any(|e| e.language == lang)
     }

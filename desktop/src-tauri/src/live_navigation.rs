@@ -2,7 +2,9 @@ mod drafts;
 mod environment;
 mod lifecycle;
 mod linked;
+mod mapper;
 mod memory;
+use mapper::navigation_language;
 mod private;
 mod route_pages;
 mod settings;
@@ -14,7 +16,7 @@ use crate::{
         Files, Language, Workspace,
         domain::Domain,
         inventory::{Inventory, ReadControl},
-        maven_model, project_model, web_model,
+        mapper_path, maven_model, project_model, web_model,
     },
     panel_file_search::Search,
     panel_files::display_path,
@@ -73,6 +75,7 @@ struct Cache {
     pending: Vec<String>,
     partial: bool,
     inventory: Option<Arc<Inventory>>,
+    mapper_sources: Option<Inventory>,
     manifest_has_java_source: bool,
     manifest_has_web_source: bool,
     largest_rust_source: u64,
@@ -143,7 +146,7 @@ impl Cache {
             .disk
             .keys()
             .chain(self.dirty.keys())
-            .any(|n| language(n) == Some(lang))
+            .any(|n| navigation_language(n) == Some(lang))
     }
 }
 
@@ -154,7 +157,7 @@ pub(crate) fn input_language(name: &str) -> Option<Language> {
     } else if web_model(name) {
         settings::enabled(Language::Web).then_some(Language::Web)
     } else {
-        language(name)
+        navigation_language(name)
     }
 }
 
@@ -317,7 +320,7 @@ impl Scope {
                 Search::start(root.into())
             };
             let mut recheck = Instant::now();
-            let pending = loop {
+            let mut pending = loop {
                 self.check_lane(lane, epoch)?;
                 if let Some(p) = index.sources()? {
                     break p;
@@ -330,8 +333,12 @@ impl Scope {
             };
             let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
             // A text draft under an ignored directory cannot extend the model manifest.
-            dirty.retain(|name, _| !project_model(name) || pending.contains(name));
-            editor.retain(|name| dirty.contains_key(name));
+            if root != self.root {
+                pending.retain(|n| !mapper_path(n));
+            }
+            dirty.retain(|name, _| {
+                !(project_model(name) || mapper_path(name)) || pending.contains(name)
+            });
             self.check_lane(lane, epoch)?;
             // These are residency thresholds only. The manifest names every
             // authorized input, including the tail, before any provider binds.
@@ -354,22 +361,9 @@ impl Scope {
                 total = total.saturating_add(meta.len());
                 streamed = total > MAX_BYTES as u64 || meta.len() > 2_000_000;
             }
-            let inventory = if streamed {
-                Some(Arc::new(
-                    Inventory::capture(
-                        root,
-                        &pending,
-                        input_language,
-                        self.epoch.clone(),
-                        epoch,
-                        self.reads.clone(),
-                        || self.check_lane(lane, epoch).is_ok(),
-                    )
-                    .map_err(|e| format!("无法核实工作区清单：{e:?}"))?,
-                ))
-            } else {
-                None
-            };
+            let mut captured = self.mapper_inputs(root, &mut pending, &mut dirty, lane, epoch, streamed)?;
+            editor.retain(|name| dirty.contains_key(name));
+            let inventory = if streamed { captured.take().map(Arc::new) } else { None };
             self.check_lane(lane, epoch)?;
             if let Some(files) = &inventory {
                 largest_rust_source = files.largest_rust_source();
@@ -382,10 +376,11 @@ impl Scope {
             *cache = Cache {
                 largest_rust_source,
                 inventory,
+                mapper_sources: captured,
                 epoch,
                 _catalog: Some(index),
                 manifest_has_java_source: streamed
-                    && pending.iter().any(|n| language(n) == Some(Language::Java)),
+                    && pending.iter().any(|n| navigation_language(n) == Some(Language::Java)),
                 manifest_has_web_source: streamed
                     && pending.iter().any(|n| language(n) == Some(Language::Web)),
                 pending: if streamed { Vec::new() } else { pending },
@@ -477,6 +472,16 @@ impl Scope {
                     return Err(STALE.into());
                 }
                 cache.partial = true;
+                continue;
+            }
+            if mapper_path(name) {
+                let text = cache.mapper_sources.as_ref().ok_or(STALE)?
+                    .read_source(Language::Java, name).map_err(query_error)?;
+                publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
+                staged_bytes = 0;
+                cache.last_symbols = None;
+                staged.insert(name.clone(), text);
+                publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
                 continue;
             }
             let Ok(file) = std::fs::File::open(&path) else {
@@ -872,7 +877,10 @@ impl Scope {
             ReadPlan::Document(path)
         } else if op == Operation::DocumentSymbol {
             let (root, relative) = self.locate(Path::new(string(&input, "path")?))?;
-            if root != &self.root || language(&relative).is_none() {
+            if root != &self.root
+                || navigation_language(&relative).is_none()
+                || (mapper_path(&relative) && input["op"] != "documentSymbol")
+            {
                 return Err(STALE.into());
             }
             doc_name = relative;
@@ -901,7 +909,11 @@ impl Scope {
         } else if routes {
             ReadPlan::Routes
         } else {
-            ReadPlan::Single(language(string(&input, "path")?).ok_or(STALE)?)
+            let (_, relative) = self.locate(Path::new(string(&input, "path")?))?;
+            if mapper_path(&relative) && op != Operation::Definition {
+                return Err(STALE.into());
+            }
+            ReadPlan::Single(navigation_language(&relative).ok_or(STALE)?)
         };
         let used = cache.related.values().fold((0, 0), |(bytes, count), sub| {
             (bytes + sub.bytes, count + sub.disk.len())
@@ -1033,7 +1045,7 @@ impl Scope {
                 if !settings::enabled(lang)
                     || marker.as_ref().is_some_and(|p| language(p) != Some(lang))
                     || (routes && lang == Language::Rust)
-                    || (!routes && !symbols && language(&name) != Some(lang))
+                    || (!routes && !symbols && navigation_language(&name) != Some(lang))
                 {
                     continue;
                 }

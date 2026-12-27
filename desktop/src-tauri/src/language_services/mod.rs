@@ -77,6 +77,16 @@ pub(crate) fn maven_model(name: &str) -> bool {
     name.rsplit('/').next() == Some("pom.xml")
 }
 
+// Only names from the authorized catalog can become Mapper inputs. A path
+// match is necessary but not sufficient: H1 must recognize the document.
+pub(crate) fn mapper_path(name: &str) -> bool {
+    name.ends_with(".xml")
+        && !maven_model(name)
+        && ["src/main/resources/mapper/", "src/test/resources/mapper/"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix) || name.contains(&format!("/{prefix}")))
+}
+
 // Only admit configuration that this Web provider can actually consume.
 // A config reference cannot add a path outside the authorized file catalog.
 // Nested tsconfig paths are relative to their own project, never the workspace root.
@@ -117,7 +127,7 @@ fn source_uri(language: Language, root: &Path, name: &str) -> Result<String> {
 // reads from user-provided URLs. In particular, dependency URIs never enter this map.
 fn uri(language: Language, root: &Path, name: &str) -> Result<String> {
     let supported = match language {
-        Language::Java => name.ends_with(".java") || maven_model(name),
+        Language::Java => name.ends_with(".java") || maven_model(name) || mapper_path(name),
         Language::Web => {
             web_model(name)
                 || [".ts", ".tsx", ".js", ".jsx", ".vue"]
