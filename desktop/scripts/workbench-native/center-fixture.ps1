@@ -53,6 +53,7 @@ $impl = @(
   'a/ArrayList.java' = 'package a; public class ArrayList {}'
   'b/ArrayList.java' = 'package b; public class ArrayList {}'
   'c/ArrayList.java' = 'package c; /* public */ class ArrayList {}'
+  'Paging.java' = (1..260 | ForEach-Object { "// NativePageHit $_" }) -join [char]10
   'Api.java' = 'interface Api { void run(Boolean b); }'
   'Caller.java' = 'class Caller { Api api; void go(Integer id){ api.run(id); } }'
   'Peer.java' = 'class Peer { Api api; void go(Integer id){ api.run(id); } }'

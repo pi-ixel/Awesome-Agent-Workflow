@@ -13,13 +13,13 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
   await endBefore("api.ru(id);", "(id);");
   await complete();
   await wait(() => options().some(el => el.textContent.includes("run(Boolean)")), "run completion");
-  await shot(23);
+  await shot(29);
   await press("Enter", "Enter", 13);
   const call = () => line("api.run(id);");
   await wait(call, "member applied");
   const tip = '.aaw-assistance[role="tooltip"]';
   await wait(() => all(tip + " strong").some(el => el.textContent.includes("Boolean")), "active parameter");
-  await shot(24);
+  await shot(30);
   await press("Escape", "Escape", 27);
   const walker = document.createTreeWalker(call(), 4);
   let offset = call().textContent.indexOf("run") + 1;
@@ -36,7 +36,7 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
     offset -= node.length;
   }
   await wait(() => all(tip).some(el => el.textContent.includes("run(Boolean)") && el.textContent.includes("Api") && !el.querySelector("strong")), "method hover");
-  await shot(25);
+  await shot(31);
   await undo();
   await wait(() => line("api.ru(id);"), "member undo");
   await file("TypeUse.java");
@@ -75,23 +75,12 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
   }, "caret after Arr");
   await complete();
   const item = pkg => options().find(el => el.querySelector("small")?.textContent.includes(pkg + ".ArrayList"));
-  try {
-    await wait(() => item("a") && item("b"), "both imports");
-  } catch (error) {
-    const sel = document.getSelection();
-    const prefix = document.createRange();
-    prefix.selectNodeContents(line(before));
-    prefix.setEnd(sel.focusNode, sel.focusOffset);
-    const tip = all(".aaw-assistance").map(el => el.textContent).join("|").slice(0, 65);
-    await stage("imports caret=" + prefix.toString().length + " expected=" + before.indexOf(" names") +
-      " options=" + options().length + " popup=" + tip.replace(/[\r\n]/g, " "));
-    throw error;
-  }
+  await wait(() => item("a") && item("b"), "both imports");
   if (item("c")) throw Error("package-private import");
   await click(() => item("b"), "choose b.ArrayList");
   await wait(() => line("class TypeUse { ArrayList names; }") && line("import b.ArrayList;") && line("import java.util.Map; // keep"), "import transaction");
   if (line("import a.ArrayList;")) throw Error("wrong import");
-  await shot(26);
+  await shot(32);
   await undo();
   await wait(() => line(before) && !line("import b.ArrayList;") && line("import java.util.Map; // keep"), "atomic import undo");
   await stage("Java member signature hover import undo passed");

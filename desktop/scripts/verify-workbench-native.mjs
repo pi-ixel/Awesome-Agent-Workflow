@@ -157,8 +157,10 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
   if (name === "editor-on") {
     assert.ok(log.includes("I1 stage=center passed direct candidate history wheel clean"));
     assert.ok(log.includes("I1 stage=Alt+6 project groups filtered F4 Peer passed"));
+    assert.ok(log.includes("I1 stage=double Shift and project search preview focus restored"));
+    assert.ok(log.includes("I1 stage=project search 128+128+4 wheel restore back passed"));
     assert.ok(log.includes("I1 stage=Java member signature hover import undo passed"));
-    for (const n of [14, 17, 18, 20, 21, 22, 23, 24, 25, 26]) {
+    for (const n of [14, 17, 18, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32]) {
       assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
     }
   }
