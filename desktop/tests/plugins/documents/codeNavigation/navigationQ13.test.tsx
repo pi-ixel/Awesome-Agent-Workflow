@@ -878,6 +878,7 @@ it("Windows 原生箭头路径经标签规范化后，裸行号不能覆盖目�
   const t = richFixture({ nativePath: true });
   fireEvent.click(await t.ready());
   const row = await t.row(b);
+  if (!(row instanceof HTMLElement)) throw new Error("目标行未挂载");
   const view = EditorView.findFromDOM(row)!;
   const { from, to } = view.state.selection.main;
   expect(view.state.sliceDoc(from, to)).toBe("go");
