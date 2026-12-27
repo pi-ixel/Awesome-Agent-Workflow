@@ -881,6 +881,14 @@ impl Scope {
                     language(&doc_name).ok_or(STALE)?,
                     &inspection.as_ref().ok_or(STALE)?.1,
                 )
+            } else if cache
+                .saved_rust
+                .as_ref()
+                .is_some_and(|saved| saved.needs_siblings(epoch, &doc_name))
+            {
+                // The first outline would otherwise consume the one-use handoff
+                // after checking only this document and its Cargo manifests.
+                ReadPlan::Visible(Language::Rust, &read_token)
             } else {
                 ReadPlan::Document(&doc_name)
             }
