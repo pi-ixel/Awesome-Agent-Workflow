@@ -82,6 +82,12 @@
 
 第 2 轮关闭后仍超出 5 MB，尚未证明回收完成。需继续按进程检查，不能仅凭退出无残留判定运行中回收合格。
 
+### #975 复用验证
+
+[旧实现回归](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52118859140/job/161158923356)显示两文件项目只改一份草稿也会丢弃 Core 会话。修复后在内存模式下保留单个 Rust 草稿对应的会话，重新核对授权文件及正文。通过[原生回归](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52121245600)的 `ba91cb63a14f321ce3f6d24434a174b3d18f35bf` 合入 `c6d977683fa72dba86af92b0e2f9b0e13dec6d26`。测试核对首次编辑、再次编辑、旧请求拒绝、同长度外部改写、换文档身份、关闭与撤权。
+
+[公开源码窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52121421840/job/161167022489)沿用上述 AAW 与 Vue 样本。测试提交 `986e07eacd1069ff68dc82e12ffbe20de42b6dab` 与候选仅差工作流和补充脚本。Vue 直达与两个 Rust 字段的交互通过，输入点号至观察到候选分别为 4782、431 ms，定义等待 4853、4788 ms。第二次补全可复用已保存文件的事实。接受补全后正文恢复干净，关闭覆盖层仍使会话失效。首查和定义延迟仍高，热态补全也未证明满足 P95 要求。
+
 ## V04 后续窗口证据
 
 - [#955 原生窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52073675394/job/161014159370)使用 `4714ba8c2690a3a2fef6a0d6433373af99e03fb7`，已合入 `48be75a6da8a8db55af73da02995ecdcacae1dd0`。在关闭和开启代码智能两种状态下，点击第 3 行行号，再按 Ctrl+Alt+↓，一次输入只修改第 3、4 行，一次撤销恢复干净文档。
