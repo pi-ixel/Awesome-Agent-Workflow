@@ -245,7 +245,7 @@ fn java_mapper_host_contract() {
         .unwrap();
         let content = format!(
             "<mapper namespace=\"example.Probe\">\n<select id=\"singleQuery\">SELECT 1</select>\n<!--{}-->\n</mapper>",
-            " ".repeat(if pressure { 18_000_000 } else { 3_400_000 })
+            " ".repeat(if pressure { 29_000_000 } else { 3_400_000 })
         );
         fs::write(root.join(big_xml), content).unwrap();
     } else if streamed {
@@ -297,11 +297,11 @@ fn java_mapper_host_contract() {
     };
     let mut delayed_epoch = None;
     if pressure {
-        // Run in an isolated process. The larger XML needs >36 MB for the
-        // byte buffer plus Arc. A real lease leaves at most 32 MB available.
+        // Run in an isolated process. The larger XML needs >58 MB for the
+        // byte buffer plus Arc. A real lease leaves at most 56 MB available.
         let budget = BUDGET.get().unwrap();
         let denied = budget.denials();
-        let held = budget.reserve(68_000_000).unwrap();
+        let held = budget.reserve(44_000_000).unwrap();
         let contract = fs::read_to_string(bound.join(java)).unwrap();
         let page = scope
             .query(
@@ -311,8 +311,14 @@ fn java_mapper_host_contract() {
                     "position":position(&contract, "selectUserById", 1)}),
                 &Windows::default(),
                 None,
-            )
-            .unwrap();
+            );
+        eprintln!(
+            "MAPPER blocked used={} denied={} error={:?}",
+            budget.in_use(),
+            budget.denials() - denied,
+            page.as_ref().err()
+        );
+        let page = page.unwrap();
         assert!(budget.denials() > denied);
         assert_eq!(page["complete"], false);
         assert!(page["reason"].is_string());
