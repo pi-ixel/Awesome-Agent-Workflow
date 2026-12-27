@@ -46,6 +46,8 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ## 4. 验证与门禁
 
+代码编辑与智能辅助按[实机验收与证据](docs/code-editor/acceptance.md)分层验证。按 PR、候选与发布阶段核对必测范围，附本次执行证据。
+
 工作台编辑、导航与输入框改动需保留真实交互回归。Windows Edge 分片自动运行 `tests/visual/editorWorkbench.pw.ts`。从生产工作台入口用鼠标与键盘验证点击行、输入、打开和关闭设置、切换文件及草稿内容。禁止直接写组件状态或用脚本点击代替用户动作。浏览器中的文件系统替身不能替代隔离 Tauri 窗口验收。
 
 | 命令                     | 作用                                                    |
