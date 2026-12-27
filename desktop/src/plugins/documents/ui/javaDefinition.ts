@@ -1,5 +1,5 @@
 import { codeOptions } from "../../../shared/codeOptions.ts";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import type { Shortcuts } from "../../workbench/service.ts";
 import type { CandidatePage } from "../../host/types.ts";
 import { sourceCoordinates } from "../codeNavigation/sourceCoordinates.ts";
@@ -81,7 +81,11 @@ export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, ce
     const positions = sourceCoordinates(target.text,current.state.doc);
     const anchor = positions?.offset(start), head = positions?.offset(end);
     if (anchor === undefined || head === undefined || head < anchor) return false;
-    current.dispatch({selection:{anchor,head},scrollIntoView:center});
+    // CM6 的布尔滚动只保证可见。跳转随选区一次居中，历史返回由调用方恢复视口。
+    current.dispatch({
+      selection: { anchor, head },
+      effects: center ? EditorView.scrollIntoView(anchor, { y: "center" }) : undefined,
+    });
     current.focus();
     return true;
   }

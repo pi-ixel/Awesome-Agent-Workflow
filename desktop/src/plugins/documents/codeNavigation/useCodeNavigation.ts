@@ -33,6 +33,16 @@ import {
   type CodeOpener,
 } from "./navigationHistory.ts";
 
+// A new tab may have a different wrapping width. Keep the CodeMirror anchor
+// only for this live history entry. Persisted history still uses plain offsets.
+const snapshots = new WeakMap<object, ReturnType<EditorView["scrollSnapshot"]>>();
+function captureViewport(el: HTMLElement, editor?: EditorView | null) {
+  const scroll = viewport(el);
+  if (editor && el.contains(editor.dom) && editor.scrollDOM.clientHeight > 0)
+    snapshots.set(scroll, editor.scrollSnapshot());
+  return scroll;
+}
+
 type Request = {
   grant: Grant;
   sourcePath: string;
@@ -120,7 +130,10 @@ export function useCodeNavigation(
         setHint(target.partialJump ? {grant, path, message:"可能还有其他匹配", returnable:true} : undefined);
         if (target.scroll) {
           const body = el.querySelector<HTMLElement>("[data-code-scroll]");
-          if (body) {
+          const snapshot = snapshots.get(target.scroll);
+          if (snapshot && editor) {
+            editor.dispatch({ effects: snapshot });
+          } else if (body) {
             body.scrollTop = target.scroll.top;
             body.scrollLeft = target.scroll.left;
           }
@@ -240,7 +253,7 @@ export function useCodeNavigation(
         setHint(undefined);
         set(null);
         inspect(null);
-        origin.current = { path, range, scroll: viewport(el) };
+        origin.current = { path, range, scroll: captureViewport(el, editor) };
       },
       show: (op, page, valid, line, previewOnly) => {
         if (!valid()) return;
@@ -373,7 +386,7 @@ export function useCodeNavigation(
     if (!grant || !el || !trail?.can(path, delta) || !current()) return;
     const ticket = ++revision.current;
     const valid = () => ticket === revision.current && current();
-    const scroll = viewport(el);
+    const scroll = captureViewport(el, editor);
     void trail.seek(delta, documents, grant, valid).then((next) => {
       if (!valid()) return;
       if (!next) {
@@ -473,7 +486,7 @@ export function useCodeNavigation(
     const definition = request === candidates &&
       (candidates?.op === "definition" || candidates?.op === "typeDefinition") ? candidates : undefined;
     if (row.origin && el)
-      origin.current = { path, range: row.origin, scroll: viewport(el) };
+      origin.current = { path, range: row.origin, scroll: captureViewport(el, editor) };
     void (async () => {
       const confirmed = async () =>
         valid() && await confirmPair(grant, path, row.path, row.epoch) && valid();
@@ -531,7 +544,7 @@ export function useCodeNavigation(
       partialJump = false,
     ) => {
       if (!grant || !el || !current() || !valid()) return;
-      origin.current = { path, range: start, scroll: viewport(el) };
+      origin.current = { path, range: start, scroll: captureViewport(el, editor) };
       choose(item, adding, {
         grant,
         sourcePath: path,
@@ -549,7 +562,7 @@ export function useCodeNavigation(
       if (!grant || !el || !current() || !valid() || !page.items.length) return;
       close();
       dismiss();
-      origin.current = { path, range, scroll: viewport(el) };
+      origin.current = { path, range, scroll: captureViewport(el, editor) };
       const request = {
         grant,
         sourcePath: path,
