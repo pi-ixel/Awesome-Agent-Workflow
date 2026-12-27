@@ -2,7 +2,37 @@
 
 本表记录[设计基线](README.md#代码基线)的静态核对结果。每次接入须另记 Desktop、Core、Java、Web、Rust 的完整提交 ID。下表的语言列描述该基线中可调用的能力范围，不能据此推断 Desktop 已有入口或已通过验收。每个操作逐语言附[实机记录](acceptance.md)，证据留空一律待验。
 
-## H1 兼容性
+## 已合入的 Windows 原生验证
+
+本节记录 #920 时点的快照。下面的设计基线保留原始缺口，便于对照。
+
+| 仓库 | 受测修订 |
+| --- | --- |
+| Desktop | `c15411633e110dd31dfb89e34af056d88410a317` |
+| Core | `ff1690cae0e8c672ab0d1d1867af7501a6a444ce` |
+| Java | `47048309f92206b0c9702ff144dc7a0c01f5a67a` |
+| Web | `2ad0513a51e79492fc248f1df6f7995aed38bf1a` |
+| Rust | `2b3342438f9a4229cf6e85a3f7f83e70466f37a4` |
+
+依赖由 [#924](https://github.com/pi-ixel/Awesome-Agent-Workflow/pull/924) 统一锁定。[Windows 原生作业](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52031168480/job/160878233521) 对 [#920](https://github.com/pi-ixel/Awesome-Agent-Workflow/pull/920) 的提交 `2315f3459acdcb2b080588e6c1a69287de72ef67` 执行了 [host_matrix](../../src-tauri/src/language_services/domain/host_matrix.rs) 中的合成用例。
+
+| 入口 | 原生断言 | 仍需验证 |
+| --- | --- | --- |
+| H1 定义、引用、实现、文件与项目符号 | 三语言同名声明按语言和文档区分。取消或被替代的结果不能提交 | 实际窗口中的大项目末尾、翻页和跨项目切换 |
+| 更多 → 转到类型定义 | #917 新增独立分派与可配置快捷键 | 真实工程中的泛型、别名和歧义 |
+| 悬停、参数信息 | 三语言 editor.v1 返回跨文件声明位置，签名一致，首个实参索引为零 | 单独核验 H1 悬停。Web 的 editor.v1 能力不能推导出 H1 支持 |
+| 补全、代码操作、格式化 | 三语言均声明这三项。另有草稿补全与修复范围回归 | 按每种语言分别核对可用修复、导入与项目格式 |
+| Alt+6 → 检查项目（当前语言） | 三语言文件检查返回数组，Java 项目检查使用会话，不带文档过滤 | 项目检查用例只验证请求可达。跨文件报错、分页、取消、权限变更和最终覆盖度仍需实机核查 |
+| 缓存重开、取消与撤权 | 同版本六次重开，逐个变更声明，核对解析次数、新旧名称及租约释放。单请求取消不影响另两项，共同撤权后三项失效 | 跨版本旧库重开、三路解析同时发生时的峰值和完整进程树增量 |
+
+此版本的正式窗口记录仍待补齐。旧版本的隔离窗口数据不得计入本版 V07。索引覆盖、语义覆盖及依赖加载状态应分别记录。
+
+### 后续原生回归
+
+- [#927 的 Windows 作业](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52031877963/job/160880261752) 在 `2758bb384d9f23a9654a3c7d2da8577e817b95e8` 核验 H1 悬停，已合入 `437a88f17f627ed8cabcbf2ec5610a4c377761fa`。对声明支持的语言检查调用文件及符号名，并拒绝把悬停结果当作跳转提交。未声明该操作时检查不支持状态。编辑器原有的 editor.v1 悬停仍单独测试。
+- [#928 的 Windows 作业](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52032155540/job/160881127163) 在 `b25abebd037cc19d8f915668c6785f5af2207e66` 核对 Java 项目诊断。编辑器停在接口上，参数从 Long 改为 String 后，当前文件无诊断，项目检查在调用方返回一条 `java.argument.type` 并保留部分结果标记。恢复接口后诊断消失。这次验证使用合成项目，未执行项目构建。
+
+## H1 兼容性（设计基线）
 
 | 操作                        | Java             | Web                       | Rust         | Desktop 入口或缺口                                    | 回归          |
 | --------------------------- | ---------------- | ------------------------- | ------------ | ----------------------------------------------------- | ------------- |
@@ -19,7 +49,7 @@
 
 基线核对入口为 Core 的 `Operation` 和 `HostedProvider`、三仓同修订的 README 与实现、Desktop 的 `src-tauri/src/live_navigation.rs`、`language_services` 及 `src/plugins/documents/codeNavigation`。未知操作、缺少语言能力、符号歧义、真实依赖未加载、撤权、取消和过期必须区分。无结果要有完整覆盖证据。
 
-## editor.v1 待接入
+## editor.v1 验收要求（设计基线）
 
 设计基线未锁定该扩展。下列各项均须按 Java、Web、Rust 分别核验协议、UI 与真实工程。C1 定稿后追加实际操作名称及握手结果，不能把合成样例或快捷键注册当作可用。
 
