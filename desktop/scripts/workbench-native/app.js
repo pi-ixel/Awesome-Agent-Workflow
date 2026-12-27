@@ -343,7 +343,44 @@ export async function run(mode, root, stage, sleep) {
       if (JSON.stringify(counts) !== "[1,0,1]")
         throw Error("wrong counts " + counts);
       await shot(11);
-      await stage("composer passed counts=1,0,1", true);
+      const chip = () => !!btn("移除本次编辑器引用");
+      const plain = async (msg) => {
+        await click(entry, "plain composer");
+        await insert(msg);
+        await sleep(250);
+        if (chip() || entry().value !== msg) throw Error("unexpected reference before plain send");
+        const previous = text("PLAIN");
+        const before = counts.length;
+        await button("发送");
+        await wait(() => counts.length === before + 1, "plain request");
+        if (counts[before] !== 0) throw Error("plain payload included editor context");
+        await wait(() => text("PLAIN") && text("PLAIN") !== previous, "new plain reply");
+        await wait(() => btn("发送") && !entry().value, "plain reply complete");
+        await sleep(600);
+        return chip();
+      };
+      await select(3);
+      await button("移除本次编辑器引用");
+      const revived = await plain("你好");
+      await stage("removed selection revived=" + revived);
+      await shot(12);
+
+      // A click moves the caret. It is not a request to attach source.
+      await click(() => lines()[3], "cursor only", 25);
+      await click(entry, "blur source");
+      await sleep(500);
+      const cursor = chip();
+      await stage("cursor only chip=" + cursor);
+      if (cursor || revived) throw Error("stale reference after plain reply or caret");
+      if (await plain("再见")) throw Error("caret appeared after reply");
+      await file("Other.java");
+      await wait(() => lines().some(el => el.textContent.includes("class Other")), "fresh view");
+      await click(entry, "composer after remount");
+      await sleep(700);
+      if (chip()) throw Error("reference appeared on passive mount");
+      if (JSON.stringify(counts) !== "[1,0,1,0,0]") throw Error("wrong final counts " + counts);
+      await shot(13);
+      await stage("composer passed counts=1,0,1,0,0", true);
       return;
     }
     await button("设置");
