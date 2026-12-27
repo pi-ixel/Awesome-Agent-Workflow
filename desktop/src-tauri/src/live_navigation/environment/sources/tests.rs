@@ -37,7 +37,80 @@ fn archive(path: &Path, files: &[(&str, &str)]) {
 }
 
 #[test]
-fn selected_source_resolves_only_a_partial_definition_and_rechecks_on_open() {
+fn selected_source_keeps_navigation_and_hover_partial_and_rechecks_on_open() {
+    use hyper_lsp_core::{Cancellation, Error, MemoryHost};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp
+        .path()
+        .join("org/example/demo/1.0/demo-1.0-sources.jar");
+    let source = "package example; public interface Api { void run(); }";
+    archive(&path, &[("example/Api.java", source)]);
+    let b = binding();
+    let grant = Grant::authorize(&b, &path, LIMITS, || true).unwrap();
+    let ticket = grant.ticket();
+    let caller = "import example.Api; class C { Api service; void f(){ service.run(); } }";
+    let root = "file:///fixture/";
+    let provider =
+        hyper_java_lsp::create_provider(&b.project, b.revision, root, &json!({"C.java":caller}))
+            .unwrap();
+    let uri = format!("jar:file:///fixture/{ticket}.jar!/example/Api.java");
+    let version = grant.open(&b, ticket, LIMITS, || true).unwrap().version;
+    for (operation, needle) in [
+        ("definition", "run()"),
+        ("typeDefinition", "service;"),
+        ("hover", "run()"),
+    ] {
+        let at = caller.find(needle).unwrap();
+        let request = json!({
+            "contract":"H1", "operation":operation, "revision":b.revision,
+            "workspaceId":b.project, "sessionId":b.session, "requestId":operation,
+            "document":{"uri":"file:///fixture/C.java","version":1},
+            "position":{"line":0,"character":at}
+        });
+        let preview = grant.open(&b, ticket, LIMITS, || true).unwrap();
+        assert_eq!(preview.version, version);
+        let empty = || MemoryHost::new(root, 65536, b.revision, BTreeMap::new());
+        let host = empty().with_dependencies(BTreeMap::from([(uri.clone(), preview.text.into())]));
+        let cancel = Cancellation::default();
+        let query = |host: &MemoryHost| {
+            provider.query_with_dependency(&request, host, &uri, &cancel, LIMITS.entry_bytes)
+        };
+        let result = query(&host).unwrap();
+        assert_eq!(result["status"], "partial");
+        assert_eq!(result["complete"], false);
+        assert_eq!(result["items"].as_array().unwrap().len(), 1);
+        let hit = &result["items"][0];
+        assert_eq!(hit["confidence"], "inferred");
+        if operation == "hover" {
+            assert_eq!(hit["text"], "example.Api.run()");
+            assert_eq!(hit["range"]["start"]["character"], at);
+        } else {
+            assert_eq!(hit["uri"], uri);
+            let target = if operation == "definition" {
+                "run()"
+            } else {
+                "Api"
+            };
+            assert_eq!(
+                hit["range"]["start"]["character"],
+                source.find(target).unwrap()
+            );
+        }
+        assert!(grant.open(&b, ticket, LIMITS, || false).is_err());
+        assert!(matches!(query(&empty()), Err(Error::Denied)));
+        assert_eq!(provider.query(&request)["items"], json!([]));
+        cancel.cancel();
+        assert!(matches!(query(&host), Err(Error::Cancelled)));
+    }
+    archive(&path, &[("example/Api.java", SOURCE)]);
+    assert!(grant.open(&b, ticket, LIMITS, || true).is_err());
+}
+
+#[test]
+fn dependency_cursor_reopens_only_the_selected_version_with_live_permission() {
     use hyper_lsp_core::{Cancellation, MemoryHost};
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -46,47 +119,64 @@ fn selected_source_resolves_only_a_partial_definition_and_rechecks_on_open() {
     let path = temp
         .path()
         .join("org/example/demo/1.0/demo-1.0-sources.jar");
-    let source = "package example; public class Api { public long value(){ return 1; } }";
-    archive(&path, &[("example/Api.java", source)]);
+    let source = "package example; public interface Api { void run(String s); void run(Long n); }";
+    let other = "package example; public class Other {}";
+    archive(
+        &path,
+        &[("example/Api.java", source), ("example/Other.java", other)],
+    );
     let b = binding();
     let grant = Grant::authorize(&b, &path, LIMITS, || true).unwrap();
     let ticket = grant.ticket();
-    let caller = "import example.Api; class C { Api a; void f(){ a.value(); } }";
+    let uri = format!("jar:file:///fixture/{ticket}.jar!/example/Api.java");
+    let caller = "import example.Api; class C { Api a; void go(){ a.run(unknown); } }";
     let root = "file:///fixture/";
     let provider =
         hyper_java_lsp::create_provider(&b.project, b.revision, root, &json!({"C.java":caller}))
             .unwrap();
-    let request = json!({
-        "contract":"H1", "operation":"definition", "revision":b.revision,
-        "workspaceId":b.project, "sessionId":b.session, "requestId":"synthetic",
+    let mut request = json!({
+        "contract":"H1","operation":"definition","workspaceId":b.project,
+        "revision":b.revision,"sessionId":b.session,"requestId":"overloads","limit":1,
         "document":{"uri":"file:///fixture/C.java","version":1},
-        "position":{"line":0,"character":caller.find("value").unwrap()}
+        "position":{"line":0,"character":caller.find("run(").unwrap()}
     });
-    let uri = format!("jar:file:///fixture/{ticket}.jar!/example/Api.java");
-    let preview = grant.open(&b, ticket, LIMITS, || true).unwrap();
-    let result = {
+    let allowed = Cell::new(true);
+    let page = |request: &serde_json::Value| {
+        let preview = grant.open(&b, ticket, LIMITS, || allowed.get()).ok()?;
         let host = MemoryHost::new(root, 65536, b.revision, BTreeMap::new())
             .with_dependencies(BTreeMap::from([(uri.clone(), preview.text.into())]));
-        provider
-            .query_with_dependency(
-                &request,
-                &host,
-                &uri,
-                &Cancellation::default(),
-                LIMITS.entry_bytes,
-            )
-            .unwrap()
+        Some(
+            provider
+                .query_with_dependency(
+                    request,
+                    &host,
+                    &uri,
+                    &Cancellation::default(),
+                    LIMITS.entry_bytes,
+                )
+                .unwrap(),
+        )
     };
-    assert_eq!(result["status"], "partial");
-    assert_eq!(result["items"][0]["uri"], uri);
-    assert_eq!(result["items"][0]["confidence"], "inferred");
-    assert_eq!(provider.query(&request)["items"], json!([]));
-    assert_eq!(
-        grant.open(&b, ticket, LIMITS, || true).unwrap().version,
-        preview.version
+    let first = page(&request).unwrap();
+    assert!(first["nextCursor"].is_string());
+    request["cursor"] = first["nextCursor"].clone();
+    let second = page(&request).unwrap();
+    for result in [&first, &second] {
+        assert_eq!(result["status"], "partial");
+        assert_eq!(result["complete"], false);
+        assert_eq!(result["items"][0]["uri"], uri);
+        assert_eq!(result["items"][0]["confidence"], "inferred");
+    }
+    assert_ne!(first["items"][0]["range"], second["items"][0]["range"]);
+    assert!(second["nextCursor"].is_null());
+    allowed.set(false);
+    assert!(page(&request).is_none());
+    allowed.set(true);
+    archive(
+        &path,
+        &[("example/Api.java", SOURCE), ("example/Other.java", other)],
     );
-    archive(&path, &[("example/Api.java", SOURCE)]);
-    assert!(grant.open(&b, ticket, LIMITS, || true).is_err());
+    assert!(page(&request).is_none());
 }
 
 #[test]
