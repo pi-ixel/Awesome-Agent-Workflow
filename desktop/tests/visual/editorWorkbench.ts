@@ -19,14 +19,14 @@ const source = [
   ...Array.from({ length: 120 }, (_, i) => "    String find" + i + "(); // 用户" + i),
   "}",
 ].join("\n");
-dialogHost.pickDirectory = async () => root;
+dialogHost.pickDirectory = () => Promise.resolve(root);
 Object.assign(NativePanelService.prototype, {
-  directory: async () => ({ entries, truncated: false }),
-  stat: async (path: string) => entries.find((x) => x.path === path),
-  watch: async () => () => {},
-  preview: async () => ({
+  directory: () => Promise.resolve({ entries, truncated: false }),
+  stat: (path: string) => Promise.resolve(entries.find((x) => x.path === path)),
+  watch: () => Promise.resolve(() => {}),
+  preview: (path: string) => Promise.resolve({
     kind: "text",
-    content: source,
+    content: path.endsWith('/Other.java') ? 'class Other {}' : source,
     mime: "text/plain",
     bytes: new TextEncoder().encode(source).length,
   }),
