@@ -10,6 +10,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { indentUnit } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { createRightPanelStore } from "../../../src/plugins/workbench/layout/rightPanelStore.ts";
@@ -662,3 +663,69 @@ it("追溯列展开和收起后重新测量换行，保留视图且相同宽度�
     editor.dispose();
   }
 });
+
+it("首次交付导航视图时已应用源码扩展和折行偏好，切换偏好保留选区及撤销", () => {
+  const editor = createMarkdownEditor(documentFileHost);
+  editor.receive(path, "class Hello {}");
+  const ready = vi.fn((view: EditorView | null) => view && ({
+    view, label: view.contentDOM.getAttribute("aria-label"),
+    wrap: view.contentDOM.classList.contains("cm-lineWrapping"),
+  }));
+  const tools = vi.fn();
+  const extension = EditorView.contentAttributes.of({ "aria-label": "当前源码" });
+  const show = (wrap: boolean) => (
+    <SourceEditor editor={editor} path={path} wrap={wrap} extensions={extension}
+      onReady={ready} onTools={tools} markerWidth={0} />
+  );
+  const ui = render(show(false));
+  try {
+    const first = ready.mock.results[0]!.value as { view: EditorView; label: string | null; wrap: boolean };
+    expect(first.label).toBe("当前源码");
+    expect(first.wrap).toBe(false);
+    const view = first.view;
+    act(() => view.dispatch({ changes: { from: 6, to: 11, insert: "World" }, selection: { anchor: 6, head: 11 } }));
+    ui.rerender(show(true));
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(view.contentDOM.classList.contains("cm-lineWrapping")).toBe(true);
+    expect(view.state.sliceDoc(6, 11)).toBe("World");
+    expect(view.state.selection.main.from).toBe(6);
+    expect(view.state.selection.main.to).toBe(11);
+    act(() => { expect(undo(view)).toBe(true); });
+    expect(view.state.doc.toString()).toBe("class Hello {}");
+  } finally {
+    ui.unmount();
+    editor.dispose();
+  }
+});
+
+it.each([["3", 0], ["6", 1]] as const)(
+  "首次导航按文件推断缩进，仅在异步规则改变时重配视图 (indent_size=%s)",
+  async (size, expectedUpdates) => {
+    const editor = createMarkdownEditor(documentFileHost);
+    editor.receive(path, "class Hello {\n   int x;\n}");
+    const rules = vi.fn(() => Promise.resolve({ indent_size: size, tab_width: "4" }));
+    const ready = vi.fn((view: EditorView | null) => view && ({
+      indent: view.state.facet(indentUnit), tabSize: view.state.tabSize,
+    }));
+    const reconfigured = vi.fn();
+    const observer = EditorView.updateListener.of(update => {
+      if (update.transactions.some(tr => tr.reconfigured)) reconfigured();
+    });
+    const ui = render(
+      <SourceEditor editor={{ ...editor, indentOptions: rules }} path={path} wrap={false}
+        extensions={observer} onReady={ready} onTools={vi.fn()} markerWidth={0} />,
+    );
+    try {
+      await act(async () => { await rules.mock.results[0]!.value; });
+      expect(rules).toHaveBeenCalledWith(path);
+      expect(ready.mock.results[0]!.value).toEqual({ indent: "   ", tabSize: 4 });
+      expect(reconfigured).toHaveBeenCalledTimes(expectedUpdates);
+      const view = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+      expect(view.state.facet(indentUnit)).toBe(" ".repeat(Number(size)));
+      expect(ready).toHaveBeenCalledTimes(1);
+    } finally {
+      ui.unmount();
+      editor.dispose();
+    }
+  },
+);

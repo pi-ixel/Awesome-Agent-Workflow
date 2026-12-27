@@ -15,6 +15,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import {
   Compartment,
   EditorState,
+  Text,
   Transaction,
   type Extension,
 } from "@codemirror/state";
@@ -259,6 +260,18 @@ export function MarkdownSourceEditor({
   const readOnly = isSource && isRemoteProjectPath(path);
   const source = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
+  // A jump may set selection and scroll as soon as onView runs. Build the
+  // first layout with the final extensions; keep subsequent changes in place.
+  const wrappingMode = useMemo(() => wrap ? EditorView.lineWrapping : [], [wrap]);
+  const sourceMode = useMemo(() => sourceExtensions ?? [], [sourceExtensions]);
+  const modes = useRef({ wrappingMode, sourceMode, tabSize, fontSize, fontFamily });
+  const applied = useRef<{
+    tabSize: number; unit: string; fontSize: number; fontFamily: string;
+  } | null>(null);
+  const firstIndent = useRef<ReturnType<typeof inferIndent> | null>(null);
+  useLayoutEffect(() => {
+    modes.current = { wrappingMode, sourceMode, tabSize, fontSize, fontFamily };
+  }, [wrappingMode, sourceMode, tabSize, fontSize, fontFamily]);
   const value = useStore(
     editor.state,
     (state) => state.documents[pathKey(path)]?.text ?? "",
@@ -269,10 +282,16 @@ export function MarkdownSourceEditor({
       ? openHistory(editor, initial, ownerProject, contextTab)
       : undefined;
     const history = owner?.history;
+    // Initialise the first layout before onView can reveal a navigation target.
+    const doc = Text.of((initial?.text ?? "").split(/\r\n?|\n/));
+    const { tabSize, fontSize, fontFamily } = modes.current;
+    firstIndent.current = inferIndent(doc);
+    const indent = indentation({}, firstIndent.current, tabSize);
+    applied.current = { ...indent, fontSize, fontFamily };
     const view = new EditorView({
       parent: root.current!,
       state: EditorState.create({
-        doc: initial?.text ?? "",
+        doc,
         extensions: [
           readOnly
             ? [
@@ -289,8 +308,10 @@ export function MarkdownSourceEditor({
                 ),
               ]
             : [],
-          preferences.of([]),
-          source.of([]),
+          preferences.of(sourcePreferences(
+            path, indent.tabSize, fontSize, fontFamily, indent.unit,
+          )),
+          source.of(modes.current.sourceMode),
           shortcuts ? managedCommands : [],
           basicSetup,
           history === undefined ? [] : historyField.init(() => history),
@@ -315,7 +336,7 @@ export function MarkdownSourceEditor({
           isSource ? [] : [markdown(), highlight],
           editorTheme,
           lineNumbers,
-          wrapping.of(EditorView.lineWrapping),
+          wrapping.of(modes.current.wrappingMode),
           EditorView.contentAttributes.of({
             "aria-label": isSource ? "文件源码" : "Markdown 源码编辑器",
             "aria-multiline": "true",
@@ -456,11 +477,16 @@ export function MarkdownSourceEditor({
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const inferred = inferIndent(view.state.doc);
+    const inferred = firstIndent.current ?? inferIndent(view.state.doc);
+    firstIndent.current = null;
     let current = true;
     function configure(options: Parameters<typeof indentation>[0]) {
       if (!current || !view || view !== viewRef.current) return;
       const indent = indentation(options, inferred, tabSize);
+      const prior = applied.current;
+      if (prior && prior.tabSize === indent.tabSize && prior.unit === indent.unit &&
+          prior.fontSize === fontSize && prior.fontFamily === fontFamily) return;
+      applied.current = { ...indent, fontSize, fontFamily };
       view.dispatch({
         effects: preferences.reconfigure(
           sourcePreferences(path, indent.tabSize, fontSize, fontFamily, indent.unit),
@@ -470,12 +496,12 @@ export function MarkdownSourceEditor({
     configure({});
     if (!readOnly) void editor.indentOptions?.(path).then(configure, () => {});
     return () => { current = false; };
-  }, [preferences, ownerProject, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
+  }, [preferences, ownerProject, contextTab, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
   useLayoutEffect(() => {
-    viewRef.current?.dispatch({
-      effects: source.reconfigure(sourceExtensions ?? []),
-    });
-  }, [source, sourceExtensions, path, ownerProject]);
+    const view = viewRef.current;
+    if (view && source.get(view.state) !== sourceMode)
+      view.dispatch({ effects: source.reconfigure(sourceMode) });
+  }, [source, sourceMode]);
   useEffect(() => {
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value)
@@ -487,13 +513,11 @@ export function MarkdownSourceEditor({
         ],
       });
   }, [value]);
-  // A new document/view needs the current preference even when wrap itself
-  // has not changed. Reconfiguring preserves the editor's selection/undo.
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []),
-    });
-  }, [wrap, wrapping, path, onReady, ownerProject]);
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view && wrapping.get(view.state) !== wrappingMode)
+      view.dispatch({ effects: wrapping.reconfigure(wrappingMode) });
+  }, [wrapping, wrappingMode]);
   useEffect(() => {
     if (active) {
       viewRef.current?.requestMeasure();

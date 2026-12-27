@@ -59,7 +59,9 @@ pub fn released() -> bool {
 }
 pub struct IsolatedData(pub PathBuf);
 static ACTIVE: Mutex<Option<Arc<Scope>>> = Mutex::new(None);
-static EDITS: AtomicU64 = AtomicU64::new(0);
+// Text saves and window edits have distinct locks and can overlap.
+// Keep the read fence up until the last writer leaves, in either order.
+static ACTIVE_WRITERS: AtomicU64 = AtomicU64::new(0);
 const STALE: &str = "会话或文件已变化";
 const MAX_BYTES: usize = 6_000_000;
 #[derive(Default)]
@@ -291,7 +293,7 @@ impl Scope {
             || cancelled
             || self.revoked.load(Ordering::Acquire)
             || self.epoch.load(Ordering::Acquire) != epoch
-            || EDITS.load(Ordering::Acquire) % 2 != 0
+            || ACTIVE_WRITERS.load(Ordering::Acquire) != 0
         {
             return Err(STALE.into());
         }
@@ -881,6 +883,14 @@ impl Scope {
                     language(&doc_name).ok_or(STALE)?,
                     &inspection.as_ref().ok_or(STALE)?.1,
                 )
+            } else if cache
+                .saved_rust
+                .as_ref()
+                .is_some_and(|saved| saved.needs_siblings(epoch, &doc_name))
+            {
+                // The first outline would otherwise consume the one-use handoff
+                // after checking only this document and its Cargo manifests.
+                ReadPlan::Visible(Language::Rust, &read_token)
             } else {
                 ReadPlan::Document(&doc_name)
             }
@@ -1547,7 +1557,7 @@ pub fn editing(path: &str, mutating: bool) -> Editing {
             .any(|r| Path::new(path).starts_with(display_path(r)))
     });
     if mutating {
-        EDITS.fetch_add(1, Ordering::AcqRel);
+        ACTIVE_WRITERS.fetch_add(1, Ordering::AcqRel);
         if let Some(s) = &s {
             s.forget(&[PathBuf::from(path)])
         }
@@ -1560,7 +1570,7 @@ pub fn editing(path: &str, mutating: bool) -> Editing {
 impl Drop for Editing {
     fn drop(&mut self) {
         if self.mutating {
-            EDITS.fetch_add(1, Ordering::AcqRel);
+            ACTIVE_WRITERS.fetch_sub(1, Ordering::AcqRel);
         }
     }
 }
