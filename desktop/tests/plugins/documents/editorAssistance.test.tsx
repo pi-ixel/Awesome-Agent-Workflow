@@ -693,6 +693,66 @@ it("拒绝错误原文、重叠导入、代理对中部、越界和携带其他�
   const other = { ...edit(2, "foo", "bar"), path: "other.java" };
   expect(checkedEdits(text, [other])).toBeUndefined();
 });
+it("重开同一路径同版本时拒绝旧文档的迟到补全，新文档补全可应用", async () => {
+  const editor = createMarkdownEditor({ saveMarkdown: vi.fn() });
+  const project = "C:/workspace";
+  const text = Text.of(["Li"]);
+  const action = { op: "completion", position: pos(2) } as const;
+  const oldItem = completion(0, "Li", "ListOld");
+  const newItem = completion(0, "Li", "ListNew");
+  let resolve!: (value: EditorPage) => void;
+  const query = vi.fn<EditorIntelligence["query"]>((q) =>
+    Promise.resolve(page(q, [newItem])),
+  );
+  query.mockImplementationOnce(
+    () => new Promise<EditorPage>((done) => {
+      resolve = done;
+    }),
+  );
+  const queue = editorQueries(editor, path, {
+    operations: ["completion"],
+    current: () => true,
+    query,
+  });
+  let release = editor.retain(path, project);
+  try {
+    editor.receive(path, text.toString());
+    const original = editor.snapshot(path)!;
+    const delayed = queue.query(action, text);
+    const [request, signal] = query.mock.calls[0]!;
+    release();
+    expect(editor.snapshot(path)).toBeUndefined();
+    release = editor.retain(path, project);
+    editor.receive(path, original.base);
+    const reopened = editor.snapshot(path)!;
+    expect(reopened.path).toBe(original.path);
+    expect(reopened.bufferVersion).toBe(original.bufferVersion);
+    expect(reopened.docId).not.toBe(original.docId);
+
+    // 先交付旧响应，避免新请求主动取消它而掩盖文档身份校验。
+    expect(signal.aborted).toBe(false);
+    resolve(page(request, [oldItem]));
+    expect(await delayed).toBeUndefined();
+    const oldEdits = checkedEdits(text, [oldItem.replace])!;
+    expect(editor.applyEdits(original, oldEdits, "completion")).toBe(false);
+    expect(editor.snapshot(path)).toBe(reopened);
+
+    const result = await queue.query(action, text);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1]![0].docId).toBe(reopened.docId);
+    expect(result?.current()).toBe(true);
+    const item = result?.items[0];
+    if (!result || item?.op !== "completion") throw Error("缺少新文档的补全");
+    const edits = checkedEdits(text, [item.replace])!;
+    expect(editor.applyEdits(result.snapshot, edits, "completion")).toBe(true);
+    expect(editor.snapshot(path)?.text).toBe("ListNew");
+  } finally {
+    queue.dispose();
+    release();
+    editor.dispose();
+  }
+});
+
 it("同类请求取消，迟到和伪造版本失效，循环游标不继续翻页", async () => {
   let resolve!: (page: EditorPage) => void;
   const { editor, provider, query } = setup(
