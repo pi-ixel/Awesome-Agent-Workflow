@@ -41,7 +41,38 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
   await wait(() => line("api.ru(id);"), "member undo");
   await file("TypeUse.java");
   const before = "class TypeUse { Arr names; }";
-  await endBefore(before, " names; }");
+  // End follows the visual wrap. Click the rendered edge of Arr instead.
+  const typeLine = await wait(() => line(before), "type declaration");
+  const textNodes = document.createTreeWalker(typeLine, 4);
+  let column = before.indexOf(" names") - 1;
+  while (textNodes.nextNode()) {
+    const node = textNodes.currentNode;
+    if (column < node.length) {
+      const glyph = document.createRange();
+      glyph.setStart(node, column);
+      glyph.setEnd(node, column + 1);
+      const rect = glyph.getBoundingClientRect();
+      const x = rect.left + rect.width * 0.8;
+      const y = rect.top + rect.height / 2;
+      if (!typeLine.contains(document.elementFromPoint(x, y))) throw Error("Arr not visible");
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+        await input("dispatchMouseEvent", {
+          type, x, y, button: type === "mouseMoved" ? "none" : "left",
+          buttons: type === "mousePressed" ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1,
+        });
+      }
+      break;
+    }
+    column -= node.length;
+  }
+  await wait(() => {
+    const sel = document.getSelection();
+    if (!typeLine.contains(sel.focusNode)) return false;
+    const range = document.createRange();
+    range.selectNodeContents(typeLine);
+    range.setEnd(sel.focusNode, sel.focusOffset);
+    return range.toString() === "class TypeUse { Arr";
+  }, "caret after Arr");
   await complete();
   const item = pkg => options().find(el => el.querySelector("small")?.textContent.includes(pkg + ".ArrayList"));
   try {
@@ -53,7 +84,7 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
     prefix.setEnd(sel.focusNode, sel.focusOffset);
     const tip = all(".aaw-assistance").map(el => el.textContent).join("|").slice(0, 65);
     await stage("imports caret=" + prefix.toString().length + " expected=" + before.indexOf(" names") +
-      " options=" + options().length + " popup=" + tip.replace(/[\\r\\n]/g, " "));
+      " options=" + options().length + " popup=" + tip.replace(/[\r\n]/g, " "));
     throw error;
   }
   if (item("c")) throw Error("package-private import");
