@@ -217,11 +217,24 @@ function setup(hosted?: Partial<Grant>, content = text) {
     panel,
     versions,
     cancel,
+    docs,
     revoke: () => {
       active = false;
     },
   };
 }
+it("跨文件跳转用完整首块核验并显示小文件，不重复请求全文预览", async () => {
+  const { docs, jump, row } = setup();
+  await row(a);
+  const preview = vi.spyOn(docs, "preview");
+  const read = vi.spyOn(docs, "textWindow");
+  await jump(a);
+  await row(b);
+  expect(read.mock.calls.filter(([path]) => pathKey(path) === pathKey(b)).length)
+    .toBeGreaterThanOrEqual(3);
+  expect(preview.mock.calls.filter(([path]) => pathKey(path) === pathKey(b)))
+    .toHaveLength(0);
+});
 it("Controller → Service → Impl → Mapper，多步返回前进恢复位置和选区", async () => {
   const { row, jump, panel } = setup();
   await row(a);

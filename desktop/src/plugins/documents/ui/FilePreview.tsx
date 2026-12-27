@@ -7,7 +7,7 @@ import { FileStructure } from "../codeNavigation/FileStructure.tsx";
 import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
 import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
-import { editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
+import { completeNavigationText, navigationRead, editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
 import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
@@ -609,9 +609,15 @@ export function FilePreview({
           : null;
       const fetchPreview = async () => {
         if (documents.textWindow && !imagePath.test(path)) {
-          const chunk = await documents.textWindow(path, { op: "read", offset: 0 });
+          const action = navigationRead(path);
+          const navigating = request === 1 && !fullSource && initialVisit?.path === path &&
+            initialVisit.grant?.current() && action.navigation;
+          const chunk = await documents.textWindow(path, navigating ? action : { op: "read", offset: 0 });
           if (!current || request !== generation) return;
           if (chunk) {
+            const content = navigating ? completeNavigationText(chunk) : undefined;
+            if (content !== undefined)
+              return { kind: "text" as const, content, mime: "text/plain", bytes: chunk.bytes };
             const info = inspect(path, chunk);
             const open = documents.editor.snapshot(path);
             const full = fullSource && !fullSource.controller.signal.aborted;
@@ -707,7 +713,7 @@ export function FilePreview({
       window.removeEventListener("focus", reload);
       unsubscribe();
     };
-  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource]);
+  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource, initialVisit]);
 
   const safeError = currentResult.error
     ? getSafeErrorMessage(currentResult.error, path)
