@@ -1,4 +1,6 @@
 /* global document, window, devicePixelRatio */
+import { verifyToggle } from "./toggle.js";
+import { checkFix } from "./fix.js";
 import { checkArrowCenter } from "./center.js";
 import { Context } from "cordis";
 import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
@@ -429,6 +431,8 @@ export async function run(mode, root, stage, sleep) {
       await checkArrowCenter({
         all, btn, click, file, input, shot, sleep, stage, wait, sameFile: true,
       });
+      await checkFix({ all, click, file, lines, press, shot, stage, wait });
+      await verifyToggle({ all, button, click, file, insert, lines, master, press, shot, wait, stage });
     }
     await stage(mode + " passed trusted=" + trusted, true);
   } catch (e) {

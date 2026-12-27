@@ -18,7 +18,11 @@ if ($SameFile) {
     "    public void tail() {}"
     "}"
   )
-  return @{ 'Same.java' = $same -join [char]10 }
+  return @{
+    'Same.java' = $same -join [char]10
+    'FixApi.java' = 'interface FixApi { void save(String value); }'
+    'FixCaller.java' = "class FixCaller {`nFixApi api;`nvoid go(Long id){`napi.save(id);`n}`n}"
+  }
 }
 $port = @(
   "package center;"
