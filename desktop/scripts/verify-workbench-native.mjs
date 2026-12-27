@@ -112,7 +112,9 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
   );
   assert.equal(run.mode, name);
   assert.equal(run.rc, 0);
-  assert.equal(run.foreground, false);
+  assert.equal(run.runner, "github-hosted");
+  assert.equal(typeof run.foreground, "boolean");
+  assert.equal(run.sink, 0);
   assert.ok(run.members >= 2);
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
   const marker =

@@ -212,7 +212,7 @@ fn offline_webview() {
                 .data_directory(profile).initialization_script(&init).build()?;
             check_desktop();
             assert!(!w.is_visible()?);
-            eprintln!("I1 ephemeral hosted VM verified, isolated config and profile, local asset bundle, no foreground activation");
+            eprintln!("I1 ephemeral hosted VM verified, isolated config and profile, local asset bundle, dedicated CI desktop");
             w.show()?;
             let a=app.handle().clone();
             std::thread::spawn(move||{
