@@ -1318,7 +1318,7 @@ impl Scope {
                     && (!list_definitions
                         || (complete && input.get("offset").is_none() && answer.allows_direct()))
                 {
-                    let Some(dest) = w.commit(answer).map_err(|e| format!("{e:?}"))? else {
+                    let Some(dest) = w.commit(answer).map_err(query_error)? else {
                         return Ok(Value::Null);
                     };
                     for p in [&name, &dest.path] {
