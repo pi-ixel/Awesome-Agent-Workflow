@@ -25,7 +25,7 @@ const target=path.join(tmp,"release-test-target");
 fs.mkdirSync(target);
 const triple="x86_64-pc-windows-msvc";
 const cmd=spawnSync("cargo",["test","--release","--locked","--offline","--lib","--target",triple,"--no-run","--target-dir",target,"--message-format=json-render-diagnostics"],{
-  cwd:"src-tauri",stdio:["ignore","pipe","inherit"],encoding:"utf8",maxBuffer:32*1024*1024,windowsHide:true,
+  cwd:"src-tauri",env:{...env,CARGO_BUILD_BUILD_DIR:target},stdio:["ignore","pipe","inherit"],encoding:"utf8",maxBuffer:32*1024*1024,windowsHide:true,
 });
 if(cmd.error) throw cmd.error;
 assert.equal(cmd.status,0);
@@ -36,7 +36,12 @@ assert.equal(m.profile.debug_assertions,false);
 assert.equal(m.profile.opt_level,"z");
 assert.deepEqual(m.features.slice().sort(),["default","local-navigation"]);
 const exe=fs.realpathSync(m.executable);
-assert.equal(path.dirname(exe),fs.realpathSync(path.join(target,triple,"release","deps")));
+assert.equal(fs.realpathSync(m.target.src_path),fs.realpathSync("src-tauri/src/lib.rs"));
+const relative=path.relative(fs.realpathSync(target),exe);
+console.log("Validated Cargo test artifact layout",relative);
+assert.ok(relative && !path.isAbsolute(relative) && !relative.split(path.sep).includes(".."));
+assert.ok(relative.split(path.sep).includes("release"));
+assert.ok(m.filenames.some(f=>fs.realpathSync(f)===exe));
 assert.match(path.basename(exe),/^desktop_lib-[0-9a-f]+\.exe$/);
 assert.ok(fs.lstatSync(exe).isFile());
 const sha=hash(exe);
