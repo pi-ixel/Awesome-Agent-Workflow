@@ -20,8 +20,16 @@ function positive(value) {
 
 const journeys = ["open", "search", "navigation", "edit", "assistance", "agent", "recovery", "intelligence"];
 const limits = { peak: 100, typical: 60, unused: 5, firstFile: 15, twentyFiles: 50 };
-const sizes = [10000, 30000];
-export const traceNames = ["actions", "cases", "java10000", "java30000", "memory"];
+// apache/hadoop checkout from hyper-java-lsp run 52137667895. The upstream
+// digest is of sorted UTF-8 relative paths with LF, not a semantic file count.
+const hadoop = {
+  repository: "apache/hadoop",
+  revision: "4d7825309348956336b8f06a08322b78422849b1",
+  tree: "c5534819ca8205f2ff0b36a8000c254b0dfd297d",
+};
+const censusSha256 = "4286d307e210d42d21bfa620687a3774db101e3378a2079cc7109eff1720820a";
+const workloads = ["java10000", "hadoop"];
+export const traceNames = ["actions", "cases", ...workloads, "memory"];
 export const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 
 function hash(value) {
@@ -86,10 +94,14 @@ function scenarios(rows, tests) {
       assert.ok(tests.some(t => t.language === lang && t.negative === negative), lang);
     }
   }
+  for (const project of ["ruoyi", "mall"]) {
+    assert.ok(tests.some(t => t.language === "java" && t.project === project), project);
+  }
   for (const [i, test] of tests.entries()) {
     compare(rows[i], test);
     assert.equal(rows[i].journey, test.journey);
     assert.equal(rows[i].language, test.language);
+    assert.equal(rows[i].project, test.project);
     hash(test.projectSha256);
     assert.equal(rows[i].projectSha256, test.projectSha256);
   }
@@ -97,10 +109,36 @@ function scenarios(rows, tests) {
 
 // Only analyzed files count. A file event carries a stable relative-path digest,
 // source digest and measured dimensions; the complete set must match the plan.
-function scale(measured, plan, size) {
-  assert.equal(measured.size, size);
-  assert.ok(Array.isArray(measured.files) && measured.files.length === size);
+function sourceCensus(measured) {
+  const names = [];
+  const selected = { java: 0, pom: 0, xml: 0, config: 0 };
+  for (const row of [...measured.files, ...measured.excluded]) {
+    const name = row.relative;
+    assert.ok(typeof name === "string" && !/[\\\r\n\0]/.test(name));
+    assert.ok(name.split("/").every(s => s && s !== "." && s !== ".."));
+    assert.equal(row.pathSha256, digest(name));
+    const file = name.split("/").at(-1);
+    const type = file.endsWith(".java") ? "java" : file === "pom.xml" ? "pom"
+      : file.endsWith(".xml") ? "xml" : /^application(?:-.*)?\.(?:properties|ya?ml)$/.test(file) ? "config" : undefined;
+    assert.ok(type, "unexpected Hadoop input");
+    assert.equal(row.kind, type === "pom" || type === "config" ? "configuration" : type);
+    selected[type]++;
+    names.push(name);
+  }
+  unique(names);
+  assert.equal(digest(names.sort().join("\n") + "\n"), censusSha256, "Hadoop source census mismatch");
+  return { selected, censusSha256, revision: hadoop.revision };
+}
+
+function scale(measured, plan, key) {
+  assert.ok(Array.isArray(measured.files));
+  if (key === "java10000") assert.equal(measured.files.length, 10000);
+  if (key === "hadoop") {
+    exact(plan.source, hadoop);
+    exact(measured.source, plan.source);
+  }
   const counts = { java: 0, xml: 0, configuration: 0 };
+  const lines = { ...counts }, bytes = { ...counts };
   const entries = measured.files.map(file => {
     hash(file.pathSha256);
     hash(file.sourceSha256);
@@ -109,11 +147,28 @@ function scale(measured, plan, size) {
     positive(file.lines);
     positive(file.bytes);
     counts[file.kind]++;
+    lines[file.kind] += file.lines;
+    bytes[file.kind] += file.bytes;
     return [file.pathSha256, file.kind, file.sourceSha256, file.lines, file.bytes];
   });
   unique(entries.map(e => e[0]));
   positive(counts.java);
   entries.sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
+  if (key === "hadoop") {
+    // Exclusions belong to the independently frozen source census. They never
+    // count as analyzed and cannot be substituted for a missing analysis row.
+    assert.ok(Array.isArray(measured.excluded));
+    const excluded = measured.excluded.map(file => {
+      hash(file.pathSha256);
+      hash(file.sourceSha256);
+      assert.ok(typeof file.reason === "string" && file.reason.trim());
+      return [file.pathSha256, file.sourceSha256, file.reason];
+    });
+    unique([...entries, ...excluded].map(e => e[0]));
+    excluded.sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
+    exact(counts, plan.counts);
+    assert.equal(digest(JSON.stringify(excluded)), plan.excludedSha256);
+  }
   unique(measured.modules);
   unique(measured.dependencies);
   positive(measured.modules.length);
@@ -126,8 +181,9 @@ function scale(measured, plan, size) {
   positive(measured.readyUs);
   const coldIndexUs = measured.readyUs - measured.startedUs;
   positive(coldIndexUs);
-  if (size === 10000) assert.ok(coldIndexUs <= 20_000_000);
-  return { counts, coldIndexUs };
+  if (key === "java10000") assert.ok(coldIndexUs <= 20_000_000);
+  return { counts, lines, bytes, coldIndexUs, analyzed: entries.length, excluded: measured.excluded?.length,
+    modules: measured.modules.length, dependencies: measured.dependencies.length, manifestSha256: plan.manifestSha256 };
 }
 
 // Sample offsets use the frozen measurement window, not absolute clocks.
@@ -179,7 +235,7 @@ function tree(run, offsets, role) {
 }
 
 function memory(groups, plan) {
-  const keys = [...Object.keys(limits), "java10000", "java30000"];
+  const keys = [...Object.keys(limits), ...workloads];
   sameKeys(groups, keys);
   const totals = {};
   for (const key of keys) {
@@ -251,7 +307,11 @@ export function validateEditorRun(report, identity, planBytes, raw) {
   sameKeys(actions, Object.keys(summary));
   sameKeys(plan.actions, Object.keys(summary));
   scenarios(read("cases"), plan.cases);
-  for (const size of sizes) summary["java"+size] = scale(read("java"+size), plan.java[size], size);
+  sameKeys(plan.java, workloads);
+  const hadoopRows = read("hadoop");
+  summary.java10000 = scale(read("java10000"), plan.java.java10000, "java10000");
+  summary.hadoop = scale(hadoopRows, plan.java.hadoop, "hadoop");
   summary.memory = memory(read("memory"), plan.memory);
+  summary.hadoop.source = sourceCensus(hadoopRows);
   return summary;
 }
