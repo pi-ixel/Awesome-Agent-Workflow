@@ -296,7 +296,21 @@ export async function run(mode, root, stage, sleep) {
       await stage("Vue direct passed trusted="+trusted,true);
       return;
     }
-    for(const [line,key,target] of [[949,"session_id","pub session_id: Option<String>"],[1005,"project","pub project: String"]]){
+    const late=[];
+    async function timed(test,label) {
+      const start=performance.now();
+      for(let i=0;i<300;i++){
+        if(test()) {
+          const ms=Math.round(performance.now()-start);
+          await stage("timing "+label+" "+ms);
+          if(ms>7500)late.push(label);
+          return;
+        }
+        await sleep(100);
+      }
+      throw Error("no result after 30s "+label);
+    }
+    for(const [line,key,target] of [[1005,"project","pub project: String"],[949,"session_id","pub session_id: Option<String>"]]){
       await go(line,0);
       const original=(await wait(()=>row("owner."+key),"owner")).textContent;
       const start=original.indexOf("owner."+key)+5;
@@ -307,21 +321,23 @@ export async function run(mode, root, stage, sleep) {
       await insert(".");
       await wait(()=>row(key==="session_id"?"owner..as_deref()":"&owner.)"),"dot and suffix");
       const options=()=>all('.aaw-assistance [role="option"]');
-      await wait(()=>options().some(el=>el.textContent.includes(key)),"completion");
+      await timed(()=>options().some(el=>el.textContent.includes(key)),"completion "+key);
       await stage("completion ms "+Math.round(performance.now()-startMs));
-      await stage("dot "+line+" "+start+" "+options().map(x=>x.innerText).join("|").slice(0,135));
+      await stage("dot "+line+" "+start+" "+options().map(x=>x.innerText).join("|").replace(/[\r\n]/g," ").slice(0,105));
       await click(()=>options().find(el=>el.textContent.includes(key)),key);
       await wait(()=>lines().some(x=>x.textContent===original),"restored");
       await go(line,start+2);
       await press("b","KeyB",66,2);
-      await wait(()=>row(target),"session_layout");
+      await timed(()=>row(target),"definition "+key);
       await stage("field definition "+key);
       await shot(key==="project"?9:8);
-      if(key==="session_id") {
+      if(key==="project") {
         await click(()=>all(".code-history button").find(b=>b.ariaLabel==="后退"&&!b.disabled),"history back");
-        await wait(()=>row("owner.session_id"),"returned");
+        await wait(()=>row("&owner.project"),"returned");
       }
     }
+    await stage("Rust journeys complete late="+late.join(","));
+    if(late.length)throw Error("exceeded 7500ms "+late.join(","));
     await stage("Rust fields passed trusted="+trusted,true);
   } catch (e) {
     await shot(19).catch(() => {});
