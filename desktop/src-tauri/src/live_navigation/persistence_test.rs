@@ -2,6 +2,8 @@
 // and the shutdown hook. Native consent is supplied explicitly in this test.
 use super::*;
 
+mod rust_drafts;
+
 // 已登记的查询在等待缓存锁时，模拟 FilePreview 重绑发出的普通导航取消。
 fn while_rebinding(scope: &Scope, input: Value, cancel_editor: bool) -> Result<Value> {
     std::thread::scope(|threads| {
@@ -44,6 +46,7 @@ fn navigation_native_restart() {
         for phase in [
             "memory",
             "drafts",
+            "rust_drafts",
             "cold",
             "warm",
             "edit",
@@ -77,6 +80,9 @@ fn navigation_native_restart() {
     };
     let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
     let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
+    if phase == "rust_drafts" {
+        return rust_drafts::run();
+    }
     if phase == "thresholds" {
         return admission_boundaries();
     }
