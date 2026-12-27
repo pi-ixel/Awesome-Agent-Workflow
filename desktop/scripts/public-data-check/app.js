@@ -303,10 +303,12 @@ export async function run(mode, root, stage, sleep) {
       await go(line,start);
       for(let i=0;i<=key.length;i++) for (const type of ["rawKeyDown","keyUp"]) await input("dispatchKeyEvent",{type,key:"ArrowRight",code:"ArrowRight",windowsVirtualKeyCode:39,modifiers:8});
       await wait(()=>window.getSelection().toString()==="."+key,"field selection");
+      const startMs=performance.now();
       await insert(".");
       await wait(()=>row(key==="session_id"?"owner..as_deref()":"&owner.)"),"dot and suffix");
       const options=()=>all('.aaw-assistance [role="option"]');
-      await sleep(1000);
+      await wait(()=>options().some(el=>el.textContent.includes(key)),"completion");
+      await stage("completion ms "+Math.round(performance.now()-startMs));
       await stage("dot "+line+" "+start+" "+options().map(x=>x.innerText).join("|").slice(0,135));
       await click(()=>options().find(el=>el.textContent.includes(key)),key);
       await wait(()=>lines().some(x=>x.textContent===original),"restored");
@@ -316,7 +318,7 @@ export async function run(mode, root, stage, sleep) {
       await stage("field definition "+key);
       await shot(key==="project"?9:8);
       if(key==="session_id") {
-        await click(()=>text("turn_changes.rs"),"return");
+        await click(()=>all(".code-history button").find(b=>b.ariaLabel==="后退"&&!b.disabled),"history back");
         await wait(()=>row("owner.session_id"),"returned");
       }
     }

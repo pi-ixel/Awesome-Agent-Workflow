@@ -22,9 +22,19 @@ if ($reopen) {
 }
 if($Mode -ne "preflight"){
   $data=if ($Mode -eq 'editor-on') {'RuoYi-Vue3'} else {'AAW-Rust'}
-  Copy-Item -Path "$env:RUNNER_TEMP/$data/*" -Destination $fixture -Recurse -ErrorAction Stop
+  Copy-Item -Path "$env:RUNNER_TEMP/$data/*" -Destination $fixture -Recurse -Force -ErrorAction Stop
   "staged $data mode=$Mode"
-  $baselineHashes=Get-ChildItem $fixture -Recurse -File|Get-FileHash -Algorithm SHA256
+  $baselineHashes=Get-ChildItem $fixture -Recurse -File -Force|Get-FileHash -Algorithm SHA256
+  if ($data -eq 'RuoYi-Vue3') {
+    $manifest=Get-Content "$env:RUNNER_TEMP/RuoYi-Vue3.json" -Raw|ConvertFrom-Json -AsHashtable
+  if ($manifest.Count -ne $baselineHashes.Count){throw "incomplete archive"}
+  foreach ($entry in $baselineHashes) {
+    $rel=[IO.Path]::GetRelativePath($fixture,$entry.Path).Replace('\','/')
+    if ($manifest[$rel] -ne $entry.Hash){throw 'invalid content'}
+  }
+  "verified archive $($manifest.Count) files mode=$Mode"
+
+  }
 }
 Add-Type -Path "$PSScriptRoot/I1V2.cs"
 Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
@@ -122,6 +132,6 @@ try {
 Get-Content "$dir/native.log" -Tail 60
 if($missing -ne 0 -or $rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
 if ($Mode -ne "preflight") {
-  $finalHashes=Get-ChildItem $fixture -Recurse -File|Get-FileHash -Algorithm SHA256
+  $finalHashes=Get-ChildItem $fixture -Recurse -File -Force|Get-FileHash -Algorithm SHA256
   if (Compare-Object $baselineHashes $finalHashes -Property Path,Hash){throw 'project changed'}
 }
