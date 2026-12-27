@@ -4,8 +4,15 @@ export async function checkFix({ all, click, file, lines, press, shot, stage, wa
   const original = "class FixCaller {\nFixApi api;\nvoid go(Long id){\napi.save(id);\n}\n}";
   const clean = () => !all('[data-hint="修改尚未写入磁盘"]').length;
   const problem = () => all('.cm-content [class*="aaw-problem-"]').find(el => el.textContent === "id");
-  await wait(() => source() === original && clean() && problem(), "Java diagnostic");
-  await click(() => lines()[0], "focus FixCaller", 18);
+  await wait(() => source() === original && clean(), "FixCaller source");
+  await click(() => lines()[0], "activate FixCaller", 18);
+  try {
+    await wait(problem, "Java diagnostic");
+  } catch (error) {
+    const marks = all('.cm-content [class*="aaw-problem-"]').map(el => el.textContent);
+    await stage("Java diagnostic marks=" + JSON.stringify(marks).slice(0, 80));
+    throw error;
+  }
   await press("F2", "F2", 113);
   await press("Enter", "Enter", 13, 1);
   const choices = () => all('[aria-label="快速修复"][role="listbox"] [role="option"]');
