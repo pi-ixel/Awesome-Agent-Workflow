@@ -11,6 +11,10 @@ on:
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
     inputs:
+      idle_30m:
+        description: 专用 Windows 托管机，仅固定诊断分支，启用未使用代码智能 30 分钟对照
+        type: boolean
+        default: false
       checks_only:
         description: 只测量完整 PR 检查，不生成安装包
         type: boolean
@@ -338,7 +342,7 @@ jobs:
     name: Check Rust (${{ matrix.suite }})
     needs: release_bump
     runs-on: windows-2022
-    timeout-minutes: ${{ matrix.suite == 'native' && 42 || 30 }}
+    timeout-minutes: ${{ matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.idle_30m && github.ref == 'refs/heads/codex/desktop-unused-ab-992' && !inputs.release_head && !inputs.verify_prepared && 122 || matrix.suite == 'native' && 42 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -352,6 +356,13 @@ jobs:
         working-directory: desktop
         shell: pwsh
     steps:
+      - name: Record normal gate start for the supplemental long run
+        working-directory: .
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.idle_30m && github.ref == 'refs/heads/codex/desktop-unused-ab-992' && !inputs.release_head && !inputs.verify_prepared
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'hosted machine required' }
+          "ORIGINAL_START=$([Environment]::TickCount64)" >> $env:GITHUB_ENV
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -545,6 +556,65 @@ jobs:
         with:
           key: ${{ steps.native_test.outputs.cache-primary-key }}
           path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
+
+      - name: Stage immutable RuoYi files after the ordinary native gate
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.idle_30m && github.ref == 'refs/heads/codex/desktop-unused-ab-992' && !inputs.release_head && !inputs.verify_prepared
+        timeout-minutes: 4
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json,ctypes
+          ticks=ctypes.windll.kernel32.GetTickCount64
+          ticks.restype=ctypes.c_ulonglong
+          assert 0 <= ticks()-int(os.environ["ORIGINAL_START"]) <= 2520000, "original 42 minute native gate exceeded"
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          for project,commit,expected in [
+            ('RuoYi-Vue','e7e155063cfd8d6993625835b5bd3910260cc981',{'.java':266,'.xml':29}),
+          ]:
+              manifest={}
+              counts=collections.Counter()
+              sizes=collections.Counter()
+              with urllib.request.urlopen('https://codeload.github.com/yangzongzhuan/'+project+'/zip/'+commit,timeout=90) as response:
+                  z=zipfile.ZipFile(io.BytesIO(response.read()))
+              for f in z.infolist():
+                  path=pathlib.PurePosixPath(f.filename)
+                  assert path.parts[0]==project+'-'+commit and '..' not in path.parts and ':' not in f.filename and chr(92) not in f.filename
+                  if f.is_dir(): continue
+                  assert not stat.S_ISLNK(f.external_attr>>16)
+                  dest=root.joinpath(project,*path.parts[1:])
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  data=z.read(f)
+                  with dest.open('xb') as out: out.write(data)
+                  manifest[pathlib.PurePosixPath(*path.parts[1:]).as_posix()]=hashlib.sha256(data).hexdigest()
+                  if path.suffix not in expected: continue
+                  counts[path.suffix]+=1
+                  sizes[path.suffix]+=f.file_size
+              receipt=json.dumps(manifest,sort_keys=True).encode()
+              (root/(project+".json")).write_bytes(receipt)
+              print(project,commit,counts,sizes,"all files",len(manifest),"manifest",hashlib.sha256(receipt).hexdigest())
+              assert len(manifest)==len([f for f in z.infolist() if not f.is_dir()])
+              assert counts==expected
+              if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
+
+      - name: Measure unused Java intelligence in isolated A and B profiles
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.idle_30m && github.ref == 'refs/heads/codex/desktop-unused-ab-992' && !inputs.release_head && !inputs.verify_prepared
+        timeout-minutes: 73
+        env:
+          CANDIDATE: ${{ github.sha }}
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          AAW_IDLE_AB: ${{ inputs.idle_30m }}
+        run: |
+          node scripts/verify-idle-ab.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Retain numeric samples only
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.idle_30m && github.ref == 'refs/heads/codex/desktop-unused-ab-992' && !inputs.release_head && !inputs.verify_prepared
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unused-java-ab
+          path: ${{ runner.temp }}/public-workbench/run-*/*.csv
+          retention-days: 5
+          if-no-files-found: error
 
   workbench_gate:
     name: Windows workbench gate
