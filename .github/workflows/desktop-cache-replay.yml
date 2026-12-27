@@ -1,29 +1,92 @@
-name: Desktop cache upgrade
-
+name: Isolated Mapper contract
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
 permissions:
   contents: read
-
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  mapper:
+    if: ${{ inputs.checks_only && github.ref == 'refs/heads/codex/diagnose-ruoyi-mapper-976' }}
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+      - name: Read two pinned blobs as data and probe hosted definition, search and Desktop admission
         shell: pwsh
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+          $pin = 'e7e155063cfd8d6993625835b5bd3910260cc981'
+          $files = @{
+            'ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java'='043e51f46a40dcd48011c2b890e7e70765ec6b24'
+            'ruoyi-system/src/main/resources/mapper/system/SysUserMapper.xml'='9f88dc796ecf88c74f514a32e3936d73c367d4af'
+          }
+          foreach($path in $files.Keys){
+            $dest = Join-Path $root $path
+            New-Item -Type Directory -Path (Split-Path $dest) -Force | Out-Null
+            Invoke-WebRequest "https://raw.githubusercontent.com/yangzongzhuan/RuoYi-Vue/$pin/$path" -OutFile $dest
+            if ((git hash-object --no-filters -- $dest) -ne $files[$path]) { throw "blob mismatch" }
+            Write-Host "checked $path $($files[$path])"
+          }
+          $testSource = @'
+          use desktop_java_g1::{Files, Language, domain::Domain};
+          use hyper_java_lsp::JavaProvider;
+          use hyper_lsp_core::*;
+          use std::{sync::Arc, path::Path};
+          const JAVA:&str="ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java";
+          const XML:&str="ruoyi-system/src/main/resources/mapper/system/SysUserMapper.xml";
+          const KEY:&str="selectUserById";
+          fn pos(s:&str, line:u32)->Position {
+              let row=s.lines().nth((line-1) as usize).unwrap();
+              let i=row.find(KEY).unwrap();
+              Position {line:line-1, character:row[..i].encode_utf16().count() as u32}
+          }
+          fn main(){
+              let root=std::env::args_os().nth(1).unwrap();
+              let root=Path::new(&root).canonicalize().unwrap();
+              let a=std::fs::read_to_string(root.join(JAVA)).unwrap();
+              let b=std::fs::read_to_string(root.join(XML)).unwrap();
+              let uri=|name:&str|format!("file:///fixture/{name}");
+              let j=uri(JAVA); let x=uri(XML);
+              let jp=pos(&a,53); let xp=pos(&b,129);
+              let mut failures=vec![];
+              for valid in [true,false] {
+                  let xml=if valid {b.clone()} else {b.replace("com.ruoyi.system.mapper.SysUserMapper","com.ruoyi.system.mapper.NotUserMapper")};
+                  if !valid {assert_ne!(xml,b)}
+                  let base=[(j.clone(),Arc::from(a.as_str())),(x.clone(),Arc::from(xml.as_str()))].into_iter().collect();
+                  let p=JavaProvider::new("W",Arc::new(MemoryHost::new("file:///fixture/",20_000_000,7,base)));
+                  let h=p.attach("W",serde_json::Value::Null,20_000_000).unwrap();
+                  for (label,src,at,dst,point) in [("java-to-xml",&j,jp.clone(),&x,&xp),("xml-to-java",&x,xp.clone(),&j,&jp)] {
+                      let req=Request{contract:"H1".into(),request_id:label.into(),workspace_id:"W".into(),session_id:"S".into(),revision:h.revision(),operation:Operation::Definition,document:Some(Document{uri:src.clone(),version:1}),position:Some(Position{line:at.line,character:at.character+2}),query:None,include_declaration:None,limit:Some(50),cursor:None};
+                      let page=collect(&p,&h,&req,&Cancellation::default());
+                      let hit=page.items.iter().any(|it| &it.uri==dst && it.range.start.line==point.line && it.range.start.character==point.character);
+                      let cross=page.items.iter().any(|it| &it.uri==dst);
+                      println!("H1 {label} valid={valid} status={:?} complete={} hit={hit} cross={cross} items={:?}",page.status,page.complete,page.items.iter().map(|it| (&it.name,it.range.start.line+1,it.range.start.character+1,&it.confidence)).collect::<Vec<_>>());
+                      if (valid && !hit) || (!valid && cross) { failures.push(label); }
+                  }
+                  let q=Request{contract:"H1".into(),request_id:"symbols".into(),workspace_id:"W".into(),session_id:"S".into(),revision:h.revision(),operation:Operation::WorkspaceSymbol,document:None,position:None,query:Some(KEY.into()),include_declaration:None,limit:Some(100),cursor:None};
+                  let page=collect(&p,&h,&q,&Cancellation::default());
+                  println!("H1 workspaceSymbol valid={valid} status={:?} complete={} items={:?}",page.status,page.complete,page.items.iter().map(|it| (&it.name,it.uri.ends_with(".xml"),it.range.start.line+1)).collect::<Vec<_>>());
+              }
+              let d=Domain::open(&root,"ruoyi",Arc::new(Budget::new(100_000_000)),None).unwrap();
+              let files:Files=[(JAVA.to_owned(),a.into())].into();
+              d.save(Language::Java,&files).unwrap();
+              let xml:Files=[(XML.to_owned(),b.into())].into();
+              let admitted=d.save(Language::Java,&xml);
+              println!("Desktop G1 Domain save: Java=Ok XML={admitted:?} provider failures={failures:?}");
+              assert!(failures.is_empty() && admitted.is_ok(),"Mapper directions or Desktop admission not satisfied");
+          }
+          '@
+          $crate = 'desktop/java-navigation-g1'
+          New-Item -Type Directory -Path "$crate/examples" | Out-Null
+          Set-Content -LiteralPath "$crate/examples/mapper_probe.rs" -Value $testSource -Encoding utf8NoBOM
+          cargo run --manifest-path "$crate/Cargo.toml" --example mapper_probe --locked -j1 -- $root
+          if ($LASTEXITCODE) { throw "Mapper probe failed" }
