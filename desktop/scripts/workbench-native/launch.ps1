@@ -22,6 +22,10 @@ if ($reopen) {
 }
 if(!$reopen -and $Mode -ne "preflight"){
   $java=@("package example;","public interface SysUserMapper {","    void findFirst();","    void findNext();","    // comment", "    int COUNT = 0;","    void lineSeven();","    // 八","    // 九","    // 十","    // 十一","    void lineTwelve();","}") -join [char]10
+  if ($Mode -like 'editor-*') {
+    # Preserve all existing line-based checks and place the repeated type on line 21.
+    $java=$java.Substring(0,$java.Length-1) + ("    //`n" * 8) + "    public List<SysUser> selectUserList(SysUser sysUser);`n}"
+  }
   [IO.File]::WriteAllText("$fixture/SysUserMapper.java",$java)
   [IO.File]::WriteAllText("$fixture/Other.java","public class Other {}")
 }

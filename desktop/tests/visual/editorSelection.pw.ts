@@ -1,0 +1,124 @@
+import { expect, test, type Page } from "@playwright/test";
+
+type Box = { x: number; y: number; width: number; height: number };
+
+// Sample the pixels actually painted underneath the tokens. The most frequent
+// colour excludes glyphs, antialiasing and the edges of the selection.
+async function backgrounds(page: Page, boxes: Box[]) {
+  const png = await page.screenshot({ scale: "css" });
+  return page.evaluate(async ({ image, boxes }) => {
+    const bytes = Uint8Array.from(atob(image), c => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const backgrounds = boxes.map(({ x, y, width, height }) => {
+      const { data } = context.getImageData(x + 2, y + 1, width - 4, height - 2);
+      const counts = new Map<number, number>();
+      let best = 0, max = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const key = (data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!;
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        if (count > max) { best = key; max = count; }
+      }
+      return [best >> 16, (best >> 8) & 255, best & 255];
+    });
+    const { x, y, width, height } = boxes[2]!;
+    const token = document.elementFromPoint(x + width / 2, y + height / 2)!;
+    context.fillStyle = getComputedStyle(token).color;
+    context.fillRect(0, 0, 1, 1);
+    const ink = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    return { backgrounds, ink };
+  }, { image: png.toString("base64"), boxes });
+}
+
+const distance = (a: number[], b: number[]) =>
+  Math.hypot(...a.map((channel, i) => channel - b[i]!));
+
+function luminance(rgb: number[]) {
+  return rgb.reduce((sum, c, i) => {
+    const s = c / 255;
+    const linear = s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    return sum + linear * [0.2126, 0.7152, 0.0722][i]!;
+  }, 0);
+}
+
+for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
+  test.describe(mode, () => {
+    test.use({ deviceScaleFactor: scale, viewport: { width: 1360, height: 880 } });
+    for (const light of [true, false]) {
+      test("第 21 行参数类型的选区清晰区别于同名匹配和行底色 " + (light ? "浅色" : "深色"), async ({ page }) => {
+        await page.goto("/tests/visual/fileWrapFixture.html?selection=" + mode);
+        await page.evaluate(warm => document.documentElement.classList.toggle("theme-warm", warm), light);
+        const view = page.locator("[data-source-editor] .cm-editor").first();
+        const line = view.locator('.cm-line[data-file-line="21"]');
+        await expect(line).toContainText("selectUserList(SysUser sysUser)");
+        expect(await view.locator(".cm-content").evaluate(el => (el as HTMLElement).isContentEditable)).toBe(mode === "edit");
+        await page.evaluate(() => document.fonts.ready.then(() => true));
+        await line.scrollIntoViewIfNeeded();
+        const boxes = await line.evaluate(el => {
+          const words = [];
+          const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          while (nodes.nextNode()) {
+            const text = nodes.currentNode;
+            for (const match of text.textContent!.matchAll(/public|SysUser/g)) {
+              const range = document.createRange();
+              range.setStart(text, match.index);
+              range.setEnd(text, match.index + match[0].length);
+              const { x, y, width, height } = range.getBoundingClientRect();
+              words.push({ x, y, width, height });
+            }
+          }
+          return words;
+        });
+        expect(boxes).toHaveLength(3);
+        const { x, y, width, height } = boxes[2]!;
+        const mid = y + height / 2;
+        const selected = () => page.evaluate(() => window.getSelection()?.toString());
+        const check = async () => {
+          const { backgrounds: colors, ink } = await backgrounds(page, boxes);
+          const [row, match, active] = colors;
+          const fg = luminance(ink), bg = luminance(active!);
+          const contrast = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+          const description = JSON.stringify({ row, match, active, ink, contrast });
+          console.log("Editor selection", mode, scale, light ? "light" : "dark", description);
+          expect(contrast, description).toBeGreaterThan(3);
+          expect(distance(active!, row!), description).toBeGreaterThan(50);
+          expect(distance(active!, row!), description).toBeGreaterThan(distance(match!, row!) + 14);
+          expect(distance(active!, match!), description).toBeGreaterThan(35);
+        };
+        await page.mouse.move(x + 1, mid);
+        await page.mouse.down();
+        await page.mouse.move(x + width - 1, mid, { steps: 10 });
+        await expect.poll(selected).toBe("SysUser");
+        await page.mouse.up();
+        const comment = page.getByRole("button", { name: "批注", exact: true });
+        await expect(comment).toBeVisible();
+        await expect(view.locator(".cm-selectionMatch").first()).toBeVisible();
+        await check();
+        await comment.focus();
+        await expect(view.locator(".cm-content")).not.toBeFocused();
+        await check();
+        await page.getByRole("button", { name: "搜索文件", exact: true }).first().click();
+        const query = page.getByPlaceholder("搜索当前文件");
+        await expect(query).toHaveValue("SysUser");
+        await expect(line.locator(".cm-searchMatch-selected")).toHaveText("SysUser");
+        const { backgrounds: search } = await backgrounds(page, boxes);
+        expect(distance(search[2]!, search[0]!)).toBeGreaterThan(50);
+        await query.press("Escape");
+        await expect(query).toBeHidden();
+        await page.mouse.click(boxes[0]!.x + 3, mid);
+        await page.mouse.dblclick(x + width / 2, mid);
+        await expect.poll(selected).toBe("SysUser");
+        await expect(comment).toBeVisible();
+        await check();
+        await comment.click();
+        await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("SysUser");
+      });
+    }
+  });
+}
