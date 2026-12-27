@@ -92,7 +92,7 @@ export interface TextChunk {
 }
 
 export type WindowAction =
-  | { op: "read"; offset: number }
+  | { op: "read"; offset: number; navigation?: boolean }
   | { op: "begin"; version: string }
   | { op: "edit"; start: number; end: number; text: string }
   | { op: "undo" | "discard" }

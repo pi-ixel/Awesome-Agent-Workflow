@@ -598,6 +598,8 @@ impl Scope {
     }
     fn cancel_editor(&self, id: &str) -> Result<()> {
         let requests = self.editor_requests.lock().map_err(|_| STALE)?;
+        #[cfg(test)]
+        if std::env::var("EDITOR_UI_MODE").as_deref() == Ok("editor-off") { eprintln!("AB cancel active={}",requests.contains_key(id)); }
         if let Some(token) = requests.get(id) {
             token.cancel();
         }
@@ -712,8 +714,12 @@ impl Scope {
         inspection: Option<(u64, Cancellation)>,
     ) -> Result<Value> {
         self.verify()?;
+        #[cfg(test)]
+        let host_start = Instant::now();
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
+        #[cfg(test)]
+        let lock_us = host_start.elapsed().as_micros();
         let editing = matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
         let read_token = if input["op"] == "editor" {
             let id = string(&input["request"], "requestId")?;
@@ -1131,6 +1137,25 @@ impl Scope {
                         definition_reason = Some("未保存覆盖尚不完整".to_owned());
                     }
                 }
+                #[cfg(test)]
+                let measure = {
+                    let before = host_start.elapsed().as_micros();
+                    let domain = &cache.domain;
+                    let session_tag = domain.as_ref().map_or(0, |(_, session)| {
+                        use std::hash::BuildHasher;
+                        static KEY: std::sync::OnceLock<std::collections::hash_map::RandomState> =
+                            std::sync::OnceLock::new();
+                        KEY.get_or_init(Default::default)
+                            .hash_one(Arc::as_ptr(session))
+                    });
+                    let count = move || domain.as_ref().map_or(0, |(d, _)| d.parses()[2]);
+                    let prior = count();
+                    move |what: &str| {
+                        if lang == Language::Rust && std::env::var("EDITOR_UI_MODE").as_deref() == Ok("editor-off") {
+                            eprintln!("AB host={what} epoch={epoch} session={session_tag} lock_us={lock_us} ready_us={before} elapsed_us={} prior={prior} parses={}",host_start.elapsed().as_micros(),count());
+                        }
+                    }
+                };
                 let w = &cache.workers.iter().find(|(l, _)| *l == lang).unwrap().1;
                 if rebuilding {
                     let cancel = Cancellation::default();
@@ -1213,6 +1238,8 @@ impl Scope {
                         }
                     }
                     result["epoch"] = json!(epoch);
+                    #[cfg(test)]
+                    measure(input["request"]["action"]["op"].as_str().unwrap_or("capabilities"));
                     return Ok(result);
                 }
 
@@ -1368,6 +1395,8 @@ impl Scope {
                     }
                     self.verify()?;
                     self.check_lane(lane, epoch)?;
+                    #[cfg(test)]
+                    measure("definition");
                     return Ok(
                         json!({"path":display_path(&self.root.join(dest.path)),"range":dest.range,"text":dest.text.as_ref()}),
                     );
