@@ -2,6 +2,68 @@
 
 本表记录[设计基线](README.md#代码基线)的静态核对结果。每次接入须另记 Desktop、Core、Java、Web、Rust 的完整提交 ID。下表的语言列描述该基线中可调用的能力范围，不能据此推断 Desktop 已有入口或已通过验收。每个操作逐语言附[实机记录](acceptance.md)，证据留空一律待验。
 
+## #971 联合候选与 #972 回归
+
+[Windows 原生工作台](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52109264858/job/161128374092)验证了 `442309dbe43dc9a58ae131ff45a75e0b70bc2494`，[合入主线](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52110629584)的提交为 `1ec30ac06e7f48257ac30db45c642473af3229dc`。二者的 Git 文件树均为 `09797760a8470652557d6c4d3e6571be936bac9a`。两个宿主的依赖如下。
+
+| 仓库 | 固定提交 |
+| --- | --- |
+| Core | `a61d84632ced86834c0f39c17099e01280fedb0c` |
+| Java | `eb569483c8c9e6ee3e3615a0d1ae7557e9ee4e6a` |
+| Web | `8567dcc6589d2eecacb81d83144a48e5a8c38311` |
+| Rust | `ba74737e606495778d9d7a235e5e6689b2df6d65` |
+
+下列证据按操作记录。Windows 工作台使用隔离身份、真实 WebView2 和测试输入，未验证企业登录。除单独列明的公开源码外，窗口操作使用合成文件。每项仍按[完整场景](acceptance.md)验收。
+
+| 场景 | 已验证范围 | 仍需验证 |
+| --- | --- | --- |
+| V01 | 开关两种状态均重启检查，原生箭头跳转、居中、候选和历史返回 | 真实项目重启后授权边界 |
+| V02、V03 | 保存按钮位置、落盘字节、撤销和取消关闭 | 编码组合、替换期间外部改写和恢复 |
+| V04 | [编辑器焦点下的全文搜索](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52101862590)、[100% 和 125% 下拖选第二个同名类型](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52106748065) | 真实中文输入法组合、完整快捷键重绑 |
+| V05、V06 | 本地文件树打开源码 | 大文件与批量操作、回收站、授权 SSH 写回及断线恢复 |
+| V07 | 每个进程同时点的私有工作集求和，按启动和退出事件核对进程树 | 20 文件、长时回收、全项目 P95 与预算 |
+| V08 | [五版本 SQLite 回放](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52104471039)的合成三语言样本按 Java、Web、Rust 顺序解析 111、111、011、011、111，各版重开均 000。#971 验证关闭草稿后旧游标失效，清空游标可重查 | 真实项目跨版本热重启。另见下方并发授权问题 |
+| V09、V10 | 合成项目检查、筛选和 F4。[同路径同版本重开](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52110649841)用单元测试验证正文相同或不同均拒绝迟到补全，新补全可以应用 | 若依未保存签名传播、取消，三语言真实操作及撤销 |
+| V11、V12 | 两个外部目标逐项授权，嵌套 tsconfig 的常驻与分批解析、同名兄弟目录隔离 | 工具链授权、真实外部依赖、跨项目完整真值及 HTTP 回归 |
+| V13、V14 | [内存 Agent 引用计数](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52103165808)依次为 1、0、1、0、0，失败保留，纯文本发送后旧引用不复活 | 真实 Agent 隔离、排队撤权、重启与恢复 |
+| V15 | 未启用远端环境 | 授权 SSH 后端、跨主机隔离、双端计量 |
+
+[额外授权探针](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52108014516/job/161124369431)对同一外部 URI 的第二个目标同时撤权并改变版本。响应没有条目和后续游标，但直接交付路径返回 Error，预期 Stale。该组合仍待 Core 后续验证。单独拒绝和单独改变版本均已验证。
+
+### 公开源码的窗口操作
+
+这些补充作业在 GitHub 托管的 Windows Server 2022 虚拟机中运行，使用 #971 相同产品代码的测试构建。工作台在禁用外部登录的测试宿主中运行。持久化授权入口在隔离模式下不可用。样本只作为源码读取，没有执行项目或安装项目依赖。
+
+- [Java 三组对照](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52112844464/job/161140242309)使用 `a83cafd7571054cb0fc2e47ab350b7607fc0428d`，每次核对 RuoYi-Vue `e7e155063cfd8d6993625835b5bd3910260cc981` 整个归档的 334 个文件。通过文件树打开 ISysUserService.java，输入字符后撤销。3 次启用代码智能的运行都通过第 52 行箭头进入 SysUserServiceImpl.java 第 127 行，然后关闭开关并核对授权状态。
+- [Vue 和 Rust 同轮记录](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52114548068/job/161145089619)使用 `769d670e433a9c47bf087f0b51dcc29c57bfd478`。RuoYi-Vue3 `2bdbc4b845194759001237fe0a0472509a057e52` 的 287 个文件全部核对，双 Shift 找到用户页面，第 248 行 listUser 调用经 Ctrl+B 打开 JS 声明。尚未核对混合根全部路由。
+- 同轮 Rust 使用 AAW `bd36090328ecf62f6df3fdef014335bd7d85352d` 的 243 个 Rust 源文件及根 Cargo.toml、Cargo.lock。选中 turn_changes.rs 第 1005、949 行的字段及前导点号，输入点号，选择 project、session_id，核对恢复原行，分别跳到声明并在两次操作之间通过历史返回。第 949 行保留 .as_deref() 后缀。两次候选等待 8272、8267 ms，定义等待 8177、8249 ms。均超出脚本 7500 ms 的等待限制，**该轮失败**。这些等待时间未计入发键前后的全部开销，不能作为 P95。
+
+### V07 单文件观测
+
+第一组测量使用的原生 EXE 的 SHA-256 为 `199a870ee00097f469d3b6ce60c99d4f01a0978fb34b1b2b2a6d1f7385fef609`，补充测试前端为 `149f6fa456e2456870d6e68616027ba4c847bf205b300602699412b30d71c47c`。[原始 CSV](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52112844464/artifacts/17978119705)有保留期限，归档 SHA-256 为 `9ca573afa741dafa47917c51e0f273eddcd8ce4302d31d1e3cd44df5d0a8e5da`。
+
+每轮独立启动空项目面板、关闭智能的编辑器和开启智能的编辑器，轮换启动顺序。按各进程私有工作集逐时刻核对总和，每个窗口记录 8 个进程和 16 个启动退出事件，退出 1.5 秒后无残留。采样间隔中位数 47–52 ms，最大 126 ms，可能漏掉间隔内的尖峰。按面板打开后每 50 ms 取最近样本，再相减，单位为十进制 MB。智能增量比较同文件开关两种状态，窗口为前 48 秒。编辑器增量比较关闭智能时的文件与空面板，窗口为打开文件的第 11.5 秒到第 48 秒。箭头点击和关闭授权在测量窗口之后。
+
+| 轮次 | 智能峰值 | 智能 24–30 秒中位数 | 编辑器峰值 | 编辑器 39–48 秒中位数 |
+| --- | --- | --- | --- | --- |
+| 1 | 13.45 | 9.78 | 40.71 | 20.66 |
+| 2 | 11.61 | 5.26 | 34.10 | 13.80 |
+| 3 | 11.91 | 6.84 | 35.91 | 15.66 |
+
+首文件的编辑器增量超过 15 MB。截图时点、空面板与打开文件时的内存回收时点不同，需隔离测量。单文件数据不足以判断 20 文件、未使用 5 MB、常态 60 MB、峰值 100 MB 和长期回收是否达标。
+
+[移除测量窗口内截图的复测](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52115643742/job/161148566963)使用相同 EXE 和 `c4e3c6c7db6a62fdf1f6fcf2b023d70947c87c17` 的前端，SHA-256 为 `5742f59c03e5aa121c2c16684abf33a37768a382b0029680fce09dc1522c5140`。三次箭头仍命中实现。[复测 CSV](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52115643742/artifacts/17979337950)的 SHA-256 为 `39f28cb3a9dfd8bc76361d25e2ad0052f06b93544be2f4db01c2000619522a91`，最大采样间隔 81 ms。
+
+| 轮次 | 智能峰值 | 智能 24–30 秒中位数 | 编辑器峰值 | 编辑器 39–48 秒中位数 |
+| --- | --- | --- | --- | --- |
+| 1 | 12.44 | 7.51 | 31.33 | 14.35 |
+| 2 | 14.25 | 10.86 | 30.24 | 13.86 |
+| 3 | 10.98 | 5.51 | 33.76 | 16.79 |
+
+移除截图后首文件峰值仍超标。两次任务在不同虚拟机上执行，不能将两组差值直接归因于截图。
+
+[Rust 计时诊断](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52116518159/job/161151428382)仅在测试分支 `4984211bbfc38ba22aefc3e284b3c56311c0a17d` 增加计时。两个字段在同一窗口完成补全和跳转，候选等待 6857、6858 ms，声明等待 6756、6661 ms。session_id 补全锁等待 0 ms，装载与绑定累计 51 ms，返回累计 6796 ms，解析计数从 0 到 223。接受补全后跳定义计数从 1 到 223。此轮记录支持调查草稿更新后的重复解析，未消除上一轮超时。
+
 ## V04 后续窗口证据
 
 - [#955 原生窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52073675394/job/161014159370)使用 `4714ba8c2690a3a2fef6a0d6433373af99e03fb7`，已合入 `48be75a6da8a8db55af73da02995ecdcacae1dd0`。在关闭和开启代码智能两种状态下，点击第 3 行行号，再按 Ctrl+Alt+↓，一次输入只修改第 3、4 行，一次撤销恢复干净文档。
