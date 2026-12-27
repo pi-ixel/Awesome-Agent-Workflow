@@ -203,6 +203,7 @@ function LocalImage({
 }
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
+type PreviewContent = Pick<Preview, "kind" | "content" | "mime">;
 function PreviewBody({
   intelligence, shortcuts, onDiagnostics,
   gutter,peek,choosing,restoring,onView,
@@ -236,7 +237,7 @@ function PreviewBody({
   onCommit:(id:string)=>void;
   toolbar: HTMLElement | null;
   scope: string;
-  data: Preview;
+  data: PreviewContent;
   path: string;
   project: string;
   line?: number;
@@ -844,12 +845,11 @@ export function FilePreview({
 
   // 头部内片段（面包屑视口 + 动作钮）：独占形态包 h-10 壳内联；portal 形态
   // 只传片段，壳（h-10/border-b/bg）由宿主头部行提供，避免双层壳。
-  const effectiveData: Preview | undefined = document
+  const effectiveData: PreviewContent | undefined = document
     ? {
         kind: "text",
         content: document.text,
         mime: "text/plain",
-        bytes: new TextEncoder().encode(document.text).length,
       }
     : snapshot && result.seedGrant ? undefined : currentResult.data;
 
