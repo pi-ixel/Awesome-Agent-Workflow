@@ -1,3 +1,4 @@
+import { validateEditorRun } from "./editor-acceptance.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -56,13 +57,30 @@ assert.equal(data.exeSha256, exeSha256);
 const bundleSha256 = await hashBundle();
 assert.equal(data.bundleSha256, bundleSha256);
 
-// Upload only recomputed identifiers, never a raw receipt, executable or UI.
+const mode = process.env.EDITOR_FULL_GATE;
+assert.ok(mode === "true" || mode === "false", "unknown acceptance scope");
+let editor;
+if (mode === "true") {
+  const input = join(gate, "editor-acceptance.json");
+  assert.ok((await lstat(input)).isFile(), "missing complete editor acceptance");
+  const raw = await readFile(input);
+  const evidence = JSON.parse(raw);
+  const identity = {
+    commit: CANDIDATE, exeSha256, bundleSha256,
+    run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
+  };
+  const summary = validateEditorRun(evidence, identity);
+  editor = { summary, sha256: createHash("sha256").update(raw).digest("hex") };
+}
+
+// Only upload derived statistics and hashes.
 await writeFile(
   join(RUNNER_TEMP, "workbench-summary.json"),
   JSON.stringify({
     commit: CANDIDATE,
     exeSha256,
     bundleSha256,
+    editor,
     checks: data.checks.map(({ name, logSha256 }) => ({
       name,
       status: "passed",

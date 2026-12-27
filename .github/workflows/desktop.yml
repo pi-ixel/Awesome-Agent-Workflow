@@ -503,6 +503,7 @@ jobs:
         if: matrix.suite == 'native'
         timeout-minutes: 12
         env:
+          EDITOR_FULL_GATE: ${{ needs.release_bump.outputs.release_only == 'true' || needs.release_bump.outputs.prebuild == 'true' || github.ref_type == 'tag' || inputs.release_head != '' || inputs.verify_prepared || (github.event_name == 'workflow_dispatch' && !inputs.checks_only) }}
           CANDIDATE: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -515,6 +516,8 @@ jobs:
           if (Test-Path -LiteralPath "$env:RUNNER_TEMP/workbench-gate") { throw 'Stale receipt' }
           # A prepared release may check out a different commit from the dispatch ref.
           $env:GITHUB_SHA = $head
+          node scripts/test-editor-acceptance.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/verify-workbench-native.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check-workbench-receipt.mjs
