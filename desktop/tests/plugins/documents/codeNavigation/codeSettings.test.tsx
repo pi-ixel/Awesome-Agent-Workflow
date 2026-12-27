@@ -124,10 +124,10 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
     fireEvent.click(screen.getByText("确认重建索引"));
     await screen.findByText(/可复用 6981 份。索引覆盖不完整/);
     fireEvent.click(screen.getByText("展开诊断"));
-    expect(screen.getByText("0.1.4 · 2e88061b")).toBeTruthy();
-    expect(screen.getByText("0.1.4 · 224e324d")).toBeTruthy();
-    expect(screen.getByText("0.1.4 · 4e28f35e")).toBeTruthy();
-    expect(screen.getByText("0.1.5 · 698f67cd")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 6b9d646a")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · b5248080")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 47a3f98e")).toBeTruthy();
+    expect(screen.getByText("0.1.5 · b7428a60")).toBeTruthy();
   } finally {
     act(() => {
       preference.set(false);

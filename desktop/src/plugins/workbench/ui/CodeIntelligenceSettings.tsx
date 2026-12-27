@@ -36,10 +36,10 @@ const languages = [
 ] as const;
 const versions = {
   Desktop: version,
-  Core: "0.1.4 · 2e88061b",
-  Java: "0.1.4 · 224e324d",
-  Web: "0.1.4 · 4e28f35e",
-  Rust: "0.1.5 · 698f67cd",
+  Core: "0.1.4 · 6b9d646a",
+  Java: "0.1.4 · b5248080",
+  Web: "0.1.4 · 47a3f98e",
+  Rust: "0.1.5 · b7428a60",
 };
 function Btn({
   children,
