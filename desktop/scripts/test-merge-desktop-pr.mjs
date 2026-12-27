@@ -50,7 +50,7 @@ const fixture = (isRelease = false) => {
     ...(isRelease
       ? [
           check("Check frontend (${{ matrix.label }})", "SKIPPED"),
-          check("Check Rust (${{ matrix.suite }})", "SKIPPED"),
+          check("Check Rust (native)"),
         ]
       : [
           ...frontend.map((label) => check(`Check frontend (${label})`)),
@@ -58,6 +58,7 @@ const fixture = (isRelease = false) => {
             check(`Check Rust (${suite})`),
           ),
         ]),
+    check("Windows workbench gate"),
     {
       context: "外部检查",
       state: "SUCCESS",
@@ -193,4 +194,21 @@ for (const [name, mutate] of Object.entries({
     await assert.rejects(result, (error) => error.code !== "ERR_ASSERTION");
     assert.deepEqual(commands, []);
   });
+}
+
+for (const release of [false, true]) {
+  for (const state of ["MISSING", "SKIPPED", "CANCELLED", "FAILURE"]) {
+    test(`工作台验收必须通过（release=${release}，${state}）`, async () => {
+      const { pr, nodes } = fixture(release);
+      const index = nodes.findIndex(
+        (job) => job.name === "Windows workbench gate",
+      );
+      assert.ok(index >= 0);
+      if (state === "MISSING") nodes.splice(index, 1);
+      else nodes[index].conclusion = state;
+      const { commands, result } = simulate(pr);
+      await assert.rejects(result, (error) => error.code !== "ERR_ASSERTION");
+      assert.deepEqual(commands, []);
+    });
+  }
 }
