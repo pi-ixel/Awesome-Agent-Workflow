@@ -144,6 +144,16 @@ export function createScheduleTools(deps: {
     return `已保存：${saved.name}，${scheduledTasks.scheduleText(saved.schedule)}，${saved.enabled ? nextText(saved) : "已停用"}\nID：${saved.id}`;
   }
 
+  async function remove(
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<string> {
+    const id = text(args.id);
+    const task = tasks().find((item) => item.id === id);
+    if (!task) throw new Error(`没有找到定时任务：${id || "（没写 id）"}`);
+    await scheduledTasks.change(task.id, { deleted: true });
+    return `已经去掉「${task.name}」，以后不再到点做。`;
+  }
+
   return (
     name: string,
     args: Readonly<Record<string, unknown>>,
@@ -153,6 +163,8 @@ export function createScheduleTools(deps: {
         return Promise.resolve(list());
       case "schedule_save":
         return save(args);
+      case "schedule_delete":
+        return remove(args);
       default:
         return Promise.reject(new Error(`未知工具：${name}`));
     }

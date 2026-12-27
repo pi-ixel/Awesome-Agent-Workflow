@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -57,6 +58,7 @@ export function FullViewHost({
     project ? (state.projects[pathKey(project)] ?? emptyPanel) : emptyPanel,
   );
   const fullView = panel.open ? panel.fullView : undefined;
+  const isParentVisible = useContext(PageVisibility);
   const isFullView = fullView !== undefined;
   const mode: Mode =
     fullView?.surface === "side-pane"
@@ -475,7 +477,7 @@ export function FullViewHost({
                 : "h-full"
             }
           >
-            <PageVisibility.Provider value={!isMinimized}>
+            <PageVisibility.Provider value={isParentVisible && !isMinimized}>
               {children}
             </PageVisibility.Provider>
           </div>

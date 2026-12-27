@@ -9,20 +9,20 @@ import {
   type RefObject,
 } from "react";
 import { PageVisibility } from "../../../../shared/ui/PageVisibility.ts";
+import type { ComposerCostume } from "../../types.ts";
 import {
   useApprovalValue,
   useRuntimeValue,
   useSessionValue,
 } from "../../ui/bindings/conversationView.ts";
-import restingFox from "./pet/resting-fox.webp";
-import goggles from "./pet/goggles.webp";
-import santaHat from "./pet/santa-hat.webp";
-import typingFox from "./pet/typing-fox.webp";
-import thinkingFox from "./pet/thinking-fox.webp";
-import waitingFox from "./pet/waiting-fox.webp";
 import completedFox from "./pet/completed-fox.webp";
 import failedFox from "./pet/failed-fox.webp";
+import goggles from "./pet/goggles.webp";
+import restingFox from "./pet/resting-fox.webp";
 import sleepingFox from "./pet/sleeping-fox.webp";
+import thinkingFox from "./pet/thinking-fox.webp";
+import typingFox from "./pet/typing-fox.webp";
+import waitingFox from "./pet/waiting-fox.webp";
 import { FoxMotion } from "./FoxMotion.tsx";
 import "./ComposerPet.css";
 
@@ -121,19 +121,50 @@ function isDocumentVisible() {
   return document.visibilityState !== "hidden";
 }
 
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function subscribeReducedMotion(onChange: () => void) {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return () => {};
+  }
+  const media = window.matchMedia(REDUCED_MOTION_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function isReducedMotionPreferred() {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return false;
+  }
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
 export const ComposerPet = memo(function ComposerPet({
   inputRef,
   sessionId = null,
+  costume = null,
   previewPose,
 }: {
   readonly inputRef: RefObject<HTMLTextAreaElement | null>;
   readonly sessionId?: string | null;
+  readonly costume?: ComposerCostume | null;
   readonly previewPose?: ComposerPetPose;
 }) {
   const isPageVisible = useContext(PageVisibility);
   const isVisible = useSyncExternalStore(
     subscribeVisibility,
     isDocumentVisible,
+  );
+  const prefersReducedMotion = useSyncExternalStore(
+    subscribeReducedMotion,
+    isReducedMotionPreferred,
+    () => false,
   );
   const isToolRunning = useRuntimeValue((state) => state.runningToolCount > 0);
   const hasApproval = useApprovalValue((state) => state.pending.length > 0);
@@ -306,31 +337,39 @@ export const ComposerPet = memo(function ComposerPet({
 
   return (
     <span aria-hidden="true" className="composer-pet" data-composer-pet={pose}>
-      <FoxMotion
-        pose={pose}
-        isPreview={previewPose !== undefined}
-        subscribeKeystroke={subscribeKeystroke}
-      />
-      <img
-        className="composer-pet-body"
-        src={sprite[pose]}
-        alt=""
-        draggable={false}
-      />
-      {(pose === "resting" || pose === "working") && (
-        <img
-          className="composer-pet-goggles"
-          src={goggles}
-          alt=""
-          draggable={false}
+      {prefersReducedMotion ? (
+        <>
+          <img
+            className="composer-pet-body"
+            src={sprite[pose]}
+            alt=""
+            draggable={false}
+          />
+          {(pose === "resting" || pose === "working") && (
+            <img
+              className="composer-pet-goggles"
+              src={goggles}
+              alt=""
+              draggable={false}
+            />
+          )}
+          {costume && (
+            <img
+              className="composer-pet-hat"
+              src={costume.hat.src}
+              alt=""
+              draggable={false}
+            />
+          )}
+        </>
+      ) : (
+        <FoxMotion
+          pose={pose}
+          costume={costume}
+          isPreview={previewPose !== undefined}
+          subscribeKeystroke={subscribeKeystroke}
         />
       )}
-      <img
-        className="composer-pet-hat"
-        src={santaHat}
-        alt=""
-        draggable={false}
-      />
     </span>
   );
 });

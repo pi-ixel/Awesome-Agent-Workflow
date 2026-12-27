@@ -34,9 +34,12 @@ const foldedClass =
 function UserMessageBase({
   item,
   showActions = true,
+  showContext = true,
 }: {
   readonly item: UserMessageItem;
   readonly showActions?: boolean;
+  /** 附给 Agent 的说明能不能展开看。 */
+  readonly showContext?: boolean;
 }) {
   const composer = useProjectComposer();
   const visible = item.display ? item.display.visible : item.text;
@@ -47,7 +50,7 @@ function UserMessageBase({
   if (item.display?.isNotice)
     return (
       <div data-item-kind="user" data-item-id={item.id}>
-        {item.display.foldLabel ? (
+        {showContext && item.display.foldLabel ? (
           <Disclosure summary={visible || item.display.foldLabel} className="w-full text-ink-mute">
             <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
           </Disclosure>
@@ -118,7 +121,7 @@ function UserMessageBase({
           <CopyButton getText={() => (item.display ? visible : item.text)} label="复制消息" iconOnly />
         </div>
       ) : null}
-      {item.display?.foldLabel && (
+      {showContext && item.display?.foldLabel && (
         <Disclosure summary={item.display.foldLabel} className="w-full text-ink-mute">
           <p className={foldedClass}>{foldedText(item.text, item.display)}</p>
         </Disclosure>

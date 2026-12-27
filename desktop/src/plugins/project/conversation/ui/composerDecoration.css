@@ -1,0 +1,28 @@
+/* 输入框上沿的装饰位：大小和落点给里面的装饰用，窄了或在回答提问时收起。 */
+.composer-decoration {
+  container-type: inline-size;
+  z-index: 1;
+  --composer-decoration-width: clamp(
+    48px,
+    calc(var(--ui-icon-unit) * 56),
+    76px
+  );
+  --composer-decoration-end: 18px;
+  --composer-decoration-bottom: -2px;
+}
+
+.composer-decoration-slot {
+  display: contents;
+}
+
+[data-session-dock]:has([data-question-dock])
+  ~ [data-chat-input]
+  .composer-decoration-slot {
+  display: none;
+}
+
+@container (max-width: 340px) {
+  .composer-decoration-slot {
+    display: none;
+  }
+}

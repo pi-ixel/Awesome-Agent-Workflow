@@ -1,0 +1,28 @@
+.supervisor-dock-fox {
+  position: absolute;
+  inset-inline-end: var(--composer-decoration-end, 18px);
+  inset-block-end: var(--composer-decoration-bottom, -2px);
+  inline-size: var(
+    --composer-decoration-width,
+    clamp(48px, calc(var(--ui-icon-unit, 1px) * 56), 76px)
+  );
+  aspect-ratio: 168 / 216;
+  user-select: none;
+}
+
+.supervisor-dock-fox-image {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+}
+
+/* 事项尾部底边距随全局缩放字号联动，在大字号下也给伏案狐狸留足空间，不遮挡待授权按钮。 */
+.supervisor-matter-tail {
+  padding-block-end: clamp(
+    44px,
+    calc(var(--ui-icon-unit, 1px) * 72 - 16px),
+    84px
+  );
+}

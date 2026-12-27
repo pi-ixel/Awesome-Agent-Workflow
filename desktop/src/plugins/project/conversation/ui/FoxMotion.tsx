@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { observeAppearance } from "../../../../shared/ui/observeAppearance.ts";
+import type { ComposerCostume, PetHat } from "../../types.ts";
 import frames from "./pet/fox-frames.webp";
-import santaHat from "./pet/santa-hat.webp";
 import type { ComposerPetPose, PetKeystroke } from "./ComposerPet.tsx";
 
 const FOX_W = 96;
@@ -117,9 +117,14 @@ interface PetPalette {
   readonly kbHit: string;
   readonly fxTick: string;
   readonly fxStar: string;
-  readonly fxFlake: string;
+  /** 装扮另外飘出来的小片；平时没有。 */
+  readonly fxPiece: string;
+  readonly fxPieceAlt: string;
   readonly fxGlow: string;
+  readonly deckGrad: CanvasGradient | null;
 }
+
+const MAX_PARTICLES = 64;
 
 interface BurstParticle {
   readonly kind: "burst";
@@ -158,7 +163,23 @@ interface FlakeParticle {
   readonly life: number;
 }
 
-type PetParticle = BurstParticle | StarParticle | FlakeParticle;
+interface ConfettiParticle {
+  readonly kind: "confetti";
+  readonly x: number;
+  readonly y: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly r: number;
+  readonly spin: number;
+  readonly phase: number;
+  readonly isAlt: boolean;
+  readonly power: number;
+  age: number;
+  readonly life: number;
+}
+
+type PetParticle =
+  BurstParticle | StarParticle | FlakeParticle | ConfettiParticle;
 
 interface ActiveKeyHit {
   readonly until: number;
@@ -172,7 +193,7 @@ interface QueuedStrike {
 }
 
 let cachedSheet: HTMLImageElement | null = null;
-let cachedHat: HTMLImageElement | null = null;
+const cachedHats = new Map<string, HTMLImageElement>();
 
 function getSpriteSheet(): HTMLImageElement | null {
   if (typeof Image === "undefined") return null;
@@ -183,12 +204,13 @@ function getSpriteSheet(): HTMLImageElement | null {
   return image;
 }
 
-function getHatImage(): HTMLImageElement | null {
+function getHatImage({ src }: PetHat): HTMLImageElement | null {
   if (typeof Image === "undefined") return null;
-  if (cachedHat) return cachedHat;
+  const existing = cachedHats.get(src);
+  if (existing) return existing;
   const image = new Image();
-  image.src = santaHat;
-  cachedHat = image;
+  image.src = src;
+  cachedHats.set(src, image);
   return image;
 }
 
@@ -246,7 +268,7 @@ function buildPoseRoute(
         if (last >= 85 && last <= 120)
           return { route: [], fps: 24, initialPauseMs: 0 };
         const base = last === 41 ? [] : settleFast(last);
-        return { route: [...base, 79, 82, 85], fps: 32, initialPauseMs: 0 };
+        return { route: [...base, 82, 85], fps: 32, initialPauseMs: 0 };
       }
       // 演示预览模式下连续循环敲击，绝不停在半空 #121。
       if (last >= 85 && last <= 120) {
@@ -333,12 +355,23 @@ function buildPoseRoute(
   }
 }
 
-function readPalette(element: HTMLElement): PetPalette {
+function readPalette(
+  element: HTMLElement,
+  context: CanvasRenderingContext2D,
+): PetPalette {
   const style = getComputedStyle(element);
   const pick = (name: string) => style.getPropertyValue(name).trim();
+  const kbBody = pick("--color-pet-kb-body");
+  const kbEdge = pick("--color-pet-kb-edge");
+  let deckGrad: CanvasGradient | null = null;
+  if (kbBody && kbEdge) {
+    deckGrad = context.createLinearGradient(0, 2, 0, 25);
+    deckGrad.addColorStop(0, kbBody);
+    deckGrad.addColorStop(1, kbEdge);
+  }
   return {
-    kbBody: pick("--color-pet-kb-body"),
-    kbEdge: pick("--color-pet-kb-edge"),
+    kbBody,
+    kbEdge,
     kbStroke: pick("--color-pet-kb-stroke"),
     kbKey: pick("--color-pet-kb-key"),
     kbKeyShadow: pick("--color-pet-kb-key-shadow"),
@@ -347,8 +380,10 @@ function readPalette(element: HTMLElement): PetPalette {
     kbHit: pick("--color-pet-kb-hit"),
     fxTick: pick("--color-pet-fx-tick"),
     fxStar: pick("--color-pet-fx-star"),
-    fxFlake: pick("--color-pet-fx-flake"),
+    fxPiece: pick("--color-pet-fx-piece"),
+    fxPieceAlt: pick("--color-pet-fx-piece-alt"),
     fxGlow: pick("--color-pet-fx-glow"),
+    deckGrad,
   };
 }
 
@@ -363,7 +398,7 @@ const DEG = Math.PI / 180;
 const HAT_BASE_W = 48;
 const HAT_BASE_H = (118 / 192) * HAT_BASE_W;
 
-/** 根据精灵帧区间定位小狐狸头顶锚点，确保歪头、敲字、趴睡时 3D 圣诞帽下沿弧度自然贴合耳间。 */
+/** 根据精灵帧区间定位小狐狸头顶锚点，确保歪头、敲字、趴睡时头饰下沿自然贴合耳间。 */
 function resolveHatPose(frame: number): HatPose {
   if (frame <= 41) {
     return { x: 49.5, y: 29.5, rot: -3 * DEG, scale: 1 };
@@ -407,24 +442,28 @@ function resolveHatPose(frame: number): HatPose {
   };
 }
 
-function paintSantaHat(
+function paintHat(
   context: CanvasRenderingContext2D,
-  hat: HTMLImageElement | null,
+  hat: PetHat,
   frame: number,
   sway: number,
   bounceY: number,
 ) {
-  if (!hat || !hat.complete || !hat.naturalWidth) return;
+  const image = getHatImage(hat);
+  if (!image?.complete || !image.naturalWidth) return;
   const anchor = resolveHatPose(frame);
   const clampedSway = Math.max(-1, Math.min(1, sway));
 
   context.save();
-  context.translate(PAD_X + anchor.x, PAD_TOP + anchor.y + bounceY * 0.4);
-  context.rotate(anchor.rot + clampedSway * 0.12);
+  context.translate(
+    PAD_X + anchor.x + hat.dx,
+    PAD_TOP + anchor.y + hat.dy + bounceY * 0.4,
+  );
+  context.rotate(anchor.rot + hat.tilt * DEG + clampedSway * 0.12);
   context.scale(anchor.scale, anchor.scale);
   context.drawImage(
-    hat,
-    -HAT_BASE_W * 0.42,
+    image,
+    -HAT_BASE_W * hat.pivotX,
     -HAT_BASE_H * 0.88,
     HAT_BASE_W,
     HAT_BASE_H,
@@ -529,9 +568,6 @@ function paintKeyboardBack(
   applyKeyboardTransform(context, visibility, bounceY, bounceRot);
 
   // 斜透视 60% 键盘背板
-  const deckGrad = context.createLinearGradient(0, 2, 0, 25);
-  deckGrad.addColorStop(0, palette.kbBody);
-  deckGrad.addColorStop(1, palette.kbEdge);
   context.beginPath();
   context.moveTo(12, 4);
   context.quadraticCurveTo(13, 2, 16, 2);
@@ -542,7 +578,7 @@ function paintKeyboardBack(
   context.lineTo(8, 25);
   context.quadraticCurveTo(4, 25, 5, 22);
   context.closePath();
-  context.fillStyle = deckGrad;
+  context.fillStyle = palette.deckGrad ?? palette.kbBody;
   context.fill();
   if (palette.kbStroke) {
     context.strokeStyle = palette.kbStroke;
@@ -623,7 +659,7 @@ function paintParticles(
         context.stroke();
       }
       context.restore();
-    } else if (particle.kind === "flake" && palette.fxFlake) {
+    } else if (particle.kind === "flake" && palette.fxPiece) {
       const swayX = Math.sin(particle.age * 0.011 + particle.phase) * 2.2;
       const x = particle.x + particle.vx * particle.age + swayX;
       const y =
@@ -633,7 +669,7 @@ function paintParticles(
       context.globalAlpha = alpha;
       context.translate(x, y);
       context.rotate(particle.phase + particle.age * particle.spin);
-      context.strokeStyle = palette.fxFlake;
+      context.strokeStyle = palette.fxPiece;
       context.lineWidth = Math.max(0.85, r * 0.34);
       context.lineCap = "round";
       for (let i = 0; i < 3; i++) {
@@ -645,6 +681,30 @@ function paintParticles(
         context.lineTo(dx, dy);
         context.stroke();
       }
+      context.restore();
+    } else if (particle.kind === "confetti") {
+      const color = particle.isAlt ? palette.fxPieceAlt : palette.fxPiece;
+      if (!color) continue;
+      const swayX = Math.sin(particle.age * 0.012 + particle.phase) * 2.1;
+      const x = particle.x + particle.vx * particle.age + swayX;
+      const y =
+        particle.y + particle.vy * particle.age + 0.000055 * particle.age ** 2;
+      const r = particle.r * (1.05 - t * 0.25);
+      const flip =
+        0.45 + 0.55 * Math.abs(Math.cos(particle.age * 0.014 + particle.phase));
+      context.save();
+      context.globalAlpha = alpha;
+      context.translate(x, y);
+      context.rotate(particle.phase + particle.age * particle.spin);
+      context.scale(1, flip);
+      context.fillStyle = color;
+      context.beginPath();
+      context.moveTo(0, -r * 1.15);
+      context.lineTo(r * 0.8, 0);
+      context.lineTo(0, r * 1.15);
+      context.lineTo(-r * 0.8, 0);
+      context.closePath();
+      context.fill();
       context.restore();
     } else if (particle.kind === "star" && palette.fxStar) {
       const x = particle.x + particle.vx * particle.age;
@@ -673,10 +733,12 @@ function computeTypingFps(power: number): number {
 
 export function FoxMotion({
   pose,
+  costume = null,
   isPreview = false,
   subscribeKeystroke,
 }: {
   readonly pose: ComposerPetPose;
+  readonly costume?: ComposerCostume | null;
   readonly isPreview?: boolean;
   readonly subscribeKeystroke?: (
     listener: (stroke: PetKeystroke) => void,
@@ -686,6 +748,7 @@ export function FoxMotion({
   const engineRef = useRef<{
     currentFrame: number;
     pose: ComposerPetPose;
+    costume: ComposerCostume | null;
     isPreview: boolean;
     route: number[];
     routeIndex: number;
@@ -714,9 +777,11 @@ export function FoxMotion({
     particles: PetParticle[];
     palette: PetPalette | null;
     wake: (() => void) | null;
+    repaint: (() => void) | null;
   }>({
     currentFrame: 41,
     pose,
+    costume,
     isPreview,
     route: [41],
     routeIndex: 0,
@@ -745,6 +810,7 @@ export function FoxMotion({
     particles: [],
     palette: null,
     wake: null,
+    repaint: null,
   });
 
   // 订阅真实击键：左/右半区驱动对应爪子，手速实时映射帧率与特效力度。
@@ -811,13 +877,31 @@ export function FoxMotion({
     state.wake?.();
   }, [pose, isPreview]);
 
+  // 换装时同步头饰、配色和粒子，立即重绘一帧；头饰还没载入时载入后再补一帧。
+  useLayoutEffect(() => {
+    const state = engineRef.current;
+    state.costume = costume;
+    state.palette = null;
+    if (!costume) {
+      state.hatSway = 0;
+      state.hatSwayVel = 0;
+    }
+    const trigger = () => state.repaint?.();
+    trigger();
+    const hat = costume && getHatImage(costume.hat);
+    if (hat && (!hat.complete || !hat.naturalWidth)) {
+      hat.addEventListener("load", trigger, { once: true });
+      return () => hat.removeEventListener("load", trigger);
+    }
+    return undefined;
+  }, [costume]);
+
   // 渲染循环：仅在有动画/过渡/特效时运行 rAF，静止待机时退回单次定时器零占用。
   useLayoutEffect(() => {
     const element = canvasRef.current;
     if (!element || typeof window.matchMedia !== "function") return;
     const context = element.getContext("2d");
     const sheet = getSpriteSheet();
-    const hat = getHatImage();
     if (!context || !sheet) return;
 
     const state = engineRef.current;
@@ -828,12 +912,13 @@ export function FoxMotion({
     let isInView = true;
     let hadVisualFx = false;
     let hasPainted = false;
+    let lastFrameAttr = "";
+    let lastKeyboardAttr = "";
     let disposed = false;
 
     const refreshPalette = () => {
-      state.palette = readPalette(element);
+      state.palette = readPalette(element, context);
     };
-    refreshPalette();
 
     const triggerHitFeedback = (
       side: "L" | "R",
@@ -861,13 +946,15 @@ export function FoxMotion({
           Math.PI) /
         180;
       state.bounceUntil = now + Math.round(105 - power * 30);
-      state.hatSwayVel += (side === "L" ? -1 : 1) * (0.0055 + power * 0.0085);
+      if (state.costume) {
+        state.hatSwayVel += (side === "L" ? -1 : 1) * (0.0055 + power * 0.0085);
+      }
 
       state.underglowAlpha = Math.min(1, 0.14 + power * 0.9);
       state.underglowSide = side;
       state.underglowUntil = now + Math.round(160 + power * 85);
 
-      // 避开白毛区域，在键盘左右外侧弹出“咔哒”短线、冰晶雪花与暖金星芒。
+      // 避开白毛区域，在键盘左右外侧弹出“咔哒”短线、星芒和装扮带来的雪花或彩纸。
       const dir: -1 | 1 = side === "L" ? -1 : 1;
       const edgeX = side === "L" ? PAD_X - 2 : PAD_X + FOX_W + 2;
       const edgeY = PAD_TOP + FOX_H - 9;
@@ -882,7 +969,8 @@ export function FoxMotion({
         age: 0,
         life: 210 + power * 115,
       });
-      if (power >= 0.14) {
+      const particleKind = state.costume?.particle;
+      if (particleKind === "flake" && power >= 0.14) {
         state.particles.push({
           kind: "flake",
           x: edgeX + dir * 5.5,
@@ -896,6 +984,24 @@ export function FoxMotion({
           age: 0,
           life: 360 + power * 170,
         });
+      } else if (particleKind === "confetti" && power >= 0.14) {
+        const count = power >= 0.65 ? 2 : 1;
+        for (let i = 0; i < count; i++) {
+          state.particles.push({
+            kind: "confetti",
+            x: edgeX + dir * (5 + i * 4.5),
+            y: edgeY - 5 - i * 3.5,
+            vx: dir * (0.02 + power * 0.024 + i * 0.006),
+            vy: -(0.034 + power * 0.03 + i * 0.008),
+            r: 2.2 + power * 1.35,
+            spin: dir * (0.0055 + i * 0.0025),
+            phase: ((now + i * 190) % 628) / 100,
+            isAlt: (Math.round(now) + i) % 2 === 0,
+            power,
+            age: 0,
+            life: 360 + power * 165,
+          });
+        }
       }
       if (power >= 0.4) {
         const count = power >= 0.76 ? 2 : 1;
@@ -913,6 +1019,9 @@ export function FoxMotion({
           });
         }
       }
+      if (state.particles.length > MAX_PARTICLES) {
+        state.particles.splice(0, state.particles.length - MAX_PARTICLES);
+      }
     };
 
     const dequeueStrike = () => {
@@ -926,7 +1035,7 @@ export function FoxMotion({
         next.side === "L" ? state.leftClipIndex++ : state.rightClipIndex++;
       const full = clips[clipIndex % clips.length]!;
       const strikeFrames = isFast ? [full[0]!, full[full.length - 1]!] : full;
-      const dip = state.currentFrame < 84 ? [79, 82, 85] : [];
+      const dip = state.currentFrame < 84 ? [82, 85] : [];
       state.route = [...dip, ...strikeFrames];
       state.routeIndex = 0;
       state.frameDurationMs = 1000 / computeTypingFps(next.power);
@@ -935,7 +1044,7 @@ export function FoxMotion({
 
     const paint = (now: number) => {
       if (!sheet.complete || !sheet.naturalWidth) return;
-      const palette = state.palette ?? readPalette(element);
+      const palette = state.palette ?? readPalette(element, context);
       state.palette = palette;
       const frame = state.currentFrame;
       const hasBounce = now < state.bounceUntil;
@@ -970,7 +1079,8 @@ export function FoxMotion({
         FOX_H,
       );
 
-      paintSantaHat(context, hat, frame, state.hatSway, bounceY);
+      if (state.costume)
+        paintHat(context, state.costume.hat, frame, state.hatSway, bounceY);
 
       paintKeyboardFront(
         context,
@@ -983,9 +1093,16 @@ export function FoxMotion({
 
       paintParticles(context, palette, state.particles);
 
-      element.dataset.frame = String(frame);
-      element.dataset.keyboard =
-        state.kbVisibility > 0.05 ? "visible" : "hidden";
+      const frameAttr = String(frame);
+      if (frameAttr !== lastFrameAttr) {
+        lastFrameAttr = frameAttr;
+        element.dataset.frame = frameAttr;
+      }
+      const keyboardAttr = state.kbVisibility > 0.05 ? "visible" : "hidden";
+      if (keyboardAttr !== lastKeyboardAttr) {
+        lastKeyboardAttr = keyboardAttr;
+        element.dataset.keyboard = keyboardAttr;
+      }
       hasPainted = true;
     };
 
@@ -1035,10 +1152,15 @@ export function FoxMotion({
       }
       if (state.particles.length) {
         fxMutated = true;
-        state.particles = state.particles.filter((particle) => {
+        let write = 0;
+        for (let i = 0; i < state.particles.length; i++) {
+          const particle = state.particles[i]!;
           particle.age += dt;
-          return particle.age < particle.life;
-        });
+          if (particle.age < particle.life) {
+            state.particles[write++] = particle;
+          }
+        }
+        state.particles.length = write;
       }
 
       // 帽尖弹性阻尼回中，静置后完全归零不占 rAF。
@@ -1088,12 +1210,18 @@ export function FoxMotion({
         }
       }
 
-      // 交互打字时优先立刻消费待敲队列
+      // 交互打字时优先立刻消费待敲队列：当前击键已落爪进入回收帧且已有新按键等待时直接衔接下一击，避免被尾帧拖慢。
+      const canPreemptRecovery =
+        state.currentFrame >= 85 &&
+        state.routeIndex > 0 &&
+        state.routeIndex < state.route.length &&
+        !LEFT_HITS.has(state.route[state.routeIndex]!) &&
+        !RIGHT_HITS.has(state.route[state.routeIndex]!);
       if (
         state.pose === "typing" &&
         !state.isPreview &&
-        state.routeIndex >= state.route.length &&
-        state.pendingStrikes.length > 0
+        state.pendingStrikes.length > 0 &&
+        (state.routeIndex >= state.route.length || canPreemptRecovery)
       ) {
         dequeueStrike();
       }
@@ -1105,8 +1233,22 @@ export function FoxMotion({
         (state.lastFrameAt === 0 ||
           now - state.lastFrameAt >= state.frameDurationMs)
       ) {
+        const elapsed = state.lastFrameAt ? now - state.lastFrameAt : 0;
         state.lastFrameAt = now;
         if (state.routeIndex < state.route.length) {
+          // 若主线程/合成器偶发长帧（如冷启动着色器编译），跳过纯低头过渡帧追齐进度，但不跳过真实击键帧。
+          if (
+            state.pose === "typing" &&
+            !state.isPreview &&
+            elapsed >= state.frameDurationMs * 2
+          ) {
+            while (
+              state.routeIndex + 1 < state.route.length &&
+              state.route[state.routeIndex]! < 85
+            ) {
+              state.routeIndex++;
+            }
+          }
           const prev = state.currentFrame;
           const next = state.route[state.routeIndex++]!;
           state.currentFrame = next;
@@ -1222,6 +1364,11 @@ export function FoxMotion({
     };
 
     state.wake = schedule;
+    state.repaint = () => {
+      if (disposed || media.matches) return;
+      refreshPalette();
+      if (isInView) paint(performance.now());
+    };
 
     const onReady = () => {
       if (disposed || !isInView || media.matches) return;
@@ -1249,8 +1396,9 @@ export function FoxMotion({
     const unwatch = observeAppearance(
       element.ownerDocument.documentElement,
       () => {
+        if (media.matches) return;
         refreshPalette();
-        if (isInView && !media.matches) paint(performance.now());
+        if (isInView) paint(performance.now());
       },
     );
 
@@ -1260,20 +1408,17 @@ export function FoxMotion({
     } else {
       sheet.addEventListener("load", onReady, { once: true });
     }
-    if (hat && (!hat.complete || !hat.naturalWidth)) {
-      hat.addEventListener("load", onReady, { once: true });
-    }
 
     return () => {
       disposed = true;
       state.wake = null;
+      state.repaint = null;
       cancelAnimationFrame(rafId);
       window.clearTimeout(sleepTimer);
       observer?.disconnect();
       unwatch();
       media.removeEventListener("change", onReady);
       sheet.removeEventListener("load", onReady);
-      hat?.removeEventListener("load", onReady);
     };
   }, []);
 

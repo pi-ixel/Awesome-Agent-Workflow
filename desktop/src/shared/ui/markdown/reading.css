@@ -70,6 +70,16 @@
   border: 1px solid var(--color-line);
 }
 
+/* 整屏只有一句话时，不用凑近看。 */
+.markdown-reading[data-size="large"] {
+  font-size: var(--text-ui-xl);
+  line-height: 1.85;
+}
+
+.markdown-reading[data-size="large"] .markdown-reply-file {
+  font-size: inherit;
+}
+
 .markdown-reading[data-size="compact"] {
   font-family: inherit;
   font-size: var(--text-ui-caption);
@@ -117,6 +127,7 @@
 }
 
 /* 文件标记整体随字号缩放，和正文共用行高空间。 */
+.markdown-reply-file,
 .markdown-reading .markdown-reply-file {
   display: inline-flex;
   max-inline-size: min(21em, 100%);
@@ -125,10 +136,12 @@
   white-space: nowrap;
 }
 
+.markdown-reply-file:hover,
 .markdown-reading .markdown-reply-file:hover {
   background: color-mix(in srgb, var(--color-info-bg) 86%, var(--color-info-ink));
 }
 
+.markdown-reply-file > span,
 .markdown-reading .markdown-reply-file > span,
 .markdown-reading .markdown-reply-file code {
   display: flex;

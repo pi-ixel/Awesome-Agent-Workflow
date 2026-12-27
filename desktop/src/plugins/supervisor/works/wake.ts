@@ -4,17 +4,11 @@
  * - 同一个事项的变化合成一次看；后台同时只看一件；
  * - 开始前重读现状，会话又在做了、事项结束了的不再看；
  * - 用户正在这个对话里说话时等他那一轮结束；
- * - 每天有次数上限，单次有时限；用完了或没看完，都转成「等你」，不悄悄停住。
+ * - 每天有次数上限，单次有时限；用完了或没看完，都去问用户，不悄悄停住。
  */
 import { createStore } from "zustand/vanilla";
 import { describeUnknownError } from "../../../shared/errors.ts";
-import {
-  decisionRules,
-  stanceLabel,
-  stanceOf,
-  type Permission,
-  type Stance,
-} from "../ledger/ledger.ts";
+import { askRules, type Permission } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
 import { describeMatter } from "../matters/describe.ts";
 import {
@@ -28,13 +22,6 @@ import type { MatterStore } from "../matters/store.ts";
 import type { SupervisorSettings } from "../settings/settings.ts";
 import type { EndedTurn, Threads } from "../threads/threads.ts";
 import type { WorkEvent } from "./runner.ts";
-
-export const stanceRules: Readonly<Record<Stance, string>> = {
-  ask: "只有答案在目标、标准、已定的决定或代码里写明的提问才替用户回答；做完了由用户通过。",
-  routine:
-    "命名、写法、实现方式这类常规取舍替用户回答，功能范围和产品取舍交给用户；标准逐条都有证据时自己结束。",
-  free: "能回答的替用户回答；标准逐条都有证据就自己结束。只有拿不准、超出目标的才找用户。",
-};
 
 const eventText = (matter: Matter, event: WorkEvent): string => {
   const work = matter.works.find(({ id }) => id === event.workId);
@@ -80,9 +67,6 @@ export function wakeNote(
   events: readonly WorkEvent[],
   permissions: readonly Permission[],
 ): string {
-  const { allowed, asks } = decisionRules(permissions);
-  const stance = stanceOf(permissions);
-  const rule = ({ id, action }: Permission) => `[${id}] ${action}`;
   return [
     "这次是程序叫你来看的，用户不一定在。",
     ...(events.length
@@ -93,20 +77,12 @@ export function wakeNote(
     ...events.map((event) => eventText(matter, event)),
     ...(matter.waiting?.kind === "question" || matter.waiting?.kind === "review"
       ? [
-          "你之前问用户的还挂在「等你」里。已经不用他定了的，用 matter_update 的 isSettled 撤下；情况变了的，用 matter_ask 重新问。",
+          "你之前问用户的，他还没有答。已经不用他定了的，用 matter_update 的 isSettled 撤下；情况变了的，用 matter_ask 重新问。",
         ]
       : []),
     `现在的记录：\n${describeMatter(matter)}`,
-    [
-      ...(asks.length
-        ? [`用户写明要先问他的：${asks.map(rule).join("；")}`]
-        : []),
-      ...(allowed.length
-        ? [`用户写明不用问的：${allowed.map(rule).join("；")}`]
-        : []),
-      `没写明的：${stanceLabel(stance)}。${stanceRules[stance]}`,
-    ].join("\n"),
-    "看清楚之后落到一处：让会话接着做、问用户，或结束。最后用一两句话写给用户看：现在怎么样、你做了什么。",
+    askRules(permissions),
+    "看清楚之后落到一处：让会话接着做、问用户，或结束。刚用 matter_ask 问了他的，最后就把那句话再说一遍；没问他的，用一句话说现在怎么样。",
   ].join("\n\n");
 }
 

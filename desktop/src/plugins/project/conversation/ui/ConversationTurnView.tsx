@@ -4,6 +4,7 @@ import { TurnChangesDock } from "../changes/TurnChangesDock.tsx";
 import { TurnUsageBadge } from "./TurnUsageBadge.tsx";
 import type { SessionItem } from "../types.ts";
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -83,6 +84,7 @@ function WorkGroup({
 
 function ConversationTurnViewBase({
   turn,
+  isTalkOnly = false,
   collapseHistory = false,
   animateHistory = false,
   revealHistory = false,
@@ -90,6 +92,8 @@ function ConversationTurnViewBase({
   renderItem,
 }: {
   readonly turn: ConversationTurn;
+  /** 不显示过程：在做时只有一个动着的标记，做完只剩回答；没做成的写出原因。 */
+  readonly isTalkOnly?: boolean;
   readonly collapseHistory?: boolean;
   readonly animateHistory?: boolean;
   readonly revealHistory?: boolean;
@@ -183,6 +187,41 @@ function ConversationTurnViewBase({
       </div>
     </liveWorkContext.Provider>
   );
+  if (isTalkOnly) {
+    // 说完又去做事、没再开口的，最后说的那句就是回答。
+    const answer =
+      turn.answer ??
+      (turn.running
+        ? undefined
+        : turn.history
+            .filter(
+              (item) => item.kind === "assistant" && item.text.trim() !== "",
+            )
+            .at(-1));
+    return (
+      <div className="group/assistant-turn space-y-5">
+        {turn.user && (
+          <div data-query-id={turn.user.id}>{renderItem(turn.user)}</div>
+        )}
+        {turn.running && (
+          <SessionRunningIndicator
+            surface="conversation"
+            paused={workGroupShimmerPaused}
+          />
+        )}
+        {answer && renderItem(answer)}
+        {/* 没做成的原因不算过程，不能不说。 */}
+        {turn.history.map(
+          (item) =>
+            item.kind === "system" &&
+            item.level !== "info" && (
+              <Fragment key={item.id}>{renderItem(item)}</Fragment>
+            ),
+        )}
+        {turn.stopped && <p className="text-ui-sm text-ink-mute">已停止</p>}
+      </div>
+    );
+  }
   return (
     <div className="group/assistant-turn space-y-5">
       {turn.user && (

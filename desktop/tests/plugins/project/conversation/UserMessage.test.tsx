@@ -64,6 +64,14 @@ describe("UserMessage 操作行", () => {
       />,
     );
     expect(screen.getByText("说明")).toBeInTheDocument();
+    // 只看说过的话时，说明也不摆。
+    rerender(
+      <UserMessage
+        item={{ ...item, display: { ...item.display, foldLabel: "说明" } }}
+        showContext={false}
+      />,
+    );
+    expect(screen.queryByText("说明")).not.toBeInTheDocument();
     rerender(
       <UserMessage
         item={{ ...item, display: { ...item.display, isNotice: true } }}

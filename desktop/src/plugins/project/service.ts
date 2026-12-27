@@ -94,6 +94,7 @@ import type {
 import type {
   AnnotationDraftTarget,
   AgentRuntimeSwitch,
+  ComposerCostume,
   AgentSwitchProgressListener,
   ProjectCloseParticipant,
   ProjectPreferences,
@@ -107,6 +108,7 @@ import type {
 
 import type {} from "cordis";
 export { userWordsOf } from "./composer/userWords.ts";
+export { openSessionPage } from "./sessions/openSessionPage.ts";
 
 declare module "cordis" {
   interface Context {
@@ -128,6 +130,17 @@ export interface ProjectConversationViewProps {
   }[];
   /** 接在第一条消息前面的内容，如同一个对话的上一段；有它时空会话不显示问候。 */
   readonly lead?: ReactNode;
+  /** 接在最后一条消息后面的内容，和消息一起滚动；有它时空会话不显示问候。 */
+  readonly tail?: ReactNode;
+  /** 只看得到说过的话和每轮的回答，中间的过程、用量和模型不显示。 */
+  readonly isTalkOnly?: boolean;
+  /** 输入框平时的提示文字；不给时用项目会话的。 */
+  readonly placeholder?: string;
+  /**
+   * 输入框上沿的装饰：不给时是项目会话的小狐狸，给了就换成它，null 不显示。
+   * 大小和落点用 `--composer-decoration-width`、`-end`、`-bottom` 这几个变量。
+   */
+  readonly composerDecoration?: ReactNode;
   /** 每次询问时，这里和平常的会话有什么不同；放在审批模式旁的问号里。 */
   readonly approvalNote?: string;
 }
@@ -449,6 +462,10 @@ export interface ProjectConversation {
   readonly expansion: ConversationExpansion;
   readonly statusView: ReadonlySnapshot<SessionStatusViewState>;
   readonly setStatusMode: (mode: StatusCardMode) => void;
+  /** 项目会话的输入框现在穿的装扮。 */
+  readonly costume: ReadonlySnapshot<{ readonly worn: ComposerCostume | null }>;
+  /** 换上一身装扮，返回的函数脱下来。 */
+  readonly wearCostume: (costume: ComposerCostume) => () => void;
   readonly EmbeddedView?: ComponentType<EmbeddedSessionProps>;
   /** 会话现在停下来等用户的事，先来的在前；没打开或没有时为空。变化随 `sessions.activity` 通知。 */
   readRequest?(target: SessionTarget): SessionRequest | undefined;

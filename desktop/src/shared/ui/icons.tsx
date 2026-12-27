@@ -417,6 +417,15 @@ export function ShieldAlertIcon(props: IconProps) {
   );
 }
 
+/** 事项：一件要推进到有结果的事。 */
+export function FlagIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 21v-6m0 0V4c4-2.5 6.5 2 14-.5V14c-7.5 2.5-10-2-14 1Z" />
+    </Svg>
+  );
+}
+
 /** 盾牌对勾（设置 · 会话与审批分区标）。 */
 export function ShieldCheckIcon(props: IconProps) {
   return (

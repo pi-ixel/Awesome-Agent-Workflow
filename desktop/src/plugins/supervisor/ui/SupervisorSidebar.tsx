@@ -1,188 +1,348 @@
-/** Supervisor 侧栏：主对话在最上面，下面是按要不要用户处理分组的事项。 */
-import { useState } from "react";
+/** Supervisor 侧栏：最上面是它自己，下面按项目列出在推进的事项，做完的收在最后。 */
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useStore } from "zustand";
+import { pathKey } from "../../../shared/panelPaths.ts";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { SidebarItemTitle } from "../../../shared/ui/SidebarItemTitle.tsx";
-import { Spinner, StatusDot } from "../../../shared/ui/controls.tsx";
 import {
-  ActivityIcon,
-  BotIcon,
-  ChevronDownIcon,
+  TreeBranch,
+  treeChevronClass,
+} from "../../../shared/ui/TreeMotion.tsx";
+import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
+import { StatusDot } from "../../../shared/ui/controls.tsx";
+import {
   ChevronRightIcon,
-  ClockIcon,
+  ChevronUpIcon,
+  CornerDownRightIcon,
   SettingsIcon,
 } from "../../../shared/ui/icons.tsx";
-import {
-  groupLabels,
-  groups,
-  statusOf,
-  type Matter,
-} from "../matters/model.ts";
+import { needsUser } from "../matters/asks.ts";
+import { isOpen, projectOf, type Matter } from "../matters/model.ts";
 import { mainThread } from "../threads/threads.ts";
-import { hasNotice, isUnread } from "./notice.ts";
-import { MatterMark } from "./parts.tsx";
+import { SupervisorPortrait } from "./fox/SupervisorPortrait.tsx";
+import { isUnread } from "./notice.ts";
+import { ProgressRing, useMatterStatus } from "./parts.tsx";
 import {
+  timeText,
   useAsking,
-  useIsThinking,
-  useSchedules,
+  useProjects,
   useSupervisor,
 } from "./supervisorHooks.ts";
-import type { SupervisorPage } from "./view.ts";
+
+/** 一个项目先列这么多件，和项目里的会话一样。 */
+const shownRows = 5;
+/** 还没定在哪个项目做的。 */
+const loose = { key: "", name: "其他" } as const;
+/** 收没收起和项目记在一起；默认收着。 */
+const endedKey = "#ended";
 
 export function SupervisorSidebar() {
-  const { view, matters, threads, openThread } = useSupervisor();
-  const hasReply = useStore(threads.store, (state) =>
-    isUnread(state, mainThread),
-  );
-  const { page, threadId } = useStore(view);
-  const { items, endedTotal } = useStore(matters.store);
-  const isTalking = useIsThinking(mainThread);
-  const asking = useAsking();
-  const unread = useSchedules().runs.filter((run) => run.unread).length;
-  const goTo = (next: SupervisorPage) =>
-    view.setState({ page: next, error: "", recordsOf: null });
-  const pages = [
-    {
-      page: "schedules",
-      label: "定时任务",
-      Icon: ClockIcon,
-      hasNew: unread > 0,
-    },
-    { page: "records", label: "记录", Icon: ActivityIcon, hasNew: false },
-    { page: "settings", label: "设置", Icon: SettingsIcon, hasNew: false },
-  ] as const;
   return (
     <section
       aria-label="Supervisor"
-      className="flex min-h-0 flex-1 flex-col gap-2 px-2 py-2"
+      className="flex min-h-0 flex-1 flex-col gap-2 px-2 pt-2.5 pb-2"
     >
-      <NavigationRow
-        aria-current={(page === "chat" && threadId === mainThread) || undefined}
-        className="shrink-0"
-        onClick={() => openThread(mainThread)}
-      >
-        <BotIcon className="ui-icon-16 shrink-0 text-ink-soft" />
-        <SidebarItemTitle>
-          <span className={hasReply ? "font-semibold" : ""}>主对话</span>
-        </SidebarItemTitle>
-        {asking.includes(mainThread) ? (
-          <span role="status" aria-label="等你允许" data-hint="等你允许">
-            <StatusDot tone="warn" />
-          </span>
-        ) : isTalking ? (
-          <Spinner className="ui-icon-12 text-ink-mute" />
-        ) : (
-          hasReply && (
-            <span role="status" aria-label="有新回复" data-hint="有新回复">
-              <StatusDot tone="info" />
-            </span>
-          )
-        )}
-      </NavigationRow>
-      <nav aria-label="事项" className="min-h-0 flex-1 overflow-y-auto">
-        {groups.map((group) => {
-          const list = items.filter(
-            (matter) =>
-              (asking.includes(matter.id) ? "waiting" : statusOf(matter)) ===
-              group,
-          );
-          return list.length ? (
-            <MatterGroup
-              key={group}
-              label={groupLabels[group]}
-              count={group === "ended" ? endedTotal : list.length}
-              list={list}
-              isFolded={group === "ended"}
-              onMore={
-                group === "ended" && endedTotal > list.length
-                  ? () => void matters.loadEnded()
-                  : undefined
-              }
-            />
-          ) : null;
-        })}
-      </nav>
-      <nav aria-label="其他" className="shrink-0 border-t border-line pt-2">
-        <ul>
-          {pages.map(({ page: next, label, Icon, hasNew }) => (
-            <li key={next}>
-              <NavigationRow
-                aria-current={page === next || undefined}
-                onClick={() => goTo(next)}
-              >
-                <Icon className="ui-icon-16 shrink-0 text-ink-soft" />
-                <SidebarItemTitle>{label}</SidebarItemTitle>
-                {hasNew && (
-                  <span
-                    role="img"
-                    aria-label={`${unread} 个新结果`}
-                    data-hint={`${unread} 个新结果`}
-                    className="size-1.5 shrink-0 rounded-pill bg-brand"
-                  />
-                )}
-              </NavigationRow>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <Self />
+      <Matters />
     </section>
   );
 }
 
-function MatterGroup({
-  label,
-  count,
-  list,
-  isFolded,
-  onMore,
-}: {
-  readonly label: string;
-  readonly count: number;
-  readonly list: readonly Matter[];
-  readonly isFolded: boolean;
-  readonly onMore?: (() => void) | undefined;
-}) {
-  const [isOpen, setOpen] = useState(!isFolded);
+function Self() {
+  const { view, threads, openThread } = useSupervisor();
+  const page = useStore(view, (state) => state.page);
+  const threadId = useStore(view, (state) => state.threadId);
+  const isAsking = useStore(threads.store, ({ asking }) =>
+    asking.includes(mainThread),
+  );
+  const hasReply = useStore(threads.store, (state) =>
+    isUnread(state, mainThread),
+  );
+  const isCurrent = page === "chat" && threadId === mainThread;
+  const news = isAsking ? "待授权" : hasReply ? "有新回复" : "";
   return (
-    <section aria-label={label} className="mb-2">
+    <div
+      className={`flex shrink-0 items-center rounded-control pr-1 ${isCurrent ? "bg-linear-to-r from-skill-reference-lilac/15 to-(--color-selected) to-60%" : "hover:bg-surface-hover"}`}
+    >
+      <NavigationRow
+        layout="compound"
+        aria-current={isCurrent || undefined}
+        className="min-h-12 items-center gap-2.5 px-2 text-ui-base font-semibold text-ink"
+        onClick={() => openThread(mainThread)}
+      >
+        <span className="relative shrink-0">
+          <SupervisorPortrait pose="ready" size="avatar" />
+          {news && (
+            <span
+              role="status"
+              aria-label={news}
+              data-hint={news}
+              className="absolute -top-0.5 -right-0.5 flex"
+            >
+              <StatusDot tone={isAsking ? "warn" : "info"} />
+            </span>
+          )}
+        </span>
+        <span className="min-w-0 truncate">Supervisor</span>
+      </NavigationRow>
+      <IconButton
+        iconSize="compact"
+        aria-label="设置"
+        data-hint="设置"
+        aria-current={(page !== "chat" && "page") || undefined}
+        className={`rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${page === "chat" ? "" : "bg-(--color-selected) text-ink"}`}
+        onClick={() =>
+          view.setState({ page: "settings", error: "", recordsOf: null })
+        }
+      >
+        <SettingsIcon className="ui-icon-16" />
+      </IconButton>
+    </div>
+  );
+}
+
+interface ProjectGroup {
+  readonly key: string;
+  readonly name: string;
+  readonly list: readonly Matter[];
+}
+
+/** 先后和项目列表一样，不跟着进展跳来跳去；还没定项目的放最后。 */
+function useProjectGroups(items: readonly Matter[]): readonly ProjectGroup[] {
+  const projects = useProjects();
+  const groups = new Map<string, { path: string | null; list: Matter[] }>();
+  for (const matter of items) {
+    const path = projectOf(matter);
+    const key = path === null ? loose.key : pathKey(path);
+    const group = groups.get(key) ?? { path, list: [] };
+    group.list.push(matter);
+    groups.set(key, group);
+  }
+  const known = projects.order;
+  const order = (key: string) =>
+    key === loose.key
+      ? known.length + 1
+      : known.includes(key)
+        ? known.indexOf(key)
+        : known.length;
+  return [...groups]
+    .map(([key, { path, list }]) => ({
+      key,
+      name: path === null ? loose.name : projects.name(path),
+      list: list.sort((a, b) => b.createdAt - a.createdAt),
+    }))
+    .sort(
+      (a, b) =>
+        order(a.key) - order(b.key) || a.name.localeCompare(b.name, "zh-CN"),
+    );
+}
+
+function Matters() {
+  const { view, matters } = useSupervisor();
+  const items = useStore(matters.store, (state) => state.items);
+  const isLoaded = useStore(matters.store, (state) => state.isLoaded);
+  const endedTotal = useStore(matters.store, (state) => state.endedTotal);
+  const page = useStore(view, (state) => state.page);
+  const threadId = useStore(view, (state) => state.threadId);
+  const folded = useStore(view, (state) => state.folded);
+  const asking = useAsking();
+  const groups = useProjectGroups(items.filter(isOpen));
+  const ended = items
+    .filter((matter) => !isOpen(matter))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const currentId = page === "chat" ? threadId : "";
+  const isWaiting = ({ list }: ProjectGroup) =>
+    list.some((matter) => needsUser(matter, asking));
+  const holdsCurrent = ({ list }: ProjectGroup) =>
+    list.some(({ id }) => id === currentId);
+  const fold = (key: string, isFolded: boolean) =>
+    view.setState((state) => ({
+      folded: { ...state.folded, [key]: isFolded },
+    }));
+
+  // 第一次见到的项目：有事等用户就展开，没有就收着；之后照用户自己的来。
+  const fresh = isLoaded
+    ? groups.filter(({ key }) => folded[key] === undefined)
+    : [];
+  const freshKeys = fresh.map(({ key }) => key).join("\n");
+  useEffect(() => {
+    if (!fresh.length) return;
+    view.setState((state) => ({
+      folded: {
+        ...Object.fromEntries(
+          fresh.map((group) => [group.key, !isWaiting(group)]),
+        ),
+        ...state.folded,
+      },
+    }));
+    // 只在出现没见过的项目时定一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freshKeys]);
+
+  // 从别处打开一件事时，把它露出来；之后仍可以自己收起。
+  const homeKey = ended.some(({ id }) => id === currentId)
+    ? endedKey
+    : groups.find(holdsCurrent)?.key;
+  useEffect(() => {
+    if (currentId && homeKey !== undefined) fold(homeKey, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentId, homeKey]);
+
+  return (
+    <nav
+      aria-label="事项"
+      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-2"
+    >
+      {groups.map((group) => (
+        <Group
+          key={group.key}
+          name={group.name}
+          isOpen={folded[group.key] === false}
+          isLit={isWaiting(group)}
+          onToggle={() => fold(group.key, folded[group.key] === false)}
+        >
+          <Rows
+            list={group.list}
+            isKept={(matter) =>
+              matter.id === currentId || needsUser(matter, asking)
+            }
+          />
+        </Group>
+      ))}
+      {ended.length > 0 && (
+        <div className="border-t border-line pt-2.5">
+          <Group
+            name="已完成"
+            isOpen={folded[endedKey] === false}
+            onToggle={() => fold(endedKey, folded[endedKey] === false)}
+          >
+            {ended.map((matter) => (
+              <MatterRow key={matter.id} matter={matter} />
+            ))}
+            {endedTotal > ended.length && (
+              <MoreRow
+                icon={<CornerDownRightIcon className="ui-icon-14" />}
+                label="更早的"
+                onClick={() => void matters.loadEnded()}
+              />
+            )}
+          </Group>
+        </div>
+      )}
+    </nav>
+  );
+}
+
+function Group({
+  name,
+  isOpen: isExpanded,
+  isLit = false,
+  onToggle,
+  children,
+}: {
+  readonly name: string;
+  readonly isOpen: boolean;
+  readonly isLit?: boolean;
+  readonly onToggle: () => void;
+  readonly children: ReactNode;
+}) {
+  // 收着的时候，里面有事等用户，名字亮起来。
+  const tone =
+    isLit && !isExpanded ? "text-warn-ink" : "text-ink-mute hover:text-ink";
+  return (
+    <section aria-label={name} className="group/section min-w-0">
       <NavigationRow
         layout="tree"
-        aria-expanded={isOpen}
-        onClick={() => setOpen(!isOpen)}
+        aria-expanded={isExpanded}
+        className={`gap-1 pl-2.5 text-ui-sm font-medium ${tone}`}
+        onClick={onToggle}
       >
-        {isOpen ? (
-          <ChevronDownIcon className="ui-icon-12 shrink-0 text-ink-mute" />
-        ) : (
-          <ChevronRightIcon className="ui-icon-12 shrink-0 text-ink-mute" />
-        )}
-        <span className="min-w-0 flex-1 truncate text-ui-sm text-ink-mute">
-          {label}
-        </span>
-        <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
-          {count}
-        </span>
+        <span className="min-w-0 truncate">{name}</span>
+        <ChevronRightIcon
+          className={`ui-icon-14 shrink-0 text-ink-ghost ${treeChevronClass} ${isExpanded ? "rotate-90 opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100 [@media(hover:none)]:opacity-100" : ""}`}
+        />
       </NavigationRow>
-      {isOpen && (
-        <ul>
-          {list.map((matter) => (
-            <MatterRow key={matter.id} matter={matter} />
-          ))}
-          {onMore && (
-            <li>
-              <NavigationRow onClick={onMore}>
-                <span className="pl-1 text-ui-sm text-ink-mute">更早的</span>
-              </NavigationRow>
-            </li>
-          )}
-        </ul>
-      )}
+      <TreeBranch open={isExpanded}>
+        <ul className="flex flex-col">{children}</ul>
+      </TreeBranch>
     </section>
   );
 }
+
+/** 事情多时先列几件；等用户的、正看着的不管排第几都在。 */
+function Rows({
+  list,
+  isKept,
+}: {
+  readonly list: readonly Matter[];
+  readonly isKept: (matter: Matter) => boolean;
+}) {
+  const [isAll, setAll] = useState(false);
+  const extra = list.filter(
+    (matter, index) => index >= shownRows && !isKept(matter),
+  );
+  // 只藏得住一件时，折叠那一行并不省地方。
+  const canFold = extra.length > 1;
+  const shown =
+    canFold && !isAll ? list.filter((matter) => !extra.includes(matter)) : list;
+  return (
+    <>
+      {shown.map((matter) => (
+        <MatterRow key={matter.id} matter={matter} />
+      ))}
+      {canFold && (
+        <MoreRow
+          icon={
+            isAll ? (
+              <ChevronUpIcon className="ui-icon-14" />
+            ) : (
+              <CornerDownRightIcon className="ui-icon-14" />
+            )
+          }
+          label={isAll ? "收起" : "展开其余事项"}
+          count={isAll ? 0 : extra.length}
+          onClick={() => setAll(!isAll)}
+        />
+      )}
+    </>
+  );
+}
+
+function MoreRow({
+  icon,
+  label,
+  count = 0,
+  onClick,
+}: {
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly count?: number;
+  readonly onClick: () => void;
+}) {
+  return (
+    <li>
+      <NavigationRow
+        className="gap-2.5 px-2.5 text-ink-mute hover:text-ink"
+        onClick={onClick}
+      >
+        <span className="flex w-4 shrink-0 justify-center">{icon}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {count > 0 && <span className="shrink-0 tabular-nums">+{count}</span>}
+      </NavigationRow>
+    </li>
+  );
+}
+
+const cardDelayMs = 250;
 
 function MatterRow({ matter }: { readonly matter: Matter }) {
   const { view, threads, openMatter } = useSupervisor();
-  const isLit = useStore(threads.store, (state) => hasNotice(state, matter));
+  const { part, isLit, text } = useMatterStatus(matter);
+  const hasReply = useStore(threads.store, (state) =>
+    isUnread(state, matter.id),
+  );
   const isCurrent = useStore(
     view,
     ({ page, threadId }) => page === "chat" && threadId === matter.id,
@@ -191,18 +351,104 @@ function MatterRow({ matter }: { readonly matter: Matter }) {
     view,
     ({ highlighted }) => highlighted === matter.id,
   );
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [hasCardMounted, setCardMounted] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hide = () => {
+    clearTimeout(timer.current);
+    setAnchor(null);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
   return (
-    <li>
+    <li
+      onPointerEnter={(event) => {
+        if (event.pointerType === "touch" || isCurrent) return;
+        const row = event.currentTarget;
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => {
+          setCardMounted(true);
+          setAnchor(row.getBoundingClientRect());
+        }, cardDelayMs);
+      }}
+      onPointerLeave={hide}
+      onPointerDown={hide}
+    >
       <NavigationRow
         aria-current={isCurrent || undefined}
-        className={isHighlighted ? "bg-info-bg" : ""}
+        className={`gap-2.5 px-2.5 ${isHighlighted ? "bg-info-bg" : ""}`}
         onClick={() => openMatter(matter.id)}
       >
-        <MatterMark matter={matter} hasText={false} />
-        <SidebarItemTitle hint={matter.title}>
-          <span className={isLit ? "font-semibold" : ""}>{matter.title}</span>
+        <ProgressRing part={part} isLit={isLit} label={text} />
+        <SidebarItemTitle>
+          <span
+            className={`${hasReply ? "font-semibold" : ""} ${matter.outcome ? "text-ink-mute" : ""}`}
+          >
+            {matter.title}
+          </span>
         </SidebarItemTitle>
       </NavigationRow>
+      {hasCardMounted && (
+        <MatterCard matter={matter} anchor={anchor} isLit={isLit} text={text} />
+      )}
     </li>
+  );
+}
+
+const cardWidth = 300;
+const cardGap = 8;
+
+/** 停在一件事上时，想起它是什么、现在怎样。 */
+function MatterCard({
+  matter,
+  anchor,
+  isLit,
+  text,
+}: {
+  readonly matter: Matter;
+  readonly anchor: DOMRect | null;
+  readonly isLit: boolean;
+  readonly text: string;
+}) {
+  const projects = useProjects();
+  const project = projectOf(matter);
+  return createPortal(
+    <HintSurface
+      open={anchor !== null}
+      unfoldFrom="left"
+      style={
+        anchor
+          ? {
+              left: Math.min(
+                anchor.right + cardGap,
+                window.innerWidth - cardWidth - cardGap,
+              ),
+              top: Math.max(
+                cardGap,
+                Math.min(anchor.top, window.innerHeight - 160),
+              ),
+              width: cardWidth,
+            }
+          : undefined
+      }
+      className="pointer-events-none fixed z-50 flex flex-col gap-1 px-3.5 py-3 text-ui-caption leading-relaxed"
+    >
+      <span className="font-semibold text-ink [overflow-wrap:anywhere]">
+        {matter.title}
+      </span>
+      {matter.goal && matter.goal !== matter.title && (
+        <span className="line-clamp-3 text-ink-soft [overflow-wrap:anywhere]">
+          {matter.goal}
+        </span>
+      )}
+      <span className={`mt-1 ${isLit ? "text-warn-ink" : "text-ink-mute"}`}>
+        {text}
+      </span>
+      <span className="text-ui-sm text-ink-ghost tabular-nums">
+        {[project && projects.name(project), timeText(matter.updatedAt)]
+          .filter(Boolean)
+          .join(" · ")}
+      </span>
+    </HintSurface>,
+    document.body,
   );
 }

@@ -41,8 +41,8 @@ it("写最近说的一句和说完之后在做的那一步，从这一轮开始�
 
 it("应用自己的工具写中文名，改文件写文件名", () => {
   const step = (extra: object) => read(user, tool(extra)).step;
-  expect(step({ toolName: "mcp__aaw-supervisor__work_evidence" })).toBe(
-    "核对会话做的结果",
+  expect(step({ toolName: "mcp__aaw-task-board__board_move_task" })).toBe(
+    "移动任务",
   );
   expect(
     step({ toolKind: "edit", rawInput: { file_path: "D:\\web\\a.ts" } }),

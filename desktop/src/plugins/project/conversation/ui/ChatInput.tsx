@@ -3,7 +3,9 @@ import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
 import { observeAppearance } from "../../../../shared/ui/observeAppearance.ts";
+import { DecorationErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
 import { HelpHint } from "../../../../shared/ui/HelpHint.tsx";
+import "./composerDecoration.css";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
@@ -202,13 +204,24 @@ function ComposerActionHint({
   );
 }
 
+/** 项目会话输入框平时的提示文字。 */
+export const idlePlaceholder =
+  "输入消息，Enter 发送，Shift+Enter 换行，/ 命令，@ 引用";
+
 export interface ChatInputProps {
   readonly compact?: boolean;
   readonly hideDetails?: boolean;
   /** 每次询问时，这里和平常的会话有什么不同；放在审批模式旁的问号里。 */
   readonly approvalNote?: string;
+  /** 平时的提示文字。 */
+  readonly placeholder?: string;
+  /** 不显示用量、上下文和模型。 */
+  readonly hidesStatus?: boolean;
   readonly queue?: ReactNode;
-  readonly composerDecoration?: (input: RefObject<HTMLTextAreaElement | null>) => ReactNode;
+  readonly composerDecoration?: (
+    input: RefObject<HTMLTextAreaElement | null>,
+    isRunning: boolean,
+  ) => ReactNode;
   /** 卡片最上面一行（如工作流节点会话的那一条），排在排队消息上面。 */
   readonly header?: ReactNode;
   readonly fileCandidates?: FileCandidates;
@@ -256,6 +269,8 @@ export function ChatInput({
   compact = false,
   hideDetails = false,
   approvalNote,
+  placeholder = idlePlaceholder,
+  hidesStatus = false,
   queue,
   composerDecoration,
   header,
@@ -1581,24 +1596,11 @@ export function ChatInput({
         <div
           className={`composer-decoration pointer-events-none absolute inset-x-4 top-0 mx-auto transition-[max-width] duration-150 ease-out ${widthClass}`}
         >
-          <span
-            aria-hidden="true"
-            className="composer-garland"
-            data-running={running ? "true" : undefined}
-          >
-            <span className="composer-garland-wire" />
-            {(["gold", "red", "gold", "green", "gold", "red"] as const).map(
-              (tone, slot) => (
-                <span
-                  key={slot}
-                  className="composer-garland-bulb"
-                  data-bulb-slot={slot}
-                  data-bulb-tone={tone}
-                />
-              ),
-            )}
-          </span>
-          {composerDecoration(textareaRef)}
+          <div className="composer-decoration-slot">
+            <DecorationErrorBoundary>
+              {composerDecoration(textareaRef, running)}
+            </DecorationErrorBoundary>
+          </div>
         </div>
       )}
       {!hideDetails && slash !== null ? (
@@ -2008,7 +2010,7 @@ export function ChatInput({
                 ? steering
                   ? "输入补充内容…"
                   : "agent 正在处理，输入内容 Enter 加入队列…"
-                : "圣诞快乐 🎄 输入消息，Enter 发送，Shift+Enter 换行，/ 命令，@ 引用"
+                : placeholder
             }
             rows={1}
             style={
@@ -2067,7 +2069,9 @@ export function ChatInput({
             </span>
           )}
           <span aria-hidden={true} className="flex-1" />
-          <div className="contents" inert={locked}><InputStatusRight /></div>
+          {!hidesStatus && (
+            <div className="contents" inert={locked}><InputStatusRight /></div>
+          )}
           </>}
           {/* 按钮形态（评审确认）：运行中「有草稿=发送（入队），无草稿=停止」；
               空闲时恒为发送。Esc 仍可全局停止（SessionView）。 */}

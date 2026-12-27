@@ -613,7 +613,7 @@ export function createThreads(deps: {
     return folded
       ? {
           source: rulesSource,
-          // 变化是说给它听的，用户在简报和事项里看，不摆在自己说的话下面。
+          // 变化是说给它听的，用户在首页和进展里看，不摆在自己说的话下面。
           foldLabel: isWhole ? foldLabel : "",
           folded,
         }
@@ -677,8 +677,6 @@ export function createThreads(deps: {
     message: {
       readonly visible: string;
       readonly folded: string;
-      /** 收起部分的标题；只是说给它听的不写，界面上不显示。 */
-      readonly foldLabel?: string;
       readonly trigger: TurnTrigger;
     },
   ): Promise<ThreadTarget> {
@@ -689,7 +687,8 @@ export function createThreads(deps: {
     const { text, display } = pluginMessage({
       source: supervisorSource,
       visible: message.visible,
-      foldLabel: message.foldLabel ?? "",
+      // 说给它听的，界面上不显示。
+      foldLabel: "",
       folded:
         isFresh(target) || needsRules(threadId, target.sessionId)
           ? `${message.folded}\n\n${preambleOf(threadId, target.sessionId, message.trigger.kind === "work")}`
@@ -795,6 +794,8 @@ export function createThreads(deps: {
 
   return {
     store,
+    /** 是不是它自己的工作目录。 */
+    isHome,
     get,
     adopt,
     async load() {

@@ -243,17 +243,19 @@
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],
-  "plugins/supervisor/ui/Boundaries.tsx": ["AddRule · <input>"],
-  "plugins/supervisor/ui/MatterView.tsx": [
-    "Terms · <input>",
-    "Terms · <textarea>",
-    "Terms · <textarea>"
+  "plugins/supervisor/ui/InlineEdit.tsx": ["InlineEdit · <textarea>"],
+  "plugins/supervisor/ui/ThreadView.tsx": ["TitleInput · <input>"],
+  "plugins/supervisor/ui/parts.tsx": ["ProgressRing · 内嵌图形"],
+  "plugins/supervisor/ui/settings/AskSettings.tsx": [
+    "AddTag · <input>",
+    "AddTag · role=combobox",
+    "Tag · <input>"
   ],
+  "plugins/supervisor/ui/settings/blocks.tsx": ["AddLine · <input>"],
   "plugins/supervisor/ui/QuickActionsManager.tsx": [
     "QuickActionsManager · <input>",
     "QuickActionsManager · <textarea>"
   ],
-  "plugins/supervisor/ui/SettingsView.tsx": ["RulesCard · <textarea>"],
   "plugins/taskBoard/ui/TaskDetail.tsx": [
     "TaskDetail · <input>",
     "TaskDetail · <input>",
