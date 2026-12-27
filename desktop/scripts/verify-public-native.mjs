@@ -90,7 +90,9 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
-for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
+console.log("Runtime", process.version, "CPU and OS");
+execFileSync("pwsh",["-NoProfile","-Command",'Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,FreePhysicalMemory|Format-List; Get-CimInstance Win32_Processor|Select-Object Name,NumberOfLogicalProcessors|Format-List; Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Directory|Select-Object Name|Format-List'],{stdio:"inherit"});
+for (const name of ["preflight", "editor-off", "editor-on", "composer", "composer", "editor-on", "editor-off", "editor-on", "editor-off", "composer"]) {
   const previous = new Set(fs.readdirSync(root));
   execFileSync(
     "pwsh",

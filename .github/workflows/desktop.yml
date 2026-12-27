@@ -566,7 +566,7 @@ jobs:
 
       - name: Run supplemental public Java WebView2 smoke on the validated executable
         if: matrix.suite == 'native'
-        timeout-minutes: 7
+        timeout-minutes: 17
         env:
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs

@@ -265,9 +265,11 @@ export async function run(mode, root, stage, sleep) {
       return;
     }
     const row = (fragment) => lines().find(el => el.innerText.includes(fragment));
+    const dest="ruoyi-system/src/main/java/com/ruoyi/system/service/ISysUserService.java";
+    const rel=(el)=>(el.dataset.hint||"").replaceAll("\\","/").replace(/^\.\//,"").replace(/\/$/,"");
     const treeItem = (target) => all('[role="treeitem"]').find(el => {
-      const label = el.innerText.trim().split("\n")[0].trim();
-      return target === label || target.startsWith(label+"/");
+      const path=rel(el);
+      return target==="folders" ? (path && dest.startsWith(path+"/") && el.getAttribute("aria-expanded")==="false") : path===dest;
     });
     const treeClick = async (target) => {
       for (let i=0;i<16;i++) {
@@ -293,14 +295,15 @@ export async function run(mode, root, stage, sleep) {
         }
         await sleep(200);
       }
-      await stage("tree miss "+target+" "+all('[role="treeitem"]').map(el=>el.innerText.trim()).join("|").replace(/[\r\n]+/g," ").slice(0,300));
+      await stage("tree miss "+target+" "+all('[role="treeitem"]').map(el=>rel(el)+" "+el.ariaExpanded).join("|").replace(/[\r\n]+/g," ").slice(0,300));
       throw Error("tree missing "+target);
     };
     await until(3500);
-    let folders="ruoyi-system/src/main/java/com/ruoyi/system/service";
-    while(folders) {
-      const clicked=await treeClick(folders);
-      folders=folders.slice(clicked.length+1);
+    for(let i=0;i<10;i++) {
+      await sleep(150);
+      if(treeItem("file")) break;
+      if(!treeItem("folders") && all('[role="treeitem"]').some(el=>rel(el).endsWith("/system/service") && el.getAttribute("aria-expanded")==="true")) break;
+      await treeClick("folders");
     }
     await until(11500);
     await mark("cold");
@@ -325,11 +328,13 @@ export async function run(mode, root, stage, sleep) {
     await shot(8);
     if (!!arrow() !== on) throw Error("wrong arrow availability");
     await until(30000);
+    const original=point().textContent;
     await click(point, "edit method", 20);
-    await insert(" ");
+    await insert("Z");
+    await wait(()=>lines().some(el=>el.textContent.includes("Z")&&el.textContent.replace("Z","")===original),"method changed");
     await sleep(470);
     await press("z","KeyZ",90,2);
-    await wait(point, "method restored");
+    await wait(()=>point()?.textContent===original,"method restored");
     await mark("edited");
     await until(39000);
     await mark("warm");
