@@ -3,9 +3,6 @@ name: Desktop Windows
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "desktop/**"
-      - ".github/workflows/desktop.yml"
   push:
     branches: [main]
     tags: ["desktop-v*.*.*"]
@@ -63,6 +60,7 @@ jobs:
       contents: read
     outputs:
       release_only: ${{ steps.classify.outputs.release_only }}
+      native_only: ${{ steps.classify.outputs.native_only }}
       prepared_head: ${{ steps.prepare.outputs.head }}
       prepared_key: ${{ steps.prepare.outputs.key }}
       version: ${{ steps.prebuild.outputs.version }}
@@ -84,7 +82,7 @@ jobs:
           test "$GITHUB_REF_NAME" = "desktop-v$(jq -er .version desktop/package.json)"
           git merge-base --is-ancestor HEAD origin/main
 
-      # 新版本号和本版说明必须精确匹配。其余 PR 一律跑完整检查。
+      # 所有 PR 都执行原生工作台。只有明确无关的改动才省略其余 Desktop 矩阵。
       - name: Detect release-only changes
         id: classify
         if: github.event_name == 'pull_request'
@@ -94,6 +92,13 @@ jobs:
         run: |
           set -euo pipefail
           only=false
+          native=false
+          if [[ "$(git rev-parse HEAD^1)" == "$BASE" ]] &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude)docs/**' ':(exclude)README.md'; then
+            native=true
+          fi
+          echo "native_only=$native" >> "$GITHUB_OUTPUT"
+          echo "Base $BASE, candidate $GITHUB_SHA, native workbench only: $native"
           if [ "$(git rev-parse HEAD^1)" = "$BASE" ] &&
              git diff --quiet "$BASE" HEAD -- desktop/scripts/release_candidate.py; then
             only=$(python3 desktop/scripts/release_candidate.py)
@@ -216,7 +221,7 @@ jobs:
   frontend:
     name: Check frontend (${{ matrix.label }})
     needs: release_bump
-    if: needs.release_bump.outputs.release_only != 'true' && needs.release_bump.outputs.release_artifact == ''
+    if: needs.release_bump.outputs.native_only != 'true' && needs.release_bump.outputs.release_only != 'true' && needs.release_bump.outputs.release_artifact == ''
     runs-on: ${{ matrix.task == 'lint' && 'ubuntu-latest' || 'windows-2022' }}
     timeout-minutes: 30
     strategy:
@@ -340,7 +345,7 @@ jobs:
         suite: [workflow, native, presentation, ops]
         # 纯版本 PR 或复用预构建仍须在当前候选提交运行原生工作台验收。
         exclude: >-
-          ${{ fromJSON((needs.release_bump.outputs.release_only == 'true' || needs.release_bump.outputs.release_artifact != '') &&
+          ${{ fromJSON((needs.release_bump.outputs.native_only == 'true' || needs.release_bump.outputs.release_only == 'true' || needs.release_bump.outputs.release_artifact != '') &&
               '[{"suite":"workflow"},{"suite":"presentation"},{"suite":"ops"}]' || '[]') }}
     defaults:
       run:
