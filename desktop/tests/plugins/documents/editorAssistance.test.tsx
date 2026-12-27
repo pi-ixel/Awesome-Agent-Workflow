@@ -13,6 +13,7 @@ import { Text } from "@codemirror/state";
 import { afterEach, expect, it, vi } from "vitest";
 import { SourceEditor } from "../../../src/plugins/documents/ui/SourceEditor.tsx";
 import {useFileProblems} from "../../../src/plugins/documents/ui/fileProblems.tsx";
+import {useProjectCheck} from "../../../src/plugins/documents/ui/projectCheck.tsx";
 import {createShortcuts} from "../../../src/plugins/workbench/shortcuts/registry.ts";
 import {createConfigurationScope} from "../../../src/plugins/configuration/storage/records.ts";
 import { createMarkdownEditor } from "../../../src/plugins/documents/editor/editor.ts";
@@ -326,6 +327,76 @@ it("工作区失效后立即输入，保留本次自动补全", async () => {
   await screen.findByRole("option");
   key("Tab");
   expect(view.state.doc.toString()).toBe("fresh");
+});
+it("隐藏检查面板不取消任务，显式取消只终止该次项目请求", async () => {
+  const {provider,editor,query}=setup("bad",["diagnostics"],(q,signal)=>
+    q.action.op==="diagnostics" && q.action.scope==="project"
+      ? new Promise(resolve=>signal.addEventListener("abort",()=>resolve(page(q,[]))))
+      : Promise.resolve(page(q,[])));
+  function Project({visible}:{visible:boolean}){
+    const controls=useProjectCheck(provider,editor,path,()=>{},()=>{});
+    return visible?controls:null;
+  }
+  const ui=render(<Project visible/>);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  const signal=query.mock.calls[0]![1];
+  ui.rerender(<Project visible={false}/>);
+  expect(signal.aborted).toBe(false);
+  ui.rerender(<Project visible/>);
+  fireEvent.click(screen.getByText("取消检查"));
+  expect(signal.aborted).toBe(true);
+  await act(()=>Promise.resolve());
+  expect(screen.getByText("检查已取消")).toBeTruthy();
+});
+it("切换文件后不保留上一份项目检查的错误", async () => {
+  const {provider,editor}=setup("bad",["diagnostics"],()=>Promise.reject(Error()));
+  function Project({file}:{file:string}){
+    return useProjectCheck(provider,editor,file,()=>{},()=>{});
+  }
+  const ui=render(<Project file={path}/>);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  await screen.findByText(/检查未完成/);
+  ui.rerender(<Project file="Other.java"/>);
+  expect(screen.queryByText(/检查未完成/)).toBeNull();
+});
+it.each(["关闭","翻页"])("复核期间%s不会打开原检查目标",async change=>{
+  let confirm!:(ok:boolean)=>void;
+  const {provider,editor}=setup("bad",["diagnostics"],q=>Promise.resolve(page(q,[
+    {op:"diagnostics",id:"x",location:{path,range:range(0,1)},severity:"error",message:q.cursor?"第二条":"第一条",rule:"type",related:[],fixIds:[]},
+  ],{current:()=>true,complete:false,nextCursor:q.cursor?null:"next",confirmTarget:()=>new Promise<boolean>(resolve=>{confirm=resolve;})})));
+  const open=vi.fn();
+  const panel={};
+  function Project({visible}:{visible:boolean}){
+    const controls=useProjectCheck(provider,editor,path,open,()=>{},undefined,visible?panel:undefined);
+    return visible?controls:null;
+  }
+  const ui=render(<Project visible/>);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  fireEvent.click(await screen.findByText("第一条"));
+  if(change==="关闭")ui.rerender(<Project visible={false}/>);
+  else fireEvent.click(screen.getByText("下一页检查结果"));
+  await act(()=>Promise.resolve(confirm(true)));
+  expect(open).not.toHaveBeenCalled();
+});
+it("主动检查保持独立，翻页保留部分原因，撤权后不能定位", async () => {
+  const {provider,editor,query,revoke}=setup("bad",["diagnostics"],q=>Promise.resolve(page(q,[
+    {op:"diagnostics",id:"x",location:{path,range:range(0,1)},severity:"error",message:q.cursor?"末页":"首页",rule:"rule",related:[],fixIds:[]},
+  ],{current:()=>provider.current(),complete:false,nextCursor:q.cursor?null:"second",reason:q.cursor?undefined:"仅部分依赖"})));
+  const open=vi.fn();
+  function Project(){
+    return useProjectCheck(provider,editor,path,open,()=>{});
+  }
+  render(<Project/>);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  await screen.findByText("首页");
+  expect(query.mock.calls[0]?.[0].action).toEqual({op:"diagnostics",scope:"project"});
+  fireEvent.click(screen.getByText("下一页检查结果"));
+  const last=await screen.findByText("末页");
+  expect(screen.queryByText("首页")).toBeNull();
+  expect(screen.getByText("仅部分依赖")).toBeTruthy();
+  revoke();
+  fireEvent.click(last);
+  expect(open).not.toHaveBeenCalled();
 });
 it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作", () => {
   const registry = createShortcuts(createConfigurationScope({

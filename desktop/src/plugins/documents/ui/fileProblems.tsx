@@ -9,12 +9,17 @@ import {
 } from "../codeNavigation/NavigationPopup.tsx";
 import type { DiagnosticReport } from "./editorAssistance.ts";
 import { providerReason } from "./assistancePopups.ts";
+import type { DocumentEditor } from "../types.ts";
+import { useProjectCheck } from "./projectCheck.tsx";
 
 const pageSize = 40;
 export function useFileProblems(
   provider: EditorIntelligence | undefined,
   shortcuts: Shortcuts | undefined,
   view: HTMLElement | null,
+  editor?: DocumentEditor,
+  path?: string,
+  onOpen?: (path: string, line?: number) => void,
 ) {
   const [data, report] = useState<DiagnosticReport>();
   const [panel, setPanel] = useState<{
@@ -32,6 +37,7 @@ export function useFileProblems(
       ? providerReason(active.reason) || "当前文件仅完成部分检查"
       : undefined;
   const close = () => setPanel(undefined);
+  const project = useProjectCheck(provider, editor, path, onOpen, close, shortcuts, panel);
   const source = (index: number, fix = false) => {
     if (active?.open(index, fix)) close();
   };
@@ -92,6 +98,7 @@ export function useFileProblems(
             reason={reason}
           >
             <div data-shortcut-scope="problems">
+              {project}
               {!active && <div role="status">尚无有效的检查结果</div>}
               {active?.complete && !total && (
                 <div role="status">当前文件未发现问题</div>
