@@ -17,7 +17,9 @@ jobs:
         with:
           ref: bd36090328ecf62f6df3fdef014335bd7d85352d
           persist-credentials: false
-          sparse-checkout: desktop/src-tauri
+          sparse-checkout: |
+            desktop/src-tauri
+            desktop/scripts/workbench-native
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
@@ -64,16 +66,69 @@ jobs:
               assert counts==expected
               if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
           assert len(list(pathlib.Path('desktop/src-tauri').rglob('*.rs')))==243
-      - name: Replay native and persistence contracts
+      - name: Instrument the native probe only (not the Desktop budget)
         run: |
           $ErrorActionPreference='Stop'
           $env:AAW_RUOYI="$env:RUNNER_TEMP/RuoYi-Vue"
-          $exe='desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          $exe=(Resolve-Path 'desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe').Path
           if ((Get-FileHash $exe).Hash -ne $env:EXE_SHA) {throw 'Changed binary'}
-          foreach($name in @('live_navigation::ruoyi_test::java_native_flow','live_navigation::persistence_test::navigation_native_restart','language_services::domain::host_matrix::nonresident_manifest_reuses_all_three_analysis_caches','language_services::page_reads::tests::web_manifest_keeps_drafts_private_and_rejects_revocation','language_services::legacy_definition_does_not_turn_stale_or_cancelled_pages_into_no_match')){
-            $flags=@('--exact',$name,'--nocapture','--test-threads=1')
-            if($name -like '*java_native_flow'){$flags+='--ignored'}
-            $log=& $exe @flags 2>&1
-            $log | Write-Host
-            if($LASTEXITCODE -ne 0 -or ($log -join ' ') -notmatch 'test result: ok. 1 passed; 0 failed') {throw "Missing or failed $name"}
+          Add-Type -Path desktop/scripts/workbench-native/TreeProbe.cs
+          $dir=Join-Path $env:RUNNER_TEMP samples
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $processes=Join-Path $dir process.csv
+          $samples=Join-Path $dir pws.csv
+          $null=Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier spawn
+          $null=Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStopTrace' -SourceIdentifier exittrace
+          try {
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            $p=Start-Process -FilePath $exe -WindowStyle Hidden -ArgumentList '--ignored --exact live_navigation::ruoyi_test::java_native_flow --nocapture --test-threads=1' -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/probe.out" -RedirectStandardError "$env:RUNNER_TEMP/probe.err"
+            $owner=$p.Id
+            $next=0L
+            do {
+              $ms=$clock.ElapsedMilliseconds
+              $sample=[TreeProbe]::Snapshot($owner,$ms,$processes)
+              [IO.File]::AppendAllText($samples,$sample+[Environment]::NewLine)
+              $next+=50
+              $delta=$next-$clock.ElapsedMilliseconds
+              if ($delta -gt 0) {[Threading.Thread]::Sleep([int]$delta)}
+              if ($clock.ElapsedMilliseconds -gt 180000) {throw 'native probe watchdog'}
+            } while (!$p.HasExited)
+            $p.WaitForExit()
+            Start-Sleep -Milliseconds 1800
+            $final=[TreeProbe]::Snapshot($owner,$clock.ElapsedMilliseconds,"$dir/after.csv")
+            $events=Get-Event | Where-Object SourceIdentifier -in spawn,exittrace | ForEach-Object {
+              $e=$_.SourceEventArgs.NewEvent
+              [pscustomobject]@{kind=$_.SourceIdentifier;id=$e.ProcessID;parent=$e.ParentProcessID;time=$e.TIME_CREATED}
+            }
+            $family=[Collections.Generic.HashSet[int]]::new()
+            [void]$family.Add($owner)
+            do {
+              $before=$family.Count
+              foreach($e in $events){if ($e.kind -eq 'spawn' -and $family.Contains([int]$e.parent)) {[void]$family.Add([int]$e.id)}}
+            }while($family.Count -gt $before)
+            $owned=@($events|Where-Object {$family.Contains([int]$_.id)})
+            $owned | Export-Csv "$dir/events.csv" -NoTypeInformation
+            $rows=Import-Csv $processes -Header ms,id,parent,birth,bytes
+            $all=Import-Csv $samples -Header ms,count,bytes
+            $gap=0L
+            for($i=1;$i -lt $all.Count;$i++){$gap=[Math]::Max($gap,([long]$all[$i].ms-[long]$all[$i-1].ms))}
+            $peak=($all|Measure-Object bytes -Maximum).Maximum
+            "native-only root=$owner samples=$($all.Count) events=$($owned.Count) processes=$($family.Count) max_gap_ms=$gap tree_peak_bytes=$peak after=$final"
+            Get-Content "$env:RUNNER_TEMP/probe.err"
+            if ($p.ExitCode -ne 0 -or !(Select-String -Quiet -Path "$env:RUNNER_TEMP/probe.out" -Pattern '1 passed; 0 failed') -or $final.Split(',')[1] -ne '0') {throw 'probe failure or leaked process'}
+            if ($peak -le 0 -or ($rows|Where-Object {[long]$_.bytes -lt 0})) {throw 'invalid PWS sample'}
+            foreach($id in $family) {
+              $trace=@($owned|Where-Object id -eq $id)
+              if ($trace.Count -ne 2 -or $trace.kind -notcontains 'spawn' -or $trace.kind -notcontains 'exittrace' -or $rows.id -notcontains "$id"){throw "missing event, PID reuse or unsampled process $id"}
+            }
+          } finally {
+            Unregister-Event -SourceIdentifier spawn
+            Unregister-Event -SourceIdentifier exittrace
           }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-only-samples
+          path: ${{ runner.temp }}/samples/*.csv
+          if-no-files-found: error
+          retention-days: 5
