@@ -1,29 +1,108 @@
-name: Desktop cache upgrade
-
+name: RuoYi Mapper host contract
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-host-mapper-viewport' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native]
+        case: [java]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check exact native build inputs
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD^) -cne '5421664efe63e667e4ef46a2e48e802b8703c271') { throw 'wrong candidate' }
+          $files = git diff --name-only HEAD^ HEAD
+          if (($files -join ',') -cne '.github/workflows/desktop-cache-replay.yml') { throw 'unexpected file change' }
+      - name: Set up Rust stable
+        if: matrix.suite != 'ops'
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Restore Rust dependencies for this isolated build
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: false
+      - name: Reject reused test binaries before building
+        run: |
+          if (Test-Path 'src-tauri/target/ci-tests/desktop-ci-tests.exe') { throw 'unexpected prior executable' }
+
+      - name: Use the locked public RuoYi tree as input data only
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          for project,commit,expected in [
+            ('RuoYi-Vue','e7e155063cfd8d6993625835b5bd3910260cc981',{'.java':266,'.xml':29})]:
+              manifest={}
+              counts=collections.Counter()
+              sizes=collections.Counter()
+              with urllib.request.urlopen('https://codeload.github.com/yangzongzhuan/'+project+'/zip/'+commit,timeout=90) as response:
+                  z=zipfile.ZipFile(io.BytesIO(response.read()))
+              for f in z.infolist():
+                  path=pathlib.PurePosixPath(f.filename)
+                  assert path.parts[0]==project+'-'+commit and '..' not in path.parts and ':' not in f.filename and chr(92) not in f.filename
+                  if f.is_dir(): continue
+                  assert not stat.S_ISLNK(f.external_attr>>16)
+                  dest=root.joinpath(project,*path.parts[1:])
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  data=z.read(f)
+                  with dest.open('xb') as out: out.write(data)
+                  manifest[pathlib.PurePosixPath(*path.parts[1:]).as_posix()]=hashlib.sha256(data).hexdigest()
+                  if path.suffix not in expected: continue
+                  counts[path.suffix]+=1
+                  sizes[path.suffix]+=f.file_size
+              receipt=json.dumps(manifest,sort_keys=True).encode()
+              (root/(project+".json")).write_bytes(receipt)
+              print(project,commit,counts,sizes,"all files",len(manifest),"manifest",hashlib.sha256(receipt).hexdigest())
+              assert len(manifest)==len([f for f in z.infolist() if not f.is_dir()])
+              assert counts==expected
+              assert sizes=={'.java':991043,'.xml':128913}
+              assert hashlib.sha256(receipt).hexdigest()=='3b78f7d8296caedf0cd72ec5c0b99726a9951d806fbea45fcb213e600ddd2840'
+      - name: Exercise authorized navigation both ways and reject unrelated XML
         env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          $env:AAW_RUOYI = Join-Path $env:RUNNER_TEMP 'RuoYi-Vue'
+          Set-Location src-tauri
+          foreach ($stream in 0,1,2) {
+          if ($stream) { $env:AAW_MAPPER_STREAM = if ($stream -eq 2) {"invalid"} else {"1"} }
+          Write-Host "Mapper streaming=$stream"
+          rustfmt --edition 2024 --config skip_children=true --check src/live_navigation/mapper.rs src/live_navigation.rs src/language_services/mod.rs src/language_services/inventory.rs src/live_navigation/ruoyi_test.rs src/language_services/domain.rs
+          cargo test --locked --lib --target x86_64-pc-windows-msvc java_mapper_host_contract -- --ignored --nocapture --test-threads=1 2>&1 | Tee-Object -Variable log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not ($log -match '1 passed')) { throw 'test missing' }
+          }
