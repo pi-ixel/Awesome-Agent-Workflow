@@ -79,7 +79,9 @@ fn desktop_presentation_routes_share_the_agent_persistence_transaction() {
     let (_, buffered) = checkpoint.split_once("serde_json::to_writer(&mut writer, &data)?").unwrap();
     let (_, flushed) = buffered.split_once("writer.flush()?").unwrap();
     let (_, synced) = flushed.split_once("tmp.as_file().sync_all()?;").unwrap();
-    assert!(synced.trim_start().starts_with("tmp.persist(path)?"));
+    let (between, _) = synced.split_once("tmp.persist(path)?;").unwrap();
+    // Only the timing sample may sit between durable sync and atomic replacement.
+    assert_eq!(between.trim(), "let synced = elapsed();");
     assert!(
         writes
             .iter()
