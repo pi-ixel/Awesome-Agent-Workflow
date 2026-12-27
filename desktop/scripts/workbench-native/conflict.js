@@ -28,7 +28,23 @@ export async function verifyConflict({ all, button, click, file, insert, lines, 
   await wait(() => text() === "LOCAL " + disk, "local disjoint edit");
   await shot(29);
   await wait(() => !conflict() && text() === "LOCAL " + disk + " // external", "disjoint merge");
+  const save = () => all('button[aria-label="保存文件"]')[0];
+  const node = await wait(() => !save()?.disabled && save(), "save enabled");
+  const describe = () => {
+    const r = node.getBoundingClientRect();
+    const hit = node.ownerDocument.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return [r.x, r.y, r.width, r.height, node.disabled, node.contains(hit), node.isConnected];
+  };
+  const start = describe();
+  const events = [];
+  const record = (e) => events.push([e.type, e.isTrusted, node.contains(e.target),
+    e.target.closest("button")?.ariaLabel, e.clientX, e.clientY]);
+  const doc = node.ownerDocument;
+  for (const type of ["pointerdown","pointerup","click"]) doc.addEventListener(type, record, true);
   await button("保存文件");
+  for (const type of ["pointerdown","pointerup","click"]) doc.removeEventListener(type, record, true);
+  await stage("save hit " + JSON.stringify([start, describe(), events]).slice(0, 340));
+  if (!events.some(e => e[0] === "click" && e[1] && e[2])) throw Error("save button missed");
   try {
     await wait(() => !all('[data-hint="修改尚未写入磁盘"]').length, "merged save");
   } catch (error) {
