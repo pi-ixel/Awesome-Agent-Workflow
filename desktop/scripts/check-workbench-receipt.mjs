@@ -1,3 +1,4 @@
+import { projectSearchTiming } from "./workbench-search-timing.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -46,6 +47,8 @@ const receipt = join(gate, "receipt.json");
 assert((await lstat(receipt)).isFile());
 const data = JSON.parse(await readFile(receipt, "utf8"));
 assert.equal(data.commit, CANDIDATE);
+const projectSearch = projectSearchTiming(data.projectSearch?.samplesUs);
+assert.deepEqual(data.projectSearch, projectSearch);
 assert(Array.isArray(data.checks));
 assert.deepEqual(data.checks.map((entry) => entry.name).sort(), checks);
 assert(data.checks.every((entry) => entry.status === "passed"));
@@ -63,6 +66,7 @@ await writeFile(
     commit: CANDIDATE,
     exeSha256,
     bundleSha256,
+    projectSearch,
     checks: data.checks.map(({ name, logSha256 }) => ({
       name,
       status: "passed",

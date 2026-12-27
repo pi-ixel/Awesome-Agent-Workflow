@@ -491,8 +491,44 @@ export async function run(mode, root, stage, sleep) {
         await click(() => lines()[11], "focus editor body for search", 35);
         await wait(() => document.activeElement?.matches(".cm-content"), "focused editor body");
       };
+      let sample = 0;
       const openProject = async (key) => {
-        await press(key, "KeyF", 70, 10);
+        if (project() || !document.activeElement?.matches(".cm-content"))
+          throw Error("project search must start in editor");
+        const ready = () => {
+          const el = project();
+          if (!el || el !== document.activeElement || el.disabled || local()) return false;
+          const box = el.getBoundingClientRect();
+          return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+            box.width > 0 && box.height > 0 &&
+            document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === el;
+        };
+        let elapsed;
+        const start = (e) => {
+          if (!e.isTrusted || !e.ctrlKey || !e.shiftKey || e.code !== "KeyF" ||
+              e.isComposing || e.repeat || !e.target?.matches(".cm-content")) return;
+          const at = e.timeStamp;
+          // Allow a paint between two consecutive valid, focused frames.
+          let previous = false;
+          const frame = () => {
+            const visible = ready();
+            const ms = window.performance.now() - at;
+            if (visible && previous) elapsed = ms;
+            else if (ms < 5000) {
+              previous = visible;
+              window.requestAnimationFrame(frame);
+            }
+          };
+          window.requestAnimationFrame(frame);
+        };
+        window.addEventListener("keydown", start, { capture: true, once: true });
+        try {
+          await press(key, "KeyF", 70, 10);
+          await wait(() => elapsed !== undefined && ready(), "painted focused project search");
+        } finally {
+          window.removeEventListener("keydown", start, true);
+        }
+        await stage("ux-project-search " + sample++ + " " + Math.ceil(elapsed * 1000));
         await wait(() => project() && document.activeElement === project(), "project search from editor " + key);
         if (local()) throw Error("project shortcut opened local find");
         await press("Escape", "Escape", 27);
@@ -515,6 +551,10 @@ export async function run(mode, root, stage, sleep) {
       await press("Escape", "Escape", 27);
       await wait(() => !local(), "local find closed");
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
+      while (sample < 21) {
+        await focusEditor();
+        await openProject("F");
+      }
     }
     // Preserve the original first click and dirty-navigation journey above.
     const docText = () => lines().map(el => el.textContent);

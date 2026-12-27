@@ -1,3 +1,4 @@
+import { projectSearchTiming } from "./workbench-search-timing.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -88,6 +89,7 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
+let projectSearch;
 let seed;
 for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
   const reopen = name.startsWith("reopen-");
@@ -152,6 +154,15 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
+  if (name === "editor-on") {
+    const rows = [...log.matchAll(/I1 stage=ux-project-search (\d+) (\d+) status=None/g)];
+    const values = rows.map(([, index, us], i) => {
+      assert.equal(Number(index), i);
+      return Number(us);
+    });
+    console.log("Trusted Ctrl+Shift+F microseconds", JSON.stringify(values));
+    projectSearch = projectSearchTiming(values);
+  }
   const marker =
     name === "preflight"
       ? "preflight-pass"
@@ -215,7 +226,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
 fs.writeFileSync(
   path.join(root, "receipt.json"),
   JSON.stringify(
-    { status: "passed", commit, exeSha256, bundleSha256, checks },
+    { status: "passed", commit, exeSha256, bundleSha256, checks, projectSearch },
     null,
     2,
   ),
