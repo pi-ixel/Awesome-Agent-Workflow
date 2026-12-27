@@ -1,4 +1,4 @@
-/* global window, location, localStorage, sessionStorage, document, performance */
+/* global window, location, document */
 import { invoke } from "@tauri-apps/api/core";
 const stage = (stage, ok) => invoke("i1_event", { stage, ok });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

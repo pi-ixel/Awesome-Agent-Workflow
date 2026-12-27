@@ -48,6 +48,7 @@ assert.equal(data.commit, CANDIDATE);
 assert(Array.isArray(data.checks));
 assert.deepEqual(data.checks.map((entry) => entry.name).sort(), checks);
 assert(data.checks.every((entry) => entry.status === "passed"));
+for (const entry of data.checks) assert.match(entry.logSha256, /^[0-9a-f]{64}$/);
 const exeSha256 = await hashFile(join(target, "ci-tests/desktop-ci-tests.exe"));
 assert.equal(exeSha256, WORKBENCH_EXE_SHA);
 assert.equal(data.exeSha256, exeSha256);
@@ -61,7 +62,11 @@ await writeFile(
     commit: CANDIDATE,
     exeSha256,
     bundleSha256,
-    checks: checks.map((name) => ({ name, status: "passed" })),
+    checks: data.checks.map(({ name, logSha256 }) => ({
+      name,
+      status: "passed",
+      logSha256,
+    })),
   }),
   { flag: "wx" },
 );

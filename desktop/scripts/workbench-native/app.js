@@ -1,4 +1,4 @@
-/* global document, window, devicePixelRatio */
+/* global document, devicePixelRatio */
 import { Context } from "cordis";
 import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
 import { desktopManagedStorage } from "../../src/plugins/host/storage/storage.ts";
@@ -263,6 +263,7 @@ export async function run(mode, root, stage, sleep) {
         throw Error("wrong counts " + counts);
       await shot(11);
       await stage("composer passed counts=1,0,1", true);
+      return;
     }
     await button("设置");
     await file("编辑器");

@@ -35,7 +35,7 @@ export function createComposerAgent(record?: (count: number) => void) {
           const parsed: unknown = JSON.parse(part.split("\n")[1] ?? "");
           if (!Array.isArray(parsed) || parsed.length === 0)
             throw Error("Malformed editor reference");
-          refs.push(...parsed);
+          refs.push(...(parsed as unknown[]));
         }
       }
       record?.(refs.length);
