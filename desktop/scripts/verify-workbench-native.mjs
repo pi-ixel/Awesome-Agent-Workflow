@@ -45,6 +45,20 @@ await build({
       enforce: "pre",
       load(id) {
         const name = id.replaceAll("\\", "/");
+        if (name.endsWith("/codeNavigation/useCodeNavigation.ts")) {
+          let src = fs.readFileSync(id, "utf8");
+          for (const [marker, tag] of [
+            ["if (first) choose(first, false, request, !page.complete);", "choose"],
+            ["if (!(await confirmed()))", "confirm"],
+            ["const snapshot = await readSmallSnapshot", "read"],
+            ["await visit(target, stillValid", "visit"],
+            ["present(target, valid, () =>", "present"],
+            ["revealLocation(grant, target);", "accepted"],
+          ]) {
+            src = src.replace(marker, 'document.dispatchEvent(new CustomEvent("nav-measure",{detail:"' + tag + '"}));' + marker);
+          }
+          return src;
+        }
         if (name.endsWith("/plugins/account/sso/authConfig.ts")) {
           excluded = true;
           return 'export const SSO_ENDPOINT=""; export const SSO_LOGIN_URL="";';

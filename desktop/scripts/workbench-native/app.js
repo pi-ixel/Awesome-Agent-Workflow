@@ -14,18 +14,10 @@ export async function run(mode, root, stage, sleep) {
   dialogHost.pickDirectory = () => Promise.resolve(root);
   await stage("shell starting");
   const counts = [];
-  const originalInvoke = window.__TAURI_INTERNALS__.invoke;
-  window.__TAURI_INTERNALS__.invoke = async function (cmd, ...args) {
-    try {
-      const result = await originalInvoke.call(this, cmd, ...args);
-      if (["panel_stat", "panel_window", "panel_preview", "code_navigation"].includes(cmd))
-        void stage("host " + cmd + " ok");
-      return result;
-    } catch (e) {
-      if (!cmd.startsWith("i1_")) void stage("host failed " + cmd);
-      throw e;
-    }
-  };
+  document.addEventListener("nav-measure", (e) => void stage("nav " + e.detail));
+  document.addEventListener("click", (e) => {
+    if (e.target.closest?.(".code-relation")) void stage("arrow click trusted=" + e.isTrusted);
+  }, true);
   let rejectOnce = false;
   Context.prototype.provide = function (name, service) {
     if (mode === "composer" && name === "host") {
