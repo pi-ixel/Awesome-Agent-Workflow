@@ -163,6 +163,19 @@ it("未知权限、运行方式不匹配及超时杀共享连接均拒绝预热"
   expect(prepare).not.toHaveBeenCalled();
 });
 
+it("完整传递超过旧参考值的选区、上下文和替换内容", async () => {
+  const { port, request, control } = fixture();
+  const job = await port.prepare(target, documentRef, control.signal);
+  const text = "界".repeat(32_769);
+  const before = "a".repeat(131_073);
+  const selection = { ...source, start: before.length, before, text };
+  const replacement = text + "  \n";
+  request.mockResolvedValueOnce(replacement);
+  await expect(job.generate(selection, "改写")).resolves.toBe(replacement);
+  expect(request.mock.calls[0]?.[0]).toMatchObject(selection);
+  await job.dispose();
+});
+
 it("预热不传源码，调整固定原选区，保留缩进和空替换，释放幂等", async () => {
   const { port, prepare, request, control, dispose, qualify } = fixture();
   const extended = { ...target, text: "不可预热" };
@@ -178,7 +191,7 @@ it("预热不传源码，调整固定原选区，保留缩进和空替换，释�
   for (const [input] of [...prepare.mock.calls, ...qualify.mock.calls])
     expect(input).toStrictEqual(identity);
   expect(request).not.toHaveBeenCalled();
-  for (const text of ["", " \n", "x".repeat(32769)]) {
+  for (const text of ["", " \n"]) {
     await expect(
       job.generate({ ...source, text }, "改写"),
     ).rejects.toMatchObject({ reason: "invalid" });

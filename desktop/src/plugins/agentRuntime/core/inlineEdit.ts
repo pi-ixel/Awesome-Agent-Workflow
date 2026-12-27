@@ -58,7 +58,6 @@ export class InlineEditError extends Error {
 }
 
 const timeout = 30_000;
-const limit = 32_768;
 
 export function createInlineEdit(
   resolve: (agentId: string) => RuntimeProvider | undefined,
@@ -200,9 +199,7 @@ export function createInlineEdit(
         if (
           !Number.isSafeInteger(start) ||
           start < before.length ||
-          !text.trim() ||
-          text.length > limit ||
-          before.length + after.length > 131_072
+          !text.trim()
         )
           throw new InlineEditError("invalid");
         snapshot = Object.freeze({ start, text, before, after });
@@ -225,7 +222,7 @@ export function createInlineEdit(
             return channel.request(payload, lifetime);
           }),
         );
-        if (typeof text !== "string" || text.length > limit) {
+        if (typeof text !== "string") {
           const reason = text === undefined ? "empty-response" : "invalid";
           void close(reason).catch(() => {});
           throw new InlineEditError(reason);
