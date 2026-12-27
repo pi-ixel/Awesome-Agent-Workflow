@@ -385,8 +385,11 @@ export async function run(mode, root, stage, sleep) {
     await shot(15);
     const master = () =>
       document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
-    if (mode === "editor-on" && !master()?.checked)
+    if (mode === "editor-on") {
+      await wait(() => master() && !master().disabled, "fresh switch");
+      if (master().checked) throw Error("expected code intelligence off in fresh profile");
       await clickTrack(master, "code on");
+    }
     await sleep(1400);
     await shot(16);
     await stage(
