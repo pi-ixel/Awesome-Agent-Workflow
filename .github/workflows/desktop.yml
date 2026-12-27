@@ -24,6 +24,11 @@ jobs:
             $file = (Resolve-Path $name).Path
             $src = [IO.File]::ReadAllText($file)
             if (!$src.Contains("d24137970f368668a5df0a05689101b7de13581a")) { throw "Unexpected Web pin" }
-            [IO.File]::WriteAllText($file,$src.Replace("d24137970f368668a5df0a05689101b7de13581a","f36de926dc8e47f2a2d65fbde111379ac1dd8f9e"))
+            [IO.File]::WriteAllText($file,$src.Replace("d24137970f368668a5df0a05689101b7de13581a","5627ab08cdbdf2863b1bf9e8a5c59433d9ad59c6"))
           }
-          cargo test --lib --locked --target x86_64-pc-windows-msvc -- --exact live_navigation::web_model_test::probe_both_roots --nocapture
+          $failed=0
+          foreach ($case in "probe_nested","probe_root") {
+            cargo test --lib --locked --target x86_64-pc-windows-msvc -- --exact "live_navigation::web_model_test::$case" --nocapture
+            if($LASTEXITCODE){$failed++}
+          }
+          exit $failed

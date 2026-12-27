@@ -230,8 +230,10 @@ fn probe_vite_scope(prefix: &str) {
     drop(scope);
     shutdown();
     assert!(released());
-    if prefix.is_empty() {assert_eq!(initial,1);}
+    assert_eq!(initial,1);
 }
 
 #[test]
-fn probe_both_roots(){probe_vite_scope("frontend");probe_vite_scope("");}
+fn probe_nested(){probe_vite_scope("frontend");}
+#[test]
+fn probe_root(){probe_vite_scope("");}
