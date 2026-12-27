@@ -136,6 +136,24 @@ fn offline_webview() {
     let evidence = portable_root();
     let session = evidence.join(format!("run-{id}"));
     let mode = std::env::var("EDITOR_UI_MODE").unwrap();
+    // Isolated diagnostic only. Preflight and the normal gate keep their original deadline.
+    let deadline = if std::env::var("AAW_IDLE_CHILD").as_deref() == Ok("true") {
+        assert!(matches!(mode.as_str(), "editor-off" | "editor-on"));
+        for (key, value) in [
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+            ("GITHUB_REF", "refs/heads/codex/desktop-unused-ab-987"),
+            ("RUNNER_ENVIRONMENT", "github-hosted"),
+            ("GITHUB_ACTIONS", "true"),
+            ("CHECKS_ONLY", "true"),
+            ("AAW_IDLE_AB", "true"),
+        ] {
+            assert_eq!(std::env::var(key).unwrap(), value);
+        }
+        assert_eq!(evidence.file_name().unwrap(), "public-workbench");
+        2040
+    } else {
+        150
+    };
     let reopen = matches!(mode.as_str(), "reopen-on" | "reopen-off");
     let owner = if reopen {
         let seed = std::env::var("EDITOR_UI_SEED").unwrap();
@@ -236,7 +254,7 @@ fn offline_webview() {
             w.show()?;
             let a=app.handle().clone();
             std::thread::spawn(move||{
-                std::thread::sleep(std::time::Duration::from_secs(150));
+                std::thread::sleep(std::time::Duration::from_secs(deadline));
                 eprintln!("I1 deadline");
                 a.exit(3);
             });
