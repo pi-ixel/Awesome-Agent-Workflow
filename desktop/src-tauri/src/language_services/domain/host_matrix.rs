@@ -324,27 +324,6 @@ fn nonresident_manifest_reuses_all_three_analysis_caches() {
 
 #[cfg(windows)]
 fn verify_cache_reopens(nonresident: bool) {
-    struct Manifest(Files);
-    impl hyper_lsp_core::shared::WorkspaceFiles for Manifest {
-        fn visit(
-            &self,
-            cancel: &Cancellation,
-            visit: &mut dyn FnMut(&str) -> Result<()>,
-        ) -> Result<()> {
-            for key in self.0.keys() {
-                if cancel.cancelled() {
-                    return Err(Error::Cancelled);
-                }
-                visit(key)?;
-            }
-            Ok(())
-        }
-
-        fn read(&self, uri: &str) -> Result<Arc<str>> {
-            self.0.get(uri).cloned().ok_or(Error::Denied)
-        }
-    }
-
     let root = tempfile::tempdir().unwrap();
     let private = tempfile::tempdir().unwrap();
     let budget = Arc::new(Budget::new(100_000_000));
@@ -403,7 +382,7 @@ fn verify_cache_reopens(nonresident: bool) {
                     .into_iter()
                     .map(|(path, text)| (uri(lang, &domain.root, &path).unwrap(), text))
                     .collect();
-                let manifest = Arc::new(Manifest(sources));
+                let manifest = Arc::new(page_reads::tests::Sources::new(sources));
                 domain
                     .bind_snapshot(lang, SESSION, session.clone(), Some(CARGO), Some(manifest))
                     .unwrap()
