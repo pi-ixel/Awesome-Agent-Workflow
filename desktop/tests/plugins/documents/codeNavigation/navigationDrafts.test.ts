@@ -58,6 +58,28 @@ function fixture() {
   };
 }
 describe("项目草稿同步", () => {
+  it("仅主根内的映射文件跟随 Java 开关，其他 XML 保留原开关行为", async () => {
+    const previous = codeOptions.read().mask;
+    const detach = codeOptions.attach({
+      run: (_, mask) => Promise.resolve({
+        allowed: false, supported: true, mask: mask ?? previous, loaded: 0, files: 0, stats: null, used: 0,
+      }),
+      queries: () => [],
+      rebuild: () => Promise.resolve({ complete: true, indexed: 0 }),
+    });
+    const file = project + "/src/main/resources/mapper/Person.xml";
+    try {
+      for (const mask of [1, 2]) {
+        await codeOptions.run("flags", mask);
+        expect(codeOptions.allows(file, project)).toBe(mask === 1);
+        for (const path of [project + "/pom.xml", project + "/theme.xml", project + "/src/main/resources/mapper/pom.xml"])
+          expect(codeOptions.allows(path, project)).toBe(mask === 2);
+      }
+    } finally {
+      await codeOptions.run("flags", previous);
+      detach();
+    }
+  });
   it("Mapper XML 仅允许主根的 Java 映射草稿、定义和文件结构，撤权后不交付", async () => {
     const state = codeOptions.read();
     const read = vi.spyOn(codeOptions, "read");

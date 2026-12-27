@@ -528,7 +528,7 @@ export function FilePreview({
   const [sourceView,setSourceView] = useState<EditorView|null>(null);
   const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, turn: turnCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
     documents, project, path,
-    codeOptions.allows(path) && !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
+    codeOptions.allows(path, grant?.root) && !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
     onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode, sourceView,
   );
   const initialAnnotation =
@@ -855,7 +855,7 @@ export function FilePreview({
 
   const options=useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
   const mapper = !!grant && isMapperXml(grant.root, path);
-  const structureText = codeOptions.allows(path) && pureCode && (!dirty || documents.navigationScope?.provideDrafts) && !currentResult.windowInfo && effectiveData?.kind === "text" &&
+  const structureText = codeOptions.allows(path, grant?.root) && pureCode && (!dirty || documents.navigationScope?.provideDrafts) && !currentResult.windowInfo && effectiveData?.kind === "text" &&
     (mapper || /\.(java|rs|[jt]sx?|vue)$/i.test(path)) && grant && insidePath(grant.root,path) ? navigationText : undefined;
   // Mapper 仅开放 H1 定义与文档符号，不向 Java 编辑、HTTP 或富结构接口投送 XML。
   const richText = mapper ? undefined : structureText;

@@ -1,4 +1,5 @@
-import { codeOptions } from "../../../shared/codeOptions.ts";
+import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
+import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
 import { EditorView } from "@codemirror/view";
 import type { Shortcuts } from "../../workbench/service.ts";
 import type { CandidatePage } from "../../host/types.ts";
@@ -124,9 +125,9 @@ const types = new WeakMap<EditorView, {
 }>();
 
 // Re-enabling a language or returning to a project must not revive old actions.
-function typeScope(path: string) {
+function typeScope(path: string, root?: string) {
   const { binding, revision } = codeOptions.read();
-  return () => codeOptions.allows(path) && codeOptions.read().binding === binding &&
+  return () => codeOptions.allows(path, root) && codeOptions.read().binding === binding &&
     codeOptions.read().revision === revision;
 }
 
@@ -320,7 +321,7 @@ export function bindJavaDefinition(
   }
   function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number) {
     const type = operation === "typeDefinition";
-    const scope = type || mapper ? typeScope(path) : undefined;
+    const scope = type || mapper ? typeScope(path, root) : undefined;
     if ((scope && !scope()) || (type && !typeAction?.active())) return;
     inspecting = peek;
     host.begin?.({
@@ -362,6 +363,16 @@ export function bindJavaDefinition(
         }
         if ("items" in target) {
           host.show?.("definition", target, current, line + 1, peek);
+          return;
+        }
+        // Mapper 不能越过主根，也不能把当前 XML 的声明本身当作一次跳转。
+        const { start, end } = target.range;
+        if ((/\.xml$/i.test(target.path) && !isMapperXml(root, target.path)) ||
+            (mapper && (!insidePath(root, target.path) ||
+              (pathKey(target.path) === pathKey(path) && start.line === line && end.line === line &&
+               start.character <= character && character < end.character)))) {
+          inspecting = false;
+          host.unavailable();
           return;
         }
         if (peek) host.inspect?.(target, current, line + 1);
