@@ -88,7 +88,10 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
-for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
+let seed;
+for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
+  const reopen = name.startsWith("reopen-");
+  if (reopen) assert.match(seed, /^[0-9a-f]{32}$/);
   const previous = new Set(fs.readdirSync(root));
   execFileSync(
     "pwsh",
@@ -101,6 +104,7 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
       name,
       "-Workspace",
       root,
+      ...(reopen ? ["-Seed", seed] : []),
     ],
     { cwd: root, stdio: "inherit", timeout: 210000 },
   );
@@ -112,6 +116,12 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
     fs.readFileSync(path.join(root, dir, "run.json"), "utf8"),
   );
   assert.equal(run.mode, name);
+  assert.equal("run-" + run.id, dir);
+  assert.equal(run.after.split(",")[1].trim(), "0");
+  if (reopen) {
+    assert.equal(run.seed, seed);
+    assert.notEqual(run.id, seed);
+  }
   assert.equal(run.rc, 0);
   assert.equal(run.runner, "github-hosted");
   assert.equal(typeof run.foreground, "boolean");
@@ -131,6 +141,10 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
   );
   if (name !== "preflight")
     assert.ok(fs.statSync(path.join(root, dir, "frame-09.png")).size > 0);
+  if (reopen) {
+    assert.ok(log.includes("I1 stage=" + name + " restored setting"));
+    assert.ok(fs.statSync(path.join(root, dir, "frame-10.png")).size > 0);
+  }
   if (name === "editor-off" || name === "editor-on") {
     assert.ok(log.includes("I1 stage=multi input undo passed " + name));
     for (const n of [27, 28]) {
@@ -170,6 +184,7 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
   }
   assert.equal(hash(exe), exeSha256);
   assert.equal(bundleHash(), bundleSha256);
+  if (name === "editor-off") seed = run.id;
   checks.push({ name, status: "passed", logSha256: sha(log) });
 }
 fs.writeFileSync(
