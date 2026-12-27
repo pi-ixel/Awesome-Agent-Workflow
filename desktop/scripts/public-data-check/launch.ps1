@@ -129,7 +129,7 @@ try {
   "code=$rc sink=$denied foreground=$focused members=$($known.Count)"
   if($focused){Write-Host "Foreground on dedicated GitHub-hosted VM"}
 } finally {$listener.Stop();$log.Dispose()}
-Get-Content "$dir/native.log" -Tail 60
+Get-Content "$dir/native.log" | Select-String "CLOCK |I1 stage=" | ForEach-Object {$_.Line}
 if($missing -ne 0 -or $rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
 if ($Mode -ne "preflight") {
   $finalHashes=Get-ChildItem $fixture -Recurse -File -Force|Get-FileHash -Algorithm SHA256
