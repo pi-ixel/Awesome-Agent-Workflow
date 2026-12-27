@@ -968,3 +968,64 @@ it("第三页往回走仅重放所需游标，中途取消后不显示晚到结�
   expect(screen.queryByText("二")).toBeNull();
   expect(screen.getByText("检查已取消")).toBeTruthy();
 });
+it("F4 复核失败后翻页显示新页部分检查原因，不再显示旧定位错误", async () => {
+  const registry = createShortcuts(
+    createConfigurationScope(
+      { getItem: () => null, setItem: () => {} },
+      "test",
+    ),
+    () => {},
+  );
+  disposers.push(registry.service.enable("problems.source"), () =>
+    registry.dispose(),
+  );
+  const open = vi.fn();
+  const { provider, editor } = setup("bad", ["diagnostics"], (q) =>
+    Promise.resolve(
+      page(
+        q,
+        [
+          {
+            op: "diagnostics",
+            id: "x",
+            location: { path, range: range(0, 1) },
+            severity: "error",
+            message: q.cursor ? "第二条" : "第一条",
+            rule: "type",
+            related: [],
+            fixIds: [],
+          },
+        ],
+        {
+          current: () => true,
+          complete: false,
+          nextCursor: q.cursor ? null : "next",
+          reason: q.cursor ? "仅部分依赖" : undefined,
+          confirmTarget: () => Promise.resolve(false),
+        },
+      ),
+    ),
+  );
+  function Project() {
+    return useProjectCheck(
+      provider,
+      editor,
+      path,
+      open,
+      () => {},
+      registry.service,
+    );
+  }
+  render(<Project />);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  fireEvent.keyDown(await screen.findByText("第一条"), {
+    key: "F4",
+    code: "F4",
+  });
+  await screen.findByText("目标已变化，请重新检查");
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("下一页检查结果"));
+  await screen.findByText("第二条");
+  expect(screen.queryByText("目标已变化，请重新检查")).toBeNull();
+  expect(screen.getByText("仅部分依赖")).toBeTruthy();
+});

@@ -1,4 +1,4 @@
-import { dialogInputClass } from "../../../shared/ui/inputStyles.ts";
+import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { useLayoutEffect, useRef, useState } from "react";
 import { problemSourceKey } from "../editor/workbenchBindings.ts";
 import type { Shortcuts } from "../../workbench/service.ts";
@@ -121,6 +121,7 @@ export function useProjectCheck(
     const advance = async (cursor?: string, index = 0): Promise<void> => {
       visit.current++;
       if (!valid()) return;
+      setError(undefined);
       setBusy(job);
       try {
         while (valid()) {
@@ -264,15 +265,15 @@ export function useProjectCheck(
       )}
       {!checking && active && (
         <>
-          <input
-            type="search"
-            className={dialogInputClass}
-            aria-label="筛选本页项目问题"
+          <PageFilterSearch
+            compact
+            className="w-full"
+            label="筛选本页项目问题"
             placeholder="筛选本页文件路径或问题"
             value={filter}
-            onChange={(event) => {
+            onChange={(value) => {
               visit.current++;
-              setFilter(event.target.value);
+              setFilter(value);
             }}
           />
           {needle && !groups.size && <div role="status">本页无匹配问题</div>}
