@@ -351,6 +351,7 @@ impl Workspace {
                 | Operation::TypeDefinition
                 | Operation::Implementation
                 | Operation::References
+                | Operation::Hover
                 | Operation::DocumentSymbol
         ) {
             return Err(Error::Invalid);
@@ -556,6 +557,7 @@ impl Pending {
                 | Operation::Definition
                 | Operation::Implementation
                 | Operation::References
+                | Operation::Hover
                 | Operation::TypeDefinition
         ) {
             return Err(Error::Invalid);
