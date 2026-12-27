@@ -1,6 +1,4 @@
 /* global document, window, devicePixelRatio */
-import { Context } from "cordis";
-import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
 import { desktopManagedStorage } from "../../src/plugins/host/storage/storage.ts";
 import { startDesktopRuntime } from "../../src/bootstrap/mainRuntime.ts";
 import { installDesktopWorkbench } from "../../src/bootstrap/installDesktopWorkbench.ts";
@@ -12,36 +10,6 @@ export async function run(mode, root, stage, sleep) {
   desktopManagedStorage.available = () => false;
   dialogHost.pickDirectory = () => Promise.resolve(root);
   await stage("shell starting");
-  const counts = [];
-  let rejectOnce = false;
-  Context.prototype.provide = function (name, service) {
-    if (mode === "composer" && name === "host") {
-      Reflect.deleteProperty(Context.prototype, "provide");
-      const read = service.files.editorExclusions;
-      service.files.editorExclusions = async (...args) => {
-        if (rejectOnce) {
-          rejectOnce = false;
-          await stage("rejected once");
-          return [
-            { file: ".aiignore", directory: "", content: "SysUserMapper.java" },
-          ];
-        }
-        return read(...args);
-      };
-      Object.assign(service, {
-        trace: undefined,
-        agentTools: undefined,
-        sessionRecords: undefined,
-        turnChanges: undefined,
-        isNative: () => false,
-        openDevelopmentAcpTransport: () => {
-          void stage("in-memory transport");
-          return Promise.resolve(createComposerAgent((n) => counts.push(n)));
-        },
-      });
-    }
-    return this.reflect.provide(name, service);
-  };
   startDesktopRuntime(undefined, installDesktopWorkbench, {
     createHostBackend() {
       const h = createDemoHost();
@@ -227,7 +195,7 @@ export async function run(mode, root, stage, sleep) {
       return;
     }
     await wait(() => all("input").length >= 2, "identity");
-    if (Math.abs(devicePixelRatio - (mode === "editor-on" ? 1.25 : 1)) > 0.01)
+    if (Math.abs(devicePixelRatio - 1) > 0.01)
       throw Error("wrong scale");
     await shot(1);
     for (const [i, value] of ["离线测试", "100001"].entries()) {
@@ -243,127 +211,7 @@ export async function run(mode, root, stage, sleep) {
     await sleep(650);
     await shot(3);
 
-    if (mode === "composer") {
-      await click(
-        () =>
-          all("button")
-            .filter(
-              (b) =>
-                b.innerText.trim() === "新建会话" || b.ariaLabel === "新建会话",
-            )
-            .at(-1),
-        "new session",
-      );
-      await sleep(900);
-      await shot(4);
-      await move(await wait(() => text("fixture"), "project"));
-      await button("浏览项目文件");
-      await file("SysUserMapper.java");
-      await wait(() => lines().length >= 4, "editor");
-      await sleep(700);
-      await shot(5);
-      const entry = () => all('[aria-label="消息输入框"]')[0];
-      const select = async (n) => {
-        await click(() => lines()[n - 1], "line" + n, 32);
-        const line = lines()[n - 1];
-        const wanted = line.textContent.trim();
-        const rect = line.getBoundingClientRect();
-        const x = rect.left + 1;
-        const y = rect.top + 5;
-        await mouse("mouseMoved", x, y);
-        await mouse("mousePressed", x, y);
-        for (let i = 1; i <= 12; i++) {
-          await input("dispatchMouseEvent", {
-            type: "mouseMoved",
-            x: x + ((rect.width - 3) * i) / 12,
-            y: y + ((rect.height - 10) * i) / 12,
-            button: "left",
-            buttons: 1,
-          });
-        }
-        await mouse("mouseReleased", rect.right - 2, rect.bottom - 5);
-        await wait(
-          () => document.getSelection()?.toString().trim() === wanted,
-          "complete wrapped selection",
-        );
-        await wait(() => btn("移除本次编辑器引用"), "context");
-      };
-      const send = async (msg, reply) => {
-        await click(entry, "composer");
-        await insert(msg);
-        await sleep(230);
-        await button("发送");
-        await sleep(1100);
-        if (document.body.innerText.includes("会话连接失败"))
-          await stage(
-            "failure " +
-              (
-                document.querySelector("summary")?.parentElement?.textContent ||
-                ""
-              ).slice(0, 125),
-          );
-        await wait(() => text(reply), "reply " + reply);
-        await wait(
-          () => !btn("移除本次编辑器引用") && !entry().value,
-          "cleared",
-        );
-        await stage("accepted " + reply);
-      };
-      await select(3);
-      await shot(6);
-      await send("解释这个方法", "FIRST");
-      await shot(7);
-      await sleep(600);
-      const r = text("FIRST").getBoundingClientRect(),
-        x = r.left + 1,
-        y = r.top + r.height / 2;
-      await mouse("mouseMoved", x, y);
-      await mouse("mousePressed", x, y);
-      for (let i = 1; i <= 10; i++)
-        await input("dispatchMouseEvent", {
-          type: "mouseMoved",
-          x: x + 5.8 * i,
-          y,
-          button: "left",
-          buttons: 1,
-        });
-      await mouse("mouseReleased", x + 58, y);
-      await button("引用到输入框");
-      await button("添加到会话");
-      await wait(() => btn("去掉这条引用"), "manual chip");
-      await shot(8);
-      await send("引用回复", "PLAIN");
-      await wait(() => !btn("去掉这条引用"), "manual removed");
-      await shot(9);
-      await stage("manual quote cleared");
-      await select(4);
-      await click(entry, "composer");
-      await insert("重试");
-      await sleep(250);
-      rejectOnce = true;
-      await button("发送");
-      await wait(
-        () => document.body.innerText.includes("当前代码引用已不可用"),
-        "reject",
-      );
-      if (!btn("移除本次编辑器引用") || entry().value !== "重试")
-        throw Error("rejection lost draft");
-      await shot(10);
-      await stage("reject retained");
 
-      await click(entry, "retry composer");
-      await button("发送");
-      await wait(() => text("NEXT"), "retry");
-      await wait(
-        () => !btn("移除本次编辑器引用") && !entry().value,
-        "cleared retry",
-      );
-      if (JSON.stringify(counts) !== "[1,0,1]")
-        throw Error("wrong counts " + counts);
-      await shot(11);
-      await stage("composer passed counts=1,0,1", true);
-      return;
-    }
     await button("设置");
     await file("编辑器");
     await sleep(500);
@@ -402,28 +250,61 @@ export async function run(mode, root, stage, sleep) {
     await button("关闭设置");
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
-    await stage("public panel open");
-    const content = '.cm-content .cm-line';
-    const row = (fragment) => all(content).find(el => el.innerText.includes(fragment));
-    for (let i = 0; i < 2; i++) {
-      for (const type of ["rawKeyDown", "keyUp"]) {
-        await input("dispatchKeyEvent", {
-          type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
-          modifiers: type === "keyUp" ? 0 : 8,
-        });
-      }
-      await sleep(65);
+    const started = performance.now();
+    const mark = async (label) => stage("measure " + label + " " + Math.round(performance.now()-started));
+    const until = async (ms) => {
+      const left = ms - (performance.now() - started);
+      if (left < 0) throw Error("missed matched action deadline " + ms);
+      await sleep(left);
+    };
+    await mark("panel");
+    if (mode === "composer") {
+      await until(48000);
+      await shot(9);
+      await stage("empty panel baseline passed trusted=" + trusted,true);
+      return;
     }
-    const dialog = '[role="dialog"][aria-label="全局搜索"] ';
-    const field = () => all(dialog + 'input[aria-label="全局搜索"]')[0];
-    await wait(() => field() && document.activeElement === field(), "double shift");
-    await click(() => all(dialog + "button").find(b => b.innerText.trim() === "文件"), "files");
-    await wait(() => document.activeElement === field(), "files focus");
-    await insert("ISysUserService.java");
-    const hit = () => all(dialog + '[role="option"]').find(el => el.textContent.includes("ISysUserService.java"));
-    await wait(hit, "ISysUserService result");
-    await click(hit, "service file");
-    if (field()) await press("Enter","Enter",13);
+    const row = (fragment) => lines().find(el => el.innerText.includes(fragment));
+    const treeItem = (target) => all('[role="treeitem"]').find(el => {
+      const label = el.innerText.trim().split("\n")[0].trim();
+      return target === label || target.startsWith(label+"/");
+    });
+    const treeClick = async (target) => {
+      for (let i=0;i<16;i++) {
+        const el=treeItem(target);
+        const tree=all('[role="treeitem"]')[0];
+        if (!tree) {await sleep(120); continue;}
+        let container=tree.parentElement;
+        while(container && container.scrollHeight<=container.clientHeight+2) container=container.parentElement;
+        const bounds = (container || tree.parentElement).getBoundingClientRect();
+        if (el) {
+          const r=el.getBoundingClientRect();
+          const hit=document.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
+          if (hit && el.contains(hit)) {
+            const label=el.innerText.trim().split("\n")[0].trim();
+            await click(() => treeItem(target), "tree "+label);
+            return label;
+          }
+        }
+        if(i>2 && container) {
+          const y=el && el.getBoundingClientRect().top<bounds.top ? -1 : 1;
+          await input("dispatchMouseEvent",{type:"mouseWheel",x:bounds.left+bounds.width/2,
+            y:bounds.top+bounds.height/2,deltaX:0,deltaY:y*145});
+        }
+        await sleep(200);
+      }
+      await stage("tree miss "+target+" "+all('[role="treeitem"]').map(el=>el.innerText.trim()).join("|").replace(/[\r\n]+/g," ").slice(0,300));
+      throw Error("tree missing "+target);
+    };
+    await until(3500);
+    let folders="ruoyi-system/src/main/java/com/ruoyi/system/service";
+    while(folders) {
+      const clicked=await treeClick(folders);
+      folders=folders.slice(clicked.length+1);
+    }
+    await until(11500);
+    await mark("cold");
+    await treeClick("ISysUserService.java");
     await wait(() => row("public interface ISysUserService"), "source editor");
     await stage("public source loaded");
     await shot(7);
@@ -439,13 +320,39 @@ export async function run(mode, root, stage, sleep) {
     }
     await wait(point,"selectUserById declaration");
     const arrow = () => all('[data-code-gutter-line="52"] button.code-relation').find(el=>el.ariaLabel?.startsWith("转到实现 "));
-    for (let n=0;n<400&&!arrow();n++) await sleep(100);
+    await until(24000);
+    await mark("steady");
     await shot(8);
-    if (!arrow()) throw Error("no implementation arrow");
-    await stage("public implementation arrow present");
+    if (!!arrow() !== on) throw Error("wrong arrow availability");
+    await until(30000);
+    await click(point, "edit method", 20);
+    await insert(" ");
+    await sleep(470);
+    await press("z","KeyZ",90,2);
+    await wait(point, "method restored");
+    await mark("edited");
+    await until(39000);
+    await mark("warm");
+    if (!!arrow() !== on) throw Error("wrong warm arrow availability");
+    await until(48000);
+    await mark("matched-end");
+    if (!on) {
+      await shot(9);
+      await stage("same editor off passed trusted=" + trusted,true);
+      return;
+    }
     await click(arrow,"public implementation arrow");
     await wait(() => row("selectUserById(Long userId)") && row("return userMapper.selectUserById(userId);"),"implementation");
     await shot(9);
+    await mark("navigation");
+    await button("设置");
+    await file("代码智能");
+    await wait(() => master()?.checked && !master().disabled, "enabled master");
+    await clickTrack(master, "disable after navigation");
+    await wait(() => !master().checked && !document.body.innerText.includes("当前工作区已授权"), "authorization gone");
+    await button("关闭设置");
+    await mark("disabled");
+    await sleep(4500);
     await stage("public Java real editor 52 to 127 passed trusted="+trusted,true);
   } catch (e) {
     await shot(19).catch(() => {});

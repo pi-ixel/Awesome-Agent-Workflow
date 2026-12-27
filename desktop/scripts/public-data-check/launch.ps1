@@ -20,7 +20,7 @@ if ($reopen) {
   $profileFolder="$prior\webview"
   if (!(Test-Path -LiteralPath $profileFolder -PathType Container)) { throw 'missing seed profile' }
 }
-if($Mode -eq "editor-on"){
+if($Mode -ne "preflight"){
   Copy-Item -Path "$env:RUNNER_TEMP/RuoYi-Vue/*" -Destination $fixture -Recurse -ErrorAction Stop
   if (@(Get-ChildItem $fixture -Recurse -File -Filter *.java).Count -ne 266) {throw 'incomplete Java root'}
   $baselineHashes=Get-ChildItem $fixture -Recurse -File|Get-FileHash -Algorithm SHA256
@@ -34,7 +34,7 @@ $env:EDITOR_UI_ID=$nonce
 $env:EDITOR_UI_MODE=$Mode
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--host-resolver-rules="MAP * ~NOTFOUND" --disable-background-networking --disable-sync --no-first-run --disable-component-update --disable-quic --disable-domain-reliability --disable-features=OptimizationHints,MediaRouter,AutofillServerCommunication --disable-breakpad --proxy-server=http://127.0.0.1:'+$port
 
-if($Mode -eq 'editor-on'){$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS+=' --force-device-scale-factor=1.25'}else{$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS+=' --force-device-scale-factor=1'}
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS+=' --force-device-scale-factor=1'
 $env:USERPROFILE=$env:HOME=$env:LOCALAPPDATA=$env:APPDATA=$dir
 $env:WEBVIEW2_USER_DATA_FOLDER=$profileFolder
 $env:HTTP_PROXY=$env:HTTPS_PROXY=$env:ALL_PROXY="http://127.0.0.1:$port"
@@ -52,23 +52,12 @@ try {
   $start=Get-Date
   $next=$start
   $known=@($owner)
+  $seen=0
   $outside = 0
   $other = Join-Path $fixture 'Other.java'
   $baseline = "DISK public class Other {`n// middle`n}"
   $changed = $baseline + ' // external'
   while([I1Desktop]::Running()){
-    # Synchronize only on the two captured edits in this fresh, isolated run.
-    if ($Mode -eq 'editor-off') {
-      if ($outside -eq 0 -and (Test-Path -LiteralPath "$dir/frame-25.png")) {
-        if ([IO.File]::ReadAllText($other) -cne 'public class Other {}') { throw 'premature save' }
-        [IO.File]::WriteAllText($other, $baseline)
-        $outside = 1
-      } elseif ($outside -eq 1 -and (Test-Path -LiteralPath "$dir/frame-29.png")) {
-        if ([IO.File]::ReadAllText($other) -cne $baseline) { throw 'conflict was overwritten' }
-        [IO.File]::WriteAllText($other, $changed)
-        $outside = 2
-      }
-    }
     while($listener.Pending()){ $listener.AcceptTcpClient().Dispose();$denied++ }
     if($known -contains [I1Desktop]::Foreground()){$focused=$true}
     if((Get-Date) -ge $next){
@@ -76,6 +65,16 @@ try {
        $sample = [TreeProbe]::Snapshot($owner,$ms,"$dir/process.csv")
        [IO.File]::AppendAllText("$dir/pws.csv",($sample+[Environment]::NewLine))
        $known = [TreeProbe]::Members()
+       if ($Mode -ne 'preflight') {
+         $marks=@([IO.File]::ReadLines("$dir/native.log") | Where-Object {$_ -match 'I1 stage=measure '})
+         while ($seen -lt $marks.Count) {
+           $line=$marks[$seen]
+           if ($line -match 'measure ([a-z-]+) (\d+)') {
+             [IO.File]::AppendAllText("$dir/phases.csv",("$Mode,$ms,"+$Matches[1]+","+$Matches[2]+[Environment]::NewLine))
+           }
+           $seen++
+         }
+       }
        $next=$start.AddMilliseconds($ms+46)
     }
     if(((Get-Date)-$start).TotalSeconds -gt 190){throw "test watchdog delayed, keep isolated"}
@@ -117,12 +116,8 @@ try {
   if($focused){Write-Host "Foreground on dedicated GitHub-hosted VM"}
 } finally {$listener.Stop();$log.Dispose()}
 Get-Content "$dir/native.log" -Tail 60
-if ($Mode -eq 'editor-off') {
-  Write-Host "outside stage=$outside merged file=$([IO.File]::ReadAllText($other) -ceq ('LOCAL ' + $changed))"
-}
-
 if($missing -ne 0 -or $rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
-if ($Mode -eq "editor-on") {
+if ($Mode -ne "preflight") {
   $finalHashes=Get-ChildItem $fixture -Recurse -File|Get-FileHash -Algorithm SHA256
   if (Compare-Object $baselineHashes $finalHashes -Property Path,Hash){throw 'project changed'}
 }

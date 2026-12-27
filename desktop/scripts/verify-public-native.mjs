@@ -90,7 +90,7 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
-for (const name of ["preflight", "editor-on"]) {
+for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
   const previous = new Set(fs.readdirSync(root));
   execFileSync(
     "pwsh",
@@ -146,7 +146,7 @@ for (const name of ["preflight", "editor-on"]) {
   assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
-  const marker = name === "preflight" ? "preflight-pass" : "public Java real editor 52 to 127 passed trusted=";
+  const marker = {preflight:"preflight-pass","editor-on":"public Java real editor 52 to 127 passed trusted=", "editor-off":"same editor off passed trusted=", composer:"empty panel baseline passed trusted="}[name];
   assert.ok(
     log.includes("I1 stage=" + marker) &&
       log.includes("status=Some(true)") &&
