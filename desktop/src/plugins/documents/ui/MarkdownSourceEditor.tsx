@@ -284,10 +284,10 @@ export function MarkdownSourceEditor({
     const history = owner?.history;
     // Initialise the first layout before onView can reveal a navigation target.
     const doc = Text.of((initial?.text ?? "").split(/\r\n?|\n/));
-    const settings = modes.current;
+    const { tabSize, fontSize, fontFamily } = modes.current;
     firstIndent.current = inferIndent(doc);
-    const indent = indentation({}, firstIndent.current, settings.tabSize);
-    applied.current = { ...indent, fontSize: settings.fontSize, fontFamily: settings.fontFamily };
+    const indent = indentation({}, firstIndent.current, tabSize);
+    applied.current = { ...indent, fontSize, fontFamily };
     const view = new EditorView({
       parent: root.current!,
       state: EditorState.create({
@@ -309,7 +309,7 @@ export function MarkdownSourceEditor({
               ]
             : [],
           preferences.of(sourcePreferences(
-            path, indent.tabSize, settings.fontSize, settings.fontFamily, indent.unit,
+            path, indent.tabSize, fontSize, fontFamily, indent.unit,
           )),
           source.of(modes.current.sourceMode),
           shortcuts ? managedCommands : [],
