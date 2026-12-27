@@ -166,6 +166,6 @@ export const codeOptions = {
   },
   run,
   http: () => (state.mask & 11) === 11,
-  allows: (file: string) =>
-    !!(state.mask & (/\.(java|xml)$/i.test(file) ? 1 : /\.rs$/i.test(file) ? 4 : 2)),
+  allows: (file: string, root?: string) =>
+    !!(state.mask & (/\.java$/i.test(file) || (root && isMapperXml(root, file)) ? 1 : /\.rs$/i.test(file) ? 4 : 2)),
 };

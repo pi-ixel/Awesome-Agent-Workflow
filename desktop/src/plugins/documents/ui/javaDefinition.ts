@@ -125,9 +125,9 @@ const types = new WeakMap<EditorView, {
 }>();
 
 // Re-enabling a language or returning to a project must not revive old actions.
-function typeScope(path: string) {
+function typeScope(path: string, root?: string) {
   const { binding, revision } = codeOptions.read();
-  return () => codeOptions.allows(path) && codeOptions.read().binding === binding &&
+  return () => codeOptions.allows(path, root) && codeOptions.read().binding === binding &&
     codeOptions.read().revision === revision;
 }
 
@@ -321,7 +321,7 @@ export function bindJavaDefinition(
   }
   function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number) {
     const type = operation === "typeDefinition";
-    const scope = type || mapper ? typeScope(path) : undefined;
+    const scope = type || mapper ? typeScope(path, root) : undefined;
     if ((scope && !scope()) || (type && !typeAction?.active())) return;
     inspecting = peek;
     host.begin?.({
