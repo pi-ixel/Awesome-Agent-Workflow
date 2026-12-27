@@ -937,7 +937,8 @@ async fn clone_progress_and_cancel_stalled_transport() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ssh://git@{}/fixture", listener.local_addr().unwrap());
     let path = tmp.path().to_owned();
-    let task = tokio::spawn(async move {
+    let began = std::time::Instant::now();
+    let mut task = tokio::spawn(async move {
         act(
             &path,
             CloneRepo {
@@ -949,20 +950,37 @@ async fn clone_progress_and_cancel_stalled_transport() {
         )
         .await
     });
-    let _connection = tokio::time::timeout(std::time::Duration::from_secs(8), listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
+    let log = |phase: &str| {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "fixture-clone {phase} ms={}", began.elapsed().as_millis());
+    };
+    log("bound");
+    let _connection = tokio::select! {
+        result = &mut task => {
+            log("early-end");
+            panic!("clone ended before transport: {:?}", result.map(|reply| reply.map(|_| ())));
+        }
+        result = tokio::time::timeout(std::time::Duration::from_secs(8), listener.accept()) => {
+            if result.is_err() {
+                log("accept-timeout");
+                panic!("accept timed out, clone finished={}", task.is_finished());
+            }
+            result.unwrap().unwrap()
+        }
+    };
+    log("accepted");
     let check = |cancel| CloneStatus {
         job: "testcancel".into(),
         cancel,
     };
     assert!(!act(tmp.path(), check(false)).await.unwrap().text.is_empty());
     act(tmp.path(), check(true)).await.unwrap();
+    log("cancel");
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
         .await
         .unwrap()
         .unwrap();
+    log("joined");
     assert!(result.err().unwrap().contains("取消"));
     assert!(!tmp.path().join("target").exists());
 }
