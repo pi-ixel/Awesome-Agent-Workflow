@@ -83,6 +83,17 @@ pub(super) fn run() {
     assert!(source.ptr_eq(&saved_api()));
     sync(2, "a", edited);
     assert!(scope.confirm(old, &verify).is_err());
+    // The workbench requests the active file's outline before Ctrl+B.
+    let outline = scope
+        .query(
+            scope.request.load(Ordering::Acquire),
+            json!({"op":"outline","view":"active","path":path,"source":edited}),
+            &Windows::default(),
+            Some((next_view(), Cancellation::default())),
+        )
+        .unwrap();
+    assert_eq!(outline["epoch"], scope.epoch.load(Ordering::Acquire));
+    assert!(outline["items"].is_array());
     let (warm, parses, _, _) = query(edited, 2);
     assert!(
         initial.ptr_eq(&warm),
