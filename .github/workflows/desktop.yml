@@ -538,7 +538,7 @@ jobs:
           retention-days: 14
 
       - name: Stage public source data only
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/diagnose-tree-pws-975'
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/diagnose-tree-pws-35s-975'
         shell: python
         run: |
           import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
@@ -571,15 +571,15 @@ jobs:
               assert counts==expected
               if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
 
-      - name: Measure the expanded file tree and Java editor on the validated WebView2 executable
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/diagnose-tree-pws-975'
+      - name: Measure Java after a 35-second tree baseline on the validated WebView2 executable
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/diagnose-tree-pws-35s-975'
         timeout-minutes: 20
         env:
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs
       - name: Retain numeric process samples
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/diagnose-tree-pws-975'
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/diagnose-tree-pws-35s-975'
         with:
           name: public-pws
           path: ${{ runner.temp }}/public-workbench/run-*/*.csv

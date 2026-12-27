@@ -76,7 +76,7 @@ export async function run(mode, root, stage, sleep) {
     await sleep(125);
     return [x, y];
   };
-  async function click(op, label, dx) {
+  async function click(op, label, dx, beforePress) {
     let el = await wait(op, label);
     await sleep(180);
     const pane = el.closest(".cm-scroller");
@@ -108,6 +108,11 @@ export async function run(mode, root, stage, sleep) {
           " hit=" + hit?.tagName + "." + String(hit?.className).slice(0, 55) +
           " row=" + (lines().indexOf(hit?.closest(".cm-line")) + 1),
       );
+    }
+    if (beforePress) {
+      await beforePress();
+      if (!el.contains(document.elementFromPoint(x, y)))
+        throw Error("delayed click target moved");
     }
     await mouse("mousePressed", x, y);
     await mouse("mouseReleased", x, y);
@@ -307,10 +312,17 @@ export async function run(mode, root, stage, sleep) {
       await treeClick("folders");
     }
     await until(11500);
-    await mark("cold");
     const beforeFile = trusted;
-    await treeClick("ISysUserService.java", treeOnly);
+    await treeClick("ISysUserService.java", true);
+    await mark("expanded");
+    const cold = async () => {
+      await until(35000);
+      if (beforeFile !== trusted || document.querySelector("[data-source-editor]") || lines().length)
+        throw Error("premature file opening");
+      await mark("cold");
+    };
     if (treeOnly) {
+      await cold();
       const verifyTree = () => {
         const target = treeItem("file");
         if (!target || rel(target) !== dest || beforeFile !== trusted ||
@@ -319,15 +331,18 @@ export async function run(mode, root, stage, sleep) {
       };
       verifyTree();
       await mark("tree-ready");
-      for (const [t,label] of [[24000,"steady"], [39000,"warm"], [48000,"matched-end"]]) {
+      for (const [t,label] of [[47500,"steady"], [62500,"warm"], [71500,"matched-end"]]) {
         await until(t);
         verifyTree();
         await mark(label);
       }
+      await sleep(1200); // Optional process-kind lookup runs outside the matched window.
       await shot(9);
       await stage("expanded tree only passed trusted=" + trusted,true);
       return;
     }
+    await until(34200);
+    await click(() => treeItem("file"), "tree ISysUserService.java", undefined, cold);
     await wait(() => row("public interface ISysUserService"), "source editor");
     await stage("public source loaded");
     await mark('source-loaded');
@@ -343,11 +358,11 @@ export async function run(mode, root, stage, sleep) {
     }
     await wait(point,"selectUserById declaration");
     const arrow = () => all('[data-code-gutter-line="52"] button.code-relation').find(el=>el.ariaLabel?.startsWith("转到实现 "));
-    await until(24000);
+    await until(47500);
     await mark("steady");
     await mark('steady-check');
     if (!!arrow() !== on) throw Error("wrong arrow availability");
-    await until(30000);
+    await until(53500);
     const original=point().textContent;
     await click(point, "edit method", 20);
     await insert("Z");
@@ -356,10 +371,10 @@ export async function run(mode, root, stage, sleep) {
     await press("z","KeyZ",90,2);
     await wait(()=>point()?.textContent===original,"method restored");
     await mark("edited");
-    await until(39000);
+    await until(62500);
     await mark("warm");
     if (!!arrow() !== on) throw Error("wrong warm arrow availability");
-    await until(48000);
+    await until(71500);
     await mark("navigation-start");
     const go=async(line)=>{
       await press("g","KeyG",71,2);
@@ -381,7 +396,7 @@ export async function run(mode, root, stage, sleep) {
     }
     await wait(() => row("selectUserById(Long userId)") && row("return userMapper.selectUserById(userId);"),"implementation");
     await mark("navigation");
-    await until(60000);
+    await until(83500);
     await mark("back-start");
     if(on) await click(()=>all(".code-history button").find(b=>b.ariaLabel==="后退"&&!b.disabled),"history back");
     else {
@@ -392,21 +407,22 @@ export async function run(mode, root, stage, sleep) {
     }
     await wait(point,"back at declaration");
     await mark("back");
-    await until(69000);
+    await until(92500);
     await mark("settings");
     await button("设置");
     await file("代码智能");
     await wait(()=>master() && master().checked===on && !master().disabled,"matched master");
-    await until(73000);
+    await until(96500);
     if(on) await clickTrack(master, "disable after navigation");
     await wait(() => !master().checked && !document.body.innerText.includes("当前工作区已授权"), "authorization gone");
-    await until(76500);
+    await until(100000);
     await button("关闭设置");
     await wait(()=>point()&&!arrow(),"source remains disabled");
     await mark("disabled");
     await sleep(12500);
     await wait(()=>point()&&!arrow(),"application live");
     await mark("idle-end");
+    await sleep(1200);
     await shot(9);
     await stage((on?"public Java real editor 52 to 127 passed trusted=":"same editor off passed trusted=")+trusted,true);
   } catch (e) {

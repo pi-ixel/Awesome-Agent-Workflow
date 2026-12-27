@@ -155,6 +155,9 @@ for (const name of [
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
   if (name !== "preflight") {
     assert.match(log, /I1 stage=visible service file, tree items=[1-9][0-9]*/);
+    assert.match(log, /I1 stage=measure expanded [0-9]+ /);
+    const coldMs = Number(log.match(/I1 stage=measure cold ([0-9]+) /)?.[1]);
+    assert.ok(coldMs >= 34995 && coldMs < 35300, "missing or mistimed delayed action");
     const control = name === "composer";
     assert.equal(log.includes("I1 stage=trusted click tree ISysUserService.java "), !control);
     assert.equal(log.includes("I1 stage=public source loaded "), !control);

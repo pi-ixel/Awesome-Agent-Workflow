@@ -51,6 +51,33 @@ $env:TEMP=$env:TMP=$dir
 $log=[IO.FileStream]::new("$dir\native.log",[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Inheritable))
 $denied=0
 $focused=$false
+# Optional, only after the final timed mark. Scope the CIM query to the last
+# grandchild from this owner's snapshot and never request or log raw arguments.
+function Get-GrandchildRole([int]$rootId, [string]$csv, [int]$members, [long]$stamp) {
+  $report = 'role-probe unavailable'
+  try {
+    $nodes = @{}
+    foreach ($row in Get-Content -LiteralPath $csv -Tail $members) {
+      $part = $row.Split(',')
+      if ($part.Length -ne 5 -or [long]$part[0] -ne $stamp) { return $report }
+      $nodes[[int]$part[1]] = [pscustomobject]@{child=[int]$part[1]; parent=[int]$part[2]; born=[long]$part[3]}
+    }
+    if (!$nodes.ContainsKey($rootId)) { return $report }
+    $last = $nodes.Values | Where-Object {
+      $nodes.ContainsKey($_.parent) -and $nodes[$_.parent].parent -eq $rootId
+    } | Sort-Object born -Descending | Select-Object -First 1
+    if (!$last) { return $report }
+    $report = "role-probe pid=$($last.child) kind=unknown"
+    foreach ($kind in 'renderer','gpu-process','utility') {
+      $filter = "ProcessId=$($last.child) AND ParentProcessId=$($last.parent) AND Name='msedgewebview2.exe' AND CommandLine LIKE '%--type=$kind %'"
+      $found = Get-CimInstance -ClassName Win32_Process -Filter $filter -Property ProcessId,ParentProcessId,CreationDate -OperationTimeoutSec 2 -ErrorAction Stop
+      if ($found -and $found.ProcessId -eq $last.child -and $found.ParentProcessId -eq $last.parent -and [Math]::Abs($found.CreationDate.ToFileTimeUtc() - $last.born) -lt 10000) {
+        return "role-probe pid=$($last.child) kind=$kind"
+      }
+    }
+  } catch { return $report }
+  return $report
+}
 try {
   $null=Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier spawn
   $null=Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStopTrace' -SourceIdentifier exittrace
@@ -81,6 +108,9 @@ try {
            $line=$marks[$seen]
            if ($line -match 'measure ([a-z-]+) (\d+)') {
              [IO.File]::AppendAllText("$dir/phases.csv",("$Mode,$ms,"+$Matches[1]+","+$Matches[2]+[Environment]::NewLine))
+           }
+           if ($line -match 'measure (matched-end|idle-end) ') {
+             Get-GrandchildRole $owner "$dir/process.csv" ([int]$sample.Split(',')[1]) $ms
            }
            $seen++
          }
