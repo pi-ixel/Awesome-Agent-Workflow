@@ -74,7 +74,7 @@ export function useEditorSubmission(input: Input) {
   const source = documents?.editorContext;
   const workspace = useWorkspaceService();
   const session = useConversation()?.session;
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
+  const [dismissal, dismiss] = useReducer((value: number) => value + 1, 0);
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState<Decision>();
   const pending = useRef<{ cancel?: () => void } | null>(null);
@@ -84,13 +84,13 @@ export function useEditorSubmission(input: Input) {
     return source.subscribe(refresh);
   }, [enabled, source, extension]);
 
-  const candidate = enabled && !extension && scope && !removed.has(scope)
+  const candidate = enabled && !extension && scope
     ? readCandidate(source, project, agentKey)
     : undefined;
-  const token = candidate && project && agentKey
+  const token = candidate?.selection && project && agentKey
     ? source?.selectionToken?.(project, agentKey)
     : undefined;
-  const focus = candidate && !(token && consumed.has(token)) && !duplicate(input, candidate)
+  const focus = candidate && token && !consumed.has(token) && !duplicate(input, candidate)
     ? candidate
     : undefined;
 
@@ -102,7 +102,7 @@ export function useEditorSubmission(input: Input) {
       setDecision(undefined);
       setBusy(false);
     };
-  }, [documents, project, agentKey, sessionId, scope, extension, enabled, removed,
+  }, [documents, project, agentKey, sessionId, scope, extension, enabled, dismissal,
     input.attachments, input.annotationDraft, input.draft, input.running, input.blocked,
     preferences.autoSave]);
 
@@ -160,16 +160,18 @@ export function useEditorSubmission(input: Input) {
       <ActionButton type="button" tone="ghost" size="compact"
         onClick={() => decision.choose(false)}>取消</ActionButton>
     </div>
-  ) : focus && scope ? (
+  ) : focus?.selection && token && scope ? (
     <div className="flex items-center gap-2 px-3 pt-2 text-ui-caption text-ink-mute">
       <span className="truncate" data-hint={focus.path}>
-        {focus.path} · {focus.selection
-          ? `选区 L${focus.selection.from.line + 1}–${focus.selection.to.line + 1}`
-          : `L${focus.cursor.line + 1}:${focus.cursor.column + 1}`}
+        {focus.path} · 选区 L{focus.selection.from.line + 1}–{focus.selection.to.line + 1}
       </span>
       <ActionButton type="button" tone="ghost" size="compact"
         aria-label="移除本次编辑器引用"
-        onClick={() => setRemoved(new Set(removed).add(scope))}>移除</ActionButton>
+        onClick={() => {
+          // Discard only this gesture. A fresh selection gets a different token.
+          consumed.add(token);
+          dismiss();
+        }}>移除</ActionButton>
     </div>
   ) : null;
 
@@ -181,11 +183,6 @@ export function useEditorSubmission(input: Input) {
       if (token && !consumed.has(token)) {
         consumed.add(token);
         refresh();
-      }
-      if (scope && removed.has(scope)) {
-        const next = new Set(removed);
-        next.delete(scope);
-        setRemoved(next);
       }
     },
   };

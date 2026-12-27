@@ -477,13 +477,18 @@ describe("ChatInput 编辑器自动引用", () => {
     act(() => useWorkspaceStore.setState({ activePath: "D:/example" }));
     expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
   });
-  it("提交才复核，移除只影响当前输入，历史不混入源码", async () => {
-    const { onSend, verify } = owner();
+  it("移除后普通发送不会复活旧选区，重新选择后可引用且历史不混入源码", async () => {
+    const { onSend, verify, select } = owner();
     const remove = screen.getByRole("button", { name: "移除本次编辑器引用" });
     expect(verify).not.toHaveBeenCalled();
     fireEvent.click(remove);
     await userEvent.type(getTextarea(), "一次{Enter}");
     expect(onSend).toHaveBeenCalledWith("一次");
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    await userEvent.type(getTextarea(), "你好{Enter}");
+    expect(onSend).toHaveBeenLastCalledWith("你好");
+    expect(verify).not.toHaveBeenCalled();
+    act(() => select());
     await userEvent.type(getTextarea(), "二次{Enter}");
     expect(verify).toHaveBeenCalledWith("D:/example", "agent", focus);
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("二次", undefined, {
