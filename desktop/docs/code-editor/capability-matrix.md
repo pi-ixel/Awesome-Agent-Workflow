@@ -5,7 +5,7 @@
 ## V04 后续窗口证据
 
 - [#955 原生窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52073675394/job/161014159370)使用 `4714ba8c2690a3a2fef6a0d6433373af99e03fb7`，已合入 `48be75a6da8a8db55af73da02995ecdcacae1dd0`。在关闭和开启代码智能两种状态下，点击第 3 行行号，再按 Ctrl+Alt+↓，一次输入只修改第 3、4 行，一次撤销恢复干净文档。
-- [#951 候选窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52072101032/job/161009145904)使用 `c6ce567159b9c3f81c6a235f73e8755bae202196`。双 Shift、Ctrl+Shift+F、预览、Esc 返回原编辑器及 128+128+4 条匹配的滚动恢复通过。该轮演示文稿检查失败，不能按主线能力计入。
+- [#951 候选窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52072101032/job/161009145904)使用 `c6ce567159b9c3f81c6a235f73e8755bae202196`。双 Shift、Ctrl+Shift+F、预览、Esc 返回原编辑器及 128+128+4 条匹配的滚动恢复通过。该轮演示文稿检查失败。后续 [2798b609 的完整 CI](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52074909675) 在 #955 基础上通过，合入 `c65454f57d5c1b9254de5571c53e6bbc5e9fbfad`。前两页核对边界，最后一页核对剩余 4 条，未逐项核对全量命中。
 
 ## #950 工作台与验收进度
 
