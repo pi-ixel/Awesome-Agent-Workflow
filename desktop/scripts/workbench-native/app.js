@@ -1,4 +1,5 @@
 /* global document, window, devicePixelRatio */
+import { checkArrowCenter } from "./center.js";
 import { Context } from "cordis";
 import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
 import { desktopManagedStorage } from "../../src/plugins/host/storage/storage.ts";
@@ -10,7 +11,7 @@ import { NativePanelService } from "../../src/plugins/host/filesystem/panelServi
 import { invoke } from "@tauri-apps/api/core";
 export async function run(mode, root, stage, sleep) {
   desktopManagedStorage.available = () => false;
-  const entries = ["SysUserMapper.java", "Other.java"].map((name) => ({
+  const entries = ["SysUserMapper.java", "Other.java", ...(mode === "editor-on" ? ["Port.java", "Impl.java"] : [])].map((name) => ({
     name,
     path: root + "/" + name,
     directory: false,
@@ -347,6 +348,7 @@ export async function run(mode, root, stage, sleep) {
     await button("关闭设置");
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
+    if (on) await checkArrowCenter({ all, btn, click, file, input, shot, sleep, stage, wait });
     await file("SysUserMapper.java");
     await wait(() => lines().length > 12, "editor");
     await sleep(600);

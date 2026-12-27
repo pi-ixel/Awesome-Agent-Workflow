@@ -1,0 +1,189 @@
+/* global document */
+// Use only WebView2 input for interactions. Read the rendered row, not an
+// estimated CodeMirror offset, to verify the viewport at fractional scaling.
+export async function checkArrowCenter({
+  all,
+  btn,
+  click,
+  file,
+  input,
+  shot,
+  sleep,
+  stage,
+  wait,
+}) {
+  const pane = () => all(".cm-scroller[data-code-scroll]")[0];
+  const row = (text) =>
+    all(".cm-content .cm-line").find((el) => el.textContent.trim() === text);
+  const line = (n) =>
+    pane()?.querySelector('.cm-lineNumbers [data-annotation-line="' + n + '"]');
+  const rect = (el) => el.getBoundingClientRect();
+  const middle = (el) => rect(el).top + rect(el).height / 2;
+  const delta = (el) => middle(el) - rect(pane()).top - pane().clientHeight / 2;
+  const toggle = () => all('[data-testid="full-view-toggle"]')[0];
+  const tree = () => all('[role="tab"][data-side-pane-tab-id="files"]')[0];
+  const clean = () => {
+    if (
+      !btn("保存文件")?.disabled ||
+      all('[data-hint="修改尚未写入磁盘"]').length
+    )
+      throw Error("unexpected dirty navigation file");
+  };
+  const wheel = async (distance) => {
+    const area = rect(pane());
+    const x = area.left + area.width * 0.65,
+      y = area.top + area.height / 2;
+    if (!pane().contains(document.elementFromPoint(x, y)))
+      throw Error("blocked scroll");
+    await input("dispatchMouseEvent", {
+      type: "mouseWheel",
+      x,
+      y,
+      deltaX: 0,
+      deltaY: Math.round(distance),
+    });
+    await sleep(350);
+  };
+  const arrow = (n) =>
+    all('[data-code-gutter-line="' + n + '"] button.code-relation').find((b) =>
+      b.ariaLabel?.startsWith("转到实现 "),
+    );
+  const history = async (name) =>
+    click(
+      () =>
+        all(".code-history button").find(
+          (b) => b.ariaLabel === name && !b.disabled,
+        ),
+      name,
+    );
+
+  const jump = "public void jump() {}";
+  const picked = "public void pick() { /* B */ }";
+  const measure = async (target, n, label) => {
+    await wait(() => row(target) && line(n), label);
+    // Observe the initial layout and the settled layout after marker loading.
+    for (const delay of [180, 600]) {
+      await sleep(delay);
+      const el = row(target);
+      if (!el || !line(n)) throw Error("lost " + label);
+      const error = delta(el);
+      await stage(
+        "center " +
+          label +
+          " line=" +
+          n +
+          " delta=" +
+          error.toFixed(2) +
+          " height=" +
+          pane().clientHeight +
+          " row=" +
+          rect(el).height.toFixed(2),
+      );
+      const tolerance = rect(line(n)).height / 2 + 2;
+      if (
+        Math.abs(error) > tolerance ||
+        Math.abs(middle(line(n)) - middle(el)) > 2
+      )
+        throw Error("off center " + label + " " + error.toFixed(2));
+      const selection = document.getSelection();
+      if (
+        !el.contains(selection?.focusNode) ||
+        !selection.toString().includes(n === 183 ? "jump" : "pick")
+      )
+        throw Error("wrong selection " + label);
+      clean();
+    }
+  };
+
+  const originalTree = await wait(tree, "file tree tab");
+  if (originalTree.getAttribute("aria-selected") !== "true")
+    throw Error("inactive tree");
+  const expand = toggle()?.getAttribute("aria-pressed") !== "true";
+  if (expand) await click(toggle, "进入完整视图");
+  await wait(
+    () => toggle()?.getAttribute("aria-pressed") === "true",
+    "expanded",
+  );
+  await file("Port.java");
+  await wait(() => row("public interface Port {") && line(1), "source top");
+  await sleep(450);
+  clean();
+  if (
+    pane().scrollTop > 2 ||
+    (line(147) && delta(line(147)) < pane().clientHeight / 2)
+  )
+    throw Error("origin must start off screen");
+  // Deliberately leave the source above center to distinguish history from a fresh jump.
+  const h = rect(line(1)).height;
+  for (let i = 0; i < 5; i++) {
+    const offset = line(147)
+      ? delta(line(147))
+      : 146 * h - pane().scrollTop - pane().clientHeight / 2;
+    const move = offset + pane().clientHeight * 0.18;
+    if (line(147) && Math.abs(move) < h) break;
+    await wheel(move);
+  }
+  await wait(
+    () => row("void jump();") && arrow(147) && arrow(150),
+    "two Java arrows",
+  );
+  const origin = delta(row("void jump();"));
+  if (origin > -h || pane().scrollTop < pane().clientHeight)
+    throw Error("source scroll");
+  await shot(14);
+  await click(() => arrow(147), "direct arrow");
+  await measure(jump, 183, "direct");
+  await shot(17);
+  await wheel(pane().clientHeight * 0.22);
+  const moved = pane().scrollTop;
+  const displaced = row(jump) && delta(row(jump));
+  if (!(displaced < -h)) throw Error("manual wheel did not move target");
+  await sleep(700);
+  if (Math.abs(pane().scrollTop - moved) > 2)
+    throw Error("manual scroll reset");
+
+  const restored = async (target, expected, label) => {
+    await wait(
+      () => row(target) && Math.abs(delta(row(target)) - expected) <= h,
+      label,
+    );
+    await sleep(350);
+    if (!row(target) || Math.abs(delta(row(target)) - expected) > h)
+      throw Error("lost history " + label);
+    clean();
+    await stage(
+      "center history " + label + " delta=" + delta(row(target)).toFixed(2),
+    );
+  };
+  await history("后退");
+  await restored("void jump();", origin, "back");
+  await history("前进");
+  await restored(jump, displaced, "forward");
+  await history("后退");
+  await restored("void jump();", origin, "return");
+  await click(() => arrow(150), "multi arrow");
+  const choices = () =>
+    all('[role="dialog"][aria-label="选择关联声明"] .route-file');
+  await wait(() => choices().length === 2, "two implementations");
+  const candidate = (n) =>
+    choices().find((el) => el.textContent.trim() === "Impl.java · " + n);
+  if (!candidate(236) || !candidate(300))
+    throw Error("wrong overload candidates");
+  await shot(18);
+  await click(() => candidate(300)?.closest("button"), "second implementation");
+  await measure(picked, 300, "candidate");
+  await shot(20);
+  if (tree()?.getAttribute("aria-selected") !== "true")
+    await click(tree, "return file tree");
+  await wait(
+    () => tree()?.getAttribute("aria-selected") === "true",
+    "tree restored",
+  );
+  if (expand) await click(toggle, "退出全屏视图");
+  await wait(
+    () => toggle()?.getAttribute("aria-pressed") === String(!expand),
+    "restore panel",
+  );
+  await sleep(450);
+  await stage("center passed direct candidate history wheel clean");
+}
