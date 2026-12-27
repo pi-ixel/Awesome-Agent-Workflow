@@ -1046,6 +1046,6 @@ it.each(["C:\\workspace\\app.java", "C:\\workspace\\sub\\..\\App.java", "C:\\oth
     await waitFor(() => expect(query).toHaveBeenCalled());
     await act(async () => { await query.mock.results[0]?.value; });
     expect(content.querySelector(".aaw-problem-error")).toBeNull();
-    expect(diagnostics).not.toHaveBeenCalledWith(expect.objectContaining({ items: expect.any(Array) }));
+    expect(diagnostics.mock.calls.every(call => call[0] === undefined)).toBe(true);
   },
 );
