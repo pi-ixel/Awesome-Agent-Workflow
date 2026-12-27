@@ -2,7 +2,7 @@ import { CopyButton } from "./CopyButton.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 import { ActionButton } from "./controls.tsx";
 /**
- * 两级错误边界（对齐 ZCode 的分层容错，按我们的体量裁剪）：
+ * 三级错误边界（对齐 ZCode 的分层容错，按我们的体量裁剪）：
  *
  * - **AppErrorBoundary（根级）**：整树兜底。任何未捕获的渲染异常落到
  *   这里时，保留可用的错误界面（摘要 + 堆栈折叠 + 重试 / 刷新），
@@ -10,6 +10,7 @@ import { ActionButton } from "./controls.tsx";
  * - **ScopedErrorBoundary（局部）**：包在单个面板外（时间线 / 消息流 /
  *   AAW 面板），那块崩了只重置那块，其余界面照常工作；`resetKey` 变化
  *   （切会话 / 切项目）时自动重置，避免换了个数据还停在旧错误上。
+ * - **DecorationErrorBoundary（装饰）**：只为好看的东西坏了就不显示，不提示也不占地方。
  *
  * 边界内错误都进 logger（诊断页可见），不静默。
  */
@@ -144,6 +145,13 @@ abstract class ErrorBoundaryBase extends Component<
 export class AppErrorBoundary extends ErrorBoundaryBase {
   protected override renderFallback(error: Error, retry: () => void) {
     return <AppFallback error={error} onRetry={retry} />;
+  }
+}
+
+/** 装饰级：坏了就不显示，旁边的功能照常用；错误照样进日志。 */
+export class DecorationErrorBoundary extends ErrorBoundaryBase {
+  protected override renderFallback() {
+    return null;
   }
 }
 

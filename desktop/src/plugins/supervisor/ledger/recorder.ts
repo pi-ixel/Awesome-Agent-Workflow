@@ -3,8 +3,8 @@
  * 改文件或运行命令时也记一条。只依赖各 Agent 共用的协议，不区分是哪一个。
  */
 import type { SessionEvent } from "../../agentRuntime/events.ts";
-import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { Caller } from "../agent/caller.ts";
+import type { BoardTask } from "../board/source.ts";
 import { howText, type Matter } from "../matters/model.ts";
 import {
   choiceOf,
@@ -42,9 +42,11 @@ export const toolTitles: Readonly<Record<string, string>> = {
   work_stop: "停下执行会话",
   schedule_list: "查看定时任务",
   schedule_save: "设定时任务",
+  schedule_delete: "去掉定时任务",
   ledger_list: "查账本",
   ledger_review: "统计决定",
   ledger_request_permission: "申请许可",
+  ledger_ask_first: "改先问用户的事",
   ledger_record: "登记动手做的事",
 };
 const changingTools: ReadonlySet<string> = new Set([
@@ -62,6 +64,7 @@ const changingTools: ReadonlySet<string> = new Set([
   "work_done",
   "work_stop",
   "schedule_save",
+  "schedule_delete",
 ]);
 /** 到点自动开始、没人在场时不做的：把建议写进结果就行。 */
 const attendedTools: ReadonlySet<string> = new Set([
@@ -69,6 +72,7 @@ const attendedTools: ReadonlySet<string> = new Set([
   "board_update_task",
   "board_move_task",
   "schedule_save",
+  "schedule_delete",
 ]);
 /** Agent 自带工具里值得记的几类，是 ACP 统一的分类。 */
 const seenKinds: Readonly<Record<string, string>> = {
@@ -122,9 +126,7 @@ export function createRecorder(deps: {
   readonly ledger: Ledger;
   /** 用户在这段对话里说过的话，旧的在前。 */
   readonly userMessages: (caller: Caller) => readonly string[];
-  readonly tasks: () => ReturnType<
-    TaskBoardService["store"]["getState"]
-  >["tasks"];
+  readonly tasks: () => readonly BoardTask[];
   readonly matters: () => readonly Matter[];
   readonly schedules: () => ReadonlyMap<
     string,

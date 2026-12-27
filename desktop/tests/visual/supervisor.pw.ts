@@ -10,10 +10,24 @@ const shoot = async (page: Page, name: string) => {
 const url = (query: string) => `/tests/visual/supervisorFixture.html?${query}`;
 const sidebar = (page: Page) =>
   page.getByRole("region", { name: "Supervisor", exact: true });
+/** 首页最下面那一屏。 */
+const now = (page: Page) => page.getByRole("region", { name: "现在" });
+const progress = (page: Page) =>
+  page.getByRole("complementary").getByRole("region", { name: "进展" });
+const say = async (page: Page, text: string) => {
+  await page.getByRole("textbox", { name: "消息输入框" }).fill(text);
+  await page.keyboard.press("Enter");
+};
+const settingsTabs = (page: Page) =>
+  page.getByRole("navigation", { name: "设置分类" });
+const openTab = (page: Page, name: string) =>
+  settingsTabs(page).getByRole("button", { name }).click();
 const fits = async (page: Page) =>
   page.evaluate(() => {
     const wide = [
-      ...document.querySelectorAll("aside, main, aside li, main li"),
+      ...document.querySelectorAll(
+        "aside, main, aside li, main li, main header > div, main [role=group], [aria-label=现在]",
+      ),
     ]
       .filter((element) => element.scrollWidth > element.clientWidth + 1)
       .filter((element) => getComputedStyle(element).overflowX !== "auto");
@@ -24,21 +38,29 @@ const fits = async (page: Page) =>
   });
 
 for (const theme of ["warm", "dark"])
-  test(`${theme}：每一页在窄窗口和大字号下都不横向溢出`, async ({ page }) => {
-    // 要打开 15 次页面。
-    test.slow();
-    for (const [width, size] of [
-      [1440, 14],
-      [1080, 14],
-      [1280, 20],
-    ] as const) {
+  for (const [width, size] of [
+    [1440, 14],
+    [900, 14],
+    [1280, 20],
+  ] as const)
+    test(`${theme} ${width}px ${size}px：每一页都不横向溢出`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width, height: 900 });
-      for (const [name, query] of [
-        ["brief", "pending&thinking"],
-        ["matter", "thread=m-promo"],
-        ["schedules", "page=schedules"],
+      const tab = (name: string) => () => openTab(page, name);
+      for (const [name, query, act] of [
+        ["home", ""],
+        ["pending", "pending"],
+        [
+          "matter",
+          "thread=m-long",
+          () => page.getByRole("button", { name: /^进展/ }).click(),
+        ],
+        ["asks", "page=settings"],
+        ["rules", "page=settings", tab("规则")],
+        ["schedules", "page=settings", tab("定时任务")],
+        ["general", "page=settings", tab("通用")],
         ["records", "page=records"],
-        ["settings", "page=settings"],
       ] as const) {
         await page.goto(url(`${query}&theme=${theme}`));
         await page.evaluate(
@@ -50,373 +72,502 @@ for (const theme of ["warm", "dark"])
           size,
         );
         await expect(
-          sidebar(page).getByRole("button", { name: /大促满减/ }),
+          sidebar(page).getByRole("button", { name: /首页改版/ }),
         ).toBeVisible();
-        expect(await fits(page), `${name} ${width}px ${size}px`).toEqual({
-          page: 0,
-          wide: [],
-        });
+        await act?.();
+        expect(await fits(page), name).toEqual({ page: 0, wide: [] });
         await shoot(page, `${name}-${theme}-${width}-${size}`);
       }
-    }
-  });
+    });
 
-test("侧栏：主对话在最上面，事项按要不要用户处理分组", async ({ page }) => {
-  await page.goto(url(""));
-  const groups = sidebar(page).getByRole("navigation", { name: "事项" });
-  await expect(groups.getByRole("region")).toHaveCount(4);
-  await expect(
-    groups.getByRole("region", { name: "等你" }).getByRole("listitem"),
-  ).toHaveCount(6);
-  // 只有没看过的亮着；点开就灭，事情仍在「等你」里。
-  const fresh = groups.getByText("加铂金会员折扣");
-  const weight = () =>
-    fresh.evaluate((element) => getComputedStyle(element).fontWeight);
-  expect(await weight()).toBe("600");
-  await fresh.click();
-  await expect.poll(weight).toBe("400");
-  await expect(
-    groups.getByRole("region", { name: "等你" }).getByRole("listitem"),
-  ).toHaveCount(6);
-  const ended = groups.getByRole("region", { name: "已结束" });
-  await expect(ended.getByRole("listitem")).toHaveCount(0);
-  await ended.getByRole("button", { name: /已结束/ }).click();
-  await expect(ended.getByText("清理过期缓存")).toBeVisible();
-  await groups.getByRole("button", { name: /大促满减/ }).click();
-  await expect(
-    page.getByRole("complementary").getByRole("region", { name: "事项" }),
-  ).toBeVisible();
-  await sidebar(page).getByRole("button", { name: "主对话" }).click();
-  await expect(page.getByRole("region", { name: "简报" })).toBeVisible();
-});
-
-test("简报：一屏看全等你的和在做的；等你的一件一行，点开就地处理", async ({
+test("侧栏：按项目分组，每件只有进度圈和名字；要处理的亮着，悬停看得到详情", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(url("thinking"));
-  const brief = page.getByRole("region", { name: "简报" });
-  const waiting = brief.getByRole("region", { name: "等你" });
-  const row = (title: string) =>
-    waiting.getByRole("listitem").filter({ hasText: title });
-  const toggle = (title: string) =>
-    row(title).getByRole("button", { name: title }).first();
-  await expect(toggle("加铂金会员折扣")).toContainText("回答");
-  await expect(toggle("升级依赖")).toContainText("审批");
-
-  // 在做的不用往下翻：谁在做哪一步、多久了，Supervisor 自己在看也写出来。
-  const moving = brief.getByRole("region", { name: "推进中" });
-  await expect(moving.getByText("日报汇总优惠券")).toBeInViewport();
-  await expect(moving.getByText(/对不平时会报错了/)).toBeVisible();
-  await expect(moving.getByText("3 分钟")).toBeVisible();
-  await expect(moving.getByText(/Supervisor 在看/)).toContainText(
-    "核对会话做的结果",
-  );
-  await expect(moving.getByText("7/9")).toBeVisible();
-  await shoot(page, "brief-moving");
-
-  // 写明要授权什么，不离开这里就能批；关掉只是先不处理。
-  await toggle("升级依赖").click();
-  const install = brief.getByRole("group", {
-    name: "「升级依赖」要你允许",
-  });
+  await page.goto(url(""));
+  const list = sidebar(page).getByRole("navigation", { name: "事项" });
+  const shop = list.getByRole("region", { name: "商城" });
+  const orders = list.getByRole("region", { name: "订单服务" });
+  // 有事等用户的项目展开着，没有的先收着，点一下展开。
+  await expect(shop.getByRole("listitem")).toHaveCount(3);
+  await expect(orders.getByRole("listitem")).toHaveCount(0);
+  await orders.getByRole("button", { name: "订单服务" }).click();
+  await expect(orders.getByRole("listitem")).toHaveCount(3);
+  // 圈上读得出是什么状态。
   await expect(
-    install.getByText("运行 npm install --save-dev vitest"),
+    shop.getByRole("img", { name: "待回答", exact: true }),
+  ).toBeVisible();
+  await expect(
+    orders.getByRole("img", { name: "1 个会话执行中，已完成 7/9" }),
+  ).toBeVisible();
+  await expect(orders.getByRole("img", { name: "已搁置" })).toBeVisible();
+
+  const row = shop.getByRole("button", { name: /加铂金会员折扣/ });
+  await row.hover();
+  await expect(
+    page.getByText("铂金会员下单也能打折，比黄金更低"),
+  ).toBeVisible();
+  await shoot(page, "sidebar-card");
+  await row.click();
+  await expect(row).toHaveAttribute("aria-current", "true");
+  await expect(
+    page.getByRole("region", { name: "加铂金会员折扣" }),
+  ).toBeVisible();
+
+  // 做完的收在最后。
+  const ended = list.getByRole("region", { name: "已完成" });
+  await expect(ended.getByRole("listitem")).toHaveCount(0);
+  await ended.getByRole("button", { name: "已完成" }).click();
+  await ended.getByRole("button", { name: /清理过期缓存/ }).click();
+  await expect(
+    page.getByRole("region", { name: "清理过期缓存" }),
+  ).toBeVisible();
+  // 自己收起来的，不会又展开。
+  await shop.getByRole("button", { name: "商城" }).click();
+  await expect(shop.getByRole("listitem")).toHaveCount(0);
+  await sidebar(page).getByRole("button", { name: "Supervisor" }).click();
+  await expect(now(page)).toBeVisible();
+  await expect(shop.getByRole("listitem")).toHaveCount(0);
+});
+
+test("首页：一进来只有一件要问的，历史往上翻；答完回应和下一件接着来", async ({
+  page,
+}) => {
+  await page.goto(url(""));
+  const ask = now(page);
+  await expect(ask).toContainText("可以开始吗？");
+  await expect(
+    ask.locator('[data-supervisor-portrait="consult"]'),
+  ).toBeVisible();
+  await expect(page.locator("[data-supervisor-dock-fox]")).toHaveCount(0);
+  await expect(page.locator("[data-composer-pet]")).toHaveCount(0);
+  await expect(page.locator(".composer-garland")).toHaveCount(0);
+  // 一次一件，别的事不出现；提到的事项能点开。
+  await expect(ask).not.toContainText("铂金会员");
+  await expect(ask.getByRole("button")).toHaveCount(3);
+  await expect(page.getByText("满减做到哪了？")).not.toBeInViewport();
+  await shoot(page, "home");
+  await ask.getByRole("button", { name: "历史对话" }).click();
+  await expect(page.getByText("商城要加铂金会员")).toBeInViewport();
+  // 换过一段的，以前的接在前面。
+  await expect(page.getByRole("region", { name: "以前的对话" })).toContainText(
+    "去年双十一的满减是怎么做的",
+  );
+
+  // 翻在上面时说话，也回到最下面看回应。
+  const log = page.getByRole("log", { name: "消息流" });
+  await say(page, "可以，开始");
+  await expect(log.getByText("可以，开始")).toBeInViewport();
+  // 它在回的时候不摆下一件。
+  await expect(ask).not.toContainText("？");
+  await page.evaluate(async () => {
+    const { actions, reply } = window.supervisorFixture;
+    await actions.finish("m-start", "dropped", "", "user");
+    reply("好，我去安排，重试策略改完告诉你。");
+  });
+  await expect(page.getByText("好，我去安排")).toBeInViewport();
+  await expect(ask).toContainText("我打算按 85 折做，行吗？");
+  await expect(log.getByText("可以，开始")).toBeInViewport();
+  await expect(ask.getByRole("button", { name: "历史对话" })).toHaveCount(0);
+  await shoot(page, "home-next");
+
+  // 它刚反问了一句：先等他答，不再摆别的。
+  await say(page, "85 折太低了");
+  await page.evaluate(() =>
+    window.supervisorFixture.reply("那按 88 折，行吗？"),
+  );
+  await expect(ask).not.toContainText("85 折做");
+  await expect(
+    ask.locator('[data-supervisor-portrait="reviewing"]'),
+  ).toBeVisible();
+  await shoot(page, "home-asked");
+});
+
+test("事项页输入框显示专属职业狐狸，不带项目聊天节日装饰，且姿态随状态变化", async ({
+  page,
+}) => {
+  for (const [thread, pose] of [
+    ["m-promo", "working"],
+    ["m-ask", "waiting"],
+    ["m-talk", "reviewing"],
+    ["m-done", "settled"],
+  ] as const) {
+    await page.goto(url(`thread=${thread}`));
+    const dock = page.locator(`[data-supervisor-dock-fox="${pose}"]`);
+    await expect(dock).toBeVisible();
+    await expect(page.locator("[data-composer-pet]")).toHaveCount(0);
+    await expect(page.locator(".composer-garland")).toHaveCount(0);
+    await expect(page.locator(".composer-pet-hat")).toHaveCount(0);
+  }
+});
+
+test("首页：它要亲自动手的先请用户允许；会话在等授权的就地审批", async ({
+  page,
+}) => {
+  await page.goto(url("pending"));
+  await expect(now(page)).toContainText("我想动手做一件事，要你允许");
+  const requests = now(page).getByRole("list", { name: "待授权" });
+  const count = await requests.getByRole("listitem").count();
+  expect(count).toBeGreaterThan(0);
+  await shoot(page, "home-pending");
+  for (let left = count; left > 0; left -= 1)
+    await requests.getByRole("button", { name: "允许一次" }).first().click();
+  await expect(now(page)).toContainText("可以开始吗？");
+
+  await page.goto(url("thread=m-session"));
+  await expect(
+    page.getByText("运行 npm install --save-dev vitest"),
   ).toBeVisible();
   const decided = () =>
     page.evaluate(() => window.supervisorFixture.decided.length);
-  await install.getByRole("button", { name: "审批" }).click();
+  const dialog = page.getByRole("dialog", { name: "权限审批" });
+  // 关掉只是先不处理。
+  await page.getByRole("button", { name: "审批", exact: true }).click();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "权限审批" })).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
   expect(await decided()).toBe(0);
-  await install.getByRole("button", { name: "审批" }).click();
-  await page
-    .getByRole("dialog", { name: "权限审批" })
-    .getByRole("button", { name: "允许" })
-    .click();
+  await page.getByRole("button", { name: "审批", exact: true }).click();
+  await dialog.getByRole("button", { name: "允许" }).click();
   await expect.poll(decided).toBe(1);
-
-  // 回过话的不再给同一句建议。
-  await toggle("把 SDK 推到内部仓库").click();
-  await expect(row("把 SDK 推到内部仓库").getByText(/你回过/)).toBeVisible();
-  await expect(
-    row("把 SDK 推到内部仓库").getByRole("group", { name: "建议的回答" }),
-  ).toHaveCount(0);
-
-  // 发送就在建议的那句旁边，等于自己在这件事的对话里说。
-  await toggle("加铂金会员折扣").click();
-  const ask = row("加铂金会员折扣");
-  await ask.getByRole("button", { name: "「折扣力度」以后不用问我" }).click();
-  await expect(ask.getByText("「折扣力度」以后它自己定")).toBeVisible();
-  await ask
-    .getByRole("group", { name: "建议的回答" })
-    .getByRole("button", { name: "就这样回" })
-    .click();
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        window.supervisorFixture.sent.map(({ text }) => text),
-      ),
-    )
-    .toEqual(["打 85 折"]);
-
-  // 处理完不自动展开下一件，免得连点两下点到别的。
-  await toggle("补充技能管理的回归用例").click();
-  await row("补充技能管理的回归用例")
-    .getByRole("button", { name: "通过" })
-    .click();
-  await expect(
-    brief
-      .getByRole("region", { name: "上次之后做完的" })
-      .getByText("补充技能管理的回归用例"),
-  ).toBeVisible();
-  await expect(waiting.locator("[aria-expanded=true]")).toHaveCount(0);
 });
 
-test("简报：它申请的许可在最上面，能直接决定", async ({ page }) => {
-  await page.goto(url("pending"));
-  await expect(
-    page
-      .getByRole("region", { name: "简报" })
-      .getByRole("list", { name: "等你决定的申请" })
-      .getByRole("listitem"),
-  ).toHaveCount(2);
-});
-
-test("事项：做到没有要看证据，改要求留着前后，能撤回", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1300 });
-  await page.goto(url("thread=m-promo"));
-  const matter = page
+test("首页：定时任务刚交来的当文件放着，点了在右边看", async ({ page }) => {
+  await page.goto(url(""));
+  await now(page).getByRole("button", { name: "写日报" }).click();
+  const result = page
     .getByRole("complementary")
-    .getByRole("region", { name: "事项" });
-  const goal = matter.getByRole("region", { name: "目标", exact: true });
-  const terms = matter.getByRole("region", { name: "完成标准" });
-  // 会话自己说做到了的不算。
-  await expect(terms.getByText("1/4")).toBeVisible();
-  await expect(
-    terms.getByRole("img", { name: "只有会话自己说做到了" }),
-  ).toHaveCount(1);
-  await terms.getByRole("button", { name: /^满 300 减 50/ }).click();
-  await expect(terms.getByText("24 passed")).toBeVisible();
-  await shoot(page, "matter-evidence");
-
-  await goal.getByRole("button", { name: "修改目标和标准" }).click();
-  const form = matter.getByRole("region", { name: "修改目标和标准" });
-  const lines = form.getByRole("textbox", { name: "完成标准" });
-  await lines.fill(`${await lines.inputValue()}\n预售商品不参加`);
-  await shoot(page, "matter-edit");
-  await form.getByRole("button", { name: "保存" }).click();
-  await expect(
-    terms.getByText("预售商品不参加", { exact: true }),
-  ).toBeVisible();
-  const changes = matter.getByRole("region", { name: "改过的要求" });
-  await changes.getByText("改过的要求").click();
-  await expect(changes.getByRole("listitem")).toHaveCount(2);
-  await changes.getByRole("button", { name: "撤回这次改动" }).click();
-  await expect(changes.getByRole("listitem")).toHaveCount(1);
-  await expect(terms.getByText("预售商品不参加")).toHaveCount(0);
-
-  // 正在做的在最上面：做到哪一步，放着没发的话也能在这里处理。
-  const now = matter.getByRole("region", { name: "现在" });
-  await expect(now.getByText("修改 checkout.tsx")).toBeVisible();
-  await expect(now.getByText(/接着：/)).toHaveText(
-    "接着：Supervisor 核对 → 开始「活动结束自动恢复」 → 全部做到就结束",
-  );
-  await now.getByRole("button", { name: "不发了" }).click();
-  await expect(now.getByText(/赠品不算/)).toHaveCount(0);
-  // 几个会话都负责的，有人做完了就只算在还在做的那个名下。
-  await expect(
-    terms.getByRole("group", {
-      name: "商城下单页和购物车显示满减",
-      exact: true,
-    }),
-  ).toContainText("两个项目的测试全部通过");
-  await expect(
-    terms.getByRole("group", {
-      name: "活动结束自动恢复，等「商城下单页和购物车显示满减」做完",
-    }),
-  ).toContainText("活动结束后自动恢复原价");
-  const works = matter.getByRole("region", { name: "执行会话" });
-  await works.getByText("执行会话").click();
-  await works.getByRole("button", { name: "打开会话" }).first().click();
-  expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
-    "s-order",
-  );
+    .getByRole("region", { name: "写日报" });
+  await expect(result.getByText("今日进展与已完成")).toBeVisible();
+  await shoot(page, "run");
+  await result.getByRole("button", { name: "打开对话" }).click();
+  expect(
+    await page.evaluate(() => window.supervisorFixture.opened.at(-1)),
+  ).toMatch(/^run-/);
+  await result.getByRole("button", { name: "关闭" }).click();
+  await expect(result).toHaveCount(0);
 });
 
-test("事项：没做到的按谁负责排在前面，做到的收成一行；来龙去脉收着，点开才看", async ({
+test("事项：正文只有对话；进展点开在右边，还差什么、凭什么、谁在做都有", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 1300 });
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(url("thread=m-long"));
-  const matter = page
-    .getByRole("complementary")
-    .getByRole("region", { name: "事项" });
-  const terms = matter.getByRole("region", { name: "完成标准" });
-  await expect(terms.getByText("7/9")).toBeVisible();
-  await expect(terms.getByText(/不平时报错/)).toBeVisible();
-  await expect(terms.getByText("差 1 分时没有报错")).toBeVisible();
-  await expect(terms.getByText("免运费")).not.toBeVisible();
-  await terms.getByText("做到的").click();
-  // 只留短句，点开看细节和凭什么。
-  await expect(terms.getByText("免运费", { exact: true })).toBeVisible();
-  await expect(terms.getByText(/满 99 元免/)).toHaveCount(0);
-  await terms.getByRole("button", { name: "免运费" }).click();
-  await expect(terms.getByText(/满 99 元免/)).toBeVisible();
-  await expect(terms.getByText("20 passed")).toBeVisible();
+  const chip = page.getByRole("button", { name: "进展 7/9" });
+  await expect(progress(page)).toHaveCount(0);
+  await chip.click();
+  const panel = progress(page);
+  const left = panel.getByRole("region", { name: "未完成" });
+  await expect(left.getByRole("listitem")).toHaveCount(2);
+  await expect(left.getByText("差 1 分时没有报错")).toBeVisible();
+  const done = panel.getByRole("region", { name: "已完成" });
+  await expect(done.getByText(/免运费/)).toHaveCount(0);
+  await done.getByRole("button", { name: "已完成 7" }).click();
+  await done.getByRole("button", { name: /免运费/ }).click();
+  await expect(done.getByText("20 passed")).toBeVisible();
+  await expect(done.getByText(/npm test（订单服务）/)).toBeVisible();
 
-  // 没做到的按谁负责归在一起；还没核对到的只留短句，点开看全文。
-  await expect(
-    terms
-      .getByRole("group", { name: "日报汇总优惠券" })
-      .getByText("差 1 分时没有报错"),
-  ).toBeVisible();
-  const shared = terms.getByRole("group", {
-    name: "一起做：整单取消、核对接口文档",
-  });
-  await expect(shared.getByText(/全额退/)).toHaveCount(0);
-  await shared.getByRole("button", { name: "整单取消" }).click();
-  await expect(shared.getByText(/全额退/)).toBeVisible();
-
-  const works = matter.getByRole("region", { name: "执行会话" });
-  await works.getByText("执行会话").click();
-  await expect(works.getByText(/8 项测试通过/)).toHaveCount(0);
-  await works.getByRole("button", { name: "下单用券与运费" }).click();
-  await expect(works.getByText(/8 项测试通过/)).toBeVisible();
-  await expect(works.getByText(/用券规则是它定的/)).toBeVisible();
-
-  const said = matter.getByText(/这样客服好解释/);
-  await expect(said).not.toBeVisible();
-  await matter.getByText("定过的").click();
-  await expect(said).toBeVisible();
-  await shoot(page, "matter-long");
+  const works = panel.getByRole("region", { name: "执行会话" });
+  await expect(works.getByRole("listitem")).toHaveCount(4);
+  await expect(works.getByText("核对接口文档")).toBeVisible();
+  await shoot(page, "progress");
+  await works.getByRole("button", { name: /日报汇总优惠券/ }).click();
+  expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
+    "s-daily",
+  );
+  // 换一件事，右边跟着换，不用再点开。
+  await sidebar(page)
+    .getByRole("button", { name: /大促满减/ })
+    .click();
+  await expect(panel.getByRole("region", { name: "目标" })).toContainText(
+    "满 300 减 50",
+  );
+  await panel.getByRole("button", { name: "关闭" }).click();
+  await expect(panel).toHaveCount(0);
 });
 
-test("事项：每种等你的状态都说清要做什么；结束后能重新打开", async ({
+test("事项：目标和标准就地改，清空就是不要；自己定的能纠正，等着说的能处理", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  for (const [id, label, action] of [
-    ["m-start", "等你确认开始", "开始"],
-    ["m-ask", "等你回答", "就这样回"],
-    ["m-review", "等你验收", "通过"],
-    ["m-session", "会话在等你", "审批"],
-    ["m-failed", "出错了", "再试一次"],
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(url("thread=m-promo"));
+  await page.getByRole("button", { name: "进展 1/4" }).click();
+  const panel = progress(page);
+  const goal = panel.getByRole("region", { name: "目标" });
+  await goal.getByRole("button", { name: "编辑目标" }).click();
+  await goal.getByRole("textbox").fill("全场满 300 减 60");
+  await page.keyboard.press("Enter");
+  await expect(goal.getByText("全场满 300 减 60")).toBeVisible();
+  // Esc 不改。
+  await goal.getByRole("button", { name: "编辑目标" }).click();
+  await goal.getByRole("textbox").fill("别的");
+  await page.keyboard.press("Escape");
+  await expect(goal.getByText("全场满 300 减 60")).toBeVisible();
+
+  const left = panel.getByRole("region", { name: "未完成" });
+  // 会话自己说做到了的不算。
+  await expect(
+    left.getByRole("img", { name: /只有会话自己说做到了/ }),
+  ).toHaveCount(1);
+  const last = left.getByRole("listitem").filter({ hasText: "恢复原价" });
+  await last.getByRole("button", { name: "编辑" }).click();
+  await left.getByRole("textbox").fill("");
+  await page.keyboard.press("Enter");
+  await expect(left.getByRole("listitem")).toHaveCount(2);
+
+  const works = panel.getByRole("region", { name: "执行会话" });
+  await expect(works.getByText("修改 checkout.tsx")).toBeVisible();
+  await expect(works.getByText(/赠品不算进满减/)).toBeVisible();
+  await works.getByRole("button", { name: "不发送" }).click();
+  await expect(works.getByText(/赠品不算进满减/)).toHaveCount(0);
+
+  await page.goto(url("thread=m-long"));
+  await page.getByRole("button", { name: /^进展/ }).click();
+  const own = progress(page).getByRole("region", { name: "自主决定" });
+  await own.getByRole("button", { name: "修改" }).click();
+  expect(await page.evaluate(() => window.supervisorFixture.filled)).toEqual([
+    expect.stringContaining("改成"),
+  ]);
+  await expect(own).toHaveCount(0);
+});
+
+test("事项：在等他什么，对话里用一句话问清楚，不放回答的按钮", async ({
+  page,
+}) => {
+  for (const [id, title, text] of [
+    ["m-start", "把工作流引擎", "可以开始吗？"],
+    ["m-ask", "加铂金会员折扣", "我打算按 85 折做，行吗？"],
+    ["m-failed", "首页改版", "要再试一次吗？"],
   ] as const) {
     await page.goto(url(`thread=${id}`));
-    const card = page
-      .getByRole("complementary")
-      .getByRole("region", { name: label });
-    await expect(card.getByRole("button", { name: action })).toBeVisible();
-    await shoot(page, `waiting-${id}`);
+    const talk = page.getByRole("region", { name: new RegExp(`^${title}`) });
+    await expect(talk.getByText(text)).toBeVisible();
+    for (const name of ["开始", "可以", "好", "通过", "再试一次"])
+      await expect(talk.getByRole("button", { name, exact: true })).toHaveCount(
+        0,
+      );
+    await shoot(page, `ask-${id}`);
   }
-  await page.goto(url("thread=m-done"));
-  const matter = page.getByRole("complementary");
-  await expect(matter.getByRole("region", { name: "结果" })).toContainText(
-    "删了 3.2 GB",
-  );
-  await shoot(page, "ended");
-  await matter.getByRole("button", { name: "重新打开" }).click();
-  await expect(matter.getByRole("button", { name: "不做了" })).toBeVisible();
+  // 它最后那句已经在问了，不再摆一遍。
+  await page.goto(url("thread=m-review"));
+  await expect(page.getByText(/没问题我就收尾，行吗？/)).toHaveCount(1);
 });
 
-test("对话：换过一段的能看更早的；打不开时留在记录上，写明原因", async ({
+test("事项：标为完成、取消、重命名在菜单里；结束后能看结果、重新打开", async ({
   page,
 }) => {
-  await page.goto(url(""));
-  const talk = page.getByRole("region", { name: "主对话" });
-  // 刚换过一段、还没说话：上一段接在上面，写明为什么换，不像一个空的新对话。
-  const before = talk.getByRole("region", { name: "上一段对话" });
-  await expect(before.getByText("去年双十一的满减是怎么做的")).toBeVisible();
-  await expect(before.getByText(/换了 Agent/)).toBeVisible();
-  await expect(talk.getByText(/想推进什么/)).toHaveCount(0);
-  await shoot(page, "switched");
-  await talk.getByRole("button", { name: "更早的对话" }).click();
-  await expect(talk.getByText("去年双十一的满减是怎么做的")).toBeVisible();
-  await shoot(page, "earlier");
-  await talk.getByRole("button", { name: "返回现在的对话" }).click();
-  // 事项的对话还没说过话：开头是这件事当时怎么谈的。
+  await page.goto(url("thread=m-promo"));
+  const menu = async (name: string) => {
+    await page.getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name }).click();
+  };
+  await menu("重命名");
+  await page.getByRole("textbox", { name: "名称" }).fill("双十二满减");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "双十二满减" })).toBeVisible();
+  await menu("打开看板待办");
+  expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
+    "task",
+  );
+
+  await page.goto(url("thread=m-done"));
+  await page.getByRole("button", { name: /^进展/ }).click();
+  await expect(
+    progress(page).getByRole("region", { name: "结果" }),
+  ).toContainText("删了 3.2 GB");
+  await shoot(page, "ended");
+  await menu("重新打开");
+  await page.getByRole("button", { name: "更多" }).click();
+  await expect(page.getByRole("menuitem", { name: "取消事项" })).toBeVisible();
+});
+
+test("对话：事项的开头是当时怎么谈的；连不上时留在记录上，写明原因", async ({
+  page,
+}) => {
   await page.goto(url("thread=m-talk"));
   const origin = page.getByRole("region", { name: "这件事的来由" });
   await expect(origin.getByText("可以，先记下来")).toBeVisible();
   await expect(origin.getByText(/记成了事项/)).toBeVisible();
   await expect(page.getByText(/想推进什么/)).toHaveCount(0);
-  await shoot(page, "matter-origin");
   await page.goto(url("offline"));
-  await expect(talk.getByText("满减做到哪了")).toBeVisible();
-  await expect(talk.getByText(/没有找到 chrys/)).toBeVisible();
-  await expect(talk.getByRole("button", { name: "重试" })).toBeVisible();
+  const home = page.getByRole("region", { name: "首页" });
+  await expect(home.getByText("满减做到哪了")).toBeVisible();
+  await expect(home.getByText(/没有找到 chrys/)).toBeVisible();
+  await expect(home.getByRole("button", { name: "重试" })).toBeVisible();
   await shoot(page, "offline");
+  // 附给它看的说明不摆出来。
+  await page.goto(url("thread=m-promo"));
+  await expect(page.getByText("明白，赠品不算进去。")).toBeVisible();
+  await expect(page.getByText("Supervisor 工作说明")).toHaveCount(0);
 });
 
-test("没有内容、读不出来和存不下时都说明情况", async ({ page }) => {
-  for (const theme of ["warm", "dark"]) {
-    await page.goto(url(`empty&theme=${theme}`));
-    await expect(page.getByText("手上没有事")).toBeVisible();
-    await shoot(page, `empty-${theme}`);
-  }
+test("没有内容、存不下时都说明情况", async ({ page }) => {
+  await page.goto(url("empty"));
+  await expect(now(page)).toContainText("想做什么，说一声就行");
+  const [starter] = await now(page).getByRole("button").all();
+  await starter!.click();
+  expect(
+    await page.evaluate(() => window.supervisorFixture.filled),
+  ).toHaveLength(1);
+  await shoot(page, "empty");
   await page.goto(url("empty&page=records"));
   await expect(page.getByText("这段时间没有运行")).toBeVisible();
-  await page.goto(url("empty&page=schedules"));
-  await expect(page.getByText("没有定时任务")).toBeVisible();
-  await page.goto(url("unsaved&thread=m-review"));
-  const accept = page.getByRole("button", { name: "通过", exact: true });
-  await accept.click();
+  await page.goto(url("unsaved&thread=m-promo"));
+  await page.getByRole("button", { name: "更多" }).click();
+  await page.getByRole("menuitem", { name: "标为完成" }).click();
   await expect(page.getByText(/磁盘已满/)).toBeVisible();
-  await expect(accept).toBeVisible();
 });
 
-test("定时任务：规则和结果，能展开、打开对话、新建和停用", async ({ page }) => {
-  await page.goto(url("page=schedules"));
-  const results = page.getByRole("region", { name: "结果" });
-  await expect(results.getByRole("listitem")).toHaveCount(4);
-  await results.getByRole("button", { name: /写日报/ }).click();
-  await expect(page.getByText("今日进展与已完成")).toBeVisible();
-  // 看过的不再算新结果。
-  await expect(page.getByLabel("1 个新结果")).toHaveCount(0);
-  await page
-    .locator("[data-run=run-late]")
-    .getByRole("button", { name: "打开对话" })
-    .click();
-  expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
-    "run-late",
+test("设置·权限：先问的几类是标签，点了改名，能加能去掉，固定的去不掉", async ({
+  page,
+}) => {
+  await page.goto(url("page=settings"));
+  const asks = page.getByRole("region", { name: "需要你确认的事项" });
+  const tag = (name: string) => asks.getByRole("group", { name, exact: true });
+  await expect(asks.getByRole("group")).toHaveCount(5);
+  await expect(asks.getByText("删除、推送、对外发送、花钱")).toBeVisible();
+
+  const input = asks.getByRole("combobox", { name: "添加需要确认的事项" });
+  await input.click();
+  const options = page.getByRole("listbox", { name: "常用" });
+  // 加过的不再列。
+  await expect(options.getByRole("option", { name: "修改接口" })).toHaveCount(
+    0,
   );
+  await shoot(page, "settings-add");
+  await options.getByRole("option", { name: "升级版本" }).click();
+  await expect(tag("升级版本")).toBeVisible();
+  await input.fill("发版");
+  await page.keyboard.press("Enter");
+  await expect(tag("发版")).toBeVisible();
+  // 重复的、已经固定在里面的不再加。
+  await input.fill("推送");
+  await page.keyboard.press("Enter");
+  await expect(asks.getByRole("group")).toHaveCount(7);
 
-  const rules = page.getByRole("list", { name: "已安排" });
-  const daily = rules.getByRole("listitem").filter({ hasText: "写日报" });
-  await daily.getByRole("switch").press("Space");
-  await expect(daily.getByText("下次")).toHaveCount(0);
-  await daily.getByRole("button", { name: "删除" }).click();
-  await daily.getByRole("button", { name: "确认删除" }).click();
+  await tag("发版").getByRole("button", { name: "编辑 发版" }).click();
+  await asks.getByRole("textbox", { name: "编辑 发版" }).fill("发布版本");
+  await page.keyboard.press("Enter");
+  await expect(tag("发布版本")).toBeVisible();
+  await tag("发布版本").getByRole("button", { name: "移除 发布版本" }).click();
+  // 点别处就是不去掉。
+  await page.getByRole("heading", { name: "设置" }).click();
+  await expect(tag("发布版本")).toBeVisible();
+  await tag("发布版本").getByRole("button", { name: "移除 发布版本" }).click();
+  await page.getByRole("button", { name: "确认移除 发布版本" }).click();
+  await expect(tag("发布版本")).toHaveCount(0);
+
+  const allowed = page.getByRole("region", { name: "已允许的操作" });
+  const item = allowed.getByRole("listitem").filter({ hasText: "运行测试" });
+  await item.hover();
+  await item.getByRole("button", { name: "删除" }).click();
+  await page.getByRole("button", { name: "确认删除 运行测试" }).click();
+  await expect(item).toHaveCount(0);
+});
+
+test("设置·规则：一条一行，能加、改、删", async ({ page }) => {
+  await page.goto(url("page=settings"));
+  await openTab(page, "规则");
+  const rules = page.getByRole("region", { name: "始终遵守的要求" });
   await expect(rules.getByRole("listitem")).toHaveCount(2);
+  await rules.getByRole("textbox", { name: "添加一条规则" }).fill("别用缩写");
+  await page.keyboard.press("Enter");
+  await expect(rules.getByRole("listitem").first()).toContainText("别用缩写");
+  await rules.getByText("提交信息用中文").click();
+  await rules.getByRole("textbox", { name: "编辑规则" }).fill("提交信息用英文");
+  await page.keyboard.press("Enter");
+  await expect(rules.getByText("提交信息用英文")).toBeVisible();
+  const item = rules.getByRole("listitem").filter({ hasText: "别用缩写" });
+  await item.hover();
+  await item.getByRole("button", { name: "删除" }).click();
+  await page.getByRole("button", { name: "确认删除 别用缩写" }).click();
+  await expect(rules.getByRole("listitem")).toHaveCount(2);
+});
 
-  await page.getByRole("button", { name: "新建", exact: true }).click();
+test("设置·定时任务：新建、编辑、停用、删除都在这里", async ({ page }) => {
+  await page.goto(url("page=settings"));
+  await openTab(page, "定时任务");
+  const tasks = page.getByRole("region", { name: "已安排的任务" });
+  const rows = tasks.getByRole("listitem");
+  const daily = rows.filter({ hasText: "写日报" });
+  await expect(rows).toHaveCount(3);
+  await expect(daily).toContainText("18:00");
+  const enabled = daily.getByRole("switch", { name: "启用 写日报" });
+  await enabled.press("Space");
+  await expect(enabled).not.toBeChecked();
+  await daily.getByRole("button", { name: "编辑 写日报" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await daily.hover();
+  await daily.getByRole("button", { name: "删除" }).click();
+  await page.getByRole("button", { name: "确认删除 写日报" }).click();
+  await expect(rows).toHaveCount(2);
+
+  await tasks.getByRole("button", { name: "新建" }).click();
   const dialog = page.getByRole("dialog", { name: "新建任务" });
   await dialog.getByLabel("任务名称").fill("看依赖更新");
   await dialog.getByLabel("让 Agent 做什么").fill("列出有安全问题的依赖");
   await shoot(page, "schedules-new");
   await dialog.getByRole("button", { name: "创建" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(rules.getByText("看依赖更新")).toBeVisible();
+  await expect(tasks.getByText("看依赖更新")).toBeVisible();
 });
 
-test("记录：每次为什么开始、做了什么；导出默认不带会话原文", async ({
+test("设置·通用：通知、自动推进、内置能力、不查看的项目；用哪个 Agent 在上面", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await page.goto(url("page=settings"));
+  await page.getByRole("combobox", { name: "Agent" }).click();
+  await expect(page.getByRole("option")).toHaveText([
+    "Chrys",
+    "Codex",
+    "我的 Agent",
+  ]);
+  await page.keyboard.press("Escape");
+  await openTab(page, "通用");
+  // 关掉自动推进，次数上限就没有意义了。
+  const limit = page.getByLabel("每日自动推进次数上限");
+  await expect(limit).toBeVisible();
+  await page.getByRole("switch", { name: "会话停下后继续推进" }).press("Space");
+  await expect(limit).toHaveCount(0);
+
+  await page.getByRole("button", { name: "内置能力" }).click();
+  const report = page.getByRole("switch", { name: "撰写汇报" });
+  await expect(report).not.toBeChecked();
+  await report.press("Space");
+  await expect(report).toBeChecked();
+
+  await page.getByRole("button", { name: "不查看的项目" }).click();
+  const hidden = page.getByRole("region", { name: "不查看的项目" });
+  await expect(hidden.getByRole("listitem")).toHaveCount(1);
+  await hidden.getByRole("combobox").click();
+  await page.getByRole("option", { name: "商城" }).click();
+  await expect(hidden.getByRole("listitem")).toHaveCount(2);
+  await shoot(page, "settings-general");
+
+  await page.getByRole("button", { name: "运行记录", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "运行记录" })).toBeVisible();
+  await page.getByRole("button", { name: "返回设置" }).click();
+  // 回到刚才那一块。
+  await expect(
+    settingsTabs(page).getByRole("button", { name: "通用" }),
+  ).toHaveAttribute("aria-current", "true");
+});
+
+test("运行记录：每次为什么开始、做了什么；导出默认不带会话原文", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(url("page=records"));
-  const records = page.getByRole("region", { name: "记录", exact: true });
+  const records = page.getByRole("region", { name: "运行记录", exact: true });
   await records.getByText("满减做到哪了").click();
   const steps = records.getByRole("list", { name: "看了什么、做了什么" });
   await expect(steps.getByRole("listitem")).toHaveCount(2);
   await expect(steps.getByText("没成功")).toBeVisible();
-  await shoot(page, "records-open");
   await records.getByRole("button", { name: "导出" }).click();
   const dialog = page.getByRole("dialog", { name: "导出运行记录" });
   await expect(
     dialog.getByRole("checkbox", { name: "也包含它读到的会话内容" }),
   ).not.toBeChecked();
-  await shoot(page, "records-export");
   await dialog.getByRole("button", { name: "导出" }).click();
   await expect(dialog).toHaveCount(0);
   const [saved] = await page.evaluate(() => window.supervisorFixture.saved);
@@ -432,136 +583,9 @@ test("记录：每次为什么开始、做了什么；导出默认不带会话�
     "交给你决定优惠券能不能和满减叠加？建议不叠加，去年也没有开。你说：可以叠加，但是一单最多用两张",
   );
   await expect(records.getByText("还没回")).toHaveCount(1);
-  await shoot(page, "records-ledger-closed");
-  await asked.locator("summary").click();
-  await expect(asked.getByText("它的建议")).toBeVisible();
-  await expect(asked.getByText("不叠加", { exact: true })).toBeVisible();
   await shoot(page, "records-ledger");
   await records.getByRole("button", { name: "全部", exact: true }).click();
   await expect(records.getByText("查找会话")).toBeVisible();
-});
-
-test("设置：什么时候问你是一张表，加、换、去掉都在表上", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 1600 });
-  await page.goto(url("page=settings"));
-  const settings = page.getByRole("region", { name: "Supervisor 设置" });
-  const column = (name: string) =>
-    settings.getByRole("region", { name, exact: true });
-  const item = (name: string, text: string) =>
-    column(name).getByRole("listitem").filter({ hasText: text });
-  await shoot(page, "settings-all");
-  // 以前按模型分别设的，合成最严的那一档。
-  const stance = settings.getByRole("group", { name: "没写明的怎么办" });
-  await expect(
-    stance.getByRole("button", { name: "常规的自己定" }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await stance.getByRole("button", { name: "尽量别找我" }).click();
-  await expect(
-    stance.getByRole("button", { name: "尽量别找我" }),
-  ).toHaveAttribute("aria-pressed", "true");
-
-  await column("先问你")
-    .getByRole("button", { name: /^添加到/ })
-    .click();
-  await column("先问你").getByRole("textbox", { name: "哪类事" }).fill("发版");
-  await page.keyboard.press("Enter");
-  await expect(item("先问你", "发版")).toHaveCount(1);
-  // 换到另一栏，只留一处。
-  await item("它自己定", "运行测试").hover();
-  await item("它自己定", "运行测试")
-    .getByRole("button", { name: "改成先问我" })
-    .click();
-  await expect(item("先问你", "运行测试")).toHaveCount(1);
-  await expect(item("它自己定", "运行测试")).toHaveCount(0);
-  await item("先问你", "运行测试").hover();
-  await item("先问你", "运行测试")
-    .getByRole("button", { name: "改成它自己定" })
-    .click();
-  await expect(item("它自己定", "运行测试")).toHaveCount(1);
-  await expect(item("先问你", "运行测试")).toHaveCount(0);
-  await item("先问你", "发版").hover();
-  await item("先问你", "发版").getByRole("button", { name: "去掉" }).click();
-  await page.getByRole("button", { name: "确认去掉" }).click();
-  await expect(item("先问你", "发版")).toHaveCount(0);
-  // 底线一直在，去不掉。
-  await expect(
-    item("先问你", "删除、推送、对外发送、花钱").getByRole("button"),
-  ).toHaveCount(0);
-
-  await column("不碰")
-    .getByRole("button", { name: /^添加到/ })
-    .click();
-  await column("不碰").getByRole("combobox").click();
-  await page.getByRole("option", { name: "商城" }).click();
-  await expect(item("不碰", "商城")).toHaveCount(1);
-
-  // 看到它定了什么，觉得该问自己的，就地改。
-  const choice = settings
-    .getByRole("region", { name: "最近替你定的" })
-    .getByRole("listitem")
-    .filter({ hasText: "没有流水的日期也列出来" });
-  await choice.getByRole("button", { name: "以后问我" }).click();
-  await expect(choice.getByText("以后先问你")).toBeVisible();
-  await expect(item("先问你", "数据口径")).toHaveCount(1);
-  await shoot(page, "settings-rules");
-});
-
-test("设置：它会做的写明现在怎么运作，设置和做法收在那一项里", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 1600 });
-  await page.goto(url("page=settings"));
-  const settings = page.getByRole("region", { name: "Supervisor 设置" });
-  const abilities = settings.getByRole("region", { name: "它会做的" });
-  const ability = (name: string) =>
-    abilities.getByRole("listitem").filter({ hasText: name }).first();
-  await expect(ability("推进和核对")).toContainText("今天看了 4 次");
-  await expect(ability("写汇报")).toContainText("做法停用了");
-  await ability("推进和核对").getByText("推进和核对").first().click();
-  const auto = settings.getByRole("switch", {
-    name: "会话停下时自己接着推进",
-  });
-  await auto.press("Space");
-  await expect(ability("推进和核对")).toContainText("会话停下后先叫你");
-  // 停用一段默认做法，底线没有开关。
-  await ability("商量").getByText("商量").first().click();
-  const discuss = settings.getByRole("switch", { name: "使用「商量」的做法" });
-  await discuss.press("Space");
-  await expect(discuss).not.toBeChecked();
-  await expect(abilities.getByText("底线", { exact: true })).toHaveCount(2);
-  await shoot(page, "settings-abilities");
-
-  const mine = settings.getByRole("textbox", { name: "你的准则" });
-  await mine.fill("测试都跑全量");
-  await settings.getByRole("button", { name: "保存" }).click();
-  await expect(settings.getByRole("button", { name: "保存" })).toHaveCount(0);
-  await settings
-    .getByRole("combobox", { name: "Supervisor 用的 Agent" })
-    .click();
-  await expect(page.getByRole("option")).toHaveText([
-    "Chrys",
-    "Codex",
-    "我的 Agent",
-  ]);
-});
-
-test("卡片按格式显示 Agent 写的内容，预览里不露出标记", async ({ page }) => {
-  await page.goto(url("thread=m-review"));
-  const card = page.getByRole("region", { name: "等你验收" });
-  await expect(card.getByRole("listitem")).toHaveText([
-    "安装、升级和卸载都覆盖了",
-    "卸载后的残留目录没有覆盖，不影响这次的标准",
-  ]);
-  await expect(card).not.toContainText("**");
-  await shoot(page, "card-markdown");
-  await page.goto(url(""));
-  await page
-    .getByRole("region", { name: "简报" })
-    .getByRole("button", { name: "补充技能管理的回归用例" })
-    .click();
-  await expect(page.getByText("全部通过").first()).toBeVisible();
-  await expect(page.locator("main")).not.toContainText("**");
-  await shoot(page, "brief-markdown");
 });
 
 test("每次询问旁边的问号说明 Supervisor 哪里不一样，自动放行时不显示", async ({
@@ -571,7 +595,6 @@ test("每次询问旁边的问号说明 Supervisor 哪里不一样，自动放�
   const help = page.getByRole("button", { name: "每次询问说明" });
   await help.hover();
   await expect(page.getByRole("tooltip")).toContainText("不会逐次问你");
-  await shoot(page, "approval-note");
   await page.mouse.move(0, 0);
   await page.getByRole("button", { name: /审批默认模式/ }).click();
   await page.getByRole("menuitemradio", { name: /自动放行/ }).click();

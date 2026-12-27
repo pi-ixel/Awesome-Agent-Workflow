@@ -11,6 +11,7 @@ import { ActionButton, Badge } from "../../../shared/ui/controls.tsx";
 import { ListFilterIcon } from "../../../shared/ui/icons.tsx";
 import {
   decisionContent,
+  isPendingPermissionForThread,
   outcomeLabels,
   permissionText,
   type LedgerChange,
@@ -29,11 +30,8 @@ export function PendingPermissions({
   const permissions = useStore(ledger.store, (state) => state.permissions);
   const run = useRun();
   const [busy, setBusy] = useState("");
-  const pending = permissions.filter(
-    ({ status, sessionId }) =>
-      status === "pending" &&
-      (threadId === undefined ||
-        (sessionId !== undefined && threads.threadOf(sessionId) === threadId)),
+  const pending = permissions.filter((item) =>
+    isPendingPermissionForThread(item, threads.threadOf, threadId),
   );
   if (!pending.length) return null;
   const choose = (id: string, choice: "once" | "always" | "deny") => {
@@ -41,11 +39,11 @@ export function PendingPermissions({
     void run(decide(id, choice)).then(() => setBusy(""));
   };
   return (
-    <ul aria-label="等你决定的申请" className="mb-4 flex flex-col gap-2">
+    <ul aria-label="待授权" className="flex w-full flex-col gap-2">
       {pending.map((item) => (
         <li
           key={item.id}
-          className="flex flex-col gap-2 rounded-popover border border-warn-line bg-warn-bg/30 px-3.5 py-3"
+          className="flex flex-col gap-1.5 rounded-popover border border-line-strong bg-surface px-3.5 py-3"
         >
           <div className="text-ui-base leading-snug font-semibold text-ink [overflow-wrap:anywhere]">
             {permissionText(item)}
@@ -54,18 +52,14 @@ export function PendingPermissions({
             {item.reason}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {!item.scope && <Scope project={item.project} />}
+            <Scope project={item.project} />
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              {(item.scope
-                ? ([
-                    ["deny", "拒绝", "ghost"],
-                    ["always", "批准", "primary"],
-                  ] as const)
-                : ([
-                    ["deny", "拒绝", "ghost"],
-                    ["always", "一直允许", "secondary"],
-                    ["once", "允许一次", "primary"],
-                  ] as const)
+              {(
+                [
+                  ["deny", "拒绝", "ghost"],
+                  ["always", "一直允许", "secondary"],
+                  ["once", "允许一次", "primary"],
+                ] as const
               ).map(([choice, label, tone]) => (
                 <ActionButton
                   key={choice}
@@ -374,8 +368,7 @@ function Detail({
 }
 
 function Change({ change }: { readonly change: LedgerChange }) {
-  const { matters, taskBoard, openTask, openMatter, view, scheduledTasks } =
-    useSupervisor();
+  const { matters, board, openMatter, view, scheduledTasks } = useSupervisor();
   const items = useStore(matters.store, (state) => state.items);
   const exists =
     change.kind === "matter"
@@ -385,7 +378,7 @@ function Change({ change }: { readonly change: LedgerChange }) {
             .getState()
             .tasks.some((task) => task.id === change.id && !task.deleted)
         : change.kind === "task" &&
-          taskBoard.store.getState().tasks.some(({ id }) => id === change.id);
+          board.tasks.getState().some(({ id }) => id === change.id);
   return (
     <div className="flex flex-col gap-0.5">
       {exists ? (
@@ -395,8 +388,11 @@ function Change({ change }: { readonly change: LedgerChange }) {
               change.kind === "matter"
                 ? openMatter(change.id)
                 : change.kind === "schedule"
-                  ? view.setState({ page: "schedules" })
-                  : openTask(change.id)
+                  ? view.setState({
+                      page: "settings",
+                      settingsTab: "schedules",
+                    })
+                  : board.openTask(change.id)
             }
           >
             {change.title}

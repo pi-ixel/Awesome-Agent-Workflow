@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
+import { pathKey } from "../../../shared/panelPaths.ts";
 import { listProjects } from "../../../shared/projectList.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
@@ -26,14 +27,14 @@ import type {
   ScheduledTasksService,
   TaskRun,
 } from "../../scheduledTasks/service.ts";
-import type { TaskBoardService } from "../../taskBoard/service.ts";
+import type { BoardSource } from "../board/source.ts";
 import type { Chat } from "../chat/chat.ts";
 import type { Ledger } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
 import type { SessionRef, WorkSession } from "../matters/model.ts";
 import type { MatterStore } from "../matters/store.ts";
 import type { Runs } from "../runs/runs.ts";
-import { executorId } from "../schedules/executor.ts";
+import { ownSchedules } from "../schedules/own.ts";
 import type { SettingsStore } from "../settings/settings.ts";
 import type { Threads } from "../threads/threads.ts";
 import type { WorkRunner } from "../works/runner.ts";
@@ -59,11 +60,22 @@ export interface SupervisorUi {
     | "change"
     | "runNow"
     | "openRunDetails"
+    | "closeRunDetails"
     | "scheduleText"
     | "nextAt"
     | "TaskEditor"
   >;
-  readonly project: ProjectService;
+  readonly project: {
+    readonly projects: Pick<ProjectService["projects"], "workspace">;
+    readonly sessions: Pick<
+      ProjectService["sessions"],
+      "activity" | "watchEvents" | "backgroundPromptOptions"
+    >;
+    readonly conversation: Pick<
+      ProjectService["conversation"],
+      "foreground" | "readRequest" | "readDoing" | "RequestDialog"
+    >;
+  };
   readonly agents: Pick<
     AgentsService,
     | "configuration"
@@ -73,7 +85,8 @@ export interface SupervisorUi {
     | "resolve"
     | "selectedId"
   >;
-  readonly taskBoard: Pick<TaskBoardService, "store">;
+  /** 没装看板时一条待办都没有。 */
+  readonly board: Pick<BoardSource, "tasks" | "openTask">;
   /** 应用的主会话视图；项目界面没装配时为空。 */
   readonly conversationView: ReadonlySnapshot<{
     readonly View?: ComponentType<ProjectConversationViewProps>;
@@ -82,7 +95,6 @@ export interface SupervisorUi {
   readonly home: () => string | null;
   readonly openThread: (threadId: string) => void;
   readonly openMatter: (id: string) => void;
-  readonly openTask: (id: string) => void;
   /** 打开一次自动运行的对话。 */
   readonly openRunChat: (run: TaskRun) => Promise<void>;
   readonly openSession: (
@@ -130,14 +142,8 @@ export function useSchedules() {
   const { scheduledTasks } = useSupervisor();
   const { tasks, runs } = useStore(scheduledTasks.store);
   return useMemo(() => {
-    const own = tasks.filter((task) => task.executor === executorId);
-    const ids = new Set(own.map(({ id }) => id));
-    return {
-      tasks: own,
-      runs: runs
-        .filter((run) => ids.has(run.taskId))
-        .sort((a, b) => b.at - a.at),
-    };
+    const own = ownSchedules({ tasks, runs });
+    return { ...own, runs: own.runs.sort((a, b) => b.at - a.at) };
   }, [tasks, runs]);
 }
 
@@ -163,7 +169,17 @@ export function useProjects() {
     project.projects.workspace,
     (state) => state,
   );
-  return useMemo(() => listProjects(workspace), [workspace]);
+  return useMemo(
+    () => ({
+      ...listProjects(workspace),
+      /** 和左边项目列表一样的先后；正打开的不提到最前，切换项目时不跳。 */
+      order: [
+        ...(workspace?.pinnedPaths ?? []),
+        ...(workspace?.recentWorkspaces.map(({ path }) => path) ?? []),
+      ].map(pathKey),
+    }),
+    [workspace],
+  );
 }
 
 /** Supervisor 正在看、正在回复这件事。 */

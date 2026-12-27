@@ -18,6 +18,9 @@ import { SessionView } from "../../src/plugins/project/conversation/ui/SessionVi
 import { ConversationDocumentContext } from "../../src/plugins/project/conversation/ui/documentView.ts";
 import { FullViewHost } from "../../src/plugins/workbench/ui/right-panel/FullViewHost.tsx";
 import type { ComposerPetPose } from "../../src/plugins/project/conversation/ui/ComposerPet.tsx";
+import { createCostumeRack } from "../../src/plugins/project/conversation/costume.ts";
+import { createCalendar } from "../../src/plugins/festival/calendar/calendar.ts";
+import { costumes } from "../../src/plugins/festival/costumes/costumes.ts";
 import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
 import { ProjectPreferencesContext } from "../../src/plugins/project/ui/preferencesView.tsx";
 import {
@@ -67,6 +70,15 @@ const preferences = createTestProjectPreferences();
 preferences.setChatWidth("full");
 const items: SessionItem[] = [];
 const isPetPreview = params.has("composer-pet");
+const costumeRack = createCostumeRack();
+// 按浏览器里的日期过节，和应用里装了节庆插件一样。
+if (params.has("festival")) {
+  let takeOff: (() => void) | undefined;
+  createCalendar().watch((festival) => {
+    takeOff?.();
+    takeOff = festival ? costumeRack.wear(costumes[festival]) : undefined;
+  });
+}
 const isPetBenchmark = params.has("measure-pet");
 const queryCount = params.has("long-navigation") ? 90 : isPetPreview ? 1 : params.has("short-lines") ? 11 : 12;
 for (let i = 0; i < queryCount; i++) {
@@ -469,6 +481,7 @@ function BorrowedSessionFixture() {
       gitReview: createStore(() => ({})),
       extension: createStore(() => ({})),
       documentView: createStore(() => ({})),
+      costume: costumeRack.store,
       watchActivity: () => () => {},
       openDiagnostics: () => {},
       openArchiveSettings: () => {},
@@ -572,6 +585,7 @@ function ApprovalFixture() {
 function PetPreview() {
   const [isPetEnabled, setPetEnabled] = useState(!params.has("no-pet"));
   const [previewPose, setPreviewPose] = useState<ComposerPetPose>();
+  const { worn } = useStore(costumeRack.store);
   function selectPose(pose?: ComposerPetPose) {
     const approval = foreground.view.approval.getState();
     const question = approval.pending.find(
@@ -640,7 +654,7 @@ function PetPreview() {
         ))}
       </div>
       <div className="min-h-0 flex-1">
-        {cloneElement(conversation, { showComposerPet: isPetEnabled, composerPetPose: previewPose })}
+        {cloneElement(conversation, { showComposerPet: isPetEnabled, composerPetPose: previewPose, costume: worn })}
       </div>
     </div>
   );
@@ -689,6 +703,7 @@ export function RightPanelFixture() {
         gitReview: createStore(() => ({})),
         extension: createStore(() => ({})),
         documentView: createStore(() => ({})),
+        costume: costumeRack.store,
         watchActivity: () => () => {},
         openDiagnostics: () => {},
         openArchiveSettings: () => {},

@@ -39,9 +39,35 @@ function referencedThemeVariables() {
   return [...variables].sort();
 }
 
+const costumeCss = "src/plugins/festival/costumes/festival.css";
+
+/** 只有穿上装扮才有的变量，和各身装扮的名字。 */
+function costumeTheme() {
+  const everyday = new Set<string>();
+  postcss
+    .parse(readFileSync("src/shared/styles/index.css", "utf8"))
+    .walkDecls(/^--/, ({ prop }) => void everyday.add(prop));
+  const variables = new Set<string>();
+  const ids = new Set<string>();
+  postcss.parse(readFileSync(costumeCss, "utf8")).walkRules((rule) => {
+    const id = /\[data-composer-costume="([\w-]+)"\]$/.exec(rule.selector)?.[1];
+    if (!id) return;
+    ids.add(id);
+    rule.walkDecls(/^--/, ({ prop }) => {
+      if (!everyday.has(prop)) variables.add(prop);
+    });
+  });
+  return { variables, ids: [...ids] };
+}
+
 test("生产代码引用的外观变量在两个主题中均有实际值", async ({ page }) => {
-  const variables = referencedThemeVariables();
+  const costume = costumeTheme();
+  const referenced = referencedThemeVariables();
+  const variables = referenced.filter((name) => !costume.variables.has(name));
+  const worn = referenced.filter((name) => costume.variables.has(name));
+  expect(worn.length).toBeGreaterThan(0);
   await page.goto("/tests/visual/uiScaleFixture.html");
+  await page.addStyleTag({ content: readFileSync(costumeCss, "utf8") });
   for (const glass of [false, true]) {
     const toggle = page.getByRole("switch", { name: "玻璃效果", exact: true });
     if ((await toggle.isChecked()) !== glass) await toggle.press("Space");
@@ -52,6 +78,22 @@ test("生产代码引用的外观变量在两个主题中均有实际值", async
         return names.filter((name) => !style.getPropertyValue(name).trim());
       }, variables);
       expect(missing, theme).toEqual([]);
+      const unpainted = await page.evaluate(
+        ({ ids, names }) =>
+          ids.flatMap((id) => {
+            const element = document.createElement("div");
+            element.dataset.composerCostume = id;
+            document.body.append(element);
+            const style = getComputedStyle(element);
+            const empty = names.filter(
+              (name) => !style.getPropertyValue(name).trim(),
+            );
+            element.remove();
+            return empty.map((name) => `${id} ${name}`);
+          }),
+        { ids: costume.ids, names: worn },
+      );
+      expect(unpainted, `${theme} 装扮`).toEqual([]);
     }
   }
 });

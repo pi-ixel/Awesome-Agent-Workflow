@@ -114,13 +114,11 @@ it("用户改过的快捷指令里，旧的会话工具名换成现在的", () =
 it("工具行的摘要被截断时不露出原始 JSON", () => {
   const summaryOf = (resultSummary: string) =>
     friendlyWorkflowTool({
-      title: "aaw-supervisor_matter_list",
+      title: "aaw-task-board_board_list_tasks",
       toolName: undefined,
       rawInput: {},
       resultSummary,
     })?.summary;
-  expect(summaryOf('{"output":"- [m-1ab2cd] 升级依赖\\n状态：运')).toBe(
-    "升级依赖",
-  );
+  expect(summaryOf('{"output":"- 升级依赖\\n状态：运')).toBe("- 升级依赖");
   expect(summaryOf('{"output":"共 1 条"}')).toBe("共 1 条");
 });

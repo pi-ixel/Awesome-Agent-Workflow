@@ -1,4 +1,4 @@
-/** Supervisor 验收页：侧栏、对话、简报、事项、定时任务、记录和设置，覆盖每种状态与长文字。 */
+/** Supervisor 验收页：侧栏、首页、事项、设置和运行记录，覆盖每种状态与长文字。 */
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand";
 import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
@@ -15,6 +15,10 @@ import {
   type ProjectViewBinding,
 } from "../../src/plugins/project/ui/bindings/projectView.tsx";
 import { ProjectPreferencesContext } from "../../src/plugins/project/ui/preferencesView.tsx";
+import type {
+  SessionItem,
+  UserMessageItem,
+} from "../../src/plugins/project/conversation/types.ts";
 import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
 import { createChat } from "../../src/plugins/supervisor/chat/chat.ts";
 import { createLedger } from "../../src/plugins/supervisor/ledger/ledger.ts";
@@ -122,8 +126,8 @@ const matter = (id: string, title: string, extra: Partial<Matter>): Matter => ({
   updatedAt: at - ++sequence * 1000,
   ...extra,
 });
-const promo: Matter = matter("m-promo", "大促满减：商城和订单服务一起改", {
-  goal: "双十二期间全场满 300 减 50，下单、改单和退款都按同一个规则算，退款不多退",
+const promo: Matter = matter("m-promo", "大促满减", {
+  goal: "双十二全场满 300 减 50，退款不多退",
   approved,
   taskId: "task",
   criteria: [
@@ -211,12 +215,12 @@ const promo: Matter = matter("m-promo", "大促满减：商城和订单服务一
       by: "user",
       basis: "你在会话里说：赠品不算进满减",
       before: {
-        title: "大促满减：商城和订单服务一起改",
+        title: "大促满减",
         goal: "双十二期间全场满 300 减 50",
         criteria: [criterion("c1", "满 300 减 50")],
       },
       after: {
-        title: "大促满减：商城和订单服务一起改",
+        title: "大促满减",
         goal: "双十二期间全场满 300 减 50，下单、改单和退款都按同一个规则算，退款不多退",
         criteria: [
           criterion("c1", "满 300 减 50，和优惠券可以一起用"),
@@ -240,7 +244,8 @@ const matters: readonly Matter[] = params.has("empty")
         "m-start",
         "把工作流引擎的节点重试策略改成指数退避，已有工作流的行为不变（需要和引擎组对齐）",
         {
-          goal: "固定间隔重试换成指数退避，上限 5 分钟；已有工作流不改配置也能照旧运行。",
+          project: web,
+          goal: "失败后隔得越来越久再试，最长等 5 分钟，已有的工作流不变",
           criteria: [
             criterion("c1", "已有工作流的重试次数和总时长不变"),
             criterion("c2", "引擎测试全部通过"),
@@ -253,19 +258,19 @@ const matters: readonly Matter[] = params.has("empty")
         },
       ),
       matter("m-heard", "把 SDK 推到内部仓库", {
+        project: api,
         approved,
         criteria: [criterion("c1", "内部仓库的 master 收到这次提交")],
         waiting: {
           kind: "question",
-          text: "推送被拒绝，要你在内部仓库上开通写权限。开通后我让会话重新推送。",
-          reply: "权限我去开通，开通后重新推",
+          text: "订单服务的[[SDK 推到内部仓库]]被拒绝了，要你在内部仓库上开通写权限，开好了说一声，我接着推。",
           said: "权限我去开通，开通后重新推",
           isHeard: true,
           at,
         },
       }),
-      matter("m-long", "优惠券上线：下单、退款、订单页和对账", {
-        goal: "商城下单可用券，订单页、退款和财务日报对同一笔订单的金额一致。",
+      matter("m-long", "优惠券", {
+        goal: "下单能用券，订单页、退款和日报的金额都对得上",
         approved,
         criteria: [
           ...[
@@ -347,18 +352,20 @@ const matters: readonly Matter[] = params.has("empty")
         ],
       }),
       matter("m-ask", "加铂金会员折扣", {
+        project: web,
+        goal: "铂金会员下单也能打折，比黄金更低",
         approved,
         criteria: [criterion("c1", "铂金会员按折扣下单")],
         waiting: {
           kind: "question",
-          text: "铂金会员打几折？现在黄金 9 折、白银 95 折，没有找到定过铂金的记录。",
-          reply: "打 85 折",
+          text: "商城的[[铂金会员折扣]]，黄金现在 9 折、白银 95 折，铂金没人定过，我打算按 85 折做，行吗？",
           category: "折扣力度",
           at,
         },
         isUnseen: true,
       }),
       matter("m-review", "补充技能管理的回归用例", {
+        project: docsPath,
         approved,
         criteria: [
           {
@@ -377,12 +384,13 @@ const matters: readonly Matter[] = params.has("empty")
         ],
         waiting: {
           kind: "review",
-          text: "补了 6 个用例，`npm test` **全部通过**：\n\n- 安装、升级和卸载都覆盖了\n- 卸载后的残留目录没有覆盖，不影响这次的标准",
+          text: "docs 的[[技能管理的回归用例]]补好了，安装、升级和卸载都覆盖了。你看一眼，没问题我就收尾，行吗？",
           result: "补了 6 个用例，覆盖安装、升级和卸载",
           at,
         },
       }),
       matter("m-session", "升级依赖", {
+        goal: "三个项目的依赖都升到没有已知漏洞的版本",
         approved,
         works: [
           work("w1", "升级依赖", {
@@ -415,6 +423,7 @@ const matters: readonly Matter[] = params.has("empty")
         },
       }),
       matter("m-talk", "整理接口文档", {
+        project: docsPath,
         trace: [{ at, by: "supervisor", text: "找到两份旧文档，等你挑一份" }],
       }),
       matter("m-done", "清理过期缓存", {
@@ -623,9 +632,68 @@ const workspace = createStore(() => ({
 }));
 const foreground = createProjectForeground();
 foreground.view.session.setState({ agentKey: "chrys", isBound: true });
+/** 各段对话里说过的话；没写的只说过一轮。 */
+const say = (id: string, text: string, ago = 600_000): UserMessageItem => ({
+  kind: "user",
+  id,
+  text,
+  createdAt: new Date(Date.now() - ago).toISOString(),
+});
+const answer = (id: string, text: string): SessionItem => ({
+  kind: "assistant",
+  id,
+  text,
+  isStreaming: false,
+  createdAt: new Date(Date.now() - 590_000).toISOString(),
+});
+const talks: Readonly<Record<string, readonly SessionItem[]>> = {
+  "s-main": params.has("empty")
+    ? []
+    : [
+        say("u1", "商城要加铂金会员，和黄金、白银一样打折。"),
+        answer(
+          "a1",
+          "[[加铂金会员折扣]]这件记下了，我先看看现在的折扣是怎么算的。",
+        ),
+        say("u2", "满减做到哪了？"),
+        answer(
+          "a2",
+          "[[大促满减]]的下单接口改好了，商城的购物车还在改。报告在 `docs/promo.md`。",
+        ),
+      ],
+  "s-m-promo": [
+    {
+      ...say("u1", "赠品不算进满减的金额。\n\n怎么做事的说明"),
+      // 每段的第一句话都附着给它看的说明。
+      display: {
+        source: "supervisor",
+        visible: "赠品不算进满减的金额。",
+        foldLabel: "Supervisor 工作说明",
+      },
+    },
+    answer("a1", "明白，赠品不算进去。购物车的合计跟着改，已经告诉它了。"),
+  ],
+  "s-m-review": [
+    say("u1", "技能管理的回归用例补一下。"),
+    answer(
+      "a1",
+      "aaw-desktop 的补充技能管理的回归用例补好了，安装、升级和卸载都覆盖了。你看一眼，没问题我就收尾，行吗？",
+    ),
+  ],
+};
+let said = 100;
+const talk = (item: SessionItem, isAgentRunning: boolean) =>
+  foreground.view.session.setState((state) => ({
+    items: [...state.items, item],
+    isAgentRunning,
+  }));
+const userSays = (text: string) => talk(say(`u${++said}`, text, 0), true);
 const focusHome = (sessionId: string) => {
   workspace.setState({ activePath: home });
-  foreground.view.session.setState({ activeSessionId: sessionId });
+  foreground.view.session.setState({
+    activeSessionId: sessionId,
+    items: [...(talks[sessionId] ?? [])],
+  });
 };
 const project = {
   projects: { workspace },
@@ -674,10 +742,8 @@ const conversationBinding = {
     sessions: {},
     conversation: {
       foreground: foreground.snapshot,
-      send: (_owner: unknown, text: string) =>
-        foreground.view.session.getState().sendPrompt(text),
-      enqueue: (_owner: unknown, text: string) =>
-        foreground.view.session.getState().sendPrompt(text),
+      send: (_owner: unknown, text: string) => userSays(text),
+      enqueue: (_owner: unknown, text: string) => userSays(text),
       statusView: createStore<SessionStatusViewState>(() => ({ mode: "mini" })),
       setStatusMode: () => {},
     },
@@ -696,16 +762,21 @@ const conversationView = createStore(() => ({
   View: ({
     draftPrompts,
     lead,
+    tail,
+    isTalkOnly,
+    placeholder,
+    composerDecoration,
     approvalNote,
-  }: Pick<
-    ProjectConversationViewProps,
-    "draftPrompts" | "lead" | "approvalNote"
-  >) => (
+  }: ProjectConversationViewProps) => (
     <ProjectViewContext.Provider value={conversationBinding}>
       <ProjectPreferencesContext.Provider value={preferences}>
         <SessionView
           draftPrompts={draftPrompts}
           lead={lead}
+          tail={tail}
+          isTalkOnly={isTalkOnly}
+          placeholder={placeholder}
+          composerDecoration={composerDecoration}
           approvalNote={approvalNote}
         />
       </ProjectPreferencesContext.Provider>
@@ -803,7 +874,7 @@ const settings = createSettings({
     JSON.stringify({
       ...defaultSettings,
       agentId: "chrys",
-      rules: "改接口前先问我",
+      rules: "提交信息用中文\n测试都跑全量；改了接口要写进文档",
       disabled: ["report"],
       excluded: [docsPath],
     }),
@@ -989,54 +1060,20 @@ const ledgerLines = [
     ...trigger("d", "满减和优惠券的关系理一下"),
   },
 ].map((entry) => JSON.stringify(entry));
-const environments = [
-  { key: "opencode/gpt-5", label: "OpenCode · GPT-5" },
-  { key: "chrys/glm-4.6", label: "Chrys · GLM-4.6" },
-];
-const stancePermission = (id: string, index: number, stance: string) => ({
-  id,
-  action: stance,
-  scope: "stance",
-  environment: environments[index],
-  stance,
-  project: null,
-  reason: "",
-  status: "allowed",
-  askedAt: at,
-});
-const permissions = [
-  stancePermission("p-routine", 0, "routine"),
-  stancePermission("p-free", 1, "free"),
-  {
-    id: "p-rule-request",
-    action: "测试全过即可验收的改动",
-    scope: "decision",
-    project: null,
-    reason: "最近 12 次这类验收你都直接通过了",
-    status: "pending",
-    askedAt: at,
-  },
-  {
-    id: "p-rule-allow",
-    action: "变量命名",
-    scope: "decision",
-    project: null,
-    reason: "来自「会员折扣」",
-    status: "allowed",
-    askedAt: at,
-    decidedAt: at,
-  },
-  {
-    id: "p-rule-ask",
-    action: "改动数据库结构",
-    scope: "decision",
+const asks = ["功能取舍", "结果验收", "修改接口", "修改表结构", "安装依赖"].map(
+  (action, index) => ({
+    id: `p-ask-${index}`,
+    action,
     isAsk: true,
     project: null,
     reason: "",
     status: "allowed",
     askedAt: at,
-    decidedAt: at - 1,
-  },
+    decidedAt: at,
+  }),
+);
+const permissions = [
+  ...asks.reverse(),
   {
     id: "p1",
     action: "把 supervisor/iteration-2 分支推送到公司仓库",
@@ -1077,8 +1114,7 @@ const ledger = createLedger({
     params.has("empty")
       ? null
       : JSON.stringify({
-          version: 1,
-          environments,
+          version: 2,
           permissions: permissions.filter(
             ({ status }) => status !== "pending" || params.has("pending"),
           ),
@@ -1193,6 +1229,9 @@ declare global {
       sent: typeof fake.sent;
       decided: string[];
       filled: string[];
+      actions: typeof actions;
+      /** 在开着的对话里，它回一句。 */
+      reply: (text: string) => void;
     };
   }
 }
@@ -1202,6 +1241,8 @@ window.supervisorFixture = {
   sent: fake.sent,
   decided,
   filled,
+  actions,
+  reply: (text) => talk(answer(`a${++said}`, text), false),
 };
 
 const agents = {
@@ -1266,12 +1307,14 @@ createRoot(document.getElementById("root")!).render(
       },
       project,
       agents,
-      taskBoard: { store: board.store },
+      board: {
+        tasks: createStore(() => board.store.getState().tasks),
+        openTask: (id) => void opened.push(id),
+      },
       conversationView,
       home: () => home,
       openThread: (threadId) => view.setState({ page: "chat", threadId }),
       openMatter: (threadId) => view.setState({ page: "chat", threadId }),
-      openTask: (id) => opened.push(id),
       openRunChat: (run) => {
         opened.push(run.session!.sessionId);
         return Promise.resolve();

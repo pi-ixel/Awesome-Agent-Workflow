@@ -51,6 +51,14 @@ const workId = string("哪个执行会话，如 w1；只有一个时可以不填
 const userSaid = "从一句的开头照抄用户的原话，程序会核对他真的说过";
 const session = string("会话 ID，来自 session_find");
 
+const titleRule =
+  "给用户认出是哪件事用的，不是概括做法：他可能过几天、手上还有十几件别的事时才看到。用他自己说过的词，说他想要什么；不写函数名、字段名、文件名这些查代码才知道的词，除非是他自己说的。项目名旁边已经有了，不写。不超过 12 个字，不用顿号罗列";
+const goalRule =
+  "做成以后用户能得到什么，一句话，不超过 40 个字，他扫一眼就能想起这件事；不写函数名、字段名，不写做法和过程";
+/** 首页上只摆这一句，他看完就要能回。 */
+const askRule =
+  "直接摆在首页问他的那句话。他同时有好多项目，多半已经忘了这件事，而且只看得到这一句：用一两句话说完，不超过 100 个字，先带出是哪个项目的哪件事，再说现在怎样、你打算怎么办，最后问一句行不行（或要他给什么），他回一个「行」就能让你接着做。有打算就说打算，别摆几个选项让他挑。说人话：不列条目，不加标题，不说「会话」「标准」「核对」「字段」和代码里的名字，除非他要亲自用到。用 [[ ]] 括住说的是哪件事，只括一处，项目名不括，例如「mall-web 的[[购物车数量]]改好了，……」「docs 的[[搜索]]，我打算……」";
+
 const decision = shape(
   {
     text: string("定了什么，一句话"),
@@ -223,8 +231,11 @@ const matterTools: readonly AgentToolDefinition[] = [
     "matter_open",
     "把和用户谈清的一件事记成事项。不相干的事分开记。用户已经听你说过目标、标准和安排，并说了开始的，记下后接着用 matter_start；没说过的，记下后用几句话说给他听，问要不要开始。",
     {
-      title: string("名称，一句话"),
-      goal: string("做成什么样，一两句；加上用户提的限制。不写做法和代码现状"),
+      title: string(titleRule),
+      goal: string(goalRule),
+      project: string(
+        "主要在哪个项目做：路径或名称。写了 works 的不用写；还没安排的写上，用户按项目找事情",
+      ),
       criteria: listOf(
         { type: "string" },
         "完成标准，每条只写一件能检验的事。用户在意的都写上，不重复目标。写成「短句：细节」，短句几个字说清是哪一点，细节够检验就行，例如「免运费：券后实付满 99 元免，不满收 10 元」；没有细节的只写短句，例如「三个项目的测试都通过」",
@@ -246,11 +257,12 @@ const matterTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "matter_update",
-    "改事项的记录，没写的部分不变。开始之后改名称、目标或标准，必须是用户要求的，并在 userSaid 照抄他的原话（在哪个对话或执行会话里说的都算）；改动会显示给用户，他可以撤回。新要求推翻了别人定的规则（如财务、运营给的口径）时照用户说的改，同时告诉他和谁定的不一样。",
+    "改事项的记录，没写的部分不变。开始之后改名称、目标或标准，必须是用户要求的，并在 userSaid 照抄他的原话（在哪个对话或执行会话里说的都算）；用户在进展里看得到现在的目标和标准。新要求推翻了别人定的规则（如财务、运营给的口径）时照用户说的改，同时告诉他和谁定的不一样。",
     {
       id: matterId,
-      title: string("名称"),
-      goal: string("目标"),
+      title: string(titleRule),
+      goal: string(goalRule),
+      project: string("归在哪个项目：路径或名称。还没安排执行会话时才用写"),
       criteria: listOf(
         shape(
           {
@@ -279,7 +291,10 @@ const matterTools: readonly AgentToolDefinition[] = [
         "开始之前不要了的几项，写编号如 w2",
       ),
       isSettled: flag(
-        "你之前问用户的那件事已经不用他定了（他处理完了，或情况变了）时填 true，从「等你」撤下",
+        "你之前问用户的那件事已经不用他定了（他处理完了，或情况变了）时填 true，不再问他",
+      ),
+      isLater: flag(
+        "你问的那件事，用户说晚点再说、先放着，或他自己去办、办好再说时填 true：先不催他，首页接着问下一件，等他再提起",
       ),
     },
   ),
@@ -331,7 +346,7 @@ const matterTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "matter_ask",
-    "停下来请用户决定、验收或处理，事项进入「等你」并提醒他。能自己定的、能查到的不要问。会话停在等授权的，程序已经请他处理，不用你再问。",
+    "停下来请用户决定、验收或处理：首页会用你写的这句话问他，并提醒他。能自己定的、能查到的不要问。会话停在等授权的，程序已经请他处理，不用你再问。",
     {
       id: matterId,
       kind: oneOf(
@@ -339,28 +354,28 @@ const matterTools: readonly AgentToolDefinition[] = [
         "question 要他决定或补充；review 每条标准都核对过了，剩下没做到的只有他能判断。都有证据的不用问，直接 matter_end",
       ),
       text: string(
-        "第一句就是要他定的事，或要他去办什么；再用一两句写你的建议和依据。有几件就分条，每条一行，以「- 」开头。验收时写去哪里看、看什么；会出问题、要他拿主意的（如可能重复退款）放在最前面，不放在末尾。只写要他定的，你自己已经定了的不写",
+        `${askRule}。有几件要他定就先问最要紧的，等他答了再问下一件。验收时写去哪里看、看什么，有做出来的文件就写上完整路径；会出问题、要他拿主意的（如可能重复退款）先说`,
       ),
       result: string(
         "review 时必填，他通过后留作这件事的结果。第一句说做成了什么；要留意的每条一行，以「- 」开头。写成陈述，不罗列测试数量和核对过程",
       ),
-      reply: string(
-        "照你的建议，他可以直接点一下就发出的那句回答，例如「按 85 折」；没有倾向就不写",
-      ),
       category: string(
-        "这类事是什么，几个字，例如「变量命名」「界面文案」；他会据此决定以后这类事要不要问他",
+        "这类事是什么，几个字，例如「命名」「界面文案」；是先问用户的事里的一类就照抄那一类",
       ),
     },
     ["kind", "text"],
   ),
   tool(
     "matter_end",
-    "结束事项。completed 要每条标准都有能检验的证据，且验证之后没有再改动；用户要求做完由他通过的，会自动放到「等你」；dropped 是不做了，要用户说过。userSaid 只在用户看过结果、明确说通过（“可以了”“没问题”）或说不做了时照抄；让你接着做、收尾不是通过，照常核对证据。",
+    "结束事项。completed 要每条标准都有能检验的证据，且验证之后没有再改动；用户要求结果由他验收的，会自动改成问他；dropped 是不做了，要用户说过。userSaid 只在用户看过结果、明确说通过（“可以了”“没问题”）或说不做了时照抄；让你接着做、收尾不是通过，照常核对证据。",
     {
       id: matterId,
       outcome: oneOf(["completed", "dropped"], "做成了，或不做了"),
       result: string(
         "第一句说做成了什么；要留意的每条一行，以「- 」开头，不罗列测试数量和核对过程。不做了写原因",
+      ),
+      ask: string(
+        `先问用户的事里有「结果验收」、他还没通过时必填：${askRule}。写去哪里看、看什么，有做出来的文件就写上完整路径`,
       ),
       userSaid: string(userSaid),
     },
@@ -459,7 +474,7 @@ const scheduleTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "schedule_save",
-    "新建或修改一个定时任务。到点时另开一段对话，把 request 交给你做，结果送给用户。只在用户要求时使用。修改时给 id，没给的部分保持原样。",
+    "新建或修改一个定时任务。到点时另开一段对话，把 request 交给你做，结果送给用户。只在用户要求时使用。修改时给 id，没给的部分保持原样；去掉用 schedule_delete。",
     {
       id: string("要修改的任务，来自 schedule_list；新建时不填"),
       name: string("做什么，几个字，例如「写日报」"),
@@ -479,12 +494,18 @@ const scheduleTools: readonly AgentToolDefinition[] = [
       isEnabled: flag("false 停用，true 启用"),
     },
   ),
+  tool(
+    "schedule_delete",
+    "去掉一个定时任务，以后不再到点做。只在用户说不要了时使用；只是先停一阵的，用 schedule_save 的 isEnabled 停用。",
+    { id: string("哪个任务，来自 schedule_list") },
+    ["id"],
+  ),
 ];
 
 const ledgerTools: readonly AgentToolDefinition[] = [
   tool(
     "ledger_list",
-    "查账本：用户允许过你做什么、哪些申请在等决定或被拒绝，以及你做过的事、起因和前后变化。用户问你做过什么、改过什么时也用它。",
+    "查账本：哪几类事要先问用户、他允许过你亲自动手做什么、哪些申请在等决定或被拒绝，以及你做过的事、起因和前后变化。用户问你做过什么、改过什么时也用它。",
     {
       query: string("只看做过的事里提到这个词的"),
       includeReads: flag("为 true 时连查看类的操作也列出，默认只列改动和命令"),
@@ -495,31 +516,32 @@ const ledgerTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "ledger_review",
-    "复盘用：按类别数好一段时间里你替用户做的决定和他的反应，以及现在的授权、等决定和被拒绝过的申请。数字照它给的写。",
+    "复盘用：按类别数好一段时间里你替用户做的决定和他的反应，以及现在要先问他的几类事。数字照它给的写。",
     { days: whole("看最近几天，默认 7，最多 31") },
     [],
     true,
   ),
   tool(
     "ledger_request_permission",
-    "向用户申请：做一件还没允许过的事、一类事以后不用问他或要先问他、调整没写明的事放手到什么程度。用户批准后才生效；申请做事后停下等回复。他明确说了某类事以后先问他的，用 ask 并在 userSaid 照抄原话，直接生效。",
+    "向用户申请亲自动手做一件还没允许过的事，例如装依赖、推送。用户批准后才能做，申请后停下等回复。",
     {
-      kind: oneOf(
-        ["action", "decision", "ask", "stance"],
-        "action 做一件事（默认）；decision 这类事以后不用问；ask 这类事以后先问用户；stance 调整没写明的事放手到什么程度",
-      ),
       action: string(
-        "action 时写要做什么，一句话写到能看出范围，例如「运行 npm install」；decision、ask 时写哪类事，例如「变量命名」；stance 时不填",
-      ),
-      userSaid: string(`ask 时，用户要求以后先问他的那句话；${userSaid}`),
-      stance: oneOf(
-        ["ask", "routine", "free"],
-        "stance 时填改成哪一档：ask 都问我、routine 常规的自己定、free 尽量别找我",
+        "要做什么，一句话写到能看出范围，例如「运行 npm install」",
       ),
       reason: string("为什么，一句话"),
       project: string("限于哪个项目：路径或名称；和项目无关时留空"),
     },
-    ["reason"],
+    ["action", "reason"],
+  ),
+  tool(
+    "ledger_ask_first",
+    "用户说以后某类事要先问他，或不用再问他时，照他说的改先问他的事，设置里的「权限」跟着变。他没说过就不要改。",
+    {
+      category: string("哪类事，几个字，例如「命名」；已经有的照抄原来的说法"),
+      isAsked: flag("true 以后先问他；false 以后不用问，由你自己定"),
+      userSaid: string(userSaid),
+    },
+    ["category", "isAsked", "userSaid"],
   ),
   tool(
     "ledger_record",

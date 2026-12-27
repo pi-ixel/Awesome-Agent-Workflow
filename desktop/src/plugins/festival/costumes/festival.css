@@ -1,0 +1,228 @@
+/*
+ * 节日装扮的样子。会话把正穿的装扮写在输入区的 data-composer-costume 上，
+ * 这里在那个范围里换掉小狐狸的键盘和特效配色，不穿时一条都不生效。
+ */
+
+/* ---- 圣诞 ---- */
+
+[data-composer-costume="christmas"] {
+  --color-pet-kb-body: #293b34;
+  --color-pet-kb-edge: #1a2622;
+  --color-pet-kb-stroke: #456356;
+  --color-pet-kb-key: #e5dfd5;
+  --color-pet-kb-key-shadow: #24332d;
+  --color-pet-kb-accent: #d94848;
+  --color-pet-kb-accent-alt: #2f855a;
+  --color-pet-kb-hit: #ffd87a;
+  --color-pet-fx-tick: #f7d388;
+  --color-pet-fx-star: #ffe49e;
+  --color-pet-fx-glow: #f0b85c;
+  --color-pet-fx-piece: #e6f4ff;
+  --color-pet-fx-piece-alt: #e6f4ff;
+  --color-festival-wire: #3c634f;
+  --color-festival-primary: #ffd479;
+  --color-festival-secondary: #e06c6c;
+  --color-festival-tertiary: #58b885;
+  --color-festival-glow: #f2be6b;
+}
+
+html.theme-warm [data-composer-costume="christmas"] {
+  --color-pet-kb-body: #2f473e;
+  --color-pet-kb-edge: #1f312a;
+  --color-pet-kb-stroke: #3f5c51;
+  --color-pet-kb-key: #faf7f2;
+  --color-pet-kb-key-shadow: #c9c2b8;
+  --color-pet-kb-accent: #cf3c3c;
+  --color-pet-kb-accent-alt: #287a50;
+  --color-pet-kb-hit: #e8a838;
+  --color-pet-fx-tick: #cf8b24;
+  --color-pet-fx-star: #e09b2d;
+  --color-pet-fx-glow: #e6a63c;
+  --color-pet-fx-piece: #7db2e8;
+  --color-pet-fx-piece-alt: #7db2e8;
+  --color-festival-wire: #355e49;
+  --color-festival-primary: #e6a82e;
+  --color-festival-secondary: #d45555;
+  --color-festival-tertiary: #389464;
+  --color-festival-glow: #dfa13a;
+}
+
+/* ---- 元旦 ---- */
+
+[data-composer-costume="new-year"] {
+  --color-pet-kb-body: #3c222a;
+  --color-pet-kb-edge: #241319;
+  --color-pet-kb-stroke: #683b47;
+  --color-pet-kb-key: #efe7dc;
+  --color-pet-kb-key-shadow: #331d24;
+  --color-pet-kb-accent: #e04a4a;
+  --color-pet-kb-accent-alt: #e2b04a;
+  --color-pet-kb-hit: #ffe28a;
+  --color-pet-fx-tick: #f8cf76;
+  --color-pet-fx-star: #ffe7a3;
+  --color-pet-fx-glow: #f2a65a;
+  --color-pet-fx-piece: #e85555;
+  --color-pet-fx-piece-alt: #ffd479;
+  --color-festival-wire: #a8823e;
+  --color-festival-primary: #ffd87d;
+  --color-festival-secondary: #eb5e5e;
+  --color-festival-tertiary: #f7a64f;
+  --color-festival-glow: #f0a85b;
+  --pet-hat-start: 21.7%;
+  --pet-hat-top: 3.5%;
+  --pet-hat-width: 52%;
+  --pet-hat-tilt: 0deg;
+  --pet-hat-sleep-top: 25%;
+  --pet-hat-sleep-tilt: 0deg;
+}
+
+html.theme-warm [data-composer-costume="new-year"] {
+  --color-pet-kb-body: #572b36;
+  --color-pet-kb-edge: #381a22;
+  --color-pet-kb-stroke: #6e3a48;
+  --color-pet-kb-key: #fcf8f2;
+  --color-pet-kb-key-shadow: #d4c3bc;
+  --color-pet-kb-accent: #cf3636;
+  --color-pet-kb-accent-alt: #d49622;
+  --color-pet-kb-hit: #ebb038;
+  --color-pet-fx-tick: #c9831e;
+  --color-pet-fx-star: #d99424;
+  --color-pet-fx-glow: #df8e38;
+  --color-pet-fx-piece: #d44242;
+  --color-pet-fx-piece-alt: #d99b26;
+  --color-festival-wire: #b3802c;
+  --color-festival-primary: #e09d24;
+  --color-festival-secondary: #d44242;
+  --color-festival-tertiary: #de7e2c;
+  --color-festival-glow: #db8c36;
+}
+
+/* ---- 输入框聚焦时的光晕 ---- */
+
+[data-composer-costume] .composer-card:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--color-line),
+    0 0 0 2px color-mix(in srgb, var(--color-festival-glow) 14%, transparent),
+    0 2px 12px color-mix(in srgb, var(--color-festival-glow) 14%, transparent);
+}
+
+html.theme-glass [data-composer-costume] .composer-card:focus-within {
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 0 0 1px
+      color-mix(in srgb, var(--color-festival-glow) 45%, transparent),
+    0 0 14px color-mix(in srgb, var(--color-festival-glow) 16%, transparent);
+}
+
+/* ---- 彩灯 ---- */
+
+.festival-garland {
+  position: absolute;
+  inset-inline-start: 16px;
+  inset-block-end: -12px;
+  inline-size: 184px;
+  block-size: 18px;
+}
+
+.festival-garland-wire {
+  position: absolute;
+  inset: 0;
+  background-color: var(--color-festival-wire);
+  opacity: 0.78;
+  mask: url("./assets/pine-garland.svg") 0 0 / 100% 100% no-repeat;
+}
+
+[data-composer-costume="new-year"] .festival-garland-wire {
+  opacity: 0.86;
+  mask-image: url("./assets/new-year-garland.svg");
+}
+
+.festival-garland-bulb {
+  position: absolute;
+  inset-inline-start: var(--bulb-x);
+  inset-block-start: var(--bulb-y);
+  inline-size: 4px;
+  block-size: 5px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bulb-color);
+  opacity: 0.76;
+  box-shadow:
+    0 0 4px color-mix(in srgb, var(--bulb-color) 80%, transparent),
+    0 0 9px color-mix(in srgb, var(--bulb-color) 42%, transparent);
+}
+
+[data-composer-costume="new-year"] .festival-garland-bulb {
+  inline-size: 5px;
+  block-size: 5.5px;
+  opacity: 0.84;
+}
+
+.festival-garland-bulb::before {
+  position: absolute;
+  inset-block-start: -1.5px;
+  inset-inline-start: 1px;
+  inline-size: 2px;
+  block-size: 2px;
+  background-color: var(--color-festival-wire);
+  content: "";
+}
+
+.festival-garland-bulb[data-tone="primary"] {
+  --bulb-color: var(--color-festival-primary);
+}
+.festival-garland-bulb[data-tone="secondary"] {
+  --bulb-color: var(--color-festival-secondary);
+}
+.festival-garland-bulb[data-tone="tertiary"] {
+  --bulb-color: var(--color-festival-tertiary);
+}
+
+/* 灯沿着弯下去的线排，依次亮。 */
+.festival-garland-bulb[data-slot="0"] {
+  --bulb-x: 18px;
+  --bulb-y: 7.5px;
+  --bulb-delay: 0s;
+}
+.festival-garland-bulb[data-slot="1"] {
+  --bulb-x: 46px;
+  --bulb-y: 10.5px;
+  --bulb-delay: 0.75s;
+}
+.festival-garland-bulb[data-slot="2"] {
+  --bulb-x: 76px;
+  --bulb-y: 11.5px;
+  --bulb-delay: 1.5s;
+}
+.festival-garland-bulb[data-slot="3"] {
+  --bulb-x: 106px;
+  --bulb-y: 11px;
+  --bulb-delay: 2.25s;
+}
+.festival-garland-bulb[data-slot="4"] {
+  --bulb-x: 136px;
+  --bulb-y: 9px;
+  --bulb-delay: 3s;
+}
+.festival-garland-bulb[data-slot="5"] {
+  --bulb-x: 164px;
+  --bulb-y: 6.5px;
+  --bulb-delay: 3.75s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .festival-garland[data-running="true"] .festival-garland-bulb {
+    animation: festival-garland-glow 4.8s ease-in-out var(--bulb-delay) infinite;
+  }
+}
+
+@keyframes festival-garland-glow {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}

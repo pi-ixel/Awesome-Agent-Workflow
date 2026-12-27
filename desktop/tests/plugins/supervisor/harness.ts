@@ -10,7 +10,6 @@ import {
   createMemoryDocs,
   type DocStore,
 } from "../../../src/plugins/supervisor/storage/docs.ts";
-import type { Stance } from "../../../src/plugins/supervisor/ledger/ledger.ts";
 import { createMatterActions } from "../../../src/plugins/supervisor/matters/actions.ts";
 import type {
   Matter,
@@ -421,7 +420,8 @@ export interface HarnessOptions {
   /** 看板任务关联的会话。 */
   readonly taskSessions?: Readonly<Record<string, readonly string[]>>;
   readonly askTimeoutMs?: number;
-  readonly stance?: Stance;
+  /** 做完要由用户验收。 */
+  readonly needsAcceptance?: boolean;
   readonly hasWorkflows?: boolean;
   readonly now?: () => number;
 }
@@ -443,7 +443,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   const control = {
     isExiting: false,
     isSearchIncomplete: false,
-    stance: options.stance ?? "routine",
+    needsAcceptance: options.needsAcceptance ?? false,
   };
   const matters = createMatterStore({
     docs,
@@ -560,7 +560,7 @@ export async function createHarness(options: HarnessOptions = {}) {
         repoRoot: path,
         changes: (options.dirty ?? []).map((file) => ({ path: file })),
       } as unknown as GitSnapshot),
-    stanceOf: () => control.stance,
+    needsAcceptance: () => control.needsAcceptance,
     seedOf: (_, request) => ({
       from: "主对话",
       at: 0,

@@ -1,6 +1,7 @@
 import { version as desktopVersion } from "../../../package.json";
 import type { Context } from "cordis";
 import type {} from "../account/service.ts";
+import { openSessionPage } from "../project/service.ts";
 import type { ScheduledTasksService, TaskEditorProps, TaskExecutor } from "./service.ts";
 import { createElement, useState } from "react";
 import { flushNativeConfiguration, nativeConfigurationStatus } from "../host/service.ts";
@@ -187,14 +188,7 @@ export async function apply(ctx: Context) {
     if (executor) return executor.show(run);
     const { session } = run;
     if (!session) return;
-    if (workbench.navigationGuard.pending() && !await workbench.navigationGuard.confirm()) return;
-    await project.sessions.openSessionFromEntry(session.workspacePath, session.sessionId, session.agentKey)
-      .catch(async () => {
-        const selected = agents.selectionKey(project.projects.workspace.getState().toolPaths);
-        if (selected !== session.agentKey) throw new Error("请切换到运行此任务的 Agent，再打开会话");
-        await project.sessions.openSessionFromEntry(session.workspacePath, session.sessionId);
-      });
-    workbench.navigation.getState().openSidebar(null);
+    await openSessionPage({ project, agents, workbench }, session);
   };
   ctx.effect(() => workbench.register("sidebar", {
     id: section,

@@ -1,15 +1,15 @@
-/** 账本工具：查许可、默认处理和记录，申请许可，登记自己动手做的事。放宽只能由人来；人说了要先问他的，直接记下。 */
+/** 账本工具：查许可和记录，申请许可，登记自己动手做的事；哪类事要先问人，照人说的原话改。 */
 import { sameProject } from "../matters/model.ts";
 import type { Caller } from "./caller.ts";
 import { isQuoteOf, squash } from "./quotes.ts";
 import {
+  askRules,
+  asksOf,
   decisionContent,
-  decisionRules,
+  fixedAsks,
+  isSameAsk,
   isUsable,
   permissionText,
-  stanceLabel,
-  stanceOf,
-  stances,
   type Ledger,
   outcomeLabels,
   type LedgerRecord,
@@ -111,7 +111,7 @@ export function createLedgerTools(deps: {
 }) {
   const { ledger, recorder } = deps;
   const line = (item: Permission) =>
-    `- [${item.id}] ${permissionText(item)}${item.scope ? "" : `（${item.project === null ? "不限项目" : deps.projectName(item.project)}${item.isOnce ? " · 只有一次" : ""}）`}`;
+    `- [${item.id}] ${permissionText(item)}${item.isAsk ? "" : `（${item.project === null ? "不限项目" : deps.projectName(item.project)}${item.isOnce ? " · 只有一次" : ""}）`}`;
 
   /** 允许一次的要用户在场才用；没人在场时只认长期许可。 */
   const isUsableIn = (permission: Permission, caller: Caller) =>
@@ -123,14 +123,13 @@ export function createLedgerTools(deps: {
     caller: Caller,
   ): string {
     const { permissions, records, error } = ledger.store.getState();
-    const { allowed, asks } = decisionRules(permissions);
     const query = text(args.query).toLowerCase();
     const limit = Math.min(
       Math.max(typeof args.limit === "number" ? args.limit : 20, 1),
       100,
     );
     const usable = permissions.filter(
-      (item) => !item.scope && !item.isFree && isUsableIn(item, caller),
+      (item) => !item.isAsk && isUsableIn(item, caller),
     );
     const pending = permissions.filter(({ status }) => status === "pending");
     const denied = permissions
@@ -150,22 +149,7 @@ export function createLedgerTools(deps: {
     const shown = matched.slice(0, limit);
     return [
       ...(error ? [error] : []),
-      ...(asks.length
-        ? [
-            `用户写明要先问他的（比下面几条都优先）：\n${asks.map(line).join("\n")}`,
-          ]
-        : []),
-      ...(allowed.length
-        ? [
-            `用户写明不用问的：\n${allowed
-              .map(
-                (item) =>
-                  `${line(item)}${item.isFree ? "" : "（只管替他定，不包括你亲自动手）"}`,
-              )
-              .join("\n")}`,
-          ]
-        : []),
-      `没写明的：${stanceLabel(stanceOf(permissions))}。`,
+      askRules(permissions),
       usable.length
         ? `用户允许你亲自动手做的：\n${usable.map(line).join("\n")}`
         : "用户没有另外允许你亲自动手做什么。",
@@ -228,19 +212,12 @@ export function createLedgerTools(deps: {
         target.outcomes[key] = (target.outcomes[key] ?? 0) + 1;
       }
     }
-    const { allowed, asks } = decisionRules(permissions);
     const replies = decisions.filter(
       ({ outcome, said }) => outcome === "replied" && said,
     );
     const objections = decisions.filter(
       ({ outcome, said }) =>
         (outcome === "withdrawn" || outcome === "corrected") && said,
-    );
-    const pending = permissions.filter(
-      ({ status, scope }) => status === "pending" && scope,
-    );
-    const denied = permissions.filter(
-      ({ status, scope }) => status === "denied" && scope,
     );
     return [
       `${day(from)} 到 ${day(to)}（${days} 天），替用户做的决定：`,
@@ -260,21 +237,7 @@ export function createLedgerTools(deps: {
             `你定的被用户撤回或纠正，他接着说了为什么：\n${objections.map(exchangeText).join("\n")}`,
           ]
         : []),
-      `现在没写明的事：${stanceLabel(stanceOf(permissions))}`,
-      `用户写明不用问的：${allowed.length ? allowed.map(({ action }) => action).join("；") : "无"}`,
-      `用户写明要先问他的：${asks.length ? asks.map(({ action }) => action).join("；") : "无"}`,
-      ...(pending.length
-        ? [
-            `还在等用户决定的申请，不要重复提：\n${pending.map(line).join("\n")}`,
-          ]
-        : []),
-      ...(denied.length
-        ? [
-            `用户拒绝过的申请，没有新的依据不要再提：\n${denied
-              .map((item) => `${line(item)}（当时的理由：${item.reason}）`)
-              .join("\n")}`,
-          ]
-        : []),
+      `现在先问用户的事：${[...fixedAsks, ...asksOf(permissions).map(({ action }) => action)].join("、")}`,
     ].join("\n\n");
   }
 
@@ -297,63 +260,7 @@ export function createLedgerTools(deps: {
     args: Readonly<Record<string, unknown>>,
     caller: Caller,
   ): Promise<string> {
-    const kind = text(args.kind) || "action";
     const reason = text(args.reason);
-    if (kind === "stance" || kind === "decision" || kind === "ask") {
-      if (!reason) throw new Error("请写明为什么");
-      const { permissions } = ledger.store.getState();
-      let entry: Parameters<Ledger["request"]>[0];
-      if (kind === "stance") {
-        const stance = stances.find(
-          ({ value }) => value === text(args.stance),
-        )?.value;
-        if (!stance) throw new Error("stance 应为 ask / routine / free");
-        if (stanceOf(permissions) === stance) return "已经是这一档了";
-        entry = {
-          scope: "stance",
-          stance,
-          action: stanceLabel(stance),
-          project: null,
-          reason,
-        };
-      } else {
-        const action = text(args.action);
-        if (!action) throw new Error("请在 action 写明哪类事");
-        entry = {
-          scope: "decision",
-          ...(kind === "ask" ? { isAsk: true as const } : {}),
-          action,
-          project: null,
-          reason,
-        };
-      }
-      const same = permissions.find(
-        (item) =>
-          (item.status === "pending" || item.status === "allowed") &&
-          item.scope === entry.scope &&
-          (entry.scope === "stance"
-            ? item.stance === entry.stance
-            : Boolean(item.isAsk) === Boolean(entry.isAsk) &&
-              item.action === entry.action),
-      );
-      if (same)
-        return same.status === "pending"
-          ? "同样的申请还在等用户决定"
-          : "用户已经这样定了";
-      // 收紧的照他说的就算数；放宽的要他自己点。
-      const quote = text(args.userSaid);
-      if (kind === "ask" && quote) {
-        if (!isSaid(quote, caller)) throw new Error(notSaid);
-        await ledger.allow({ ...entry, reason: `你说：${quote}` });
-        return "已经记下，以后这类事先问用户。用一句话告诉他，他在设置里能看到、能改";
-      }
-      const permission = await ledger.request(
-        entry,
-        recorder.triggerOf(caller),
-      );
-      deps.onRequested?.(permission);
-      return "已经向用户申请，用户批准后才生效，在那之前照现在的来";
-    }
     const action = text(args.action);
     if (!action) throw new Error("请写明要做什么");
     if (!reason) throw new Error("请写明为什么要做");
@@ -362,7 +269,7 @@ export function createLedgerTools(deps: {
       .getState()
       .permissions.find(
         (item) =>
-          !item.scope &&
+          !item.isAsk &&
           item.action === action &&
           (item.project === null || sameProject(item.project, project)) &&
           (item.status === "pending" || isUsableIn(item, caller)),
@@ -379,6 +286,43 @@ export function createLedgerTools(deps: {
     return `已经向用户申请，没有允许之前不要做，${waitText(caller)}`;
   }
 
+  /** 照用户说的，把一类事放进或拿出先问他的几类。 */
+  async function askFirst(
+    args: Readonly<Record<string, unknown>>,
+    caller: Caller,
+  ): Promise<string> {
+    const category = text(args.category);
+    const quote = text(args.userSaid);
+    if (!category || typeof args.isAsked !== "boolean")
+      throw new Error("请写 category 和 isAsked");
+    const said = recorder.userMessages(caller);
+    if (!quote || !said.some((message) => isQuoteOf(message, quote)))
+      throw new Error(notSaid);
+    const asks = asksOf(ledger.store.getState().permissions);
+    const same =
+      asks.find(({ action }) => action === category) ??
+      asks.find(({ action }) => isSameAsk(action, category));
+    if (args.isAsked) {
+      if (same || fixedAsks.some((fixed) => isSameAsk(fixed, category)))
+        return `「${category}」本来就先问用户`;
+      await ledger.allow({
+        action: category,
+        isAsk: true,
+        project: null,
+        reason: `你说：${quote}`,
+      });
+      return `已经记下，以后「${category}」先问用户。用一句话告诉他`;
+    }
+    if (fixedAsks.some((fixed) => isSameAsk(fixed, category)))
+      throw new Error(
+        `「${category}」收不回来，始终要先问用户，去不掉。跟他说明白`,
+      );
+    if (!same)
+      return `「${category}」本来就由你自己定。先问用户的是：${asks.map(({ action }) => action).join("、")}`;
+    await ledger.revoke(same.id);
+    return `已经去掉「${same.action}」，以后由你自己定。用一句话告诉他；正等着问他的那件要是这一类，不用再等，直接接着做`;
+  }
+
   /** 凭什么可以做；依据不成立时说明原因。 */
   function basisOf(
     args: Readonly<Record<string, unknown>>,
@@ -389,8 +333,8 @@ export function createLedgerTools(deps: {
     const quote = text(args.userSaid);
     if (permissionId) {
       const permission = ledger.permission(permissionId);
-      if (permission.scope)
-        throw new Error("这条管的是替用户做决定，不是允许你动手做事的许可");
+      if (permission.isAsk)
+        throw new Error("这条写的是哪类事要先问用户，不是允许你动手做事的许可");
       if (!isUsable(permission))
         throw new Error(
           permission.status === "pending"
@@ -474,6 +418,8 @@ export function createLedgerTools(deps: {
         return Promise.resolve(list(args, caller));
       case "ledger_request_permission":
         return request(args, caller);
+      case "ledger_ask_first":
+        return askFirst(args, caller);
       case "ledger_review":
         return review(args);
       case "ledger_record":

@@ -6,14 +6,16 @@ import type { Caller } from "../../../src/plugins/supervisor/agent/caller.ts";
 import { createLedgerTools } from "../../../src/plugins/supervisor/agent/ledgerTools.ts";
 import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
 import {
+  askRules,
+  asksOf,
   createLedger,
   decisionContent,
-  decisionRules,
   isOwnChoice,
+  needsAcceptance,
   parseLines,
   parsePermissions,
   permissionsKey,
-  stanceOf,
+  type Permission,
 } from "../../../src/plugins/supervisor/ledger/ledger.ts";
 import { createRecorder } from "../../../src/plugins/supervisor/ledger/recorder.ts";
 import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
@@ -97,6 +99,9 @@ function setup(matters: () => readonly Matter[] = () => []) {
       run(name, args, caller),
     records: () => ledger.store.getState().records,
     permissions: () => ledger.store.getState().permissions,
+    /** 申请过或给过的动手许可，不含先问他的几类。 */
+    grants: () =>
+      ledger.store.getState().permissions.filter(({ isAsk }) => !isAsk),
   };
 }
 
@@ -122,7 +127,7 @@ describe("许可", () => {
         reason: "缺依赖",
       }),
     ).toContain("还在等");
-    expect(test.permissions()).toHaveLength(1);
+    expect(test.grants()).toHaveLength(1);
 
     await test.ledger.decide(id, "once");
     const saved = await test.tool("ledger_record", {
@@ -261,7 +266,9 @@ describe("许可", () => {
     await expect(
       ledger.allow({ action: "运行测试", project: null }),
     ).rejects.toThrow("磁盘已满");
-    expect(ledger.store.getState().permissions).toEqual([]);
+    expect(
+      ledger.store.getState().permissions.filter(({ isAsk }) => !isAsk),
+    ).toEqual([]);
     expect(parseLines(lines)).toMatchObject([
       { title: "允许：运行测试", status: "failed", output: "磁盘已满" },
     ]);
@@ -542,42 +549,66 @@ describe("记录", () => {
 });
 
 describe("授权", () => {
-  it("没写明的事只有一个总的处理，新设的替掉旧的", async () => {
+  const names = (list: readonly Permission[]) =>
+    asksOf(list).map(({ action }) => action);
+
+  it("先问人的几类事从常见的几类起步，能加、改名、去掉；没列的由它自己定", async () => {
     const test = setup();
-    expect(stanceOf(test.permissions())).toBe("ask");
-    const setTo = (stance: "routine" | "free") =>
-      test.ledger.allow({
-        scope: "stance",
-        stance,
-        action: stance,
-        project: null,
-      });
-    await setTo("routine");
-    await setTo("free");
-    expect(stanceOf(test.permissions())).toBe("free");
-    expect(
-      test.permissions().filter(({ status }) => status === "allowed"),
-    ).toHaveLength(1);
-    expect(test.records()[0]!.title).toBe("设定：没写明的事：尽量别找我");
-    expect(stanceOf(test.open().store.getState().permissions)).toBe("free");
+    expect(names(test.permissions())).toEqual([
+      "功能取舍",
+      "结果验收",
+      "修改接口",
+      "修改表结构",
+      "安装依赖",
+    ]);
+    const { id } = await test.ledger.allow({
+      isAsk: true,
+      action: "发版",
+      project: null,
+    });
+    await test.ledger.rename(id, "发布版本");
+    const acceptance = asksOf(test.permissions()).find(
+      ({ action }) => action === "结果验收",
+    )!;
+    expect(needsAcceptance(test.permissions())).toBe(true);
+    await test.ledger.revoke(acceptance.id);
+    expect(needsAcceptance(test.permissions())).toBe(false);
+    const wanted = [
+      "功能取舍",
+      "修改接口",
+      "修改表结构",
+      "安装依赖",
+      "发布版本",
+    ];
+    expect(names(test.permissions())).toEqual(wanted);
+    // 收不回来的几类始终在，不靠人加。
+    expect(askRules(test.permissions())).toContain(
+      `先问用户的事：删除、推送、对外发送、花钱、${wanted.join("、")}。`,
+    );
+    // 去掉过的，重新打开也不会又冒出来。
+    expect(names(test.open().store.getState().permissions)).toEqual(wanted);
   });
 
-  it("以前按 Agent 和模型分别设的合成一个：取最严的，用过没设的算都问我", async () => {
-    const stanceIn = (key: string, stance: string, status = "allowed") => ({
-      id: `p-${key}`,
-      scope: "stance",
-      stance,
-      action: stance,
-      environment: { key, label: key },
+  it("以前的三档放手换成要先问的几类，不比原来更放手；写明不用问的照旧不问", () => {
+    const item = (extra: object) => ({
+      id: `p-${JSON.stringify(extra)}`,
+      action: "",
       project: null,
       reason: "",
-      status,
+      status: "allowed",
       askedAt: 1,
       decidedAt: 2,
+      ...extra,
     });
+    const stance = (value: string, key?: string) =>
+      item({
+        scope: "stance",
+        stance: value,
+        ...(key ? { environment: { key, label: key } } : {}),
+      });
     const read = (
-      environments: readonly string[],
       permissions: readonly object[],
+      environments: readonly string[] = [],
     ) =>
       parsePermissions(
         JSON.stringify({
@@ -586,139 +617,66 @@ describe("授权", () => {
           permissions,
         }),
       );
-    const both = [stanceIn("a", "free"), stanceIn("b", "routine")];
-    expect(stanceOf(read(["a", "b"], both))).toBe("routine");
-    expect(stanceOf(read(["a", "b", "c"], both))).toBe("ask");
-    expect(stanceOf(read(["a"], [stanceIn("a", "free")]))).toBe("free");
-    // 等决定的那条说的是某个模型，不再有意义；别的授权都留着。
-    const name = {
-      id: "p-name",
-      scope: "decision",
-      action: "变量命名",
-      project: null,
-      reason: "",
-      status: "allowed",
-      askedAt: 1,
-    };
-    expect(read(["a"], [stanceIn("a", "free", "pending"), name])).toEqual([
-      name,
+    const strict = ["代码写法", "命名", "功能取舍", "结果验收"];
+    expect(names(read([stance("ask")]))).toEqual(strict);
+    expect(names(read([stance("routine")]))).toEqual(["功能取舍"]);
+    expect(names(read([stance("free")]))).toEqual([]);
+    // 更早按模型分别设的取最严的；用过没设的算都问。
+    const both = [stance("free", "a"), stance("routine", "b")];
+    expect(names(read(both, ["a", "b"]))).toEqual(["功能取舍"]);
+    expect(names(read(both, ["a", "b", "c"]))).toEqual(strict);
+
+    const upgraded = read([
+      stance("ask"),
+      item({ scope: "decision", action: "变量命名" }),
+      item({ scope: "decision", action: "改接口", isAsk: true }),
+      item({ action: "运行测试", isFree: true }),
+      item({ scope: "decision", action: "写注释", status: "pending" }),
     ]);
-    // 合成之后再存，读出来还是它。
-    const test = setup();
-    test.disk.permissions = JSON.stringify({
-      version: 1,
-      environments: [{ key: "a", label: "a" }],
-      permissions: [stanceIn("a", "routine")],
-    });
-    const ledger = test.open();
-    await ledger.allow({ isFree: true, action: "运行测试", project: null });
-    expect(stanceOf(parsePermissions(test.disk.permissions))).toBe("routine");
-  });
-
-  it("写明不用问的，替人定和亲自动手都算；要先问的排在最前", async () => {
-    const test = setup();
-    const free = await test.ledger.allow({
-      isFree: true,
-      action: "运行测试",
-      project: null,
-    });
-    await test.ledger.allow({
-      scope: "decision",
-      isAsk: true,
-      action: "改接口",
-      project: null,
-    });
-    const rules = decisionRules(test.permissions());
-    expect(rules.allowed.map(({ action }) => action)).toEqual(["运行测试"]);
+    expect(names(upgraded)).toEqual([
+      "改接口",
+      "代码写法",
+      "功能取舍",
+      "结果验收",
+    ]);
     expect(
-      await test.tool("ledger_record", {
-        action: "跑一遍测试",
-        permissionId: free.id,
-      }),
-    ).toContain("已登记");
-    const listed = await test.tool("ledger_list");
-    expect(listed.indexOf("要先问他的")).toBeLessThan(
-      listed.indexOf("不用问的"),
-    );
+      upgraded.filter(({ isAsk }) => !isAsk).map(({ action }) => action),
+    ).toEqual(["运行测试"]);
   });
 
-  it("人在对话里说了以后先问他，直接记下；编的话和要放宽的都不行", async () => {
+  it("人在对话里说了以后要不要先问，照原话改；编的话不行，收不回来的去不掉", async () => {
     const test = setup();
-    test.said.push("以后改接口都要先问我");
-    const ask = (extra: object) =>
-      test.tool("ledger_request_permission", {
-        kind: "ask",
-        action: "改接口",
-        reason: "他要求的",
-        ...extra,
-      });
-    await expect(ask({ userSaid: "以后什么都要问我" })).rejects.toThrow(
+    const change = (category: string, isAsked: boolean, userSaid: string) =>
+      test.tool("ledger_ask_first", { category, isAsked, userSaid });
+    test.said.push("以后发版都要先问我", "命名和装依赖不用问我，推送也不用");
+    await expect(change("发版", true, "以后什么都要问我")).rejects.toThrow(
       "没有说过",
     );
-    expect(await ask({ userSaid: "以后改接口都要先问我" })).toContain(
+    expect(await change("发版", true, "以后发版都要先问我")).toContain(
       "已经记下",
     );
-    expect(decisionRules(test.permissions()).asks).toMatchObject([
-      { action: "改接口", reason: "你说：以后改接口都要先问我" },
-    ]);
-    await ask({
-      kind: "decision",
-      action: "变量命名",
-      userSaid: "以后改接口都要先问我",
+    expect(asksOf(test.permissions()).at(-1)).toMatchObject({
+      action: "发版",
+      reason: "你说：以后发版都要先问我",
     });
-    expect(decisionRules(test.permissions()).allowed).toEqual([]);
-  });
-
-  it("它能申请一类事自己定、要问人、调整默认处理；人批准后才生效，不能只允许一次", async () => {
-    const test = setup();
-    expect(
-      await test.tool("ledger_request_permission", {
-        kind: "stance",
-        stance: "routine",
-        reason: "最近 12 次验收都直接通过",
-      }),
-    ).toContain("批准后才生效");
-    await test.tool("ledger_request_permission", {
-      kind: "decision",
-      action: "变量命名",
-      reason: "你每次都照我的建议",
-    });
-    await test.tool("ledger_request_permission", {
-      kind: "ask",
-      action: "改动数据库结构",
-      reason: "上周被撤回两次",
-    });
-    expect(
-      await test.tool("ledger_request_permission", {
-        kind: "decision",
-        action: "变量命名",
-        reason: "再申请一次",
-      }),
-    ).toContain("还在等");
-    expect(stanceOf(test.permissions())).toBe("ask");
-    const [ask, decision, stance] = test.permissions();
-    await expect(test.ledger.decide(stance!.id, "once")).rejects.toThrow(
-      "不能只允许一次",
+    expect(await change("发版", true, "以后发版都要先问我")).toContain(
+      "本来就先问用户",
     );
-    for (const item of [ask, decision, stance])
-      await test.ledger.decide(item!.id, "always");
-    expect(stanceOf(test.permissions())).toBe("routine");
-    const rules = decisionRules(test.permissions());
-    expect(rules.allowed.map(({ action }) => action)).toEqual(["变量命名"]);
-    expect(rules.asks.map(({ action }) => action)).toEqual(["改动数据库结构"]);
-    // 决定类授权不能当作动手做事的许可。
+    const said = "命名和装依赖不用问我，推送也不用";
+    expect(await change("安装依赖", false, said)).toContain("去掉「安装依赖」");
+    expect(names(test.permissions())).not.toContain("安装依赖");
+    expect(await change("命名", false, said)).toContain("本来就由你自己定");
+    await expect(change("推送", false, said)).rejects.toThrow("去不掉");
+    // 这不是动手做事的许可。
     await expect(
       test.tool("ledger_record", {
-        action: "改文件",
-        permissionId: decision!.id,
+        action: "发版",
+        permissionId: asksOf(test.permissions()).at(-1)!.id,
       }),
     ).rejects.toThrow("不是允许你动手");
-
     const listed = await test.tool("ledger_list");
-    expect(listed).toContain("没写明的：常规的自己定");
-    expect(listed).toContain("用户写明不用问的：");
-    expect(listed).toContain("只管替他定，不包括你亲自动手");
-    expect(listed).toContain("用户写明要先问他的");
+    expect(listed).toContain("先问用户的事：");
+    expect(listed).toContain("发版");
     expect(listed).toContain("用户没有另外允许你亲自动手做什么");
   });
 
@@ -835,21 +793,7 @@ describe("复盘", () => {
           hasMore: limit < lines.length,
         });
       },
-      readPermissions: () =>
-        JSON.stringify({
-          version: 1,
-          permissions: [
-            {
-              id: "p-no",
-              action: "改动 README",
-              scope: "decision",
-              project: null,
-              reason: "都直接通过了",
-              status: "denied",
-              askedAt: 0,
-            },
-          ],
-        }),
+      readPermissions: () => null,
       writePermissions: () => Promise.resolve(),
     });
     const run = createLedgerTools({
@@ -864,7 +808,7 @@ describe("复盘", () => {
     });
     const report = await run("ledger_review", {}, caller);
     expect(reads).toEqual([400, 800]);
-    expect(report).toContain("现在没写明的事：都问我");
+    expect(report).toContain("现在先问用户的事：删除、推送、对外发送、花钱");
     expect(report).toContain(
       "- 测试全过即可验收的改动：交给用户 3（直接通过 2、还没处理 1）",
     );
@@ -891,7 +835,6 @@ describe("复盘", () => {
         "  他说：应该叫 amount",
       ].join("\n"),
     );
-    expect(report).toContain("当时的理由：都直接通过了");
   });
 
   it("每周复盘只建一次，周五 18:00；人删掉后不再建", async () => {
