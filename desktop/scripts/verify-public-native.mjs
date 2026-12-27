@@ -89,8 +89,9 @@ function bundleHash() {
   );
 }
 const bundleSha256 = bundleHash();
-const checks = [];
+const checks = [], failed = [];
 for (const name of ["preflight","editor-on","editor-off"]) {
+  try {
   const previous = new Set(fs.readdirSync(root));
   execFileSync(
     "pwsh",
@@ -157,6 +158,8 @@ for (const name of ["preflight","editor-on","editor-off"]) {
   assert.equal(hash(exe), exeSha256);
   assert.equal(bundleHash(), bundleSha256);
   checks.push({name, logSha256: sha(log)});
+  } catch(e){ if(name==="preflight") throw e; console.error(name,e.message); failed.push(name); }
 }
 assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "workbench-gate", "receipt.json"))).exeSha256, exeSha256);
+assert.deepEqual(failed,[]);
 console.log("Public smoke", {commit, exeSha256, bundleSha256, checks});

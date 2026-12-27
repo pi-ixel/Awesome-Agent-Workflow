@@ -574,7 +574,7 @@ jobs:
           root=pathlib.Path(os.environ['RUNNER_TEMP'])/'AAW-Rust'
           prefix="desktop/src-tauri/"
           count=0
-          for f in subprocess.check_output(['git','ls-tree','-r','--name-only',sha,prefix],text=True).splitlines():
+          for f in subprocess.check_output(['git','ls-tree','--full-tree','-r','--name-only',sha,prefix],text=True).splitlines():
             if not (f.endswith('.rs') or f in (prefix+'Cargo.toml', prefix+'Cargo.lock')): continue
             assert f.startswith(prefix) and '..' not in f and ':' not in f and chr(92) not in f
             p=root/f[len(prefix):]
