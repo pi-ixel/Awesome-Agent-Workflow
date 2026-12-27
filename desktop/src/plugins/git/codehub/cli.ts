@@ -14,6 +14,7 @@ import { CodehubError, codehubFailure } from "./errors.ts";
 
 export interface CodehubCli {
   authStatus(): Promise<CodehubAuthStatus>;
+  readonly install?: CodehubHost["install"];
   user(): Promise<CodehubUser | undefined>;
   project(project: string): Promise<CodehubProjectInfo | undefined>;
   listRequests(input: {
@@ -79,8 +80,12 @@ export function createCodehubCli(native: CodehubHost): CodehubCli {
     return info?.developMode === "normal" ? "mr" : "cr";
   }
   const target = (iid: number, project: string) => [String(iid), "-p", project];
+  const { install } = native;
   return {
     authStatus: () => native.authStatus().catch(rejectHostError),
+    install: install
+      ? (onProgress) => install(onProgress).catch(rejectHostError)
+      : undefined,
     user: async () => parse.user(await run(["user", "view"])),
     project: projectInfo,
     async listRequests({ project, kind, personal, host, state, scope }) {

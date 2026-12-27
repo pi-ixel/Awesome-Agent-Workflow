@@ -4,7 +4,6 @@ import type { WorkbenchService } from "../../workbench/service.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import type { ToolProjectSource } from "../../../shared/ui/ToolProjectSelector.tsx";
-import { Spinner } from "../../../shared/ui/controls.tsx";
 import { CodehubProblem } from "./GithubReviewResource.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
 import { FileSearchIcon } from "../../../shared/ui/icons.tsx";
@@ -118,23 +117,16 @@ export function CodeReviewWorkArea({
         description="请在 AAW 桌面版中打开 CodeHub 代码审查。"
       />
     );
-  if (inbox?.kind === "error")
+  if (inbox?.kind !== "ready")
     return (
       <div className="grid min-h-full place-items-center p-4">
         <CodehubProblem
-          error={inbox.error}
+          key={accountId}
+          error={inbox?.kind === "error" ? inbox.error : undefined}
+          loadingLabel="正在读取 CodeHub 待办…"
+          install={git.codehub?.cli.install}
           retry={() => void review.openInbox(accountId, git.reviewInbox, true)}
         />
-      </div>
-    );
-  if (inbox?.kind !== "ready")
-    return (
-      <div
-        className="flex h-full items-center justify-center gap-2 text-ui-sm text-ink-mute"
-        role="status"
-      >
-        <Spinner />
-        正在读取 CodeHub 待办…
       </div>
     );
   if (target.kind === "github" && target.project === project) {

@@ -152,6 +152,29 @@ export async function run(mode, root, stage, sleep) {
     if (n === trusted) throw Error("no trusted pointer " + label);
     await stage("trusted click " + label);
   }
+  async function clickTrack(master, label) {
+    const input = await wait(() => master()?.disabled === false && master(), label);
+    const old = input.checked;
+    const track = input.closest("label")?.querySelector(".ink-switch-track");
+    if (!track) throw Error("missing code intelligence switch track");
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || !track.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+      throw Error("hidden code intelligence switch track");
+    let centered = false;
+    track.addEventListener("pointerdown", (event) => {
+      const bounds = track.getBoundingClientRect();
+      centered = event.isTrusted &&
+        Math.abs(event.clientX - bounds.left - bounds.width / 2) <= 1 &&
+        Math.abs(event.clientY - bounds.top - bounds.height / 2) <= 1;
+    }, { capture: true, once: true });
+    await click(() => track, label);
+    if (!centered) throw Error("switch center missed");
+    await wait(() => master()?.checked === !old && !master().disabled, "switch updated");
+    const version = navigator.userAgent.match(/(?:Edg|Chrome)\/[\d.]+/g);
+    if (!version) throw Error("missing WebView2 engine version");
+    await stage("switch track " + rect.width + "x" + rect.height + " dpr=" +
+      devicePixelRatio + " checked=" + !old + " engine=" + version.join(" "));
+  }
   const press = async (key, code, vk, modifiers = 0) => {
     for (const type of ["rawKeyDown", "keyUp"])
       await input("dispatchKeyEvent", {
@@ -189,7 +212,7 @@ export async function run(mode, root, stage, sleep) {
         await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
         await button("设置");
         await file("代码智能");
-        await click(() => master()?.closest("label"), "disable before restart");
+        await clickTrack(master, "disable before restart");
         await wait(() => !master().checked && !master().disabled && !document.body.innerText.includes("当前工作区已授权"), "disabled");
       } else {
         const declaration = () => lines().find(el => el.textContent.trim() === "void middle();");
@@ -343,7 +366,44 @@ export async function run(mode, root, stage, sleep) {
       if (JSON.stringify(counts) !== "[1,0,1]")
         throw Error("wrong counts " + counts);
       await shot(11);
-      await stage("composer passed counts=1,0,1", true);
+      const chip = () => !!btn("移除本次编辑器引用");
+      const plain = async (msg) => {
+        await click(entry, "plain composer");
+        await insert(msg);
+        await sleep(250);
+        if (chip() || entry().value !== msg) throw Error("unexpected reference before plain send");
+        const previous = text("PLAIN");
+        const before = counts.length;
+        await button("发送");
+        await wait(() => counts.length === before + 1, "plain request");
+        if (counts[before] !== 0) throw Error("plain payload included editor context");
+        await wait(() => text("PLAIN") && text("PLAIN") !== previous, "new plain reply");
+        await wait(() => btn("发送") && !entry().value, "plain reply complete");
+        await sleep(600);
+        return chip();
+      };
+      await select(3);
+      await button("移除本次编辑器引用");
+      const revived = await plain("你好");
+      await stage("removed selection revived=" + revived);
+      await shot(12);
+
+      // A click moves the caret. It is not a request to attach source.
+      await click(() => lines()[3], "cursor only", 25);
+      await click(entry, "blur source");
+      await sleep(500);
+      const cursor = chip();
+      await stage("cursor only chip=" + cursor);
+      if (cursor || revived) throw Error("stale reference after plain reply or caret");
+      if (await plain("再见")) throw Error("caret appeared after reply");
+      await file("Other.java");
+      await wait(() => lines().some(el => el.textContent.includes("class Other")), "fresh view");
+      await click(entry, "composer after remount");
+      await sleep(700);
+      if (chip()) throw Error("reference appeared on passive mount");
+      if (JSON.stringify(counts) !== "[1,0,1,0,0]") throw Error("wrong final counts " + counts);
+      await shot(13);
+      await stage("composer passed counts=1,0,1,0,0", true);
       return;
     }
     await button("设置");
@@ -362,8 +422,11 @@ export async function run(mode, root, stage, sleep) {
     await shot(15);
     const master = () =>
       document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
-    if (mode === "editor-on" && !master()?.checked)
-      await click(() => master().closest("label"), "code on");
+    if (mode === "editor-on") {
+      await wait(() => master() && !master().disabled, "fresh switch");
+      if (master().checked) throw Error("expected code intelligence off in fresh profile");
+      await clickTrack(master, "code on");
+    }
     await sleep(1400);
     await shot(16);
     await stage(
@@ -421,6 +484,38 @@ export async function run(mode, root, stage, sleep) {
     await press("z", "KeyZ", 90, 2);
     await wait(() => lines()[11]?.innerText === before, "undo after switch");
     await shot(10);
+    if (on) {
+      const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] input[aria-label="搜索内容"]');
+      const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
+      const focusEditor = async () => {
+        await click(() => lines()[11], "focus editor body for search", 35);
+        await wait(() => document.activeElement?.matches(".cm-content"), "focused editor body");
+      };
+      const openProject = async (key) => {
+        await press(key, "KeyF", 70, 10);
+        await wait(() => project() && document.activeElement === project(), "project search from editor " + key);
+        if (local()) throw Error("project shortcut opened local find");
+        await press("Escape", "Escape", 27);
+        await wait(() => !project(), "project search closed");
+      };
+      await focusEditor();
+      await openProject("F");
+      await focusEditor();
+      await insert("中文");
+      await wait(() => lines()[11].innerText.includes("中文"), "text committed");
+      await focusEditor();
+      await openProject("f");
+      await focusEditor();
+      await press("z", "KeyZ", 90, 2);
+      await wait(() => lines()[11].innerText === before, "undo after project search");
+      await focusEditor();
+      await press("f", "KeyF", 70, 2);
+      await wait(() => local() && document.activeElement === local(), "local find from editor");
+      if (project()) throw Error("local shortcut opened project search");
+      await press("Escape", "Escape", 27);
+      await wait(() => !local(), "local find closed");
+      await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
+    }
     // Preserve the original first click and dirty-navigation journey above.
     const docText = () => lines().map(el => el.textContent);
     const base = docText();
@@ -463,7 +558,7 @@ export async function run(mode, root, stage, sleep) {
       await wait(master, "code switch");
       if (master().checked || document.body.innerText.includes("当前工作区已授权"))
         throw Error("code changed during disabled checks");
-      await click(() => master()?.closest("label"), "enable after editor-off");
+      await clickTrack(master, "enable after editor-off");
       await wait(
         () => master()?.checked && document.body.innerText.includes("当前工作区已授权"),
         "authorized at 100%",

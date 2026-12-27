@@ -99,6 +99,7 @@ it("切换标签和重新授权沿用原选区身份，重新选择相同代码�
     await waitFor(() => expect(token()).toBe(first));
     expect(documents.editor.snapshot(path)!.docId).not.toBe(original);
     const view = EditorView.findFromDOM(await screen.findByRole("textbox", { name: "文件源码" }))!;
+    act(() => view.focus());
     const select = () => act(() => view.dispatch({ selection: { anchor: 5, head: 7 }, userEvent: "select" }));
     select();
     const selected = token();
@@ -177,6 +178,11 @@ it("publishes only the foreground CM view and verifies the frozen path after the
     expect(read()?.selection).toBeUndefined();
     expect(source.read("D:/other", "agent")).toBeUndefined();
     act(() => view.dispatch({ selection: { anchor: 7, head: 5 } }));
+    expect(read()?.selection).toBeUndefined();
+    act(() => {
+      view.focus();
+      view.dispatch({ selection: { anchor: 7, head: 5 }, userEvent: "select.pointer" });
+    });
     const selected = read()!;
     expect(selected).toMatchObject({
       path: "src/A.java",
@@ -192,6 +198,7 @@ it("publishes only the foreground CM view and verifies the frozen path after the
     expect(spy).toHaveBeenCalled();
     act(() => view.dispatch({ changes: { from: 0, insert: "!" } }));
     expect(read()?.version).toBeGreaterThan(selected.version);
+    expect(read()?.selection).toBeUndefined();
     expect(rules).toHaveBeenCalledTimes(1);
     env.setTab("file-2");
     expect(read()).toBeUndefined();
@@ -295,6 +302,43 @@ it("denies remote, sensitive, escaping and ignored paths, including on retry aft
     env.dispose();
   }
 });
+it("授权晚于切回输入框时，不补挂选区或重放搜索定位", async () => {
+  const env = setup();
+  let allow!: (value: unknown[]) => void;
+  env.rules.mockReturnValueOnce(new Promise((resolve) => { allow = resolve; }));
+  const ui = render(
+    <>
+      <FilePreview documents={env.documents} contextTab="file-1" path={path}
+        project={project} onOpen={() => {}} />
+      <textarea aria-label="消息输入框" />
+    </>,
+  );
+  try {
+    const read = () => env.source.read(project, "agent");
+    const view = EditorView.findFromDOM(
+      await screen.findByRole("textbox", { name: "文件源码" }),
+    )!;
+    await waitFor(() => expect(env.rules).toHaveBeenCalled());
+    act(() => {
+      view.focus();
+      view.dispatch({ selection: { anchor: 5, head: 7 }, userEvent: "select.pointer" });
+      screen.getByLabelText("消息输入框").focus();
+    });
+    await act(async () => { allow([]); await Promise.resolve(); });
+    await waitFor(() => expect(read()?.path).toBe(frozen.path));
+    expect(read()?.selection).toBeUndefined();
+    act(() => {
+      view.focus();
+      view.dispatch({ selection: { anchor: 0, head: 2 }, userEvent: "select.search" });
+    });
+    expect(read()?.selection).toBeUndefined();
+    act(() => view.dispatch({ selection: { anchor: 0, head: 2 }, userEvent: "select" }));
+    expect(read()?.selection?.text).toBe("前文");
+  } finally {
+    ui.unmount();
+    env.dispose();
+  }
+});
 it("drops late authorizations after a tab change", async () => {
   const env = setup();
   let resolve!: (value: unknown[]) => void;
@@ -349,6 +393,11 @@ it("普通路径选中密钥正文也不自动附带，冻结引用派发时复�
     );
     expect(read()).toBeUndefined();
     act(() => view.dispatch({ changes: { from: 0, to: header.length } }));
+    expect(read()?.selection).toBeUndefined();
+    act(() => {
+      view.focus();
+      view.dispatch({ selection: { anchor: 0, head: 2 }, userEvent: "select" });
+    });
     expect(read()?.selection?.text).toBe("前文");
     for (const marker of [
       "-----BEGIN PRIVATE KEY-----",

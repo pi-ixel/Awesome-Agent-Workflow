@@ -27,28 +27,38 @@ for (const theme of ["暖白", "暗夜"]) {
       await expect(host.locator("[data-feedback-tone]")).toHaveCount(3);
       await expect(host).toContainText("× 3");
       await host.hover();
+      // 入场动画会改变纵坐标，等通知就位后再记录展开前的基准位置。
+      await host.evaluate(async (node) => {
+        await Promise.all(
+          node
+            .getAnimations({ subtree: true })
+            .filter(
+              (a) =>
+                a instanceof CSSAnimation && a.animationName === "toast-in",
+            )
+            .map((a) => a.finished),
+        );
+      });
       const shot = async (name: string) => {
-        await host.evaluate(async (node) => {
-          await Promise.all(
-            node
-              .getAnimations({ subtree: true })
-              .filter(
-                (a) =>
-                  a instanceof CSSAnimation && a.animationName === "toast-in",
-              )
-              .map((a) => a.finished),
-          );
-        });
         await view.screenshot({
           path: "out/feedback-" + theme + "-" + name + ".png",
-          clip: { x: 0, y: 0, width: view.viewportSize()!.width, height: name === "stack" ? 330 : 450 },
+          clip: {
+            x: 0,
+            y: 0,
+            width: view.viewportSize()!.width,
+            height: name === "stack" ? 330 : 450,
+          },
         });
       };
       const action = host.getByRole("button", { name: "打开设置" });
       const disclosure = host.locator("summary");
       const baseline = (await action.boundingBox())!;
       const toggle = (await disclosure.boundingBox())!;
-      expect(Math.abs(baseline.y + baseline.height/2 - toggle.y - toggle.height/2)).toBeLessThan(1);
+      expect(
+        Math.abs(
+          baseline.y + baseline.height / 2 - toggle.y - toggle.height / 2,
+        ),
+      ).toBeLessThan(1);
       await shot("stack");
       await host.getByText("查看详情").click();
       await expect(
