@@ -24,6 +24,7 @@ export type CandidatePage = SymbolWindow & {
     name: string;
     kind: string;
     owner?: string | null;
+    summary?: string | null;
     symbolId?: string;
     parentId?: string | null;
     body?: Destination["range"];
@@ -327,7 +328,7 @@ export function navigationForGrant(
         input: { op: "cancelView", view, root, session },
       }).catch(() => {}),
     candidates: async (
-      op: "definition" | "implementation" | "typeDefinition" | "references" | "routes" | "documentSymbol",
+      op: "definition" | "implementation" | "typeDefinition" | "references" | "routes" | "documentSymbol" | "hover",
       path: string,
       source: string,
       position: Point,

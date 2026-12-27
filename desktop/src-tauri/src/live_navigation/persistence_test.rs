@@ -369,6 +369,19 @@ fn navigation_native_restart() {
                 .is_err()
         );
         std::fs::write(&path, &source).unwrap();
+        let hover = scope
+            .query(
+                scope.cancel(),
+                json!({"op":"hover","path":path,"position":pos("run("),"source":source}),
+                &Windows::default(),
+                None,
+            )
+            .unwrap();
+        let item = &hover["items"][0];
+        assert_eq!(item["path"], path, "{hover}");
+        assert_eq!(item["name"], "run");
+        assert!(item["summary"].as_str().unwrap().contains("run("));
+        assert_eq!(item["range"]["start"], json!(pos("run(")));
         let types = || {
             scope
                 .query(

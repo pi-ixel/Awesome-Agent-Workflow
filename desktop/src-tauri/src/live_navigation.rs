@@ -167,7 +167,7 @@ pub fn language(name: &str) -> Option<Language> {
 fn candidate_request(input: &Value) -> bool {
     matches!(
         input["op"].as_str(),
-        Some("implementation" | "references" | "documentSymbol" | "typeDefinition")
+        Some("implementation" | "references" | "documentSymbol" | "typeDefinition" | "hover")
     ) || (input["op"] == "definition" && input["includeCandidates"] == true)
 }
 
@@ -756,6 +756,7 @@ impl Scope {
             }
             Some("definition") => Operation::Definition,
             Some("typeDefinition") => Operation::TypeDefinition,
+            Some("hover") => Operation::Hover,
             Some("documentSymbol" | "outline" | "relations" | "editor" | "editorCapabilities") => {
                 Operation::DocumentSymbol
             }
@@ -1368,7 +1369,7 @@ impl Scope {
                         .keys()
                         .any(|p| input_language(p) == Some(lang) && !cache.editor.contains(p));
                 for (path, item) in items {
-                    if op == Operation::DocumentSymbol && path != name {
+                    if matches!(op, Operation::DocumentSymbol | Operation::Hover) && path != name {
                         return Err(STALE.into());
                     }
                     if cache.dirty.contains_key(&path) && !cache.editor.contains(&path) {
@@ -1384,7 +1385,10 @@ impl Scope {
                     ) {
                         row["exact"] = json!(item.confidence == hyper_lsp_core::Confidence::Exact);
                     }
-                    if op == Operation::DocumentSymbol && lang == Language::Java {
+                    if op == Operation::Hover {
+                        row["summary"] = json!(item.detail);
+                        row["exact"] = json!(item.confidence == hyper_lsp_core::Confidence::Exact);
+                    } else if op == Operation::DocumentSymbol && lang == Language::Java {
                         row["owner"] = json!(item.detail)
                     }
                     rows.push(row)

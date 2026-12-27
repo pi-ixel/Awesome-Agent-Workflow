@@ -79,7 +79,7 @@ describe("项目草稿同步", () => {
     const file = "D:/app/Controller.java";
     try {
       mask.mockReturnValue({ ...state, mask: 2 });
-      for (const op of ["definition", "typeDefinition", "references", "outline"]) {
+      for (const op of ["definition", "typeDefinition", "hover", "references", "outline"]) {
         await expect(t.source(op, file)).rejects.toThrow();
       }
       expect(t.calls).toEqual([]);
