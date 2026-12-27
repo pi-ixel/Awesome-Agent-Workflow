@@ -107,6 +107,8 @@ export function useDocumentControls(root?: string | null, fileType?: string) {
     preferences,
     preferenceService,
     shortcuts,
+    projectSearch: (event: KeyboardEvent) =>
+      matchesShortcut(shortcuts, "global.projectSearch", event),
     addToChat: (event: KeyboardEvent) =>
       matchesShortcut(shortcuts, "editor.addToChat", event),
   };
