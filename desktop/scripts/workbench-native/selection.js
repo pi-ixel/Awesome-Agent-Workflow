@@ -24,35 +24,43 @@ export async function checkSelection({ all, click, file, input, mouse, press, sl
       const range = document.createRange();
       range.setStart(node, match.index);
       range.setEnd(node, match.index + match[0].length);
-      occurrences.push(range.getBoundingClientRect());
+      occurrences.push([...range.getClientRects()].filter(r => r.width && r.height));
     }
   }
   if (occurrences.length !== 2) throw Error("expected both SysUser tokens");
-  const { left, right, top, height } = occurrences[1];
-  const y = Math.round(top + height / 2);
-  // Use the nearest CSS pixel to the actual caret boundaries, including at 125%.
-  const from = Math.round(left), to = Math.round(right);
-  if (![from, to].every(x => line.contains(document.elementFromPoint(x, y))))
+  // A soft-wrapped word has one rectangle per visual line. The union may span
+  // the whole editor and its midpoint can land on entirely different text.
+  const parts = occurrences[1];
+  const first = parts[0], last = parts.at(-1);
+  const middle = r => Math.round(r.top + r.height / 2);
+  const x1 = Math.round(first.left), y1 = middle(first);
+  const x2 = Math.round(last.right), y2 = middle(last);
+  await stage("parameter boxes " + JSON.stringify(parts.map(r => [r.left, r.right, r.top, r.height].map(Math.round))));
+  if (!line.contains(document.elementFromPoint(x1, y1)) || !line.contains(document.elementFromPoint(x2, y2)))
     throw Error("parameter offscreen");
-  await mouse("mouseMoved", from, y);
-  await mouse("mousePressed", from, y);
+  await mouse("mouseMoved", x1, y1);
+  await mouse("mousePressed", x1, y1);
   for (let i = 1; i <= 10; i++) {
     await input("dispatchMouseEvent", {
-      type: "mouseMoved", x: from + (to - from) * i / 10, y, button: "left", buttons: 1,
+      type: "mouseMoved", x: x1 + (x2 - x1) * i / 10, y: y1 + (y2 - y1) * i / 10, button: "left", buttons: 1,
     });
     await sleep(20);
   }
-  await mouse("mouseReleased", to, y);
+  await mouse("mouseReleased", x2, y2);
   const current = () => document.getSelection()?.toString();
-  await stage("parameter drag x=" + from + ".." + to + " y=" + y + " length=" + current()?.length);
+  await stage("parameter drag length=" + current()?.length);
   await wait(() => current() === "SysUser", "drag parameter");
   await wait(() => editor.querySelector(".cm-selectionMatch"), "other occurrence");
   await sleep(250);
   const layer = await wait(() => editor.querySelector(".cm-selectionBackground"), "selection");
-  const r = layer.getBoundingClientRect();
+  const painted = [...editor.querySelectorAll(".cm-selectionBackground")].map(el => el.getBoundingClientRect());
   const margin = editor.querySelector(".cm-gutters").getBoundingClientRect().right;
-  if (document.getSelection()?.toString() !== "SysUser" || Math.abs(r.left - left) > 2 ||
-      Math.abs(r.right - right) > 2 || r.top > y || r.bottom < y || r.left < margin)
+  const aligned = parts.every(part => painted.some(r =>
+    r.top <= middle(part) && r.bottom >= middle(part) &&
+    r.left <= part.left + 2 && r.right >= part.right - 2 &&
+    (part !== first || Math.abs(r.left - part.left) <= 2) &&
+    (part !== last || Math.abs(r.right - part.right) <= 2)));
+  if (current() !== "SysUser" || !aligned || painted.some(r => r.left < margin))
     throw Error("selection not aligned with parameter");
 
   const canvas = document.createElement("canvas").getContext("2d");
