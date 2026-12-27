@@ -478,6 +478,26 @@ it("打开类型定义菜单后撤权不发请求", async () => {
   expect(candidates).not.toHaveBeenCalled();
   expect(t.panel().tabs).toHaveLength(1);
 });
+it("跨文件导航直接聚焦选区，不先切到文件面板再失焦", async () => {
+  const t = setup({ resolveOrList: () => Promise.resolve(target(b)) });
+  await t.row(a);
+  const focused: EventTarget[] = [];
+  const record = (event: FocusEvent) => { if (event.target) focused.push(event.target); };
+  document.addEventListener("focusin", record);
+  try {
+    await t.jump(a);
+    await t.row(b);
+    const pane = document.querySelector("aside")!;
+    const code = pane.querySelector(".cm-content")!;
+    expect(document.activeElement).toBe(code);
+    expect(window.getSelection()?.toString()).toBe("go");
+    expect(focused).toContain(code);
+    expect(focused).not.toContain(pane);
+  } finally {
+    document.removeEventListener("focusin", record);
+  }
+});
+
 it("定义完整且原生返回直达目标时只查一次", async () => {
   const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
   const t = setup({ resolveOrList });
