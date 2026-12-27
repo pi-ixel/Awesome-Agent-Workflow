@@ -97,6 +97,35 @@ fn rows(w: &mut Workspace, pending: Pending) -> Vec<(String, Item)> {
 }
 
 #[test]
+fn hosted_hover_is_a_read_only_query_and_cannot_commit_a_jump() {
+    let (_dir, _domain, mut workspaces) = fixture();
+    for (case, w) in CASES.iter().zip(&mut workspaces) {
+        let call = at(case.source, "run(");
+        let hover = |w: &mut Workspace| {
+            w.navigate(case.caller, call, case.source, Operation::Hover)
+                .unwrap()
+        };
+        let pending = hover(w);
+        if !w.provider.describe().operations.contains(&Operation::Hover) {
+            assert_eq!(pending.resolve().status(), Status::Unsupported);
+            continue;
+        }
+        let (answer, previous, next) = pending.resolve_page(0).unwrap();
+        assert_eq!((previous, next), (None, None));
+        let (items, _) = w.candidates(answer).unwrap();
+        assert_eq!(items.len(), 1, "{:?}: {items:?}", case.language);
+        let (path, item) = &items[0];
+        assert_eq!(path, case.caller);
+        assert_eq!(item.name, "run");
+        let answer = hover(w).resolve();
+        assert!(matches!(w.commit(answer), Err(Error::Invalid)));
+        let stale = hover(w).resolve();
+        w.cancel();
+        assert!(matches!(w.candidates(stale), Err(Error::Stale)));
+    }
+}
+
+#[test]
 fn h1_routes_same_names_to_their_own_language_and_document() {
     let (_dir, _domain, mut workspaces) = fixture();
     for (case, w) in CASES.iter().zip(&mut workspaces) {
