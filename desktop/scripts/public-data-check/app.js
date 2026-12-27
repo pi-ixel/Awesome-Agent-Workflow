@@ -296,6 +296,11 @@ export async function run(mode, root, stage, sleep) {
       await stage("Vue direct passed trusted="+trusted,true);
       return;
     }
+    // Keep a real, unrelated dirty edit across both accepted completions.
+    await go(2,0);
+    await insert("/* dirty-control */ ");
+    await wait(()=>row("/* dirty-control */ mod journal;"),"dirty control");
+    await stage("Rust unrelated dirty edit held");
     const late=[];
     async function timed(test,label) {
       const start=performance.now();

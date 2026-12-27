@@ -712,6 +712,8 @@ impl Scope {
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
+        #[cfg(test)]
+        static DOMAINS: AtomicU64 = AtomicU64::new(0);
         let editing = matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
         let read_token = if input["op"] == "editor" {
             let id = string(&input["request"], "requestId")?;
@@ -1081,6 +1083,8 @@ impl Scope {
                             }
                         }
                         self.check_lane(lane, epoch)?;
+                        #[cfg(test)]
+                        DOMAINS.fetch_add(1, Ordering::Relaxed);
                         cache.domain = Some((d, session));
                     }
                     let (domain, session) = cache.domain.as_mut().ok_or(STALE)?;
@@ -1122,6 +1126,23 @@ impl Scope {
                     }
                 }
                 let w = &cache.workers.iter().find(|(l, _)| *l == lang).unwrap().1;
+                #[cfg(test)]
+                let measure = {
+                    let domain = &cache.domain;
+                    let mode = if cache.inventory.is_some() { "manifest" } else { "resident" };
+                    let dirty = cache.editor.contains(&name);
+                    let held = cache.dirty.get(&name).is_some_and(|t| t.contains("/* dirty-control */"));
+                    let started = Instant::now();
+                    let count = DOMAINS.load(Ordering::Relaxed);
+                    move |action: &str| {
+                        if lang == Language::Rust && std::env::var("EDITOR_UI_MODE").as_deref() == Ok("editor-off") {
+                            if let Some((d, session)) = domain {
+                                eprintln!("RUST_CONTROL op={action} epoch={epoch} domain={count} revision={} mode={mode} dirty={dirty} held={held} parses={} ms={}",
+                                    hyper_lsp_core::HostServices::revision(session.as_ref()), d.parses()[2], started.elapsed().as_millis());
+                            }
+                        }
+                    }
+                };
                 if rebuilding {
                     let cancel = Cancellation::default();
                     *self.token.lock().map_err(|_| STALE)? = Some(cancel.clone());
@@ -1177,6 +1198,8 @@ impl Scope {
                         worker.assist(&name, req, &current, &read_token, display_path)
                     }
                     .map_err(|e| format!("编辑请求未完成：{e:?}"))?;
+                    #[cfg(test)]
+                    measure(input["request"]["action"]["op"].as_str().unwrap_or("capabilities"));
                     self.verify()?;
                     self.check_lane(lane, epoch)?;
                     // The provider only sees successfully admitted inputs. Its coverage
@@ -1328,6 +1351,10 @@ impl Scope {
                     pending.resolve()
                 };
                 self.check_lane(lane, epoch)?;
+                #[cfg(test)]
+                if op == Operation::Definition {
+                    measure("definition");
+                }
                 // The legacy API still returns a single destination or null. New
                 // callers may inspect the same checked page when direct() refuses.
                 if op == Operation::Definition
