@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 const env=process.env;
 assert.equal(env.GITHUB_EVENT_NAME,"workflow_dispatch");
-assert.equal(env.GITHUB_REF,"refs/heads/codex/desktop-clean-ff40e360");
+assert.equal(env.GITHUB_REF,"refs/heads/codex/desktop-direct-focus-paired");
 assert.equal(env.RUNNER_ENVIRONMENT,"github-hosted");
 assert.equal(env.GITHUB_ACTIONS,"true");
 assert.equal(env.GITHUB_SHA,env.CANDIDATE);
