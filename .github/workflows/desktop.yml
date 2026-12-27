@@ -484,6 +484,23 @@ jobs:
         if: matrix.suite == 'workflow'
         run: cargo test --manifest-path workflow-engine-rs/Cargo.toml --locked --no-fail-fast -- --skip real_icode
 
+      - name: Verify both locked Hyper graphs for Windows
+        if: matrix.suite == 'native'
+        shell: python
+        run: |
+          import json,subprocess
+          pins={'hyper-lsp-core':'3876c56f11deab65f8e7d95dd2940c8040a31fe2','hyper-java-lsp':'f497e3754a81cad9bb76ee6643b794ebdf6d13a0','hyper-web-lsp':'a25b080f455e61821d0ed9a8810a65df7cf770d5','hyper-rust-lsp':'5ea198db80eb25df0485cef59a330bc63dff43a7'}
+          for host in ['src-tauri','java-navigation-g1']:
+              graph=json.loads(subprocess.check_output(['cargo','metadata','--locked','--format-version','1','--filter-platform','x86_64-pc-windows-msvc','--manifest-path',host+'/Cargo.toml']))
+              nodes={n['id']:n['dependencies'] for n in graph['resolve']['nodes']}
+              ids={}
+              for name,sha in pins.items():
+                  p,=[p for p in graph['packages'] if p['name']==name]
+                  assert p['source'].endswith('?rev='+sha+'#'+sha), p
+                  ids[name]=p['id']
+                  assert p['id'] in nodes[graph['resolve']['root']],name
+              for name in list(pins)[1:]: assert ids['hyper-lsp-core'] in nodes[ids[name]],name
+              print('Verified unique Core and three direct providers:',host,ids)
       - name: Native Rust tests
         if: matrix.suite == 'native'
         env:
