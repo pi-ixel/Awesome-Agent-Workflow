@@ -54,7 +54,7 @@ import {
 // Do not collapse dot segments, fold case or rewrite POSIX filenames.
 function sameDiagnosticFile(target: unknown, path: string) {
   if (target === path) return true;
-  if (typeof target !== "string" || !/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return false;
+  if (typeof target !== "string" || !/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(path)) return false;
   return target.replaceAll("\\", "/") === path.replaceAll("\\", "/");
 }
 
