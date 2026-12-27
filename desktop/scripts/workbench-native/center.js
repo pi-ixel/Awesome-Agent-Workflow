@@ -254,6 +254,48 @@ export async function checkArrowCenter({
   );
   await shot(22);
   await stage("Alt+6 project groups filtered F4 Peer passed");
+  const peer = () => lines().find(el => el.textContent.includes("class Peer"));
+  await click(peer, "focus Peer", 30);
+  const editor = await wait(() => peer()?.closest(".cm-content"), "Peer editor");
+  await wait(() => document.activeElement === editor, "Peer focus");
+  const cancelSearch = async (label) => {
+    await press("Escape", "Escape", 27);
+    await wait(() => !all('[role="dialog"][aria-label="' + label + '"]').length, label + " closed");
+    await wait(() => peer() && document.activeElement === editor, label + " focus restored");
+  };
+  for (let i = 0; i < 2; i++) {
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await input("dispatchKeyEvent", {
+        type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
+        modifiers: type === "keyUp" ? 0 : 8,
+      });
+    }
+    await sleep(65);
+  }
+  const global = '[role="dialog"][aria-label="全局搜索"] ';
+  const globalInput = () => all(global + 'input[aria-label="全局搜索"]')[0];
+  await wait(() => document.activeElement === globalInput(), "double Shift focus");
+  await click(() => all(global + "button").find(b => b.innerText.trim() === "文件"), "files tab");
+  await wait(() => document.activeElement === globalInput(), "files focus");
+  await insert("SysUserMapper");
+  const result = () => all(global + '[role="option"]').find(el => el.textContent.includes("SysUserMapper.java"));
+  await wait(result, "global file");
+  const previewButton = () => all(global + '[aria-label="预览搜索结果"]')[0];
+  if (previewButton()?.getAttribute("aria-pressed") !== "true")
+    await click(previewButton, "enable preview");
+  await click(result, "file preview");
+  await wait(() => all(global + '[aria-label="代码预览"] code').some(el => el.textContent.includes("findFirst")), "global preview");
+  await shot(23);
+  await cancelSearch("全局搜索");
+  await press("F", "KeyF", 70, 10);
+  const content = '[role="dialog"][aria-label="项目内容搜索"] ';
+  await wait(() => document.activeElement === all(content + 'input[aria-label="搜索内容"]')[0], "project search focus");
+  await insert("findFirst");
+  await wait(() => all(content + '[role="option"][aria-selected="true"]').some(el => el.title === "SysUserMapper.java:3:10"), "selected match");
+  await wait(() => all(content + '[aria-label="代码预览"] mark').some(el => el.textContent === "findFirst"), "project preview");
+  await shot(24);
+  await cancelSearch("项目内容搜索");
+  await stage("double Shift and project search preview focus restored");
   if (tree()?.getAttribute("aria-selected") !== "true")
     await click(tree, "return file tree");
   await wait(
