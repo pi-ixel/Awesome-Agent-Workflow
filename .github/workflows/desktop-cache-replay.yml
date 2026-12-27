@@ -1,29 +1,86 @@
-name: Desktop cache upgrade
-
+name: RuoYi Mapper host contract
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-host-mapper-budget' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native]
+        case: [java]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check exact native build inputs
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD^) -cne '6ed280909b66afec2906de5149cab72c72d1685f') { throw 'wrong candidate' }
+          $files = git diff --name-only HEAD^ HEAD
+          if (($files -join ',') -cne '.github/workflows/desktop-cache-replay.yml') { throw 'unexpected file change' }
+      - name: Set up Rust stable
+        if: matrix.suite != 'ops'
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Restore Rust dependencies for this isolated build
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: false
+      - name: Reject reused test binaries before building
+        run: |
+          if (Test-Path 'src-tauri/target/ci-tests/desktop-ci-tests.exe') { throw 'unexpected prior executable' }
+
+      - name: Use only the public Mapper source pair and its Maven models
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,hashlib
+          rev='e7e155063cfd8d6993625835b5bd3910260cc981'
+          with urllib.request.urlopen('https://codeload.github.com/yangzongzhuan/RuoYi-Vue/zip/'+rev,timeout=90) as response:
+              z=zipfile.ZipFile(io.BytesIO(response.read()))
+          for name in ['ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java','ruoyi-system/src/main/resources/mapper/system/SysUserMapper.xml','pom.xml','ruoyi-system/pom.xml']:
+              data=z.read('RuoYi-Vue-'+rev+'/'+name)
+              print(name,hashlib.sha256(data).hexdigest())
+              target=pathlib.Path(os.environ['RUNNER_TEMP'])/'mapper'/name
+              target.parent.mkdir(parents=True,exist_ok=True)
+              target.write_bytes(data)
+      - name: Exercise authorized navigation both ways and reject unrelated XML
         env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          $env:AAW_RUOYI = Join-Path $env:RUNNER_TEMP mapper
+          $env:AAW_MAPPER_STREAM = 'budget'
+          Set-Location src-tauri
+          rustfmt --edition 2024 --config skip_children=true --check src/live_navigation/mapper.rs src/live_navigation.rs src/language_services/mod.rs src/language_services/inventory.rs src/live_navigation/ruoyi_test.rs
+          cargo test --locked --lib --target x86_64-pc-windows-msvc java_mapper_host_contract -- --ignored --nocapture --test-threads=1 2>&1 | Tee-Object -Variable log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not ($log -match '1 passed')) { throw 'test missing' }
