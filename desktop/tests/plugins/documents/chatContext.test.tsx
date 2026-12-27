@@ -67,6 +67,43 @@ function setup(owner = project) {
   };
 }
 
+it("切换标签和重新授权沿用原选区身份，重新选择相同代码才更新", async () => {
+  const env = setup();
+  const { source, documents } = env;
+  const token = () => source.selectionToken?.(project, "agent");
+  const mount = () => render(
+    <FilePreview documents={documents} contextTab="file-1" path={path} project={project} onOpen={() => {}} />,
+  );
+  const release = documents.editor.retain(path, project);
+  let ui = mount();
+  try {
+    await waitFor(() => expect(source.read(project, "agent")).toBeDefined());
+    const first = token();
+    expect(first).toBeDefined();
+    env.setTab("file-2");
+    expect(token()).toBeUndefined();
+    env.setTab("file-1");
+    await waitFor(() => expect(token()).toBe(first));
+    ui.unmount();
+    ui = mount();
+    await waitFor(() => expect(token()).toBe(first));
+    const view = EditorView.findFromDOM(await screen.findByRole("textbox", { name: "文件源码" }))!;
+    const select = () => act(() => view.dispatch({ selection: { anchor: 5, head: 7 }, userEvent: "select" }));
+    select();
+    const selected = token();
+    expect(selected).toBeDefined();
+    expect(selected).not.toBe(first);
+    act(() => view.dispatch({ selection: { anchor: 5, head: 7 } }));
+    expect(token()).toBe(selected);
+    select();
+    expect(token()).not.toBe(selected);
+  } finally {
+    ui.unmount();
+    release();
+    env.dispose();
+  }
+});
+
 it("publishes only the foreground CM view and verifies the frozen path after the editor closes", async () => {
   const env = setup();
   const { source, documents, rules } = env;

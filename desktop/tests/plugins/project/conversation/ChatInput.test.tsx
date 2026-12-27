@@ -400,16 +400,20 @@ describe("ChatInput 编辑器自动引用", () => {
     useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
     const verify = vi.fn(() => Promise.resolve(true));
     let selected = focus;
+    let token = {};
+    const alternateToken = {};
     const read = vi.fn(() => ({ ...selected, before: "不发送", after: "不发送" }));
     const listeners = new Set<() => void>();
     const editorContext = {
       verify, read,
+      selectionToken: (project: string) => project === "D:/other" ? alternateToken : token,
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => { listeners.delete(listener); };
       },
     };
     const select = (next = focus) => {
+      token = {};
       selected = next;
       listeners.forEach((notify) => notify());
     };
@@ -467,6 +471,9 @@ describe("ChatInput 编辑器自动引用", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
     act(() => useWorkspaceStore.setState({ activePath: "D:/other" }));
     expect(screen.queryByLabelText("移除本次编辑器引用")).not.toBeNull();
+    await userEvent.type(getTextarea(), "另一项目{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
     act(() => useWorkspaceStore.setState({ activePath: "D:/example" }));
     expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
   });

@@ -318,7 +318,11 @@ export function MarkdownSourceEditor({
           EditorView.updateListener.of((update) => {
             if (!readOnly && update.docChanged)
               editor.edit(path, update.state.doc.toString());
-            if (update.docChanged || update.selectionSet) editorFocusChanged(update.view);
+            if (update.docChanged || update.selectionSet) {
+              // 恢复光标也会触发 selectionSet，不能因此重复发送上次引用。
+              editorFocusChanged(update.view, update.docChanged ||
+                update.transactions.some((tr) => tr.isUserEvent("select")));
+            }
           }),
         ],
       }),

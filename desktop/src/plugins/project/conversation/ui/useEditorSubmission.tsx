@@ -15,6 +15,9 @@ import {
 } from "../editorSubmission.ts";
 import type { ConversationDocumentView } from "./documentView.ts";
 
+// 仅记不透明的选区身份。组件重挂仍有效，文档释放后不保留路径和正文。
+const consumed = new WeakSet<object>();
+
 interface Input {
   readonly documents?: ConversationDocumentView["fileReferences"];
   readonly project: string | null;
@@ -75,19 +78,21 @@ export function useEditorSubmission(input: Input) {
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState<Decision>();
   const pending = useRef<{ cancel?: () => void } | null>(null);
-  const [revision, refresh] = useReducer((value: number) => value + 1, 0);
-  // 只记已发送的编辑器通知序号，不保留选区正文。再次选择相同代码也会产生新通知。
-  const [consumed, setConsumed] = useState<{ project: string; revision: number }>();
+  const [, refresh] = useReducer((value: number) => value + 1, 0);
   useLayoutEffect(() => {
-    if (!enabled || !source) return;
+    if (!enabled || !source || extension) return;
     return source.subscribe(refresh);
-  }, [enabled, source]);
+  }, [enabled, source, extension]);
 
-  const alreadySent = consumed?.project === project && consumed?.revision === revision;
-  const candidate = enabled && !extension && scope && !alreadySent && !removed.has(scope)
+  const candidate = enabled && !extension && scope && !removed.has(scope)
     ? readCandidate(source, project, agentKey)
     : undefined;
-  const focus = candidate && !duplicate(input, candidate) ? candidate : undefined;
+  const token = candidate && project && agentKey
+    ? source?.selectionToken?.(project, agentKey)
+    : undefined;
+  const focus = candidate && !(token && consumed.has(token)) && !duplicate(input, candidate)
+    ? candidate
+    : undefined;
 
   useLayoutEffect(() => {
     return () => {
@@ -173,7 +178,10 @@ export function useEditorSubmission(input: Input) {
     busy,
     submit,
     accepted() {
-      if (candidate && project) setConsumed({ project, revision });
+      if (token && !consumed.has(token)) {
+        consumed.add(token);
+        refresh();
+      }
       if (scope && removed.has(scope)) {
         const next = new Set(removed);
         next.delete(scope);

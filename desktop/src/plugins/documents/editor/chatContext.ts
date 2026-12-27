@@ -27,9 +27,9 @@ type Bindings = {
   attach(mount: Mount): () => void;
 };
 const ports = new WeakMap<EditorContextSource, Bindings>();
-const updates = new WeakMap<EditorView, () => void>();
-export function editorFocusChanged(view: EditorView) {
-  updates.get(view)?.();
+const updates = new WeakMap<EditorView, (renew: boolean) => void>();
+export function editorFocusChanged(view: EditorView, renew: boolean) {
+  updates.get(view)?.(renew);
 }
 export function contextBindings(source?: EditorContextSource) {
   return source && ports.get(source);
@@ -127,6 +127,9 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
   let controls: Controls | undefined, detach: (() => void) | undefined;
   let active: Mount | undefined;
   let mountedId: string | undefined;
+  // 文档快照会随保存和恢复替换，docId 则只在关闭后重开时改变。
+  // 只在挂载时清理旧标识，输入和选区通知不遍历工作区。
+  const tokens = new Map<string, object>();
   let checkedVersion: number | undefined;
   let sensitive = false;
   let allowed = false,
@@ -240,6 +243,10 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       )
         return focus;
     },
+    selectionToken(project, agentKey) {
+      const current = source.read(project, agentKey);
+      return current && tokens.get(current.docId);
+    },
     // 排队、重发时标签可能已关闭。仅以发送目标和冻结的相对路径重新访问授权端口。
     async verify(project, agentKey, frozen) {
       if (!agentKey || !enabled() || privateKey(frozen.selection?.text ?? ""))
@@ -270,8 +277,13 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       active = m;
       checkedVersion = undefined;
       mountedId = editor.snapshot(m.path)?.docId;
-      const change = () => {
-        if (active === m) update();
+      const live = new Set(Object.values(editor.state.getState().documents).map((doc) => doc.docId));
+      for (const id of tokens.keys()) if (!live.has(id)) tokens.delete(id);
+      if (mountedId && !tokens.has(mountedId)) tokens.set(mountedId, {});
+      const change = (renew = false) => {
+        if (active !== m) return;
+        if (renew && mountedId) tokens.set(mountedId, {});
+        update();
       };
       updates.set(m.view, change);
       const end = () => queueMicrotask(change);
@@ -302,6 +314,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       detach?.();
       active = undefined;
       refresh(true);
+      tokens.clear();
       listeners.clear();
       ports.delete(source);
     },
