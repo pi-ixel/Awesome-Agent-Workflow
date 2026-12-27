@@ -141,6 +141,10 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   );
   if (name !== "preflight")
     assert.ok(fs.statSync(path.join(root, dir, "frame-09.png")).size > 0);
+  if (reopen) {
+    assert.ok(log.includes("I1 stage=" + name + " restored setting"));
+    assert.ok(fs.statSync(path.join(root, dir, "frame-10.png")).size > 0);
+  }
   if (name === "editor-off" || name === "editor-on") {
     assert.ok(log.includes("I1 stage=multi input undo passed " + name));
     for (const n of [27, 28]) {
@@ -157,13 +161,14 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
       "Java quick fix undo partial format retained",
       "code on off edit undo on jump passed",
       "conflict cancel reload disjoint save passed",
+      "shortcut conflict replaced old inactive new multi undo passed",
       marker,
     ]) {
       const at = log.indexOf("I1 stage=" + step);
       assert.ok(at > previous, "missing or out-of-order " + step);
       previous = at;
     }
-    for (const n of [14, 17, 18, 20, 21, 22, 23, 24, 25, 26, 29, 30]) {
+    for (const n of [14, 17, 18, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32]) {
       assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
     }
   }

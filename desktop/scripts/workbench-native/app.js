@@ -1,4 +1,5 @@
 /* global document, window, devicePixelRatio */
+import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
 import { verifyToggle } from "./toggle.js";
 import { checkFix } from "./fix.js";
@@ -171,17 +172,18 @@ export async function run(mode, root, stage, sleep) {
       const enabled = mode === "reopen-on";
       const master = () => document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
       await wait(() => btn("设置") && text("fixture"), "restored synthetic workspace");
-      await button("设置");
-      await file("代码智能");
-      await wait(() => master() && !master().disabled && master().checked === enabled &&
-        document.body.innerText.includes("当前工作区已授权") === enabled, "restored navigation setting");
-      await shot(9);
-      await button("关闭设置");
       await move(await wait(() => text("fixture"), "restored project"));
       await button("浏览项目文件");
       await file("Same.java");
       const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
       await wait(() => lines().some(el => el.textContent.trim() === "void middle();"), "source after restart");
+      await button("设置");
+      await file("代码智能");
+      await wait(() => master() && !master().disabled && master().checked === enabled, "persisted toggle");
+      await stage(mode + " restored setting");
+      await wait(() => document.body.innerText.includes("当前工作区已授权") === enabled, "project authorization after opening");
+      await shot(9);
+      await button("关闭设置");
       if (enabled) {
         await click(arrow, "restored arrow");
         await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
@@ -465,6 +467,7 @@ export async function run(mode, root, stage, sleep) {
       await checkFix({ all, click, file, lines, press, shot, stage, wait });
       await verifyToggle({ all, button, click, file, insert, lines, master, press, shot, wait, stage });
       await verifyConflict({ all, button, click, file, insert, lines, press, shot, wait, stage });
+      await rebindCarets({ all, button, click, insert, lines, press, shot, wait, stage });
     }
     await stage(mode + " passed trusted=" + trusted, true);
   } catch (e) {
