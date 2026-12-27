@@ -55,7 +55,7 @@ fn main() {
         );
         assert_eq!(domain.parses(), expected);
         let rebuilt = expected.into_iter().filter(|&n| n > 0).count() as u64;
-        assert!(stats.0 >= 3 - rebuilt && stats.2 >= rebuilt);
+        assert_eq!(stats, (3 - rebuilt, rebuilt, rebuilt));
         drop(session);
         drop(domain);
         assert_eq!(budget.in_use(), 0);
