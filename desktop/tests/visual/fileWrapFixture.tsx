@@ -10,11 +10,15 @@ import type { GitService } from "../../src/plugins/git/service.ts";
 import type { GitSnapshot } from "../../src/plugins/host/types.ts";
 import "../../src/shared/styles/index.css";
 
-const project = "D:/test";
-const path = "server.log";
+const selection = new URLSearchParams(location.search).get("selection");
+const project = selection === "read" ? "//aaw-remote/test/project" : "D:/test";
+const path = selection ? "SysUserMapper.java" : "server.log";
 const token = "0123456789".repeat(24);
 const rows = Number(new URLSearchParams(location.search).get("rows"));
-const content = [108, 1008, 10008].includes(rows)
+const content = selection
+  ? "interface SysUserMapper {\n" + "    //\n".repeat(19) +
+    "    public List<SysUser> selectUserList(SysUser sysUser);\n}"
+  : [108, 1008, 10008].includes(rows)
   ? "row\n".repeat(rows - 2) + `${token}\nnext log entry`
   : `${token}\nnext log entry`;
 const documents = createDocuments({
@@ -77,7 +81,7 @@ createRoot(document.getElementById("root")!).render(
   <div className="flex gap-4 p-6 pt-24">
     <section
       aria-label="日志预览"
-      className="h-[460px] w-[340px] overflow-hidden"
+      className={selection ? "h-[680px] w-[850px] overflow-hidden" : "h-[460px] w-[340px] overflow-hidden"}
     >
       <DocumentAnnotationContext.Provider value={editor}>
         <FilePreview
