@@ -11,7 +11,7 @@ import tailwind from "@tailwindcss/vite";
 const release=process.argv[2]==="--release";
 const profile=release?"release":"debug";
 assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
-assert.equal(process.env.GITHUB_REF,"refs/heads/codex/isolated-java-release-231dd904");
+assert.equal(process.env.GITHUB_REF,"refs/heads/codex/desktop-java-pws-ff40e360");
 assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
 assert.equal(process.env.CHECKS_ONLY,"true");
 const desktop = fileURLToPath(new URL("../", import.meta.url));
@@ -191,4 +191,3 @@ console.log("PUBLIC_AB outcomes",profile,checks,failed);
 fs.writeFileSync(path.join(root,"comparison.json"),JSON.stringify({profile,commit,exeSha256,bundleSha256,checks,failed}),{flag:"wx"});
 assert.deepEqual(failed,[]);
 console.log("Public smoke", {commit, exeSha256, bundleSha256, checks});
-

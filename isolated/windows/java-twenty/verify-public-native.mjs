@@ -11,15 +11,15 @@ import tailwind from "@tailwindcss/vite";
 const release=process.argv[2]==="--release";
 const profile=release?"release":"debug";
 assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
-assert.equal(process.env.GITHUB_REF,"refs/heads/codex/isolated-java-release-231dd904");
+assert.equal(process.env.GITHUB_REF,"refs/heads/codex/desktop-java-pws-ff40e360");
 assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
 assert.equal(process.env.CHECKS_ONLY,"true");
 const desktop = fileURLToPath(new URL("../", import.meta.url));
-const scripts = path.join(desktop, "scripts/public-workbench");
+const scripts = path.join(desktop, "scripts/tabs-workbench");
 if(!release) fs.cpSync(path.join(desktop, "scripts/workbench-native"), scripts, {recursive: true, force:false, errorOnExist:true});
-if(!release) for (const f of ["launch.ps1","app.js","TreeProbe.cs"]) fs.copyFileSync(path.join(desktop, "scripts/public-data-check", f),path.join(scripts,f));
+if(!release) for (const f of ["launch.ps1","app.js","TreeProbe.cs"]) fs.copyFileSync(path.join(desktop, "scripts/public-data-twenty", f),path.join(scripts,f));
 assert.ok(process.env.RUNNER_TEMP);
-const root = path.join(process.env.RUNNER_TEMP, release?"public-release":"public-workbench");
+const root = path.join(process.env.RUNNER_TEMP, release?"tabs-release":"tabs-workbench");
 const output = path.join(root, "ui-dist");
 const compiled = release ? path.join(process.env.RUNNER_TEMP,"release-test.exe") : path.join(
   desktop,
@@ -44,7 +44,7 @@ let excluded = false,
   isolatedStorage = false;
 if(release) {
   assert.equal(exeSha256,fs.readFileSync(path.join(process.env.RUNNER_TEMP,"release-test.sha"),"utf8"));
-  fs.cpSync(path.join(process.env.RUNNER_TEMP,"public-workbench","ui-dist"),output,{recursive:true,force:false,errorOnExist:true});
+  fs.cpSync(path.join(process.env.RUNNER_TEMP,"tabs-workbench","ui-dist"),output,{recursive:true,force:false,errorOnExist:true});
 } else {
 await build({
   root: scripts,
@@ -100,7 +100,7 @@ function bundleHash() {
   );
 }
 const bundleSha256 = bundleHash();
-const pair=path.join(process.env.RUNNER_TEMP,"public-ui.sha");
+const pair=path.join(process.env.RUNNER_TEMP,"tabs-ui.sha");
 if(release) assert.equal(bundleSha256,fs.readFileSync(pair,"utf8"));
 else fs.writeFileSync(pair,bundleSha256,{flag:"wx"});
 console.log("PUBLIC_AB",profile,commit,exeSha256,bundleSha256);
@@ -191,4 +191,3 @@ console.log("PUBLIC_AB outcomes",profile,checks,failed);
 fs.writeFileSync(path.join(root,"comparison.json"),JSON.stringify({profile,commit,exeSha256,bundleSha256,checks,failed}),{flag:"wx"});
 assert.deepEqual(failed,[]);
 console.log("Public smoke", {commit, exeSha256, bundleSha256, checks});
-
