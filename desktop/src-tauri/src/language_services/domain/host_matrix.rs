@@ -182,14 +182,46 @@ fn assist(w: &mut Workspace, case: &Case, action: Value) -> Value {
 
 #[test]
 fn java_project_diagnostics_use_the_session_without_a_document_filter() {
-    let (_dir, _domain, mut workers) = fixture();
+    let (_dir, domain, mut workers) = fixture();
     let (case, w) = CASES
         .iter()
         .zip(&mut workers)
         .find(|(case, _)| case.language == Language::Java)
         .unwrap();
-    let page = assist(w, case, json!({"op":"diagnostics", "scope":"project"}));
-    assert!(page["items"].is_array());
+    // Keep the editor anchored on the interface. Only a project check can
+    // report a mismatched call in the separate caller after a signature edit.
+    let mut view = *case;
+    view.caller = case.target;
+    view.source = case.declaration;
+    let diagnostics = |w: &mut Workspace, view: &Case, scope: &str| {
+        assist(w, view, json!({"op":"diagnostics", "scope":scope}))
+    };
+    assert_eq!(diagnostics(w, &view, "project")["items"], json!([]));
+    view.source = "interface Api { void run(String id); }";
+    domain
+        .edit(case.language, SESSION, case.target, 2, view.source.into())
+        .unwrap();
+    assert_eq!(diagnostics(w, &view, "file")["items"], json!([]));
+    let page = diagnostics(w, &view, "project");
+    assert_eq!(page["complete"], false, "{page}");
+    assert_eq!(page["items"].as_array().unwrap().len(), 1, "{page}");
+    let mismatch = &page["items"][0];
+    assert_eq!(mismatch["rule"], "java.argument.type");
+    assert_eq!(
+        mismatch["location"]["path"],
+        w.root.join(case.caller).to_string_lossy().into_owned()
+    );
+    domain
+        .edit(
+            case.language,
+            SESSION,
+            case.target,
+            3,
+            case.declaration.into(),
+        )
+        .unwrap();
+    view.source = case.declaration;
+    assert_eq!(diagnostics(w, &view, "project")["items"], json!([]));
 }
 
 #[test]
