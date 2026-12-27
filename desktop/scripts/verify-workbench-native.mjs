@@ -131,6 +131,12 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
   );
   if (name !== "preflight")
     assert.ok(fs.statSync(path.join(root, dir, "frame-09.png")).size > 0);
+  if (name === "editor-off" || name === "editor-on") {
+    assert.ok(log.includes("I1 stage=multi input undo passed " + name));
+    for (const n of [27, 28]) {
+      assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
+    }
+  }
   if (name === "editor-off") {
     let previous = -1;
     for (const step of [
