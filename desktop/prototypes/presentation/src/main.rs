@@ -5301,11 +5301,16 @@ fn apply_draft_write(
         return Ok(result);
     }
     let before = draft.rev;
+    let timing = std::env::var_os("AAW_SLIDES_PERF_DIR").map(|_| std::time::Instant::now());
     let result = action(draft)?;
     if draft.rev != before {
+        let action_us = timing.map(|start| start.elapsed().as_micros());
         draft
             .checkpoint(checkpoint)
             .context("草稿仍在内存中，写入恢复记录失败")?;
+        if let Some(action_us) = action_us {
+            eprintln!("slides-perf rev={} action_us={action_us}", draft.rev);
+        }
     }
     Ok(result)
 }
