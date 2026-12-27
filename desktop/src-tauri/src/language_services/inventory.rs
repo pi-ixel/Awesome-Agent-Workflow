@@ -298,6 +298,10 @@ impl Inventory {
     pub(crate) fn valid(&self) -> bool {
         self.epoch.load(Ordering::Acquire) == self.revision
     }
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.values().map(|entry| entry.name.as_ref())
+    }
+
     pub(crate) fn enumerate_with(
         &self,
         extra: &Self,

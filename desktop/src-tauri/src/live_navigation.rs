@@ -215,6 +215,7 @@ enum ReadPlan<'a> {
     All,
     Single(Language),
     Mapper,
+    MapperView(&'a str),
     Visible(Language, &'a Cancellation),
     Routes,
 }
@@ -321,7 +322,7 @@ impl Scope {
         windows: &Windows,
         plan: ReadPlan<'_>,
     ) -> Result<()> {
-        let mapping = matches!(plan, ReadPlan::Mapper);
+        let mapping = matches!(plan, ReadPlan::Mapper | ReadPlan::MapperView(_));
         if cache.epoch != epoch {
             *cache = Cache::default();
             let index = if root == self.root {
@@ -481,6 +482,7 @@ impl Scope {
                     }
                     input_language(name) == Some(l)
                 }
+                ReadPlan::MapperView(path) => name == path || mapper_path(name),
                 ReadPlan::Mapper => input_language(name) == Some(Language::Java),
                 ReadPlan::Single(l) => input_language(name) == Some(l),
                 ReadPlan::Focus(q) => {
@@ -815,7 +817,7 @@ impl Scope {
             Some("definition") => Operation::Definition,
             Some("typeDefinition") => Operation::TypeDefinition,
             Some("hover") => Operation::Hover,
-            Some("documentSymbol" | "outline" | "relations" | "editor" | "editorCapabilities") => {
+            Some("documentSymbol" | "outline" | "relations" | "mapperOrigins" | "editor" | "editorCapabilities") => {
                 Operation::DocumentSymbol
             }
             Some("implementation") => Operation::Implementation,
@@ -920,12 +922,17 @@ impl Scope {
             let (root, relative) = self.locate(Path::new(string(&input, "path")?))?;
             if root != &self.root
                 || navigation_language(&relative).is_none()
-                || (mapper_path(&relative) && input["op"] != "documentSymbol")
+                || (mapper_path(&relative) && input["op"] != "documentSymbol" && input["op"] != "mapperOrigins")
             {
                 return Err(STALE.into());
             }
             doc_name = relative;
-            if mapper_path(&doc_name) {
+            if input["op"] == "mapperOrigins" {
+                if navigation_language(&doc_name) != Some(Language::Java) || inspection.is_none() {
+                    return Err(STALE.into());
+                }
+                ReadPlan::MapperView(&doc_name)
+            } else if mapper_path(&doc_name) {
                 ReadPlan::Mapper
             } else if input["op"] == "editor" {
                 ReadPlan::Single(language(&doc_name).ok_or(STALE)?)
@@ -1279,6 +1286,15 @@ impl Scope {
                 }
 
                 if let Some((generation, cancel)) = &inspection {
+                    if input["op"] == "mapperOrigins" {
+                        let page = mapper::origins(cache, w, &name, &input, cancel, epoch, root)?;
+                        self.verify()?;
+                        self.check_lane(lane, epoch)?;
+                        if cancel.cancelled() {
+                            return Err(STALE.into());
+                        }
+                        return Ok(page);
+                    }
                     let visible = if input["op"] == "relations" {
                         Some(serde_json::from_value(input["visible"].clone()).map_err(|_| STALE)?)
                     } else {
@@ -1761,7 +1777,7 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         }
         return Ok(Value::Null);
     }
-    let inspection = if matches!(input["op"].as_str(), Some("outline" | "relations")) {
+    let inspection = if matches!(input["op"].as_str(), Some("outline" | "relations" | "mapperOrigins")) {
         let id = string(&input, "view")?.to_string();
         let token = Cancellation::default();
         let mut active = s.inspection.lock().map_err(|_| STALE)?;

@@ -166,3 +166,70 @@ impl Scope {
         }))
     }
 }
+
+pub(super) fn origins(
+    cache: &Cache,
+    worker: &Workspace,
+    name: &str,
+    input: &Value,
+    cancel: &Cancellation,
+    epoch: u64,
+    root: &Path,
+) -> Result<Value> {
+    if input.get("epoch").is_some() && input["epoch"].as_u64() != Some(epoch) {
+        return Err(STALE.into());
+    }
+    let visible: hyper_lsp_core::Range =
+        serde_json::from_value(input["visible"].clone()).map_err(|_| STALE)?;
+    let start = (visible.start.line, visible.start.character);
+    let end = (visible.end.line, visible.end.character);
+    if end < start {
+        return Err(STALE.into());
+    }
+    let is_xml = mapper_path(name);
+    let kind = if is_xml { "statement" } else { "method" };
+    let mut candidates = Vec::new();
+    let mut complete = !cache.mapper_incomplete && !cache.partial;
+    if let Some(resources) = &cache.mapper_sources {
+        complete &= worker.visit_mapper_symbols(
+            name, Some(string(input, "source")?), cancel, |item| {
+                let at = (item.range.start.line, item.range.start.character);
+                if item.kind == kind && at >= start && at < end
+                    && item.detail.as_deref().is_some_and(|s| !s.trim().is_empty())
+                {
+                    candidates.push((item, is_xml));
+                }
+            },
+        ).map_err(query_error)?;
+        if !is_xml {
+            for path in resources.names() {
+                if candidates.iter().all(|(_, matched)| *matched) {
+                    break;
+                }
+                if cache.dirty.contains_key(path) && !cache.editor.contains(path) {
+                    complete = false;
+                    continue;
+                }
+                complete &= worker.visit_mapper_symbols(path, None, cancel, |item| {
+                    if item.kind == "statement" {
+                        for (method, matched) in &mut candidates {
+                            if item.detail == method.detail && item.name == method.name {
+                                *matched = true;
+                            }
+                        }
+                    }
+                }).map_err(query_error)?;
+            }
+        }
+    }
+    let path = display_path(&root.join(name));
+    let items: Vec<_> = candidates.into_iter()
+        .filter(|(_, matched)| *matched)
+        .map(|(item, _)| json!({
+            "name":item.name,"kind":kind,"range":item.range,"path":path,
+            "epoch":epoch,"line":item.range.start.line+1
+        }))
+        .collect();
+    let reason = (!complete).then_some("Mapper 声明覆盖不完整，点击后重新查找定义");
+    Ok(json!({"items":items,"epoch":epoch,"view":input["view"],"complete":complete,"reason":reason}))
+}

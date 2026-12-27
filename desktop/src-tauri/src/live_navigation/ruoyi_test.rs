@@ -295,6 +295,34 @@ fn java_mapper_host_contract() {
     assert!(symbols(blank).is_err());
     assert!(symbols(missing).is_err());
     assert!(!scope.cache.lock().unwrap().saved(blank));
+    for (file, line, kind) in [(java, 52, "method"), (xml, 128, "statement")] {
+        let path = bound.join(file);
+        let input = json!({
+            "op":"mapperOrigins","view":"mapper-window","path":display_path(&path),
+            "source":fs::read_to_string(&path).unwrap(),"epoch":last_epoch,
+            "visible":{"start":{"line":line,"character":0},"end":{"line":line+1,"character":0}}
+        });
+        let inspect = |input, cancel| scope.query(
+            scope.request.load(Ordering::Acquire),
+            input,
+            &Windows::default(),
+            Some((next_view(), cancel)),
+        );
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        assert!(inspect(input.clone(), cancel).is_err());
+        let mut stale = input.clone();
+        stale["epoch"] = json!(0);
+        assert!(inspect(stale, Cancellation::default()).is_err());
+        let started = Instant::now();
+        let page = inspect(input, Cancellation::default()).unwrap();
+        eprintln!("MAPPER hints {file} {:?} {page}", started.elapsed());
+        assert_eq!(items(&page).len(), 1);
+        let row = &items(&page)[0];
+        assert_eq!(row["kind"], kind);
+        assert_eq!(row["name"], "selectUserById");
+        assert_eq!(row["range"]["start"]["line"], line);
+    }
     drop(session);
     drop(admitted);
     drop(scope);
