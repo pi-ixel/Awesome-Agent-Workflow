@@ -321,7 +321,11 @@ function Search({
               current()
                 ? http
                   ? semantic.routeSearch(query)
-                  : semantic.symbols(query, deliver)
+                  : semantic.symbols(query, (progress) =>
+                      // An empty progress batch still has a continuation.
+                      // Only the final page can report a partial miss.
+                      progress.items.length ? deliver(progress) : current(),
+                    )
                 : undefined,
             )
             .then(
