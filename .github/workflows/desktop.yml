@@ -568,14 +568,19 @@ jobs:
           run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           # A partial rerun keeps successful jobs from their original attempt.
           # Never substitute an older receipt for a newer failed or skipped native job.
+          # GitHub copies a prior job under a new id on partial retries. Only the
+          # identical execution (including all step timestamps) shares its upload.
           attempt=$(gh api --paginate --slurp "$run/jobs?filter=all&per_page=100" |
             jq -er '
-              [.[].jobs[] | select(.name == "Check Rust (native)")] | max_by(.id)
-              | select(.conclusion == "success")
+              [.[].jobs[] | select(.name == "Check Rust (native)")] as $jobs
+              | ($jobs | max_by(.id)) as $last
+              | $last
+              | select(.conclusion == "success" and .started_at and .completed_at and .runner_id and .head_sha)
               | select(any(.steps[]; .name == "Native Rust tests" and .conclusion == "success"))
               | select(any(.steps[]; .name == "Run native workbench on this checkout" and .conclusion == "success"))
               | select(any(.steps[]; .name == "Retain validated workbench evidence" and .conclusion == "success"))
-              | .run_attempt')
+              | [$jobs[] | select(.conclusion == "success" and .runner_id == $last.runner_id and .head_sha == $last.head_sha and .started_at == $last.started_at and .completed_at == $last.completed_at and .steps == $last.steps)]
+              | min_by(.run_attempt).run_attempt')
           [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
           name="workbench-$GITHUB_RUN_ID-$attempt-$CANDIDATE"
           gh api "$run/artifacts?name=$name" | jq -e --arg name "$name" '
