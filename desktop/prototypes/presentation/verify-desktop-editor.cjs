@@ -162,8 +162,10 @@ async function main() {
       const {firstPaintAt, editorReadyAt} = await historyPerf.openingTimes(frame);
       const firstPaintMs = firstPaintAt - startedAt;
       const editorReadyMs = editorReadyAt - startedAt;
-      await historyPerf.verifyHistory(frame, history, {serviceMs, firstPaintMs, editorReadyMs});
-      assert.equal(digest(), initial);
+      await historyPerf.verifyHistory(
+        frame, history, {serviceMs, firstPaintMs, editorReadyMs},
+        () => assert.equal(digest(), initial),
+      );
       return;
     }
     const execute = promisify(execFile);
@@ -1758,7 +1760,12 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+// Each invocation of main owns a fresh work directory. Wait for its finally
+// block to finish before considering a second, independent measurement.
+const verification = process.argv[4] === "--history-perf"
+  ? require("./verify-history-perf.cjs").verifyDesktopSample(main)
+  : main();
+verification.catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

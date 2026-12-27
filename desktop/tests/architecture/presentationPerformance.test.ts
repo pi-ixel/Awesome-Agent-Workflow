@@ -2,9 +2,12 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { expect, it } from "vitest";
 
-const { checkPerformance } = createRequire(import.meta.url)(
+const { checkPerformance, verifyDesktopSample } = createRequire(import.meta.url)(
   "../../prototypes/presentation/verify-history-perf.cjs",
-) as { checkPerformance: (metrics: Record<string, number | number[]>) => void };
+) as {
+  checkPerformance: (metrics: Record<string, number | number[]>) => void;
+  verifyDesktopSample: (run: () => Promise<void>) => Promise<void>;
+};
 
 it("拖动直接改变编辑器视口，跨进程合成帧必须通过位置门禁", () => {
   const root = "prototypes/presentation/";
@@ -175,6 +178,65 @@ it("点击到首屏可编辑上限为 1000 ms，色板和改色任一超限或�
     { firstPaintMs: NaN },
   ]) {
     expect(() => checkPerformance({ ...normal, ...regression })).toThrow();
+  }
+});
+
+it("只复验 286 条历史中一次孤立的选色抖动，复验仍执行全部门禁", async () => {
+  const normal = {
+    count: 286,
+    serviceMs: 20,
+    firstPaintMs: 100,
+    editorReadyMs: 110,
+    homeHighlight: Array<number>(7).fill(65),
+    homeColor: Array<number>(7).fill(70),
+    menu: Array<number>(14).fill(33),
+  };
+  const spike = { ...normal, homeHighlight: [483.9, ...normal.homeHighlight.slice(1)] };
+  const run = (first: typeof normal | Error, second: typeof normal | Error = normal) => {
+    let calls = 0;
+    const result = verifyDesktopSample(async () => {
+      const sample = ++calls === 1 ? first : second;
+      if (sample instanceof Error) throw sample;
+      checkPerformance(sample);
+    });
+    return { result, calls: () => calls };
+  };
+  const eligible: [typeof normal, number][] = [
+    [normal, 1],
+    [{ ...normal, homeColor: [400, ...normal.homeColor.slice(1)] }, 1],
+    [spike, 2],
+    [{ ...normal, homeColor: [650, ...normal.homeColor.slice(1)] }, 2],
+  ];
+  for (const [first, expected] of eligible) {
+    const attempt = run(first);
+    await expect(attempt.result).resolves.toBeUndefined();
+    expect(attempt.calls()).toBe(expected);
+  }
+  for (const first of [
+    new Error("文稿未恢复预期的历史记录或页数"),
+    new Error("homeHighlight 单次实测 483.9 ms，上限 400 ms"),
+    { ...spike, count: 83 },
+    { ...spike, homeHighlight: [650.1, ...normal.homeHighlight.slice(1)] },
+    { ...spike, homeHighlight: [401, 402, ...normal.homeHighlight.slice(2)] },
+    { ...spike, homeColor: [401, ...normal.homeColor.slice(1)] },
+    { ...spike, homeColor: [NaN, ...normal.homeColor.slice(1)] },
+    { ...spike, homeColor: [] },
+    { ...spike, homeColor: Array<number>(7).fill(136) },
+    { ...normal, menu: [401, ...normal.menu.slice(1)] },
+    { ...spike, menu: Array<number>(14).fill(86) },
+    { ...spike, editorReadyMs: 1001 },
+  ]) {
+    const attempt = run(first);
+    await expect(attempt.result).rejects.toThrow();
+    expect(attempt.calls()).toBe(1);
+  }
+  for (const second of [spike, { ...normal, firstPaintMs: NaN }, new Error("草稿恢复失败")]) {
+    const attempt = run(spike, second);
+    await expect(attempt.result).rejects.toThrow(AggregateError);
+    expect(attempt.calls()).toBe(2);
+    if (second instanceof Error) {
+      await expect(attempt.result).rejects.toMatchObject({ errors: [expect.any(Error), second] });
+    }
   }
 });
 
