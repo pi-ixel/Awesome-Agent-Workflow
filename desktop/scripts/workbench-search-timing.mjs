@@ -12,3 +12,14 @@ export function projectSearchTiming(samplesUs) {
   assert.ok(warmP95Us <= 100_000, "warm Ctrl+Shift+F P95 exceeded 100 ms");
   return { samplesUs, firstUs, warmP95Us };
 }
+
+// The log also contains unrelated steps. Every timing record must be valid.
+export function searchSamples(log) {
+  const lines = log.split(/\r?\n/).filter(line => line.includes("I1 stage=ux-project-search"));
+  return lines.map((line, i) => {
+    const match = /I1 stage=ux-project-search (\d+) (\d+) status=None$/.exec(line);
+    assert.ok(match, "invalid search measurement");
+    assert.equal(Number(match[1]), i);
+    return Number(match[2]);
+  });
+}

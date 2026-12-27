@@ -1,4 +1,4 @@
-import { projectSearchTiming } from "./workbench-search-timing.mjs";
+import { projectSearchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -47,12 +47,27 @@ const receipt = join(gate, "receipt.json");
 assert((await lstat(receipt)).isFile());
 const data = JSON.parse(await readFile(receipt, "utf8"));
 assert.equal(data.commit, CANDIDATE);
-const projectSearch = projectSearchTiming(data.projectSearch?.samplesUs);
-assert.deepEqual(data.projectSearch, projectSearch);
 assert(Array.isArray(data.checks));
 assert.deepEqual(data.checks.map((entry) => entry.name).sort(), checks);
 assert(data.checks.every((entry) => entry.status === "passed"));
 for (const entry of data.checks) assert.match(entry.logSha256, /^[0-9a-f]{64}$/);
+const runs = [];
+for (const dir of await readdir(gate)) {
+  if (!/^run-[a-f0-9]{32}$/.test(dir)) continue;
+  const folder = join(gate, dir);
+  assert.ok((await lstat(folder)).isDirectory());
+  const run = JSON.parse(await readFile(join(folder, "run.json"), "utf8"));
+  assert.equal(dir, "run-" + run.id);
+  if (run.mode === "editor-on") runs.push(folder);
+}
+assert.equal(runs.length, 1, "expected one editor-on run");
+const logPath = join(runs[0], "native.log");
+assert.ok((await lstat(logPath)).isFile());
+const log = await readFile(logPath, "utf8");
+assert.equal(createHash("sha256").update(log).digest("hex"),
+  data.checks.find(entry => entry.name === "editor-on").logSha256);
+const projectSearch = projectSearchTiming(searchSamples(log));
+assert.deepEqual(data.projectSearch, projectSearch);
 const exeSha256 = await hashFile(join(target, "ci-tests/desktop-ci-tests.exe"));
 assert.equal(exeSha256, WORKBENCH_EXE_SHA);
 assert.equal(data.exeSha256, exeSha256);

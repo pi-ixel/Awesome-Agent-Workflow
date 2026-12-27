@@ -440,6 +440,7 @@ export async function run(mode, root, stage, sleep) {
         " authorized=" +
         document.body.innerText.includes("当前工作区已授权"),
     );
+    let finishSearchSamples;
     const on = mode === "editor-on";
     if (
       master().checked !== on ||
@@ -502,7 +503,8 @@ export async function run(mode, root, stage, sleep) {
           throw Error("project search must start in editor");
         const ready = () => {
           const el = project();
-          if (!el || el !== document.activeElement || el.disabled || local()) return false;
+          if (!el || el !== document.activeElement || el.disabled || el.readOnly ||
+              el.matches('[aria-disabled="true"], [inert] *') || local()) return false;
           const box = el.getBoundingClientRect();
           return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
             box.width > 0 && box.height > 0 &&
@@ -558,11 +560,13 @@ export async function run(mode, root, stage, sleep) {
       await press("Escape", "Escape", 27);
       await wait(() => !local(), "local find closed");
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
-      while (sample < 21) {
-        await focusEditor();
-        await openProject("F");
-      }
-      window.removeEventListener("keydown", observe, true);
+      finishSearchSamples = async () => {
+        while (sample < 21) {
+          await focusEditor();
+          await openProject("F");
+        }
+        window.removeEventListener("keydown", observe, true);
+      };
     }
     // Preserve the original first click and dirty-navigation journey above.
     const docText = () => lines().map(el => el.textContent);
@@ -623,6 +627,7 @@ export async function run(mode, root, stage, sleep) {
     }
     const { checkSelection } = await import("./selection.js");
     await checkSelection({ all, click, file, input, mouse, press, sleep, stage, wait, mode });
+    if (on) await finishSearchSamples();
     await stage(mode + " passed trusted=" + trusted, true);
   } catch (e) {
     await shot(19).catch(() => {});

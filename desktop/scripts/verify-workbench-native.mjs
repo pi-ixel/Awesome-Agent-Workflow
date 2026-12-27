@@ -1,4 +1,4 @@
-import { projectSearchTiming } from "./workbench-search-timing.mjs";
+import { projectSearchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -155,11 +155,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
   if (name === "editor-on") {
-    const rows = [...log.matchAll(/I1 stage=ux-project-search (\d+) (\d+) status=None/g)];
-    const values = rows.map(([, index, us], i) => {
-      assert.equal(Number(index), i);
-      return Number(us);
-    });
+    const values = searchSamples(log);
     console.log("Trusted Ctrl+Shift+F microseconds", JSON.stringify(values));
     projectSearch = projectSearchTiming(values);
   }
