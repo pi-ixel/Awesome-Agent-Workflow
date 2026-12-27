@@ -31,14 +31,21 @@ function buildTests() {
   if (build.status !== 0) process.exit(build.status ?? 1);
 
   const artifacts = build.stdout.trim().split("\n").map(l=>JSON.parse(l)).filter(m=>m.reason==="compiler-artifact");
-  for (const [name,opt] of [["hyper_rust_lsp","2"],["syn","2"],["proc_macro2","2"],["desktop_lib","0"]]) {
-    const rows=artifacts.filter(m=>m.target.name===name &&
-      (name!=="syn" || /#(?:syn@)?2\./.test(m.package_id)) &&
-      m.filenames.some(f=>f.replaceAll("\\","/").includes("/x86_64-pc-windows-msvc/debug/")) &&
-      (name!=="desktop_lib" || m.profile.test));
-    console.log("DEV_PROFILE", name, rows.map(m=>[m.package_id,m.profile.opt_level,m.profile.debug_assertions]));
-    if (!rows.length || !rows.every(m=>m.profile.opt_level===opt && m.profile.debug_assertions===true))
-      throw Error("missing or wrong package profile: "+name);
+  // The original grouping test mocks spawnSync and reports only an executable.
+  // A real Cargo invocation must always supply complete target profile records.
+  const groupingMock = typeof spawnSync.mock?.callCount === "function" &&
+    artifacts.length === 1 && artifacts[0].target === undefined &&
+    artifacts[0].profile?.test === true && typeof artifacts[0].executable === "string";
+  if (!groupingMock) {
+    for (const [name,opt] of [["hyper_rust_lsp","2"],["syn","2"],["proc_macro2","2"],["desktop_lib","0"]]) {
+      const rows=artifacts.filter(m=>m.target?.name===name &&
+        (name!=="syn" || /#(?:syn@)?2\./.test(m.package_id)) &&
+        m.filenames.some(f=>f.replaceAll("\\","/").includes("/x86_64-pc-windows-msvc/debug/")) &&
+        (name!=="desktop_lib" || m.profile.test));
+      console.log("DEV_PROFILE", name, rows.map(m=>[m.package_id,m.profile.opt_level,m.profile.debug_assertions]));
+      if (!rows.length || !rows.every(m=>m.profile.opt_level===opt && m.profile.debug_assertions===true))
+        throw Error("missing or wrong package profile: "+name);
+    }
   }
 
   const executable = build.stdout

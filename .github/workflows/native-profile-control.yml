@@ -1,0 +1,26 @@
+name: Native profile grouping fixture
+on:
+  push:
+    branches: [codex/dev-profile-control-993]
+permissions:
+  contents: read
+jobs:
+  control:
+    if: github.ref == 'refs/heads/codex/dev-profile-control-993'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            desktop/scripts/test-native-ci.mjs
+            desktop/scripts/test-native-groups.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Run unchanged node control without building an executable
+        working-directory: desktop
+        run: node --test scripts/test-native-groups.mjs
