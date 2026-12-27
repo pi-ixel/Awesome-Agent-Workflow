@@ -574,6 +574,50 @@ it("Mapper XML 结构仅调用 H1 文档符号，按语句定位且不请求 Jav
   expect(view.state.sliceDoc(from, to)).toBe("selectUserById");
   expect(scroll).toHaveBeenCalledWith(from, { y: "center" });
 });
+it.each(["普通 XML", "原声明", "切换工作区", "撤销授权"])(
+  "Mapper 定义不打开过期、越界或指回自身的目标：%s",
+  async (change) => {
+    const source = change === "普通 XML" ? mapperJava : mapperXml;
+    const target = change === "普通 XML" ? root + "/settings.xml"
+      : change === "原声明" ? mapperXml : mapperJava;
+    const destination = {
+      path: target, text: mapperSource(target),
+      range: target === mapperJava ? javaSpan : xmlSpan,
+    };
+    let finish!: (result: typeof destination) => void;
+    const resolveOrList = vi.fn(() => new Promise<typeof destination>((done) => { finish = done; }));
+    const t = setup({ resolveOrList }, mapperSource, source);
+    const view = await mapperView(source === mapperJava ? javaMethod : xmlStatement);
+    mapperKey(view);
+    expect(resolveOrList).toHaveBeenCalledOnce();
+    if (change === "切换工作区") act(() => codeOptions.changed());
+    if (change === "撤销授权") t.revoke();
+    await act(() => Promise.resolve(finish(destination)));
+    expect(t.panel().tabs.map((tab) => tab.data?.path)).toEqual([source]);
+    expect(trailFor(t.grant).current).toBeUndefined();
+    expect(screen.queryByRole("dialog", { name: "选择定义" })).toBeNull();
+  },
+);
+it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开", async () => {
+  const page: CandidatePage = {
+    epoch: 7, ticket: 12, offset: 0, status: "partial", complete: false,
+    reason: "ambiguous or incomplete static resolution",
+    items: [{ name: "selectUserById", kind: "statement", line: 2,
+      path: mapperXml, epoch: 7, exact: false, range: xmlSpan }],
+  };
+  const t = setup({ resolveOrList: () => Promise.resolve(page) }, mapperSource, mapperJava);
+  mapperKey(await mapperView(javaMethod));
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  expect(modal.textContent).toContain("SysUserMapper.xml · 2");
+  expect(modal.textContent).toContain("静态分析存在歧义或覆盖不完整");
+  expect(screen.getByRole("img", { name: "部分结果" })).toBeTruthy();
+  expect(t.panel().tabs).toHaveLength(1);
+  t.grant.confirm = (path) => Promise.resolve(path !== mapperXml);
+  fireEvent.click(modal.querySelector(".route-hit button")!);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
 it("定义完整且原生返回直达目标时只查一次", async () => {
   const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
   const t = setup({ resolveOrList });
