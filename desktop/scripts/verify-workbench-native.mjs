@@ -145,13 +145,14 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
       "center code checked true authorized=true",
       "center passed same EOF clean",
       "Java quick fix undo partial format retained",
+      "code on off edit undo on jump passed",
       marker,
     ]) {
       const at = log.indexOf("I1 stage=" + step);
       assert.ok(at > previous, "missing or out-of-order " + step);
       previous = at;
     }
-    for (const n of [14, 17, 18, 20, 21, 22]) {
+    for (const n of [14, 17, 18, 20, 21, 22, 23, 24]) {
       assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
     }
   }
