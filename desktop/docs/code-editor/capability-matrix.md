@@ -27,6 +27,11 @@
 
 此版本的正式窗口记录仍待补齐。旧版本的隔离窗口数据不得计入本版 V07。索引覆盖、语义覆盖及依赖加载状态应分别记录。
 
+### 后续原生回归
+
+- [#927 的 Windows 作业](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52031877963/job/160880261752) 在 `2758bb384d9f23a9654a3c7d2da8577e817b95e8` 核验 H1 悬停，已合入 `437a88f17f627ed8cabcbf2ec5610a4c377761fa`。对声明支持的语言检查调用文件及符号名，并拒绝把悬停结果当作跳转提交。未声明该操作时检查不支持状态。编辑器原有的 editor.v1 悬停仍单独测试。
+- [#928 的 Windows 作业](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52032155540/job/160881127163) 在 `b25abebd037cc19d8f915668c6785f5af2207e66` 核对 Java 项目诊断。编辑器停在接口上，参数从 Long 改为 String 后，当前文件无诊断，项目检查在调用方返回一条 `java.argument.type` 并保留部分结果标记。恢复接口后诊断消失。这次验证使用合成项目，未执行项目构建。
+
 ## H1 兼容性（设计基线）
 
 | 操作                        | Java             | Web                       | Rust         | Desktop 入口或缺口                                    | 回归          |
