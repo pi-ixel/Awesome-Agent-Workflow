@@ -477,15 +477,20 @@ impl Workspace {
         ) {
             return Err(Error::Invalid);
         }
+        if request.operation == Operation::Definition {
+            check_page_status(page.status)?;
+        }
         let Some(item) = page.direct(&request) else {
             return Ok(None);
         };
         let path = self.target_path(item)?;
-        let snap = self.handle.read(&self.session, &item.uri)?;
+        let mut targets = page_reads::Targets::new(self, request.revision, |snap| snap.text);
+        let text = targets.read(&item.uri)?.clone();
+        targets.check()?;
         Ok(Some(Destination {
             path,
             range: item.range,
-            text: snap.text,
+            text,
         }))
     }
     fn target_path(&self, item: &Item) -> Result<String> {
@@ -530,6 +535,17 @@ impl Answer {
         self.page.status
     }
 }
+// A failed H1 query is not an empty page, including for the legacy single-target API.
+fn check_page_status(status: Status) -> Result<()> {
+    match status {
+        Status::Ok | Status::Partial => Ok(()),
+        Status::BudgetExceeded => Err(Error::BudgetExceeded),
+        Status::Stale => Err(Error::Stale),
+        Status::Cancelled => Err(Error::Cancelled),
+        Status::Unsupported | Status::Error => Err(Error::Unavailable),
+    }
+}
+
 impl Pending {
     pub fn cancellation(&self) -> Cancellation {
         self.token.clone()
@@ -573,13 +589,7 @@ impl Pending {
             }
             let answer = self.resolve_request(request.clone());
             let page = &answer.page;
-            match page.status {
-                Status::Ok | Status::Partial => {}
-                Status::BudgetExceeded => return Err(Error::BudgetExceeded),
-                Status::Stale => return Err(Error::Stale),
-                Status::Cancelled => return Err(Error::Cancelled),
-                Status::Unsupported | Status::Error => return Err(Error::Unavailable),
-            }
+            check_page_status(page.status)?;
             let next = if let Some(cursor) = page.next_cursor.as_deref() {
                 // 按 2 的幂保存检查点检测环，避免随页数累积令牌。
                 if cursor.is_empty()
@@ -697,7 +707,14 @@ fn legacy_definition_does_not_turn_stale_or_cancelled_pages_into_no_match() {
     domain.save(Language::Java, &files).unwrap();
     let mut workspace = domain.bind(Language::Java, "editor", session, None).unwrap();
     let point = position(source, source.find("run").unwrap()).unwrap();
+    let pending = workspace.begin("Caller.java", point, source).unwrap();
+    pending.cancellation().cancel();
+    let cancelled = pending.resolve();
+    assert_eq!(cancelled.status(), Status::Cancelled);
+    assert!(matches!(workspace.commit(cancelled), Err(Error::Cancelled)));
+
     for status in [
+        Status::Ok,
         Status::Partial,
         Status::Stale,
         Status::Cancelled,
@@ -710,19 +727,19 @@ fn legacy_definition_does_not_turn_stale_or_cancelled_pages_into_no_match() {
             .unwrap()
             .resolve();
         // Isolate the provider response from the host generation check.
-        answer.page.items.clear();
-        answer.page.complete = false;
-        answer.page.status = status;
+        answer.page = answer.request.page(status, Vec::new());
+        if status == Status::Partial {
+            answer.page.reason = Some("incomplete coverage".into());
+        }
         let result = workspace.commit(answer);
         match status {
-            Status::Partial => assert!(matches!(result, Ok(None))),
+            Status::Ok | Status::Partial => assert!(matches!(result, Ok(None))),
             Status::Stale => assert!(matches!(result, Err(Error::Stale))),
             Status::Cancelled => assert!(matches!(result, Err(Error::Cancelled))),
             Status::BudgetExceeded => assert!(matches!(result, Err(Error::BudgetExceeded))),
             Status::Error | Status::Unsupported => {
                 assert!(matches!(result, Err(Error::Unavailable)))
             }
-            Status::Ok => unreachable!(),
         }
     }
 }
