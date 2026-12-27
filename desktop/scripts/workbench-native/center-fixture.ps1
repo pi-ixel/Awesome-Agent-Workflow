@@ -48,6 +48,9 @@ $impl = @(
   302..450 | ForEach-Object { "// $_" }
 )
 @{
+  'Api.java' = 'interface Api { void run(Boolean b); }'
+  'Caller.java' = 'class Caller { Api api; void go(Integer id){ api.run(id); } }'
+  'Peer.java' = 'class Peer { Api api; void go(Integer id){ api.run(id); } }'
   'Port.java' = $port -join [char]10
   'Impl.java' = $impl -join [char]10
 }

@@ -11,6 +11,7 @@ export async function checkArrowCenter({
   sleep,
   stage,
   wait,
+  button, press, insert, lines,
   sameFile = false,
 }) {
   const pane = () => all(".cm-scroller[data-code-scroll]")[0];
@@ -214,6 +215,45 @@ export async function checkArrowCenter({
   await click(() => candidate(300)?.closest("button"), "second implementation");
   await measure(picked, 300, "candidate", "pick");
   await shot(20);
+  await click(() => row(picked), "focus Impl", 30);
+  await press("6", "Digit6", 54, 1);
+  await button("检查项目（当前语言）");
+  const panel = '[role="dialog"][aria-label="当前文件问题"]';
+  const groups = () => all(panel + ' [role="group"]');
+  const has = (name) =>
+    groups().find((el) => el.getAttribute("aria-label")?.endsWith(name));
+  await wait(
+    () => has("Caller.java") && has("Peer.java"),
+    "both project groups",
+  );
+  await click(
+    () => all(panel + ' input[aria-label="筛选本页项目问题"]')[0],
+    "project filter",
+  );
+  await insert("peer.java");
+  await wait(
+    () =>
+      groups().length === 1 &&
+      has("Peer.java")?.textContent.includes(
+        "Expected Boolean, received Integer",
+      ),
+    "filtered peer",
+  );
+  await press("ArrowDown", "ArrowDown", 40);
+  await wait(
+    () => has("Peer.java")?.contains(document.activeElement),
+    "focused filtered result",
+  );
+  await shot(21);
+  await press("F4", "F4", 115);
+  await wait(
+    () =>
+      !all(panel).length &&
+      lines().some((el) => el.textContent.includes("class Peer")),
+    "F4 source",
+  );
+  await shot(22);
+  await stage("Alt+6 project groups filtered F4 Peer passed");
   if (tree()?.getAttribute("aria-selected") !== "true")
     await click(tree, "return file tree");
   await wait(
