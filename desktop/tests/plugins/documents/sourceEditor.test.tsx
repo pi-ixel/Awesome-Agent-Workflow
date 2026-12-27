@@ -667,28 +667,34 @@ it("首次交付导航视图时已应用源码扩展和折行偏好，切换偏�
   }
 });
 
-it("首次导航按文件推断缩进，同值的异步规则不重配视图", async () => {
-  const editor = createMarkdownEditor(documentFileHost);
-  editor.receive(path, "class Hello {\n   int x;\n}");
-  const rules = vi.fn(async () => ({ indent_size: "3", tab_width: "4" }));
-  const ready = vi.fn((view: EditorView | null) => view && ({
-    indent: view.state.facet(indentUnit), tabSize: view.state.tabSize,
-  }));
-  const reconfigured = vi.fn();
-  const observer = EditorView.updateListener.of(update => {
-    if (update.transactions.some(tr => tr.reconfigured)) reconfigured();
-  });
-  const ui = render(
-    <SourceEditor editor={{ ...editor, indentOptions: rules }} path={path} wrap={false}
-      extensions={observer} onReady={ready} onTools={vi.fn()} markerWidth={0} />,
-  );
-  try {
-    await act(async () => { await rules.mock.results[0]!.value; });
-    expect(rules).toHaveBeenCalledWith(path);
-    expect(ready.mock.results[0]!.value).toEqual({ indent: "   ", tabSize: 4 });
-    expect(reconfigured).not.toHaveBeenCalled();
-  } finally {
-    ui.unmount();
-    editor.dispose();
-  }
-});
+it.each([["3", 0], ["6", 1]] as const)(
+  "首次导航按文件推断缩进，仅在异步规则改变时重配视图 (indent_size=%s)",
+  async (size, expectedUpdates) => {
+    const editor = createMarkdownEditor(documentFileHost);
+    editor.receive(path, "class Hello {\n   int x;\n}");
+    const rules = vi.fn(() => Promise.resolve({ indent_size: size, tab_width: "4" }));
+    const ready = vi.fn((view: EditorView | null) => view && ({
+      indent: view.state.facet(indentUnit), tabSize: view.state.tabSize,
+    }));
+    const reconfigured = vi.fn();
+    const observer = EditorView.updateListener.of(update => {
+      if (update.transactions.some(tr => tr.reconfigured)) reconfigured();
+    });
+    const ui = render(
+      <SourceEditor editor={{ ...editor, indentOptions: rules }} path={path} wrap={false}
+        extensions={observer} onReady={ready} onTools={vi.fn()} markerWidth={0} />,
+    );
+    try {
+      await act(async () => { await rules.mock.results[0]!.value; });
+      expect(rules).toHaveBeenCalledWith(path);
+      expect(ready.mock.results[0]!.value).toEqual({ indent: "   ", tabSize: 4 });
+      expect(reconfigured).toHaveBeenCalledTimes(expectedUpdates);
+      const view = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+      expect(view.state.facet(indentUnit)).toBe(" ".repeat(Number(size)));
+      expect(ready).toHaveBeenCalledTimes(1);
+    } finally {
+      ui.unmount();
+      editor.dispose();
+    }
+  },
+);
