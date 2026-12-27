@@ -84,15 +84,6 @@ impl Domain {
             if !seen.insert(name.as_str()) {
                 return Err(Error::Invalid);
             }
-            if name.ends_with(".rs")
-                && classify(name) == Some(Language::Rust)
-                && !dirty.contains_key(name)
-                && uri(Language::Rust, &self.root, name).is_ok()
-                && let Ok(meta) = self.root.join(name).symlink_metadata()
-                && meta.is_file()
-            {
-                self.plan_rust_input(meta.len())?;
-            }
             if name == "Cargo.toml"
                 && classify(name) == Some(Language::Rust)
                 && !dirty.contains_key(name)
@@ -143,9 +134,6 @@ impl Domain {
                 continue;
             }
             let len = meta.len() as usize;
-            if lang == Language::Rust {
-                self.plan_rust_input(meta.len())?;
-            }
             if !batch.is_empty() && (batch.len() == 32 || bytes + len > 4_000_000) {
                 check()?;
                 self.flush_saved(&session, &mut batch, bytes, &mut report, cancel, &guard)?;
