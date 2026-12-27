@@ -5,7 +5,8 @@ import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const target = "src-tauri/target";
-const gate = join(target, "workbench-gate");
+assert(process.env.RUNNER_TEMP);
+const gate = join(process.env.RUNNER_TEMP, "workbench-gate");
 const ui = join(gate, "ui-dist");
 const checks = ["composer", "editor-off", "editor-on", "preflight"];
 

@@ -10,7 +10,8 @@ import tailwind from "@tailwindcss/vite";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const scripts = path.join(desktop, "scripts/workbench-native");
-const root = path.join(desktop, "src-tauri/target/workbench-gate");
+assert.ok(process.env.RUNNER_TEMP);
+const root = path.join(process.env.RUNNER_TEMP, "workbench-gate");
 const output = path.join(root, "ui-dist");
 const compiled = path.join(
   desktop,
