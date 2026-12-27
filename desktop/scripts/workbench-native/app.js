@@ -152,6 +152,29 @@ export async function run(mode, root, stage, sleep) {
     if (n === trusted) throw Error("no trusted pointer " + label);
     await stage("trusted click " + label);
   }
+  async function clickTrack(master, label) {
+    const input = await wait(() => master()?.disabled === false && master(), label);
+    const old = input.checked;
+    const track = input.closest("label")?.querySelector(".ink-switch-track");
+    if (!track) throw Error("missing code intelligence switch track");
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || !track.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+      throw Error("hidden code intelligence switch track");
+    let centered = false;
+    track.addEventListener("pointerdown", (event) => {
+      const bounds = track.getBoundingClientRect();
+      centered = event.isTrusted &&
+        Math.abs(event.clientX - bounds.left - bounds.width / 2) <= 1 &&
+        Math.abs(event.clientY - bounds.top - bounds.height / 2) <= 1;
+    }, { capture: true, once: true });
+    await click(() => track, label);
+    if (!centered) throw Error("switch center missed");
+    await wait(() => master()?.checked === !old && !master().disabled, "switch updated");
+    const version = navigator.userAgent.match(/(?:Edg|Chrome)\/[\d.]+/g);
+    if (!version) throw Error("missing WebView2 engine version");
+    await stage("switch track " + rect.width + "x" + rect.height + " dpr=" +
+      devicePixelRatio + " checked=" + !old + " engine=" + version.join(" "));
+  }
   const press = async (key, code, vk, modifiers = 0) => {
     for (const type of ["rawKeyDown", "keyUp"])
       await input("dispatchKeyEvent", {
@@ -189,7 +212,7 @@ export async function run(mode, root, stage, sleep) {
         await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
         await button("设置");
         await file("代码智能");
-        await click(() => master()?.closest("label"), "disable before restart");
+        await clickTrack(master, "disable before restart");
         await wait(() => !master().checked && !master().disabled && !document.body.innerText.includes("当前工作区已授权"), "disabled");
       } else {
         const declaration = () => lines().find(el => el.textContent.trim() === "void middle();");
@@ -399,8 +422,11 @@ export async function run(mode, root, stage, sleep) {
     await shot(15);
     const master = () =>
       document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
-    if (mode === "editor-on" && !master()?.checked)
-      await click(() => master().closest("label"), "code on");
+    if (mode === "editor-on") {
+      await wait(() => master() && !master().disabled, "fresh switch");
+      if (master().checked) throw Error("expected code intelligence off in fresh profile");
+      await clickTrack(master, "code on");
+    }
     await sleep(1400);
     await shot(16);
     await stage(
@@ -500,7 +526,7 @@ export async function run(mode, root, stage, sleep) {
       await wait(master, "code switch");
       if (master().checked || document.body.innerText.includes("当前工作区已授权"))
         throw Error("code changed during disabled checks");
-      await click(() => master()?.closest("label"), "enable after editor-off");
+      await clickTrack(master, "enable after editor-off");
       await wait(
         () => master()?.checked && document.body.innerText.includes("当前工作区已授权"),
         "authorized at 100%",

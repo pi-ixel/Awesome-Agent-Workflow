@@ -143,6 +143,9 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     disposed = false,
     generation = 0;
   let focus: EditorFocus | undefined;
+  // A restored CM selection, navigation, or a passive mount is not a user quote.
+  // The gesture survives moving focus to the composer, not a new mount or edit.
+  let intent: { from: number; to: number; version: number } | undefined;
   const enabled = () => !disposed && !!controls?.enabled();
   function current(m: Mount) {
     return (
@@ -179,7 +182,8 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
           const line = text.lineAt(pos);
           return { line: line.number - 1, column: pos - line.from };
         };
-        const selected = doc.text.slice(from, to);
+        const selected = intent?.version === doc.bufferVersion &&
+          intent.from === from && intent.to === to ? doc.text.slice(from, to) : "";
         if (
           !sensitive &&
           (!selected || selected === text.sliceString(from, to))
@@ -209,6 +213,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     const show = !!mount && !!current(mount);
     if (!force && visible === show) return;
     visible = show;
+    intent = undefined;
     const ticket = ++generation;
     allowed = false;
     update();
@@ -219,6 +224,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
         (ok) => {
           if (ticket === generation && current(mount)) {
             allowed = ok;
+            if (!ok || !mount.view.hasFocus) intent = undefined;
             update();
           }
         },
@@ -295,7 +301,16 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       const file = pathKey(m.path);
       const change = (renew = false) => {
         if (active !== m) return;
-        if (renew) tokens.get(owner)?.get(m.tab)?.delete(file);
+        const { main, ranges } = m.view.state.selection;
+        const doc = editor.snapshot(m.path);
+        if (renew && !main.empty && ranges.length === 1 && doc &&
+          m.view.hasFocus && current(m) && !m.view.composing) {
+          intent = { from: main.from, to: main.to, version: doc.bufferVersion };
+          tokens.get(owner)?.get(m.tab)?.delete(file);
+        } else if (!intent || ranges.length !== 1 || intent.from !== main.from ||
+          intent.to !== main.to || intent.version !== doc?.bufferVersion) {
+          intent = undefined;
+        }
         update();
       };
       updates.set(m.view, change);
