@@ -50,6 +50,14 @@ import {
   type Menu,
 } from "./assistancePopups.ts";
 
+// Native Windows locations can use backslashes while the tree uses slashes.
+// Do not collapse dot segments, fold case or rewrite POSIX filenames.
+function sameDiagnosticFile(target: unknown, path: string) {
+  if (target === path) return true;
+  if (typeof target !== "string" || !/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return false;
+  return target.replaceAll("\\", "/") === path.replaceAll("\\", "/");
+}
+
 export type DiagnosticReport = {
   current(): boolean;
   open(index: number, fix: boolean): boolean;
@@ -678,7 +686,7 @@ export function editorAssistance({
       for (const item of result.items) {
         if (
           item.op !== "diagnostics" ||
-          item.location?.path !== path ||
+          !sameDiagnosticFile(item.location?.path, path) ||
           !item.id ||
           !Array.isArray(item.fixIds)
         )

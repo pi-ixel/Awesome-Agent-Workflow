@@ -431,9 +431,13 @@ it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作"
   hook.rerender();
   expect(hook.result.current.button).toBeNull();
 });
-it.each([true, false])(
-  "覆盖完整度为 %s 时只展示已核对的修复，用户确认后一次撤销",
-  async (complete) => {
+it.each([
+  [true, path],
+  [false, path],
+  [true, "C:\\workspace\\App.java"],
+] as const)(
+  "覆盖完整度为 %s、路径为 %s 时只展示已核对的修复，用户确认后一次撤销",
+  async (complete, diagnosticPath) => {
     const { view, content, diagnostics, key, caret, query } = setup(
       "bad()",
       ["diagnostics", "codeActions"],
@@ -446,7 +450,7 @@ it.each([true, false])(
                   {
                     op: "diagnostics",
                     id: "bad-call",
-                    location: { path, range: range(0, 3) },
+                    location: { path: diagnosticPath, range: range(0, 3) },
                     severity: "error",
                     message: "未定义方法",
                     rule: "undefined",
