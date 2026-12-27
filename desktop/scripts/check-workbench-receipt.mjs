@@ -1,4 +1,4 @@
-import { projectSearchTiming, searchSamples } from "./workbench-search-timing.mjs";
+import { searchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -66,7 +66,9 @@ assert.ok((await lstat(logPath)).isFile());
 const log = await readFile(logPath, "utf8");
 assert.equal(createHash("sha256").update(log).digest("hex"),
   data.checks.find(entry => entry.name === "editor-on").logSha256);
-const projectSearch = projectSearchTiming(searchSamples(log));
+const projectSearch = searchTiming(searchSamples(log, "project"), "Ctrl+Shift+F");
+const globalSearch = searchTiming(searchSamples(log, "global"), "double Shift");
+assert.deepEqual(data.globalSearch, globalSearch);
 assert.deepEqual(data.projectSearch, projectSearch);
 const exeSha256 = await hashFile(join(target, "ci-tests/desktop-ci-tests.exe"));
 assert.equal(exeSha256, WORKBENCH_EXE_SHA);
@@ -82,6 +84,7 @@ await writeFile(
     exeSha256,
     bundleSha256,
     projectSearch,
+    globalSearch,
     checks: data.checks.map(({ name, logSha256 }) => ({
       name,
       status: "passed",

@@ -51,7 +51,10 @@ export async function run(mode, root, stage, sleep) {
   // Observe them first, without preventing or redispatching the event.
   let observeSearch;
   const observe = (event) => observeSearch?.(event);
-  if (mode === "editor-on") window.addEventListener("keydown", observe, true);
+  if (mode === "editor-on") {
+    window.addEventListener("keydown", observe, true);
+    window.addEventListener("keyup", observe, true);
+  }
   startDesktopRuntime(undefined, installDesktopWorkbench, {
     createHostBackend() {
       const h = createDemoHost();
@@ -497,12 +500,13 @@ export async function run(mode, root, stage, sleep) {
         await click(() => lines()[11], "focus editor body for search", 35);
         await wait(() => document.activeElement?.matches(".cm-content"), "focused editor body");
       };
+      const globalField = () => document.querySelector('[role="dialog"][aria-label="全局搜索"] input[placeholder="搜索文件、类、@符号或 >操作"]');
       let sample = 0;
-      const openProject = async (key) => {
-        if (project() || !document.activeElement?.matches(".cm-content"))
-          throw Error("project search must start in editor");
+      const measure = async (field, startEvent, trigger, label) => {
+        if (project() || globalField() || !document.activeElement?.matches(".cm-content"))
+          throw Error(label + " must start in editor");
         const ready = () => {
-          const el = project();
+          const el = field();
           if (!el || el !== document.activeElement || el.disabled || el.readOnly ||
               el.matches('[aria-disabled="true"], [inert] *') || local()) return false;
           const box = el.getBoundingClientRect();
@@ -512,8 +516,8 @@ export async function run(mode, root, stage, sleep) {
         };
         let elapsed;
         const start = (e) => {
-          if (!e.isTrusted || !e.ctrlKey || !e.shiftKey || e.code !== "KeyF" ||
-              e.isComposing || e.repeat || !e.target?.matches(".cm-content")) return;
+          if (!e.isTrusted || e.isComposing || e.repeat ||
+              !e.target?.matches(".cm-content") || !startEvent(e)) return;
           observeSearch = undefined;
           const at = e.timeStamp;
           // Allow a paint between two consecutive valid, focused frames.
@@ -531,12 +535,18 @@ export async function run(mode, root, stage, sleep) {
         };
         observeSearch = start;
         try {
-          await press(key, "KeyF", 70, 10);
-          if (observeSearch) throw Error("missing trusted project search input");
-          await wait(() => elapsed !== undefined && ready(), "painted focused project search");
+          await trigger();
+          if (observeSearch) throw Error("missing trusted " + label + " input");
+          await wait(() => elapsed !== undefined && ready(), "painted focused " + label);
         } finally {
           observeSearch = undefined;
         }
+        return elapsed;
+      };
+      const openProject = async (key) => {
+        const elapsed = await measure(project,
+          e => e.type === "keydown" && e.ctrlKey && e.shiftKey && e.code === "KeyF",
+          () => press(key, "KeyF", 70, 10), "project search");
         await stage("ux-project-search " + sample++ + " " + Math.ceil(elapsed * 1000));
         await wait(() => project() && document.activeElement === project(), "project search from editor " + key);
         if (local()) throw Error("project shortcut opened local find");
@@ -565,7 +575,27 @@ export async function run(mode, root, stage, sleep) {
           await focusEditor();
           await openProject("F");
         }
+        for (let i = 0; i < 21; i++) {
+          await focusEditor();
+          let releases = 0;
+          const elapsed = await measure(globalField,
+            e => e.type === "keyup" && e.key === "Shift" && ++releases === 2,
+            async () => {
+              // Avoid the normal press() settling delay between the two taps.
+              for (let tap = 0; tap < 2; tap++)
+                for (const type of ["rawKeyDown", "keyUp"])
+                  await input("dispatchKeyEvent", {
+                    type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
+                    modifiers: type === "keyUp" ? 0 : 8,
+                  });
+            }, "global search");
+          if (project()) throw Error("double Shift opened project search");
+          await stage("ux-global-search " + i + " " + Math.ceil(elapsed * 1000));
+          await press("Escape", "Escape", 27);
+          await wait(() => !document.querySelector('[role="dialog"][aria-label="全局搜索"]'), "global search closed");
+        }
         window.removeEventListener("keydown", observe, true);
+        window.removeEventListener("keyup", observe, true);
       };
     }
     // Preserve the original first click and dirty-navigation journey above.

@@ -1,4 +1,4 @@
-import { projectSearchTiming, searchSamples } from "./workbench-search-timing.mjs";
+import { searchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -89,7 +89,7 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
-let projectSearch;
+let projectSearch, globalSearch;
 let seed;
 for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
   const reopen = name.startsWith("reopen-");
@@ -155,9 +155,12 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
   if (name === "editor-on") {
-    const values = searchSamples(log);
+    const values = searchSamples(log, "project");
     console.log("Trusted Ctrl+Shift+F microseconds", JSON.stringify(values));
-    projectSearch = projectSearchTiming(values);
+    projectSearch = searchTiming(values, "Ctrl+Shift+F");
+    const globalValues = searchSamples(log, "global");
+    console.log("Trusted double Shift microseconds", JSON.stringify(globalValues));
+    globalSearch = searchTiming(globalValues, "double Shift");
   }
   const marker =
     name === "preflight"
@@ -222,7 +225,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
 fs.writeFileSync(
   path.join(root, "receipt.json"),
   JSON.stringify(
-    { status: "passed", commit, exeSha256, bundleSha256, checks, projectSearch },
+    { status: "passed", commit, exeSha256, bundleSha256, checks, projectSearch, globalSearch },
     null,
     2,
   ),
