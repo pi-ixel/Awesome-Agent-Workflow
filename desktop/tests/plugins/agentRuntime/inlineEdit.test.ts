@@ -34,7 +34,7 @@ function fakeRuntime(inlineEdit?: InlineProvider, runtimeId = "acp") {
     declarations,
     inlineEdit,
     service: {
-      protocol: { openBackground } as unknown as RuntimeResources,
+      protocol: { openBackground, close: async () => {} } as unknown as RuntimeResources,
       shutdown: async () => {},
     },
   });
@@ -273,6 +273,27 @@ it("取消后迟到的预热只回收，不派发也不调用普通会话", asyn
   expect(dispose).toHaveBeenCalledOnce();
   expect(openBackground).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
+});
+
+it.each(["close", "shutdown"] as const)("悬挂预热不阻塞普通会话 %s", async (action) => {
+  const { port, prepare, runtime, control } = fixture();
+  prepare.mockReturnValueOnce(new Promise(() => {}));
+  const opening = port.prepare(target, documentRef, control.signal);
+  await Promise.resolve();
+  expect(prepare).toHaveBeenCalledOnce();
+  const cancelled = expect(opening).rejects.toMatchObject({ reason: "cancelled" });
+  if (action === "close") await runtime.protocol.close();
+  else await runtime.shutdown();
+  await cancelled;
+});
+
+it.each(["hang", "reject"])("行内销毁异常不阻塞普通退出 %s", async (mode) => {
+  const { port, dispose, runtime, control } = fixture();
+  await port.prepare(target, documentRef, control.signal);
+  if (mode === "hang") dispose.mockReturnValueOnce(new Promise(() => {}));
+  else dispose.mockRejectedValueOnce(new Error("fixture"));
+  await runtime.shutdown();
+  expect(dispose).toHaveBeenCalledOnce();
 });
 
 it.each([

@@ -244,12 +244,12 @@ export function createInlineEdit(
   return {
     capabilities,
     prepare,
-    async retire(provider?: RuntimeProvider) {
-      await Promise.all(
-        [...active.values()]
-          .filter((job) => !provider || job.owner === provider)
-          .map((job) => job.close()),
-      );
+    retire(provider?: RuntimeProvider) {
+      // Cancel synchronously. A stalled inline provider must not hold ordinary
+      // chat open. Its slot stays occupied until its own cleanup settles.
+      for (const job of [...active.values()]) {
+        if (!provider || job.owner === provider) void job.close().catch(() => {});
+      }
     },
   };
 }

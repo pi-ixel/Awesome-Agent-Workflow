@@ -108,10 +108,10 @@ export function createRuntime(): AgentRuntimeService {
   async function close(options?: { force?: boolean }) {
     generation++;
     retireAll();
-    await Promise.all([
-      inlineEdit.retire(),
-      ...[...providers.values()].map((p) => p.service.protocol.close(options)),
-    ]);
+    inlineEdit.retire();
+    await Promise.all(
+      [...providers.values()].map((p) => p.service.protocol.close(options)),
+    );
   }
   const protocol: RuntimeResources = {
     get selection() {
@@ -210,7 +210,7 @@ export function createRuntime(): AgentRuntimeService {
         assertOpen();
         if (switches.get(id) !== candidate) throw new Error("切换已失效");
         commitPreference?.();
-        void inlineEdit.retire().catch(() => {});
+        inlineEdit.retire();
         generation++;
         active = candidate.target;
         switches.delete(id);
@@ -305,7 +305,7 @@ export function createRuntime(): AgentRuntimeService {
       return () => {
         if (providers.get(provider.id) !== provider) return;
         providers.delete(provider.id);
-        void inlineEdit.retire(provider).catch(() => {});
+        inlineEdit.retire(provider);
         activity.delete(provider);
         const target = provider.service.protocol;
         retireAll(target);
@@ -328,10 +328,10 @@ export function createRuntime(): AgentRuntimeService {
     },
     shutdown(options) {
       retireAll();
-      return (stopping ??= Promise.all([
-        inlineEdit.retire(),
-        ...[...providers.values()].map((p) => p.service.shutdown(options)),
-      ]).then(() => {
+      inlineEdit.retire();
+      return (stopping ??= Promise.all(
+        [...providers.values()].map((p) => p.service.shutdown(options)),
+      ).then(() => {
         active = undefined;
         switches.clear();
       }));
