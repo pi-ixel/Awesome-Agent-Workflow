@@ -377,6 +377,20 @@ export async function run(mode, root, stage, sleep) {
     await press("z", "KeyZ", 90, 2);
     await wait(() => lines()[11]?.innerText === before, "undo after switch");
     await shot(10);
+    // Preserve the original first click and dirty-navigation journey above.
+    const docText = () => lines().map(el => el.textContent);
+    const base = docText();
+    const expected = base.map((line, i) => i === 2 || i === 3 ? "Q" + line : line);
+    await click(() => all(".cm-lineNumbers [data-annotation-line='3']")[0], "start row three");
+    await press("ArrowDown", "ArrowDown", 40, 3);
+    await insert("Q");
+    await wait(() => JSON.stringify(docText()) === JSON.stringify(expected), "two carets one input");
+    await shot(27);
+    await press("z", "KeyZ", 90, 2);
+    await wait(() => JSON.stringify(docText()) === JSON.stringify(base) &&
+      btn("保存文件")?.disabled && !all('[data-hint="修改尚未写入磁盘"]').length, "multi undo clean");
+    await shot(28);
+    await stage("multi input undo passed " + mode);
     await click(
       () => all(".cm-lineNumbers [data-annotation-line='7']")[0],
       "gutter7",
