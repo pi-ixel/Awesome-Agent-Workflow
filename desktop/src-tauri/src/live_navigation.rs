@@ -75,8 +75,8 @@ struct Cache {
     pending: Vec<String>,
     partial: bool,
     inventory: Option<Arc<Inventory>>,
-    mapper_sources: Option<Inventory>,
-    deferred_mappers: bool,
+    mapper_sources: Option<Arc<Inventory>>,
+    deferred_mappers: Vec<String>,
     mapper_incomplete: bool,
     manifest_has_java_source: bool,
     manifest_has_web_source: bool,
@@ -123,6 +123,8 @@ struct Scope {
 impl Cache {
     fn saved(&self, name: &str) -> bool {
         self.disk.contains_key(name)
+            || (mapper_path(name)
+                && self.mapper_sources.as_ref().is_some_and(|i| i.contains(Language::Java, name)))
             || self
                 .inventory
                 .as_ref()
@@ -132,6 +134,10 @@ impl Cache {
     fn read(&self, name: &str) -> Result<Arc<str>> {
         if let Some(t) = self.dirty.get(name).or_else(|| self.disk.get(name)) {
             return Ok(t.clone());
+        }
+        if mapper_path(name) {
+            return self.mapper_sources.as_ref().ok_or(STALE)?
+                .read_source(Language::Java, name).map_err(query_error);
         }
         self.inventory
             .as_ref()
@@ -316,13 +322,13 @@ impl Scope {
         plan: ReadPlan<'_>,
     ) -> Result<()> {
         let mapping = matches!(plan, ReadPlan::Mapper);
-        if cache.epoch != epoch || (mapping && cache.deferred_mappers) {
+        if cache.epoch != epoch {
+            *cache = Cache::default();
             let index = if root == self.root {
                 self.index()
             } else {
                 Search::start(root.into())
             };
-            *cache = Cache::default();
             let mut recheck = Instant::now();
             let mut pending = loop {
                 self.check_lane(lane, epoch)?;
@@ -337,16 +343,10 @@ impl Scope {
             };
             let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
             // A text draft under an ignored directory cannot extend the model manifest.
-            // Ordinary navigation and opening an editor must not probe XML.
-            let mut deferred_mappers = false;
-            if !mapping || root != self.root {
-                let before = pending.len();
-                pending.retain(|n| !mapper_path(n));
-                deferred_mappers = root == self.root && pending.len() != before;
-            }
             dirty.retain(|name, _| {
-                !(project_model(name) || mapper_path(name)) || pending.contains(name)
+                !mapper_path(name) && (!project_model(name) || pending.contains(name))
             });
+            editor.retain(|name| dirty.contains_key(name));
             self.check_lane(lane, epoch)?;
             // These are residency thresholds only. The manifest names every
             // authorized input, including the tail, before any provider binds.
@@ -369,9 +369,34 @@ impl Scope {
                 total = total.saturating_add(meta.len());
                 streamed = total > MAX_BYTES as u64 || meta.len() > 2_000_000;
             }
-            let (mut captured, mapper_incomplete) = self.mapper_inputs(root, &mut pending, &mut dirty, lane, epoch, streamed)?;
-            editor.retain(|name| dirty.contains_key(name));
-            let inventory = if streamed { captured.take().map(Arc::new) } else { None };
+            // Account for resource sizes above, but don't attach or parse XML
+            // until a Java definition or a Mapper document actually needs it.
+            let mut deferred_mappers = Vec::new();
+            pending.retain(|name| {
+                if !mapper_path(name) {
+                    return true;
+                }
+                if root == self.root {
+                    deferred_mappers.push(name.clone());
+                }
+                false
+            });
+            let inventory = if streamed {
+                Some(Arc::new(
+                    Inventory::capture(
+                        root,
+                        &pending,
+                        input_language,
+                        self.epoch.clone(),
+                        epoch,
+                        self.reads.clone(),
+                        || self.check_lane(lane, epoch).is_ok(),
+                    )
+                    .map_err(|e| format!("无法核实工作区清单：{e:?}"))?,
+                ))
+            } else {
+                None
+            };
             self.check_lane(lane, epoch)?;
             if let Some(files) = &inventory {
                 largest_rust_source = files.largest_rust_source();
@@ -384,9 +409,7 @@ impl Scope {
             *cache = Cache {
                 largest_rust_source,
                 inventory,
-                mapper_sources: captured,
                 deferred_mappers,
-                mapper_incomplete,
                 epoch,
                 _catalog: Some(index),
                 manifest_has_java_source: streamed
@@ -398,6 +421,9 @@ impl Scope {
                 editor,
                 ..Cache::default()
             };
+        }
+        if mapping && !cache.deferred_mappers.is_empty() {
+            self.activate_mappers(cache, lane, epoch, windows)?;
         }
         if cache.inventory.is_some() || (matches!(plan, ReadPlan::All) && cache.partial) {
             return Ok(());
@@ -486,11 +512,15 @@ impl Scope {
                 continue;
             }
             if mapper_path(name) {
-                let text = cache.mapper_sources.as_ref().ok_or(STALE)?
-                    .read_source(Language::Java, name).map_err(query_error)?;
+                let files = cache.mapper_sources.as_ref().ok_or(STALE)?;
+                let size = files.source_bytes(Language::Java, name).map_err(query_error)?;
+                if (used.0 + cache.bytes + staged_bytes).saturating_add(size as u64) > MAX_BYTES as u64 {
+                    self.invalidate();
+                    return Err(STALE.into());
+                }
+                let text = files.read_source(Language::Java, name).map_err(query_error)?;
                 publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
                 staged_bytes = 0;
-                cache.last_symbols = None;
                 staged.insert(name.clone(), text);
                 publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
                 continue;
@@ -1128,10 +1158,7 @@ impl Scope {
                             &self.key,
                             session.clone(),
                             cache.disk.get("Cargo.toml").map(AsRef::as_ref),
-                            cache
-                                .inventory
-                                .clone()
-                                .map(|i| i as Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>),
+                            mapper::manifest(lang, &cache.inventory, &cache.mapper_sources),
                         )
                         .map_err(|e| format!("{e:?}"))?;
                     w.continuations = self.editor_cursors.clone();
