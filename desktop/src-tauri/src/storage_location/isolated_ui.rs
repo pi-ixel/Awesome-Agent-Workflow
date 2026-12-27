@@ -198,6 +198,7 @@ fn offline_webview() {
         .manage(crate::panel_files::PanelWatchers::default())
         .invoke_handler(tauri::generate_handler![
             i1_event, i1_shot, i1_input, crate::editor_rules::editor_rules, crate::code_navigation::code_navigation,
+            crate::panel_files::panel_directory,crate::panel_files::panel_stat,
             crate::panel_files::panel_preview,crate::panel_files::panel_watch,crate::panel_files::panel_unwatch,
             crate::panel_text::panel_save_text,crate::text_window::panel_window,
             crate::editor_recovery::editor_recovery_read,crate::editor_recovery::editor_recovery_write,

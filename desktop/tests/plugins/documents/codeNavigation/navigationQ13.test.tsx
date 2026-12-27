@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { fixture, DocumentAnnotationContext } from "./contextFixture.ts";
 import {
   act,
@@ -137,7 +138,7 @@ function setup(hosted?: Partial<Grant>, content = text) {
     })),
     textWindow: (path) => Promise.resolve(({
       offset: 0,
-      bytes: text(path).length,
+      bytes: text(path.replaceAll("\\", "/")).length,
       content: btoa(content(path)),
       version: versions.get(path) ?? "removed",
       dirty: false,
@@ -244,6 +245,7 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
       if (n.textContent?.includes("正在读取文件...")) flashes.push("loading");
   });
   observe.observe(document.body,{childList:true,subtree:true});
+  const editorScroll = vi.spyOn(EditorView, "scrollIntoView");
   const centered = vi.spyOn(HTMLElement.prototype,"scrollIntoView");
   for (const path of [c, b, a]) {
     arrow("ArrowLeft");
@@ -254,6 +256,7 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
   observe.disconnect();
   expect(flashes).toEqual([]);
   expect(centered.mock.contexts.filter(el => (el as HTMLElement)?.closest("[data-code-scroll]"))).toHaveLength(0);
+  expect(editorScroll).not.toHaveBeenCalled();
   centered.mockRestore();
   expect(restored.scrollTop).toBe(1545);
   expect(restored.scrollLeft).toBe(23);
@@ -262,6 +265,66 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
   await row(b);
   fireEvent.mouseUp(document.querySelector("aside")!, { button: 4 });
   await row(c);
+});
+it("实时历史跨宽度重挂复用 CM 锚点，新授权仅按旧版双轴元数据恢复", async () => {
+  const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  const historyKey = "wrapped-navigation";
+  const t = setup({ historyKey });
+  const pane = () => document.querySelector<HTMLElement>("[data-code-scroll]")!;
+  const arrow = (key: string) =>
+    fireEvent.keyDown(document.querySelector("aside")!, { key, altKey: true });
+  await t.row(a);
+  const narrow = pane();
+  Object.defineProperties(narrow, { clientHeight: { value: 300 }, clientWidth: { value: 240 } });
+  narrow.scrollTop = 128;
+  narrow.scrollLeft = 9;
+  const capture = vi.spyOn(EditorView.prototype, "scrollSnapshot");
+  await t.jump(a);
+  await t.row(b);
+  expect(capture).toHaveBeenCalledOnce();
+  const snapshot: unknown = capture.mock.results[0]!.value;
+  const live = trailFor(t.grant).destination(b, -1)!.scroll;
+  expect(live).toStrictEqual({ top: 128, left: 9 });
+  const other = pane();
+  Object.defineProperty(other, "clientHeight", { value: 300 });
+  other.scrollTop = 61;
+  other.scrollLeft = 4;
+  const updates = vi.spyOn(EditorView.prototype, "update");
+  const sent = (effect: unknown) => updates.mock.calls.some(([transactions]) =>
+    transactions.some(tr => tr.effects.some(e => e === effect)));
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
+  arrow("ArrowLeft");
+  await t.row(a);
+  expect(pane().clientWidth).toBeGreaterThan(narrow.clientWidth);
+  expect(pane()).not.toBe(narrow);
+  expect(sent(snapshot)).toBe(true);
+  expect(capture).toHaveBeenCalledTimes(2);
+  const forward: unknown = capture.mock.results[1]!.value;
+  const restored = trailFor({ ...t.grant, id: "rebound" });
+  expect(restored.current?.scroll).toStrictEqual({ top: 128, left: 9 });
+  expect(restored.current?.scroll).not.toBe(live);
+  expect(restored.destination(a, 1)?.scroll).toStrictEqual({ top: 61, left: 4 });
+  updates.mockClear();
+  arrow("ArrowRight");
+  await t.row(b);
+  expect(sent(forward)).toBe(true);
+  // 再次回退，在会话重建前留下新的双轴位置。
+  Object.defineProperty(pane(), "clientHeight", { value: 300 });
+  pane().scrollTop = 73;
+  pane().scrollLeft = 7;
+  arrow("ArrowLeft");
+  await t.row(a);
+  const last: unknown = capture.mock.results.at(-1)!.value;
+  cleanup();
+  updates.mockClear();
+  const next = setup({ historyKey });
+  await next.row(a);
+  arrow("ArrowRight");
+  await next.row(b);
+  expect(sent(last)).toBe(false);
+  expect(pane().scrollTop).toBe(73);
+  expect(pane().scrollLeft).toBe(7);
 });
 it("Ctrl+Shift+I 行下预览，Esc 不打开，显式打开才产生历史", async () => {
   const { jump, panel, grant, row } = setup();
@@ -718,6 +781,7 @@ function richFixture(
     multiple?: boolean;
     windows?: boolean;
     wrongOrigin?: boolean;
+    nativePath?: boolean;
     exact?: boolean;
     down?: boolean;
   } = {},
@@ -772,7 +836,7 @@ function richFixture(
     },
   ];
   const link = {
-    path: b,
+    path: options.nativePath ? b.replaceAll("/", "\\") : b,
     name: "go",
     line: 1,
     epoch: 4,
@@ -817,7 +881,7 @@ function richFixture(
     },
   );
   const result = setup({ inspectCode, cancelView: vi.fn() }, (p) =>
-    p === a ? source : text(p),
+    p === a ? source : text(p.replaceAll("\\", "/")),
   );
   return {
     ...result,
@@ -863,9 +927,21 @@ it("Hosted 可见范围一次查询，类名筛选重载，方法空行不误归
 });
 it("Hosted 只有可信唯一箭头可直接跳转", async () => {
   const t = richFixture();
-  fireEvent.click(await t.ready());
+  const arrow = await t.ready();
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.click(arrow);
   await t.row(b);
+  expect(scroll).toHaveBeenCalledWith(0, { y: "center" });
   expect(t.panel().tabs.at(-1)?.temporary).toBeTruthy();
+});
+it("Windows 原生箭头路径经标签规范化后，裸行号不能覆盖目标选区", async () => {
+  const t = richFixture({ nativePath: true });
+  fireEvent.click(await t.ready());
+  const row = await t.row(b);
+  if (!(row instanceof HTMLElement)) throw new Error("目标行未挂载");
+  const view = EditorView.findFromDOM(row)!;
+  const { from, to } = view.state.selection.main;
+  expect(view.state.sliceDoc(from, to)).toBe("go");
 });
 it("Hosted 单条精确关系覆盖不完整也直达，提示可返回", async () => {
   const t = richFixture({partial:true});
