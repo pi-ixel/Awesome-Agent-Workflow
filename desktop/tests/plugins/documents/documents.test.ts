@@ -299,6 +299,7 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
   const path = "D:/annotation-targets";
   const file = path + "/notes.md";
   const quote = "待评审的段落";
+  let stopObserving: (() => void) | undefined;
   const preview = vi.spyOn(NativePanelService.prototype, "preview").mockResolvedValue({
     kind: "text", content: quote, bytes: 18, mime: "text/markdown",
   });
@@ -331,7 +332,20 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
       visible: true,
       openPath: vi.fn(),
     })).unmount;
-    const paragraph = await screen.findByText(quote);
+    // 首次正文提交后立刻选择，不等 findByText 的异步包装刷新被动 effect。
+    const paragraph = await new Promise<HTMLElement>((resolve) => {
+      const existing = screen.queryByText(quote);
+      if (existing) return resolve(existing);
+      const observer = new MutationObserver(() => {
+        const p = screen.queryByText(quote);
+        if (p) {
+          observer.disconnect();
+          resolve(p);
+        }
+      });
+      observer.observe(document.body, { subtree: true, childList: true });
+      stopObserving = () => observer.disconnect();
+    });
     const selectQuote = () => {
       const text = paragraph.firstChild!;
       const range = document.createRange();
@@ -418,6 +432,7 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
     expect(onTarget).not.toHaveBeenCalled();
     expect(onDraft).not.toHaveBeenCalled();
   } finally {
+    stopObserving?.();
     window.getSelection()?.removeAllRanges();
     unmount?.();
     await runtime.shutdown();
