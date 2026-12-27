@@ -1,4 +1,4 @@
-import { insidePath } from "../../../shared/panelPaths.ts";
+import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
 import { markdownDirty } from "../editor/editor.ts";
 import { editableSource, inspect, sourceContents } from "../files/textWindow.ts";
 import type { DocumentsService } from "../service.ts";
@@ -195,7 +195,8 @@ function channel(grant: Grant) {
 export function pendingCodeVisit(grant: Grant | undefined, path: string) {
   if (!grant?.current() || !/\.(java|rs|[jt]sx?|vue)$/i.test(path)) return;
   const target = channels.get(grant)?.target;
-  return target?.path === path ? target : undefined;
+  // 原生 Windows 路径与标签的分隔符可能不同，需与 receiveLocation 的接收方一致。
+  return target && pathKey(target.path) === pathKey(path) ? target : undefined;
 }
 export function receiveLocation(grant: Grant, receive: Receiver) {
   const entry = channel(grant);
