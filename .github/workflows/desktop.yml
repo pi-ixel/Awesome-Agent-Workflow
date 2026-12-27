@@ -485,7 +485,7 @@ jobs:
         run: node scripts/test-native-ci.mjs
 
       - name: Verify portable offline test entry
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-soak-492bc762'
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-p0-offline-input'
         run: |
           $exe = 'src-tauri/target/ci-tests/desktop-ci-tests.exe'
           $entry = 'storage_location::isolated_ui::offline_webview'
@@ -495,7 +495,7 @@ jobs:
           (Get-Item $exe).Length
 
       - name: Retain only the portable test binary
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-soak-492bc762'
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-p0-offline-input'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: desktop-i1-${{ github.sha }}

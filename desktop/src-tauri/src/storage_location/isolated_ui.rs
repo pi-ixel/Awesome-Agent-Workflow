@@ -65,6 +65,12 @@ impl tauri::Assets<Wry> for LocalAssets {
     }
 }
 #[tauri::command]
+async fn i1_input(view: tauri::Webview, method: String, params: serde_json::Value) -> Result<(),String>{
+    if view.label()!="main" || !matches!(method.as_str(),"Input.dispatchMouseEvent"|"Input.dispatchKeyEvent"|"Input.insertText") || !params.is_object() || params.to_string().len()>2048 {return Err("invalid input".into());}
+    crate::browser::evidence::call_cdp(&view, &method, params).await?;
+    Ok(())
+}
+#[tauri::command]
 async fn i1_shot(view: tauri::Webview, step: u8) -> Result<usize, String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     if view.label() != "main" || step == 0 || step > 20 {
@@ -170,7 +176,7 @@ fn offline_webview() {
         .manage(crate::ops_service::OpsHost::default())
         .manage(crate::panel_files::PanelWatchers::default())
         .invoke_handler(tauri::generate_handler![
-            i1_event, i1_shot, crate::editor_rules::editor_rules, crate::code_navigation::code_navigation,
+            i1_event, i1_shot, i1_input, crate::editor_rules::editor_rules, crate::code_navigation::code_navigation,
             crate::panel_files::panel_preview,crate::panel_files::panel_watch,crate::panel_files::panel_unwatch,
             crate::panel_text::panel_save_text,crate::text_window::panel_window,
             crate::editor_recovery::editor_recovery_read,crate::editor_recovery::editor_recovery_write,
