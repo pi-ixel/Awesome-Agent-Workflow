@@ -2,7 +2,6 @@
  * 事项上的动作：人在界面上点的，和 Supervisor 用工具做的，走同一套。
  * 每个动作写明是谁做的、凭什么，记进经过里。
  */
-import { squash } from "../agent/quotes.ts";
 import type { Outcome } from "../ledger/ledger.ts";
 import type { WorkRunner } from "../works/runner.ts";
 import {
@@ -24,7 +23,7 @@ export const newMatterId = () => newId("m");
 export const nextNumber = (ids: readonly string[]) =>
   1 + Math.max(0, ...ids.map((id) => Number(/\d+$/.exec(id)?.[0] ?? 0)));
 
-/** 改写后的标准：内容没变的保留核对结果，改了的重新核对；去掉过、撤回过的编号不再用。 */
+/** 改写后的标准：内容没变的保留核对结果，改了的重新核对；去掉过的编号不再用。 */
 export function mergeCriteria(
   { criteria, changes }: Pick<Matter, "criteria" | "changes">,
   wanted: readonly { readonly id?: string; readonly text: string }[],
@@ -63,6 +62,15 @@ const sameTerms = (a: MatterTerms, b: MatterTerms) =>
   a.goal === b.goal &&
   a.criteria.length === b.criteria.length &&
   a.criteria.every((item, index) => item.text === b.criteria[index]!.text);
+
+const agreement =
+  /^(行|好|可以|没问题|同意|就这么|就这样|按你说的|照你说的|嗯|对|是的|ok|yes|加|装|改|开始)/i;
+const longestAgreement = 12;
+/** 只说了一句行：照它打算的办，不算他改了什么。 */
+const isAgreement = (said: string) =>
+  [...said.trim()].length <= longestAgreement &&
+  agreement.test(said.trim()) &&
+  !/[？?]|不|别|但/.test(said);
 
 export function createMatterActions(deps: {
   readonly matters: MatterStore;
@@ -104,7 +112,7 @@ export function createMatterActions(deps: {
     void deps.runner.pump();
   }
 
-  /** 改名称、目标或标准，留下改动前后，可以撤回。 */
+  /** 改名称、目标或标准，留下改动前后。 */
   async function changeTerms(
     id: string,
     wanted: {
@@ -151,26 +159,6 @@ export function createMatterActions(deps: {
       };
     });
     return isChanged;
-  }
-
-  /** 撤回一次改动：回到改之前的内容，后来核对过的重新核对。 */
-  async function undo(id: string, changeId: string) {
-    const matter = must(id);
-    const change = matter.changes.find((item) => item.id === changeId);
-    if (!change || change.isUndone) throw new Error("这次改动已经撤回过");
-    if (matter.changes.some((item) => item.at > change.at && !item.isUndone))
-      throw new Error("之后又改过，请先撤回后面的改动");
-    await matters.change(id, (current) => ({
-      ...traced(current, {
-        at: matters.now(),
-        by: "user",
-        text: `撤回了改动：${change.basis}`,
-      }),
-      ...change.before,
-      changes: current.changes.map((item) =>
-        item.id === changeId ? { ...item, isUndone: true as const } : item,
-      ),
-    }));
   }
 
   /** 停下来等用户；有执行会话在做时照样做着。 */
@@ -249,7 +237,27 @@ export function createMatterActions(deps: {
     return isAsked;
   }
 
-  /** 用户回应了：不再等他。said 是他的原话，点按钮重试的没有。 */
+  /** 他说晚点再说、先放着：不催了，问题还留着，等他再提起。 */
+  async function shelve(id: string, said: string): Promise<boolean> {
+    let isShelved = false;
+    await matters.note(id, (matter) => {
+      const waiting = matter.waiting ?? matter.asked;
+      if (!waiting || !isOpen(matter)) return null;
+      isShelved = true;
+      return {
+        ...traced(matter, {
+          at: matters.now(),
+          by: "user",
+          text: `先放着${said ? `：${said}` : ""}`,
+        }),
+        waiting: { ...waiting, isHeard: true, ...(said ? { said } : {}) },
+        asked: undefined,
+      };
+    });
+    return isShelved;
+  }
+
+  /** 用户回应了：不再等他。said 是他的原话。 */
   async function answered(id: string, said = "") {
     const matter = matters.get(id);
     if (!matter) return;
@@ -262,9 +270,7 @@ export function createMatterActions(deps: {
     if (waiting.kind === "start") return;
     // 会话自己在等授权的，要到会话里处理；停下的要明确说接着做。
     if (waiting.kind === "session" || waiting.kind === "stopped") return;
-    const isSuggested =
-      waiting.reply !== undefined && squash(said) === squash(waiting.reply);
-    handled(matter, isSuggested ? "followed" : "replied", said);
+    handled(matter, isAgreement(said) ? "followed" : "replied", said);
     await matters.note(id, (current) => ({
       ...current,
       waiting: undefined,
@@ -352,11 +358,11 @@ export function createMatterActions(deps: {
   return {
     approve,
     changeTerms,
-    undo,
     wait,
     decided,
     unask,
     askAgain,
+    shelve,
     answered,
     finish,
     reopen,

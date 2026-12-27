@@ -27,7 +27,8 @@ const diffPaint =
   /\b(?:bg-diff-(?:added|removed)-(?:row|gutter)\b|text-diff-(?:added|removed)(?:-ink)?\b|shadow-\[inset_3px_0_0_var\(--color-diff-(?:added|removed)\)\])/g;
 const renderingPackage =
   /^(?:@(?:xterm|codemirror|lezer|streamdown)\/|(?:streamdown|mermaid|highlight\.js)(?:\/|$))/;
-const brandAsset = /(?:^|\/)aaw-logo(?:(?:-mark(?:-light)?)?\.(?:png|webp)|-rail\.svg)$/;
+const brandAsset =
+  /(?:^|\/)aaw-logo(?:(?:-mark(?:-light)?)?\.(?:png|webp)|-rail\.svg)$/;
 const glyphSources = new Set([
   "shared/ui/UiIcon.tsx",
   "shared/ui/icons.tsx",
@@ -66,6 +67,9 @@ const sharedRoles = [
   ["menu", new Set(["menu", "menuitem", "menuitemradio", "menuitemcheckbox"])],
   ["progressbar", new Set(["progressbar", "meter"])],
 ] as const;
+/** 节日配色和主题色一样是取色的源头，只能写在节日装扮自己的选择器里。 */
+const costumePalette =
+  /^(?:html\.theme-warm )?\[data-composer-costume="[\w-]+"\]$/;
 const separatorRoles = new Set(["separator"]);
 const separatorInteraction =
   /^(?:tabIndex|aria-value(?:min|max|now)|onKeyDown|onPointerDown|onMouseDown|onTouchStart|onDoubleClick)$/;
@@ -129,7 +133,13 @@ export function inventoryAppearance(file: string, text: string) {
     const sheet = postcss.parse(text);
     if (file !== "shared/styles/index.css")
       sheet.walkRules((rule) => {
-        if (/theme-warm|prefers-color-scheme/.test(rule.selector))
+        if (
+          /theme-warm|prefers-color-scheme/.test(rule.selector) &&
+          !(
+            file === "plugins/festival/costumes/festival.css" &&
+            costumePalette.test(rule.selector)
+          )
+        )
           records.push("主题分支 · " + rule.selector);
       });
     sheet.walkDecls((decl) => {
@@ -141,6 +151,13 @@ export function inventoryAppearance(file: string, text: string) {
         ((parent.type === "atrule" && parent.name === "theme") ||
           (parent.type === "rule" &&
             [":root", "html.theme-warm"].includes(parent.selector)))
+      )
+        return;
+      if (
+        file === "plugins/festival/costumes/festival.css" &&
+        decl.prop.startsWith("--color-") &&
+        parent.type === "rule" &&
+        costumePalette.test(parent.selector)
       )
         return;
       colors(

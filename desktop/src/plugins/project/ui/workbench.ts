@@ -291,6 +291,7 @@ export function apply(ctx: Context): void {
     gitReview,
     extension,
     documentView,
+    costume: project.conversation.costume,
     watchActivity: project.projects.subscribeWorkspaceActivity,
     openDiagnostics: () => {
       if (projectView.isActive()) diagnostics.open((details) => workbench.showToast({message:"无法打开诊断",details,variant:"danger",dedupeKey:"diagnostics-open"}));
@@ -310,6 +311,10 @@ export function apply(ctx: Context): void {
     extension: override,
     draftPrompts,
     lead,
+    tail,
+    isTalkOnly,
+    placeholder,
+    composerDecoration,
     approvalNote,
   }: ProjectConversationViewProps) {
     const page = useMemo(
@@ -329,7 +334,11 @@ export function apply(ctx: Context): void {
       ...(override === undefined ? {} : { extension: override }),
       ...(draftPrompts ? { draftPrompts } : {}),
       ...(lead ? { lead } : {}),
-      ...(approvalNote ? { approvalNote } : {}),
+      ...(tail ? { tail } : {}),
+      ...(isTalkOnly ? { isTalkOnly } : {}),
+      ...(placeholder === undefined ? {} : { placeholder }),
+      ...(composerDecoration === undefined ? {} : { composerDecoration }),
+      ...(approvalNote === undefined ? {} : { approvalNote }),
     };
     return createElement(
       ProjectViewContext.Provider,

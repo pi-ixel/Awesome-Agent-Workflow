@@ -166,8 +166,6 @@ export interface Waiting {
   readonly text: string;
   /** 请用户验收时：做成了什么，他通过后留作结果。 */
   readonly result?: string;
-  /** Supervisor 替用户拟好的回答，用户看过、改过后再发。 */
-  readonly reply?: string;
   readonly category?: string;
   /** 这次交给用户在账本里的记录，处理后标上结果。 */
   readonly recordId?: string;
@@ -179,7 +177,7 @@ export interface Waiting {
   readonly at: number;
 }
 
-/** 目标或标准的一次改动，可以撤回。 */
+/** 目标或标准的一次改动，留着改之前和之后的。 */
 export interface MatterChange {
   readonly id: string;
   readonly at: number;
@@ -188,7 +186,6 @@ export interface MatterChange {
   readonly basis: string;
   readonly before: MatterTerms;
   readonly after: MatterTerms;
-  readonly isUndone?: true;
 }
 
 /** 用户确认的内容。 */
@@ -218,6 +215,8 @@ export interface Matter extends MatterTerms {
   readonly works: readonly Work[];
   readonly origin: MatterOrigin;
   readonly taskId: string | null;
+  /** 还没安排执行会话时，归在哪个项目；安排了之后看执行会话。 */
+  readonly project?: string;
   readonly isIdea?: true;
   /** 用户同意开始的依据。 */
   readonly approved?: { readonly at: number; readonly basis: string };
@@ -263,33 +262,19 @@ export const hasMovingWork = ({ works }: Pick<Matter, "works">) =>
       outbox !== undefined,
   );
 
-export type MatterGroup =
-  "waiting" | "idea" | "active" | "discussing" | "ended";
-export const groupLabels: Readonly<Record<MatterGroup, string>> = {
-  waiting: "等你",
-  idea: "想和你聊",
-  active: "推进中",
-  discussing: "商量中",
-  ended: "已结束",
-};
-export const groups: readonly MatterGroup[] = [
-  "waiting",
-  "idea",
-  "active",
-  "discussing",
-  "ended",
-];
-
 const waitingLabels: Readonly<Record<WaitingKind, string>> = {
-  start: "等你确认开始",
-  question: "等你回答",
-  review: "等你验收",
-  session: "会话在等你",
-  stopped: "你停下了",
+  start: "待确认",
+  question: "待回答",
+  review: "待验收",
+  session: "待授权",
+  stopped: "已停止",
   failed: "出错了",
-  limit: "停下找你",
+  limit: "待继续",
 };
 export const waitingLabel = (kind: WaitingKind) => waitingLabels[kind];
+
+/** 他知道了、说以后再定的：不催，也不亮。 */
+const shelvedLabel = "已搁置";
 
 /** 一句话说现在怎么样；Supervisor 正在看，或看到一半在等用户允许时说这个。 */
 export function statusText(
@@ -297,22 +282,39 @@ export function statusText(
   isThinking = false,
   isAsking = false,
 ): string {
-  const status = statusOf(matter);
-  if (status === "ended")
-    return matter.outcome === "completed" ? "已完成" : "不做了";
-  if (isAsking) return "等你允许";
-  if (isThinking) return "Supervisor 在看";
-  if (status === "waiting") return waitingLabels[matter.waiting!.kind];
-  if (status === "active") {
-    const running = matter.works.filter(
-      (work) => work.status === "running" || work.status === "waiting",
-    ).length;
-    if (running) return running > 1 ? `${running} 个会话在做` : "会话在做";
-    return matter.works.some(({ status }) => status === "queued")
-      ? "排队中"
-      : "推进中";
-  }
-  return groupLabels[status];
+  if (matter.outcome)
+    return matter.outcome === "completed" ? "已完成" : "已取消";
+  if (isAsking) return waitingLabels.session;
+  if (isThinking) return "核对中";
+  const { waiting } = matter;
+  if (waiting)
+    return waiting.isHeard ? shelvedLabel : waitingLabels[waiting.kind];
+  if (!matter.approved) return matter.isIdea ? "待讨论" : "商量中";
+  const running = matter.works.filter(
+    ({ status }) => status === "running" || status === "waiting",
+  ).length;
+  if (running) return `${running} 个会话执行中`;
+  return matter.works.some(({ status }) => status === "queued")
+    ? "排队中"
+    : "推进中";
+}
+
+/** 这件事归在哪个项目：第一项安排在哪做；还没安排时看记下时写的。 */
+export const projectOf = ({
+  works,
+  project,
+}: Pick<Matter, "works" | "project">): string | null =>
+  works[0]?.project ?? project ?? null;
+
+/** 做到了几条；结束了的算全做完。 */
+export function progressOf({
+  criteria,
+  outcome,
+}: Pick<Matter, "criteria" | "outcome">) {
+  const total = criteria.length;
+  const done =
+    outcome === "completed" ? total : criteria.filter(isProven).length;
+  return { done, total };
 }
 
 export const workStatusLabels: Readonly<Record<WorkStatus, string>> = {
@@ -341,20 +343,6 @@ export const isProven = (criterion: Criterion) =>
   criterion.state === "met" &&
   criterion.evidence !== undefined &&
   criterion.evidence.kind !== "reply";
-
-const leadChars = 18;
-/** 「免运费：券后满 99 元免」拆成短句和细节；冒号前太长的不算短句。 */
-export function splitLead(text: string): {
-  readonly lead: string;
-  readonly rest: string;
-} {
-  const at = text.search(/[：:]/);
-  const lead = text.slice(0, at).trim();
-  const rest = text.slice(at + 1).trim();
-  return at > 0 && rest && [...lead].length <= leadChars
-    ? { lead, rest }
-    : { lead: text, rest: "" };
-}
 
 export const sameProject = (a: string | null, b: string | null) =>
   a !== null && b !== null && pathKey(a) === pathKey(b);
@@ -400,38 +388,6 @@ export const unowned = (matter: Pick<Matter, "works" | "criteria">) =>
   matter.works.some(({ criteria }) => criteria?.length)
     ? matter.criteria.filter(({ id }) => !ownersOf(matter, id).length)
     : [];
-
-/** 会话停下之后会怎样，按安排推出来，写给用户看。 */
-export function nextSteps(
-  { works, criteria }: Pick<Matter, "works" | "criteria">,
-  {
-    isAuto,
-    endsWithUser,
-  }: {
-    /** 会话停下时 Supervisor 自己去看。 */
-    readonly isAuto: boolean;
-    /** 做完由用户通过。 */
-    readonly endsWithUser: boolean;
-  },
-): readonly string[] {
-  const running = works.filter(
-    ({ status }) => status === "running" || status === "waiting",
-  );
-  const coming = works.filter(
-    ({ status }) => status === "planned" || status === "queued",
-  );
-  const isLeft = criteria.some((item) => !isProven(item));
-  return [
-    ...(running.length ? [isAuto ? "Supervisor 核对" : "叫你来看"] : []),
-    ...(!running.length && !coming.length && isLeft ? ["没做到的接着做"] : []),
-    ...(coming.length
-      ? [
-          `开始「${coming[0]!.title}」${coming.length > 1 ? `等 ${coming.length} 项` : ""}`,
-        ]
-      : []),
-    endsWithUser ? "你验收" : "全部做到就结束",
-  ];
-}
 
 export const holdsWorkspace = (work: Work) =>
   !work.isReadOnly && (work.status === "running" || work.status === "waiting");

@@ -14,13 +14,16 @@ import {
   Checkbox,
   Listbox,
 } from "../../../shared/ui/controls.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   ActivityIcon,
+  ArrowLeftIcon,
   ArrowUpFromLineIcon,
 } from "../../../shared/ui/icons.tsx";
 import { exportRuns, type RunRecord } from "../runs/runs.ts";
 import { mainThread } from "../threads/threads.ts";
 import { LedgerHistory } from "./LedgerView.tsx";
+import { iconClass } from "./parts.tsx";
 import { timeText, useRun, useSupervisor } from "./supervisorHooks.ts";
 
 const pageSize = 50;
@@ -45,12 +48,29 @@ export function RecordsView() {
   const [tab, setTab] = useState<"runs" | "ledger">("runs");
   return (
     <section
-      aria-label="记录"
+      aria-label="运行记录"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
       <PageHeader
         className="shrink-0 px-6 pt-5 pb-4"
-        title="记录"
+        title="运行记录"
+        leading={
+          <IconButton
+            iconSize="compact"
+            aria-label="返回设置"
+            data-hint="返回设置"
+            className={iconClass}
+            onClick={() =>
+              view.setState({
+                page: "settings",
+                settingsTab: "general",
+                recordsOf: null,
+              })
+            }
+          >
+            <ArrowLeftIcon className="ui-icon-16" />
+          </IconButton>
+        }
         actions={
           <SegmentedControl
             tabs

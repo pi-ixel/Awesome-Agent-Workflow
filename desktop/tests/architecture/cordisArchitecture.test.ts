@@ -38,6 +38,7 @@ const plugins = [
   "supervisor",
   "voiceInput",
   "visual",
+  "festival",
 ] as const;
 const uiOwners = [
   "diagnostics",
@@ -473,6 +474,13 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "workflow",
       "src/plugins/supervisor/index.ts",
       'ctx.inject(["workflowUi"]',
+    ],
+    [
+      "supervisor",
+      "可选：待办交来谈、进展带回",
+      "taskBoard",
+      "src/plugins/supervisor/index.ts",
+      'ctx.inject(["taskBoard"]',
     ],
     [
       "documents",

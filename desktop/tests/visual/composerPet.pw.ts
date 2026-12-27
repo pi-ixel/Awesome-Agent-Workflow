@@ -58,9 +58,12 @@ test("八种演示姿态都加载有效素材，切换时输入区位置不变",
   );
   const pet = page.locator("[data-composer-pet]");
   const body = pet.locator(".composer-pet-body");
+  const motion = pet.locator(".composer-pet-motion");
   await expect(pet).toHaveAttribute("data-composer-pet", "resting");
+  // 普通动画模式下不挂载静态降级 <img>，避免双重下载与解码。
+  await expect(body).toHaveCount(0);
   const corner = await pet.boundingBox();
-  for (const [label, pose, asset] of [
+  const cases = [
     ["用户输入", "typing", "typing"],
     ["Agent 思考", "thinking", "thinking"],
     ["等待授权", "waiting", "waiting"],
@@ -69,13 +72,11 @@ test("八种演示姿态都加载有效素材，切换时输入区位置不变",
     ["长时间空闲", "sleeping", "sleeping"],
     ["执行工具", "working", "resting"],
     ["待机趴姿", "resting", "resting"],
-  ] as const) {
+  ] as const;
+  for (const [label, pose] of cases) {
     await page.getByRole("button", { name: label, exact: true }).click();
     await expect(pet).toHaveAttribute("data-composer-pet", pose);
-    await expect(body).toHaveAttribute(
-      "src",
-      new RegExp(`${asset}-fox\\.webp`),
-    );
+    await expect(body).toHaveCount(0);
     const targets = {
       typing: /^(8[5-9]|9[0-9]|1[01][0-9]|120)$/,
       working: /^(8[5-9]|9[0-9]|1[01][0-9]|120)$/,
@@ -86,7 +87,6 @@ test("八种演示姿态都加载有效素材，切换时输入区位置不变",
       sleeping: /^(18[6-9]|19[0-9]|2[0-3][0-9])$/,
       resting: /^41$/,
     } as const;
-    const motion = pet.locator(".composer-pet-motion");
     await expect(motion).toHaveAttribute("data-frame", targets[pose], {
       timeout: 8500,
     });
@@ -145,6 +145,19 @@ test("八种演示姿态都加载有效素材，切换时输入区位置不变",
       expect(Math.abs(width - 83)).toBeLessThanOrEqual(2);
     expect(await pet.boundingBox()).toEqual(corner);
   }
+
+  // 减弱动态模式下互斥挂载静态素材、卸载动画画布，且 8 种姿态均有有效贴图。
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(motion).toHaveCount(0);
+  for (const [label, pose, asset] of cases) {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await expect(pet).toHaveAttribute("data-composer-pet", pose);
+    await expect(body).toHaveAttribute(
+      "src",
+      new RegExp(`${asset}-fox\\.webp`),
+    );
+    expect(await pet.boundingBox()).toEqual(corner);
+  }
 });
 
 test("演示问答切回动作或自动跟随时立即恢复狐狸", async ({ page }) => {
@@ -182,7 +195,7 @@ test("问答打开时立即隐藏狐狸，发送后原位恢复", async ({ page 
   const originalCorner = (await pet.boundingBox())!;
   const originalCard = (await composer.boundingBox())!;
   await open.click();
-  await expect(pet).toHaveCSS("display", "none");
+  await expect(pet).toBeHidden();
   await expect(questionPanel).toHaveCSS("animation-name", "none");
   await expect(question).toBeVisible();
   expect(await composer.boundingBox()).toEqual(originalCard);
@@ -383,6 +396,95 @@ test("主会话输入框高度固定，长草稿在框内滚动", async ({ page 
           }),
         ).toBeGreaterThan(0);
       }
+    }
+  }
+});
+
+test("节日装饰按日期联动：平时清爽无装饰，圣诞与元旦各自切换头饰、挂饰、键盘配色和提示语", async ({
+  page,
+}) => {
+  const shots = process.env.FESTIVAL_SHOTS;
+  await page.setViewportSize({ width: 1100, height: 730 });
+  const cases = [
+    {
+      name: "none",
+      date: new Date(2026, 5, 15, 10, 0, 0),
+      festival: null,
+      placeholder: /^输入消息/,
+      hat: null,
+    },
+    {
+      name: "christmas",
+      date: new Date(2026, 11, 25, 10, 0, 0),
+      festival: "christmas",
+      placeholder: /^圣诞快乐/,
+      hat: /santa-hat\.webp/,
+    },
+    {
+      name: "new-year",
+      date: new Date(2027, 0, 1, 10, 0, 0),
+      festival: "new-year",
+      placeholder: /^元旦快乐/,
+      hat: /new-year-hat\.webp/,
+    },
+  ] as const;
+
+  for (const item of cases) {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.clock.setFixedTime(item.date);
+    await page.goto(
+      "/tests/visual/sessionStatusOverlayFixture.html?composer-pet&festival",
+    );
+    const chatInput = page.locator("[data-chat-input]");
+    const input = page.getByRole("textbox", { name: "消息输入框" });
+    await expect(input).toHaveAttribute("placeholder", item.placeholder);
+    const dock = page.locator("[data-composer-dock]");
+    const garland = page.locator(".festival-garland");
+    const pet = page.locator("[data-composer-pet]");
+    const motion = page.locator(".composer-pet-motion");
+    const hat = page.locator(".composer-pet-hat");
+    // 普通动画模式下静态头饰 <img> 不挂载。
+    await expect(hat).toHaveCount(0);
+    if (item.festival === null) {
+      await expect(dock).not.toHaveAttribute("data-composer-costume");
+      await expect(garland).toHaveCount(0);
+    } else {
+      await expect(dock).toHaveAttribute(
+        "data-composer-costume",
+        item.festival,
+      );
+      await expect(garland).toBeVisible();
+    }
+    await page.getByRole("button", { name: "执行工具" }).click();
+    await expect(pet).toHaveAttribute("data-composer-pet", "working");
+    if (shots) {
+      await input.focus();
+      await page.waitForTimeout(350);
+      const box = (await chatInput.boundingBox())!;
+      const clip = {
+        x: Math.max(0, box.x - 8),
+        y: Math.max(0, box.y - 88),
+        width: box.width + 16,
+        height: box.height + 92,
+      };
+      await page.screenshot({
+        clip,
+        path: `${shots}/festival-${item.name}-working.png`,
+      });
+      await page.getByRole("button", { name: "待机趴姿" }).click();
+      await page.waitForTimeout(450);
+      await page.screenshot({
+        clip,
+        path: `${shots}/festival-${item.name}-resting.png`,
+      });
+    }
+    // 减弱动态模式下静态头饰贴图按节日挂载。
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(motion).toHaveCount(0);
+    if (item.festival === null) {
+      await expect(hat).toHaveCount(0);
+    } else {
+      await expect(hat).toHaveAttribute("src", item.hat);
     }
   }
 });

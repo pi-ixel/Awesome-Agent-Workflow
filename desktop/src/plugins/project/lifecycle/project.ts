@@ -52,6 +52,7 @@ import type {
 } from "../sessions/types.ts";
 import { SessionForkCreatedError } from "../sessions/types.ts";
 import { type createSessionStore, flushSavedSessionLog } from "../conversation/sessionStore.ts";
+import { createCostumeRack } from "../conversation/costume.ts";
 import { createSessionStatusView } from "../conversation/sessionStatusUiStore.ts";
 import type { createApprovalStore } from "../interactions/approvalStore.ts";
 import type { createElicitationQueue } from "../interactions/elicitationStore.ts";
@@ -144,6 +145,7 @@ export class DesktopProject {
   private readonly sessionActions = createSessionActions();
   private readonly preambles = new Set<SessionPreambleProvider>();
   private readonly statusViewOwner = createSessionStatusView();
+  private readonly costumes = createCostumeRack();
   private readonly expansionOwner = createConversationExpansion();
   readonly expansion: ProjectService["conversation"]["expansion"] =
     this.expansionOwner;
@@ -438,6 +440,8 @@ export class DesktopProject {
         expansion: this.expansion,
         statusView: this.statusViewOwner.view,
         setStatusMode: this.statusViewOwner.setMode,
+        costume: this.costumes.store,
+        wearCostume: this.costumes.wear,
         EmbeddedView: createEmbeddedSessionView({
           findStore: (target) => {
             const view = this.operations.findSession(target);

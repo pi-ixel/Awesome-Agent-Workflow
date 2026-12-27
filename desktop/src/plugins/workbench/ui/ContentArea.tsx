@@ -10,6 +10,7 @@ import { FullViewHost } from "./right-panel/FullViewHost.tsx";
 import { MarkdownSystemBrowser } from "../../../shared/ui/markdown/systemBrowser.ts";
 import { useOpenExternal, useWorkbenchEntries } from "./bindings/react.ts";
 import { useWorkbenchBasePage } from "./bindings/pages.ts";
+import { PageVisibility } from "../../../shared/ui/PageVisibility.ts";
 import { useRef } from "react";
 
 /** 内容区视图分支（无 tab UI，纯状态驱动）。 */
@@ -28,22 +29,25 @@ function ContentArea() {
   const Page = basePage?.View;
   const Overlay = pages.find((entry) => entry.id === overlay)?.View;
   const workspaceVisible = overlay === null || overlay === "settings";
+  const panelWorkspaceVisible = workspaceVisible && WorkArea === undefined;
   const page = Page ? <Page project={contextPath} /> : null;
 
   return (
     <div ref={contentRef} className="relative flex h-full min-h-0 flex-col bg-base">
       <ContextBar />
       <div
-        hidden={!workspaceVisible || WorkArea !== undefined}
+        hidden={!panelWorkspaceVisible}
         className="min-h-0 flex-1 overflow-hidden"
       >
-        <PanelWorkspace project={contextPath} enabled={workspaceVisible && WorkArea === undefined}>
-          {basePage?.fullView ? (
-            <FullViewHost project={contextPath}>{page}</FullViewHost>
-          ) : (
-            page
-          )}
-        </PanelWorkspace>
+        <PageVisibility.Provider value={panelWorkspaceVisible}>
+          <PanelWorkspace project={contextPath} enabled={panelWorkspaceVisible}>
+            {basePage?.fullView ? (
+              <FullViewHost project={contextPath}>{page}</FullViewHost>
+            ) : (
+              page
+            )}
+          </PanelWorkspace>
+        </PageVisibility.Provider>
       </div>
       {WorkArea && workspaceVisible && (
         <div className="min-h-0 flex-1 overflow-auto">

@@ -580,16 +580,9 @@ it("显式类别与可信专用工具决定图标，忽略标题和第三方同�
   expect(
     icon("mcp__plugin_aaw_session__call", "other", {
       server: "aaw-task-board",
-      tool: "session_find",
+      tool: "board_list_tasks",
     }),
-  ).toBe("search");
-  expect(
-    icon("mcp__plugin_aaw_session__call", "other", {
-      server: "aaw-supervisor",
-      tool: "session_find",
-    }),
-  ).toBe("search");
-  expect(icon("mcp__aaw-supervisor__board_move_task", "other")).toBe("task");
+  ).toBe("task");
   // 有的 Agent 不给名字，标题是下划线换成空格的名字。
   const unnamed = (title: string) => {
     store.getState().handleEvent({
@@ -600,9 +593,8 @@ it("显式类别与可信专用工具决定图标，忽略标题和第三方同�
     });
     return workSummary(store.getState().items);
   };
-  expect(unnamed("session find").icon).toBe("search");
-  expect(unnamed("matter end").title).toContain("结束事项");
-  expect(icon("session_read", "other")).toBe("read");
+  expect(unnamed("board list tasks").icon).toBe("task");
+  expect(unnamed("board move task").title).toContain("移动任务");
   expect(icon("read_workflow_knowledge", "other")).toBe("read");
   expect(icon("mcp__third__board_move_task", "other")).toBe("other");
   expect(icon("mcp__third__TaskCreate", "other")).toBe("other");

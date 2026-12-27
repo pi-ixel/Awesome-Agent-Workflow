@@ -30,9 +30,9 @@ import * as browserPlugin from "../plugins/browser/index.ts";
 import * as remoteProjectPlugin from "../plugins/remoteProject/index.ts";
 import * as scheduledTasksPlugin from "../plugins/scheduledTasks/index.ts";
 import * as taskBoardPlugin from "../plugins/taskBoard/index.ts";
-import * as supervisorPlugin from "../plugins/supervisor/index.ts";
 import * as experimentsPlugin from "../plugins/experiments/index.ts";
 import { bindExperiments } from "./experiments.ts";
+import * as festivalPlugin from "../plugins/festival/index.ts";
 import * as visualPlugin from "../plugins/visual/index.ts";
 import { desktopPanelLayouts } from "./panelLayouts.ts";
 import { bindWorkbenchResume } from "./workbenchResume.ts";
@@ -117,13 +117,19 @@ export function createDesktopRuntime(
       await context.plugin(browserPlugin);
       await context.plugin(remoteProjectPlugin);
       await context.plugin(visualPlugin);
+      // 只是点缀，装不上也不影响启动。
+      await Promise.resolve(context.plugin(festivalPlugin)).catch(
+        (cause: unknown) => console.error("节日装扮没有装上", cause),
+      );
       if (import.meta.env.VITE_FULL_OFFLINE === "1" && context.host.voice) await context.plugin(await import("../plugins/voiceInput/index.ts"));
       await contribute?.(context);
       await context.plugin(scheduledTasksPlugin);
       await context.plugin(taskBoardPlugin);
-      // 实验性功能默认关闭，在设置里打开后才装上。
+      // 实验性功能默认关闭，在设置里打开后才按需加载并装上。
       await context.plugin(experimentsPlugin);
-      await bindExperiments(context, { supervisor: supervisorPlugin });
+      await bindExperiments(context, {
+        supervisor: () => import("../plugins/supervisor/index.ts"),
+      });
       context.project.sessions.resumePendingDeletions?.();
       if (options.observeWindowClose)
         context.effect(

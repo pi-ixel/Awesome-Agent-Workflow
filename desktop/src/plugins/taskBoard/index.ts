@@ -33,7 +33,7 @@ import { createBoardCapabilities } from "./agent/boardTools.ts";
 import { boardToolDefinitions } from "./agent/definitions.ts";
 import type { TaskBoardService } from "./service.ts";
 import type { TaskSupervisor } from "./types.ts";
-import type { SessionTurnEvent } from "../project/service.ts";
+import { openSessionPage, type SessionTurnEvent } from "../project/service.ts";
 import { BoardSidebar, BoardWorkspace } from "./ui/BoardViews.tsx";
 
 export const name = "taskBoard";
@@ -89,27 +89,9 @@ export function apply(ctx: Context) {
     "taskBoard:view",
   );
 
-  const openSession: TaskBoardService["openSession"] = async (link) => {
-    if (
-      workbench.navigationGuard.pending() &&
-      !(await workbench.navigationGuard.confirm())
-    )
-      return;
-    await project.sessions
-      .openSessionFromEntry(link.workspacePath, link.sessionId, link.agentKey)
-      .catch(async () => {
-        const selected = agents.selectionKey(
-          project.projects.workspace.getState().toolPaths,
-        );
-        if (selected !== link.agentKey)
-          throw new Error("这个会话属于另一个 Agent，切换到它之后再打开");
-        await project.sessions.openSessionFromEntry(
-          link.workspacePath,
-          link.sessionId,
-        );
-      });
-    workbench.navigation.getState().openSidebar(null);
-  };
+  const openSession = (
+    link: Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId">,
+  ) => openSessionPage({ project, agents, workbench }, link);
 
   const send = async (taskId: string, workspacePath?: string) => {
     const task = board.store
@@ -166,10 +148,21 @@ export function apply(ctx: Context) {
     if (!supervisor) throw new Error("Supervisor 当前不可用");
     return supervisor;
   };
+  // 去了那边，这里打开的详情就收起来；没去成的留着，原因显示在详情里。
+  const closeDetail = () => board.store.setState({ detail: null });
   const supervisorActions = {
-    handOver: async (taskId: string) => connected().handOver(taskId),
-    openMatter: (id: string) => connected().openMatter(id),
-    openPage: () => connected().openPage(),
+    handOver: async (taskId: string) => {
+      await connected().handOver(taskId);
+      closeDetail();
+    },
+    openMatter: (id: string) => {
+      connected().openMatter(id);
+      closeDetail();
+    },
+    openPage: () => {
+      connected().openPage();
+      closeDetail();
+    },
   };
   const capabilities = createBoardCapabilities({ board, project });
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -196,7 +189,10 @@ export function apply(ctx: Context) {
   ctx.provide("taskBoard", {
     ...operations,
     dispatch,
-    openSession,
+    openTask(id) {
+      board.store.setState({ filter: { kind: "all" }, detail: id });
+      workbench.navigation.getState().openSidebar(section);
+    },
     tools: {
       definitions: boardToolDefinitions,
       run: (toolName, args) => capabilities.run(toolName, args, highlight),

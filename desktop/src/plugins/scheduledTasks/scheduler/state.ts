@@ -365,6 +365,9 @@ export function createScheduler(deps: SchedulerDeps) {
     store,
     hasActiveRuns: () => pendingBegins > 0 || store.getState().runs.some((run) => activeRun(run.status)),
     tick,
+    closeRunDetails() {
+      store.setState({ openedRun: null });
+    },
     openRunDetails(id: string) {
       if (disposed || !store.getState().runs.some((run) => run.id === id)) return Promise.resolve();
       store.setState({ openedRun: id });

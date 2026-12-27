@@ -7,7 +7,7 @@ import type {
   ProjectViewProps,
   WorkbenchContributions,
 } from "../../workbench/types.ts";
-import type { ProjectService, ProjectSessions, ProjectWorkspace } from "../service.ts";
+import type { ProjectConversation, ProjectService, ProjectSessions, ProjectWorkspace } from "../service.ts";
 import type { SkillsService } from "../../skills/service.ts";
 import type { GitService } from "../../git/service.ts";
 import type { GitReviewNavigation } from "../../git/types.ts";
@@ -57,6 +57,7 @@ export interface ProjectPageDeps {
   }>;
   readonly extension: ReadonlySnapshot<{ readonly view?: ProjectExtension }>;
   readonly documentView: ReadonlySnapshot<{ readonly view?: ConversationDocumentView }>;
+  readonly costume: ProjectConversation["costume"];
   readonly watchActivity: ProjectWorkspace["subscribeWorkspaceActivity"];
   readonly openDiagnostics: () => void;
   readonly openArchiveSettings: () => void;
@@ -72,6 +73,14 @@ export interface ConversationPageProps {
   readonly draftPrompts?: readonly DraftPrompt[];
   /** 接在第一条消息前面的内容。 */
   readonly lead?: React.ReactNode;
+  /** 接在最后一条消息后面的内容。 */
+  readonly tail?: React.ReactNode;
+  /** 只看得到说过的话和每轮的回答。 */
+  readonly isTalkOnly?: boolean;
+  /** 输入框平时的提示文字。 */
+  readonly placeholder?: string;
+  /** 输入框上沿的装饰；不给时是项目会话的小狐狸，null 不显示。 */
+  readonly composerDecoration?: React.ReactNode;
   /** 每次询问时，这里和平常的会话有什么不同。 */
   readonly approvalNote?: string;
 }
@@ -82,6 +91,7 @@ export function createConversationPage({
   gitReview,
   extension,
   documentView,
+  costume,
   watchActivity,
   openDiagnostics,
   openArchiveSettings,
@@ -92,10 +102,15 @@ export function createConversationPage({
     extension: override,
     draftPrompts,
     lead,
+    tail,
+    isTalkOnly,
+    placeholder,
+    composerDecoration,
     approvalNote,
   }: ConversationPageProps) {
     const { candidates, resolveSlashSkills } = useStore(skills);
     const git = useStore(gitReview);
+    const { worn } = useStore(costume);
     const sharedExtension = useStore(extension, (state) => state.view);
     const projectExtension =
       override === undefined ? sharedExtension : (override ?? undefined);
@@ -142,6 +157,11 @@ export function createConversationPage({
           openArchiveSettings={openArchiveSettings}
           draftPrompts={draftPrompts}
           lead={lead}
+          tail={tail}
+          isTalkOnly={isTalkOnly}
+          placeholder={placeholder}
+          composerDecoration={composerDecoration}
+          costume={worn}
           approvalNote={approvalNote}
         />
         {diffReview}

@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "vitest";
 import type { SessionRecordsHost } from "../../../src/plugins/host/types.ts";
+import { needsUser } from "../../../src/plugins/supervisor/matters/asks.ts";
 import {
-  nextSteps,
+  projectOf,
   statusOf,
+  statusText,
   unowned,
-  type Matter,
-  type Work,
 } from "../../../src/plugins/supervisor/matters/model.ts";
 import {
   api,
@@ -211,20 +211,6 @@ test("开始之后改标准要有用户原话；没变的标准保留核对结�
   expect(matter.criteria.map(({ state }) => state)).toEqual(["open", "met"]);
   expect(matter.changes[0]!.basis).toContain("会话「写满减」");
   expect(output).toContain("work_say");
-});
-
-test("改过的要求可以撤回，回到改之前；后面又改过的要先撤后面的", async () => {
-  let at = Date.now();
-  const sv = await setup({ now: () => ++at });
-  const { id } = await sv.plan();
-  await sv.tool("matter_update", { id, goal: "满 200 减 30" });
-  await sv.tool("matter_update", { id, goal: "满 100 减 10" });
-  const [first, second] = sv.matter().changes;
-  await expect(sv.actions.undo(id, first!.id)).rejects.toThrow("先撤回后面");
-  await sv.actions.undo(id, second!.id);
-  await sv.actions.undo(id, first!.id);
-  expect(sv.matter().goal).toBe("满 300 减 50");
-  await expect(sv.actions.undo(id, first!.id)).rejects.toThrow("已经撤回");
 });
 
 test("开始前改了内容，之前说的同意作废", async () => {
@@ -648,14 +634,19 @@ test("没核对完不能请用户验收，也要写清做成了什么；通过�
   });
 });
 
-test("要用户通过的，证据齐了也只放到「等你」；其余的自己结束", async () => {
-  const strict = await tested({ stance: "ask" });
+test("结果要由用户验收的，证据齐了也只是问他；不要的自己结束", async () => {
+  const strict = await tested({ needsAcceptance: true });
   await proveAll(strict);
   await strict.tool("matter_end", {
     id: strict.matter().id,
     result: "满减上线",
+    ask: "web 的[[满减]]做好了，你看一眼，行吗？",
   });
-  expect(strict.matter().waiting?.kind).toBe("review");
+  expect(strict.matter().waiting).toMatchObject({
+    kind: "review",
+    text: "web 的[[满减]]做好了，你看一眼，行吗？",
+    result: "满减上线",
+  });
   expect(statusOf(strict.matter())).toBe("waiting");
 
   const routine = await tested();
@@ -667,13 +658,36 @@ test("要用户通过的，证据齐了也只放到「等你」；其余的自�
   expect(statusOf(routine.matter())).toBe("ended");
 });
 
+test("请用户验收要写问他的那句话，写成一大段的退回去", async () => {
+  const sv = await tested({ needsAcceptance: true });
+  await proveAll(sv);
+  const end = (extra: object) =>
+    sv.tool("matter_end", {
+      id: sv.matter().id,
+      result: "满减上线\n- 改动还没提交",
+      ...extra,
+    });
+  await expect(end({})).rejects.toThrow("在 ask 里写");
+  for (const [ask, reason] of [
+    ["满减做好了。", "问出口"],
+    ["做好了：\n- 满减\n行吗？", "不列条目"],
+    [`${"满减".repeat(60)}？`, "现在有 121 个字"],
+  ] as const)
+    await expect(end({ ask })).rejects.toThrow(reason);
+  expect(sv.matter().waiting).toBeUndefined();
+  await end({ ask: "web 的[[满减]]做好了，行吗？" });
+  expect(sv.matter().waiting).toMatchObject({
+    result: "满减上线\n- 改动还没提交",
+  });
+});
+
 test("请用户验收，他说可以了就通过：账本里记成直接通过", async () => {
-  const sv = await tested({ stance: "ask" });
+  const sv = await tested({ needsAcceptance: true });
   await proveAll(sv);
   const { id } = sv.matter();
   await sv.runTool(
     "matter_end",
-    { id, result: "满减上线" },
+    { id, result: "满减上线", ask: "满减做好了，行吗？" },
     sv.callerIn(id),
     "r1",
   );
@@ -688,7 +702,7 @@ test("请用户验收，他说可以了就通过：账本里记成直接通过",
   );
   expect(sv.matter().outcome).toBe("completed");
   expect(sv.handled).toEqual([
-    ["r1", "replied", "可以了"],
+    ["r1", "followed", "可以了"],
     ["r1", "accepted", "可以了"],
   ]);
 });
@@ -729,31 +743,32 @@ test("还有会话在做时不能结束；用户说不做了要有原话", async
   expect(sv.cancelled).toEqual(["s-1"]);
 });
 
-/** 问了券能不能叠加、建议不能，用户依次说了这些话。 */
+/** 问了券不叠加行不行，用户依次说了这些话。 */
 async function askedAbout(...said: readonly string[]) {
   const sv = await tested();
   const { id } = sv.matter();
   await sv.runTool(
     "matter_ask",
-    { id, text: "券能不能叠加？", reply: "不能叠加。" },
+    { id, text: "券打算不能叠加，行吗？" },
     sv.callerIn(id),
     "r1",
   );
   expect(sv.matter().waiting).toMatchObject({
     kind: "question",
-    reply: "不能叠加。",
+    text: "券打算不能叠加，行吗？",
   });
   for (const words of said) await sv.actions.answered(id, words);
   expect(sv.matter().waiting).toBeUndefined();
   return sv;
 }
 
-test("账本里记下用户怎么回的：发出建议的那句算照建议，别的留下原话", async () => {
-  const followed = await askedAbout("不能叠加。\n");
-  expect(followed.handled).toEqual([["r1", "followed", "不能叠加。\n"]]);
-
-  const replied = await askedAbout("可以叠加，但最多两张");
-  expect(replied.handled).toEqual([["r1", "replied", "可以叠加，但最多两张"]]);
+test("账本里记下用户怎么回的：只说了一句行的算照它的办，别的留下原话", async () => {
+  for (const said of ["行", "可以，就这么办"])
+    expect((await askedAbout(said)).handled).toEqual([
+      ["r1", "followed", said],
+    ]);
+  for (const said of ["可以叠加，但最多两张", "好像不对", "行吗？"])
+    expect((await askedAbout(said)).handled).toEqual([["r1", "replied", said]]);
 });
 
 test("问过用户的不用他定了，能自己撤下；等开始、等授权的撤不了", async () => {
@@ -778,8 +793,7 @@ test("他先反问：问题接着挂着，定下来之前说的都记在这一�
   // 解释完了，没有照着办什么：还是等原来那个问题；他知道这件事了，不再亮提示。
   expect(await sv.actions.askAgain(id, "为什么不能？")).toBe(true);
   expect(sv.matter().waiting).toMatchObject({
-    text: "券能不能叠加？",
-    reply: "不能叠加。",
+    text: "券打算不能叠加，行吗？",
     recordId: "r1",
     said: "为什么不能？",
   });
@@ -798,6 +812,66 @@ test("他先反问：问题接着挂着，定下来之前说的都记在这一�
     ["r1", "replied", "为什么不能？"],
     ["r1", "replied", "那最多叠两张"],
   ]);
+});
+
+test("他说晚点再说：不再催，问题还留着；他再提起时接着办", async () => {
+  const sv = await tested();
+  const { id } = sv.matter();
+  await sv.tool("matter_ask", { id, text: "券打算不能叠加，行吗？" }, id);
+  expect(needsUser(sv.matter(), [])).toBe(true);
+  // 在首页上答的，那时程序还不知道他说的是哪件。
+  const inMain = {
+    ...sv.callerIn(),
+    turn: { kind: "user" as const, text: "这个晚点再说" },
+  };
+  expect(
+    await sv.runTool("matter_update", { id, isLater: true }, inMain),
+  ).toContain("先不催他了");
+  expect(sv.matter().waiting).toMatchObject({
+    text: "券打算不能叠加，行吗？",
+    said: "这个晚点再说",
+    isHeard: true,
+  });
+  expect(needsUser(sv.matter(), [])).toBe(false);
+  expect(statusText(sv.matter())).toBe("已搁置");
+  // 顺手跟会话交代一声，问题还留着；他真的定了才放下。
+  const tell = (turn: string) =>
+    sv.runTool(
+      "work_say",
+      { matterId: id, text: "叠加的规则先空着" },
+      { ...inMain, turn: { kind: "user", text: turn } },
+    );
+  await tell("这个晚点再说");
+  expect(sv.matter().waiting?.isHeard).toBe(true);
+  sv.reply("s-1", "好");
+  await settle();
+  await tell("叠两张吧");
+  expect(sv.matter().waiting).toBeUndefined();
+});
+
+test("还没安排会话时先归到一个项目；安排了就跟着会话走", async () => {
+  const sv = await setup();
+  await sv.tool("matter_open", {
+    title: "导出对账单",
+    goal: "能按月导出",
+    criteria: ["按月导出的金额对得上"],
+    request: "做个对账单导出",
+    project: "api",
+  });
+  const { id } = sv.matter();
+  expect(projectOf(sv.matter())).toBe(api);
+  await sv.tool("matter_update", { id, project: "web" });
+  expect(projectOf(sv.matter())).toBe(web);
+  await expect(
+    sv.tool("matter_update", { id, project: "没有的" }),
+  ).rejects.toThrow("没有找到项目");
+  await expect(
+    sv.tool("matter_update", {
+      id,
+      project: "web",
+      works: [{ title: "写导出", task: "写", project: "api" }],
+    }),
+  ).rejects.toThrow("不用写 project");
 });
 
 test("等他决定时他点了不做了，账本里也记着", async () => {
@@ -962,34 +1036,6 @@ test("原来只有一个会话，又加了一个：没交给新会话的还是�
     ["c1"],
     ["c2"],
   ]);
-});
-
-test("接着会怎样按安排推出来", () => {
-  const work = (status: Work["status"], title = "写") =>
-    ({ status, title }) as Work;
-  const next = (
-    works: readonly Work[],
-    extra: Partial<Parameters<typeof nextSteps>[1]> = {},
-    criteria: Matter["criteria"] = [],
-  ) =>
-    nextSteps(
-      { works, criteria },
-      { isAuto: true, endsWithUser: true, ...extra },
-    );
-  expect(next([work("running")])).toEqual(["Supervisor 核对", "你验收"]);
-  expect(
-    next([work("running"), work("queued", "接上"), work("planned", "文档")]),
-  ).toEqual(["Supervisor 核对", "开始「接上」等 2 项", "你验收"]);
-  expect(next([work("closed")])).toEqual(["你验收"]);
-  // 都停下了还有没做到的，不能只说等验收。
-  expect(
-    next([work("idle")], {}, [
-      { id: "c1", text: "能用", state: "open", note: "" },
-    ]),
-  ).toEqual(["没做到的接着做", "你验收"]);
-  expect(
-    next([work("running")], { isAuto: false, endsWithUser: false }),
-  ).toEqual(["叫你来看", "全部做到就结束"]);
 });
 
 test("用户停下的会话，他说接着做之后才能再说话", async () => {

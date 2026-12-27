@@ -10,7 +10,7 @@ import type {
   SessionTarget,
 } from "../../project/service.ts";
 import type { WorkflowOption } from "../../workflow/types.ts";
-import { choiceOf, type Stance } from "../ledger/ledger.ts";
+import { choiceOf } from "../ledger/ledger.ts";
 import {
   mergeCriteria,
   newMatterId,
@@ -79,12 +79,37 @@ export interface MatterToolDeps {
   readonly live: (target: SessionTarget) => LiveSessionSnapshot | undefined;
   readonly toolCalls?: SessionRecordsHost["toolCalls"];
   readonly gitStatus: (project: string) => Promise<GitSnapshot>;
-  /** 这件事用着的执行环境里最严的一档。 */
-  readonly stanceOf: (matter: Matter) => Stance;
+  /** 用户要做完由他验收，不能自己结束。 */
+  readonly needsAcceptance: () => boolean;
   /** 在主对话里说过的，带进事项自己的对话。 */
   readonly seedOf: (caller: Caller, request: string) => ThreadSeed;
   readonly onOpened: (matter: Matter) => void;
   readonly now?: () => number;
+}
+
+/** 问过他之后，这段对话里也要留下问的是什么，他回头看得懂自己答的是哪句。 */
+const askedText =
+  "最后把问他的那句话原样说一遍（不带 [[ ]]），不加别的，然后停下等他。";
+
+/** 首页上他只看这一句，再长就读不完了。 */
+const askChars = 100;
+/** 问他的那句话；写成一大段的退回去，细节留在 result 里。 */
+function shortAsk(said: string): string {
+  const { length } = [...said];
+  if (said.includes("\n") || length > askChars)
+    throw new Error(
+      `问用户的那句话要短：他在首页只看这一句，${length > askChars ? `现在有 ${length} 个字，最多 ${askChars} 个` : "不换行、不列条目"}。只留哪个项目的哪件事、现在怎样、要他定什么，别的写进 result 或不写`,
+    );
+  return said;
+}
+
+/** 请他验收的那句：说完做成了什么还要问出口，他回一个「行」就算通过。 */
+function reviewAsk(said: string): string {
+  if (said && !/[？?]\s*$/.test(said))
+    throw new Error(
+      "请他验收的那句话最后要问出口，例如「你看一眼，没问题我就收尾，行吗？」",
+    );
+  return shortAsk(said);
 }
 
 /** 依据是核对过的用户原话。 */
@@ -147,9 +172,18 @@ export function createMatterTools(deps: MatterToolDeps) {
   /** 照用户说的办了，他可能是在别处（如主对话）说的：事项不用再等他。 */
   async function heard(matter: Matter, caller: Caller) {
     if (caller.turn?.kind !== "user") return;
+    // 他这句说的是晚点再定：跟会话交代一声不等于定下来了。
+    const { waiting } = matter;
+    if (waiting?.isHeard && waiting.said === caller.turn.text) return;
     await actions.answered(matter.id, caller.turn.text);
     await actions.decided(matter.id);
   }
+
+  const projectIn = (input: string): string => {
+    const path = deps.resolveProject(input);
+    if (!path) throw new Error(`没有找到项目：${input}`);
+    return path;
+  };
 
   const openMatter = (matter: Matter) => {
     if (!isOpen(matter))
@@ -535,6 +569,7 @@ export function createMatterTools(deps: MatterToolDeps) {
       throw new Error(
         `已经有这件事了：[${same.id}] ${same.title}。改它用 matter_update`,
       );
+    const project = text(args.project) ? projectIn(text(args.project)) : null;
     const sources = await sourcesOf(args.sources);
     const terms = mergeCriteria(
       { criteria: [], changes: [] },
@@ -562,6 +597,7 @@ export function createMatterTools(deps: MatterToolDeps) {
       works,
       origin,
       taskId,
+      ...(project ? { project } : {}),
       result: "",
       changes: [],
       trace: [{ at, by: "supervisor", text: "记下了这件事" }],
@@ -714,6 +750,24 @@ export function createMatterTools(deps: MatterToolDeps) {
         next: current.next + decisions.length,
       }));
       done.push("记录已更新");
+    }
+    const project = text(args.project);
+    if (project) {
+      if (matter.works.length || works?.length)
+        throw new Error("已经安排了执行会话，归在它们的项目里，不用写 project");
+      const path = projectIn(project);
+      if (path !== matter.project) {
+        await matters.change(matter.id, (current) => ({
+          ...current,
+          project: path,
+        }));
+        done.push("归到了这个项目");
+      }
+    }
+    if (args.isLater === true) {
+      const said = caller.turn?.kind === "user" ? caller.turn.text : "";
+      if (await actions.shelve(matter.id, said))
+        done.push("先不催他了，等他再提起");
     }
     if (args.isSettled === true) {
       if (await actions.unask(matter.id)) done.push("问用户的那件事已经撤下");
@@ -953,11 +1007,11 @@ export function createMatterTools(deps: MatterToolDeps) {
 
   async function askUser(args: ToolArgs, caller: Caller, recordId?: string) {
     const matter = openMatter(await matterOf(args, caller));
-    const said = text(args.text);
+    const isReview = text(args.kind) === "review";
+    const said = (isReview ? reviewAsk : shortAsk)(text(args.text));
     if (!said) throw new Error("请写要用户定什么");
     if (!matter.approved)
       throw new Error("这件事还在商量，直接在对话里问用户就行");
-    const isReview = text(args.kind) === "review";
     const result = text(args.result);
     if (isReview && !result)
       throw new Error("请用户验收时要写 result：做成了什么，他通过后留作结果");
@@ -969,18 +1023,17 @@ export function createMatterTools(deps: MatterToolDeps) {
     if (isReview && matter.criteria.every(isProven)) {
       await refuseStale(matter);
       throw new Error(
-        "每条标准都有证据了，用 matter_end 结束。要由用户通过的，它会替你放到「等你」",
+        "每条标准都有证据了，用 matter_end 结束。要由用户验收的，它会替你请他看",
       );
     }
     await actions.wait(matter.id, {
       kind: isReview ? "review" : "question",
       text: said,
       ...(result ? { result } : {}),
-      ...(text(args.reply) ? { reply: text(args.reply) } : {}),
       ...(text(args.category) ? { category: text(args.category) } : {}),
       ...(recordId ? { recordId } : {}),
     });
-    return "已经放到「等你」并提醒用户。在这段对话里用一两句话说清要他定什么，然后停下等他。";
+    return `已经在首页问他了。${askedText}`;
   }
 
   async function end(args: ToolArgs, caller: Caller, recordId?: string) {
@@ -1030,14 +1083,20 @@ export function createMatterTools(deps: MatterToolDeps) {
         `还不能结束，这几条没有能检验的证据：${missing.map((item) => `${item.id} ${item.text}`).join("；")}。补上证据，或用 matter_ask 请用户验收`,
       );
     await refuseStale(matter);
-    if (deps.stanceOf(matter) === "ask") {
+    // 只写在说明里，模型偶尔会忘：由程序拦下来。
+    if (deps.needsAcceptance()) {
+      const ask = reviewAsk(text(args.ask));
+      if (!ask)
+        throw new Error(
+          "结果要由用户验收：再提交一次，在 ask 里写直接问他的那句话，说清哪个项目的哪件事做好了、去哪里看，最后问一句行不行",
+        );
       await actions.wait(matter.id, {
         kind: "review",
-        text: result,
+        text: ask,
+        result,
         ...(recordId ? { recordId } : {}),
       });
-      await matters.change(matter.id, (current) => ({ ...current, result }));
-      return "每条标准都有证据。用户要求做完由他通过，已经放到「等你」。用一两句话告诉他做成了什么、凭什么、要留意什么。";
+      return `每条标准都有证据，用户要求结果由他验收，已经请他看了。${askedText}`;
     }
     await actions.finish(matter.id, "completed", result, "supervisor", {
       ...(recordId ? { recordId } : {}),

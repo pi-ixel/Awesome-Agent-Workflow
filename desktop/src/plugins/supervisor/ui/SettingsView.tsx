@@ -1,117 +1,110 @@
-/** Supervisor 的设置：先看什么时候问你、它会做什么，再是你的要求和用得少的几项。 */
-import { useEffect, useState } from "react";
+/** Supervisor 的设置：上面是它用哪个 Agent，下面四块，一次只看一块，每一条都能加、能改、能去掉。 */
+import { useEffect, useState, type ComponentType } from "react";
 import { useStore } from "zustand";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
+import { BrandIcon } from "../../../shared/ui/BrandIcon.tsx";
 import { Callout } from "../../../shared/ui/Callout.tsx";
-import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
-import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import type { IconProps } from "../../../shared/ui/UiIcon.tsx";
+import { Listbox } from "../../../shared/ui/controls.tsx";
 import {
-  SettingCard,
-  SettingRow,
-} from "../../../shared/ui/SettingsPageParts.tsx";
-import {
-  ActionButton,
-  Listbox,
-  ToggleSwitch,
-} from "../../../shared/ui/controls.tsx";
-import { settingsTextareaClass } from "../../../shared/ui/inputStyles.ts";
-import type { SupervisorSettings } from "../settings/settings.ts";
+  ClockIcon,
+  ShieldCheckIcon,
+  SlidersHorizontalIcon,
+  TaskListIcon,
+  TerminalIcon,
+} from "../../../shared/ui/icons.tsx";
 import { detectAgents, knownAgents } from "../threads/agents.ts";
-import { Abilities } from "./Abilities.tsx";
-import { Boundaries, RecentChoices } from "./Boundaries.tsx";
-import { QuickActionsManager } from "./QuickActionsManager.tsx";
+import { SupervisorPortrait } from "./fox/SupervisorPortrait.tsx";
+import { AskSettings } from "./settings/AskSettings.tsx";
+import { GeneralSettings } from "./settings/GeneralSettings.tsx";
+import { RuleSettings } from "./settings/RuleSettings.tsx";
+import { ScheduleSettings } from "./settings/ScheduleSettings.tsx";
 import { useRun, useSupervisor } from "./supervisorHooks.ts";
+import type { SettingsTab } from "./view.ts";
+
+const tabs: readonly {
+  readonly id: SettingsTab;
+  readonly label: string;
+  readonly Icon: ComponentType<IconProps>;
+  readonly View: ComponentType;
+}[] = [
+  { id: "asks", label: "权限", Icon: ShieldCheckIcon, View: AskSettings },
+  { id: "rules", label: "规则", Icon: TaskListIcon, View: RuleSettings },
+  {
+    id: "schedules",
+    label: "定时任务",
+    Icon: ClockIcon,
+    View: ScheduleSettings,
+  },
+  {
+    id: "general",
+    label: "通用",
+    Icon: SlidersHorizontalIcon,
+    View: GeneralSettings,
+  },
+];
 
 export function SettingsView() {
-  const { view, settings, chat } = useSupervisor();
-  const run = useRun();
-  const state = useStore(settings.store);
-  const error = useStore(view, (current) => current.error);
-  const quickActions = useStore(chat.store, (current) => current.quickActions);
-  const change = (patch: Partial<SupervisorSettings>) =>
-    void run(settings.change(patch));
-  const toggle = (key: "notifyNeeds" | "notifyDone", label: string) => (
-    <SettingRow label={label}>
-      <ToggleSwitch
-        label={label}
-        checked={state[key]}
-        onChange={(checked) => change({ [key]: checked })}
-      />
-    </SettingRow>
-  );
+  const { view } = useSupervisor();
+  const error = useStore(view, (state) => state.error);
+  const settingsTab = useStore(view, (state) => state.settingsTab);
+  const current = tabs.find(({ id }) => id === settingsTab) ?? tabs[0]!;
   return (
     <section
       aria-label="Supervisor 设置"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-base"
     >
-      <PageHeader className="shrink-0 px-6 pt-5 pb-4" title="设置" />
+      <header className="flex min-h-11 shrink-0 items-center border-b border-line px-5">
+        <h2 className="text-ui-base font-semibold text-ink">设置</h2>
+      </header>
       {error && (
         <Callout
           tone="danger"
           title={error}
-          className="mx-6 mb-3"
+          className="mx-6 mt-3"
           onDismiss={() => view.setState({ error: "" })}
         />
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-10">
-        <div className="@container/settings flex max-w-3xl flex-col gap-8">
-          <Boundaries />
-          <RecentChoices />
-          <Abilities />
-          <RulesCard state={state} change={change} />
-          <SettingCard label="其他">
-            <AgentRow state={state} change={change} />
-            {toggle("notifyNeeds", "等你处理时发系统通知")}
-            {toggle("notifyDone", "事项做完时发系统通知")}
-            <SettingRow
-              label="运行记录保留"
-              desc="只清理每次运行的经过，事项和账本一直保留"
-            >
-              <Listbox
-                label="运行记录保留多久"
-                value={String(state.keepDays)}
-                onChange={(days) => change({ keepDays: Number(days) })}
-                options={[
-                  { value: "30", label: "30 天" },
-                  { value: "90", label: "90 天" },
-                  { value: "365", label: "一年" },
-                  { value: "0", label: "一直保留" },
-                ]}
-              />
-            </SettingRow>
-            <Disclosure
-              layout="row"
-              className="border-t border-line px-3"
-              summary={
-                <span className="text-ui-base text-ink">
-                  快捷指令
-                  <span className="ml-1.5 text-ui-sm text-ink-mute tabular-nums">
-                    {quickActions.length}
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-8 pb-12">
+        <div className="mx-auto flex max-w-2xl flex-col">
+          <Who />
+          <nav
+            aria-label="设置分类"
+            className="mt-7 mb-6 grid grid-cols-4 gap-2.5"
+          >
+            {tabs.map(({ id, label, Icon }) => {
+              const isCurrent = id === current.id;
+              return (
+                <NavigationRow
+                  key={id}
+                  layout="compound"
+                  aria-current={isCurrent ? "true" : undefined}
+                  className={`flex-col items-center gap-2 rounded-popover! border px-2 pt-4 pb-3 text-ui-base ${isCurrent ? "border-line-strong bg-surface text-ink" : "border-line text-ink-mute hover:border-line-strong hover:text-ink"}`}
+                  onClick={() => view.setState({ settingsTab: id, error: "" })}
+                >
+                  <span
+                    className={`grid size-9 place-items-center rounded-control transition-colors ${isCurrent ? "bg-skill-reference-lilac/15 text-skill-reference-lilac" : "bg-raised"}`}
+                  >
+                    <Icon className="ui-icon-18" />
                   </span>
-                </span>
-              }
-            >
-              <QuickActionsManager
-                actions={quickActions}
-                onSave={chat.saveQuickAction}
-                onRemove={chat.removeQuickAction}
-                onReset={chat.resetQuickActions}
-              />
-            </Disclosure>
-          </SettingCard>
+                  <span className="max-w-full truncate">{label}</span>
+                </NavigationRow>
+              );
+            })}
+          </nav>
+          <current.View />
         </div>
       </div>
     </section>
   );
 }
 
-interface CardProps {
-  readonly state: SupervisorSettings;
-  readonly change: (patch: Partial<SupervisorSettings>) => void;
-}
-
-function AgentRow({ state, change }: CardProps) {
-  const { agents, project, home } = useSupervisor();
+/** 它是谁：用哪个 Agent、哪个模型。换了之后对话接着聊，前面的还能看。 */
+function Who() {
+  const { agents, project, home, settings } = useSupervisor();
+  const run = useRun();
+  const state = useStore(settings.store);
   const configuration = useRegisteredSnapshot(
     agents.configuration,
     (current) => current,
@@ -142,69 +135,49 @@ function AgentRow({ state, change }: CardProps) {
     )
     .map(({ id, name }) => ({ value: id, label: name }));
   const current = agents.resolve(agentId);
+  const all =
+    options.some(({ value }) => value === agentId) || !current
+      ? options
+      : [...options, { value: agentId, label: current.displayName }];
+  const name = all.find(({ value }) => value === agentId)?.label ?? agentId;
   return (
-    <SettingRow
-      label="Supervisor 用的 Agent"
-      desc="换了之后对话会接着聊，前面的还能看"
-    >
-      <Listbox
-        label="Supervisor 用的 Agent"
-        value={agentId}
-        onChange={(next) => change({ agentId: next, model: "" })}
-        options={
-          options.some(({ value }) => value === agentId) || !current
-            ? options
-            : [...options, { value: agentId, label: current.displayName }]
-        }
-      />
-      <Listbox
-        label="模型"
-        value={state.model}
-        onChange={(model) => change({ model })}
-        options={[
-          { value: "", label: "默认模型" },
-          ...models,
-          ...(state.model && !models.some(({ value }) => value === state.model)
-            ? [{ value: state.model, label: state.model }]
-            : []),
-        ]}
-      />
-    </SettingRow>
-  );
-}
-
-/** 用户自己写的要求。 */
-function RulesCard({ state, change }: CardProps) {
-  const [draft, setDraft] = useState(state.rules);
-  const isChanged = draft.trim() !== state.rules.trim();
-  return (
-    <div aria-label="做事准则" className="flex min-w-0 flex-col gap-3">
-      <h3 className="text-ui-base font-semibold text-ink">做事准则</h3>
-      <textarea
-        aria-label="你的准则"
-        value={draft}
-        placeholder="对做法的要求，和上面的做法不一致时按你的来。例如：测试都跑全量；改了接口要写进文档"
-        onChange={(event) => setDraft(event.target.value)}
-        className={`${settingsTextareaClass} field-sizing-content max-h-96 min-h-24`}
-      />
-      {isChanged && (
-        <div className="flex justify-end gap-2">
-          <ActionButton
-            tone="ghost"
-            size="compact"
-            onClick={() => setDraft(state.rules)}
-          >
-            取消
-          </ActionButton>
-          <ActionButton
-            tone="primary"
-            size="compact"
-            onClick={() => change({ rules: draft.trim() })}
-          >
-            保存
-          </ActionButton>
-        </div>
-      )}
+    <div className="flex flex-col items-center gap-3">
+      <SupervisorPortrait pose="ready" size="settings" />
+      <div className="flex max-w-full flex-wrap justify-center gap-1.5">
+        <Listbox
+          label="Agent"
+          value={agentId}
+          triggerLabel={
+            <span className="flex min-w-0 items-center gap-2">
+              {current?.icon ? (
+                <BrandIcon {...current.icon} />
+              ) : (
+                <TerminalIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+              )}
+              <span className="truncate">{name}</span>
+            </span>
+          }
+          className="min-h-8 py-1 text-ui-base"
+          onChange={(next) =>
+            void run(settings.change({ agentId: next, model: "" }))
+          }
+          options={all}
+        />
+        <Listbox
+          label="模型"
+          value={state.model}
+          className="min-h-8 py-1 text-ui-base"
+          onChange={(model) => void run(settings.change({ model }))}
+          options={[
+            { value: "", label: "默认模型" },
+            ...models,
+            ...(state.model &&
+            !models.some(({ value }) => value === state.model)
+              ? [{ value: state.model, label: state.model }]
+              : []),
+          ]}
+        />
+      </div>
     </div>
   );
 }

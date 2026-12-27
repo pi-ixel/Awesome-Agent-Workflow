@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
 import type { TaskSchedule, TaskTrigger } from "./scheduler/schedule.ts";
 import type { RunSession, ScheduledTask, Scheduler, TaskInput, TaskRun } from "./scheduler/state.ts";
 
@@ -28,7 +29,9 @@ export interface TaskEditorProps {
   readonly onClose: () => void;
 }
 
-export interface ScheduledTasksService extends Omit<Scheduler, "dispose"> {
+export interface ScheduledTasksService extends Omit<Scheduler, "dispose" | "store"> {
+  /** 只读；要改用下面的操作。 */
+  readonly store: ReadonlySnapshot<ReturnType<Scheduler["store"]["getState"]>>;
   registerExecutor(executor: TaskExecutor): () => void;
   scheduleText(schedule: TaskTrigger): string;
   /** 下次运行的时间；停用、删除或不再触发时为 null。 */

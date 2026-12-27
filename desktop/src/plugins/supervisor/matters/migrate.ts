@@ -9,6 +9,9 @@ import type {
 } from "./model.ts";
 import { statusOf } from "./model.ts";
 
+/** 旧数据没写结果时，验收的事项记的是这一句。 */
+export const noResultNote = "会话停下了，看看结果怎么样";
+
 /** 旧数据的配置键。 */
 export const legacyKey = "aaw-desktop/supervisor.v1";
 const metaKind = "meta";
@@ -134,7 +137,7 @@ export function convertFollowUp(item: Fields, now: number): Matter {
           text:
             text(item.advice) ||
             (item.status === "review"
-              ? result || "会话停下了，看看结果怎么样"
+              ? result || noResultNote
               : "升级前没有做完，说一声就接着推进"),
           at: updatedAt,
           workId: "w1",

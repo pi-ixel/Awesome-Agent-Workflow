@@ -137,6 +137,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   let previousMs = 0;
   let maxGapMs = 0;
   let peakMembers = 0;
+  let measuredTree = false;
   for (const line of samples) {
     assert.match(line, /^\d+,\d+,\d+$/);
     const [ms, members, bytes] = line.split(",").map(Number);
@@ -144,10 +145,11 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
     assert.ok(ms >= previousMs);
     maxGapMs = Math.max(maxGapMs, ms - previousMs);
     previousMs = ms;
+    if (members >= 2 && bytes > 0) measuredTree = true;
     peakMembers = Math.max(peakMembers, members);
     peakBytes = Math.max(peakBytes, bytes);
   }
-  assert.ok(peakMembers >= 2 && peakBytes > 0, "missing tree PWS samples");
+  assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
   const marker =
