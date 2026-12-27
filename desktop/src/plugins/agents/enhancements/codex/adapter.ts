@@ -11,6 +11,12 @@ import {
 
 /** OpenAI Codex CLI (codex app-server) 原生桥接适配器。 */
 export const codexAgentAdapter: AgentAdapter = {
+  inlineEditRequirements: {
+    acp: {
+      effort: "verified",
+      unverified: "尚未验证能禁用执行工具和外部 MCP，并隔离主聊天的连接。",
+    },
+  },
   id: CODEX_AGENT_ID,
   displayName: "Codex",
   icon: { src: "/model-icons/openai.svg", mono: true },

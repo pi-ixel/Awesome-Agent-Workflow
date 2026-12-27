@@ -74,7 +74,16 @@ export interface AgentTransportContext {
   readonly signal?: AbortSignal;
 }
 
+/** 静态限制不能替代运行插件对当前通道的资格验证。 */
+interface InlineEditRequirements {
+  readonly effort: "none" | "verified";
+  readonly unverified: string;
+}
+
 export interface AgentAdapter {
+  readonly inlineEditRequirements?: Readonly<
+    Partial<Record<AgentRuntimeMode, InlineEditRequirements>>
+  >;
   readonly skillIsolation?: AgentSkillIsolation;
   /** 同一原生会话可以在多个运行方式之间交接，AAW 的存储按来源分开。 */
   readonly runtimeStores?: readonly string[];

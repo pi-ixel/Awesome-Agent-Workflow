@@ -28,6 +28,23 @@ it("按启动偏好路由，同一目录两条会话共用 SDK 服务与事件�
     const adapter = agents.resolve("codeagent")!;
     const other = agents.resolve("native-opencode")!;
     expect(protocol.selectedRuntime?.(adapter.id)).toBe("sdk");
+    expect(agentRuntime.inlineEdit.capabilities({ adapter })).toMatchObject({
+      available: false,
+      runtimeId: "sdk",
+      reason: "unverified",
+      message: adapter.inlineEditRequirements?.sdk?.unverified,
+    });
+    expect(
+      agentRuntime.inlineEdit.capabilities({
+        adapter,
+        runtimeId: "acp",
+        model: "model",
+        binding: "bound",
+      }).reason,
+    ).toBe("runtime");
+    expect(open).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(acp).not.toHaveBeenCalled();
     expect(protocol.selectedRuntime?.(other.id)).toBe("acp");
     expect(protocol.preloadsSessions?.(adapter.id)).toBe(false);
     await Promise.all([

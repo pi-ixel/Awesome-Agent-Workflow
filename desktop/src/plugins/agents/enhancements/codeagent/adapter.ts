@@ -12,6 +12,16 @@ import {
 
 /** Standard ACP plus isolated tool/subagent, plan and configuration compatibility. */
 export const codeAgentAdapter: AgentAdapter = {
+  inlineEditRequirements: {
+    acp: {
+      effort: "none",
+      unverified: "尚未验证只读工具限制和独立连接，取消超时可能中断主聊天。",
+    },
+    sdk: {
+      effort: "verified",
+      unverified: "尚未验证 SDK 能禁用写入和执行工具，并单独取消行内请求。",
+    },
+  },
   runtimeStores: ["acp", "sdk"],
   journalDiff: true,
   maxConcurrentRequests: 3,
