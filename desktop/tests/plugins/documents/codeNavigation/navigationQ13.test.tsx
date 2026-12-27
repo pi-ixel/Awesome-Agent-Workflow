@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { fixture, DocumentAnnotationContext } from "./contextFixture.ts";
 import {
   act,
@@ -244,6 +245,7 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
       if (n.textContent?.includes("正在读取文件...")) flashes.push("loading");
   });
   observe.observe(document.body,{childList:true,subtree:true});
+  const editorScroll = vi.spyOn(EditorView, "scrollIntoView");
   const centered = vi.spyOn(HTMLElement.prototype,"scrollIntoView");
   for (const path of [c, b, a]) {
     arrow("ArrowLeft");
@@ -254,6 +256,7 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
   observe.disconnect();
   expect(flashes).toEqual([]);
   expect(centered.mock.contexts.filter(el => (el as HTMLElement)?.closest("[data-code-scroll]"))).toHaveLength(0);
+  expect(editorScroll).not.toHaveBeenCalled();
   centered.mockRestore();
   expect(restored.scrollTop).toBe(1545);
   expect(restored.scrollLeft).toBe(23);
@@ -863,8 +866,11 @@ it("Hosted 可见范围一次查询，类名筛选重载，方法空行不误归
 });
 it("Hosted 只有可信唯一箭头可直接跳转", async () => {
   const t = richFixture();
-  fireEvent.click(await t.ready());
+  const arrow = await t.ready();
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.click(arrow);
   await t.row(b);
+  expect(scroll).toHaveBeenCalledWith(0, { y: "center" });
   expect(t.panel().tabs.at(-1)?.temporary).toBeTruthy();
 });
 it("Hosted 单条精确关系覆盖不完整也直达，提示可返回", async () => {
