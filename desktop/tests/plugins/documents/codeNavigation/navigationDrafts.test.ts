@@ -58,6 +58,40 @@ function fixture() {
   };
 }
 describe("项目草稿同步", () => {
+  it("Mapper XML 仅允许主根的 Java 映射草稿、定义和文件结构，撤权后不交付", async () => {
+    const state = codeOptions.read();
+    const read = vi.spyOn(codeOptions, "read");
+    const t = fixture();
+    const main = draft("D:\\app\\ruoyi-system\\src\\main\\resources\\mapper\\system\\SysUserMapper.xml", 3);
+    const test = draft("D:/app/src/test/resources/mapper/User.xml", 2);
+    const other = [
+      "D:/app/src/main/resources/other/Settings.xml",
+      "D:/app/src/main/resources/mapper2/User.xml",
+      "D:/linked/src/main/resources/mapper/User.xml",
+      "D:/app-other/src/main/resources/mapper/User.xml",
+      "D:/app/src/main/resources/mapper/cache#1.xml",
+    ];
+    try {
+      read.mockReturnValue({ ...state, mask: 2 });
+      t.edit(main, test, ...other.map((p) => draft(p, 1)));
+      await expect(t.source("definition", main.path)).rejects.toThrow();
+      expect(t.calls).toHaveLength(0);
+      read.mockReturnValue({ ...state, mask: 1 });
+      for (const file of [...other, "D:/app/src/main/resources/mapper/pom.xml"])
+        await expect(t.source("definition", file)).rejects.toThrow();
+      await expect(t.source("editor", main.path)).rejects.toThrow();
+      expect(t.calls).toHaveLength(0);
+      await expect(t.source("documentSymbol", test.path)).resolves.toBe("answer");
+      expect(t.calls[0]).toMatchObject({ changes: [main, test] });
+      const pending = t.source("definition", main.path);
+      await Promise.resolve();
+      expect(t.calls.map((item) => item.op)).toEqual(["drafts", "documentSymbol", "definition"]);
+      t.revoke();
+      await expect(pending).rejects.toThrow();
+    } finally {
+      read.mockRestore();
+    }
+  });
   it("请求在途时先关闭再开启同一语言也不交付旧回执", async () => {
     const state = codeOptions.read();
     const read = vi.spyOn(codeOptions, "read");
