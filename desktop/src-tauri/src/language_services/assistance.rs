@@ -175,6 +175,9 @@ impl<'a> Coordinates<'a> {
             }
             Input::Hover { position } => Action::Hover(self.project(position, true)?),
             Input::Diagnostics { scope } if scope == "file" => Action::Diagnostics(Scope::File),
+            Input::Diagnostics { scope } if scope == "project" => {
+                Action::Diagnostics(Scope::Project)
+            }
             Input::Diagnostics { .. } => return Err(Status::Unsupported),
             Input::CodeActions {
                 diagnostic_id,
@@ -358,16 +361,15 @@ impl Workspace {
         let action = coords.action(req.action)?;
         let mut ticket = editor.query(
             req.request_id,
-            Some(Document {
+            (!matches!(&action, Action::Diagnostics(Scope::Project))).then(|| Document {
                 uri: key.clone(),
                 version: snap.version,
             }),
             action,
             limit,
         );
-        if format
-            && (ticket.request().generation != initial_generation
-                || ticket.request().revision != snap.revision)
+        if ticket.request().generation != initial_generation
+            || ticket.request().revision != snap.revision
         {
             return Err(Status::Stale);
         }

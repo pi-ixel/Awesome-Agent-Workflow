@@ -409,6 +409,10 @@
     "definitions": { "导航与列表": ["GlobalSearch", "Search"] },
     "targets": []
   },
+  "plugins/documents/ui/projectCheck.tsx": {
+    "definitions": { "导航与列表": ["useProjectCheck"] },
+    "targets": []
+  },
   "plugins/documents/ui/workbench.tsx": {
     "definitions": {
       "提示与确认": ["apply/overlays/\"documents-dialogs\"/View", "apply/overlays/\"documents-global-search\"/View"],

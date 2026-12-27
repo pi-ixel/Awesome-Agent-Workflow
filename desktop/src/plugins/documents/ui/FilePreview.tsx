@@ -843,7 +843,7 @@ export function FilePreview({
   const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
   const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
   const intelligence = useEditorIntelligence(documents,path,structureText === undefined ? undefined : grant,structure.page?.epoch);
-  const problems = useFileProblems(intelligence, shortcuts, element);
+  const problems = useFileProblems(intelligence, shortcuts, element, documents.editor, path, onOpen);
   useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
   const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
   const openOutline = useCallback(() => {
