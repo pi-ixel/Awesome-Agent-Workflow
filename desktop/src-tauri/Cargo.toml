@@ -69,6 +69,16 @@ png = "0.17"
 portable-pty = "0.9"
 
 
+# 仅优化开发时参与 Rust 源码解析的依赖，保留 Desktop 自身的调试配置。
+[profile.dev.package.hyper-rust-lsp]
+opt-level = 2
+
+[profile.dev.package."syn:2"]
+opt-level = 2
+
+[profile.dev.package.proc-macro2]
+opt-level = 2
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
