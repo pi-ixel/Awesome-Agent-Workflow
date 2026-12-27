@@ -24,7 +24,18 @@ export async function run(mode, root, stage, sleep) {
     };
     const record=[];
     window.addEventListener('keydown', ev=>{
-      if(ev.isTrusted)record.push({code:ev.code,mask:2*ev.ctrlKey+8*ev.shiftKey+Number(ev.altKey),time:ev.timeStamp});
+      if(!ev.isTrusted)return;
+      record.push({code:ev.code,mask:2*ev.ctrlKey+8*ev.shiftKey+Number(ev.altKey),time:ev.timeStamp});
+      // This listener predates the shortcut registry. A later listener on the
+      // same Window cannot observe commands that stop immediate propagation.
+      if(pendingTrace && ev.code==="KeyB" && ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.repeat){
+        pendingTrace.count++;
+        if(pendingTrace.count===1){
+          pendingTrace.event=ev.timeStamp;
+          pendingTrace.capture=performance.now();
+          requestAnimationFrame(pendingTrace.observe);
+        }
+      }
     },true);
   const runtime=startDesktopRuntime(undefined, installDesktopWorkbench, {
     createHostBackend() {
@@ -461,10 +472,11 @@ export async function run(mode, root, stage, sleep) {
           await readyAt(source,248,"listUser(",5);
           await frames();
           const before={...priorOperations};
-          const turn={calls:[]};
+          const turn={calls:[],count:0};
           check(!selected(),"target already active");
           const observed=new Promise((resolve,reject)=>{
             function see(){
+              if(pendingTrace!==turn)return;
               if(performance.now()-turn.capture>8000){reject(Error("target not visible in time"));return}
               if(selected()){
                 if(turn.visible!=null){turn.stable=performance.now();resolve();return;}
@@ -472,20 +484,23 @@ export async function run(mode, root, stage, sleep) {
               }else delete turn.visible;
               requestAnimationFrame(see);
             }
-            const capture=ev=>{
-              if(!ev.isTrusted||ev.code!=="KeyB"||!ev.ctrlKey||ev.altKey||ev.shiftKey||ev.repeat)return;
-              window.removeEventListener("keydown",capture,true);
-              turn.event=ev.timeStamp;
-              turn.capture=performance.now();
-              requestAnimationFrame(see);
-            };
-            window.addEventListener("keydown",capture,true);
+            turn.observe=see;
+            turn.limit=setTimeout(()=>reject(Error(turn.count===0?"missing trusted Ctrl+B at initial capture":"no stable target after trusted Ctrl+B")),8500);
           });
           pendingTrace=turn;
-          const [event]=await Promise.all([key("b","KeyB",66,2),observed]);
-          pendingTrace=null;
+          let event;
+          try {
+            const trustedKey=key("b","KeyB",66,2).then(t=>{
+              check(turn.count===1 && turn.event===t,"missing or duplicate Ctrl+B at initial capture");
+              return t;
+            });
+            [event]=await Promise.all([trustedKey,observed]);
+          } finally {
+            clearTimeout(turn.limit);
+            pendingTrace=null;
+          }
           await trace(api,5,"export function listUser(query)","definition-target");
-          check(event===turn.event && turn.calls.length===1,"exactly one captured Ctrl+B and one native definition");
+          check(event===turn.event && turn.count===1 && turn.calls.length===1,"expected trusted Ctrl+B and one native definition, received "+turn.count+"/"+turn.calls.length);
           const c=turn.calls[0];
           const n=(value)=>Number(value.toFixed(2));
           const result={scenario,round,eventToCapture:n(turn.capture-event),captureToSend:n(c.send-turn.capture),
