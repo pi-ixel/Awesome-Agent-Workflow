@@ -1,0 +1,114 @@
+use super::*;
+use std::fs;
+
+// No watcher or durable facts: an in-memory draft may reuse unchanged saved
+// inputs, but cannot treat the absence of a filesystem event as proof.
+pub(super) fn run() {
+    let fixture = tempfile::tempdir().unwrap();
+    let data = fixture.path().join("host");
+    let project = fixture.path().join("root");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(project.join("src")).unwrap();
+    let root = project.canonicalize().unwrap();
+    let project = display_path(&root);
+    let workspace =
+        json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    )
+    .unwrap();
+    let saved = "mod api;\nfn call(){api::first();}";
+    let edited = "mod api;\nfn call(){api::other();}";
+    let api = root.join("src/api.rs");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='sample'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/lib.rs"), saved).unwrap();
+    fs::write(&api, "pub fn first(){}\npub fn other(){}").unwrap();
+    lifecycle::policy(&data, None, false);
+    bind(
+        data.clone(),
+        json!({"project":project,"root":project,"related":[]}),
+    )
+    .unwrap();
+    let scope = active().unwrap();
+    let path = display_path(&root.join("src/lib.rs"));
+    let dest = display_path(&api);
+    let sync = |revision: u64, id: &str, text: &str| {
+        scope
+            .synchronize(json!({
+                "revision":revision, "alive":[id], "changes":[{
+                    "path":path, "docId":id, "bufferVersion":revision+1, "text":text
+                }]
+            }))
+            .unwrap();
+    };
+    let query = |source: &str, line: u64| {
+        let offset = source.find("api::").unwrap() + 6;
+        let position = hyper_lsp_core::position(source, offset).unwrap();
+        let page = scope
+            .query(
+                scope.cancel(),
+                json!({
+                    "op":"definition", "includeCandidates":true, "path":path,
+                    "source":source, "position":position
+                }),
+                &Windows::default(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["items"][0]["path"], dest, "{page}");
+        assert_eq!(page["items"][0]["line"], line, "{page}");
+        let ticket = page["ticket"].as_u64().unwrap();
+        let verify = json!({"op":"confirm","path":dest,"epoch":page["epoch"]});
+        assert_eq!(scope.confirm(ticket, &verify).unwrap(), true);
+        let cache = scope.cache.lock().unwrap();
+        assert!(cache.inventory.is_none());
+        let (domain, session) = cache.domain.as_ref().unwrap();
+        (Arc::downgrade(session), domain.parses()[2], ticket, verify)
+    };
+
+    let first = format!("{saved}\n// unsaved");
+    sync(1, "a", &first);
+    let (initial, cold, old, verify) = query(&first, 1);
+    assert!(cold > 0, "missing Rust facts");
+    sync(2, "a", edited);
+    assert!(scope.confirm(old, &verify).is_err());
+    let (warm, parses, _, _) = query(edited, 2);
+    assert!(
+        initial.ptr_eq(&warm),
+        "discarded the attached Rust session (cold={cold} warm={parses})"
+    );
+    assert!(
+        (cold..=cold + 1).contains(&parses),
+        "cold={cold} warm={parses}"
+    );
+
+    // Equal-length external replacement, no changed() notification.
+    fs::write(&api, "pub fn other(){}\npub fn first(){}").unwrap();
+    let next = format!("{edited}\n// changed");
+    sync(3, "a", &next);
+    let (external, _, _, _) = query(&next, 1);
+    assert!(!warm.ptr_eq(&external));
+    sync(4, "b", &next);
+    let (reopened, _, _, _) = query(&next, 1);
+    assert!(!external.ptr_eq(&reopened));
+    scope
+        .synchronize(json!({"revision":5,"alive":[],"changes":[]}))
+        .unwrap();
+    let (closed, _, ticket, verify) = query(saved, 2);
+    assert!(!reopened.ptr_eq(&closed));
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    let removed =
+        json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});
+    workspace_will_change(&data, None, Some(&removed.to_string()));
+    assert!(scope.confirm(ticket, &verify).is_err());
+    assert!(scope.verify().is_err());
+    drop(scope);
+    shutdown();
+    assert!(released());
+}
