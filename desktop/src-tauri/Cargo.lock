@@ -1949,7 +1949,7 @@ dependencies = [
 [[package]]
 name = "hyper-web-lsp"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-web-lsp?rev=79e236929b7e49c40334c13acf18e6c675724b8c#79e236929b7e49c40334c13acf18e6c675724b8c"
+source = "git+https://github.com/Hok1/hyper-web-lsp?rev=0e3e847ed1e53623a2d6082e16bc6cdc9c5d2edd#0e3e847ed1e53623a2d6082e16bc6cdc9c5d2edd"
 dependencies = [
  "hyper-lsp-core",
  "percent-encoding",
