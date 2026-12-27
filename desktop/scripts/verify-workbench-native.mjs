@@ -1,3 +1,4 @@
+import { textHitTiming, requireTextHits } from "./workbench-text-results.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -88,6 +89,7 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
+let textHits;
 let seed;
 for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
   const reopen = name.startsWith("reopen-");
@@ -198,6 +200,8 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
     }
   }
   if (name === "editor-on") {
+    textHits = textHitTiming(log);
+    console.log("Trusted text result microseconds", JSON.stringify(textHits));
     assert.ok(log.includes("I1 stage=center passed direct candidate history wheel clean"));
     assert.ok(log.includes("I1 stage=Alt+6 project groups filtered F4 Peer passed"));
     assert.ok(log.includes("I1 stage=double Shift and project search preview focus restored"));
@@ -212,10 +216,11 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   if (name === "editor-off") seed = run.id;
   checks.push({ name, status: "passed", logSha256: sha(log) });
 }
+requireTextHits(textHits);
 fs.writeFileSync(
   path.join(root, "receipt.json"),
   JSON.stringify(
-    { status: "passed", commit, exeSha256, bundleSha256, checks },
+    { status: "passed", commit, exeSha256, bundleSha256, checks, textHits },
     null,
     2,
   ),
