@@ -1,4 +1,4 @@
-import { projectFind } from "./projectFind.ts";
+import { useSearchShortcuts } from "./projectFind.ts";
 import { useDraftContext } from "../codeNavigation/draftContext.ts";
 import { SearchContext } from "./SearchContext.tsx";
 import {
@@ -385,6 +385,7 @@ export function TextSearch({
       window.clearTimeout(timer);
     };
   }, [id, documents, grant, selected, query, valid]);
+  const { addToChat, addHint, find } = useSearchShortcuts();
   const draft = useDraftContext(root);
   async function open(row: Hit, adding = false) {
     const append = adding ? draft?.() : undefined;
@@ -453,7 +454,13 @@ export function TextSearch({
       size="fileSearch"
       onDismiss={close}
       onPanelKeyDown={(e) => {
-        if (projectFind(e.nativeEvent) && valid()) {
+        if (addToChat(e.nativeEvent)) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (selected) void open(selected, true);
+          return;
+        }
+        if (find(e.nativeEvent) && valid()) {
           e.preventDefault();
           e.stopPropagation();
           input.current?.focus();
@@ -465,17 +472,10 @@ export function TextSearch({
           e.nativeEvent.keyCode === 229 ||
           e.altKey ||
           e.metaKey ||
-          e.shiftKey
+          e.shiftKey ||
+          e.ctrlKey
         )
           return;
-        if (e.ctrlKey) {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            e.stopPropagation();
-            if (selected) void open(selected, true);
-          }
-          return;
-        }
         if (
           e.key === "Enter" &&
           !(
@@ -757,7 +757,7 @@ export function TextSearch({
               disabled={opening}
               onClick={() => void open(selected, true)}
             >
-              ＋ 加入当前会话 · Ctrl+Enter
+              ＋ 加入当前会话{addHint}
             </ActionButton>
           )}
         <span className="hidden shrink-0 sm:inline">
