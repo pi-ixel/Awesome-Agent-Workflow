@@ -45,8 +45,9 @@
     /* 先取整上下留白，再从轨道高度推导圆钮尺寸。 */
     --ink-switch-height: round(nearest, calc(18 * var(--ui-icon-unit)), var(--ink-switch-pixel, 1px));
     --ink-switch-gap: round(nearest, calc(2 * var(--ui-icon-unit)), var(--ink-switch-pixel, 1px));
+    /* 带 var() 的 round() 在旧内核里算出来才失效，不会退回上面的宽度，必须留在这个判断里。 */
+    inline-size: round(nearest, calc(32 * var(--ui-icon-unit)), var(--ink-switch-pixel, 1px));
   }
-  inline-size: round(nearest, calc(32 * var(--ui-icon-unit)), var(--ink-switch-pixel, 1px));
   --ink-switch-off: color-mix(in oklab, var(--color-ink) 30%, transparent);
   --ink-switch-on: var(--color-ink);
   background: var(--ink-switch-off);
