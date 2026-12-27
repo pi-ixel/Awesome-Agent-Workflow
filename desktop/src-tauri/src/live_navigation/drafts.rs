@@ -112,6 +112,8 @@ impl Scope {
                 && doc.name.ends_with(".rs")
                 && self.links.is_empty()
         });
+        #[cfg(test)]
+        probe("batch",format_args!("rev={} old={} next={} single={}",batch.revision,state.entries.len(),next.len(),single.is_some()));
         // Old results and cursors always expire, even if the saved facts survive.
         self.reset_cache(|cache, previous, epoch| Cache {
             saved_rust: single.and_then(|(_, doc)| {
@@ -161,6 +163,8 @@ pub(super) struct SavedRust {
 
 impl SavedRust {
     fn advance(scope: &Scope, old: Cache, previous: u64, epoch: u64, doc: &Draft) -> Option<Self> {
+        #[cfg(test)]
+        probe("advance",format_args!("epoch={epoch} prev_ok={} inventory={} partial={} related={} found={} mixed={} other_drafts={} domain={} memory={}",old.epoch==previous,old.inventory.is_some(),old.partial,old.related.len(),old.disk.contains_key(&doc.name),old.disk.keys().any(|n| input_language(n)!=Some(Language::Rust)),old.dirty.keys().any(|n|n!=&doc.name||!old.editor.contains(n)),old.domain.is_some(),old.domain.as_ref().is_some_and(|(d,_)|d.memory_only())));
         if old.epoch != previous
             || old.inventory.is_some()
             || old.partial
@@ -182,6 +186,13 @@ impl SavedRust {
     }
 
     pub(super) fn restore(self, cache: &mut Cache, epoch: u64) {
+        #[cfg(test)]
+        {
+            let changed = cache.disk.iter().filter(|(n,t)| self.disk.get(*n).is_some_and(|old| old != *t)).count();
+            let added = cache.disk.keys().filter(|n| !self.disk.contains_key(*n)).count();
+            let missing = self.disk.keys().filter(|n| !cache.disk.contains_key(*n)).count();
+            probe("restore_attempt",format_args!("epoch={epoch} pair={} inventory={} partial={} draft={} expected={} changed={changed} added={added} missing={missing} pending={} parses={}",epoch==self.epoch&&cache.epoch==epoch,cache.inventory.is_some(),cache.partial,cache.dirty.len(),cache.editor.contains(&self.name),cache.pending.len(),self.domain.parses()[2]));
+        }
         if epoch == self.epoch
             && cache.epoch == epoch
             && cache.inventory.is_none()

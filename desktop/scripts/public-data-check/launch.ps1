@@ -129,6 +129,7 @@ try {
   "code=$rc sink=$denied foreground=$focused members=$($known.Count)"
   if($focused){Write-Host "Foreground on dedicated GitHub-hosted VM"}
 } finally {$listener.Stop();$log.Dispose()}
+if($Mode -eq 'editor-off') { Get-Content "$dir/native.log" | Where-Object { $_ -match '^RUST_(PROBE|CONTROL) ' } }
 Get-Content "$dir/native.log" -Tail 60
 if($missing -ne 0 -or $rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
 if ($Mode -ne "preflight") {
