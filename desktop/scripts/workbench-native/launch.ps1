@@ -13,6 +13,12 @@ if($Mode -ne "preflight"){
   [IO.File]::WriteAllText("$fixture/SysUserMapper.java",$java)
   [IO.File]::WriteAllText("$fixture/Other.java","public class Other {}")
 }
+if ($Mode -eq 'editor-on') {
+  $centerSources = & "$PSScriptRoot/center-fixture.ps1"
+  foreach ($file in $centerSources.Keys) {
+    [IO.File]::WriteAllText((Join-Path $fixture $file), $centerSources[$file])
+  }
+}
 Add-Type -Path "$PSScriptRoot/I1V2.cs"
 Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
 $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -65,4 +71,12 @@ if($rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked 
 if($Mode -like "editor-*"){
   $saved=[IO.File]::ReadAllText("$fixture/SysUserMapper.java")
   if($saved -cne $java.Replace("    void lineSeven();","M    void lineSeven();")){throw "unexpected file after undo and save"}
+}
+
+if ($Mode -eq 'editor-on') {
+  foreach ($file in $centerSources.Keys) {
+    if ([IO.File]::ReadAllText((Join-Path $fixture $file)) -cne $centerSources[$file]) {
+      throw 'Arrow navigation modified a fixture'
+    }
+  }
 }

@@ -1,4 +1,5 @@
 /* global document, window, devicePixelRatio */
+import { checkArrowCenter } from "./center.js";
 import { Context } from "cordis";
 import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
 import { desktopManagedStorage } from "../../src/plugins/host/storage/storage.ts";
@@ -6,22 +7,11 @@ import { startDesktopRuntime } from "../../src/bootstrap/mainRuntime.ts";
 import { installDesktopWorkbench } from "../../src/bootstrap/installDesktopWorkbench.ts";
 import { createDemoHost } from "../../src/plugins/host/adapters/host.ts";
 import { dialogHost } from "../../src/plugins/host/window/dialogs.ts";
-import { NativePanelService } from "../../src/plugins/host/filesystem/panelService.ts";
+
 import { invoke } from "@tauri-apps/api/core";
 export async function run(mode, root, stage, sleep) {
   desktopManagedStorage.available = () => false;
-  const entries = ["SysUserMapper.java", "Other.java"].map((name) => ({
-    name,
-    path: root + "/" + name,
-    directory: false,
-    symlink: false,
-  }));
   dialogHost.pickDirectory = () => Promise.resolve(root);
-  Object.assign(NativePanelService.prototype, {
-    directory: () => Promise.resolve({ entries, truncated: false }),
-    stat: (path) => Promise.resolve(entries.find((x) => x.path === path)),
-  });
-
   await stage("shell starting");
   const counts = [];
   let rejectOnce = false;
@@ -347,6 +337,7 @@ export async function run(mode, root, stage, sleep) {
     await button("关闭设置");
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
+    if (on) await checkArrowCenter({ all, btn, click, file, input, shot, sleep, stage, wait });
     await file("SysUserMapper.java");
     await wait(() => lines().length > 12, "editor");
     await sleep(600);

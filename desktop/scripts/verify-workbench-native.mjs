@@ -131,6 +131,12 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
   );
   if (name !== "preflight")
     assert.ok(fs.statSync(path.join(root, dir, "frame-09.png")).size > 0);
+  if (name === "editor-on") {
+    assert.ok(log.includes("I1 stage=center passed direct candidate history wheel clean"));
+    for (const n of [14, 17, 18, 20]) {
+      assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
+    }
+  }
   assert.equal(hash(exe), exeSha256);
   assert.equal(bundleHash(), bundleSha256);
   checks.push({ name, status: "passed", logSha256: sha(log) });
