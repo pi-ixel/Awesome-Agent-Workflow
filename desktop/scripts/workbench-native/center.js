@@ -1,3 +1,4 @@
+import { checkAssistance } from "./assist.js";
 /* global document */
 // Use only WebView2 input for interactions. Read the rendered row, not an
 // estimated CodeMirror offset, to verify the viewport at fractional scaling.
@@ -260,6 +261,7 @@ export async function checkArrowCenter({
     () => tree()?.getAttribute("aria-selected") === "true",
     "tree restored",
   );
+  await checkAssistance({ all, click, file, input, lines, press, shot, stage, wait });
   if (expand) await click(toggle, "退出全屏视图");
   await wait(
     () => toggle()?.getAttribute("aria-pressed") === String(!expand),
