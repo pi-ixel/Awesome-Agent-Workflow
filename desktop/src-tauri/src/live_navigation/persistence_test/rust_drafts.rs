@@ -120,13 +120,39 @@ pub(super) fn run() {
     let (external, _, _, _) = query(&next, 1);
     assert!(!warm.ptr_eq(&external));
     sync(4, "b", &next);
-    let (reopened, _, _, _) = query(&next, 1);
+    let (reopened, _, prior_ticket, prior_verify) = query(&next, 1);
     assert!(!external.ptr_eq(&reopened));
     scope
         .synchronize(json!({"revision":5,"alive":[],"changes":[]}))
         .unwrap();
-    let (closed, _, ticket, verify) = query(saved, 2);
+    assert!(scope.confirm(prior_ticket, &prior_verify).is_err());
+    outline(saved);
+    let (closed, clean_parses, _, _) = query(saved, 2);
     assert!(!reopened.ptr_eq(&closed));
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    // Returning to disk must retire the overlay but keep validated saved facts.
+    let before = saved_api();
+    sync(6, "c", edited);
+    let (dirty, dirty_parses, ticket, proof) = query(edited, 1);
+    assert!(closed.ptr_eq(&dirty));
+    assert!(dirty_parses > clean_parses);
+    scope.synchronize(json!({"revision":7,"alive":[],"changes":[]})).unwrap();
+    assert!(scope.confirm(ticket, &proof).is_err());
+    assert!(scope.synchronize(json!({"revision":6,"alive":[],"changes":[]})).is_err());
+    outline(saved);
+    let (clean, after, _, _) = query(saved, 2);
+    assert!(!dirty.ptr_eq(&clean));
+    assert_eq!(after, dirty_parses, "clean handoff lost saved Rust facts");
+    assert!(before.ptr_eq(&saved_api()));
+
+    // A missed watcher notification must still invalidate the entire handoff.
+    sync(8, "d", edited);
+    let _ = query(edited, 1);
+    fs::write(&api, "pub fn first(){}\npub fn other(){}").unwrap();
+    scope.synchronize(json!({"revision":9,"alive":[],"changes":[]})).unwrap();
+    outline(saved);
+    let (_, _, ticket, verify) = query(saved, 1);
+    assert!(!before.ptr_eq(&saved_api()));
     assert_eq!(fs::read_to_string(&path).unwrap(), saved);
     let removed =
         json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});
