@@ -51,6 +51,8 @@ import {
 } from "./assistancePopups.ts";
 
 export type DiagnosticReport = {
+  current(): boolean;
+  open(index: number, fix: boolean): boolean;
   items: readonly DiagnosticEntry[];
   complete: boolean;
   reason?: string;
@@ -698,6 +700,16 @@ export function editorAssistance({
         );
       this.view.dispatch({ effects: problems.of(Decoration.set(decos, true)) });
       onDiagnostics?.({
+        current: result.current,
+        open: (index, fix) => {
+          const mark = marks[index];
+          if (!mark || this.disposed || this.diagnostics !== result || !result.current()) return false;
+          this.view.dispatch({selection: {anchor: mark.from}, scrollIntoView: true});
+          this.view.focus();
+          if (fix && mark.item.fixIds.length && this.queries.supports("codeActions"))
+            void this.fix(mark, result);
+          return true;
+        },
         items: marks.map((m) => m.item),
         complete: result.complete,
         reason: result.reason,
