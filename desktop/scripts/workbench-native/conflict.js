@@ -44,8 +44,7 @@ export async function verifyConflict({ all, button, click, file, insert, lines, 
   await button("保存文件");
   for (const type of ["pointerdown","pointerup","click"]) doc.removeEventListener(type, record, true);
   await stage("save hit " + JSON.stringify([start, describe(), events]).slice(0, 340));
-  // A successful save removes the dirty label. Measure the target during
-  // each input event, before React handles the click and updates the toolbar.
+  // Check the event targets as well as the settled toolbar after saving.
   if (events.some(e => Math.abs(start[0] - e[6]) > 1)) throw Error("save target moved during click");
   if (!events.some(e => e[0] === "click" && e[1] && e[2])) throw Error("save button missed");
   try {
@@ -57,6 +56,11 @@ export async function verifyConflict({ all, button, click, file, insert, lines, 
     await stage("after save source=" + JSON.stringify(text()).slice(0, 100));
     throw error;
   }
+  await wait(() => save()?.disabled, "clean save button");
+  const end = save().getBoundingClientRect();
+  await stage("settled save delta=" + (end.x - start[0]));
+  if (Math.abs(start[0] - end.x) > 1 || Math.abs(start[1] - end.y) > 1)
+    throw Error("save target moved after save");
   await shot(30);
   await stage("conflict cancel reload disjoint save passed");
 }

@@ -924,9 +924,14 @@ export function FilePreview({
             onChange={setMode}
           />
         )}
-        {dirty ? (
-          <span className="text-ui-xs text-warn-ink" data-hint="修改尚未写入磁盘">
-            未保存
+        {/* Keep the save button anchored through dirty, saving and clean states. */}
+        {dirty || (document && !remoteSource) ? (
+          <span
+            className="inline-flex w-[3em] shrink-0 whitespace-nowrap text-ui-xs text-warn-ink"
+            data-hint={dirty ? "修改尚未写入磁盘" : undefined}
+            aria-hidden={dirty ? undefined : true}
+          >
+            {dirty ? "未保存" : null}
           </span>
         ) : null}
         {remoteSource && document ? (
