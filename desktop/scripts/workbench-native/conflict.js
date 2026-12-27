@@ -38,13 +38,15 @@ export async function verifyConflict({ all, button, click, file, insert, lines, 
   const start = describe();
   const events = [];
   const record = (e) => events.push([e.type, e.isTrusted, node.contains(e.target),
-    e.target.closest("button")?.ariaLabel, e.clientX, e.clientY]);
+    e.target.closest("button")?.ariaLabel, e.clientX, e.clientY, node.getBoundingClientRect().x]);
   const doc = node.ownerDocument;
   for (const type of ["pointerdown","pointerup","click"]) doc.addEventListener(type, record, true);
   await button("保存文件");
   for (const type of ["pointerdown","pointerup","click"]) doc.removeEventListener(type, record, true);
   await stage("save hit " + JSON.stringify([start, describe(), events]).slice(0, 340));
-  if (Math.abs(start[0] - describe()[0]) > 1) throw Error("save target moved");
+  // A successful save removes the dirty label. Measure the target during
+  // each input event, before React handles the click and updates the toolbar.
+  if (events.some(e => Math.abs(start[0] - e[6]) > 1)) throw Error("save target moved during click");
   if (!events.some(e => e[0] === "click" && e[1] && e[2])) throw Error("save button missed");
   try {
     await wait(() => !all('[data-hint="修改尚未写入磁盘"]').length, "merged save");

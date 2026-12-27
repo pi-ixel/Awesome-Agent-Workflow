@@ -68,14 +68,14 @@ export function useFileProblems(
       <>
         {/* Diagnostics are cleared and recomputed on each change. Keep the
             save target stable while the result is in flight. */}
-        <span className="inline-flex w-8 shrink-0 justify-center">
+        <span className="inline-flex w-10 shrink-0 justify-center">
           {(total > 0 || reason) && (
             <ActionButton
               tone="ghost"
               size="compact"
               type="button"
-              className="min-w-0 max-w-full truncate px-0 text-warn-ink tabular-nums"
-              aria-label={label}
+              className="text-warn-ink"
+              aria-label={total && reason ? label + "，检查不完整" : label}
               data-hint={[label, reason, shortcuts?.label("global.problems")]
                 .filter(Boolean)
                 .join(" · ")}
@@ -89,7 +89,7 @@ export function useFileProblems(
                 });
               }}
             >
-              {total ? String(total) + (reason ? "+" : "") : "!"}
+              {total > 99 ? "99+" : total ? String(total) + (reason ? "+" : "") : "!"}
             </ActionButton>
           )}
         </span>
