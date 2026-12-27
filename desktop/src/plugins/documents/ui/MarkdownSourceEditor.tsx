@@ -168,16 +168,30 @@ const editorTheme = EditorView.theme({
     ".cm-foldGutter span[data-hint]": { opacity: "1" },
   },
   ".cm-cursor": { borderLeftColor: "var(--color-ink)" },
+  // CodeMirror draws selection rectangles behind the text and line decorations.
+  // An opaque active line masks the selection in the light theme.
   ".cm-activeLine": {
-    backgroundColor: "var(--color-selected)",
+    backgroundColor: "color-mix(in srgb, var(--color-ink) 6%, transparent)",
   },
   ".cm-activeLineGutter": {
     backgroundColor: "transparent",
     color: "var(--color-ink)",
     fontWeight: "500",
   },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection":
-    { backgroundColor: "var(--color-selected)" },
+  ".cm-selectionBackground": {
+    backgroundColor: "color-mix(in srgb, var(--color-accent-ink) 25%, var(--color-base))",
+  },
+  "&.cm-focused .cm-selectionBackground": {
+    backgroundColor: "color-mix(in srgb, var(--color-accent-ink) 30%, var(--color-base))",
+  },
+  ".cm-selectionMatch": {
+    backgroundColor: "color-mix(in srgb, var(--color-ok-ink) 12%, transparent)",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    backgroundColor: "transparent",
+    outline: "1px solid var(--color-accent-ink)",
+    outlineOffset: "-1px",
+  },
   ".cm-panels": {
     color: "var(--color-ink)",
     backgroundColor: "var(--color-surface)",

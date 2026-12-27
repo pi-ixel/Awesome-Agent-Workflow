@@ -69,6 +69,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
           const colors = await backgrounds(page, boxes);
           const [row, match, active] = colors;
           const description = JSON.stringify({ row, match, active });
+          console.log("Editor selection", mode, scale, light ? "light" : "dark", description);
           expect(distance(active!, row!), description).toBeGreaterThan(50);
           expect(distance(active!, row!), description).toBeGreaterThan(distance(match!, row!) + 14);
           expect(distance(active!, match!), description).toBeGreaterThan(35);
@@ -85,6 +86,14 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await comment.focus();
         await expect(view.locator(".cm-content")).not.toBeFocused();
         await check();
+        await page.getByRole("button", { name: "搜索文件", exact: true }).first().click();
+        const query = page.getByPlaceholder("搜索当前文件");
+        await expect(query).toHaveValue("SysUser");
+        await expect(line.locator(".cm-searchMatch-selected")).toHaveText("SysUser");
+        const search = await backgrounds(page, boxes);
+        expect(distance(search[2]!, search[0]!)).toBeGreaterThan(50);
+        await query.press("Escape");
+        await expect(query).toBeHidden();
         await page.mouse.click(boxes[0]!.x + 3, mid);
         await page.mouse.dblclick(x + width / 2, mid);
         await expect.poll(selected).toBe("SysUser");
