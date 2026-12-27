@@ -447,6 +447,38 @@ export async function run(mode, root, stage, sleep) {
     await press("z", "KeyZ", 90, 2);
     await wait(() => lines()[11]?.innerText === before, "undo after switch");
     await shot(10);
+    if (on) {
+      const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] input[aria-label="搜索内容"]');
+      const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
+      const focusEditor = async () => {
+        await click(() => lines()[11], "focus editor body for search", 35);
+        await wait(() => document.activeElement?.matches(".cm-content"), "focused editor body");
+      };
+      const openProject = async (key) => {
+        await press(key, "KeyF", 70, 10);
+        await wait(() => project() && document.activeElement === project(), "project search from editor " + key);
+        if (local()) throw Error("project shortcut opened local find");
+        await press("Escape", "Escape", 27);
+        await wait(() => !project(), "project search closed");
+      };
+      await focusEditor();
+      await openProject("F");
+      await focusEditor();
+      await insert("中文");
+      await wait(() => lines()[11].innerText.includes("中文"), "text committed");
+      await focusEditor();
+      await openProject("f");
+      await focusEditor();
+      await press("z", "KeyZ", 90, 2);
+      await wait(() => lines()[11].innerText === before, "undo after project search");
+      await focusEditor();
+      await press("f", "KeyF", 70, 2);
+      await wait(() => local() && document.activeElement === local(), "local find from editor");
+      if (project()) throw Error("local shortcut opened project search");
+      await press("Escape", "Escape", 27);
+      await wait(() => !local(), "local find closed");
+      await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
+    }
     // Preserve the original first click and dirty-navigation journey above.
     const docText = () => lines().map(el => el.textContent);
     const base = docText();

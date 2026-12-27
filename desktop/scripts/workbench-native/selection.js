@@ -8,9 +8,11 @@ export async function checkSelection({ all, click, file, input, mouse, press, sl
     await click(expand, "expand selection source");
   const target = () => all('.cm-line[data-file-line="21"]')
     .find(line => line.textContent.includes("selectUserList(SysUser sysUser)"));
+  await wait(() => expand()?.getAttribute("aria-pressed") === "true", "expanded editor");
   await click(target, "focus line 21", 30);
   await press("End", "End", 35, 2);
-  await sleep(350);
+  await document.fonts.ready;
+  await sleep(500);
 
   const line = await wait(target, "parameter line");
   const editor = line.closest(".cm-editor");
@@ -27,16 +29,23 @@ export async function checkSelection({ all, click, file, input, mouse, press, sl
   }
   if (occurrences.length !== 2) throw Error("expected both SysUser tokens");
   const { left, right, top, height } = occurrences[1];
-  const y = top + height / 2;
-  if (!line.contains(document.elementFromPoint(left + 1, y))) throw Error("parameter offscreen");
-  await mouse("mouseMoved", left + 1, y);
-  await mouse("mousePressed", left + 1, y);
-  for (let i = 1; i <= 10; i++)
+  const y = Math.round(top + height / 2);
+  // Use the nearest CSS pixel to the actual caret boundaries, including at 125%.
+  const from = Math.round(left), to = Math.round(right);
+  if (![from, to].every(x => line.contains(document.elementFromPoint(x, y))))
+    throw Error("parameter offscreen");
+  await mouse("mouseMoved", from, y);
+  await mouse("mousePressed", from, y);
+  for (let i = 1; i <= 10; i++) {
     await input("dispatchMouseEvent", {
-      type: "mouseMoved", x: left + 1 + (right - left - 2) * i / 10, y, button: "left", buttons: 1,
+      type: "mouseMoved", x: from + (to - from) * i / 10, y, button: "left", buttons: 1,
     });
-  await wait(() => document.getSelection()?.toString() === "SysUser", "drag parameter");
-  await mouse("mouseReleased", right - 1, y);
+    await sleep(20);
+  }
+  await mouse("mouseReleased", to, y);
+  const current = () => document.getSelection()?.toString();
+  await stage("parameter drag x=" + from + ".." + to + " y=" + y + " length=" + current()?.length);
+  await wait(() => current() === "SysUser", "drag parameter");
   await wait(() => editor.querySelector(".cm-selectionMatch"), "other occurrence");
   await sleep(250);
   const layer = await wait(() => editor.querySelector(".cm-selectionBackground"), "selection");

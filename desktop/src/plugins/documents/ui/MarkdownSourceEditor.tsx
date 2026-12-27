@@ -181,7 +181,8 @@ const editorTheme = EditorView.theme({
   ".cm-selectionBackground": {
     backgroundColor: "color-mix(in srgb, var(--color-accent-ink) 25%, var(--color-base))",
   },
-  "&.cm-focused .cm-selectionBackground": {
+  // Match the focused drawSelection layer, including its built-in light theme.
+  "&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
     backgroundColor: "color-mix(in srgb, var(--color-accent-ink) 30%, var(--color-base))",
   },
   ".cm-selectionMatch": {

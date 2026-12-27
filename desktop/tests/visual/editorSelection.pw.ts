@@ -15,7 +15,7 @@ async function backgrounds(page: Page, boxes: Box[]) {
     const context = canvas.getContext("2d")!;
     context.drawImage(bitmap, 0, 0);
     bitmap.close();
-    return boxes.map(({ x, y, width, height }) => {
+    const backgrounds = boxes.map(({ x, y, width, height }) => {
       const { data } = context.getImageData(x + 2, y + 1, width - 4, height - 2);
       const counts = new Map<number, number>();
       let best = 0, max = 0;
@@ -27,11 +27,25 @@ async function backgrounds(page: Page, boxes: Box[]) {
       }
       return [best >> 16, (best >> 8) & 255, best & 255];
     });
+    const { x, y, width, height } = boxes[2]!;
+    const token = document.elementFromPoint(x + width / 2, y + height / 2)!;
+    context.fillStyle = getComputedStyle(token).color;
+    context.fillRect(0, 0, 1, 1);
+    const ink = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    return { backgrounds, ink };
   }, { image: png.toString("base64"), boxes });
 }
 
 const distance = (a: number[], b: number[]) =>
   Math.hypot(...a.map((channel, i) => channel - b[i]!));
+
+function luminance(rgb: number[]) {
+  return rgb.reduce((sum, c, i) => {
+    const s = c / 255;
+    const linear = s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    return sum + linear * [0.2126, 0.7152, 0.0722][i]!;
+  }, 0);
+}
 
 for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
   test.describe(mode, () => {
@@ -66,10 +80,13 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         const mid = y + height / 2;
         const selected = () => page.evaluate(() => window.getSelection()?.toString());
         const check = async () => {
-          const colors = await backgrounds(page, boxes);
+          const { backgrounds: colors, ink } = await backgrounds(page, boxes);
           const [row, match, active] = colors;
-          const description = JSON.stringify({ row, match, active });
+          const fg = luminance(ink), bg = luminance(active!);
+          const contrast = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+          const description = JSON.stringify({ row, match, active, ink, contrast });
           console.log("Editor selection", mode, scale, light ? "light" : "dark", description);
+          expect(contrast, description).toBeGreaterThan(3);
           expect(distance(active!, row!), description).toBeGreaterThan(50);
           expect(distance(active!, row!), description).toBeGreaterThan(distance(match!, row!) + 14);
           expect(distance(active!, match!), description).toBeGreaterThan(35);
@@ -90,7 +107,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         const query = page.getByPlaceholder("搜索当前文件");
         await expect(query).toHaveValue("SysUser");
         await expect(line.locator(".cm-searchMatch-selected")).toHaveText("SysUser");
-        const search = await backgrounds(page, boxes);
+        const { backgrounds: search } = await backgrounds(page, boxes);
         expect(distance(search[2]!, search[0]!)).toBeGreaterThan(50);
         await query.press("Escape");
         await expect(query).toBeHidden();
