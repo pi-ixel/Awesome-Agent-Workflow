@@ -192,8 +192,17 @@ export async function run(mode, root, stage, sleep) {
         await click(() => master()?.closest("label"), "disable before restart");
         await wait(() => !master().checked && !master().disabled && !document.body.innerText.includes("当前工作区已授权"), "disabled");
       } else {
+        const declaration = () => lines().find(el => el.textContent.trim() === "void middle();");
+        const gutter = () => all(".cm-lineNumbers [data-annotation-line='3']")[0];
+        await wait(() => declaration()?.isContentEditable && gutter(), "editable source after disabled restart");
+        await click(gutter, "disabled restart row three");
+        await insert("Q");
+        await wait(() => lines().some(el => el.textContent === "Q    void middle();"), "disabled restart input");
+        await press("z", "KeyZ", 90, 2);
+        await wait(() => declaration() && btn("保存文件")?.disabled, "disabled restart undo");
         await sleep(900);
-        if (arrow()) throw Error("disabled arrow returned");
+        if (!gutter() || !declaration()?.isContentEditable || arrow())
+          throw Error("unexpected source or arrow while disabled");
       }
       await shot(10);
       await stage(mode + " passed trusted=" + trusted, true);
