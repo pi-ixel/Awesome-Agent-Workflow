@@ -11,6 +11,16 @@ const cases = {
   286: { pages: 1, minBytes: 7_500_000 },
 };
 
+// copyFileSync 返回时缓存写入可能尚未落盘。仅同步隔离副本，避免影响首轮计时。
+function syncFixtureCopy(file) {
+  const fd = fs.openSync(file, "r+");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // 只迁移本次测试生成的草稿到隔离目录，按与服务相同的规范路径定位。
 function prepareHistory(fixture, sample, profile) {
   const dir = path.dirname(fixture);
@@ -26,13 +36,13 @@ function prepareHistory(fixture, sample, profile) {
   const root = path.join(profile, "AAW-Presentation-Lab", "drafts");
   fs.mkdirSync(root, { recursive: true });
   const checkpoint = path.join(root, hash + ".json");
-  fs.writeFileSync(checkpoint, JSON.stringify(snapshot), { flag: "wx" });
+  syncFixtureCopy(sample);
+  fs.writeFileSync(checkpoint, JSON.stringify(snapshot), { flag: "wx", flush: true });
   for (const file of fs.readdirSync(dir)) {
-    if (/^history\.[a-f0-9]{64}\.(base|original)$/.test(file))
-      fs.copyFileSync(
-        path.join(dir, file),
-        path.join(root, hash + file.slice(7)),
-      );
+    if (!/^history\.[a-f0-9]{64}\.(base|original)$/.test(file)) continue;
+    const copy = path.join(root, hash + file.slice(7));
+    fs.copyFileSync(path.join(dir, file), copy, fs.constants.COPYFILE_EXCL);
+    syncFixtureCopy(copy);
   }
   const bytes = fs.statSync(checkpoint).size;
   assert.ok(bytes >= cases[count].minBytes, "测试草稿数据量不足");
