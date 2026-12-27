@@ -229,7 +229,7 @@ function treePreview(save = false) {
   return {
     ui, preview, view, documents, panels, tree,
     read: (next: Promise<string>) => { disk = next; },
-    close() {
+    close: () => {
       ui.unmount();
       stop();
       panels.dispose();
