@@ -10,6 +10,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { indentUnit } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { createRightPanelStore } from "../../../src/plugins/workbench/layout/rightPanelStore.ts";
@@ -660,6 +661,32 @@ it("首次交付导航视图时已应用源码扩展和折行偏好，切换偏�
     expect(view.state.selection.main.to).toBe(11);
     act(() => { expect(undo(view)).toBe(true); });
     expect(view.state.doc.toString()).toBe("class Hello {}");
+  } finally {
+    ui.unmount();
+    editor.dispose();
+  }
+});
+
+it("首次导航按文件推断缩进，同值的异步规则不重配视图", async () => {
+  const editor = createMarkdownEditor(documentFileHost);
+  editor.receive(path, "class Hello {\n   int x;\n}");
+  const rules = vi.fn(async () => ({ indent_size: "3", tab_width: "4" }));
+  const ready = vi.fn((view: EditorView | null) => view && ({
+    indent: view.state.facet(indentUnit), tabSize: view.state.tabSize,
+  }));
+  const reconfigured = vi.fn();
+  const observer = EditorView.updateListener.of(update => {
+    if (update.transactions.some(tr => tr.reconfigured)) reconfigured();
+  });
+  const ui = render(
+    <SourceEditor editor={{ ...editor, indentOptions: rules }} path={path} wrap={false}
+      extensions={observer} onReady={ready} onTools={vi.fn()} markerWidth={0} />,
+  );
+  try {
+    await act(async () => { await rules.mock.results[0]!.value; });
+    expect(rules).toHaveBeenCalledWith(path);
+    expect(ready.mock.results[0]!.value).toEqual({ indent: "   ", tabSize: 4 });
+    expect(reconfigured).not.toHaveBeenCalled();
   } finally {
     ui.unmount();
     editor.dispose();
