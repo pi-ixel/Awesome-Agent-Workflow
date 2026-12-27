@@ -480,6 +480,106 @@ jobs:
           key: ${{ steps.slides_tests.outputs.cache-primary-key }}
           path: desktop/prototypes/presentation/target/ci-tests/*.exe
 
+      - name: Measure isolated checkpoint volumes after the unmodified presentation gate
+        if: >-
+          !cancelled() && matrix.suite == 'presentation' && env.AAW_SLIDES_CI_BIN == 'true' &&
+          github.event_name == 'workflow_dispatch' && inputs.checks_only &&
+          github.ref == 'refs/heads/codex/diagnose-slides-write-size'
+        timeout-minutes: 10
+        env:
+          RUST_MIN_STACK: '16777216'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path ([IO.Path]::GetTempPath()) ("io-" + [guid]::NewGuid().ToString('N'))
+          $null = New-Item -ItemType Directory -Path $root
+          $env:AAW_SLIDES_PERF_DIR = $root
+          $crate = (Resolve-Path 'prototypes/presentation').Path
+          $probe = Join-Path $root 'probe'
+          $null = New-Item -ItemType Directory -Path "$probe/examples" -Force
+          Copy-Item -LiteralPath "$crate/Cargo.toml","$crate/Cargo.lock" -Destination $probe
+          Copy-Item -LiteralPath "$crate/src" -Destination $probe -Recurse
+          $src = @'
+          use std::io::{BufWriter, Write};
+          use std::path::Path;
+          use std::time::Instant;
+          use std::fs;
+          use sha2::{Sha256, Digest};
+
+          fn main() -> anyhow::Result<()> {
+              let tmp = std::env::var_os("AAW_SLIDES_PERF_DIR").unwrap();
+              let root = Path::new(&tmp).canonicalize()?;
+              assert!(root.starts_with(std::env::temp_dir().canonicalize()?));
+              let bytes = fs::read(root.join("286/history.json"))?;
+              let doc: serde_json::Value = serde_json::from_slice(&bytes)?;
+              assert_eq!(doc["history"].as_array().unwrap().len(), 286);
+              assert_eq!(doc["rev"], 286);
+              assert!(bytes.len() >= 7_500_000);
+              println!("FIXTURE bytes={} sha256={:x}",bytes.len(),Sha256::digest(&bytes));
+              let out = tempfile::tempdir_in(&root)?;
+              let factors = [1, 4, 100];
+              let files = factors.map(|n|out.path().join(format!("sample-{n}.bin")));
+              for (i,dest) in files.iter().enumerate() {
+                  let mut f=fs::File::create_new(dest)?;
+                  f.write_all(&bytes[..bytes.len()/factors[i]])?;
+                  f.sync_all()?;
+              }
+              let mut samples=[vec![],vec![],vec![]];
+              let mut wins=[0;3];
+              let mut turn=0;
+              let orders=[[0,1,2],[1,2,0],[2,0,1],[2,1,0],[1,0,2],[0,2,1]];
+              for _ in 0..7 {
+                  for order in orders {
+                      let mut row=[0;3];
+                      for i in order {
+                          let size=bytes.len()/factors[i];
+                          let started=Instant::now();
+                          let mut file=tempfile::NamedTempFile::new_in(out.path())?;
+                          let created=started.elapsed().as_micros();
+                          {
+                              let mut writer=BufWriter::with_capacity(1024*1024,file.as_file_mut());
+                              for chunk in bytes[..size].chunks(32768) { writer.write_all(chunk)?; }
+                              writer.flush()?;
+                          }
+                          let written=started.elapsed().as_micros();
+                          file.as_file().sync_all()?;
+                          let synced=started.elapsed().as_micros();
+                          let handle=file.persist(&files[i])?;
+                          let persisted=started.elapsed().as_micros();
+                          drop(handle);
+                          let closed=started.elapsed().as_micros();
+                          let vals=[created,written-created,synced-written,persisted-synced,closed-persisted,closed];
+                          println!("IO group={turn} divisor={} bytes={size} microseconds={vals:?}",factors[i]);
+                          row[i]=vals[2];
+                          samples[i].push(vals);
+                      }
+                      for i in [1,2] { if row[i] < row[0] { wins[i]+=1; } }
+                      turn+=1;
+                  }
+              }
+              for i in 0..3 {
+                  assert_eq!(fs::read(&files[i])?,bytes[..bytes.len()/factors[i]]);
+                  let v=&samples[i];
+                  assert_eq!(v.len(),42);
+                  let mut med=[0f64;6];
+                  for k in 0..6 {
+                      let mut sorted=v.iter().map(|s|s[k]).collect::<Vec<_>>();
+                      sorted.sort_unstable();
+                      med[k]=(sorted[20]+sorted[21]) as f64/2.;
+                  }
+                  println!("RESULT divisor={} n={} smaller_sync_wins={} first_us={:?} median_us={med:?} fields=create,write_flush,sync_all,persist,close,total",factors[i],v.len(),wins[i],v[0]);
+              }
+              Ok(())
+          }
+          '@
+          Set-Content -LiteralPath "$probe/examples/volume.rs" -Value $src -Encoding utf8NoBOM
+          Set-Location -LiteralPath $probe
+          cargo build --locked --example volume --target-dir "$probe/target" -j1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$crate/target/ci-tests/slides-tests.exe" tests::build_history_perf_fixtures --ignored --exact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$probe/target/debug/examples/volume.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Workflow engine tests
         if: matrix.suite == 'workflow'
         run: cargo test --manifest-path workflow-engine-rs/Cargo.toml --locked --no-fail-fast -- --skip real_icode
