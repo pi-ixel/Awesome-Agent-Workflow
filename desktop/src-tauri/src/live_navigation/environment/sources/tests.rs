@@ -66,7 +66,7 @@ fn selected_source_resolves_only_a_partial_definition_and_rechecks_on_open() {
     let preview = grant.open(&b, ticket, LIMITS, || true).unwrap();
     let result = {
         let host = MemoryHost::new(root, 65536, b.revision, BTreeMap::new())
-            .with_dependencies(BTreeMap::from([(uri.clone(), preview.text)]));
+            .with_dependencies(BTreeMap::from([(uri.clone(), preview.text.into())]));
         provider
             .query_with_dependency(
                 &request,

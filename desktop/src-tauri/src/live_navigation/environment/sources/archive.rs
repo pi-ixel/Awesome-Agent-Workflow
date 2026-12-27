@@ -68,6 +68,7 @@ fn extract(mut reader: Reader<'_>, size: u64, target: &str, limit: usize) -> Res
         if !current() {
             return Err(Failure::Stale);
         }
+        let name = name.map_err(|_| Failure::InvalidArchive)?;
         if name.eq_ignore_ascii_case(target) {
             if found || name != target {
                 return Err(Failure::InvalidArchive);
