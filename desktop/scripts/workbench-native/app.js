@@ -421,6 +421,40 @@ export async function run(mode, root, stage, sleep) {
     await press("z", "KeyZ", 90, 2);
     await wait(() => lines()[11]?.innerText === before, "undo after switch");
     await shot(10);
+    if (on) {
+      const projectField = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] input[aria-label="搜索内容"]');
+      const localField = () => document.querySelector('input[placeholder="搜索当前文件"]');
+      const body = () => lines()[11];
+      await click(body, "project shortcut editor focus", 35);
+      await wait(() => document.activeElement?.matches(".cm-content"), "focused CM6");
+      const trace = [];
+      const record = (e) => {
+        if (e.code !== "KeyF") return;
+        trace.push([e.eventPhase, e.currentTarget === window ? "window" : "document",
+          e.defaultPrevented, e.cancelBubble, e.isTrusted, e.key, e.ctrlKey, e.shiftKey,
+          e.target.closest("[data-shortcut-scope]")?.dataset.shortcutScope,
+          !!e.target.closest('[inert],[hidden],[aria-modal=true],[role=dialog],[role=menu]'),
+          !!document.querySelector("[aria-modal=true]:not([hidden])")]);
+        if (trace.length === 1) queueMicrotask(() => trace.push(["done", e.defaultPrevented]));
+      };
+      for (const surface of [window, document]) for (const capture of [true, false])
+        surface.addEventListener("keydown", record, capture);
+      await press("F", "KeyF", 70, 10);
+      for (const surface of [window, document]) for (const capture of [true, false])
+        surface.removeEventListener("keydown", record, capture);
+      await stage("CM6 CtrlShiftF " + JSON.stringify(trace) + " local=" + !!localField() + " project=" + !!projectField());
+      await wait(() => projectField() && document.activeElement === projectField(), "CtrlShiftF focused editor");
+      if (localField()) throw Error("CtrlShiftF opened local find");
+      await press("Escape", "Escape", 27);
+      await wait(() => !projectField(), "project search closed");
+      await click(body, "local shortcut editor focus", 35);
+      await press("f", "KeyF", 70, 2);
+      await wait(() => localField() && document.activeElement === localField(), "CtrlF focused editor");
+      if (projectField()) throw Error("CtrlF opened project search");
+      await press("Escape", "Escape", 27);
+      await wait(() => !localField(), "local find closed");
+      await stage("focused editor project and local search passed");
+    }
     // Preserve the original first click and dirty-navigation journey above.
     const docText = () => lines().map(el => el.textContent);
     const base = docText();
