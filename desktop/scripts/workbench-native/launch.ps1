@@ -16,6 +16,7 @@ if($Mode -ne "preflight"){
 if ($Mode -like 'editor-*') {
   $centerSources = & "$PSScriptRoot/center-fixture.ps1" -SameFile:($Mode -eq "editor-off")
   foreach ($file in $centerSources.Keys) {
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((Join-Path $fixture $file)))
     [IO.File]::WriteAllText((Join-Path $fixture $file), $centerSources[$file])
   }
 }
