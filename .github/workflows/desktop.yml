@@ -471,6 +471,50 @@ jobs:
         timeout-minutes: 8
         run: npm run test:presentation-perf
 
+      - name: Sample separate temporary checkpoints on the same worker after the normal checks
+        if: "!cancelled() && matrix.suite == 'presentation' && env.AAW_SLIDES_CI_BIN == 'true'"
+        working-directory: desktop/prototypes/presentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          [void](New-Item -ItemType Directory -Path src/bin -Force)
+          @'
+          use std::{io::{BufWriter,Write},time::Instant};
+          fn main()->anyhow::Result<()> {
+              let parent=tempfile::tempdir()?;
+              let path=parent.path().join("recovery.json");
+              let mut bytes=vec![0u8;9278914];
+              let mut state=61891u64;
+              for b in &mut bytes {
+                  state=state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                  *b=b'!'+((state>>32)%90) as u8;
+              }
+              for i in 0..=42u8 {
+                  bytes[0]=i;
+                  let start=Instant::now();
+                  let mut tmp=tempfile::NamedTempFile::new_in(parent.path())?;
+                  let created=start.elapsed().as_micros();
+                  {
+                      let mut out=BufWriter::with_capacity(1024*1024,tmp.as_file_mut());
+                      for data in bytes.chunks(1024){out.write_all(data)?;}
+                      out.flush()?;
+                  }
+                  let written=start.elapsed().as_micros();
+                  tmp.as_file().sync_all()?;
+                  let synced=start.elapsed().as_micros();
+                  let file=tmp.persist(&path)?;
+                  let persisted=start.elapsed().as_micros();
+                  drop(file);
+                  let closed=start.elapsed().as_micros();
+                  println!("isolated-us,{i},{created},{},{},{},{},{closed}",written-created,synced-written,persisted-synced,closed-persisted);
+                  std::thread::sleep(std::time::Duration::from_millis(40));
+              }
+              assert_eq!(std::fs::read(path)?,bytes);
+              Ok(())
+          }
+          '@ | Set-Content -LiteralPath src/bin/checkpoint_probe.rs -Encoding utf8NoBOM
+          cargo run --locked --offline -j1 --bin checkpoint_probe
+
       - name: Save presentation test binaries
         if: >-
           steps.slides_inputs.outputs.key != '' && steps.slides_tests.outputs.cache-hit != 'true' &&
