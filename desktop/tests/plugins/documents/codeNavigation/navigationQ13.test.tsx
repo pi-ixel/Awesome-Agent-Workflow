@@ -618,6 +618,90 @@ it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开
   expect(t.panel().tabs).toHaveLength(1);
   expect(trailFor(t.grant).current).toBeUndefined();
 });
+function mapperViewport(view: EditorView) {
+  const body = view.scrollDOM;
+  Object.defineProperty(body, "clientHeight", { value: 300 });
+  body.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  body.querySelectorAll<HTMLElement>("[data-file-line]").forEach((el, i) => {
+    el.getBoundingClientRect = () => ({ top: i * 20, bottom: (i + 1) * 20 }) as DOMRect;
+  });
+  fireEvent.scroll(body);
+}
+it("只有路径匹配且当前可见范围内无映射声明的 XML 不占用箭头栏", async () => {
+  const mapperOrigins = vi.fn((view: string) => Promise.resolve({
+    view, epoch: 4, complete: true, items: [],
+  }));
+  setup({
+    mapperOrigins, inspectCode: vi.fn(), resolveOrList: vi.fn(), cancelView: vi.fn(),
+  }, () => "<theme/>", mapperXml);
+  const view = await mapperView("<theme/>");
+  mapperViewport(view);
+  await waitFor(() => expect(mapperOrigins).toHaveBeenCalledOnce());
+  expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBeNull();
+  expect(view.scrollDOM.querySelector(".code-gutter")).toBeNull();
+});
+async function mapperGutter(path: string) {
+  const xml = path === mapperXml;
+  const origin = xml ? xmlSpan : javaSpan;
+  const to = xml ? mapperJava : mapperXml;
+  const inspectCode = vi.fn((view: string) => Promise.resolve({
+    view, epoch: 4, complete: true, items: [],
+  }));
+  const mapperOrigins = vi.fn<NonNullable<Grant["mapperOrigins"]>>((view) => Promise.resolve({
+    view, epoch: 4, complete: !xml, items: [{
+      epoch: 4, line: origin.start.line + 1, path, kind: xml ? "statement" : "method",
+      name: "selectUserById", range: origin,
+    }],
+  }));
+  const resolveOrList = vi.fn(() => Promise.resolve({
+    path: to, text: mapperSource(to), range: xml ? javaSpan : xmlSpan,
+  }));
+  const t = setup({ mapperOrigins, inspectCode, resolveOrList, cancelView: vi.fn() }, mapperSource, path);
+  t.versions.set(mapperJava, "j1");
+  t.versions.set(mapperXml, "x1");
+  const view = await mapperView(xml ? xmlStatement : javaMethod);
+  mapperViewport(view);
+  const arrow = await screen.findByRole("button", {
+    name: (xml ? "查找 Java 声明" : "查找 Mapper") + " selectUserById",
+  });
+  return { ...t, arrow, inspectCode, mapperOrigins, resolveOrList, origin };
+}
+it.each([mapperJava, mapperXml])("Mapper 箭头按可见声明查找，点击后只查一次并居中：%s", async (path) => {
+  const t = await mapperGutter(path);
+  expect(t.arrow.closest("[data-code-gutter-line]")?.getAttribute("data-code-gutter-line"))
+    .toBe(String(t.origin.start.line + 1));
+  expect(t.mapperOrigins).toHaveBeenCalledTimes(1);
+  expect(t.resolveOrList).not.toHaveBeenCalled();
+  if (path === mapperXml) {
+    expect(t.inspectCode).not.toHaveBeenCalled();
+    expect(document.querySelectorAll(".code-gutter")).toHaveLength(1);
+  } else expect(t.mapperOrigins.mock.calls[0]?.[4]).toBe(4);
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.click(t.arrow);
+  const view = await mapperView(path === mapperXml ? javaMethod : xmlStatement);
+  expect(t.resolveOrList).toHaveBeenCalledExactlyOnceWith(path, mapperSource(path), t.origin.start);
+  const { from, to } = view.state.selection.main;
+  expect(view.state.sliceDoc(from, to)).toBe("selectUserById");
+  expect(scroll).toHaveBeenCalledWith(from, { y: "center" });
+});
+it.each(["撤权", "禁用标记", "快照过期"])("Mapper 箭头失效后不请求定义：%s", async (change) => {
+  const t = await mapperGutter(mapperXml);
+  const confirm = vi.fn(() => Promise.resolve(false));
+  t.grant.confirm = confirm;
+  if (change === "撤权") t.revoke();
+  if (change === "禁用标记") {
+    dispose.push(() => codeOptions.set("gutter", true));
+    act(() => codeOptions.set("gutter", false));
+    expect(screen.queryByRole("button", { name: /查找 Java 声明/ })).toBeNull();
+  }
+  fireEvent.click(t.arrow);
+  await act(async () => { await Promise.resolve(); });
+  if (change === "快照过期") expect(confirm).toHaveBeenCalledExactlyOnceWith(mapperXml, 4);
+  else expect(confirm).not.toHaveBeenCalled();
+  expect(t.resolveOrList).not.toHaveBeenCalled();
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
 it("定义完整且原生返回直达目标时只查一次", async () => {
   const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
   const t = setup({ resolveOrList });

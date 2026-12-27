@@ -9,83 +9,209 @@ pub(super) fn navigation_language(name: &str) -> Option<Language> {
     }
 }
 
-impl Scope {
-    pub(super) fn mapper_inputs(
+use hyper_lsp_core::shared::WorkspaceFiles;
+
+// Existing providers keep their immutable manifest. Only the Java binding
+// sees the additional verified resource URIs, without cloning the base index.
+struct WithMappers(Arc<Inventory>, Arc<Inventory>);
+
+impl WorkspaceFiles for WithMappers {
+    fn visit(
         &self,
-        root: &Path,
-        pending: &mut Vec<String>,
-        dirty: &mut Files,
+        cancel: &Cancellation,
+        visitor: &mut dyn FnMut(&str) -> hyper_lsp_core::Result<()>,
+    ) -> hyper_lsp_core::Result<()> {
+        self.0.enumerate_with(&self.1, cancel, visitor)
+    }
+
+    fn read(&self, uri: &str) -> hyper_lsp_core::Result<Arc<str>> {
+        if mapper_path(uri) {
+            self.1.read(uri)
+        } else {
+            self.0.read(uri)
+        }
+    }
+
+    fn current(&self) -> bool {
+        self.0.current() && self.1.current()
+    }
+}
+
+pub(super) fn manifest(
+    lang: Language,
+    inventory: &Option<Arc<Inventory>>,
+    resources: &Option<Arc<Inventory>>,
+) -> Option<Arc<dyn WorkspaceFiles>> {
+    let base = inventory.as_ref()?.clone();
+    if lang == Language::Java && let Some(extra) = resources {
+        return Some(Arc::new(WithMappers(base, extra.clone())));
+    }
+    Some(base)
+}
+
+impl Scope {
+    pub(super) fn activate_mappers(
+        &self,
+        cache: &mut Cache,
         lane: QueryLane<'_>,
         epoch: u64,
-        streamed: bool,
-    ) -> Result<(Option<Inventory>, bool)> {
-        let resources: Vec<_> = pending.iter().filter(|n| mapper_path(n)).cloned().collect();
-        if !streamed && resources.is_empty() {
-            return Ok((None, false));
-        }
-        let mut files = Inventory::capture(
-            root,
-            if streamed { pending.as_slice() } else { &resources },
-            input_language,
-            self.epoch.clone(),
-            epoch,
-            self.reads.clone(),
-            || self.check_lane(lane, epoch).is_ok(),
-        )
-        .map_err(|e| format!("无法核实工作区清单：{e:?}"))?;
-        if resources.is_empty() {
-            return Ok((Some(files), false));
-        }
-        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
-        let mut incomplete = false;
-        let mut rejected = std::collections::BTreeSet::new();
-        for name in resources {
-            self.check_lane(lane, epoch)?;
-            let text = match dirty.get(&name) {
-                Some(draft) => draft.clone(),
-                None => files.read_source(Language::Java, &name).map_err(query_error)?,
-            };
-            let mut probe = Workspace::attach(
+        windows: &Windows,
+    ) -> Result<()> {
+        let root = self.root.as_path();
+        let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
+        dirty.retain(|name, _| mapper_path(name) && cache.deferred_mappers.contains(name));
+        let files = Arc::new(
+            Inventory::capture(
                 root,
-                &self.key,
-                Files::from([(name.clone(), text.clone())]),
-                budget,
+                &cache.deferred_mappers,
+                input_language,
+                self.epoch.clone(),
+                epoch,
+                self.reads.clone(),
+                || self.check_lane(lane, epoch).is_ok(),
             )
-            .map_err(query_error)?;
-            let pending_query = probe
-                .navigate(
-                    &name,
-                    Position { line: 0, character: 0 },
-                    &text,
-                    Operation::DocumentSymbol,
-                )
-                .map_err(query_error)?;
-            if matches!(lane, QueryLane::Navigation(_)) {
-                *self.token.lock().map_err(|_| STALE)? = Some(pending_query.cancellation());
-            }
-            self.check_lane(lane, epoch)?;
-            let answer = pending_query.resolve();
-            self.check_lane(lane, epoch)?;
-            // Java may report several XML declarations as Partial. These are
-            // evidence of a resource only, never proof of a direct destination.
-            if !matches!(
-                answer.status(),
-                hyper_lsp_core::Status::Ok | hyper_lsp_core::Status::Partial
-            ) {
-                return Err("无法确认 Mapper 文件，查询未完成".into());
-            }
-            let (symbols, complete) = probe.candidates(answer).map_err(query_error)?;
-            if !symbols.iter().any(|(_, item)| {
-                item.detail.as_deref().is_some_and(|owner| !owner.trim().is_empty())
-            }) {
-                incomplete |= symbols.is_empty() && !complete;
-                files.exclude(Language::Java, &name).map_err(query_error)?;
-                dirty.remove(&name);
-                rejected.insert(name);
+            .map_err(query_error)?,
+        );
+        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let mut accepted = Vec::new();
+        let mut retry = Vec::new();
+        let mut incomplete = false;
+        {
+            // Use one transient H1 manifest. DocumentSymbol reads only the
+            // requested document. Never publish an unclassified XML to Java.
+            let id = format!("mapper-{}", uuid::Uuid::new_v4());
+            let mut domain = Domain::open(root, &id, budget.clone(), None).map_err(query_error)?;
+            let session = domain.session(&self.key).map_err(query_error)?;
+            domain.edit_mappers(&self.key, &dirty).map_err(query_error)?;
+            let probe = domain.bind_snapshot(
+                Language::Java, &self.key, session, None, Some(files.clone()),
+            ).map_err(query_error)?;
+            let cancel = self.reads.current_token().map_err(query_error)?;
+            for name in &cache.deferred_mappers {
+                self.check_lane(lane, epoch)?;
+                let result = (|| {
+                    use hyper_lsp_core::Error;
+                    // Source reads can hold the Vec and the Arc simultaneously.
+                    let bytes = files.source_bytes(Language::Java, name)?;
+                    let _lease = budget.reserve(bytes.checked_mul(2).ok_or(Error::BudgetExceeded)?)?;
+                    let mut recognized = false;
+                    let mut empty = true;
+                    let complete = probe.visit_mapper_symbols(name, None, &cancel, |item| {
+                        empty = false;
+                        recognized |= item.detail.as_deref().is_some_and(|s| !s.trim().is_empty());
+                    })?;
+                    if empty && !complete {
+                        return Err(Error::Invalid);
+                    }
+                    Ok(recognized)
+                })();
+                self.check_lane(lane, epoch)?;
+                match result {
+                    Ok(true) => accepted.push(name.clone()),
+                    Ok(false) => {}
+                    Err(hyper_lsp_core::Error::Invalid) => incomplete = true,
+                    Err(hyper_lsp_core::Error::BudgetExceeded) => retry.push(name.clone()),
+                    Err(error) => return Err(query_error(error)),
+                }
             }
         }
-        pending.retain(|n| !rejected.contains(n));
+        let mut files = Arc::try_unwrap(files).map_err(|_| STALE)?;
+        let keep: std::collections::BTreeSet<_> = accepted.iter().collect();
+        for name in &cache.deferred_mappers {
+            if !keep.contains(name) {
+                files.exclude(Language::Java, name).map_err(query_error)?;
+                dirty.remove(name);
+            }
+        }
         self.verify()?;
-        Ok((Some(files), incomplete))
+        self.check_lane(lane, epoch)?;
+        if !accepted.is_empty() {
+            if let Some(existing) = &cache.mapper_sources {
+                files.include_verified(existing).map_err(query_error)?;
+            }
+            if let Some((domain, _)) = &cache.domain {
+                domain.edit_mappers(&self.key, &dirty).map_err(query_error)?;
+            }
+            editor.retain(|name| dirty.contains_key(name));
+            cache.editor.extend(editor);
+            cache.dirty.extend(dirty);
+            cache.mapper_sources = Some(Arc::new(files));
+            if cache.inventory.is_some() {
+                cache.manifest_has_java_source = true;
+                cache.workers.retain(|(lang, _)| *lang != Language::Java);
+            } else {
+                cache.pending.extend(accepted);
+            }
+        }
+        cache.mapper_incomplete |= incomplete;
+        cache.deferred_mappers = retry;
+        Ok(())
     }
+}
+
+pub(super) fn origins(
+    cache: &Cache,
+    worker: &Workspace,
+    name: &str,
+    input: &Value,
+    cancel: &Cancellation,
+    epoch: u64,
+    root: &Path,
+) -> Result<Value> {
+    if input.get("epoch").is_some() && input["epoch"].as_u64() != Some(epoch) {
+        return Err(STALE.into());
+    }
+    let visible: hyper_lsp_core::Range =
+        serde_json::from_value(input["visible"].clone()).map_err(|_| STALE)?;
+    let start = (visible.start.line, visible.start.character);
+    let end = (visible.end.line, visible.end.character);
+    if end < start {
+        return Err(STALE.into());
+    }
+    let is_xml = mapper_path(name);
+    let kind = if is_xml { "statement" } else { "method" };
+    let mut candidates = Vec::new();
+    let mut complete = !cache.mapper_incomplete && cache.deferred_mappers.is_empty() && !cache.partial;
+    if let Some(resources) = &cache.mapper_sources {
+        complete &= worker.visit_mapper_symbols(
+            name, Some(string(input, "source")?), cancel, |item| {
+                let at = (item.range.start.line, item.range.start.character);
+                if item.kind == kind && at >= start && at < end
+                    && item.detail.as_deref().is_some_and(|s| !s.trim().is_empty())
+                {
+                    candidates.push((item, is_xml));
+                }
+            },
+        ).map_err(query_error)?;
+        if !is_xml {
+            for path in resources.names() {
+                if candidates.iter().all(|(_, matched)| *matched) {
+                    break;
+                }
+                if cache.dirty.contains_key(path) && !cache.editor.contains(path) {
+                    complete = false;
+                    continue;
+                }
+                complete &= worker.visit_mapper_symbols(path, None, cancel, |item| {
+                    if item.kind == "statement" {
+                        for (method, matched) in &mut candidates {
+                            if item.detail == method.detail && item.name == method.name {
+                                *matched = true;
+                            }
+                        }
+                    }
+                }).map_err(query_error)?;
+            }
+        }
+    }
+    let path = display_path(&root.join(name));
+    let items: Vec<_> = candidates.into_iter()
+        .filter(|(_, matched)| *matched)
+        .map(|(item, _)| json!({
+            "name":item.name,"kind":kind,"range":item.range,"path":path,
+            "epoch":epoch,"line":item.range.start.line+1
+        }))
+        .collect();
+    let reason = (!complete).then_some("Mapper 声明覆盖不完整，点击后重新查找定义");
+    Ok(json!({"items":items,"epoch":epoch,"view":input["view"],"complete":complete,"reason":reason}))
 }

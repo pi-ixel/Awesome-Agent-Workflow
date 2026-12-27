@@ -114,7 +114,7 @@ export function withDrafts(
     const carriesSource = "source" in input || input.op === "editor";
     const path = "path" in input ? input.path : undefined;
     if (carriesSource && typeof path === "string" && path.endsWith(".xml") &&
-        (!isMapperXml(pair.root, path) || (input.op !== "definition" && input.op !== "documentSymbol")))
+        (!isMapperXml(pair.root, path) || (input.op !== "definition" && input.op !== "documentSymbol" && input.op !== "mapperOrigins")))
       throw stale();
     const options = codeOptions.read();
     const permitted = () => {

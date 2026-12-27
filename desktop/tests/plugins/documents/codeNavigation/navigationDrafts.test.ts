@@ -4,6 +4,7 @@ import {
   withDrafts,
   type NavigationDraft,
 } from "../../../../src/plugins/host/filesystem/navigationDrafts.ts";
+import { navigationForGrant } from "../../../../src/plugins/host/filesystem/codeNavigation.ts";
 import type { NativeInvoke } from "../../../../src/plugins/host/adapters/invoke.ts";
 
 const project = "D:/app";
@@ -58,6 +59,31 @@ function fixture() {
   };
 }
 describe("项目草稿同步", () => {
+  it("Mapper 可见声明只接受本工作区和本视图的映射，不发普通导航请求", async () => {
+    const input: Record<string, unknown>[] = [];
+    const path = project + "/src/main/resources/mapper/SysUser.xml";
+    const visible = { start: { line: 1, character: 0 }, end: { line: 8, character: 0 } };
+    const call: NativeInvoke = <T>(...args: Parameters<NativeInvoke>) => {
+      const { input: row } = args[1] as { input: Record<string, unknown> };
+      input.push(row);
+      return Promise.resolve({ view: "m1", epoch: 7, complete: true, items: [] } as T);
+    };
+    const host = withDrafts(call, project, pair, () => undefined, () => true);
+    const grant = navigationForGrant(project, pair.session, () => true, host);
+    await grant.mapperOrigins("m1", path, "<mapper/>", visible);
+    expect(input).toEqual([{
+      op: "mapperOrigins", root: project, session: pair.session,
+      view: "m1", path, source: "<mapper/>", visible,
+    }]);
+    await expect(grant.mapperOrigins("m2", path, "", visible)).rejects.toThrow();
+    await expect(grant.mapperOrigins("m1", path, "", visible, 8)).rejects.toThrow();
+    const pending = grant.mapperOrigins("m1", path, "", visible, 7);
+    grant.invalidate();
+    await expect(pending).rejects.toThrow();
+    const n = input.length;
+    await expect(grant.mapperOrigins("m1", "D:/linked/Other.java", "", visible)).rejects.toThrow();
+    expect(input).toHaveLength(n);
+  });
   it("仅主根内的映射文件跟随 Java 开关，其他 XML 保留原开关行为", async () => {
     const previous = codeOptions.read().mask;
     const detach = codeOptions.attach({
