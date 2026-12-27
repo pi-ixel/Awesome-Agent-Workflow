@@ -54,6 +54,25 @@ env:
 jobs:
   # 发版 PR 只改版本号和发布说明时，代码与 main 相同，只做轻量检查；
   # 主线只复用已通过完整检查的同源码预构建，否则在合入后运行全套检查。
+  upgrade_history:
+    name: Replay saved facts across four Desktop revisions
+    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-cache-upgrade-4'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Replay only synthetic files with locked Cargo sources
+        shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_INCREMENTAL: 0
+        run: ./desktop/java-navigation-g1/replay/replay.ps1
+
   release_bump:
     name: Check release bump
     runs-on: ubuntu-latest
