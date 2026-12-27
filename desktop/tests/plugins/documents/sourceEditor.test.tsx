@@ -189,8 +189,8 @@ it.each(["file", "files", "directory"])("%s 跨标签和保存回执保留撤销
     editor.dispose();
   }
 });
-function treePreview(save = false) {
-  let disk = Promise.resolve("hello");
+function treePreview(save = false, initial = "hello") {
+  let disk = Promise.resolve(initial);
   const documents = createTestDocuments({
     ...documentFileHost,
     ...(save ? { saveText: vi.fn().mockResolvedValue(undefined) } : {}),
@@ -237,6 +237,37 @@ function treePreview(save = false) {
     },
   };
 }
+
+it("普通 Java 文件打开、输入和重绘无需编码整份正文", async () => {
+  const source = "// source line.\n".repeat(4096);
+  const encode = vi.spyOn(TextEncoder.prototype, "encode");
+  const allocations = (text: string) =>
+    encode.mock.results.flatMap((result, i) =>
+      result.type === "return" && encode.mock.calls[i]?.[0] === text
+        ? [result.value.byteLength]
+        : [],
+    );
+  const { ui, preview, view, documents, close } = treePreview(false, source);
+  try {
+    const editor = await view();
+    expect(editor.state.doc.toString()).toBe(source);
+    const opening = allocations(source);
+    encode.mockClear();
+    const insert = "// 中文";
+    act(() => editor.dispatch({ changes: { from: source.length, insert } }));
+    const edited = source + insert;
+    expect(documents.editor.snapshot(path)?.text).toBe(edited);
+    const input = allocations(edited);
+    encode.mockClear();
+    ui.rerender(preview(path));
+    expect(await view()).toBe(editor);
+    expect(editor.state.doc.toString()).toBe(edited);
+    const repaint = allocations(edited);
+    expect({ opening, input, repaint }).toEqual({ opening: [], input: [], repaint: [] });
+  } finally {
+    close();
+  }
+});
 
 it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不复用撤销记录", async () => {
   const { ui, preview, view, panels, tree, read, close } = treePreview();
