@@ -31,9 +31,11 @@ it("双 Shift 搜索区分空的部分页，旧查询不会覆盖新查询，Ctr
   const old = new Promise<typeof response>((r) => {
     finish = r;
   });
-  const symbols = vi.fn((q: string) =>
-    q === "old" ? old : Promise.resolve({ complete: false, items: [] }),
-  );
+  const symbols = vi.fn((q: string, progress: (page: { complete: boolean; items: never[] }) => boolean) => {
+    if (q !== "old") return Promise.resolve({ complete: false, items: [] });
+    progress({ complete: false, items: [] });
+    return old;
+  });
   const page = vi.fn(() =>
     Promise.resolve({
       entries: [],
@@ -67,6 +69,8 @@ it("双 Shift 搜索区分空的部分页，旧查询不会覆盖新查询，Ctr
   await waitFor(() =>
     expect(symbols).toHaveBeenCalledWith("old", expect.any(Function)),
   );
+  expect(screen.queryByText(/符号覆盖不完整/)).toBeNull();
+  expect(screen.getByText("搜索中…")).toBeTruthy();
   fireEvent.change(input, { target: { value: "NEW" } });
   await screen.findByText(/符号覆盖不完整/);
   await act(async () => {
