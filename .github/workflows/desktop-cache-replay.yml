@@ -1,29 +1,273 @@
-name: Desktop cache upgrade
-
+name: RuoYi Web definitions 47a3f98e and 56805c62
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
+      release_cache:
+        type: choice
+        options: [cold]
+        default: cold
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-ruoyi-web70-pair' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 125
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native]
+        case: [previous-then-updated]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: feb49a7a4bdaeab251a74010182df50e307b9b99
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up Rust stable
+        if: matrix.suite != 'ops'
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Cache Rust dependencies and build output
+        if: matrix.suite == 'native'
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: 'false'
+
+      - name: Set up Node for the native workbench
+        if: matrix.suite == 'native'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Stage only the shared observation scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: .probe
+          sparse-checkout: isolated/windows/vue-http
+          persist-credentials: false
+      - name: Check that the two subjects differ only in six Web revision lines
+        shell: python
+        run: |
+          import subprocess,os
+          def git(*args):return subprocess.check_output(['git',*args]).decode('utf-8').strip()
+          old='ff40e360e9661b79526d3c913465833a8031da4b'
+          new='feb49a7a4bdaeab251a74010182df50e307b9b99'
+          assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted' and git('rev-parse','HEAD')==new and git('rev-parse','HEAD^')==old
+          assert git('-C','../.probe','rev-parse','HEAD')==os.environ['GITHUB_SHA']
+          assert not git('diff','--name-only','HEAD')
+          paths=["desktop/java-navigation-g1/Cargo.lock","desktop/java-navigation-g1/Cargo.toml","desktop/src-tauri/Cargo.lock","desktop/src-tauri/Cargo.toml","desktop/src/plugins/workbench/ui/CodeIntelligenceSettings.tsx","desktop/tests/plugins/documents/codeNavigation/codeSettings.test.tsx"]
+          assert sorted(git('diff','--name-only',old,new).splitlines())==sorted(paths)
+          for path in paths:
+              a=git('show',old+':'+path)
+              b=git('show',new+':'+path)
+              assert a!=b and a.replace('47a3f98e0d247928e50ba8971375db585dafc778','56805c62204995610b7efd6a88bd7b6fe34e0719').replace('47a3f98e','56805c62')==b
+              if 'Cargo' in path:
+                  assert '6b9d646ab812585ccf73ab273484b62bfbf13b39' in b and '56805c62204995610b7efd6a88bd7b6fe34e0719' in b
+              print('Verified pin only:',path)
+      - name: Install candidate Desktop dependencies once and check isolated script syntax
+        run: |
+          npm ci --prefer-offline --no-fund
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          $probe = "../.probe/isolated/windows/vue-http"
+          if ((Test-Path 'scripts/public-data-check') -or (Test-Path 'scripts/verify-public-native.mjs')) { throw 'script collision' }
+          Copy-Item -LiteralPath "$probe/public-data-check" -Destination 'scripts/public-data-check' -Recurse
+          Copy-Item -LiteralPath "$probe/verify-public-native.mjs" -Destination 'scripts/verify-public-native.mjs'
+          foreach ($file in @('scripts/public-data-check/app.js','scripts/verify-public-native.mjs')) {
+            node --check $file
+            if ($LASTEXITCODE) { throw 'invalid harness' }
+          }
+          Get-FileHash -LiteralPath scripts/public-data-check/app.js,scripts/verify-public-native.mjs -Algorithm SHA256 | Format-List
+      - name: Stage public source data only
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-ruoyi-web70-pair' && !inputs.release_head && !inputs.verify_prepared
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          for project,commit,expected in [
+            ('RuoYi-Vue','e7e155063cfd8d6993625835b5bd3910260cc981',{'.java':266,'.xml':29}),
+            ('RuoYi-Vue3','2bdbc4b845194759001237fe0a0472509a057e52',{'.vue':96,'.js':69})]:
+              assert not (root/project).exists() and not (root/(project+'.json')).exists()
+              manifest={}
+              counts=collections.Counter()
+              sizes=collections.Counter()
+              with urllib.request.urlopen('https://codeload.github.com/yangzongzhuan/'+project+'/zip/'+commit,timeout=90) as response:
+                  z=zipfile.ZipFile(io.BytesIO(response.read()))
+              for f in z.infolist():
+                  path=pathlib.PurePosixPath(f.filename)
+                  assert path.parts[0]==project+'-'+commit and '..' not in path.parts and ':' not in f.filename and chr(92) not in f.filename
+                  if f.is_dir(): continue
+                  assert not stat.S_ISLNK(f.external_attr>>16)
+                  dest=root.joinpath(project,*path.parts[1:])
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  data=z.read(f)
+                  with dest.open('xb') as out: out.write(data)
+                  manifest[pathlib.PurePosixPath(*path.parts[1:]).as_posix()]=hashlib.sha256(data).hexdigest()
+                  if path.suffix not in expected: continue
+                  counts[path.suffix]+=1
+                  sizes[path.suffix]+=f.file_size
+              receipt=json.dumps(manifest,sort_keys=True).encode()
+              (root/(project+".json")).write_bytes(receipt)
+              print(project,commit,counts,sizes,"all files",len(manifest),"manifest",hashlib.sha256(receipt).hexdigest())
+              assert len(manifest)==len([f for f in z.infolist() if not f.is_dir()])
+              assert counts==expected
+              assert hashlib.sha256(receipt).hexdigest()=={'RuoYi-Vue':'3b78f7d8296caedf0cd72ec5c0b99726a9951d806fbea45fcb213e600ddd2840','RuoYi-Vue3':'e05a5b427cf61625309a382ce3f9abba0a311ea744e0eceab8b81d0a603fae56'}[project]
+              if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
+
+      - name: previous original native tests and version assertion
+        timeout-minutes: 32
         env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          AAW_NATIVE_TEST_CACHE_HIT: 'false'
+          CANDIDATE: ff40e360e9661b79526d3c913465833a8031da4b
+        run: |
+          $ErrorActionPreference='Stop'
+          git diff --quiet HEAD
+          if ($LASTEXITCODE) {throw "uncommitted changes"}
+          git switch --detach $env:CANDIDATE
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -cne $env:CANDIDATE) {throw 'wrong subject'}
+          npm test -- --no-cache --maxWorkers=1 tests/plugins/documents/codeNavigation/codeSettings.test.tsx
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          node scripts/test-native-ci.mjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: previous original native workbench and independent receipt
+        timeout-minutes: 12
+        env:
+          CANDIDATE: ff40e360e9661b79526d3c913465833a8031da4b
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:RUNNER_TEMP=(New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/p" -ErrorAction Stop).FullName
+          $head=git rev-parse HEAD
+          if ($LASTEXITCODE -or $head -cne $env:CANDIDATE) {throw "wrong commit"}
+          $exe = 'src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          $env:WORKBENCH_EXE_SHA = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:GITHUB_SHA = $head
+          node scripts/verify-workbench-native.mjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          node scripts/check-workbench-receipt.mjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: previous RuoYi 3 fresh WebView2 processes plus repeat definitions and partial-reference controls
+        timeout-minutes: 15
+        env:
+          CANDIDATE: ff40e360e9661b79526d3c913465833a8031da4b
+          VARIANT: previous
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:PUBLIC_ROOT=$env:RUNNER_TEMP
+          $env:RUNNER_TEMP=(Resolve-Path "$env:RUNNER_TEMP/p").Path
+          git diff --quiet HEAD
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -cne $env:CANDIDATE) {throw 'unexpected checkout changes'}
+          node scripts/verify-public-native.mjs
+          if ($LASTEXITCODE -and !(Test-Path "$env:RUNNER_TEMP/public-workbench/comparison.json")) {throw 'incomplete isolation checks'}
+          if ($LASTEXITCODE) {
+            Write-Host 'Retain contained assertion failure for the combined check'
+            exit 0
+          }
+      - name: updated original native tests and version assertion
+        timeout-minutes: 32
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          AAW_NATIVE_TEST_CACHE_HIT: 'false'
+          CANDIDATE: feb49a7a4bdaeab251a74010182df50e307b9b99
+        run: |
+          $ErrorActionPreference='Stop'
+          git diff --quiet HEAD
+          if ($LASTEXITCODE) {throw "uncommitted changes"}
+          git switch --detach $env:CANDIDATE
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -cne $env:CANDIDATE) {throw 'wrong subject'}
+          npm test -- --no-cache --maxWorkers=1 tests/plugins/documents/codeNavigation/codeSettings.test.tsx
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          node scripts/test-native-ci.mjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: updated original native workbench and independent receipt
+        timeout-minutes: 12
+        env:
+          CANDIDATE: feb49a7a4bdaeab251a74010182df50e307b9b99
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:RUNNER_TEMP=(New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/n" -ErrorAction Stop).FullName
+          $head=git rev-parse HEAD
+          if ($LASTEXITCODE -or $head -cne $env:CANDIDATE) {throw "wrong commit"}
+          $exe = 'src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          $env:WORKBENCH_EXE_SHA = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:GITHUB_SHA = $head
+          node scripts/verify-workbench-native.mjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          node scripts/check-workbench-receipt.mjs
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - name: updated RuoYi 3 fresh WebView2 processes plus repeat definitions and partial-reference controls
+        timeout-minutes: 15
+        env:
+          CANDIDATE: feb49a7a4bdaeab251a74010182df50e307b9b99
+          VARIANT: updated
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:PUBLIC_ROOT=$env:RUNNER_TEMP
+          $env:RUNNER_TEMP=(Resolve-Path "$env:RUNNER_TEMP/n").Path
+          git diff --quiet HEAD
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -cne $env:CANDIDATE) {throw 'unexpected checkout changes'}
+          node scripts/verify-public-native.mjs
+          if ($LASTEXITCODE -and !(Test-Path "$env:RUNNER_TEMP/public-workbench/comparison.json")) {throw 'incomplete isolation checks'}
+          if ($LASTEXITCODE) {
+            Write-Host 'Retain contained assertion failure for the combined check'
+            exit 0
+          }
+      - name: Require both original gates and all paired actions
+        if: always() && !cancelled()
+        shell: python
+        run: |
+          import json,os,pathlib,statistics
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          exes=[]
+          for name,commit in [('p','ff40e360e9661b79526d3c913465833a8031da4b'),('n','feb49a7a4bdaeab251a74010182df50e307b9b99')]:
+              p=root/name
+              original=json.loads((p/'workbench-summary.json').read_bytes())
+              probe=json.loads((p/'public-workbench'/'comparison.json').read_bytes())
+              assert commit==original['commit']==probe['commit'] and len(original['checks'])==6
+              assert original['exeSha256']==probe['exeSha256'] and len(probe['checks'])==7 and not probe['failed']
+              exes.append(original['exeSha256'])
+              rows=probe['measurements']
+              for kind in ['first','repeat']:
+                  group=[r for r in rows if r['round']==kind]
+                  assert len(group)==3 and {r['scenario'] for r in group}=={'first','second','third'}
+                  print(commit,kind,'n=3 medians ms',{k:statistics.median(r[k] for r in group) for k in ['eventToCapture','captureToSend','invoke','afterInvoke','visible','stable']})
+          assert len(set(exes))==2
+      - name: Retain only numeric and validation receipts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: ruoyi-web70-pair
+          path: |
+            ${{ runner.temp }}/p/workbench-summary.json
+            ${{ runner.temp }}/p/public-workbench/comparison.json
+            ${{ runner.temp }}/n/workbench-summary.json
+            ${{ runner.temp }}/n/public-workbench/comparison.json
+          retention-days: 5
+          if-no-files-found: error
