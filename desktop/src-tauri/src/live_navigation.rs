@@ -64,6 +64,8 @@ const STALE: &str = "会话或文件已变化";
 const MAX_BYTES: usize = 6_000_000;
 #[derive(Default)]
 struct Cache {
+    saved_rust: Option<drafts::SavedRust>,
+    overlay_version: i64,
     epoch: u64,
     _catalog: Option<Arc<Search>>,
     pending: Vec<String>,
@@ -238,8 +240,9 @@ impl Scope {
     }
     // 先使清单与在途请求失效，不能等待调用方可能仍持有的分析缓存锁。
     // 撤权时保留 domain，最后一位读取者退出后再清理其持久化授权。
-    fn fence_reads(&self) {
-        self.epoch.fetch_max(next_view(), Ordering::AcqRel);
+    fn fence_reads(&self) -> (u64, u64) {
+        let epoch = next_view();
+        let previous = self.epoch.fetch_max(epoch, Ordering::AcqRel);
         if let Ok(requests) = self.editor_requests.lock() {
             for cancel in requests.values() {
                 cancel.cancel()
@@ -247,9 +250,13 @@ impl Scope {
             self.editor_cursors.clear();
         }
         self.cancel();
+        (previous, epoch)
     }
     fn invalidate(&self) {
-        self.fence_reads();
+        self.reset_cache(|_, _, _| Cache::default());
+    }
+    fn reset_cache(&self, reset: impl FnOnce(Cache, u64, u64) -> Cache) {
+        let (previous, epoch) = self.fence_reads();
         if let Ok(mut c) = self.catalog.lock() {
             *c = std::sync::Weak::new();
         }
@@ -257,7 +264,10 @@ impl Scope {
             *t = None
         }
         if let Ok(mut cache) = self.cache.try_lock() {
-            *cache = Cache::default()
+            let old = std::mem::take(&mut *cache);
+            if previous < epoch && self.epoch.load(Ordering::Acquire) == epoch {
+                *cache = reset(old, previous, epoch);
+            }
         }
     }
     fn index(&self) -> Arc<Search> {
@@ -701,12 +711,7 @@ impl Scope {
     ) -> Result<Value> {
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
-        let probe = Instant::now();
-        let tracing = std::env::var_os("EDITOR_UI_MODE").is_some();
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
-        let acquired = probe.elapsed().as_millis();
-        let action = format!("{}-{}",input["op"],input["request"]["action"]["op"]);
-        if tracing { eprintln!("CLOCK begin {} wait={} epoch={} old={}", action, acquired,epoch,cache.epoch); }
         let editing = matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
         let read_token = if input["op"] == "editor" {
             let id = string(&input["request"], "requestId")?;
@@ -891,8 +896,13 @@ impl Scope {
         let used = cache.related.values().fold((0, 0), |(bytes, count), sub| {
             (bytes + sub.bytes, count + sub.disk.len())
         });
+        // Always enumerate and verify the current disk inputs before reattaching Core.
+        let saved = cache.saved_rust.take();
         self.load(&self.root, used, &mut cache, lane, epoch, windows, plan)?;
-        if tracing { eprintln!("CLOCK loaded {} ms={} disk={} streamed={}",action,probe.elapsed().as_millis(),cache.disk.len(),cache.inventory.is_some()); }
+        if let Some(saved) = saved {
+            self.check_lane(lane, epoch)?;
+            saved.restore(&mut cache, epoch);
+        }
         if rebuilding && (cache.partial || cache.inventory.is_some()) {
             return self.rebuild_large(&mut cache, seq, epoch);
         }
@@ -1111,7 +1121,6 @@ impl Scope {
                         definition_reason = Some("未保存覆盖尚不完整".to_owned());
                     }
                 }
-                if tracing {eprintln!("CLOCK ready {} ms={} stats={:?}",action,probe.elapsed().as_millis(),cache.domain.as_ref().map(|(d,_)|(d.parses(),d.stats().ok())));}
                 let w = &cache.workers.iter().find(|(l, _)| *l == lang).unwrap().1;
                 if rebuilding {
                     let cancel = Cancellation::default();
@@ -1168,7 +1177,6 @@ impl Scope {
                         worker.assist(&name, req, &current, &read_token, display_path)
                     }
                     .map_err(|e| format!("编辑请求未完成：{e:?}"))?;
-                    if tracing {eprintln!("CLOCK assist {} ms={} stats={:?}",action,probe.elapsed().as_millis(),cache.domain.as_ref().map(|(d,_)|(d.parses(),d.stats().ok())));}
                     self.verify()?;
                     self.check_lane(lane, epoch)?;
                     // The provider only sees successfully admitted inputs. Its coverage
@@ -1319,7 +1327,6 @@ impl Scope {
                 } else {
                     pending.resolve()
                 };
-                if tracing {eprintln!("CLOCK resolve {} ms={} stats={:?}",action,probe.elapsed().as_millis(),cache.domain.as_ref().map(|(d,_)|(d.parses(),d.stats().ok())));}
                 self.check_lane(lane, epoch)?;
                 // The legacy API still returns a single destination or null. New
                 // callers may inspect the same checked page when direct() refuses.

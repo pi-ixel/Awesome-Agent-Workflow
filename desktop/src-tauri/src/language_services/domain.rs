@@ -7,6 +7,7 @@ use hyper_web_lsp::WebAnalysis;
 
 pub struct Domain {
     rt: Runtime,
+    memory_only: bool,
     root: PathBuf,
     base: String,
     java: Option<JavaFacts>,
@@ -53,18 +54,23 @@ impl Domain {
             let _ = private_cache;
             None
         };
+        let memory_only = cached.is_none();
         let rt = match cached {
             Some(rt) => rt,
             None => Runtime::new(scope, &base, budget)?,
         };
         Ok(Self {
             rt,
+            memory_only,
             root,
             base,
             java: None,
             web: None,
             rust: None,
         })
+    }
+    pub(crate) fn memory_only(&self) -> bool {
+        self.memory_only
     }
     pub fn revoke(&self) -> Result<()> {
         self.rt.try_revoke()
