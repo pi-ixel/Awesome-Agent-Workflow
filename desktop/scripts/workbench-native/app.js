@@ -213,8 +213,27 @@ export async function run(mode, root, stage, sleep) {
       const entry = () => all('[aria-label="消息输入框"]')[0];
       const select = async (n) => {
         await click(() => lines()[n - 1], "line" + n, 32);
-        await press("Home", "Home", 36);
-        await press("End", "End", 35, 8);
+        const line = lines()[n - 1];
+        const wanted = line.textContent.trim();
+        const rect = line.getBoundingClientRect();
+        const x = rect.left + 1;
+        const y = rect.top + 5;
+        await mouse("mouseMoved", x, y);
+        await mouse("mousePressed", x, y);
+        for (let i = 1; i <= 12; i++) {
+          await input("dispatchMouseEvent", {
+            type: "mouseMoved",
+            x: x + ((rect.width - 3) * i) / 12,
+            y: y + ((rect.height - 10) * i) / 12,
+            button: "left",
+            buttons: 1,
+          });
+        }
+        await mouse("mouseReleased", rect.right - 2, rect.bottom - 5);
+        await wait(
+          () => document.getSelection()?.toString().trim() === wanted,
+          "complete wrapped selection",
+        );
         await wait(() => btn("移除本次编辑器引用"), "context");
       };
       const send = async (msg, reply) => {
