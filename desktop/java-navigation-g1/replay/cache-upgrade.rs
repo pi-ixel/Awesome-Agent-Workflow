@@ -9,7 +9,7 @@ fn main() {
     let cache = args.next().unwrap();
     let budget = Arc::new(Budget::new(100_000_000));
     let first = match args.next().unwrap().to_str().unwrap() {
-        "7-10-9" | "9-15-11" => [1, 1, 1],
+        "7-10-9" | "9-15-11" | "11-33-23" => [1, 1, 1],
         "9-20-13" | "9-24-16" => [0, 1, 1],
         _ => panic!("unrecognized provider matrix"),
     };

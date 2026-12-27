@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+    name: Replay saved facts across five Desktop revisions
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -27,3 +27,28 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_INCREMENTAL: 0
         run: ./desktop/java-navigation-g1/replay/replay.ps1
+      - name: Check both resolved dependency graphs and G1 contracts
+        shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_INCREMENTAL: 0
+        run: |
+          $expected=@{
+            'hyper-lsp-core'='a61d84632ced86834c0f39c17099e01280fedb0c'
+            'hyper-java-lsp'='eb569483c8c9e6ee3e3615a0d1ae7557e9ee4e6a'
+            'hyper-web-lsp'='8567dcc6589d2eecacb81d83144a48e5a8c38311'
+            'hyper-rust-lsp'='ba74737e606495778d9d7a235e5e6689b2df6d65'
+          }
+          foreach ($manifest in 'desktop/java-navigation-g1/Cargo.toml','desktop/src-tauri/Cargo.toml'){
+            $m=cargo metadata --format-version 1 --locked --manifest-path $manifest --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -AsHashtable
+            if ($LASTEXITCODE) {throw "metadata failed for $manifest"}
+            foreach ($name in $expected.Keys){
+              $packages=@($m.packages|Where-Object name -eq $name)
+              $rev=$expected[$name]
+              $source="git+https://github.com/Hok1/${name}?rev=$rev#$rev"
+              if ($packages.Count -ne 1 -or $packages[0].source -cne $source) {throw "Invalid $manifest $name"}
+              Write-Host "$manifest $source"
+            }
+          }
+          cargo test --manifest-path desktop/java-navigation-g1/Cargo.toml --locked -j1 --test navigation --test symbols --test shared_runtime --test hosted_desktop -- --test-threads=1
+          if ($LASTEXITCODE) {throw 'G1 regression'}

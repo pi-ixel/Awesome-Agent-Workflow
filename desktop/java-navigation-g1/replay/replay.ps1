@@ -9,6 +9,7 @@ $versions = [ordered]@{
     'c8331eafd054a0fff565670def526a88e27811c6' = '9-15-11'
     'f4fde1edea78bf6dcfc4110a56f1f3f26bfdd290' = '9-20-13'
     '492bc7628998db6fd0c03687c94a137d49043cf0' = '9-24-16'
+    '451c38db13551c76404757512968ffcc3713ab79' = '11-33-23'
 }
 if ($env:OS -ne 'Windows_NT') { throw 'Windows SQLite replay only' }
 $base = Join-Path ([IO.Path]::GetTempPath()) ("aaw-cache-replay-" + [guid]::NewGuid().ToString('N'))
