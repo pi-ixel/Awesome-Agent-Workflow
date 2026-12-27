@@ -1,29 +1,140 @@
-name: Desktop cache upgrade
-
+name: Slides checkpoint phase observation ff40e360
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/inspect-checkpoint-ff40e360' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [presentation]
+        case: [checkpoint]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ff40e360e9661b79526d3c913465833a8031da4b
+          persist-credentials: false
+
+      - name: Check exact native build inputs
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne 'ff40e360e9661b79526d3c913465833a8031da4b' -or (git rev-parse 'HEAD^{tree}') -cne '02f34fce69aed93dc337fde92acc7b977a57693d') { throw 'wrong candidate' }
+      - name: Set up Rust stable
+        if: matrix.suite != 'ops'
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Instrument checkpoint timing on the disposable runner only
+        shell: python
+        run: |
+          from pathlib import Path
+          import hashlib
+          file=Path('prototypes/presentation/src/draft.rs')
+          s=file.read_text(encoding='utf-8')
+          def replace(old,new):
+              global s
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          replace('        let prepare = elapsed();',r'''
+                  fn thread_sample() -> (u64, u64) {
+                      #[link(name="kernel32")]
+                      unsafe extern "system" {
+                          fn GetCurrentThread() -> *mut std::ffi::c_void;
+                          fn GetThreadTimes(t:*mut std::ffi::c_void, created:*mut u64, exited:*mut u64, kernel:*mut u64, user:*mut u64) -> i32;
+                          fn QueryThreadCycleTime(t:*mut std::ffi::c_void, value:*mut u64) -> i32;
+                      }
+                      let (mut creation,mut end,mut kernel,mut user,mut cycles)=(0,0,0,0,0);
+                      // FILETIME is two consecutive 32-bit words; the 64-bit output storage is aligned.
+                      unsafe {
+                          let t=GetCurrentThread();
+                          assert_ne!(GetThreadTimes(t,&mut creation,&mut end,&mut kernel,&mut user),0);
+                          assert_ne!(QueryThreadCycleTime(t,&mut cycles),0);
+                      }
+                      ((kernel+user)/10,cycles)
+                  }
+                  let stamp=|| {
+                      let (cpu,cycles)=if timing.is_some(){thread_sample()}else{(0,0)};
+                      (elapsed(),cpu,cycles)
+                  };
+                  let p0=stamp();
+                  let prepare=p0.0;''')
+          replace('''        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("草稿目录不存在")?)?;
+                  let snapshot = elapsed();''','''        let p1=stamp();
+                  let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("草稿目录不存在")?)?;
+                  let p2=stamp();
+                  let snapshot=p2.0;
+                  let (p3,p4,p5);''')
+          replace('''            serde_json::to_writer(&mut writer, &data)?;
+                      writer.flush()?;
+                  }
+                  let written = elapsed();
+                  tmp.as_file().sync_all()?;
+                  tmp.persist(path)?;
+                  if timing.is_some() {''','''            p3=stamp();
+                      serde_json::to_writer(&mut writer, &data)?;
+                      p4=stamp();
+                      writer.flush()?;
+                      p5=stamp();
+                  }
+                  let written=elapsed();
+                  tmp.as_file().sync_all()?;
+                  let p6=stamp();
+                  tmp.persist(path)?;
+                  let p7=stamp();
+                  if timing.is_some() {''')
+          replace('''                self.rev, prepare, snapshot - prepare, written - snapshot, elapsed() - written
+                      );''','''                self.rev, prepare, snapshot - prepare, written - snapshot, p7.0 - written
+                      );
+                      let points=[p0,p1,p2,p3,p4,p5,p6,p7];
+                      let deltas:Vec<_>=points.windows(2).map(|x|(x[1].0-x[0].0,x[1].1.saturating_sub(x[0].1),x[1].2.saturating_sub(x[0].2))).collect();
+                      eprintln!("slides-probe rev={} bytes={:?} wall_us_cpu_us_cycles(snapshot,temp,alloc,encode_write,flush,sync,persist_drop)={:?}",self.rev,std::fs::metadata(path).ok().map(|m|m.len()),deltas);''')
+          file.write_bytes(s.encode('utf-8'))
+      - name: Cache presentation editor test dependencies
+        if: matrix.suite == 'presentation'
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: desktop-presentation-dev
+          workspaces: desktop/prototypes/presentation -> target
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Install presentation test dependencies
+        if: matrix.suite == 'presentation'
+        uses: ./desktop/scripts/ci-node
+
+      - name: Presentation editor tests
+        if: matrix.suite == 'presentation'
         env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+          RUST_MIN_STACK: '16777216'
+          AAW_SLIDES_TEST_CACHE_HIT: "false"
+        run: |
+          node scripts/test-slides-ci.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "AAW_SLIDES_CI_BIN=true" >> $env:GITHUB_ENV
+
+      - name: Check presentation recovery and color latency
+        if: matrix.suite == 'presentation'
+        timeout-minutes: 8
+        run: npm run test:presentation-perf
+
