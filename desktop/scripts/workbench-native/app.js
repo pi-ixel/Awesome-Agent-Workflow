@@ -337,7 +337,7 @@ export async function run(mode, root, stage, sleep) {
     await button("关闭设置");
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
-    if (on) await checkArrowCenter({ all, btn, click, file, input, shot, sleep, stage, wait });
+    if (on) await checkArrowCenter({ button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
     await file("SysUserMapper.java");
     await wait(() => lines().length > 12, "editor");
     await sleep(600);
