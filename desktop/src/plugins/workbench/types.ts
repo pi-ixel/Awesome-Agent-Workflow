@@ -85,7 +85,11 @@ export interface WorkbenchWindowChrome extends ReadonlySnapshot<boolean> {
 export interface NavigationCheck {
   pending(): boolean;
   confirm(): Promise<boolean>;
-  guard(action: () => void, project?: string): boolean;
+  guard(
+    action: () => void,
+    project?: string,
+    closing?: { project: string; tabs: readonly PanelTab[]; remaining: readonly PanelTab[] },
+  ): boolean;
 }
 
 export interface WorkbenchNavigationGuard extends NavigationCheck {

@@ -432,17 +432,25 @@ export function createMarkdownEditor(
     );
   }
 
+  function affected(project?: string, paths?: readonly string[]) {
+    const dirty = unsaved(project);
+    if (!paths) return dirty;
+    const keys = new Set(paths.map((path) => pathKey(path)));
+    return dirty.filter((doc) => keys.has(pathKey(doc.path)));
+  }
+
   let decision:
-    { project?: string; resolve(allowed: boolean): void } | undefined;
-  function confirm(project?: string): Promise<boolean> {
+    { project?: string; paths?: readonly string[]; resolve(allowed: boolean): void } | undefined;
+  function confirm(project?: string, paths?: readonly string[]): Promise<boolean> {
     if (disposed) return Promise.resolve(false);
-    if (!unsaved(project).length) return Promise.resolve(true);
+    if (!affected(project, paths).length) return Promise.resolve(true);
     if (decision) return Promise.resolve(false);
     return new Promise((resolve) => {
-      decision = { project, resolve };
+      decision = { project, paths, resolve };
       store.setState({
         confirmation: true,
         confirmationProject: project,
+        confirmationPaths: paths,
         promptError: null,
       });
     });
@@ -452,7 +460,7 @@ export function createMarkdownEditor(
     const pending = decision;
     if (!pending) return;
     if (choice !== "cancel") {
-      for (const doc of unsaved(pending.project)) {
+      for (const doc of affected(pending.project, pending.paths)) {
         const key = pathKey(doc.path);
         const inFlight = saves.get(key);
         if (inFlight) await inFlight;
@@ -470,22 +478,23 @@ export function createMarkdownEditor(
         }
       }
       if (decision !== pending) return;
-      if (choice === "save" && unsaved(pending.project).length) return;
+      if (choice === "save" && affected(pending.project, pending.paths).length) return;
     }
     decision = undefined;
     store.setState({
       confirmation: false,
       confirmationProject: undefined,
+      confirmationPaths: undefined,
       promptError: null,
     });
     pending.resolve(choice !== "cancel");
   }
 
-  function guard(action: () => void, project?: string): boolean {
+  function guard(action: () => void, project?: string, paths?: readonly string[]): boolean {
     if (disposed) return false;
-    if (!unsaved(project).length) return true;
+    if (!affected(project, paths).length) return true;
     if (!decision)
-      void confirm(project).then((allowed) => {
+      void confirm(project, paths).then((allowed) => {
         if (allowed && !disposed) action();
       });
     return false;
