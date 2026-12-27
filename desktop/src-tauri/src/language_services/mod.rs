@@ -707,6 +707,7 @@ fn legacy_definition_does_not_turn_stale_or_cancelled_pages_into_no_match() {
     domain.save(Language::Java, &files).unwrap();
     let mut workspace = domain.bind(Language::Java, "editor", session, None).unwrap();
     let point = position(source, source.find("run").unwrap()).unwrap();
+    let revision = workspace.handle.revision();
     let pending = workspace.begin("Caller.java", point, source).unwrap();
     pending.cancellation().cancel();
     let cancelled = pending.resolve();
@@ -742,4 +743,25 @@ fn legacy_definition_does_not_turn_stale_or_cancelled_pages_into_no_match() {
             }
         }
     }
+
+    // No source edits or session reset: a fresh request must still reach the
+    // exact target after the provider reported stale or failed.
+    let pending = workspace.begin("Caller.java", point, source).unwrap();
+    let (page, previous, next) = pending.resolve_page(0).unwrap();
+    assert!(previous.is_none() && next.is_none());
+    assert!(page.allows_direct());
+    let (items, complete) = workspace.candidates(page).unwrap();
+    assert!(complete);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].0, "Api.java");
+
+    let fresh = workspace
+        .begin("Caller.java", point, source)
+        .unwrap()
+        .resolve();
+    assert_eq!(fresh.request.revision, revision);
+    let dest = workspace.commit(fresh).unwrap().unwrap();
+    assert_eq!(dest.path, items[0].0);
+    assert_eq!(dest.range, items[0].1.range);
+    assert_eq!(dest.text.as_ref(), "interface Api { void run(Long id); }");
 }

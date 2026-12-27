@@ -313,6 +313,17 @@ fn editor_v1_uses_the_h1_session_for_call_info_and_diagnostics() {
 #[test]
 #[cfg(windows)]
 fn all_three_provider_caches_reopen_and_refresh_independently() {
+    verify_cache_reopens(false);
+}
+
+#[test]
+#[cfg(windows)]
+fn nonresident_manifest_reuses_all_three_analysis_caches() {
+    verify_cache_reopens(true);
+}
+
+#[cfg(windows)]
+fn verify_cache_reopens(nonresident: bool) {
     let root = tempfile::tempdir().unwrap();
     let private = tempfile::tempdir().unwrap();
     let budget = Arc::new(Budget::new(100_000_000));
@@ -365,10 +376,22 @@ fn all_three_provider_caches_reopen_and_refresh_independently() {
             if lang == Language::Rust {
                 files.insert("Cargo.toml".into(), CARGO.into());
             }
-            domain.save(lang, &files).unwrap();
-            let workspace = domain
-                .bind(lang, SESSION, session.clone(), Some(CARGO))
-                .unwrap();
+            let workspace = if nonresident {
+                // Do not populate resident slots. Every read must use the authorized manifest.
+                let sources = files
+                    .into_iter()
+                    .map(|(path, text)| (uri(lang, &domain.root, &path).unwrap(), text))
+                    .collect();
+                let manifest = Arc::new(page_reads::tests::Sources::new(sources));
+                domain
+                    .bind_snapshot(lang, SESSION, session.clone(), Some(CARGO), Some(manifest))
+                    .unwrap()
+            } else {
+                domain.save(lang, &files).unwrap();
+                domain
+                    .bind(lang, SESSION, session.clone(), Some(CARGO))
+                    .unwrap()
+            };
             let outline = workspace
                 .outline(path, text, None, &|| 1, &Cancellation::default())
                 .unwrap()
