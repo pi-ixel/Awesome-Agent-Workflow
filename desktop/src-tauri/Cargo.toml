@@ -22,10 +22,10 @@ tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 toml = { version = "0.9", optional = true }
-hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "a61d84632ced86834c0f39c17099e01280fedb0c", default-features = false, features = ["sqlite"], optional = true }
-hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "eb569483c8c9e6ee3e3615a0d1ae7557e9ee4e6a", default-features = false, features = ["persistent"], optional = true }
-hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "8567dcc6589d2eecacb81d83144a48e5a8c38311", default-features = false, optional = true }
-hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "ba74737e606495778d9d7a235e5e6689b2df6d65", default-features = false, features = ["sqlite"], optional = true }
+hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "3876c56f11deab65f8e7d95dd2940c8040a31fe2", default-features = false, features = ["sqlite"], optional = true }
+hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "f497e3754a81cad9bb76ee6643b794ebdf6d13a0", default-features = false, features = ["persistent"], optional = true }
+hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "a25b080f455e61821d0ed9a8810a65df7cf770d5", default-features = false, optional = true }
+hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "5ea198db80eb25df0485cef59a330bc63dff43a7", default-features = false, features = ["sqlite"], optional = true }
 url = { version = "2", optional = true }
 tauri = { version = "2.13.0", features = ["protocol-asset", "tray-icon", "unstable"] }
 tauri-plugin-opener = "2"
