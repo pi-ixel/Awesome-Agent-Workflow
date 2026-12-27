@@ -10,7 +10,12 @@ import {
   useEditorPreferences,
   useWorkbenchShortcuts,
   type WorkbenchService,
+  type Shortcuts,
 } from "../../workbench/service.ts";
+
+export function problemSourceKey(shortcuts: Shortcuts | undefined, event: KeyboardEvent) {
+  return matchesShortcut(shortcuts, "problems.source", event);
+}
 
 export function enableDocumentControls(
   workbench: WorkbenchService,
