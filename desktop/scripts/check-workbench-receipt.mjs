@@ -1,4 +1,5 @@
-import { validateEditorRun } from "./editor-acceptance.mjs";
+import { execFileSync } from "node:child_process";
+import { validateEditorRun, digest, traceNames } from "./editor-acceptance.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -65,12 +66,25 @@ if (mode === "true") {
   assert.ok((await lstat(input)).isFile(), "missing complete editor acceptance");
   const raw = await readFile(input);
   const evidence = JSON.parse(raw);
+  // Freeze the project manifest, expected targets and sample plan in the
+  // candidate tree. A producer may not supply or rewrite its own answer key.
+  const object = CANDIDATE + ":desktop/scripts/editor-acceptance-plan.json";
+  const size = Number(execFileSync("git", ["cat-file", "-s", object]));
+  assert.ok(Number.isSafeInteger(size) && size > 0);
+  const plan = execFileSync("git", ["cat-file", "blob", object], { maxBuffer: size });
+  const traces = {};
+  for (const name of traceNames) {
+    const file = join(gate, "editor-" + name + ".json");
+    assert.ok((await lstat(file)).isFile(), "missing " + name + " trace");
+    traces[name] = await readFile(file);
+  }
   const identity = {
+    planSha256: digest(plan),
     commit: CANDIDATE, exeSha256, bundleSha256,
     run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
   };
-  const summary = validateEditorRun(evidence, identity);
-  editor = { summary, sha256: createHash("sha256").update(raw).digest("hex") };
+  const summary = validateEditorRun(evidence, identity, plan, traces);
+  editor = { ...identity, summary, traces: evidence.traces, sha256: digest(raw) };
 }
 
 // Only upload derived statistics and hashes.
