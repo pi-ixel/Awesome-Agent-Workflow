@@ -60,43 +60,75 @@ impl Scope {
         let root = self.root.as_path();
         let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
         dirty.retain(|name, _| mapper_path(name) && cache.deferred_mappers.contains(name));
-        let mut files = Inventory::capture(
-            root,
-            &cache.deferred_mappers,
-            input_language,
-            self.epoch.clone(),
-            epoch,
-            self.reads.clone(),
-            || self.check_lane(lane, epoch).is_ok(),
-        )
-        .map_err(query_error)?;
+        let files = Arc::new(
+            Inventory::capture(
+                root,
+                &cache.deferred_mappers,
+                input_language,
+                self.epoch.clone(),
+                epoch,
+                self.reads.clone(),
+                || self.check_lane(lane, epoch).is_ok(),
+            )
+            .map_err(query_error)?,
+        );
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
-        let mut incomplete = false;
         let mut accepted = Vec::new();
-        for name in cache.deferred_mappers.iter().cloned() {
-            self.check_lane(lane, epoch)?;
-            let result = self.recognize(
-                &files, &name, dirty.get(&name), budget, lane, epoch,
-            );
-            self.check_lane(lane, epoch)?;
-            let recognized = match result {
-                Ok(value) => value,
-                Err(hyper_lsp_core::Error::Invalid | hyper_lsp_core::Error::BudgetExceeded) => {
-                    incomplete = true;
-                    false
+        let mut retry = Vec::new();
+        let mut incomplete = false;
+        {
+            // Use one transient H1 manifest. DocumentSymbol reads only the
+            // requested document. Never publish an unclassified XML to Java.
+            let id = format!("mapper-{}", uuid::Uuid::new_v4());
+            let mut domain = Domain::open(root, &id, budget.clone(), None).map_err(query_error)?;
+            let session = domain.session(&self.key).map_err(query_error)?;
+            domain.edit_mappers(&self.key, &dirty).map_err(query_error)?;
+            let probe = domain.bind_snapshot(
+                Language::Java, &self.key, session, None, Some(files.clone()),
+            ).map_err(query_error)?;
+            let cancel = self.reads.current_token().map_err(query_error)?;
+            for name in &cache.deferred_mappers {
+                self.check_lane(lane, epoch)?;
+                let result = (|| {
+                    use hyper_lsp_core::Error;
+                    // Source reads can hold the Vec and the Arc simultaneously.
+                    let bytes = files.source_bytes(Language::Java, name)?;
+                    let _lease = budget.reserve(bytes.checked_mul(2).ok_or(Error::BudgetExceeded)?)?;
+                    let mut recognized = false;
+                    let mut empty = true;
+                    let complete = probe.visit_mapper_symbols(name, None, &cancel, |item| {
+                        empty = false;
+                        recognized |= item.detail.as_deref().is_some_and(|s| !s.trim().is_empty());
+                    })?;
+                    if empty && !complete {
+                        return Err(Error::Invalid);
+                    }
+                    Ok(recognized)
+                })();
+                self.check_lane(lane, epoch)?;
+                match result {
+                    Ok(true) => accepted.push(name.clone()),
+                    Ok(false) => {}
+                    Err(hyper_lsp_core::Error::Invalid) => incomplete = true,
+                    Err(hyper_lsp_core::Error::BudgetExceeded) => retry.push(name.clone()),
+                    Err(error) => return Err(query_error(error)),
                 }
-                Err(error) => return Err(query_error(error)),
-            };
-            if !recognized {
-                files.exclude(Language::Java, &name).map_err(query_error)?;
-                dirty.remove(&name);
-            } else {
-                accepted.push(name);
+            }
+        }
+        let mut files = Arc::try_unwrap(files).map_err(|_| STALE)?;
+        let keep: std::collections::BTreeSet<_> = accepted.iter().collect();
+        for name in &cache.deferred_mappers {
+            if !keep.contains(name) {
+                files.exclude(Language::Java, name).map_err(query_error)?;
+                dirty.remove(name);
             }
         }
         self.verify()?;
         self.check_lane(lane, epoch)?;
         if !accepted.is_empty() {
+            if let Some(existing) = &cache.mapper_sources {
+                files.include_verified(existing).map_err(query_error)?;
+            }
             if let Some((domain, _)) = &cache.domain {
                 domain.edit_mappers(&self.key, &dirty).map_err(query_error)?;
             }
@@ -111,59 +143,9 @@ impl Scope {
                 cache.pending.extend(accepted);
             }
         }
-        cache.mapper_incomplete = incomplete;
-        cache.deferred_mappers.clear();
+        cache.mapper_incomplete |= incomplete;
+        cache.deferred_mappers = retry;
         Ok(())
-    }
-
-    fn recognize(
-        &self,
-        files: &Inventory,
-        name: &str,
-        draft: Option<&Arc<str>>,
-        budget: &Budget,
-        lane: QueryLane<'_>,
-        epoch: u64,
-    ) -> hyper_lsp_core::Result<bool> {
-        use hyper_lsp_core::{Error, Status};
-        // read_source builds a Vec before handing the bytes to Arc<str>.
-        // Account for both allocations before admitting an untrusted resource.
-        let bytes = files.source_bytes(Language::Java, name)?;
-        let _lease = budget.reserve(bytes.checked_mul(2).ok_or(Error::BudgetExceeded)?)?;
-        let disk = files.read_source(Language::Java, name)?;
-        let text = draft.unwrap_or(&disk);
-        let mut probe = Workspace::attach(
-            &self.root,
-            &self.key,
-            Files::from([(name.to_owned(), text.clone())]),
-            budget,
-        )?;
-        let pending = probe.navigate(
-            name,
-            Position { line: 0, character: 0 },
-            text,
-            Operation::DocumentSymbol,
-        )?;
-        if matches!(lane, QueryLane::Navigation(_)) {
-            *self.token.lock().map_err(|_| Error::Stale)? = Some(pending.cancellation());
-        }
-        self.check_lane(lane, epoch).map_err(|_| Error::Cancelled)?;
-        let answer = pending.resolve();
-        // Multiple XML declarations can be Partial. They are evidence of an
-        // input only, never proof of a unique destination.
-        match answer.status() {
-            Status::Ok | Status::Partial => {}
-            Status::BudgetExceeded => return Err(Error::BudgetExceeded),
-            Status::Cancelled => return Err(Error::Cancelled),
-            _ => return Err(Error::Stale),
-        }
-        let (symbols, complete) = probe.candidates(answer)?;
-        if symbols.is_empty() && !complete {
-            return Err(Error::Invalid);
-        }
-        Ok(symbols.iter().any(|(_, item)| {
-            item.detail.as_deref().is_some_and(|owner| !owner.trim().is_empty())
-        }))
     }
 }
 
@@ -189,7 +171,7 @@ pub(super) fn origins(
     let is_xml = mapper_path(name);
     let kind = if is_xml { "statement" } else { "method" };
     let mut candidates = Vec::new();
-    let mut complete = !cache.mapper_incomplete && !cache.partial;
+    let mut complete = !cache.mapper_incomplete && cache.deferred_mappers.is_empty() && !cache.partial;
     if let Some(resources) = &cache.mapper_sources {
         complete &= worker.visit_mapper_symbols(
             name, Some(string(input, "source")?), cancel, |item| {

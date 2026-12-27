@@ -35,6 +35,7 @@ impl Workspace {
             limit: Some(200),
             cursor: None,
         };
+        drop(snapshot);
         let mut complete = true;
         let mut checkpoint = None;
         let mut step = 0usize;

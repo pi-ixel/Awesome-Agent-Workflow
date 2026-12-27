@@ -63,6 +63,10 @@ impl ReadControl {
         }
     }
 
+    pub(crate) fn current_token(&self) -> Result<Cancellation> {
+        self.current.lock().map_err(|_| Error::Stale)?
+            .as_ref().map(|(_, token)| token.clone()).ok_or(Error::Stale)
+    }
     fn check(&self) -> Result<()> {
         let active = self.current.lock().map_err(|_| Error::Stale)?;
         let (_, token) = active.as_ref().ok_or(Error::Stale)?;
@@ -73,6 +77,7 @@ impl ReadControl {
     }
 }
 
+#[derive(Clone)]
 struct Entry {
     name: Box<str>,
     language: Language,
@@ -269,6 +274,21 @@ impl Inventory {
         self.entries
             .remove(&uri(language, &self.root, name)?)
             .ok_or(Error::Stale)?;
+        Ok(())
+    }
+
+    pub(crate) fn include_verified(&mut self, prior: &Self) -> Result<()> {
+        if self.root != prior.root || !Arc::ptr_eq(&self.epoch, &prior.epoch)
+            || !self.valid() || !prior.valid()
+        {
+            return Err(Error::Stale);
+        }
+        self.reads.check()?;
+        for (key, entry) in &prior.entries {
+            if self.entries.insert(key.clone(), entry.clone()).is_some() {
+                return Err(Error::Invalid);
+            }
+        }
         Ok(())
     }
 

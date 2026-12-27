@@ -1178,7 +1178,7 @@ impl Scope {
             for lang in requested {
                 self.check_lane(lane, epoch)?;
                 if op == Operation::Definition {
-                    if lang == Language::Java && cache.mapper_incomplete {
+                    if lang == Language::Java && (cache.mapper_incomplete || !cache.deferred_mappers.is_empty()) {
                         if !list_definitions {
                             return Err("Mapper 符号查询不完整".into());
                         }

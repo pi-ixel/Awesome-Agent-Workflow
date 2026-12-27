@@ -217,7 +217,17 @@ fn java_mapper_host_contract() {
         fs::write(dir.join("Data.xml"), [0xff, 0xfe, 0x00]).unwrap();
         fs::write(dir.join("Large.xml"), format!("<other>{}</other>", " ".repeat(3_400_000))).unwrap();
     }
-    if streamed {
+    let big_java = "ruoyi-system/src/main/java/example/Probe.java";
+    let big_xml = "ruoyi-system/src/main/resources/mapper/Additional.xml";
+    if mode == "large" {
+        fs::create_dir_all(root.join(big_java).parent().unwrap()).unwrap();
+        fs::write(root.join(big_java), "package example; public interface Probe { int singleQuery(); }").unwrap();
+        let content = format!(
+            "<mapper namespace=\"example.Probe\">\n<select id=\"singleQuery\">SELECT 1</select>\n<!--{}-->\n</mapper>",
+            " ".repeat(3_400_000)
+        );
+        fs::write(root.join(big_xml), content).unwrap();
+    } else if streamed {
         fs::write(root.join("filler.ts"), " ".repeat(2_000_001)).unwrap();
     }
     let blank = "ruoyi-system/src/main/resources/mapper/system/Empty.xml";
@@ -323,8 +333,46 @@ fn java_mapper_host_contract() {
         assert_eq!(row["name"], "selectUserById");
         assert_eq!(row["range"]["start"]["line"], line);
     }
+    if mode == "large" {
+        for (start, end) in [(big_java, big_xml), (big_xml, big_java)] {
+            let text = fs::read_to_string(bound.join(start)).unwrap();
+            let page = scope.query(
+                scope.cancel(),
+                json!({"op":"definition","includeCandidates":true,
+                    "path":display_path(&bound.join(start)),"source":text,
+                    "position":position(&text,"singleQuery",1)}),
+                &Windows::default(), None,
+            ).unwrap();
+            eprintln!("MAPPER large {start} -> {} {:?}", page["path"], page["range"]);
+            assert!(same_path(&page["path"], &display_path(&bound.join(end))));
+        }
+    }
     drop(session);
     drop(admitted);
+    if mode.is_empty() {
+        let path = display_path(&bound.join(xml));
+        let saved = fs::read_to_string(bound.join(xml)).unwrap();
+        let draft = format!("\n{saved}");
+        scope.synchronize(json!({
+            "revision":1,"alive":["mapper"],"changes":[
+                {"path":path,"docId":"mapper","bufferVersion":2,"text":draft}
+            ]
+        })).unwrap();
+        assert!(scope.confirm(scope.request.load(Ordering::Acquire), &json!({
+            "op":"confirm","path":path,"epoch":last_epoch
+        })).is_err());
+        assert!(!items(&symbols(java).unwrap()).is_empty());
+        let contract = fs::read_to_string(bound.join(java)).unwrap();
+        let result = scope.query(scope.cancel(), json!({
+            "op":"definition","includeCandidates":true,
+            "path":display_path(&bound.join(java)),"source":contract,
+            "position":position(&contract, "selectUserById", 1)
+        }), &Windows::default(), None).unwrap();
+        assert!(same_path(&result["path"], &path));
+        assert_eq!(result["range"]["start"]["line"], 129);
+        assert_eq!(fs::read_to_string(bound.join(xml)).unwrap(), saved);
+        assert!(symbols(xml).is_err());
+    }
     drop(scope);
     shutdown();
     assert!(released());
