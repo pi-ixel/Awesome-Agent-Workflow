@@ -1,19 +1,16 @@
-name: Desktop cache upgrade
-
+name: Desktop v23 to v24 verified replay
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
-
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  direct_upgrade:
+    if: ${{ inputs.checks_only && github.ref == 'refs/heads/codex/verify-v23-v24-984' }}
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -21,9 +18,222 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+      - name: Isolated pinned Cargo replay
         shell: pwsh
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = 'ad52b353c08c05fb07f86890ad60969bb4f3df49'
+          $new = 'f30fba210928de5ed3ea332695c05702b9a489a8'
+          $base = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+          $project = (New-Item -Type Directory -Path "$base/project" -Force).FullName
+          $cache = (New-Item -Type Directory -Path "$base/private").FullName
+          $code = @'
+          use desktop_java_g1::{Files, Language::*, domain::Domain};
+          use hyper_lsp_core::{Budget, Cancellation};
+          use std::{path::Path, sync::Arc};
+          fn main() {
+              let mut args = std::env::args_os().skip(1);
+              let root = args.next().unwrap();
+              let cache = args.next().unwrap();
+              let phase = args.next().unwrap().into_string().unwrap();
+              let budget = Arc::new(Budget::new(100_000_000));
+              let mut domain = Domain::open(Path::new(&root), "g1-upgrade", budget.clone(), Some(Path::new(&cache))).unwrap();
+              let session = domain.session("upgrade").unwrap();
+              let manifest = "[package]\nname='example'\nversion='0.1.0'";
+              let changed = matches!(phase.as_str(), "edit" | "after-edit");
+              for (lang,name,text,label) in [
+                  (Java, "Item.java", "class Item { void work() {} }", "Item"),
+                  if changed { (Web,"app.ts","export class Changed {}", "Changed") }
+                  else { (Web,"app.ts","export class Item {}", "Item") },
+                  (Rust,"src/lib.rs","pub struct Item;", "Item"),
+              ] {
+                  let mut files: Files = [(name.to_owned(),text.into())].into();
+                  if lang == Rust { files.insert("Cargo.toml".into(), manifest.into()); }
+                  domain.save(lang,&files).unwrap();
+                  let w = domain.bind(lang,"upgrade",session.clone(),Some(manifest)).unwrap();
+                  let outline = w.outline(name,text,None,&|| 1,&Cancellation::default()).unwrap().unwrap();
+                  assert!(outline.items.iter().any(|v| v["name"] == label),"{lang:?}");
+                  if label == "Changed" { assert!(!outline.items.iter().any(|v| v["name"] == "Item")); }
+              }
+              let parsed = domain.parses();
+              let stats = domain.stats().unwrap();
+              println!("PHASE={phase} parses={parsed:?} hits_misses_writes={stats:?}");
+              match phase.as_str() {
+                  "cold" => assert_eq!(parsed,[1,1,1]),
+                  "upgrade" => assert_eq!(parsed,[0,0,1]),
+                  "edit" => assert_eq!(parsed,[0,1,0]),
+                  "old-reopen" | "new-reopen" | "after-edit" => assert_eq!(parsed,[0,0,0]),
+                  _ => unreachable!(),
+              }
+              let rebuilt = parsed.into_iter().sum::<usize>() as u64;
+              assert_eq!(stats,(3-rebuilt,rebuilt,rebuilt));
+              drop(session);
+              drop(domain);
+              assert_eq!(budget.in_use(),0);
+          }
+          '@
+          foreach ($rev in @($old,$new)) {
+            $dest = "$base/$rev"
+            git -C desktop archive --format=zip --output="$dest.zip" $rev -- java-navigation-g1 src-tauri/src/language_services
+            if ($LASTEXITCODE) { throw "archive failed $rev" }
+            Expand-Archive -LiteralPath "$dest.zip" -DestinationPath $dest
+            $crate = "$dest/java-navigation-g1"
+            New-Item -Type Directory -Path "$crate/examples" | Out-Null
+            Set-Content -LiteralPath "$crate/examples/upgrade.rs" -Value $code -Encoding utf8NoBOM
+            Write-Host "SNAPSHOT=$rev"
+            Select-String -Path "$crate/Cargo.lock" -Pattern 'git\+https://github.com/Hok1/hyper-' | ForEach-Object { Write-Host $_.Line }
+            $phases = if ($rev -eq $old) { 'cold','old-reopen' } else { 'upgrade','new-reopen','edit','after-edit' }
+            foreach ($phase in $phases) {
+              cargo run --manifest-path "$crate/Cargo.toml" --target-dir "$base/target" --example upgrade --locked -j1 -- $project $cache $phase
+              if ($LASTEXITCODE) { throw "failed $rev $phase" }
+            }
+          }
+  both_hosts:
+    if: ${{ inputs.checks_only && github.ref == 'refs/heads/codex/verify-v23-v24-984' }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: f30fba210928de5ed3ea332695c05702b9a489a8
+      - name: Verify both locked Hyper graphs for Windows
+        working-directory: desktop
+        shell: python
+        run: |
+          import json,subprocess
+          pins={'hyper-lsp-core':'3876c56f11deab65f8e7d95dd2940c8040a31fe2','hyper-java-lsp':'011f4afce82928ecf951e93f45b14c0fddcdf462','hyper-web-lsp':'cecaaaafc4121b9af746b7e1afddede2153f8f38','hyper-rust-lsp':'442d6ebb2d08c7923939f7704e9c84264002b951'}
+          for host in ['src-tauri','java-navigation-g1']:
+              graph=json.loads(subprocess.check_output(['cargo','metadata','--locked','--format-version','1','--filter-platform','x86_64-pc-windows-msvc','--manifest-path',host+'/Cargo.toml']))
+              nodes={n['id']:n['dependencies'] for n in graph['resolve']['nodes']}
+              ids={}
+              for name,sha in pins.items():
+                  p,=[p for p in graph['packages'] if p['name']==name]
+                  assert p['source'].endswith('?rev='+sha+'#'+sha), p
+                  ids[name]=p['id']
+                  assert p['id'] in nodes[graph['resolve']['root']],name
+              for name in list(pins)[1:]: assert ids['hyper-lsp-core'] in nodes[ids[name]],name
+              print('Verified unique Core and three direct providers:',host,ids)
+  mapper:
+    if: ${{ inputs.checks_only && github.ref == 'refs/heads/codex/verify-v23-v24-984' }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: f30fba210928de5ed3ea332695c05702b9a489a8
+      - name: Read pinned blobs as data and probe hosted definition, search and Desktop admission
+        shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_INCREMENTAL: 0
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+          $pin = 'e7e155063cfd8d6993625835b5bd3910260cc981'
+          $files = @{
+            'ruoyi-admin/src/main/resources/logback.xml'='d69a5720739777fb1bc9feef127220071296d5ca'
+            'ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java'='043e51f46a40dcd48011c2b890e7e70765ec6b24'
+            'ruoyi-system/src/main/resources/mapper/system/SysUserMapper.xml'='9f88dc796ecf88c74f514a32e3936d73c367d4af'
+          }
+          foreach($path in $files.Keys){
+            $dest = Join-Path $root $path
+            New-Item -Type Directory -Path (Split-Path $dest) -Force | Out-Null
+            Invoke-WebRequest "https://raw.githubusercontent.com/yangzongzhuan/RuoYi-Vue/$pin/$path" -OutFile $dest
+            if ((git hash-object --no-filters -- $dest) -ne $files[$path]) { throw "blob mismatch" }
+            Write-Host "checked $path $($files[$path])"
+          }
+          $testSource = @'
+          use desktop_java_g1::{Files, Language, domain::Domain};
+          use hyper_java_lsp::JavaFacts;
+          use hyper_lsp_core::shared::{Runtime,WorkspaceFiles};
+          const UNRELATED:&str="ruoyi-admin/src/main/resources/logback.xml";
+          use std::sync::atomic::{AtomicUsize,Ordering};
+          struct Manifest(Files,Arc<AtomicUsize>,Arc<std::sync::atomic::AtomicBool>);
+          impl WorkspaceFiles for Manifest {
+              fn visit(&self,c:&Cancellation,visit:&mut dyn FnMut(&str)->Result<()>)->Result<()> {
+                  for k in self.0.keys() { if c.cancelled(){return Err(Error::Cancelled)} visit(k)?; }
+                  Ok(())
+              }
+              fn read(&self,k:&str)->Result<Arc<str>> { if k.ends_with(XML) && self.2.load(Ordering::SeqCst) { return Err(Error::Denied); } if k.ends_with(UNRELATED) { self.1.fetch_add(1,Ordering::SeqCst); } self.0.get(k).cloned().ok_or(Error::Denied) }
+          }
+          use hyper_lsp_core::*;
+          use std::{sync::Arc, path::Path};
+          const JAVA:&str="ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java";
+          const XML:&str="ruoyi-system/src/main/resources/mapper/system/SysUserMapper.xml";
+          const KEY:&str="selectUserById";
+          fn pos(s:&str, line:u32)->Position {
+              let row=s.lines().nth((line-1) as usize).unwrap();
+              let i=row.find(KEY).unwrap();
+              Position {line:line-1, character:row[..i].encode_utf16().count() as u32}
+          }
+          fn main(){
+              let root=std::env::args_os().nth(1).unwrap();
+              let root=Path::new(&root).canonicalize().unwrap();
+              let a=std::fs::read_to_string(root.join(JAVA)).unwrap();
+              let b=std::fs::read_to_string(root.join(XML)).unwrap();
+              let uri=|name:&str|format!("file:///fixture/{name}");
+              let j=uri(JAVA); let x=uri(XML);
+              let jp=pos(&a,53); let xp=pos(&b,129);
+              let mut failures=vec![];
+              for streamed in [false,true] { for valid in [true,false] {
+              println!("STREAMED={streamed} VALID={valid}");
+                  let xml=if valid {b.clone()} else {b.replace("com.ruoyi.system.mapper.SysUserMapper","com.ruoyi.system.mapper.NotUserMapper")};
+                  if !valid {assert_ne!(xml,b)}
+                  let reads=Arc::new(AtomicUsize::new(0));
+                  let revoke=Arc::new(std::sync::atomic::AtomicBool::new(false));
+                  let log=std::fs::read_to_string(root.join(UNRELATED)).unwrap();
+                  let base:Files=[(uri(UNRELATED),Arc::from(log.as_str())),(j.clone(),Arc::from(a.as_str())),(x.clone(),Arc::from(xml.as_str()))].into_iter().collect();
+                  let rt=Runtime::new("W","file:///fixture/",Arc::new(Budget::new(100_000_000))).unwrap();
+                  let java=JavaFacts::install_configured(&rt,16*1024*1024,"null").unwrap();
+                  let session=rt.session("S").unwrap();
+                  let p=if streamed {
+                      java.provider_with_files(session,Arc::new(Manifest(base,reads.clone(),revoke.clone())))
+                  } else {
+                      let saved=base.into_iter().map(|(uri,text)|Change::Saved{uri,text}).collect::<Vec<_>>();
+                      rt.apply(&saved).unwrap();
+                      java.provider(session)
+                  };
+                  let h=p.attach("W",serde_json::Value::Null,20_000_000).unwrap();
+                  for (label,src,at,dst,point) in [("java-to-xml",&j,jp.clone(),&x,&xp),("xml-to-java",&x,xp.clone(),&j,&jp)] {
+                      let req=Request{contract:"H1".into(),request_id:label.into(),workspace_id:"W".into(),session_id:"S".into(),revision:h.revision(),operation:Operation::Definition,document:Some(Document{uri:src.clone(),version:h.read("S",src).unwrap().version}),position:Some(Position{line:at.line,character:at.character+2}),query:None,include_declaration:None,limit:Some(50),cursor:None};
+                      let page=collect(&p,&h,&req,&Cancellation::default());
+                      println!("FILES {label} unrelated XML reads cumulative={}",reads.load(Ordering::SeqCst));
+                      let hit=page.items.iter().any(|it| &it.uri==dst && it.range.start.line==point.line && it.range.start.character==point.character);
+                      let cross=page.items.iter().any(|it| &it.uri==dst);
+                      println!("H1 {label} valid={valid} status={:?} complete={} hit={hit} cross={cross} items={:?}",page.status,page.complete,page.items.iter().map(|it| (&it.name,it.range.start.line+1,it.range.start.character+1,&it.confidence)).collect::<Vec<_>>());
+                      if (valid && !hit) || (!valid && cross) { failures.push(label); }
+                      if streamed && valid && label=="java-to-xml" {
+                          revoke.store(true,Ordering::SeqCst);
+                          let denied=collect(&p,&h,&req,&Cancellation::default());
+                          let leaked=denied.items.iter().any(|item| item.uri==x);
+                          println!("REVOKED XML status={:?} complete={} leaked={leaked}",denied.status,denied.complete);
+                          assert!(!leaked,"revoked XML cannot be returned");
+                          revoke.store(false,Ordering::SeqCst);
+                      }
+                  }
+                  let q=Request{contract:"H1".into(),request_id:"symbols".into(),workspace_id:"W".into(),session_id:"S".into(),revision:h.revision(),operation:Operation::WorkspaceSymbol,document:None,position:None,query:Some(KEY.into()),include_declaration:None,limit:Some(100),cursor:None};
+                  let page=collect(&p,&h,&q,&Cancellation::default());
+                  println!("FILES workspaceSymbol unrelated XML reads cumulative={}",reads.load(Ordering::SeqCst));
+                  assert!(!page.items.iter().any(|item|item.uri.ends_with(UNRELATED)));
+                  println!("H1 workspaceSymbol valid={valid} status={:?} complete={} items={:?}",page.status,page.complete,page.items.iter().map(|it| (&it.name,it.uri.ends_with(".xml"),it.range.start.line+1)).collect::<Vec<_>>());
+              }
+              }
+              let d=Domain::open(&root,"ruoyi",Arc::new(Budget::new(100_000_000)),None).unwrap();
+              let files:Files=[(JAVA.to_owned(),a.into())].into();
+              d.save(Language::Java,&files).unwrap();
+              let xml:Files=[(XML.to_owned(),b.into())].into();
+              let admitted=d.save(Language::Java,&xml);
+              println!("Desktop G1 Domain save: Java=Ok XML={admitted:?} provider failures={failures:?}");
+              assert!(failures.is_empty() && admitted.is_ok(),"Mapper directions or Desktop admission not satisfied");
+          }
+          '@
+          $crate = 'desktop/java-navigation-g1'
+          New-Item -Type Directory -Path "$crate/examples" | Out-Null
+          Set-Content -LiteralPath "$crate/examples/mapper_probe.rs" -Value $testSource -Encoding utf8NoBOM
+          cargo run --manifest-path "$crate/Cargo.toml" --example mapper_probe --locked -j1 -- $root
+          if ($LASTEXITCODE) { throw "Mapper probe failed" }
