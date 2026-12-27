@@ -674,3 +674,55 @@ fn web_config_uris_are_inputs_only_and_do_not_admit_arbitrary_json() {
         assert!(uri(Language::Web, &root, name).is_err(), "{name}");
     }
 }
+
+#[test]
+fn legacy_definition_does_not_turn_stale_or_cancelled_pages_into_no_match() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut domain = domain::Domain::open(
+        tmp.path(),
+        "legacy-definition",
+        Arc::new(Budget::new(100_000_000)),
+        None,
+    )
+    .unwrap();
+    let session = domain.session("editor").unwrap();
+    let source = "class Caller { Api api; void call(Long id){ api.run(id); } }";
+    let files = Files::from([
+        ("Caller.java".into(), source.into()),
+        (
+            "Api.java".into(),
+            "interface Api { void run(Long id); }".into(),
+        ),
+    ]);
+    domain.save(Language::Java, &files).unwrap();
+    let mut workspace = domain.bind(Language::Java, "editor", session, None).unwrap();
+    let point = position(source, source.find("run").unwrap()).unwrap();
+    for status in [
+        Status::Partial,
+        Status::Stale,
+        Status::Cancelled,
+        Status::BudgetExceeded,
+        Status::Error,
+        Status::Unsupported,
+    ] {
+        let mut answer = workspace
+            .begin("Caller.java", point, source)
+            .unwrap()
+            .resolve();
+        // Isolate the provider response from the host generation check.
+        answer.page.items.clear();
+        answer.page.complete = false;
+        answer.page.status = status;
+        let result = workspace.commit(answer);
+        match status {
+            Status::Partial => assert!(matches!(result, Ok(None))),
+            Status::Stale => assert!(matches!(result, Err(Error::Stale))),
+            Status::Cancelled => assert!(matches!(result, Err(Error::Cancelled))),
+            Status::BudgetExceeded => assert!(matches!(result, Err(Error::BudgetExceeded))),
+            Status::Error | Status::Unsupported => {
+                assert!(matches!(result, Err(Error::Unavailable)))
+            }
+            Status::Ok => unreachable!(),
+        }
+    }
+}
