@@ -252,6 +252,18 @@ export async function run(mode, root, stage, sleep) {
     await button("浏览项目文件");
     const started = performance.now();
     const mark = async (label) => stage("measure " + label + " " + Math.round(performance.now()-started));
+    // Retain numeric samples only, without collecting garbage or recording user text.
+    const stats=[];
+    const meter=()=>stats.push([Math.round(performance.now()-started),
+      performance.memory?.usedJSHeapSize??null,performance.memory?.totalJSHeapSize??null,
+      document.getElementsByTagName("*").length,document.getElementsByClassName("cm-editor").length]);
+    const sampler=window.setInterval(meter,500);
+    async function finishMetrics(){
+      window.clearInterval(sampler);
+      await mark("role-check");
+      await sleep(1600);
+      for(let i=0;i<stats.length;i+=4)await stage("metrics "+JSON.stringify(stats.slice(i,i+4)));
+    }
     const until = async (ms) => {
       const left = ms - (performance.now() - started);
       if (left < 0) throw Error("missed matched action deadline " + ms);
@@ -260,6 +272,7 @@ export async function run(mode, root, stage, sleep) {
     await mark("panel");
     if (mode === "composer") {
       await until(93000);
+      await finishMetrics();
       await shot(9);
       await stage("empty panel baseline passed trusted=" + trusted,true);
       return;
@@ -304,6 +317,7 @@ export async function run(mode, root, stage, sleep) {
     await until(93000);
     if(kept.size!==20||[...kept].some(id=>!tabs().some(tab=>tab.dataset.sidePaneTabId===id)))throw Error("20 tabs not retained");
     await mark("twenty-end");
+    await finishMetrics();
     await shot(9);
     await stage((on?"public Java real editor 52 to 127 passed trusted=":"twenty tabs passed trusted=")+trusted,true);
   } catch (e) {

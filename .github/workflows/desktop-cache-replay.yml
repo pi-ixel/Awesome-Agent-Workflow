@@ -1,4 +1,4 @@
-name: Java isolated native pair 231dd904
+name: 20 source tabs and process roles b0cc6d9d
 on:
   workflow_dispatch:
     inputs:
@@ -6,10 +6,6 @@ on:
         type: boolean
         required: true
         default: false
-      release_cache:
-        type: choice
-        options: [cold]
-        default: cold
 permissions:
   contents: read
 env:
@@ -20,15 +16,15 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   windows:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-java-release-231dd904' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-twenty-allocation-a208' }}
     name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 125
+    timeout-minutes: 42
     strategy:
       fail-fast: false
       matrix:
         suite: [native]
-        case: [java-first, java-twenty]
+        case: [java-twenty]
     defaults:
       run:
         working-directory: desktop
@@ -37,49 +33,28 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: 231dd904b62af80be35127e5085bc9989148e900
+          ref: b0cc6d9d1b3a2cbb720366be6916358ff3346645
           persist-credentials: false
 
-      - name: Set up Rust stable
-        if: matrix.suite != 'ops'
-        run: |
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup default stable
-
-      # 只缓存编译出的测试程序，每次仍执行所有测试。包含 Rust 引用的外部资源和更新配置。
-      - name: Fingerprint native test build
-        id: native_inputs
-        if: matrix.suite == 'native' && inputs.release_cache != 'cold'
-        shell: bash
-        run: |
-          set -euo pipefail
-          key=$({
-            rustc -vV
-            git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs
-            # 仅跟踪 Rust 编译时嵌入的前端资源；架构测试校验 include_*! 的覆盖范围。
-            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json voice-input/bundled.json
-            git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
-            printf '%s\0' "$PWD" "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
-          } | sha256sum | cut -d' ' -f1)
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-
-      - name: Restore native test executable
+      - name: Restore exact validated test executable only
         id: native_test
-        if: steps.native_inputs.outputs.key != ''
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          key: desktop-native-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_inputs.outputs.key }}
+          key: desktop-native-tests-v1-Windows-X64-423bffea97704bcac14e1f79d726a77c0e03829475181ef64bdf46aed058b01c
           path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
-
-      - name: Cache Rust dependencies and build output
-        if: matrix.suite == 'native' && steps.native_test.outputs.cache-hit != 'true'
-        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
-        with:
-          workspaces: |
-            desktop/src-tauri -> target
-            desktop/workflow-engine-rs -> target
-          save-if: 'false'
+          fail-on-cache-miss: true
+      - name: Verify the matching main workbench receipt before any execution
+        env:
+          CACHE_HIT: ${{ steps.native_test.outputs.cache-hit }}
+          EXPECTED: d54aa8fcf224396483e0cec9e33f6a1d9353203ff2860aff6f14de7f6b751a55
+        run: |
+          $ErrorActionPreference='Stop'
+          # main a2081559 / job 161290956131 / workbench summary artifact 17997030988
+          $bin='src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:CACHE_HIT -cne 'true') { throw 'exact native cache required' }
+          if ((git rev-parse HEAD) -cne 'b0cc6d9d1b3a2cbb720366be6916358ff3346645' -or (git rev-parse 'HEAD^{tree}') -cne '4fed46202b5c615b72da34d619c956342d7952a9') { throw 'wrong checkout' }
+          if ((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED) { throw 'unverified executable' }
+          Write-Host "Exact validated EXE $env:EXPECTED"
 
       - name: Native Rust tests
         if: matrix.suite == 'native'
@@ -100,7 +75,7 @@ jobs:
         if: matrix.suite == 'native'
         timeout-minutes: 12
         env:
-          CANDIDATE: 231dd904b62af80be35127e5085bc9989148e900
+          CANDIDATE: b0cc6d9d1b3a2cbb720366be6916358ff3346645
         run: |
           $ErrorActionPreference = 'Stop'
           $head = git rev-parse HEAD
@@ -129,7 +104,7 @@ jobs:
         if: matrix.suite == 'native'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: workbench-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}-231dd904b62af80be35127e5085bc9989148e900
+          name: workbench-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}-b0cc6d9d1b3a2cbb720366be6916358ff3346645
           path: ${{ runner.temp }}/workbench-summary.json
           if-no-files-found: error
           retention-days: 14
@@ -138,22 +113,22 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: .probe
-          sparse-checkout: isolated/windows/${{ matrix.case }}
+          sparse-checkout: isolated/windows/java-twenty
           persist-credentials: false
       - name: Bind verified candidate tree and isolated probe
         env:
           SCENARIO: ${{ matrix.case }}
         run: |
           $ErrorActionPreference='Stop'
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne '231dd904b62af80be35127e5085bc9989148e900') { throw 'unverified candidate' }
-          $probe = "../.probe/isolated/windows/$env:SCENARIO"
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne 'b0cc6d9d1b3a2cbb720366be6916358ff3346645') { throw 'unverified candidate' }
+          $probe = "../.probe/isolated/windows/java-twenty"
           if ((Test-Path 'scripts/public-data-check') -or (Test-Path 'scripts/verify-public-native.mjs')) { throw 'staged script collision' }
           Copy-Item -LiteralPath "$probe/public-data-check" -Destination 'scripts/public-data-check' -Recurse
           Copy-Item -LiteralPath "$probe/verify-public-native.mjs" -Destination 'scripts/verify-public-native.mjs'
           git diff --quiet HEAD -- src src-tauri java-navigation-g1 scripts/workbench-native
           if ($LASTEXITCODE) { throw 'modified product or original workbench' }
       - name: Stage public source data only
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-java-release-231dd904' && !inputs.release_head && !inputs.verify_prepared
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-twenty-allocation-a208' && !inputs.release_head && !inputs.verify_prepared
         shell: python
         run: |
           import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
@@ -185,46 +160,27 @@ jobs:
               assert counts==expected
               if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
 
-      - name: Run supplemental public RuoYi Java WebView2 smoke on the validated executable
+      - name: Run supplemental public RuoYi Java allocation WebView2 smoke on the validated executable
         id: debug_public
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-java-release-231dd904' && !inputs.release_head && !inputs.verify_prepared
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-twenty-allocation-a208' && !inputs.release_head && !inputs.verify_prepared
         timeout-minutes: 25
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
-          CANDIDATE: 231dd904b62af80be35127e5085bc9989148e900
-        run: node scripts/verify-public-native.mjs
-      - name: Build isolated Release unit-test executable only
-        id: release_test_build
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-java-release-231dd904' && !inputs.release_head && !inputs.verify_prepared && (steps.debug_public.outcome == 'success' || steps.debug_public.outcome == 'failure') }}
-        timeout-minutes: 55
-        env:
-          CHECKS_ONLY: ${{ inputs.checks_only }}
-          TAURI_CONFIG: '{"bundle":{"resources":null}}'
-          CANDIDATE: 231dd904b62af80be35127e5085bc9989148e900
-        run: node scripts/public-data-check/build-release.mjs
-      - name: Run identical public journeys on the isolated Release executable
-        id: release_public
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-java-release-231dd904' && !inputs.release_head && !inputs.verify_prepared && steps.release_test_build.outcome == 'success' }}
-        timeout-minutes: 25
-        env:
-          CHECKS_ONLY: ${{ inputs.checks_only }}
-          CANDIDATE: 231dd904b62af80be35127e5085bc9989148e900
-        run: node scripts/verify-public-native.mjs --release
-      - name: Require both public comparisons
-        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-java-release-231dd904' && !inputs.release_head && !inputs.verify_prepared
+          PROBE_SET: ${{ matrix.case }}
+          CANDIDATE: b0cc6d9d1b3a2cbb720366be6916358ff3346645
         run: |
-          $results=@("${{ steps.debug_public.outcome }}","${{ steps.release_test_build.outcome }}","${{ steps.release_public.outcome }}")
-          Write-Host "Debug/Release build/Release results: $($results -join ', ')"
-          if (@($results | Where-Object { $_ -ne 'success' }).Count) {throw 'comparison incomplete or failed'}
-      - name: Retain numeric process samples
+          node scripts/verify-public-native.mjs
+          if ($LASTEXITCODE) {throw 'control failed'}
+          node scripts/verify-public-native.mjs --next
+      - name: Retain numeric samples and validated hashes only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-java-release-231dd904' && !inputs.release_head && !inputs.verify_prepared
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-twenty-allocation-a208'
         with:
-          name: public-pws-${{ matrix.case }}
+          name: roles-pws-${{ matrix.case }}
           path: |
             ${{ runner.temp }}/public-workbench/run-*/*.csv
-            ${{ runner.temp }}/public-release/run-*/*.csv
             ${{ runner.temp }}/public-workbench/comparison.json
-            ${{ runner.temp }}/public-release/comparison.json
+            ${{ runner.temp }}/public-next/run-*/*.csv
+            ${{ runner.temp }}/public-next/comparison.json
           retention-days: 5
           if-no-files-found: error

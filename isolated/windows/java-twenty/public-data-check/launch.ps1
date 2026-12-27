@@ -64,6 +64,7 @@ try {
   $other = Join-Path $fixture 'Other.java'
   $baseline = "DISK public class Other {`n// middle`n}"
   $changed = $baseline + ' // external'
+  $classified=$false
   while([I1Desktop]::Running()){
     while($listener.Pending()){ $listener.AcceptTcpClient().Dispose();$denied++ }
     if($known -contains [I1Desktop]::Foreground()){$focused=$true}
@@ -81,6 +82,20 @@ try {
            $line=$marks[$seen]
            if ($line -match 'measure ([a-z0-9-]+) (\d+)') {
              [IO.File]::AppendAllText("$dir/phases.csv",("$Mode,$ms,"+$Matches[1]+","+$Matches[2]+[Environment]::NewLine))
+           }
+           if (!$classified -and $line.Contains('measure role-check ')) {
+             $classified=$true
+             $filter=($known|ForEach-Object {"ProcessId="+[int]$_}) -join " OR "
+             $roles=@(Get-CimInstance Win32_Process -Filter $filter -Property ProcessId,Name,CommandLine | ForEach-Object {
+               $role="other"
+               if ($_.ProcessId -eq $owner) {$role="desktop"}
+               elseif ($_.Name -eq "msedgewebview2.exe") {
+                 if ($_.CommandLine -match '(?:^|\s)--type=(renderer|gpu-process|utility|crashpad-handler)(?:\s|$)') {$role=$Matches[1]}
+                 elseif ($_.CommandLine -notmatch '--type=' -and $_.CommandLine) {$role='browser'}
+               }
+               [pscustomobject]@{id=$_.ProcessId;role=$role}
+             })
+             $roles | Export-Csv "$dir/roles.csv" -NoTypeInformation
            }
            $seen++
          }
