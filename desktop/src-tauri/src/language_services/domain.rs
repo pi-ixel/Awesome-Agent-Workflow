@@ -196,12 +196,10 @@ impl Domain {
                 (p, h)
             }
             Language::Web => {
+                let web = self.web.as_ref().ok_or(Error::Unavailable)?;
                 let p = Arc::new(match files {
-                    Some(f) => hyper_web_lsp::create_provider(
-                        s.handle_with_files(f).host,
-                        serde_json::json!({"rootUri":self.base,"requireManifest":true}),
-                    ),
-                    None => self.web.as_ref().ok_or(Error::Unavailable)?.provider(s)?,
+                    Some(f) => web.provider_with_files(s, f)?,
+                    None => web.provider(s)?,
                 });
                 extension = p.clone();
                 assistance = p.clone();

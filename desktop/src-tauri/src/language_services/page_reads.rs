@@ -46,16 +46,26 @@ impl<'a, T> Targets<'a, T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use hyper_lsp_core::shared::WorkspaceFiles;
     use std::sync::atomic::AtomicBool;
 
-    struct Sources {
+    pub(crate) struct Sources {
         files: Files,
         reads: AtomicU64,
         revoked: AtomicBool,
     }
+    impl Sources {
+        pub(crate) fn new(files: Files) -> Self {
+            Self {
+                files,
+                reads: 0.into(),
+                revoked: false.into(),
+            }
+        }
+    }
+
     impl WorkspaceFiles for Sources {
         fn visit(
             &self,
@@ -77,6 +87,57 @@ mod tests {
         fn current(&self) -> bool {
             !self.revoked.load(Ordering::SeqCst)
         }
+    }
+
+    #[test]
+    fn web_manifest_keeps_drafts_private_and_rejects_revocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let lang = Language::Web;
+        let saved = "export class Saved {}";
+        let draft = "export class Draft {}";
+        let peer = "export class Peer {}";
+        let sources = Arc::new(Sources::new(Files::from([
+            (uri(lang, &root, "app.ts").unwrap(), saved.into()),
+            (uri(lang, &root, "peer.ts").unwrap(), peer.into()),
+        ])));
+        let mut domain = domain::Domain::open(
+            &root,
+            "web-manifest",
+            Arc::new(Budget::new(100_000_000)),
+            None,
+        )
+        .unwrap();
+        let editor = domain.session("editor").unwrap();
+        let clean = domain.session("clean").unwrap();
+        domain
+            .edit(lang, "editor", "app.ts", 1, draft.into())
+            .unwrap();
+        let edited = domain
+            .bind_snapshot(lang, "editor", editor, None, Some(sources.clone()))
+            .unwrap();
+        let saved_view = domain
+            .bind_snapshot(lang, "clean", clean.clone(), None, Some(sources.clone()))
+            .unwrap();
+        let check = |view: &Workspace, path: &str, text: &str, name: &str| {
+            let outline = view
+                .outline(path, text, None, &|| 1, &Cancellation::default())
+                .unwrap()
+                .unwrap();
+            assert!(outline.items.iter().any(|item| item["name"] == name));
+        };
+        check(&saved_view, "app.ts", saved, "Saved");
+        check(&edited, "app.ts", draft, "Draft");
+        check(&edited, "peer.ts", peer, "Peer");
+        check(&saved_view, "app.ts", saved, "Saved");
+        assert!(sources.reads.load(Ordering::SeqCst) > 0);
+        sources.revoked.store(true, Ordering::SeqCst);
+        assert_eq!(saved_view.handle.revision(), u64::MAX);
+        assert_eq!(edited.handle.revision(), u64::MAX);
+        assert!(matches!(
+            domain.bind_snapshot(lang, "clean", clean, None, Some(sources)),
+            Err(Error::Stale)
+        ));
     }
 
     fn fixture(root: &Path) -> (Workspace, Arc<Sources>, String, String) {
