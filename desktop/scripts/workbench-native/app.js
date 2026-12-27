@@ -122,10 +122,30 @@ export async function run(mode, root, stage, sleep) {
   async function click(op, label, dx) {
     let el = await wait(op, label);
     await sleep(180);
+    const pane = el.closest(".cm-scroller");
+    if (pane) {
+      for (let i = 0; i < 5; i++) {
+        el = await wait(op, label);
+        const area = pane.getBoundingClientRect();
+        const row = el.getBoundingClientRect();
+        const center = row.top + row.height / 2;
+        if (center > area.top + 5 && center < area.bottom - 5) break;
+        await input("dispatchMouseEvent", {
+          type: "mouseWheel",
+          x: area.left + area.width / 2,
+          y: area.top + area.height / 2,
+          deltaX: 0,
+          deltaY: Math.round(center - area.top - area.height / 2),
+        });
+        await sleep(350);
+      }
+    }
     const [x, y] = await move(el, dx);
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || (pane && !el.contains(hit)))
+      throw Error("target not visible " + label);
     const n = trusted;
     if (label === "line12" || label === "gutter7") {
-      const hit = document.elementFromPoint(x, y);
       await stage(
         "target " + label + " " + [x, y, window.innerWidth, window.innerHeight] +
           " hit=" + hit?.tagName + "." + String(hit?.className).slice(0, 55) +
@@ -192,7 +212,7 @@ export async function run(mode, root, stage, sleep) {
       await shot(5);
       const entry = () => all('[aria-label="消息输入框"]')[0];
       const select = async (n) => {
-        await click(() => lines()[n - 1], "line" + n, 72);
+        await click(() => lines()[n - 1], "line" + n, 32);
         await press("Home", "Home", 36);
         await press("End", "End", 35, 8);
         await wait(() => btn("移除本次编辑器引用"), "context");
