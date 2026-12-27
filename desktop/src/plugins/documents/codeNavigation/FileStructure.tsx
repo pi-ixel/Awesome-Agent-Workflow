@@ -9,6 +9,7 @@ import type { CandidatePage } from "../../host/types.ts";
 import { revealJavaTarget } from "../ui/javaDefinition.ts";
 import { caption } from "./useOutline.tsx";
 import { CandidateControls } from "./NavigationPopup.tsx";
+import { isMapperXml } from "../../../shared/codeOptions.ts";
 import { inspectWindow } from "./useOutlineWindow.ts";
 import { turnCandidate } from "./candidateWindow.ts";
 import { watchScope } from "./watch.ts";
@@ -157,7 +158,7 @@ export function FileStructure({
         pending = true;
         const rich =
           provided ??
-          (grant.inspectCode
+          (grant.inspectCode && !isMapperXml(grant.root, path)
             ? await grant.inspectCode(id, path, text)
             : undefined);
         if (!valid()) return;

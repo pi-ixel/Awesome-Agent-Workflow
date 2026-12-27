@@ -158,6 +158,7 @@ export function bindJavaDefinition(
   source: string,
   host: JavaDefinitionHost,
 ) {
+  const mapper = path.endsWith(".xml");
   let epoch = 0,
     live = true,
     ready = false,
@@ -246,7 +247,7 @@ export function bindJavaDefinition(
               ? "implementation"
               : "definition"
             : null;
-    if (!operation) return;
+    if (!operation || (mapper && operation !== "definition")) return;
     const cm = host.editor;
     if (operation === "typeDefinition" && (!cm || !typeAction?.active() ||
         cm.state.selection.ranges.length !== 1 ||
@@ -318,8 +319,9 @@ export function bindJavaDefinition(
     run(operation,peek,start.line,start.character,end.character-start.character);
   }
   function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number) {
-    const scope = operation === "typeDefinition" ? typeScope(path) : undefined;
-    if (scope && (!scope() || !typeAction?.active())) return;
+    const type = operation === "typeDefinition";
+    const scope = type || mapper ? typeScope(path) : undefined;
+    if ((scope && !scope()) || (type && !typeAction?.active())) return;
     inspecting = peek;
     host.begin?.({
       start: { line, character },
@@ -327,7 +329,7 @@ export function bindJavaDefinition(
     });
     const ticket = ++epoch;
     const current = () => live && ready && epoch === ticket && host.current() &&
-      (!scope || (scope() && !!typeAction?.active()));
+      (!scope || scope()) && (!type || !!typeAction?.active());
     if (operation !== "definition") {
       if (!host.candidates || !host.show) {
         host.unavailable();
@@ -382,7 +384,7 @@ export function bindJavaDefinition(
       key(event);
   };
   const cm = host.editor;
-  const typeAction = cm && host.candidates && host.show ? {
+  const typeAction = !mapper && cm && host.candidates && host.show ? {
     path,
     epoch: () => epoch,
     active: (): boolean => live && ready && host.current() && codeOptions.allows(path) &&

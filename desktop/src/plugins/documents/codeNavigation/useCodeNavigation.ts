@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { isMapperXml } from "../../../shared/codeOptions.ts";
 import type { EditorView } from "@codemirror/view";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import type { useOutline } from "./useOutline.tsx";
@@ -238,7 +239,7 @@ export function useCodeNavigation(
       ![grant.root, ...(grant.related ?? [])].some(
         (r) => pathKey(r) === pathKey(projectFolderPath(root)),
       ) ||
-      !/\.(java|rs|ts|tsx|js|jsx|vue)$/i.test(path) ||
+      (!/\.(java|rs|ts|tsx|js|jsx|vue)$/i.test(path) && !isMapperXml(grant.root, path)) ||
       source === undefined ||
       !allowed(grant, path)
     )

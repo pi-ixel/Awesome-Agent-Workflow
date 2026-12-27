@@ -1,5 +1,6 @@
 import type { Grant } from "../search/textLocation.ts";
 import type { CandidatePage } from "../../host/types.ts";
+import { isMapperXml } from "../../../shared/codeOptions.ts";
 import { insidePath } from "../../../shared/panelPaths.ts";
 
 const index = (value?: number) =>
@@ -18,6 +19,7 @@ export function validDefinitionPage(grant: Grant, page: CandidatePage, offset: n
       return row.epoch === page.epoch && typeof row.exact === "boolean" &&
         typeof row.path === "string" && insidePath(grant.root, row.path) &&
         !row.path.split(/[\\/]/).includes("..") &&
+        (!/\.xml$/i.test(row.path) || isMapperXml(grant.root, row.path)) &&
         typeof row.name === "string" && start && end &&
         index(start.line) && index(start.character) && index(end.line) &&
         index(end.character) && row.line === start.line + 1 &&
@@ -32,6 +34,7 @@ export function definitionReason(page: CandidatePage) {
   if (!reason || /[\\/\r\n]/.test(reason)) return "定义的工作区覆盖不完整";
   return reason.split("。").map((part) => {
     if (part === "missing dependency or invalid source") return "模块、依赖或源码未能完整解析";
+    if (part === "ambiguous or incomplete static resolution") return "静态分析存在歧义或覆盖不完整";
     if (part === "ambiguous or conditional") return "存在歧义或条件编译分支";
     return part;
   }).join("。");

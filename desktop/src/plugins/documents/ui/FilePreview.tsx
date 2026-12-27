@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
-import { codeOptions } from "../../../shared/codeOptions.ts";
+import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
 import { pendingCodeVisit } from "../search/textLocation.ts";
 import {useOutline} from "../codeNavigation/useOutline.tsx";
 import type {CandidatePage} from "../../host/types.ts";
@@ -854,11 +854,14 @@ export function FilePreview({
     : snapshot && result.seedGrant ? undefined : currentResult.data;
 
   const options=useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
+  const mapper = !!grant && isMapperXml(grant.root, path);
   const structureText = codeOptions.allows(path) && pureCode && (!dirty || documents.navigationScope?.provideDrafts) && !currentResult.windowInfo && effectiveData?.kind === "text" &&
-    /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? navigationText : undefined;
-  const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
-  const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
-  const intelligence = useEditorIntelligence(documents,path,structureText === undefined ? undefined : grant,structure.page?.epoch);
+    (mapper || /\.(java|rs|[jt]sx?|vue)$/i.test(path)) && grant && insidePath(grant.root,path) ? navigationText : undefined;
+  // Mapper 仅开放 H1 定义与文档符号，不向 Java 编辑、HTTP 或富结构接口投送 XML。
+  const richText = mapper ? undefined : structureText;
+  const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?richText:undefined,element,openRoute,canAdd);
+  const structure=useOutline(documents,grant,path,richText,element,relation,routes.discovery,routes.registerPause,sourceView);
+  const intelligence = useEditorIntelligence(documents,path,richText === undefined ? undefined : grant,structure.page?.epoch);
   const problems = useFileProblems(intelligence, shortcuts, element, documents.editor, path, onOpen);
   useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
   const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
