@@ -357,6 +357,7 @@ jobs:
         shell: pwsh
     steps:
       - name: Record normal gate start for the supplemental long run
+        working-directory: .
         if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.idle_30m && github.ref == 'refs/heads/codex/desktop-unused-ab-30m' && !inputs.release_head && !inputs.verify_prepared
         run: |
           if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'hosted machine required' }
