@@ -9,6 +9,7 @@ export const historyOwners = new WeakMap<
   (
     project: string,
     doc: DocumentSnapshot,
+    contextTab?: string,
   ) => { token: object; retain(): boolean } | undefined
 >();
 
@@ -39,8 +40,9 @@ export function openHistory(
   editor: DocumentEditor,
   doc: DocumentSnapshot,
   owner: string,
+  contextTab?: string,
 ) {
-  const tab = historyOwners.get(editor)?.(pathKey(owner), doc);
+  const tab = historyOwners.get(editor)?.(pathKey(owner), doc, contextTab);
   const key = keyOf(doc.path, owner);
   const token = tab?.token ?? leases.get(editor.state)?.get(key);
   if (!token) return;

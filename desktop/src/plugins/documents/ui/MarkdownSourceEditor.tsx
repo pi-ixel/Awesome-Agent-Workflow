@@ -214,6 +214,7 @@ const highlight = syntaxHighlighting(
 export function MarkdownSourceEditor({
   editor,
   ownerProject,
+  contextTab,
   path,
   wrap,
   active,
@@ -223,6 +224,7 @@ export function MarkdownSourceEditor({
 }: {
   editor: DocumentEditor;
   ownerProject?: string;
+  contextTab?: string;
   onView?: (view: EditorView | null) => void;
   sourceExtensions?: Extension;
   path: string;
@@ -249,7 +251,7 @@ export function MarkdownSourceEditor({
   useLayoutEffect(() => {
     const initial = editor.snapshot(path);
     const owner = initial && !readOnly && ownerProject
-      ? openHistory(editor, initial, ownerProject)
+      ? openHistory(editor, initial, ownerProject, contextTab)
       : undefined;
     const history = owner?.history;
     const view = new EditorView({
@@ -418,6 +420,7 @@ export function MarkdownSourceEditor({
   }, [
     editor,
     ownerProject,
+    contextTab,
     path,
     onReady,
     wrapping,

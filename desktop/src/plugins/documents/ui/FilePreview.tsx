@@ -329,6 +329,7 @@ function PreviewBody({
           className="min-h-0 flex-1 overflow-hidden"
         >
           <MarkdownSourceEditor
+            contextTab={contextTab}
             ownerProject={ownerProject}
             editor={documents.editor}
             path={path}
@@ -380,6 +381,7 @@ function PreviewBody({
         </div>
       ) : documents.editor.snapshot(path) ? (
         <SourceEditor
+          contextTab={contextTab}
           ownerProject={ownerProject}
           intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={onDiagnostics}
           editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
