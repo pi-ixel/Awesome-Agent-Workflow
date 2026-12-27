@@ -8,10 +8,11 @@ import { build } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwind from "@tailwindcss/vite";
 
-const release=process.argv[2]==="--release";
+const variant=process.argv[2]==="--variant";
+const release=variant||process.argv[2]==="--release";
 const trial=process.argv[3];
 if(trial) assert.ok(release && /^(dirty|clean)-[1-5]$/.test(trial));
-const profile=release?"release":"debug";
+const profile=variant?"variant":release?"release":"debug";
 assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
 assert.equal(process.env.GITHUB_REF,"refs/heads/codex/desktop-native-compare-release");
 assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
@@ -21,7 +22,7 @@ const scripts = path.join(desktop, "scripts/public-workbench");
 if(!release) fs.cpSync(path.join(desktop, "scripts/workbench-native"), scripts, {recursive: true, force:false, errorOnExist:true});
 if(!release) for (const f of ["launch.ps1","app.js","TreeProbe.cs"]) fs.copyFileSync(path.join(desktop, "scripts/public-data-check", f),path.join(scripts,f));
 assert.ok(process.env.RUNNER_TEMP);
-const root = path.join(process.env.RUNNER_TEMP, release?"public-release":"public-workbench");
+const root = path.join(process.env.RUNNER_TEMP, variant?"public-variant":release?"public-release":"public-workbench");
 const output = path.join(root, "ui-dist");
 const compiled = release ? path.join(process.env.RUNNER_TEMP,"release-test.exe") : path.join(
   desktop,
@@ -46,8 +47,30 @@ let excluded = false,
   isolatedStorage = false;
 if(release) {
   assert.equal(exeSha256,fs.readFileSync(path.join(process.env.RUNNER_TEMP,"release-test.sha"),"utf8"));
-  if(!trial) fs.cpSync(path.join(process.env.RUNNER_TEMP,"public-workbench","ui-dist"),output,{recursive:true,force:false,errorOnExist:true});
-} else {
+  if(!trial&&!variant) fs.cpSync(path.join(process.env.RUNNER_TEMP,"public-workbench","ui-dist"),output,{recursive:true,force:false,errorOnExist:true});
+}
+// This manifest never participates in the normal Desktop build.
+const spec=JSON.parse(fs.readFileSync(path.join(desktop,"scripts/public-data-check/variant.json"),"utf8"));
+const allow=["src/plugins/documents/files/textWindow.ts","src/plugins/documents/ui/FilePreview.tsx","src/plugins/documents/search/textLocation.ts"];
+assert.deepEqual(spec.files.map(f=>f.name),allow);
+assert.match(spec.from,/^[a-f0-9]{40}$/);
+assert.deepEqual(spec.common.map(f=>f.path),["desktop/src-tauri/src/text_window.rs","desktop/src/plugins/host/filesystem/types.ts"]);
+for(const f of spec.common){
+  assert.equal(execFileSync("git",["rev-parse","HEAD:"+f.path],{cwd:desktop,encoding:"utf8"}).trim(),f.replacement);
+}
+const identity={from:spec.from,baseline:spec.baseline,common:spec.common,files:spec.files.map(({name,original,replacement})=>({name,original,replacement}))};
+const overrides=new Map();
+for(const f of spec.files){
+  const id=path.resolve(desktop,f.name);
+  const original=execFileSync("git",["rev-parse","HEAD:desktop/"+f.name],{cwd:desktop,encoding:"utf8"}).trim();
+  assert.equal(original,f.original);
+  const actual=execFileSync("git",["hash-object","--stdin"],{cwd:desktop,input:f.source,encoding:"utf8"}).trim();
+  assert.equal(actual,f.replacement);
+  assert.notEqual(original,actual);
+  overrides.set(id,f);
+}
+const seen=new Set();
+if(!release || (variant&&!trial)){
 await build({
   root: scripts,
   configFile: false,
@@ -64,6 +87,12 @@ await build({
           (body,cmd,args)=>"(window.observeIpc ? window.observeIpc("+cmd+","+args+",()=>"+body+") : "+body+")");
       },
       load(id) {
+        const override=overrides.get(path.resolve(id));
+        if(override){
+          assert.ok(!seen.has(override.name));
+          seen.add(override.name);
+          if(variant) return override.source;
+        }
         const name = id.replaceAll("\\", "/");
         if (name.endsWith("/plugins/account/sso/authConfig.ts")) {
           excluded = true;
@@ -89,6 +118,7 @@ await build({
   },
 });
 assert.ok(excluded && isolatedStorage);
+assert.equal(seen.size,allow.length);
 }
 function bundleHash() {
   const paths = fs
@@ -108,8 +138,17 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const pair=path.join(process.env.RUNNER_TEMP,"public-ui.sha");
-if(release) assert.equal(bundleSha256,fs.readFileSync(pair,"utf8"));
+if(variant) assert.notEqual(bundleSha256,fs.readFileSync(pair,"utf8"));
+else if(release) assert.equal(bundleSha256,fs.readFileSync(pair,"utf8"));
 else fs.writeFileSync(pair,bundleSha256,{flag:"wx"});
+if(variant){
+  const control=JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP,"public-release","comparison.json"),"utf8"));
+  assert.equal(control.commit,commit);
+  assert.equal(control.exeSha256,exeSha256);
+  assert.deepEqual(control.failed,[]);
+  assert.deepEqual(control.identity,identity);
+  assert.equal(control.bundleSha256,fs.readFileSync(pair,"utf8"));
+}
 console.log("PUBLIC_AB",profile,commit,exeSha256,bundleSha256);
 const checks = [], failed = [];
 if(trial){
@@ -187,13 +226,46 @@ for (const name of trial?["editor-off"]:["preflight","editor-on","editor-off"]) 
     assert.ok(fs.statSync(path.join(root, dir, "frame-09.png")).size > 0);
   assert.equal(hash(exe), exeSha256);
   assert.equal(bundleHash(), bundleSha256);
+  const frames=[];
   if(trial){
     const events=log.split(/\r?\n/).filter(l=>/^I1 stage=event-frame /.test(l));
     assert.equal(events.length,20);
-    for(const l of log.split(/\r?\n/)) if(/^I1 stage=(event-frame |ipc-frame )/.test(l)) console.log("TRIAL",trial,l);
+    const hosts=[];
+    for(const l of log.split(/\r?\n/)){
+      const host=l.match(/^AB host=(completion|definition) epoch=(\d+) session=(\d+) lock_us=(\d+) ready_us=(\d+) elapsed_us=(\d+) prior=(\d+) parses=(\d+)$/);
+      if(host){
+        const [,kind,epoch,session,lock,ready,elapsed,prior,parses]=host;
+        hosts.push({kind,epoch,session,lock,ready,elapsed,prior,parses});
+      }
+      const m=l.match(/^I1 stage=(event-frame|ipc-frame) (\{.*\}) status=None$/);
+      if(!m) continue;
+      const row=JSON.parse(m[2]);
+      assert.ok(["project","session_id"].includes(row.key));
+      assert.ok(["completion","definition"].includes(row.kind));
+      if(m[1]==="event-frame"){
+        const i=frames.length;
+        assert.equal(Math.floor(i/4),row.sample);
+        assert.equal(i%4<2?"project":"session_id",row.key);
+        assert.equal(i%2?"definition":"completion",row.kind);
+        frames.push({...row,calls:[]});
+      }else{
+        const frame=frames.at(-1);
+        assert.ok(frame && frame.key===row.key && frame.sample===row.sample && frame.kind===row.kind);
+        frame.calls.push(row);
+      }
+      console.log("PAIR",profile,trial,l);
+    }
+    assert.equal(frames.length,20);
+    assert.equal(hosts.length,20);
+    for(const [i,f] of frames.entries()){
+      assert.equal(f.kind,hosts[i].kind);
+      f.host=hosts[i];
+      assert.ok(f.calls.some(c=>c.op===(f.kind==="completion"?"editor":"definition") && Number.isFinite(c.received)));
+    }
     assert.ok(log.includes("I1 stage=ipc-frame "), "invoke observation missing");
   }
-  checks.push({name, logSha256: sha(log)});
+  checks.push({name,dir,frames,logSha256:sha(log),samples:samples.length,peakMembers,peakBytes,maxGapMs,
+    processSha256:hash(path.join(root,dir,"process.csv")),pwsSha256:hash(path.join(root,dir,"pws.csv"))});
   } catch(e){
     const runs=fs.readdirSync(root).filter(d=>!previous.has(d)&&/^run-[a-f0-9]{32}$/.test(d));
     if(name==="preflight" || runs.length!==1 || fs.readFileSync(path.join(root,runs[0],"contained"),"utf8")!==runs[0].slice(4)) throw e;
@@ -206,7 +278,7 @@ const receipt=JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "wor
 assert.equal(receipt.commit,commit);
 assert.equal(receipt.exeSha256,hash(path.join(desktop,"src-tauri/target/ci-tests/desktop-ci-tests.exe")));
 if(!release) assert.equal(receipt.exeSha256,exeSha256);
-console.log("PUBLIC_AB outcomes",profile,checks,failed);
-fs.writeFileSync(path.join(root,trial?trial+".json":"comparison.json"),JSON.stringify({profile,commit,exeSha256,bundleSha256,checks,failed}),{flag:"wx"});
+console.log("PUBLIC_AB outcomes",profile,trial,checks.map(c=>c.name),failed);
+fs.writeFileSync(path.join(root,trial?trial+".json":"comparison.json"),JSON.stringify({profile,commit,identity,exeSha256,bundleSha256,checks,failed}),{flag:"wx"});
 assert.deepEqual(failed,[]);
-console.log("Public smoke", {commit, exeSha256, bundleSha256, checks});
+console.log("Public smoke", {commit, exeSha256, bundleSha256,checks:checks.map(c=>c.name)});

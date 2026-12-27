@@ -615,81 +615,169 @@ jobs:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release
-      - name: Release dirty sample group 1
-        id: warm_dirty_1
+      - name: Run identical public journeys on replacement UI and the same Release executable
+        id: variant_public
         if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant
+      - name: Release release dirty group 1
+        id: release_dirty_1
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_public.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release dirty-1
-      - name: Release clean sample group 1
-        id: warm_clean_1
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_dirty_1.outcome == 'success' }}
+      - name: Release variant dirty group 1
+        id: variant_dirty_1
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_1.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-1
+      - name: Release variant clean group 1
+        id: variant_clean_1
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_1.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-1
+      - name: Release release clean group 1
+        id: release_clean_1
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_1.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release clean-1
-      - name: Release dirty sample group 2
-        id: warm_dirty_2
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_clean_1.outcome == 'success' }}
+      - name: Release variant dirty group 2
+        id: variant_dirty_2
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_clean_1.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-2
+      - name: Release release dirty group 2
+        id: release_dirty_2
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_2.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release dirty-2
-      - name: Release clean sample group 2
-        id: warm_clean_2
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_dirty_2.outcome == 'success' }}
+      - name: Release release clean group 2
+        id: release_clean_2
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_2.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release clean-2
-      - name: Release dirty sample group 3
-        id: warm_dirty_3
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_clean_2.outcome == 'success' }}
+      - name: Release variant clean group 2
+        id: variant_clean_2
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_clean_2.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-2
+      - name: Release release dirty group 3
+        id: release_dirty_3
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_2.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release dirty-3
-      - name: Release clean sample group 3
-        id: warm_clean_3
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_dirty_3.outcome == 'success' }}
+      - name: Release variant dirty group 3
+        id: variant_dirty_3
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_3.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-3
+      - name: Release variant clean group 3
+        id: variant_clean_3
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_3.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-3
+      - name: Release release clean group 3
+        id: release_clean_3
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_3.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release clean-3
-      - name: Release dirty sample group 4
-        id: warm_dirty_4
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_clean_3.outcome == 'success' }}
+      - name: Release variant dirty group 4
+        id: variant_dirty_4
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_clean_3.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-4
+      - name: Release release dirty group 4
+        id: release_dirty_4
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_4.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release dirty-4
-      - name: Release clean sample group 4
-        id: warm_clean_4
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_dirty_4.outcome == 'success' }}
+      - name: Release release clean group 4
+        id: release_clean_4
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_4.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release clean-4
-      - name: Release dirty sample group 5
-        id: warm_dirty_5
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_clean_4.outcome == 'success' }}
+      - name: Release variant clean group 4
+        id: variant_clean_4
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_clean_4.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-4
+      - name: Release release dirty group 5
+        id: release_dirty_5
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_4.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs --release dirty-5
-      - name: Release clean sample group 5
-        id: warm_clean_5
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' && steps.warm_dirty_5.outcome == 'success' }}
+      - name: Release variant dirty group 5
+        id: variant_dirty_5
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_5.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-5
+      - name: Release variant clean group 5
+        id: variant_clean_5
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_5.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-5
+      - name: Release release clean group 5
+        id: release_clean_5
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_5.outcome == 'success' }}
         timeout-minutes: 7
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
@@ -698,19 +786,25 @@ jobs:
       - name: Require both public comparisons
         if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared
         run: |
-          $results=@("${{ steps.debug_public.outcome }}","${{ steps.release_test_build.outcome }}","${{ steps.release_public.outcome }}","${{ steps.warm_clean_5.outcome }}")
+          $results=@("${{ steps.debug_public.outcome }}","${{ steps.release_test_build.outcome }}","${{ steps.release_public.outcome }}","${{ steps.variant_public.outcome }}","${{ steps.release_dirty_1.outcome }}","${{ steps.variant_dirty_1.outcome }}","${{ steps.variant_clean_1.outcome }}","${{ steps.release_clean_1.outcome }}","${{ steps.variant_dirty_2.outcome }}","${{ steps.release_dirty_2.outcome }}","${{ steps.release_clean_2.outcome }}","${{ steps.variant_clean_2.outcome }}","${{ steps.release_dirty_3.outcome }}","${{ steps.variant_dirty_3.outcome }}","${{ steps.variant_clean_3.outcome }}","${{ steps.release_clean_3.outcome }}","${{ steps.variant_dirty_4.outcome }}","${{ steps.release_dirty_4.outcome }}","${{ steps.release_clean_4.outcome }}","${{ steps.variant_clean_4.outcome }}","${{ steps.release_dirty_5.outcome }}","${{ steps.variant_dirty_5.outcome }}","${{ steps.variant_clean_5.outcome }}","${{ steps.release_clean_5.outcome }}")
           Write-Host "Debug/Release build/Release results: $($results -join ', ')"
           if (@($results | Where-Object { $_ -ne 'success' }).Count) {throw 'comparison incomplete or failed'}
       - name: Retain numeric process samples
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared
         with:
-          name: public-pws
+          name: public-pws-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
           path: |
             ${{ runner.temp }}/public-workbench/run-*/*.csv
             ${{ runner.temp }}/public-release/run-*/*.csv
             ${{ runner.temp }}/public-workbench/comparison.json
             ${{ runner.temp }}/public-release/comparison.json
+            ${{ runner.temp }}/public-release/dirty-*.json
+            ${{ runner.temp }}/public-release/clean-*.json
+            ${{ runner.temp }}/public-variant/run-*/*.csv
+            ${{ runner.temp }}/public-variant/comparison.json
+            ${{ runner.temp }}/public-variant/dirty-*.json
+            ${{ runner.temp }}/public-variant/clean-*.json
           retention-days: 5
           if-no-files-found: error
 
