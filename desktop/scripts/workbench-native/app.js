@@ -1,0 +1,358 @@
+/* global document, window, devicePixelRatio */
+import { Context } from "cordis";
+import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
+import { desktopManagedStorage } from "../../src/plugins/host/storage/storage.ts";
+import { startDesktopRuntime } from "../../src/bootstrap/mainRuntime.ts";
+import { installDesktopWorkbench } from "../../src/bootstrap/installDesktopWorkbench.ts";
+import { createDemoHost } from "../../src/plugins/host/adapters/host.ts";
+import { dialogHost } from "../../src/plugins/host/window/dialogs.ts";
+import { NativePanelService } from "../../src/plugins/host/filesystem/panelService.ts";
+import { invoke } from "@tauri-apps/api/core";
+export async function run(mode, root, stage, sleep) {
+  desktopManagedStorage.available = () => false;
+  const entries = ["SysUserMapper.java", "Other.java"].map((name) => ({
+    name,
+    path: root + "/" + name,
+    directory: false,
+    symlink: false,
+  }));
+  dialogHost.pickDirectory = () => Promise.resolve(root);
+  Object.assign(NativePanelService.prototype, {
+    directory: () => Promise.resolve({ entries, truncated: false }),
+    stat: (path) => Promise.resolve(entries.find((x) => x.path === path)),
+  });
+
+  await stage("shell starting");
+  const counts = [];
+  let rejectOnce = false;
+  Context.prototype.provide = function (name, service) {
+    if (mode === "composer" && name === "host") {
+      Reflect.deleteProperty(Context.prototype, "provide");
+      const read = service.files.editorExclusions;
+      service.files.editorExclusions = async (...args) => {
+        if (rejectOnce) {
+          rejectOnce = false;
+          await stage("rejected once");
+          return [
+            { file: ".aiignore", directory: "", content: "SysUserMapper.java" },
+          ];
+        }
+        return read(...args);
+      };
+      Object.assign(service, {
+        trace: undefined,
+        agentTools: undefined,
+        sessionRecords: undefined,
+        turnChanges: undefined,
+        isNative: () => false,
+        openDevelopmentAcpTransport: () => {
+          void stage("in-memory transport");
+          return Promise.resolve(createComposerAgent((n) => counts.push(n)));
+        },
+      });
+    }
+    return this.reflect.provide(name, service);
+  };
+  startDesktopRuntime(undefined, installDesktopWorkbench, {
+    createHostBackend() {
+      const h = createDemoHost();
+      h.addDir(root);
+      h.scriptCommand("icode", ["--version"], {
+        code: 0,
+        stdout: "1.0.0",
+        stderr: "",
+      });
+      return h;
+    },
+    appearanceRoot: document.documentElement,
+  });
+  await import("../../src/bootstrap/appMain.tsx");
+  await stage("shell loaded");
+
+  let trusted = 0;
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.isTrusted) trusted++;
+    },
+    true,
+  );
+  const shot = async (step) => invoke("i1_shot", { step });
+  const input = (method, params) =>
+    invoke("i1_input", { method: "Input." + method, params });
+  const all = (sel) =>
+    [...document.querySelectorAll(sel)].filter(
+      (el) => el.getClientRects().length,
+    );
+  const btn = (t) =>
+    all("button").find((el) =>
+      [el.innerText.trim(), el.ariaLabel, el.title, el.dataset.hint].includes(
+        t,
+      ),
+    );
+  const text = (t) =>
+    all("span,button,div")
+      .filter((el) => el.innerText.trim() === t)
+      .at(-1);
+  const wait = async (op, label) => {
+    for (let i = 0; i < 75; i++) {
+      let val = op();
+      if (val) return val;
+      await sleep(100);
+    }
+    throw Error("timeout " + label);
+  };
+  const mouse = (type, x, y) =>
+    input("dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      button: type === "mouseMoved" ? "none" : "left",
+      buttons: type === "mousePressed" ? 1 : 0,
+      clickCount: type === "mouseMoved" ? 0 : 1,
+    });
+  const move = async (el, dx) => {
+    const r = el.getBoundingClientRect();
+    let x = r.left + (dx ?? r.width / 2),
+      y = r.top + r.height / 2;
+    await mouse("mouseMoved", x, y);
+    await sleep(125);
+    return [x, y];
+  };
+  async function click(op, label, dx) {
+    let el = await wait(op, label);
+    await sleep(180);
+    const [x, y] = await move(el, dx);
+    const n = trusted;
+    await mouse("mousePressed", x, y);
+    await mouse("mouseReleased", x, y);
+    await sleep(245);
+    if (n === trusted) throw Error("no trusted pointer " + label);
+    await stage("trusted click " + label);
+  }
+  const press = async (key, code, vk, modifiers = 0) => {
+    for (const type of ["rawKeyDown", "keyUp"])
+      await input("dispatchKeyEvent", {
+        type,
+        key,
+        code,
+        windowsVirtualKeyCode: vk,
+        modifiers,
+      });
+    await sleep(230);
+  };
+  const button = (t) => click(() => btn(t), t);
+  const file = (t) => click(() => text(t), t);
+  const lines = () => all(".cm-content .cm-line");
+  const insert = (text) => input("insertText", { text });
+  try {
+    await wait(() => all("input").length >= 2, "identity");
+    if (Math.abs(devicePixelRatio - (mode === "editor-on" ? 1.25 : 1)) > 0.01)
+      throw Error("wrong scale");
+    await shot(1);
+    for (const [i, value] of ["离线测试", "100001"].entries()) {
+      await click(() => all("input")[i], "manual " + i);
+      await insert(value);
+    }
+    await button("登录");
+    await sleep(1100);
+    await shot(2);
+    await button("添加项目");
+    await button("添加文件夹");
+    await button("创建项目");
+    await sleep(650);
+    await shot(3);
+
+    if (mode === "composer") {
+      await click(
+        () =>
+          all("button")
+            .filter(
+              (b) =>
+                b.innerText.trim() === "新建会话" || b.ariaLabel === "新建会话",
+            )
+            .at(-1),
+        "new session",
+      );
+      await sleep(900);
+      await shot(4);
+      await move(await wait(() => text("fixture"), "project"));
+      await button("浏览项目文件");
+      await file("SysUserMapper.java");
+      await wait(() => lines().length >= 4, "editor");
+      await sleep(700);
+      await shot(5);
+      const entry = () => all('[aria-label="消息输入框"]')[0];
+      const select = async (n) => {
+        await click(() => lines()[n - 1], "line" + n, 72);
+        await press("Home", "Home", 36);
+        await press("End", "End", 35, 8);
+        await wait(() => btn("移除本次编辑器引用"), "context");
+      };
+      const send = async (msg, reply) => {
+        await click(entry, "composer");
+        await insert(msg);
+        await sleep(230);
+        await button("发送");
+        await sleep(1100);
+        if (document.body.innerText.includes("会话连接失败"))
+          await stage(
+            "failure " +
+              (
+                document.querySelector("summary")?.parentElement?.textContent ||
+                ""
+              ).slice(0, 125),
+          );
+        await wait(() => text(reply), "reply " + reply);
+        await wait(
+          () => !btn("移除本次编辑器引用") && !entry().value,
+          "cleared",
+        );
+        await stage("accepted " + reply);
+      };
+      await select(3);
+      await shot(6);
+      await send("解释这个方法", "FIRST");
+      await shot(7);
+      await sleep(600);
+      const r = text("FIRST").getBoundingClientRect(),
+        x = r.left + 1,
+        y = r.top + r.height / 2;
+      await mouse("mouseMoved", x, y);
+      await mouse("mousePressed", x, y);
+      for (let i = 1; i <= 10; i++)
+        await input("dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: x + 5.8 * i,
+          y,
+          button: "left",
+          buttons: 1,
+        });
+      await mouse("mouseReleased", x + 58, y);
+      await button("引用到输入框");
+      await button("添加到会话");
+      await wait(() => btn("去掉这条引用"), "manual chip");
+      await shot(8);
+      await send("引用回复", "PLAIN");
+      await wait(() => !btn("去掉这条引用"), "manual removed");
+      await shot(9);
+      await stage("manual quote cleared");
+      await select(4);
+      await click(entry, "composer");
+      await insert("重试");
+      await sleep(250);
+      rejectOnce = true;
+      await button("发送");
+      await wait(
+        () => document.body.innerText.includes("当前代码引用已不可用"),
+        "reject",
+      );
+      if (!btn("移除本次编辑器引用") || entry().value !== "重试")
+        throw Error("rejection lost draft");
+      await shot(10);
+      await stage("reject retained");
+
+      await click(entry, "retry composer");
+      await button("发送");
+      await wait(() => text("NEXT"), "retry");
+      await wait(
+        () => !btn("移除本次编辑器引用") && !entry().value,
+        "cleared retry",
+      );
+      if (JSON.stringify(counts) !== "[1,0,1]")
+        throw Error("wrong counts " + counts);
+      await shot(11);
+      await stage("composer passed counts=1,0,1", true);
+    }
+    await button("设置");
+    await file("编辑器");
+    await sleep(500);
+    await shot(12);
+    const toggle = () =>
+      document.querySelector('input[aria-label="本地自动保存"]');
+    await wait(toggle, "autosave");
+    if (toggle().checked)
+      await click(() => toggle().closest("label"), "autosave off");
+    if (toggle().checked) throw Error("autosave still on");
+    await shot(13);
+    await file("代码智能");
+    await sleep(800);
+    await shot(15);
+    const master = () =>
+      document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
+    if (mode === "editor-on" && !master()?.checked)
+      await click(() => master().closest("label"), "code on");
+    await sleep(1400);
+    await shot(16);
+    await stage(
+      "code checked " +
+        master().checked +
+        " authorized=" +
+        document.body.innerText.includes("当前工作区已授权"),
+    );
+    const on = mode === "editor-on";
+    if (
+      master().checked !== on ||
+      document.body.innerText.includes("当前工作区已授权") !== on
+    )
+      throw Error("authorization not ready");
+    await button("关闭设置");
+    await move(await wait(() => text("fixture"), "project"));
+    await button("浏览项目文件");
+    await file("SysUserMapper.java");
+    await wait(() => lines().length > 12, "editor");
+    await sleep(600);
+    await shot(4);
+    const first = lines()[0].innerText;
+    const before = lines()[11].innerText;
+    await click(() => lines()[11], "line12", 32);
+    await insert("Z");
+    await sleep(350);
+    if (lines()[0].innerText !== first || !lines()[11].innerText.includes("Z"))
+      throw Error("wrong caret");
+    await shot(5);
+    await button("设置");
+    await wait(() => btn("关闭设置"), "settings");
+    await shot(6);
+    await button("关闭设置");
+    await file("Other.java");
+    await wait(() => lines()[0]?.innerText.includes("Other"), "other");
+    await file("SysUserMapper.java");
+    await wait(() => lines()[11]?.innerText.includes("Z"), "retained");
+    await shot(7);
+    await click(() => lines()[11], "refocus", 35);
+    await press("z", "KeyZ", 90, 2);
+    await wait(() => lines()[11]?.innerText === before, "undo after switch");
+    await shot(10);
+    await click(
+      () => all(".cm-lineNumbers [data-annotation-line='7']")[0],
+      "gutter7",
+    );
+    const row7 = lines()[6].textContent;
+    await insert("M");
+    await wait(() => lines()[6].textContent === "M" + row7, "gutter insertion");
+    await shot(11);
+    await button("关闭 文件");
+    await wait(() => btn("放弃修改"), "dirty dialog");
+    await shot(8);
+    await button("取消");
+    await wait(() => lines()[6]?.textContent === "M" + row7, "cancel retained");
+    await shot(9);
+    await button("保存文件");
+    await sleep(600);
+    if (trusted < 23) throw Error("missing clicks");
+    await stage(mode + " passed trusted=" + trusted, true);
+  } catch (e) {
+    await shot(19).catch(() => {});
+    await stage(
+      "FAIL " +
+        String(e).slice(0, 52) +
+        " buttons=" +
+        all("button")
+          .map((x) => x.ariaLabel || x.title || x.innerText)
+          .join("|")
+          .slice(0, 72),
+      false,
+    );
+  }
+}

@@ -1,0 +1,67 @@
+param([ValidateSet("preflight","editor-on","editor-off","composer")] [string]$Mode,[string]$Workspace)
+$ErrorActionPreference="Stop"
+$root=(Resolve-Path $Workspace).Path
+$exe=(Resolve-Path "$root/desktop-i1.exe").Path
+$nonce=[guid]::NewGuid().ToString('N')
+$dir=Join-Path $root "run-$nonce"
+[void](New-Item -ItemType Directory -Path $dir -ErrorAction Stop)
+$fixture=Join-Path $dir 'fixture'
+[void](New-Item -ItemType Directory -Path $fixture -ErrorAction Stop)
+if($Mode -ne "preflight"){
+  $java=@("package example;","public interface SysUserMapper {","    void findFirst();","    void findNext();","    // comment", "    int COUNT = 0;","    void lineSeven();","    // 八","    // 九","    // 十","    // 十一","    void lineTwelve();","}") -join [char]10
+  [IO.File]::WriteAllText("$fixture/SysUserMapper.java",$java)
+  [IO.File]::WriteAllText("$fixture/Other.java","public class Other {}")
+}
+Add-Type -Path "$PSScriptRoot/I1V2.cs"
+Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
+$listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+$listener.Start()
+$port=$listener.LocalEndpoint.Port
+$env:EDITOR_UI_ID=$nonce
+$env:EDITOR_UI_MODE=$Mode
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--host-resolver-rules="MAP * ~NOTFOUND" --disable-background-networking --disable-sync --no-first-run --disable-component-update --disable-quic --disable-domain-reliability --disable-features=OptimizationHints,MediaRouter,AutofillServerCommunication --disable-breakpad --proxy-server=http://127.0.0.1:'+$port
+
+if($Mode -eq 'editor-on'){$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS+=' --force-device-scale-factor=1.25'}else{$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS+=' --force-device-scale-factor=1'}
+$env:USERPROFILE=$env:HOME=$env:LOCALAPPDATA=$env:APPDATA=$dir
+$env:WEBVIEW2_USER_DATA_FOLDER="$dir\webview"
+$env:HTTP_PROXY=$env:HTTPS_PROXY=$env:ALL_PROXY="http://127.0.0.1:$port"
+$env:NO_PROXY=''
+$env:RUST_BACKTRACE='0'
+$env:TEMP=$env:TMP=$dir
+$log=[IO.FileStream]::new("$dir\native.log",[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Inheritable))
+$denied=0
+$focused=$false
+try {
+  $owner=[I1Desktop]::Start($exe,$nonce,$dir,$log.SafeFileHandle.DangerousGetHandle())
+  "private instance $nonce PID $owner"
+  $start=Get-Date
+  $next=$start
+  $known=@($owner)
+  while([I1Desktop]::Running()){
+    while($listener.Pending()){ $listener.AcceptTcpClient().Dispose();$denied++ }
+    if($known -contains [I1Desktop]::Foreground()){$focused=$true}
+    if((Get-Date) -ge $next){
+       $ms = [long]((Get-Date)-$start).TotalMilliseconds
+       $sample = [TreeProbe]::Snapshot($owner,$ms,"$dir/process.csv")
+       [IO.File]::AppendAllText("$dir/pws.csv",($sample+[Environment]::NewLine))
+       $known = [TreeProbe]::Members()
+       $next=$start.AddMilliseconds($ms+46)
+    }
+    if(((Get-Date)-$start).TotalSeconds -gt 190){throw "test watchdog delayed, keep isolated"}
+  }
+  $rc=[I1Desktop]::Finish()
+  Start-Sleep -Milliseconds 1500
+  $end = [TreeProbe]::Snapshot($owner,[long]((Get-Date)-$start).TotalMilliseconds,"$dir/after.csv")
+  $cols=$end.Split(',')
+  "after 1500ms live="+$cols[1]
+  @{mode=$Mode;pid=$owner;id=$nonce;after=$end;rc=$rc;sink=$denied;foreground=$focused;members=$known.Count}|ConvertTo-Json|Set-Content -LiteralPath "$dir/run.json"
+  "code=$rc sink=$denied foreground=$focused members=$($known.Count)"
+  if($focused){throw "unexpected activation"}
+} finally {$listener.Stop();$log.Dispose()}
+Get-Content "$dir/native.log" -Tail 22
+
+if($rc -ne 0 -or $focused -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
+if($Mode -like "editor-*"){
+  $saved=[IO.File]::ReadAllText("$fixture/SysUserMapper.java")
+  if($saved -cne $java.Replace("    void lineSeven();","M    void lineSeven();")){throw "unexpected file after undo and save"}
+}
