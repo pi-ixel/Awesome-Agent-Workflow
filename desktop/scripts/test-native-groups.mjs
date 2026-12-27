@@ -44,6 +44,7 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
   }));
   const groups = [];
   let probeFinished = false;
+  let failProbe = false;
   const probe = "mcp_management::stdio_probe::tests::";
   t.mock.method(child, "spawn", (exe, args) => {
     assert.equal(readFileSync(exe, "utf8"), "test program");
@@ -53,7 +54,7 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
     if (!isProbe) assert.ok(probeFinished);
     queueMicrotask(() => {
       if (isProbe) probeFinished = true;
-      proc.emit("close", 0);
+      proc.emit("close", isProbe && failProbe ? 1 : 0);
     });
     return proc;
   });
@@ -86,4 +87,16 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
   }
   assert.ok(filters.includes("panel_git::actions::"));
   assert.ok(filters.includes("codeagent_sdk::"));
+  // 探测失败不能跳过其他用例，也不能被后续成功结果覆盖。
+  const savedExit = process.exitCode;
+  try {
+    probeFinished = false;
+    failProbe = true;
+    process.exitCode = 0;
+    await import(pathToFileURL(file).href + "?probe=failure");
+    assert.equal(process.exitCode, 1);
+    assert.deepEqual(groups.slice(count * 2), groups.slice(0, count));
+  } finally {
+    process.exitCode = savedExit;
+  }
 });
