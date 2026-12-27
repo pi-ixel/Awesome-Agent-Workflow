@@ -210,7 +210,7 @@ dependencies = [
 [[package]]
 name = "hyper-java-lsp"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-java-lsp?rev=b52480801839ae8b4b5c12dcfb76e2953eaa0c5d#b52480801839ae8b4b5c12dcfb76e2953eaa0c5d"
+source = "git+https://github.com/Hok1/hyper-java-lsp?rev=8e54207f3e2a43d36be75594cdd489ad734c1299#8e54207f3e2a43d36be75594cdd489ad734c1299"
 dependencies = [
  "hyper-lsp-core",
  "roxmltree",
@@ -249,7 +249,7 @@ dependencies = [
 [[package]]
 name = "hyper-web-lsp"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-web-lsp?rev=47a3f98e0d247928e50ba8971375db585dafc778#47a3f98e0d247928e50ba8971375db585dafc778"
+source = "git+https://github.com/Hok1/hyper-web-lsp?rev=56805c62204995610b7efd6a88bd7b6fe34e0719#56805c62204995610b7efd6a88bd7b6fe34e0719"
 dependencies = [
  "hyper-lsp-core",
  "percent-encoding",
