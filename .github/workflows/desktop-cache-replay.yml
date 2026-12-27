@@ -38,7 +38,16 @@ jobs:
           }
           $testSource = @'
           use desktop_java_g1::{Files, Language, domain::Domain};
-          use hyper_java_lsp::JavaProvider;
+          use hyper_java_lsp::JavaFacts;
+          use hyper_lsp_core::shared::{Runtime,WorkspaceFiles};
+          struct Manifest(Files);
+          impl WorkspaceFiles for Manifest {
+              fn visit(&self,c:&Cancellation,visit:&mut dyn FnMut(&str)->Result<()>)->Result<()> {
+                  for k in self.0.keys() { if c.cancelled(){return Err(Error::Cancelled)} visit(k)?; }
+                  Ok(())
+              }
+              fn read(&self,k:&str)->Result<Arc<str>> { self.0.get(k).cloned().ok_or(Error::Denied) }
+          }
           use hyper_lsp_core::*;
           use std::{sync::Arc, path::Path};
           const JAVA:&str="ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java";
@@ -58,14 +67,24 @@ jobs:
               let j=uri(JAVA); let x=uri(XML);
               let jp=pos(&a,53); let xp=pos(&b,129);
               let mut failures=vec![];
-              for valid in [true,false] {
+              for streamed in [false,true] { for valid in [true,false] {
+              println!("STREAMED={streamed} VALID={valid}");
                   let xml=if valid {b.clone()} else {b.replace("com.ruoyi.system.mapper.SysUserMapper","com.ruoyi.system.mapper.NotUserMapper")};
                   if !valid {assert_ne!(xml,b)}
-                  let base=[(j.clone(),Arc::from(a.as_str())),(x.clone(),Arc::from(xml.as_str()))].into_iter().collect();
-                  let p=JavaProvider::new("W",Arc::new(MemoryHost::new("file:///fixture/",20_000_000,7,base)));
+                  let base:Files=[(j.clone(),Arc::from(a.as_str())),(x.clone(),Arc::from(xml.as_str()))].into_iter().collect();
+                  let rt=Runtime::new("W","file:///fixture/",Arc::new(Budget::new(100_000_000))).unwrap();
+                  let java=JavaFacts::install_configured(&rt,16*1024*1024,"null").unwrap();
+                  let session=rt.session("S").unwrap();
+                  let p=if streamed {
+                      java.provider_with_files(session,Arc::new(Manifest(base)))
+                  } else {
+                      let saved=base.into_iter().map(|(uri,text)|Change::Saved{uri,text}).collect::<Vec<_>>();
+                      rt.apply(&saved).unwrap();
+                      java.provider(session)
+                  };
                   let h=p.attach("W",serde_json::Value::Null,20_000_000).unwrap();
                   for (label,src,at,dst,point) in [("java-to-xml",&j,jp.clone(),&x,&xp),("xml-to-java",&x,xp.clone(),&j,&jp)] {
-                      let req=Request{contract:"H1".into(),request_id:label.into(),workspace_id:"W".into(),session_id:"S".into(),revision:h.revision(),operation:Operation::Definition,document:Some(Document{uri:src.clone(),version:1}),position:Some(Position{line:at.line,character:at.character+2}),query:None,include_declaration:None,limit:Some(50),cursor:None};
+                      let req=Request{contract:"H1".into(),request_id:label.into(),workspace_id:"W".into(),session_id:"S".into(),revision:h.revision(),operation:Operation::Definition,document:Some(Document{uri:src.clone(),version:h.read("S",src).unwrap().version}),position:Some(Position{line:at.line,character:at.character+2}),query:None,include_declaration:None,limit:Some(50),cursor:None};
                       let page=collect(&p,&h,&req,&Cancellation::default());
                       let hit=page.items.iter().any(|it| &it.uri==dst && it.range.start.line==point.line && it.range.start.character==point.character);
                       let cross=page.items.iter().any(|it| &it.uri==dst);
@@ -75,6 +94,7 @@ jobs:
                   let q=Request{contract:"H1".into(),request_id:"symbols".into(),workspace_id:"W".into(),session_id:"S".into(),revision:h.revision(),operation:Operation::WorkspaceSymbol,document:None,position:None,query:Some(KEY.into()),include_declaration:None,limit:Some(100),cursor:None};
                   let page=collect(&p,&h,&q,&Cancellation::default());
                   println!("H1 workspaceSymbol valid={valid} status={:?} complete={} items={:?}",page.status,page.complete,page.items.iter().map(|it| (&it.name,it.uri.ends_with(".xml"),it.range.start.line+1)).collect::<Vec<_>>());
+              }
               }
               let d=Domain::open(&root,"ruoyi",Arc::new(Budget::new(100_000_000)),None).unwrap();
               let files:Files=[(JAVA.to_owned(),a.into())].into();
