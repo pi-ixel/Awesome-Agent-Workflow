@@ -98,9 +98,12 @@ export function FileAnnotations({
     const element = root.current;
     if (!element || !annotationEditor || !currentTarget) return;
     let lineStart: number | null = null;
+    let placedCaret = false;
     const down = (event: PointerEvent) => {
       const node = event.target instanceof Element ? event.target : null;
+      lineStart = null;
       if (source && node?.matches("[data-annotation-line]")) {
+        placedCaret = !!sourceEditor && event.defaultPrevented;
         lineStart = Number(node.getAttribute("data-annotation-line"));
         event.preventDefault();
       }
@@ -109,11 +112,15 @@ export function FileAnnotations({
       if (event instanceof KeyboardEvent && event.key === "Escape") return;
       const selection = window.getSelection();
       if (lineStart !== null && event instanceof PointerEvent) {
-        const end = Number(
-          (event.target as Element)
-            .closest("[data-file-line]")
-            ?.getAttribute("data-file-line") ?? lineStart,
+        const row = (event.target as Element).closest<HTMLElement>(
+          "[data-file-line],[data-annotation-line]",
         );
+        const end = Number(row?.dataset.fileLine ?? row?.dataset.annotationLine ?? lineStart);
+        // 行号单击已由 CM 定位。只有拖动到其他行时才改为整行选区。
+        if (placedCaret && end === lineStart) {
+          lineStart = null;
+          return;
+        }
         const first = element.querySelector(
           `[data-file-line="${Math.min(lineStart, end)}"] code`,
         );

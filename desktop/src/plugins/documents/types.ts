@@ -44,6 +44,7 @@ export interface MarkdownSnapshot {
   readonly documents: Readonly<Record<string, DocumentSnapshot>>;
   readonly confirmation: boolean;
   readonly confirmationProject?: string;
+  readonly confirmationPaths?: readonly string[];
   readonly promptError: string | null;
 }
 
@@ -78,7 +79,7 @@ export interface DocumentEditor {
   save(path: string, force?: boolean): Promise<boolean>;
   unsaved(project?: string): readonly MarkdownDocument[];
   confirm(project?: string): Promise<boolean>;
-  guard(action: () => void, project?: string): boolean;
+  guard(action: () => void, project?: string, paths?: readonly string[]): boolean;
   settle(choice: "save" | "discard" | "cancel"): Promise<void>;
 }
 

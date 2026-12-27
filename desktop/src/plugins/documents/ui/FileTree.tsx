@@ -552,12 +552,7 @@ export function FileTree({
 
   /** 预览正文内链（markdown 链接等）：预览区换内容 + 树逐级展开定位。 */
   const openPreviewPath = useCallback(
-    function openPath(path: string, line?: number) {
-      if (
-        pathKey(preview?.path ?? "") !== pathKey(path) &&
-        !documents.editor.guard(() => openPath(path, line))
-      )
-        return;
+    (path: string, line?: number) => {
       setPreview({ path, line });
       const ancestorDirectories = getAncestorDirectories(root, path);
       pendingRevealKeyRef.current = pathKey(path);
@@ -573,7 +568,7 @@ export function FileTree({
         }
       })();
     },
-    [documents, loadDirectory, root, setExpandedKeys, preview],
+    [loadDirectory, root, setExpandedKeys],
   );
 
   const navigateFile = useCallback((path: string, line?: number, anchor?: HTMLElement) => {
@@ -676,10 +671,7 @@ export function FileTree({
     () => ({
       usesPointerDrag: documents.usesPointerFileDrag,
       preview: documents.preview,
-      onSelect: (row) => {
-        if (row.type === "directory" || !documents.editor.unsaved().length)
-          setSelectedKey(row.key);
-      },
+      onSelect: (row) => setSelectedKey(row.key),
       onToggleDirectory: directoryAction,
       onOpenFile: openPrimary,
       onOpenContextMenu: openRowMenu,
@@ -906,7 +898,7 @@ export function FileTree({
                             radio: true,
                             selected,
                             onSelect: () => {
-                              if (!selected && documents.editor.guard(select)) select();
+                              if (!selected) select();
                             },
                           };
                         }),
