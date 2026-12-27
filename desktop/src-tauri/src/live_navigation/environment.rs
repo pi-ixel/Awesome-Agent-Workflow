@@ -2,6 +2,10 @@
 //! directory, file contents, version subprocess or dependency cache access.
 use super::*;
 mod dependency;
+// Exercise the grant contract without exposing an IPC entry until the
+// workspace can supply an authoritative dependency graph and session.
+#[cfg(test)]
+mod sources;
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]

@@ -37,6 +37,59 @@ fn archive(path: &Path, files: &[(&str, &str)]) {
 }
 
 #[test]
+fn selected_source_resolves_only_a_partial_definition_and_rechecks_on_open() {
+    use hyper_lsp_core::{Cancellation, MemoryHost};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp
+        .path()
+        .join("org/example/demo/1.0/demo-1.0-sources.jar");
+    let source = "package example; public class Api { public long value(){ return 1; } }";
+    archive(&path, &[("example/Api.java", source)]);
+    let b = binding();
+    let grant = Grant::authorize(&b, &path, LIMITS, || true).unwrap();
+    let ticket = grant.ticket();
+    let caller = "import example.Api; class C { Api a; void f(){ a.value(); } }";
+    let root = "file:///fixture/";
+    let provider =
+        hyper_java_lsp::create_provider(&b.project, b.revision, root, &json!({"C.java":caller}))
+            .unwrap();
+    let request = json!({
+        "contract":"H1", "operation":"definition", "revision":b.revision,
+        "workspaceId":b.project, "sessionId":b.session, "requestId":"synthetic",
+        "document":{"uri":"file:///fixture/C.java","version":1},
+        "position":{"line":0,"character":caller.find("value").unwrap()}
+    });
+    let uri = format!("jar:file:///fixture/{ticket}.jar!/example/Api.java");
+    let preview = grant.open(&b, ticket, LIMITS, || true).unwrap();
+    let result = {
+        let host = MemoryHost::new(root, 65536, b.revision, BTreeMap::new())
+            .with_dependencies(BTreeMap::from([(uri.clone(), preview.text)]));
+        provider
+            .query_with_dependency(
+                &request,
+                &host,
+                &uri,
+                &Cancellation::default(),
+                LIMITS.entry_bytes,
+            )
+            .unwrap()
+    };
+    assert_eq!(result["status"], "partial");
+    assert_eq!(result["items"][0]["uri"], uri);
+    assert_eq!(result["items"][0]["confidence"], "inferred");
+    assert_eq!(provider.query(&request)["items"], json!([]));
+    assert_eq!(
+        grant.open(&b, ticket, LIMITS, || true).unwrap().version,
+        preview.version
+    );
+    archive(&path, &[("example/Api.java", SOURCE)]);
+    assert!(grant.open(&b, ticket, LIMITS, || true).is_err());
+}
+
+#[test]
 fn exact_coordinate_and_ticket_are_bound_to_the_active_scope() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp
