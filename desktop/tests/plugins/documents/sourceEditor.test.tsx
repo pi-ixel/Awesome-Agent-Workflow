@@ -631,3 +631,37 @@ it("追溯列展开和收起后重新测量换行，保留视图且相同宽度�
     editor.dispose();
   }
 });
+
+it("首次交付导航视图时已应用源码扩展和折行偏好，切换偏好保留选区及撤销", () => {
+  const editor = createMarkdownEditor(documentFileHost);
+  editor.receive(path, "class Hello {}");
+  const ready = vi.fn((view: EditorView | null) => view && ({
+    view, label: view.contentDOM.getAttribute("aria-label"),
+    wrap: view.contentDOM.classList.contains("cm-lineWrapping"),
+  }));
+  const tools = vi.fn();
+  const extension = EditorView.contentAttributes.of({ "aria-label": "当前源码" });
+  const show = (wrap: boolean) => (
+    <SourceEditor editor={editor} path={path} wrap={wrap} extensions={extension}
+      onReady={ready} onTools={tools} markerWidth={0} />
+  );
+  const ui = render(show(false));
+  try {
+    const first = ready.mock.results[0]!.value as { view: EditorView; label: string | null; wrap: boolean };
+    expect(first.label).toBe("当前源码");
+    expect(first.wrap).toBe(false);
+    const view = first.view;
+    act(() => view.dispatch({ changes: { from: 6, to: 11, insert: "World" }, selection: { anchor: 6, head: 11 } }));
+    ui.rerender(show(true));
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(view.contentDOM.classList.contains("cm-lineWrapping")).toBe(true);
+    expect(view.state.sliceDoc(6, 11)).toBe("World");
+    expect(view.state.selection.main.from).toBe(6);
+    expect(view.state.selection.main.to).toBe(11);
+    act(() => { expect(undo(view)).toBe(true); });
+    expect(view.state.doc.toString()).toBe("class Hello {}");
+  } finally {
+    ui.unmount();
+    editor.dispose();
+  }
+});
