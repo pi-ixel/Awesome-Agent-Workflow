@@ -146,6 +146,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne 'ff40e360e9661b79526d3c913465833a8031da4b') { throw 'unverified candidate' }
+          if ((git -C ../.probe rev-parse HEAD) -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) { throw "unverified script source" }
           $probe = "../.probe/isolated/windows/vue-http"
           if ((Test-Path 'scripts/public-data-check') -or (Test-Path 'scripts/verify-public-native.mjs')) { throw 'staged script collision' }
           Copy-Item -LiteralPath "$probe/public-data-check" -Destination 'scripts/public-data-check' -Recurse
@@ -227,7 +228,7 @@ jobs:
           CANDIDATE: ff40e360e9661b79526d3c913465833a8031da4b
         run: node scripts/verify-cache-ui.mjs
       - name: Require all phases and all public actions
-        if: always()
+        if: always() && !cancelled()
         run: |
           $public=Get-Content -Raw -LiteralPath "$env:RUNNER_TEMP/public-workbench/comparison.json" | ConvertFrom-Json
           $cache=Get-Content -Raw -LiteralPath "$env:RUNNER_TEMP/cache-workbench/comparison.json" | ConvertFrom-Json
@@ -236,7 +237,7 @@ jobs:
           if ($LASTEXITCODE) {throw 'unexpected checkout changes'}
       - name: Retain numeric samples and validated hashes only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
+        if: always() && !cancelled()
         with:
           name: real-cache-and-public
           path: |

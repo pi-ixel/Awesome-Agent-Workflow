@@ -109,7 +109,16 @@ const checks = [], failed = [];
 console.log("Runtime", process.version, "CPU and OS");
 execFileSync("pwsh",["-NoProfile","-Command",'Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,FreePhysicalMemory|Format-List; Get-CimInstance Win32_Processor|Select-Object Name,NumberOfLogicalProcessors|Format-List; Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Directory|Select-Object Name|Format-List'],{stdio:"inherit"});
 
-assert.equal(exeSha256,"d54aa8fcf224396483e0cec9e33f6a1d9353203ff2860aff6f14de7f6b751a55");
+assert.equal(execFileSync("git",["-C","../.probe","rev-parse","HEAD"],{cwd:desktop,encoding:"utf8"}).trim(),process.env.GITHUB_SHA);
+const certified=JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP,"workbench-summary.json"),"utf8"));
+const originalReceipt=JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP,"workbench-gate","receipt.json"),"utf8"));
+assert.equal(commit,"ff40e360e9661b79526d3c913465833a8031da4b");
+assert.equal(certified.commit,commit);
+assert.equal(originalReceipt.commit,commit);
+assert.equal(certified.exeSha256,exeSha256);
+assert.equal(originalReceipt.exeSha256,exeSha256);
+assert.equal(hash(exe),exeSha256);
+console.log("Paired candidate and original workbench SHA256",commit,exeSha256);
 const navigation=["forward","reverse","definition","references"];
 const scope=["atomic","cancel","stale","revoke","literal","interpolation","shadow","sibling","free-sibling"];
 const group=process.env.PROBE_SET;
