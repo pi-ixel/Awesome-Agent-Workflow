@@ -37,8 +37,8 @@ const languages = [
 const versions = {
   Desktop: version,
   Core: "0.1.4 · 6b9d646a",
-  Java: "0.1.4 · 8e54207f",
-  Web: "0.1.4 · 56805c62",
+  Java: "0.1.4 · 2bdbebb7",
+  Web: "0.1.4 · 79e23692",
   Rust: "0.1.5 · b7428a60",
 };
 function Btn({
