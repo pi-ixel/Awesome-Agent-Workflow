@@ -21,9 +21,16 @@ if ($reopen) {
   if (!(Test-Path -LiteralPath $profileFolder -PathType Container)) { throw 'missing seed profile' }
 }
 if($Mode -ne "preflight"){
-  Copy-Item -Path "$env:RUNNER_TEMP/RuoYi-Vue/*" -Destination $fixture -Recurse -ErrorAction Stop
+  Copy-Item -Path "$env:RUNNER_TEMP/RuoYi-Vue/*" -Destination $fixture -Recurse -Force -ErrorAction Stop
   if (@(Get-ChildItem $fixture -Recurse -File -Filter *.java).Count -ne 266) {throw 'incomplete Java root'}
-  $baselineHashes=Get-ChildItem $fixture -Recurse -File|Get-FileHash -Algorithm SHA256
+  $baselineHashes=Get-ChildItem $fixture -Recurse -File -Force|Get-FileHash -Algorithm SHA256
+  $manifest=Get-Content "$env:RUNNER_TEMP/RuoYi-Vue.json" -Raw|ConvertFrom-Json -AsHashtable
+  if ($manifest.Count -ne $baselineHashes.Count){throw "incomplete archive"}
+  foreach ($entry in $baselineHashes) {
+    $rel=[IO.Path]::GetRelativePath($fixture,$entry.Path).Replace('\','/')
+    if ($manifest[$rel] -ne $entry.Hash){throw 'invalid content'}
+  }
+  "verified archive $($manifest.Count) files mode=$Mode"
 }
 Add-Type -Path "$PSScriptRoot/I1V2.cs"
 Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
@@ -121,6 +128,6 @@ try {
 Get-Content "$dir/native.log" -Tail 60
 if($missing -ne 0 -or $rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
 if ($Mode -ne "preflight") {
-  $finalHashes=Get-ChildItem $fixture -Recurse -File|Get-FileHash -Algorithm SHA256
+  $finalHashes=Get-ChildItem $fixture -Recurse -File -Force|Get-FileHash -Algorithm SHA256
   if (Compare-Object $baselineHashes $finalHashes -Property Path,Hash){throw 'project changed'}
 }
