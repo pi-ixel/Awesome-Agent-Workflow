@@ -88,6 +88,13 @@ struct Cache {
     domain: Option<(Domain, Arc<hyper_lsp_core::shared::Session>)>,
 }
 // 视图代次独立于 H1 快照版本，切换会话或重新打开也不会复用。
+#[cfg(test)]
+fn probe(kind: &str, fields: std::fmt::Arguments<'_>) {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    if std::env::var("EDITOR_UI_MODE").as_deref() == Ok("editor-off") {
+        eprintln!("RUST_PROBE n={} event={kind} {fields}", SEQ.fetch_add(1, Ordering::Relaxed));
+    }
+}
 static NEXT_VIEW: AtomicU64 = AtomicU64::new(1);
 fn next_view() -> u64 {
     NEXT_VIEW.fetch_add(1, Ordering::AcqRel)
@@ -252,11 +259,16 @@ impl Scope {
         self.cancel();
         (previous, epoch)
     }
+    #[cfg_attr(test, track_caller)]
     fn invalidate(&self) {
+        #[cfg(test)]
+        probe("invalidate", format_args!("caller_line={}", std::panic::Location::caller().line()));
         self.reset_cache(|_, _, _| Cache::default());
     }
     fn reset_cache(&self, reset: impl FnOnce(Cache, u64, u64) -> Cache) {
         let (previous, epoch) = self.fence_reads();
+        #[cfg(test)]
+        probe("fence", format_args!("prev={previous} epoch={epoch}"));
         if let Ok(mut c) = self.catalog.lock() {
             *c = std::sync::Weak::new();
         }
@@ -265,9 +277,16 @@ impl Scope {
         }
         if let Ok(mut cache) = self.cache.try_lock() {
             let old = std::mem::take(&mut *cache);
+            #[cfg(test)]
+            probe("reset", format_args!("epoch={epoch} cached={} disk={} pending={} old_domain={} handoff={}", old.epoch,old.disk.len(),old.pending.len(),old.domain.is_some(),old.saved_rust.is_some()));
             if previous < epoch && self.epoch.load(Ordering::Acquire) == epoch {
                 *cache = reset(old, previous, epoch);
+                #[cfg(test)]
+                probe("reset_done", format_args!("epoch={epoch} handoff={}",cache.saved_rust.is_some()));
             }
+        } else {
+            #[cfg(test)]
+            probe("reset_busy", format_args!("epoch={epoch}"));
         }
     }
     fn index(&self) -> Arc<Search> {
@@ -293,6 +312,8 @@ impl Scope {
             || self.epoch.load(Ordering::Acquire) != epoch
             || EDITS.load(Ordering::Acquire) % 2 != 0
         {
+            #[cfg(test)]
+            probe("lane_stale",format_args!("epoch={epoch} now={} cancelled={cancelled} revoked={}",self.epoch.load(Ordering::Acquire),self.revoked.load(Ordering::Acquire)));
             return Err(STALE.into());
         }
         Ok(())
@@ -899,11 +920,21 @@ impl Scope {
             (bytes + sub.bytes, count + sub.disk.len())
         });
         // Always enumerate and verify the current disk inputs before reattaching Core.
+        #[cfg(test)]
+        probe("load",format_args!("epoch={epoch} op={} plan={} action={} handoff={} domain={} disk={}",
+            input["op"].as_str().unwrap_or("-"),
+            match plan {ReadPlan::Document(_)=>"document",ReadPlan::Focus(_)=>"focus",ReadPlan::All=>"all",ReadPlan::Single(_)=>"single",ReadPlan::Visible(..)=>"visible",ReadPlan::Routes=>"routes"},
+            input["request"]["action"]["op"].as_str().unwrap_or("-"),
+            cache.saved_rust.is_some(),cache.domain.is_some(),cache.disk.len()));
         let saved = cache.saved_rust.take();
         self.load(&self.root, used, &mut cache, lane, epoch, windows, plan)?;
+        #[cfg(test)]
+        probe("loaded",format_args!("epoch={epoch} disk={} pending={} draft={}",cache.disk.len(),cache.pending.len(),cache.dirty.len()));
         if let Some(saved) = saved {
             self.check_lane(lane, epoch)?;
             saved.restore(&mut cache, epoch);
+            #[cfg(test)]
+            probe("restored",format_args!("epoch={epoch} ok={}",cache.domain.is_some()));
         }
         if rebuilding && (cache.partial || cache.inventory.is_some()) {
             return self.rebuild_large(&mut cache, seq, epoch);
@@ -1084,7 +1115,7 @@ impl Scope {
                         }
                         self.check_lane(lane, epoch)?;
                         #[cfg(test)]
-                        DOMAINS.fetch_add(1, Ordering::Relaxed);
+                        probe("fresh",format_args!("epoch={epoch} domain={} disk={}",DOMAINS.fetch_add(1, Ordering::Relaxed)+1,cache.disk.len()));
                         cache.domain = Some((d, session));
                     }
                     let (domain, session) = cache.domain.as_mut().ok_or(STALE)?;
@@ -1521,6 +1552,8 @@ pub fn watch_end(id: Option<u64>) {
 }
 impl Scope {
     fn forget(&self, paths: &[PathBuf]) {
+        #[cfg(test)]
+        probe("watch",format_args!("count={}",paths.len()));
         if let Ok(mut h) = self.hints.lock() {
             // Bump the revision under the same lock used to publish a file mark.
             self.invalidate();
