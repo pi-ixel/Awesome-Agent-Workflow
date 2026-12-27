@@ -45,7 +45,23 @@ try {
   $start=Get-Date
   $next=$start
   $known=@($owner)
+  $outside = 0
+  $other = Join-Path $fixture 'Other.java'
+  $baseline = "DISK public class Other {`n// middle`n}"
+  $changed = $baseline + ' // external'
   while([I1Desktop]::Running()){
+    # Synchronize only on the two captured edits in this fresh, isolated run.
+    if ($Mode -eq 'editor-off') {
+      if ($outside -eq 0 -and (Test-Path -LiteralPath "$dir/frame-25.png")) {
+        if ([IO.File]::ReadAllText($other) -cne 'public class Other {}') { throw 'premature save' }
+        [IO.File]::WriteAllText($other, $baseline)
+        $outside = 1
+      } elseif ($outside -eq 1 -and (Test-Path -LiteralPath "$dir/frame-29.png")) {
+        if ([IO.File]::ReadAllText($other) -cne $baseline) { throw 'conflict was overwritten' }
+        [IO.File]::WriteAllText($other, $changed)
+        $outside = 2
+      }
+    }
     while($listener.Pending()){ $listener.AcceptTcpClient().Dispose();$denied++ }
     if($known -contains [I1Desktop]::Foreground()){$focused=$true}
     if((Get-Date) -ge $next){
@@ -80,4 +96,8 @@ if ($Mode -like 'editor-*') {
       throw 'Arrow navigation modified a fixture'
     }
   }
+}
+
+if ($Mode -eq 'editor-off' -and ($outside -ne 2 -or [IO.File]::ReadAllText($other) -cne ('LOCAL ' + $changed))) {
+  throw 'expected both disjoint edits after explicit save'
 }
