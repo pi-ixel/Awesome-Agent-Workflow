@@ -19,7 +19,7 @@ type Rules = NonNullable<DocumentFileHost["editorExclusions"]>;
 type Controls = {
   enabled(): boolean;
   active(project: string, tab: string): boolean;
-  subscribe(refresh: () => void): () => void;
+  subscribe(refresh: () => void, closed: (project: string, tab: string) => void): () => void;
 };
 type Mount = { project: string; tab: string; path: string; view: EditorView };
 type Bindings = {
@@ -127,9 +127,15 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
   let controls: Controls | undefined, detach: (() => void) | undefined;
   let active: Mount | undefined;
   let mountedId: string | undefined;
-  // 文档快照会随保存和恢复替换，docId 则只在关闭后重开时改变。
-  // 只在挂载时清理旧标识，输入和选区通知不遍历工作区。
-  const tokens = new Map<string, object>();
+  // 干净文件切出后会释放快照。令牌随项目和标签生存，树内按文件区分，
+  // 不持有正文、选区或编辑器实例。只有实际读取引用时才分配。
+  const tokens = new Map<string, Map<string, Map<string, object>>>();
+  function closeTab(project: string, tab: string) {
+    const key = pathKey(project);
+    const tabs = tokens.get(key);
+    tabs?.delete(tab);
+    if (tabs?.size === 0) tokens.delete(key);
+  }
   let checkedVersion: number | undefined;
   let sensitive = false;
   let allowed = false,
@@ -244,8 +250,16 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
         return focus;
     },
     selectionToken(project, agentKey) {
-      const current = source.read(project, agentKey);
-      return current && tokens.get(current.docId);
+      if (!active || !source.read(project, agentKey)) return;
+      const key = pathKey(project);
+      const tabs = tokens.get(key) ?? new Map<string, Map<string, object>>();
+      const files = tabs.get(active.tab) ?? new Map<string, object>();
+      const file = pathKey(active.path);
+      const token = files.get(file) ?? {};
+      files.set(file, token);
+      tabs.set(active.tab, files);
+      tokens.set(key, tabs);
+      return token;
     },
     // 排队、重发时标签可能已关闭。仅以发送目标和冻结的相对路径重新访问授权端口。
     async verify(project, agentKey, frozen) {
@@ -262,7 +276,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     controls(value) {
       detach?.();
       controls = value;
-      detach = value.subscribe(() => refresh());
+      detach = value.subscribe(() => refresh(), closeTab);
       refresh(true);
       return () => {
         if (controls === value) {
@@ -277,12 +291,11 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       active = m;
       checkedVersion = undefined;
       mountedId = editor.snapshot(m.path)?.docId;
-      const live = new Set(Object.values(editor.state.getState().documents).map((doc) => doc.docId));
-      for (const id of tokens.keys()) if (!live.has(id)) tokens.delete(id);
-      if (mountedId && !tokens.has(mountedId)) tokens.set(mountedId, {});
+      const owner = pathKey(m.project);
+      const file = pathKey(m.path);
       const change = (renew = false) => {
         if (active !== m) return;
-        if (renew && mountedId) tokens.set(mountedId, {});
+        if (renew) tokens.get(owner)?.get(m.tab)?.delete(file);
         update();
       };
       updates.set(m.view, change);
@@ -304,6 +317,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
   return {
     source,
     release(project: string) {
+      tokens.delete(pathKey(project));
       if (active && pathKey(project) === pathKey(active.project)) {
         active = undefined;
         refresh(true);
