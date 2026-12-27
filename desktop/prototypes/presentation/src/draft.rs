@@ -1216,7 +1216,18 @@ impl Draft {
                 })
                 .collect(),
         };
-        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("草稿目录不存在")?)?;
+        // The checkpoint will be persisted. Let Windows start normal write-back
+        // while serializing instead of marking the entire file as discardable.
+        #[cfg(windows)]
+        let mut tmp = tempfile::Builder::new().make_in(directory, |candidate| {
+            std::fs::OpenOptions::new()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .open(candidate)
+        })?;
+        #[cfg(not(windows))]
+        let mut tmp = tempfile::NamedTempFile::new_in(directory)?;
         let snapshot = elapsed();
         // 合并序列化器产生的小写入，刷新成功后再同步落盘和原子替换。
         {
