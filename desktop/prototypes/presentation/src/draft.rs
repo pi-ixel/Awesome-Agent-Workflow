@@ -1229,14 +1229,11 @@ impl Draft {
         }
         let written = elapsed();
         tmp.as_file().sync_all()?;
-        let synced = elapsed();
         tmp.persist(path)?;
         if timing.is_some() {
-            let replaced = elapsed();
             eprintln!(
-                "slides-perf rev={} prepare_us={} snapshot_us={} write_us={} sync_and_replace_us={} sync_us={} replace_us={}",
-                self.rev, prepare, snapshot - prepare, written - snapshot, replaced - written,
-                synced - written, replaced - synced
+                "slides-perf rev={} prepare_us={} snapshot_us={} write_us={} sync_and_replace_us={}",
+                self.rev, prepare, snapshot - prepare, written - snapshot, elapsed() - written
             );
         }
         Ok(())
