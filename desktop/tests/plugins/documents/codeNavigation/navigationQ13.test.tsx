@@ -279,6 +279,33 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
   fireEvent.mouseUp(document.querySelector("aside")!, { button: 4 });
   await row(c);
 });
+it("同一布局重挂既有 CM 锚点时精确恢复双轴，后续用户滚动不被重置", async () => {
+  const t = setup();
+  const pane = () => document.querySelector<HTMLElement>("[data-code-scroll]")!;
+  await t.row(a);
+  const original = pane();
+  Object.defineProperty(original, "clientHeight", { value: 300 });
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(610);
+  original.scrollTop = 1545;
+  original.scrollLeft = 23;
+  const capture = vi.spyOn(EditorView.prototype, "scrollSnapshot");
+  await t.jump(a);
+  await t.row(b);
+  expect(capture).toHaveBeenCalledOnce();
+  expect(trailFor(t.grant).destination(b, -1)?.scroll).toEqual({ top: 1545, left: 23 });
+  fireEvent.keyDown(document.querySelector("aside")!, { key: "ArrowLeft", ctrlKey: true, altKey: true });
+  await t.row(a);
+  const restored = pane();
+  expect(restored).not.toBe(original);
+  expect(restored.scrollTop).toBe(1545);
+  expect(restored.scrollLeft).toBe(23);
+  restored.scrollTop = 1230;
+  restored.scrollLeft = 5;
+  fireEvent.scroll(restored);
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  expect(restored.scrollTop).toBe(1230);
+  expect(restored.scrollLeft).toBe(5);
+});
 it("实时历史跨宽度重挂复用 CM 锚点，新授权仅按旧版双轴元数据恢复", async () => {
   const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto");
   vi.stubGlobal("crypto", webcrypto);
@@ -664,7 +691,7 @@ async function mapperGutter(path: string) {
   const arrow = await screen.findByRole("button", {
     name: (xml ? "查找 Java 声明" : "查找 Mapper") + " selectUserById",
   });
-  return { ...t, arrow, inspectCode, mapperOrigins, resolveOrList, origin };
+  return { ...t, arrow, inspectCode, mapperOrigins, resolveOrList, origin, view };
 }
 it.each([mapperJava, mapperXml])("Mapper 箭头按可见声明查找，点击后只查一次并居中：%s", async (path) => {
   const t = await mapperGutter(path);
@@ -676,6 +703,11 @@ it.each([mapperJava, mapperXml])("Mapper 箭头按可见声明查找，点击后
     expect(t.inspectCode).not.toHaveBeenCalled();
     expect(document.querySelectorAll(".code-gutter")).toHaveLength(1);
   } else expect(t.mapperOrigins.mock.calls[0]?.[4]).toBe(4);
+  const caret = t.view.state.doc.line(t.origin.start.line + 1).from + t.origin.start.character + 3;
+  act(() => {
+    t.view.dispatch({ selection: { anchor: caret } });
+    t.view.focus();
+  });
   const scroll = vi.spyOn(EditorView, "scrollIntoView");
   fireEvent.click(t.arrow);
   const view = await mapperView(path === mapperXml ? javaMethod : xmlStatement);
@@ -683,6 +715,12 @@ it.each([mapperJava, mapperXml])("Mapper 箭头按可见声明查找，点击后
   const { from, to } = view.state.selection.main;
   expect(view.state.sliceDoc(from, to)).toBe("selectUserById");
   expect(scroll).toHaveBeenCalledWith(from, { y: "center" });
+  scroll.mockClear();
+  fireEvent.keyDown(view.contentDOM, { key: "ArrowLeft", ctrlKey: true, altKey: true });
+  const back = await mapperView(path === mapperXml ? xmlStatement : javaMethod);
+  expect(back.state.selection.main.empty).toBe(true);
+  expect(back.state.selection.main.head).toBe(caret);
+  expect(scroll).not.toHaveBeenCalled();
 });
 it.each(["撤权", "禁用标记", "快照过期"])("Mapper 箭头失效后不请求定义：%s", async (change) => {
   const t = await mapperGutter(mapperXml);
@@ -727,6 +765,43 @@ it("跨文件定义即使只有一条精确候选，部分结果也须选择并�
   expect(resolveOrList).toHaveBeenCalledTimes(1);
   expect(t.resolve).not.toHaveBeenCalled();
   expect(trailFor(t.grant).can(b, -1)).toBe(true);
+});
+it.each([mapperJava, mapperXml])("候选历史摘要等待期间宿主撤销文件权限，拒绝跳转：%s", async (revoked) => {
+  const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  let release!: () => void;
+  const gate = new Promise<void>((done) => { release = done; });
+  const digest = webcrypto.subtle.digest.bind(webcrypto.subtle);
+  const paused = vi.spyOn(webcrypto.subtle, "digest").mockImplementation(async (...args) => {
+    const result = await digest(...args);
+    await gate;
+    return result;
+  });
+  const page: CandidatePage = {
+    ...definitions(),
+    items: [{ name: "selectUserById", kind: "statement", line: 2,
+      path: mapperXml, epoch: 7, exact: false, range: xmlSpan }],
+  };
+  const t = setup({
+    historyKey: "mapper-proof", resolveOrList: () => Promise.resolve(page),
+  }, mapperSource, mapperJava);
+  t.versions.set(mapperJava, "j1");
+  t.versions.set(mapperXml, "x1");
+  let denied = false;
+  const confirm = vi.fn<Grant["confirm"]>((path) => Promise.resolve(!denied || path !== revoked));
+  t.grant.confirm = confirm;
+  mapperKey(await mapperView(javaMethod));
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  fireEvent.click(modal.querySelector(".route-hit button")!);
+  await waitFor(() => expect(paused).toHaveBeenCalledTimes(2));
+  // 整体工作区授权仍在，只有宿主对原文件版本的复核能察觉变化。
+  expect(t.grant.current()).toBe(true);
+  denied = true;
+  release();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "选择定义" })).toBeNull());
+  expect(t.panel().tabs.map((tab) => tab.data?.path)).toEqual([mapperJava]);
+  expect(trailFor(t.grant).current).toBeUndefined();
+  expect(confirm.mock.calls).toEqual([[mapperXml, 7], [mapperJava, 7], [mapperXml, 7], [mapperJava, 7]]);
 });
 it("快速定义选中候选只行内预览，显式打开时再次复权", async () => {
   const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });

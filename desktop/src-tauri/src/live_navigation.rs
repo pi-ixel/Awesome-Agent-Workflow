@@ -124,7 +124,10 @@ impl Cache {
     fn saved(&self, name: &str) -> bool {
         self.disk.contains_key(name)
             || (mapper_path(name)
-                && self.mapper_sources.as_ref().is_some_and(|i| i.contains(Language::Java, name)))
+                && self
+                    .mapper_sources
+                    .as_ref()
+                    .is_some_and(|i| i.contains(Language::Java, name)))
             || self
                 .inventory
                 .as_ref()
@@ -136,8 +139,12 @@ impl Cache {
             return Ok(t.clone());
         }
         if mapper_path(name) {
-            return self.mapper_sources.as_ref().ok_or(STALE)?
-                .read_source(Language::Java, name).map_err(query_error);
+            return self
+                .mapper_sources
+                .as_ref()
+                .ok_or(STALE)?
+                .read_source(Language::Java, name)
+                .map_err(query_error);
         }
         self.inventory
             .as_ref()
@@ -414,7 +421,9 @@ impl Scope {
                 epoch,
                 _catalog: Some(index),
                 manifest_has_java_source: streamed
-                    && pending.iter().any(|n| navigation_language(n) == Some(Language::Java)),
+                    && pending
+                        .iter()
+                        .any(|n| navigation_language(n) == Some(Language::Java)),
                 manifest_has_web_source: streamed
                     && pending.iter().any(|n| language(n) == Some(Language::Web)),
                 pending: if streamed { Vec::new() } else { pending },
@@ -515,12 +524,18 @@ impl Scope {
             }
             if mapper_path(name) {
                 let files = cache.mapper_sources.as_ref().ok_or(STALE)?;
-                let size = files.source_bytes(Language::Java, name).map_err(query_error)?;
-                if (used.0 + cache.bytes + staged_bytes).saturating_add(size as u64) > MAX_BYTES as u64 {
+                let size = files
+                    .source_bytes(Language::Java, name)
+                    .map_err(query_error)?;
+                if (used.0 + cache.bytes + staged_bytes).saturating_add(size as u64)
+                    > MAX_BYTES as u64
+                {
                     self.invalidate();
                     return Err(STALE.into());
                 }
-                let text = files.read_source(Language::Java, name).map_err(query_error)?;
+                let text = files
+                    .read_source(Language::Java, name)
+                    .map_err(query_error)?;
                 publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
                 staged_bytes = 0;
                 staged.insert(name.clone(), text);
@@ -817,9 +832,10 @@ impl Scope {
             Some("definition") => Operation::Definition,
             Some("typeDefinition") => Operation::TypeDefinition,
             Some("hover") => Operation::Hover,
-            Some("documentSymbol" | "outline" | "relations" | "mapperOrigins" | "editor" | "editorCapabilities") => {
-                Operation::DocumentSymbol
-            }
+            Some(
+                "documentSymbol" | "outline" | "relations" | "mapperOrigins" | "editor"
+                | "editorCapabilities",
+            ) => Operation::DocumentSymbol,
             Some("implementation") => Operation::Implementation,
             Some("references" | "routes" | "routeSearch") => Operation::References,
             _ => return Err("无效操作".into()),
@@ -922,7 +938,9 @@ impl Scope {
             let (root, relative) = self.locate(Path::new(string(&input, "path")?))?;
             if root != &self.root
                 || navigation_language(&relative).is_none()
-                || (mapper_path(&relative) && input["op"] != "documentSymbol" && input["op"] != "mapperOrigins")
+                || (mapper_path(&relative)
+                    && input["op"] != "documentSymbol"
+                    && input["op"] != "mapperOrigins")
             {
                 return Err(STALE.into());
             }
@@ -1178,7 +1196,9 @@ impl Scope {
             for lang in requested {
                 self.check_lane(lane, epoch)?;
                 if op == Operation::Definition {
-                    if lang == Language::Java && (cache.mapper_incomplete || !cache.deferred_mappers.is_empty()) {
+                    if lang == Language::Java
+                        && (cache.mapper_incomplete || !cache.deferred_mappers.is_empty())
+                    {
                         if !list_definitions {
                             return Err("Mapper 符号查询不完整".into());
                         }
@@ -1777,7 +1797,10 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         }
         return Ok(Value::Null);
     }
-    let inspection = if matches!(input["op"].as_str(), Some("outline" | "relations" | "mapperOrigins")) {
+    let inspection = if matches!(
+        input["op"].as_str(),
+        Some("outline" | "relations" | "mapperOrigins")
+    ) {
         let id = string(&input, "view")?.to_string();
         let token = Cancellation::default();
         let mut active = s.inspection.lock().map_err(|_| STALE)?;

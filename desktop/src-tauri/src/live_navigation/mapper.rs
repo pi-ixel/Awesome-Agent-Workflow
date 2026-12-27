@@ -43,7 +43,9 @@ pub(super) fn manifest(
     resources: &Option<Arc<Inventory>>,
 ) -> Option<Arc<dyn WorkspaceFiles>> {
     let base = inventory.as_ref()?.clone();
-    if lang == Language::Java && let Some(extra) = resources {
+    if lang == Language::Java
+        && let Some(extra) = resources
+    {
         return Some(Arc::new(WithMappers(base, extra.clone())));
     }
     Some(base)
@@ -82,10 +84,18 @@ impl Scope {
             let id = format!("mapper-{}", uuid::Uuid::new_v4());
             let mut domain = Domain::open(root, &id, budget.clone(), None).map_err(query_error)?;
             let session = domain.session(&self.key).map_err(query_error)?;
-            domain.edit_mappers(&self.key, &dirty).map_err(query_error)?;
-            let probe = domain.bind_snapshot(
-                Language::Java, &self.key, session, None, Some(files.clone()),
-            ).map_err(query_error)?;
+            domain
+                .edit_mappers(&self.key, &dirty)
+                .map_err(query_error)?;
+            let probe = domain
+                .bind_snapshot(
+                    Language::Java,
+                    &self.key,
+                    session,
+                    None,
+                    Some(files.clone()),
+                )
+                .map_err(query_error)?;
             let cancel = self.reads.current_token().map_err(query_error)?;
             for name in &cache.deferred_mappers {
                 self.check_lane(lane, epoch)?;
@@ -93,7 +103,8 @@ impl Scope {
                     use hyper_lsp_core::Error;
                     // Source reads can hold the Vec and the Arc simultaneously.
                     let bytes = files.source_bytes(Language::Java, name)?;
-                    let _lease = budget.reserve(bytes.checked_mul(2).ok_or(Error::BudgetExceeded)?)?;
+                    let _lease =
+                        budget.reserve(bytes.checked_mul(2).ok_or(Error::BudgetExceeded)?)?;
                     let mut recognized = false;
                     let mut empty = true;
                     let complete = probe.visit_mapper_symbols(name, None, &cancel, |item| {
@@ -130,7 +141,9 @@ impl Scope {
                 files.include_verified(existing).map_err(query_error)?;
             }
             if let Some((domain, _)) = &cache.domain {
-                domain.edit_mappers(&self.key, &dirty).map_err(query_error)?;
+                domain
+                    .edit_mappers(&self.key, &dirty)
+                    .map_err(query_error)?;
             }
             editor.retain(|name| dirty.contains_key(name));
             cache.editor.extend(editor);
@@ -171,18 +184,21 @@ pub(super) fn origins(
     let is_xml = mapper_path(name);
     let kind = if is_xml { "statement" } else { "method" };
     let mut candidates = Vec::new();
-    let mut complete = !cache.mapper_incomplete && cache.deferred_mappers.is_empty() && !cache.partial;
+    let mut complete =
+        !cache.mapper_incomplete && cache.deferred_mappers.is_empty() && !cache.partial;
     if let Some(resources) = &cache.mapper_sources {
-        complete &= worker.visit_mapper_symbols(
-            name, Some(string(input, "source")?), cancel, |item| {
+        complete &= worker
+            .visit_mapper_symbols(name, Some(string(input, "source")?), cancel, |item| {
                 let at = (item.range.start.line, item.range.start.character);
-                if item.kind == kind && at >= start && at < end
+                if item.kind == kind
+                    && at >= start
+                    && at < end
                     && item.detail.as_deref().is_some_and(|s| !s.trim().is_empty())
                 {
                     candidates.push((item, is_xml));
                 }
-            },
-        ).map_err(query_error)?;
+            })
+            .map_err(query_error)?;
         if !is_xml {
             for path in resources.names() {
                 if candidates.iter().all(|(_, matched)| *matched) {
@@ -192,26 +208,33 @@ pub(super) fn origins(
                     complete = false;
                     continue;
                 }
-                complete &= worker.visit_mapper_symbols(path, None, cancel, |item| {
-                    if item.kind == "statement" {
-                        for (method, matched) in &mut candidates {
-                            if item.detail == method.detail && item.name == method.name {
-                                *matched = true;
+                complete &= worker
+                    .visit_mapper_symbols(path, None, cancel, |item| {
+                        if item.kind == "statement" {
+                            for (method, matched) in &mut candidates {
+                                if item.detail == method.detail && item.name == method.name {
+                                    *matched = true;
+                                }
                             }
                         }
-                    }
-                }).map_err(query_error)?;
+                    })
+                    .map_err(query_error)?;
             }
         }
     }
     let path = display_path(&root.join(name));
-    let items: Vec<_> = candidates.into_iter()
+    let items: Vec<_> = candidates
+        .into_iter()
         .filter(|(_, matched)| *matched)
-        .map(|(item, _)| json!({
-            "name":item.name,"kind":kind,"range":item.range,"path":path,
-            "epoch":epoch,"line":item.range.start.line+1
-        }))
+        .map(|(item, _)| {
+            json!({
+                "name":item.name,"kind":kind,"range":item.range,"path":path,
+                "epoch":epoch,"line":item.range.start.line+1
+            })
+        })
         .collect();
     let reason = (!complete).then_some("Mapper 声明覆盖不完整，点击后重新查找定义");
-    Ok(json!({"items":items,"epoch":epoch,"view":input["view"],"complete":complete,"reason":reason}))
+    Ok(
+        json!({"items":items,"epoch":epoch,"view":input["view"],"complete":complete,"reason":reason}),
+    )
 }

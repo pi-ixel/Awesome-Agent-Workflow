@@ -36,12 +36,43 @@ import {
 
 // A new tab may have a different wrapping width. Keep the CodeMirror anchor
 // only for this live history entry. Persisted history still uses plain offsets.
-const snapshots = new WeakMap<object, ReturnType<EditorView["scrollSnapshot"]>>();
+const snapshots = new WeakMap<object, {
+  anchor: ReturnType<EditorView["scrollSnapshot"]>;
+  width: number;
+  wrap: boolean;
+  lineHeight: number;
+  charWidth: number;
+}>();
 function captureViewport(el: HTMLElement, editor?: EditorView | null) {
   const scroll = viewport(el);
   if (editor && el.contains(editor.dom) && editor.scrollDOM.clientHeight > 0)
-    snapshots.set(scroll, editor.scrollSnapshot());
+    snapshots.set(scroll, {
+      anchor: editor.scrollSnapshot(),
+      width: editor.scrollDOM.clientWidth,
+      wrap: editor.lineWrapping,
+      lineHeight: editor.defaultLineHeight,
+      charWidth: editor.defaultCharacterWidth,
+    });
   return scroll;
+}
+
+function restoreViewport(el: HTMLElement, scroll: NonNullable<Visit["scroll"]>, editor?: EditorView | null) {
+  const snapshot = snapshots.get(scroll);
+  if (snapshot && editor) {
+    editor.dispatch({ effects: snapshot.anchor });
+    if (!snapshot.width || snapshot.width !== editor.scrollDOM.clientWidth) return;
+    // 先让 CM 在锚点附近完成本次布局。不同排版只保留锚点，同布局在本轮
+    // 一次性恢复原双轴，不能用定时器或滚动监听覆盖用户随后的滚动。
+    editor.lineBlockAtHeight(scroll.top);
+    if (snapshot.width !== editor.scrollDOM.clientWidth || snapshot.wrap !== editor.lineWrapping ||
+        snapshot.lineHeight !== editor.defaultLineHeight || snapshot.charWidth !== editor.defaultCharacterWidth)
+      return;
+  }
+  const body = editor?.scrollDOM ?? el.querySelector<HTMLElement>("[data-code-scroll]");
+  if (body) {
+    body.scrollTop = scroll.top;
+    body.scrollLeft = scroll.left;
+  }
 }
 
 type Request = {
@@ -93,7 +124,8 @@ export function useCodeNavigation(
     (Request & { target: Visit; candidateEpoch?: number }) | null
   >(null);
   const [, refresh] = useState(0);
-  const origin = useRef<Place | undefined>(undefined);
+  // 箭头按声明位置查询和翻页，后退仍恢复点击前的光标或选区。
+  const origin = useRef<(Place & { returnRange?: Place["range"] }) | undefined>(undefined);
   const revision = useRef(0);
   const inspecting = useRef<(() => void) | undefined>(undefined);
   const relations = useRef<ReturnType<typeof useOutline>["relations"]>(undefined);
@@ -130,16 +162,7 @@ export function useCodeNavigation(
       const restored = revealJavaTarget(el, target, !target.scroll, editor);
       if (restored) {
         setHint(target.partialJump ? {grant, path, message:"可能还有其他匹配", returnable:true} : undefined);
-        if (target.scroll) {
-          const body = el.querySelector<HTMLElement>("[data-code-scroll]");
-          const snapshot = snapshots.get(target.scroll);
-          if (snapshot && editor) {
-            editor.dispatch({ effects: snapshot });
-          } else if (body) {
-            body.scrollTop = target.scroll.top;
-            body.scrollLeft = target.scroll.left;
-          }
-        }
+        if (target.scroll) restoreViewport(el, target.scroll, editor);
       }
       return restored;
     });
@@ -212,13 +235,15 @@ export function useCodeNavigation(
         await confirmPair(grant, path, target.path, candidateEpoch);
       if (!valid()) return;
       if (!authorized || !before || !after || snapshot?.text !== target.text) {
+        if (candidateEpoch !== undefined) set(null);
         dismiss();
         actions.current.unavailable();
         return;
       }
       present(target, valid, () =>
         trail.visit(
-          { ...from, version: before, proof: fromProof },
+          { path: from.path, range: from.returnRange ?? from.range, scroll: from.scroll,
+            version: before, proof: fromProof },
           {
             path: target.path,
             range: target.range,
@@ -228,7 +253,10 @@ export function useCodeNavigation(
         ),
       );
     } catch {
-      if (valid()) actions.current.unavailable();
+      if (valid()) {
+        if (candidateEpoch !== undefined) set(null);
+        actions.current.unavailable();
+      }
     }
   }
   useLayoutEffect(() => {
@@ -250,12 +278,12 @@ export function useCodeNavigation(
       shortcuts,
       canRefresh: true,
       current,
-      begin(range) {
+      begin(range, returnRange) {
         revision.current++;
         setHint(undefined);
         set(null);
         inspect(null);
-        origin.current = { path, range, scroll: captureViewport(el, editor) };
+        origin.current = { path, range, returnRange, scroll: captureViewport(el, editor) };
       },
       show: (op, page, valid, line, previewOnly) => {
         if (!valid()) return;
@@ -499,8 +527,10 @@ export function useCodeNavigation(
         valid,
         true,
       );
-      if (!snapshot || !(await confirmed()) || !draftValid() ||
-          (draftDoc && snapshot.text !== draftDoc.text)) throw Error("过期");
+      // 跳转的第二次双端复核由 visit 在版本、摘要齐备后执行。预览和引用在此交付。
+      const confirmHere = append || definition?.previewOnly || row.epoch === undefined;
+      if (!snapshot || !valid() || (confirmHere && !(await confirmed())) ||
+          !draftValid() || (draftDoc && snapshot.text !== draftDoc.text)) throw Error("过期");
       if (append) {
         append(row.path, { path: row.path, text: snapshot.text, range });
         return;
@@ -517,7 +547,7 @@ export function useCodeNavigation(
         el?.focus({ preventScroll: true });
         return;
       }
-      await visit(target, stillValid, snapshot.version);
+      await visit(target, stillValid, snapshot.version, row.epoch);
     })().catch(() => {
       if (valid()) {
         close();

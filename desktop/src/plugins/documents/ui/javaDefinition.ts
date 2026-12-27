@@ -35,7 +35,7 @@ export interface JavaDefinitionHost {
     source: string,
     position: Point,
   ) => Promise<CandidatePage>;
-  begin?: (range: DefinitionTarget["range"]) => void;
+  begin?: (range: DefinitionTarget["range"], returnRange?: DefinitionTarget["range"]) => void;
   inspect?: (
     target: DefinitionTarget,
     valid: () => boolean,
@@ -333,15 +333,17 @@ export function bindJavaDefinition(
     }
     run(operation,peek,start.line,start.character,end.character-start.character);
   }
-  function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number, lookup?:MapperLookup) {
+  function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number, lookup?:MapperLookup & { selection: DefinitionTarget["range"] }) {
     const type = operation === "typeDefinition";
     const scope = type || mapper || lookup ? typeScope(path, root) : undefined;
     if ((scope && !scope()) || (type && !typeAction?.active())) return;
     inspecting = peek;
-    host.begin?.({
+    const range = {
       start: { line, character },
       end: { line, character: character + length },
-    });
+    };
+    if (lookup) host.begin?.(range, lookup.selection);
+    else host.begin?.(range);
     const ticket = ++epoch;
     const current = () => live && ready && epoch === ticket && host.current() &&
       (!scope || scope()) && (!type || !!typeAction?.active()) && (!lookup || lookup.valid());
@@ -430,7 +432,12 @@ export function bindJavaDefinition(
     const { start, end } = lookup.range;
     const positions = sourceCoordinates(source, cm.state.doc);
     if (positions?.offset(start) === undefined || positions.offset(end) === undefined) return;
-    run("definition", false, start.line, start.character, end.character - start.character, lookup);
+    const { from, to } = cm.state.selection.main;
+    const first = positions.point(from), last = positions.point(to);
+    if (!first || !last) return;
+    run("definition", false, start.line, start.character, end.character - start.character, {
+      ...lookup, selection: { start: first, end: last },
+    });
   };
   if (cm && host.resolveOrList && (mapper || path.endsWith(".java")))
     mapperActions.set(cm, locateMapper);

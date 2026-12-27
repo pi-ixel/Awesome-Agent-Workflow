@@ -59,7 +59,9 @@ impl Workspace {
             let Some(cursor) = page.next_cursor else {
                 return Ok(complete);
             };
-            if empty || cursor.is_empty() || Some(&cursor) == request.cursor.as_ref()
+            if empty
+                || cursor.is_empty()
+                || Some(&cursor) == request.cursor.as_ref()
                 || Some(&cursor) == checkpoint.as_ref()
             {
                 return Err(Error::Invalid);
