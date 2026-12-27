@@ -8,8 +8,8 @@ publish = false
 toml = "0.9"
 hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "ff1690cae0e8c672ab0d1d1867af7501a6a444ce", default-features = false, features = ["sqlite"] }
 hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "9216abdbef8e0d6bb9f0ed364219c88a56652532", default-features = false, features = ["persistent"] }
-hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "d24137970f368668a5df0a05689101b7de13581a", default-features = false }
-hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "9644f38560ec9434727e933001f11c2c399483b3", default-features = false, features = ["sqlite"] }
+hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "5627ab08cdbdf2863b1bf9e8a5c59433d9ad59c6", default-features = false }
+hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "bfb5ee13385e4873067749020b5a5c5f16b96923", default-features = false, features = ["sqlite"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

@@ -38,8 +38,8 @@ const versions = {
   Desktop: version,
   Core: "0.1.4 · ff1690ca",
   Java: "0.1.4 · 9216abdb",
-  Web: "0.1.4 · d2413797",
-  Rust: "0.1.5 · 9644f385",
+  Web: "0.1.4 · 5627ab08",
+  Rust: "0.1.5 · bfb5ee13",
 };
 function Btn({
   children,
