@@ -44,6 +44,7 @@ export async function verifyConflict({ all, button, click, file, insert, lines, 
   await button("保存文件");
   for (const type of ["pointerdown","pointerup","click"]) doc.removeEventListener(type, record, true);
   await stage("save hit " + JSON.stringify([start, describe(), events]).slice(0, 340));
+  if (Math.abs(start[0] - describe()[0]) > 1) throw Error("save target moved");
   if (!events.some(e => e[0] === "click" && e[1] && e[2])) throw Error("save button missed");
   try {
     await wait(() => !all('[data-hint="修改尚未写入磁盘"]').length, "merged save");

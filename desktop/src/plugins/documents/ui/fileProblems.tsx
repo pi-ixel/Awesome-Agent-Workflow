@@ -66,29 +66,33 @@ export function useFileProblems(
   const button =
     enabled && provider ? (
       <>
-        {(total > 0 || reason) && (
-          <ActionButton
-            tone="ghost"
-            size="compact"
-            type="button"
-            className="text-warn-ink"
-            aria-label={label}
-            data-hint={[label, reason, shortcuts?.label("global.problems")]
-              .filter(Boolean)
-              .join(" · ")}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setPanel({
-                x: rect.left,
-                y: rect.bottom,
-                start: 0,
-                owner: provider,
-              });
-            }}
-          >
-            {total ? String(total) + (reason ? "+" : "") : "!"}
-          </ActionButton>
-        )}
+        {/* Diagnostics are cleared and recomputed on each change. Keep the
+            save target stable while the result is in flight. */}
+        <span className="inline-flex w-8 shrink-0 justify-center">
+          {(total > 0 || reason) && (
+            <ActionButton
+              tone="ghost"
+              size="compact"
+              type="button"
+              className="min-w-0 max-w-full truncate px-0 text-warn-ink tabular-nums"
+              aria-label={label}
+              data-hint={[label, reason, shortcuts?.label("global.problems")]
+                .filter(Boolean)
+                .join(" · ")}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setPanel({
+                  x: rect.left,
+                  y: rect.bottom,
+                  start: 0,
+                  owner: provider,
+                });
+              }}
+            >
+              {total ? String(total) + (reason ? "+" : "") : "!"}
+            </ActionButton>
+          )}
+        </span>
         {panel?.owner === provider && (
           <NavigationPopup
             label="当前文件问题"
