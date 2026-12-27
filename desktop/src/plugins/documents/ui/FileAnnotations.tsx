@@ -4,7 +4,7 @@ import {
 } from "../../../shared/ui/AnnotationPopover.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { documentRevision, locateAnnotation } from "../annotations/anchors.ts";
 import { QUOTE_LIMIT } from "../config.ts";
 import type { DocumentAnnotation } from "../types.ts";
@@ -94,7 +94,7 @@ export function FileAnnotations({
   const revision = useMemo(() => documentRevision(text), [text]);
   const highlightName = `annotation-${instance.replace(/[^a-z0-9]/gi, "")}`;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = root.current;
     if (!element || !annotationEditor || !currentTarget) return;
     let lineStart: number | null = null;
@@ -412,7 +412,7 @@ export function FileAnnotations({
       {notice && (
         <div
           role="status"
-          className="flex items-center justify-between border-b border-line px-3 py-1 text-ui-caption text-ink-mute"
+          className="order-first flex items-center justify-between border-b border-line px-3 py-1 text-ui-caption text-ink-mute"
           data-file-find-ignore
         >
           {notice}
