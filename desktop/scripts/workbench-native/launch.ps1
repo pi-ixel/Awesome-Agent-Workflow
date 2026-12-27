@@ -13,8 +13,8 @@ if($Mode -ne "preflight"){
   [IO.File]::WriteAllText("$fixture/SysUserMapper.java",$java)
   [IO.File]::WriteAllText("$fixture/Other.java","public class Other {}")
 }
-if ($Mode -eq 'editor-on') {
-  $centerSources = & "$PSScriptRoot/center-fixture.ps1"
+if ($Mode -like 'editor-*') {
+  $centerSources = & "$PSScriptRoot/center-fixture.ps1" -SameFile:($Mode -eq "editor-off")
   foreach ($file in $centerSources.Keys) {
     [IO.File]::WriteAllText((Join-Path $fixture $file), $centerSources[$file])
   }
@@ -73,7 +73,7 @@ if($Mode -like "editor-*"){
   if($saved -cne $java.Replace("    void lineSeven();","M    void lineSeven();")){throw "unexpected file after undo and save"}
 }
 
-if ($Mode -eq 'editor-on') {
+if ($Mode -like 'editor-*') {
   foreach ($file in $centerSources.Keys) {
     if ([IO.File]::ReadAllText((Join-Path $fixture $file)) -cne $centerSources[$file]) {
       throw 'Arrow navigation modified a fixture'

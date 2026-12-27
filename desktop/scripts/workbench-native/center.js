@@ -11,6 +11,7 @@ export async function checkArrowCenter({
   sleep,
   stage,
   wait,
+  sameFile = false,
 }) {
   const pane = () => all(".cm-scroller[data-code-scroll]")[0];
   const row = (text) =>
@@ -59,7 +60,7 @@ export async function checkArrowCenter({
 
   const jump = "public void jump() {}";
   const picked = "public void pick() { /* B */ }";
-  const measure = async (target, n, label) => {
+  const measure = async (target, n, label, symbol, eof = false) => {
     await wait(() => row(target) && line(n), label);
     // Observe the initial layout and the settled layout after marker loading.
     for (const delay of [180, 600]) {
@@ -81,14 +82,26 @@ export async function checkArrowCenter({
       );
       const tolerance = rect(line(n)).height / 2 + 2;
       if (
-        Math.abs(error) > tolerance ||
+        (!eof && Math.abs(error) > tolerance) ||
         Math.abs(middle(line(n)) - middle(el)) > 2
       )
         throw Error("off center " + label + " " + error.toFixed(2));
+      if (eof) {
+        const body = pane();
+        const remaining = body.scrollHeight - body.clientHeight - body.scrollTop;
+        const end = line(n + 1);
+        if (
+          !end || Math.abs(remaining) > 2 || error < tolerance ||
+          rect(el).bottom > rect(body).top + body.clientHeight + 2 ||
+          rect(end).bottom > rect(body).top + body.clientHeight + 2
+        )
+          throw Error("unclamped EOF " + remaining.toFixed(2));
+        await stage("center EOF remaining=" + remaining.toFixed(2));
+      }
       const selection = document.getSelection();
       if (
         !el.contains(selection?.focusNode) ||
-        !selection.toString().includes(n === 183 ? "jump" : "pick")
+        !selection.toString().includes(symbol)
       )
         throw Error("wrong selection " + label);
       clean();
@@ -104,6 +117,34 @@ export async function checkArrowCenter({
     () => toggle()?.getAttribute("aria-pressed") === "true",
     "expanded",
   );
+  if (sameFile) {
+    await file("Same.java");
+    await wait(() => row("void middle();") && line(1) && arrow(3), "same source");
+    clean();
+    const original = pane();
+    const offscreen = (n) => !line(n) || delta(line(n)) > pane().clientHeight / 2;
+    if (original.scrollTop > 2 || !offscreen(147))
+      throw Error("expected same-file target below viewport");
+    await shot(14);
+    await click(() => arrow(3), "same arrow");
+    await measure("public void middle() {}", 147, "same", "middle");
+    await wait(() => row("void tail();") && arrow(150), "EOF source");
+    if (pane() !== original || !offscreen(281))
+      throw Error("same-file view replaced or EOF already visible");
+    await shot(17);
+    await click(() => arrow(150), "EOF arrow");
+    await measure("public void tail() {}", 281, "EOF", "tail", true);
+    if (pane() !== original || tree()?.getAttribute("aria-selected") !== "true")
+      throw Error("EOF did not stay in tree preview");
+    await shot(18);
+    if (expand) await click(toggle, "退出全屏视图");
+    await wait(
+      () => toggle()?.getAttribute("aria-pressed") === String(!expand),
+      "restore same-file panel",
+    );
+    await stage("center passed same EOF clean");
+    return;
+  }
   await file("Port.java");
   await wait(() => row("public interface Port {") && line(1), "source top");
   await sleep(450);
@@ -132,7 +173,7 @@ export async function checkArrowCenter({
     throw Error("source scroll");
   await shot(14);
   await click(() => arrow(147), "direct arrow");
-  await measure(jump, 183, "direct");
+  await measure(jump, 183, "direct", "jump");
   await shot(17);
   await wheel(pane().clientHeight * 0.22);
   const moved = pane().scrollTop;
@@ -171,7 +212,7 @@ export async function checkArrowCenter({
     throw Error("wrong overload candidates");
   await shot(18);
   await click(() => candidate(300)?.closest("button"), "second implementation");
-  await measure(picked, 300, "candidate");
+  await measure(picked, 300, "candidate", "pick");
   await shot(20);
   if (tree()?.getAttribute("aria-selected") !== "true")
     await click(tree, "return file tree");

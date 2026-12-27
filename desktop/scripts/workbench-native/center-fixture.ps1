@@ -1,4 +1,25 @@
 # Keep declaration rows fixed for the rendered geometry assertions in center.js.
+param([switch]$SameFile)
+if ($SameFile) {
+  $same = @(
+    "package center;"
+    "public interface Same {"
+    "    void middle();"
+    "}"
+    "class Here implements Same {"
+    6..146 | ForEach-Object { "    // $_" }
+    "    public void middle() {}"
+    "}"
+    "interface Edge {"
+    "    void tail();"
+    "}"
+    "class Last implements Edge {"
+    153..280 | ForEach-Object { "    // $_" }
+    "    public void tail() {}"
+    "}"
+  )
+  return @{ 'Same.java' = $same -join [char]10 }
+}
 $port = @(
   "package center;"
   "public interface Port {"

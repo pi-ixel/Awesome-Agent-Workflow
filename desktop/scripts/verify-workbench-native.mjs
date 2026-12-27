@@ -131,6 +131,23 @@ for (const name of ["preflight", "editor-off", "editor-on", "composer"]) {
   );
   if (name !== "preflight")
     assert.ok(fs.statSync(path.join(root, dir, "frame-09.png")).size > 0);
+  if (name === "editor-off") {
+    let previous = -1;
+    for (const step of [
+      "code checked false authorized=false",
+      "editor-off saved before enabling navigation",
+      "center code checked true authorized=true",
+      "center passed same EOF clean",
+      marker,
+    ]) {
+      const at = log.indexOf("I1 stage=" + step);
+      assert.ok(at > previous, "missing or out-of-order " + step);
+      previous = at;
+    }
+    for (const n of [14, 17, 18]) {
+      assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
+    }
+  }
   if (name === "editor-on") {
     assert.ok(log.includes("I1 stage=center passed direct candidate history wheel clean"));
     for (const n of [14, 17, 18, 20]) {
