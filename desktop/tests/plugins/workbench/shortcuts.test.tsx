@@ -185,6 +185,69 @@ describe("工作台快捷键", () => {
       registry.dispose();
     }
   });
+  it("编辑器先分发项目搜索，保留重绑、输入法、弹窗及终端边界", () => {
+    let value: string | null = null;
+    const registry = createShortcuts(
+      createConfigurationScope(
+        {
+          getItem: () => value,
+          setItem: (_, next) => {
+            value = next;
+          },
+        },
+        "test",
+      ),
+      () => {},
+    );
+    const s = registry.service;
+    s.enable("global.projectSearch", "editor.find");
+    const project = vi.fn(() => true);
+    const local = vi.fn(() => true);
+    const consumed = vi.fn((e: KeyboardEvent) => e.preventDefault());
+    const target = document.createElement("div");
+    target.dataset.shortcutScope = "editor";
+    target.contentEditable = "true";
+    target.addEventListener("keydown", consumed);
+    document.body.append(target);
+    const detach = registry.attach(window);
+    const key = { ctrlKey: true, shiftKey: true, key: "f", code: "KeyF" };
+    try {
+      const unbind = s.bind("global.projectSearch", project);
+      s.bind("editor.find", local);
+      fireEvent.keyDown(target, key);
+      fireEvent.keyDown(target, { ...key, key: "F" });
+      fireEvent.keyDown(target, { ...key, shiftKey: false });
+      expect(project).toHaveBeenCalledTimes(2);
+      expect(local).toHaveBeenCalledTimes(1);
+      expect(consumed).not.toHaveBeenCalled();
+      fireEvent.keyDown(target, { ...key, isComposing: true });
+      fireEvent.keyDown(target, { ...key, keyCode: 229 });
+      target.setAttribute("role", "dialog");
+      fireEvent.keyDown(target, key);
+      target.removeAttribute("role");
+      target.dataset.shortcutScope = "terminal";
+      fireEvent.keyDown(target, key);
+      target.dataset.shortcutScope = "editor";
+      target.dataset.browserViewport = "";
+      fireEvent.keyDown(target, key);
+      delete target.dataset.browserViewport;
+      s.update("global.projectSearch", ["Ctrl+Shift+J"]);
+      fireEvent.keyDown(target, key);
+      expect(project).toHaveBeenCalledTimes(2);
+      const custom = { ...key, key: "j", code: "KeyJ" };
+      fireEvent.keyDown(target, custom);
+      expect(project).toHaveBeenCalledTimes(3);
+      unbind();
+      consumed.mockClear();
+      fireEvent.keyDown(target, custom);
+      expect(consumed).toHaveBeenCalledTimes(1);
+      expect(project).toHaveBeenCalledTimes(3);
+    } finally {
+      target.remove();
+      detach();
+      registry.dispose();
+    }
+  });
   it("全局动作让既有项目搜索、默认与自定义听写、输入框及终端优先", () => {
     let value = JSON.stringify({
       shortcutOverrides: {

@@ -203,8 +203,12 @@ export function createShortcuts(
       )
         return;
       for (const action of snapshot.actions) {
+        // CM6 can handle a printable Shift chord as its unshifted binding.
+        // Dispatch only the configured project search before the editor keymap.
+        const editorSearch =
+          focus === "editor" && action.id === "global.projectSearch";
         if (
-          (action.scope === "global") !== global ||
+          (action.scope === "global" && !editorSearch) !== global ||
           !applies(action.scope, focus) ||
           !(snapshot.overrides[action.id] ?? action.defaults).includes(key)
         )
