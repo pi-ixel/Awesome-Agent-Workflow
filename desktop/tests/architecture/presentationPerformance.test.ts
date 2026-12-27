@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { expect, it } from "vitest";
@@ -237,6 +238,61 @@ it("只复验 286 条历史中一次孤立的选色抖动，复验仍执行全�
     if (second instanceof Error) {
       await expect(attempt.result).rejects.toMatchObject({ errors: [expect.any(Error), second] });
     }
+  }
+});
+
+it("性能宿主启动、开页或清理失败时释放真实回环监听与样本目录，直接失败", () => {
+  const probe = `
+    const fs = require("node:fs");
+    const http = require("node:http");
+    const path = require("node:path");
+    const runner = path.resolve(process.argv[1]);
+    const history = require(path.join(path.dirname(runner), "verify-history-perf.cjs"));
+    const fault = process.argv[2];
+    let work, launches = 0, closes = 0, listening = false, closed = false, waited = false;
+    history.prepareHistory = (_, sample, dir) => { work = dir; return { count: 286 }; };
+    const create = http.createServer;
+    http.createServer = (...args) => {
+      const server = create(...args);
+      server.on("listening", () => { listening = true; });
+      const close = server.close.bind(server);
+      server.close = (callback) => close((error) => {
+        setImmediate(() => {
+          waited = fs.existsSync(work);
+          closed = !server.listening;
+          callback(error);
+        });
+      });
+      return server;
+    };
+    require.cache[require.resolve("playwright")] = { loaded: true, exports: {
+      chromium: { async launch() {
+        launches++;
+        if (fault === "launch") throw Error("forced-launch");
+        return {
+          async newPage() { throw Error("forced-page"); },
+          async close() { closes++; throw Error("forced-close"); }
+        };
+      } }
+    }};
+    process.on("exit", () => console.log(JSON.stringify({
+      launches, closes, listening, closed, waited, removed: !!work && !fs.existsSync(work)
+    })));
+    process.argv = [process.execPath, runner, runner, "unused", "--history-perf"];
+    require(runner);
+  `;
+  for (const fault of ["launch", "page"]) {
+    const result = spawnSync(process.execPath, [
+      "-e", probe, "./prototypes/presentation/verify-desktop-editor.cjs", fault,
+    ], { encoding: "utf8", timeout: 5000, windowsHide: true });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("forced-" + fault);
+    if (fault === "page") expect(result.stderr).toContain("forced-close");
+    expect(JSON.parse(result.stdout)).toEqual({
+      launches: 1, closes: fault === "page" ? 1 : 0, listening: true,
+      closed: true, waited: true, removed: true,
+    });
   }
 });
 

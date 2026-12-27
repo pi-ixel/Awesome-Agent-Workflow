@@ -12,12 +12,47 @@ const { chromium } = require("playwright");
 
 async function main() {
   const [fixture, executablePath, mode] = process.argv.slice(2);
-  const readOnly = mode === "--read-only" || mode === "--find-read-only";
   assert(fixture, "需要真实 PPTX 样本");
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "aaw-embedded-pptx-"));
+  const resources = {};
+  const failures = [];
+  async function attempt(action) {
+    try {
+      await action();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  await attempt(() => runEditor(fixture, executablePath, mode, work, resources));
+  // Startup can fail after any acquisition. Never skip a later release or
+  // classify a measurement as retryable if cleanup itself failed.
+  const { browser, child, host, vite } = resources;
+  await attempt(() => browser?.close());
+  await attempt(async () => {
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, "exit");
+    child.kill();
+    await exited;
+  });
+  if (host?.listening) {
+    await attempt(() => new Promise((resolve, reject) => {
+      host.close((error) => error ? reject(error) : resolve());
+      host.closeAllConnections();
+    }));
+  }
+  await attempt(() => vite?.close());
+  if (["--history-perf", "--divider-perf", "--divider-stability"].includes(mode)) {
+    await attempt(() => fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 }));
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length) throw new AggregateError(failures, "演示文稿检查或清理失败");
+}
+
+async function runEditor(fixture, executablePath, mode, work, resources) {
+  const readOnly = mode === "--read-only" || mode === "--find-read-only";
   const exe =
     process.env.AAW_SLIDES_EXE ||
     path.join(__dirname, "target/release/aaw-slides.exe");
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "aaw-embedded-pptx-"));
   const sample = path.join(work, path.basename(fixture));
   fs.copyFileSync(fixture, sample);
   const digest = () =>
@@ -72,6 +107,8 @@ async function main() {
   });
   const stability = mode === "--divider-stability";
   const vite = stability ? await require("./verify-divider-stability.cjs").startHost(work) : null;
+  resources.vite = vite;
+  resources.host = host;
   if (!vite) {
     host.listen(0, "127.0.0.1");
     await once(host, "listening");
@@ -87,6 +124,7 @@ async function main() {
     ...(executablePath ? { executablePath } : {}),
   });
   let browser = historyPerf ? await launchBrowser() : null;
+  resources.browser = browser;
   const viewport = { width: 1350, height: 890 };
   const prepared = historyPerf ? await browser.newPage({ viewport }) : null;
   let startedAt;
@@ -116,7 +154,10 @@ async function main() {
       env: { ...process.env, LOCALAPPDATA: work },
     },
   );
-  try {
+  resources.child = child;
+  await verifySession();
+
+  async function verifySession() {
     editorUrl = await Promise.race([
       once(child.stdout, "data").then(([buffer]) => buffer.toString().trim()),
       once(child, "exit").then(() => {
@@ -130,6 +171,7 @@ async function main() {
     }
     const serviceMs = Math.round(performance.now() - serviceStartedAt);
     browser ??= await launchBrowser();
+    resources.browser = browser;
     const page = prepared ?? await browser.newPage({ viewport });
     if (stability) {
       await require("./verify-divider-stability.cjs").verifyStability(page, origin, editorUrl);
@@ -1748,20 +1790,11 @@ async function main() {
         ],
       }),
     );
-  } finally {
-    await browser?.close();
-    child.kill();
-    if (host.listening) host.close();
-    await vite?.close();
-    if (historyPerf || mode === "--divider-perf" || stability) {
-      if (child.exitCode === null && child.signalCode === null) await once(child, "exit");
-      fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });
-    }
   }
 }
 
-// Each invocation of main owns a fresh work directory. Wait for its finally
-// block to finish before considering a second, independent measurement.
+// Each invocation of main owns a fresh work directory. Wait for cleanup
+// to finish before considering a second, independent measurement.
 const verification = process.argv[4] === "--history-perf"
   ? require("./verify-history-perf.cjs").verifyDesktopSample(main)
   : main();
