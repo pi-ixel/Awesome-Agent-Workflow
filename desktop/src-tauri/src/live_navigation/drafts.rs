@@ -181,6 +181,12 @@ impl SavedRust {
         Some(Self { epoch, version, name: doc.name.clone(), disk: old.disk, domain, session })
     }
 
+    pub(super) fn needs_siblings(&self, epoch: u64, name: &str) -> bool {
+        self.epoch == epoch
+            && self.name == name
+            && self.disk.keys().any(|p| p != name && p.ends_with(".rs"))
+    }
+
     pub(super) fn restore(self, cache: &mut Cache, epoch: u64) {
         if epoch == self.epoch
             && cache.epoch == epoch

@@ -72,6 +72,22 @@ pub(super) fn run() {
         (Arc::downgrade(session), domain.parses()[2], ticket, verify)
     };
 
+    let outline = |text: &str| {
+        let page = scope
+            .query(
+                scope.request.load(Ordering::Acquire),
+                json!({"op":"outline","view":"active","path":path,"source":text}),
+                &Windows::default(),
+                Some((next_view(), Cancellation::default())),
+            )
+            .unwrap();
+        assert_eq!(page["epoch"], scope.epoch.load(Ordering::Acquire));
+        assert!(page["items"].is_array());
+    };
+    // Cold outlines must not fetch sibling sources.
+    outline(saved);
+    assert!(!scope.cache.lock().unwrap().disk.contains_key("src/api.rs"));
+
     let first = format!("{saved}\n// unsaved");
     let (base, saved_parses, _, _) = query(saved, 1);
     let saved_api = || Arc::downgrade(&scope.cache.lock().unwrap().disk["src/api.rs"]);
@@ -83,6 +99,8 @@ pub(super) fn run() {
     assert!(source.ptr_eq(&saved_api()));
     sync(2, "a", edited);
     assert!(scope.confirm(old, &verify).is_err());
+    // The workbench requests the active file's outline before Ctrl+B.
+    outline(edited);
     let (warm, parses, _, _) = query(edited, 2);
     assert!(
         initial.ptr_eq(&warm),
@@ -98,6 +116,7 @@ pub(super) fn run() {
     fs::write(&api, "pub fn other(){}\npub fn first(){}").unwrap();
     let next = format!("{edited}\n// changed");
     sync(3, "a", &next);
+    outline(&next);
     let (external, _, _, _) = query(&next, 1);
     assert!(!warm.ptr_eq(&external));
     sync(4, "b", &next);
