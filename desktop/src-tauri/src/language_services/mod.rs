@@ -79,7 +79,7 @@ pub(crate) fn maven_model(name: &str) -> bool {
 
 // Only admit configuration that this Web provider can actually consume.
 // A config reference cannot add a path outside the authorized file catalog.
-// Web #42 uses nested tsconfig as a boundary, not as root path mappings.
+// Nested tsconfig paths are relative to their own project, never the workspace root.
 pub(crate) fn web_model(name: &str) -> bool {
     matches!(name, "tsconfig.json" | "pnpm-workspace.yaml")
         || (name.ends_with("/tsconfig.json")

@@ -573,6 +573,8 @@ export async function run(mode, root, stage, sleep) {
       await verifyConflict({ all, button, click, file, insert, lines, press, shot, wait, stage });
       await rebindCarets({ all, button, click, insert, lines, press, shot, wait, stage });
     }
+    const { checkSelection } = await import("./selection.js");
+    await checkSelection({ all, click, file, input, mouse, press, sleep, stage, wait, mode });
     await stage(mode + " passed trusted=" + trusted, true);
   } catch (e) {
     await shot(19).catch(() => {});

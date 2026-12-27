@@ -119,14 +119,21 @@ pub(super) fn run() {
     const CLIENT: &str = "client/src/page.vue";
     const API: &str = "client/src/api/user.js";
     const BOUNDARY: &str = "client/tsconfig.json";
+    const MAPPED: &str = "client/alternate/api/user.ts";
+    const TYPED: &str = "client/src/typed.ts";
+    const TYPED_TEXT: &str = "import { User } from '@/api/user'; const client: User = {};";
+    const MODULE: &str = "export interface User {} export function listUser() {}";
     const SIBLING: &str = "sibling/tsconfig.json";
     const PRIVATE: &str = ".ssh/tsconfig.json";
     const VITE: &str = "import { defineConfig } from 'vite'; import path from 'path'; export default defineConfig({resolve:{alias:{'@':path.resolve(__dirname,'./src')}}})";
-    for dir in ["client/src/api", "sibling", ".ssh"] {
+    for dir in ["client/src/api", "client/alternate/api", "sibling/alternate/api", ".ssh"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::write(root.join(CLIENT), SOURCE).unwrap();
     fs::write(root.join(API), "export function listUser() {}").unwrap();
+    fs::write(root.join(MAPPED), MODULE).unwrap();
+    fs::write(root.join("sibling/alternate/api/user.ts"), MODULE).unwrap();
+    fs::write(root.join(TYPED), TYPED_TEXT).unwrap();
     fs::write(root.join("client/vite.config.js"), VITE).unwrap();
     fs::write(root.join("vite.config.js"), VITE).unwrap();
     fs::write(root.join(SIBLING), model("alternate")).unwrap();
@@ -199,6 +206,27 @@ pub(super) fn run() {
         changed(&[root.join(CONFIG)]);
         let target = display_path(&root.join(API));
         assert_eq!(client_definition()["path"], target);
+        // A valid mapping resolves relative to the nested config, not to
+        // the workspace root or the neighboring Vite project.
+        fs::write(root.join(BOUNDARY), model("alternate")).unwrap();
+        changed(&[root.join(BOUNDARY)]);
+        let mapped = display_path(&root.join(MAPPED));
+        assert_eq!(client_definition()["path"], mapped);
+        let at = TYPED_TEXT.find("client:").unwrap();
+        let typed = scope
+            .query(
+                scope.cancel(),
+                json!({"op":"typeDefinition","path":display_path(&root.join(TYPED)),
+                    "source":TYPED_TEXT,"position":hyper_lsp_core::position(TYPED_TEXT, at).unwrap()}),
+                &windows,
+                None,
+            )
+            .unwrap();
+        let items = typed["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{typed}");
+        assert_eq!(items[0]["path"], mapped);
+        assert_eq!(items[0]["name"], "User");
+        assert_eq!(items[0]["exact"], true);
         fs::write(root.join(BOUNDARY), "{").unwrap();
         changed(&[root.join(BOUNDARY)]);
         assert!(client_definition().is_null());

@@ -66,7 +66,10 @@ try {
        [IO.File]::AppendAllText("$dir/pws.csv",($sample+[Environment]::NewLine))
        $known = [TreeProbe]::Members()
        if ($Mode -ne 'preflight') {
-         $marks=@([IO.File]::ReadLines("$dir/native.log") | Where-Object {$_ -match 'I1 stage=measure '})
+         $reader=[IO.StreamReader]::new([IO.File]::Open("$dir/native.log",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite))
+         try {
+           $marks=@($reader.ReadToEnd().Split([char]10) | Where-Object {$_ -match 'I1 stage=measure '})
+         } finally { $reader.Dispose() }
          while ($seen -lt $marks.Count) {
            $line=$marks[$seen]
            if ($line -match 'measure ([a-z-]+) (\d+)') {
