@@ -1139,11 +1139,18 @@ impl Scope {
                 let measure = {
                     let before = host_start.elapsed().as_micros();
                     let domain = &cache.domain;
+                    let session_tag = domain.as_ref().map_or(0, |(_, session)| {
+                        use std::hash::BuildHasher;
+                        static KEY: std::sync::OnceLock<std::collections::hash_map::RandomState> =
+                            std::sync::OnceLock::new();
+                        KEY.get_or_init(Default::default)
+                            .hash_one(Arc::as_ptr(session))
+                    });
                     let count = move || domain.as_ref().map_or(0, |(d, _)| d.parses()[2]);
                     let prior = count();
                     move |what: &str| {
                         if lang == Language::Rust && std::env::var("EDITOR_UI_MODE").as_deref() == Ok("editor-off") {
-                            eprintln!("AB host={what} epoch={epoch} lock_us={lock_us} ready_us={before} elapsed_us={} prior={prior} parses={}",host_start.elapsed().as_micros(),count());
+                            eprintln!("AB host={what} epoch={epoch} session={session_tag} lock_us={lock_us} ready_us={before} elapsed_us={} prior={prior} parses={}",host_start.elapsed().as_micros(),count());
                         }
                     }
                 };

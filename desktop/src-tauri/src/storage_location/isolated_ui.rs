@@ -200,7 +200,7 @@ fn offline_webview() {
     ));
     let init = format!(
         "window.I1={};",
-        serde_json::json!({"root":root,"mode":mode,"owner":owner})
+        serde_json::json!({"root":root,"mode":mode,"owner":owner,"warm":std::env::var("WARM_STATE").ok().filter(|s| matches!(s.as_str(),"dirty"|"clean"))})
     );
     let flags = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap();
     assert!(

@@ -11,7 +11,19 @@ export async function run(mode, root, stage, sleep) {
   desktopManagedStorage.available = () => false;
   dialogHost.pickDirectory = () => Promise.resolve(root);
   await stage("shell starting");
-  let pendingClock;
+  let pendingClock, trace;
+  window.observeIpc=(cmd,args,send)=>{
+    const list=trace, at=performance.now();
+    const result=send();
+    if(list && !cmd.startsWith("i1_") && list.items.length<96){
+      const op=args?.input?.op;
+      const item={cmd:/^[a-zA-Z0-9_:-]{1,64}$/.test(cmd)?cmd:"other",op:typeof op==="string"&&/^[a-zA-Z0-9_:-]{1,32}$/.test(op)?op:"",sent:at-list.start};
+      list.items.push(item);
+      const done=()=>{item.received=performance.now()-list.start;};
+      result.then(done,done);
+    }
+    return result;
+  };
   for (const type of ["beforeinput","keydown"]) window.addEventListener(type,e=>pendingClock?.(e),true);
   const runtime=startDesktopRuntime(undefined, installDesktopWorkbench, {
     createHostBackend() {
@@ -300,11 +312,15 @@ export async function run(mode, root, stage, sleep) {
       return;
     }
     // Keep a real, unrelated dirty edit across both accepted completions.
+    const warm=window.I1.warm;
+    if(warm!=="clean"){
     await go(2,0);
     await insert("/* dirty-control */ ");
     await wait(()=>row("/* dirty-control */ mod journal;"),"dirty control");
     await stage("Rust unrelated dirty edit held");
+    }
     const late=[];
+    let sample=0;
     // This observer never sends input. The existing waits and 7500 ms gate remain independent.
     const editor=(await runtime.ready).documents.editor;
     const snapshot=file=>editor.snapshot(root.replace(/[\\/]$/,"")+"/src/"+file);
@@ -358,7 +374,7 @@ export async function run(mode, root, stage, sleep) {
             return;
           }
           first=hit && {el:hit[0],id:version(hit[1]),at:now};
-          frame=requestAnimationFrame(tick);
+          frame=window.requestAnimationFrame(tick);
         } catch(e) { error=e; }
       };
       pendingClock=e=>{
@@ -368,18 +384,23 @@ export async function run(mode, root, stage, sleep) {
           error=Error("invalid event clock"); return;
         }
         start=e.timeStamp;
-        frame=requestAnimationFrame(tick);
+        trace={start,items:[]};
+        frame=window.requestAnimationFrame(tick);
       };
       return async()=>{
         try {
           if(start===undefined) throw Error("missing trusted "+event);
-          while(!result && !error) await new Promise(resolve=>requestAnimationFrame(resolve));
+          while(!result && !error) await new Promise(resolve=>window.requestAnimationFrame(resolve));
           if(error) throw error;
-          await stage("event-frame "+JSON.stringify({kind,key,event,base:prior.bufferVersion,...result}));
+          const calls=trace.items.filter(c=>c.sent<=result.confirmed);
+          if(calls.length>=96) throw Error("IPC trace overflow");
+          trace=undefined;
+          await stage("event-frame "+JSON.stringify({sample,kind,key,event,base:prior.bufferVersion,...result}));
+          for(const call of calls) await stage("ipc-frame "+JSON.stringify({sample,kind,key,...call}));
           if(result.confirmed>7500) late.push("event-frame "+kind+" "+key);
         } finally {
           pendingClock=undefined;
-          cancelAnimationFrame(frame);
+          window.cancelAnimationFrame(frame);
         }
       };
     }
@@ -397,6 +418,10 @@ export async function run(mode, root, stage, sleep) {
       }
       throw Error("no result after 30s "+label);
     }
+    const rounds=warm?5:1;
+    const originalSource=source().text;
+    if(originalSource.includes("/* dirty-control */")!==(warm!=="clean"))throw Error("wrong control");
+    for(sample=0;sample<rounds;sample++)
     for(const [line,key,target] of [[1005,"project","pub project: String"],[949,"session_id","pub session_id: Option<String>"]]){
       await go(line,0);
       const original=(await wait(()=>row("owner."+key),"owner")).textContent;
@@ -421,10 +446,11 @@ export async function run(mode, root, stage, sleep) {
       await timed(()=>row(target),"definition "+key);
       await definitionFrame();
       await stage("field definition "+key);
-      await shot(key==="project"?9:8);
-      if(key==="project") {
+      if(source().text!==originalSource) throw Error("source not restored");
+      if(!sample) await shot(key==="project"?9:8);
+      if(key==="project" || sample+1<rounds) {
         await click(()=>all(".code-history button").find(b=>b.ariaLabel==="后退"&&!b.disabled),"history back");
-        await wait(()=>row("&owner.project"),"returned");
+        await wait(()=>row("owner."+key),"returned");
       }
     }
     await stage("Rust journeys complete late="+late.join(","));
