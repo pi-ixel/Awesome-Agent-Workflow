@@ -1033,3 +1033,19 @@ it("F4 复核失败后翻页显示新页部分检查原因，不再显示旧定�
   expect(screen.queryByText("目标已变化，请重新检查")).toBeNull();
   expect(screen.getByText("仅部分依赖")).toBeTruthy();
 });
+
+it.each(["C:\\workspace\\app.java", "C:\\workspace\\sub\\..\\App.java", "C:\\other\\App.java"])(
+  "诊断路径 %s 不能借分隔符归一化附着到当前文件",
+  async (foreign) => {
+    const { content, diagnostics, query } = setup("bad()", ["diagnostics"], q =>
+      Promise.resolve(page(q, [{
+        op: "diagnostics", id: "foreign", location: { path: foreign, range: range(0, 3) },
+        severity: "error", message: "其他文件", rule: "type", related: [], fixIds: [],
+      }])),
+    );
+    await waitFor(() => expect(query).toHaveBeenCalled());
+    await act(async () => { await query.mock.results[0]?.value; });
+    expect(content.querySelector(".aaw-problem-error")).toBeNull();
+    expect(diagnostics).not.toHaveBeenCalledWith(expect.objectContaining({ items: expect.any(Array) }));
+  },
+);
