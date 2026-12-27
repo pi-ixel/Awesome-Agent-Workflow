@@ -8,13 +8,13 @@ export function createNavigationGuard(): WorkbenchNavigationGuard & {
 } {
   let active = true;
   let check: NavigationCheck | undefined;
-  const guard = (action: () => void, project?: string): boolean => {
+  const guard: NavigationCheck["guard"] = (action, project, closing) => {
     if (!active) return false;
     const current = check;
     return (
       current?.guard(() => {
         if (active && check === current) action();
-      }, project) ?? true
+      }, project, closing) ?? true
     );
   };
   return {

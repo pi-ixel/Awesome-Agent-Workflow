@@ -455,9 +455,27 @@ export function apply(ctx: Context): void {
   ctx.effect(
     () =>
       workbench.navigationGuard.register({
-        pending: () => documents.editor.unsaved().length > 0,
+        pending: () => documents.editor.state.getState().confirmation,
         confirm: () => documents.editor.confirm(),
-        guard: (action, path) => documents.editor.guard(action, path),
+        guard: (action, path, closing) => {
+          const { editor } = documents;
+          if (path !== undefined) return editor.guard(action, path);
+          if (editor.state.getState().confirmation) return false;
+          // Navigation unmounts views but retains dirty buffers. Only a removed tab
+          // transfers responsibility for its unsaved contents to the close dialog.
+          if (!closing) return true;
+          const paths = closing.tabs.flatMap((tab) => {
+            const file = readDocumentTab(tab, "file");
+            return file ? [file.path] : [];
+          });
+          if (closing.tabs.some((tab) => tab.kind === fileTreeId || tab.kind === "directory")) {
+            const kept = new Set(closing.remaining.map((tab) => tab.id));
+            for (const doc of editor.unsaved(closing.project)) {
+              if (!kept.has(documentTab(doc.path, false).id)) paths.push(doc.path);
+            }
+          }
+          return !paths.length || editor.guard(action, undefined, paths);
+        },
       }),
     "documents:navigation-check",
   );
