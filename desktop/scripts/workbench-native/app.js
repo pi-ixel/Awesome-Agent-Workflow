@@ -47,6 +47,11 @@ export async function run(mode, root, stage, sleep) {
     }
     return this.reflect.provide(name, service);
   };
+  // The workbench consumes handled shortcuts with stopImmediatePropagation.
+  // Observe them first, without preventing or redispatching the event.
+  let observeSearch;
+  const observe = (event) => observeSearch?.(event);
+  if (mode === "editor-on") window.addEventListener("keydown", observe, true);
   startDesktopRuntime(undefined, installDesktopWorkbench, {
     createHostBackend() {
       const h = createDemoHost();
@@ -507,6 +512,7 @@ export async function run(mode, root, stage, sleep) {
         const start = (e) => {
           if (!e.isTrusted || !e.ctrlKey || !e.shiftKey || e.code !== "KeyF" ||
               e.isComposing || e.repeat || !e.target?.matches(".cm-content")) return;
+          observeSearch = undefined;
           const at = e.timeStamp;
           // Allow a paint between two consecutive valid, focused frames.
           let previous = false;
@@ -521,12 +527,13 @@ export async function run(mode, root, stage, sleep) {
           };
           window.requestAnimationFrame(frame);
         };
-        window.addEventListener("keydown", start, { capture: true, once: true });
+        observeSearch = start;
         try {
           await press(key, "KeyF", 70, 10);
+          if (observeSearch) throw Error("missing trusted project search input");
           await wait(() => elapsed !== undefined && ready(), "painted focused project search");
         } finally {
-          window.removeEventListener("keydown", start, true);
+          observeSearch = undefined;
         }
         await stage("ux-project-search " + sample++ + " " + Math.ceil(elapsed * 1000));
         await wait(() => project() && document.activeElement === project(), "project search from editor " + key);
@@ -555,6 +562,7 @@ export async function run(mode, root, stage, sleep) {
         await focusEditor();
         await openProject("F");
       }
+      window.removeEventListener("keydown", observe, true);
     }
     // Preserve the original first click and dirty-navigation journey above.
     const docText = () => lines().map(el => el.textContent);
