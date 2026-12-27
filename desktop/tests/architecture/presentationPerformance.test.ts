@@ -95,7 +95,7 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
     scripts: Record<string, string>;
   };
   expect(pkg.scripts["test:presentation-perf"]).toBe(
-    "node prototypes/presentation/verify-history-perf.cjs",
+    "node --test prototypes/presentation/verify-history-perf.test.cjs && node prototypes/presentation/verify-history-perf.cjs",
   );
   const root = "prototypes/presentation/";
   const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
