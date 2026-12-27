@@ -1,7 +1,7 @@
 {
   "name": "aaw-desktop",
   "private": true,
-  "version": "0.1.132",
+  "version": "0.1.133",
   "type": "module",
   "scripts": {
     "dev": "vite",
