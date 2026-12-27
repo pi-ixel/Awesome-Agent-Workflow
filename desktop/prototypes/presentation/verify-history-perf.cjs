@@ -318,7 +318,7 @@ async function verifyDesktopSample(runSample) {
     try {
       await runSample();
     } catch (retryError) {
-      throw new AggregateError([error, retryError], "286 条历史样本复验失败");
+      throw new AggregateError([error, retryError], "286 条历史样本复验失败", { cause: retryError });
     }
   }
 }

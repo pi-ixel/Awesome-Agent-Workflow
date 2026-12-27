@@ -195,10 +195,11 @@ it("只复验 286 条历史中一次孤立的选色抖动，复验仍执行全�
   const spike = { ...normal, homeHighlight: [483.9, ...normal.homeHighlight.slice(1)] };
   const run = (first: typeof normal | Error, second: typeof normal | Error = normal) => {
     let calls = 0;
-    const result = verifyDesktopSample(async () => {
+    const result = verifyDesktopSample(() => {
       const sample = ++calls === 1 ? first : second;
       if (sample instanceof Error) throw sample;
       checkPerformance(sample);
+      return Promise.resolve();
     });
     return { result, calls: () => calls };
   };
