@@ -79,8 +79,23 @@ pub(crate) fn maven_model(name: &str) -> bool {
 
 // Only admit configuration that this Web provider can actually consume.
 // A config reference cannot add a path outside the authorized file catalog.
+// Web #42 uses nested tsconfig as a boundary, not as root path mappings.
 pub(crate) fn web_model(name: &str) -> bool {
     matches!(name, "tsconfig.json" | "pnpm-workspace.yaml")
+        || (name.ends_with("/tsconfig.json")
+            && !name.split('/').any(|part| {
+                matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    ".git"
+                        | ".ssh"
+                        | ".gnupg"
+                        | ".aws"
+                        | ".kube"
+                        | ".azure"
+                        | ".docker"
+                        | "node_modules"
+                )
+            }))
         || matches!(
             name.rsplit('/').next(),
             Some("package.json" | ".prettierrc" | ".prettierrc.json")
@@ -655,6 +670,8 @@ fn web_config_uris_are_inputs_only_and_do_not_admit_arbitrary_json() {
     let root = fixture.path().canonicalize().unwrap();
     for name in [
         "tsconfig.json",
+        "nested/tsconfig.json",
+        "nested/client/tsconfig.json",
         "pnpm-workspace.yaml",
         "package.json",
         "app/package.json",
@@ -668,7 +685,12 @@ fn web_config_uris_are_inputs_only_and_do_not_admit_arbitrary_json() {
     }
     for name in [
         "tsconfig.build.json",
-        "nested/tsconfig.json",
+        "nested/tsconfig.build.json",
+        "nested/jsconfig.json",
+        "nested/.SSH/tsconfig.json",
+        ".aws/tsconfig.json",
+        "nested/node_modules/tsconfig.json",
+        "../tsconfig.json",
         "nested/pnpm-workspace.yaml",
         "jsconfig.json",
         "package-lock.json",

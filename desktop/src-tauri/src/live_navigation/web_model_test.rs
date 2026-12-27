@@ -116,6 +116,32 @@ pub(super) fn run() {
             )
             .is_err()
     );
+    const CLIENT: &str = "client/src/page.vue";
+    const API: &str = "client/src/api/user.js";
+    const BOUNDARY: &str = "client/tsconfig.json";
+    const SIBLING: &str = "sibling/tsconfig.json";
+    const PRIVATE: &str = ".ssh/tsconfig.json";
+    const VITE: &str = "import { defineConfig } from 'vite'; import path from 'path'; export default defineConfig({resolve:{alias:{'@':path.resolve(__dirname,'./src')}}})";
+    for dir in ["client/src/api", "sibling", ".ssh"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::write(root.join(CLIENT), SOURCE).unwrap();
+    fs::write(root.join(API), "export function listUser() {}").unwrap();
+    fs::write(root.join("client/vite.config.js"), VITE).unwrap();
+    fs::write(root.join("vite.config.js"), VITE).unwrap();
+    fs::write(root.join(SIBLING), model("alternate")).unwrap();
+    fs::write(root.join(PRIVATE), model("alternate")).unwrap();
+    changed(&[]);
+    let client_definition = || {
+        scope
+            .query(
+                scope.cancel(),
+                json!({"op":"definition","path":display_path(&root.join(CLIENT)),"source":SOURCE,"position":position}),
+                &windows,
+                None,
+            )
+            .unwrap()
+    };
     let mut revision = 0u64;
     for streamed in [false, true] {
         if streamed {
@@ -166,6 +192,30 @@ pub(super) fn run() {
                 assert!(definition().is_null());
             }
         }
+
+        // A sibling cannot shadow this importer. A local boundary must prevent
+        // fallback to either Vite mapping, even when the configuration is invalid.
+        fs::remove_file(root.join(CONFIG)).unwrap();
+        changed(&[root.join(CONFIG)]);
+        let target = display_path(&root.join(API));
+        assert_eq!(client_definition()["path"], target);
+        fs::write(root.join(BOUNDARY), "{").unwrap();
+        changed(&[root.join(BOUNDARY)]);
+        assert!(client_definition().is_null());
+        {
+            let cache = scope.cache.lock().unwrap();
+            assert_eq!(cache.inventory.is_some(), streamed);
+            assert!(cache.saved(SIBLING) && cache.saved(BOUNDARY));
+            assert!(!cache.saved(PRIVATE) && !cache.saved(IGNORED));
+            if !streamed {
+                assert_eq!(cache.disk[BOUNDARY].as_ref(), "{");
+            }
+        }
+        fs::remove_file(root.join(BOUNDARY)).unwrap();
+        changed(&[root.join(BOUNDARY)]);
+        assert_eq!(client_definition()["path"], target);
+        fs::write(root.join(CONFIG), model("src")).unwrap();
+        changed(&[root.join(CONFIG)]);
     }
     drop(scope);
     shutdown();
