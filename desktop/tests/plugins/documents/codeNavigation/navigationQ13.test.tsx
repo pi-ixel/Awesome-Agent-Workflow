@@ -549,6 +549,31 @@ it("Mapper Ctrl+B 双向选中声明并居中，后退恢复 XML 选区", async 
   expect(back.state.selection.main.from).toBe(back.state.doc.line(2).from + 16);
   expect(window.getSelection()?.toString()).toBe("selectUserById");
 });
+it("Mapper XML 结构仅调用 H1 文档符号，按语句定位且不请求 Java 类型操作", async () => {
+  const inspectCode = vi.fn(() => Promise.reject(new Error("未提供 XML 富结构")));
+  const t = setup({ inspectCode, cancelView: vi.fn() }, mapperSource, mapperXml);
+  const query = vi.fn(() => Promise.resolve({
+    epoch: 7,
+    complete: false,
+    items: [{
+      path: mapperXml, owner: "demo.SysUserMapper", name: "selectUserById",
+      kind: "statement", epoch: 7, line: 2, range: xmlSpan,
+    }],
+  }));
+  t.grant.candidates = query;
+  const view = await mapperView(xmlStatement);
+  fireEvent.keyDown(view.contentDOM, { ctrlKey: true, altKey: true, key: "b" });
+  fireEvent.keyDown(view.contentDOM, { ctrlKey: true, key: "F12" });
+  await screen.findByText("demo.SysUserMapper · selectUserById");
+  expect(query).toHaveBeenCalledExactlyOnceWith("documentSymbol", mapperXml, mapperSource(mapperXml), range.start);
+  expect(inspectCode).not.toHaveBeenCalled();
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.keyDown(screen.getByLabelText("筛选文件结构"), { key: "Enter" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const { from, to } = view.state.selection.main;
+  expect(view.state.sliceDoc(from, to)).toBe("selectUserById");
+  expect(scroll).toHaveBeenCalledWith(from, { y: "center" });
+});
 it("定义完整且原生返回直达目标时只查一次", async () => {
   const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
   const t = setup({ resolveOrList });
