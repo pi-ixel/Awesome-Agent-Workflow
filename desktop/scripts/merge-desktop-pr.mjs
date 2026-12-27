@@ -21,10 +21,7 @@ const packaging = [
   "Verify Windows downloads",
   "Publish Desktop GitHub Release",
 ];
-const placeholders = [
-  "Check frontend (${{ matrix.label }})",
-  "Check Rust (${{ matrix.suite }})",
-];
+const placeholders = ["Check frontend (${{ matrix.label }})"];
 
 // 单次读取同一提交的合并条件、检查和工作流。超过查询上限时拒绝使用不完整的结果。
 const query = `query($number: Int!) {
@@ -88,7 +85,11 @@ function checkDesktop(jobs, pr) {
       ),
     "无法确认本地 Desktop 矩阵",
   );
-  const expected = new Map([["Check release bump", "SUCCESS"]]);
+  const expected = new Map([
+    ["Check release bump", "SUCCESS"],
+    ["Windows workbench gate", "SUCCESS"],
+  ]);
+  if (isRelease) expected.set("Check Rust (native)", "SUCCESS");
   for (const name of packaging) expected.set(name, "SKIPPED");
   for (const name of isRelease ? placeholders : [...frontend, ...rust])
     expected.set(name, isRelease ? "SKIPPED" : "SUCCESS");

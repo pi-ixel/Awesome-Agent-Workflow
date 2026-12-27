@@ -36,6 +36,7 @@ function setup(owner = project) {
     watch: () => Promise.resolve(() => {}),
   });
   const source = documents.editorContext!;
+  let closeTab: (project: string, tab: string) => void;
   let enabled = true,
     selected = "file-1",
     refresh: () => void = () => {};
@@ -43,7 +44,8 @@ function setup(owner = project) {
   const off = binding.controls({
     enabled: () => enabled,
     active: (root, tab) => owner === root && tab === selected,
-    subscribe(fn) {
+    subscribe(fn, closed) {
+      closeTab = closed;
       refresh = fn;
       return () => {};
     },
@@ -52,6 +54,13 @@ function setup(owner = project) {
     documents,
     source,
     rules,
+    closeTab() {
+      closeTab(owner, selected);
+    },
+    setOwner(project: string) {
+      owner = project;
+      refresh();
+    },
     setTab(tab: string) {
       selected = tab;
       refresh();
@@ -66,6 +75,85 @@ function setup(owner = project) {
     },
   };
 }
+
+it("切换标签和重新授权沿用原选区身份，重新选择相同代码才更新", async () => {
+  const env = setup();
+  const { source, documents } = env;
+  const token = () => source.selectionToken?.(project, "agent");
+  const mount = () => render(
+    <FilePreview documents={documents} contextTab="file-1" path={path} project={project} onOpen={() => {}} />,
+  );
+  let ui = mount();
+  try {
+    await waitFor(() => expect(source.read(project, "agent")).toBeDefined());
+    const first = token();
+    expect(first).toBeDefined();
+    env.setTab("file-2");
+    expect(token()).toBeUndefined();
+    env.setTab("file-1");
+    await waitFor(() => expect(token()).toBe(first));
+    const original = documents.editor.snapshot(path)!.docId;
+    ui.unmount();
+    expect(documents.editor.snapshot(path)).toBeUndefined();
+    ui = mount();
+    await waitFor(() => expect(token()).toBe(first));
+    expect(documents.editor.snapshot(path)!.docId).not.toBe(original);
+    const view = EditorView.findFromDOM(await screen.findByRole("textbox", { name: "文件源码" }))!;
+    const select = () => act(() => view.dispatch({ selection: { anchor: 5, head: 7 }, userEvent: "select" }));
+    select();
+    const selected = token();
+    expect(selected).toBeDefined();
+    expect(selected).not.toBe(first);
+    act(() => view.dispatch({ selection: { anchor: 5, head: 7 } }));
+    expect(token()).toBe(selected);
+    select();
+    expect(token()).not.toBe(selected);
+  } finally {
+    ui.unmount();
+    env.dispose();
+  }
+});
+
+it("同一文件的嵌套项目、标签独立消费，关闭标签或释放项目后重新选择", async () => {
+  const env = setup();
+  const { source, documents } = env;
+  const child = project + "/src";
+  const other = project + "/src/B.java";
+  const open = async (root: string, tab = "file-1", file = path) => {
+    env.setOwner(root);
+    env.setTab(tab);
+    const ui = render(
+      <FilePreview documents={documents} contextTab={tab} path={file} project={root} onOpen={() => {}} />,
+    );
+    try {
+      await waitFor(() => expect(source.read(root, "agent")).toBeDefined());
+      const token = source.selectionToken?.(root, "agent");
+      expect(token).toBeDefined();
+      return token;
+    } finally {
+      ui.unmount();
+    }
+  };
+  // 两项目共享同一快照时也不能共享已消费身份。
+  const release = documents.editor.retain(path, project);
+  try {
+    const first = await open(project);
+    const second = await open(child);
+    expect(second).not.toBe(first);
+    expect(await open(project, "file-2")).not.toBe(first);
+    expect(await open(project, "file-1", other)).not.toBe(first);
+    expect(await open(project)).toBe(first);
+    env.closeTab();
+    const reopened = await open(project);
+    expect(reopened).not.toBe(first);
+    documents.releaseProject(project);
+    expect(await open(project)).not.toBe(reopened);
+    expect(await open(child)).toBe(second);
+  } finally {
+    release();
+    env.dispose();
+  }
+});
 
 it("publishes only the foreground CM view and verifies the frozen path after the editor closes", async () => {
   const env = setup();

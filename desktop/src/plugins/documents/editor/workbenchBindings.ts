@@ -33,8 +33,20 @@ export function enableDocumentControls(
         const panel = workbench.panels.getState().projects[pathKey(project)];
         return !!panel?.open && panel.active === tab;
       },
-      subscribe(refresh) {
-        const panels = workbench.panels.subscribe(refresh);
+      subscribe(refresh, closed) {
+        const panels = workbench.panels.subscribe(({ projects }, previous) => {
+          if (projects !== previous.projects) {
+            for (const [project, before] of Object.entries(previous.projects)) {
+              const after = projects[project]?.tabs;
+              if (before.tabs === after) continue;
+              const remaining = new Set(after?.map((tab) => tab.id));
+              for (const tab of before.tabs) {
+                if (!remaining.has(tab.id)) closed(project, tab.id);
+              }
+            }
+          }
+          refresh();
+        });
         const navigation = workbench.navigation.subscribe(refresh);
         const settings = preferences.subscribe(refresh);
         return () => {

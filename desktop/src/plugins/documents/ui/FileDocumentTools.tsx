@@ -415,20 +415,6 @@ export function FileDocumentTools({
             toolbar,
           )
         : null}
-      {project && (
-        <FileAnnotations
-          documents={documents}
-          root={content}
-          project={project}
-          path={path}
-          text={text}
-          source={source}
-          instance={scope}
-          reveal={reveal}
-          navigating={navigating}
-          sourceEditor={editor}
-        />
-      )}
       <div
         ref={splitRow}
         className={`@container flex min-h-0 min-w-0 flex-1 ${resizingOutline ? "select-none" : ""}`}
@@ -596,6 +582,21 @@ export function FileDocumentTools({
           )}
         </div>
       </div>
+      {/* 正文 ref 挂载后立即绑定选区事件，保证第一次可见时就能批注。 */}
+      {project && (
+        <FileAnnotations
+          documents={documents}
+          root={content}
+          project={project}
+          path={path}
+          text={text}
+          source={source}
+          instance={scope}
+          reveal={reveal}
+          navigating={navigating}
+          sourceEditor={editor}
+        />
+      )}
       {open && editorFind && menu && (
         <ContextMenu entries={menu.entries} placement={menu.placement} label={menu.label}
           trigger={menu.trigger} closing={menu.closing} onDismiss={dismissMenu} />

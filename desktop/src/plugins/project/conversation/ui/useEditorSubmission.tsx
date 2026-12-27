@@ -15,6 +15,9 @@ import {
 } from "../editorSubmission.ts";
 import type { ConversationDocumentView } from "./documentView.ts";
 
+// 仅记不透明的选区身份。组件重挂仍有效，文档释放后不保留路径和正文。
+const consumed = new WeakSet<object>();
+
 interface Input {
   readonly documents?: ConversationDocumentView["fileReferences"];
   readonly project: string | null;
@@ -84,7 +87,12 @@ export function useEditorSubmission(input: Input) {
   const candidate = enabled && !extension && scope && !removed.has(scope)
     ? readCandidate(source, project, agentKey)
     : undefined;
-  const focus = candidate && !duplicate(input, candidate) ? candidate : undefined;
+  const token = candidate && project && agentKey
+    ? source?.selectionToken?.(project, agentKey)
+    : undefined;
+  const focus = candidate && !(token && consumed.has(token)) && !duplicate(input, candidate)
+    ? candidate
+    : undefined;
 
   useLayoutEffect(() => {
     return () => {
@@ -170,6 +178,10 @@ export function useEditorSubmission(input: Input) {
     busy,
     submit,
     accepted() {
+      if (token && !consumed.has(token)) {
+        consumed.add(token);
+        refresh();
+      }
       if (scope && removed.has(scope)) {
         const next = new Set(removed);
         next.delete(scope);

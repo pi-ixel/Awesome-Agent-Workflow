@@ -3,9 +3,6 @@ name: Desktop Windows
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "desktop/**"
-      - ".github/workflows/desktop.yml"
   push:
     branches: [main]
     tags: ["desktop-v*.*.*"]
@@ -52,7 +49,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
-  # 发版 PR 只改版本号和发布说明时，代码与 main 相同，只做轻量检查；
+  # 发版 PR 只改版本号和发布说明时，代码与 main 相同，只做版本检查与原生工作台验收；
   # 主线只复用已通过完整检查的同源码预构建，否则在合入后运行全套检查。
   release_bump:
     name: Check release bump
@@ -63,6 +60,7 @@ jobs:
       contents: read
     outputs:
       release_only: ${{ steps.classify.outputs.release_only }}
+      native_only: ${{ steps.classify.outputs.native_only }}
       prepared_head: ${{ steps.prepare.outputs.head }}
       prepared_key: ${{ steps.prepare.outputs.key }}
       version: ${{ steps.prebuild.outputs.version }}
@@ -84,7 +82,7 @@ jobs:
           test "$GITHUB_REF_NAME" = "desktop-v$(jq -er .version desktop/package.json)"
           git merge-base --is-ancestor HEAD origin/main
 
-      # 新版本号和本版说明必须精确匹配。其余 PR 一律跑完整检查。
+      # 所有 PR 都执行原生工作台。只有明确无关的改动才省略其余 Desktop 矩阵。
       - name: Detect release-only changes
         id: classify
         if: github.event_name == 'pull_request'
@@ -94,6 +92,13 @@ jobs:
         run: |
           set -euo pipefail
           only=false
+          native=false
+          if [[ "$(git rev-parse HEAD^1)" == "$BASE" ]] &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude)docs/**' ':(exclude)README.md'; then
+            native=true
+          fi
+          echo "native_only=$native" >> "$GITHUB_OUTPUT"
+          echo "Base $BASE, candidate $GITHUB_SHA, native workbench only: $native"
           if [ "$(git rev-parse HEAD^1)" = "$BASE" ] &&
              git diff --quiet "$BASE" HEAD -- desktop/scripts/release_candidate.py; then
             only=$(python3 desktop/scripts/release_candidate.py)
@@ -216,7 +221,7 @@ jobs:
   frontend:
     name: Check frontend (${{ matrix.label }})
     needs: release_bump
-    if: needs.release_bump.outputs.release_only != 'true' && needs.release_bump.outputs.release_artifact == ''
+    if: needs.release_bump.outputs.native_only != 'true' && needs.release_bump.outputs.release_only != 'true' && needs.release_bump.outputs.release_artifact == ''
     runs-on: ${{ matrix.task == 'lint' && 'ubuntu-latest' || 'windows-2022' }}
     timeout-minutes: 30
     strategy:
@@ -332,13 +337,16 @@ jobs:
   rust:
     name: Check Rust (${{ matrix.suite }})
     needs: release_bump
-    if: needs.release_bump.outputs.release_only != 'true' && needs.release_bump.outputs.release_artifact == ''
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.suite == 'native' && 42 || 30 }}
     strategy:
       fail-fast: false
       matrix:
         suite: [workflow, native, presentation, ops]
+        # 纯版本 PR 或复用预构建仍须在当前候选提交运行原生工作台验收。
+        exclude: >-
+          ${{ fromJSON((needs.release_bump.outputs.native_only == 'true' || needs.release_bump.outputs.release_only == 'true' || needs.release_bump.outputs.release_artifact != '') &&
+              '[{"suite":"workflow"},{"suite":"presentation"},{"suite":"ops"}]' || '[]') }}
     defaults:
       run:
         working-directory: desktop
@@ -484,6 +492,51 @@ jobs:
           AAW_NATIVE_TEST_CACHE_HIT: ${{ steps.native_test.outputs.cache-hit }}
         run: node scripts/test-native-ci.mjs
 
+      - name: Set up Node for the native workbench
+        if: matrix.suite == 'native'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Run native workbench on this checkout
+        if: matrix.suite == 'native'
+        timeout-minutes: 12
+        env:
+          CANDIDATE: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:CANDIDATE) { throw 'Wrong checkout' }
+          $exe = 'src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          $env:WORKBENCH_EXE_SHA = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          npm ci --prefer-offline --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path -LiteralPath "$env:RUNNER_TEMP/workbench-gate") { throw 'Stale receipt' }
+          # A prepared release may check out a different commit from the dispatch ref.
+          $env:GITHUB_SHA = $head
+          node scripts/verify-workbench-native.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-workbench-receipt.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Retain synthetic workbench failure frames
+        if: failure() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: synthetic-frames-${{ github.run_id }}
+          path: ${{ runner.temp }}/workbench-gate/run-*/frame-19.png
+          retention-days: 1
+
+      - name: Retain validated workbench evidence
+        if: matrix.suite == 'native'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: workbench-${{ github.run_id }}-${{ github.run_attempt }}-${{ needs.release_bump.outputs.prepared_head || github.sha }}
+          path: ${{ runner.temp }}/workbench-summary.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Save native test executable
         if: >-
           steps.native_inputs.outputs.key != '' && steps.native_test.outputs.cache-hit != 'true' &&
@@ -493,10 +546,51 @@ jobs:
           key: ${{ steps.native_test.outputs.cache-primary-key }}
           path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
 
+  workbench_gate:
+    name: Windows workbench gate
+    needs: [release_bump, rust]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Require the latest native job and its candidate evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLASSIFIER: ${{ needs.release_bump.result }}
+          RUST: ${{ needs.rust.result }}
+          CANDIDATE: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CLASSIFIER" == success && "$RUST" == success && "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # A partial rerun keeps successful jobs from their original attempt.
+          # Never substitute an older receipt for a newer failed or skipped native job.
+          # GitHub copies a prior job under a new id on partial retries. Only the
+          # identical execution (including all step timestamps) shares its upload.
+          attempt=$(gh api --paginate --slurp "$run/jobs?filter=all&per_page=100" |
+            jq -er '
+              [.[].jobs[] | select(.name == "Check Rust (native)")] as $jobs
+              | ($jobs | max_by(.id)) as $last
+              | $last
+              | select(.conclusion == "success" and .started_at and .completed_at and .runner_id and .head_sha)
+              | select(any(.steps[]; .name == "Native Rust tests" and .conclusion == "success"))
+              | select(any(.steps[]; .name == "Run native workbench on this checkout" and .conclusion == "success"))
+              | select(any(.steps[]; .name == "Retain validated workbench evidence" and .conclusion == "success"))
+              | [$jobs[] | select(.conclusion == "success" and .runner_id == $last.runner_id and .head_sha == $last.head_sha and .started_at == $last.started_at and .completed_at == $last.completed_at and .steps == $last.steps)]
+              | min_by(.run_attempt).run_attempt')
+          [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+          name="workbench-$GITHUB_RUN_ID-$attempt-$CANDIDATE"
+          gh api "$run/artifacts?name=$name" | jq -e --arg name "$name" '
+            [.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes > 0)]
+            | length == 1'
+
   # main 预热正式打包缓存。合入版本变更时额外生成完整候选包。
   package:
     name: Package Windows x64
-    needs: release_bump
+    needs: [release_bump, workbench_gate]
     if: github.event_name != 'pull_request' && !inputs.checks_only && needs.release_bump.outputs.release_artifact == ''
     runs-on: windows-2022
     timeout-minutes: 45
@@ -872,10 +966,10 @@ jobs:
 
   finalize:
     name: Verify Windows downloads
-    needs: [release_bump, frontend, rust, package]
+    needs: [release_bump, frontend, rust, package, workbench_gate]
     if: >-
       !cancelled() &&
-      needs.release_bump.result == 'success' &&
+      needs.release_bump.result == 'success' && needs.workbench_gate.result == 'success' &&
       (needs.release_bump.outputs.release_artifact != '' ||
        (needs.frontend.result == 'success' && needs.rust.result == 'success' &&
         needs.package.result == 'success' && needs.package.outputs.artifact != ''))
