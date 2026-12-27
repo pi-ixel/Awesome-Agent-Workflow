@@ -595,6 +595,25 @@ export function FilePreview({
   const wrap=localWrap ?? preferences.softWrap;
   const { menu, open: openMenu, dismiss: dismissMenu } = useMenuController();
 
+  // Start only the validated navigation read while the previous tab releases.
+  // Apply its result through the same ownership, draft and recovery path as a normal tab.
+  const opening = useRef<ReturnType<NonNullable<typeof documents.textWindow>> | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (initialVisit?.path !== path || fullSource || !documents.textWindow ||
+        !initialVisit.grant?.current() || !pendingCodeVisit(initialVisit.grant,path)) return;
+    const action = navigationRead(path);
+    if (!action.navigation) return;
+    const read = documents.textWindow;
+    let active = true;
+    const request = Promise.resolve().then(() => {
+      if (!active || !initialVisit.grant?.current()) throw Error("工作区已切换");
+      return read(path, action);
+    });
+    opening.current = request;
+    void request.catch(() => {}); // handled by fetchPreview when still mounted
+    return () => { active = false; opening.current = undefined; };
+  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource, initialVisit]);
+
   useEffect(() => {
     let current = true,
       fullLoaded = false,
@@ -612,7 +631,9 @@ export function FilePreview({
           const action = navigationRead(path);
           const navigating = request === 1 && !fullSource && initialVisit?.path === path &&
             initialVisit.grant?.current() && action.navigation;
-          const chunk = await documents.textWindow(path, navigating ? action : { op: "read", offset: 0 });
+          const started = opening.current;
+          opening.current = undefined;
+          const chunk = navigating && started ? await started : await documents.textWindow(path, navigating ? action : { op: "read", offset: 0 });
           if (!current || request !== generation) return;
           if (chunk) {
             const content = navigating ? completeNavigationText(chunk) : undefined;
