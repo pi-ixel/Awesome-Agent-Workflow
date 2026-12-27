@@ -127,6 +127,28 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   assert.equal(typeof run.foreground, "boolean");
   assert.equal(run.sink, 0);
   assert.ok(run.members >= 2);
+  // Each row sums the entire tree at one instant. These are absolute samples,
+  // not a delta against an editor-off baseline or a memory-budget verdict.
+  const samples = fs
+    .readFileSync(path.join(root, dir, "pws.csv"), "utf8")
+    .trim()
+    .split(/\r?\n/);
+  let peakBytes = 0;
+  let previousMs = 0;
+  let maxGapMs = 0;
+  let peakMembers = 0;
+  for (const line of samples) {
+    assert.match(line, /^\d+,\d+,\d+$/);
+    const [ms, members, bytes] = line.split(",").map(Number);
+    assert.ok([ms, members, bytes].every(Number.isSafeInteger));
+    assert.ok(ms >= previousMs);
+    maxGapMs = Math.max(maxGapMs, ms - previousMs);
+    previousMs = ms;
+    peakMembers = Math.max(peakMembers, members);
+    peakBytes = Math.max(peakBytes, bytes);
+  }
+  assert.ok(peakMembers >= 2 && peakBytes > 0, "missing tree PWS samples");
+  console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
   const marker =
     name === "preflight"

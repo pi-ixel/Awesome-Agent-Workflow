@@ -1,56 +1,63 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+
 public static class TreeProbe {
- [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
- struct Proc {
-  public uint size,usage;public int pid;public UIntPtr heap;public uint module,threads;public int parent,priority;public uint flags;
-  [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)] public string exe;
- }
- [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags,int pid);
- [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snapshot,ref Proc data);
- [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool Process32NextW(IntPtr snapshot,ref Proc data);
- [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(int access,bool inherit,int pid);
- [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr process,out long birth,out long exit,out long kernel,out long user);
- [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
- [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h,[In,Out] ulong[] data,int size);
- static Dictionary<int,long> known=new Dictionary<int,long>();
- public static int[] Members(){var a=new int[known.Count];known.Keys.CopyTo(a,0);return a;}
- public static string Snapshot(int root,long elapsed,string log){
-  var nodes=new Dictionary<int,int>();
-  IntPtr handle=CreateToolhelp32Snapshot(2,0);
-  if(handle==new IntPtr(-1)) throw new InvalidOperationException("process snapshot failed");
-  try{
-   var data=new Proc{size=(uint)Marshal.SizeOf<Proc>()};
-   if(!Process32FirstW(handle,ref data)) throw new InvalidOperationException("empty snapshot");
-   do {nodes[data.pid]=data.parent;}while(Process32NextW(handle,ref data));
-  }finally{CloseHandle(handle);}
-  var rows=new StringBuilder();
-  var processed=new HashSet<int>();
-  long sum=0;int count=0;bool changed=true;
-  while(changed){
-   changed=false;
-   foreach(var kv in nodes){
-    int id=kv.Key;
-    if(id!=root&&!known.ContainsKey(kv.Value)&&!known.ContainsKey(id))continue;
-    if(!processed.Add(id))continue;
-    IntPtr proc=OpenProcess(0x1000,false,id);
-    if(proc==IntPtr.Zero){count++;rows.AppendLine(elapsed+","+id+","+kv.Value+",0,-1");continue;}
-    try{
-     if(!GetProcessTimes(proc,out var born,out _,out _,out _)){count++;continue;}
-     if(known.TryGetValue(id,out var existing)&&existing!=born)continue;
-     if(id!=root&&(!known.TryGetValue(kv.Value,out var pborn)||pborn>born))continue;
-     if(!known.ContainsKey(id)){known.Add(id,born);changed=true;}
-     ulong[] mem=new ulong[12];mem[0]=96;
-     long bytes=K32GetProcessMemoryInfo(proc,mem,96)?(long)mem[10]:-1;
-     rows.AppendLine(elapsed+","+id+","+kv.Value+","+born+","+bytes);
-     count++;
-     if(bytes>=0)sum+=bytes;
-    }finally{CloseHandle(proc);}
-   }
-  }
-  if(rows.Length>0)System.IO.File.AppendAllText(log,rows.ToString());
-  return elapsed+","+count+","+sum;
- }
+    [DllImport("ntdll.dll")]
+    static extern int NtQuerySystemInformation(int info, IntPtr buffer, int size, out int used);
+    static readonly Dictionary<int,long> known = new Dictionary<int,long>();
+    public static int[] Members() {
+        var ids = new int[known.Count];
+        known.Keys.CopyTo(ids, 0);
+        return ids;
+    }
+    // Same x64 SYSTEM_PROCESS_INFORMATION layout as live_navigation/memory.rs.
+    public static string Snapshot(int root, long elapsed, string log) {
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64) throw new PlatformNotSupportedException();
+        int length;
+        NtQuerySystemInformation(5, IntPtr.Zero, 0, out length);
+        if (length <= 0 || length > 16*1024*1024) throw new InvalidDataException("invalid process list size");
+        int size = checked(length + 65536);
+        var buffer = Marshal.AllocHGlobal(size);
+        var nodes = new Dictionary<int,(int parent,long born,long bytes)>();
+        try {
+            if (NtQuerySystemInformation(5, buffer, size, out length) != 0 || length > size) throw new InvalidDataException("process snapshot failed");
+            for (int offset = 0; ; ) {
+                if (offset > length-104 || (offset & 7) != 0) throw new InvalidDataException("bad process record");
+                IntPtr row = IntPtr.Add(buffer, offset);
+                int next = Marshal.ReadInt32(row);
+                nodes.Add(checked((int)Marshal.ReadInt64(row,80)), (checked((int)Marshal.ReadInt64(row,88)), Marshal.ReadInt64(row,32), Marshal.ReadInt64(row,8)));
+                if (next == 0) break;
+                if (next < 104) throw new InvalidDataException("short process record");
+                offset = checked(offset + next);
+            }
+        } finally { Marshal.FreeHGlobal(buffer); }
+        var rows = new StringBuilder();
+        var processed = new HashSet<int>();
+        long sum = 0;
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            foreach (var kv in nodes) {
+                int id = kv.Key;
+                var data = kv.Value;
+                if (processed.Contains(id)) continue;
+                if (known.TryGetValue(id, out long first)) {
+                    if (first != data.born) throw new InvalidDataException("PID reuse");
+                } else {
+                    if (id != root && (!known.TryGetValue(data.parent, out long parentBorn) || parentBorn > data.born)) continue;
+                    known.Add(id, data.born);
+                    changed = true;
+                }
+                if (data.born <= 0 || data.bytes < 0) throw new InvalidDataException("invalid process counters");
+                processed.Add(id);
+                rows.AppendLine(elapsed+","+id+","+data.parent+","+data.born+","+data.bytes);
+                sum = checked(sum + data.bytes);
+            }
+        }
+        if (rows.Length > 0) File.AppendAllText(log, rows.ToString());
+        return elapsed+","+processed.Count+","+sum;
+    }
 }
