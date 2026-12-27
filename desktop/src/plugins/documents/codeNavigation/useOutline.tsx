@@ -1,7 +1,7 @@
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { EditorView } from "@codemirror/view";
 import { ArrowDownIcon, ArrowUpIcon } from "../../../shared/ui/icons.tsx";
-import { codeOptions } from "../../../shared/codeOptions.ts";
+import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { CandidatePage } from "../../host/types.ts";
 import type { DocumentsService } from "../service.ts";
@@ -10,7 +10,7 @@ import { insidePath, pathKey, pathName } from "../../../shared/panelPaths.ts";
 import { structurePages } from "./structurePages.ts";
 import { inspectWindow } from "./useOutlineWindow.ts";
 import { watchScope } from "./watch.ts";
-import { revealJavaTarget } from "../ui/javaDefinition.ts";
+import { findMapper, revealJavaTarget } from "../ui/javaDefinition.ts";
 type Row = CandidatePage["items"][number];
 type Span = NonNullable<Row["range"]>;
 type Point = Span["start"];
@@ -26,6 +26,31 @@ type State = {
 type Follow = (page: CandidatePage, origin: Span, valid: () => boolean) => void;
 const before = (p: Point, q: Point) =>
   p.line < q.line || (p.line === q.line && p.character < q.character);
+type Markers = Pick<State, "grant" | "path" | "source" | "valid"> & {
+  byLine: Map<number, Row[]>;
+  xml: boolean;
+};
+
+// H1 给出的仅是可查找的源声明，不从文件名或同名单词推断跳转目标。
+function mapperRows(page: CandidatePage, path: string, xml: boolean, lines: string[], visible: Span) {
+  const groups = new Map<number, Row[]>();
+  for (const row of page.items) {
+    if (!row.range || row.dirty || !row.name || row.kind !== (xml ? "statement" : "method") ||
+        row.epoch !== page.epoch || pathKey(row.path) !== pathKey(path)) continue;
+    const { start, end } = row.range;
+    if (start.line !== end.line || row.line !== start.line + 1 ||
+        !Number.isSafeInteger(start.line) || !Number.isSafeInteger(start.character) ||
+        start.character < 0 || end.character !== start.character + row.name.length ||
+        before(start, visible.start) || before(visible.end, end) ||
+        lines[start.line]?.slice(start.character, end.character) !== row.name) continue;
+    const rows = groups.get(start.line) ?? [];
+    if (rows.some((entry) => entry.range!.start.character === start.character)) continue;
+    rows.push(row);
+    groups.set(start.line, rows);
+  }
+  return groups;
+}
+
 export function enclosing(rows: Row[], p: Point) {
   const at = rows.filter(
     (r) => r.body && !before(p, r.body.start) && before(p, r.body.end),
@@ -98,11 +123,12 @@ export function useOutline(
   editor?: EditorView | null,
 ) {
   const [state, set] = useState<State>();
+  const [markers, mark] = useState<Markers>();
   const [point, focus] = useState<Point>({ line: 0, character: 0 });
-  const settingsRevision = useSyncExternalStore(
+  const { revision: settingsRevision, binding, gutter: enabled } = useSyncExternalStore(
     codeOptions.subscribe,
     codeOptions.read,
-  ).revision;
+  );
   const [revision, refresh] = useState(0);
   const [owner, setOwner] = useState({ grant, path, source, el, revision });
   if (
@@ -114,6 +140,7 @@ export function useOutline(
   ) {
     setOwner({ grant, path, source, el, revision });
     set(undefined);
+    mark(undefined);
     focus({ line: 0, character: 0 });
   }
   useEffect(() => {
@@ -127,6 +154,10 @@ export function useOutline(
       !insidePath(grant.root, path)
     )
       return;
+    const xml = isMapperXml(grant.root, path);
+    const origins = enabled && (xml || path.endsWith(".java")) && grant.resolveOrList
+      ? grant.mapperOrigins : undefined;
+    if (xml && !origins) return;
     const lines = source.split("\n");
     let cursor: Point = { line: 0, character: 0 };
     let covered: Span | undefined;
@@ -199,9 +230,9 @@ export function useOutline(
             end: { line: target.line + 1, character: 0 },
           };
       if (
-        doc &&
+        (doc || xml) &&
         key === last &&
-        (doc.page.nextOffset === undefined || covers(covered))
+        (doc?.page.nextOffset === undefined || covers(covered))
       )
         return;
       if (view) grant.cancelView(view);
@@ -213,7 +244,7 @@ export function useOutline(
           await discovery.current;
           if (!ok()) return;
         }
-        if (!doc) {
+        if (!doc && !xml) {
           const page = await grant.inspectCode(current, path, source);
           if (
             !ok() ||
@@ -237,7 +268,7 @@ export function useOutline(
         }
         if (!ok()) return;
         // 关系先显示，不等待读取光标附近的后续结构页。
-        if (windowRange && key !== last) {
+        if (doc && windowRange && key !== last) {
           const noTypes =
             /\.[jt]sx?$/i.test(path) &&
             doc.page.complete &&
@@ -275,8 +306,7 @@ export function useOutline(
             set(doc);
           }
         }
-        last = key;
-        if (doc.page.nextOffset !== undefined && !covers(covered)) {
+        if (doc && doc.page.nextOffset !== undefined && !covers(covered)) {
           const rows: Row[] = [];
           const read = (page: CandidatePage, offset: number) =>
             inspectWindow(grant, current, path, source, page, offset);
@@ -296,6 +326,23 @@ export function useOutline(
           doc = { ...doc, context: rows };
           set(doc);
         }
+        if (origins && windowRange && key !== last && ok() && !blocked()) {
+          // 最后才发现映射，避免阻塞 HTTP、关系箭头及原有 Java 结构分页。
+          const page = await origins(current, path, source, windowRange, doc?.page.epoch)
+            .catch(() => undefined);
+          if (!ok()) return;
+          const byLine = page && !page.unsupported && page.view === current &&
+            page.epoch !== undefined && (!doc || page.epoch === doc.page.epoch)
+            ? mapperRows(page, path, xml, lines, windowRange) : undefined;
+          if (page && byLine?.size && await grant.confirm(path, page.epoch)) {
+            if (!ok()) return;
+            const allowed = () => active() && codeOptions.read().gutter &&
+              codeOptions.read().binding === binding && codeOptions.read().revision === settingsRevision;
+            mark({ grant, path, source, byLine, xml, valid: allowed });
+          } else if (ok()) mark(undefined);
+          if (!ok()) return;
+        }
+        last = key;
       } catch {
         if (ok()) last = "";
       } finally {
@@ -324,6 +371,7 @@ export function useOutline(
       if (!live) return;
       live = false;
       set(undefined);
+      mark(undefined);
       if (view) grant.cancelView(view);
       if (!failed) refresh((n) => n + 1);
     });
@@ -365,6 +413,8 @@ export function useOutline(
     el,
     revision,
     settingsRevision,
+    binding,
+    enabled,
     discovery,
     registerPause,
     editor,
@@ -400,7 +450,43 @@ export function useOutline(
     }
     return byLine;
   }, [current]);
-  function gutter(line: number) {
+  const mapped = markers && markers.grant === grant && markers.path === path &&
+    markers.source === source && markers.valid() ? markers : undefined;
+  function mapperGutter(line: number) {
+    if (!mapped || !editor) return null;
+    const rows = mapped.byLine.get(line);
+    if (!rows) return null;
+    return rows.map((row) => {
+      const range = row.range!;
+      const label = (mapped.xml ? "查找 Java 声明 " : "查找 Mapper ") + row.name +
+        (rows.length > 1 ? " · 第 " + (range.start.character + 1) + " 列" : "");
+      return (
+        <IconButton
+          iconSize="compact"
+          key={range.start.character}
+          type="button"
+          aria-label={label}
+          data-hint={label}
+          className="code-relation code-mapper cursor-pointer rounded-control hover:bg-surface-hover"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (mapped.valid()) findMapper(editor, {
+              path, range, source: mapped.source, valid: mapped.valid,
+              confirm: () => mapped.grant.confirm(path, row.epoch),
+            });
+          }}
+        >
+          {mapped.xml ? (
+            <ArrowUpIcon className="ui-icon-20 text-info-ink" strokeWidth={2.5} />
+          ) : (
+            <ArrowDownIcon className="ui-icon-20 text-ok-ink" strokeWidth={2.5} />
+          )}
+        </IconButton>
+      );
+    });
+  }
+  function relationGutter(line: number) {
     const items = groups.get(line);
     if (!items || !current?.edges) return null;
     const edges = current.edges;
@@ -485,7 +571,12 @@ export function useOutline(
   return {
     relations: current,
     page: current?.page,
-    gutter,
+    hasMappers: !!mapped,
+    gutter(line: number) {
+      const relations = relationGutter(line);
+      const markers = mapperGutter(line);
+      return relations && markers ? <>{relations}{markers}</> : relations ?? markers;
+    },
     crumbs,
     active: chain.at(-1),
   };

@@ -33,6 +33,7 @@ pub mod grants;
 pub mod http;
 pub(crate) mod inventory;
 pub mod outline;
+mod mapper;
 mod page_reads;
 pub struct Workspace {
     assistance: Option<Arc<dyn editor::EditorProvider + Send + Sync>>,

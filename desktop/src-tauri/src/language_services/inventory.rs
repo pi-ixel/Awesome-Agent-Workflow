@@ -272,6 +272,12 @@ impl Inventory {
         Ok(())
     }
 
+    pub(crate) fn source_bytes(&self, language: Language, name: &str) -> Result<usize> {
+        let key = uri(language, &self.root, name)?;
+        let entry = self.entries.get(&key).ok_or(Error::Denied)?;
+        usize::try_from(entry.bytes).map_err(|_| Error::BudgetExceeded)
+    }
+
     pub(crate) fn has_language(&self, lang: Language) -> bool {
         self.entries.values().any(|e| e.language == lang)
     }
@@ -292,6 +298,42 @@ impl Inventory {
     pub(crate) fn valid(&self) -> bool {
         self.epoch.load(Ordering::Acquire) == self.revision
     }
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.values().map(|entry| entry.name.as_ref())
+    }
+
+    pub(crate) fn enumerate_with(
+        &self,
+        extra: &Self,
+        cancel: &Cancellation,
+        visit: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        let mut additional = extra.entries.keys().peekable();
+        let mut emit = |key: &str| {
+            if cancel.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if !extra.valid() || !self.valid() {
+                return Err(Error::Stale);
+            }
+            self.reads.check()?;
+            visit(key)
+        };
+        self.enumerate(cancel, &mut |key| {
+            while let Some(next) = additional.next_if(|name| name.as_str() < key) {
+                emit(next)?;
+            }
+            if additional.peek().is_some_and(|name| name.as_str() == key) {
+                return Err(Error::Invalid);
+            }
+            emit(key)
+        })?;
+        for key in additional {
+            emit(key)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn enumerate(
         &self,
         cancel: &Cancellation,

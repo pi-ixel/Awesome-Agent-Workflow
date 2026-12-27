@@ -124,6 +124,20 @@ const types = new WeakMap<EditorView, {
   locate: (from: number, to: number) => void;
 }>();
 
+type MapperLookup = {
+  path: string;
+  source: string;
+  range: DefinitionTarget["range"];
+  valid: () => boolean;
+  confirm: () => Promise<boolean>;
+};
+const mapperActions = new WeakMap<EditorView, (lookup: MapperLookup) => void>();
+
+// 复用快捷键绑定持有的视图、请求序号及历史记录，不移动光标或模拟输入。
+export function findMapper(editor: EditorView, lookup: MapperLookup) {
+  mapperActions.get(editor)?.(lookup);
+}
+
 // Re-enabling a language or returning to a project must not revive old actions.
 function typeScope(path: string, root?: string) {
   const { binding, revision } = codeOptions.read();
@@ -319,9 +333,9 @@ export function bindJavaDefinition(
     }
     run(operation,peek,start.line,start.character,end.character-start.character);
   }
-  function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number) {
+  function run(operation: Exclude<Action,"quickDefinition">, peek:boolean, line:number, character:number, length:number, lookup?:MapperLookup) {
     const type = operation === "typeDefinition";
-    const scope = type || mapper ? typeScope(path, root) : undefined;
+    const scope = type || mapper || lookup ? typeScope(path, root) : undefined;
     if ((scope && !scope()) || (type && !typeAction?.active())) return;
     inspecting = peek;
     host.begin?.({
@@ -330,7 +344,7 @@ export function bindJavaDefinition(
     });
     const ticket = ++epoch;
     const current = () => live && ready && epoch === ticket && host.current() &&
-      (!scope || scope()) && (!type || !!typeAction?.active());
+      (!scope || scope()) && (!type || !!typeAction?.active()) && (!lookup || lookup.valid());
     if (operation !== "definition") {
       if (!host.candidates || !host.show) {
         host.unavailable();
@@ -350,9 +364,12 @@ export function bindJavaDefinition(
       return;
     }
     const position = { line, character };
-    const result = host.resolveOrList
+    const query = () => host.resolveOrList
       ? host.resolveOrList(path, source, position)
       : host.resolve(path, source, position);
+    const result = lookup
+      ? lookup.confirm().then((ok) => ok && current() ? query() : null)
+      : query();
     void result
       .then((target) => {
         if (!current()) return;
@@ -367,7 +384,8 @@ export function bindJavaDefinition(
         }
         // Mapper 不能越过主根，也不能把当前 XML 的声明本身当作一次跳转。
         const { start, end } = target.range;
-        if ((/\.xml$/i.test(target.path) && !isMapperXml(root, target.path)) ||
+        if ((lookup && !(mapper ? target.path.endsWith(".java") : isMapperXml(root, target.path))) ||
+            (/\.xml$/i.test(target.path) && !isMapperXml(root, target.path)) ||
             (mapper && (!insidePath(root, target.path) ||
               (pathKey(target.path) === pathKey(path) && start.line === line && end.line === line &&
                start.character <= character && character < end.character)))) {
@@ -404,6 +422,18 @@ export function bindJavaDefinition(
     locate: (from: number, to: number) => fromEditor(cm, "typeDefinition", false, from, to),
   } : undefined;
   if (cm && typeAction) types.set(cm, typeAction);
+  const locateMapper = (lookup: MapperLookup) => {
+    if (!cm || !live || !ready || !host.current() || !lookup.valid() ||
+        editors.get(view) !== cm || !view.contains(cm.dom) || cm.composing ||
+        lookup.path !== path || lookup.source !== source ||
+        view.closest('[hidden],[inert],[aria-hidden="true"]')) return;
+    const { start, end } = lookup.range;
+    const positions = sourceCoordinates(source, cm.state.doc);
+    if (positions?.offset(start) === undefined || positions.offset(end) === undefined) return;
+    run("definition", false, start.line, start.character, end.character - start.character, lookup);
+  };
+  if (cm && host.resolveOrList && (mapper || path.endsWith(".java")))
+    mapperActions.set(cm, locateMapper);
   const bindings = (["definition","implementation","references","quickDefinition","typeDefinition"] as const)
     .map(action=>host.shortcuts?.bind("editor."+action, event=>{
       key(event,action);
@@ -427,6 +457,7 @@ export function bindJavaDefinition(
     live = false;
     if (host.editor && editors.get(view) === host.editor) editors.delete(view);
     if (cm && types.get(cm) === typeAction) types.delete(cm);
+    if (cm && mapperActions.get(cm) === locateMapper) mapperActions.delete(cm);
     bindings.forEach(unbind => unbind?.());
     view.removeEventListener("click",click,true);
     epoch++;

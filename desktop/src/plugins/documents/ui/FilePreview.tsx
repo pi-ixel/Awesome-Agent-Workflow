@@ -206,7 +206,7 @@ export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:str
 type PreviewContent = Pick<Preview, "kind" | "content" | "mime">;
 function PreviewBody({
   intelligence, shortcuts, onDiagnostics,
-  gutter,peek,choosing,restoring,onView,
+  gutter,mapper,peek,choosing,restoring,onView,
   readBlame,onCommit,
   contextTab,ownerProject,
   documents,
@@ -231,6 +231,7 @@ function PreviewBody({
   ownerProject:string;
   onView:(view:EditorView|null)=>void;
   gutter?:(line:number)=>React.ReactNode;
+  mapper:boolean;
   peek?:Peek;
   choosing?:boolean;
   restoring?:boolean;
@@ -308,7 +309,17 @@ function PreviewBody({
   );
   const showModeToggle = markdown || svg;
   // Reserve a stable lane before asynchronous markers arrive, including during edits.
-  const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && /\.(java|rs|[jt]sx?|vue)$/i.test(path) ? 22 : 0;
+  // XML 先确认有可查的声明才占位。按路径挂载的预览在滚动或编辑期间保持列宽。
+  const [mapperLane, reserveLane] = useState(false);
+  const reserve = mapper && (mapperLane || !!gutter);
+  if (mapperLane !== reserve) reserveLane(reserve);
+  const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && (reserve || /\.(java|rs|[jt]sx?|vue)$/i.test(path)) ? 22 : 0;
+  const marker = (index: number) => {
+    if (!markerWidth) return null;
+    const actions = gutter?.(index);
+    if (mapper && !actions) return null;
+    return <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{actions}</span>;
+  };
   const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
   const sharing = !restoring && (isSource || (markdown && mode === "code"));
   useLayoutEffect(()=>{
@@ -390,7 +401,7 @@ function PreviewBody({
           gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
                 {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
               </span>}
-              {markerWidth > 0 && <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{gutter?.(index)}</span>}
+              {marker(index)}
 </>}
           restoring={restoring}
           peekLine={peek?.line}
@@ -860,7 +871,7 @@ export function FilePreview({
   // Mapper 仅开放 H1 定义与文档符号，不向 Java 编辑、HTTP 或富结构接口投送 XML。
   const richText = mapper ? undefined : structureText;
   const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?richText:undefined,element,openRoute,canAdd);
-  const structure=useOutline(documents,grant,path,richText,element,relation,routes.discovery,routes.registerPause,sourceView);
+  const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
   const intelligence = useEditorIntelligence(documents,path,richText === undefined ? undefined : grant,structure.page?.epoch);
   const problems = useFileProblems(intelligence, shortcuts, element, documents.editor, path, onOpen);
   useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
@@ -1096,7 +1107,13 @@ export function FilePreview({
         </p>
       ) : effectiveData ? (
         <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={problems.report}
-          onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
+          mapper={mapper && options.gutter && structureText !== undefined}
+          onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active}
+          gutter={structure.page || structure.hasMappers || routes.hasMarkers ? index => {
+            const route = routes.gutter(index);
+            const actions = structure.gutter(index);
+            return route && actions ? <>{route}{actions}</> : route ?? actions;
+          } : undefined} peek={peek}
           readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}
           openExternal={openExternal}
