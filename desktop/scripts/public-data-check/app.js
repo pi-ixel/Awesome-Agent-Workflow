@@ -12,6 +12,7 @@ export async function run(mode, root, stage, sleep) {
   dialogHost.pickDirectory = () => Promise.resolve(root);
   await stage("shell starting");
   let pendingClock, trace;
+  window.navMark=label=>{if(trace && trace.marks.length<60) trace.marks.push([label,Math.round((performance.now()-trace.start)*10)/10])};
   window.observeIpc=(cmd,args,send)=>{
     const list=trace, at=performance.now();
     const result=send();
@@ -384,17 +385,24 @@ export async function run(mode, root, stage, sleep) {
           error=Error("invalid event clock"); return;
         }
         start=e.timeStamp;
-        trace={start,items:[]};
+        trace={start,items:[],marks:[]};
         frame=window.requestAnimationFrame(tick);
       };
       return async()=>{
         try {
           if(start===undefined) throw Error("missing trusted "+event);
           while(!result && !error) await new Promise(resolve=>window.requestAnimationFrame(resolve));
-          if(error) throw error;
+          if(error) {
+            for(const mark of trace.marks) await stage("MISSED MARK "+JSON.stringify(mark));
+            for(const c of trace.items) await stage("MISSED IPC "+JSON.stringify(c));
+            await stage("MISSED visibility "+document.visibilityState);
+            throw error;
+          }
           const calls=trace.items.filter(c=>c.sent<=result.confirmed);
           if(calls.length>=96) throw Error("IPC trace overflow");
+          const marks=trace.marks;
           trace=undefined;
+          if(kind==="definition") for(let i=0;i<marks.length;i+=5) await stage("display-step "+JSON.stringify({sample,key,i,marks:marks.slice(i,i+5)}));
           await stage("event-frame "+JSON.stringify({sample,kind,key,event,base:prior.bufferVersion,...result}));
           for(const call of calls) await stage("ipc-frame "+JSON.stringify({sample,kind,key,...call}));
           if(result.confirmed>7500) late.push("event-frame "+kind+" "+key);
