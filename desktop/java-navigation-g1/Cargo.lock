@@ -234,7 +234,7 @@ dependencies = [
 [[package]]
 name = "hyper-rust-lsp"
 version = "0.1.5"
-source = "git+https://github.com/Hok1/hyper-rust-lsp?rev=b7428a608f0d66a5f46f9aacdec74e6df6c22279#b7428a608f0d66a5f46f9aacdec74e6df6c22279"
+source = "git+https://github.com/Hok1/hyper-rust-lsp?rev=b452211938e833b0574fc5a2f580ef89844a101e#b452211938e833b0574fc5a2f580ef89844a101e"
 dependencies = [
  "hyper-lsp-core",
  "percent-encoding",
