@@ -456,6 +456,32 @@ jobs:
         if: matrix.suite == 'presentation'
         uses: ./desktop/scripts/ci-node
 
+      - name: CI-only observe durable write, replacement and close separately
+        if: matrix.suite == 'presentation'
+        shell: python
+        run: |
+          import pathlib
+          p=pathlib.Path("prototypes/presentation/src/draft.rs")
+          s=p.read_text(encoding='utf8')
+          old='''        tmp.as_file().sync_all()?;
+                  tmp.persist(path)?;
+                  if timing.is_some() {'''
+          new='''        tmp.as_file().sync_all()?;
+                  let synced = elapsed();
+                  let destination = tmp.persist(path)?;
+                  let replaced = elapsed();
+                  drop(destination);
+                  let closed = elapsed();
+                  if timing.is_some() {'''
+          assert s.count(old)==1
+          s=s.replace(old,new)
+          old='sync_and_replace_us={}",'
+          assert s.count(old)==1
+          s=s.replace(old,'sync_and_replace_us={} sync_us={} replace_us={} close_us={}",')
+          old='written - snapshot, elapsed() - written'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'written - snapshot, closed - written, synced - written, replaced - synced, closed - replaced'),encoding='utf8')
+
       - name: Presentation editor tests
         if: matrix.suite == 'presentation'
         env:
