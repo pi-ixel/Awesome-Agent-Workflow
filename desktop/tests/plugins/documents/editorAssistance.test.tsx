@@ -693,13 +693,14 @@ it("拒绝错误原文、重叠导入、代理对中部、越界和携带其他�
   const other = { ...edit(2, "foo", "bar"), path: "other.java" };
   expect(checkedEdits(text, [other])).toBeUndefined();
 });
-it("重开同一路径同版本时拒绝旧文档的迟到补全，新文档补全可应用", async () => {
+it.each(["Li", "La"])("重开同路径同版本为 %s 时拒绝旧补全并应用新补全", async (next) => {
   const editor = createMarkdownEditor({ saveMarkdown: vi.fn() });
   const project = "C:/workspace";
   const text = Text.of(["Li"]);
   const action = { op: "completion", position: pos(2) } as const;
   const oldItem = completion(0, "Li", "ListOld");
-  const newItem = completion(0, "Li", "ListNew");
+  const nextText = Text.of([next]);
+  const newItem = completion(0, next, next + "New");
   let resolve!: (value: EditorPage) => void;
   const query = vi.fn<EditorIntelligence["query"]>((q) =>
     Promise.resolve(page(q, [newItem])),
@@ -723,9 +724,10 @@ it("重开同一路径同版本时拒绝旧文档的迟到补全，新文档补�
     release();
     expect(editor.snapshot(path)).toBeUndefined();
     release = editor.retain(path, project);
-    editor.receive(path, original.base);
+    editor.receive(path, next);
     const reopened = editor.snapshot(path)!;
     expect(reopened.path).toBe(original.path);
+    expect(reopened.text).toBe(next);
     expect(reopened.bufferVersion).toBe(original.bufferVersion);
     expect(reopened.docId).not.toBe(original.docId);
 
@@ -737,15 +739,15 @@ it("重开同一路径同版本时拒绝旧文档的迟到补全，新文档补�
     expect(editor.applyEdits(original, oldEdits, "completion")).toBe(false);
     expect(editor.snapshot(path)).toBe(reopened);
 
-    const result = await queue.query(action, text);
+    const result = await queue.query(action, nextText);
     expect(query).toHaveBeenCalledTimes(2);
     expect(query.mock.calls[1]![0].docId).toBe(reopened.docId);
     expect(result?.current()).toBe(true);
     const item = result?.items[0];
     if (!result || item?.op !== "completion") throw Error("缺少新文档的补全");
-    const edits = checkedEdits(text, [item.replace])!;
+    const edits = checkedEdits(nextText, [item.replace])!;
     expect(editor.applyEdits(result.snapshot, edits, "completion")).toBe(true);
-    expect(editor.snapshot(path)?.text).toBe("ListNew");
+    expect(editor.snapshot(path)?.text).toBe(next + "New");
   } finally {
     queue.dispose();
     release();
