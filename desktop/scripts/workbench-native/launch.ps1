@@ -1,5 +1,6 @@
 param([ValidateSet("preflight","editor-on","editor-off","composer")] [string]$Mode,[string]$Workspace)
 $ErrorActionPreference="Stop"
+if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true'){throw "Ephemeral GitHub VM required"}
 $root=(Resolve-Path $Workspace).Path
 $exe=(Resolve-Path "$root/desktop-i1.exe").Path
 $nonce=[guid]::NewGuid().ToString('N')
@@ -60,7 +61,7 @@ try {
 } finally {$listener.Stop();$log.Dispose()}
 Get-Content "$dir/native.log" -Tail 22
 
-if($rc -ne 0 -or $focused -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
+if($rc -ne 0 -or $denied -ne 0 -or $focused -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
 if($Mode -like "editor-*"){
   $saved=[IO.File]::ReadAllText("$fixture/SysUserMapper.java")
   if($saved -cne $java.Replace("    void lineSeven();","M    void lineSeven();")){throw "unexpected file after undo and save"}

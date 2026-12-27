@@ -1,6 +1,6 @@
 # Windows 工作台交互验收
 
-Windows workbench gate 是 Desktop PR、打包和复用发布产物前的阻断检查。执行脚本为 desktop/scripts/verify-workbench-native.mjs。脚本在单独的 Windows 桌面启动测试专用 Tauri 宿主与 WebView2，加载产品工作台。只使用合成文件、虚构身份和内存 Agent。不得上传用户工程、配置、真实身份或会话。
+Windows workbench gate 是 Desktop PR、打包和复用发布产物前的阻断检查。执行脚本为 desktop/scripts/verify-workbench-native.mjs。脚本在GitHub 托管的独占 Windows 虚拟机启动测试专用 Tauri 宿主与 WebView2，加载产品工作台。只使用合成文件、虚构身份和内存 Agent。不得上传用户工程、配置、真实身份或会话。
 
 * 每次使用全新配置，先检查隔离环境。使用原生输入协议产生可信鼠标与键盘事件。禁止用组件状态写入或 DOM click 替代操作。
 * 在 100% 关闭智能、125% 开启并授权两种环境，点击正文和行号，验证输入位置、设置、切换文件、撤销、取消关闭及最终保存内容。

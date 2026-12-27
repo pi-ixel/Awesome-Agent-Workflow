@@ -36,17 +36,17 @@ public static class TreeProbe {
     if(id!=root&&!known.ContainsKey(kv.Value)&&!known.ContainsKey(id))continue;
     if(!processed.Add(id))continue;
     IntPtr proc=OpenProcess(0x1000,false,id);
-    if(proc==IntPtr.Zero){rows.AppendLine(elapsed+","+id+","+kv.Value+",0,-1");continue;}
+    if(proc==IntPtr.Zero){count++;rows.AppendLine(elapsed+","+id+","+kv.Value+",0,-1");continue;}
     try{
-     if(!GetProcessTimes(proc,out var born,out _,out _,out _))continue;
+     if(!GetProcessTimes(proc,out var born,out _,out _,out _)){count++;continue;}
      if(known.TryGetValue(id,out var existing)&&existing!=born)continue;
      if(id!=root&&(!known.TryGetValue(kv.Value,out var pborn)||pborn>born))continue;
      if(!known.ContainsKey(id)){known.Add(id,born);changed=true;}
      ulong[] mem=new ulong[12];mem[0]=96;
      long bytes=K32GetProcessMemoryInfo(proc,mem,96)?(long)mem[10]:-1;
      rows.AppendLine(elapsed+","+id+","+kv.Value+","+born+","+bytes);
-     if(bytes<0)continue;
-     sum+=bytes;count++;
+     count++;
+     if(bytes>=0)sum+=bytes;
     }finally{CloseHandle(proc);}
    }
   }

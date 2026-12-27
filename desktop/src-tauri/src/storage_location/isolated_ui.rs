@@ -19,7 +19,9 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
 }
-fn check_desktop(id: &str) {
+fn check_desktop() {
+    assert_eq!(std::env::var("RUNNER_ENVIRONMENT").unwrap(), "github-hosted");
+    assert_eq!(std::env::var("GITHUB_ACTIONS").unwrap(), "true");
     let mut name = [0u16; 128];
     let mut len = 0;
     unsafe {
@@ -30,8 +32,10 @@ fn check_desktop(id: &str) {
         );
     }
     assert_eq!(
-        String::from_utf16(&name[..(len / 2 - 1) as usize]).unwrap(),
-        format!("AawI1{id}")
+        String::from_utf16(&name[..(len / 2 - 1) as usize])
+            .unwrap()
+            .to_ascii_lowercase(),
+        "default"
     );
 }
 fn portable_root() -> PathBuf {
@@ -128,7 +132,7 @@ fn offline_webview() {
     let id = std::env::var("EDITOR_UI_ID").unwrap();
     let uuid = uuid::Uuid::parse_str(&id).unwrap();
     assert_eq!(uuid.simple().to_string(), id);
-    check_desktop(&id);
+    check_desktop();
     let evidence = portable_root();
     let session = evidence.join(format!("run-{id}"));
     let project = session.join("fixture");
@@ -200,15 +204,15 @@ fn offline_webview() {
             crate::panel_file_search::panel_file_search_start,crate::panel_file_search::panel_file_search_page,
             crate::panel_file_search::panel_file_search_stop])
         .setup(move|app|{
-            check_desktop(&id);
+            check_desktop();
             assert_eq!(data_dir(app.handle()).unwrap(),data);
             let w=WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into()))
                 .visible(false).focused(false).inner_size(1280.,800.)
                 .on_navigation(|url| matches!(url.host_str(),Some("tauri.localhost")) && matches!(url.scheme(),"http"|"https"))
                 .data_directory(profile).initialization_script(&init).build()?;
-            check_desktop(&id);
+            check_desktop();
             assert!(!w.is_visible()?);
-            eprintln!("I1 private desktop verified, isolated config and profile, local asset bundle, no foreground activation");
+            eprintln!("I1 ephemeral hosted VM verified, isolated config and profile, local asset bundle, no foreground activation");
             w.show()?;
             let a=app.handle().clone();
             std::thread::spawn(move||{
