@@ -338,7 +338,7 @@ jobs:
     name: Check Rust (${{ matrix.suite }})
     needs: release_bump
     runs-on: windows-2022
-    timeout-minutes: ${{ matrix.suite == 'native' && 42 || 30 }}
+    timeout-minutes: ${{ matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && 109 || matrix.suite == 'native' && 42 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -536,6 +536,277 @@ jobs:
           path: ${{ runner.temp }}/workbench-summary.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: Stage public source data only
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          for project,commit,expected in [
+            ('RuoYi-Vue','e7e155063cfd8d6993625835b5bd3910260cc981',{'.java':266,'.xml':29}),
+            ('RuoYi-Vue3','2bdbc4b845194759001237fe0a0472509a057e52',{'.vue':96,'.js':69})]:
+              manifest={}
+              counts=collections.Counter()
+              sizes=collections.Counter()
+              with urllib.request.urlopen('https://codeload.github.com/yangzongzhuan/'+project+'/zip/'+commit,timeout=90) as response:
+                  z=zipfile.ZipFile(io.BytesIO(response.read()))
+              for f in z.infolist():
+                  path=pathlib.PurePosixPath(f.filename)
+                  assert path.parts[0]==project+'-'+commit and '..' not in path.parts and ':' not in f.filename and chr(92) not in f.filename
+                  if f.is_dir(): continue
+                  assert not stat.S_ISLNK(f.external_attr>>16)
+                  dest=root.joinpath(project,*path.parts[1:])
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  data=z.read(f)
+                  with dest.open('xb') as out: out.write(data)
+                  manifest[pathlib.PurePosixPath(*path.parts[1:]).as_posix()]=hashlib.sha256(data).hexdigest()
+                  if path.suffix not in expected: continue
+                  counts[path.suffix]+=1
+                  sizes[path.suffix]+=f.file_size
+              receipt=json.dumps(manifest,sort_keys=True).encode()
+              (root/(project+".json")).write_bytes(receipt)
+              print(project,commit,counts,sizes,"all files",len(manifest),"manifest",hashlib.sha256(receipt).hexdigest())
+              assert len(manifest)==len([f for f in z.infolist() if not f.is_dir()])
+              assert counts==expected
+              if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
+
+      - name: Stage fixed public Rust files as inert data
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared
+        shell: python
+        run: |
+          import os,subprocess,pathlib
+          sha='bd36090328ecf62f6df3fdef014335bd7d85352d'
+          subprocess.run(['git','fetch','--no-tags','--depth=1','https://github.com/pi-ixel/Awesome-Agent-Workflow.git',sha],check=True)
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'AAW-Rust'
+          prefix="desktop/src-tauri/"
+          count=0
+          for f in subprocess.check_output(['git','ls-tree','--full-tree','-r','--name-only',sha,prefix],text=True).splitlines():
+            if not (f.endswith('.rs') or f in (prefix+'Cargo.toml', prefix+'Cargo.lock')): continue
+            assert f.startswith(prefix) and '..' not in f and ':' not in f and chr(92) not in f
+            p=root/f[len(prefix):]
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.write_bytes(subprocess.check_output(['git','show',sha+':'+f]))
+            count+=int(f.endswith('.rs'))
+          assert count==243
+          print(sha,count)
+      - name: Run supplemental public Vue and Rust WebView2 smoke on the validated executable
+        id: debug_public
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs
+      - name: Build isolated Release unit-test executable only
+        id: release_test_build
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && (steps.debug_public.outcome == 'success' || steps.debug_public.outcome == 'failure') }}
+        timeout-minutes: 55
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/public-data-check/build-release.mjs
+      - name: Run identical public journeys on the isolated Release executable
+        id: release_public
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_test_build.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release
+      - name: Run identical public journeys on replacement UI and the same Release executable
+        id: variant_public
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_public.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant
+      - name: Release release dirty group 1
+        id: release_dirty_1
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_public.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release dirty-1
+      - name: Release variant dirty group 1
+        id: variant_dirty_1
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_1.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-1
+      - name: Release variant clean group 1
+        id: variant_clean_1
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_1.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-1
+      - name: Release release clean group 1
+        id: release_clean_1
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_1.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release clean-1
+      - name: Release variant dirty group 2
+        id: variant_dirty_2
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_clean_1.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-2
+      - name: Release release dirty group 2
+        id: release_dirty_2
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_2.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release dirty-2
+      - name: Release release clean group 2
+        id: release_clean_2
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_2.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release clean-2
+      - name: Release variant clean group 2
+        id: variant_clean_2
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_clean_2.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-2
+      - name: Release release dirty group 3
+        id: release_dirty_3
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_2.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release dirty-3
+      - name: Release variant dirty group 3
+        id: variant_dirty_3
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_3.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-3
+      - name: Release variant clean group 3
+        id: variant_clean_3
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_3.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-3
+      - name: Release release clean group 3
+        id: release_clean_3
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_3.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release clean-3
+      - name: Release variant dirty group 4
+        id: variant_dirty_4
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_clean_3.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-4
+      - name: Release release dirty group 4
+        id: release_dirty_4
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_4.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release dirty-4
+      - name: Release release clean group 4
+        id: release_clean_4
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_4.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release clean-4
+      - name: Release variant clean group 4
+        id: variant_clean_4
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_clean_4.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-4
+      - name: Release release dirty group 5
+        id: release_dirty_5
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_4.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release dirty-5
+      - name: Release variant dirty group 5
+        id: variant_dirty_5
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.release_dirty_5.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant dirty-5
+      - name: Release variant clean group 5
+        id: variant_clean_5
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_dirty_5.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --variant clean-5
+      - name: Release release clean group 5
+        id: release_clean_5
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared && steps.variant_clean_5.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release clean-5
+      - name: Require both public comparisons
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared
+        run: |
+          $results=@("${{ steps.debug_public.outcome }}","${{ steps.release_test_build.outcome }}","${{ steps.release_public.outcome }}","${{ steps.variant_public.outcome }}","${{ steps.release_dirty_1.outcome }}","${{ steps.variant_dirty_1.outcome }}","${{ steps.variant_clean_1.outcome }}","${{ steps.release_clean_1.outcome }}","${{ steps.variant_dirty_2.outcome }}","${{ steps.release_dirty_2.outcome }}","${{ steps.release_clean_2.outcome }}","${{ steps.variant_clean_2.outcome }}","${{ steps.release_dirty_3.outcome }}","${{ steps.variant_dirty_3.outcome }}","${{ steps.variant_clean_3.outcome }}","${{ steps.release_clean_3.outcome }}","${{ steps.variant_dirty_4.outcome }}","${{ steps.release_dirty_4.outcome }}","${{ steps.release_clean_4.outcome }}","${{ steps.variant_clean_4.outcome }}","${{ steps.release_dirty_5.outcome }}","${{ steps.variant_dirty_5.outcome }}","${{ steps.variant_clean_5.outcome }}","${{ steps.release_clean_5.outcome }}")
+          Write-Host "Debug/Release build/Release results: $($results -join ', ')"
+          if (@($results | Where-Object { $_ -ne 'success' }).Count) {throw 'comparison incomplete or failed'}
+      - name: Retain numeric process samples
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-latency-cf4cfc3b' && !inputs.release_head && !inputs.verify_prepared
+        with:
+          name: public-pws-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/public-workbench/run-*/*.csv
+            ${{ runner.temp }}/public-release/run-*/*.csv
+            ${{ runner.temp }}/public-workbench/comparison.json
+            ${{ runner.temp }}/public-release/comparison.json
+            ${{ runner.temp }}/public-release/dirty-*.json
+            ${{ runner.temp }}/public-release/clean-*.json
+            ${{ runner.temp }}/public-variant/run-*/*.csv
+            ${{ runner.temp }}/public-variant/comparison.json
+            ${{ runner.temp }}/public-variant/dirty-*.json
+            ${{ runner.temp }}/public-variant/clean-*.json
+          retention-days: 5
+          if-no-files-found: error
 
       - name: Save native test executable
         if: >-
