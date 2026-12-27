@@ -284,8 +284,9 @@ it("同一布局重挂既有 CM 锚点时精确恢复双轴，后续用户滚动
   const pane = () => document.querySelector<HTMLElement>("[data-code-scroll]")!;
   await t.row(a);
   const original = pane();
-  Object.defineProperty(original, "clientHeight", { value: 300 });
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(610);
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(4745);
   original.scrollTop = 1545;
   original.scrollLeft = 23;
   const capture = vi.spyOn(EditorView.prototype, "scrollSnapshot");
@@ -305,6 +306,30 @@ it("同一布局重挂既有 CM 锚点时精确恢复双轴，后续用户滚动
   await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
   expect(restored.scrollTop).toBe(1230);
   expect(restored.scrollLeft).toBe(5);
+});
+it.each([
+  [1575, 4745, 4647],
+  [6671, 11801, 11580],
+])("窗口同宽但虚拟文档高度改变时只恢复 CM 锚点，不覆盖为旧像素 %i", async (top, before, after) => {
+  const t = setup();
+  const pane = () => document.querySelector<HTMLElement>("[data-code-scroll]")!;
+  await t.row(a);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(612);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(610);
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(before);
+  pane().scrollTop = top;
+  const capture = vi.spyOn(EditorView.prototype, "scrollSnapshot");
+  await t.jump(a);
+  await t.row(b);
+  const snapshot: unknown = capture.mock.results[0]!.value;
+  expect(trailFor(t.grant).destination(b, -1)?.scroll?.top).toBe(top);
+  height.mockReturnValue(after);
+  const updates = vi.spyOn(EditorView.prototype, "update");
+  fireEvent.keyDown(document.querySelector("aside")!, { key: "ArrowLeft", ctrlKey: true, altKey: true });
+  await t.row(a);
+  expect(updates.mock.calls.some(([transactions]) =>
+    transactions.some(tr => tr.effects.some(effect => effect === snapshot)))).toBe(true);
+  expect(pane().scrollTop).not.toBe(top);
 });
 it("实时历史跨宽度重挂复用 CM 锚点，新授权仅按旧版双轴元数据恢复", async () => {
   const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto");

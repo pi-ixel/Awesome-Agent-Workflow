@@ -38,35 +38,42 @@ import {
 // only for this live history entry. Persisted history still uses plain offsets.
 const snapshots = new WeakMap<object, {
   anchor: ReturnType<EditorView["scrollSnapshot"]>;
-  width: number;
-  wrap: boolean;
-  lineHeight: number;
-  charWidth: number;
+  layout?: string;
 }>();
+
+// CM 只测量视口附近的折行。同宽重挂也可能改变前文的估计高度。
+// 只比较已有布局，不强制测量，不把行对象、文档或 DOM 留在历史中。
+function layout(editor: EditorView, top: number) {
+  const body = editor.scrollDOM;
+  if (!body.clientWidth || !body.clientHeight) return;
+  const padding = editor.documentPadding.top;
+  const blocks = editor.viewportLineBlocks;
+  const last = blocks.at(-1);
+  const first = blocks.find((block) => block.bottom + padding > top) ??
+    (last?.to === editor.state.doc.length ? last : undefined);
+  if (!first || (first.from > 0 && first.top + padding > top)) return;
+  const caret = editor.lineBlockAt(editor.state.selection.main.from);
+  return [
+    body.clientWidth, body.clientHeight, body.scrollWidth, body.scrollHeight,
+    editor.contentDOM.clientWidth, editor.contentHeight, editor.lineWrapping,
+    editor.defaultLineHeight, editor.defaultCharacterWidth, padding,
+    first.from, first.top, first.height, caret.from, caret.top, caret.height,
+  ].join("/");
+}
+
 function captureViewport(el: HTMLElement, editor?: EditorView | null) {
   const scroll = viewport(el);
   if (editor && el.contains(editor.dom) && editor.scrollDOM.clientHeight > 0)
-    snapshots.set(scroll, {
-      anchor: editor.scrollSnapshot(),
-      width: editor.scrollDOM.clientWidth,
-      wrap: editor.lineWrapping,
-      lineHeight: editor.defaultLineHeight,
-      charWidth: editor.defaultCharacterWidth,
-    });
+    snapshots.set(scroll, { anchor: editor.scrollSnapshot(), layout: layout(editor, scroll.top) });
   return scroll;
 }
 
 function restoreViewport(el: HTMLElement, scroll: NonNullable<Visit["scroll"]>, editor?: EditorView | null) {
   const snapshot = snapshots.get(scroll);
-  if (snapshot && editor) {
+  if (snapshot && editor && (!snapshot.layout || snapshot.layout !== layout(editor, scroll.top))) {
+    // 顶行或选区的纵向位置改变时，原像素与原内容位置不再等价。
     editor.dispatch({ effects: snapshot.anchor });
-    if (!snapshot.width || snapshot.width !== editor.scrollDOM.clientWidth) return;
-    // 先让 CM 在锚点附近完成本次布局。不同排版只保留锚点，同布局在本轮
-    // 一次性恢复原双轴，不能用定时器或滚动监听覆盖用户随后的滚动。
-    editor.lineBlockAtHeight(scroll.top);
-    if (snapshot.width !== editor.scrollDOM.clientWidth || snapshot.wrap !== editor.lineWrapping ||
-        snapshot.lineHeight !== editor.defaultLineHeight || snapshot.charWidth !== editor.defaultCharacterWidth)
-      return;
+    return;
   }
   const body = editor?.scrollDOM ?? el.querySelector<HTMLElement>("[data-code-scroll]");
   if (body) {
