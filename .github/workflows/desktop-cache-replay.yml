@@ -1,19 +1,16 @@
-name: Desktop cache upgrade
-
+name: Isolated Desktop upgrade 3876
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
-
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  direct_upgrade:
+    if: ${{ inputs.checks_only && github.ref == 'refs/heads/codex/diagnose-upgrade-3876' }}
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -21,9 +18,76 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+      - name: Isolated pinned Cargo replay
         shell: pwsh
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = 'c6d977683fa72dba86af92b0e2f9b0e13dec6d26'
+          $new = '41e2757877e8283b0773020cccb28fb2ebb2a0a7'
+          $base = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+          $project = (New-Item -Type Directory -Path "$base/project" -Force).FullName
+          $cache = (New-Item -Type Directory -Path "$base/private").FullName
+          $code = @'
+          use desktop_java_g1::{Files, Language::*, domain::Domain};
+          use hyper_lsp_core::{Budget, Cancellation};
+          use std::{path::Path, sync::Arc};
+          fn main() {
+              let mut args = std::env::args_os().skip(1);
+              let root = args.next().unwrap();
+              let cache = args.next().unwrap();
+              let phase = args.next().unwrap().into_string().unwrap();
+              let budget = Arc::new(Budget::new(100_000_000));
+              let mut domain = Domain::open(Path::new(&root), "g1-upgrade", budget.clone(), Some(Path::new(&cache))).unwrap();
+              let session = domain.session("upgrade").unwrap();
+              let manifest = "[package]\nname='example'\nversion='0.1.0'";
+              let changed = matches!(phase.as_str(), "edit" | "after-edit");
+              for (lang,name,text,label) in [
+                  (Java, "Item.java", "class Item { void work() {} }", "Item"),
+                  if changed { (Web,"app.ts","export class Changed {}", "Changed") }
+                  else { (Web,"app.ts","export class Item {}", "Item") },
+                  (Rust,"src/lib.rs","pub struct Item;", "Item"),
+              ] {
+                  let mut files: Files = [(name.to_owned(),text.into())].into();
+                  if lang == Rust { files.insert("Cargo.toml".into(), manifest.into()); }
+                  domain.save(lang,&files).unwrap();
+                  let w = domain.bind(lang,"upgrade",session.clone(),Some(manifest)).unwrap();
+                  let outline = w.outline(name,text,None,&|| 1,&Cancellation::default()).unwrap().unwrap();
+                  assert!(outline.items.iter().any(|v| v["name"] == label),"{lang:?}");
+                  if label == "Changed" { assert!(!outline.items.iter().any(|v| v["name"] == "Item")); }
+              }
+              let parsed = domain.parses();
+              let stats = domain.stats().unwrap();
+              println!("PHASE={phase} parses={parsed:?} hits_misses_writes={stats:?}");
+              match phase.as_str() {
+                  "cold" => assert_eq!(parsed,[1,1,1]),
+                  "upgrade" => assert!(parsed.iter().all(|&n| n<=1)),
+                  "edit" => assert_eq!(parsed,[0,1,0]),
+                  "old-reopen" | "new-reopen" | "after-edit" => assert_eq!(parsed,[0,0,0]),
+                  _ => unreachable!(),
+              }
+              let rebuilt = parsed.into_iter().sum::<usize>() as u64;
+              assert_eq!(stats,(3-rebuilt,rebuilt,rebuilt));
+              drop(session);
+              drop(domain);
+              assert_eq!(budget.in_use(),0);
+          }
+          '@
+          foreach ($rev in @($old,$new)) {
+            $dest = "$base/$rev"
+            git -C desktop archive --format=zip --output="$dest.zip" $rev -- java-navigation-g1 src-tauri/src/language_services
+            if ($LASTEXITCODE) { throw "archive failed $rev" }
+            Expand-Archive -LiteralPath "$dest.zip" -DestinationPath $dest
+            $crate = "$dest/java-navigation-g1"
+            New-Item -Type Directory -Path "$crate/examples" | Out-Null
+            Set-Content -LiteralPath "$crate/examples/upgrade.rs" -Value $code -Encoding utf8NoBOM
+            Write-Host "SNAPSHOT=$rev"
+            Select-String -Path "$crate/Cargo.lock" -Pattern 'git\+https://github.com/Hok1/hyper-' | ForEach-Object { Write-Host $_.Line }
+            $phases = if ($rev -eq $old) { 'cold','old-reopen' } else { 'upgrade','new-reopen','edit','after-edit' }
+            foreach ($phase in $phases) {
+              cargo run --manifest-path "$crate/Cargo.toml" --target-dir "$base/target" --example upgrade --locked -j1 -- $project $cache $phase
+              if ($LASTEXITCODE) { throw "failed $rev $phase" }
+            }
+          }
