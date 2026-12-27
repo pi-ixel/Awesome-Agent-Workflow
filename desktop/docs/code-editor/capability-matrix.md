@@ -98,7 +98,11 @@
 
 按每对面板零点对齐，在第 11.5 至 93 秒按每 50 ms 最近点相减。三组峰差分别为 49.86、53.42、53.48 MB，后两组超过 50 MB。最大采样间隔 79 ms，每窗 8 个进程，16 个生灭事件。各峰值时根进程贡献约 0.64、0.44、0.53 MB，按出生顺序最后一个子孙进程贡献约 48.15、52.38、51.10 MB。没有仅凭进程次序认定角色。[采样归档](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52128401563/artifacts/17984392512) SHA-256 为 `7f6d408aeaf57d8d576aaaf915aeefd4c9c2d1d18902a0b5d2c9d42f4ef00024`。
 
+[延迟 35 秒的独立诊断](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52129733362/job/161193870847)在打开文件前等三组窗口完成首次内存下降。三轮关减树的峰差为 20.58、19.36、17.22 MB，测量结束后按进程、父进程和出生时间核验的 WebView2 渲染进程分别贡献 19.90、18.74、16.79 MB。第 35 至 71.5 秒最大采样间隔 79 ms。不能只用回收时点错位解释超标。该次构建与前述同树对照使用相同产品源码，但不是同一二进制文件，未跨轮相减。原生检查通过，独立 Ops 依赖拉取失败，整轮仍失败。[原始数据](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52129733362/artifacts/17985556246)。
+
 ### 宿主与语言边界
+
+- [#979 项目搜索计时](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52133816708/job/161207318585)使用编辑器焦点下可信 Ctrl+Shift+F，从按键时间戳计至连续两帧可见、命中测试正确且可输入。首次 33.701 ms，随后 20 次热态 P95 33.600 ms，最大 35.201 ms。样本来自一个原生工作台，仅作 PR 冒烟验证，不代表完整分布。原生检查通过，演示文稿检查失败。
 
 - [跨版本独立进程](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52127744529/job/161187140238)用合成库从 c6d97768 升级到 41e27578。旧版冷启每语言各解析一次，旧版重开、升级、新版重开均零次，只改单个 Web 文件时仅 Web 一次，再重开为零。
 - [若依 XML](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52132012094/job/161200859110)在 Java 提供方上可按命名空间双向定位 selectUserById。Desktop 拒绝保存关联 XML 到分析域。放入无关的 logback.xml 后，提供方的两个方向和一次符号查询共读取它三次。关联识别与复用归 Java 提供方，授权和调用归宿主。枚举、全文搜索以及模型读取均不能充当 XML 语义索引证据。
