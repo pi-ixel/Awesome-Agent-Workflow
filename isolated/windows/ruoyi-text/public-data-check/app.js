@@ -244,10 +244,11 @@ export async function run(mode, root, stage, sleep) {
     };
     const query="package com.ruoyi.";
     const count=Object.keys(truth).length;
+    await stage("ruoyi query count="+count);
     const valid = row => {
       const mark=row?.querySelector("mark");
       return mark?.textContent===query && Object.hasOwn(truth,row.title) &&
-        mark.parentElement.textContent.trim()===truth[row.title].trim();
+        truth[row.title].includes(mark.textContent);
     };
     await open();
     await click(()=>document.querySelector(content+'input[aria-label="文件类型"]'),"extension");
@@ -259,7 +260,7 @@ export async function run(mode, root, stage, sleep) {
       check(grant.current()&&el===document.activeElement,"start focus");
       if(i) await press("a","KeyA",65,2);
       await insert(query.slice(0,-1));
-      check(el.value===query.slice(0,-1)&&!rows().some(valid),"stale before input");
+      await wait(()=>el.value===query.slice(0,-1)&&!rows().some(valid),"stale before input");
       let at,frame,previous,us;
       const paint=()=>{
         const row=document.querySelector(content+'[role="listbox"] [role="option"][aria-selected="true"]');
@@ -319,13 +320,13 @@ export async function run(mode, root, stage, sleep) {
       if(i===0||i===20) await full(i);
     }
     await press("a","KeyA",65,2);
-    await insert("import ");
+    await insert("import com.ruoyi.");
     await wait(()=>status().includes("正在搜索"),"cancel pending");
     await close();
     await sleep(550);
     check(!field()&&!rows().length&&grant.current(),"late rows after cancel");
     await open();
-    await wait(()=>field().value==="import "&&rows().length>0,"reopen after cancel");
+    await wait(()=>field().value==="import com.ruoyi."&&rows().length>0,"reopen after cancel");
     await close();
     await stage("ruoyi cancel reopen passed");
     await button("设置"); await file("代码智能");

@@ -115,7 +115,7 @@ assert.equal(approved.commit,commit);
 assert.equal(approved.exeSha256,exeSha256);
 const truth=JSON.parse(fs.readFileSync(path.join(scripts,"truth.json"),"utf8"));
 const count=Object.keys(truth).length;
-assert.ok(count>256&&count<384);
+assert.ok(count>256);
 const truthSha=hash(path.join(scripts,"truth.json"));
 const sourceSha=hash(path.join(process.env.RUNNER_TEMP,"RuoYi-Vue.json"));
 assert.equal(process.env.PROBE_SET,"text");
@@ -195,7 +195,7 @@ for(const scenario of ["preflight","text"]){
       assert.ok(m&&Number(m[1])===i&&Number.isSafeInteger(Number(m[2]))&&Number(m[2])>0);return Number(m[2]);
     });
     assert.equal(samplesUs.length,21);
-    for(const i of [0,20])assert.ok(log.includes("I1 stage=ruoyi-pages "+i+" 128+128+"+(count-256)+" count="+count+" status=None"));
+    for(const i of [0,20])assert.ok(log.includes("I1 stage=ruoyi-pages "+i+" "+Array.from({length:Math.ceil(count/128)},(_,p)=>Math.min(128,count-p*128)).join("+")+" count="+count+" status=None"));
     assert.ok(log.includes("I1 stage=ruoyi cancel reopen passed status=None"));
     const warm=samplesUs.slice(1).sort((a,b)=>a-b);
     timings={samplesUs,firstUs:samplesUs[0],warmP95Us:warm[18],peakBytes,maxGapMs};

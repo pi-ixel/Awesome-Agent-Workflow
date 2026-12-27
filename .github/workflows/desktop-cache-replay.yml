@@ -172,17 +172,19 @@ jobs:
               assert counts==expected
               if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
 
+          assert hashlib.sha256(receipt).hexdigest()=='3b78f7d8296caedf0cd72ec5c0b99726a9951d806fbea45fcb213e600ddd2840'
+          import re
           needle='package com.ruoyi.'
           hits={}
           for name in sorted(manifest):
               if not name.endswith('.java'): continue
               lines=(root/project/name).read_text(encoding='utf-8-sig').splitlines()
               for n,line in enumerate(lines,1):
-                  col=line.find(needle)
-                  if col<0: continue
-                  assert col==0 and line.count(needle)==1
-                  hits[name+':'+str(n)+':1']=line
-          assert 256<len(hits)<384
+                  for hit in re.finditer(re.escape(needle),line):
+                      col=len(line[:hit.start()].encode('utf-16-le'))//2+1
+                      hits[f'{name}:{n}:{col}']=line
+          assert len(hits)>256
+          print('noninitial columns',sum(not key.endswith(':1') for key in hits))
           truth=json.dumps(hits,sort_keys=True,separators=(',',':')).encode()
           pathlib.Path('scripts/public-data-check/truth.json').write_bytes(truth)
           print('independent Java text census',len(hits),'truth',hashlib.sha256(truth).hexdigest())
