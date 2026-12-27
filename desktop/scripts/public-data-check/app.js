@@ -5,12 +5,15 @@ import { installDesktopWorkbench } from "../../src/bootstrap/installDesktopWorkb
 import { createDemoHost } from "../../src/plugins/host/adapters/host.ts";
 import { dialogHost } from "../../src/plugins/host/window/dialogs.ts";
 
+import { EditorView } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 export async function run(mode, root, stage, sleep) {
   desktopManagedStorage.available = () => false;
   dialogHost.pickDirectory = () => Promise.resolve(root);
   await stage("shell starting");
-  startDesktopRuntime(undefined, installDesktopWorkbench, {
+  let pendingClock;
+  for (const type of ["beforeinput","keydown"]) window.addEventListener(type,e=>pendingClock?.(e),true);
+  const runtime=startDesktopRuntime(undefined, installDesktopWorkbench, {
     createHostBackend() {
       const h = createDemoHost();
       h.addDir(root);
@@ -302,6 +305,85 @@ export async function run(mode, root, stage, sleep) {
     await wait(()=>row("/* dirty-control */ mod journal;"),"dirty control");
     await stage("Rust unrelated dirty edit held");
     const late=[];
+    // This observer never sends input. The existing waits and 7500 ms gate remain independent.
+    const editor=(await runtime.ready).documents.editor;
+    const snapshot=file=>editor.snapshot(root.replace(/[\\/]$/,"")+"/src/"+file);
+    const source=()=>snapshot("turn_changes.rs");
+    const destination=()=>snapshot("session_layout.rs");
+    const version=d=>d && d.docId+"/"+d.bufferVersion;
+    const option=key=>all('.aaw-assistance [role="option"]').find(
+      el=>el.firstElementChild?.textContent===key && el.textContent.includes("SessionIdentity::#field::"+key));
+    const viewOf=el=>el && EditorView.findFromDOM(el.closest(".cm-editor") || el);
+    const hittable=(el,x,y)=>el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+      !el.closest('[inert],[aria-disabled="true"],:disabled') && el.contains(document.elementFromPoint(x,y));
+    function observe(kind,key,line,original) {
+      const completion=kind==="completion", prior=source();
+      const text=completion?original.replace("owner."+key,"owner."):original;
+      const targetLine=key==="project"?29:30;
+      const expected=key==="project"?"pub project: String,":"pub session_id: Option<String>,";
+      const view=viewOf(document.activeElement);
+      if(!prior || !view?.hasFocus || view.state.doc.toString()!==prior.text ||
+          view.state.doc.line(line).text!==original || document.visibilityState!=="visible" ||
+          (completion && option(key))) throw Error("invalid observation source");
+      const event=completion?"beforeinput":"keydown";
+      let start, first, frame, result, error;
+      const check=()=>{
+        const doc=source();
+        if(!doc || doc.docId!==prior.docId ||
+            doc.bufferVersion!==prior.bufferVersion+Number(completion) || doc.conflict) return;
+        if(completion) {
+          const el=option(key);
+          if(!el || !view.hasFocus || view.state.doc.line(line).text!==text ||
+              view.state.doc.toString()!==doc.text || !el.onclick) return;
+          const r=el.getBoundingClientRect();
+          if(r.width && r.height && hittable(el,r.left+r.width/2,r.top+r.height/2)) return [el,doc];
+        } else {
+          const dest=destination();
+          if(!dest || dest.conflict || dest.savedVersion!==dest.bufferVersion) return;
+          const el=lines().find(x=>x.textContent.trim()===expected);
+          const cm=viewOf(el);
+          if(!cm || !cm.contentDOM.isContentEditable || cm.state.doc.toString()!==dest.text || cm.state.doc.lines<targetLine) return;
+          const l=cm.state.doc.line(targetLine);
+          if(l.text.trim()!==expected || cm.state.doc.lineAt(cm.state.selection.main.head).number!==targetLine) return;
+          const r=cm.coordsAtPos(l.from+l.text.indexOf(key)+1);
+          if(r && hittable(el,r.left,(r.top+r.bottom)/2)) return [el,dest];
+        }
+      };
+      const tick=()=>{
+        try {
+          if(performance.now()-start>30000 || document.visibilityState!=="visible") throw Error("frame deadline or hidden");
+          const hit=check(), now=performance.now();
+          if(hit && first?.el===hit[0] && first.id===version(hit[1])) {
+            result={first:first.at-start,confirmed:now-start,version:hit[1].bufferVersion};
+            return;
+          }
+          first=hit && {el:hit[0],id:version(hit[1]),at:now};
+          frame=requestAnimationFrame(tick);
+        } catch(e) { error=e; }
+      };
+      pendingClock=e=>{
+        if(e.type!==event || !e.isTrusted || !view.contentDOM.contains(e.target)) return;
+        if(completion ? e.data!=="." : !(e.ctrlKey && e.code==="KeyB" && !e.repeat)) return;
+        if(start!==undefined || version(source())!==version(prior) || !(e.timeStamp>0 && e.timeStamp<=performance.now()+1)) {
+          error=Error("invalid event clock"); return;
+        }
+        start=e.timeStamp;
+        frame=requestAnimationFrame(tick);
+      };
+      return async()=>{
+        try {
+          if(start===undefined) throw Error("missing trusted "+event);
+          while(!result && !error) await new Promise(resolve=>requestAnimationFrame(resolve));
+          if(error) throw error;
+          await stage("event-frame "+JSON.stringify({kind,key,event,base:prior.bufferVersion,...result}));
+          if(result.confirmed>7500) late.push("event-frame "+kind+" "+key);
+        } finally {
+          pendingClock=undefined;
+          cancelAnimationFrame(frame);
+        }
+      };
+    }
+
     async function timed(test,label) {
       const start=performance.now();
       for(let i=0;i<300;i++){
@@ -322,18 +404,22 @@ export async function run(mode, root, stage, sleep) {
       await go(line,start);
       for(let i=0;i<=key.length;i++) for (const type of ["rawKeyDown","keyUp"]) await input("dispatchKeyEvent",{type,key:"ArrowRight",code:"ArrowRight",windowsVirtualKeyCode:39,modifiers:8});
       await wait(()=>window.getSelection().toString()==="."+key,"field selection");
+      const completionFrame=observe("completion",key,line,original);
       const startMs=performance.now();
       await insert(".");
       await wait(()=>row(key==="session_id"?"owner..as_deref()":"&owner.)"),"dot and suffix");
       const options=()=>all('.aaw-assistance [role="option"]');
       await timed(()=>options().some(el=>el.textContent.includes(key)),"completion "+key);
       await stage("completion ms "+Math.round(performance.now()-startMs));
+      await completionFrame();
       await stage("dot "+line+" "+start+" "+options().map(x=>x.innerText).join("|").replace(/[\r\n]/g," ").slice(0,105));
-      await click(()=>options().find(el=>el.textContent.includes(key)),key);
+      await click(()=>option(key),key);
       await wait(()=>lines().some(x=>x.textContent===original),"restored");
       await go(line,start+2);
+      const definitionFrame=observe("definition",key,line,original);
       await press("b","KeyB",66,2);
       await timed(()=>row(target),"definition "+key);
+      await definitionFrame();
       await stage("field definition "+key);
       await shot(key==="project"?9:8);
       if(key==="project") {
