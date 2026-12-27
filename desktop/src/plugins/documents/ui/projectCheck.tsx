@@ -1,3 +1,4 @@
+import { dialogInputClass } from "../../../shared/ui/inputStyles.ts";
 import { useLayoutEffect, useRef, useState } from "react";
 import { problemSourceKey } from "../editor/workbenchBindings.ts";
 import type { Shortcuts } from "../../workbench/service.ts";
@@ -18,6 +19,7 @@ type Page = {
   rows: Row[];
   message: string;
   current: () => boolean;
+  index: number;
   next?: () => void;
   confirm(file: string): Promise<boolean>;
 };
@@ -32,6 +34,7 @@ export function useProjectCheck(
   panel?: object,
 ) {
   const running = useRef<Job | undefined>(undefined);
+  const [filter, setFilter] = useState("");
   const visit = useRef(0);
   useLayoutEffect(() => {
     // Closing or changing the panel invalidates navigation, not the inspection.
@@ -93,7 +96,7 @@ export function useProjectCheck(
     close();
     onOpen(row.path, row.line);
   }
-  function start() {
+  function start(backTo?: number) {
     if (!editor || !path || !provider?.current()) return;
     const doc = editor.snapshot(path);
     if (!doc || doc.conflict) {
@@ -105,6 +108,7 @@ export function useProjectCheck(
     running.current = job;
     setPage(undefined);
     setError(undefined);
+    if (backTo === undefined) setFilter("");
     const id = crypto.randomUUID();
     const seen = new Set<string>();
     let reason: string | undefined;
@@ -114,74 +118,85 @@ export function useProjectCheck(
       !job.abort.signal.aborted &&
       job.owner.current() &&
       currentPage?.() !== false;
-    const advance = async (cursor?: string) => {
+    const advance = async (cursor?: string, index = 0): Promise<void> => {
       visit.current++;
       if (!valid()) return;
       setBusy(job);
       try {
-        const answer = await job.owner.query(
-          {
-            requestId: id,
-            path: job.path,
-            docId: doc.docId,
-            bufferVersion: doc.bufferVersion,
-            text: doc.text,
-            action: { op: "diagnostics", scope: "project" },
-            cursor,
-          },
-          job.abort.signal,
-        );
-        if (
-          !valid() ||
-          !answer.current?.() ||
-          answer.requestId !== id ||
-          answer.docId !== doc.docId ||
-          answer.bufferVersion !== doc.bufferVersion ||
-          typeof answer.complete !== "boolean"
-        )
-          throw Error();
-        currentPage = answer.current;
-        const next = answer.nextCursor;
-        if (next != null) {
-          if (typeof next !== "string" || !next.trim() || seen.has(next))
-            throw Error();
-          seen.add(next);
-        }
-        const rows = answer.items.map((item) => {
+        while (valid()) {
+          const answer = await job.owner.query(
+            {
+              requestId: id,
+              path: job.path,
+              docId: doc.docId,
+              bufferVersion: doc.bufferVersion,
+              text: doc.text,
+              action: { op: "diagnostics", scope: "project" },
+              cursor,
+            },
+            job.abort.signal,
+          );
           if (
-            item.op !== "diagnostics" ||
-            !item.location.path ||
-            !Number.isSafeInteger(item.location.range.start.line) ||
-            item.location.range.start.line < 0
+            !valid() ||
+            !answer.current?.() ||
+            answer.requestId !== id ||
+            answer.docId !== doc.docId ||
+            answer.bufferVersion !== doc.bufferVersion ||
+            typeof answer.complete !== "boolean"
           )
             throw Error();
-          return {
-            path: item.location.path,
-            line: item.location.range.start.line + 1,
-            message: item.message,
-          };
-        });
-        reason = providerReason(answer.reason ?? undefined) || reason;
-        const message =
-          reason ||
-          (next
-            ? "检查结果尚有下一页"
-            : !answer.complete
-              ? "仅完成部分检查"
-              : rows.length
-                ? "当前语言检查完成"
-                : cursor
-                  ? "已到检查结果末尾"
-                  : "当前语言未发现问题");
-        setPage({
-          job,
-          rows,
-          message,
-          current: valid,
-          confirm: (file) =>
-            answer.confirmTarget?.(file) ?? Promise.resolve(false),
-          next: next ? () => void advance(next) : undefined,
-        });
+          currentPage = answer.current;
+          const next = answer.nextCursor;
+          if (next != null) {
+            if (typeof next !== "string" || !next.trim() || seen.has(next))
+              throw Error();
+            seen.add(next);
+          }
+          const rows = answer.items.map((item) => {
+            if (
+              item.op !== "diagnostics" ||
+              !item.location.path ||
+              !Number.isSafeInteger(item.location.range.start.line) ||
+              item.location.range.start.line < 0
+            )
+              throw Error();
+            return {
+              path: item.location.path,
+              line: item.location.range.start.line + 1,
+              message: item.message,
+            };
+          });
+          reason = providerReason(answer.reason ?? undefined) || reason;
+          // The host accepts only the next cursor. Walk a fresh inspection on
+          // backwards navigation instead of retaining all diagnostic pages.
+          if (backTo !== undefined && index < backTo && next) {
+            cursor = next;
+            index++;
+            continue;
+          }
+          const message =
+            reason ||
+            (next
+              ? "检查结果尚有下一页"
+              : !answer.complete
+                ? "仅完成部分检查"
+                : rows.length
+                  ? "当前语言检查完成"
+                  : cursor
+                    ? "已到检查结果末尾"
+                    : "当前语言未发现问题");
+          setPage({
+            job,
+            index,
+            rows,
+            message,
+            current: valid,
+            confirm: (file) =>
+              answer.confirmTarget?.(file) ?? Promise.resolve(false),
+            next: next ? () => void advance(next, index + 1) : undefined,
+          });
+          return;
+        }
       } catch {
         if (running.current === job) {
           job.abort.abort();
@@ -194,9 +209,22 @@ export function useProjectCheck(
     };
     void advance();
   }
+  const groups = new Map<string, Row[]>();
+  const needle = filter.trim().toLowerCase();
+  for (const row of active?.rows ?? []) {
+    if (
+      needle &&
+      !row.path.toLowerCase().includes(needle) &&
+      !row.message.toLowerCase().includes(needle)
+    )
+      continue;
+    const group = groups.get(row.path);
+    if (group) group.push(row);
+    else groups.set(row.path, [row]);
+  }
   return (
     <div className="border-b border-line p-1">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between">
         <ActionButton
           tone="ghost"
           size="compact"
@@ -212,6 +240,17 @@ export function useProjectCheck(
         >
           {checking ? "取消检查" : "检查项目（当前语言）"}
         </ActionButton>
+        {!checking && active && active.index > 0 && (
+          <ActionButton
+            tone="ghost"
+            size="compact"
+            onClick={() => {
+              if (active.current()) start(active.index - 1);
+            }}
+          >
+            上一页检查结果
+          </ActionButton>
+        )}
         {!checking && active?.next && (
           <ActionButton tone="ghost" size="compact" onClick={active.next}>
             下一页检查结果
@@ -223,29 +262,47 @@ export function useProjectCheck(
           {checking ? "正在检查…" : error || active?.message}
         </div>
       )}
-      {!checking &&
-        active?.rows.map((row, i) => (
-          <div key={i} className="route-hit">
-            <LocationButton
-              data-hint={row.path + " · " + row.message}
-              onClick={() => void navigate(row)}
-              onKeyDown={(event) => {
-                if (
-                  !problemSourceKey(shortcuts, event.nativeEvent)
-                )
-                  return;
-                event.preventDefault();
-                event.stopPropagation();
-                void navigate(row);
-              }}
-            >
-              <span className="route-file">
-                {row.path.split(/[\\/]/).pop()}:{row.line}
-              </span>
-              <code>{row.message}</code>
-            </LocationButton>
-          </div>
-        ))}
+      {!checking && active && (
+        <>
+          <input
+            type="search"
+            className={dialogInputClass}
+            aria-label="筛选本页项目问题"
+            placeholder="筛选本页文件路径或问题"
+            value={filter}
+            onChange={(event) => {
+              visit.current++;
+              setFilter(event.target.value);
+            }}
+          />
+          {needle && !groups.size && <div role="status">本页无匹配问题</div>}
+          {Array.from(groups, ([file, rows]) => (
+            <div key={file} role="group" aria-label={file}>
+              <div className="break-all font-medium">{file}</div>
+              {rows.map((row, i) => (
+                <div key={i} className="route-hit">
+                  <LocationButton
+                    data-hint={row.path + " · " + row.message}
+                    onClick={() => void navigate(row)}
+                    onKeyDown={(event) => {
+                      if (!problemSourceKey(shortcuts, event.nativeEvent))
+                        return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void navigate(row);
+                    }}
+                  >
+                    <span className="route-file">
+                      {row.path.split(/[\\/]/).pop()}:{row.line}
+                    </span>
+                    <code>{row.message}</code>
+                  </LocationButton>
+                </div>
+              ))}
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }
