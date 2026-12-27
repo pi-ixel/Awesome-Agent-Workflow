@@ -481,6 +481,9 @@ pub fn storage_location_schedule(
     Ok(location.status(&state))
 }
 
+#[cfg(all(test, windows, feature = "local-navigation"))]
+mod isolated_ui;
+
 #[cfg(test)]
 mod tests {
     use super::*;
