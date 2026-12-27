@@ -1,4 +1,4 @@
-/* global document, devicePixelRatio */
+/* global document, window, devicePixelRatio */
 import { Context } from "cordis";
 import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
 import { desktopManagedStorage } from "../../src/plugins/host/storage/storage.ts";
@@ -124,6 +124,14 @@ export async function run(mode, root, stage, sleep) {
     await sleep(180);
     const [x, y] = await move(el, dx);
     const n = trusted;
+    if (label === "line12" || label === "gutter7") {
+      const hit = document.elementFromPoint(x, y);
+      await stage(
+        "target " + label + " " + [x, y, window.innerWidth, window.innerHeight] +
+          " hit=" + hit?.tagName + "." + String(hit?.className).slice(0, 55) +
+          " row=" + (lines().indexOf(hit?.closest(".cm-line")) + 1),
+      );
+    }
     await mouse("mousePressed", x, y);
     await mouse("mouseReleased", x, y);
     await sleep(245);
@@ -307,8 +315,22 @@ export async function run(mode, root, stage, sleep) {
     const first = lines()[0].innerText;
     const before = lines()[11].innerText;
     await click(() => lines()[11], "line12", 32);
+    const report = async (phase) => {
+      const selection = document.getSelection();
+      const node = selection?.focusNode;
+      const elem = node?.nodeType === 1 ? node : node?.parentElement;
+      await stage(
+        phase + " row=" + (lines().indexOf(elem?.closest(".cm-line")) + 1) +
+          " offset=" + selection?.focusOffset +
+          " active=" + String(document.activeElement?.className).slice(0, 65) +
+          " editable=" + lines()[11].isContentEditable +
+          " Z=" + (lines().findIndex((line) => line.textContent.includes("Z")) + 1),
+      );
+    };
+    await report("before");
     await insert("Z");
     await sleep(350);
+    await report("after");
     if (lines()[0].innerText !== first || !lines()[11].innerText.includes("Z"))
       throw Error("wrong caret");
     await shot(5);
