@@ -1,3 +1,4 @@
+import { textHitTiming, requireTextHits } from "./workbench-text-results.mjs";
 import { searchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -89,7 +90,7 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
-let projectSearch, globalSearch;
+let projectSearch, globalSearch, textHits;
 let seed;
 for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
   const reopen = name.startsWith("reopen-");
@@ -155,6 +156,8 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
   if (name === "editor-on") {
+    textHits = textHitTiming(log);
+    console.log("Trusted text result microseconds", JSON.stringify(textHits));
     const values = searchSamples(log, "project");
     console.log("Trusted Ctrl+Shift+F microseconds", JSON.stringify(values));
     projectSearch = searchTiming(values, "Ctrl+Shift+F");
@@ -222,10 +225,11 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   if (name === "editor-off") seed = run.id;
   checks.push({ name, status: "passed", logSha256: sha(log) });
 }
+requireTextHits(textHits);
 fs.writeFileSync(
   path.join(root, "receipt.json"),
   JSON.stringify(
-    { status: "passed", commit, exeSha256, bundleSha256, checks, projectSearch, globalSearch },
+    { status: "passed", commit, exeSha256, bundleSha256, checks, projectSearch, globalSearch, textHits },
     null,
     2,
   ),

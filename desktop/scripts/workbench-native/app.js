@@ -453,7 +453,75 @@ export async function run(mode, root, stage, sleep) {
     await button("关闭设置");
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
-    if (on) await checkArrowCenter({ button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
+    const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] input[aria-label="搜索内容"]');
+    const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
+    const globalField = () => document.querySelector('[role="dialog"][aria-label="全局搜索"] input[aria-label="全局搜索"]');
+    let sample = 0, globalSample = 0;
+    const measure = async (field, startEvent, trigger, label) => {
+      if (project() || globalField() || !document.activeElement?.matches(".cm-content"))
+        throw Error(label + " must start in editor");
+      const ready = () => {
+        const el = field();
+        if (!el || el !== document.activeElement || el.disabled || el.readOnly ||
+            el.matches('[aria-disabled="true"], [inert] *') || local()) return false;
+        const box = el.getBoundingClientRect();
+        return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+          box.width > 0 && box.height > 0 &&
+          document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === el;
+      };
+      let elapsed;
+      const start = (e) => {
+        if (!e.isTrusted || e.isComposing || e.repeat ||
+            !e.target?.matches(".cm-content") || !startEvent(e)) return;
+        observeSearch = undefined;
+        const at = e.timeStamp;
+        // Allow a paint between two consecutive valid, focused frames.
+        let previous = false;
+        const frame = () => {
+          const visible = ready();
+          const ms = window.performance.now() - at;
+          if (visible && previous) elapsed = ms;
+          else if (ms < 5000) {
+            previous = visible;
+            window.requestAnimationFrame(frame);
+          }
+        };
+        window.requestAnimationFrame(frame);
+      };
+      observeSearch = start;
+      try {
+        await trigger();
+        if (observeSearch) throw Error("missing trusted " + label + " input");
+        await wait(() => elapsed !== undefined && ready(), "painted focused " + label);
+      } finally {
+        observeSearch = undefined;
+      }
+      return elapsed;
+    };
+    const projectKey = async (key = "F") => {
+      const elapsed = await measure(project,
+        e => e.type === "keydown" && e.ctrlKey && e.shiftKey && e.code === "KeyF",
+        () => press(key, "KeyF", 70, 10), "project search");
+      await stage("ux-project-search " + sample++ + " " + Math.ceil(elapsed * 1000));
+    };
+    const doubleShift = async () => {
+      let releases = 0;
+      const elapsed = await measure(globalField,
+        e => e.type === "keyup" && e.key === "Shift" && ++releases === 2,
+        async () => {
+          for (let tap = 0; tap < 2; tap++) {
+            for (const type of ["rawKeyDown", "keyUp"])
+              await input("dispatchKeyEvent", {
+                type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
+                modifiers: type === "keyUp" ? 0 : 8,
+              });
+            await sleep(65);
+          }
+        }, "global search");
+      if (project()) throw Error("double Shift opened project search");
+      await stage("ux-global-search " + globalSample++ + " " + Math.ceil(elapsed * 1000));
+    };
+    if (on) await checkArrowCenter({ projectKey, doubleShift, button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
     await file("SysUserMapper.java");
     await wait(() => lines().length > 12, "editor");
     await sleep(600);
@@ -494,60 +562,12 @@ export async function run(mode, root, stage, sleep) {
     await wait(() => lines()[11]?.innerText === before, "undo after switch");
     await shot(10);
     if (on) {
-      const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] input[aria-label="搜索内容"]');
-      const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
       const focusEditor = async () => {
         await click(() => lines()[11], "focus editor body for search", 35);
         await wait(() => document.activeElement?.matches(".cm-content"), "focused editor body");
       };
-      const globalField = () => document.querySelector('[role="dialog"][aria-label="全局搜索"] input[placeholder="搜索文件、类、@符号或 >操作"]');
-      let sample = 0;
-      const measure = async (field, startEvent, trigger, label) => {
-        if (project() || globalField() || !document.activeElement?.matches(".cm-content"))
-          throw Error(label + " must start in editor");
-        const ready = () => {
-          const el = field();
-          if (!el || el !== document.activeElement || el.disabled || el.readOnly ||
-              el.matches('[aria-disabled="true"], [inert] *') || local()) return false;
-          const box = el.getBoundingClientRect();
-          return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
-            box.width > 0 && box.height > 0 &&
-            document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === el;
-        };
-        let elapsed;
-        const start = (e) => {
-          if (!e.isTrusted || e.isComposing || e.repeat ||
-              !e.target?.matches(".cm-content") || !startEvent(e)) return;
-          observeSearch = undefined;
-          const at = e.timeStamp;
-          // Allow a paint between two consecutive valid, focused frames.
-          let previous = false;
-          const frame = () => {
-            const visible = ready();
-            const ms = window.performance.now() - at;
-            if (visible && previous) elapsed = ms;
-            else if (ms < 5000) {
-              previous = visible;
-              window.requestAnimationFrame(frame);
-            }
-          };
-          window.requestAnimationFrame(frame);
-        };
-        observeSearch = start;
-        try {
-          await trigger();
-          if (observeSearch) throw Error("missing trusted " + label + " input");
-          await wait(() => elapsed !== undefined && ready(), "painted focused " + label);
-        } finally {
-          observeSearch = undefined;
-        }
-        return elapsed;
-      };
       const openProject = async (key) => {
-        const elapsed = await measure(project,
-          e => e.type === "keydown" && e.ctrlKey && e.shiftKey && e.code === "KeyF",
-          () => press(key, "KeyF", 70, 10), "project search");
-        await stage("ux-project-search " + sample++ + " " + Math.ceil(elapsed * 1000));
+        await projectKey(key);
         await wait(() => project() && document.activeElement === project(), "project search from editor " + key);
         if (local()) throw Error("project shortcut opened local find");
         await press("Escape", "Escape", 27);
@@ -575,22 +595,9 @@ export async function run(mode, root, stage, sleep) {
           await focusEditor();
           await openProject("F");
         }
-        for (let i = 0; i < 21; i++) {
+        while (globalSample < 21) {
           await focusEditor();
-          let releases = 0;
-          const elapsed = await measure(globalField,
-            e => e.type === "keyup" && e.key === "Shift" && ++releases === 2,
-            async () => {
-              // Avoid the normal press() settling delay between the two taps.
-              for (let tap = 0; tap < 2; tap++)
-                for (const type of ["rawKeyDown", "keyUp"])
-                  await input("dispatchKeyEvent", {
-                    type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
-                    modifiers: type === "keyUp" ? 0 : 8,
-                  });
-            }, "global search");
-          if (project()) throw Error("double Shift opened project search");
-          await stage("ux-global-search " + i + " " + Math.ceil(elapsed * 1000));
+          await doubleShift();
           await press("Escape", "Escape", 27);
           await wait(() => !document.querySelector('[role="dialog"][aria-label="全局搜索"]'), "global search closed");
         }

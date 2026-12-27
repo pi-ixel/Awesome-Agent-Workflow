@@ -428,6 +428,7 @@ fn implementation_reauthorizes_each_range_in_one_external_source() {
         (true, false, Status::Ok),
         (false, false, Status::Error),
         (true, true, Status::Stale),
+        (false, true, Status::Stale),
     ] {
         let grant = Grant::authorize(&b, &path, LIMITS, || true).unwrap();
         let uri = format!(

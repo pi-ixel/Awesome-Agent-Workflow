@@ -1,3 +1,4 @@
+import { textHitTiming, requireTextHits } from "./workbench-text-results.mjs";
 import { searchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -66,6 +67,9 @@ assert.ok((await lstat(logPath)).isFile());
 const log = await readFile(logPath, "utf8");
 assert.equal(createHash("sha256").update(log).digest("hex"),
   data.checks.find(entry => entry.name === "editor-on").logSha256);
+const textHits = textHitTiming(log);
+assert.deepEqual(data.textHits, textHits);
+requireTextHits(textHits);
 const projectSearch = searchTiming(searchSamples(log, "project"), "Ctrl+Shift+F");
 const globalSearch = searchTiming(searchSamples(log, "global"), "double Shift");
 assert.deepEqual(data.globalSearch, globalSearch);
@@ -83,6 +87,7 @@ await writeFile(
     commit: CANDIDATE,
     exeSha256,
     bundleSha256,
+    textHits,
     projectSearch,
     globalSearch,
     checks: data.checks.map(({ name, logSha256 }) => ({
