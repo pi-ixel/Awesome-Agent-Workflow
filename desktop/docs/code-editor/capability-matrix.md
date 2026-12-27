@@ -100,6 +100,14 @@
 
 [延迟 35 秒的独立诊断](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52129733362/job/161193870847)在打开文件前等三组窗口完成首次内存下降。三轮关减树的峰差为 20.58、19.36、17.22 MB，测量结束后按进程、父进程和出生时间核验的 WebView2 渲染进程分别贡献 19.90、18.74、16.79 MB。第 35 至 71.5 秒最大采样间隔 79 ms。不能只用回收时点错位解释超标。该次构建与前述同树对照使用相同产品源码，但不是同一二进制文件，未跨轮相减。原生检查通过，独立 Ops 依赖拉取失败，整轮仍失败。[原始数据](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52129733362/artifacts/17985556246)。
 
+### 只展开项目树的 30 分钟对照
+
+[Windows 原生窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52136341584/job/161214904490)以 798bf320 的产品代码和 7e3d9c77 的测试入口打开若依 e7e15506。两个独立配置使用相同的程序和前端，先关后开，展开同一目录，始终不打开源文件。结束时复核智能开关和授权。首次[工作目录错误](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52136137731)无样本。本次原生检查通过，临时脚本的 ESLint 和另一个 Vitest 分片失败，整轮失败。
+
+从各自 idle-start 后 500 ms 起取 1800 秒，同一时点的逐进程私有工作集之和与整树记录逐项一致。关、开组分别有 37,932 和 37,901 次实测，最大间隔 179 和 190 ms。每 50 ms 取最近点配对，36,000 对开减关的中位数为 −348,160 B，P95 为 2,916,352 B，峰差 5,472,256 B。超过 5,000,000 B 的 50 对均在 1614.70 至 1617.15 秒，首次峰差对应整树 47,767,552 减 42,295,296 B，根进程贡献 81,920 B。子进程未按角色匹配。首末五分钟配对中位差分别为 −4.41 和 2.17 MB，不能据此归因于某个分析器或断言泄漏。
+
+[原始归档](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52136341584/artifacts/17989533074) SHA-256 为 `40832cbeccb26c8c52b9787625b3a362d8bf5242efa26515b4590c28c3b8a428`。只有一组对照，超过 5 MB 的观测保留。未验证使用后关闭回收、多轮开关或 CPU。
+
 ### 宿主与语言边界
 
 - [#979 项目搜索计时](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52133816708/job/161207318585)使用编辑器焦点下可信 Ctrl+Shift+F，从按键时间戳计至连续两帧可见、命中测试正确且可输入。首次 33.701 ms，随后 20 次热态 P95 33.600 ms，最大 35.201 ms。样本来自一个原生工作台，仅作 PR 冒烟验证，不代表完整分布。原生检查通过，演示文稿检查失败。
@@ -107,6 +115,8 @@
 - [跨版本独立进程](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52127744529/job/161187140238)用合成库从 c6d97768 升级到 41e27578。旧版冷启每语言各解析一次，旧版重开、升级、新版重开均零次，只改单个 Web 文件时仅 Web 一次，再重开为零。
 - [若依 XML](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52132012094/job/161200859110)在 Java 提供方上可按命名空间双向定位 selectUserById。Desktop 拒绝保存关联 XML 到分析域。放入无关的 logback.xml 后，提供方的两个方向和一次符号查询共读取它三次。关联识别与复用归 Java 提供方，授权和调用归宿主。枚举、全文搜索以及模型读取均不能充当 XML 语义索引证据。
 - [旧锁](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52130567250/job/161196262625)及[新锁](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52129310483/job/161192317507)中，保留同文件另一处未保存编辑时，大纲先查询两份输入，另 242 份尚未核验，后续两次定义各累计 223 次解析。[新锁加宿主修复](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52131261956/job/161198508185)两次正确跳定义分别为 559、481 ms。补全 8023、749 ms，首个超过 7500 ms，整轮失败。调试版单次观测不代表 P95。
+
+- [同机调试与发布配置对照](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52139983618/job/161226491346)使用 8712bf62 测量入口和 #976、#977 的组合。调试配置首次与热补全观察值分别为 6103、634 ms，发布配置为 850、231 ms。发布配置热补全的宿主总耗时约 115 ms，含 Core 和 Rust 提供方约 86 ms。两组首次查询前的解析量不同，不能只按编译配置归因。发布配置两次定义在宿主内各约 70 ms，旧脚本计时漏掉 Ctrl+B 后的等待，不能作为用户操作耗时。两组均验证在途取消与撤销，单次结果不作为 P95。
 
 ## V04 后续窗口证据
 
