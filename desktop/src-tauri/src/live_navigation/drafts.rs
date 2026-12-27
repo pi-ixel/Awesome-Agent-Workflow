@@ -190,6 +190,9 @@ impl SavedRust {
             && cache.editor.contains(&self.name)
             && cache.disk == self.disk
         {
+            // Core still owns the original Arcs. Drop the identical temporary
+            // reads now, rather than keeping two resident copies of the project.
+            cache.disk = self.disk;
             cache.overlay_version = self.version;
             cache.domain = Some((self.domain, self.session));
         }

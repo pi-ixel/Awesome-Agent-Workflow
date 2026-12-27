@@ -73,9 +73,14 @@ pub(super) fn run() {
     };
 
     let first = format!("{saved}\n// unsaved");
+    let (base, saved_parses, _, _) = query(saved, 1);
+    let saved_api = || Arc::downgrade(&scope.cache.lock().unwrap().disk["src/api.rs"]);
+    let source = saved_api();
     sync(1, "a", &first);
     let (initial, cold, old, verify) = query(&first, 1);
-    assert!(cold > 0, "missing Rust facts");
+    assert!(saved_parses > 0 && cold <= saved_parses + 1);
+    assert!(base.ptr_eq(&initial));
+    assert!(source.ptr_eq(&saved_api()));
     sync(2, "a", edited);
     assert!(scope.confirm(old, &verify).is_err());
     let (warm, parses, _, _) = query(edited, 2);
@@ -88,6 +93,7 @@ pub(super) fn run() {
         "cold={cold} warm={parses}"
     );
 
+    assert!(source.ptr_eq(&saved_api()));
     // Equal-length external replacement, no changed() notification.
     fs::write(&api, "pub fn other(){}\npub fn first(){}").unwrap();
     let next = format!("{edited}\n// changed");
