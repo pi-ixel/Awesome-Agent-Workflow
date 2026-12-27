@@ -219,7 +219,29 @@ function connect(
             signal.addEventListener("abort", cancelCursor, { once: true });
             pending.add(cancelCursor);
           }
-          return { ...page, current: check };
+          return {
+            ...page,
+            current: check,
+            async confirmTarget(target: string) {
+              if (
+                !check() ||
+                !insidePath(grant.root, target) ||
+                !codeOptions.allows(target)
+              )
+                return false;
+              try {
+                const ok = await editorCall<boolean>({
+                  op: "editorConfirm",
+                  path: target,
+                  id: crypto.randomUUID(),
+                  epoch: page.epoch,
+                });
+                return ok === true && check();
+              } catch {
+                return false;
+              }
+            },
+          };
         } finally {
           signal.removeEventListener("abort", abort);
           pending.delete(abort);
@@ -244,8 +266,10 @@ function connect(
             path,
           });
           if (!current()) return;
-          if (drafts !== revision || generation !== editorGeneration()) continue;
-          if (!validEpoch(info.epoch) || !Array.isArray(info.operations)) return;
+          if (drafts !== revision || generation !== editorGeneration())
+            continue;
+          if (!validEpoch(info.epoch) || !Array.isArray(info.operations))
+            return;
           if (info.epoch < confirmed) {
             if (at !== confirmed) continue;
             return;
@@ -321,7 +345,8 @@ export function useEditorIntelligence(
     };
   }, [scope]);
   useLayoutEffect(() => {
-    if (confirmedEpoch !== undefined) connection.current?.confirm(confirmedEpoch);
+    if (confirmedEpoch !== undefined)
+      connection.current?.confirm(confirmedEpoch);
   }, [scope, confirmedEpoch]);
   const provider =
     ready?.scope === scope && ready.provider.current()
