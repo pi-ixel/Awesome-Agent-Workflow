@@ -158,7 +158,7 @@ export function FileStructure({
         pending = true;
         const rich =
           provided ??
-          (grant.inspectCode && !isMapperXml(grant.root, path)
+          (typeof grant.inspectCode === "function" && !isMapperXml(grant.root, path)
             ? await grant.inspectCode(id, path, text)
             : undefined);
         if (!valid()) return;
