@@ -90,10 +90,7 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
-let seed;
 for (const name of ["preflight", "editor-on"]) {
-  const reopen = name.startsWith("reopen-");
-  if (reopen) assert.match(seed, /^[0-9a-f]{32}$/);
   const previous = new Set(fs.readdirSync(root));
   execFileSync(
     "pwsh",
@@ -106,7 +103,6 @@ for (const name of ["preflight", "editor-on"]) {
       name,
       "-Workspace",
       root,
-      ...(reopen ? ["-Seed", seed] : []),
     ],
     { cwd: root, stdio: "inherit", timeout: 210000 },
   );
@@ -120,10 +116,6 @@ for (const name of ["preflight", "editor-on"]) {
   assert.equal(run.mode, name);
   assert.equal("run-" + run.id, dir);
   assert.equal(run.after.split(",")[1].trim(), "0");
-  if (reopen) {
-    assert.equal(run.seed, seed);
-    assert.notEqual(run.id, seed);
-  }
   assert.equal(run.rc, 0);
   assert.equal(run.runner, "github-hosted");
   assert.equal(typeof run.foreground, "boolean");
@@ -154,12 +146,7 @@ for (const name of ["preflight", "editor-on"]) {
   assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
-  const marker =
-    name === "preflight"
-      ? "preflight-pass"
-      : name === "composer"
-        ? "composer passed counts=1,0,1"
-        : "public Java real editor 52 to 127 passed trusted=";
+  const marker = name === "preflight" ? "preflight-pass" : "public Java real editor 52 to 127 passed trusted=";
   assert.ok(
     log.includes("I1 stage=" + marker) &&
       log.includes("status=Some(true)") &&
@@ -167,10 +154,6 @@ for (const name of ["preflight", "editor-on"]) {
   );
   if (name !== "preflight")
     assert.ok(fs.statSync(path.join(root, dir, "frame-09.png")).size > 0);
-  if (reopen) {
-    assert.ok(log.includes("I1 stage=" + name + " restored setting"));
-    assert.ok(fs.statSync(path.join(root, dir, "frame-10.png")).size > 0);
-  }
   assert.equal(hash(exe), exeSha256);
   assert.equal(bundleHash(), bundleSha256);
   checks.push({name, logSha256: sha(log)});

@@ -83,6 +83,14 @@ try {
   $rc=[I1Desktop]::Finish()
   Start-Sleep -Milliseconds 1500
   $end = [TreeProbe]::Snapshot($owner,[long]((Get-Date)-$start).TotalMilliseconds,"$dir/after.csv")
+  # Keep the 1.5 s exit snapshot above. CIM deliveries can lag process exit.
+  $drain=[Diagnostics.Stopwatch]::StartNew()
+  do {
+    $stopped=@(Get-Event -SourceIdentifier exittrace -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.SourceEventArgs.NewEvent.ProcessID })
+    if(!@($known | Where-Object {$_ -notin $stopped}).Count) {break}
+    Start-Sleep -Milliseconds 150
+  }while($drain.ElapsedMilliseconds -lt 8000)
+  "event drain_ms=$($drain.ElapsedMilliseconds)"
   $events=Get-Event | Where-Object SourceIdentifier -in spawn,exittrace | ForEach-Object {
     $e=$_.SourceEventArgs.NewEvent
     [pscustomobject]@{kind=$_.SourceIdentifier;id=$e.ProcessID;parent=$e.ParentProcessID;time=$e.TIME_CREATED}

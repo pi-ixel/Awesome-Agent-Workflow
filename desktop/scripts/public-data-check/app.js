@@ -1,9 +1,4 @@
 /* global document, window, devicePixelRatio */
-import { rebindCarets } from "./rebind.js";
-import { verifyConflict } from "./conflict.js";
-import { verifyToggle } from "./toggle.js";
-import { checkFix } from "./fix.js";
-import { checkArrowCenter } from "./center.js";
 import { Context } from "cordis";
 import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
 import { desktopManagedStorage } from "../../src/plugins/host/storage/storage.ts";
