@@ -283,7 +283,7 @@ it("实时历史跨宽度重挂复用 CM 锚点，新授权仅按旧版双轴元
   await t.jump(a);
   await t.row(b);
   expect(capture).toHaveBeenCalledOnce();
-  const snapshot = capture.mock.results[0]!.value;
+  const snapshot: unknown = capture.mock.results[0]!.value;
   const live = trailFor(t.grant).destination(b, -1)!.scroll;
   expect(live).toStrictEqual({ top: 128, left: 9 });
   const other = pane();
@@ -300,7 +300,7 @@ it("实时历史跨宽度重挂复用 CM 锚点，新授权仅按旧版双轴元
   expect(pane()).not.toBe(narrow);
   expect(sent(snapshot)).toBe(true);
   expect(capture).toHaveBeenCalledTimes(2);
-  const forward = capture.mock.results[1]!.value;
+  const forward: unknown = capture.mock.results[1]!.value;
   const restored = trailFor({ ...t.grant, id: "rebound" });
   expect(restored.current?.scroll).toStrictEqual({ top: 128, left: 9 });
   expect(restored.current?.scroll).not.toBe(live);
@@ -315,7 +315,7 @@ it("实时历史跨宽度重挂复用 CM 锚点，新授权仅按旧版双轴元
   pane().scrollLeft = 7;
   arrow("ArrowLeft");
   await t.row(a);
-  const last = capture.mock.results.at(-1)!.value;
+  const last: unknown = capture.mock.results.at(-1)!.value;
   cleanup();
   updates.mockClear();
   const next = setup({ historyKey });
