@@ -171,3 +171,67 @@ pub(super) fn run() {
     shutdown();
     assert!(released());
 }
+
+fn probe_vite_scope(prefix: &str) {
+    let fixture = tempfile::tempdir().unwrap();
+    let data = fixture.path().join("host");
+    let root = fixture.path().join("root");
+    let frontend = root.join(prefix);
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(frontend.join("src/api")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let frontend = frontend.canonicalize().unwrap();
+    let project = display_path(&root);
+    let workspace =
+        json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    )
+    .unwrap();
+    fs::write(frontend.join(PAGE), SOURCE).unwrap();
+    let src = "export function listUser() { return 1; }";
+    fs::write(frontend.join(ORIGINAL), src).unwrap();
+    let config = frontend.join("vite.config.js");
+    fs::write(&config, "import {defineConfig} from 'vite'; import path from 'node:path'; export default defineConfig({ resolve:{alias:{'@':path.resolve(__dirname,'./src')}} })").unwrap();
+    lifecycle::policy(&data, None, false);
+    bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let windows = Windows::default();
+    let path = display_path(&frontend.join(PAGE));
+    let position = hyper_lsp_core::position(SOURCE, SOURCE.rfind("listUser()").unwrap() + 4).unwrap();
+    let expected = display_path(&frontend.join(ORIGINAL));
+    let lookup = |stage: &str| {
+        let result = scope.query(
+            scope.cancel(),
+            json!({"op":"definition","path":path,"source":SOURCE,"position":position,"includeCandidates":true}),
+            &windows,
+            None,
+        ).unwrap();
+        let items = if result.get("path").is_some() { vec![result.clone()] } else { result["items"].as_array().cloned().unwrap_or_default() };
+        eprintln!("VITE_SCOPE prefix={prefix:?} stage={stage} candidates={} status={} reason={}",items.len(),result["status"],result["reason"]);
+        assert!(items.len() <= 1, "{result}");
+        if let Some(hit) = items.first() {
+            assert_eq!(hit["path"],expected,"{result}");
+            assert_eq!(hit["range"]["start"]["line"],0);
+        } else {
+            assert!(result.is_null() || result["status"]=="partial","{result}");
+        }
+        items.len()
+    };
+    let initial = lookup("configured");
+    fs::remove_file(&config).unwrap();
+    changed(&[config]);
+    assert_eq!(lookup("removed"),0);
+    let model_path=root.join(CONFIG);
+    fs::write(&model_path,model(if prefix.is_empty(){"src"}else{"frontend/src"})).unwrap();
+    changed(&[model_path]);
+    assert_eq!(lookup("tsconfig-control"),1);
+    drop(scope);
+    shutdown();
+    assert!(released());
+    if prefix.is_empty() {assert_eq!(initial,1);}
+}
+
+#[test]
+fn probe_both_roots(){probe_vite_scope("frontend");probe_vite_scope("");}
