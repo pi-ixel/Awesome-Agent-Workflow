@@ -433,6 +433,63 @@ fn three_live_requests_isolate_cancellation_and_share_revocation() {
 }
 
 #[test]
+fn rust_sessions_isolate_drafts_and_cancel_but_reject_both_answers_after_revoke() {
+    let budget = Arc::new(Budget::new(100_000_000));
+    let (_dir, mut domain, mut workers) = shared_fixture(budget.clone());
+    let case = CASES[2];
+    assert_eq!(case.language, Language::Rust);
+    let mut editor = workers.pop().unwrap();
+    drop(workers);
+    let other = domain.session("second-editor").unwrap();
+    let mut peer = domain
+        .bind(Language::Rust, "second-editor", other, Some(CARGO))
+        .unwrap();
+    let begin = |w: &mut Workspace| {
+        w.begin(case.caller, at(case.source, "run("), case.source)
+            .unwrap()
+    };
+    domain
+        .edit(
+            Language::Rust,
+            SESSION,
+            case.target,
+            2,
+            format!("\n{}", case.declaration).into(),
+        )
+        .unwrap();
+
+    let check = |w: &mut Workspace, pending, line| {
+        let hits = rows(w, pending);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, case.target);
+        assert_eq!(hits[0].1.range.start.line, line);
+    };
+    let first = begin(&mut editor);
+    let second = begin(&mut peer);
+    check(&mut editor, first, 1);
+    check(&mut peer, second, 0);
+
+    let first = begin(&mut editor);
+    let second = begin(&mut peer);
+    editor.cancel();
+    assert!(first.cancellation().cancelled());
+    assert!(!second.cancellation().cancelled());
+    assert!(editor.candidates(first.resolve()).is_err());
+    check(&mut peer, second, 0);
+
+    let first = begin(&mut editor).resolve();
+    let second = begin(&mut peer).resolve();
+    for answer in [&first, &second] {
+        assert!(matches!(answer.status(), Status::Ok | Status::Partial));
+    }
+    domain.revoke().unwrap();
+    assert!(editor.candidates(first).is_err());
+    assert!(peer.candidates(second).is_err());
+    drop((editor, peer, domain));
+    assert_eq!(budget.in_use(), 0);
+}
+
+#[test]
 fn cancelled_or_superseded_h1_answers_cannot_be_published() {
     let (_dir, domain, mut workspaces) = fixture();
     for (case, w) in CASES.iter().zip(&mut workspaces) {
