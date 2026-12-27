@@ -30,7 +30,11 @@ pub struct Remote {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Action {
-    Read { offset: u64 },
+    Read {
+        offset: u64,
+        #[serde(default)]
+        navigation: bool,
+    },
     Begin { version: String },
     Edit { start: u64, end: u64, text: String },
     Undo,
@@ -75,10 +79,20 @@ fn version(file: &File) -> Result<(u64, String)> {
     ))
 }
 fn read(file: &mut File, offset: u64) -> Result<Chunk> {
+    read_window(file, offset, false)
+}
+
+fn read_window(file: &mut File, offset: u64, navigation: bool) -> Result<Chunk> {
     let (bytes, version) = version(file)?;
+    // Only the initial local navigation read may include a full small preview.
+    let limit = if navigation && offset == 0 && bytes <= 256 * 1024 {
+        bytes as usize
+    } else {
+        BLOCK + 128
+    };
     file.seek(SeekFrom::Start(offset)).map_err(err)?;
-    let mut buf = Vec::with_capacity(BLOCK + 128);
-    file.take((BLOCK + 128) as u64)
+    let mut buf = Vec::with_capacity(limit);
+    file.take(limit as u64)
         .read_to_end(&mut buf)
         .map_err(err)?;
     if version != self::version(file)?.1 {
@@ -369,13 +383,13 @@ pub async fn panel_window(
         return Ok(None);
     }
     if entry.is_none() {
-        if let Action::Read { offset } = action {
+        if let Action::Read { offset, navigation } = action {
             if let Some(r) = remote {
                 return remote_chunk(&ops, &r, offset, BLOCK + 128).await.map(Some);
             }
             return tauri::async_runtime::spawn_blocking(move || {
                 let mut f = File::open(absolute(&path)?).map_err(err)?;
-                read(&mut f, offset).map(Some)
+                read_window(&mut f, offset, navigation).map(Some)
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -406,7 +420,7 @@ pub async fn panel_window(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut d = draft.lock().map_err(|e| e.to_string())?;
         match action {
-            Action::Read { offset } => d.chunk(offset).map(Some),
+            Action::Read { offset, .. } => d.chunk(offset).map(Some),
             Action::Begin { version } => {
                 if version == d.version {
                     Ok(None)
@@ -480,6 +494,23 @@ impl Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_read_preserves_default_windows_and_large_file_bounds() -> Result<()> {
+        let mut file = tempfile::tempfile().map_err(err)?;
+        for size in [38_873, 256 * 1024, 256 * 1024 + 1] {
+            file.set_len(size).map_err(err)?;
+            let standard = read(&mut file, 0)?;
+            let first = read_window(&mut file, 0, true)?;
+            let later = read_window(&mut file, 1, true)?;
+            assert_eq!(standard.content, later.content);
+            assert_eq!(first.version, standard.version);
+            let expected = if size <= 256 * 1024 { size as usize } else { BLOCK + 128 };
+            assert_eq!(STANDARD.decode(first.content).unwrap().len(), expected);
+            assert_eq!(STANDARD.decode(standard.content).unwrap().len(), BLOCK + 128);
+        }
+        Ok(())
+    }
 
     #[test]
     fn window_large_files_and_end_seek() -> Result<()> {

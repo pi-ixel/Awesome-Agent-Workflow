@@ -1,6 +1,6 @@
 import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
 import { markdownDirty } from "../editor/editor.ts";
-import { editableSource, inspect, sourceContents } from "../files/textWindow.ts";
+import { completeNavigationText, navigationRead, editableSource, inspect, sourceContents } from "../files/textWindow.ts";
 import type { DocumentsService } from "../service.ts";
 import type { Visit } from "../codeNavigation/navigationHistory.ts";
 import type { DefinitionTarget } from "../ui/javaDefinition.ts";
@@ -153,8 +153,11 @@ export async function readSmallSnapshot(
   if (!valid()) return null;
   const draft=draftSnapshot(documents,path);
   if(draft!==undefined)return draft;
-  const chunk = await documents.textWindow?.(path, { op: "read", offset: 0 });
-  const info=chunk && inspect(path,chunk);
+  const action = navigationRead(path);
+  const chunk = await documents.textWindow?.(path, action);
+  if (!valid()) return null;
+  const content = action.navigation && chunk ? completeNavigationText(chunk) : undefined;
+  const info = content === undefined && chunk ? inspect(path, chunk) : null;
   if (
     !valid() ||
     (requireVersion && !chunk?.version) ||
@@ -167,7 +170,7 @@ export async function readSmallSnapshot(
     if(!valid() || draftSnapshot(documents,path)!==undefined) return null;
     return {text,version:chunk.version};
   }
-  const data = await documents.preview(path);
+  const data = content === undefined ? await documents.preview(path) : { kind: "text", content };
   if (data.kind !== "text" || !valid()) return null;
   if (chunk) {
     const after = await documents.textWindow?.(path, { op: "read", offset: 0 });
