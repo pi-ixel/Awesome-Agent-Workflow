@@ -1,29 +1,85 @@
-name: Desktop cache upgrade
-
+name: Desktop stdio fixture stage timings
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-stdio-phase-diagnostic' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native]
+        case: [probe-first, script-first]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: b0cc6d9d1b3a2cbb720366be6916358ff3346645
+          persist-credentials: false
+
+      - name: Restore exact validated test executable only
+        id: native_test
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: desktop-native-tests-v1-Windows-X64-423bffea97704bcac14e1f79d726a77c0e03829475181ef64bdf46aed058b01c
+          path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
+          fail-on-cache-miss: true
+      - name: Verify the matching main workbench receipt before any execution
         env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+          CACHE_HIT: ${{ steps.native_test.outputs.cache-hit }}
+          EXPECTED: d54aa8fcf224396483e0cec9e33f6a1d9353203ff2860aff6f14de7f6b751a55
+        run: |
+          $ErrorActionPreference='Stop'
+          # main a2081559 / job 161290956131 / workbench summary artifact 17997030988
+          $bin='src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:CACHE_HIT -cne 'true') { throw 'exact native cache required' }
+          if ((git rev-parse HEAD) -cne 'b0cc6d9d1b3a2cbb720366be6916358ff3346645' -or (git rev-parse 'HEAD^{tree}') -cne '4fed46202b5c615b72da34d619c956342d7952a9') { throw 'wrong checkout' }
+          if ((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED) { throw 'unverified executable' }
+          Write-Host "Exact validated EXE $env:EXPECTED"
+
+      - name: Compare original Rust probe and its unchanged stderr fixture in both orders
+        env:
+          ORDER: ${{ matrix.case }}
+        run: |
+          @'
+          const fs=require('node:fs'), {spawn}=require('node:child_process'), {performance}=require('node:perf_hooks');
+          const script=fs.readFileSync('src-tauri/src/mcp_management/stdio_probe.rs','utf8').replaceAll('\r\n','\n').split('async fn drains_large_stderr_and_reports_fastmcp_without_exposing_output()')[1].split('let script = r#"')[1].split('"#;')[0];
+          if(!script.includes("131072") || !script.endsWith("exit 23\n")) throw Error("unexpected script");
+          const bin='src-tauri/target/ci-tests/desktop-ci-tests.exe';
+          async function run(type) {
+            const probe=type==='probe';
+            const start=performance.now(), at=()=>Math.round(performance.now()-start);
+            const cfg=probe?[bin,["--test-threads=1","--skip","terminal_pty","mcp_management::stdio_probe::tests::"]]:
+              ["powershell.exe",["-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(script,"utf16le").toString("base64")]];
+            const child=spawn(...cfg,{windowsHide:true,stdio:["pipe","pipe","pipe"]});
+            let first,full,last,total=0,summary="";
+            child.stderr.on("data",x=>{first??=at();total+=x.length;last=at(); if(total>=131072)full??=last;});
+            child.stdout.on("data",x=>{if(probe)summary+=x.toString()});
+            const exit=await new Promise((res,rej)=>{child.once("error",rej);child.once("close",res)});
+            const elapsed=at();
+            const ok=probe?exit===0&&summary.includes('3 passed; 0 failed'):exit===23&&total>131072&&elapsed<10000;
+            console.log(JSON.stringify({type,exit,first,full,last,total,elapsed,ok}));
+            if(!ok)process.exitCode=1;
+          }
+          (async()=>{for(const t of process.env.ORDER==="probe-first"?["probe","script"]:["script","probe"])await run(t)})().catch(()=>{process.exitCode=1});
+          '@ | node -
+          if ($LASTEXITCODE) {throw 'stdio probe or fixture failed'}
