@@ -189,15 +189,17 @@ it.each(["file", "files", "directory"])("%s 跨标签和保存回执保留撤销
     editor.dispose();
   }
 });
-it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不复用撤销记录", async () => {
+function treePreview(save = false) {
+  let disk = Promise.resolve("hello");
   const documents = createTestDocuments({
     ...documentFileHost,
-    preview: (file) => Promise.resolve({
+    ...(save ? { saveText: vi.fn().mockResolvedValue(undefined) } : {}),
+    preview: (file) => (file === path ? disk : Promise.resolve("other")).then((content) => ({
       kind: "text" as const,
-      content: file === path ? "hello" : "other",
+      content,
       mime: "text/plain",
-      bytes: 5,
-    }),
+      bytes: content.length,
+    })),
     textWindow: undefined,
     watch: () => Promise.resolve(() => {}),
   });
@@ -224,17 +226,35 @@ it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不�
   const view = async () => EditorView.findFromDOM(await screen.findByLabelText("文件源码"))!;
   panels.store.getState().openTab(project, tree);
   const ui = render(preview(path));
+  return {
+    ui, preview, view, documents, panels, tree,
+    read: (next: Promise<string>) => { disk = next; },
+    close() {
+      ui.unmount();
+      stop();
+      panels.dispose();
+      documents.dispose();
+    },
+  };
+}
+
+it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不复用撤销记录", async () => {
+  const { ui, preview, view, panels, tree, read, close } = treePreview();
   try {
     const original = await view();
     act(() => original.dispatch({ changes: { from: 2, insert: "Z" } }));
     ui.rerender(preview(project + "/Other.java"));
     expect((await view()).state.doc.toString()).toBe("other");
+    let resume!: () => void;
+    read(new Promise<string>((resolve) => { resume = () => resolve("hello"); }));
     ui.rerender(preview(path));
-    const back = await view();
+    const back = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
     expect(back.state.doc.toString()).toBe("heZllo");
     act(() => back.focus());
     fireEvent.keyDown(back.contentDOM, { key: "z", code: "KeyZ", ctrlKey: true });
     expect(back.state.doc.toString()).toBe("hello");
+    expect(back.dom.isConnected).toBe(true);
+    act(resume);
     ui.rerender(preview(project + "/Other.java"));
     await view();
     panels.store.getState().closeTab(project, tree.id);
@@ -242,10 +262,36 @@ it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不�
     ui.rerender(preview(path));
     expect(redo(await view())).toBe(false);
   } finally {
-    ui.unmount();
-    stop();
-    panels.dispose();
-    documents.dispose();
+    close();
+  }
+});
+
+it.each(["相同", "替换", "删除"])("文件树回访保存过的文件先核对磁盘版本再恢复撤销 (%s)", async (state) => {
+  const { ui, preview, view, documents, read, close } = treePreview(true);
+  try {
+    const original = await view();
+    act(() => original.dispatch({ changes: { from: 2, insert: "Z" } }));
+    await act(async () => { expect(await documents.editor.save(path)).toBe(true); });
+    ui.rerender(preview(project + "/Other.java"));
+    await view();
+    let finish!: () => void;
+    read(new Promise<string>((resolve, reject) => {
+      finish = () => state === "删除" ? reject(Error("ENOENT")) : resolve(state === "相同" ? "heZllo" : "changed");
+    }));
+    ui.rerender(preview(path));
+    expect(screen.queryByLabelText("文件源码")).toBeNull();
+    act(finish);
+    if (state === "删除") {
+      await screen.findByRole("alert");
+      expect(screen.queryByLabelText("文件源码")).toBeNull();
+      return;
+    }
+    const back = await view();
+    expect(back.state.doc.toString()).toBe(state === "相同" ? "heZllo" : "changed");
+    act(() => { expect(undo(back)).toBe(state === "相同"); });
+    expect(back.state.doc.toString()).toBe(state === "相同" ? "hello" : "changed");
+  } finally {
+    close();
   }
 });
 

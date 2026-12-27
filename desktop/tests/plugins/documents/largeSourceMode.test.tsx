@@ -41,6 +41,7 @@ function setup(
   size: number,
   hold = false,
   codeNavigation?: ReturnType<typeof navigationForGrant>,
+  cached = false,
 ) {
   const offsets: number[] = [];
   const preview = vi.fn().mockRejectedValue(Error("不可使用截断预览"));
@@ -70,6 +71,7 @@ function setup(
     },
   });
   dispose.add(documents.dispose);
+  if (cached) documents.editor.receive(path, "旧版本");
   render(
     <FilePreview
       documents={documents}
@@ -127,8 +129,9 @@ it("超过 50 MiB 只读首屏，告知内存风险，可取消整份读取并�
   expect(documents.editor.snapshot(path)).toBeUndefined();
   expect(preview).not.toHaveBeenCalled();
 });
-it("确认时外部版本已变化则保留分段入口，不读取旧选择的新内容", async () => {
-  const { change, offsets } = setup(50 * MiB + 1);
+it.each([false, true])("确认时外部版本已变化则保留分段入口，不读取旧选择的新内容 (缓存 %s)", async (cached) => {
+  const { change, offsets } = setup(50 * MiB + 1, false, undefined, cached);
+  expect(screen.queryByLabelText("文件源码")).toBeNull();
   await screen.findByLabelText("分段预览");
   click("完整编辑…");
   change();

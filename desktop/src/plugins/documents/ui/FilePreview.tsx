@@ -25,7 +25,7 @@ import { useEditorIntelligence } from "../editor/intelligenceHost.ts";
 import { MarkdownConflictActions } from "./MarkdownDocumentDialogs.tsx";
 import { useStore } from "zustand";
 import type { DocumentsService } from "../service.ts";
-import { markdownDirty } from "../editor/editor.ts";
+import { markdownDirty, markdownUnsaved } from "../editor/editor.ts";
 import { FileDocumentTools } from "./FileDocumentTools.tsx";
 /**
  * 右栏文件预览（ZCode PreviewPane 的 desktop 移植，独立外壳形态）：
@@ -513,10 +513,16 @@ export function FilePreview({
         data: { kind: "text", mime: "text/plain", content: pending.text, bytes },
       });
   }
-  const document = useStore(
+  const snapshot = useStore(
     documents.editor.state,
     (state) => state.documents[pathKey(path)],
   );
+  // 干净快照可能只因撤销历史仍在内存。回访先核对磁盘，再挂载编辑器。
+  // 已展示的草稿在等待读取期间即使撤销到干净状态，也要保持编辑器和焦点。
+  const [initialDraft] = useState(() => snapshot && markdownUnsaved(snapshot) ? snapshot.docId : undefined);
+  const verified = currentResult.data?.kind === "text" && (!result.seedGrant || currentResult.data.content === snapshot?.base);
+  const document = snapshot && (verified || snapshot.docId === initialDraft || markdownUnsaved(snapshot))
+    ? snapshot : undefined;
   const navigationText = document ? markdownDirty(document) ? document.text : document.base : currentResult.data?.content;
   const [sourceView,setSourceView] = useState<EditorView|null>(null);
   const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, turn: turnCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
@@ -590,6 +596,7 @@ export function FilePreview({
 
   useEffect(() => {
     let current = true,
+      fullLoaded = false,
       generation = 0;
     const load = () => {
       const request = ++generation;
@@ -607,7 +614,7 @@ export function FilePreview({
             const info = inspect(path, chunk);
             const open = documents.editor.snapshot(path);
             const full = fullSource && !fullSource.controller.signal.aborted;
-            if (fullSource && !open && (chunk.version !== fullSource.version || chunk.bytes !== fullSource.bytes))
+            if (fullSource && !fullLoaded && (chunk.version !== fullSource.version || chunk.bytes !== fullSource.bytes))
               throw Error("文件已变化，请重新确认完整编辑");
             // Do not strand an existing unsaved editor when the disk version grows.
             if (!info || (!remoteSource && editableSource(path,info) &&
@@ -642,6 +649,7 @@ export function FilePreview({
             if (data.kind === "text" && !/\.(mermaid|mmd)$/i.test(path))
               await documents.editor.openFile(path,data.content,ownerProject,()=>current && request===generation);
             if(!current || request!==generation)return;
+            fullLoaded = true;
             setResult({ path, data });
             if (nonce !== null) documents.finishAnnotation(nonce);
           }
@@ -837,7 +845,7 @@ export function FilePreview({
         mime: "text/plain",
         bytes: new TextEncoder().encode(document.text).length,
       }
-    : currentResult.data;
+    : snapshot && result.seedGrant ? undefined : currentResult.data;
 
   const options=useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
   const structureText = codeOptions.allows(path) && pureCode && (!dirty || documents.navigationScope?.provideDrafts) && !currentResult.windowInfo && effectiveData?.kind === "text" &&
