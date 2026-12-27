@@ -259,6 +259,14 @@ export function MarkdownSourceEditor({
   const readOnly = isSource && isRemoteProjectPath(path);
   const source = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
+  // A jump may set selection and scroll as soon as onView runs. Build the
+  // first layout with the final extensions; keep subsequent changes in place.
+  const wrappingMode = useMemo(() => wrap ? EditorView.lineWrapping : [], [wrap]);
+  const sourceMode = useMemo(() => sourceExtensions ?? [], [sourceExtensions]);
+  const modes = useRef({ wrappingMode, sourceMode });
+  useLayoutEffect(() => {
+    modes.current = { wrappingMode, sourceMode };
+  }, [wrappingMode, sourceMode]);
   const value = useStore(
     editor.state,
     (state) => state.documents[pathKey(path)]?.text ?? "",
@@ -290,7 +298,7 @@ export function MarkdownSourceEditor({
               ]
             : [],
           preferences.of([]),
-          source.of([]),
+          source.of(modes.current.sourceMode),
           shortcuts ? managedCommands : [],
           basicSetup,
           history === undefined ? [] : historyField.init(() => history),
@@ -315,7 +323,7 @@ export function MarkdownSourceEditor({
           isSource ? [] : [markdown(), highlight],
           editorTheme,
           lineNumbers,
-          wrapping.of(EditorView.lineWrapping),
+          wrapping.of(modes.current.wrappingMode),
           EditorView.contentAttributes.of({
             "aria-label": isSource ? "文件源码" : "Markdown 源码编辑器",
             "aria-multiline": "true",
@@ -472,10 +480,10 @@ export function MarkdownSourceEditor({
     return () => { current = false; };
   }, [preferences, ownerProject, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
   useLayoutEffect(() => {
-    viewRef.current?.dispatch({
-      effects: source.reconfigure(sourceExtensions ?? []),
-    });
-  }, [source, sourceExtensions, path, ownerProject]);
+    const view = viewRef.current;
+    if (view && source.get(view.state) !== sourceMode)
+      view.dispatch({ effects: source.reconfigure(sourceMode) });
+  }, [source, sourceMode]);
   useEffect(() => {
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value)
@@ -487,13 +495,11 @@ export function MarkdownSourceEditor({
         ],
       });
   }, [value]);
-  // A new document/view needs the current preference even when wrap itself
-  // has not changed. Reconfiguring preserves the editor's selection/undo.
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []),
-    });
-  }, [wrap, wrapping, path, onReady, ownerProject]);
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view && wrapping.get(view.state) !== wrappingMode)
+      view.dispatch({ effects: wrapping.reconfigure(wrappingMode) });
+  }, [wrapping, wrappingMode]);
   useEffect(() => {
     if (active) {
       viewRef.current?.requestMeasure();
