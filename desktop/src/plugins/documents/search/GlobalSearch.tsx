@@ -1,4 +1,4 @@
-import { projectFind } from "./projectFind.ts";
+import { projectFind, useSearchShortcuts } from "./projectFind.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { readQueries, saveQueries } from "../codeNavigation/historyStorage.ts";
@@ -510,6 +510,7 @@ function Search({
     },
     [],
   );
+  const { addToChat, addHint, find } = useSearchShortcuts();
   const draft = useDraftContext(root);
   const canAdd =
     !!draft &&
@@ -645,6 +646,18 @@ function Search({
       size="fileSearch"
       onDismiss={() => (isHistory ? historyMode(false) : close())}
       onPanelKeyDown={(e) => {
+        if (addToChat(e.nativeEvent)) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (canAdd && row) void choose(row, true);
+          return;
+        }
+        if (find(e.nativeEvent) && semantic?.current() && current()) {
+          e.preventDefault();
+          e.stopPropagation();
+          textSearch();
+          return;
+        }
         if (
           e.nativeEvent.isComposing ||
           e.nativeEvent.keyCode === 229 ||
@@ -652,18 +665,6 @@ function Search({
           e.altKey
         )
           return;
-        if (projectFind(e.nativeEvent) && semantic?.current() && current()) {
-          e.preventDefault();
-          e.stopPropagation();
-          textSearch();
-          return;
-        }
-        if (e.ctrlKey && !e.shiftKey && e.key === "Enter") {
-          e.preventDefault();
-          e.stopPropagation();
-          if (canAdd && row) void choose(row, true);
-          return;
-        }
         if (e.ctrlKey && e.key === "Tab") {
           e.preventDefault();
           const all = tabs.filter(enabled);
@@ -974,7 +975,7 @@ function Search({
             className="float-right"
             onClick={() => void choose(row, true)}
           >
-            ＋ 加入当前会话 · Ctrl+Enter
+            ＋ 加入当前会话{addHint}
           </ActionButton>
         )}
         {isHistory

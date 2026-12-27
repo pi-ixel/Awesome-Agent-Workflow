@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "./searchTiming.ts";
-import { fixture, DocumentAnnotationContext } from "./contextFixture.ts";
+import { fixture, DocumentAnnotationContext, searchShortcuts } from "./contextFixture.ts";
 import {
   act,
   cleanup,
@@ -42,7 +42,7 @@ const enter = () =>
 const result = (items: Row[]) => ({ items, complete: true });
 const entries = [{ path: file, relativePath: "Api.java", directory: false }];
 const found = { entries, next: 1, more: false, done: true, notice: null };
-function setup() {
+function setup(keys?: ReturnType<typeof searchShortcuts>) {
   let active = true;
   const openPath = vi.fn(() => Promise.resolve(true)),
     openFileTree = vi.fn();
@@ -86,6 +86,7 @@ function setup() {
         changedFiles={["Api.java", "src/Other.ts", "../secret"]}
       />
     </DocumentAnnotationContext.Provider>,
+    { wrapper: keys?.wrapper },
   );
   return {
     openPath,
@@ -488,6 +489,29 @@ it("路由 IPC 拒绝取消后的返回、错票页和切换会话后的旧页",
   current = false;
   await expect(turn).rejects.toThrow("失效");
 });
+it("全局搜索跟随加入会话的改绑与清除，旧键不会追加源码", async () => {
+  const keys = searchShortcuts();
+  const { draft, openPath } = setup(keys);
+  const input = open();
+  fireEvent.click(screen.getByRole("button", { name: "符号" }));
+  type("Api");
+  const button = await screen.findByText(/加入当前会话/);
+  expect(button).toHaveTextContent("Ctrl+Enter");
+  act(() => keys.service.update("editor.addToChat", ["F9", "Alt+Shift+J"]));
+  expect(fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })).toBe(true);
+  expect(button).toHaveTextContent("F9 / Alt+Shift+J");
+  expect(fireEvent.keyDown(input, { key: "F9", isComposing: true })).toBe(true);
+  expect(draft.put).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "j", altKey: true, shiftKey: true });
+  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
+  act(() => keys.service.update("editor.addToChat", []));
+  expect(button.textContent?.trim()).toBe("＋ 加入当前会话");
+  expect(fireEvent.keyDown(input, { key: "F9" })).toBe(true);
+  expect(fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })).toBe(true);
+  expect(draft.put).toHaveBeenCalledTimes(1);
+  expect(openPath).not.toHaveBeenCalled();
+});
+
 it("符号加号只追加已复核的位置，不切换标签", async () => {
   const { draft, openPath } = setup();
   open();
@@ -569,6 +593,63 @@ it("切换会话后拒绝旧符号核验", async () => {
   act(() => draft.session.setState({ activeSessionId: "two" }));
   await act(() => Promise.resolve(done()));
   expect(draft.put).not.toHaveBeenCalled();
+});
+
+it("替换全文快捷键后只触发加入会话，切换会话中不追加旧选区", async () => {
+  const keys = searchShortcuts();
+  const { draft, openPath } = setup(keys);
+  const input = open();
+  fireEvent.click(screen.getByRole("button", { name: "符号" }));
+  type("Api");
+  await screen.findByText(/加入当前会话/);
+  const binding = ["Ctrl+Shift+F"];
+  expect(() => keys.service.update("editor.addToChat", binding)).toThrow("冲突");
+  act(() => keys.service.update("editor.addToChat", binding, true));
+  const key = { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true };
+  act(() => draft.session.setState({ openingSessionId: "two" }));
+  expect(screen.queryByText(/加入当前会话/)).toBeNull();
+  fireEvent.keyDown(input, key);
+  expect(screen.queryByLabelText("搜索内容")).toBeNull();
+  expect(draft.put).not.toHaveBeenCalled();
+  act(() => draft.session.setState({ openingSessionId: null, activeSessionId: "two" }));
+  fireEvent.keyDown(input, key);
+  await waitFor(() =>
+    expect(draft.put).toHaveBeenCalledWith(draft.editor.activeScope!(root), [
+      expect.objectContaining({ quote: "Api", path: file }),
+    ]),
+  );
+  expect(draft.put).toHaveBeenCalledTimes(1);
+  expect(openPath).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("搜索内容")).toBeNull();
+});
+
+it("项目全文搜索改绑同时控制切换和重新聚焦，清除后默认键也失效", () => {
+  const keys = searchShortcuts();
+  setup(keys);
+  const input = open();
+  const key = { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true };
+  const next = { key: "f", altKey: true, shiftKey: true };
+  act(() => keys.service.update("global.projectSearch", ["Alt+Shift+F"]));
+  expect(fireEvent.keyDown(input, key)).toBe(true);
+  expect(fireEvent.keyDown(input, { ...next, isComposing: true })).toBe(true);
+  expect(screen.queryByLabelText("搜索内容")).toBeNull();
+  fireEvent.keyDown(input, next);
+  const field = screen.getByLabelText("搜索内容");
+  expect(field).toHaveFocus();
+  const button = screen.getByLabelText("区分大小写");
+  button.focus();
+  expect(fireEvent.keyDown(button, key)).toBe(true);
+  expect(button).toHaveFocus();
+  fireEvent.keyDown(button, next);
+  expect(field).toHaveFocus();
+  act(() => keys.service.update("global.projectSearch", []));
+  button.focus();
+  expect(fireEvent.keyDown(button, next)).toBe(true);
+  expect(fireEvent.keyDown(button, key)).toBe(true);
+  expect(button).toHaveFocus();
+  act(() => keys.service.update("global.projectSearch", undefined));
+  fireEvent.keyDown(button, { ...key, key: "ф" });
+  expect(field).toHaveFocus();
 });
 
 it("全局搜索框中 Ctrl+Shift+F 进入当前工作区全文搜索", () => {
