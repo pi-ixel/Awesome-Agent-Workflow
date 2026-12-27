@@ -82,6 +82,16 @@ pub fn storage_configuration_write(
     if let Some(Some(next)) = changes.get(key) {
         check_primary_changes(current.get(key).and_then(Option::as_deref), next)?;
     }
+    #[cfg(aaw_navigation)]
+    if let Some(next) = changes.get(key) {
+        if let Some(data) = path.parent().and_then(Path::parent) {
+            crate::live_navigation::workspace_will_change(
+                data,
+                current.get(key).and_then(Option::as_deref),
+                next.as_deref(),
+            );
+        }
+    }
     current.extend(changes);
     write_record(&path, &current)
 }

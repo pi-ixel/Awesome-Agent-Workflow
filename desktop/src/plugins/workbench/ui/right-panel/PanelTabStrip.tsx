@@ -145,7 +145,12 @@ function PanelTabTrigger({
         data-side-pane-tab-id={tab.id}
         data-selection-key={tab.id}
         data-active={active ? "" : undefined}
-        data-hint={tooltip ?? title}
+        data-hint={tab.temporary ? (tooltip ?? title) + " · 双击固定" : tooltip ?? title}
+        onDoubleClick={event => {
+          if (tab.temporary && event.button === 0 && !(event.target as Element).closest("button")) {
+            readRightPanel(workbenchLayout).pinTab?.(project,tab.id);
+          }
+        }}
         className={`${TAB_TRIGGER_CLASS}${
           isDragged ? " relative z-50 bg-selected! shadow-lg will-change-transform" : ""
         }${
@@ -190,7 +195,7 @@ function PanelTabTrigger({
           <span className="flex size-4 shrink-0 items-center justify-center">
             <PanelTabIcon presentation={presentation} />
           </span>
-          <span className="shrink-0 whitespace-nowrap">{title}</span>
+          <span className={`shrink-0 whitespace-nowrap${tab.temporary ? " italic" : ""}`}>{title}</span>
           {badge && (
             <span className="ml-0.5 shrink-0 rounded-pill border border-border bg-surface px-1 py-0 text-ui-xs leading-3 text-ink-subtle">
               {badge}

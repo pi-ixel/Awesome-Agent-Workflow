@@ -225,12 +225,13 @@ function ConversationTurnViewBase({
           )}
         </div>
       )}
-      {turn.answer &&
-        (!turn.running && usage !== undefined ? (
-          <AssistantMessage item={turn.answer} usage={usage} />
-        ) : (
-          renderItem(turn.answer)
-        ))}
+      {/* 结轮只更新用量，保持最终回答的组件层级稳定。 */}
+      {turn.answer && (
+        <AssistantMessage
+          item={turn.answer}
+          usage={turn.running ? undefined : usage}
+        />
+      )}
       <TurnChangesDock userId={turn.id} />
       {!turn.answer && !turn.running && usage !== undefined && (
         <div className="opacity-0 transition-opacity focus-within:opacity-100 group-hover/assistant-turn:opacity-100 [@media(hover:none)]:opacity-100">

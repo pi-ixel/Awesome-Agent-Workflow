@@ -8,12 +8,100 @@ export interface Page {
   end: number;
   text: string;
 }
+export function utf8Bytes(text: string, end = text.length) {
+  let bytes = 0;
+  for (let i = 0; i < end; i++) {
+    const c = text.codePointAt(i)!;
+    bytes += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+    if (c >= 65536) i++;
+  }
+  return bytes;
+}
+
+// Convert an already verified UTF-16 search target to one segmented read,
+// without keeping its full text or allocating a second full byte buffer.
+export function sourceSegment(
+  text: string,
+  point: { line: number; character: number },
+  length = 1,
+) {
+  let offset = 0;
+  for (let n = 0; n < point.line; n++) {
+    const next = text.indexOf("\n", offset);
+    if (next < 0) return;
+    offset = next + 1;
+  }
+  const start = offset + point.character;
+  if (start < offset || start >= text.length) return;
+  const byte = utf8Bytes(text, start);
+  let index = Math.floor(byte / blockSize);
+  // The previous block consumes through the first LF in the 128-byte overlap.
+  const relative = byte - index * blockSize;
+  if (index > 0 && relative < 128) {
+    const tail = text.slice(start, start + 128);
+    const next = tail.indexOf("\n");
+    if (
+      next >= 0 &&
+      relative + utf8Bytes(tail, next) < 128 &&
+      utf8Bytes(text.slice(Math.max(offset, start - 128), start)) >= relative
+    )
+      index--;
+  }
+  const selected = text.slice(
+    start,
+    start + Math.max(1, Math.min(blockSize, length)),
+  );
+  // Copy a bounded fragment so the JS engine cannot retain the backing file string.
+  return { index, byte, prefix: selected.split("").join("") };
+}
 export interface WindowInfo {
   bytes: number;
   version: string;
   encoding: Encoding;
   binary: boolean;
   dirty: boolean;
+}
+
+// Display policy only. Search, conflict verification and explicit full editing
+// use editableSource independently and must not truncate at the display boundary.
+export const preferSegments = (bytes: number) => bytes > 10 * 1024 * 1024;
+
+// Keep arbitrary logs and binary formats on the segmented viewer. A selected
+// UTF-8 source file is decoded through the same versioned channel as small
+// documents, without raising the native preview limit for unrelated callers.
+export const editableSource = (path: string, info: WindowInfo) =>
+  !info.binary && !info.dirty && info.encoding === "utf-8" &&
+  /\.(?:java|[cm]?[jt]sx?|vue|rs|tsx|svelte|css|less|scss|html?|py|go|c|cpp|cc|h|hpp|cs|kt|kts|scala|groovy|rb|php|sql|sh|ps1|jsonc?|ya?ml|toml|xml|properties)$/i.test(path);
+
+export async function sourceContents(
+  first: TextChunk,
+  read: (offset: number) => Promise<TextChunk | null>,
+  valid: () => boolean,
+) {
+  const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
+  const parts: string[] = [];
+  const verify = (chunk: TextChunk | null, offset: number): TextChunk => {
+    if (!valid() || !chunk || chunk.offset !== offset || chunk.bytes !== first.bytes ||
+      chunk.version !== first.version || chunk.dirty || chunk.edits.length) {
+      throw Error("文件已变化，请重新打开");
+    }
+    return chunk;
+  };
+  for (let offset=0; offset<first.bytes; offset+=blockSize) {
+    if (!valid()) throw Error("文件已切换");
+    const chunk = verify(offset===0 ? first : await read(offset),offset);
+    const size = Math.min(first.bytes-offset,blockSize);
+    const bytes=raw(chunk).subarray(0,size);
+    if(bytes.length!==size) throw Error("源码读取不完整");
+    if(bytes.includes(0)) throw Error("文件含二进制数据");
+    try {
+      parts.push(decoder.decode(bytes,{stream:offset+size<first.bytes}));
+    } catch {
+      throw Error("文件不是有效 UTF-8 编码");
+    }
+  }
+  verify(await read(0),0);
+  return parts.join("");
 }
 export const imagePath = /\.(?:apng|png|jpe?g|gif|webp|bmp|ico|avif)$/i;
 

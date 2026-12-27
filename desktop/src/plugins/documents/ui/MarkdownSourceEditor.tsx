@@ -1,7 +1,23 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
+import { historyField, redoDepth, undoDepth } from "@codemirror/commands";
+import { openHistory } from "../editor/history.ts";
+import {
+  bindSourceCommands,
+  managedCommands,
+  separateHistory,
+  sourcePreferences,
+} from "./sourceCommands.ts";
+import { indentation, inferIndent } from "../editor/indentation.ts";
+import { editorFocusChanged } from "../editor/chatContext.ts";
 import { basicSetup } from "codemirror";
 import { markdown } from "@codemirror/lang-markdown";
-import { Compartment, EditorState } from "@codemirror/state";
+import {
+  Compartment,
+  EditorState,
+  Transaction,
+  type Extension,
+} from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -10,13 +26,19 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { markdownFindExtension, markdownFindView, type MarkdownFind } from "./markdownFind.ts";
+import {
+  markdownFindExtension,
+  markdownFindView,
+  type MarkdownFind,
+} from "./markdownFind.ts";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 import { useStore } from "zustand";
 import type { DocumentEditor } from "../types.ts";
 export interface MarkdownEditorApi {
+  readonly contextView?: {view: EditorView; path:string};
+  readonly readOnly?: boolean;
   reveal: (line: number) => void;
   find: MarkdownFind;
   selection: () => {
@@ -73,6 +95,7 @@ const lineNumbers = ViewPlugin.fromClass(
             Decoration.line({
               attributes: {
                 "data-file-line": String(view.state.doc.lineAt(at).number),
+                id: `panel-line-${view.state.doc.lineAt(at).number}`,
               },
             }).range(at),
           ),
@@ -190,12 +213,20 @@ const highlight = syntaxHighlighting(
 );
 export function MarkdownSourceEditor({
   editor,
+  ownerProject,
+  contextTab,
   path,
   wrap,
   active,
   onReady,
+  onView,
+  sourceExtensions,
 }: {
   editor: DocumentEditor;
+  ownerProject?: string;
+  contextTab?: string;
+  onView?: (view: EditorView | null) => void;
+  sourceExtensions?: Extension;
   path: string;
   wrap: boolean;
   active: boolean;
@@ -203,20 +234,55 @@ export function MarkdownSourceEditor({
 }) {
   const root = useRef<HTMLDivElement>(null),
     viewRef = useRef<EditorView | null>(null);
+
+  const {
+    preferences: { fontSize, fontFamily, tabSize },
+    shortcuts,
+  } = useDocumentControls();
+  const preferences = useMemo(() => new Compartment(), []);
+  const isSource = !!sourceExtensions;
+  const readOnly = isSource && isRemoteProjectPath(path);
+  const source = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
   const value = useStore(
     editor.state,
     (state) => state.documents[pathKey(path)]?.text ?? "",
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const initial = editor.snapshot(path);
+    const owner = initial && !readOnly && ownerProject
+      ? openHistory(editor, initial, ownerProject, contextTab)
+      : undefined;
+    const history = owner?.history;
     const view = new EditorView({
       parent: root.current!,
       state: EditorState.create({
-        doc: editor.state.getState().documents[pathKey(path)]?.text ?? "",
+        doc: initial?.text ?? "",
         extensions: [
+          readOnly
+            ? [
+                EditorState.readOnly.of(true),
+                EditorView.editable.of(false),
+                EditorView.contentAttributes.of({
+                  "aria-readonly": "true",
+                  tabindex: "0",
+                }),
+                EditorState.changeFilter.of(
+                  (tr) =>
+                    !tr.docChanged ||
+                    tr.annotation(Transaction.remote) === true,
+                ),
+              ]
+            : [],
+          preferences.of([]),
+          source.of([]),
+          shortcuts ? managedCommands : [],
           basicSetup,
+          history === undefined ? [] : historyField.init(() => history),
           markdownFindExtension,
           EditorState.phrases.of({
+            "Go to line": "跳转到行",
+            go: "跳转",
             Find: "查找",
             Replace: "替换",
             next: "下一个",
@@ -231,36 +297,65 @@ export function MarkdownSourceEditor({
             "Fold line": "折叠此处",
             "Unfold line": "展开此处",
           }),
-          markdown(),
-          highlight,
+          isSource ? [] : [markdown(), highlight],
           editorTheme,
           lineNumbers,
           wrapping.of(EditorView.lineWrapping),
           EditorView.contentAttributes.of({
-            "aria-label": "Markdown 源码编辑器",
+            "aria-label": isSource ? "文件源码" : "Markdown 源码编辑器",
             "aria-multiline": "true",
           }),
-          keymap.of([
-            {
-              key: "Mod-s",
-              preventDefault: true,
-              run: () => {
-                void editor.save(path);
-                return true;
-              },
-            },
-          ]),
+          shortcuts || readOnly
+            ? []
+            : keymap.of([
+                {
+                  key: "Mod-s",
+                  preventDefault: true,
+                  run: () => {
+                    void editor.save(path);
+                    return true;
+                  },
+                },
+              ]),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged)
+            if (!readOnly && update.docChanged)
               editor.edit(path, update.state.doc.toString());
+            if (update.docChanged || update.selectionSet) {
+              // 恢复光标也会触发 selectionSet，不能因此重复发送上次引用。
+              editorFocusChanged(update.view, update.docChanged ||
+                update.transactions.some((tr) => tr.isUserEvent("select")));
+            }
           }),
         ],
       }),
     });
     viewRef.current = view;
-    view.scrollDOM.querySelector(".cm-gutters")?.setAttribute("data-annotation-gutter", "");
+    if (isSource) view.scrollDOM.dataset.codeScroll = "";
+    const unbind = editor.bindTransactions(path, (changes, origin) => {
+      if (
+        readOnly ||
+        view.composing ||
+        view.state.doc.toString() !== editor.snapshot(path)?.text
+      )
+        return false;
+      view.dispatch({
+        changes,
+        userEvent: "input." + origin,
+        annotations: origin === "format" ? separateHistory : undefined,
+      });
+      return true;
+    });
+    const unbindCommands = shortcuts
+      ? bindSourceCommands(shortcuts, view)
+      : undefined;
+    onView?.(view);
+    view.scrollDOM
+      .querySelector(".cm-gutters")
+      ?.setAttribute("data-annotation-gutter", "");
     const disconnectHints = connectEditorHints(view.dom);
     onReady({
+      contextView: {view,path},
+      readOnly,
       find: view.plugin(markdownFindView)!,
       selection: () => {
         const selected = view.state.selection.main;
@@ -310,17 +405,68 @@ export function MarkdownSourceEditor({
       },
     });
     return () => {
+      const doc = editor.snapshot(path);
+      if (
+        owner &&
+        doc &&
+        (undoDepth(view.state) || redoDepth(view.state)) &&
+        doc.text === view.state.doc.toString()
+      )
+        owner.park(doc, view.state.field(historyField));
+      unbindCommands?.();
+      unbind();
+      onView?.(null);
       disconnectHints();
       onReady(null);
       viewRef.current = null;
       view.destroy();
     };
-  }, [editor, path, onReady, wrapping]);
+  }, [
+    editor,
+    ownerProject,
+    contextTab,
+    path,
+    onReady,
+    wrapping,
+    isSource,
+    readOnly,
+    source,
+    onView,
+    shortcuts,
+    preferences,
+  ]);
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const inferred = inferIndent(view.state.doc);
+    let current = true;
+    function configure(options: Parameters<typeof indentation>[0]) {
+      if (!current || !view || view !== viewRef.current) return;
+      const indent = indentation(options, inferred, tabSize);
+      view.dispatch({
+        effects: preferences.reconfigure(
+          sourcePreferences(path, indent.tabSize, fontSize, fontFamily, indent.unit),
+        ),
+      });
+    }
+    configure({});
+    if (!readOnly) void editor.indentOptions?.(path).then(configure, () => {});
+    return () => { current = false; };
+  }, [preferences, ownerProject, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
+  useLayoutEffect(() => {
+    viewRef.current?.dispatch({
+      effects: source.reconfigure(sourceExtensions ?? []),
+    });
+  }, [source, sourceExtensions, path, ownerProject]);
   useEffect(() => {
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value)
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
+        annotations: [
+          Transaction.addToHistory.of(false),
+          Transaction.remote.of(true),
+        ],
       });
   }, [value]);
   // A new document/view needs the current preference even when wrap itself
@@ -329,18 +475,20 @@ export function MarkdownSourceEditor({
     viewRef.current?.dispatch({
       effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []),
     });
-  }, [wrap, wrapping, path, onReady]);
+  }, [wrap, wrapping, path, onReady, ownerProject]);
   useEffect(() => {
     if (active) {
       viewRef.current?.requestMeasure();
       viewRef.current?.focus();
     }
-  }, [active]);
+  }, [active, ownerProject]);
   return (
     <div
       ref={root}
       className="h-full min-h-0 min-w-0 flex-1 overflow-hidden"
-      data-markdown-editor
+      data-shortcut-scope="editor"
+      data-source-editor={isSource || undefined}
+      data-markdown-editor={!isSource || undefined}
     />
   );
 }

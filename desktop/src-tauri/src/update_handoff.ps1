@@ -237,6 +237,18 @@ function Restore-Application($root) {
     $target = Join-Path $Destination $file.Substring($root.Length+1)
     Assert-ManagedPath $target
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+    # 预检可能因文件被占用而停止。内容未变时不用再次请求替换权限。
+    if ([IO.File]::Exists($target)) {
+      $currentHash = $null
+      try {
+        if ([IO.FileInfo]::new($target).Length -eq [IO.FileInfo]::new($file).Length) {
+          $currentHash = Get-InstallerSha256 $target
+        }
+      } catch [IO.IOException], [UnauthorizedAccessException] {
+        # 无法读取不一定禁止替换，继续尝试原有的还原流程。
+      }
+      if ($currentHash -and $currentHash -eq (Get-InstallerSha256 $file)) { continue }
+    }
     $staged = "$target.$([guid]::NewGuid().ToString('N')).tmp"
     [IO.File]::Copy($file,$staged)
     if ([IO.File]::Exists($target)) {

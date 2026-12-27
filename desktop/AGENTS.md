@@ -46,6 +46,8 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ## 4. 验证与门禁
 
+工作台编辑、导航与输入框改动需保留真实交互回归。Windows Edge 分片自动运行 `tests/visual/editorWorkbench.pw.ts`。从生产工作台入口用鼠标与键盘验证点击行、输入、打开和关闭设置、切换文件及草稿内容。禁止直接写组件状态或用脚本点击代替用户动作。浏览器中的文件系统替身不能替代隔离 Tauri 窗口验收。
+
 | 命令                     | 作用                                                    |
 | ------------------------ | ------------------------------------------------------- |
 | `npm run check`          | 改动后的快速检查：类型、lint、受影响的测试同时跑        |
@@ -77,6 +79,7 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
 | 插件架构与依赖         | `docs/architecture/cordis-plugin-architecture.md`、`cordis-plugin-dependencies.md`                        |
 | ACP 与方言             | `docs/architecture/acp-architecture.md`                                                                   |
+| 代码编辑与智能辅助     | [产品定稿、技术设计与五仓实施计划](docs/code-editor/README.md)                                           |
 | Agent 运行方式设计     | [十领域重构方案与验收记录](docs/architecture/agent-runtime-design.md)                                     |
 | CodeAgent SDK 需求     | [会话、用量与工具恢复规格](docs/需求单/002-CodeAgent-SDK-740.md)                                          |
 | CodeAgent ACP 信息流   | [工作组与工具明细规格](docs/需求单/003-CodeAgent-ACP-781.md)                                              |

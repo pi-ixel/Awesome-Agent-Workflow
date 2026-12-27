@@ -1,4 +1,5 @@
 import type { WorkbenchService } from "../../../workbench/service.ts";
+import type { EditorContextSource } from "../../../../contracts/composer/editorContext.ts";
 import { createContext } from "react";
 import type { DocumentsService } from "../../../documents/service.ts";
 import type { DocumentAnnotation } from "../../../documents/types.ts";
@@ -10,7 +11,9 @@ export interface ConversationDocumentView {
     DocumentsService,
     "stat" | "preview" | "fileClipboard"
   > &
-    Partial<Pick<DocumentsService, "openInFileManager">>;
+    Partial<Pick<DocumentsService, "openInFileManager" | "editor" | "isActive">> & {
+      readonly editorContext?: EditorContextSource;
+    };
   readonly assetUrl: DocumentsService["assetUrl"];
   readonly openAnnotation: (
     annotation: DocumentAnnotation,

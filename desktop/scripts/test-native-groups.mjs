@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
-test("Cargo 自定义目录首次暂存和缓存命中都执行相同的六组测试", async (t) => {
+test("首次暂存和缓存命中都先独立运行限时探测，再并行执行其余六组", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "aaw-ci-tests-"));
   const saved = { ...process.env };
   const file = join(root, "scripts/test-native-ci.mjs");
@@ -43,20 +43,30 @@ test("Cargo 自定义目录首次暂存和缓存命中都执行相同的六组�
     }),
   }));
   const groups = [];
+  let probeFinished = false;
+  let failProbe = false;
+  const probe = "mcp_management::stdio_probe::tests::";
   t.mock.method(child, "spawn", (exe, args) => {
     assert.equal(readFileSync(exe, "utf8"), "test program");
     const proc = new EventEmitter();
     groups.push(args);
-    queueMicrotask(() => proc.emit("close", 0));
+    const isProbe = args[3] === probe;
+    if (!isProbe) assert.ok(probeFinished);
+    queueMicrotask(() => {
+      if (isProbe) probeFinished = true;
+      proc.emit("close", isProbe && failProbe ? 1 : 0);
+    });
     return proc;
   });
   syncBuiltinESMExports();
   for (const hit of ["false", "true"]) {
+    probeFinished = false;
     process.env.AAW_NATIVE_TEST_CACHE_HIT = hit;
     await import(pathToFileURL(file).href + "?hit=" + hit);
   }
   assert.equal(cargo.mock.callCount(), 1);
-  const count = 6;
+  const count = 7;
+  assert.deepEqual(groups[0].slice(3), [probe]);
   assert.equal(groups.length, count * 2);
   assert.deepEqual(groups.slice(0, count), groups.slice(count));
   const filters = [];
@@ -77,4 +87,16 @@ test("Cargo 自定义目录首次暂存和缓存命中都执行相同的六组�
   }
   assert.ok(filters.includes("panel_git::actions::"));
   assert.ok(filters.includes("codeagent_sdk::"));
+  // 探测失败不能跳过其他用例，也不能被后续成功结果覆盖。
+  const savedExit = process.exitCode;
+  try {
+    probeFinished = false;
+    failProbe = true;
+    process.exitCode = 0;
+    await import(pathToFileURL(file).href + "?probe=failure");
+    assert.equal(process.exitCode, 1);
+    assert.deepEqual(groups.slice(count * 2), groups.slice(0, count));
+  } finally {
+    process.exitCode = savedExit;
+  }
 });

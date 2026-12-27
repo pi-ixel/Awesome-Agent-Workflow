@@ -16,38 +16,41 @@ async function sampleSlide(trigger: Locator) {
     });
     const before = frame();
     if (!(button instanceof HTMLElement)) throw new Error("Expected a button");
-    const frames: ReturnType<typeof frame>[] = [];
     const transition = (node: HTMLElement, property: string) =>
-      node.getAnimations().find(
-        (motion) => motion instanceof CSSTransition && motion.transitionProperty === property,
-      );
+      node
+        .getAnimations()
+        .find(
+          (motion) =>
+            motion instanceof CSSTransition &&
+            motion.transitionProperty === property,
+        );
     const thumbMotion = () => transition(log, "--conversation-thumb-opacity");
-    // 与 edgeDrawer 用例一样，在滑动开始时采样，避免繁忙的 CI 跳过整个过渡。
+    // 繁忙的 CI 可能跳过全部中间帧，先按过渡进度取样，再从头观察自然播放。
+    const samples: ReturnType<typeof frame>[] = [];
     const observer = new MutationObserver(() => {
       const slide = transition(panel, "translate");
-      const duration = slide?.effect?.getComputedTiming().activeDuration;
-      if (!slide || typeof duration !== "number") return;
+      if (!slide?.effect) return;
       observer.disconnect();
       const thumb = thumbMotion();
-      slide.pause();
-      thumb?.pause();
-      for (const fraction of [0, 0.2, 0.4]) {
-        slide.currentTime = duration * fraction;
-        if (thumb) thumb.currentTime = duration * fraction;
-        frames.push(frame());
+      const duration = Number(slide.effect.getTiming().duration);
+      for (const fraction of [0, 0.25, 0.5, 0.75]) {
+        slide.currentTime = fraction * duration;
+        if (thumb) thumb.currentTime = fraction * duration;
+        samples.push(frame());
       }
-      slide.play();
-      thumb?.play();
+      slide.currentTime = 0;
+      if (thumb) thumb.currentTime = 0;
     });
-    observer.observe(panel, { attributes: true });
+    observer.observe(panel, { attributes: true, attributeFilter: ["data-edge-drawer-sliding"] });
     button.click();
-    // 高刷新率下 32 帧可能还未完成布局切换和滚动条恢复。
-    for (let i = 0; i < 32 || frames.at(-1)?.sliding || thumbMotion(); i++) {
+    // 高刷新率下 32 帧可能早于布局切换，切换后滚动条还会启动新的恢复过渡。
+    const frames: ReturnType<typeof frame>[] = [];
+    while (frames.length < 32 || frames.at(-1)?.sliding || thumbMotion()) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       frames.push(frame());
     }
     observer.disconnect();
-    return { before, frames, after: frame() };
+    return { before, samples, frames: [...samples, ...frames], after: frame() };
   });
 }
 
@@ -58,8 +61,8 @@ test("file panel slides at fixed width and chat stays pinned to its latest messa
   const input = page.getByRole("textbox", { name: "消息输入框" });
   await input.fill("保留草稿");
   for (const trigger of [toggle, page.getByRole("button", { name: "关闭右栏", exact: true })]) {
-    const { before, frames, after } = await sampleSlide(trigger);
-    const moving = frames.filter((frame) => frame.sliding);
+    const { before, samples: moving, frames, after } = await sampleSlide(trigger);
+    expect(moving.every((frame) => frame.sliding)).toBe(true);
     expect(new Set(moving.map((frame) => frame.panelLeft)).size).toBeGreaterThan(2);
     const closing = before.panelWidth > 0;
     if (closing) {
@@ -69,13 +72,14 @@ test("file panel slides at fixed width and chat stays pinned to its latest messa
       expect(moving[0]!.panelLeft).toBeGreaterThan(moving.at(-1)!.panelLeft);
       expect(moving[0]!.panelRight).toBeGreaterThan(after.panelRight);
     }
-    expect(new Set(moving.map((frame) => frame.panelWidth)).size).toBe(1);
-    expect(moving.every((frame) => frame.chatWidth === before.chatWidth)).toBe(true);
+    const sliding = frames.filter((frame) => frame.sliding);
+    expect(new Set(sliding.map((frame) => frame.panelWidth)).size).toBe(1);
+    expect(sliding.every((frame) => frame.chatWidth === before.chatWidth)).toBe(true);
     expect(new Set(frames.map((frame) => frame.chatWidth)).size).toBe(2);
     expect(Math.abs(after.chatWidth - before.chatWidth)).toBeGreaterThan(500);
     expect(frames.every((frame) => Math.abs(frame.bottomGap) <= 2 && frame.gutter === before.gutter)).toBe(true);
     if (before.panelWidth > 0) {
-      expect(moving.some((frame) => frame.thumb !== before.thumb)).toBe(true);
+      expect(sliding.some((frame) => frame.thumb !== before.thumb)).toBe(true);
       expect(after.thumb).toBe(before.thumb);
     }
   }

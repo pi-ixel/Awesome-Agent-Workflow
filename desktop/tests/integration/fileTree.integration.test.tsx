@@ -289,7 +289,7 @@ describe("文件树仓库根集成", () => {
     fireEvent.click(screen.getAllByRole("button",{name:"更多"})[0]!);
     fireEvent.click(await screen.findByText("行内追溯"));
     const author=await screen.findByText(/Ming/);
-    expect(author.closest("[data-file-line]")?.getAttribute("data-file-line")).toBe("1");
+    expect(author.closest("[data-code-gutter-line]")).toHaveAttribute("data-code-gutter-line", "1");
     fireEvent.click(author);
     expect(openGitHistory).toHaveBeenCalledWith(root,"LICENSE",false,hash);
   });

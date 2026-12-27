@@ -1,5 +1,45 @@
 import { expect, test } from "@playwright/test";
 
+test("信息流原始网址可右键复制和键盘打开，悬停地址与原文一致", async ({ page }) => {
+  const url = "https://example.org/report?a[]=1&amp;b=A+B&range=$5-$10&sig=abc_";
+  await page.goto("/tests/visual/uiScaleFixture.html?links&signed-link");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      value: (text: string) => {
+        document.documentElement.dataset.copiedText = text;
+        return Promise.resolve();
+      },
+    });
+  });
+  const link = page.getByRole("button", { name: url, exact: true });
+  await link.hover();
+  await expect(link).toHaveAttribute("data-hint", url);
+  await link.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "复制链接" }).click();
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-copied-text", url);
+  await expect(html).not.toHaveAttribute("data-opened-url");
+  await link.press("Enter");
+  await expect(html).toHaveAttribute("data-opened-url", url);
+});
+
+test("独立页面明确标注系统浏览器，鼠标和键盘都能打开网页", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?links&system-browser");
+  const link = page.getByRole("button", { name: "工作流文档" });
+  await expect(link.getByText("系统浏览器")).toBeVisible();
+  await expect(link).toHaveAccessibleDescription("用系统浏览器打开");
+  await link.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-opened-url",
+    "https://example.org/guide",
+  );
+  const url = "http://localhost:5173/demo";
+  const plain = page.getByRole("button", { name: url });
+  await expect(plain.getByText("系统浏览器")).toBeVisible();
+  await plain.press("Enter");
+  await expect(page.locator("html")).toHaveAttribute("data-opened-url", url);
+});
+
 test("消息正文的文件引用与外链共用键盘焦点和悬停样式，并打开各自的目标", async ({
   page,
 }) => {

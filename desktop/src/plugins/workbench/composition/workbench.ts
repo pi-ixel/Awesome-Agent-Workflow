@@ -105,6 +105,9 @@ export class DesktopWorkbench implements WorkbenchService {
     readonly appearance: WorkbenchAppearance,
     private readonly storage: HostStorage,
     private readonly options: {
+      readonly editorTools?: WorkbenchService["editorTools"];
+      readonly editorPreferences?: WorkbenchService["editorPreferences"];
+      readonly shortcuts?: WorkbenchService["shortcuts"];
       readonly exitGate: HostExitGate;
       readonly Window: ComponentType<{ readonly workbench: WorkbenchService }>;
       readonly shutdownWindow?: (force: boolean) => Promise<void>;
@@ -132,6 +135,9 @@ export class DesktopWorkbench implements WorkbenchService {
     const navigationGuard = this.navigationGuard;
     this.service = {
       Window: this.Window,
+      shortcuts: options.shortcuts,
+      editorTools: options.editorTools,
+      editorPreferences: options.editorPreferences,
       appearance: this.appearance,
       windowClose: this.windowClose,
       windowChrome: this.windowChrome,
@@ -328,7 +334,18 @@ export class DesktopWorkbench implements WorkbenchService {
         return true;
       }
       if (options?.present?.(tab)) return true;
-      this.panels.getState().openTab(project, tab, () => active() && isProjectCurrent());
+      const canOpen = () => active() && isProjectCurrent();
+      const panels = this.panels.getState();
+      if (target.kind === "url") {
+        // 完整视图的对话页会隐藏右栏，浏览器只有在可见时才会接收网址。
+        panels.openTab(project, tab, canOpen, () => {
+          const current = this.panels.getState();
+          if (current.projects[pathKey(project)]?.fullView?.surface === "conversation")
+            current.fullViewPatch(project, { surface: "side-pane" });
+        });
+      } else {
+        panels.openTab(project, tab, canOpen);
+      }
       return true;
     } catch (error) {
       if (!active()) return false;

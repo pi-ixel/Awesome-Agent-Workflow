@@ -378,9 +378,160 @@ const useWorkspaceStore = createTestWorkspace();
 import type { DocumentFileHost } from "../../../../src/plugins/host/types.ts";
 import { documentFileHost } from "../../../helpers/documents.ts";
 import { createTestDocuments } from "../../../helpers/documents.ts";
+import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
 import { createTestProjectWorkbench } from "../../../helpers/projectWorkbench.tsx";
 
 const listWorkspaceFiles = vi.fn<DocumentFileHost["listWorkspaceFiles"]>();
+
+describe("ChatInput 编辑器自动引用", () => {
+  const focus = {
+    docId: "doc",
+    path: "src/File.java",
+    version: 8,
+    cursor: { line: 1, column: 3 },
+    selection: {
+      from: { line: 1, column: 0 },
+      to: { line: 1, column: 3 },
+      text: " x ",
+    },
+  };
+  const owner = (isAgentRunning = false) => {
+    useWorkspaceStore.setState({ activePath: "D:/example" });
+    useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
+    const verify = vi.fn(() => Promise.resolve(true));
+    let selected = focus;
+    let token = {};
+    const alternateToken = {};
+    const read = vi.fn(() => ({ ...selected, before: "不发送", after: "不发送" }));
+    const listeners = new Set<() => void>();
+    const editorContext = {
+      verify, read,
+      selectionToken: (project: string) => project === "D:/other" ? alternateToken : token,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    };
+    const select = (next = focus) => {
+      token = {};
+      selected = next;
+      listeners.forEach((notify) => notify());
+    };
+    const fileContext = { fileReferences: { ...documentFileHost, editorContext } };
+    return { ...setup({ fileContext, isAgentRunning }), verify, select };
+  };
+  afterEach(() => {
+    act(() => {
+      useWorkspaceStore.setState({ activePath: null });
+      useSessionStore.setState({ agentKey: undefined, activeSessionId: null });
+    });
+  });
+  it("发送成功后清除自动引用，下一条消息不重复发送原选区", async () => {
+    const { onSend } = owner();
+    await userEvent.type(getTextarea(), "一次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    await userEvent.type(getTextarea(), "二次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("二次"));
+  });
+  it("拒绝或抛错保留引用，成功入队后可以重新选择完全相同的代码", async () => {
+    const { onEnqueue, select } = owner(true);
+    onEnqueue.mockReturnValueOnce(false).mockImplementationOnce(() => { throw new Error("拒绝"); });
+    await userEvent.type(getTextarea(), "排队");
+    for (const count of [1, 2]) {
+      await userEvent.type(getTextarea(), "{Enter}");
+      await waitFor(() => expect(onEnqueue).toHaveBeenCalledTimes(count));
+      expect(getTextarea()).toHaveValue("排队");
+      expect(screen.getByLabelText("移除本次编辑器引用")).toBeTruthy();
+    }
+    await userEvent.type(getTextarea(), "{Enter}");
+    await waitFor(() => expect(onEnqueue).toHaveBeenCalledTimes(3));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => select());
+    await userEvent.type(getTextarea(), "再次{Enter}");
+    await waitFor(() => expect(onEnqueue).toHaveBeenLastCalledWith("再次", undefined, {
+      editorContext: { version: 1, references: [focus] },
+    }));
+  });
+  it("发送过程中新增的选区仍可随下一条消息发送", async () => {
+    const { onSend, select } = owner();
+    const next = { ...focus, path: "next.java", docId: "next" };
+    onSend.mockImplementationOnce(() => { select(next); });
+    await userEvent.type(getTextarea(), "首次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    expect(screen.getByLabelText("移除本次编辑器引用")).toBeTruthy();
+    await userEvent.type(getTextarea(), "后续{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("后续", undefined, {
+      editorContext: { version: 1, references: [next] },
+    }));
+  });
+  it("切换项目不会屏蔽另一项目的引用，也不会复活已经发送的旧引用", async () => {
+    const { onSend } = owner();
+    await userEvent.type(getTextarea(), "首次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    act(() => useWorkspaceStore.setState({ activePath: "D:/other" }));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).not.toBeNull();
+    await userEvent.type(getTextarea(), "另一项目{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => useWorkspaceStore.setState({ activePath: "D:/example" }));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+  });
+  it("提交才复核，移除只影响当前输入，历史不混入源码", async () => {
+    const { onSend, verify } = owner();
+    const remove = screen.getByRole("button", { name: "移除本次编辑器引用" });
+    expect(verify).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    await userEvent.type(getTextarea(), "一次{Enter}");
+    expect(onSend).toHaveBeenCalledWith("一次");
+    await userEvent.type(getTextarea(), "二次{Enter}");
+    expect(verify).toHaveBeenCalledWith("D:/example", "agent", focus);
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("二次", undefined, {
+      editorContext: { version: 1, references: [focus] },
+    }));
+    await userEvent.type(getTextarea(), "{ArrowUp}");
+    expect(getTextarea()).toHaveValue("二次");
+  });
+  it("复核期间切换会话不会投递到新会话", async () => {
+    const { onSend, verify } = owner();
+    let complete!: (ok: boolean) => void;
+    verify.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    await userEvent.type(getTextarea(), "旧输入{Enter}");
+    expect(verify).toHaveBeenCalledOnce();
+    act(() => useSessionStore.setState({ activeSessionId: "two" }));
+    await act(() => { complete(true); return Promise.resolve(); });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("未保存的手动模式先提醒，取消保留草稿，保存成功才发送", async () => {
+    const project = formatRemoteProjectPath("fixture", "/repo");
+    const path = project + "/A.java";
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
+    const documents = createTestDocuments();
+    try {
+      const { editor } = documents;
+      editor.receive(path, "initial");
+      editor.edit(path, "draft");
+      const save = vi.spyOn(editor, "save").mockImplementation(() => {
+        editor.receive(path, "draft");
+        return Promise.resolve(true);
+      });
+      const { onSend } = setup({ fileContext: { fileReferences: documents } });
+      await userEvent.type(getTextarea(), "检查{Enter}");
+      expect(onSend).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(getTextarea()).toHaveValue("检查");
+      expect(save).not.toHaveBeenCalled();
+      await userEvent.type(getTextarea(), "{Enter}");
+      await userEvent.click(screen.getByRole("button", { name: "保存后发送" }));
+      expect(save).toHaveBeenCalledWith(path);
+      expect(onSend).toHaveBeenCalledWith("检查");
+    } finally {
+      documents.dispose();
+    }
+  });
+});
 
 describe("ChatInput 输入历史", () => {
   it("空输入按 ↑ 回溯最近发送，↑↑ 再上一条，↓ 前进并回到空草稿", async () => {

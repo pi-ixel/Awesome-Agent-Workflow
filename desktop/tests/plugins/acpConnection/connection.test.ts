@@ -54,6 +54,40 @@ function respondWith(
 }
 
 describe("JsonRpcConnection 请求-响应", () => {
+  it("完成一次 stdin 写入即通知投递，无需等整轮回复，响应不重复通知", async () => {
+    const { connection, client, peer } = makeFixture();
+    let finish!: () => void;
+    let frame = "";
+    const events: string[] = [];
+    client.writeLineConfirmed = (line) => new Promise<void>((resolve) => {
+      events.push("write");
+      frame = line;
+      finish = resolve;
+    });
+    const result = connection.request("session/prompt", {}, {
+      beforeDispatch: () => events.push("before"),
+      afterDispatch: () => events.push("delivered"),
+    });
+    expect(events).toEqual(["before", "write"]);
+    finish();
+    await Promise.resolve();
+    expect(events).toEqual(["before", "write", "delivered"]);
+    const { id } = JSON.parse(frame) as { id: number };
+    peer.writeLine(JSON.stringify({ jsonrpc: "2.0", id, result: true }));
+    await expect(result).resolves.toBe(true);
+    expect(events).toEqual(["before", "write", "delivered"]);
+  });
+
+  it("已进入发送通道但 stdin 写入失败不得通知投递", async () => {
+    const { connection, client } = makeFixture();
+    let delivered = false;
+    client.writeLineConfirmed = () => Promise.reject(new AcpWriteError("写入失败"));
+    await expect(connection.request("session/prompt", {}, {
+      afterDispatch: () => { delivered = true; },
+    })).rejects.toThrow("写入失败");
+    expect(delivered).toBe(false);
+  });
+
   it("runs the dispatch hook at transport write and can stop an unsent request", async () => {
     const { connection, peer } = makeFixture();
     const observed: string[] = [];

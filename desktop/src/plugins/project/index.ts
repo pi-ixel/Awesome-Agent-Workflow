@@ -19,6 +19,7 @@ import { createAnnotationDraftStore } from "./composer/annotationDraftStore.ts";
 import { createMessageImageHistory } from "./conversation/messageImageHistory.ts";
 import { createProjectComposer } from "./composer/service.ts";
 import { createWorkspaceStore } from "./workspace/workspaceStore.ts";
+import { createInlineInspection } from "./workspace/inlineEligibility.ts";
 import { parseRemoteProjectPath, projectFolderPath } from "../../shared/panelPaths.ts";
 import { projectPreferenceFields } from "./config.ts";
 import { createProjectPreferences } from "./configuration/preferences.ts";
@@ -156,6 +157,7 @@ export async function apply(
     messageImages,
     getLayout,
     ctx.host.dialogs,
+    createInlineInspection(agents, ctx.agentRuntime.inlineEdit),
     loggerFactory,
     ctx.host.exitGate.isExiting,
   );

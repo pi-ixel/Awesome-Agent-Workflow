@@ -1,5 +1,13 @@
+import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
+import { codeOptions } from "../../../shared/codeOptions.ts";
+import { pendingCodeVisit } from "../search/textLocation.ts";
+import {useOutline} from "../codeNavigation/useOutline.tsx";
+import type {CandidatePage} from "../../host/types.ts";
+import { FileStructure } from "../codeNavigation/FileStructure.tsx";
+import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
+import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
-import { inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
+import { editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
 import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
@@ -11,10 +19,13 @@ import {
   MarkdownSourceEditor,
   type MarkdownEditorApi,
 } from "./MarkdownSourceEditor.tsx";
+import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
+import { useEditorIntelligence } from "../editor/intelligenceHost.ts";
 import { MarkdownConflictActions } from "./MarkdownDocumentDialogs.tsx";
 import { useStore } from "zustand";
 import type { DocumentsService } from "../service.ts";
-import { markdownDirty } from "../editor/editor.ts";
+import { markdownDirty, markdownUnsaved } from "../editor/editor.ts";
 import { FileDocumentTools } from "./FileDocumentTools.tsx";
 /**
  * 右栏文件预览（ZCode PreviewPane 的 desktop 移植，独立外壳形态）：
@@ -38,18 +49,31 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useState,
+  useRef,
+  useSyncExternalStore, useState,
 } from "react";
 import { createPortal } from "react-dom";
-import hljs from "highlight.js/lib/common";
+import type { Peek } from "../codeNavigation/useCodeNavigation.ts";
+import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
+import { SearchContext } from "../search/SearchContext.tsx";
+import type { EditorView } from "@codemirror/view";
+import { contextBindings } from "../editor/chatContext.ts";
+import { formatMenu } from "./editorAssistance.ts";
+import { useFileProblems } from "./fileProblems.tsx";
+import { SourceEditor } from "./SourceEditor.tsx";
 import { CopyIcon, EllipsisIcon, WrapTextIcon } from "../../../shared/ui/icons.tsx";
 import { ContextMenu, type ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
 import { MermaidBlock } from "../../../shared/ui/markdown/MermaidBlock.tsx";
 import { FileMarkdownPreview } from "./FileMarkdownPreview.tsx";
 import { replaceTaskMarker } from "../../../shared/ui/markdown/readingMarkup.ts";
 import { MarkdownAppearance } from "../../../shared/ui/markdown/theme.ts";
+import { LocationButton, NavigationPopup } from "../codeNavigation/NavigationPopup.tsx";
+import { definitionReason } from "../codeNavigation/candidateWindow.ts";
+import { typeDefinitionMenu } from "./javaDefinition.ts";
+import { useCodeNavigation } from "../codeNavigation/useCodeNavigation.ts";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import {
+  projectFolderPath,
   insidePath,
   normalizePath,
   pathKey,
@@ -180,7 +204,10 @@ function LocalImage({
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
 function PreviewBody({
+  intelligence, shortcuts, onDiagnostics,
+  gutter,peek,choosing,restoring,onView,
   readBlame,onCommit,
+  contextTab,ownerProject,
   documents,
   toolbar,
   scope,
@@ -194,8 +221,18 @@ function PreviewBody({
   wrap,
   canEditTasks,
 }: {
+  intelligence?: ReturnType<typeof useEditorIntelligence>;
+  onDiagnostics: ReturnType<typeof useFileProblems>["report"];
+  shortcuts?: ReturnType<typeof useDocumentControls>["shortcuts"];
   documents: DocumentsService;
   readBlame?:BlameReader;
+  contextTab?:string;
+  ownerProject:string;
+  onView:(view:EditorView|null)=>void;
+  gutter?:(line:number)=>React.ReactNode;
+  peek?:Peek;
+  choosing?:boolean;
+  restoring?:boolean;
   onCommit:(id:string)=>void;
   toolbar: HTMLElement | null;
   scope: string;
@@ -213,32 +250,10 @@ function PreviewBody({
   const [sourceMounted, setSourceMounted] = useState(mode === "code");
   if (mode === "code" && !sourceMounted) setSourceMounted(true);
   const [imageFailed, setImageFailed] = useState(false);
-  const [visible, setVisible] = useState(
-    Math.max(1000, Math.min(line ?? 0, 10000)),
-  );
   const markdown = /\.(md|markdown)$/i.test(path);
   const svg = /\.svg$/i.test(path);
   const mermaid = /\.(mermaid|mmd)$/i.test(path);
   const { theme } = useContext(MarkdownAppearance);
-  const language = path.split(".").at(-1) ?? "text";
-  const lines = useMemo(() => {
-    // 超大/未知语言使用纯文本；避免高亮器在长单行上占满 UI。
-    if (
-      markdown ||
-      data.kind !== "text" ||
-      data.content.length > 100_000 ||
-      !hljs.getLanguage(language)
-    )
-      return null;
-    try {
-      return hljs
-        .highlight(data.content, { language, ignoreIllegals: true })
-        .value.split("\n");
-    } catch {
-      return null;
-    }
-  }, [data, language, markdown]);
-  const rawLines = data.content.split("\n");
   const [result,setBlame]=useState<{content:string;rows?:Awaited<ReturnType<BlameReader>>;error?:string}>();
   useEffect(()=>{
     if(!readBlame)return;
@@ -252,23 +267,23 @@ function PreviewBody({
     return ()=>{active=false};
   },[readBlame,path,project,data.content]);
   const blame=readBlame&&result?.content===data.content?result:undefined;
-  useEffect(() => {
-    if (line)
+  // A history visit restores both axes in the parent layout effect.
+  useLayoutEffect(() => {
+    if (line && !restoring)
       document
         .getElementById(`panel-line-${line}`)
         ?.scrollIntoView?.({ block: "center" });
-  }, [line, mode]);
+  }, [line, mode, restoring]);
   const reveal = useCallback(
     (target: number) => {
       if (editor) editor.reveal(target);
-      else
-        setVisible((old) => Math.max(old, Math.min(target, rawLines.length)));
+
     },
-    [editor, rawLines.length],
+    [editor],
   );
   useEffect(() => {
-    if (line && editor && mode === "code") editor.reveal(line);
-  }, [line, editor, mode]);
+    if (line && editor && !restoring && (!markdown || mode === "code")) editor.reveal(line);
+  }, [line, editor, mode, restoring, markdown]);
   const base = parentPath(path);
   const root = insidePath(project, path) ? project : base;
   const renderLocalImage = useCallback(
@@ -291,12 +306,20 @@ function PreviewBody({
     [documents, path],
   );
   const showModeToggle = markdown || svg;
-  const codeClassName = wrap
-    ? "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere px-3"
-    : "whitespace-pre px-3";
+  // Reserve a stable lane before asynchronous markers arrive, including during edits.
+  const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && /\.(java|rs|[jt]sx?|vue)$/i.test(path) ? 22 : 0;
+  const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
+  const sharing = !restoring && (isSource || (markdown && mode === "code"));
+  useLayoutEffect(()=>{
+    const source=editor?.contextView;
+    if(!sharing || !source || !contextTab || source.path!==path || editor?.readOnly)return;
+    return contextBindings(documents.editorContext)?.attach({project:ownerProject,tab:contextTab,path,view:source.view});
+  },[sharing,editor,documents,contextTab,ownerProject,path]);
+  // Resolve against the document pane. The gutter itself sizes to its content.
+  const attributionWidth = "min(10rem, 30cqw)";
   const body = (
-    <div
-      className={`flex min-h-0 flex-1 flex-col ${markdown && mode === "preview" ? "overflow-hidden" : "overflow-auto"}`}
+    <div data-code-scroll={isSource ? undefined : ""}
+      className={`flex min-h-0 flex-1 flex-col ${(isSource || (markdown && mode === "preview")) ? "overflow-hidden" : "overflow-auto"}`}
     >
       {blame?.error&&<p role="alert" className="p-2 text-warn-ink">{blame.error}</p>}
       {markdown && sourceMounted ? (
@@ -306,6 +329,8 @@ function PreviewBody({
           className="min-h-0 flex-1 overflow-hidden"
         >
           <MarkdownSourceEditor
+            contextTab={contextTab}
+            ownerProject={ownerProject}
             editor={documents.editor}
             path={path}
             wrap={wrap}
@@ -354,63 +379,38 @@ function PreviewBody({
             <MermaidBlock code={data.content} theme={theme} />
           </div>
         </div>
-      ) : data.content.length === 0 ? (
-        <p className="p-3 text-sm text-ink-subtle">文件为空</p>
-      ) : (
-        <div
-          aria-label="文件源码"
-          className={`font-mono text-xs leading-6 ${wrap ? "" : "w-max min-w-full"}`}
-        >
-          {rawLines.slice(0, visible).map((text, index) => (
-            <div
-              id={`panel-line-${index + 1}`}
-              data-file-line={index + 1}
-              key={index}
-              className={`flex ${line === index + 1 ? "bg-info-bg" : ""}`}
-            >
-              {blame?.rows&&<span className="w-40 max-w-[30%] shrink-0 truncate border-r border-line text-ink-faint select-none">
+      ) : documents.editor.snapshot(path) ? (
+        <SourceEditor
+          contextTab={contextTab}
+          ownerProject={ownerProject}
+          intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={onDiagnostics}
+          editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
+          markerWidth={blame?.rows ? `calc(${attributionWidth} + ${markerWidth}px)` : markerWidth}
+          gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
                 {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
               </span>}
-              <span
-                data-annotation-line={index + 1}
-                data-annotation-gutter
-                className="sticky left-0 w-12 shrink-0 select-none border-r border-line bg-base pr-2 text-right text-ink-faint"
-              >
-                {index + 1}
-              </span>
-              {lines?.[index] !== undefined ? (
-                <code
-                  className={codeClassName}
-                  dangerouslySetInnerHTML={{ __html: lines[index] }}
-                />
-              ) : (
-                <code
-                  className={codeClassName}
-                >
-                  {text || " "}
-                </code>
-              )}
-            </div>
-          ))}
-          {rawLines.length > visible && (
-            <ActionButton
-              tone="ghost"
-              type="submit"
-              className="p-3 text-sm"
-              onClick={() => setVisible((old) => old + 1000)}
-            >
-              继续显示（共 {rawLines.length} 行）
-            </ActionButton>
-          )}
-        </div>
-      )}
+              {markerWidth > 0 && <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{gutter?.(index)}</span>}
+</>}
+          restoring={restoring}
+          peekLine={peek?.line}
+          peek={peek && <section aria-label="行内定义" className="sticky left-0 flex h-64 max-h-[42vh] w-full min-w-0 flex-col border-y border-focus-ring bg-surface">
+              <div className="flex shrink-0 items-center gap-2 border-b border-line bg-raised px-3 py-1 text-ui-sm">
+                <span className="min-w-0 flex-1 truncate" data-hint={peek.target.path}>↳ {peek.target.path.split(/[\\/]/).at(-1)} · {peek.target.range.start.line+1}</span>
+                <ActionButton tone="ghost" size="compact" onClick={peek.open}>打开文件 ↗</ActionButton>
+                <ActionButton tone="ghost" size="compact" onClick={peek.close}>关闭</ActionButton>
+              </div>
+              <SearchContext target={peek.target}/>
+            </section>}
+        />
+      ) : <pre className="whitespace-pre-wrap">{data.content}</pre>}
     </div>
   );
   return data.kind === "text" ? (
     <FileDocumentTools
+      navigating={!!peek || choosing}
       documents={documents}
       toolbar={toolbar}
-      editor={markdown && mode === "code" ? editor : null}
+      editor={isSource || (markdown && mode === "code") ? editor : null}
       project={project}
       scope={scope}
       path={path}
@@ -427,10 +427,12 @@ function PreviewBody({
 }
 
 export function FilePreview({
+  openCode,pinTab,
   openGitHistory,readBlame,
   documents,
   path,
   project,
+  contextTab,
   ownerProject = project,
   line,
   onOpen,
@@ -443,6 +445,9 @@ export function FilePreview({
   documents: DocumentsService;
   path: string;
   project: string;
+  openCode?:CodeOpener;
+  pinTab?:()=>void;
+  contextTab?:string;
   ownerProject?: string;
   line?: number;
   onOpen: (path: string, line?: number, anchor?: HTMLElement) => void;
@@ -458,14 +463,73 @@ export function FilePreview({
   const notify = useFeedback();
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [revision, refreshWindow] = useState(0);
+  const [fullSource, setFullSource] = useState<{
+    path: string;
+    project: string;
+    owner: string;
+    controller: AbortController;
+    version: string;
+    bytes: number;
+  }>();
+  if (
+    fullSource &&
+    (fullSource.path !== path ||
+      fullSource.project !== project ||
+      fullSource.owner !== ownerProject)
+  )
+    setFullSource(undefined);
+  const grant = useGrant(documents);
+  const pending = pendingCodeVisit(grant,path);
+  // 接收选区后通道会立即清空。后续加载完成时不能再按裸行号覆盖选区和滚动位置。
+  const [initialVisit] = useState(() => pending ? {path, line, grant} : undefined);
+  const restoring = !!initialVisit && initialVisit.path === path &&
+    initialVisit.line === line && initialVisit.grant === grant;
   const [result, setResult] = useState<{
     path: string;
+    seedGrant?: typeof grant;
     data?: Preview;
     windowInfo?: WindowInfo;
     error?: string;
   }>({ path });
+  const cancelFull = () => {
+    fullSource?.controller.abort();
+    setFullSource(undefined);
+    setResult({path});
+  };
   const currentResult: { data?: Preview; windowInfo?: WindowInfo; error?: string } =
-    result.path === path ? result : {};
+    result.path === path && (!result.seedGrant || (result.seedGrant === grant && grant?.current())) ? result : {};
+  // Keep the verified frame on screen while normal preview/watch setup revalidates it.
+  if (
+    pending &&
+    !currentResult.data &&
+    !currentResult.error &&
+    !currentResult.windowInfo
+  ) {
+    const bytes = utf8Bytes(pending.text);
+    if (!preferSegments(bytes))
+      setResult({
+        path,
+        seedGrant: grant,
+        data: { kind: "text", mime: "text/plain", content: pending.text, bytes },
+      });
+  }
+  const snapshot = useStore(
+    documents.editor.state,
+    (state) => state.documents[pathKey(path)],
+  );
+  // 干净快照可能只因撤销历史仍在内存。回访先核对磁盘，再挂载编辑器。
+  // 已展示的草稿在等待读取期间即使撤销到干净状态，也要保持编辑器和焦点。
+  const [initialDraft] = useState(() => snapshot && markdownUnsaved(snapshot) ? snapshot.docId : undefined);
+  const verified = currentResult.data?.kind === "text" && (!result.seedGrant || currentResult.data.content === snapshot?.base);
+  const document = snapshot && (verified || snapshot.docId === initialDraft || markdownUnsaved(snapshot))
+    ? snapshot : undefined;
+  const navigationText = document ? markdownDirty(document) ? document.text : document.base : currentResult.data?.content;
+  const [sourceView,setSourceView] = useState<EditorView|null>(null);
+  const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, turn: turnCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
+    documents, project, path,
+    codeOptions.allows(path) && !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
+    onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode, sourceView,
+  );
   const initialAnnotation =
     documents.annotationNavigation.getState()?.annotation;
   const [mode, setMode] = useState<"preview" | "code">(
@@ -491,16 +555,48 @@ export function FilePreview({
     )
       setMode(requestedMode);
   }
-  const document = useStore(
-    documents.editor.state,
-    (state) => state.documents[pathKey(path)],
-  );
   const dirty = document ? markdownDirty(document) : false;
-  const [wrap, setWrap] = useState(true);
+  useLayoutEffect(()=>{if(dirty||currentResult.windowInfo?.dirty)pinTab?.();},[dirty,currentResult.windowInfo?.dirty,pinTab]);
+  const editor = documents.editor;
+  const remoteSource = isRemoteProjectPath(path) && !/\.(md|markdown)$/i.test(path);
+  const hasDocument = !!document && !remoteSource;
+  const fileType=pathName(path).split(".").at(-1)?.toLowerCase()??"text";
+
+  const preferenceRoot=isRemoteProjectPath(path) ? path : ownerProject;
+  const { preferences, preferenceService, shortcuts, addToChat } = useDocumentControls(preferenceRoot,fileType);
+
+  // 输入法候选会触发 CM 文档更新，但候选尚未提交，计时器和失焦都不能把它写回文件。
+  const composing = useRef<string | null>(null);
+  const [compositionEnd, resumeAutoSave] = useState(0);
+  const canAutoSave = hasDocument && preferences.autoSave && insidePath(project, path);
+  const flush = useCallback(() => {
+    if (composing.current === path) return;
+    // 用户关闭自动保存时，旧 effect 的清理不能触发一次额外写盘。
+    if (preferenceService && !preferenceService.read(preferenceRoot,fileType).autoSave) return;
+    const current = editor.snapshot(path);
+    if (canAutoSave && current && !current.saving && !current.recovered && !current.conflict && !current.error && markdownDirty(current))
+      void editor.save(path);
+  },[canAutoSave,editor,path,preferenceService,preferenceRoot,fileType]);
+  useEffect(()=>{
+    if(!canAutoSave || !dirty || document?.saving || document?.recovered || document?.conflict || document?.error) return;
+    const timer = setTimeout(flush,preferences.autoSaveDelayMs);
+    return ()=>clearTimeout(timer);
+  },[dirty,canAutoSave,compositionEnd,document?.saving,document?.bufferVersion,document?.recovered,document?.conflict,document?.error,flush,preferences.autoSaveDelayMs]);
+  useEffect(()=>{
+    if(!canAutoSave || !preferences.saveOnBlur) return;
+    window.addEventListener("blur",flush);
+    return ()=>{
+      window.removeEventListener("blur",flush);
+      flush();
+    };
+  },[canAutoSave,flush,preferences.saveOnBlur]);
+  const [localWrap, setWrap] = useState<boolean>();
+  const wrap=localWrap ?? preferences.softWrap;
   const { menu, open: openMenu, dismiss: dismissMenu } = useMenuController();
 
   useEffect(() => {
     let current = true,
+      fullLoaded = false,
       generation = 0;
     const load = () => {
       const request = ++generation;
@@ -516,8 +612,19 @@ export function FilePreview({
           if (!current || request !== generation) return;
           if (chunk) {
             const info = inspect(path, chunk);
-            if (!info) {
+            const open = documents.editor.snapshot(path);
+            const full = fullSource && !fullSource.controller.signal.aborted;
+            if (fullSource && !fullLoaded && (chunk.version !== fullSource.version || chunk.bytes !== fullSource.bytes))
+              throw Error("文件已变化，请重新确认完整编辑");
+            // Do not strand an existing unsaved editor when the disk version grows.
+            if (!info || (!remoteSource && editableSource(path,info) &&
+              (!preferSegments(info.bytes) || full || (open && markdownDirty(open))))) {
               try {
+                if(info){
+                  const read=documents.textWindow;
+                  const content=await sourceContents(chunk,offset=>read(path,{op:"read",offset}),()=>current&&request===generation&&!fullSource?.controller.signal.aborted);
+                  return {kind:"text" as const,content,mime:"text/plain",bytes:chunk.bytes};
+                }
                 return await documents.preview(path);
               } catch (e) {
                 if (!/UTF-8|二进制|编码/.test(describeUnknownError(e))) throw e;
@@ -536,17 +643,19 @@ export function FilePreview({
         return documents.preview(path);
       };
       void fetchPreview()
-        .then((data) => {
-          if (!data) return;
+        .then(async (data) => {
+          if (!data || fullSource?.controller.signal.aborted) return;
           if (current && request === generation) {
-            if (/\.(md|markdown)$/i.test(path) && data.kind === "text")
-              documents.editor.receive(path, data.content);
+            if (data.kind === "text" && !/\.(mermaid|mmd)$/i.test(path))
+              await documents.editor.openFile(path,data.content,ownerProject,()=>current && request===generation);
+            if(!current || request!==generation)return;
+            fullLoaded = true;
             setResult({ path, data });
             if (nonce !== null) documents.finishAnnotation(nonce);
           }
         })
         .catch((error: unknown) => {
-          if (current && request === generation) {
+          if (current && request === generation && !fullSource?.controller.signal.aborted) {
             const message = describeUnknownError(error);
             documents.editor.fail(path, message);
             if (nonce !== null) documents.clearAnnotation(nonce);
@@ -554,9 +663,7 @@ export function FilePreview({
           }
         });
     };
-    const releaseDocument = /\.(md|markdown)$/i.test(path)
-      ? documents.editor.retain(path, ownerProject)
-      : () => {};
+    const releaseDocument = documents.editor.retain(path, ownerProject);
     load();
     let timer: ReturnType<typeof setTimeout>;
     let stopWatch: (() => void) | null = null;
@@ -564,7 +671,7 @@ export function FilePreview({
       clearTimeout(timer);
       timer = setTimeout(load, 100);
     };
-    if (/\.(md|markdown)$/i.test(path)) {
+    if (!imagePath.test(path)) {
       void documents
         .watch(
           ownerProject,
@@ -599,7 +706,7 @@ export function FilePreview({
       window.removeEventListener("focus", reload);
       unsubscribe();
     };
-  }, [documents, path, project, ownerProject, revision]);
+  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource]);
 
   const safeError = currentResult.error
     ? getSafeErrorMessage(currentResult.error, path)
@@ -616,11 +723,25 @@ export function FilePreview({
     !svg &&
     !/\.(mermaid|mmd)$/i.test(path);
   useEffect(() => {
-    if (!markdown) return;
+    if (!hasDocument) return;
+    if (shortcuts) {
+      const save=shortcuts.bind("editor.save",event=>{
+        if(documents.fileFind.owner(event)!==scope) return false;
+        void editor.save(path);
+        return true;
+      });
+      const all=shortcuts.bind("editor.saveAll",event=>{
+        if(documents.fileFind.owner(event)!==scope) return false;
+        for(const file of editor.unsaved(ownerProject)) void editor.save(file.path);
+        return true;
+      });
+      return ()=>{save();all();};
+    }
     const handle = (event: KeyboardEvent) => {
       if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === "s" &&
+        !event.isComposing && composing.current !== path &&
         documents.fileFind.owner(event) === scope
       ) {
         event.preventDefault();
@@ -630,7 +751,7 @@ export function FilePreview({
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
-  }, [documents, markdown, path, scope]);
+  }, [documents, hasDocument, path, scope, shortcuts, editor,ownerProject]);
   // 「自动换行」只在存在可换行文本时出现：纯代码，或 md/svg 的源码模式。
   const canToggleWrap = pureCode || ((markdown || svg) && mode === "code");
   const canSwitchView = markdown || svg;
@@ -692,7 +813,7 @@ export function FilePreview({
         icon: <WrapTextIcon className="ui-icon-16" />,
         radio: true,
         selected: wrap,
-        onSelect: () => setWrap(!wrap),
+        onSelect: () => preferenceService ? preferenceService.setSoftWrap(fileType,!wrap) : setWrap(!wrap),
       });
     }
     if (entries.length > 0) entries.push({ type: "separator" });
@@ -713,7 +834,7 @@ export function FilePreview({
     if(openGitHistory)entries.push({type:"separator"},{id:"history",label:"文件历史",onSelect:()=>openGitHistory(project,relativePath)},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(project,relativePath,true)});
     if(readBlame&&openGitHistory&&pureCode)entries.push({id:"inline-blame",label:"行内追溯",checked:blameFile===path,onSelect:()=>toggleBlame(blameFile===path?undefined:path)});
     return entries;
-  }, [readBlame,pureCode,blameFile,project,openGitHistory,canSwitchView, canToggleWrap, compactHeader, copyPath, mode, path, relativePath, wrap]);
+  }, [preferenceService,fileType,readBlame,pureCode,blameFile,project,openGitHistory,canSwitchView, canToggleWrap, compactHeader, copyPath, mode, path, relativePath, wrap]);
 
   // 头部内片段（面包屑视口 + 动作钮）：独占形态包 h-10 壳内联；portal 形态
   // 只传片段，壳（h-10/border-b/bg）由宿主头部行提供，避免双层壳。
@@ -724,13 +845,44 @@ export function FilePreview({
         mime: "text/plain",
         bytes: new TextEncoder().encode(document.text).length,
       }
-    : currentResult.data;
+    : snapshot && result.seedGrant ? undefined : currentResult.data;
+
+  const options=useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
+  const structureText = codeOptions.allows(path) && pureCode && (!dirty || documents.navigationScope?.provideDrafts) && !currentResult.windowInfo && effectiveData?.kind === "text" &&
+    /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? navigationText : undefined;
+  const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
+  const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
+  const intelligence = useEditorIntelligence(documents,path,structureText === undefined ? undefined : grant,structure.page?.epoch);
+  const problems = useFileProblems(intelligence, shortcuts, element, documents.editor, path, onOpen);
+  useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
+  const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
+  const openOutline = useCallback(() => {
+    if (grant?.current() && structureText !== undefined) setOutline({grant,path,text:structureText});
+  },[grant,path,structureText]);
+  useEffect(()=>shortcuts?.bind("editor.structure",event=>{
+    if (documents.fileFind.owner(event)!==scope || !structureText || outline || navigationCandidates || peek) return false;
+    openOutline();
+    return true;
+  }),[shortcuts,documents,scope,structureText,outline,navigationCandidates,peek,openOutline]);
+  if (outline && (outline.grant !== grant || outline.path !== path || outline.text !== structureText)) setOutline(undefined);
+  const shortcutHint=(action:string,fallback:string) => {
+    const label=shortcuts?.label("editor."+action)??fallback;
+    return label ? " ("+label+")" : "";
+  };
   const headerInner = (
     <div
       ref={setHeaderRow}
       className="flex min-w-0 flex-1 items-center"
+      data-shortcut-scope="editor"
       data-file-search-scope={scope}
     >
+      {grant && <div className="code-history">
+        {([["后退","←",back,previous],["前进","→",forward,next]] as const).map(([label,arrow,move,dest])=>
+          <IconButton iconSize="compact" type="button" key={label} aria-label={label} disabled={!move} onClick={move}
+            data-hint={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+shortcutHint(arrow==="←"?"back":"forward","Ctrl+Alt+"+arrow)}>
+            {label==="前进" ? <ArrowRightIcon className="ui-icon-16" /> : <ArrowLeftIcon className="ui-icon-16" />}
+          </IconButton>)}
+      </div>}
       <Breadcrumb
         scroll
         label="文件路径"
@@ -746,12 +898,24 @@ export function FilePreview({
           })),
           {
             key: path,
+            current:true,
             label: breadcrumb.file.label,
             icon: <FileDisplayIcon name={breadcrumb.file.iconName} className="shrink-0" />,
           },
+          ...structure.crumbs(owner=>{
+            if(grant?.current()&&structureText!==undefined)setOutline({grant,path,text:structureText,owner});
+          }),
         ]}
       />
       <div className="flex shrink-0 items-center gap-2 pr-1.5">
+        {jumpHint && <span role="status" className="inline-flex items-center gap-2 text-ui-sm text-ink-subtle">
+          <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
+          {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
+        </span>}
+        {problems.button}
+        {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
+          <FileTreeIcon className="ui-icon-16" />
+        </IconButton>}
         {canSwitchView && !compactHeader && (
           <SegmentedControl
             groupLabel="文件视图"
@@ -760,16 +924,23 @@ export function FilePreview({
             onChange={setMode}
           />
         )}
-        {dirty ? (
-          <span className="text-ui-xs text-warn-ink" data-hint="修改尚未写入磁盘">
-            未保存
+        {/* Keep the save button anchored through dirty, saving and clean states. */}
+        {dirty || (document && !remoteSource) ? (
+          <span
+            className="inline-flex w-[3em] shrink-0 whitespace-nowrap text-ui-xs text-warn-ink"
+            data-hint={dirty ? "修改尚未写入磁盘" : undefined}
+            aria-hidden={dirty ? undefined : true}
+          >
+            {dirty ? "未保存" : null}
           </span>
         ) : null}
-        {markdown ? (
+        {remoteSource && document ? (
+          <span className="text-ui-xs text-ink-subtle" data-hint="SSH 普通源码仅支持浏览">只读</span>
+        ) : document ? (
           <IconButton
             type="button"
-            aria-label="保存 Markdown"
-            data-hint="保存（Ctrl+S）"
+            aria-label={markdown ? "保存 Markdown" : "保存文件"}
+            data-hint={"保存"+shortcutHint("save","Ctrl+S")}
             disabled={!dirty || document?.saving}
             className="flex items-center justify-center rounded-control text-ink-subtle hover:bg-surface-hover disabled:opacity-40"
             onClick={() => {
@@ -801,7 +972,13 @@ export function FilePreview({
               dismissMenu();
               return;
             }
-            openMenu("preview-more", "更多", menuEntries, { trigger: event.currentTarget });
+            const format = formatMenu(sourceView, path, shortcuts?.label("editor.format") ?? "Ctrl+Alt+L");
+            const type = typeDefinitionMenu(sourceView, path, shortcuts?.label("editor.typeDefinition"));
+            const commands: ContextMenuEntry[] = [];
+            if (type) commands.push(type);
+            if (format) commands.push(format);
+            const entries: ContextMenuEntry[] = commands.length ? [...commands, { type: "separator" }, ...menuEntries] : menuEntries;
+            openMenu("preview-more", "更多", entries, { trigger: event.currentTarget });
           }}
         >
           <EllipsisIcon className="ui-icon-14" />
@@ -816,10 +993,33 @@ export function FilePreview({
   );
   return (
     <aside
+      ref={navigationRef}
+      onContextMenu={(event)=>routes.context(event)}
+      tabIndex={-1}
+      data-shortcut-scope="editor"
+      onCompositionStartCapture={event=>{
+        if(event.target instanceof Element && event.target.closest(".cm-content")) composing.current = path;
+      }}
+      onCompositionEndCapture={event=>{
+        if(composing.current !== path || !(event.target instanceof Element) || !event.target.closest(".cm-content")) return;
+        composing.current = null;
+        resumeAutoSave(value => value + 1);
+      }}
+      onBlur={event => {
+        if(preferences.saveOnBlur && event.target instanceof Element && event.target.closest(".cm-content") && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) flush();
+      }}
       data-file-search-scope={scope}
       onKeyDown={(event) => {
+        if (!shortcuts && structureText !== undefined && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+          event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key === "F12" &&
+          !outline && !navigationCandidates && !peek && !(event.target as Element).closest("input,textarea,[role=dialog]")) {
+          event.preventDefault();
+          event.stopPropagation();
+          openOutline();
+          return;
+        }
         if (
-          markdown &&
+          !shortcuts && hasDocument && !event.nativeEvent.isComposing && composing.current !== path &&
           (event.ctrlKey || event.metaKey) &&
           event.key.toLowerCase() === "s"
         ) {
@@ -829,11 +1029,55 @@ export function FilePreview({
       }}
       className="flex h-full flex-col overflow-hidden bg-base"
     >
+      {outline && element && grant && outline.grant === grant && outline.path === path && outline.text === structureText &&
+        <FileStructure provided={structure.page} owner={outline.owner} selectedId={structure.active?.symbolId} documents={documents} grant={grant} path={path} text={outline.text} view={element} close={()=>setOutline(undefined)} />}
+      {navigationCandidates && <NavigationPopup
+        view={element} close={closeCandidates} page={navigationCandidates.page}
+        turn={turnCandidates} loading={navigationCandidates.loading}
+        anchor={{line:navigationCandidates.line,gutter:navigationCandidates.op==="relations"}}
+        label={navigationCandidates.op==="definition"
+          ? navigationCandidates.previewOnly ? "预览定义" : "选择定义"
+          : navigationCandidates.op==="typeDefinition"?"选择类型定义"
+          : navigationCandidates.op==="relations"?"选择关联声明":navigationCandidates.op==="routes"?"HTTP 双向导航":navigationCandidates.op==="references"?"查找引用":"查找实现"}
+        reason={navigationCandidates.op==="definition" || navigationCandidates.op==="typeDefinition" ? definitionReason(navigationCandidates.page) : undefined}
+      >
+        {navigationCandidates.page.items.map((item,index)=>{
+          const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
+          return <div key={index} className="route-hit" data-candidate={index}>
+            <LocationButton data-hint={item.path} disabled={item.dirty || navigationCandidates.loading}
+              onClick={()=>chooseCandidate(item)}
+              onKeyDown={e=>{
+                if(!addToChat(e.nativeEvent))return;
+                e.preventDefault();e.stopPropagation();
+                if(add)chooseCandidate(item,true);
+              }}>
+              <span className="route-file">{pathName(item.path)} · {item.line}</span>
+              <code>{item.name}</code>
+              {item.dirty || item.draft ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
+            </LocationButton>
+            {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint={"加入当前会话"+shortcutHint("addToChat","Ctrl+Enter")} onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
+          </div>;
+        })}
+      </NavigationPopup>}
       {headerPortalTo ? createPortal(headerInner, headerPortalTo) : header}
-      {markdown && document ? <MarkdownConflictActions documents={documents} path={path} /> : null}
+      {routes.layer}
+      {document ? <MarkdownConflictActions documents={documents} path={path} /> : null}
       {currentResult.windowInfo && !dirty ? (
-        <WindowPreview key={path} documents={documents} path={path} info={currentResult.windowInfo}
-          reload={() => {setResult({path});refreshWindow(n=>n+1)}} />
+        <WindowPreview pinTab={pinTab} key={path} documents={documents} path={path} info={currentResult.windowInfo}
+          grant={grant}
+          openFull={!remoteSource && editableSource(path,currentResult.windowInfo) && preferSegments(currentResult.windowInfo.bytes) ? () => {
+            const info=currentResult.windowInfo;
+            if (!info) return;
+            setResult({path});
+            setFullSource({path,project,owner:ownerProject,controller:new AbortController(),
+              version:info.version,bytes:info.bytes});
+          } : undefined}
+          reload={() => {setFullSource(undefined);setResult({path});refreshWindow(n=>n+1)}} />
+      ) : fullSource && !currentResult.data && !dirty ? (
+        <div className="flex flex-wrap items-center gap-2 p-3 text-ui-sm text-ink-subtle">
+          <span role={safeError ? "alert" : "status"}>{safeError ?? "正在读取完整源码…"}</span>
+          <ActionButton tone="secondary" onClick={cancelFull}>{safeError ? "返回分段浏览" : "取消加载"}</ActionButton>
+        </div>
       ) : safeError && !document ? (
         <p
           role="alert"
@@ -842,7 +1086,8 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
-        <PreviewBody
+        <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={problems.report}
+          onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
           readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}
           openExternal={openExternal}

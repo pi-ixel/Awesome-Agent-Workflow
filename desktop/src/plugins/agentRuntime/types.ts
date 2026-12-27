@@ -8,6 +8,7 @@ import type {
   LoadSessionResult,
   McpServer,
   NewSessionResult,
+  PromptReceipt,
   PromptResult,
   RequestPermissionOutcome,
   SessionInfo,
@@ -213,7 +214,13 @@ export interface SessionPort {
   ): Promise<ListSessionsResult>;
   prompt(
     text: string | readonly ContentBlock[],
-    options?: SessionRequestOptions & { readonly beforeDispatch?: () => void },
+    options?: SessionRequestOptions & {
+      readonly beforeDispatch?: () => void;
+      /** 仅在通道完成写入或收到可归属本条消息的受理证据后通知。 */
+      readonly afterDispatch?: (receipt?: PromptReceipt) => void;
+      /** 准备和排队结束后、写入前复核。失败时不触发派发钩子。 */
+      readonly verifyDispatch?: () => Promise<void>;
+    },
   ): Promise<PromptResult>;
   cancel(): void;
   setMode(modeId: string, options?: SessionRequestOptions): Promise<void>;

@@ -13,7 +13,10 @@ import "../../src/shared/styles/index.css";
 const project = "D:/test";
 const path = "server.log";
 const token = "0123456789".repeat(24);
-const content = `${token}\nnext log entry`;
+const rows = Number(new URLSearchParams(location.search).get("rows"));
+const content = [108, 1008, 10008].includes(rows)
+  ? "row\n".repeat(rows - 2) + `${token}\nnext log entry`
+  : `${token}\nnext log entry`;
 const documents = createDocuments({
   preview: () =>
     Promise.resolve({

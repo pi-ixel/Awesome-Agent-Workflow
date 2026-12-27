@@ -1,3 +1,6 @@
+import { nativeEditorTools } from "./nativeEditorTools.ts";
+import { navigationScope } from "./codeNavigation.ts";
+import { createEditorRecovery } from "./editorRecovery.ts";
 import { dialogHost } from "../window/dialogs.ts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -30,6 +33,12 @@ export function createDocumentFileHost(
   getRemoteProvider: () => RemoteDocumentFileProvider | undefined = () =>
     undefined,
 ): DocumentFileHost {
+  const rules = <T,>(project: string, path: string, kind: "config" | "exclusions") =>
+    guardPanelRequest(isExiting, async () => {
+      if (isRemoteProjectPath(project) || isRemoteProjectPath(path))
+        throw new Error("仅支持读取本地项目规则");
+      return invoke<T>("editor_rules", { project, path, kind });
+    });
   const requireRemote = (): RemoteDocumentFileProvider => {
     const provider = getRemoteProvider();
     if (!provider) {
@@ -67,8 +76,12 @@ export function createDocumentFileHost(
           }
         })
     : undefined;
+  const scope = isTauriEnv() ? navigationScope(invoke) : undefined;
   return {
     textWindow,
+    recovery: isTauriEnv() ? createEditorRecovery(invoke) : undefined,
+    navigationScope: scope,
+    editorTools: scope && nativeEditorTools(scope, invoke, isExiting),
     saveWindowCopy:
       textWindow &&
       (async (path) => {
@@ -155,6 +168,20 @@ export function createDocumentFileHost(
           ? requireRemote().preview(path)
           : panel.preview(path),
       ),
+    editorConfig: !isTauriEnv() ? undefined : (project, path) => rules(project, path, "config"),
+    editorExclusions: !isTauriEnv() ? undefined : (project, path) => rules(project, path, "exclusions"),
+    saveText: !isTauriEnv() ? undefined : (root, path, expected, contents) =>
+      guardPanelRequest(isExiting, async () => {
+        if (isRemoteProjectPath(path) || isRemoteProjectPath(root)) {
+          throw new Error("远端服务尚未提供文本写入授权，已保留修改");
+        }
+        return invoke<void>("panel_save_text", {
+          root,
+          path,
+          expected,
+          contents,
+        });
+      }),
     saveMarkdown: (path, expected, contents, force) =>
       guardPanelRequest(isExiting, () => {
         if (isRemoteProjectPath(path)) {

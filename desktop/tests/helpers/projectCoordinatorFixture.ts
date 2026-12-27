@@ -78,6 +78,7 @@ export const {
   deleteArchivedSession,
   canDeleteArchivedSession,
   registerSessionTools,
+  registerEditorContext,
   promptSkills,
   openPluginSessionRuntime,
   closePluginSessionRuntime,

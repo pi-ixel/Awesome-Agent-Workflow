@@ -1,3 +1,4 @@
+import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
 import { copyFilePath, fileActions } from "./fileActions.ts";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -145,6 +146,7 @@ function writeSplitPref(root: string, pref: FileSplitPref): void {
 export function FileTree({
   documents,
   root,
+  contextTab,
   ownerProject = root,
   external = false,
   readBlame,openGitHistory,
@@ -153,6 +155,7 @@ export function FileTree({
   latestFileTabPath,
   revealDirectory,
   navigate,
+  openCode,
   openExternal,
   treePosition = "right",
   onOpenTreeSettings,
@@ -160,6 +163,7 @@ export function FileTree({
 }: {
   documents: DocumentsService;
   root: string;
+  contextTab?: string;
   ownerProject?: string;
   external?: boolean;
   readBlame?:BlameReader;
@@ -167,6 +171,7 @@ export function FileTree({
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
+  openCode?: CodeOpener;
   navigate?: (
     path: string,
     line: number | undefined,
@@ -547,12 +552,7 @@ export function FileTree({
 
   /** 预览正文内链（markdown 链接等）：预览区换内容 + 树逐级展开定位。 */
   const openPreviewPath = useCallback(
-    function openPath(path: string, line?: number) {
-      if (
-        pathKey(preview?.path ?? "") !== pathKey(path) &&
-        !documents.editor.guard(() => openPath(path, line))
-      )
-        return;
+    (path: string, line?: number) => {
       setPreview({ path, line });
       const ancestorDirectories = getAncestorDirectories(root, path);
       pendingRevealKeyRef.current = pathKey(path);
@@ -568,7 +568,7 @@ export function FileTree({
         }
       })();
     },
-    [documents, loadDirectory, root, setExpandedKeys, preview],
+    [loadDirectory, root, setExpandedKeys],
   );
 
   const navigateFile = useCallback((path: string, line?: number, anchor?: HTMLElement) => {
@@ -671,10 +671,7 @@ export function FileTree({
     () => ({
       usesPointerDrag: documents.usesPointerFileDrag,
       preview: documents.preview,
-      onSelect: (row) => {
-        if (row.type === "directory" || !documents.editor.unsaved().length)
-          setSelectedKey(row.key);
-      },
+      onSelect: (row) => setSelectedKey(row.key),
       onToggleDirectory: directoryAction,
       onOpenFile: openPrimary,
       onOpenContextMenu: openRowMenu,
@@ -901,7 +898,7 @@ export function FileTree({
                             radio: true,
                             selected,
                             onSelect: () => {
-                              if (!selected && documents.editor.guard(select)) select();
+                              if (!selected) select();
                             },
                           };
                         }),
@@ -1063,6 +1060,7 @@ export function FileTree({
         >
           {preview ? (
             <FilePreview
+              contextTab={contextTab}
               readBlame={readBlame}
               openGitHistory={external||isRemoteProjectPath(root)?undefined:openGitHistory}
               documents={documents}
@@ -1071,6 +1069,7 @@ export function FileTree({
               project={root}
               ownerProject={ownerProject}
               line={preview.line}
+              openCode={openCode}
               onOpen={navigateFile}
               openExternal={openExternal}
               onNavigate={navigateToDirectory}

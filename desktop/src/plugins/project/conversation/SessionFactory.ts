@@ -1,4 +1,6 @@
 import { sessionDomains } from "../../agentRuntime/service.ts";
+import { restoreEditorWires, type EditorRecord } from "./editorHistory.ts";
+import { protectEditorReplay } from "./editorReplay.ts";
 import { restoreSetup, type SessionToolsResolution } from "../sessions/sessionTools.ts";
 import type { TaskSnapshot } from "./sessionTasks.ts";
 import type { HistoryEvidence } from "../../host/types.ts";
@@ -176,8 +178,10 @@ export class SessionFactory {
     const { matchesImageReplaySuffix } = runtime.adapter;
     let taskSnapshot: TaskSnapshot | undefined;
     let totals: PerformanceTotals | undefined;
+    let retained: readonly EditorRecord[] = [];
     const [saved, evidence, images] = await Promise.all([
-      readPersistedSessionLog(imageScope, this.logger, (value, tasks) => {
+      readPersistedSessionLog(imageScope, this.logger, (value, tasks, references) => {
+        retained = references ?? [];
         totals = value;
         if (session.runtimeId !== "sdk" && tasks?.sessionId === sessionId) taskSnapshot = tasks;
       }),
@@ -194,7 +198,7 @@ export class SessionFactory {
       images
         ? restoreMessageImages(items, images, { matchesImageReplaySuffix })
         : items,
-      true, undefined, taskSnapshot,
+      true, undefined, taskSnapshot, { scope: imageScope, records: retained },
     );
     runtime.store.setState({ performanceTotals: totals });
   }
@@ -243,12 +247,14 @@ export class SessionFactory {
       taskSnapshot,
     };
     const localUsers = store.activeSessionId === sessionId ? store.items : [];
+    let retainedContexts: readonly EditorRecord[] = [];
     let performanceTotals: PerformanceTotals | undefined;
     let replayStarted = false;
     let unsubscribe: (() => void) | undefined;
     try {
       const [saved, savedImages, hints] = await Promise.all([
-        readPersistedSessionLog(imageScope, this.logger, (totals, tasks) => {
+        readPersistedSessionLog(imageScope, this.logger, (totals, tasks, references) => {
+          retainedContexts = references ?? [];
           performanceTotals = totals;
           if (session.runtimeId !== "sdk" && tasks?.sessionId === sessionId) taskSnapshot ??= tasks;
         }),
@@ -274,7 +280,8 @@ export class SessionFactory {
       if (!preview.items.length)
         preview = { items: saved, performanceTotals, taskSnapshot };
       else preview.taskSnapshot = taskSnapshot;
-      store.restoreItems([], true, { sessionId, preview });
+      store.restoreItems([], true, { sessionId, preview }, undefined,
+        fork ? undefined : { scope: imageScope, records: retainedContexts });
       replayStarted = true;
       for (const event of archive) {
         replay.receive(event);
@@ -366,9 +373,10 @@ export class SessionFactory {
             },
           ),
           savedItems.filter(user),
+          retainedContexts,
         ),
         savedItems,
-      );
+      ).map(protectEditorReplay);
       if (fork) await this.messageImages?.save(imageScope, restored);
       check();
       if (viewStore.getState().items !== original) return;
@@ -478,7 +486,9 @@ function restoreAssistantDates(
 export function restoreStoppedTurns(
   items: readonly SessionItem[],
   saved: readonly Extract<SessionItem, { kind: "user" }>[],
+  retained: readonly EditorRecord[] = [],
 ): readonly SessionItem[] {
+  items = restoreEditorWires(items, saved, retained);
   const users = items.filter(
     (item): item is Extract<SessionItem, { kind: "user" }> =>
       item.kind === "user",
@@ -524,7 +534,12 @@ export function restoreStoppedTurns(
         ? byQuestion.get(item.text)
         : undefined;
     const identified = item.messageId ? byId.get(item.messageId) : byResponse.get(item);
-    const match = identified ?? (item.messageId && byText?.messageId ? undefined : byText);
+    const candidate = identified ?? (item.messageId && byText?.messageId ? undefined : byText);
+    // 正文匹配只补充普通元数据，不能覆盖已认领的引用，也不能绕过冲突检查。
+    const match = candidate && (
+      (item.editorContext && item.id !== candidate.id) ||
+      (!item.editorContext && candidate.editorContext)
+    ) ? undefined : candidate;
     return match
       ? {
           ...item,
@@ -532,6 +547,9 @@ export function restoreStoppedTurns(
           createdAt: item.createdAt || match.createdAt,
           ...(match.stopped ? { stopped: true as const } : {}),
           ...(match.display ? { display: match.display } : {}),
+          ...(item.editorContext && identified?.editorContext
+            ? { text: identified.text }
+            : {}),
           ...(match.skillReferences
             ? { skillReferences: match.skillReferences }
             : {}),

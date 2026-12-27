@@ -3,6 +3,7 @@ import {
   IconHoverProvider,
 } from "../../../shared/ui/IconButton.tsx";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { useWorkbenchShortcuts } from "./bindings/react.ts";
 import { SettingsIcon } from "../../../shared/ui/icons.tsx";
 import activeSettingsIcon from "../../../shared/assets/activity-rail/settings.webp";
 import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
@@ -109,6 +110,8 @@ export function ActivityRail({
   readonly account: ReactNode;
 }) {
   const layout = useWorkbenchLayout();
+  const shortcuts = useWorkbenchShortcuts();
+  const shortcut = shortcuts?.label("global.settings");
   const isSettingsOpen = useWorkbenchUiValue(
     (state) => state.overlay === "settings",
   );
@@ -159,7 +162,13 @@ export function ActivityRail({
               aria-haspopup="dialog"
               aria-expanded={isSettingsOpen}
               data-active={isSettingsOpen}
-              data-hint="设置"
+              data-hint={shortcut ? "设置 · " + shortcut : "设置"}
+              onContextMenu={(event) => {
+                if (!shortcuts) return;
+                event.preventDefault();
+                event.stopPropagation();
+                shortcuts.open("global.settings");
+              }}
               data-testid="task-settings-button"
               className={iconButton}
               onClick={() => readWorkbenchUi(layout).toggleOverlay("settings")}

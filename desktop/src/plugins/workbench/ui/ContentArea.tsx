@@ -7,7 +7,8 @@ import { ContextBar } from "./ContextBar.tsx";
 import { PanelWorkspace } from "./right-panel/RightPanel.tsx";
 import { FullViewHost } from "./right-panel/FullViewHost.tsx";
 
-import { useWorkbenchEntries } from "./bindings/react.ts";
+import { MarkdownSystemBrowser } from "../../../shared/ui/markdown/systemBrowser.ts";
+import { useOpenExternal, useWorkbenchEntries } from "./bindings/react.ts";
 import { useWorkbenchBasePage } from "./bindings/pages.ts";
 import { useRef } from "react";
 
@@ -22,6 +23,7 @@ function ContentArea() {
   const pages = useWorkbenchEntries("pages");
   const sidebarId = useWorkbenchUiValue((state) => state.sidebarId);
   const WorkArea = useWorkbenchEntries("sidebar").find((entry) => entry.id === sidebarId)?.WorkArea;
+  const systemBrowser = useOpenExternal();
   const docks = useWorkbenchEntries("docks");
   const Page = basePage?.View;
   const Overlay = pages.find((entry) => entry.id === overlay)?.View;
@@ -44,7 +46,11 @@ function ContentArea() {
         </PanelWorkspace>
       </div>
       {WorkArea && workspaceVisible && (
-        <div className="min-h-0 flex-1 overflow-auto"><WorkArea project={contextPath} /></div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <MarkdownSystemBrowser.Provider value={systemBrowser}>
+            <WorkArea project={contextPath} />
+          </MarkdownSystemBrowser.Provider>
+        </div>
       )}
       {/* 底部面板常驻挂载，插件根据 visible 控制展示。 */}
       {docks.map(({ id, View }) => (

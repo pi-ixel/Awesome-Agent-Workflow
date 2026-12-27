@@ -7,7 +7,7 @@
 - Windows x64 正式版仅发布内置本地语音模型的 NSIS 安装包，更新器上限 512 MiB。打包作业检查语音运行库、模型、编辑器及嵌入资源。
 - 指向 main 的 PR，以及 main 上涉及 `desktop/**` 或该工作流的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
 - TypeScript 和 ESLint 独立运行，ESLint 使用 Ubuntu。Vitest 在 Windows 上分 2 片，Edge 分 10 片，每片使用 2 个 worker，单个失败用例可重试一次。另有生产构建与安装检查。工作流引擎、Desktop 原生 Rust、aaw-slides 和 ops-sidecar 分别执行。发布前核验全部 15 个前端作业和 4 个原生作业。
-- Windows 候选包校验源码版本后，在临时工作区固定 Cargo 内部包版本为 0.1.127，产品版本取自 tauri.conf.json，并核对 desktop.exe 的产品版本。Rust 增量缓存可跨版本恢复。完整包复用压缩组件，组件输入或压缩器变化时重建，完整包上限为 191,000,016 字节。非 main 分支手动演练使用一次性密钥验证签名，不发布。
+- Windows 候选包校验源码版本后，在临时工作区固定 Cargo 内部包版本为 0.1.127，产品版本取自 tauri.conf.json，并核对 desktop.exe 的产品版本。Rust 增量缓存可跨版本恢复。完整包复用压缩组件，组件输入或压缩器变化时重建，完整包上限为 192,000,000 字节（十进制 192 MB）。非 main 分支手动演练使用一次性密钥验证签名，不发布。
 - 只有五个文件严格替换应用版本号并新增同版本说明的 PR 才走轻量检查。依赖版本、额外文件或其他内容的变化都会触发完整检查。
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<输入摘要>-<run_id>-<attempt>`，普通分支的测试包名为 `desktop-benchmark-<run_id>-<attempt>`，均保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。
@@ -90,4 +90,4 @@ updates 插件通过 host 访问原生更新状态。voiceInput 插件通过 Voi
 
 ### 离线安装包压缩与语音缓存
 
-完整离线包使用固实 LZMA 和 16 MiB 字典，体积不得超过 v0.1.127 的 191,000,016 字节。增量包使用非固实 LZMA 和 8 MiB 字典。打包后分别验证语音文件路径、增量包压缩方式和体积。语音引擎与资源按语音源码、工具链、构建配置和工作流缓存，复用前核对四项资源、许可证和引擎摘要。`release_cache=cold` 跳过成品缓存。
+完整离线包使用固实 LZMA 和 16 MiB 字典，体积不得超过 192,000,000 字节（十进制 192 MB）。增量包使用非固实 LZMA 和 8 MiB 字典。打包后分别验证语音文件路径、增量包压缩方式和体积。语音引擎与资源按语音源码、工具链、构建配置和工作流缓存，复用前核对四项资源、许可证和引擎摘要。`release_cache=cold` 跳过成品缓存。

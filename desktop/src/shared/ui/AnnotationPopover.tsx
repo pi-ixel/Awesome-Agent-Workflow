@@ -111,6 +111,12 @@ export function AnnotationPopover({
         Math.min(window.innerWidth, bounds?.right ?? window.innerWidth) - 8;
       const bottom =
         Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) - 8;
+      // Keep a range annotation centered when the narrower line gutter
+      // leaves slightly less than half the editor width at the viewport edge.
+      if (isOpen && anchorTop !== undefined) {
+        const centeredWidth = 2 * Math.min(x - left, right - x);
+        element.style.width = Math.min(right - left, Math.max(280, Math.min(304, centeredWidth))) + "px";
+      }
       const below = anchorBottom + 6;
       const above = (anchorTop ?? anchorBottom) - 6 - element.offsetHeight;
       const release = "range" in anchor ? anchor.release : undefined;

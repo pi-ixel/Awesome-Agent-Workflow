@@ -68,7 +68,11 @@ export function linkReplyFileTargets() {
     if (node.tagName === "a") {
       const properties = node.properties;
       const href = properties?.href;
-      if (properties && typeof href === "string" && !href.startsWith("#")) {
+      if (
+        properties &&
+        typeof href === "string" &&
+        !/^(?:#|https?:\/\/)/i.test(href)
+      ) {
         const decoded = decodeReplyTarget(href);
         if (decoded && isFileTarget(decoded)) properties.href = replyLink(href);
       }
@@ -76,16 +80,20 @@ export function linkReplyFileTargets() {
     }
     if (!node.children || (node.tagName && unsubstituted.has(node.tagName)))
       return;
-    node.children = node.children.flatMap((child) => {
+    // 多数段落只有正文和网页链接。实际命中文件路径才分配替换节点数组。
+    const children = node.children;
+    let result: Node[] | undefined;
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index]!;
       if (
         child.type !== "text" ||
         !child.value ||
         !/[.\\/]/.test(child.value)
       ) {
         visit(child);
-        return [child];
+        result?.push(child);
+        continue;
       }
-      const pieces: Node[] = [];
       const text = child.value;
       let cursor = 0;
       for (const match of text.matchAll(pathToken)) {
@@ -95,10 +103,11 @@ export function linkReplyFileTargets() {
           ? token.slice(1, -1)
           : token.replace(/[.:]+$/, "");
         if (!target || !hasPathShape(target)) continue;
+        result ??= children.slice(0, index);
         const start = (match.index ?? 0) + Number(quoted);
         if (start > cursor)
-          pieces.push({ type: "text", value: text.slice(cursor, start) });
-        pieces.push({
+          result.push({ type: "text", value: text.slice(cursor, start) });
+        result.push({
           type: "element",
           tagName: "a",
           properties: {
@@ -110,11 +119,11 @@ export function linkReplyFileTargets() {
         });
         cursor = start + target.length;
       }
-      if (!pieces.length) return [child];
-      if (cursor < text.length)
-        pieces.push({ type: "text", value: text.slice(cursor) });
-      return pieces;
-    });
+      if (cursor === 0) result?.push(child);
+      else if (cursor < text.length)
+        result?.push({ type: "text", value: text.slice(cursor) });
+    }
+    if (result) node.children = result;
   };
   return visit;
 }

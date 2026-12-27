@@ -33,7 +33,7 @@ import { WorkbenchShell } from "../../src/plugins/workbench/ui/WorkbenchShell.ts
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
 import { projectHeaders } from "../../src/plugins/project/ui/projectHeaders.tsx";
-import { createProjectPages } from "../../src/plugins/project/ui/workbenchViews.tsx";
+import { createConversationPage, createProjectPages } from "../../src/plugins/project/ui/workbenchViews.tsx";
 import {
   projectConversationPageId,
   projectOverviewPageId,
@@ -448,6 +448,60 @@ const conversation = (
   />
 );
 
+// 私有工作区与项目共用前台会话，工作台切走时仅隐藏项目页。
+function BorrowedSessionFixture() {
+  const [borrowed, setBorrowed] = useState(false);
+  const [{ workspace, ProjectPage, PrivatePage, projectBinding }] = useState(() => {
+    const workspace = createStore(() => ({
+      ...emptyWorkspace,
+      activePath: path,
+      privatePaths: ["D:/private"],
+    }));
+    const projectBinding = {
+      ...binding,
+      project: {
+        ...binding.project,
+        projects: { ...binding.project.projects, workspace },
+      },
+    };
+    const deps = {
+      skills: createStore(() => ({})),
+      gitReview: createStore(() => ({})),
+      extension: createStore(() => ({})),
+      documentView: createStore(() => ({})),
+      watchActivity: () => () => {},
+      openDiagnostics: () => {},
+      openArchiveSettings: () => {},
+      workbench: createGitWorkbench().workbench,
+    };
+    return {
+      workspace,
+      projectBinding,
+      ProjectPage: createProjectPages(deps).find(p => p.id === projectConversationPageId)!.View,
+      PrivatePage: createConversationPage(deps),
+    };
+  });
+  const toggle = () => {
+    workspace.setState({ activePath: borrowed ? path : "D:/private" });
+    foreground.view.session.setState({
+      activeSessionId: borrowed ? "sample" : "private",
+      items: borrowed ? items : items.slice(0, 2),
+    });
+    setBorrowed(!borrowed);
+  };
+  return (
+    <ProjectViewContext.Provider value={projectBinding}>
+      <button type="button" className="fixed right-0 top-0 z-50" onClick={toggle}>
+        {borrowed ? "返回项目" : "借用会话"}
+      </button>
+      <div className="h-screen" hidden={borrowed}>
+        <ProjectPage project={path} />
+      </div>
+      {borrowed && <div className="h-screen"><PrivatePage /></div>}
+    </ProjectViewContext.Provider>
+  );
+}
+
 function setPreviewTool(isRunning: boolean) {
   if (!isPetBenchmark) {
     foreground.view.session.setState({
@@ -840,7 +894,7 @@ createRoot(document.getElementById("root")!).render(
     <ProjectPreferencesContext.Provider value={preferences}>
       {(params.has("model-brand-icons") || params.has("native-tasks")) && <HintTooltip />}
       {params.has("approval") && <ApprovalFixture />}
-      {NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
+      {params.has("borrow-session") ? <BorrowedSessionFixture /> : NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
         <RightPanelFixture />
       ) : isPetPreview ? (
         <PetPreview />

@@ -1,0 +1,514 @@
+//! 仅保存经过授权的 URI 和内容指纹，源码随调用释放。
+//! 项目切换、撤权和文件变更均推进同一个 epoch。
+use super::{Error, Language, Result, uri};
+use hyper_lsp_core::Cancellation;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{File, Metadata},
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+// Core 的 WorkspaceFiles::read 不带取消参数。一个 Scope 只在持有 cache 锁时
+// 同步查询清单，主根和关联根共用该次请求。读取令牌独立于 cache 锁，撤销不等待 I/O。
+#[derive(Default)]
+pub(crate) struct ReadControl {
+    current: Mutex<Option<(Option<u64>, Cancellation)>>,
+}
+
+pub(crate) struct ActiveRead<'a>(&'a ReadControl);
+
+impl Drop for ActiveRead<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.0.current.lock() {
+            *active = None;
+        }
+    }
+}
+
+impl ReadControl {
+    pub(crate) fn begin(&self, seq: u64, token: Cancellation) -> Result<ActiveRead<'_>> {
+        self.bind(Some(seq), token)
+    }
+
+    pub(crate) fn begin_editor(&self, token: Cancellation) -> Result<ActiveRead<'_>> {
+        self.bind(None, token)
+    }
+
+    fn bind(&self, seq: Option<u64>, token: Cancellation) -> Result<ActiveRead<'_>> {
+        let mut active = self.current.lock().map_err(|_| Error::Stale)?;
+        if active.is_some() {
+            return Err(Error::Stale);
+        }
+        if token.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        *active = Some((seq, token));
+        Ok(ActiveRead(self))
+    }
+
+    pub(crate) fn cancel_before(&self, seq: u64) {
+        if let Ok(active) = self.current.lock() {
+            if let Some((_, token)) = active
+                .as_ref()
+                .filter(|(id, _)| id.is_some_and(|v| v < seq))
+            {
+                token.cancel();
+            }
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        let active = self.current.lock().map_err(|_| Error::Stale)?;
+        let (_, token) = active.as_ref().ok_or(Error::Stale)?;
+        if token.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
+    }
+}
+
+struct Entry {
+    name: Box<str>,
+    language: Language,
+    digest: [u8; 32],
+    bytes: u64,
+}
+pub(crate) struct Inventory {
+    root: PathBuf,
+    entries: BTreeMap<String, Entry>,
+    epoch: Arc<AtomicU64>,
+    revision: u64,
+    reads: Arc<ReadControl>,
+}
+
+const CHUNK: usize = 64 * 1024;
+
+// 校验已打开的句柄，防止检查路径和打开文件之间的父目录替换。
+#[cfg(windows)]
+fn at_path(file: &File, path: &Path, meta: &Metadata) -> bool {
+    use std::os::windows::{ffi::OsStrExt, fs::MetadataExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, GetFinalPathNameByHandleW,
+    };
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return false;
+    }
+    let mut buf = vec![0u16; path.as_os_str().encode_wide().count() + 1];
+    // SAFETY: file 全程持有句柄，buf 已初始化，长度按 UTF-16 单元传入。
+    let len = unsafe {
+        GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+    } as usize;
+    len != 0
+        && len < buf.len()
+        && path
+            .as_os_str()
+            .encode_wide()
+            .eq(buf[..len].iter().copied())
+}
+
+#[cfg(unix)]
+fn at_path(_file: &File, path: &Path, meta: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    path.symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.dev() == meta.dev() && m.ino() == meta.ino())
+}
+
+fn open(path: &Path) -> Result<(File, Metadata)> {
+    if path.canonicalize().ok().as_deref() != Some(path) {
+        return Err(Error::Denied);
+    }
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+    }
+    let file = options.open(path).map_err(|_| Error::Denied)?;
+    let meta = file.metadata().map_err(|_| Error::Denied)?;
+    if !meta.is_file() || !at_path(&file, path, &meta) {
+        return Err(Error::Denied);
+    }
+    Ok((file, meta))
+}
+
+fn stream(
+    path: &Path,
+    expected: Option<u64>,
+    check: &impl Fn() -> Result<()>,
+    mut consume: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<([u8; 32], u64)> {
+    check()?;
+    let (mut file, initial) = open(path)?;
+    if expected.is_some_and(|bytes| bytes != initial.len()) {
+        return Err(Error::Stale);
+    }
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; CHUNK];
+    let mut bytes = 0;
+    loop {
+        check()?;
+        let read = match file.read(&mut buffer) {
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) if expected.is_some() => return Err(Error::Invalid),
+            Err(_) => return Err(Error::Stale),
+        };
+        check()?;
+        if read == 0 {
+            break;
+        }
+        bytes += read as u64;
+        if bytes > initial.len() {
+            return Err(Error::Stale);
+        }
+        consume(&buffer[..read])?;
+        digest.update(&buffer[..read]);
+    }
+    let current = file.metadata().map_err(|_| Error::Stale)?;
+    if bytes != initial.len()
+        || current.len() != bytes
+        || initial.modified().ok() != current.modified().ok()
+        || !at_path(&file, path, &current)
+        || path.canonicalize().ok().as_deref() != Some(path)
+    {
+        return Err(Error::Stale);
+    }
+    check()?;
+    Ok((digest.finalize().into(), bytes))
+}
+
+fn append(data: &mut Vec<u8>, chunk: &[u8], expected: usize) -> Result<()> {
+    if chunk.len() > expected.saturating_sub(data.len()) {
+        return Err(Error::Stale);
+    }
+    if data.capacity() - data.len() < chunk.len() {
+        // 按已读量增长，避免首块或提前取消时就预分配整个文件。
+        let additional = data
+            .len()
+            .max(chunk.len())
+            .max(CHUNK)
+            .min(expected - data.len());
+        data.try_reserve_exact(additional)
+            .map_err(|_| Error::BudgetExceeded)?;
+    }
+    data.extend_from_slice(chunk);
+    Ok(())
+}
+
+impl Inventory {
+    pub(crate) fn capture(
+        root: &Path,
+        names: &[String],
+        language: impl Fn(&str) -> Option<Language>,
+        epoch: Arc<AtomicU64>,
+        revision: u64,
+        reads: Arc<ReadControl>,
+        guard: impl Fn() -> bool,
+    ) -> Result<Self> {
+        let mut entries = BTreeMap::new();
+        for name in names {
+            if epoch.load(Ordering::Acquire) != revision {
+                return Err(Error::Stale);
+            }
+            let lang = language(name).ok_or(Error::Denied)?;
+            let key = uri(lang, root, name)?;
+            let check = || {
+                if epoch.load(Ordering::Acquire) != revision {
+                    return Err(Error::Stale);
+                }
+                if !guard() {
+                    return Err(Error::Cancelled);
+                }
+                reads.check()
+            };
+            let (digest, bytes) = stream(&root.join(name), None, &check, |_| Ok(()))?;
+            if entries
+                .insert(
+                    key,
+                    Entry {
+                        name: name.as_str().into(),
+                        language: lang,
+                        digest,
+                        bytes,
+                    },
+                )
+                .is_some()
+            {
+                return Err(Error::Invalid);
+            }
+        }
+        if !guard() || epoch.load(Ordering::Acquire) != revision {
+            return Err(Error::Stale);
+        }
+        reads.check()?;
+        Ok(Self {
+            root: root.into(),
+            entries,
+            epoch,
+            revision,
+            reads,
+        })
+    }
+
+    pub(crate) fn has_language(&self, lang: Language) -> bool {
+        self.entries.values().any(|e| e.language == lang)
+    }
+    pub(crate) fn largest_rust_source(&self) -> u64 {
+        self.entries
+            .values()
+            .filter(|e| e.language == Language::Rust && e.name.ends_with(".rs"))
+            .map(|e| e.bytes)
+            .max()
+            .unwrap_or_default()
+    }
+    pub(crate) fn contains(&self, lang: Language, name: &str) -> bool {
+        self.valid()
+            && uri(lang, &self.root, name)
+                .ok()
+                .is_some_and(|u| self.entries.contains_key(&u))
+    }
+    pub(crate) fn valid(&self) -> bool {
+        self.epoch.load(Ordering::Acquire) == self.revision
+    }
+    pub(crate) fn enumerate(
+        &self,
+        cancel: &Cancellation,
+        visit: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        for key in self.entries.keys() {
+            if cancel.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if !self.valid() {
+                return Err(Error::Stale);
+            }
+            self.reads.check()?;
+            visit(key)?;
+        }
+        if !self.valid() {
+            return Err(Error::Stale);
+        }
+        if cancel.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        self.reads.check()
+    }
+    pub(crate) fn read_uri(&self, key: &str) -> Result<Arc<str>> {
+        if !self.valid() {
+            return Err(Error::Stale);
+        }
+        let entry = self.entries.get(key).ok_or(Error::Denied)?;
+        let path = self.root.join(entry.name.as_ref());
+        let check = || {
+            if !self.valid() {
+                return Err(Error::Stale);
+            }
+            self.reads.check()
+        };
+        let expected = usize::try_from(entry.bytes).map_err(|_| Error::BudgetExceeded)?;
+        let mut data = Vec::new();
+        let (digest, _) = stream(&path, Some(entry.bytes), &check, |chunk| {
+            append(&mut data, chunk, expected)
+        })?;
+        // UTF-8 字符允许跨块。String 接管原缓冲区，只有 Core 要求的 Arc<str> 另占一份。
+        let text = String::from_utf8(data).map_err(|_| Error::Invalid)?;
+        if digest != entry.digest {
+            return Err(Error::Stale);
+        }
+        check()?;
+        let text: Arc<str> = text.into();
+        check()?;
+        Ok(text)
+    }
+    pub(crate) fn read_source(&self, language: Language, name: &str) -> Result<Arc<str>> {
+        self.read_uri(&uri(language, &self.root, name)?)
+    }
+}
+
+impl hyper_lsp_core::shared::WorkspaceFiles for Inventory {
+    fn visit(
+        &self,
+        cancel: &Cancellation,
+        visit: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        self.enumerate(cancel, visit)
+    }
+    fn read(&self, key: &str) -> Result<Arc<str>> {
+        self.read_uri(key)
+    }
+    fn current(&self) -> bool {
+        self.valid()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn stream_stops_after_one_chunk_on_cancellation_and_rejects_file_growth() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().canonicalize().unwrap().join("A.java");
+        let length = CHUNK * 5;
+        fs::write(&path, vec![b'x'; length]).unwrap();
+        let reads = ReadControl::default();
+        let token = Cancellation::default();
+        let _active = reads.begin(1, token.clone()).unwrap();
+        let mut data = Vec::new();
+        let result = stream(&path, Some(length as u64), &|| reads.check(), |chunk| {
+            append(&mut data, chunk, length)?;
+            token.cancel();
+            Ok(())
+        });
+        assert_eq!(result, Err(Error::Cancelled));
+        assert!(!data.is_empty() && data.len() <= CHUNK);
+        assert!(data.capacity() < length);
+        let mut changed = false;
+        let result = stream(&path, None, &|| Ok(()), |_| {
+            if !changed {
+                changed = true;
+                let mut out = File::options().append(true).open(&path).unwrap();
+                out.write_all(b"!").unwrap();
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(Error::Stale));
+    }
+
+    #[test]
+    fn stream_validates_cross_chunk_utf8_empty_files_and_the_current_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let text = format!("{}中文", " ".repeat(CHUNK - 1));
+        fs::write(root.join("A.java"), &text).unwrap();
+        fs::write(root.join("B.java"), [0xe4, 0xb8]).unwrap();
+        fs::write(root.join("C.java"), []).unwrap();
+        let reads = Arc::new(ReadControl::default());
+        let _active = reads.begin(1, Cancellation::default()).unwrap();
+        let files = Inventory::capture(
+            &root,
+            &["A.java".into(), "B.java".into(), "C.java".into()],
+            |_| Some(Language::Java),
+            Arc::new(AtomicU64::new(1)),
+            1,
+            reads.clone(),
+            || true,
+        )
+        .unwrap();
+        let read = |name| files.read_source(Language::Java, name);
+        assert_eq!(read("A.java").unwrap().as_ref(), text);
+        assert_eq!(read("B.java"), Err(Error::Invalid));
+        assert_eq!(read("C.java").unwrap().as_ref(), "");
+        fs::write(root.join("A.java"), "shorter").unwrap();
+        assert_eq!(read("A.java"), Err(Error::Stale));
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            fs::write(outside.path().join("A.java"), text).unwrap();
+            fs::remove_file(root.join("A.java")).unwrap();
+            std::os::unix::fs::symlink(outside.path().join("A.java"), root.join("A.java")).unwrap();
+            let key = files
+                .entries
+                .keys()
+                .find(|k| k.ends_with("/A.java"))
+                .unwrap();
+            assert_eq!(files.read_uri(key), Err(Error::Denied));
+        }
+    }
+
+    #[test]
+    fn editor_read_ignores_navigation_cancel_but_honors_its_own_token() {
+        let reads = ReadControl::default();
+        let editor = Cancellation::default();
+        let _active = reads.begin_editor(editor.clone()).unwrap();
+        reads.cancel_before(u64::MAX);
+        assert_eq!(reads.check(), Ok(()));
+        editor.cancel();
+        assert_eq!(reads.check(), Err(Error::Cancelled));
+    }
+
+    #[test]
+    fn read_binding_is_scoped_even_on_early_exit_and_skips_newer_requests() {
+        let reads = ReadControl::default();
+        let token = Cancellation::default();
+        let early = || -> Result<()> {
+            let _active = reads.begin(2, token.clone())?;
+            assert!(reads.begin(2, Cancellation::default()).is_err());
+            reads.cancel_before(2);
+            reads.check()?;
+            token.cancel();
+            reads.check()
+        };
+        assert_eq!(early(), Err(Error::Cancelled));
+        assert_eq!(reads.check(), Err(Error::Stale));
+        let _active = reads.begin(3, Cancellation::default()).unwrap();
+        reads.cancel_before(2);
+        assert_eq!(reads.check(), Ok(()));
+        reads.cancel_before(4);
+        assert_eq!(reads.check(), Err(Error::Cancelled));
+    }
+
+    #[test]
+    fn sorted_inventory_does_not_keep_source_and_rejects_changed_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let epoch = Arc::new(AtomicU64::new(7));
+        let list = vec!["Z.java".to_owned(), "A.java".to_owned()];
+        fs::write(root.join("Z.java"), "x".repeat(2_000_001)).unwrap();
+        fs::write(root.join("A.java"), "class A{}").unwrap();
+        let reads = Arc::new(ReadControl::default());
+        let _active = reads.begin(1, Cancellation::default()).unwrap();
+        let files = Inventory::capture(
+            &root,
+            &list,
+            |_| Some(Language::Java),
+            epoch.clone(),
+            7,
+            reads.clone(),
+            || true,
+        )
+        .unwrap();
+        let cancel = Cancellation::default();
+        let mut sorted = Vec::new();
+        files
+            .enumerate(&cancel, &mut |key| {
+                sorted.push(key.to_string());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(sorted.len(), 2);
+        assert!(sorted[0].ends_with("/A.java"));
+        assert_eq!(files.read_uri(&sorted[1]).unwrap().len(), 2_000_001);
+        assert!(files.has_language(Language::Java));
+        assert!(!files.contains(Language::Java, "lost.java"));
+        assert_eq!(files.read_uri("file:///other/Z.java"), Err(Error::Denied));
+        fs::write(root.join("A.java"), "class B{}").unwrap();
+        assert_eq!(
+            files.read_source(Language::Java, "A.java"),
+            Err(Error::Stale)
+        );
+        cancel.cancel();
+        assert_eq!(
+            files.enumerate(&cancel, &mut |_| Ok(())),
+            Err(Error::Cancelled)
+        );
+        epoch.fetch_add(1, Ordering::AcqRel);
+        assert_eq!(files.read_uri(&sorted[1]), Err(Error::Stale));
+    }
+}

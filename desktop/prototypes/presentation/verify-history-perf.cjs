@@ -11,6 +11,16 @@ const cases = {
   286: { pages: 1, minBytes: 7_500_000 },
 };
 
+// copyFileSync 返回时缓存写入可能尚未落盘。仅同步隔离副本，避免影响首轮计时。
+function syncFixtureCopy(file) {
+  const fd = fs.openSync(file, "r+");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // 只迁移本次测试生成的草稿到隔离目录，按与服务相同的规范路径定位。
 function prepareHistory(fixture, sample, profile) {
   const dir = path.dirname(fixture);
@@ -26,13 +36,13 @@ function prepareHistory(fixture, sample, profile) {
   const root = path.join(profile, "AAW-Presentation-Lab", "drafts");
   fs.mkdirSync(root, { recursive: true });
   const checkpoint = path.join(root, hash + ".json");
-  fs.writeFileSync(checkpoint, JSON.stringify(snapshot), { flag: "wx" });
+  syncFixtureCopy(sample);
+  fs.writeFileSync(checkpoint, JSON.stringify(snapshot), { flag: "wx", flush: true });
   for (const file of fs.readdirSync(dir)) {
-    if (/^history\.[a-f0-9]{64}\.(base|original)$/.test(file))
-      fs.copyFileSync(
-        path.join(dir, file),
-        path.join(root, hash + file.slice(7)),
-      );
+    if (!/^history\.[a-f0-9]{64}\.(base|original)$/.test(file)) continue;
+    const copy = path.join(root, hash + file.slice(7));
+    fs.copyFileSync(path.join(dir, file), copy, fs.constants.COPYFILE_EXCL);
+    syncFixtureCopy(copy);
   }
   const bytes = fs.statSync(checkpoint).size;
   assert.ok(bytes >= cases[count].minBytes, "测试草稿数据量不足");
@@ -131,6 +141,7 @@ async function measureColors(frame, count) {
       await tick();
       await tick();
       const times = { homeHighlight: [], homeColor: [], menu: [] };
+      const phases = [];
       for (let i = 0; i < 7; i++) {
         for (const [id, color] of [
           ["homeHighlight", i % 2 ? "#92D050" : "#FFFF00"],
@@ -162,6 +173,7 @@ async function measureColors(frame, count) {
           );
           const start = now();
           item.click();
+          const dispatched = now();
           const name =
             id === "homeColor"
               ? "pptx-pending-color"
@@ -175,6 +187,7 @@ async function measureColors(frame, count) {
           )
             throw Error(id + " 未立即在所选文字上预览颜色");
           while (state.rev === rev && now() - start < 2500) await tick();
+          const committed = now();
           if (
             state.rev !== rev + 1 ||
             CSS.highlights.has(name) ||
@@ -201,8 +214,11 @@ async function measureColors(frame, count) {
             )
           )
             throw Error(id + " 画布颜色未更新");
+          const verified = now();
           await tick();
-          times[id].push(now() - start);
+          const end = now();
+          times[id].push(end - start);
+          phases.push({ id, start, dispatched, committed, verified, end });
         }
       }
       // 人为阻塞一次提交，检查预览确实跨帧可见，并且拒绝写入后能回退。
@@ -269,7 +285,22 @@ async function measureColors(frame, count) {
         window.fetch = originalFetch;
         notice.textContent = originalText;
       }
-      return times;
+      // Read the performance timeline only after all timed samples. Include
+      // durations and overlap, never request names, URLs or slide content.
+      const requests = performance.getEntriesByType("resource");
+      return {
+        ...times,
+        colorPhases: phases.map(({ id, start, dispatched, committed, verified, end }) => ({
+          id,
+          dispatchMs: dispatched - start,
+          revisionWaitMs: committed - dispatched,
+          verifyMs: verified - committed,
+          nextFrameMs: end - verified,
+          overlaps: requests
+            .filter((r) => r.startTime < end && r.responseEnd > start)
+            .map((r) => [r.startTime - start, r.responseEnd - start]),
+        })),
+      };
     },
     { count, pages: cases[count].pages },
   );

@@ -554,7 +554,7 @@ it("正式安装包包含语音和唯一的 PPTX 编辑器，沿用现有更新�
   expect(verifier).toContain(
     "(Get-ArchiveEntrySHA256 $archive.FullName $inner) -cne (Get-FileHash $ComponentCache).Hash",
   );
-  expect(verifier).toContain("$setup.Length -gt 191000016");
+  expect(verifier).toContain("if (!$Delta -and $setup.Length -gt 192000000)");
   expect(verifier).toContain(
     "(Get-ArchiveEntrySHA256 $slidesArchive $slidesEntry) -cne $builtSlidesHash",
   );

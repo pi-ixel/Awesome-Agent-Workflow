@@ -1,5 +1,6 @@
 import type { Element, Root } from "hast";
 import type { Plugin } from "unified";
+import { preserveWebLink } from "./webLinks.ts";
 
 const calloutPattern =
   /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n|$)/u;
@@ -123,8 +124,15 @@ export const rehypeReadingMarkup: Plugin<[], Root> = () => (root, file) => {
         }
       }
     }
-    for (const child of node.children)
-      if (child.type === "element") visit(child, task);
+    for (let index = 0; index < node.children.length; index++) {
+      const child = node.children[index]!;
+      if (child.type !== "element") continue;
+      if (child.tagName === "a") {
+        source ??= String(file.value ?? "");
+        preserveWebLink(child, node, index, source, file.data.webReferences);
+      }
+      visit(child, task);
+    }
     if (
       node.type === "element" &&
       node.tagName === "li" &&

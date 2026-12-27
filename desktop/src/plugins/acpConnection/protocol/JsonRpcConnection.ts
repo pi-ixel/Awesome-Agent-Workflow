@@ -25,6 +25,7 @@ import type {
  */
 
 import { createLogger, type Logger } from "../../../shared/logging/logger.ts";
+import { redactEditorReference } from "../../../shared/logging/logPrivacy.ts";
 import type { AcpRawDirection, AcpRawWriter } from "../../diagnostics/types.ts";
 import {
   AcpClosedError,
@@ -154,8 +155,12 @@ export class JsonRpcConnection implements AcpSessionConnection {
       owner?: object;
       cancelOnTimeout?: boolean;
       beforeDispatch?: () => void;
+      afterDispatch?: () => void;
+      verifyDispatch?: () => Promise<void>;
     } = {},
   ): Promise<unknown> {
+    // 请求已从连接调度队列取出。只有需要授权复核的请求才进入异步路径。
+    if (options.verifyDispatch && !this.closed) await options.verifyDispatch();
     if (this.closed) {
       throw new AcpClosedError("ACP 连接已关闭，无法发送请求");
     }
@@ -214,8 +219,19 @@ export class JsonRpcConnection implements AcpSessionConnection {
     });
 
     void responsePromise.catch(() => {});
+    let receipt = options.afterDispatch;
+    const delivered = receipt && (() => {
+      if (scope.signal.aborted || !receipt) return;
+      const notify = receipt;
+      receipt = undefined;
+      try {
+        notify();
+      } catch {
+        this.logger?.warn("ACP 投递回执处理失败", context);
+      }
+    });
     try {
-      this.sendLine(payload, options.beforeDispatch);
+      this.sendLine(payload, options.beforeDispatch, delivered);
     } catch (error) {
       this.logger?.error("ACP 请求发送失败", {
         ...context,
@@ -235,6 +251,8 @@ export class JsonRpcConnection implements AcpSessionConnection {
 
     try {
       const result = await responsePromise;
+      // 旧 transport 没有写入回执，匹配本次 RPC 的响应同样证明已经交付。
+      delivered?.();
       this.logger?.info("ACP 请求完成", {
         ...context,
         stage: "success",
@@ -317,11 +335,23 @@ export class JsonRpcConnection implements AcpSessionConnection {
     return this.nextId;
   }
 
-  private sendLine(payload: Readonly<Record<string, unknown>>, beforeDispatch?: () => void): void {
+  private sendLine(
+    payload: Readonly<Record<string, unknown>>,
+    beforeDispatch?: () => void,
+    afterDispatch?: () => void,
+  ): void {
     const line = JSON.stringify(payload);
     beforeDispatch?.();
     try {
-      this.transport.writeLine(line);
+      if (afterDispatch && this.transport.writeLineConfirmed) {
+        // 保留原请求的取消和超时处理，不阻塞在 stdin 写入上。
+        void this.transport.writeLineConfirmed(line).then(
+          afterDispatch,
+          (error: unknown) => this.failChannel(String(error)),
+        );
+      } else {
+        this.transport.writeLine(line);
+      }
     } catch (error) {
       this.failChannel(String(error));
       throw error;
@@ -353,7 +383,7 @@ export class JsonRpcConnection implements AcpSessionConnection {
 
   private traceRaw(line: string, direction: AcpRawDirection): void {
     try {
-      this.recordRaw?.(line, this.connectionId, direction);
+      this.recordRaw?.(redactEditorReference(line), this.connectionId, direction);
     } catch {
       /* Diagnostics never interrupts the protocol. */
     }

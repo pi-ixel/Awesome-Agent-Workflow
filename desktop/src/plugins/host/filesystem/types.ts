@@ -1,3 +1,6 @@
+import type { ProjectTools } from "./nativeEditorTools.ts";
+import type { NavigationGrant, navigationScope } from "./codeNavigation.ts";
+import type { EditorRecovery } from "./editorRecovery.ts";
 export interface FileEntry {
   path: string;
   name: string;
@@ -96,6 +99,10 @@ export type WindowAction =
   | { op: "save"; destination?: string | null };
 
 export interface DocumentFileHost {
+  readonly recovery?: EditorRecovery;
+  readonly editorTools?: ProjectTools;
+  readonly codeNavigation?: NavigationGrant;
+  readonly navigationScope?: ReturnType<typeof navigationScope>;
   textWindow?(path: string, action: WindowAction): Promise<TextChunk | null>;
   saveWindowCopy?(path: string): Promise<boolean>;
   readonly fileClipboard?: {
@@ -122,6 +129,21 @@ export interface DocumentFileHost {
   openFileSearch?(path: string): Promise<FileSearchSession>;
   preview(path: string): Promise<FilePreview>;
   listWorkspaceFiles(path: string): Promise<readonly string[] | null>;
+  editorConfig?(project: string, path: string): Promise<readonly {
+    directory: string;
+    content: string;
+  }[]>;
+  editorExclusions?(project: string, path: string): Promise<readonly {
+    directory: string;
+    content: string;
+    file: ".gitignore" | ".aiignore";
+  }[]>;
+  saveText?(
+    root: string,
+    path: string,
+    expected: string,
+    contents: string,
+  ): Promise<void>;
   saveMarkdown(
     path: string,
     expected: string,

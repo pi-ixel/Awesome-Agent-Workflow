@@ -32,6 +32,7 @@ import {
 } from "../panelLayout.ts";
 import "./RightPanel.css";
 import { useLayoutMotion } from "../../../../shared/ui/controls/useLayoutMotion.ts";
+import { holdCodeWidth } from "./holdCodeWidth.ts";
 import { ColumnResizer } from "../../../../shared/ui/controls/ColumnResizer.tsx";
 import { EdgeDrawer } from "../../../../shared/ui/controls/EdgeDrawer.tsx";
 import { ColumnResizeContext } from "../columnResizeContext.ts";
@@ -66,7 +67,7 @@ export function PanelWorkspace({
   } | null>(null);
   const [widthHold] = useState(createRightPanelWidthHold);
   useLayoutEffect(() => {
-    if (drag) return;
+    if (drag) return holdCodeWidth(asideRef.current);
     ref.current?.style.removeProperty("grid-template-columns");
   }, [drag]);
   // 完整视图 slot：右栏内容区根 div（tab 条下方）的 ref state（fullViewContext）。

@@ -18,6 +18,7 @@ const focusableSelector =
 const panelSizes = {
   default: "max-h-[85vh] max-w-lg overflow-y-auto",
   dialog: "max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto",
+  fileSearch: "flex h-[min(30rem,calc(100dvh-2rem))] max-w-[57.5rem] flex-col overflow-hidden",
   anchoredDialog: "max-h-full max-w-lg overflow-y-auto",
   settings:
     "flex h-[min(800px,calc(100dvh-32px))] max-w-[960px] min-h-0 flex-col overflow-hidden",
@@ -36,6 +37,7 @@ const backdropClasses = {
   dialog: "items-center bg-overlay-shade/30 p-4",
   // 为最长页签预留约 28rem，内容收短时标题与页签保持原位。
   anchoredDialog: "items-start bg-overlay-shade/30 px-4 pb-4 pt-[max(1rem,calc(50dvh-14rem))]",
+  fileSearch: "items-center bg-overlay-shade/30 p-4",
   settings: centeredScrim,
   form: centeredScrim,
   preview: "items-center bg-overlay-shade/60 p-4 backdrop-blur-sm",

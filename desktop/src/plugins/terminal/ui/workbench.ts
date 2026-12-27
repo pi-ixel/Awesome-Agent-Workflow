@@ -1,10 +1,16 @@
+import type { CodeLink } from "../rendering/terminalLinks.ts";
 import { createElement } from "react";
 import type { TerminalService } from "../service.ts";
 import type { Context } from "cordis";
 import type { WorkbenchContributions } from "../../workbench/types.ts";
 import type { HostStorage } from "../../host/types.ts";
 import { SquareTerminalIcon } from "../../../shared/ui/icons.tsx";
-import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
+import {
+  pathKey,
+  projectFolderPath,
+  resolveFileReference,
+  insidePath,
+} from "../../../shared/panelPaths.ts";
 import { registerTerminalExit } from "../pty/lifecycle.ts";
 import { TerminalPanel } from "./TerminalPanel.tsx";
 import {
@@ -18,6 +24,7 @@ export function terminalDock(
   openExternal: (url: string) => Promise<void>,
   scope?: ToolProjectSource,
   storage?: HostStorage,
+  codeLink?: CodeLink,
 ): WorkbenchContributions["docks"] {
   return {
     id: "terminal",
@@ -31,6 +38,7 @@ export function terminalDock(
       const selection = useToolProject(props.project, scope);
       return createElement(TerminalPanel, {
         ...props,
+        codeLink,
         terminal,
         storage,
         openExternal,
@@ -70,6 +78,31 @@ export function apply(ctx: Context): void {
           workbench.openExternal,
           project.projects.workspace,
           ctx.host.storage,
+          (owner, ref) => {
+            const active = project.projects.workspace.getState().activePath;
+            const grant = ctx.host.files.navigationScope?.getSnapshot();
+            if (
+              !active ||
+              !grant ||
+              ![grant.root, ...grant.related].some(
+                (r) => pathKey(r) === pathKey(projectFolderPath(owner)),
+              )
+            )
+              return;
+            const file = resolveFileReference(projectFolderPath(owner), ref);
+            if (!file?.line || !insidePath(projectFolderPath(owner), file.path))
+              return;
+            const current = () =>
+              grant.current() &&
+              project.projects.workspace.getState().activePath === active;
+            return () => {
+              if (current())
+                void grant.location(file.path).then((target) => {
+                  if (target && current())
+                    void workbench.openPath(active, target, file.line, current);
+                });
+            };
+          },
         ),
       ),
     "terminal:workbench-dock",
@@ -86,14 +119,17 @@ export function apply(ctx: Context): void {
         closed: (path) => {
           const folder = projectFolderPath(path);
           const workspace = project.projects.workspace.getState();
-          const paths = [...workspace.pinnedPaths, ...workspace.recentWorkspaces.map((entry) => entry.path)];
-          const isShared = paths.some((other) =>
-            pathKey(other) !== pathKey(path) && (
-              pathKey(projectFolderPath(other)) === pathKey(folder) ||
-              workspace.projectFolders?.[pathKey(other)]?.relatedPaths.some(
-                (related) => pathKey(related) === pathKey(folder),
-              )
-            ),
+          const paths = [
+            ...workspace.pinnedPaths,
+            ...workspace.recentWorkspaces.map((entry) => entry.path),
+          ];
+          const isShared = paths.some(
+            (other) =>
+              pathKey(other) !== pathKey(path) &&
+              (pathKey(projectFolderPath(other)) === pathKey(folder) ||
+                workspace.projectFolders?.[pathKey(other)]?.relatedPaths.some(
+                  (related) => pathKey(related) === pathKey(folder),
+                )),
           );
           if (!isShared) return terminal.closeTabs(folder);
         },

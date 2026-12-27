@@ -214,12 +214,27 @@ describe("Cordis desktop lifecycle", () => {
     expect(Object.keys(services.acpRuntime).sort()).toEqual(["openIsolated", "protocol", "shutdown"]);
     expect(Object.keys(services.agentRuntime).sort()).toEqual([
       "diagnostics",
+      "inlineEdit",
       "openIsolated",
       "probe",
       "protocol",
       "register",
       "shutdown",
     ]);
+    expect(Object.keys(services.agentRuntime.inlineEdit).sort()).toEqual([
+      "capabilities",
+      "prepare",
+    ]);
+    for (const adapter of services.agents.listBuiltins()) {
+      const status = services.agentRuntime.inlineEdit.capabilities({ adapter });
+      expect(status).toMatchObject({
+        agentId: adapter.id,
+        runtimeId: "acp",
+        available: false,
+        reason: adapter.inlineEditRequirements ? "unverified" : "unsupported",
+      });
+      expect(status.message).toBeTruthy();
+    }
     expect(Object.keys(services.codeagentSdk)).toEqual(["shutdown"]);
     expect(services.agentRuntime.protocol).not.toBe(services.acpRuntime.protocol);
     expect(services.agentRuntime.protocol.selection).toBeUndefined();

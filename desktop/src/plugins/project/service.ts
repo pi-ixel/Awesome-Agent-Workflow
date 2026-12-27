@@ -1,7 +1,9 @@
 import type { Inventory } from "../agentRuntime/service.ts";
 import type { PromptSkills } from "./composer/promptSkills.ts";
+import type { EditorContextSource } from "../../contracts/composer/editorContext.ts";
 import type { RuntimeMcp } from "../../contracts/mcp/runtime.ts";
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
+import type { ProjectInlineEligibility } from "./workspace/inlineEligibility.ts";
 import type { ComponentType, ReactNode } from "react";
 import type { ProjectExtension } from "./ui/extension.ts";
 import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
@@ -152,8 +154,15 @@ export type SessionPreambleProvider = (
   isFirst: boolean,
 ) => SessionPreamble | undefined;
 
+export type { ProjectInlineEligibility };
+
 export interface ProjectWorkspace {
   readonly workspace: WorkspaceView;
+  /** 未指定 Agent 时跟随项目，指定后只查询该通道，不切换聊天。 */
+  readonly inspectInlineEdit?: (
+    project: string,
+    agentId?: string,
+  ) => ProjectInlineEligibility;
   readonly subscribeWorkspaceActivity: (
     path: string,
     listener: () => void,
@@ -434,6 +443,7 @@ export interface EmbeddedSessionProps {
 }
 
 export interface ProjectConversation {
+  readonly registerEditorContext?: (source: EditorContextSource) => () => void;
   readonly promptSkills?: PromptSkills;
   readonly foreground: ProjectForeground;
   readonly expansion: ConversationExpansion;
@@ -492,6 +502,7 @@ export interface ProjectConversation {
 }
 
 export interface ProjectAnnotationEditor {
+  readonly activeScope?: (project:string) => string | undefined;
   readonly current: (project: string) => AnnotationDraftTarget | undefined;
   readonly subscribeTarget: (listener: () => void) => () => void;
   readonly read: (

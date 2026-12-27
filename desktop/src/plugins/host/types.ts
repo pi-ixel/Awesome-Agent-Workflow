@@ -873,3 +873,4 @@ export type {
   CodehubRunResult,
   CodehubHost,
 } from "./adapters/codehub.ts";
+export type { CandidatePage } from "./filesystem/codeNavigation.ts";

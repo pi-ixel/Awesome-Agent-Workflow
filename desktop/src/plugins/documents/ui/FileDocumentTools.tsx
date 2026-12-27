@@ -1,3 +1,4 @@
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
 import { CollapsibleTreePane, TreeBranch, treeChevronClass } from "../../../shared/ui/TreeMotion.tsx";
@@ -56,6 +57,7 @@ function readOutlineWidth() {
 export function FileDocumentTools({
   documents,
   editor,
+  navigating,
   toolbar,
   project,
   scope,
@@ -68,6 +70,7 @@ export function FileDocumentTools({
 }: {
   documents: DocumentsService;
   editor?: MarkdownEditorApi | null;
+  navigating?: boolean;
   toolbar?: HTMLElement | null;
   project?: string;
   scope: string;
@@ -111,6 +114,8 @@ export function FileDocumentTools({
   const searchButton = useRef<HTMLButtonElement>(null);
   const { menu, open: openMenu, dismiss: dismissMenu } = useMenuController();
   const editorFind = editor?.find;
+  const { shortcuts } = useDocumentControls();
+  const findKeys=shortcuts?.label("editor.find")??"Ctrl+F";
   const editorMatches = useSyncExternalStore(
     editorFind?.subscribe ?? noFindSubscription,
     editorFind?.getSnapshot ?? noFindSnapshot,
@@ -179,10 +184,21 @@ export function FileDocumentTools({
       ranges.length ? (i + direction + ranges.length) % ranges.length : 0,
     );
   }, [editorFind, ranges.length]);
+  useEffect(()=>{
+    if(!shortcuts)return;
+    const bindFind=(replace:boolean)=>shortcuts.bind(replace?"editor.replace":"editor.find",event=>{
+      if(documents.fileFind.owner(event)!==scope || (replace&&(!editorFind||editor?.readOnly))) return false;
+      setReplaceOpen(replace);
+      openFind();
+      return true;
+    });
+    const find=bindFind(false),replace=bindFind(true);
+    return ()=>{find();replace();};
+  },[shortcuts,documents,scope,openFind,editorFind,editor?.readOnly]);
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
-      if (documents.fileFind.owner(event) !== scope) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      if (event.isComposing || event.keyCode === 229 || documents.fileFind.owner(event) !== scope) return;
+      if (!shortcuts && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopImmediatePropagation();
         openFind();
@@ -190,7 +206,7 @@ export function FileDocumentTools({
         event.preventDefault();
         event.stopImmediatePropagation();
         closeFind();
-      } else if ((event.key === "F3" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")) &&
+      } else if ((event.key === "F3" || (!shortcuts && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")) &&
         (open || editorFind)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -200,7 +216,7 @@ export function FileDocumentTools({
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
-  }, [documents, scope, open, openFind, closeFind, editorFind, editorMatches?.query.valid, menu, move]);
+  }, [documents, scope, open, openFind, closeFind, editorFind, editorMatches?.query.valid, menu, move, shortcuts]);
   useEffect(() => {
     if (open) input.current?.focus({ preventScroll: true });
   }, [open, source]);
@@ -389,7 +405,7 @@ export function FileDocumentTools({
                 ref={searchButton}
                 type="button"
                 aria-label="搜索文件"
-                data-hint="搜索文件（Ctrl+F）"
+                data-hint={findKeys?"搜索文件（"+findKeys+"）":"搜索文件"}
                 className={`${iconButton} ${open ? "bg-selected text-ink" : ""}`}
                 onClick={openFind}
               >
@@ -399,19 +415,6 @@ export function FileDocumentTools({
             toolbar,
           )
         : null}
-      {project && (
-        <FileAnnotations
-          documents={documents}
-          root={content}
-          project={project}
-          path={path}
-          text={text}
-          source={source}
-          instance={scope}
-          reveal={reveal}
-          sourceEditor={editor}
-        />
-      )}
       <div
         ref={splitRow}
         className={`@container flex min-h-0 min-w-0 flex-1 ${resizingOutline ? "select-none" : ""}`}
@@ -501,16 +504,28 @@ export function FileDocumentTools({
               onClose={closeFind}
               inputRef={input}
               enterNavigates
-              actions={editorFind && editorMatches && (
-                <div className="flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5">
-                  <ActionButton
+            >
+              {editorFind && editorMatches && (
+                <div className="flex min-h-8 flex-wrap items-center justify-end gap-0.5 border-t border-line px-2">
+                  {editorMatches.limited && <ActionButton tone="ghost" aria-label="取消选区限定"
+                    data-hint="取消选区限定" className="shrink-0 bg-selected px-1.5 text-ui-caption text-ink"
+                    onClick={() => editorFind.clearScope()}>选区 ×</ActionButton>}
+                  {markdownFindOptions.map(({key,label}) => (
+                    <IconButton key={key} iconSize="compact" type="button" aria-label={label}
+                      data-hint={label} aria-pressed={editorMatches.query[key]}
+                      className={findActionClass + (editorMatches.query[key] ? " " + rowSelectedClass : "")}
+                      onClick={() => editorFind.setQuery({[key]: !editorMatches.query[key]})}>
+                      <span aria-hidden="true" className="font-mono text-ui-caption">{key === "caseSensitive" ? "Aa" : key === "regexp" ? ".*" : "↔"}</span>
+                    </IconButton>
+                  ))}
+                  {!editor?.readOnly && <ActionButton
                     tone="ghost"
                     aria-expanded={replaceOpen}
                     className="shrink-0 px-1.5 text-ui-caption"
                     onClick={() => setReplaceOpen((expanded) => !expanded)}
                   >
                     替换
-                  </ActionButton>
+                  </ActionButton>}
                   <IconButton iconSize="compact"
                     type="button"
                     aria-label="更多查找选项"
@@ -539,8 +554,7 @@ export function FileDocumentTools({
                   </IconButton>
                 </div>
               )}
-            >
-              {editorFind && editorMatches && replaceOpen && (
+              {!editor?.readOnly && editorFind && editorMatches && replaceOpen && (
                 <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2">
                   <input
                     aria-label="替换为"
@@ -568,6 +582,21 @@ export function FileDocumentTools({
           )}
         </div>
       </div>
+      {/* 正文 ref 挂载后立即绑定选区事件，保证第一次可见时就能批注。 */}
+      {project && (
+        <FileAnnotations
+          documents={documents}
+          root={content}
+          project={project}
+          path={path}
+          text={text}
+          source={source}
+          instance={scope}
+          reveal={reveal}
+          navigating={navigating}
+          sourceEditor={editor}
+        />
+      )}
       {open && editorFind && menu && (
         <ContextMenu entries={menu.entries} placement={menu.placement} label={menu.label}
           trigger={menu.trigger} closing={menu.closing} onDismiss={dismissMenu} />

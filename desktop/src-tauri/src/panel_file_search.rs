@@ -16,7 +16,6 @@ use tauri::{Manager, Resource, ResourceId, Webview};
 // 分批排序超大目录，限制临时内存；批次和读取游标都不是搜索上限。
 const MAX_DIRECTORY_BATCH: usize = 10_000;
 const SCAN_SLICE: usize = 8192;
-const MAX_DEPTH: usize = 24;
 const PAGE_SIZE: usize = 256;
 const SKIP: &[&str] = &[
     ".git",
@@ -42,24 +41,19 @@ struct IndexedEntry {
     // 全小写路径直接复用原文。
     folded: Option<Box<str>>,
     directory: bool,
+    #[cfg(aaw_navigation)]
+    link: bool,
 }
 
 #[derive(Default)]
 struct Notices {
     unreadable: bool,
-    depth_limit: bool,
 }
 
 impl Notices {
     fn message(&self) -> Option<String> {
-        let messages: Vec<_> = [
-            (self.unreadable, "部分目录读取失败，搜索结果不完整。"),
-            (self.depth_limit, "部分目录超过 24 层，搜索结果不完整。"),
-        ]
-        .into_iter()
-        .filter_map(|(show, message)| show.then_some(message))
-        .collect();
-        (!messages.is_empty()).then(|| messages.join(" "))
+        self.unreadable
+            .then(|| "部分目录读取失败，搜索结果不完整。".to_owned())
     }
 }
 
@@ -72,12 +66,24 @@ struct Index {
 }
 
 #[derive(Default)]
-struct Search {
+pub(crate) struct Search {
+    #[cfg(aaw_navigation)]
+    task: std::sync::OnceLock<std::sync::Weak<Search>>,
     cancelled: AtomicBool,
     index: Mutex<Index>,
 }
 
+impl Search {
+    fn stopped(&self) -> bool {
+        #[cfg(aaw_navigation)]
+        if self.task.get().is_some_and(|weak| weak.strong_count() <= 1) {
+            return true;
+        }
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
 struct SearchResource {
+    shared: bool,
     root: PathBuf,
     search: Arc<Search>,
 }
@@ -86,7 +92,9 @@ impl Resource for SearchResource {}
 
 impl Drop for SearchResource {
     fn drop(&mut self) {
-        self.search.cancelled.store(true, Ordering::Relaxed);
+        if !self.shared {
+            self.search.cancelled.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -119,7 +127,7 @@ fn is_link(entry: &fs::DirEntry, kind: fs::FileType) -> io::Result<bool> {
     {
         use std::os::windows::fs::MetadataExt;
         const REPARSE_POINT: u32 = 0x400;
-        Ok(kind.is_dir() && entry.metadata()?.file_attributes() & REPARSE_POINT != 0)
+        Ok(entry.metadata()?.file_attributes() & REPARSE_POINT != 0)
     }
     #[cfg(not(windows))]
     {
@@ -134,19 +142,47 @@ fn publish(search: &Search, pending: &mut Vec<IndexedEntry>) {
     }
 }
 
-fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
-    let root = absolute(&display_path(root))?;
-    let mut queue = VecDeque::from([(PathBuf::new(), 0)]);
+// 只接受从已规范化根和 read_dir 返回的真实名称构成的路径。
+// 入队后任意一级都可能变成链接，打开前后及每批发布前重新验证。
+fn check_directory(path: &Path) -> io::Result<()> {
+    if path.canonicalize()? != path {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+fn read_directory(path: &Path) -> io::Result<fs::ReadDir> {
+    check_directory(path)?;
+    let listing = fs::read_dir(path)?;
+    check_directory(path)?;
+    Ok(listing)
+}
+
+fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, String> {
+    const { assert!(BATCH > 0) };
+    // 共享的语义索引已绑定规范化根，不允许后台任务启动前被换到别处。
+    let resolved = absolute(&display_path(root))?;
+    #[cfg(aaw_navigation)]
+    if search.task.get().is_some()
+        && Path::new(&display_path(&resolved)) != Path::new(&display_path(root))
+    {
+        return Err("搜索根目录已变化".into());
+    }
+    let root = resolved;
+    let mut queue = VecDeque::from([PathBuf::new()]);
     let mut pending = Vec::new();
     let mut last_publish = Instant::now();
     let mut notices = Notices::default();
-    while let Some((dir, depth)) = queue.pop_front() {
-        if search.cancelled.load(Ordering::Relaxed) {
+    while let Some(dir) = queue.pop_front() {
+        if search.stopped() {
             return Ok(notices);
         }
-        let listing = match fs::read_dir(root.join(&dir)) {
+        let current = root.join(&dir);
+        let listing = match read_directory(&current) {
             Ok(listing) => listing,
-            Err(error) if depth == 0 => return Err(format!("无法读取搜索目录：{error}")),
+            Err(error) if dir.as_os_str().is_empty() => {
+                return Err(format!("无法读取搜索目录：{error}"));
+            }
             Err(_) => {
                 notices.unreadable = true;
                 continue;
@@ -160,13 +196,20 @@ fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
         let folded_prefix = prefix.to_lowercase();
         while listing.peek().is_some() {
             let mut entries = Vec::new();
-            for entry in listing.by_ref().take(MAX_DIRECTORY_BATCH) {
-                if search.cancelled.load(Ordering::Relaxed) {
+            for entry in listing.by_ref().take(BATCH) {
+                if search.stopped() {
                     return Ok(notices);
                 }
                 let entry = entry.and_then(|entry| {
                     let kind = entry.file_type()?;
+                    // 面板仍能搜索链接本身。正文与语义扫描不读取链接目标。
                     let link = is_link(&entry, kind)?;
+                    #[cfg(windows)]
+                    let directory = {
+                        use std::os::windows::fs::FileTypeExt;
+                        kind.is_dir() || kind.is_symlink_dir()
+                    };
+                    #[cfg(not(windows))]
                     let directory = kind.is_dir() || (link && entry.path().is_dir());
                     let name = entry.file_name();
                     let folded_name = name.to_string_lossy().to_lowercase();
@@ -179,16 +222,19 @@ fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
             }
             // 普通目录保持文件树顺序，超大目录按批次增量发布。
             entries.sort_unstable_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
-            if search.cancelled.load(Ordering::Relaxed) {
+            if search.stopped() {
                 return Ok(notices);
+            }
+            if let Err(error) = check_directory(&current) {
+                if dir.as_os_str().is_empty() {
+                    return Err(format!("无法读取搜索目录：{error}"));
+                }
+                notices.unreadable = true;
+                break;
             }
             for (name, folded_name, directory, link) in entries {
                 if directory && !link && !SKIP.contains(&folded_name.as_str()) {
-                    if depth + 1 < MAX_DEPTH {
-                        queue.push_back((dir.join(&name), depth + 1));
-                    } else {
-                        notices.depth_limit = true;
-                    }
+                    queue.push_back(dir.join(&name));
                 }
                 let name = name.to_string_lossy();
                 let folded = (prefix != folded_prefix || *name != folded_name).then(|| {
@@ -200,13 +246,15 @@ fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
                     relative: [prefix.as_str(), &name].concat().into_boxed_str(),
                     folded,
                     directory,
+                    #[cfg(aaw_navigation)]
+                    link,
                 });
                 if pending.len() >= PAGE_SIZE {
                     publish(search, &mut pending);
                     last_publish = Instant::now();
                 }
             }
-            if depth == 0 || last_publish.elapsed() >= Duration::from_millis(8) {
+            if dir.as_os_str().is_empty() || last_publish.elapsed() >= Duration::from_millis(8) {
                 publish(search, &mut pending);
                 last_publish = Instant::now();
             }
@@ -216,8 +264,53 @@ fn scan(search: &Search, root: &Path) -> Result<Notices, String> {
     Ok(notices)
 }
 
+#[cfg(aaw_navigation)]
+impl Search {
+    pub(crate) fn start(root: PathBuf) -> Arc<Self> {
+        let search = Arc::new(Self::default());
+        let _ = search.task.set(Arc::downgrade(&search));
+        let task = search.clone();
+        tauri::async_runtime::spawn_blocking(move || finish_scan(&task, &root));
+        search
+    }
+    pub(crate) fn next_file(&self, at: &mut usize) -> Result<(Option<String>, bool, bool), String> {
+        let index = self.index.lock().map_err(|_| "文件索引不可用")?;
+        while let Some(e) = index.entries.get(*at) {
+            *at += 1;
+            if !e.directory && !e.link {
+                return Ok((Some(e.relative.to_string()), false, false));
+            }
+        }
+        Ok((
+            None,
+            index.done,
+            index.notice.is_some() || index.error.is_some(),
+        ))
+    }
+    pub(crate) fn sources(&self) -> Result<Option<Vec<String>>, String> {
+        let index = self.index.lock().map_err(|_| "文件索引不可用")?;
+        if !index.done {
+            return Ok(None);
+        }
+        if index.notice.is_some() || index.error.is_some() {
+            return Err("文件列表不完整".into());
+        }
+        Ok(Some(
+            index
+                .entries
+                .iter()
+                .filter(|e| {
+                    !e.directory
+                        && !e.link
+                        && crate::live_navigation::input_language(&e.relative).is_some()
+                })
+                .map(|e| e.relative.to_string())
+                .collect(),
+        ))
+    }
+}
 fn finish_scan(search: &Search, root: &Path) {
-    let result = scan(search, root);
+    let result = scan::<MAX_DIRECTORY_BATCH>(search, root);
     let mut index = search.index.lock().unwrap();
     match result {
         Ok(notices) => index.notice = notices.message(),
@@ -269,12 +362,20 @@ pub fn panel_file_search_start(webview: Webview, path: String) -> Result<Resourc
     if !root.is_absolute() {
         return Err("需要明确的绝对路径".into());
     }
-    let search = Arc::new(Search::default());
+    #[cfg(aaw_navigation)]
+    let shared = crate::live_navigation::catalog(webview.label(), &root);
+    #[cfg(not(aaw_navigation))]
+    let shared: Option<Arc<Search>> = None;
+    let start = shared.is_none();
+    let search = shared.unwrap_or_default();
     let id = webview.resources_table().add(SearchResource {
+        shared: !start,
         root: root.clone(),
         search: search.clone(),
     });
-    tauri::async_runtime::spawn_blocking(move || finish_scan(&search, &root));
+    if start {
+        tauri::async_runtime::spawn_blocking(move || finish_scan(&search, &root));
+    }
     Ok(id)
 }
 
@@ -299,7 +400,9 @@ pub async fn panel_file_search_page(
 #[tauri::command]
 pub fn panel_file_search_stop(webview: Webview, id: ResourceId) {
     if let Ok(resource) = webview.resources_table().take::<SearchResource>(id) {
-        resource.search.cancelled.store(true, Ordering::Relaxed);
+        if !resource.shared {
+            resource.search.cancelled.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -345,6 +448,8 @@ mod tests {
             relative: name.into(),
             folded: None,
             directory: false,
+            #[cfg(aaw_navigation)]
+            link: false,
         };
         publish(&search, &mut vec![sample("a.html"), sample("b.ts")]);
         let initial = page(&search.index.lock().unwrap(), root, "html", 0).unwrap();
@@ -379,6 +484,8 @@ mod tests {
                 relative: format!("{i}.ts").into_boxed_str(),
                 folded: None,
                 directory: false,
+                #[cfg(aaw_navigation)]
+                link: false,
             })
             .collect();
         publish(&search, &mut entries);
@@ -397,30 +504,140 @@ mod tests {
             assert!(result.more && result.entries.is_empty());
         }
         drop(index);
+        drop(SearchResource {
+            shared: true,
+            root: root.path().into(),
+            search: search.clone(),
+        });
+        assert!(!search.cancelled.load(Ordering::Relaxed));
         let resource = SearchResource {
+            shared: false,
             root: root.path().into(),
             search: search.clone(),
         };
         drop(resource);
         assert!(search.cancelled.load(Ordering::Relaxed));
         fs::write(root.path().join("later.ts"), "").unwrap();
-        scan(&search, root.path()).unwrap();
+        scan::<MAX_DIRECTORY_BATCH>(&search, root.path()).unwrap();
         assert_eq!(search.index.lock().unwrap().entries.len(), 20_001);
     }
 
     #[test]
-    fn depth_limit_keeps_visible_directories_and_root_failure_is_an_error() {
+    fn directory_batches_continue_through_the_last_file_and_subdirectory() {
         let root = tempfile::tempdir().unwrap();
-        let deep = root.path().join("a/".repeat(MAX_DEPTH));
+        for i in 0..10 {
+            let sub = root.path().join(format!("sub{i}"));
+            fs::create_dir(&sub).unwrap();
+            fs::write(sub.join("nested.java"), "").unwrap();
+            fs::write(root.path().join(format!("file{i}.java")), "").unwrap();
+        }
+        let search = Search::default();
+        // 缩小批次，让真实目录枚举跨过多个整批和最后一个不足整批的尾部。
+        let notices = scan::<3>(&search, root.path()).unwrap();
+        assert!(notices.message().is_none());
+        let index = search.index.lock().unwrap();
+        let paths = index
+            .entries
+            .iter()
+            .map(|e| e.relative.as_ref())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(index.entries.len(), 30);
+        assert_eq!(paths.len(), 30);
+        for i in 0..10 {
+            assert!(paths.contains(format!("sub{i}/nested.java").as_str()));
+            assert!(paths.contains(format!("file{i}.java").as_str()));
+        }
+    }
+
+    #[test]
+    fn missing_queued_directory_cannot_be_read() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().canonicalize().unwrap().join("gone");
+        assert!(read_directory(&path).is_err());
+        fs::write(&path, "").unwrap();
+        assert!(read_directory(&path).is_err());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn skips_links_and_rechecks_queued_paths_before_descent() {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as link;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir as link;
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let root = base.join("project");
+        let outside = base.join("outside");
+        fs::create_dir_all(outside.join("nested")).unwrap();
+        fs::write(outside.join("nested/private.java"), "").unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("public.java"), "").unwrap();
+        let queued = root.join("alias");
+        if let Err(error) = link(&outside, &queued) {
+            // Windows 无开发者模式或创建符号链接权限时不能构造此夹具。
+            #[cfg(windows)]
+            if error.raw_os_error() == Some(1314) {
+                return;
+            }
+            panic!("{error}");
+        }
+        assert!(read_directory(&queued).is_err());
+        assert!(read_directory(&queued.join("nested")).is_err());
+        link(&root, root.join("loop")).unwrap();
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as link_file;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file as link_file;
+        link_file(
+            outside.join("nested/private.java"),
+            root.join("shortcut.java"),
+        )
+        .unwrap();
+        let search = Search::default();
+        finish_scan(&search, &root);
+        let index = search.index.lock().unwrap();
+        let result = page(&index, &root, "java", 0).unwrap();
+        assert!(result.done && result.notice.is_none());
+        assert_eq!(result.entries.len(), 2);
+        assert_eq!(result.entries[0].relative_path, "public.java");
+        assert_eq!(result.entries[1].relative_path, "shortcut.java");
+        drop(index);
+        #[cfg(aaw_navigation)]
+        {
+            assert_eq!(search.sources().unwrap().unwrap(), vec!["public.java"]);
+            let mut offset = 0;
+            assert_eq!(
+                search.next_file(&mut offset).unwrap().0.as_deref(),
+                Some("public.java")
+            );
+            assert_eq!(search.next_file(&mut offset).unwrap(), (None, true, false));
+        }
+    }
+
+    #[test]
+    fn deep_source_is_searchable_and_root_failure_is_an_error() {
+        let root = tempfile::tempdir().unwrap();
+        let deep = root.path().join("a/".repeat(36));
         fs::create_dir_all(&deep).unwrap();
-        fs::write(deep.join("too-deep.html"), "").unwrap();
+        fs::write(deep.join("Tail.java"), "interface Tail {}").unwrap();
         let search = Search::default();
         finish_scan(&search, root.path());
         let index = search.index.lock().unwrap();
-        let result = page(&index, root.path(), "html", 0).unwrap();
-        assert!(result.entries.is_empty());
+        let result = page(&index, root.path(), "tail.java", 0).unwrap();
+        assert_eq!(result.entries.len(), 1);
+        assert_eq!(
+            result.entries[0].relative_path,
+            "a/".repeat(36) + "Tail.java"
+        );
         assert!(result.done);
-        assert!(result.notice.unwrap().contains("24"));
+        assert!(result.notice.is_none());
+        drop(index);
+        #[cfg(aaw_navigation)]
+        assert_eq!(
+            search.sources().unwrap().unwrap(),
+            vec!["a/".repeat(36) + "Tail.java"]
+        );
         let missing = Search::default();
         finish_scan(&missing, &root.path().join("missing"));
         assert!(page(&missing.index.lock().unwrap(), root.path(), "html", 0).is_err());

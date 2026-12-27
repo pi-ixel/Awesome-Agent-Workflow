@@ -1,0 +1,53 @@
+import { EditorView } from "@codemirror/view";
+import { EditorState } from "@codemirror/state";
+import { history, undo } from "@codemirror/commands";
+import { afterEach, expect, it } from "vitest";
+import {
+  markdownFindExtension,
+  markdownFindView,
+} from "../../../src/plugins/documents/ui/markdownFind.ts";
+let view: EditorView;
+afterEach(() => view.destroy());
+function setup(doc: string, anchor: number, head: number) {
+  view = new EditorView({
+    state: EditorState.create({
+      doc,
+      selection: { anchor, head },
+      extensions: [
+        history(),
+        EditorState.allowMultipleSelections.of(true),
+        markdownFindExtension,
+      ],
+    }),
+  });
+  return view.plugin(markdownFindView)!;
+}
+it("limits multiline regex, maps edits and undoes all replacements together", () => {
+  const doc = "id1\nid2\nid3\nid4";
+  const find = setup(doc, 4, 11);
+  expect(find.selectedText()).toBe("");
+  find.show("id(\\d)");
+  find.setQuery({ regexp: true, replace: "key$1\\n!" });
+  expect(find.getSnapshot()).toMatchObject({ limited: true, matchCount: 2 });
+  find.move(1);
+  expect(view.state.selection.main.from).toBe(4);
+  find.replace(true);
+  expect(view.state.doc.toString()).toBe("id1\nkey2\n!\nkey3\n!\nid4");
+  expect(find.getSnapshot().matchCount).toBe(0);
+  expect(undo(view)).toBe(true);
+  expect(view.state.doc.toString()).toBe(doc);
+  expect(find.getSnapshot().matchCount).toBe(2);
+  view.dispatch({ changes: { from: 0, insert: "id0\n" } });
+  expect(find.getSnapshot().matchCount).toBe(2);
+  find.clearScope();
+  expect(find.getSnapshot()).toMatchObject({ limited: false, matchCount: 5 });
+});
+it("counts escaped newlines and supports selecting over a thousand matches", () => {
+  const find = setup("ab\n".repeat(1024), 0, 2);
+  expect(find.selectedText()).toBe("ab");
+  find.show("ab\\n");
+  expect(find.getSnapshot().matchCount).toBe(1024);
+  find.show("ab");
+  find.selectAll();
+  expect(view.state.selection.ranges.length).toBe(1024);
+});

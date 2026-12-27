@@ -83,7 +83,7 @@ it("installs document contributions and scopes project close to the addressed pr
     edit(external);
     release();
     edit(other);
-    expect(workbench.navigationGuard.pending()).toBe(true);
+    expect(workbench.navigationGuard.pending()).toBe(false);
     const cancelled = project.projects.removeProject("D:/demo");
     expect(project.projects.removeProject("d:\\DEMO")).toBe(cancelled);
     await vi.waitFor(() =>
@@ -112,6 +112,81 @@ it("installs document contributions and scopes project close to the addressed pr
     await runtime.shutdown();
     expect(editor.state.getState().documents).toEqual({});
     expect(workbench.getSnapshot().panels).toEqual([]);
+  } finally {
+    await runtime.shutdown();
+    if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
+    else localStorage.setItem(workspaceKey, savedWorkspace);
+  }
+});
+
+it("keeps manual drafts across navigation and limits close decisions to the removed tabs", async () => {
+  const workspaceKey = "aaw-desktop/workspace/v1";
+  const savedWorkspace = localStorage.getItem(workspaceKey);
+  localStorage.removeItem(workspaceKey);
+  const runtime = createTestDesktopRuntime(
+    { attachPreloading: () => () => {}, close: () => Promise.resolve() },
+    undefined,
+    installDesktopWorkbench,
+  );
+  try {
+    const { workbench, documents, project } = await runtime.ready;
+    const { editor } = documents;
+    const root = "D:/switch-drafts";
+    const alternate = "D:/other-drafts";
+    project.projects.openWorkspace(root);
+    const a = root + "/A.java", b = root + "/B.java", c = alternate + "/C.java";
+    const panels = workbench.panels.getState();
+    const current = () => workbench.panels.getState().projects[root.toLowerCase()]!;
+    const tab = (path: string) => documentTab(path, false);
+    const nav = workbench.navigation.getState();
+    nav.openView("session", root);
+    for (const path of [a, b, c]) {
+      const owner = path === c ? alternate : root;
+      panels.openTab(owner, tab(path));
+      const release = editor.retain(path, owner);
+      editor.receive(path, "saved");
+      editor.edit(path, "draft");
+      release();
+    }
+    expect(current().active).toBe(tab(b).id);
+    panels.activate(root, tab(a).id);
+    expect(current().active).toBe(tab(a).id);
+    panels.collapse(root);
+    expect(current().open).toBe(false);
+    panels.open(root);
+    nav.toggleOverlay("settings");
+    expect(workbench.navigation.getState().overlay).toBe("settings");
+    nav.closeOverlay();
+    nav.openView("session", alternate);
+    expect(workbench.navigation.getState().contextPath).toBe(alternate);
+    expect(editor.unsaved()).toHaveLength(3);
+    expect(workbench.navigationGuard.pending()).toBe(false);
+    project.projects.closeWorkspace();
+    expect(editor.state.getState().confirmationProject).toBe(root);
+    await editor.settle("cancel");
+    expect(project.projects.workspace.getState().activePath).toBe(root);
+    panels.closeTab(root, tab(b).id);
+    expect(workbench.navigationGuard.pending()).toBe(true);
+    expect(editor.state.getState().confirmationPaths).toEqual([b]);
+    await editor.settle("cancel");
+    expect(current().tabs).toHaveLength(2);
+    panels.closeOthers(root, tab(a).id);
+    await editor.settle("discard");
+    expect(current().tabs.map((t) => t.id)).toEqual([tab(a).id]);
+    expect(editor.unsaved().map((doc) => doc.path)).toEqual([a, c]);
+    panels.openTab(root, tab(b));
+    editor.receive(b, "saved");
+    editor.edit(b, "draft");
+    panels.closeAll(root);
+    expect(editor.state.getState().confirmationPaths).toEqual([a, b]);
+    await editor.settle("discard");
+    expect(current().tabs).toHaveLength(0);
+    expect(editor.unsaved().map((doc) => doc.path)).toEqual([c]);
+    const exit = workbench.navigationGuard.confirm();
+    expect(editor.state.getState().confirmationPaths).toBeUndefined();
+    await editor.settle("cancel");
+    await expect(exit).resolves.toBe(false);
+    expect(editor.snapshot(c)?.text).toBe("draft");
   } finally {
     await runtime.shutdown();
     if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
@@ -224,6 +299,7 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
   const path = "D:/annotation-targets";
   const file = path + "/notes.md";
   const quote = "待评审的段落";
+  let stopObserving: (() => void) | undefined;
   const preview = vi.spyOn(NativePanelService.prototype, "preview").mockResolvedValue({
     kind: "text", content: quote, bytes: 18, mime: "text/markdown",
   });
@@ -256,7 +332,20 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
       visible: true,
       openPath: vi.fn(),
     })).unmount;
-    const paragraph = await screen.findByText(quote);
+    // 首次正文提交后立刻选择，不等 findByText 的异步包装刷新被动 effect。
+    const paragraph = await new Promise<HTMLElement>((resolve) => {
+      const existing = screen.queryByText(quote);
+      if (existing) return resolve(existing);
+      const observer = new MutationObserver(() => {
+        const p = screen.queryByText(quote);
+        if (p) {
+          observer.disconnect();
+          resolve(p);
+        }
+      });
+      observer.observe(document.body, { subtree: true, childList: true });
+      stopObserving = () => observer.disconnect();
+    });
     const selectQuote = () => {
       const text = paragraph.firstChild!;
       const range = document.createRange();
@@ -343,6 +432,7 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
     expect(onTarget).not.toHaveBeenCalled();
     expect(onDraft).not.toHaveBeenCalled();
   } finally {
+    stopObserving?.();
     window.getSelection()?.removeAllRanges();
     unmount?.();
     await runtime.shutdown();

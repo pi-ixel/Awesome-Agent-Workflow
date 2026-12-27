@@ -1,9 +1,11 @@
+import { navigationPreference } from "../../src/shared/navigationPreference.ts";
 import { Settings as VoiceSettings } from "../../src/plugins/voiceInput/ui/Settings.tsx";
 import { createRoot } from "react-dom/client";
 import { Disclosure } from "../../src/shared/ui/Disclosure.tsx";
 import { BrandLoading } from "../../src/shared/ui/BrandLoading.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { MarkdownAppearance } from "../../src/shared/ui/markdown/theme.ts";
+import { MarkdownSystemBrowser } from "../../src/shared/ui/markdown/systemBrowser.ts";
 import { observeAppearance } from "../../src/shared/ui/observeAppearance.ts";
 import { FileDisplayIcon } from "../../src/shared/ui/file-icons/fileDisplay.tsx";
 import { ICON_VARIANTS } from "../../src/shared/ui/file-icons/fileDisplayHelpers.ts";
@@ -20,6 +22,10 @@ import {
 } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
+import { createEditorPreferences } from "../../src/plugins/workbench/appearance/editorPreferences.ts";
+import { createConfigurationScope } from "../../src/plugins/configuration/storage/records.ts";
+import { EditorSettings } from "../../src/plugins/workbench/ui/EditorSettings.tsx";
+import { formatRemoteProjectPath } from "../../src/shared/panelPaths.ts";
 import { workbenchSettings } from "../../src/plugins/workbench/ui/settingsContributions.tsx";
 import { EmptyState } from "../../src/shared/ui/EmptyState.tsx";
 import { ActionButton, Checkbox, rowSelectedClass } from "../../src/shared/ui/controls.tsx";
@@ -55,6 +61,23 @@ const workbench = {
   getSnapshot: () => snapshot,
   subscribe: () => () => {},
 } as unknown as WorkbenchService;
+// The isolated fixture exercises SSH-specific preferences without connecting to a host.
+function editorSurface() {
+  let record: string | null = null;
+  const owner = createEditorPreferences(createConfigurationScope({
+    getItem: () => record,
+    setItem: (_, value) => { record = value; },
+  }, "editor-fixture"));
+  owner.service.enable("autoSave", "remoteAutoSave", "font", "tabSize", "softWrap", "editorContext");
+  const state = { contextPath: formatRemoteProjectPath("fixture", "/sample") };
+  return {
+    ...workbench,
+    navigation: { getState: () => state, subscribe: () => () => {} },
+    editorPreferences: owner.service,
+  } as unknown as WorkbenchService;
+}
+const editorWorkbench = editorSurface();
+const { View: NavigationSettings } = workbenchSettings.find(item => item.id === "code-intelligence")!;
 const { View: GeneralSettings } = workbenchSettings.find(
   (entry) => entry.id === "general",
 )!;
@@ -68,6 +91,7 @@ const TerminalFixture = terminalParams.has("terminal-dock")
 const BrowserFixture = terminalParams.has("browser-appearance")
   ? (await import("./browserAppearanceFixture.tsx")).BrowserAppearanceFixture
   : null;
+if (terminalParams.has("navigation-available")) navigationPreference.supported();
 const updateFixtures = terminalParams.has("update-button") || terminalParams.has("update-settings") || terminalParams.has("switch-settings")
   ? await import("./updateButtonFixture.tsx")
   : null;
@@ -160,6 +184,16 @@ function MarkdownSample() {
             ].join("\n\n")}
           />
         </div>
+      ) : terminalParams.has("signed-link") ? (
+        <MarkdownView
+          replyFiles={{ root: "/project" }}
+          onOpenExternal={reportSampleLink}
+          text={"https://example.org/report?a[]=1&amp;b=A+B&range=$5-$10&sig=abc_"}
+        />
+      ) : terminalParams.has("system-browser") ? (
+        <MarkdownSystemBrowser.Provider value={reportSampleLink}>
+          <MarkdownView text="[工作流文档](https://example.org/guide) 和 http://localhost:5173/demo" />
+        </MarkdownSystemBrowser.Provider>
       ) : linkSample ? (
         <MarkdownView fileRoot="/project" onOpenFile={reportSampleFile} onOpenExternal={reportSampleLink}
           replyFiles={{
@@ -216,6 +250,12 @@ createRoot(document.querySelector("#root")!).render(
       {TerminalFixture && <TerminalFixture />}
       {BrowserFixture && <BrowserFixture />}
       {UpdateFixture && <UpdateFixture />}
+      {terminalParams.has("update-settings") && <NavigationSettings active />}
+      {terminalParams.has("update-settings") && (
+        <WorkbenchContext.Provider value={editorWorkbench}>
+          <EditorSettings />
+        </WorkbenchContext.Provider>
+      )}
       {AdditionalSwitchFixture && <AdditionalSwitchFixture />}
       {AnnotationSummaryFixture && <AnnotationSummaryFixture />}
       {FeedbackFixture && <FeedbackFixture />}

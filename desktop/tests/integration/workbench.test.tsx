@@ -39,6 +39,7 @@ import { dialogHost } from "../../src/plugins/host/window/dialogs.ts";
 import { NativePanelService } from "../../src/plugins/host/filesystem/panelService.ts";
 import type { BrowserHost } from "../../src/plugins/host/browser/types.ts";
 import { pathKey, projectFolderPath } from "../../src/shared/panelPaths.ts";
+import { MarkdownView } from "../../src/shared/ui/MarkdownView.tsx";
 
 import { installDesktopWorkbench } from "../../src/bootstrap/installDesktopWorkbench.ts";
 import { renderDesktopApp } from "../helpers/renderDesktopApp.tsx";
@@ -927,6 +928,141 @@ describe("会话内 AAW 面板", () => {
       expect(row).toHaveAttribute("aria-expanded", "true");
       expect(message.queryByRole("button", { name: "缺失" })).toBeNull();
     } finally { stat.mockRestore(); directories.mockRestore(); }
+  });
+
+  it("独立页面的正文和嵌入回复标明系统浏览器，保留页面限制且不唤起后台项目", async () => {
+    seedSessionView();
+    const system = vi.spyOn(window, "open").mockReturnValue(null);
+    const project = vi.fn().mockResolvedValue(undefined);
+    const url = "https://example.test/report?q=1#summary";
+    const local = "http://localhost:8123/";
+    services.workbench.register("sidebar", {
+      id: "independent",
+      label: "独立页面",
+      Icon: () => null,
+      View: () => null,
+      WorkArea: () => (
+        <>
+          <MarkdownView text={`[报告](${url}) 和 [本地文件](./plan.md)`} />
+          <MarkdownView
+            text={local}
+            replyFiles={{ root: PATH, canOpenUrl: () => false }}
+            onOpenExternal={project}
+          />
+          <MarkdownView text={`[受限链接](${local})`} canOpenUrl={() => false} />
+        </>
+      ),
+    });
+    useWorkbenchUiStore.setState({ sidebarId: "independent" });
+    try {
+      renderDesktopApp(services.workbench);
+      for (const [name, href] of [["报告", url], [local, local]] as const) {
+        const link = await screen.findByRole("button", { name });
+        expect(link).toHaveTextContent("系统浏览器");
+        expect(link).toHaveAccessibleDescription("用系统浏览器打开");
+        await userEvent.click(link);
+        expect(system).toHaveBeenLastCalledWith(href, "_blank", "noopener,noreferrer");
+      }
+      for (const name of ["受限链接", "本地文件"]) {
+        expect(screen.queryByRole("button", { name })).toBeNull();
+        expect(screen.getByText(name)).not.toHaveClass("text-accent-ink");
+      }
+      expect(system).toHaveBeenCalledTimes(2);
+      expect(project).not.toHaveBeenCalled();
+      expect(useRightPanelStore.getState().projects[pathKey(PATH)]?.open).toBeFalsy();
+    } finally {
+      system.mockRestore();
+    }
+  });
+
+  const signedUrl = "http://localhost:5173/preview?sig=abc_&a[]=A+B&amp;z=2&price=$5-$10&last=abc_";
+
+  it.each([
+    { mode: "历史消息先于项目恢复", initialPath: null, isFullView: false },
+    { mode: "从另一项目恢复历史消息", initialPath: PATH_B, isFullView: false },
+    { mode: "完整视图停在对话页", initialPath: PATH, isFullView: true },
+  ])("$mode，点击回复中的网址在当前会话浏览器打开一次", async ({ initialPath, isFullView }) => {
+    seedSessionView();
+    const url = initialPath === null ? signedUrl : "http://localhost:5173/preview?tab=report#summary";
+    const name = initialPath === null ? url : "预览报告";
+    const text = initialPath === null ? `预览 ${url}` : `[预览报告](${url})`;
+    useSessionStore.setState({
+      workingDirectory: PATH,
+      items: [{
+        kind: "assistant", id: "url-message", text, isStreaming: false, createdAt: "",
+      }],
+    });
+    useWorkspaceStore.setState({ activePath: initialPath });
+    if (isFullView) {
+      const panel = useRightPanelStore.getState();
+      panel.tool(PATH, "browser");
+      panel.fullViewOpen(PATH, "conversation");
+    }
+    const space = vi.spyOn(browserHost, "createSpace").mockResolvedValue({
+      browserId: "browser", windowId: "main", workspaceId: PATH, sessionId: "sess-1",
+      generation: 1, agentActive: false, manualTakeover: false, tabs: [],
+    });
+    const restore = vi.spyOn(browserHost, "readRestore").mockResolvedValue({
+      epoch: "", revision: null, urls: [],
+    });
+    const createTab = vi.spyOn(browserHost, "createTab").mockResolvedValue({
+      tabId: "preview", sessionId: "sess-1", generation: 1, lifecycle: "ready", committedUrl: url,
+      control: { controller: "user", generation: 1, ownerSessionId: "sess-1" },
+    });
+    try {
+      renderDesktopApp(services.workbench);
+      if (initialPath !== PATH) {
+        // 冷启动时，历史正文可能在 openWorkspace 发布当前项目之前挂载。
+        expect(await screen.findByRole("button", { name })).toBeVisible();
+        act(() => useWorkspaceStore.getState().openWorkspace(PATH));
+      }
+      const link = await screen.findByRole("button", { name });
+      expect(link).not.toHaveTextContent("系统浏览器");
+      await userEvent.click(link);
+      await waitFor(() =>
+        expect(createTab).toHaveBeenCalledExactlyOnceWith("sess-1", url, expect.anything()),
+      );
+      expect(space).toHaveBeenCalledWith("main", PATH, "sess-1");
+      const panel = useRightPanelStore.getState().projects[pathKey(PATH)];
+      expect(panel).toMatchObject({ open: true, active: "browser" });
+      expect(panel?.fullView?.surface).toBe(isFullView ? "side-pane" : undefined);
+    } finally {
+      createTab.mockRestore();
+      restore.mockRestore();
+      space.mockRestore();
+    }
+  });
+
+  it("信息流带标题的 Markdown 网址按原文匹配插件，选定后只把原始网址交给该插件", async () => {
+    seedSessionView();
+    const resolve = vi.fn(() => Promise.resolve());
+    const unregister = services.workbench.register("pathResolvers", {
+      id: "signed-preview",
+      label: "签名预览",
+      supports: (target) => target.kind === "url" && target.path === signedUrl,
+      resolve,
+    });
+    try {
+      useSessionStore.setState({
+        workingDirectory: PATH,
+        items: [{
+          kind: "assistant", id: "signed-link", text: `[预览报告](${signedUrl})`,
+          isStreaming: false, createdAt: "",
+        }],
+      });
+      renderDesktopApp(services.workbench);
+      await userEvent.click(await screen.findByRole("button", { name: "预览报告" }));
+      const menu = within(await screen.findByRole("menu", { name: "打开方式" }));
+      expect(menu.getByRole("menuitem", { name: "在内嵌浏览器打开" })).toBeVisible();
+      expect(resolve).not.toHaveBeenCalled();
+      await userEvent.click(menu.getByRole("menuitem", { name: "签名预览" }));
+      await waitFor(() => expect(resolve).toHaveBeenCalledExactlyOnceWith(
+        { kind: "url", path: signedUrl }, PATH, undefined,
+      ));
+      expect(useRightPanelStore.getState().projects[pathKey(PATH)]?.active).not.toBe("browser");
+    } finally {
+      act(unregister);
+    }
   });
 
   it("网页引用进入会话浏览器；远程路径保留主机身份，切换会话后丢弃迟到的检查", async () => {

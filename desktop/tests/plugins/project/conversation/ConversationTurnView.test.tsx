@@ -54,10 +54,12 @@ describe("ConversationTurnView", () => {
     expect(screen.getByText("工作中")).toBeVisible();
     const intermediate = screen.getByText("intermediate");
     expect(intermediate).toBeVisible();
-    // 中间过程文本不带动作行（复制/时间只属于轮次最终回答，对齐 ZCode）
+    // 复制和时间只属于最终回答。
     expect(
-      screen.queryByRole("button", { name: "复制消息" }),
-    ).not.toBeInTheDocument();
+      screen
+        .getByRole("button", { name: "复制消息" })
+        .closest("[data-item-id]"),
+    ).toHaveAttribute("data-item-id", "final");
     view.rerender(
       <ConversationTurnView
         turn={{ ...turn, running: false }}
@@ -66,7 +68,8 @@ describe("ConversationTurnView", () => {
     );
     expect(screen.getByText("intermediate")).toBe(intermediate);
     expect(intermediate).toBeVisible();
-    expect(screen.getByText("final")).toBeVisible();
+    expect(screen.getByText("final answer")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /用量/ })).toBeNull();
     expect(screen.queryByText("first step")).not.toBeInTheDocument();
     expect(screen.queryByText("second step")).not.toBeInTheDocument();
     expect(screen.getByText("已处理")).toBeVisible();
@@ -86,13 +89,41 @@ describe("ConversationTurnView", () => {
     await userEvent.click(second);
     expect(
       screen
-        .getAllByText(/^(first step|intermediate|second step|final)$/)
+        .getAllByText(/^(first step|intermediate|second step|final answer)$/)
         .map((element) => element.textContent),
-    ).toEqual(["first step", "intermediate", "second step", "final"]);
+    ).toEqual(["first step", "intermediate", "second step", "final answer"]);
     await userEvent.click(second);
     expect(screen.getByText("first step")).toBeVisible();
     expect(intermediate).toBeVisible();
     expect(screen.queryByText("second step")).not.toBeInTheDocument();
+  });
+
+  it("流式结束时原位显示用量，保留回答行和正文节点", () => {
+    const turn: ConversationTurn = {
+      ...base,
+      history: [],
+      answer: { ...base.answer!, isStreaming: true },
+      tokenCounts: { inputTokens: 20, outputTokens: 3, totalTokens: 23 },
+    };
+    const view = render(
+      <ConversationTurnView turn={turn} renderItem={renderItem} />,
+    );
+    const reply = screen.getByText("final answer").closest("[data-reply-text]");
+    const row = reply?.closest("[data-item-id]");
+    expect(row).toHaveAttribute("data-item-id", "final");
+    expect(screen.queryByRole("button", { name: /用量/ })).toBeNull();
+
+    view.rerender(
+      <ConversationTurnView
+        turn={{ ...turn, running: false, answer: base.answer }}
+        renderItem={renderItem}
+      />,
+    );
+    expect(screen.getByText("final answer").closest("[data-reply-text]")).toBe(
+      reply,
+    );
+    const badge = screen.getByRole("button", { name: "用量 23 tok" });
+    expect(badge.closest("[data-item-id]")).toBe(row);
   });
 
   it("运行中折叠区尾部有常驻加载指示；结束即消失", () => {

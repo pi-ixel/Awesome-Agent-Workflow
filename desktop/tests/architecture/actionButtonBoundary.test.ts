@@ -230,6 +230,10 @@ it("普通文字按钮使用共享内容和对齐，复合按钮仅保留已登�
   }
   expect(issues).toEqual([]);
   expect(compoundUses.sort()).toEqual([
+    // 结构树、导航候选和全文结果保留多列、命中高亮和独立的置信度提示。
+    "plugins/documents/codeNavigation/FileStructure.tsx",
+    "plugins/documents/codeNavigation/NavigationPopup.tsx",
+    "plugins/documents/search/TextSearch.tsx",
     "plugins/project/conversation/ui/ImageAttachmentThumbnail.tsx",
     "plugins/project/conversation/ui/SessionPerformanceBadge.tsx",
     "plugins/project/conversation/ui/SessionStatusOverlay.tsx",

@@ -119,6 +119,8 @@ test("大文件只挂载可见差异，切换视角保留代码行并可直接�
     });
 
   await expect(unified.locator("[data-diff-row]").first()).toBeVisible();
+  // 先让外层消息列表完整显示差异面板，避免回复高度影响内部滚动的可见性断言。
+  await dock.locator("[data-turn-diff-body]").scrollIntoViewIfNeeded();
   expect(await unified.locator("[data-diff-row]").count()).toBeLessThan(100);
   await unified.evaluate((element) => {
     element.scrollTop = element.scrollHeight * 0.7;

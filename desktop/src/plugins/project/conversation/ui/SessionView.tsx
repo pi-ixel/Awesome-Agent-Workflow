@@ -1,3 +1,4 @@
+import { rememberReadingPosition, resumeScrollTop, type ProjectResumeRef } from "./sessionResume.ts";
 import { containOffscreenReplies, readVisibleMessageAnchor, readingAdjustment } from "./conversationResize.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import type { SessionHandoff, SessionItem } from "../types.ts";
@@ -403,6 +404,7 @@ function DraftPromptChips({
 }
 
 export function SessionView({
+  projectResume,
   fileCandidates,
   ownsFindShortcut,
   skillCandidates,
@@ -419,6 +421,7 @@ export function SessionView({
   lead,
   approvalNote,
 }: {
+  readonly projectResume?: ProjectResumeRef;
   readonly fileCandidates?: ConversationDocumentView["fileCandidates"];
   readonly ownsFindShortcut?: ConversationDocumentView["ownsFindShortcut"];
   readonly skillCandidates?: SkillsService["candidates"];
@@ -647,7 +650,7 @@ export function SessionView({
       if (ownsFindShortcut?.(event)) return;
       // 被别的页面盖住（隐藏）的会话视图不接快捷键，归正在显示的那个
       if (scrollRef.current?.closest("[hidden]")) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopPropagation();
         setFindOpen(true);
@@ -687,14 +690,27 @@ export function SessionView({
     };
   }, [findOpen, findQuery, findActiveIndex, findIndex, findMatchedItemIds, messageStreamMode]);
   const footerRef = useRef<HTMLDivElement | null>(null);
-  const [visibleCount, setVisibleCount] = useState(WINDOW_CHUNK);
-  // 渐进上屏：首帧只挂尾部少量回合（视口在底部），其余用 rAF 分批补完。
-  // 首次加载的 reconcile 从「150 条一帧做完」变成「头部立刻可见，后台追赶」。
-  const [mountedTurnCount, setMountedTurnCount] = useState(FIRST_MOUNT_TURNS);
+  const scope = JSON.stringify([agentKey, activeSessionId, contextPath]);
+  const [resume, setResume] = useState(() => {
+    const saved = projectResume?.current;
+    return saved?.scope === scope && items.length > saved.windowStart ? saved : null;
+  });
+  const [windowSize, setWindowSize] = useState(WINDOW_CHUNK);
   // following 只由真实用户滚动输入改变（ZCode timelineScrollAnchor 语义）：
   // ref 是同步权威值——capture handler 与内容 commit 的 layout effect 在
   // state 落定之前就要读写；state 只驱动「回到底部」按钮的呈现。
-  const [isFollowing, setIsFollowing] = useState(initialFollowing());
+  const [isFollowing, setIsFollowing] = useState(!resume && initialFollowing());
+  // 阅读历史时固定窗口起点。等到布局提交后再扩窗会先卸载正在看的消息。
+  const [readingStart, setReadingStart] = useState(resume?.windowStart ?? null);
+  const visibleCount = readingStart === null
+    ? windowSize
+    : Math.max(windowSize, items.length - readingStart);
+  const windowStart = Math.max(0, items.length - visibleCount);
+  if (!isFollowing && readingStart !== windowStart) setReadingStart(windowStart);
+  if (isFollowing && readingStart !== null) {
+    setReadingStart(null);
+    setWindowSize(visibleCount);
+  }
   const isWindowDisplayed = useWindowDisplayed();
   useLayoutEffect(() => {
     const setFollowing = foreground?.setPlaybackFollowing;
@@ -708,7 +724,7 @@ export function SessionView({
       setFollowing(false);
     };
   }, [foreground, isFollowing, isWindowDisplayed]);
-  const followingRef = useRef(initialFollowing());
+  const followingRef = useRef(isFollowing);
   const commitFollowing = useCallback((following: boolean): void => {
     if (followingRef.current === following) return;
     followingRef.current = following;
@@ -792,29 +808,30 @@ export function SessionView({
     [buildTurns, items, visibleCount, isAgentRunning, turnState, showPlans, hasCumulativePromptUsage],
   );
 
-  // 渐进上屏追赶循环：每帧多挂一批回合，直到窗口内全部就绪。流式新回合
-  // 到来时 slice(-n) 先短暂让最早的回合退场，下一帧即追回（叶子卡片 memo，
-  // 重挂成本可忽略）。挂载批会让内容在顶部撑高——rAF 里先记「距底锚」，
-  // 渲染后按它平移 scrollTop：跟随中即贴底，阅读中视口钉在原内容上。
+  // 分批加载时按回合 ID 锚住首条，避免窗口两端变化让已挂载的回复退场。
+  // undefined 等待首批历史，null 表示追赶完成，此后直接追加。
+  const startId = !visibleTurns.length ? undefined
+    : resume || visibleTurns.length <= FIRST_MOUNT_TURNS ? null
+    : visibleTurns[visibleTurns.length - FIRST_MOUNT_TURNS]!.id;
+  const [firstId, setFirstId] = useState(startId);
+  if (firstId === undefined && startId !== undefined) setFirstId(startId);
+  const firstTurn = firstId
+    ? Math.max(0, visibleTurns.findIndex((turn) => turn.id === firstId))
+    : 0;
+  const nextId = firstTurn > MOUNT_STEP ? visibleTurns[firstTurn - MOUNT_STEP]!.id : null;
   useEffect(() => {
-    if (mountedTurnCount >= visibleTurns.length) {
-      return;
-    }
+    if (firstTurn === 0) return;
     const handle = requestAnimationFrame(() => {
       const element = scrollRef.current;
       if (element !== null && prependAnchorRef.current === null) {
         prependAnchorRef.current = element.scrollHeight - element.scrollTop;
       }
-      setMountedTurnCount((count) =>
-        Math.min(count + MOUNT_STEP, visibleTurns.length),
-      );
+      setFirstId(nextId);
     });
     return () => cancelAnimationFrame(handle);
-  }, [mountedTurnCount, visibleTurns.length]);
-  const fullyMounted = mountedTurnCount >= visibleTurns.length;
-  const mountedTurns = fullyMounted
-    ? visibleTurns
-    : visibleTurns.slice(-mountedTurnCount);
+  }, [firstTurn, nextId]);
+  const fullyMounted = firstTurn === 0;
+  const mountedTurns = fullyMounted ? visibleTurns : visibleTurns.slice(firstTurn);
 
   // 项目或会话变化时创建新目录，避免同名或复用条目引用跨会话串缓存。
   const queryBuilder = useMemo(
@@ -835,13 +852,10 @@ export function SessionView({
     const scroll = scrollRef.current;
     if (!scroll) return;
     const anchor = queryAnchorRef.current;
-    if (queries.length < 2 && !anchor) {
-      setActiveQueryId(queries[0]?.id ?? null);
-      return;
-    }
-    const positions = Array.from(
+    const positions = queries.length < 2 && !anchor ? [] : Array.from(
       scroll.querySelectorAll<HTMLElement>("[data-query-id]"),
-    ).map((node) => ({ id: node.dataset.queryId ?? "", top: node.offsetTop }));
+      (node) => ({ id: node.dataset.queryId ?? "", top: node.offsetTop }),
+    );
     const anchored = navigationPausedRef.current && anchor
       ? positions.find(position => position.id === anchor.id)
       : undefined;
@@ -855,38 +869,37 @@ export function SessionView({
         lastObservedScrollTopRef.current = scroll.scrollTop;
       }
       setActiveQueryId(anchor.id);
-      return;
+    } else {
+      setActiveQueryId(activeQueryAt(queries, positions, scroll.scrollTop, windowStart));
     }
-    setActiveQueryId(
-      activeQueryAt(
-        queries,
-        positions,
-        scroll.scrollTop,
-        Math.max(0, items.length - visibleCount),
-      ),
-    );
-  }, [queries, items.length, visibleCount, markProgrammaticScroll]);
-  const scope = JSON.stringify([agentKey, activeSessionId, contextPath]);
+    if (projectResume)
+      rememberReadingPosition(projectResume, scope, scroll, windowStart, followingRef.current, positions);
+  }, [queries, windowStart, markProgrammaticScroll, projectResume, scope]);
   const [viewScope, setViewScope] = useState(scope);
   if (viewScope !== scope) {
     setViewScope(scope);
-    setVisibleCount(WINDOW_CHUNK);
-    setMountedTurnCount(FIRST_MOUNT_TURNS);
+    setWindowSize(WINDOW_CHUNK);
+    setReadingStart(null);
+    setFirstId(undefined);
+    setResume(null);
     setIsFollowing(true);
   }
   useLayoutEffect(() => {
     navigationPausedRef.current = false;
-    followingRef.current = initialFollowing();
+    followingRef.current = !resume && initialFollowing();
     clearUserScrollIntent();
     prependAnchorRef.current = null;
     lastAnchorLayoutRef.current = null;
     lastLengthRef.current = 0;
+    if (resume && scrollRef.current) {
+      scrollRef.current.scrollTop = resumeScrollTop(scrollRef.current, resume);
+    }
     lastObservedScrollTopRef.current = scrollRef.current?.scrollTop ?? 0;
     layoutScrollGuardUntilRef.current = 0;
     programmaticScrollFrameRef.current = null;
     jumpTargetRef.current = null;
     queryAnchorRef.current = null;
-  }, [scope, clearUserScrollIntent]);
+  }, [scope, clearUserScrollIntent, resume]);
   useLayoutEffect(() => {
     syncActiveQuery();
   }, [syncActiveQuery, visibleTurns]);
@@ -895,9 +908,9 @@ export function SessionView({
     prependAnchorRef.current = null;
     clearUserScrollIntent();
     commitFollowing(false);
-    setVisibleCount((count) => Math.max(count, items.length - query.itemIndex));
+    setWindowSize(Math.max(visibleCount, items.length - query.itemIndex));
     // 导航是用户点名要看的位置：立即全量挂载，不做渐进追赶
-    setMountedTurnCount(Number.MAX_SAFE_INTEGER);
+    setFirstId(null);
     queryAnchorRef.current = null;
     jumpTargetRef.current = query.id;
     setJumpRevision((revision) => revision + 1);
@@ -974,13 +987,13 @@ export function SessionView({
       clearUserScrollIntent();
       commitFollowing(false);
       // 多带一段前文：只从这条回复开始挂载的话，原文会顶在最上面，看不到上下文。
-      setVisibleCount((count) =>
+      setWindowSize((count) =>
         Math.max(
           count,
           Math.min(items.length, items.length - found.index + WINDOW_CHUNK),
         ),
       );
-      setMountedTurnCount(Number.MAX_SAFE_INTEGER);
+      setFirstId(null);
       setQuoteJump({ quote, itemId });
     },
     [
@@ -1069,17 +1082,14 @@ export function SessionView({
     const previous = lastLengthRef.current;
     lastLengthRef.current = items.length;
     if (items.length < previous) {
-      setVisibleCount(WINDOW_CHUNK);
-      setMountedTurnCount(FIRST_MOUNT_TURNS);
+      setWindowSize(WINDOW_CHUNK);
+      setReadingStart(null);
+      setFirstId(undefined);
+      setResume(null);
       followingRef.current = initialFollowing();
       setIsFollowing(true);
       lastAnchorLayoutRef.current = null;
       return;
-    }
-    if (items.length > previous && !followingRef.current) {
-      setVisibleCount((count) =>
-        Math.min(items.length, count + items.length - previous),
-      );
     }
     const element = scrollRef.current;
     if (element === null) {
@@ -1124,7 +1134,7 @@ export function SessionView({
   }, [
     items,
     visibleCount,
-    mountedTurnCount,
+    firstTurn,
     markLayoutScrollGuard,
     markProgrammaticScroll,
     commitFollowing,
@@ -1247,10 +1257,10 @@ export function SessionView({
     if (element === null) {
       return;
     }
-    syncActiveQuery();
     // 导航动画期间（刻度跳转的平滑滚动）不裁决跟随；只有用户主动滚动或
     // 回到底部才恢复。
     if (navigationPausedRef.current) {
+      syncActiveQuery();
       lastObservedScrollTopRef.current = element.scrollTop;
       return;
     }
@@ -1280,6 +1290,7 @@ export function SessionView({
         },
       }),
     );
+    syncActiveQuery();
     const panelScroll = panelScrollRef.current;
     if (panelScroll?.viewport === element) {
       panelScroll.anchor = followingRef.current ? null : readVisibleMessageAnchor(element);
@@ -1291,9 +1302,9 @@ export function SessionView({
       shouldLoadOlder(element.scrollTop, items.length - visibleCount)
     ) {
       prependAnchorRef.current = element.scrollHeight - element.scrollTop;
-      setVisibleCount((count) => Math.min(items.length, count + WINDOW_CHUNK));
+      setWindowSize(Math.min(items.length, visibleCount + WINDOW_CHUNK));
       // 补载是用户主动上翻要看的内容：立即全量挂载（渐进只属于会话首挂）
-      setMountedTurnCount(Number.MAX_SAFE_INTEGER);
+      setFirstId(null);
     }
   };
 
@@ -1302,6 +1313,8 @@ export function SessionView({
     jumpTargetRef.current = null;
     queryAnchorRef.current = null;
     clearUserScrollIntent();
+    // 已经处在物理底部时不会再触发 scroll，同步阅读位置前就要恢复跟随。
+    commitFollowing(true);
     const element = scrollRef.current;
     if (element !== null) {
       // 立即贴底，避免平滑滚动中间帧再次退出跟随。
@@ -1310,7 +1323,6 @@ export function SessionView({
       lastObservedScrollTopRef.current = element.scrollTop;
       syncActiveQuery();
     }
-    commitFollowing(true);
   };
   // 引用旧回复要先往上翻，发出后回到底部才看得到这条消息和回答。
   const sendAndReveal: typeof sendPrompt = (text, ...rest) => {

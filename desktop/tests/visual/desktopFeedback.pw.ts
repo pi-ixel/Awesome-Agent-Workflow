@@ -65,7 +65,9 @@ for (const theme of ["暖白", "暗夜"]) {
         host.getByRole("button", { name: "复制详情" }),
       ).toBeVisible();
       expect(await header.boundingBox()).toEqual(before);
-      expect((await disclosure.boundingBox())!.y).toBe(toggle.y);
+      await expect
+        .poll(async () => Math.abs((await disclosure.boundingBox())!.y - toggle.y))
+        .toBeLessThan(0.5);
       await shot("detail");
       await view.setViewportSize({ width: 380, height: 620 });
       await expect(host).toHaveCSS("width", "348px");

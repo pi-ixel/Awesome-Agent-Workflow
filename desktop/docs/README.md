@@ -2,6 +2,7 @@
 
 ## 演进方向
 
+- [代码编辑与智能辅助](code-editor/README.md)汇总产品定稿、技术设计、五仓实施计划及实机验收目标。
 - [进度与迭代](super-agent/iterations.md)：Supervisor 做到哪一步、试用看什么、已知问题和后续迭代。接着做从这里看起。
 - [Supervisor 功能设计](super-agent/feature-design.md)：要做到什么，包括需求、功能、智能体、架构、性能和评测，问答在文末。
 - [SuperAgent 演进方案](super-agent/plan.md)：长远的定位、架构决定和路线。

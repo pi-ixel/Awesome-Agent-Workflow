@@ -154,6 +154,138 @@ describe("CodeAgent SDK 会话", () => {
     await f.session.closeSession();
   });
 
+  it.each(["cancel", "close", "disconnect"] as const)(
+    "SDK 最终核验期间 %s 后迟到的授权不能触发投递",
+    async (action) => {
+      const f = await ready();
+      let release!: () => void;
+      const beforeDispatch = vi.fn();
+      const afterDispatch = vi.fn();
+      const pending = f.session.prompt("不得写出", {
+        verifyDispatch: () => new Promise<void>((resolve) => { release = resolve; }),
+        beforeDispatch, afterDispatch,
+      });
+      await vi.waitFor(() => expect(release).toBeDefined());
+      if (action === "cancel") {
+        f.session.cancel();
+        await expect(pending).resolves.toMatchObject({ stopReason: "cancelled" });
+      } else {
+        const closed = expect(pending).rejects.toThrow();
+        if (action === "disconnect") f.emit("transport.disconnected");
+        else await f.session.closeSession();
+        await closed;
+      }
+      release();
+      await Promise.resolve();
+      expect(f.calls("session.promptAsync")).toHaveLength(0);
+      expect(beforeDispatch).not.toHaveBeenCalled();
+      expect(afterDispatch).not.toHaveBeenCalled();
+      await f.session.closeSession();
+    },
+  );
+
+  it("SDK 在浏览器轮次准备后复查，期间撤权时不发请求", async () => {
+    let release!: () => void;
+    const f = await ready({
+      onPromptStart: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    let enabled = true;
+    const verifyDispatch = vi.fn(() =>
+      enabled ? Promise.resolve() : Promise.reject(new Error("撤权")));
+    const pending = f.session.prompt("请求", { verifyDispatch });
+    expect(verifyDispatch).not.toHaveBeenCalled();
+    enabled = false;
+    release();
+    await expect(pending).rejects.toThrow("撤权");
+    expect(verifyDispatch).toHaveBeenCalledTimes(1);
+    expect(f.calls("session.promptAsync")).toHaveLength(0);
+    await f.session.closeSession();
+  });
+
+  it("派发前钩子早于原生归属检查，SDK_NOT_SENT 不产生投递回执", async () => {
+    const f = await ready({}, {
+      "session.promptAsync": () => { throw new Error("SDK_NOT_SENT 归属已变化"); },
+    });
+    const beforeDispatch = vi.fn();
+    const afterDispatch = vi.fn();
+    await expect(f.session.prompt("问题", { beforeDispatch, afterDispatch }))
+      .rejects.toMatchObject({ outcome: "not_sent" });
+    expect(beforeDispatch).toHaveBeenCalledTimes(1);
+    expect(afterDispatch).not.toHaveBeenCalled();
+    await f.session.closeSession();
+  });
+
+  it("SDK 收到受理回执后立即通知投递，事件不重复通知", async () => {
+    const f = await ready({}, { "session.promptAsync": () => null });
+    const afterDispatch = vi.fn();
+    const result = f.session.prompt("问题", { afterDispatch });
+    await vi.waitFor(() => expect(afterDispatch).toHaveBeenCalledTimes(1));
+    expect(f.ended()).toHaveLength(0);
+    f.busy();
+    f.idle();
+    await result;
+    expect(afterDispatch).toHaveBeenCalledTimes(1);
+    await f.session.closeSession();
+  });
+
+  it.each(["204", "202", "wrong", "missing", "invalid", "rejected"] as const)(
+    "忙闲事件结束轮次后的 HTTP 回执仍须确认同一请求实际受理 %s",
+    async (kind) => {
+      let accept!: (value: unknown) => void;
+      const f = await ready({}, {
+        "session.promptAsync": () => new Promise<unknown>((resolve) => { accept = resolve; }),
+      });
+      const afterDispatch = vi.fn();
+      const result = f.session.prompt("问题", { afterDispatch });
+      await f.sent();
+      const requestMessageId = f.calls("session.promptAsync")[0]!.messageID;
+      f.busy();
+      f.idle();
+      await expect(result).resolves.toMatchObject({ stopReason: "end_turn", userMessageId: requestMessageId });
+      expect(afterDispatch).not.toHaveBeenCalled();
+      const receipt = {
+        status: kind === "rejected" ? "rejected" : "started",
+        session_id: kind === "wrong" ? "other" : "s",
+        message_id: "server",
+        prompt_id: kind === "invalid" ? "" : "prompt",
+      };
+      accept(kind === "204" ? null : kind === "missing" ? undefined : receipt);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (kind === "204" || kind === "202") {
+        expect(afterDispatch).toHaveBeenCalledExactlyOnceWith({
+          sessionId: "s", requestMessageId,
+          messageId: kind === "204" ? requestMessageId : "server",
+        });
+      } else {
+        expect(afterDispatch).not.toHaveBeenCalled();
+      }
+      expect(f.ended()).toHaveLength(1);
+      await f.session.closeSession();
+    },
+  );
+
+  it("SDK 只认领同一会话本条消息的证据，忙闲状态不证明投递", async () => {
+    let accept!: () => void;
+    const f = await ready({}, {
+      "session.promptAsync": () => new Promise<void>((resolve) => { accept = resolve; }),
+    });
+    const afterDispatch = vi.fn();
+    const result = f.session.prompt("问题", { afterDispatch });
+    await f.sent();
+    const id = f.calls("session.promptAsync")[0]!.messageID;
+    f.busy();
+    f.emit("message.updated", { info: { id: "old", role: "user", sessionID: "s" } });
+    f.emit("message.updated", { info: { id, role: "user", sessionID: "other" } });
+    expect(afterDispatch).not.toHaveBeenCalled();
+    f.emit("message.updated", { info: { id, role: "user", sessionID: "s" } });
+    expect(afterDispatch).toHaveBeenCalledTimes(1);
+    accept();
+    f.idle();
+    await result;
+    expect(afterDispatch).toHaveBeenCalledTimes(1);
+    await f.session.closeSession();
+  });
+
   it("先订阅再派发，HTTP 返回前发生的事件也能结束对应轮次", async () => {
     let accept!: () => void;
     const accepted = new Promise<void>((resolve) => {

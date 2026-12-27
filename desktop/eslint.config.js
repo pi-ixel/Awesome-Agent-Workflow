@@ -21,6 +21,8 @@ export default tseslint.config(
       // 纯声明文件：不在 tsconfig 的 include 里，类型感知规则会对它直接抛错
       // （`await-thenable` 等），导致整次 `eslint .` 中断。它由 tsc 自己校验。
       "tools-runtime/**/*.d.mts",
+      "java-navigation-g1/target/**",
+      "java-navigation-g1/upstream.local/**",
       "src-tauri/target/**",
       "src-tauri/target-*/**",
       "src-tauri/gen/**",
@@ -122,9 +124,18 @@ export default tseslint.config(
       globals: globals.node,
     },
   },
+  {
+    ...tseslint.configs.disableTypeChecked,
+    files: ["java-navigation-g1/*.jsx"],
+    languageOptions: {
+      parser: tseslint.parser,
+      globals: globals.browser,
+      parserOptions: { ecmaFeatures: { jsx: true } },
+    },
+  },
   // 原型验收通过 Node 启动浏览器，页面回调使用浏览器全局。
   {
-    files: ["prototypes/presentation/verify-*.{cjs,mjs}"],
+    files: ["prototypes/presentation/verify-*.{cjs,mjs}", "java-navigation-g1/smoke.mjs"],
     languageOptions: {
       globals: globals.browser,
     },

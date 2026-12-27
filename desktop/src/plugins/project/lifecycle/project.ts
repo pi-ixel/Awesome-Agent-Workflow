@@ -60,6 +60,7 @@ import type { createWorkspaceStore } from "../workspace/workspaceStore.ts";
 import { createWorkspaceActivity } from "../workspace/workspaceActivity.ts";
 import { startNewSession } from "../sessions/sessionStart.ts";
 import { isPrivateWorkspace } from "../workspace/knownPaths.ts";
+import type { createInlineInspection } from "../workspace/inlineEligibility.ts";
 import { projectConversationPageId } from "../workspace/pageIds.ts";
 import { openSessionFromEntry } from "../sessions/sessionEntry.ts";
 import { deliverToSession } from "../sessions/sessionDelivery.ts";
@@ -83,7 +84,7 @@ interface ProjectSessionView {
 
 /** 项目操作与现有会话资源之间的装配端口。 */
 export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
-  Pick<ProjectConversation, "promptSkills"> &
+  Pick<ProjectConversation, "promptSkills" | "registerEditorContext"> &
   Pick<
     ProjectSessions,
     | "renameSession"
@@ -186,6 +187,7 @@ export class DesktopProject {
     >,
     private readonly getLayout: () => WorkbenchLayout | undefined,
     private readonly dialogs: HostDialogs,
+    inspectInline: ReturnType<typeof createInlineInspection>,
     private readonly loggerFactory = createLogger,
     private readonly isExiting = () => false,
   ) {
@@ -223,6 +225,12 @@ export class DesktopProject {
     this.service = {
       projects: {
         workspace: workspaceOwner.view,
+        inspectInlineEdit: (project, agentId) =>
+          inspectInline(
+            this.isActive() ? workspaceOwner.view.getState() : undefined,
+            project,
+            agentId,
+          ),
         subscribeWorkspaceActivity: this.workspaceActivity.subscribe,
         ...workspaceOwner.commands,
         pickDirectory: this.pickDirectory.bind(this),
@@ -425,6 +433,7 @@ export class DesktopProject {
       },
       conversation: {
         promptSkills: this.operations.promptSkills,
+        registerEditorContext: this.operations.registerEditorContext,
         foreground: foregroundOwner.snapshot,
         expansion: this.expansion,
         statusView: this.statusViewOwner.view,

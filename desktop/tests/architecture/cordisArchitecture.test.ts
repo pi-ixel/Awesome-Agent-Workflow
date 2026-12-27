@@ -750,16 +750,22 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "archive",
       "browser",
       "browser-data",
+      "code-intelligence",
+      "editor",
       "experiments",
       "general",
       "remote-hosts",
       "scheduled-tasks",
       "session",
+      "shortcuts",
       "storage",
       "tools",
       "updates",
     ]);
-    expect(view.helpItems.map(({ id }) => id)).toEqual(["diagnostics"]);
+    expect(view.helpItems.map(({ id }) => id).sort()).toEqual([
+      "diagnostics",
+      "shortcuts",
+    ]);
     expect(view.overlays.map(({ id, scope }) => [id, scope])).toEqual([
       ["resource-anomaly-modal", "window"],
       ["storage-monitor", "sidebar"],
@@ -768,13 +774,16 @@ it("keeps plugin names and dependency relations aligned with their production ow
       ["explorer-project", "window"],
       ["updates-dialog", "window"],
       ["documents-dialogs", "window"],
+      ["documents-global-search", "window"],
       ["remote-project-recovery", "workspace"],
       ["remote-project-add-modal", "window"],
     ]);
     expect(view.headerIndicators.map(({ id }) => id)).toEqual(["updates"]);
     expect(view.settingsReset.map(({ id }) => id).sort()).toEqual([
       "agents",
+      "editor",
       "project",
+      "shortcuts",
       "skills",
     ]);
     expect(view.headers.map(({ id }) => id).sort()).toEqual([
