@@ -16,18 +16,22 @@ async function sampleSlide(trigger: Locator) {
     });
     const before = frame();
     if (!(button instanceof HTMLElement)) throw new Error("Expected a button");
-    // A busy CI renderer can skip every intermediate paint of a 200ms slide.
-    // Sample the real CSS transition at known offsets, then observe normal completion.
+    const transition = (node: HTMLElement, property: string) =>
+      node
+        .getAnimations()
+        .find(
+          (motion) =>
+            motion instanceof CSSTransition &&
+            motion.transitionProperty === property,
+        );
+    const thumbMotion = () => transition(log, "--conversation-thumb-opacity");
+    // 繁忙的 CI 可能跳过全部中间帧，先按过渡进度取样，再从头观察自然播放。
     const samples: ReturnType<typeof frame>[] = [];
     const observer = new MutationObserver(() => {
-      const slide = panel.getAnimations().find(
-        (animation) => animation instanceof CSSTransition && animation.transitionProperty === "translate",
-      );
+      const slide = transition(panel, "translate");
       if (!slide?.effect) return;
       observer.disconnect();
-      const thumb = log.getAnimations().find(
-        (animation) => animation instanceof CSSTransition && animation.transitionProperty === "--conversation-thumb-opacity",
-      );
+      const thumb = thumbMotion();
       const duration = Number(slide.effect.getTiming().duration);
       for (const fraction of [0, 0.25, 0.5, 0.75]) {
         slide.currentTime = fraction * duration;
@@ -39,8 +43,9 @@ async function sampleSlide(trigger: Locator) {
     });
     observer.observe(panel, { attributes: true, attributeFilter: ["data-edge-drawer-sliding"] });
     button.click();
-    const frames = [];
-    for (let i = 0; i < 32; i++) {
+    // 高刷新率下 32 帧可能早于布局切换，切换后滚动条还会启动新的恢复过渡。
+    const frames: ReturnType<typeof frame>[] = [];
+    while (frames.length < 32 || frames.at(-1)?.sliding || thumbMotion()) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       frames.push(frame());
     }

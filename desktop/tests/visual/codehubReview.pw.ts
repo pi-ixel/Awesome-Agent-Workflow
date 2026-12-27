@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { execFile } from "node:child_process";
+import type { CodehubHost } from "../../src/plugins/host/types.ts";
 
 test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async ({ page }) => {
   test.setTimeout(120000);
@@ -309,4 +310,134 @@ test("常驻侧栏不触发 CLI。缺失、登录失效、部分站点不可用�
   await page.getByRole("button", { name: "重试" }).click();
   await expect(page.getByText("测试请求")).toHaveCount(2);
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+type InstallMock = typeof window & {
+  installMockCodehub: NonNullable<CodehubHost["install"]>;
+  installCalls: number;
+};
+
+test("缺少 CLI 时自动检测，补齐环境后自动安装，验证成功重新加载待办", async ({
+  page,
+}) => {
+  let isInstalled = false;
+  await page.exposeFunction("runMockCodehub", (args: string[]) => {
+    if (!isInstalled)
+      return {
+        ok: false,
+        failure: "missing",
+        code: 1,
+        stdout: "",
+        stderr: "",
+        durationMs: 1,
+      };
+    const data = args[0] === "user" ? { username: "demo" } : [];
+    return {
+      ok: true,
+      code: 0,
+      stdout: JSON.stringify(data),
+      stderr: "",
+      durationMs: 1,
+    };
+  });
+  await page.addInitScript(() => {
+    const mock = window as InstallMock;
+    mock.installCalls = 0;
+    mock.installMockCodehub = async (report) => {
+      mock.installCalls++;
+      if (mock.installCalls === 1)
+        return { installed: false, missing: ["npm"] };
+      if (mock.installCalls === 2) throw new Error("sensitive-npm-error");
+      if (mock.installCalls === 3)
+        return { installed: false, failure: "verify" };
+      const proceed = () =>
+        new Promise<void>((resolve) => {
+          window.addEventListener("next-stage", () => resolve(), {
+            once: true,
+          });
+        });
+      report({ stage: "checking", message: "正在检测 CodeHub CLI…" });
+      await proceed();
+      report({
+        stage: "installing",
+        message: "正在安装 CodeHub CLI…",
+        output: "已添加 1 个包",
+      });
+      await proceed();
+      report({ stage: "verifying", message: "正在验证 CodeHub CLI…" });
+      await proceed();
+      return { installed: true, version: "1.0.0" };
+    };
+  });
+  await page.goto("/tests/visual/codehubReviewFixture.html?sidebar-only");
+  const calls = () => page.evaluate(() => (window as InstallMock).installCalls);
+  expect(await calls()).toBe(0);
+  await page.getByRole("button", { name: "进入代码审查" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("未检测到 Node.js/npm，请先安装后重新检测");
+  await expect(page.getByRole("button")).toHaveCount(1);
+  expect(await calls()).toBe(1);
+  await alert.getByRole("button", { name: "重新检测" }).click();
+  await expect(alert).toContainText("CodeHub CLI 安装失败");
+  await expect(alert).not.toContainText("sensitive-npm-error");
+  const retry = alert.getByRole("button", { name: "重试安装" });
+  await retry.click();
+  await expect(alert).toContainText("安装后未找到可用的 CodeHub CLI");
+  await retry.click();
+  const advance = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("next-stage")));
+  await expect(page.getByText("正在检测 CodeHub CLI…")).toBeVisible();
+  await advance();
+  await expect(page.getByText("正在安装 CodeHub CLI…")).toBeVisible();
+  await expect(page.getByText("已添加 1 个包")).toBeVisible();
+  await expect(page.getByRole("button")).toHaveCount(0);
+  await advance();
+  await expect(page.getByText("正在验证 CodeHub CLI…")).toBeVisible();
+  isInstalled = true;
+  await advance();
+  await expect(page.getByText("选择一个审查请求")).toBeVisible();
+  expect(await calls()).toBe(4);
+});
+
+test("登录过期不触发安装，CLI 版本持续不兼容也只自动检查一次", async ({
+  page,
+}) => {
+  let reads = 0;
+  await page.exposeFunction("runMockCodehub", () => ({
+    ok: false,
+    code: 1,
+    stdout: "",
+    durationMs: 1,
+    stderr:
+      ++reads === 1
+        ? "session expired, please run 'codehub-cli auth login'"
+        : "unknown option --personal",
+  }));
+  await page.addInitScript(() => {
+    const mock = window as InstallMock;
+    mock.installCalls = 0;
+    mock.installMockCodehub = () => {
+      mock.installCalls++;
+      return Promise.resolve({ installed: true });
+    };
+  });
+  await page.goto("/tests/visual/codehubReviewFixture.html");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("请重新登录 CodeAgent");
+  expect(await page.evaluate(() => (window as InstallMock).installCalls)).toBe(
+    0,
+  );
+  await alert.getByRole("button", { name: "重试" }).click();
+  await expect(alert).toContainText("需要更新 CodeHub CLI");
+  await expect(alert.getByRole("button", { name: "重新检测" })).toBeVisible();
+  expect(await page.evaluate(() => (window as InstallMock).installCalls)).toBe(
+    1,
+  );
+  expect(reads).toBe(3);
+  await alert.getByRole("button", { name: "重新检测" }).click();
+  await expect.poll(() => reads).toBe(4);
+  await expect(alert).toContainText("需要更新 CodeHub CLI");
+  expect(await page.evaluate(() => (window as InstallMock).installCalls)).toBe(
+    2,
+  );
 });

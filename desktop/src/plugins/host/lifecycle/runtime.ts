@@ -338,7 +338,9 @@ export class DesktopHost implements HostService {
     this.codeagentSdk = isTauriEnv()
       ? createCodeAgentSdkHost(this.invoke, this.resources)
       : undefined;
-    this.codehub = isTauriEnv() ? createCodehubHost(this.invoke) : undefined;
+    this.codehub = isTauriEnv()
+      ? createCodehubHost(this.invoke, this.resources)
+      : undefined;
     this.optimization = isTauriEnv() ? createOptimizationHost((command, args) => this.resources.run(() => this.invoke(command, args))) : undefined;
     this.trace = isTauriEnv()
       ? createTraceHost((command,args) => this.resources.run(() => this.invoke(command,args)))
