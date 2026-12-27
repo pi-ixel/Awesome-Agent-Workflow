@@ -75,13 +75,16 @@ export function useEditorSubmission(input: Input) {
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState<Decision>();
   const pending = useRef<{ cancel?: () => void } | null>(null);
-  const [, refresh] = useReducer((value: number) => value + 1, 0);
+  const [revision, refresh] = useReducer((value: number) => value + 1, 0);
+  // 只记已发送的编辑器通知序号，不保留选区正文。再次选择相同代码也会产生新通知。
+  const [consumed, setConsumed] = useState<{ project: string; revision: number }>();
   useLayoutEffect(() => {
-    if (!enabled || !source || extension) return;
+    if (!enabled || !source) return;
     return source.subscribe(refresh);
-  }, [enabled, source, extension]);
+  }, [enabled, source]);
 
-  const candidate = enabled && !extension && scope && !removed.has(scope)
+  const alreadySent = consumed?.project === project && consumed?.revision === revision;
+  const candidate = enabled && !extension && scope && !alreadySent && !removed.has(scope)
     ? readCandidate(source, project, agentKey)
     : undefined;
   const focus = candidate && !duplicate(input, candidate) ? candidate : undefined;
@@ -170,6 +173,7 @@ export function useEditorSubmission(input: Input) {
     busy,
     submit,
     accepted() {
+      if (candidate && project) setConsumed({ project, revision });
       if (scope && removed.has(scope)) {
         const next = new Set(removed);
         next.delete(scope);
