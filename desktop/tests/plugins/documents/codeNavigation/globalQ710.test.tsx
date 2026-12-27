@@ -595,6 +595,56 @@ it("切换会话后拒绝旧符号核验", async () => {
   expect(draft.put).not.toHaveBeenCalled();
 });
 
+it("改绑全文搜索不抢对话框删词和编辑器撤销，非文本焦点仍可使用", () => {
+  const keys = searchShortcuts();
+  keys.service.update("global.projectSearch", ["Ctrl+Backspace", "Ctrl+Z"]);
+  setup(keys);
+  render(
+    <>
+      <textarea aria-label="消息草稿" />
+      <div contentEditable role="textbox" aria-label="编辑器" />
+      <button type="button">非文本区域</button>
+    </>,
+  );
+  const remove = { key: "Backspace", ctrlKey: true };
+  for (const name of ["消息草稿", "编辑器"]) {
+    const box = screen.getByRole("textbox", { name });
+    box.focus();
+    expect(fireEvent.keyDown(box, remove)).toBe(true);
+    expect(fireEvent.keyDown(box, { key: "z", ctrlKey: true })).toBe(true);
+    expect(box).toHaveFocus();
+    expect(screen.queryByLabelText("搜索内容")).toBeNull();
+  }
+  const button = screen.getByRole("button", { name: "非文本区域" });
+  button.focus();
+  fireEvent.keyDown(button, remove);
+  expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+});
+
+it("全局搜索保留双向切页，冲突绑定不会把当前结果加入草稿", async () => {
+  const keys = searchShortcuts();
+  const { draft, openPath } = setup(keys);
+  const input = open();
+  type("Api");
+  await screen.findByText(/^Api · interface/);
+  act(() => {
+    keys.service.update("editor.addToChat", ["Ctrl+Tab", "Ctrl+Shift+Tab", "F9"]);
+  });
+  fireEvent.keyDown(input, { key: "Tab", ctrlKey: true });
+  expect(screen.getByRole("button", { name: "类" })).toHaveAttribute("aria-pressed", "true");
+  await screen.findByText(/^Api · interface/);
+  expect(screen.getByText(/加入当前会话/).textContent?.trim()).toBe("＋ 加入当前会话 · F9");
+  fireEvent.keyDown(input, { key: "Tab", ctrlKey: true, shiftKey: true });
+  expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true");
+  await screen.findByText(/^Api · interface/);
+  act(() => keys.service.update("global.projectSearch", ["Ctrl+Shift+Tab"], true));
+  fireEvent.keyDown(input, { key: "Tab", ctrlKey: true, shiftKey: true });
+  expect(screen.getByRole("button", { name: "操作" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByLabelText("搜索内容")).toBeNull();
+  expect(draft.put).not.toHaveBeenCalled();
+  expect(openPath).not.toHaveBeenCalled();
+});
+
 it("替换全文快捷键后只触发加入会话，切换会话中不追加旧选区", async () => {
   const keys = searchShortcuts();
   const { draft, openPath } = setup(keys);

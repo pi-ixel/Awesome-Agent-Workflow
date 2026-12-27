@@ -363,6 +363,35 @@ it("延迟挂载的文件视图兼容 Windows 路径，正文不一致时不交�
     if (old) Object.defineProperty(HTMLElement.prototype,"scrollIntoView",old); else Reflect.deleteProperty(HTMLElement.prototype,"scrollIntoView");
   }
 });
+it("全文搜索保留输入框的删词、移动选区、撤销和粘贴，不误加引用或重选查询", async () => {
+  const keys = searchShortcuts();
+  const { draft, search, openPath } = setup([b], undefined, undefined, keys);
+  const field = search() as HTMLInputElement;
+  const button = await screen.findByText(/加入当前会话/);
+  const edits = [
+    "Ctrl+Backspace", "Ctrl+Delete", "Ctrl+Shift+Backspace", "Ctrl+ArrowLeft",
+    "Ctrl+Shift+ArrowRight", "Ctrl+Home", "Ctrl+Shift+End", "Ctrl+Z", "Ctrl+Y",
+    "Ctrl+Shift+Z", "Ctrl+Insert", "Ctrl+Shift+V", "Ctrl+Space",
+  ];
+  act(() => keys.service.update("editor.addToChat", edits));
+  const edit = (binding: string) => {
+    const key = binding.split("+").at(-1)!;
+    return fireEvent.keyDown(field, {
+      key: key === "Space" ? " " : key,
+      ctrlKey: true,
+      shiftKey: binding.includes("Shift+"),
+    });
+  };
+  for (const binding of edits) expect(edit(binding), binding).toBe(true);
+  expect(button.textContent?.trim()).toBe("＋ 加入当前会话");
+  act(() => keys.service.update("global.projectSearch", edits, true));
+  field.setSelectionRange(2, 3);
+  for (const binding of edits) expect(edit(binding), binding).toBe(true);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([2, 3]);
+  expect(draft.put).not.toHaveBeenCalled();
+  expect(openPath).not.toHaveBeenCalled();
+});
+
 it("全文搜索在改绑后仅按当前快捷键添加，在清除后仍可手动添加", async () => {
   const keys = searchShortcuts();
   const { draft, search, openPath } = setup([a, b], undefined, undefined, keys);

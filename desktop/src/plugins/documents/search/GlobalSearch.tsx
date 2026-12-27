@@ -1,4 +1,4 @@
-import { projectFind, useSearchShortcuts } from "./projectFind.ts";
+import { isEditingShortcut, projectFind, useSearchShortcuts } from "./projectFind.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
 import { readQueries, saveQueries } from "../codeNavigation/historyStorage.ts";
@@ -91,6 +91,7 @@ export function GlobalSearch(props: Props) {
       }
     }
     if (shortcuts) return shortcuts.bind("global.projectSearch", (e) => {
+      if (isEditingShortcut(e)) return false;
       key(e);
       return e.defaultPrevented;
     });
