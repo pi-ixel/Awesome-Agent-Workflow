@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import process from "node:process";
 
 import { aawDevBridgePlugin } from "./scripts/devBridgePlugin.ts";
+import { woff2Only } from "./scripts/woff2Only.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 const testCache = process.env.AAW_VITE_TEST_CACHE;
@@ -61,6 +62,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    woff2Only(),
     aawDevBridgePlugin(),
     ...(host || process.env.AAW_DEV_BRIDGE ? [] : [disableDevClient]),
   ],
