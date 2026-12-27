@@ -269,7 +269,7 @@ export async function run(mode, root, stage, sleep) {
     const rel=(el)=>(el.dataset.hint||"").replaceAll("\\","/").replace(/^\.\//,"").replace(/\/$/,"");
     const treeItem = (target) => all('[role="treeitem"]').find(el => {
       const path=rel(el);
-      return target==="folders" ? (path && dest.startsWith(path+"/") && el.getAttribute("aria-expanded")==="false") : path===dest;
+      return target==="folders" ? (path && dest.startsWith(path+"/") && el.getAttribute("aria-expanded")==="false") : path===(target.includes("/")?target:dest);
     });
     const treeClick = async (target) => {
       for (let i=0;i<16;i++) {
@@ -340,25 +340,55 @@ export async function run(mode, root, stage, sleep) {
     await mark("warm");
     if (!!arrow() !== on) throw Error("wrong warm arrow availability");
     await until(48000);
-    await mark("matched-end");
-    if (!on) {
-      await shot(9);
-      await stage("same editor off passed trusted=" + trusted,true);
-      return;
+    await mark("navigation-start");
+    const go=async(line)=>{
+      await press("g","KeyG",71,2);
+      await wait(()=>document.activeElement.matches(".cm-goto-line input"),"go");
+      await press("a","KeyA",65,2);
+      await insert(String(line));
+      await press("Enter","Enter",13);
+      await wait(()=>document.activeElement.matches(".cm-content"),"focus");
+    };
+    if(on) {
+      await click(arrow,"public implementation arrow");
+    } else {
+      const folder=dest.slice(0,dest.lastIndexOf("/"))+"/impl";
+      await treeClick(folder);
+      await treeClick(folder+"/SysUserServiceImpl.java");
+      await wait(()=>lines().length && !point(),"other file open");
+      await click(()=>lines()[2],"focus implementation");
+      await go(127);
     }
-    await click(arrow,"public implementation arrow");
     await wait(() => row("selectUserById(Long userId)") && row("return userMapper.selectUserById(userId);"),"implementation");
-    await shot(9);
     await mark("navigation");
+    await until(60000);
+    await mark("back-start");
+    if(on) await click(()=>all(".code-history button").find(b=>b.ariaLabel==="后退"&&!b.disabled),"history back");
+    else {
+      await treeClick(dest);
+      await wait(()=>lines().length && !row("return userMapper.selectUserById(userId);"),"source again");
+      await click(()=>lines().find(el=>el.getBoundingClientRect().top>pane().getBoundingClientRect().top+15),"focus source");
+      await go(52);
+    }
+    await wait(point,"back at declaration");
+    await mark("back");
+    await until(69000);
+    await mark("settings");
     await button("设置");
     await file("代码智能");
-    await wait(() => master()?.checked && !master().disabled, "enabled master");
-    await clickTrack(master, "disable after navigation");
+    await wait(()=>master() && master().checked===on && !master().disabled,"matched master");
+    await until(73000);
+    if(on) await clickTrack(master, "disable after navigation");
     await wait(() => !master().checked && !document.body.innerText.includes("当前工作区已授权"), "authorization gone");
+    await until(76500);
     await button("关闭设置");
+    await wait(()=>point()&&!arrow(),"source remains disabled");
     await mark("disabled");
-    await sleep(4500);
-    await stage("public Java real editor 52 to 127 passed trusted="+trusted,true);
+    await sleep(12500);
+    await wait(()=>point()&&!arrow(),"application live");
+    await mark("idle-end");
+    await shot(9);
+    await stage((on?"public Java real editor 52 to 127 passed trusted=":"same editor off passed trusted=")+trusted,true);
   } catch (e) {
     await shot(19).catch(() => {});
     await stage(
