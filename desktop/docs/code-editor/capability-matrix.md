@@ -88,6 +88,22 @@
 
 [公开源码窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52121421840/job/161167022489)沿用上述 AAW 与 Vue 样本。测试提交 `986e07eacd1069ff68dc82e12ffbe20de42b6dab` 与候选仅差工作流和补充脚本。Vue 直达与两个 Rust 字段的交互通过，输入点号至观察到候选分别为 4782、431 ms，定义等待 4853、4788 ms。第二次补全可复用已保存文件的事实。接受补全后正文恢复干净，关闭覆盖层仍使会话失效。首查和定义延迟仍高，热态补全也未证明满足 P95 要求。
 
+## 追加验证（#976 与 #977 分别取样）
+
+### 首文件和 20 文件
+
+[同树对照](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52126162230/job/161182144332)采用 c6d97768 生产代码和 2f3c7be3 的测量入口。每轮有空树面板、智能关、智能开三个独立进程树，均先展示 39 个节点。关减空面板的首文件峰差为 26.20、28.55、26.54 MB，均超过 15 MB。对照约第 17 秒释放一批内存，编辑组约第 26 秒释放。第 39 至 48 秒的中位差为 8.84、11.53、11.41 MB。保留超标结论。
+
+[20 文件](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52128401563/job/161189359183)采用 2894a9d1 的生产代码和 557e81de 的测量入口。首次[文件树尝试](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52126545143)没有得到独立标签，脚本另有未使用变量。改用双 Shift、文件名搜索、选中目标和 Enter，逐次校验活跃文件、编辑器正文及此前已打开的标签仍在，最终保留 20 个不同标签。对照组停在同项目空面板，均关闭智能。含搜索和打开操作的增量，不能单列为编辑器对象常驻开销。
+
+按每对面板零点对齐，在第 11.5 至 93 秒按每 50 ms 最近点相减。三组峰差分别为 49.86、53.42、53.48 MB，后两组超过 50 MB。最大采样间隔 79 ms，每窗 8 个进程，16 个生灭事件。各峰值时根进程贡献约 0.64、0.44、0.53 MB，按出生顺序最后一个子孙进程贡献约 48.15、52.38、51.10 MB。没有仅凭进程次序认定角色。[采样归档](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52128401563/artifacts/17984392512) SHA-256 为 `7f6d408aeaf57d8d576aaaf915aeefd4c9c2d1d18902a0b5d2c9d42f4ef00024`。
+
+### 宿主与语言边界
+
+- [跨版本独立进程](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52127744529/job/161187140238)用合成库从 c6d97768 升级到 41e27578。旧版冷启每语言各解析一次，旧版重开、升级、新版重开均零次，只改单个 Web 文件时仅 Web 一次，再重开为零。
+- [若依 XML](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52132012094/job/161200859110)在 Java 提供方上可按命名空间双向定位 selectUserById。Desktop 拒绝保存关联 XML 到分析域。放入无关的 logback.xml 后，提供方的两个方向和一次符号查询共读取它三次。关联识别与复用归 Java 提供方，授权和调用归宿主。枚举、全文搜索以及模型读取均不能充当 XML 语义索引证据。
+- [旧锁](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52130567250/job/161196262625)及[新锁](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52129310483/job/161192317507)中，保留同文件另一处未保存编辑时，大纲先查询两份输入，另 242 份尚未核验，后续两次定义各累计 223 次解析。[新锁加宿主修复](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52131261956/job/161198508185)两次正确跳定义分别为 559、481 ms。补全 8023、749 ms，首个超过 7500 ms，整轮失败。调试版单次观测不代表 P95。
+
 ## V04 后续窗口证据
 
 - [#955 原生窗口](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52073675394/job/161014159370)使用 `4714ba8c2690a3a2fef6a0d6433373af99e03fb7`，已合入 `48be75a6da8a8db55af73da02995ecdcacae1dd0`。在关闭和开启代码智能两种状态下，点击第 3 行行号，再按 Ctrl+Alt+↓，一次输入只修改第 3、4 行，一次撤销恢复干净文档。
