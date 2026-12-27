@@ -124,7 +124,8 @@ export function useCodeNavigation(
         el.closest('[hidden],[aria-hidden="true"]')
       )
         return false;
-      el.focus({ preventScroll: true });
+      // CodeMirror focuses its content after selecting the target.
+      if (!editor) el.focus({ preventScroll: true });
       const restored = revealJavaTarget(el, target, !target.scroll, editor);
       if (restored) {
         setHint(target.partialJump ? {grant, path, message:"可能还有其他匹配", returnable:true} : undefined);
