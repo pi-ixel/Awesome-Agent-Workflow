@@ -100,16 +100,15 @@ jobs:
                   }
                   let written=elapsed();
                   tmp.as_file().sync_all()?;
-                  let p6=stamp();
                   tmp.persist(path)?;
                   let p7=stamp();
                   if timing.is_some() {''')
           replace('''                self.rev, prepare, snapshot - prepare, written - snapshot, elapsed() - written
                       );''','''                self.rev, prepare, snapshot - prepare, written - snapshot, p7.0 - written
                       );
-                      let points=[p0,p1,p2,p3,p4,p5,p6,p7];
+                      let points=[p0,p1,p2,p3,p4,p5,p7];
                       let deltas:Vec<_>=points.windows(2).map(|x|(x[1].0-x[0].0,x[1].1.saturating_sub(x[0].1),x[1].2.saturating_sub(x[0].2))).collect();
-                      eprintln!("slides-probe rev={} bytes={:?} wall_us_cpu_us_cycles(snapshot,temp,alloc,encode_write,flush,sync,persist_drop)={:?}",self.rev,std::fs::metadata(path).ok().map(|m|m.len()),deltas);''')
+                      eprintln!("slides-probe rev={} bytes={:?} wall_us_cpu_us_cycles(snapshot,temp,alloc,encode_write,flush,sync_and_persist_drop)={:?}",self.rev,std::fs::metadata(path).ok().map(|m|m.len()),deltas);''')
           file.write_bytes(s.encode('utf-8'))
       - name: Cache presentation editor test dependencies
         if: matrix.suite == 'presentation'
