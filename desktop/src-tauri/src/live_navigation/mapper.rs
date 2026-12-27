@@ -18,10 +18,10 @@ impl Scope {
         lane: QueryLane<'_>,
         epoch: u64,
         streamed: bool,
-    ) -> Result<Option<Inventory>> {
+    ) -> Result<(Option<Inventory>, bool)> {
         let resources: Vec<_> = pending.iter().filter(|n| mapper_path(n)).cloned().collect();
         if !streamed && resources.is_empty() {
-            return Ok(None);
+            return Ok((None, false));
         }
         let mut files = Inventory::capture(
             root,
@@ -34,9 +34,10 @@ impl Scope {
         )
         .map_err(|e| format!("无法核实工作区清单：{e:?}"))?;
         if resources.is_empty() {
-            return Ok(Some(files));
+            return Ok((Some(files), false));
         }
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let mut incomplete = false;
         let mut rejected = std::collections::BTreeSet::new();
         for name in resources {
             self.check_lane(lane, epoch)?;
@@ -65,14 +66,19 @@ impl Scope {
             self.check_lane(lane, epoch)?;
             let answer = pending_query.resolve();
             self.check_lane(lane, epoch)?;
-            if answer.status() != hyper_lsp_core::Status::Ok {
+            // Java may report several XML declarations as Partial. These are
+            // evidence of a resource only, never proof of a direct destination.
+            if !matches!(
+                answer.status(),
+                hyper_lsp_core::Status::Ok | hyper_lsp_core::Status::Partial
+            ) {
                 return Err("无法确认 Mapper 文件，查询未完成".into());
             }
             let (symbols, complete) = probe.candidates(answer).map_err(query_error)?;
-            if symbols.is_empty() {
-                if !complete {
-                    return Err("Mapper 符号查询不完整".into());
-                }
+            if !symbols.iter().any(|(_, item)| {
+                item.detail.as_deref().is_some_and(|owner| !owner.trim().is_empty())
+            }) {
+                incomplete |= symbols.is_empty() && !complete;
                 files.exclude(Language::Java, &name).map_err(query_error)?;
                 dirty.remove(&name);
                 rejected.insert(name);
@@ -80,6 +86,6 @@ impl Scope {
         }
         pending.retain(|n| !rejected.contains(n));
         self.verify()?;
-        Ok(Some(files))
+        Ok((Some(files), incomplete))
     }
 }

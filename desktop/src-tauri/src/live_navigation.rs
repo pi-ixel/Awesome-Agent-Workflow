@@ -76,6 +76,8 @@ struct Cache {
     partial: bool,
     inventory: Option<Arc<Inventory>>,
     mapper_sources: Option<Inventory>,
+    deferred_mappers: bool,
+    mapper_incomplete: bool,
     manifest_has_java_source: bool,
     manifest_has_web_source: bool,
     largest_rust_source: u64,
@@ -206,6 +208,7 @@ enum ReadPlan<'a> {
     Document(&'a str),
     All,
     Single(Language),
+    Mapper,
     Visible(Language, &'a Cancellation),
     Routes,
 }
@@ -312,13 +315,14 @@ impl Scope {
         windows: &Windows,
         plan: ReadPlan<'_>,
     ) -> Result<()> {
-        if cache.epoch != epoch {
-            *cache = Cache::default();
+        let mapping = matches!(plan, ReadPlan::Mapper);
+        if cache.epoch != epoch || (mapping && cache.deferred_mappers) {
             let index = if root == self.root {
                 self.index()
             } else {
                 Search::start(root.into())
             };
+            *cache = Cache::default();
             let mut recheck = Instant::now();
             let mut pending = loop {
                 self.check_lane(lane, epoch)?;
@@ -333,8 +337,12 @@ impl Scope {
             };
             let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
             // A text draft under an ignored directory cannot extend the model manifest.
-            if root != self.root {
+            // Ordinary navigation and opening an editor must not probe XML.
+            let mut deferred_mappers = false;
+            if !mapping || root != self.root {
+                let before = pending.len();
                 pending.retain(|n| !mapper_path(n));
+                deferred_mappers = root == self.root && pending.len() != before;
             }
             dirty.retain(|name, _| {
                 !(project_model(name) || mapper_path(name)) || pending.contains(name)
@@ -361,7 +369,7 @@ impl Scope {
                 total = total.saturating_add(meta.len());
                 streamed = total > MAX_BYTES as u64 || meta.len() > 2_000_000;
             }
-            let mut captured = self.mapper_inputs(root, &mut pending, &mut dirty, lane, epoch, streamed)?;
+            let (mut captured, mapper_incomplete) = self.mapper_inputs(root, &mut pending, &mut dirty, lane, epoch, streamed)?;
             editor.retain(|name| dirty.contains_key(name));
             let inventory = if streamed { captured.take().map(Arc::new) } else { None };
             self.check_lane(lane, epoch)?;
@@ -377,6 +385,8 @@ impl Scope {
                 largest_rust_source,
                 inventory,
                 mapper_sources: captured,
+                deferred_mappers,
+                mapper_incomplete,
                 epoch,
                 _catalog: Some(index),
                 manifest_has_java_source: streamed
@@ -445,6 +455,7 @@ impl Scope {
                     }
                     input_language(name) == Some(l)
                 }
+                ReadPlan::Mapper => input_language(name) == Some(Language::Java),
                 ReadPlan::Single(l) => input_language(name) == Some(l),
                 ReadPlan::Focus(q) => {
                     !project_model(name)
@@ -884,7 +895,9 @@ impl Scope {
                 return Err(STALE.into());
             }
             doc_name = relative;
-            if input["op"] == "editor" {
+            if mapper_path(&doc_name) {
+                ReadPlan::Mapper
+            } else if input["op"] == "editor" {
                 ReadPlan::Single(language(&doc_name).ok_or(STALE)?)
             } else if input["op"] == "relations" {
                 ReadPlan::Visible(
@@ -913,7 +926,10 @@ impl Scope {
             if mapper_path(&relative) && op != Operation::Definition {
                 return Err(STALE.into());
             }
-            ReadPlan::Single(navigation_language(&relative).ok_or(STALE)?)
+            match navigation_language(&relative).ok_or(STALE)? {
+                Language::Java if op == Operation::Definition => ReadPlan::Mapper,
+                lang => ReadPlan::Single(lang),
+            }
         };
         let used = cache.related.values().fold((0, 0), |(bytes, count), sub| {
             (bytes + sub.bytes, count + sub.disk.len())
@@ -1128,6 +1144,13 @@ impl Scope {
             for lang in requested {
                 self.check_lane(lane, epoch)?;
                 if op == Operation::Definition {
+                    if lang == Language::Java && cache.mapper_incomplete {
+                        if !list_definitions {
+                            return Err("Mapper 符号查询不完整".into());
+                        }
+                        complete = false;
+                        definition_reason = Some("Mapper 符号查询不完整".to_owned());
+                    }
                     if cache.partial {
                         definition_reason = Some("工作区文件未能全部读取".to_owned());
                     }

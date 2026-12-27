@@ -3,7 +3,7 @@
 use super::*;
 use std::fs;
 
-fn stage(input: &Path, output: &Path) -> (usize, usize) {
+fn stage(input: &Path, output: &Path, include_xml: bool) -> (usize, usize) {
     let (mut count, mut hits) = (0, 0);
     for entry in fs::read_dir(input).unwrap() {
         let e = entry.unwrap();
@@ -21,10 +21,10 @@ fn stage(input: &Path, output: &Path) -> (usize, usize) {
                 continue;
             }
             fs::create_dir(&target).unwrap();
-            let (n, m) = stage(&e.path(), &target);
+            let (n, m) = stage(&e.path(), &target, include_xml);
             count += n;
             hits += m;
-        } else if kind.is_file() && target.extension().is_some_and(|x| x == "java") {
+        } else if kind.is_file() && target.extension().is_some_and(|x| x == "java" || (include_xml && x == "xml")) {
             let text = fs::read_to_string(e.path()).unwrap();
             hits += text.matches("selectUserById").count();
             fs::write(target, text).unwrap();
@@ -58,7 +58,7 @@ fn java_native_flow() {
         .canonicalize()
         .unwrap();
     assert!(!root.canonicalize().unwrap().starts_with(&source));
-    let (count, expected) = stage(&source, &root);
+    let (count, expected) = stage(&source, &root, false);
     assert!(count >= 266);
     let project = display_path(&root);
     let workspace =
@@ -206,11 +206,13 @@ fn java_mapper_host_contract() {
     let java = "ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java";
     let xml = "ruoyi-system/src/main/resources/mapper/system/SysUserMapper.xml";
     let other = "ruoyi-system/src/main/resources/mapper/system/OtherMapper.xml";
-    for file in [java, xml, "pom.xml", "ruoyi-system/pom.xml"] {
-        let dest = root.join(file);
-        fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        fs::copy(source.join(file), dest).unwrap();
-    }
+    let source = source.canonicalize().unwrap();
+    assert!(!root.canonicalize().unwrap().starts_with(&source));
+    assert_eq!(stage(&source, &root, true).0, 295);
+    let blank = "ruoyi-system/src/main/resources/mapper/system/Empty.xml";
+    let missing = "ruoyi-system/src/main/resources/mapper/system/Missing.xml";
+    fs::write(root.join(missing), r#"<mapper namespace=""><select id="selectUserById"/></mapper>"#).unwrap();
+    fs::write(root.join(blank), r#"<mapper namespace="sample.Empty"/>"#).unwrap();
     fs::write(root.join(other), r#"<unrelated><select id="selectUserById"/></unrelated>"#).unwrap();
     let project = display_path(&root);
     let workspace =
@@ -225,13 +227,34 @@ fn java_mapper_host_contract() {
     let bound = Path::new(binding["root"].as_str().unwrap());
     let scope = active().unwrap();
     let mut failures = Vec::new();
-    for (file, line, target, dest) in [(java,53,xml,129),(xml,129,java,53),(other,1,"",0)] {
+    let symbols = |file: &str| {
+        let path = bound.join(file);
+        scope.query(
+            scope.cancel(),
+            json!({"op":"documentSymbol","path":display_path(&path),
+                "source":fs::read_to_string(path).unwrap(),"position":{"line":0,"character":0}}),
+            &Windows::default(),
+            None,
+        )
+    };
+    assert!(!items(&symbols(java).unwrap()).is_empty());
+    assert!(scope.cache.lock().unwrap().deferred_mappers);
+    let mut last_epoch = None;
+    for (file, line, target, dest) in [(java,53,xml,129),(xml,129,java,53),(java,53,xml,129),(other,1,"",0)] {
         let text = fs::read_to_string(bound.join(file)).unwrap();
         let pos = position(&text, "selectUserById", 1);
         assert_eq!(pos.line as usize + 1, line);
-        let result = scope.query(scope.cancel(), json!({"op":"definition",
+        let start = Instant::now();
+        let result = scope.query(scope.cancel(), json!({"op":"definition","includeCandidates":true,
             "path":display_path(&bound.join(file)),"position":pos,"source":text}), &Windows::default(), None);
-        eprintln!("MAPPER {file}:{line} => {:?}", result.as_ref().map(|v| (&v["path"], &v["range"])));
+        let elapsed = start.elapsed();
+        let cache = scope.cache.lock().unwrap();
+        assert!(!cache.deferred_mappers);
+        if let Some(previous) = last_epoch.replace(cache.epoch) {
+            assert_eq!(previous, cache.epoch);
+        }
+        drop(cache);
+        eprintln!("MAPPER {file}:{line} {elapsed:?} => {:?}", result.as_ref().map(|v| (&v["path"], &v["range"])));
         if file == other {
             assert!(result.is_err());
             assert!(!scope.cache.lock().unwrap().saved(other));
@@ -240,6 +263,12 @@ fn java_mapper_host_contract() {
             failures.push(file);
         }
     }
+    let page = symbols(xml).unwrap();
+    assert!(items(&page).iter().any(|i| i["name"] == "selectUserById" && i["kind"] == "statement"));
+    assert!(symbols(other).is_err());
+    assert!(symbols(blank).is_err());
+    assert!(symbols(missing).is_err());
+    assert!(!scope.cache.lock().unwrap().saved(blank));
     drop(scope);
     shutdown();
     assert!(released());
