@@ -52,7 +52,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-function panels() {
+function panels(initial = a) {
   const guard = vi.fn(() => true);
   const host = createRightPanelStore(webviewStorage, {
     guard,
@@ -67,7 +67,7 @@ function panels() {
   const panel = () => state().projects[pathKey(root)]!;
   const add = (path: string, temporary?: symbol) =>
     state().openTab(root, { ...documentTab(path, false), temporary });
-  add(a);
+  add(initial);
   return { state, panel, add, guard, store: host.store };
 }
 it("同一授权只复用一个临时位置，正式标签、固定、编辑保护和跨会话均保留", () => {
@@ -91,7 +91,7 @@ it("同一授权只复用一个临时位置，正式标签、固定、编辑保�
   add(b);
   expect(panel().tabs.at(-1)?.temporary).toBeUndefined();
 });
-function setup(hosted?: Partial<Grant>, content = text) {
+function setup(hosted?: Partial<Grant>, content = text, initial = a) {
   vi.stubGlobal("CSS", { highlights: new Map() });
   vi.stubGlobal(
     "ResizeObserver",
@@ -101,7 +101,7 @@ function setup(hosted?: Partial<Grant>, content = text) {
       unobserve() {}
     },
   );
-  const { state, panel, store } = panels();
+  const { state, panel, store } = panels(initial);
   const versions = new Map(paths.map((p) => [p, "v1"]));
   let active = true;
   const resolve = vi.fn((path: string) =>
@@ -138,7 +138,7 @@ function setup(hosted?: Partial<Grant>, content = text) {
     })),
     textWindow: (path) => Promise.resolve(({
       offset: 0,
-      bytes: text(path.replaceAll("\\", "/")).length,
+      bytes: content(path).length,
       content: btoa(content(path)),
       version: versions.get(path) ?? "removed",
       dirty: false,
@@ -498,6 +498,57 @@ it("跨文件导航直接聚焦选区，不先切到文件面板再失焦", asyn
   }
 });
 
+const mapperJava = root + "/src/main/java/demo/SysUserMapper.java";
+const mapperXml = root + "/src/main/resources/mapper/system/SysUserMapper.xml";
+const javaMethod = "    public SysUser selectUserById(Long userId);";
+const xmlStatement = '    <select id="selectUserById">';
+const mapperSource = (path: string) => pathKey(path) === pathKey(mapperJava)
+  ? ["package demo;", "interface SysUserMapper {", javaMethod, "}"].join("\n")
+  : ['<mapper namespace="demo.SysUserMapper">', xmlStatement, "    </select>", "</mapper>"].join("\n");
+const javaSpan = { start: { line: 2, character: 19 }, end: { line: 2, character: 33 } };
+const xmlSpan = { start: { line: 1, character: 16 }, end: { line: 1, character: 30 } };
+async function mapperView(line: string) {
+  const content = () => document.querySelector<HTMLElement>(".cm-content");
+  await waitFor(() => expect(content()?.textContent).toContain(line));
+  await act(async () => { await Promise.resolve(); });
+  return EditorView.findFromDOM(content()!)!;
+}
+function mapperKey(view: EditorView) {
+  const from = view.state.doc.toString().indexOf("selectUserById");
+  act(() => {
+    view.dispatch({ selection: { anchor: from, head: from + 14 } });
+    view.focus();
+  });
+  fireEvent.keyDown(view.contentDOM, { ctrlKey: true, key: "b" });
+}
+it("Mapper Ctrl+B 双向选中声明并居中，后退恢复 XML 选区", async () => {
+  const resolveOrList = vi.fn((path: string) => {
+    const down = pathKey(path) === pathKey(mapperJava);
+    const target = down ? mapperXml : mapperJava;
+    return Promise.resolve({ path: target, text: mapperSource(target), range: down ? xmlSpan : javaSpan });
+  });
+  const t = setup({ resolveOrList }, mapperSource, mapperJava);
+  t.versions.set(mapperJava, "j1");
+  t.versions.set(mapperXml, "x1");
+  const java = await mapperView(javaMethod);
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  mapperKey(java);
+  const xml = await mapperView(xmlStatement);
+  const selected = (view: EditorView) => {
+    const { from, to } = view.state.selection.main;
+    expect(view.state.sliceDoc(from, to)).toBe("selectUserById");
+    expect(scroll).toHaveBeenCalledWith(from, { y: "center" });
+  };
+  selected(xml);
+  scroll.mockClear();
+  mapperKey(xml);
+  selected(await mapperView(javaMethod));
+  expect(resolveOrList.mock.calls.map(([p]) => p)).toEqual([mapperJava, mapperXml]);
+  fireEvent.click(screen.getByRole("button", { name: "后退" }));
+  const back = await mapperView(xmlStatement);
+  expect(back.state.selection.main.from).toBe(back.state.doc.line(2).from + 16);
+  expect(window.getSelection()?.toString()).toBe("selectUserById");
+});
 it("定义完整且原生返回直达目标时只查一次", async () => {
   const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
   const t = setup({ resolveOrList });
