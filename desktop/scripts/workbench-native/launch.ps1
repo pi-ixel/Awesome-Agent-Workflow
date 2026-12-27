@@ -83,6 +83,9 @@ try {
   if($focused){Write-Host "Foreground on dedicated GitHub-hosted VM"}
 } finally {$listener.Stop();$log.Dispose()}
 Get-Content "$dir/native.log" -Tail 60
+if ($Mode -eq 'editor-off') {
+  Write-Host "outside stage=$outside merged file=$([IO.File]::ReadAllText($other) -ceq ('LOCAL ' + $changed))"
+}
 
 if($rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
 if($Mode -like "editor-*"){

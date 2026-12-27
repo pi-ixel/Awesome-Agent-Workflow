@@ -29,7 +29,15 @@ export async function verifyConflict({ all, button, click, file, insert, lines, 
   await shot(29);
   await wait(() => !conflict() && text() === "LOCAL " + disk + " // external", "disjoint merge");
   await button("保存文件");
-  await wait(() => !all('[data-hint="修改尚未写入磁盘"]').length, "merged save");
+  try {
+    await wait(() => !all('[data-hint="修改尚未写入磁盘"]').length, "merged save");
+  } catch (error) {
+    for (const sel of ['[role="alert"]', '[data-hint="修改尚未写入磁盘"]', '[role="dialog"]']) {
+      await stage("after save " + sel + "=" + JSON.stringify(all(sel).map(el => el.parentElement.innerText.slice(0, 60))).slice(0, 112));
+    }
+    await stage("after save source=" + JSON.stringify(text()).slice(0, 100));
+    throw error;
+  }
   await shot(30);
   await stage("conflict cancel reload disjoint save passed");
 }
