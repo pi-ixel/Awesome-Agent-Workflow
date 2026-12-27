@@ -135,12 +135,33 @@ fn offline_webview() {
     check_desktop();
     let evidence = portable_root();
     let session = evidence.join(format!("run-{id}"));
-    let project = session.join("fixture");
+    let mode = std::env::var("EDITOR_UI_MODE").unwrap();
+    let reopen = matches!(mode.as_str(), "reopen-on" | "reopen-off");
+    let owner = if reopen {
+        let seed = std::env::var("EDITOR_UI_SEED").unwrap();
+        assert_eq!(uuid::Uuid::parse_str(&seed).unwrap().simple().to_string(), seed);
+        assert_ne!(seed, id);
+        seed
+    } else {
+        assert!(std::env::var_os("EDITOR_UI_SEED").is_none());
+        id.clone()
+    };
+    let original = evidence.join(format!("run-{owner}"));
+    assert_eq!(original.canonicalize().unwrap(), original);
+    let project = original.join("fixture");
     assert_eq!(session.canonicalize().unwrap(), session);
     assert_eq!(project.canonicalize().unwrap(), project);
     let data = session.join("data");
-    let profile = session.join("webview");
-    assert!(project.is_dir() && !data.exists() && !profile.exists());
+    let profile = original.join("webview");
+    assert!(project.is_dir() && !data.exists());
+    if reopen {
+        assert!(profile.is_dir());
+        assert_eq!(profile.canonicalize().unwrap(), profile);
+        assert!(original.join("run.json").is_file());
+        File::create_new(original.join(format!("{mode}.lock"))).unwrap();
+    } else {
+        assert!(!profile.exists());
+    }
     fs::create_dir(&data).unwrap();
     let root = crate::panel_files::display_path(&project.canonicalize().unwrap());
     let w = serde_json::json!({"version":1,"recent":[{"path":root}],"favorites":[],"removedProjects":[]});
@@ -163,7 +184,7 @@ fn offline_webview() {
     let conf = ctx.config_mut();
     conf.app.windows.clear();
     conf.build.dev_url = None;
-    conf.identifier = format!("com.aaw.i1.test{id}");
+    conf.identifier = format!("com.aaw.i1.test{owner}");
     conf.app.security.csp = None;
     conf.app.security.dev_csp = None;
     conf.app.security.asset_protocol.enable = false;
@@ -173,15 +194,13 @@ fn offline_webview() {
         .unwrap()
         .contains("default-src 'none'"));
     let _ = ctx.set_assets(Box::new(LocalAssets(assets)));
-    let mode = std::env::var("EDITOR_UI_MODE").unwrap();
-
     assert!(matches!(
         mode.as_str(),
-        "preflight" | "editor-on" | "editor-off" | "composer"
+        "preflight" | "editor-on" | "editor-off" | "composer" | "reopen-on" | "reopen-off"
     ));
     let init = format!(
         "window.I1={};",
-        serde_json::json!({"root":root,"mode":mode})
+        serde_json::json!({"root":root,"mode":mode,"owner":owner})
     );
     let flags = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap();
     assert!(

@@ -167,6 +167,36 @@ export async function run(mode, root, stage, sleep) {
   const lines = () => all(".cm-content .cm-line");
   const insert = (text) => input("insertText", { text });
   try {
+    if (mode.startsWith("reopen-")) {
+      const enabled = mode === "reopen-on";
+      const master = () => document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
+      await wait(() => btn("设置") && text("fixture"), "restored synthetic workspace");
+      await button("设置");
+      await file("代码智能");
+      await wait(() => master() && !master().disabled && master().checked === enabled &&
+        document.body.innerText.includes("当前工作区已授权") === enabled, "restored navigation setting");
+      await shot(9);
+      await button("关闭设置");
+      await move(await wait(() => text("fixture"), "restored project"));
+      await button("浏览项目文件");
+      await file("Same.java");
+      const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
+      await wait(() => lines().some(el => el.textContent.trim() === "void middle();"), "source after restart");
+      if (enabled) {
+        await click(arrow, "restored arrow");
+        await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
+        await button("设置");
+        await file("代码智能");
+        await click(() => master()?.closest("label"), "disable before restart");
+        await wait(() => !master().checked && !master().disabled && !document.body.innerText.includes("当前工作区已授权"), "disabled");
+      } else {
+        await sleep(900);
+        if (arrow()) throw Error("disabled arrow returned");
+      }
+      await shot(10);
+      await stage(mode + " passed trusted=" + trusted, true);
+      return;
+    }
     await wait(() => all("input").length >= 2, "identity");
     if (Math.abs(devicePixelRatio - (mode === "editor-on" ? 1.25 : 1)) > 0.01)
       throw Error("wrong scale");

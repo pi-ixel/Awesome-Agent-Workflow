@@ -8,7 +8,7 @@ const target = "src-tauri/target";
 assert(process.env.RUNNER_TEMP);
 const gate = join(process.env.RUNNER_TEMP, "workbench-gate");
 const ui = join(gate, "ui-dist");
-const checks = ["composer", "editor-off", "editor-on", "preflight"];
+const checks = ["composer", "editor-off", "editor-on", "preflight", "reopen-off", "reopen-on"];
 
 async function hashFile(path) {
   assert((await lstat(path)).isFile(), "Expected a regular file");

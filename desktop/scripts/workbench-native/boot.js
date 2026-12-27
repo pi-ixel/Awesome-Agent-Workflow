@@ -15,12 +15,13 @@ window.addEventListener(
   (e) => void fail("rejection " + e.reason),
 );
 (async () => {
-  const { root, mode } = window.I1;
+  const { root, mode, owner } = window.I1;
+  const reopening = mode === "reopen-on" || mode === "reopen-off";
   if (
     location.host !== "tauri.localhost" ||
     !window.__TAURI_INTERNALS__ ||
     !window.chrome?.webview ||
-    localStorage.length !== 0 ||
+    (!reopening && localStorage.length !== 0) ||
     sessionStorage.length !== 0 ||
     document.cookie
   )
@@ -33,7 +34,16 @@ window.addEventListener(
       )
   )
     throw Error("missing CSP");
-  await stage("local-only origin, isolated WebView2, empty storage");
+  if (reopening) {
+    if (localStorage.getItem("workbench-test-pair") !== owner ||
+        Object.keys(localStorage).some(key => key.startsWith("aaw-desktop.auth.sso-dev-")) ||
+        localStorage.getItem("aaw.code-navigation.enabled.v1") !== (mode === "reopen-on" ? "on" : null))
+      throw Error("unexpected profile or preference");
+    await stage("isolated paired profile");
+  } else {
+    await stage("local-only origin, isolated WebView2, empty storage");
+    if (mode === "editor-off") localStorage.setItem("workbench-test-pair", owner);
+  }
   if (mode === "preflight") {
     await sleep(2500);
     if (
