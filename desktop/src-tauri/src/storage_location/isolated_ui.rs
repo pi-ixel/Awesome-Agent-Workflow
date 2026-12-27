@@ -90,7 +90,7 @@ async fn i1_input(
 #[tauri::command]
 async fn i1_shot(view: tauri::Webview, step: u8) -> Result<usize, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    if view.label() != "main" || step == 0 || step > 24 {
+    if view.label() != "main" || step == 0 || step > 26 {
         return Err("invalid local test step".into());
     }
     let id = std::env::var("EDITOR_UI_ID").unwrap();

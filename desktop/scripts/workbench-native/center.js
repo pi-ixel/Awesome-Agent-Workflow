@@ -295,6 +295,39 @@ export async function checkArrowCenter({
   await wait(() => all(content + '[aria-label="代码预览"] mark').some(el => el.textContent === "findFirst"), "project preview");
   await shot(24);
   await cancelSearch("项目内容搜索");
+  const projectKey = () => press("F", "KeyF", 70, 10);
+  const searchField = () => all(content + 'input[aria-label="搜索内容"]')[0];
+  const focused = () => document.activeElement === searchField();
+  const matches = () => all(content + '[role="listbox"]')[0];
+  const hit = (line) => all(content + '[role="option"]').find(el => el.title === "Paging.java:" + line + ":4");
+  const turn = async (label, first) => {
+    await click(() => all(content + "button").find(b => b.innerText.trim() === label && !b.disabled), label);
+    await wait(() => hit(first)?.getAttribute("aria-selected") === "true", "page first " + first);
+  };
+  await projectKey();
+  await wait(() => focused() && searchField().value === "findFirst", "restore search");
+  await press("a", "KeyA", 65, 2);
+  await insert("NativePageHit");
+  await wait(() => hit(1) && hit(128) && !hit(129), "first 128");
+  await turn("下一页", 129);
+  await wait(() => hit(256) && !hit(257), "second 128");
+  const box = matches().getBoundingClientRect();
+  await input("dispatchMouseEvent", {
+    type: "mouseWheel", x: box.left + 32, y: box.top + 45, deltaX: 0, deltaY: 540,
+  });
+  await wait(() => matches().scrollTop > 0, "results scroll");
+  await sleep(400);
+  const top = matches().scrollTop;
+  await shot(25);
+  await cancelSearch("项目内容搜索");
+  await projectKey();
+  await wait(() => focused() && hit(129) && Math.abs(matches().scrollTop - top) < 2, "restore page scroll");
+  await turn("下一页", 257);
+  await wait(() => hit(260) && !hit(256) && all(content + '[role="option"]').length === 4, "four remaining");
+  await shot(26);
+  await turn("上一页", 129);
+  await cancelSearch("项目内容搜索");
+  await stage("project search 128+128+4 wheel restore back passed");
   await stage("double Shift and project search preview focus restored");
   if (tree()?.getAttribute("aria-selected") !== "true")
     await click(tree, "return file tree");

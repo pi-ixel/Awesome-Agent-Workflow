@@ -48,6 +48,7 @@ $impl = @(
   302..450 | ForEach-Object { "// $_" }
 )
 @{
+  'Paging.java' = (1..260 | ForEach-Object { "// NativePageHit $_" }) -join [char]10
   'Api.java' = 'interface Api { void run(Boolean b); }'
   'Caller.java' = 'class Caller { Api api; void go(Integer id){ api.run(id); } }'
   'Peer.java' = 'class Peer { Api api; void go(Integer id){ api.run(id); } }'
