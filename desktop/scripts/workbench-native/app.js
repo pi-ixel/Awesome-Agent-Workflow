@@ -439,10 +439,10 @@ export async function run(mode, root, stage, sleep) {
       };
       for (const surface of [window, document]) for (const capture of [true, false])
         surface.addEventListener("keydown", record, capture);
-      await press("F", "KeyF", 70, 10);
+      await press("f", "KeyF", 70, 10);
       for (const surface of [window, document]) for (const capture of [true, false])
         surface.removeEventListener("keydown", record, capture);
-      await stage("CM6 CtrlShiftF " + JSON.stringify(trace) + " local=" + !!localField() + " project=" + !!projectField());
+      await stage("CM6 CtrlShiftF " + JSON.stringify(trace) + " local=" + !!localField() + " cm=" + !!document.querySelector(".cm-search") + " project=" + !!projectField());
       await wait(() => projectField() && document.activeElement === projectField(), "CtrlShiftF focused editor");
       if (localField()) throw Error("CtrlShiftF opened local find");
       await press("Escape", "Escape", 27);
