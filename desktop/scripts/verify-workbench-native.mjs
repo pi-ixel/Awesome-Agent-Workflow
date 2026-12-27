@@ -45,6 +45,15 @@ await build({
       enforce: "pre",
       load(id) {
         const name = id.replaceAll("\\", "/");
+        if (name.endsWith("/documents/ui/FilePreview.tsx")) {
+          return fs.readFileSync(id,"utf8").replace("const [initialVisit] =", 'if(line) document.dispatchEvent(new CustomEvent("nav-measure",{detail:"render pending="+!!pending+" line="+line}));const [initialVisit] =').replace("editor.reveal(line);", '{document.dispatchEvent(new CustomEvent("nav-measure",{detail:"bare reveal line="+line}));editor.reveal(line);}');
+        }
+        if (name.endsWith("/documents/search/textLocation.ts")) {
+          return fs.readFileSync(id,"utf8").replace("return target?.path === path", 'if(target) document.dispatchEvent(new CustomEvent("nav-measure",{detail:"pending matching="+(target.path===path)+" suffix="+target.path.slice(-25)+" other="+path.slice(-25)}));return target?.path === path');
+        }
+        if (name.endsWith("/documents/ui/javaDefinition.ts")) {
+          return fs.readFileSync(id,"utf8").replace("current.focus();", 'current.focus();document.dispatchEvent(new CustomEvent("nav-measure",{detail:"exact "+anchor+".."+head+" selected="+document.getSelection()?.toString().slice(0,20)}));');
+        }
         if (name.endsWith("/codeNavigation/useCodeNavigation.ts")) {
           let src = fs.readFileSync(id, "utf8");
           for (const [marker, tag] of [
