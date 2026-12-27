@@ -338,7 +338,7 @@ jobs:
     name: Check Rust (${{ matrix.suite }})
     needs: release_bump
     runs-on: windows-2022
-    timeout-minutes: ${{ matrix.suite == 'native' && 42 || 30 }}
+    timeout-minutes: ${{ matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && 109 || matrix.suite == 'native' && 42 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -538,7 +538,7 @@ jobs:
           retention-days: 14
 
       - name: Stage public source data only
-        if: matrix.suite == 'native'
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared
         shell: python
         run: |
           import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
@@ -572,7 +572,7 @@ jobs:
               if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
 
       - name: Stage fixed public Rust files as inert data
-        if: matrix.suite == 'native'
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared
         shell: python
         run: |
           import os,subprocess,pathlib
@@ -591,17 +591,46 @@ jobs:
           assert count==243
           print(sha,count)
       - name: Run supplemental public Vue and Rust WebView2 smoke on the validated executable
-        if: matrix.suite == 'native'
+        id: debug_public
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared
         timeout-minutes: 7
         env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: ${{ github.sha }}
         run: node scripts/verify-public-native.mjs
+      - name: Build isolated Release unit-test executable only
+        id: release_test_build
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && (steps.debug_public.outcome == 'success' || steps.debug_public.outcome == 'failure') }}
+        timeout-minutes: 55
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/public-data-check/build-release.mjs
+      - name: Run identical public journeys on the isolated Release executable
+        id: release_public
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared && steps.release_test_build.outcome == 'success' }}
+        timeout-minutes: 7
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: ${{ github.sha }}
+        run: node scripts/verify-public-native.mjs --release
+      - name: Require both public comparisons
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared
+        run: |
+          $results=@("${{ steps.debug_public.outcome }}","${{ steps.release_test_build.outcome }}","${{ steps.release_public.outcome }}")
+          Write-Host "Debug/Release build/Release results: $($results -join ', ')"
+          if (@($results | Where-Object { $_ -ne 'success' }).Count) {throw 'comparison incomplete or failed'}
       - name: Retain numeric process samples
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.suite == 'native'
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/desktop-native-compare-release' && !inputs.release_head && !inputs.verify_prepared
         with:
           name: public-pws
-          path: ${{ runner.temp }}/public-workbench/run-*/*.csv
+          path: |
+            ${{ runner.temp }}/public-workbench/run-*/*.csv
+            ${{ runner.temp }}/public-release/run-*/*.csv
+            ${{ runner.temp }}/public-workbench/comparison.json
+            ${{ runner.temp }}/public-release/comparison.json
           retention-days: 5
           if-no-files-found: error
 

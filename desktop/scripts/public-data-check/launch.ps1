@@ -129,9 +129,13 @@ try {
   "code=$rc sink=$denied foreground=$focused members=$($known.Count)"
   if($focused){Write-Host "Foreground on dedicated GitHub-hosted VM"}
 } finally {$listener.Stop();$log.Dispose()}
+Get-Content "$dir/native.log" | Where-Object { $_ -match '^(AB |I1 stage=(timing |completion ms|cancel |Rust journeys|FAIL ))' }
 Get-Content "$dir/native.log" -Tail 60
-if($missing -ne 0 -or $rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
+if($missing -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
 if ($Mode -ne "preflight") {
   $finalHashes=Get-ChildItem $fixture -Recurse -File -Force|Get-FileHash -Algorithm SHA256
   if (Compare-Object $baselineHashes $finalHashes -Property Path,Hash){throw 'project changed'}
 }
+
+[IO.File]::WriteAllText("$dir/contained","$nonce")
+if ($rc -ne 0) {throw "failed workbench rc=$rc"}

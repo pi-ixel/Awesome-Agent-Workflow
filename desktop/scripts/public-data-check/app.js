@@ -342,6 +342,26 @@ export async function run(mode, root, stage, sleep) {
       }
     }
     await stage("Rust journeys complete late="+late.join(","));
+    // New request after both measured journeys, then interrupt via ordinary editor undo.
+    await click(()=>all(".code-history button").find(b=>b.ariaLabel==="后退"&&!b.disabled),"history back cancellation");
+    await wait(()=>row("owner.session_id.as_deref()"),"cancel source");
+    await go(949,0);
+    const before=(await wait(()=>row("owner.session_id.as_deref()"),"cancel field")).textContent;
+    await go(949,before.indexOf("owner.session_id")+5);
+    for(let i=0;i<11;i++) for(const type of ["rawKeyDown","keyUp"])
+      await input("dispatchKeyEvent",{type,key:"ArrowRight",code:"ArrowRight",windowsVirtualKeyCode:39,modifiers:8});
+    await wait(()=>window.getSelection().toString()===".session_id","cancel selection");
+    await stage("cancel probe start");
+    await insert(".");
+    await wait(()=>row("owner..as_deref()"),"cancel dot");
+    await sleep(65);
+    const t=performance.now();
+    for(const type of ["rawKeyDown","keyUp"]) await input("dispatchKeyEvent",{type,key:"z",code:"KeyZ",windowsVirtualKeyCode:90,modifiers:2});
+    await wait(()=>lines().some(x=>x.textContent===before),"cancel restored");
+    await stage("cancel undo UI ms "+Math.round(performance.now()-t));
+    await sleep(1700);
+    if(!lines().some(x=>x.textContent===before)||all('.aaw-assistance [role="option"]').length) throw Error("stale suggestions after undo");
+    await stage("cancel probe end");
     if(late.length)throw Error("exceeded 7500ms "+late.join(","));
     await stage("Rust fields passed trusted="+trusted,true);
   } catch (e) {

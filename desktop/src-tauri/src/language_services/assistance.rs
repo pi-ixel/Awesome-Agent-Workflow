@@ -407,7 +407,13 @@ impl Workspace {
         // replaying the authenticated chain, never by accepting a provider cursor
         // from the renderer. Only a single page is resident between advances.
         let mut seen = BTreeSet::new();
+        #[cfg(test)]
+        let provider_start = std::time::Instant::now();
         let mut page = editor.run(ticket, cancel);
+        #[cfg(test)]
+        if std::env::var("EDITOR_UI_MODE").as_deref() == Ok("editor-off") {
+            eprintln!("AB provider={} epoch={initial_generation} elapsed_us={} cancelled={}",payload["action"]["op"].as_str().unwrap_or("-"),provider_start.elapsed().as_micros(),cancel.cancelled());
+        }
         for _ in 0..skip {
             editor.revalidate(&page, cancel)?;
             ticket = page.next.take().ok_or(Status::Stale)?;
