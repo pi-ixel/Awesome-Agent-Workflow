@@ -192,8 +192,8 @@ it.each(["file", "files", "directory"])("%s 跨标签和保存回执保留撤销
 it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不复用撤销记录", async () => {
   const documents = createTestDocuments({
     ...documentFileHost,
-    preview: async (file) => ({
-      kind: "text",
+    preview: (file) => Promise.resolve({
+      kind: "text" as const,
       content: file === path ? "hello" : "other",
       mime: "text/plain",
       bytes: 5,
