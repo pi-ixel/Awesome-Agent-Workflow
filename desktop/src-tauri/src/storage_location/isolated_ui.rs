@@ -150,10 +150,11 @@ fn offline_webview() {
     );
     let _ = ctx.set_assets(Box::new(LocalAssets(assets)));
     let mode = std::env::var("EDITOR_UI_MODE").unwrap();
+    let soak = mode != "preflight" && std::env::var("EDITOR_UI_SOAK").as_deref() == Ok("1");
     assert!(matches!(mode.as_str(), "preflight" | "editor" | "baseline"));
     let init = format!(
         "window.I1={};",
-        serde_json::json!({"root":root,"mode":mode})
+        serde_json::json!({"root":root,"mode":mode,"soak":soak})
     );
     let flags = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap();
     assert!(
@@ -188,7 +189,7 @@ fn offline_webview() {
             w.show()?;
             let a=app.handle().clone();
             std::thread::spawn(move||{
-                std::thread::sleep(std::time::Duration::from_secs(150));
+                std::thread::sleep(std::time::Duration::from_secs(if soak {1980} else {150}));
                 eprintln!("I1 deadline");
                 a.exit(3);
             });
