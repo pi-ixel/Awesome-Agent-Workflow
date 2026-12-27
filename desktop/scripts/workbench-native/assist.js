@@ -44,7 +44,18 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
   await endBefore(before, " names; }");
   await complete();
   const item = pkg => options().find(el => el.querySelector("small")?.textContent.includes(pkg + ".ArrayList"));
-  await wait(() => item("a") && item("b"), "both imports");
+  try {
+    await wait(() => item("a") && item("b"), "both imports");
+  } catch (error) {
+    const sel = document.getSelection();
+    const prefix = document.createRange();
+    prefix.selectNodeContents(line(before));
+    prefix.setEnd(sel.focusNode, sel.focusOffset);
+    const tip = all(".aaw-assistance").map(el => el.textContent).join("|").slice(0, 65);
+    await stage("imports caret=" + prefix.toString().length + " expected=" + before.indexOf(" names") +
+      " options=" + options().length + " popup=" + tip.replace(/[\\r\\n]/g, " "));
+    throw error;
+  }
   if (item("c")) throw Error("package-private import");
   await click(() => item("b"), "choose b.ArrayList");
   await wait(() => line("class TypeUse { ArrayList names; }") && line("import b.ArrayList;") && line("import java.util.Map; // keep"), "import transaction");
