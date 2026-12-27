@@ -7,12 +7,19 @@ pub fn symbol_batch(
     cancel: &Cancellation,
 ) -> Result<Page> {
     let mut partial = None;
-    for _ in 0..32 {
+    const WINDOW: usize = 32;
+    for visited in 1..=WINDOW {
         let mut page = host.workspace_symbols(&request, cancel)?;
         if !page.complete && page.status == Status::Partial {
             partial = page.reason.clone();
         }
-        if !page.items.is_empty() || page.next_cursor.is_none() {
+        if let Some(next) = &page.next_cursor {
+            if next.is_empty() || Some(next) == request.cursor.as_ref() {
+                return Err(Error::Invalid);
+            }
+        }
+        // A full window of shadowed facts is progress, not a terminal miss.
+        if visited == WINDOW || !page.items.is_empty() || page.next_cursor.is_none() {
             if partial.is_some() {
                 page.complete = false;
                 page.status = Status::Partial;
@@ -20,12 +27,9 @@ pub fn symbol_batch(
             }
             return Ok(page);
         }
-        if page.next_cursor == request.cursor {
-            return Err(Error::Invalid);
-        }
         request.cursor = page.next_cursor;
     }
-    Err(Error::Unavailable)
+    unreachable!("nonempty window returns its last page")
 }
 
 #[cfg(test)]
