@@ -96,9 +96,13 @@ mod tests {
         peer.session_id = "S2".into();
         assert_eq!(symbol_batch(&host, peer, &c).unwrap().items[0].uri, a);
         host.apply(&[Change::Close { session: "S1".into(), uri: a.clone() }]).unwrap();
-        assert_eq!(symbol_batch(&host, request, &c).unwrap().items[0].uri, a);
-        // On the pinned Core the pre-close cursor is tied to the saved index.
-        // Do not treat it as a fresh first page after closing a draft.
-        assert_eq!(symbol_batch(&host, resume, &c).unwrap().items[0].uri, b);
+        // Closing the draft changes the visible first page even though the
+        // saved index revision is unchanged. Discard the old continuation.
+        assert!(matches!(symbol_batch(&host, resume.clone(), &c), Err(Error::Stale)));
+        resume.cursor = None;
+        let restarted = symbol_batch(&host, resume, &c).unwrap();
+        assert_eq!(restarted.items[0].uri, a);
+        assert_eq!(restarted.items[0].name, "run00");
+        assert!(restarted.next_cursor.is_some());
     }
 }
