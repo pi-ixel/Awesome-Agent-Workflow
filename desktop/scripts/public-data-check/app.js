@@ -310,7 +310,7 @@ export async function run(mode, root, stage, sleep) {
     await treeClick("ISysUserService.java");
     await wait(() => row("public interface ISysUserService"), "source editor");
     await stage("public source loaded");
-    await shot(7);
+    await mark('source-loaded');
     const pane = () => all(".cm-scroller[data-code-scroll]")[0];
     const point = () => row("selectUserById(Long userId);");
     for (let k=0;k<16;k++) {
@@ -325,7 +325,7 @@ export async function run(mode, root, stage, sleep) {
     const arrow = () => all('[data-code-gutter-line="52"] button.code-relation').find(el=>el.ariaLabel?.startsWith("转到实现 "));
     await until(24000);
     await mark("steady");
-    await shot(8);
+    await mark('steady-check');
     if (!!arrow() !== on) throw Error("wrong arrow availability");
     await until(30000);
     const original=point().textContent;
