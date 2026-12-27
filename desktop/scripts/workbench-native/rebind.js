@@ -32,5 +32,24 @@ export async function rebindCarets({ all, button, click, insert, lines, press, s
     await press("z", "KeyZ", 90, 2);
     await wait(() => text() === before && !all('[data-hint="修改尚未写入磁盘"]').length, "rebound undo");
   }
+  await button("设置");
+  await click(() => all("#settings-tab-shortcuts")[0], "reopen shortcuts");
+  const search = () => all('input[aria-label="搜索快捷键"]')[0];
+  await click(search, "recheck binding");
+  await press("a", "KeyA", 65, 2);
+  await insert(action);
+  await wait(() => edit()?.innerText.trim() === "F9", "binding persisted across settings");
+  await click(edit, "reopen F9 editor");
+  await click(() => local("恢复默认"), "restore default");
+  await click(() => local("保存"), "save default");
+  await wait(() => !capture() && edit()?.innerText.trim() === "Ctrl+Alt+ArrowDown", "restored default binding");
+  await button("关闭设置");
+  await wait(() => text() === before, "return to editor");
+  await click(() => all(".cm-lineNumbers [data-annotation-line='1']")[0], "restored shortcut");
+  await press("ArrowDown", "ArrowDown", 40, 3);
+  await insert("R");
+  await wait(() => text() === before.split("\n").map((s, i) => i < 2 ? "R" + s : s).join("\n"), "restored multi input");
+  await press("z", "KeyZ", 90, 2);
+  await wait(() => text() === before && !all('[data-hint="修改尚未写入磁盘"]').length, "restored undo");
   await stage("shortcut conflict replaced old inactive new multi undo passed");
 }
