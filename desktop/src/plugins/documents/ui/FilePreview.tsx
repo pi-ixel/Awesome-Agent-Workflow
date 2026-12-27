@@ -7,7 +7,7 @@ import { FileStructure } from "../codeNavigation/FileStructure.tsx";
 import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
 import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
-import { editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
+import { completeNavigationText, navigationRead, editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
 import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
@@ -203,6 +203,7 @@ function LocalImage({
 }
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
+type PreviewContent = Pick<Preview, "kind" | "content" | "mime">;
 function PreviewBody({
   intelligence, shortcuts, onDiagnostics,
   gutter,peek,choosing,restoring,onView,
@@ -236,7 +237,7 @@ function PreviewBody({
   onCommit:(id:string)=>void;
   toolbar: HTMLElement | null;
   scope: string;
-  data: Preview;
+  data: PreviewContent;
   path: string;
   project: string;
   line?: number;
@@ -608,9 +609,15 @@ export function FilePreview({
           : null;
       const fetchPreview = async () => {
         if (documents.textWindow && !imagePath.test(path)) {
-          const chunk = await documents.textWindow(path, { op: "read", offset: 0 });
+          const action = navigationRead(path);
+          const navigating = request === 1 && !fullSource && initialVisit?.path === path &&
+            initialVisit.grant?.current() && action.navigation;
+          const chunk = await documents.textWindow(path, navigating ? action : { op: "read", offset: 0 });
           if (!current || request !== generation) return;
           if (chunk) {
+            const content = navigating ? completeNavigationText(chunk) : undefined;
+            if (content !== undefined)
+              return { kind: "text" as const, content, mime: "text/plain", bytes: chunk.bytes };
             const info = inspect(path, chunk);
             const open = documents.editor.snapshot(path);
             const full = fullSource && !fullSource.controller.signal.aborted;
@@ -706,7 +713,7 @@ export function FilePreview({
       window.removeEventListener("focus", reload);
       unsubscribe();
     };
-  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource]);
+  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource, initialVisit]);
 
   const safeError = currentResult.error
     ? getSafeErrorMessage(currentResult.error, path)
@@ -838,12 +845,11 @@ export function FilePreview({
 
   // 头部内片段（面包屑视口 + 动作钮）：独占形态包 h-10 壳内联；portal 形态
   // 只传片段，壳（h-10/border-b/bg）由宿主头部行提供，避免双层壳。
-  const effectiveData: Preview | undefined = document
+  const effectiveData: PreviewContent | undefined = document
     ? {
         kind: "text",
         content: document.text,
         mime: "text/plain",
-        bytes: new TextEncoder().encode(document.text).length,
       }
     : snapshot && result.seedGrant ? undefined : currentResult.data;
 

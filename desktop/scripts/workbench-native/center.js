@@ -174,8 +174,20 @@ export async function checkArrowCenter({
   if (origin > -h || pane().scrollTop < pane().clientHeight)
     throw Error("source scroll");
   await shot(14);
-  await click(() => arrow(147), "direct arrow");
-  await measure(jump, 183, "direct", "jump");
+  const hops = [];
+  const onFocus = (event) => hops.push(event.target);
+  document.addEventListener("focusin", onFocus);
+  try {
+    await click(() => arrow(147), "direct arrow");
+    await measure(jump, 183, "direct", "jump");
+  } finally {
+    document.removeEventListener("focusin", onFocus);
+  }
+  const destination = row(jump)?.closest(".cm-content");
+  if (!destination || document.activeElement !== destination ||
+      hops.includes(destination.closest("aside")))
+    throw Error("indirect arrow focus");
+  await stage("direct arrow focused code");
   await shot(17);
   await wheel(pane().clientHeight * 0.22);
   const moved = pane().scrollTop;

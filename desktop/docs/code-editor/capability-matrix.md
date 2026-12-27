@@ -2,6 +2,99 @@
 
 本表记录[设计基线](README.md#代码基线)的静态核对结果。每次接入须另记 Desktop、Core、Java、Web、Rust 的完整提交 ID。下表的语言列描述该基线中可调用的能力范围，不能据此推断 Desktop 已有入口或已通过验收。每个操作逐语言附[实机记录](acceptance.md)，证据留空一律待验。
 
+## #992 候选证据
+
+[PR #992](https://github.com/pi-ixel/Awesome-Agent-Workflow/pull/992) 的 [Windows 检查](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52173913312) 完成 21 项，未打包或发布。提交 `10a16d27664ca45bb4fbb5ebe6655df8dcf5ea87` 与[合入主线](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52175525126) `b7d909717548032a1b6d1a6b7e390620d3304bec` 的 Git 文件树均为 `7b12984c4f6445bccc81a8c31020bc083635d4f2`。开发模式 #993 单独记录。
+
+| 依赖 | 精确提交 |
+| --- | --- |
+| Core | `6b9d646ab812585ccf73ab273484b62bfbf13b39` |
+| Java | `2bdbebb73550b4ea9129c234fe7e77694c76b299` |
+| Web | `79e236929b7e49c40334c13acf18e6c675724b8c` |
+| Rust | `b7428a608f0d66a5f46f9aacdec74e6df6c22279` |
+
+[工作台原生门禁](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52173913312/job/161335705752)使用真实隔离的 Windows WebView2 和合成源码。验证开关两态、重开、编辑、保存、撤销、正文和行号、同文件及跨文件直达、候选、选区、居中、手动滚动与历史。登录和消息使用隔离测试环境，不向真实用户或外部 Agent 发送源码。
+
+| 场景 | 已有证据与未通过项 |
+| --- | --- |
+| V01 | 智能开和关分别记录 58、79 次可信操作，重开分别 9、6 次。持久化目录授权及关窗重开通过，见下方独立测试。 |
+| V02–V03 | 原生基础编辑、撤销及保存保护已测。编码全组合、外部并发写及三方冲突恢复未全验。 |
+| V04 | 原生工作台快捷键和选区。公开工程全文搜索在下方单列旧版本，中文输入法和全套重绑待验。 |
+| V05–V06 | 本地文件树和预览。回收站、批量、大文件、SSH 写回及断线恢复待验。 |
+| V07 | 见下方同候选资源数据。未通过全部时延及内存要求。 |
+| V08 | [两套宿主唯一 Core](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52173334358/job/161333345057)与[真实 SQLite 合成输入](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52173334358/job/161333345396)。升级零解析，改单个 Web 文件只重算一项。运行于 8f5a58d4，随后同步 #990，四个依赖版本不变。 |
+| V09–V10 | 合成问题列表、跳转和修复。未覆盖所有三语言真实工程诊断、格式化及补全耗时。 |
+| V11–V12 | 只读依赖、工具链与生产授权未全验。项目内跳转不证明外部源码可用。 |
+| V13–V14 | 隔离 Agent 的选区引用不证明真实 Agent 的行内改写、取消及应用。 |
+| V15 | 尚未验证真实 SSH 后端与双端资源。 |
+
+### 上线判断
+
+暂缓。冻结候选的 [Java URI 过滤](https://github.com/pi-ixel/Awesome-Agent-Workflow/blob/10a16d27664ca45bb4fbb5ebe6655df8dcf5ea87/desktop/src-tauri/src/language_services/mod.rs) 允许 Java 与项目模型 pom.xml。[编辑器结构与箭头](https://github.com/pi-ixel/Awesome-Agent-Workflow/blob/10a16d27664ca45bb4fbb5ebe6655df8dcf5ea87/desktop/src/plugins/documents/ui/FilePreview.tsx) 也未覆盖 Mapper XML。[Java 的内部 XML 解析](https://github.com/Hok1/hyper-java-lsp/blob/2bdbebb73550b4ea9129c234fe7e77694c76b299/src/mybatis.rs)不能证明 Desktop 已有双向跳转。[真实 Mapper 的原生测试](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52180658674)使用 SysUserMapper.java:53、SysUserMapper.xml:129 和同目录无关 XML。不能将 29 个 XML 计成已做语义分析，正文搜索也不能代替这条路径。用户时延与内存仍有失败，Hadoop 压力未通过，当前没有经过验证的演示文稿同步保存长尾修复。
+
+[持久化授权冷启动](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52176390148/job/161343312674) 在独立 AppData 和离线窗口中通过入口授权，实际写入 266 条事实，SQLite 5234688 字节。重开时未确认活动项目，等待工作区授权和缓存超时。[重开先选项目的独立测试](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52178338133/job/161349609575)核验通过。预检和 8 个阶段使用独立程序、真实授权对话框与 334 个项目文件。项目输入 273 项，冷启动写入 266 项，重开 266 次命中、零解析，同长度外改及单改均为 265 次命中、1 次写入。撤权后授权记录清空，关闭后已加载项和租约归零。仅内存模式不使用磁盘库，再次授权使用新代次、旧库零命中。
+
+[完整空闲对照](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52174686833/job/161338117705)已在 Windows 跑满关、开各 30 分钟，打开若依但未打开源码。两窗分别 37927、38026 个非零样本，最长间隔 153、125 ms，各 9 个进程与 18 个事件，未漏进程，退出残留 0。开减关的整窗中位差 +794624 字节，独立峰值之差 −1167360 字节。整窗中位低于 5 MB，但对应分钟中位差最高 +7221248 字节，不能保证每分钟低于 5 MB。仅一对对照。[原始记录](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52174686833/artifacts/18005376570)对应测试提交 e91301ca4，EXE 7d41088fb037…，与三组 Release 资源测试分开。
+
+### 当前候选公开工程
+
+[Windows Debug 原生验收](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52174680825/job/161337756521) 先通过工作台 6 项，复用同一个程序完成 17 个独立窗口。EXE SHA256 为 `08122bef5263b9d4c4be09ef50f8ba805a70a41bd16d638fa220dd8c4fffe372`，[制品](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52174680825/artifacts/18001948432) SHA256 为 `e11a016ab5d738cd7a4fe583ea1ae9bc25d66a60b9284fa914d1f3c4defb8efd`。
+
+- 若依 Vue3 的 index.vue 第 248 行到 user.js 第 5 行第 17 列，选中 listUser，连续两帧确认可见。三组首次按键到可见分别为 1639.7、1589.1、1600.9 ms，回退复查为 196.6、196.5、192.4 ms。已有其他请求，不是全冷，样本不足以验收 P95。
+- Alt+F7 返回 192、248 两行，并明确显示 Partial。GET /system/user/list 从 user.js:7 通过候选进入 SysUserController.java:60:18，反向直达 user.js:7:11。
+- 选中自动导入后，Ctrl+Z 一次撤销名称与导入且保留原参数，重做、保存、重新打开后的字节与预期一致。验证了取消、过期、撤权、纯文本、插值与名称遮蔽。
+- mall 从 Controller 第 32 行进入 Service 第 17 行，再进实现第 31 行。首次观察约 4757 ms，含脚本轮询，不作用户时延 P95。
+
+[开发模式 #993](https://github.com/pi-ixel/Awesome-Agent-Workflow/pull/993) 单独合入 `bc4a81f2a83f37499c15d2f548031630d9027735`，只对三个包设置 dev opt-level 2。[实际 Debug 测量](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52173430358/job/161333882796)基于 91dbea41，首次补全 1545.3 ms，已解析 54 项。该实验控制脚本的 mock 缺少 target 信息而失败，保留原始失败和[修正后的独立诊断](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52176593069/job/161343972717)。这些不是冻结候选的 Rust 成绩。
+
+### 时延与资源
+
+[单文件及 20 标签 Debug](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52174471570/job/161337062867) 的进程树[原始数值](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52174471570/artifacts/18003013602) SHA256 为 `c384b958b65465749cc3d4a9228c0e7e75dcbe36968def143b30940d3ef3762a`。按 panel 时刻对齐，在 50 ms 网格取各窗最近的整树私有工作集，逐轮相减，单位 MB。各窗启动、采样及退出的 PID 集合相同，均为 8 个。单文件 16080 次采样、最大间隔 132 ms，20 标签 12845 次、最大间隔 119 ms。不能排除采样点间存在更高峰。
+
+| Debug 项目 | 第一组 | 第二组 | 第三组 |
+| --- | ---: | ---: | ---: |
+| 首文件减空面板，11.5–48 秒峰值 | 29.97 | 34.21 | 31.49 |
+| 20 标签减空面板，11.5–93 秒峰值 | 46.67 | 46.60 | 53.85 |
+| 智能开减关，0–73 秒峰值 | 27.06 | 21.24 | 24.00 |
+| 智能开减关，0–73 秒中位数 | 9.63 | 10.55 | 7.17 |
+| 箭头和返回，48–69 秒峰值 | 17.83 | 21.24 | 15.32 |
+| 关闭智能仍保持应用运行，78–88.5 秒峰值 | 4.98 | 10.38 | 4.22 |
+
+首文件全部超过 15 MB，20 标签一组超过 50 MB。关闭后窗口继续运行约 12.5 秒。Java 单项低于智能增量上限不能确认多语言整机达标。[同轮 Release](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52174471570/job/161337063244) 缺少预检回执，未构建成功。[独立 Release](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52176172476) 补齐实际预检后重新测量，不复用 Debug 数值。
+
+[Release 进程树记录](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52176172476/artifacts/18003354633) 已核 SHA-256 881c2c69abd39557fec950e5ee4a9e8485a07383b62b26a97dc8157e65181646。两个场景共用 c80064a04194… 可执行文件，场景脚本不同。每窗 8 个进程均核对启动、退出和采样记录，共 28916 个正值样本，最大间隔 95 ms，按 50 ms 对齐，最大偏差 36 ms。单位为十进制 MB。
+
+| Release 三组 | 首文件峰差 | 20 标签峰差 | Java 开关峰差 / 中位 | 导航峰差 | 禁用后峰差 |
+|---|---:|---:|---:|---:|---:|
+| 1 |29.99|47.24|27.65 / 9.81|16.96|4.21|
+| 2 |29.32|49.54|28.89 / 12.07|20.37|8.61|
+| 3 |33.22|47.92|31.69 / 11.19|19.50|4.64|
+
+20 标签三组低于 50 MB，首文件三组均超过 15 MB。禁用后窗口均保持运行 12.5 秒以上，未用 5 MB 须另看长时间空闲对照。
+
+[冻结后独立 Mapper 反例](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52180658674/job/161357067684) 在 bc4a81f2 上复现 Java 第 53 行回到自身，XML 第 129 行拒绝请求。普通 XML 未进缓存。上游 Java [8 个双向落点](https://github.com/Hok1/hyper-java-lsp/actions/runs/52180389610) 正确，桌面接入独立处理。
+
+[较早依赖上的独立同机复核](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52172889570/job/161332308361) 基于 cf4cfc3b。Release 每版 80 次，按键到可见 P95 278.6→261.6 ms，返回到可见 182.9→166.6 ms。Debug 首次补全超过 7500 ms，整体失败。另有[冻结版本 Rust 两字段](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52179036026)独立测量。冻结版 10a16d27 的诊断分支 20b0830e 在完整 AAW 245 文件上运行，Debug 首次补全未通过，整轮失败。Release 同一 EXE 4c9fa26b36ef… 与页面 c7bac862d958… 的 [10 组原始记录](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52179036026/artifacts/18005575989) 已核 SHA-256 13666c32199555ce0ed860a65ddcbf904f8e2c166a3f0e19e17c598cecf8ff71。下表每格 20 次热操作，单位 ms，按原始键盘事件至首个正确可见帧取 P95，后帧另验。首次样本不混入热值。
+
+| 接受补全后的状态 | 字段 | 热补全 | 定义 | 定义请求发出到返回 | 定义返回到可见 |
+|---|---|---:|---:|---:|---:|
+| 恢复磁盘 | project |224.3|255.2|101.6|152.3|
+| 恢复磁盘 | session_id |226.4|252.5|102.3|152.7|
+| 另有草稿 | project |243.5|258.5|102.8|158.3|
+| 另有草稿 | session_id |226.7|263.5|104.8|166.3|
+
+全部 100 次定义含首次均零新增解析，补全与定义仍全部超过 100 和 150 ms 的 P95 门槛。各分段独立统计，不相加。
+
+[开发配置合入后的主线](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52177206537/job/161346105975) 演示文稿 286 页首次高亮 1155 ms 超过 400 ms，其中同步和原子替换占 1115.983 ms。保留失败及原有保存确认时机。该提交不是冻结版，不能用冻结主线通过推断此长尾已解决。
+
+### 旧版对照，不计入 #992 的放行结果
+
+- [#989 若依正文搜索](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52167032199/job/161313092492) 在 ff40e360 使用 e7e155 公开工程，首批 204.701 ms，20 次热查 P95 207 ms，首末两次核对全部 128+128+8 个位置。
+- [#989 进程树原始记录](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52165096517/artifacts/18000753862) 的 Release 首文件三组峰差为 33.21、29.43、30.97 MB，20 标签为 45.56、46.31、50.40 MB，智能启停为 25.56、27.22、26.36 MB。首文件三组均超过 15 MB，20 标签一组超过 50 MB。
+- [AAW 两个字段](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52165073524/job/161306870277) 的 Debug 首次补全 8 秒，超过 7.5 秒。Release 接受补全恢复干净后 40 次定义均未重复解析，但仍有响应超限。
+- [#990 同机交错验证](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52167085011/job/161313629988) 以 ff40e360 为基线，每版 80 次热定义。直接聚焦后结果返回至可见的 P95 从 147.6 降至 135.1 ms，按键至可见从 228.4 降至 214.0 ms，仍超 150 ms。#990 由 735aec7a 合入。
+- [Hadoop 上游压力样本](https://github.com/Hok1/hyper-java-lsp/actions/runs/52171492967) 保留全部 459 个端点。Java 单独测得首次定义 11.03 秒、全引用 33.55 秒，不作 Desktop 整机结果。没有新增三万文件任务。
+
 ## #971 联合候选与 #972 回归
 
 [Windows 原生工作台](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52109264858/job/161128374092)验证了 `442309dbe43dc9a58ae131ff45a75e0b70bc2494`，[合入主线](https://github.com/pi-ixel/Awesome-Agent-Workflow/actions/runs/52110629584)的提交为 `1ec30ac06e7f48257ac30db45c642473af3229dc`。二者的 Git 文件树均为 `09797760a8470652557d6c4d3e6571be936bac9a`。两个宿主的依赖如下。
