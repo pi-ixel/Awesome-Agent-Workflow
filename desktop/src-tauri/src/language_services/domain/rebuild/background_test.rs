@@ -132,4 +132,21 @@ fn java_and_authorized_mapper_reopen_together_and_only_changed_xml_rebuilds() {
         let rejected = changed.index_saved_batch("blocked", &[excluded.into()], classify, &budget, &cancel, || true);
         assert!(matches!(rejected, Err(Error::Denied)));
     }
+
+    // A durable hit is not permission to reuse the revoked catalog.
+    let before = changed.stats().unwrap();
+    let only_mapper = &names[1..];
+    let expired = changed.index_saved_batch(
+        "expired", only_mapper, classify, &budget, &cancel, || false,
+    );
+    assert!(matches!(expired, Err(Error::Stale)));
+    let stopped = Cancellation::default();
+    stopped.cancel();
+    let cancelled = changed.index_saved_batch(
+        "cancelled", only_mapper, classify, &budget, &stopped, || true,
+    );
+    assert!(matches!(cancelled, Err(Error::Cancelled)));
+    assert_eq!(changed.stats().unwrap(), before);
+    drop(changed);
+    assert_eq!(budget.in_use(), 0);
 }
