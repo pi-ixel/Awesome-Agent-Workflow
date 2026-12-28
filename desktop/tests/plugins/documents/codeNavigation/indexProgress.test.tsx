@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { codeOptions } from "../../../../src/shared/codeOptions.ts";
+import type { IndexCommand, IndexProgress } from "../../../../src/shared/indexProgress.ts";
+import { navigationPreference as pref } from "../../../../src/shared/navigationPreference.ts";
+import { HeaderIndicators } from "../../../../src/plugins/workbench/ui/HeaderIndicators.tsx";
+import { CodeIntelligenceSettings } from "../../../../src/plugins/workbench/ui/CodeIntelligenceSettings.tsx";
+
+const sample = (phase: IndexProgress["phase"], planned = 0, analyzed = 0, indexed = 0) =>
+  ({ phase, planned, analyzed, indexed, elapsedMs: 2000 });
+const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+let dispose: (() => void) | undefined;
+async function mount(command: IndexCommand) {
+  vi.useFakeTimers();
+  const release = pref.register(() => Promise.resolve(true), (publish) => {
+    publish("ready");
+    return () => {};
+  });
+  const run = vi.fn((_action: string, mask = 15) => Promise.resolve({
+    mask, supported: true, allowed: true, persistent: true, used: 1, files: 12, loaded: 1, stats: null,
+  }));
+  const rebuild = vi.fn(() => Promise.resolve({ complete: true, indexed: 1 }));
+  const detach = codeOptions.attach({ run, rebuild, queries: () => [] });
+  dispose = () => { pref.set(false); detach(); release(); };
+  pref.supported();
+  pref.set(true);
+  codeOptions.changed(command);
+  render(<><HeaderIndicators /><CodeIntelligenceSettings /></>);
+  await advance();
+  return { run, rebuild };
+}
+afterEach(() => {
+  cleanup();
+  dispose?.();
+  vi.useRealTimers();
+});
+
+it("按绑定启动一次，扫描不报百分比，展示真实分析、复用数，部分完成不再轮询", async () => {
+  const command = vi.fn<IndexCommand>()
+    .mockResolvedValueOnce(sample("scanning"))
+    .mockResolvedValueOnce(sample("indexing", 12, 6, 4))
+    .mockResolvedValue(sample("partial", 12, 11, 7));
+  await mount(command);
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("正在扫描");
+  const stop = screen.getByRole("button", { name: "取消后台索引" });
+  expect(stop.getAttribute("data-hint")).not.toContain("%");
+  expect(screen.queryByRole("progressbar", { name: "文件分析进度" })).toBeNull();
+  act(() => codeOptions.changed(command));
+  await advance(500);
+  const bar = screen.getByRole("progressbar", { name: "文件分析进度" });
+  expect(bar.getAttribute("aria-valuemax")).toBe("12");
+  expect(bar.getAttribute("aria-valuenow")).toBe("6");
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("可复用 4");
+  await advance(5000);
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("覆盖不完整");
+  expect(screen.queryByRole("button", { name: "取消后台索引" })).toBeNull();
+  expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexStatus"]);
+});
+
+it("取消令未返回的进度过期，切换语言不恢复，只有确认重建才重新启动", async () => {
+  let finish!: (v: IndexProgress) => void;
+  const delay = new Promise<IndexProgress>((done) => { finish = done; });
+  const command = vi.fn<IndexCommand>((op) => op === "indexStatus" ? delay :
+    Promise.resolve(sample(op === "indexCancel" ? "cancelled" : "scanning")));
+  const { rebuild } = await mount(command);
+  await advance(500);
+  fireEvent.click(screen.getByRole("button", { name: "取消后台索引" }));
+  await advance();
+  finish(sample("ready", 333, 333, 333));
+  await advance(5000);
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("已取消");
+  expect(document.body.textContent).not.toContain("333");
+  fireEvent.click(screen.getByLabelText("Java"));
+  await advance(5000);
+  fireEvent.click(screen.getByText("重建索引"));
+  expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexCancel"]);
+  fireEvent.click(screen.getByText("确认重建索引"));
+  await advance();
+  expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexCancel", "indexStart"]);
+  expect(rebuild).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("正在扫描");
+});
+
+it("等待取消确认才允许清理，清理后不自启，换新授权只显示新进度", async () => {
+  let cancel!: (v: IndexProgress) => void;
+  const stop = new Promise<IndexProgress>((done) => { cancel = done; });
+  const task = vi.fn<IndexCommand>((op) => op === "indexCancel" ? stop : Promise.resolve(sample("indexing", 15, 10, 5)));
+  const { run } = await mount(task);
+  fireEvent.click(screen.getByText("清理缓存"));
+  fireEvent.click(screen.getByText("确认清理缓存"));
+  await advance(500);
+  expect(task.mock.calls.flat()).toEqual(["indexStart", "indexCancel"]);
+  expect(run.mock.calls.flat()).not.toContain("clear");
+  cancel(sample("cancelled"));
+  await advance(5000);
+  expect(run.mock.calls.flat()).toContain("clear");
+  expect(task).toHaveBeenCalledTimes(2);
+  expect(screen.queryByLabelText("后台索引进度")).toBeNull();
+  let finish!: (v: IndexProgress) => void;
+  const old = vi.fn<IndexCommand>(() => new Promise<IndexProgress>((done) => { finish = done; }));
+  act(() => codeOptions.changed(old));
+  await advance();
+  act(() => codeOptions.changed());
+  const next = vi.fn<IndexCommand>(() => Promise.resolve(sample("ready", 7, 7, 7)));
+  act(() => codeOptions.changed(next));
+  finish(sample("indexing", 9999, 9999, 9999));
+  await advance(5000);
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("可复用 7");
+  expect(document.body.textContent).not.toContain("9999");
+  expect(old).toHaveBeenCalledOnce();
+  expect(next).toHaveBeenCalledOnce();
+});
+
+it("后台失败不降级到旧重建、不泄露异常，关闭后不再读取进度", async () => {
+  const task = vi.fn<IndexCommand>()
+    .mockResolvedValueOnce(sample("ready", 12, 12, 12))
+    .mockRejectedValueOnce(Error("D:/secret"))
+    .mockResolvedValue(sample("indexing", 12, 3, 3));
+  const { rebuild } = await mount(task);
+  fireEvent.click(screen.getByText("重建索引"));
+  fireEvent.click(screen.getByText("确认重建索引"));
+  await advance();
+  expect(rebuild).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("未能确认");
+  expect(document.body.textContent).not.toContain("secret");
+  act(() => codeOptions.changed(() => task("indexStart")));
+  await advance();
+  fireEvent.click(screen.getByLabelText("本地代码导航与全文搜索"));
+  await advance(5000);
+  expect(task).toHaveBeenCalledTimes(3);
+  expect(screen.queryByLabelText("后台索引进度")).toBeNull();
+  expect(screen.queryByRole("button", { name: "取消后台索引" })).toBeNull();
+});
