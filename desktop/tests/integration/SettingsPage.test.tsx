@@ -132,13 +132,20 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       "right-6",
     );
     expect(document.getElementById("settings-panel-updates")).not.toBeVisible();
+    const appearance = within(screen.getByRole("tabpanel", { name: "外观" }));
+    expect(appearance.getByRole("switch", { name: "默认软换行" })).toBeVisible();
+    expect(appearance.getByLabelText("代码字号（px）")).toBeVisible();
+    expect(appearance.getByLabelText("代码显示")).toBeVisible();
+    for (const label of ["界面字号", "代码字号"]) {
+      expect(appearance.getByRole("button", { name: "减小" + label })).toBeVisible();
+      expect(appearance.getByRole("button", { name: "增大" + label })).toBeVisible();
+    }
     await openTab("编辑器");
     const editor = within(screen.getByRole("tabpanel", { name: "编辑器" }));
     expect(editor.getByRole("switch", { name: "本地代码导航与全文搜索" })).toBeVisible();
     expect(editor.getByRole("button", { name: "管理索引" })).toHaveAttribute("aria-expanded", "false");
     expect(editor.getByRole("switch", { name: "本地自动保存" })).toBeVisible();
-    expect(editor.getByRole("switch", { name: "默认软换行" })).toBeVisible();
-    expect(editor.getByLabelText("代码字号（px）")).toBeVisible();
+    expect(editor.queryByLabelText("代码显示")).toBeNull();
     expect(editor.queryByRole("switch", { name: "当前 SSH 项目自动保存" })).toBeNull();
     await openTab("更新");
     expect(screen.getByRole("tabpanel", { name: "更新" })).toBeVisible();

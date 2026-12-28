@@ -1,4 +1,4 @@
-import { EditorSettings } from "./EditorSettings.tsx";
+import { CodeDisplaySettings, EditorSettings } from "./EditorSettings.tsx";
 import { ShortcutSettings } from "./ShortcutSettings.tsx";
 import { CodeIntelligenceSettings } from "./CodeIntelligenceSettings.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
@@ -95,6 +95,8 @@ function GeneralSettings() {
           />
         </SettingRow>
       </SettingCard>
+
+      <CodeDisplaySettings />
 
       <SettingCard label="关于">
         <SettingRow label="版本">

@@ -24,7 +24,7 @@ import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
 import { createEditorPreferences } from "../../src/plugins/workbench/appearance/editorPreferences.ts";
 import { createConfigurationScope } from "../../src/plugins/configuration/storage/records.ts";
-import { EditorSettings } from "../../src/plugins/workbench/ui/EditorSettings.tsx";
+import { CodeDisplaySettings, EditorSettings } from "../../src/plugins/workbench/ui/EditorSettings.tsx";
 import { formatRemoteProjectPath } from "../../src/shared/panelPaths.ts";
 import { workbenchSettings } from "../../src/plugins/workbench/ui/settingsContributions.tsx";
 import { EmptyState } from "../../src/shared/ui/EmptyState.tsx";
@@ -259,6 +259,7 @@ createRoot(document.querySelector("#root")!).render(
       {UpdateFixture && <UpdateFixture />}
       {terminalParams.has("update-settings") && (
         <WorkbenchContext.Provider value={editorWorkbench}>
+          <CodeDisplaySettings />
           <EditorSettings />
         </WorkbenchContext.Provider>
       )}

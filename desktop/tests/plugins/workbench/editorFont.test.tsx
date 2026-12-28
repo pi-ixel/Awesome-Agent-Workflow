@@ -3,7 +3,7 @@ import { installDesktopFoundation } from "../../../src/bootstrap/foundation.ts";
 import { desktopSettingsKey } from "../../../src/plugins/configuration/config.ts";
 import * as workbenchPlugin from "../../../src/plugins/workbench/index.ts";
 import { WorkbenchContext } from "../../../src/plugins/workbench/ui/bindings/react.ts";
-import { EditorSettings } from "../../../src/plugins/workbench/ui/EditorSettings.tsx";
+import { CodeDisplaySettings } from "../../../src/plugins/workbench/ui/EditorSettings.tsx";
 import { expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -21,7 +21,7 @@ it("代码字体默认显示易读名称，切换和自定义保留完整回退�
     const mount = () =>
       render(
         <WorkbenchContext.Provider value={wb}>
-          <EditorSettings />
+          <CodeDisplaySettings />
         </WorkbenchContext.Provider>,
       );
     const ui = mount();
@@ -33,9 +33,9 @@ it("代码字体默认显示易读名称，切换和自定义保留完整回退�
     const sample = screen.getByLabelText("代码字体预览");
     expect(sample).toHaveTextContent("0 O 1 l I");
     expect(sample.querySelector(".hljs-keyword")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "增大字号" }));
+    await user.click(screen.getByRole("button", { name: "增大代码字号" }));
     expect(sample.style.fontSize).toBe("15px");
-    await user.click(screen.getByRole("button", { name: "减小字号" }));
+    await user.click(screen.getByRole("button", { name: "减小代码字号" }));
     const size = screen.getByRole("spinbutton", { name: "代码字号（px）" });
     expect(size).toHaveValue(14);
     await user.clear(size);
@@ -44,8 +44,8 @@ it("代码字体默认显示易读名称，切换和自定义保留完整回退�
     await user.keyboard("{Enter}");
     expect(wb.editorPreferences!.read().fontSize).toBe(20);
     for (const [value, label] of [
-      ["8", "减小字号"],
-      ["72", "增大字号"],
+      ["8", "减小代码字号"],
+      ["72", "增大代码字号"],
     ] as const) {
       const input = screen.getByRole("spinbutton", { name: "代码字号（px）" });
       await user.clear(input);
@@ -58,7 +58,7 @@ it("代码字体默认显示易读名称，切换和自定义保留完整回退�
     const max = screen.getByRole("spinbutton", { name: "代码字号（px）" });
     await user.clear(max);
     await user.type(max, "16");
-    await user.click(screen.getByRole("button", { name: "增大字号" }));
+    await user.click(screen.getByRole("button", { name: "增大代码字号" }));
     expect(wb.editorPreferences!.read().fontSize).toBe(17);
     expect(sample.style.fontFamily).toContain("JetBrains Mono Variable");
     await user.click(picker);
