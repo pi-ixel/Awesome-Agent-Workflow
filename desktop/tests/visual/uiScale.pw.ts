@@ -141,3 +141,35 @@ test("the interface font setting scales text and glyphs live without clipping co
     await checkFits(checkSquare, checkSquare.locator("svg"));
   }
 });
+
+test("界面和代码字号共享同高步进控件，输入与按钮对齐并跟随主题", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?update-settings");
+  for (const theme of ["暖白", "暗夜"]) {
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    for (const size of [14, 20]) {
+      const ui = page.getByRole("spinbutton", { name: "界面字号", exact: true });
+      await ui.fill(String(size));
+      await ui.press("Enter");
+      await expect(ui).toHaveValue(String(size));
+      const heights = [];
+      for (const name of ["界面字号", "代码字号"]) {
+        const input = page.getByRole("spinbutton", { name: new RegExp("^" + name) });
+        const row = input.locator("..");
+        await expect(row.getByRole("button", { name: "减小" + name })).toBeVisible();
+        await expect(row.getByRole("button", { name: "增大" + name })).toBeVisible();
+        const metrics = await row.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          const children = [...el.children].map(c => c.getBoundingClientRect());
+          return { height: box.height, centers: children.map(c => c.y + c.height / 2 - box.y - box.height / 2),
+            order: children.every((c, i) => i === 0 || c.left >= children[i-1]!.right),
+            overflow: el.scrollWidth > el.clientWidth };
+        });
+        expect(metrics.order).toBe(true);
+        expect(metrics.overflow).toBe(false);
+        expect(metrics.centers.every(n => Math.abs(n) <= 1)).toBe(true);
+        heights.push(metrics.height);
+      }
+      expect(heights[0]).toBe(heights[1]);
+    }
+  }
+});

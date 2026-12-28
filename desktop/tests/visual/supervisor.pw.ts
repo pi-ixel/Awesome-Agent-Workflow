@@ -588,7 +588,7 @@ test("设置·通用：通知、自动推进、内置能力、不查看的项目
   await expect(page.getByRole("combobox", { name: "模型" })).toHaveCount(0);
   await openTab(page, "通用");
   // 关掉自动推进，次数上限就没有意义了。
-  const limit = page.getByLabel("每日自动推进次数上限");
+  const limit = page.getByRole("spinbutton", { name: "每日自动推进次数上限", exact: true });
   await expect(limit).toBeVisible();
   await page.getByRole("switch", { name: "会话停下后继续推进" }).press("Space");
   await expect(limit).toHaveCount(0);

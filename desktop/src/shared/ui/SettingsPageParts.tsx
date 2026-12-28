@@ -54,7 +54,7 @@ export function IntegerSettingInput({
 
   return (
     <div
-      className={`${fieldSurfaceClass} inline-flex min-h-8 items-center px-0.5 focus-within:border-focus-ring [&_input]:min-h-0 [&_input]:max-w-none [&_input]:border-0 [&_input]:bg-transparent [&_input]:px-0 [&_input]:appearance-none [&_input::-webkit-inner-spin-button]:appearance-none [&_input::-webkit-outer-spin-button]:appearance-none`}
+      className={`${fieldSurfaceClass} inline-flex min-h-8 items-center px-0.5 focus-within:border-focus-ring [&_input]:min-h-0 [&_input]:max-w-none [&_input]:border-0 [&_input]:px-0 [&_input]:appearance-none [&_input::-webkit-inner-spin-button]:appearance-none [&_input::-webkit-outer-spin-button]:appearance-none`}
     >
       <IconButton
         iconSize="compact"
