@@ -1137,7 +1137,15 @@ FunctionEnd
   System::Call 'kernel32::CreateFileW(w R2, i 0x80, i 1, p 0, i 3, i 0, p 0) p .r8'
   StrCmp $8 -1 aawSidecarDone
   System::Call 'kernel32::GetFinalPathNameByHandleW(p r8, w .r9, i ${NSIS_MAX_STRLEN}, i 0) i .r0'
-  StrCmp $0 $6 0 aawSidecarCloseFile
+  StrCmp $0 0 aawSidecarCloseFile
+  IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseFile 0 aawSidecarCloseFile
+  ; The shell can supply an 8.3 installation directory. Expand it before
+  ; comparing with the kernel's normalized final path. Reject redirections.
+  System::Call 'kernel32::GetLongPathNameW(w R2, w .r7, i ${NSIS_MAX_STRLEN}) i .r0'
+  StrCmp $0 0 aawSidecarCloseFile
+  IntOp $0 $0 + 4
+  IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseFile 0 aawSidecarCloseFile
+  StrCpy $R2 $7
   StrCpy $7 "\\?\$R2"
   System::Call 'kernel32::CompareStringOrdinal(w r9, i -1, w r7, i -1, i 0) i .r0'
   StrCmp $0 2 0 aawSidecarCloseFile
@@ -1172,7 +1180,10 @@ FunctionEnd
               StrCmp $6 $7 0 aawSidecarCloseProcess
               System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r4, *i ${NSIS_MAX_STRLEN}) i .r0'
               StrCmp $0 0 aawSidecarCloseProcess
-              System::Call 'kernel32::CompareStringOrdinal(w r4, i -1, w R2, i -1, i 0) i .r0'
+              System::Call 'kernel32::GetLongPathNameW(w r4, w .r7, i ${NSIS_MAX_STRLEN}) i .r0'
+              StrCmp $0 0 aawSidecarCloseProcess
+              IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseProcess 0 aawSidecarCloseProcess
+              System::Call 'kernel32::CompareStringOrdinal(w r7, i -1, w R2, i -1, i 0) i .r0'
               ${If} $0 = 2
                 System::Call 'kernel32::TerminateProcess(p r5, i 1)'
                 System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
