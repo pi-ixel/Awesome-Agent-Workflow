@@ -1,3 +1,14 @@
+import { insidePath, isRemoteProjectPath, normalizePath } from "./panelPaths.ts";
+
+// 这里只限定 Mapper 输入范围；命名空间、语句与 Java 方法的关系由语言服务确认。
+export function isMapperXml(root: string, file: string) {
+  if (!root || !file.endsWith(".xml") || isRemoteProjectPath(file) ||
+      !insidePath(root, file) || /(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(file)) return false;
+  const relative = normalizePath(file).slice(normalizePath(root).replace(/\/$/, "").length + 1);
+  return !/[#%]/.test(relative) && !relative.endsWith("/pom.xml") &&
+    /(?:^|\/)src\/(?:main|test)\/resources\/mapper\/.+\.xml$/.test(relative);
+}
+
 export type IndexStatus = {
   allowed: boolean;
   supported: boolean;
@@ -166,6 +177,6 @@ export const codeOptions = {
   run: (action: Action, mask?: number, rebuild = false) => run(action, mask, rebuild),
   syncEnabled: (enabled: boolean) => run("flags", enabled ? state.mask : 0, false, true),
   http: () => (state.mask & 11) === 11,
-  allows: (file: string) =>
-    !!(state.mask & (/\.java$/i.test(file) ? 1 : /\.rs$/i.test(file) ? 4 : 2)),
+  allows: (file: string, root?: string) =>
+    !!(state.mask & (/\.java$/i.test(file) || (root && isMapperXml(root, file)) ? 1 : /\.rs$/i.test(file) ? 4 : 2)),
 };

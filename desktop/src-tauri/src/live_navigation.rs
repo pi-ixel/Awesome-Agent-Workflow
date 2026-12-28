@@ -2,7 +2,9 @@ mod drafts;
 mod environment;
 mod lifecycle;
 mod linked;
+mod mapper;
 mod memory;
+use mapper::navigation_language;
 mod private;
 mod route_pages;
 mod settings;
@@ -14,7 +16,7 @@ use crate::{
         Files, Language, Workspace,
         domain::Domain,
         inventory::{Inventory, ReadControl},
-        maven_model, project_model, web_model,
+        mapper_path, maven_model, project_model, web_model,
     },
     panel_file_search::Search,
     panel_files::display_path,
@@ -73,6 +75,9 @@ struct Cache {
     pending: Vec<String>,
     partial: bool,
     inventory: Option<Arc<Inventory>>,
+    mapper_sources: Option<Arc<Inventory>>,
+    deferred_mappers: Vec<String>,
+    mapper_incomplete: bool,
     manifest_has_java_source: bool,
     manifest_has_web_source: bool,
     largest_rust_source: u64,
@@ -118,6 +123,11 @@ struct Scope {
 impl Cache {
     fn saved(&self, name: &str) -> bool {
         self.disk.contains_key(name)
+            || (mapper_path(name)
+                && self
+                    .mapper_sources
+                    .as_ref()
+                    .is_some_and(|i| i.contains(Language::Java, name)))
             || self
                 .inventory
                 .as_ref()
@@ -127,6 +137,14 @@ impl Cache {
     fn read(&self, name: &str) -> Result<Arc<str>> {
         if let Some(t) = self.dirty.get(name).or_else(|| self.disk.get(name)) {
             return Ok(t.clone());
+        }
+        if mapper_path(name) {
+            return self
+                .mapper_sources
+                .as_ref()
+                .ok_or(STALE)?
+                .read_source(Language::Java, name)
+                .map_err(query_error);
         }
         self.inventory
             .as_ref()
@@ -143,7 +161,7 @@ impl Cache {
             .disk
             .keys()
             .chain(self.dirty.keys())
-            .any(|n| language(n) == Some(lang))
+            .any(|n| navigation_language(n) == Some(lang))
     }
 }
 
@@ -154,7 +172,7 @@ pub(crate) fn input_language(name: &str) -> Option<Language> {
     } else if web_model(name) {
         settings::enabled(Language::Web).then_some(Language::Web)
     } else {
-        language(name)
+        navigation_language(name)
     }
 }
 
@@ -203,6 +221,8 @@ enum ReadPlan<'a> {
     Document(&'a str),
     All,
     Single(Language),
+    Mapper,
+    MapperView(&'a str),
     Visible(Language, &'a Cancellation),
     Routes,
 }
@@ -309,6 +329,7 @@ impl Scope {
         windows: &Windows,
         plan: ReadPlan<'_>,
     ) -> Result<()> {
+        let mapping = matches!(plan, ReadPlan::Mapper | ReadPlan::MapperView(_));
         if cache.epoch != epoch {
             *cache = Cache::default();
             let index = if root == self.root {
@@ -317,7 +338,7 @@ impl Scope {
                 Search::start(root.into())
             };
             let mut recheck = Instant::now();
-            let pending = loop {
+            let mut pending = loop {
                 self.check_lane(lane, epoch)?;
                 if let Some(p) = index.sources()? {
                     break p;
@@ -330,7 +351,9 @@ impl Scope {
             };
             let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
             // A text draft under an ignored directory cannot extend the model manifest.
-            dirty.retain(|name, _| !project_model(name) || pending.contains(name));
+            dirty.retain(|name, _| {
+                !mapper_path(name) && (!project_model(name) || pending.contains(name))
+            });
             editor.retain(|name| dirty.contains_key(name));
             self.check_lane(lane, epoch)?;
             // These are residency thresholds only. The manifest names every
@@ -354,6 +377,18 @@ impl Scope {
                 total = total.saturating_add(meta.len());
                 streamed = total > MAX_BYTES as u64 || meta.len() > 2_000_000;
             }
+            // Account for resource sizes above, but don't attach or parse XML
+            // until a Java definition or a Mapper document actually needs it.
+            let mut deferred_mappers = Vec::new();
+            pending.retain(|name| {
+                if !mapper_path(name) {
+                    return true;
+                }
+                if root == self.root {
+                    deferred_mappers.push(name.clone());
+                }
+                false
+            });
             let inventory = if streamed {
                 Some(Arc::new(
                     Inventory::capture(
@@ -382,10 +417,13 @@ impl Scope {
             *cache = Cache {
                 largest_rust_source,
                 inventory,
+                deferred_mappers,
                 epoch,
                 _catalog: Some(index),
                 manifest_has_java_source: streamed
-                    && pending.iter().any(|n| language(n) == Some(Language::Java)),
+                    && pending
+                        .iter()
+                        .any(|n| navigation_language(n) == Some(Language::Java)),
                 manifest_has_web_source: streamed
                     && pending.iter().any(|n| language(n) == Some(Language::Web)),
                 pending: if streamed { Vec::new() } else { pending },
@@ -393,6 +431,9 @@ impl Scope {
                 editor,
                 ..Cache::default()
             };
+        }
+        if mapping && !cache.deferred_mappers.is_empty() {
+            self.activate_mappers(cache, lane, epoch, windows)?;
         }
         if cache.inventory.is_some() || (matches!(plan, ReadPlan::All) && cache.partial) {
             return Ok(());
@@ -450,6 +491,8 @@ impl Scope {
                     }
                     input_language(name) == Some(l)
                 }
+                ReadPlan::MapperView(path) => name == path || mapper_path(name),
+                ReadPlan::Mapper => input_language(name) == Some(Language::Java),
                 ReadPlan::Single(l) => input_language(name) == Some(l),
                 ReadPlan::Focus(q) => {
                     !project_model(name)
@@ -477,6 +520,26 @@ impl Scope {
                     return Err(STALE.into());
                 }
                 cache.partial = true;
+                continue;
+            }
+            if mapper_path(name) {
+                let files = cache.mapper_sources.as_ref().ok_or(STALE)?;
+                let size = files
+                    .source_bytes(Language::Java, name)
+                    .map_err(query_error)?;
+                if (used.0 + cache.bytes + staged_bytes).saturating_add(size as u64)
+                    > MAX_BYTES as u64
+                {
+                    self.invalidate();
+                    return Err(STALE.into());
+                }
+                let text = files
+                    .read_source(Language::Java, name)
+                    .map_err(query_error)?;
+                publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
+                staged_bytes = 0;
+                staged.insert(name.clone(), text);
+                publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
                 continue;
             }
             let Ok(file) = std::fs::File::open(&path) else {
@@ -768,9 +831,10 @@ impl Scope {
             Some("definition") => Operation::Definition,
             Some("typeDefinition") => Operation::TypeDefinition,
             Some("hover") => Operation::Hover,
-            Some("documentSymbol" | "outline" | "relations" | "editor" | "editorCapabilities") => {
-                Operation::DocumentSymbol
-            }
+            Some(
+                "documentSymbol" | "outline" | "relations" | "mapperOrigins" | "editor"
+                | "editorCapabilities",
+            ) => Operation::DocumentSymbol,
             Some("implementation") => Operation::Implementation,
             Some("references" | "routes" | "routeSearch") => Operation::References,
             _ => return Err("无效操作".into()),
@@ -871,11 +935,23 @@ impl Scope {
             ReadPlan::Document(path)
         } else if op == Operation::DocumentSymbol {
             let (root, relative) = self.locate(Path::new(string(&input, "path")?))?;
-            if root != &self.root || language(&relative).is_none() {
+            if root != &self.root
+                || navigation_language(&relative).is_none()
+                || (mapper_path(&relative)
+                    && input["op"] != "documentSymbol"
+                    && input["op"] != "mapperOrigins")
+            {
                 return Err(STALE.into());
             }
             doc_name = relative;
-            if input["op"] == "editor" {
+            if input["op"] == "mapperOrigins" {
+                if navigation_language(&doc_name) != Some(Language::Java) || inspection.is_none() {
+                    return Err(STALE.into());
+                }
+                ReadPlan::MapperView(&doc_name)
+            } else if mapper_path(&doc_name) {
+                ReadPlan::Mapper
+            } else if input["op"] == "editor" {
                 ReadPlan::Single(language(&doc_name).ok_or(STALE)?)
             } else if input["op"] == "relations" {
                 ReadPlan::Visible(
@@ -900,7 +976,14 @@ impl Scope {
         } else if routes {
             ReadPlan::Routes
         } else {
-            ReadPlan::Single(language(string(&input, "path")?).ok_or(STALE)?)
+            let (_, relative) = self.locate(Path::new(string(&input, "path")?))?;
+            if mapper_path(&relative) && op != Operation::Definition {
+                return Err(STALE.into());
+            }
+            match navigation_language(&relative).ok_or(STALE)? {
+                Language::Java if op == Operation::Definition => ReadPlan::Mapper,
+                lang => ReadPlan::Single(lang),
+            }
         };
         let used = cache.related.values().fold((0, 0), |(bytes, count), sub| {
             (bytes + sub.bytes, count + sub.disk.len())
@@ -1032,7 +1115,7 @@ impl Scope {
                 if !settings::enabled(lang)
                     || marker.as_ref().is_some_and(|p| language(p) != Some(lang))
                     || (routes && lang == Language::Rust)
-                    || (!routes && !symbols && language(&name) != Some(lang))
+                    || (!routes && !symbols && navigation_language(&name) != Some(lang))
                 {
                     continue;
                 }
@@ -1093,10 +1176,7 @@ impl Scope {
                             &self.key,
                             session.clone(),
                             cache.disk.get("Cargo.toml").map(AsRef::as_ref),
-                            cache
-                                .inventory
-                                .clone()
-                                .map(|i| i as Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>),
+                            mapper::manifest(lang, &cache.inventory, &cache.mapper_sources),
                         )
                         .map_err(|e| format!("{e:?}"))?;
                     w.continuations = self.editor_cursors.clone();
@@ -1109,6 +1189,15 @@ impl Scope {
             for lang in requested {
                 self.check_lane(lane, epoch)?;
                 if op == Operation::Definition {
+                    if lang == Language::Java
+                        && (cache.mapper_incomplete || !cache.deferred_mappers.is_empty())
+                    {
+                        if !list_definitions {
+                            return Err("Mapper 符号查询不完整".into());
+                        }
+                        complete = false;
+                        definition_reason = Some("Mapper 符号查询不完整".to_owned());
+                    }
                     if cache.partial {
                         definition_reason = Some("工作区文件未能全部读取".to_owned());
                     }
@@ -1210,6 +1299,15 @@ impl Scope {
                 }
 
                 if let Some((generation, cancel)) = &inspection {
+                    if input["op"] == "mapperOrigins" {
+                        let page = mapper::origins(cache, w, &name, &input, cancel, epoch, root)?;
+                        self.verify()?;
+                        self.check_lane(lane, epoch)?;
+                        if cancel.cancelled() {
+                            return Err(STALE.into());
+                        }
+                        return Ok(page);
+                    }
                     let visible = if input["op"] == "relations" {
                         Some(serde_json::from_value(input["visible"].clone()).map_err(|_| STALE)?)
                     } else {
@@ -1696,7 +1794,10 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         }
         return Ok(Value::Null);
     }
-    let inspection = if matches!(input["op"].as_str(), Some("outline" | "relations")) {
+    let inspection = if matches!(
+        input["op"].as_str(),
+        Some("outline" | "relations" | "mapperOrigins")
+    ) {
         let id = string(&input, "view")?.to_string();
         let token = Cancellation::default();
         let mut active = s.inspection.lock().map_err(|_| STALE)?;

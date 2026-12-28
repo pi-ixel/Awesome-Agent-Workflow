@@ -117,6 +117,25 @@ impl Domain {
             text,
         }])
     }
+    pub(crate) fn edit_mappers(&self, session: &str, drafts: &Files) -> Result<()> {
+        let edits = drafts
+            .iter()
+            .map(|(name, text)| {
+                Ok(Change::Edit {
+                    session: session.into(),
+                    document: Document {
+                        uri: uri(Language::Java, &self.root, name)?,
+                        version: 2,
+                    },
+                    text: text.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if !edits.is_empty() {
+            self.rt.apply(&edits)?;
+        }
+        Ok(())
+    }
     pub fn save(&self, lang: Language, files: &Files) -> Result<()> {
         let saved = files
             .iter()
