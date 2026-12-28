@@ -1,4 +1,4 @@
-/* global document */
+/* global document, window */
 export async function checkAssistance({ all, click, file, input, lines, press, shot, stage, wait }) {
   const line = (text) => lines().find(el => el.textContent.trim() === text);
   const options = () => all('.aaw-assistance [aria-label="代码补全"] [role="option"]');
@@ -37,6 +37,33 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
   }
   await wait(() => all(tip).some(el => el.textContent.includes("run(Boolean)") && el.textContent.includes("Api") && !el.querySelector("strong")), "method hover");
   await shot(31);
+  // 指针已在调用处，按住 Ctrl 后必须改为可读、可定位的单一导航提示。
+  const ctrl = down => input("dispatchKeyEvent", {
+    type: down ? "rawKeyDown" : "keyUp", key: "Control", code: "ControlLeft",
+    windowsVirtualKeyCode: 17, modifiers: down ? 2 : 0,
+  });
+  await ctrl(true);
+  const card = () => all(tip + ".aaw-definition-card")[0];
+  const link = () => call()?.querySelector(".aaw-definition-link");
+  await wait(() => {
+    const hint = card(), word = link();
+    if (!hint || !word || all(tip).length !== 1) return false;
+    const [location, signature, action] = hint.children;
+    if (!location?.innerText.includes("Api.java") ||
+        !signature?.innerText.includes("run(Boolean)") ||
+        signature.querySelector("b")?.innerText !== "run" ||
+        !/^Ctrl \+ 单击(转到|查找)声明$/.test(action?.innerText)) return false;
+    const rect = hint.getBoundingClientRect(), label = word.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 &&
+      rect.left >= 0 && rect.right <= window.innerWidth && rect.top >= 0 && rect.bottom <= window.innerHeight &&
+      (rect.bottom <= label.top || rect.top >= label.bottom) &&
+      location.getBoundingClientRect().bottom <= signature.getBoundingClientRect().top &&
+      signature.getBoundingClientRect().bottom <= action.getBoundingClientRect().top &&
+      window.getComputedStyle(word).cursor === "pointer" &&
+      window.getComputedStyle(word).textDecorationLine.includes("underline");
+  }, "Ctrl hover declaration layout");
+  await ctrl(false);
+  await wait(() => !card() && !link(), "Ctrl hover released");
   await undo();
   await wait(() => line("api.ru(id);"), "member undo");
   await file("TypeUse.java");
