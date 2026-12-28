@@ -27,25 +27,11 @@ jobs:
           set -eu
           git diff --exit-code "$BASE" "$TEST" -- .gitattributes .cargo prototypes/.cargo prototypes/presentation scripts/test-slides-ci.mjs package-lock.json
           git diff --name-only "$BASE" "$TEST" | head -80
-      - name: Fingerprint presentation test binaries
-        id: slides_inputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          key=$({
-            rustc -vV
-            git ls-tree HEAD -- .gitattributes .cargo prototypes/.cargo prototypes/presentation scripts/test-slides-ci.mjs
-            git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
-            printf '%s\0' "$PWD" "$CARGO_PROFILE_DEV_DEBUG" "$CARGO_INCREMENTAL"
-          } | sha256sum | cut -d' ' -f1)
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-
-      - name: Restore presentation test binaries
-        if: steps.slides_inputs.outputs.key != ''
+      - name: Restore exact Slides binary cache from PR job 161529647258 (rustc 1.101.0)
         id: slides_tests
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          key: desktop-slides-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.slides_inputs.outputs.key }}
+          key: desktop-slides-tests-v1-${{ runner.os }}-${{ runner.arch }}-68cfd1c1ed8895674781beae42f9ecf38e671dd446f89cff3e2f9498c765100f
           path: desktop/prototypes/presentation/target/ci-tests/*.exe
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
