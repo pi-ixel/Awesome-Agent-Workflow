@@ -583,7 +583,13 @@ impl Pending {
     }
 
     fn resolve_request(&self, request: Request) -> Answer {
+        #[cfg(test)]
+        let provider_start = std::time::Instant::now();
         let page = collect(self.provider.as_ref(), &self.handle, &request, &self.token);
+        #[cfg(test)]
+        if request.operation == Operation::Definition && std::env::var("EDITOR_UI_MODE").as_deref() == Ok("editor-off") {
+            eprintln!("AB provider=definition rev={} elapsed_us={} cancelled={}",request.revision,provider_start.elapsed().as_micros(),self.token.cancelled());
+        }
         Answer {
             generation: self.generation,
             request,
