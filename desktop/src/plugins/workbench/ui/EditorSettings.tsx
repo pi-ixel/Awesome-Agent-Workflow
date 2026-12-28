@@ -19,7 +19,12 @@ import {
 import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
 
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { MinusIcon, PlusIcon } from "../../../shared/ui/icons.tsx";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  MinusIcon,
+  PlusIcon,
+} from "../../../shared/ui/icons.tsx";
 import { defaultEditorPreferences } from "../appearance/editorPreferences.ts";
 
 const fonts = [
@@ -278,14 +283,23 @@ export function EditorSettings() {
         </SettingCard>
       )}
       {(service.supports("autoSave") || service.supports("tabSize")) && (
-        <SettingCard label="高级">
+        <div className="border-b border-line bg-surface">
           <ActionButton
             tone="ghost"
-            className="px-4 py-2 text-ui-sm"
+            align="start"
+            className="w-full px-4 py-3 text-ui-base"
+            leadingIcon={
+              advanced ? (
+                <ChevronDownIcon className="ui-icon-14" />
+              ) : (
+                <ChevronRightIcon className="ui-icon-14" />
+              )
+            }
+            aria-label={advanced ? "收起高级设置" : "展开高级设置"}
             aria-expanded={advanced}
             onClick={() => setAdvanced(!advanced)}
           >
-            {advanced ? "收起高级设置" : "展开高级设置"}
+            高级设置
           </ActionButton>
           {advanced && (
             <>
@@ -307,7 +321,7 @@ export function EditorSettings() {
                 )}
             </>
           )}
-        </SettingCard>
+        </div>
       )}
     </>
   );

@@ -420,11 +420,20 @@ describe("工作台快捷键", () => {
         fireEvent.click(screen.getByRole("button", { name: "收起索引设置" }));
         fireEvent.click(screen.getByLabelText("本地自动保存"));
         expect(wb.editorPreferences?.read().autoSave).toBe(false);
-        fireEvent.click(screen.getByRole("button", { name: "展开高级设置" }));
+        const advanced = screen.getByRole("button", { name: "展开高级设置" });
+        expect(screen.queryByText("高级")).toBeNull();
+        expect(advanced).toHaveTextContent(/^高级设置$/);
+        expect(advanced).toHaveAttribute("aria-expanded", "false");
+        expect(advanced.querySelector("svg")).toBeTruthy();
+        fireEvent.click(advanced);
+        expect(advanced).toHaveAttribute("aria-expanded", "true");
         const delay = screen.getByLabelText("自动保存延迟（毫秒）");
         fireEvent.change(delay, { target: { value: "1700" } });
         fireEvent.blur(delay);
         expect(wb.editorPreferences?.read().autoSaveDelayMs).toBe(1700);
+        fireEvent.click(screen.getByRole("button", { name: "收起高级设置" }));
+        expect(screen.queryByLabelText("自动保存延迟（毫秒）")).toBeNull();
+        expect(advanced).toHaveAttribute("aria-expanded", "false");
         act(() => {
           release?.();
         });
