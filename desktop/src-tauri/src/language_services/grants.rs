@@ -203,13 +203,6 @@ impl Ledger {
         if self.home.starts_with(&canonical) || canonical.starts_with(&self.home) {
             return Err(invalid());
         }
-        let path = self.home.join(generation);
-        if !path.exists() {
-            fs::create_dir(&path)?
-        }
-        if path.is_symlink() || path.canonicalize()? != path {
-            return Err(invalid());
-        }
         if !self
             .records
             .values()
@@ -217,8 +210,18 @@ impl Ledger {
         {
             return Err(invalid());
         }
-        let marker = path.join("registered-v1");
-        if !marker.try_exists()? {
+        let path = self.home.join(generation);
+        let fresh = !path.try_exists()?;
+        if fresh {
+            fs::create_dir(&path)?;
+        }
+        if !path.symlink_metadata()?.is_dir() || path.canonicalize()? != path {
+            return Err(invalid());
+        }
+        // An existing directory must already carry its exact marker. Otherwise
+        // a stale record could make an unrelated database eligible for eviction.
+        if fresh {
+            let marker = path.join("registered-v1");
             let mut file = File::options().create_new(true).write(true).open(&marker)?;
             file.write_all(generation.as_bytes())?;
             file.sync_all()?;
