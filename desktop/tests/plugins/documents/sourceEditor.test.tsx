@@ -796,7 +796,14 @@ it("Java 文档单段切换只改变展示，选中隐藏文本时自动展开�
       name: "渲染文档注释",
     });
     expect(controls).toHaveLength(2);
+    const icon = controls[0]!.querySelector("svg");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(controls[0]).toHaveTextContent(/^$/);
+    const path = icon!.querySelector("path")!.getAttribute("d");
     fireEvent.click(controls[0]!);
+    const restore = await screen.findByRole("button", { name: "显示注释源码" });
+    expect(restore.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(restore.querySelector("path")!.getAttribute("d")).not.toBe(path);
     const card = content.querySelector(".aaw-doc-card")!;
     expect(card).toHaveTextContent("用户说明 <img src=x>");
     expect(card.querySelector("img")).toBeNull();
