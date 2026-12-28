@@ -62,6 +62,8 @@ pub struct Ledger {
     file: File,
     records: BTreeMap<String, Value>,
     home: PathBuf,
+    // Retry a busy retired database only after the last reader drops.
+    retired: std::collections::BTreeSet<String>,
 }
 fn invalid() -> io::Error {
     io::Error::other("invalid or unclean navigation grant registry")
@@ -128,6 +130,7 @@ impl Ledger {
             file,
             records,
             home,
+            retired: Default::default(),
         };
         if !ledger.current() {
             ledger.records.clear();
@@ -141,7 +144,7 @@ impl Ledger {
         }
         Ok(ledger)
     }
-    // Only called after separate native authorization. Never accept identities
+    // Only called after native workspace authorization. Never accept identities
     // from a renderer. physical_id must include root + worktree file identity.
     pub fn authorized(
         &mut self,
@@ -254,11 +257,58 @@ impl Ledger {
         hyper_lsp_core::index::trim_caches(&self.registered()?, limit).map_err(|_| invalid())
     }
     pub fn transition(&mut self, old: Option<&str>, new: Option<&str>) {
-        self.records
-            .retain(|project, _| !changed(old, new, project))
+        self.records.retain(|project, entry| {
+            if !changed(old, new, project) {
+                return true;
+            }
+            if removed(new, project)
+                && let Some(key) = entry["generation"].as_str()
+            {
+                self.retired.insert(key.to_owned());
+            }
+            false
+        });
     }
     pub fn revoke(&mut self, project: &str) {
-        self.records.remove(project);
+        if let Some(entry) = self.records.remove(project)
+            && let Some(key) = entry["generation"].as_str()
+        {
+            self.retired.insert(key.to_owned());
+        }
+    }
+    pub fn purge_retired(&mut self) -> io::Result<()> {
+        if !self.current() {
+            return Err(invalid());
+        }
+        #[cfg(windows)]
+        for key in std::mem::take(&mut self.retired) {
+            // Never pass a renderer path, a shared generation or an unregistered
+            // directory to Core. Core further checks the lock and SQLite schema.
+            if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit())
+                || self.records.values().any(|entry| entry["generation"] == key)
+            {
+                self.retired.insert(key);
+                continue;
+            }
+            let dir = self.home.join(&key);
+            let removed = (|| -> io::Result<bool> {
+                if !dir.try_exists()? {
+                    return Ok(true);
+                }
+                if !dir.symlink_metadata()?.is_dir() || dir.canonicalize()? != dir
+                    || !Self::marked(&dir, &key)?
+                {
+                    return Err(invalid());
+                }
+                hyper_lsp_core::index::trim_caches(std::slice::from_ref(&dir), 0)
+                    .map_err(|_| invalid())?;
+                Ok(!dir.join("index-v1.sqlite").try_exists()?)
+            })();
+            if !matches!(removed, Ok(true)) {
+                self.retired.insert(key);
+            }
+        }
+        if self.retired.is_empty() { Ok(()) } else { Err(invalid()) }
     }
     pub fn finish(mut self) -> io::Result<()> {
         if !self.current() {
