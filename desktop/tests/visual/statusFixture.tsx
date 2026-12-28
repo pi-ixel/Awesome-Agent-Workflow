@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { IndexIndicator } from "../../src/plugins/documents/ui/IndexIndicator.tsx";
+import { indexProgress, type IndexCommand } from "../../src/shared/indexProgress.ts";
+import { useEffect, useState } from "react";
 import { createGitWorkbench } from "../helpers/gitWorkbench.tsx";
 import { ToastHost } from "../../src/plugins/workbench/ui/ToastHost.tsx";
 import { EmptyState } from "../../src/shared/ui/EmptyState.tsx";
@@ -38,8 +40,25 @@ const samplePlan: PlanItem = {
 };
 const taskProgress = taskProgressSummary(samplePlan.entries)!;
 
+const indexing: IndexCommand = () => Promise.resolve({
+  phase: "indexing", planned: 286, analyzed: 200, indexed: 183, elapsedMs: 2000,
+});
+
 export function StatusFixture() {
+  const showIndex = new URLSearchParams(location.search).has("index-progress");
+  useEffect(() => {
+    if (!showIndex) return;
+    indexProgress.bind(indexing, 7);
+    return () => indexProgress.bind();
+  }, [showIndex]);
   const [completed, setCompleted] = useState(false);
+  if (showIndex) return <Wrapper>
+    <div className="fixed top-2 right-2 z-10 flex items-center overflow-hidden bg-base">
+      <ActionButton onClick={() => {}}>文件</ActionButton>
+      <IndexIndicator command={indexing} root="C:/workspace/RuoYi-Vue" />
+      <span>文件结构</span>
+    </div>
+  </Wrapper>;
   if (new URLSearchParams(location.search).has("notices")) {
     const connect = () => workbench.showToast({
       variant: "danger", message: "Agent 连接超时", summary: "请检查网络和代理设置后重试。",

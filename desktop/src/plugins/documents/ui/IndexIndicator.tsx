@@ -38,12 +38,10 @@ export function IndexIndicator({ command, root }: { command?: IndexCommand; root
     hide();
     open();
   }
+  if (owner && !shown) setOwner(undefined);
   useAnchoredPopover(shown, trigger, panel);
   useEffect(() => {
-    if (!shown) {
-      setOwner(undefined);
-      return;
-    }
+    if (!shown) return;
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -89,7 +87,7 @@ export function IndexIndicator({ command, root }: { command?: IndexCommand; root
       {shown && value && (
         <div ref={panel} id={id} role="group" aria-label="项目索引进度"
           popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
-          className="fixed w-60 overflow-auto whitespace-normal rounded-panel border border-line bg-surface p-3 text-left text-ui-sm text-ink shadow-lg">
+          className="fixed w-60 overflow-auto whitespace-normal rounded-popover border border-line bg-surface p-3 text-left text-ui-sm text-ink shadow-floating">
           <div className="break-all font-semibold">{project}</div>
           <div className="mt-1 text-ink-subtle">{warning ? indexSummary(value) : indexCaption(value)}</div>
           {ratio && data && <ProgressBar className="mt-3 h-1 w-full" label="已持久化文件" value={data.indexed} max={data.planned} />}
