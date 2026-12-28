@@ -159,3 +159,87 @@ fn a_new_live_grant_protects_its_database_on_every_busy_retry() {
     assert!(!dir.join("index-v1.sqlite").exists());
     assert!(current.join("index-v1.sqlite").is_file());
 }
+
+const PHYSICAL: &str = "12345678000000000000000a0000000000000001";
+const OLD: u128 = 0x12345678_4321_4321_8321_123456789abc;
+
+fn interrupted(home: &std::path::Path, root: &std::path::Path) -> (String, String, String) {
+    let project = super::key(root.to_str().unwrap());
+    let snapshot = json!({
+        "version": 1, "recent": [{"path": &project}], "favorites": [], "removedProjects": [],
+    }).to_string();
+    let mut ledger = Ledger::open(Some(home)).unwrap();
+    let token = ledger.authorized(&project, Some(&snapshot), root, PHYSICAL, || OLD).unwrap();
+    let dir = ledger.directory(&token, root).unwrap();
+    drop(Index::open(&dir, &token).unwrap());
+    ledger.finish().unwrap();
+    let file = home.join("grants-v1");
+    let raw = fs::read_to_string(&file).unwrap();
+    let payload = raw.strip_suffix("\nclean-v1").unwrap().to_owned();
+    fs::write(file, &payload).unwrap();
+    (project, snapshot, payload)
+}
+
+#[test]
+fn uncommitted_ledger_archives_once_and_reauthorizes_without_reusing_old_grants() {
+    for suffix in ["", "\n", "\nclean-", "\nclean-v"] {
+        let home = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let (project, snapshot, payload) = interrupted(home.path(), root.path());
+        let bytes = payload + suffix;
+        let file = home.path().join("grants-v1");
+        let archive = home.path().join("grants-v1.uncommitted");
+        fs::write(&file, &bytes).unwrap();
+        let mut ledger = Ledger::open(Some(home.path())).unwrap();
+        assert_eq!(fs::read_to_string(&archive).unwrap(), bytes);
+        assert!(Ledger::open(Some(home.path())).is_err());
+        let token = ledger.authorized(&project, Some(&snapshot), root.path(), PHYSICAL, || 77).unwrap();
+        assert_eq!(token, format!("{:032x}", 77));
+        ledger.purge_retired().unwrap();
+        assert!(!home.path().join(format!("{OLD:032x}/index-v1.sqlite")).exists());
+        ledger.finish().unwrap();
+        // Crash after syncing the archive, before truncating the input.
+        fs::write(&file, &bytes).unwrap();
+        Ledger::open(Some(home.path())).unwrap().finish().unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{}\nclean-v1");
+        assert_eq!(fs::read_to_string(archive).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn uncommitted_ledger_refuses_ambiguous_bytes_links_and_failed_backups() {
+    let home = tempdir().unwrap();
+    let root = tempdir().unwrap();
+    let (_, _, payload) = interrupted(home.path(), root.path());
+    let file = home.path().join("grants-v1");
+    let archive = home.path().join("grants-v1.uncommitted");
+    let reject = |raw: &str| {
+        fs::write(&file, raw).unwrap();
+        assert!(Ledger::open(Some(home.path())).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), raw);
+    };
+    for raw in ["{}", "{}\ncle", "{", &payload[..payload.len() - 1],
+        &(payload.clone() + "\nother"), &payload.replace(PHYSICAL, "foreign")] {
+        reject(raw);
+    }
+    assert!(!archive.exists());
+    let alias = home.path().join("foreign");
+    fs::hard_link(&file, &alias).unwrap();
+    reject(&payload);
+    fs::remove_file(&alias).unwrap();
+    assert!(!archive.exists());
+    fs::create_dir(&archive).unwrap();
+    reject(&payload);
+    fs::remove_dir(&archive).unwrap();
+    fs::write(&archive, "different").unwrap();
+    reject(&payload);
+    assert_eq!(fs::read_to_string(&archive).unwrap(), "different");
+    fs::remove_file(&archive).unwrap();
+    fs::write(&alias, &payload).unwrap();
+    fs::hard_link(&alias, &archive).unwrap();
+    reject(&payload);
+    fs::remove_file(&archive).unwrap();
+    fs::remove_file(home.path().join(format!("{OLD:032x}/registered-v1"))).unwrap();
+    reject(&payload);
+    assert!(!archive.exists());
+}
