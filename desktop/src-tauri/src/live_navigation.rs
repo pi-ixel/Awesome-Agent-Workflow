@@ -614,6 +614,7 @@ impl Scope {
             .sources()?
             .ok_or(STALE)?;
         names.retain(|n| !project_model(n));
+        let deferred_xml = names.iter().any(|name| mapper_path(name));
         self.verify()?;
         self.check(seq, epoch)?;
         let cancel = Cancellation::default();
@@ -645,7 +646,7 @@ impl Scope {
             return Err(lifecycle::UNAVAILABLE.into());
         }
         Ok(
-            json!({"complete": report.complete(), "indexed": report.indexed,
+            json!({"complete": report.complete() && !deferred_xml, "indexed": report.indexed,
             "analyzed": report.analyzed, "planned": report.planned,
             "limited": !report.complete(), "persistent":report.persistent}),
         )
@@ -1537,6 +1538,11 @@ impl Scope {
             if cache.domain.as_ref().is_some_and(|(d, _)| !d.memory_only() && !d.storage_ready()) {
                 return Err(lifecycle::UNAVAILABLE.into());
             }
+            // Manual rebuild only calls outline for ordinary sources. Discovery
+            // or an earlier navigation does not prove a durable Mapper fact.
+            complete &= cache.deferred_mappers.is_empty()
+                && cache.mapper_sources.is_none()
+                && !cache.mapper_incomplete;
             return Ok(
                 json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed,
                     "persistent":cache.domain.as_ref().is_some_and(|(d, _)| d.storage_ready())}),
