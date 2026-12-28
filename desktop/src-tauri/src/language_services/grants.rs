@@ -264,9 +264,9 @@ impl Ledger {
             if !changed(old, new, project) {
                 return true;
             }
-            if removed(new, project)
-                && let Some(key) = entry["generation"].as_str()
-            {
+            // An inactive project has no live domain to retire this generation.
+            // Losing membership or changing its configured roots also rotates it.
+            if let Some(key) = entry["generation"].as_str() {
                 self.retired.insert(key.to_owned());
             }
             false
