@@ -164,6 +164,8 @@ fn open(path: &Path) -> Result<(File, Metadata)> {
 #[cfg(all(test, windows))]
 pub(crate) static SOURCE_STREAMS: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(all(test,windows))]
+pub(crate) static POM_READS: AtomicU64=AtomicU64::new(0);
 fn stream(
     path: &Path,
     expected: Option<u64>,
@@ -173,6 +175,8 @@ fn stream(
     check()?;
     #[cfg(all(test, windows))]
     SOURCE_STREAMS.fetch_add(1, Ordering::Relaxed);
+    #[cfg(all(test,windows))]
+    if path.file_name().is_some_and(|v|v=="pom.xml"){POM_READS.fetch_add(1,Ordering::Relaxed);}
     let (mut file, initial) = open(path)?;
     if expected.is_some_and(|bytes| bytes != initial.len()) {
         return Err(Error::Stale);
