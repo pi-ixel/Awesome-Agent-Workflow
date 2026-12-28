@@ -290,4 +290,65 @@ mod tests {
         );
         assert!(!file.exists());
     }
+
+    #[test]
+    fn q106_save_matrix() {
+        let tmp=tempfile::tempdir().unwrap();
+        let data=tmp.path();
+        let dir=data.join("project");
+        fs::create_dir(&dir).unwrap();
+        let root=dir.to_str().unwrap();
+        workspace(data,root,false);
+        let file=dir.join("Test.java");
+        let path=file.to_str().unwrap();
+        let source="\u{feff}一😀\r\n二\n三\r\n";
+        let after=source.replace("二","修改");
+        fs::write(path,source).unwrap();
+        save(data,root,path,source,&after,||{}).unwrap();
+        assert_eq!(fs::read(path).unwrap(),after.as_bytes());
+        eprintln!("Q106 UTF8 BOM mixed ends and non-BMP exact");
+        let result=save(data,root,path,&after,"old",||{
+            let mut p=fs::metadata(path).unwrap().permissions();
+            p.set_readonly(true);
+            fs::set_permissions(path,p).unwrap();
+        });
+        let mut permissions=fs::metadata(path).unwrap().permissions();
+        assert!(permissions.readonly());
+        permissions.set_readonly(false);
+        fs::set_permissions(path,permissions).unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read(path).unwrap(),after.as_bytes());
+        eprintln!("Q106 attribute change refused and bytes intact");
+        let nested=dir.join("original");
+        let moved=dir.join("moved");
+        fs::create_dir(&nested).unwrap();
+        let f=nested.join("X.java");
+        fs::write(&f,"before").unwrap();
+        let mut renamed=false;
+        let result=save(data,root,f.to_str().unwrap(),"before","stale",||{
+            renamed=fs::rename(&nested,&moved).is_ok();
+            if renamed {
+                fs::create_dir(&nested).unwrap();
+                fs::write(&f,"independent").unwrap();
+            } else {fs::write(&f,"changed").unwrap();}
+        });
+        assert!(result.is_err());
+        if renamed {assert_eq!(fs::read_to_string(moved.join("X.java")).unwrap(),"before");}
+        assert_eq!(fs::read_to_string(&f).unwrap(),if renamed {"independent"} else {"changed"});
+        eprintln!("Q106 parent moved={renamed}, stale save refused");
+        let mut unsupported=Vec::new();
+        for (encoding,before,end) in [
+            ("UTF16LE",vec![255,254,45,78,13,0,10,0],vec![255,254,45,78,65,0,13,0,10,0]),
+            ("UTF16BE",vec![254,255,78,45,0,13,0,10],vec![254,255,78,45,0,65,0,13,0,10]),
+            ("GB18030",vec![214,208,13,10],vec![214,208,65,13,10])
+        ] {
+            fs::write(path,&before).unwrap();
+            let result=save(data,root,path,"中\r\n","中A\r\n",||{});
+            let bytes=fs::read(path).unwrap();
+            eprintln!("Q106 encoding={encoding} accepted={} unchanged={}",result.is_ok(),bytes==before);
+            if result.is_err(){assert_eq!(bytes,before);unsupported.push(encoding);}
+            else {assert_eq!(bytes,end);}
+        }
+        assert!(unsupported.is_empty(),"unsupported {unsupported:?}");
+    }
 }
