@@ -4,6 +4,7 @@ import {
 } from "../../../shared/ui/AnnotationPopover.tsx";
 import { SelectionActions } from "./selectionActions.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { XIcon } from "../../../shared/ui/icons.tsx";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { documentRevision, locateAnnotation } from "../annotations/anchors.ts";
@@ -422,7 +423,7 @@ export function FileAnnotations({
             aria-label="关闭批注提示"
             onClick={() => setNotice("")}
           >
-            ×
+            <XIcon />
           </IconButton>
         </div>
       )}

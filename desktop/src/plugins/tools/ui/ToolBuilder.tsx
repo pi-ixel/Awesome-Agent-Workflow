@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { XIcon } from "../../../shared/ui/icons.tsx";
 // 工具面板的输入框外观由 tools.css 提供（那份规则特异性更高），这里挂上共享
 // 样式常量是为了让「编辑框必须走共享规格」的架构守卫能识别到它们。
 import { settingsTextareaClass } from "../../../shared/ui/inputStyles.ts";
@@ -214,7 +215,7 @@ export function ProjectDetail({
             iconSize="compact"
             onClick={() => workshop.clearNote()}
           >
-            ×
+            <XIcon />
           </IconButton>
         </p>
       )}

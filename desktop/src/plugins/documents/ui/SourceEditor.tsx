@@ -1,5 +1,6 @@
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { docActionsChanged, docAt, docMode } from "./javaDocs.ts";
+import { CodeIcon, FileReadIcon } from "../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
@@ -424,7 +425,7 @@ export function SourceEditor({
                 );
               }}
             >
-              <span aria-hidden="true">{action.rendered ? "◧" : "▧"}</span>
+              {action.rendered ? <CodeIcon /> : <FileReadIcon />}
             </IconButton>
           ) : undefined;
           return createPortal(
