@@ -70,3 +70,40 @@ fn replacement_and_failed_revalidation_do_not_strand_previous_databases() {
     ledger.purge_retired().unwrap();
     assert!(!kept.join("index-v1.sqlite").exists());
 }
+
+#[test]
+fn retry_busy_retirement_after_restart_without_touching_live_or_unmarked_indexes() {
+    let home = tempdir().unwrap();
+    let root = tempdir().unwrap();
+    let project = workspace(&[]);
+    let mut ledger = Ledger::open(Some(home.path())).unwrap();
+    let first = ledger
+        .authorized("a", Some(&project), root.path(), "one", || 1)
+        .unwrap();
+    let busy = ledger.directory(&first, root.path()).unwrap();
+    let reader = Index::open(&busy, &first).unwrap();
+    ledger.revoke("a");
+    assert!(ledger.purge_retired().is_err());
+    assert!(busy.join("index-v1.sqlite").is_file());
+
+    let second = ledger
+        .authorized("a", Some(&project), root.path(), "one", || 2)
+        .unwrap();
+    let current = ledger.directory(&second, root.path()).unwrap();
+    drop(Index::open(&current, &second).unwrap());
+    let unrelated = home.path().join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    drop(Index::open(&unrelated, "not-managed").unwrap());
+    ledger.finish().unwrap();
+
+    let mut restarted = Ledger::open(Some(home.path())).unwrap();
+    assert!(restarted.purge_retired().is_err(), "the first database is still locked");
+    drop(reader);
+    restarted.purge_retired().unwrap();
+    assert!(!busy.join("index-v1.sqlite").exists());
+    assert!(current.join("index-v1.sqlite").is_file());
+    assert!(unrelated.join("index-v1.sqlite").is_file());
+    assert_eq!(
+        restarted.authorized("a", Some(&project), root.path(), "one", || 3).unwrap(),
+        second
+    );
+}
