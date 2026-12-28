@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "languages": [
+    "java",
+    "web",
+    "rust"
+  ],
+  "rules": [
+    {
+      "file": "live_navigation.rs",
+      "scope": "MAX_BYTES",
+      "values": [
+        6000000
+      ],
+      "units": "bytes",
+      "basis": "实现分批",
+      "effect": "超出合计切换清单，保留尾部",
+      "boundary": "总计 5999999/6000000/6000001"
+    },
+    {
+      "file": "live_navigation.rs",
+      "scope": "load",
+      "values": [
+        6,
+        4000,
+        2000000,
+        32,
+        32
+      ],
+      "units": "ms,files,bytes,files,files",
+      "basis": "实现分批",
+      "effect": "等待与装入分批，单文件或文件数过界改清单",
+      "boundary": "3999/4000/4001 和 1999999/2000000/2000001"
+    },
+    {
+      "file": "live_navigation.rs",
+      "scope": "query",
+      "values": [
+        512,
+        150,
+        100000000,
+        150,
+        100000000,
+        2
+      ],
+      "units": "UTF8 bytes,items,bytes,items,bytes,revision",
+      "basis": "用户确认符号词和整机内存，其余实现",
+      "effect": "符号词过长拒绝，按页前进，预算耗尽报错，草稿版本须重验",
+      "boundary": "512/513 符号、150+1 尾页和草稿关闭"
+    },
+    {
+      "file": "language_services/mod.rs",
+      "scope": "SLICE",
+      "values": [
+        20000000
+      ],
+      "units": "bytes",
+      "basis": "现状待评审",
+      "effect": "旧宿主会话预留及适配器预算，不能借此截断语义查询",
+      "boundary": "输入累计超过 20 MB 时必须保留尾项"
+    },
+    {
+      "file": "language_services/mod.rs",
+      "scope": "symbols",
+      "values": [
+        512,
+        100
+      ],
+      "units": "UTF8 bytes,items",
+      "basis": "用户确认符号词，页长属实现",
+      "effect": "仅符号词越界拒绝，页面保留续查",
+      "boundary": "多字节 512/513、100+1"
+    },
+    {
+      "file": "language_services/domain.rs",
+      "scope": "open",
+      "values": [
+        100000000
+      ],
+      "units": "bytes",
+      "basis": "历史磁盘限制，已批准取消，等待统一 Core",
+      "effect": "旧缓存上限可能拒写，不能报告完整就绪",
+      "boundary": "大库重开逐项验证，待迁移"
+    },
+    {
+      "file": "language_services/domain.rs",
+      "scope": "install",
+      "values": [
+        16,
+        1024,
+        1024,
+        2000000,
+        2000000
+      ],
+      "units": "MiB,factor,factor,bytes,bytes",
+      "basis": "实现工作内存",
+      "effect": "提取工作区与起始容量，失败明确不可用",
+      "boundary": "密集单文件、授权失败与重开"
+    },
+    {
+      "file": "language_services/search.rs",
+      "scope": "symbol_batch",
+      "values": [
+        32
+      ],
+      "units": "pages",
+      "basis": "实现分批",
+      "effect": "达到空页窗口需返回后续游标",
+      "boundary": "第 33 页首条有效命中"
+    },
+    {
+      "file": "language_services/assistance.rs",
+      "scope": "assist",
+      "values": [
+        150
+      ],
+      "units": "items",
+      "basis": "实现分批",
+      "effect": "返回当前页和后续游标",
+      "boundary": "第 151 条和过期游标"
+    },
+    {
+      "file": "live_navigation/indexing.rs",
+      "scope": "run",
+      "values": [
+        8,
+        15,
+        100000000,
+        32,
+        8,
+        12
+      ],
+      "units": "ms,ms,bytes,files,ms,ms",
+      "basis": "用户确认整机内存；内部调度与批量",
+      "effect": "清单换代先让行前台查询，等待文件清单、分批写入，前台查询和保存优先。工作内存不足或持久证据不足不得报告就绪",
+      "boundary": "两份旧清单加 65 份新增、前台抢占、取消、断连重校准及中断报错"
+    },
+    {
+      "file": "language_services/domain/rebuild/background.rs",
+      "scope": "background",
+      "values": [
+        33,
+        32,
+        4000000
+      ],
+      "units": "entries,sources,bytes",
+      "basis": "Core facts_batch 的提交窗口；内部分批",
+      "effect": "每批至多 32 个源与一份 Cargo 配置。合计超出窗口先提交前批，大单文件仍进入提取",
+      "boundary": "完整 67 项跨批校准、单改重开、草稿不写入、压力尾部"
+    }
+  ]
+}

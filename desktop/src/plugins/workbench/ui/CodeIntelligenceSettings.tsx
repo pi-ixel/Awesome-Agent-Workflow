@@ -1,3 +1,4 @@
+import { indexProgress, indexSummary } from "../../../shared/indexProgress.ts";
 import { EnvironmentSettings } from "./EnvironmentSettings.tsx";
 import { useWorkbenchShortcuts } from "./bindings/react.ts";
 import { downloadText } from "../../../shared/ui/markdown/downloadText.ts";
@@ -13,7 +14,7 @@ import {
   SettingCard as Card,
   SettingRow as Row,
 } from "../../../shared/ui/SettingsPageParts.tsx";
-import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
+import { ActionButton, ProgressBar, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { webviewStorage } from "../../host/service.ts";
 import { version } from "../../../../package.json";
 
@@ -36,10 +37,10 @@ const languages = [
 ] as const;
 const versions = {
   Desktop: version,
-  Core: "0.1.4 · 2e88061b",
-  Java: "0.1.4 · 224e324d",
-  Web: "0.1.4 · 4e28f35e",
-  Rust: "0.1.5 · 698f67cd",
+  Core: "0.1.4 · 6b9d646a",
+  Java: "0.1.4 · 2bdbebb7",
+  Web: "0.1.4 · 0e3e847e",
+  Rust: "0.1.5 · b4522119",
 };
 function Btn({
   children,
@@ -67,6 +68,10 @@ export function CodeIntelligenceSettings() {
   const code = useSyncExternalStore(pref.subscribe, pref.read);
   const scope = useSyncExternalStore(pref.subscribeScope, pref.scope);
   const p = useSyncExternalStore(options.subscribe, options.read);
+  const progress = useSyncExternalStore(indexProgress.subscribe, indexProgress.read);
+  const data = progress?.data;
+  const settled = data && (data.phase === "ready" || data.phase === "partial" || data.phase === "failed")
+    ? data : undefined;
   const [expanded, expand] = useState("");
   const [confirm, ask] = useState("");
   const [message, report] = useState("");
@@ -81,7 +86,22 @@ export function CodeIntelligenceSettings() {
   });
   const on = code === "on",
     local = on && scope === "ready",
-    status = p.status;
+    status = local ? p.status : undefined;
+  function indexState() {
+    if (!on) return "已停止读写";
+    if (!local) return "等待本地项目授权";
+    if (!status) return p.error ? "本地索引不可用" : "正在获取状态…";
+    if (status.storageError) return status.storageError;
+    if (!status.supported) return "当前目录或平台不支持本地索引";
+    if (!(p.mask & 7)) return "未启用语言";
+    if (status.persistent && status.allowed) return "已启用 · 正在使用";
+    if (data?.phase === "ready") return "已启用 · 索引已就绪";
+    if (data?.phase === "partial") return "已启用 · 索引覆盖不完整";
+    if (data?.phase === "indexing" || data?.phase === "scanning") return "已启用 · 正在建立";
+    if (data?.phase === "failed") return "已启用 · 后台索引失败";
+    if (data?.phase === "invalidated") return "已启用 · 等待更新";
+    return "已启用 · 按需建立";
+  }
   const text =
     scope === "ssh"
       ? "SSH · 仅文件搜索"
@@ -107,19 +127,18 @@ export function CodeIntelligenceSettings() {
     setOwner({ code, scope, binding: p.binding });
     ask("");
     expand("");
+    report("");
   }
   useEffect(() => {
-    if (code !== "unavailable") void options.run("status");
-  }, [code, scope, p.binding]);
+    if (local) void options.run("status");
+  }, [local, p.binding, settled]);
   async function master(next: boolean) {
     if (!next) {
       pref.set(false);
-      if (options.available()) await options.run("disable");
+      if (options.available()) await options.syncEnabled(false);
       return;
     }
-    if (options.available() && status?.supported !== false)
-      await options.run("enable");
-    pref.set(true);
+    if (!options.available() || (await options.syncEnabled(true))) pref.set(true);
   }
   function option(
     k: "shift" | "preview" | "temp" | "inline" | "gutter",
@@ -200,7 +219,7 @@ export function CodeIntelligenceSettings() {
       <Card label="代码智能">
         <Row
           label="启用代码智能"
-          desc="记住此开关，打开本地项目后按需加载，无需新建会话。首次开启时可选择在本机保存语义索引或仅用内存。"
+          desc="记住此开关，在后台为已授权的本地项目建立索引，无需新建会话。关闭后停止读写索引。"
         >
           <ToggleSwitch
             label="本地代码导航与全文搜索"
@@ -386,27 +405,34 @@ export function CodeIntelligenceSettings() {
       </Card>
       <Card label="索引与缓存">
         <Row
-          label="在本机保存索引"
-          desc="仅保存已授权主目录中已保存文件的语义索引。类名、方法名、路径、接口 URL 和表达式可能写入未加密的私有目录。不上传，不保存整份源码或未保存草稿。关闭后不再复用，不保证物理擦除。"
+          label="本地索引"
+          desc="仅索引已授权主目录中已保存的文件。类名、方法名、路径、接口 URL 和表达式可能写入未加密的本机私有目录。不上传，不保存整份源码或未保存草稿。清理缓存可重置当前工作树的索引，不保证物理擦除。"
           footer={
-            <span role="status">
-              {!status
-                ? "尚未确认"
-                : !status.supported
-                  ? "当前目录或平台不支持本地缓存"
-                  : status.allowed
-                    ? "已授权 · 本机私有目录"
-                    : "仅用内存"}
-            </span>
+            status?.allowed && status.indexPath ? (
+              <div className="min-w-0 text-ink-subtle">
+                索引位置 <code className="select-text break-all" aria-label="索引位置">{status.indexPath}</code>
+              </div>
+            ) : null
           }
         >
-          <ToggleSwitch
-            label="在本机保存索引"
-            checked={!!status?.allowed}
-            disabled={!on || p.busy || !status?.supported}
-            onChange={(v) => void options.run(v ? "enable" : "disable")}
-          />
+          <span role="status" aria-label="本地索引状态">{indexState()}</span>
         </Row>
+        {local && progress && (
+          <Row
+            label="后台索引"
+            desc="只分析当前工作树中已保存的文件。取消后仍可按需查询。"
+            footer={
+              <div className="w-full text-ink-subtle">
+                <span role="status" aria-label="后台索引进度">{indexSummary(progress)}</span>
+                {data?.phase === "indexing" && data.planned > 0 && !progress.stopping && (
+                  <ProgressBar label="文件分析进度" value={data.analyzed} max={data.planned} />
+                )}
+              </div>
+            }
+          >
+            {progress.cancel && <Btn disabled={p.busy} onClick={progress.cancel}>取消索引</Btn>}
+          </Row>
+        )}
         <Row
           label="当前工作树"
           desc={
@@ -430,7 +456,7 @@ export function CodeIntelligenceSettings() {
           desc="单个工作树目标 100 MB，全部已登记目录合计目标 1 GB。打开缓存和正常退出时检查，超额时由 Core 回收可安全清理的闲置索引。"
         >
           {status?.quotaFailed
-            ? "清理未完成，新增索引暂用内存"
+            ? "清理未完成，暂不写入新索引"
             : status?.allowed
               ? "按需维护"
               : "未启用"}
@@ -469,7 +495,7 @@ export function CodeIntelligenceSettings() {
               {["重建索引", "清理缓存"].map((k) => (
                 <Btn
                   key={k}
-                  disabled={!local || p.busy || !status}
+                  disabled={!local || p.busy || !status || (k === "重建索引" && !(p.mask & 7))}
                   onClick={() => ask(k)}
                 >
                   {k}
@@ -493,7 +519,7 @@ export function CodeIntelligenceSettings() {
                   </div>
                 ))}
                 <div className="mt-3 flex justify-end">
-                  <Btn onClick={() => void options.run("status")}>刷新状态</Btn>
+                  <Btn disabled={!local || p.busy} onClick={() => void options.run("status")}>刷新状态</Btn>
                   <Btn onClick={download}>导出诊断</Btn>
                 </div>
               </div>

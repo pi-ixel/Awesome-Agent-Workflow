@@ -4,6 +4,7 @@ import {
   withDrafts,
   type NavigationDraft,
 } from "../../../../src/plugins/host/filesystem/navigationDrafts.ts";
+import { navigationForGrant } from "../../../../src/plugins/host/filesystem/codeNavigation.ts";
 import type { NativeInvoke } from "../../../../src/plugins/host/adapters/invoke.ts";
 
 const project = "D:/app";
@@ -58,6 +59,87 @@ function fixture() {
   };
 }
 describe("项目草稿同步", () => {
+  it("Mapper 可见声明只接受本工作区和本视图的映射，不发普通导航请求", async () => {
+    const input: Record<string, unknown>[] = [];
+    const path = project + "/src/main/resources/mapper/SysUser.xml";
+    const visible = { start: { line: 1, character: 0 }, end: { line: 8, character: 0 } };
+    const call: NativeInvoke = <T>(...args: Parameters<NativeInvoke>) => {
+      const { input: row } = args[1] as { input: Record<string, unknown> };
+      input.push(row);
+      return Promise.resolve({ view: "m1", epoch: 7, complete: true, items: [] } as T);
+    };
+    const host = withDrafts(call, project, pair, () => undefined, () => true);
+    const grant = navigationForGrant(project, pair.session, () => true, host);
+    await grant.mapperOrigins("m1", path, "<mapper/>", visible);
+    expect(input).toEqual([{
+      op: "mapperOrigins", root: project, session: pair.session,
+      view: "m1", path, source: "<mapper/>", visible,
+    }]);
+    await expect(grant.mapperOrigins("m2", path, "", visible)).rejects.toThrow();
+    await expect(grant.mapperOrigins("m1", path, "", visible, 8)).rejects.toThrow();
+    const pending = grant.mapperOrigins("m1", path, "", visible, 7);
+    grant.invalidate();
+    await expect(pending).rejects.toThrow();
+    const n = input.length;
+    await expect(grant.mapperOrigins("m1", "D:/linked/Other.java", "", visible)).rejects.toThrow();
+    expect(input).toHaveLength(n);
+  });
+  it("仅主根内的映射文件跟随 Java 开关，其他 XML 保留原开关行为", async () => {
+    const previous = codeOptions.read().mask;
+    const detach = codeOptions.attach({
+      run: (_, mask) => Promise.resolve({
+        allowed: false, supported: true, mask: mask ?? previous, loaded: 0, files: 0, stats: null, used: 0,
+      }),
+      queries: () => [],
+      rebuild: () => Promise.resolve({ complete: true, indexed: 0 }),
+    });
+    const file = project + "/src/main/resources/mapper/Person.xml";
+    try {
+      for (const mask of [1, 2]) {
+        await codeOptions.run("flags", mask);
+        expect(codeOptions.allows(file, project)).toBe(mask === 1);
+        for (const path of [project + "/pom.xml", project + "/theme.xml", project + "/src/main/resources/mapper/pom.xml"])
+          expect(codeOptions.allows(path, project)).toBe(mask === 2);
+      }
+    } finally {
+      await codeOptions.run("flags", previous);
+      detach();
+    }
+  });
+  it("Mapper XML 仅允许主根的 Java 映射草稿、定义和文件结构，撤权后不交付", async () => {
+    const state = codeOptions.read();
+    const read = vi.spyOn(codeOptions, "read");
+    const t = fixture();
+    const main = draft("D:\\app\\ruoyi-system\\src\\main\\resources\\mapper\\system\\SysUserMapper.xml", 3);
+    const test = draft("D:/app/src/test/resources/mapper/User.xml", 2);
+    const other = [
+      "D:/app/src/main/resources/other/Settings.xml",
+      "D:/app/src/main/resources/mapper2/User.xml",
+      "D:/linked/src/main/resources/mapper/User.xml",
+      "D:/app-other/src/main/resources/mapper/User.xml",
+      "D:/app/src/main/resources/mapper/cache#1.xml",
+    ];
+    try {
+      read.mockReturnValue({ ...state, mask: 2 });
+      t.edit(main, test, ...other.map((p) => draft(p, 1)));
+      await expect(t.source("definition", main.path)).rejects.toThrow();
+      expect(t.calls).toHaveLength(0);
+      read.mockReturnValue({ ...state, mask: 1 });
+      for (const file of [...other, "D:/app/src/main/resources/mapper/pom.xml"])
+        await expect(t.source("definition", file)).rejects.toThrow();
+      await expect(t.source("editor", main.path)).rejects.toThrow();
+      expect(t.calls).toHaveLength(0);
+      await expect(t.source("documentSymbol", test.path)).resolves.toBe("answer");
+      expect(t.calls[0]).toMatchObject({ changes: [main, test] });
+      const pending = t.source("definition", main.path);
+      await Promise.resolve();
+      expect(t.calls.map((item) => item.op)).toEqual(["drafts", "documentSymbol", "definition"]);
+      t.revoke();
+      await expect(pending).rejects.toThrow();
+    } finally {
+      read.mockRestore();
+    }
+  });
   it("请求在途时先关闭再开启同一语言也不交付旧回执", async () => {
     const state = codeOptions.read();
     const read = vi.spyOn(codeOptions, "read");

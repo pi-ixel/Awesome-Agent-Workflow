@@ -174,8 +174,20 @@ export async function checkArrowCenter({
   if (origin > -h || pane().scrollTop < pane().clientHeight)
     throw Error("source scroll");
   await shot(14);
-  await click(() => arrow(147), "direct arrow");
-  await measure(jump, 183, "direct", "jump");
+  const hops = [];
+  const onFocus = (event) => hops.push(event.target);
+  document.addEventListener("focusin", onFocus);
+  try {
+    await click(() => arrow(147), "direct arrow");
+    await measure(jump, 183, "direct", "jump");
+  } finally {
+    document.removeEventListener("focusin", onFocus);
+  }
+  const destination = row(jump)?.closest(".cm-content");
+  if (!destination || document.activeElement !== destination ||
+      hops.includes(destination.closest("aside")))
+    throw Error("indirect arrow focus");
+  await stage("direct arrow focused code");
   await shot(17);
   await wheel(pane().clientHeight * 0.22);
   const moved = pane().scrollTop;
@@ -282,9 +294,9 @@ export async function checkArrowCenter({
   await cancelSearch("全局搜索");
   await projectKey();
   const content = '[role="dialog"][aria-label="项目内容搜索"] ';
-  await wait(() => document.activeElement === all(content + 'input[aria-label="搜索内容"]')[0], "project search focus");
+  await wait(() => document.activeElement === all(content + 'textarea[aria-label="搜索内容"]')[0], "project search focus");
   const measureHit = async (sample, query, title) => {
-    const field = all(content + 'input[aria-label="搜索内容"]')[0];
+    const field = all(content + 'textarea[aria-label="搜索内容"]')[0];
     const hit = () => field === document.activeElement && field.value === query &&
       all(content + '[role="listbox"] [role="option"][aria-selected="true"]').find(
         row => row.title === title && row.querySelector("mark")?.textContent === query,
@@ -334,7 +346,7 @@ export async function checkArrowCenter({
   await wait(() => all(content + '[aria-label="代码预览"] mark').some(el => el.textContent === "findFirst"), "project preview");
   await shot(24);
   await cancelSearch("项目内容搜索");
-  const searchField = () => all(content + 'input[aria-label="搜索内容"]')[0];
+  const searchField = () => all(content + 'textarea[aria-label="搜索内容"]')[0];
   const focused = () => document.activeElement === searchField();
   const matches = () => all(content + '[role="listbox"]')[0];
   const hit = (line) => all(content + '[role="option"]').find(el => el.title === "Paging.java:" + line + ":4");

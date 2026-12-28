@@ -886,3 +886,110 @@ it("正文首次只发主根路径，按清单逐份读取，保留文件名字�
   await expect(grant.textPage("id3", form)).rejects.toThrow();
   expect(calls.some((c) => c.id === "id3")).toBe(false);
 });
+
+it("实际全文输入保留粘贴的换行、长字面量、输入法和行内移动", async () => {
+  const { search, grant, openPath } = setup([]);
+  const word = "用户🧭".repeat(1024);
+  const field = search(word + "\r\nnext");
+  expect(field).toHaveValue(word + "\nnext");
+  expect(field).toHaveFocus();
+  expect(fireEvent.keyDown(field, { key: "Enter", shiftKey: true })).toBe(true);
+  expect(fireEvent.keyDown(field, { key: "Enter", isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(field, { key: "ArrowUp" })).toBe(true);
+  await waitFor(() => expect(grant.textPage).toHaveBeenCalledWith(
+    expect.any(String), expect.objectContaining({ query: word + "\nnext", regex: false }),
+  ));
+  expect(openPath).not.toHaveBeenCalled();
+});
+
+it("跨行回点复核起止位置，预览和正式打开使用完整原文坐标", async () => {
+  const prefix = "\uFEFFbegin\r\n🧭 ";
+  const matched = "start\r\n二\rend🧭";
+  const text = prefix + matched + "!";
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+  const row = {
+    ...b, endLine: 4, endColumn: 6, hitByte: bytes(prefix), endByte: bytes(prefix + matched),
+    proof: "full", matched, snippet: matched, snippetOffset: 0,
+  };
+  const { grant, search, openPath } = setup([row], undefined, chunks(text));
+  const field = search("start\n二\nend🧭");
+  const preview = await screen.findByLabelText("代码预览");
+  expect([...preview.querySelectorAll("mark")].map((m) => m.textContent)).toEqual([
+    "start", "二", "end🧭",
+  ]);
+  expect(location({ ...row, proof: undefined }, matched, text)).toBeNull();
+  expect(location({ ...row, endColumn: 5 }, matched, text)).toBeNull();
+  expect(location({ ...row, endLine: 3 }, matched, text)).toBeNull();
+  const receive = vi.fn(() => true);
+  const stop = receiveLocation(grant as unknown as Grant, receive);
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(openPath).toHaveBeenCalledTimes(1));
+  expect(receive).toHaveBeenCalledWith({
+    path: b.path, text, range: {
+      start: { line: 1, character: 3 }, end: { line: 2, character: 7 },
+    },
+  });
+  expect(grant.textConfirm).toHaveBeenCalledWith(expect.any(String), row);
+  stop();
+});
+
+it("同文件按新行号重新挂载时，只有新视图接收全文命中", async () => {
+  const { grant, search, openPath } = setup([b]);
+  const field = search();
+  await screen.findByRole("option");
+  const ticket = grant as unknown as Grant;
+  const oldView = vi.fn(() => true);
+  const newView = vi.fn(() => true);
+  const detach = receiveLocation(ticket, oldView);
+  let stop: (() => void) | undefined;
+  openPath.mockImplementation((_project, _path, _line, valid, opened) => {
+    if (!valid?.()) return Promise.resolve(false);
+    // Opening a file tab updates the panel store synchronously. React commits
+    // its new path:line key after the store invokes the acceptance callback.
+    queueMicrotask(() => {
+      detach();
+      stop = receiveLocation(ticket, newView);
+    });
+    opened?.();
+    return Promise.resolve(true);
+  });
+  try {
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(newView).toHaveBeenCalledTimes(1));
+    expect(oldView).not.toHaveBeenCalled();
+    expect(newView).toHaveBeenCalledWith(expect.objectContaining({ path: b.path }));
+  } finally {
+    detach();
+    stop?.();
+  }
+});
+
+it.each([2048, 2049])("按 %i 个 UTF-8 字节查找，显示前缀并选中完整文字", async (size) => {
+  const word = "界".repeat(682) + (size === 2048 ? "ab" : "abc");
+  expect(new TextEncoder().encode(word)).toHaveLength(size);
+  const prefix = word.slice(0, 85);
+  const row = {
+    ...a, matched: prefix, matchedTruncated: true, snippet: prefix, snippetOffset: 0,
+    endColumn: word.length + 1, hitByte: 0, endByte: size, proof: "signed",
+  };
+  const { grant, search } = setup([row], undefined, chunks(word));
+  const field = search(word);
+  const preview = await screen.findByLabelText("代码预览");
+  expect(field).toHaveValue(word);
+  expect(screen.getByLabelText("仅显示匹配前缀")).toBeTruthy();
+  const mark = preview.querySelector("mark")!.textContent;
+  if (size === 2048) expect(mark).toBe(word);
+  else expect(mark).toMatch(/^界+…界+abc$/);
+  const receive = vi.fn(() => true);
+  const stop = receiveLocation(grant as unknown as Grant, receive);
+  try {
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(receive).toHaveBeenCalledWith({
+      path: a.path, text: word, range: {
+        start: { line: 0, character: 0 }, end: { line: 0, character: word.length },
+      },
+    }));
+  } finally {
+    stop();
+  }
+});

@@ -218,6 +218,80 @@ export async function run(mode, root, stage, sleep) {
       if (enabled) {
         await click(arrow, "restored arrow");
         await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
+        // Keep the existing search, paging and focus checks in editor-on.
+        // This separate process has a fresh search box and its own frame 11.
+        const dialog = '[role="dialog"][aria-label="项目内容搜索"] ';
+        const field = () => all(dialog + 'textarea[aria-label="搜索内容"]')[0];
+        const query = "public interface Same {\n    void middle();";
+        await press("F", "KeyF", 70, 10);
+        await wait(() => field() && document.activeElement === field(), "multiline search focus");
+        let trustedInput = false;
+        field().addEventListener("input", (e) => { trustedInput = e.isTrusted; }, { once: true });
+        await insert(query);
+        await wait(() => trustedInput && field()?.value === query, "trusted multiline input");
+        await wait(() => all(dialog + '[role="option"][aria-selected="true"]')
+          .some(el => el.title === "Same.java:2:1"), "multiline match");
+        await wait(() => all(dialog + '[aria-label="代码预览"] mark')
+          .map(el => el.textContent).join("\n") === query, "multiline preview");
+        await shot(11);
+        const { EditorView } = await import("@codemirror/view");
+        const currentEditor = () => lines()[0] && EditorView.findFromDOM(lines()[0]);
+        const prior = currentEditor();
+        const matches = (editor) => {
+          const range = editor?.state.selection.main;
+          return !!range && editor.state.sliceDoc(range.from, range.to) === query;
+        };
+        const proof = () => {
+          const selection = document.getSelection();
+          const current = currentEditor();
+          return {
+            closed: !field(), changed: current !== prior, previous: matches(prior),
+            model: matches(current), focused: !!current?.hasFocus,
+            exact: selection?.toString() === query,
+            anchor: lines().some(el => el.contains(selection?.anchorNode)),
+            head: lines().some(el => el.contains(selection?.focusNode)),
+          };
+        };
+        await press("Enter", "Enter", 13);
+        try {
+          await wait(() => {
+            const state = proof();
+            return state.closed && state.model && state.exact && state.anchor && state.head;
+          }, "multiline editor selection");
+        } finally {
+          await stage("multiline endpoints " + JSON.stringify(proof()));
+        }
+        await stage("multiline project search input preview and full selection passed");
+
+        // Each WebView2 input stays under the existing command budget.
+        // Verify the actual search field and preview on both sides of 2 KiB.
+        await press("F", "KeyF", 70, 10);
+        await wait(() => field() && document.activeElement === field(), "long literal focus");
+        await press("a", "KeyA", 65, 2);
+        const half = "界".repeat(341);
+        const at = half + half + "ab";
+        const after = at + "c";
+        const boundary = (value, count) => {
+          const hits = all(dialog + '[role="option"]');
+          return field()?.value === value && hits.length === count && hits.every((row, i) =>
+            row.title === "TextBoundary.java:" + (i + 1) + ":3" &&
+            row.querySelector('[aria-label="仅显示匹配前缀"]'));
+        };
+        const highlight = () => all(dialog + '[aria-label="代码预览"] mark')[0]?.textContent;
+        await insert(half);
+        await insert(half + "ab");
+        await wait(() => boundary(at, 2) && highlight() === at, "2048 UTF-8 bytes two matches");
+        await insert("c");
+        await wait(() => boundary(after, 1) && /^界+…界+abc$/.test(highlight()), "2049 UTF-8 bytes one match");
+        await shot(12);
+        await press("Enter", "Enter", 13);
+        await wait(() => {
+          const editor = currentEditor();
+          const range = editor?.state.selection.main;
+          return !field() && range?.from === 2 && editor.state.sliceDoc(range.from, range.to) === after &&
+            document.getSelection()?.toString() === after;
+        }, "long literal full selection");
+        await stage("project search UTF-8 2048=2 and 2049=1 complete selection passed");
         await button("设置");
         await file("代码智能");
         await clickTrack(master, "disable before restart");
@@ -453,7 +527,7 @@ export async function run(mode, root, stage, sleep) {
     await button("关闭设置");
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
-    const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] input[aria-label="搜索内容"]');
+    const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] textarea[aria-label="搜索内容"]');
     const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
     const globalField = () => document.querySelector('[role="dialog"][aria-label="全局搜索"] input[aria-label="全局搜索"]');
     let sample = 0, globalSample = 0;

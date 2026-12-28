@@ -10,6 +10,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { indentUnit } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { createRightPanelStore } from "../../../src/plugins/workbench/layout/rightPanelStore.ts";
@@ -189,8 +190,8 @@ it.each(["file", "files", "directory"])("%s 跨标签和保存回执保留撤销
     editor.dispose();
   }
 });
-function treePreview(save = false) {
-  let disk = Promise.resolve("hello");
+function treePreview(save = false, initial = "hello") {
+  let disk = Promise.resolve(initial);
   const documents = createTestDocuments({
     ...documentFileHost,
     ...(save ? { saveText: vi.fn().mockResolvedValue(undefined) } : {}),
@@ -237,6 +238,37 @@ function treePreview(save = false) {
     },
   };
 }
+
+it("普通 Java 文件打开、输入和重绘无需编码整份正文", async () => {
+  const source = "// source line.\n".repeat(4096);
+  const encode = vi.spyOn(TextEncoder.prototype, "encode");
+  const allocations = (text: string) =>
+    encode.mock.results.flatMap((result, i) =>
+      result.type === "return" && encode.mock.calls[i]?.[0] === text
+        ? [result.value.byteLength]
+        : [],
+    );
+  const { ui, preview, view, documents, close } = treePreview(false, source);
+  try {
+    const editor = await view();
+    expect(editor.state.doc.toString()).toBe(source);
+    const opening = allocations(source);
+    encode.mockClear();
+    const insert = "// 中文";
+    act(() => editor.dispatch({ changes: { from: source.length, insert } }));
+    const edited = source + insert;
+    expect(documents.editor.snapshot(path)?.text).toBe(edited);
+    const input = allocations(edited);
+    encode.mockClear();
+    ui.rerender(preview(path));
+    expect(await view()).toBe(editor);
+    expect(editor.state.doc.toString()).toBe(edited);
+    const repaint = allocations(edited);
+    expect({ opening, input, repaint }).toEqual({ opening: [], input: [], repaint: [] });
+  } finally {
+    close();
+  }
+});
 
 it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不复用撤销记录", async () => {
   const { ui, preview, view, panels, tree, read, close } = treePreview();
@@ -665,3 +697,35 @@ it("首次交付导航视图时已应用源码扩展和折行偏好，切换偏�
     editor.dispose();
   }
 });
+
+it.each([["3", 0], ["6", 1]] as const)(
+  "首次导航按文件推断缩进，仅在异步规则改变时重配视图 (indent_size=%s)",
+  async (size, expectedUpdates) => {
+    const editor = createMarkdownEditor(documentFileHost);
+    editor.receive(path, "class Hello {\n   int x;\n}");
+    const rules = vi.fn(() => Promise.resolve({ indent_size: size, tab_width: "4" }));
+    const ready = vi.fn((view: EditorView | null) => view && ({
+      indent: view.state.facet(indentUnit), tabSize: view.state.tabSize,
+    }));
+    const reconfigured = vi.fn();
+    const observer = EditorView.updateListener.of(update => {
+      if (update.transactions.some(tr => tr.reconfigured)) reconfigured();
+    });
+    const ui = render(
+      <SourceEditor editor={{ ...editor, indentOptions: rules }} path={path} wrap={false}
+        extensions={observer} onReady={ready} onTools={vi.fn()} markerWidth={0} />,
+    );
+    try {
+      await act(async () => { await rules.mock.results[0]!.value; });
+      expect(rules).toHaveBeenCalledWith(path);
+      expect(ready.mock.results[0]!.value).toEqual({ indent: "   ", tabSize: 4 });
+      expect(reconfigured).toHaveBeenCalledTimes(expectedUpdates);
+      const view = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+      expect(view.state.facet(indentUnit)).toBe(" ".repeat(Number(size)));
+      expect(ready).toHaveBeenCalledTimes(1);
+    } finally {
+      ui.unmount();
+      editor.dispose();
+    }
+  },
+);

@@ -1,5 +1,5 @@
 import { insidePath, normalizePath, pathKey } from "../../../shared/panelPaths.ts";
-import { codeOptions } from "../../../shared/codeOptions.ts";
+import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
 import type { NativeInvoke } from "../adapters/invoke.ts";
 
 export type NavigationDraft = {
@@ -18,7 +18,8 @@ function languageInput(roots: readonly string[], path: string) {
   if (!root) return false;
   const name = normalizePath(path).slice(normalizePath(root).replace(/\/$/, "").length + 1);
   const { mask } = codeOptions.read();
-  if (/\.java$|(?:^|\/)pom\.xml$/.test(name)) return !!(mask & 1);
+  if (/\.java$|(?:^|\/)pom\.xml$/.test(name) || (root === roots[0] && isMapperXml(root, path)))
+    return !!(mask & 1);
   if (/\.rs$|(?:^|\/)Cargo\.toml$/.test(name)) return !!(mask & 4);
   return !!(mask & 2) && (
     /\.(?:[jt]sx?|vue)$/.test(name) ||
@@ -112,6 +113,9 @@ export function withDrafts(
     // A disabled language must not send it, including after waiting for another file.
     const carriesSource = "source" in input || input.op === "editor";
     const path = "path" in input ? input.path : undefined;
+    if (carriesSource && typeof path === "string" && path.endsWith(".xml") &&
+        (!isMapperXml(pair.root, path) || (input.op !== "definition" && input.op !== "documentSymbol" && input.op !== "mapperOrigins")))
+      throw stale();
     const options = codeOptions.read();
     const permitted = () => {
       const now = codeOptions.read();

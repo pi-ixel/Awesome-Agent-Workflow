@@ -85,3 +85,51 @@ it("keeps the primary project when a linked directory is unavailable", async () 
     { op: "bind", ...project, related: [] },
   ]);
 });
+
+it("permits flags before binding but gates storage reads and drops late responses on release", async () => {
+  const calls: unknown[] = [];
+  const scope = navigationScope(<T,>(_command: string, args?: Parameters<NativeInvoke>[1]) => {
+    const { input } = args as { input: { op: string } };
+    calls.push(input);
+    return Promise.resolve({ session: "local", root: "D:/demo", mask: 14 } as T);
+  });
+  await expect(scope.settings("status")).rejects.toThrow();
+  await expect(scope.settings("clear")).rejects.toThrow();
+  expect(calls).toEqual([]);
+  await scope.settings("flags", 14);
+  expect(calls).toEqual([{ op: "settings", action: "flags", mask: 14 }]);
+  scope.select({ project: "D:/demo", root: "D:/demo" });
+  await waitFor(() => expect(scope.getSnapshot()).toBeDefined());
+  const pending = scope.settings("status");
+  scope.select();
+  await expect(pending).rejects.toThrow();
+  expect(calls[2]).toMatchObject({ op: "settings", action: "status", session: "local" });
+});
+
+it("background indexing is scoped to the live grant without collecting or flushing drafts", async () => {
+  const calls: unknown[] = [];
+  const scope = navigationScope(<T,>(_command: string, args?: Parameters<NativeInvoke>[1]) => {
+    const { input } = args as { input: { op: string } };
+    calls.push(input);
+    return Promise.resolve((input.op === "bind"
+      ? { session: "local", root: "D:/demo" }
+      : { phase: "idle", planned: 0, indexed: 0, analyzed: 0, elapsedMs: 0 }) as T);
+  });
+  const drafts = vi.fn(() => [{ docId: "1", path: "D:/demo/T.java", bufferVersion: 9, text: "private" }]);
+  scope.provideDrafts(drafts);
+  scope.select({ project: "D:/demo", root: "D:/demo" });
+  await waitFor(() => expect(scope.getSnapshot()).toBeDefined());
+  const call = scope.getSnapshot()!.indexProgress!;
+  await call("indexStart");
+  await call("indexStatus");
+  await call("indexCancel");
+  expect(drafts).not.toHaveBeenCalled();
+  expect(calls.slice(1)).toEqual(["indexStart", "indexStatus", "indexCancel"].map(
+    (op) => ({ op, root: "D:/demo", session: "local" }),
+  ));
+  const pending = call("indexStatus");
+  scope.select();
+  await expect(pending).rejects.toThrow();
+  await expect(call("indexStart")).rejects.toThrow();
+  expect(calls).toHaveLength(6); // bind + 4 scoped calls + release
+});

@@ -387,7 +387,7 @@ describe("文件树仓库根集成", () => {
     directory.mockClear();
     directory.mockReturnValueOnce(delayed);
     fireEvent(window, new Event("focus"));
-    await waitFor(() => expect(directory).toHaveBeenCalledWith(root));
+    await waitFor(() => expect(directory).toHaveBeenCalledWith(root, expect.any(Function)));
 
     view.rerender(<DocumentFileTree documents={documents} root={root} onOpen={() => {}} />);
     await act(async () => {

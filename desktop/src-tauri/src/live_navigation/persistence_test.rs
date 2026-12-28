@@ -1,5 +1,5 @@
 // Separate processes exercise actual Desktop binding, search catalog, hosted providers
-// and the shutdown hook. Native consent is supplied explicitly in this test.
+// and the shutdown hook. Only the two memory controls opt out of durable facts.
 use super::*;
 
 mod rust_drafts;
@@ -44,6 +44,8 @@ fn navigation_native_restart() {
         let id = uuid::Uuid::new_v4().to_string();
         let fixture = tempfile::tempdir().unwrap();
         for phase in [
+            "mapper_index",
+            "background",
             "memory",
             "drafts",
             "rust_drafts",
@@ -52,6 +54,7 @@ fn navigation_native_restart() {
             "edit",
             "revoke",
             "after",
+            "clear",
             "markers",
             "type_definition",
             "editor_partial",
@@ -80,6 +83,7 @@ fn navigation_native_restart() {
     };
     let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
     let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
+    settings::set_mask(15);
     if phase == "rust_drafts" {
         return rust_drafts::run();
     }
@@ -96,14 +100,20 @@ fn navigation_native_restart() {
         return maven_test::run();
     }
     let base = PathBuf::from(std::env::var_os("AAW_NAV_TEST_PARENT").unwrap())
-        .join(format!("aaw-check-{nonce}"));
+        .join(format!("aaw-check-{nonce}-{}", match phase.as_str() {
+            "mapper_index" => "mapper", "background" => "true", _ => "false",
+        }));
     let root = base.join("root");
     let data = base.join("host");
+    // StorageLocation migrates workspace records, never the private native index.
+    let local = base.join("local");
+    assert!(!data.join("navigation-v1").exists());
     let project = display_path(&root);
-    if phase == "memory" {
+    if matches!(phase.as_str(), "mapper_index" | "memory" | "background") {
         std::fs::create_dir(&base).unwrap();
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&local).unwrap();
         let workspace =
             json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
         crate::storage_preferences::write_record(
@@ -169,9 +179,13 @@ fn navigation_native_restart() {
             .unwrap();
         }
     }
-    let consent = !matches!(phase.as_str(), "memory" | "drafts");
-    let home = private::home(&data, &data, consent);
-    assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
+    if matches!(phase.as_str(), "memory" | "drafts") {
+        lifecycle::policy(&data, None, false);
+    } else {
+        lifecycle::set_profile(&data, &local);
+        assert_eq!(lifecycle::profile_local(&data), Some(local.as_path()));
+        assert!(lifecycle::profile_local(&root).is_none());
+    }
     // 无需会话身份文件。登记项目也不能越权访问其他根目录或未配置的关联目录。
     let input = json!({"project":project,"root":project,"related":[]});
     if phase == "memory" {
@@ -188,6 +202,243 @@ fn navigation_native_restart() {
     }
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
+    if phase == "mapper_index" {
+        let folder = root.join("src/main/resources/mapper/demo");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(root.join("Item.java"),
+            "package demo; public interface Item { String work(); }").unwrap();
+        std::fs::write(folder.join("Item.xml"),
+            r#"<mapper namespace="demo.Item"><select id="work">SELECT 1</select></mapper>"#).unwrap();
+        std::fs::write(root.join("src/main/resources/Other.xml"), "<project/>").unwrap();
+        std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut page = indexing::dispatch(&scope, "indexStart", None).unwrap();
+        while matches!(page["phase"].as_str(), Some("scanning" | "indexing" | "invalidated")) {
+            assert!(Instant::now() < deadline, "{page}");
+            if page["phase"] == "invalidated" {
+                eprintln!("MAPPER_RECALIBRATE {page}");
+                std::thread::sleep(Duration::from_millis(750));
+                page = indexing::dispatch(&scope, "indexStart", None).unwrap();
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
+                page = indexing::dispatch(&scope, "indexStatus", None).unwrap();
+            }
+        }
+        let manual = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+        eprintln!("MAPPER_INDEX auto={page} manual={manual}");
+        assert_eq!(page["mapperCandidates"], 1, "{page}");
+        assert_eq!(page["phase"], "partial", "{page}");
+        assert_eq!(page["indexed"], 2, "{page}");
+        assert_eq!(manual["indexed"], page["indexed"], "{manual}");
+        assert_eq!(manual["persistent"], true, "{manual}");
+        assert_eq!(manual["complete"], false, "unindexed Mapper XML: {manual}");
+        let large = {
+            let mut cache = scope.cache.lock().unwrap();
+            let epoch = scope.epoch.load(Ordering::Acquire);
+            scope.rebuild_large(&mut cache, scope.cancel(), epoch).unwrap()
+        };
+        assert_eq!(large["complete"], false, "{large}");
+        assert_eq!(large["indexed"], 2, "{large}");
+        return;
+    }
+    if phase == "background" {
+        let stale_catalog = scope.index();
+        let until = Instant::now() + Duration::from_secs(15);
+        while stale_catalog.sources().unwrap().is_none() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for n in 0..65 {
+            std::fs::write(root.join(format!("Only{n}.java")), format!("class Only{n} {{}}")).unwrap();
+        }
+        let run = |op| indexing::dispatch(&scope, op, None);
+        settings::set_mask(0);
+        assert!(run("indexStart").is_err());
+        assert!(!data.join("navigation-v1").exists());
+        settings::set_mask(15);
+        let first = scope.indexing.foreground();
+        let second = scope.indexing.foreground();
+        drop(first);
+        run("indexStart").unwrap();
+        // A foreground query must keep its proof even if a stale listing
+        // already exists. Calibration will replace it after the last reader.
+        let busy_epoch = scope.epoch.load(Ordering::Acquire);
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(10));
+            let status = run("indexStatus").unwrap();
+            assert_eq!(status["phase"], "scanning");
+            assert_eq!(status["indexed"], 0);
+            assert_eq!(scope.epoch.load(Ordering::Acquire), busy_epoch);
+        }
+        assert_eq!(run("indexCancel").unwrap()["phase"], "cancelled");
+        drop(second);
+        // No file panel, definition, rebuild or chat session involved.
+        let mut page = run("indexStart").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut last = 0;
+        while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
+            assert!(Instant::now() < deadline, "{page}");
+            let indexed = page["indexed"].as_u64().unwrap();
+            assert!(indexed >= last);
+            last = indexed;
+            std::thread::sleep(Duration::from_millis(10));
+            page = run("indexStatus").unwrap();
+        }
+        assert_eq!(page["phase"], "ready", "{page}");
+        assert_eq!(page["planned"], 67);
+        assert_eq!(page["indexed"], 67);
+        let home = local.join("navigation-v1");
+        let database = std::fs::read_dir(home).unwrap()
+            .map(|entry| entry.unwrap().path().join("index-v1.sqlite"))
+            .find(|p| p.is_file()).unwrap();
+        let bytes = database.metadata().unwrap().len();
+        assert!(bytes > 0);
+        assert_eq!(page["databaseBytes"].as_u64(), Some(bytes));
+        let saved_path = root.join("Only0.java");
+        let saved = std::fs::read(&saved_path).unwrap();
+        let document = display_path(&Path::new(binding["root"].as_str().unwrap()).join("Only0.java"));
+        let query = |seq, input| scope.query(seq, input, &Windows::default(), None);
+        let symbols = |ticket, needle: &str| {
+            let mut hit = query(ticket, json!({"op":"symbolsFirst","query":needle})).unwrap();
+            if hit["continuation"].is_number() {
+                hit = query(ticket, json!({"op":"symbolsRest","query":needle,
+                    "epoch":hit["epoch"],"continuation":ticket})).unwrap();
+            }
+            hit
+        };
+        let listing = scope.catalog.lock().unwrap().clone();
+        for revision in 1..=3 {
+            let before = scope.epoch.load(Ordering::Acquire);
+            let ticket = scope.cancel();
+            let hit = symbols(ticket, "Only64");
+            assert_eq!(hit["items"][0]["name"], "Only64", "{hit}");
+            assert!(listing.ptr_eq(&scope.catalog.lock().unwrap()), "ready queries must reuse the covered directory listing");
+            let proof = json!({"op":"confirm","path":hit["items"][0]["path"],"epoch":hit["epoch"]});
+            assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
+            let index_bytes = std::fs::read(&database).unwrap();
+            let change = if revision == 3 {
+                json!({"revision":revision,"alive":[],"changes":[]})
+            } else {
+                json!({"revision":revision,"alive":["doc"],"changes":[{
+                    "docId":"doc","path":document,"bufferVersion":revision,
+                    "text":format!("class DraftOnly{revision} {{}}")
+                }]})
+            };
+            scope.synchronize(change).unwrap();
+            assert!(scope.epoch.load(Ordering::Acquire) > before);
+            assert!(scope.confirm(ticket, &proof).is_err());
+            assert_eq!(run("indexStatus").unwrap(), page, "draft must not restart a covered disk index");
+            assert_eq!(std::fs::read(&saved_path).unwrap(), saved);
+            assert_eq!(std::fs::read(&database).unwrap(), index_bytes);
+            let needle = if revision == 3 { "Only0".to_owned() } else { format!("DraftOnly{revision}") };
+            let hits = symbols(scope.cancel(), &needle);
+            assert!(hits["items"].as_array().unwrap().iter().any(|row|
+                row["path"] == document && row["name"] == needle && row["draft"] == (revision != 3)
+            ), "{hits}");
+        }
+        let closed = symbols(scope.cancel(), "DraftOnly2");
+        assert_eq!(closed["total"], 0, "{closed}");
+        let result = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+        assert_eq!(result["indexed"], 67);
+        assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
+        scope.synchronize(json!({"revision":4,"alive":["doc"],"changes":[{
+            "docId":"doc","path":document,"bufferVersion":4,"text":"class Unsaved {}"
+        }]})).unwrap();
+        assert_eq!(run("indexStatus").unwrap(), page);
+        watch_start(&scope.root, 73);
+        let before = scope.epoch.load(Ordering::Acquire);
+        watch_end(Some(74));
+        assert_eq!(scope.epoch.load(Ordering::Acquire), before);
+        watch_end(Some(73));
+        assert!(scope.draft_matches(&scope.root, "Only0.java", &json!({
+            "docId":"doc","bufferVersion":4,"text":"class Unsaved {}"
+        })).unwrap());
+        assert!(scope.epoch.load(Ordering::Acquire) > before, "lost watcher must revoke the ready revision");
+        assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{ERROR_NOTIFY_ENUM_DIR, ERROR_SUCCESS};
+            #[derive(Debug, Copy, Clone)]
+            enum Failure { Overflow(u32), Pending, Text(&'static str), Rewrite }
+            use Failure::*;
+            for failure in [Overflow(ERROR_SUCCESS), Overflow(ERROR_NOTIFY_ENUM_DIR), Pending,
+                Text("text"), Text("textPage"), Text("textConfirm"), Rewrite] {
+                let mut status = run("indexStart").unwrap();
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while matches!(status["phase"].as_str(), Some("scanning" | "indexing")) {
+                    assert!(Instant::now() < deadline, "{status}");
+                    std::thread::sleep(Duration::from_millis(10));
+                    status = run("indexStatus").unwrap();
+                }
+                assert_eq!(status["phase"], "ready", "{status}");
+                let old = scope.epoch.load(Ordering::Acquire);
+                match failure {
+                    Pending => {
+                        indexing::coverage::mark_lost(&scope);
+                        assert!(scope.query(scope.cancel(), json!({"op":"symbolsFirst","query":"Only64"}),
+                            &Windows::default(), None).is_err(), "pending loss must reject first lookup without status poll");
+                    }
+                    Text(op) => {
+                        let seq = scope.cancel();
+                        let run_text = |input| scope.text_query(seq, input, &Windows::default());
+                        let first = json!({"id":"search","op":"text","query":"Only64"});
+                        let mut hit = run_text(first.clone()).unwrap();
+                        while hit["items"].as_array().unwrap().is_empty() {
+                            assert!(hit["done"] != true && Instant::now() < deadline, "{hit}");
+                            hit = run_text(json!({"id":"search","op":"textPage"})).unwrap();
+                        }
+                        let proof = json!({"id":"search","op":"textConfirm","row":hit["items"][0]});
+                        assert_eq!(run_text(proof.clone()).unwrap(), true);
+                        indexing::coverage::mark_lost(&scope);
+                        let request = match op {
+                            "text" => first,
+                            "textConfirm" => proof,
+                            _ => json!({"id":"search","op":"textPage","offset":0}),
+                        };
+                        assert!(run_text(request).is_err(), "lost coverage cannot validate {op}");
+                        assert!(run_text(json!({"id":"search","op":"textClose"})).is_ok());
+                    }
+                    Overflow(error) => indexing::coverage::inject(&scope, error, 0),
+                    Rewrite => std::fs::write(root.join("Only0.java"), "class OnlyX {}").unwrap(),
+                }
+                while run("indexStatus").unwrap()["phase"] != "invalidated" {
+                    assert!(Instant::now() < deadline, "lost change {failure:?}");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(scope.epoch.load(Ordering::Acquire) > old);
+                assert!(scope.draft_matches(&scope.root, "Only0.java", &json!({
+                    "docId":"doc","bufferVersion":4,"text":"class Unsaved {}"
+                })).unwrap());
+            }
+        }
+        let busy = scope.cache.lock().unwrap();
+        run("indexStart").unwrap();
+        scope.invalidate();
+        assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
+        assert_eq!(run("indexCancel").unwrap()["phase"], "cancelled");
+        scope.invalidate();
+        assert_eq!(run("indexStatus").unwrap()["phase"], "cancelled");
+        drop(busy);
+        return;
+    }
+    if phase == "cold" {
+        let home = local.join("navigation-v1");
+        assert!(!home.exists(), "binding alone must not open an index");
+        settings::set_mask(0);
+        assert!(scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).is_err());
+        assert!(scope.cache.lock().unwrap()._catalog.is_none());
+        assert!(!home.exists());
+        settings::set_mask(15);
+        std::fs::write(&home, b"not an index").unwrap();
+        let error = scope
+            .query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None)
+            .unwrap_err();
+        assert!(error.contains("本地索引"), "{error}");
+        assert_eq!(std::fs::read(&home).unwrap(), b"not an index");
+        assert!(scope.cache.lock().unwrap().domain.is_none());
+        std::fs::remove_file(home).unwrap();
+        scope.invalidate();
+    }
     if phase == "symbol_pages" {
         let search = |seq, input| scope.query(seq, input, &Windows::default(), None);
         let seq = scope.cancel();
@@ -634,6 +885,7 @@ fn navigation_native_restart() {
     {
         let cache = scope.cache.lock().unwrap();
         let d = &cache.domain.as_ref().unwrap().0;
+        assert_eq!(d.memory_only(), phase == "memory");
         eprintln!(
             "host phase={phase} parses={:?} disk={:?}",
             d.parses(),
@@ -645,8 +897,26 @@ fn navigation_native_restart() {
                 assert!(d.stats().unwrap().0 >= 2)
             }
             "edit" => assert_eq!(d.parses(), [0, 1, 0]),
-            "revoke" => assert_eq!(d.parses(), [0, 0, 0]),
+            "revoke" | "clear" => assert_eq!(d.parses(), [0, 0, 0]),
             _ => assert_eq!(d.parses(), [1, 1, 0]),
+        }
+    }
+    if phase == "clear" || phase == "revoke" {
+        let home = local.join("navigation-v1");
+        let database = std::fs::read_dir(&home).unwrap()
+            .map(|entry| entry.unwrap().path().join("index-v1.sqlite"))
+            .find(|path| path.is_file()).unwrap();
+        let unrelated = database.with_file_name("other.txt");
+        std::fs::write(&unrelated, b"keep").unwrap();
+        if phase == "clear" {
+            lifecycle::clear(&scope, &mut scope.cache.lock().unwrap()).unwrap();
+            assert!(!database.exists());
+            assert_eq!(std::fs::read(&unrelated).unwrap(), b"keep");
+            scope.invalidate();
+            let page = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+            assert_eq!(page["persistent"], true);
+            assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [1, 1, 0]);
+            assert!(!database.exists(), "cleared generation must never be reused");
         }
     }
     if phase == "revoke" {
@@ -692,6 +962,13 @@ fn navigation_native_restart() {
     drop(scope);
     shutdown();
     assert!(released());
+    if phase == "revoke" {
+        let home = local.join("navigation-v1");
+        let dirs: Vec<_> = std::fs::read_dir(home).unwrap()
+            .map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect();
+        assert!(dirs.iter().all(|p| !p.join("index-v1.sqlite").exists()));
+        assert!(dirs.iter().any(|p| p.join("other.txt").is_file()));
+    }
 }
 
 // One isolated child, one temporary grant. Reuse the tiny filler files and
@@ -775,4 +1052,112 @@ fn admission_boundaries() {
     drop(scope);
     shutdown();
     assert!(released());
+}
+
+#[test]
+fn lost_watch_rejects_old_symbols_and_recovers() {
+    const CHILD: &str = "AAW_LOST_WATCH_SYMBOLS";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "live_navigation::persistence_test::lost_watch_rejects_old_symbols_and_recovers",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    use std::fs;
+    let fixture = tempfile::tempdir().unwrap();
+    let data = fixture.path().join("host");
+    let local = fixture.path().join("local");
+    let root = fixture.path().join("root");
+    for dir in [&data, &local, &root] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let root = root.canonicalize().unwrap();
+    let project = display_path(&root);
+    let workspace =
+        json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    )
+    .unwrap();
+    let file = root.join("ZTail.java");
+    let original = (0..151)
+        .map(|i| format!("class Needle{i:03} {{}}\n"))
+        .collect::<String>();
+    fs::write(&file, &original).unwrap();
+    lifecycle::set_profile(&data, &local);
+    settings::set_mask(15);
+    bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let run = |op| indexing::dispatch(&scope, op, None).unwrap();
+    let calibrate = || {
+        let mut page = run("indexStart");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
+            assert!(Instant::now() < deadline, "{page}");
+            std::thread::sleep(Duration::from_millis(10));
+            page = run("indexStatus");
+        }
+        assert_eq!(page["phase"], "ready", "{page}");
+        assert_eq!(page["indexed"], 1);
+    };
+    let query = |seq, input| scope.query(seq, input, &Windows::default(), None);
+    let first = |seq| {
+        let mut page = query(seq, json!({"op":"symbolsFirst","query":"Needle"})).unwrap();
+        if page["continuation"].is_number() {
+            page = query(seq, json!({"op":"symbolsRest","query":"Needle",
+                "epoch":page["epoch"],"continuation":seq})).unwrap();
+        }
+        assert_eq!(page["complete"], true);
+        assert_eq!(page["total"], 151);
+        page
+    };
+    let tail = |seq, page: &Value| {
+        query(seq, json!({"op":"symbolsPage","query":"Needle",
+            "epoch":page["epoch"],"ticket":seq,"offset":150}))
+    };
+    watch_start(&root, 17);
+    calibrate();
+    let old = scope.cancel();
+    let page = first(old);
+    assert_eq!(page["items"][0]["name"], "Needle000");
+    let proof = json!({"op":"confirm","path":display_path(&file),"epoch":page["epoch"]});
+    watch_end(Some(18));
+    assert_eq!(scope.confirm(old, &proof).unwrap(), true);
+    watch_end(Some(17));
+    let updated = original.replace("Needle000", "Needle999");
+    assert_eq!(original.len(), updated.len());
+    fs::write(&file, updated).unwrap();
+    // No changed() notification, forced invalidation or new ticket before these checks.
+    assert!(scope.confirm(old, &proof).is_err());
+    assert!(tail(old, &page).is_err());
+    assert_eq!(run("indexStatus")["phase"], "invalidated");
+    let fresh = first(scope.cancel());
+    assert_ne!(fresh["epoch"], page["epoch"]);
+    assert!(!fresh["items"].as_array().unwrap().iter().any(|i| i["name"] == "Needle000"));
+    watch_start(&root, 19);
+    calibrate();
+    let ticket = scope.cancel();
+    let current = first(ticket);
+    let last = tail(ticket, &current).unwrap();
+    assert_eq!(last["complete"], true);
+    let names = [&current, &last].into_iter()
+        .flat_map(|p| p["items"].as_array().unwrap())
+        .map(|r| r["name"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), 151);
+    assert!(names.contains("Needle999") && !names.contains("Needle000"));
+    for n in 1..151 {
+        assert!(names.contains(format!("Needle{n:03}").as_str()));
+    }
+    let proof = json!({"op":"confirm","path":display_path(&file),"epoch":last["epoch"]});
+    assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
+    eprintln!("WATCH_PROBE old_ticket=rejected old_cursor=rejected same_length=true current=151");
 }

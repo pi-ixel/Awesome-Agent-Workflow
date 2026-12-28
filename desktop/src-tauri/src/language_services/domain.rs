@@ -7,6 +7,10 @@ use hyper_web_lsp::WebAnalysis;
 
 pub struct Domain {
     rt: Runtime,
+    // Public foreground use permanently excludes this runtime from Saved/Release
+    // batches, even if a caller passes a different session identifier later.
+    foreground: std::sync::atomic::AtomicBool,
+    owner_budget: Arc<Budget>,
     memory_only: bool,
     root: PathBuf,
     base: String,
@@ -57,10 +61,12 @@ impl Domain {
         let memory_only = cached.is_none();
         let rt = match cached {
             Some(rt) => rt,
-            None => Runtime::new(scope, &base, budget)?,
+            None => Runtime::new(scope, &base, budget.clone())?,
         };
         Ok(Self {
             rt,
+            foreground: false.into(),
+            owner_budget: budget,
             memory_only,
             root,
             base,
@@ -71,6 +77,23 @@ impl Domain {
     }
     pub(crate) fn memory_only(&self) -> bool {
         self.memory_only
+    }
+    #[cfg(windows)]
+    pub(crate) fn database_bytes(&self) -> Option<u64> {
+        if self.memory_only() {
+            return None;
+        }
+        self.rt.cache_stats().ok().map(|s| s.database_bytes)
+    }
+    pub fn storage_ready(&self) -> bool {
+        #[cfg(windows)]
+        {
+            !self.memory_only() && self.rt.cache_stats().is_ok_and(|stats| stats.last_error.is_none())
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
     }
     pub fn revoke(&self) -> Result<()> {
         self.rt.try_revoke()
@@ -88,6 +111,7 @@ impl Domain {
         Ok((s.hits, s.misses, s.writes))
     }
     pub fn session(&self, id: &str) -> Result<Arc<Session>> {
+        self.foreground.store(true, Ordering::Release);
         self.rt.session(id)
     }
     pub fn edit(
@@ -98,6 +122,7 @@ impl Domain {
         version: i64,
         text: Arc<str>,
     ) -> Result<()> {
+        self.foreground.store(true, Ordering::Release);
         self.rt.apply(&[Change::Edit {
             session: session.into(),
             document: Document {
@@ -107,7 +132,27 @@ impl Domain {
             text,
         }])
     }
+    pub(crate) fn edit_mappers(&self, session: &str, drafts: &Files) -> Result<()> {
+        let edits = drafts
+            .iter()
+            .map(|(name, text)| {
+                Ok(Change::Edit {
+                    session: session.into(),
+                    document: Document {
+                        uri: uri(Language::Java, &self.root, name)?,
+                        version: 2,
+                    },
+                    text: text.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if !edits.is_empty() {
+            self.rt.apply(&edits)?;
+        }
+        Ok(())
+    }
     pub fn save(&self, lang: Language, files: &Files) -> Result<()> {
+        self.foreground.store(true, Ordering::Release);
         let saved = files
             .iter()
             .map(|(name, text)| {

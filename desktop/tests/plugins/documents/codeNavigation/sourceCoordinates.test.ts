@@ -106,3 +106,23 @@ it("没有浏览器选区时，快捷键按 CM6 光标定位，原始选区可�
     panel.remove();
   }
 });
+
+it("跨行全文选区可结束在文件末尾的单独 CR，仍拒绝拆开 CRLF", () => {
+  const text = "🧭\r\nab\r";
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  const editor = new EditorView({ parent: panel, doc: normalizedText(text) });
+  try {
+    const coords = sourceCoordinates(text, editor.state.doc)!;
+    expect(coords.offset({ line: 0, character: 3 })).toBeUndefined();
+    const end = { line: 1, character: 3 };
+    expect(coords.point(editor.state.doc.length)).toEqual(end);
+    expect(revealJavaTarget(panel, {
+      path, text, range: { start: { line: 0, character: 0 }, end },
+    }, true, editor)).toBe(true);
+    expect(editor.state.selection.main.to).toBe(editor.state.doc.length);
+  } finally {
+    editor.destroy();
+    panel.remove();
+  }
+});

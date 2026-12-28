@@ -1,4 +1,6 @@
-import type { IndexStatus } from "../../../shared/codeOptions.ts";
+import { listen } from "@tauri-apps/api/event";
+import type { IndexCommand, IndexProgress } from "../../../shared/indexProgress.ts";
+import { isMapperXml, type IndexStatus } from "../../../shared/codeOptions.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
 import { invoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { withDrafts, type DraftSource } from "./navigationDrafts.ts";
@@ -49,6 +51,7 @@ type TextHit = {
   line: number;
   column: number;
   snippet: string;
+  endLine?: number;
   endColumn?: number;
   hitByte?: number;
   endByte?: number;
@@ -95,6 +98,44 @@ export function navigationForGrant(
   // Text cursors are project-local. Never flush unrelated language or linked-root
   // overlays for a text page, and never retain draft contents in the grant.
   const sendText = text?.invoke ?? call;
+  // 后台任务只处理授权主根的已保存文件，不触发草稿同步或占用前台查询序列。
+  let eventId: string | undefined;
+  let subscription: string | undefined;
+  let listening: Promise<() => void> | undefined;
+  const indexProgress: IndexCommand = async (op) => {
+    if (op === "indexStart" && listening) {
+      const pending = listening;
+      await pending;
+      if (pending !== listening) throw Error("索引订阅已变化");
+    }
+    if (!current()) throw Error("项目授权已变化");
+    const send = text?.invoke ?? invokeHost;
+    const input = { op, root, session, ...(op === "indexStart" && subscription ? { subscription } : {}) };
+    const result = await send<IndexProgress>("code_navigation", { input });
+    if (!current()) throw Error("项目授权已变化");
+    if (!result || !["idle", "scanning", "indexing", "ready", "partial", "failed", "cancelled", "invalidated"].includes(result.phase) ||
+        ![result.planned, result.analyzed, result.indexed, result.elapsedMs].every((n) => Number.isFinite(n) && n >= 0))
+      throw Error("无法确认进度");
+    return result;
+  };
+  indexProgress.subscribeInvalidation = (notify) => {
+    eventId ??= crypto.randomUUID();
+    const id = eventId;
+    subscription = id;
+    const pending = listen<string>("navigation-index-invalidated", ({ payload }) => {
+      if (current() && subscription === id && payload === id) notify();
+    });
+    listening = pending;
+    // A disabled language mask may never send indexStart.
+    void pending.catch(() => {});
+    return () => {
+      if (subscription === id) {
+        subscription = undefined;
+        listening = undefined;
+      }
+      void pending.then((off) => off()).catch(() => {});
+    };
+  };
   let cursor: { id: string; versions: string } | undefined;
   const closeText = (id: string) => {
     if (cursor?.id === id) cursor = undefined;
@@ -223,6 +264,7 @@ export function navigationForGrant(
       return next;
     };
   return {
+    indexProgress,
     editorCall: <T>(input: Record<string, unknown>) => {
       if (!current()) return Promise.reject<T>(Error("项目授权已变化"));
       if (!["editor", "editorCapabilities", "editorCancel", "editorConfirm"].includes(String(input.op)))
@@ -323,6 +365,27 @@ export function navigationForGrant(
         throw Error("视图失效");
       return page;
     },
+    mapperOrigins: async (
+      view: string,
+      path: string,
+      source: string,
+      visible: Destination["range"],
+      epoch?: number,
+    ) => {
+      const version = generation;
+      if (!current() || !insidePath(root, path) ||
+          (!path.endsWith(".java") && !isMapperXml(root, path)))
+        throw Error("项目授权已变化");
+      const page = await call<CandidatePage>("code_navigation", {
+        input: { op: "mapperOrigins", view, root, session, path, source, visible,
+          ...(epoch === undefined ? {} : { epoch }) },
+      });
+      if (!current() || generation !== version || page.view !== view ||
+          page.epoch === undefined || !Number.isSafeInteger(page.epoch) ||
+          (epoch !== undefined && page.epoch !== epoch))
+        throw Error("映射声明已失效");
+      return page;
+    },
     cancelView: (view: string) =>
       void call("code_navigation", {
         input: { op: "cancelView", view, root, session },
@@ -400,7 +463,7 @@ export function navigationForGrant(
   };
 }
 type NativeGrant = ReturnType<typeof navigationForGrant>;
-type OptionalGrantFeatures = "resolveOrList" | "subscribeEditorInvalidation";
+type OptionalGrantFeatures = "resolveOrList" | "mapperOrigins" | "subscribeEditorInvalidation" | "indexProgress";
 export type NavigationGrant = Omit<NativeGrant, OptionalGrantFeatures> &
   Partial<Pick<NativeGrant, OptionalGrantFeatures>>;
 
@@ -486,7 +549,16 @@ export function navigationScope(call: NativeInvoke) {
         if (draftSource === reader) draftSource = undefined;
       };
     },
-    settings: (action:string,mask?:number) => call<IndexStatus>("code_navigation",{input:{op:"settings",action,mask,session:value?.id}}),
+    settings: async (action: string, mask?: number) => {
+      const grant = value;
+      // 语言设置可早于绑定，状态和清理仅限当前已授权项目。
+      if (action !== "flags" && !grant?.current()) throw Error("需要当前本地项目");
+      const status = await call<IndexStatus>("code_navigation", {
+        input: { op: "settings", action, mask, session: grant?.id },
+      });
+      if (action !== "flags" && !grant?.current()) throw Error("项目授权已变化");
+      return status;
+    },
     available: () =>
       call<boolean>("code_navigation", { input: { op: "available" } }).catch(
         () => false,

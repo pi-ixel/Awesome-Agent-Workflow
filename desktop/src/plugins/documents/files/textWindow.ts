@@ -1,3 +1,4 @@
+import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import type { TextChunk } from "../../host/types.ts";
 
 export const blockSize = 8192;
@@ -111,6 +112,25 @@ function raw(chunk: TextChunk) {
   for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i);
   return bytes;
 }
+// Old hosts may return only a prefix. Never use it as the full document.
+export function navigationRead(path: string) {
+  const navigation = /\.(?:java|rs|[jt]sx?|vue)$/i.test(path) && !isRemoteProjectPath(path);
+  return { op: "read" as const, offset: 0, ...(navigation ? { navigation } : {}) };
+}
+
+export function completeNavigationText(chunk: TextChunk) {
+  if (!chunk.version || chunk.offset !== 0 || chunk.dirty || chunk.edits?.length !== 0 ||
+      chunk.bytes > 256 * 1024) return;
+  const bytes = raw(chunk);
+  if (bytes.length !== chunk.bytes || bytes.includes(0)) return;
+  try {
+    // Preserve the BOM just like the native UTF-8 preview.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 export function inspect(path: string, chunk: TextChunk): WindowInfo | null {
   const b = raw(chunk);
   const encoding =
