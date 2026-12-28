@@ -40,7 +40,7 @@ it("按绑定启动一次，扫描不报百分比，展示真实分析、复用�
   const command = vi.fn<IndexCommand>()
     .mockResolvedValueOnce(sample("scanning"))
     .mockResolvedValueOnce(sample("indexing", 12, 6, 4))
-    .mockResolvedValue({ ...sample("partial", 12, 11, 7), mapperCandidates: 2 });
+    .mockResolvedValue({ ...sample("partial", 12, 11, 7), mapperCandidates: 2, databaseBytes: 5_232_640 });
   await mount(command);
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("正在扫描");
   const stop = screen.getByRole("button", { name: "取消后台索引" });
@@ -56,6 +56,7 @@ it("按绑定启动一次，扫描不报百分比，展示真实分析、复用�
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("覆盖不完整");
   expect(screen.queryByRole("button", { name: "取消后台索引" })).toBeNull();
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("2 个 XML 候选按需查询");
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("索引库 5.23 MB");
   expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexStatus"]);
 });
 

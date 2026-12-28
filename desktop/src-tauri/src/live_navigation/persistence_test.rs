@@ -235,6 +235,13 @@ fn navigation_native_restart() {
         assert_eq!(page["phase"], "ready", "{page}");
         assert_eq!(page["planned"], 67);
         assert_eq!(page["indexed"], 67);
+        let home = local.join("navigation-v1");
+        let database = std::fs::read_dir(home).unwrap()
+            .map(|entry| entry.unwrap().path().join("index-v1.sqlite"))
+            .find(|p| p.is_file()).unwrap();
+        let bytes = database.metadata().unwrap().len();
+        assert!(bytes > 0);
+        assert_eq!(page["databaseBytes"].as_u64(), Some(bytes));
         let result = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         assert_eq!(result["indexed"], 67);
         assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
