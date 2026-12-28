@@ -691,6 +691,12 @@ it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开
   mapperKey(await mapperView(javaMethod));
   const modal = await screen.findByRole("dialog", { name: "选择定义" });
   expect(modal.textContent).toContain("SysUserMapper.xml · 2");
+  const first = modal.querySelector(".route-hit button")!;
+  expect(first).toHaveFocus();
+  expect(first).not.toHaveAttribute("data-hint");
+  expect(first).not.toHaveAttribute("title");
+  expect(first).toHaveAccessibleDescription(mapperXml);
+  expect(modal.querySelector('[aria-label="关闭选择定义"]')).toBeVisible();
   expect(modal.textContent).toContain("静态分析存在歧义或覆盖不完整");
   expect(screen.getByRole("img", { name: "部分结果" })).toBeTruthy();
   expect(t.panel().tabs).toHaveLength(1);
@@ -709,7 +715,7 @@ function mapperViewport(view: EditorView) {
   });
   fireEvent.scroll(body);
 }
-it("只有路径匹配且当前可见范围内无映射声明的 XML 不占用箭头栏", async () => {
+it("Mapper 路径即使当前无映射声明也保留空列，不生成虚假按钮", async () => {
   const mapperOrigins = vi.fn((view: string) => Promise.resolve({
     view, epoch: 4, complete: true, items: [],
   }));
@@ -719,7 +725,7 @@ it("只有路径匹配且当前可见范围内无映射声明的 XML 不占用�
   const view = await mapperView("<theme/>");
   mapperViewport(view);
   await waitFor(() => expect(mapperOrigins).toHaveBeenCalledOnce());
-  expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBeNull();
+  expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBeTruthy();
   expect(view.scrollDOM.querySelector(".code-gutter")).toBeNull();
 });
 async function mapperGutter(path: string) {
@@ -742,10 +748,13 @@ async function mapperGutter(path: string) {
   t.versions.set(mapperJava, "j1");
   t.versions.set(mapperXml, "x1");
   const view = await mapperView(xml ? xmlStatement : javaMethod);
+  const lane = view.scrollDOM.querySelector(".aaw-source-markers");
+  expect(lane).toBeTruthy();
   mapperViewport(view);
   const arrow = await screen.findByRole("button", {
     name: (xml ? "查找 Java 声明" : "查找 Mapper") + " selectUserById",
   });
+  expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBe(lane);
   return { ...t, arrow, inspectCode, mapperOrigins, resolveOrList, origin, view };
 }
 it.each([mapperJava, mapperXml])("Mapper 箭头按可见声明查找，点击后只查一次并居中：%s", async (path) => {
@@ -1408,7 +1417,7 @@ it("选区批注浮钮不截获行内定义的一次 Escape", async () => {
   const n = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode()!;
   window.getSelection()!.setBaseAndExtent(n, 0, n, 2);
   fireEvent.pointerUp(code);
-  expect(await screen.findByLabelText("选区操作")).toBeTruthy();
+  expect(screen.queryByLabelText("选区操作")).toBeNull();
   fireEvent.keyDown(code, { key: "i", ctrlKey: true, shiftKey: true });
   expect(await screen.findByLabelText("行内定义")).toBeTruthy();
   expect(screen.queryByLabelText("选区操作")).toBeNull();
@@ -1417,7 +1426,7 @@ it("选区批注浮钮不截获行内定义的一次 Escape", async () => {
   expect(screen.queryByLabelText("行内定义")).toBeNull();
   expect(screen.queryByLabelText("选区操作")).toBeNull();
 });
-it("文件预览仅显示已验证的路由，右键和行号使用同一位置，旧快捷键不再触发", async () => {
+it.each([false, true])("文件预览仅显示已验证的路由，右键和行号使用同一位置，旧快捷键不再触发，选区 %s", async (selected) => {
   const source = '@GetMapping("/list")';
   const routeSearch = vi.fn(() => Promise.resolve(({
     epoch: 4, complete: true, items:[{path:a,kind:"HTTP",name:"GET /list",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:false}}]
@@ -1429,8 +1438,9 @@ it("文件预览仅显示已验证的路由，右键和行号使用同一位置�
   const marker=await screen.findByRole("button",{name:/查找前端调用/});
   fireEvent.keyDown(code,{ctrlKey:true,altKey:true,key:"h"});
   expect(query).not.toHaveBeenCalled();
-  fireEvent.contextMenu(code);
-  fireEvent.click(screen.getByText(/查找前端调用/));
+  if (selected) contextSelection(code);
+  else fireEvent.contextMenu(code);
+  fireEvent.click(await screen.findByText(/查找前端调用/));
   await screen.findByText(/Service.java · 1/);
   expect(screen.queryByText(/部分结果/)).toBeNull();
   const partial = screen.getByRole("img", {name:"部分结果"});
@@ -1805,4 +1815,91 @@ it("后页重载显示父类与准确的方法面包屑，父类列表筛选扫�
   await screen.findByText("deleteBrand(Long)");
   fireEvent.change(input,{target:{value:"List<Long>"}});
   await waitFor(()=>expect(screen.getByRole("dialog",{name:"文件结构"}).textContent).toContain("deleteBrand(List<Long>)"));
+});
+
+function contextSelection(code: Element) {
+  if (!(code instanceof HTMLElement)) throw new Error("需要 HTML 文本节点");
+  const view = EditorView.findFromDOM(code)!;
+  act(() => {
+    view.focus();
+    view.dispatch({ selection: { anchor: 0, head: 2 }, userEvent: "select.pointer" });
+  });
+  fireEvent.contextMenu(code);
+  return view;
+}
+
+it.each([
+  ["转到定义", "definition"],
+  ["转到实现", "implementation"],
+  ["查找引用", "references"],
+  ["转到类型定义", "typeDefinition"],
+])("选区右键 %s 复用授权导航和原始选区", async (label, operation) => {
+  const t = setup();
+  const candidates = vi.fn(() => Promise.resolve(definitions()));
+  t.grant.candidates = candidates;
+  const view = contextSelection(await t.row(a));
+  expect(view.state.sliceDoc(0, 2)).toBe("go");
+  fireEvent.click(await screen.findByText(label));
+  if (operation === "definition") {
+    await t.row(b);
+  } else {
+    await waitFor(() => expect(candidates).toHaveBeenCalledWith(operation, a, text(a), range.start));
+  }
+});
+
+it("选区右键撤权后不再导航，下一次菜单隐藏不可用命令", async () => {
+  const t = setup();
+  const view = contextSelection(await t.row(a));
+  const go = await screen.findByText("转到定义");
+  t.revoke();
+  fireEvent.click(go);
+  expect(t.resolve).not.toHaveBeenCalled();
+  contextSelection(view.contentDOM);
+  await screen.findByText("复制");
+  expect(screen.queryByText("转到定义")).toBeNull();
+  expect(screen.queryByText("查找引用")).toBeNull();
+});
+
+it("Mapper Ctrl 提示只描述可查声明，不消费导航票据，松开、滚动和点击会清除", async () => {
+  const t = await mapperGutter(mapperXml);
+  const { contentDOM, scrollDOM } = t.view;
+  const from = t.view.state.doc.line(2).from + xmlSpan.start.character;
+  const pos = vi.spyOn(t.view, "posAtCoords").mockReturnValue(from + 2);
+  vi.spyOn(t.view, "coordsAtPos").mockReturnValue({ left: 10, right: 10, top: 0, bottom: 22 });
+  const move = (ctrlKey: boolean) => fireEvent.mouseMove(contentDOM, { clientX: 12, clientY: 10, ctrlKey });
+  const link = () => contentDOM.querySelector(".aaw-mapper-link");
+  move(false);
+  expect(link()).toBeNull();
+  fireEvent.keyDown(document, { key: "Control", ctrlKey: true });
+  expect(link()?.textContent).toBe("selectUserById");
+  expect(link()?.closest("[title]")).toBeNull();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.mouseLeave(contentDOM);
+  expect(link()).toBeNull();
+  move(true);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("查找 Java 声明");
+  fireEvent.keyUp(document, { key: "Control" });
+  expect(link()).toBeNull();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  move(true);
+  expect(link()).not.toBeNull();
+  fireEvent.scroll(scrollDOM);
+  expect(link()).toBeNull();
+  move(true);
+  fireEvent.mouseDown(contentDOM, { ctrlKey: true });
+  expect(link()).toBeNull();
+  pos.mockReturnValue(from - 1);
+  move(true);
+  expect(link()).toBeNull();
+  pos.mockReturnValue(from + 2);
+  move(true);
+  fireEvent.keyDown(document, { key: "Escape", ctrlKey: true });
+  expect(link()).toBeNull();
+  move(true);
+  expect(link()).not.toBeNull();
+  t.revoke();
+  move(true);
+  expect(link()).toBeNull();
+  expect(t.resolveOrList).not.toHaveBeenCalled();
+  expect(t.mapperOrigins).toHaveBeenCalledOnce();
 });

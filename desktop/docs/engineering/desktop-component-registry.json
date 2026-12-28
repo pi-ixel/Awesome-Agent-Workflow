@@ -278,6 +278,14 @@
       "PreviewBody/plugins/documents/ui/SourceEditor.tsx#SourceEditor@gutterLane → (inline)"
     ]
   },
+  "plugins/documents/ui/IndexIndicator.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "IndexIndicator"
+      ]
+    },
+    "targets": []
+  },
   "plugins/documents/ui/FileTree.tsx": {
     "definitions": {
       "导航与列表": ["FileTree"]
@@ -361,6 +369,7 @@
   },
   "plugins/documents/codeNavigation/useRouteMarkers.tsx": {
     "definitions": {
+      "布局与操纵": ["RouteCommand"],
       "命令按钮": ["useRouteMarkers/gutter"]
     },
     "targets": ["useRouteMarkers/gutter → (inline)"]
@@ -382,8 +391,10 @@
       "布局与操纵": [
         "Btn",
         "CodeIntelligenceSettings",
-        "CodeIntelligenceSettings/option",
-        "CodeIntelligenceSettings/prompt"
+        "EditorIntelligence",
+        "IntelligencePanel",
+        "IntelligencePanel/option",
+        "IntelligencePanel/prompt"
       ]
     },
     "targets": []
@@ -397,6 +408,12 @@
   "plugins/documents/ui/projectCheck.tsx": {
     "definitions": {
       "导航与列表": ["useProjectCheck"]
+    },
+    "targets": []
+  },
+  "plugins/documents/ui/selectionActions.tsx": {
+    "definitions": {
+      "导航与列表": ["SelectionActions"]
     },
     "targets": []
   },

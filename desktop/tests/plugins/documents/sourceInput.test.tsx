@@ -92,11 +92,29 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
       act(() => view.dispatch({ selection: { anchor: 4, head: 7 } }));
       key("d");
       expect(view.state.selection.ranges).toHaveLength(2);
-      act(() => view.dispatch({ selection: { anchor: 4, head: 11 } }));
+      act(() => view.dispatch({ selection: { anchor: 0, head: 3 } }));
+      key("f");
+      const query = await screen.findByLabelText("搜索当前文件");
+      expect(query).toHaveValue("id1");
+      act(() => {
+        view.focus();
+        view.dispatch({ selection: { anchor: 11, head: 4 } });
+      });
+      key("f");
+      expect(query).toHaveValue("");
+      expect(screen.getByLabelText("取消选区限定")).toBeVisible();
+      expect(view.state.selection.main.anchor).toBe(11);
+      expect(view.state.selection.main.head).toBe(4);
       key("h");
       const search = await screen.findByLabelText("搜索当前文件");
       expect(screen.getByLabelText("取消选区限定")).toBeVisible();
+      const inline = screen.getByRole("dialog", { name: "文件查找" });
       const regexp = screen.getByLabelText("正则表达式");
+      expect(inline).toContainElement(regexp);
+      expect(screen.getByRole("button", { name: "替换" }).compareDocumentPosition(search)
+        & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(regexp.compareDocumentPosition(screen.getByLabelText("下一个结果"))
+        & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.click(regexp);
       expect(regexp).toHaveAttribute("aria-pressed", "true");
       fireEvent.change(search, { target: { value: "id(\\d)" } });

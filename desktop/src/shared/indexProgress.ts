@@ -150,6 +150,7 @@ export const indexProgress = {
     if (task) task.start(mask);
     else publish();
   },
+  owns: (command?: IndexCommand) => !!command && task?.command === command,
   available: () => !!task,
   suspend: (manual: boolean) => task?.stop(manual) ?? Promise.resolve(true),
   resume: (mask: number, rebuild = false) => task?.start(mask, rebuild),

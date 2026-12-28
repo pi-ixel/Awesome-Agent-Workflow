@@ -49,6 +49,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
     "plugins/documents/ui/FileDocumentTools.tsx#FileDocumentTools · 内嵌图形",
     "plugins/documents/ui/FileDocumentTools.tsx#FileDocumentTools · 内嵌图形",
     "plugins/documents/ui/FilePreview.tsx#FilePreview/headerInner · 内嵌图形",
+    "plugins/documents/ui/IndexIndicator.tsx#IndexIndicator · 内嵌图形",
     "plugins/git/ui/GitHistory.tsx#GitHistory · <svg>",
     "plugins/project/conversation/ui/ChatInput.tsx#StopIcon · 内嵌图形",
     "plugins/project/conversation/ui/InputStatusBar.tsx#ContextRing · 内嵌图形",
@@ -106,6 +107,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     ),
   );
   expect(owners).toEqual([
+    "plugins/documents/codeNavigation/mapperHint.ts",
     "plugins/documents/codeNavigation/sourceCoordinates.ts",
     "plugins/documents/codeNavigation/useCodeNavigation.ts",
     "plugins/documents/codeNavigation/useOutline.tsx",
@@ -121,6 +123,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/documents/ui/editorAssistance.ts",
     "plugins/documents/ui/file-tree/FileTreeRow.tsx",
     "plugins/documents/ui/javaDefinition.ts",
+    "plugins/documents/ui/javaDocs.ts",
     "plugins/documents/ui/markdownFind.ts",
     "plugins/documents/ui/sourceCommands.ts",
     "plugins/git/ui/MergeEditor.tsx",

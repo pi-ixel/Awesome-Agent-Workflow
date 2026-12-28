@@ -1,13 +1,38 @@
 export async function rebindCarets({ all, button, click, insert, lines, press, shot, wait, stage }) {
   const action = "向下添加光标";
   const edit = () => all('[aria-label="编辑快捷键 ' + action + '"]')[0];
-  const capture = () => all('input[aria-label="录入快捷键 ' + action + '"]')[0];
+  const capture = () => all('input[aria-label="录入快捷键 ' + action + '"], input[aria-label="录入快捷键 查找"]')[0];
   const panel = () => capture()?.closest("[data-shortcut-capture]");
   const local = label => [...(panel()?.querySelectorAll("button") ?? [])].find(b => b.innerText.trim() === label);
   const text = () => lines().map(el => el.textContent).join("\n");
   const before = text();
   await button("设置");
   await click(() => all("#settings-tab-shortcuts")[0], "shortcut settings");
+  const filter = label => all('[aria-label="快捷键筛选"] button').find(b => b.innerText.trim() === label);
+  await wait(() => filter("常用")?.getAttribute("aria-pressed") === "true" && !edit(), "common shortcuts only");
+  const find = () => all('[aria-label="编辑快捷键 查找"]')[0];
+  await button("按键搜索");
+  await press("ArrowDown", "ArrowDown", 40, 3);
+  await wait(() => filter("全部")?.getAttribute("aria-pressed") === "true" && edit(), "chord search across groups");
+  await click(edit, "edit from chord results");
+  await click(() => local("Ctrl+Alt+ArrowDown"), "select old chord");
+  await click(capture, "record conflicting chord");
+  await press("f", "KeyF", 70, 2);
+  await click(() => local("替换原绑定"), "replace Ctrl+F owner");
+  await wait(() => !edit() && !capture(), "old chord no longer matches");
+  await button("按名称搜索");
+  await click(() => filter("已修改"), "modified after conflict");
+  await wait(() => edit()?.innerText.trim() === "Ctrl+F" && find()?.innerText.trim() === "添加快捷键", "both owners changed");
+  await stage("modified after Ctrl+F replacement: caret=Ctrl+F, find=unbound");
+  for (const target of [edit, find]) {
+    await click(target, "restore modified owner");
+    await click(() => local("恢复默认"), "restore shortcut");
+    await click(() => local("保存"), "save restored owner");
+    await wait(() => !target() && !capture(), "owner no longer modified");
+  }
+  await click(() => filter("常用"), "return to common");
+  await wait(() => !edit() && find()?.innerText.trim() === "Ctrl+F", "restored Ctrl+F");
+  await stage("chord conflict moved both owners and restored defaults");
   await click(() => all('input[aria-label="搜索快捷键"]')[0], "search shortcuts");
   await insert(action);
   await click(edit, "edit shortcut");
@@ -39,9 +64,12 @@ export async function rebindCarets({ all, button, click, insert, lines, press, s
   await press("a", "KeyA", 65, 2);
   await insert(action);
   await wait(() => edit()?.innerText.trim() === "F9", "binding persisted across settings");
+  await click(() => filter("已修改"), "filter modified");
   await click(edit, "reopen F9 editor");
   await click(() => local("恢复默认"), "restore default");
   await click(() => local("保存"), "save default");
+  await wait(() => !capture() && !edit(), "restored no longer modified");
+  await click(() => filter("全部"), "all shortcuts");
   await wait(() => !capture() && edit()?.innerText.trim() === "Ctrl+Alt+ArrowDown", "restored default binding");
   await button("关闭设置");
   await wait(() => text() === before, "return to editor");

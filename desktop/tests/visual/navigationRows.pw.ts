@@ -886,14 +886,6 @@ for (const deviceScaleFactor of [1, 1.25]) {
       ));
       for (const name of switchCoverage["plugins/workbench/ui/EditorSettings.tsx"].flat()) {
         const control = page.getByRole("switch", { name, exact: true });
-        if (name === "自动关联当前文件") {
-          await expect(control).toBeChecked();
-          await control.press("Space");
-          await expect(control).not.toBeChecked();
-          await control.press("Space");
-          await expect(control).toBeChecked();
-          await control.evaluate(element => element.blur());
-        }
         if (name === "当前 SSH 项目自动保存") {
           await expect(control).not.toBeChecked();
           await control.press("Space");
@@ -903,6 +895,8 @@ for (const deviceScaleFactor of [1, 1.25]) {
       }
       await page.setViewportSize(viewport);
       const nav = page.getByRole("switch", { name: "本地代码导航与全文搜索", exact: true });
+      await expect(nav).toHaveCount(1);
+      await page.getByRole("button", { name: "管理索引", exact: true }).click();
       await expect(nav).toBeDisabled();
       await expect(nav).not.toBeChecked();
       for (const name of switchCoverage["plugins/workbench/ui/CodeIntelligenceSettings.tsx"].flat()) {
@@ -993,7 +987,10 @@ test("代码导航在本地支持时按窗口开启和关闭", async ({page})=>{
   await nav.press("Space");
   await expect(nav).toBeChecked();
   await expect(page.getByRole("switch", { name: "在本机保存索引", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "本地索引状态" })).toHaveCount(0);
+  await page.getByRole("button", { name: "管理索引", exact: true }).click();
   await expect(page.getByRole("status", { name: "本地索引状态" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "在本机保存索引", exact: true })).toHaveCount(0);
   await nav.press("Space");
   await expect(nav).not.toBeChecked();
   await page.reload();

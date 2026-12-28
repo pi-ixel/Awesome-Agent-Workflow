@@ -117,11 +117,14 @@ export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, ce
 
 const editors = new WeakMap<HTMLElement,EditorView>();
 type Action = "definition" | "implementation" | "typeDefinition" | "references" | "quickDefinition";
-const types = new WeakMap<EditorView, {
+type Operation = Exclude<Action, "quickDefinition">;
+const navigationOwners = new WeakMap<EditorView, {
+  root: string;
+  related: boolean;
   path: string;
   epoch: () => number;
   active: () => boolean;
-  locate: (from: number, to: number) => void;
+  locate: (operation: Operation, from: number, to: number) => void;
 }>();
 
 type MapperLookup = {
@@ -146,21 +149,41 @@ function typeScope(path: string, root?: string) {
 }
 
 export function typeDefinitionMenu(editor: EditorView | null, path: string, shortcut?: string) {
+  return navigationItem(editor, path, "typeDefinition", "转到类型定义", shortcut);
+}
+
+export function selectionNavigation(editor: EditorView, path: string, shortcuts?: Shortcuts) {
+  const entries = [];
+  for (const [operation, label] of [
+    ["definition", "转到定义"],
+    ["implementation", "转到实现"],
+    ["references", "查找引用"],
+    ["typeDefinition", "转到类型定义"],
+  ] as const) {
+    const item = navigationItem(editor, path, operation, label, shortcuts?.label("editor." + operation));
+    if (item) entries.push(item);
+  }
+  return entries;
+}
+
+function navigationItem(editor: EditorView | null, path: string, operation: Operation, label: string, shortcut?: string) {
   if (!editor) return;
-  const owner = types.get(editor);
+  const owner = navigationOwners.get(editor);
   if (!owner || owner.path !== path || !owner.active()) return;
   const { doc, selection } = editor.state;
   if (selection.ranges.length !== 1) return;
-  const current = typeScope(path);
+  if (operation !== "definition" && !owner.related) return;
+  if (doc.lineAt(selection.main.from).number !== doc.lineAt(selection.main.to).number) return;
+  const current = typeScope(path, owner.root);
   const epoch = owner.epoch();
   return {
-    id: "type-definition",
-    label: "转到类型定义",
+    id: operation === "typeDefinition" ? "type-definition" : operation,
+    label,
     shortcut,
     onSelect() {
-      if (types.get(editor) !== owner || !owner.active() || !current() || owner.epoch() !== epoch ||
+      if (navigationOwners.get(editor) !== owner || !owner.active() || !current() || owner.epoch() !== epoch ||
           editor.state.doc !== doc || !editor.state.selection.eq(selection)) return;
-      owner.locate(selection.main.from, selection.main.to);
+      owner.locate(operation, selection.main.from, selection.main.to);
     },
   };
 }
@@ -415,15 +438,18 @@ export function bindJavaDefinition(
       key(event);
   };
   const cm = host.editor;
-  const typeAction = !mapper && cm && host.candidates && host.show ? {
+  const owner = cm ? {
+    root,
+    related: !!(!mapper && host.candidates && host.show),
     path,
     epoch: () => epoch,
-    active: (): boolean => live && ready && host.current() && codeOptions.allows(path) &&
-      types.get(cm) === typeAction && editors.get(view) === cm && !cm.composing &&
+    active: (): boolean => live && ready && host.current() && codeOptions.allows(path, root) &&
+      navigationOwners.get(cm) === owner && editors.get(view) === cm && !cm.composing &&
       view.contains(cm.dom) && !view.closest('[hidden],[inert],[aria-hidden="true"]'),
-    locate: (from: number, to: number) => fromEditor(cm, "typeDefinition", false, from, to),
+    locate: (operation: Operation, from: number, to: number) => fromEditor(cm, operation, false, from, to),
   } : undefined;
-  if (cm && typeAction) types.set(cm, typeAction);
+  const typeAction = owner?.related ? owner : undefined;
+  if (cm && owner) navigationOwners.set(cm, owner);
   const locateMapper = (lookup: MapperLookup) => {
     if (!cm || !live || !ready || !host.current() || !lookup.valid() ||
         editors.get(view) !== cm || !view.contains(cm.dom) || cm.composing ||
@@ -463,7 +489,7 @@ export function bindJavaDefinition(
   return () => {
     live = false;
     if (host.editor && editors.get(view) === host.editor) editors.delete(view);
-    if (cm && types.get(cm) === typeAction) types.delete(cm);
+    if (cm && navigationOwners.get(cm) === owner) navigationOwners.delete(cm);
     if (cm && mapperActions.get(cm) === locateMapper) mapperActions.delete(cm);
     bindings.forEach(unbind => unbind?.());
     view.removeEventListener("click",click,true);

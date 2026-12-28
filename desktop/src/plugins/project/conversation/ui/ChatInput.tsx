@@ -1776,7 +1776,7 @@ export function ChatInput({
           if (
             !disabled &&
             event.dataTransfer.types.some(
-              (type) => type === "Files" || type === WORKSPACE_FILE_MIME,
+              (type) => type === "Files" || type === WORKSPACE_FILE_MIME || type === "application/x-aaw-editor-quote",
             )
           ) {
             event.preventDefault();
@@ -1793,6 +1793,13 @@ export function ChatInput({
         onDrop={(event) => {
           if (locked) {event.preventDefault();return;}
           setFileDragMode(null);
+          if (event.dataTransfer.types?.includes("application/x-aaw-editor-quote")) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!disabled && !editorSubmission.drop(event.dataTransfer.getData("application/x-aaw-editor-quote")))
+              setAttachmentError("无法引用该选区，请检查当前会话、文件权限与忽略规则");
+            return;
+          }
           if (disabled) return;
           const files = Array.from(event.dataTransfer.files);
           const reference = parseWorkspaceFileReference(

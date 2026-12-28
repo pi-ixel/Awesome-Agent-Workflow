@@ -60,7 +60,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         expect(await view.locator(".cm-content").evaluate(el => (el as HTMLElement).isContentEditable)).toBe(mode === "edit");
         await page.evaluate(() => document.fonts.ready.then(() => true));
         await line.scrollIntoViewIfNeeded();
-        const boxes = await line.evaluate(el => {
+        const readBoxes = () => line.evaluate(el => {
           const words = [];
           const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
           while (nodes.nextNode()) {
@@ -75,6 +75,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
           }
           return words;
         });
+        const boxes = await readBoxes();
         expect(boxes).toHaveLength(3);
         const { x, y, width, height } = boxes[2]!;
         const mid = y + height / 2;
@@ -96,29 +97,69 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await page.mouse.move(x + width - 1, mid, { steps: 10 });
         await expect.poll(selected).toBe("SysUser");
         await page.mouse.up();
-        const comment = page.getByRole("button", { name: "批注", exact: true });
-        await expect(comment).toBeVisible();
+        const comment = page.getByRole("menuitem", { name: "批注", exact: true });
+        await expect(page.getByRole("group",{name:"选区操作"})).toBeHidden();
         await expect(view.locator(".cm-selectionMatch").first()).toBeVisible();
         await check();
-        await comment.focus();
+        await page.getByRole("button", { name: "搜索文件", exact: true }).first().focus();
         await expect(view.locator(".cm-content")).not.toBeFocused();
         await check();
         await page.getByRole("button", { name: "搜索文件", exact: true }).first().click();
         const query = page.getByPlaceholder("搜索当前文件");
         await expect(query).toHaveValue("SysUser");
         await expect(line.locator(".cm-searchMatch-selected")).toHaveText("SysUser");
-        const { backgrounds: search } = await backgrounds(page, boxes);
+        const bar = page.getByRole("dialog", { name: "文件查找" });
+        const dock = (await bar.boundingBox())!;
+        const editorRect = (await view.boundingBox())!;
+        expect(Math.abs(dock.width - editorRect.width)).toBeLessThanOrEqual(2);
+        expect(dock.y + dock.height).toBeLessThanOrEqual(editorRect.y + 1);
+        const controls = [query, bar.getByLabel("更多查找选项"), bar.getByLabel("关闭查找")];
+        for (const control of controls) {
+          const rect = (await control.boundingBox())!;
+          expect(Math.abs(rect.y + rect.height / 2 - (dock.y + dock.height / 2))).toBeLessThan(2);
+        }
+        const searchBoxes = await readBoxes();
+        expect(searchBoxes).toHaveLength(3);
+        const { backgrounds: search } = await backgrounds(page, searchBoxes);
         expect(distance(search[2]!, search[0]!)).toBeGreaterThan(50);
         await query.press("Escape");
         await expect(query).toBeHidden();
         await page.mouse.click(boxes[0]!.x + 3, mid);
         await page.mouse.dblclick(x + width / 2, mid);
         await expect.poll(selected).toBe("SysUser");
-        await expect(comment).toBeVisible();
+        await expect(page.getByRole("group",{name:"选区操作"})).toBeHidden();
         await check();
+        await page.mouse.click(x + width / 2, mid, {button:"right"});
         await comment.click();
         await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("SysUser");
       });
     }
   });
 }
+
+test("查找期间在视口内部拖选不会触发边缘自动滚动", async ({ page }) => {
+  await page.goto("/tests/visual/fileWrapFixture.html?selection=drag");
+  const editor = page.locator("[data-source-editor] .cm-editor").first();
+  const scroll = editor.locator(".cm-scroller");
+  const row = (n: number) => editor.locator('.cm-line[data-file-line="' + n + '"]');
+  await expect(row(10)).toBeVisible();
+  await page.getByRole("button", { name: "搜索文件", exact: true }).first().click();
+  await expect(page.getByPlaceholder("搜索当前文件")).toBeFocused();
+  const viewport = (await scroll.boundingBox())!;
+  const panel = await editor.locator(".cm-panels-bottom").evaluate(el => el.getBoundingClientRect().top);
+  expect(Math.abs(panel - viewport.y - viewport.height)).toBeLessThanOrEqual(1);
+  const start = (await row(10).boundingBox())!, end = (await row(13).boundingBox())!;
+  const before = await scroll.evaluate(el => el.scrollTop);
+  expect(await scroll.evaluate(el => el.scrollHeight)).toBeGreaterThan(viewport.height);
+  await page.mouse.move(start.x + 12, start.y + start.height / 2);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(end.x + 32, end.y + end.height / 2, { steps: 8 });
+    await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toContain("\n");
+    // Hold through multiple CM drag auto-scroll ticks even on a fast runner.
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 350)));
+    expect(await scroll.evaluate(el => el.scrollTop)).toBe(before);
+  } finally {
+    await page.mouse.up();
+  }
+});

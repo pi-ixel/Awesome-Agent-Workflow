@@ -63,6 +63,10 @@
   ],
   "plugins/diagnostics/ui/StorageSettings.tsx": ["ThresholdInput · <input>"],
   "plugins/diagnostics/ui/perf/MemoryChart.tsx": ["MemoryChart · <svg>"],
+  "plugins/documents/codeNavigation/mapperHint.ts": [
+    "专用渲染依赖 · @codemirror/state",
+    "专用渲染依赖 · @codemirror/view"
+  ],
   "plugins/documents/codeNavigation/sourceCoordinates.ts": [
     "专用渲染依赖 · @codemirror/state"
   ],
@@ -92,6 +96,7 @@
     "专用渲染依赖 · @codemirror/view"
   ],
   "plugins/documents/ui/FileTree.tsx": ["FileTree · <canvas>"],
+  "plugins/documents/ui/IndexIndicator.tsx": ["IndexIndicator · 内嵌图形"],
   "plugins/documents/ui/MarkdownSourceEditor.tsx": [
     "专用渲染依赖 · @codemirror/commands",
     "专用渲染依赖 · @codemirror/lang-markdown",
@@ -119,6 +124,10 @@
   ],
   "plugins/documents/ui/file-tree/FileTreeRow.tsx": ["FileTreeRow · <canvas>"],
   "plugins/documents/ui/javaDefinition.ts": [
+    "专用渲染依赖 · @codemirror/view"
+  ],
+  "plugins/documents/ui/javaDocs.ts": [
+    "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
   ],
   "plugins/documents/ui/markdownFind.ts": [

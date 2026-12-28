@@ -1,10 +1,11 @@
+import { IndexIndicator } from "./IndexIndicator.tsx";
 import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
 import { pendingCodeVisit } from "../search/textLocation.ts";
 import {useOutline} from "../codeNavigation/useOutline.tsx";
 import type {CandidatePage} from "../../host/types.ts";
 import { FileStructure } from "../codeNavigation/FileStructure.tsx";
-import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
+import { RouteCommand, useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
 import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
 import { completeNavigationText, navigationRead, editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
@@ -308,16 +309,15 @@ function PreviewBody({
     [documents, path],
   );
   const showModeToggle = markdown || svg;
-  // Reserve a stable lane before asynchronous markers arrive, including during edits.
-  // XML 先确认有可查的声明才占位。按路径挂载的预览在滚动或编辑期间保持列宽。
-  const [mapperLane, reserveLane] = useState(false);
-  const reserve = mapper && (mapperLane || !!gutter);
-  if (mapperLane !== reserve) reserveLane(reserve);
-  const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && (reserve || /\.(java|rs|[jt]sx?|vue)$/i.test(path)) ? 22 : 0;
+  // 布局只依赖同步的路径与偏好。声明可见性和授权仍由 gutter 回调决定。
+  const { gutter: showMarkers } = useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
+  const markerRoot = projectFolderPath(project);
+  const reserve = mapper || isMapperXml(markerRoot, path);
+  const markerWidth = showMarkers && (reserve ? codeOptions.allows(path, markerRoot) : /\.(java|rs|[jt]sx?|vue)$/i.test(path)) ? 22 : 0;
   const marker = (index: number) => {
     if (!markerWidth) return null;
     const actions = gutter?.(index);
-    if (mapper && !actions) return null;
+    if (reserve && !actions) return null;
     return <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{actions}</span>;
   };
   const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
@@ -397,11 +397,11 @@ function PreviewBody({
           ownerProject={ownerProject}
           intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={onDiagnostics}
           editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
-          markerWidth={blame?.rows ? `calc(${attributionWidth} + ${markerWidth}px)` : markerWidth}
-          gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
+          markerWidth={blame?.rows ? `calc(${attributionWidth} + ${/\.java$/i.test(path) ? 22 : markerWidth}px)` : markerWidth}
+          gutterLane={(index, docAction)=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
                 {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
               </span>}
-              {marker(index)}
+              {docAction ?? marker(index)}
 </>}
           restoring={restoring}
           peekLine={peek?.line}
@@ -892,58 +892,63 @@ export function FilePreview({
   const headerInner = (
     <div
       ref={setHeaderRow}
-      className="flex min-w-0 flex-1 items-center"
+      className="@container/preview flex min-w-0 flex-1 items-center overflow-x-auto"
       data-shortcut-scope="editor"
       data-file-search-scope={scope}
     >
-      {grant && <div className="code-history">
-        {([["后退","←",back,previous],["前进","→",forward,next]] as const).map(([label,arrow,move,dest])=>
-          <IconButton iconSize="compact" type="button" key={label} aria-label={label} disabled={!move} onClick={move}
-            data-hint={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+shortcutHint(arrow==="←"?"back":"forward","Ctrl+Alt+"+arrow)}>
-            {label==="前进" ? <ArrowRightIcon className="ui-icon-16" /> : <ArrowLeftIcon className="ui-icon-16" />}
-          </IconButton>)}
-      </div>}
-      <Breadcrumb
-        scroll
-        label="文件路径"
-        className="min-w-0 flex-1 px-3 text-sm"
-        items={[
-          ...(breadcrumb.rootLabel
-            ? [{ key: breadcrumb.rootPath, label: breadcrumb.rootLabel, onSelect: onNavigate ? () => onNavigate(breadcrumb.rootPath) : undefined }]
-            : []),
-          ...breadcrumb.parentSegments.map((segment) => ({
-            key: segment.path,
-            label: segment.label,
-            onSelect: onNavigate ? () => onNavigate(segment.path) : undefined,
-          })),
-          {
-            key: path,
-            current:true,
-            label: breadcrumb.file.label,
-            icon: <FileDisplayIcon name={breadcrumb.file.iconName} className="shrink-0" />,
-          },
-          ...structure.crumbs(owner=>{
-            if(grant?.current()&&structureText!==undefined)setOutline({grant,path,text:structureText,owner});
-          }),
-        ]}
-      />
-      <div className="flex shrink-0 items-center gap-2 pr-1.5">
-        {jumpHint && <span role="status" className="inline-flex items-center gap-2 text-ui-sm text-ink-subtle">
-          <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
-          {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
-        </span>}
-        {problems.button}
-        {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
-          <FileTreeIcon className="ui-icon-16" />
-        </IconButton>}
-        {canSwitchView && !compactHeader && (
-          <SegmentedControl
-            groupLabel="文件视图"
-            value={mode}
-            options={fileViewOptions}
-            onChange={setMode}
-          />
-        )}
+      <div className="flex min-w-0 flex-1 items-center overflow-x-auto">
+        {grant && <div className="code-history">
+          {([["后退","←",back,previous],["前进","→",forward,next]] as const).map(([label,arrow,move,dest])=>
+            <IconButton iconSize="compact" type="button" key={label} aria-label={label} disabled={!move} onClick={move}
+              data-hint={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+shortcutHint(arrow==="←"?"back":"forward","Ctrl+Alt+"+arrow)}>
+              {label==="前进" ? <ArrowRightIcon className="ui-icon-16" /> : <ArrowLeftIcon className="ui-icon-16" />}
+            </IconButton>)}
+        </div>}
+        <Breadcrumb
+          scroll
+          label="文件路径"
+          className="min-w-0 flex-1 px-3 text-sm"
+          items={[
+            ...(breadcrumb.rootLabel
+              ? [{ key: breadcrumb.rootPath, label: breadcrumb.rootLabel, onSelect: onNavigate ? () => onNavigate(breadcrumb.rootPath) : undefined }]
+              : []),
+            ...breadcrumb.parentSegments.map((segment) => ({
+              key: segment.path,
+              label: segment.label,
+              onSelect: onNavigate ? () => onNavigate(segment.path) : undefined,
+            })),
+            {
+              key: path,
+              current:true,
+              label: breadcrumb.file.label,
+              icon: <FileDisplayIcon name={breadcrumb.file.iconName} className="shrink-0" />,
+            },
+            ...structure.crumbs(owner=>{
+              if(grant?.current()&&structureText!==undefined)setOutline({grant,path,text:structureText,owner});
+            }),
+          ]}
+        />
+        <div className="flex shrink-0 items-center gap-2 @max-[360px]/preview:gap-0">
+          {jumpHint && <span role="status" className="inline-flex items-center gap-2 text-ui-sm text-ink-subtle">
+            <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
+            {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
+          </span>}
+          {problems.button}
+          {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
+            <FileTreeIcon className="ui-icon-16" />
+          </IconButton>}
+          {canSwitchView && !compactHeader && (
+            <SegmentedControl
+              groupLabel="文件视图"
+              value={mode}
+              options={fileViewOptions}
+              onChange={setMode}
+            />
+          )}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2 pl-2 pr-1.5 @max-[360px]/preview:gap-0 @max-[360px]/preview:px-0">
+        {grant?.current() && insidePath(grant.root, path) && <IndexIndicator command={grant.indexProgress} />}
         {/* Keep the save button anchored through dirty, saving and clean states. */}
         {dirty || (document && !remoteSource) ? (
           <span
@@ -1064,7 +1069,7 @@ export function FilePreview({
         {navigationCandidates.page.items.map((item,index)=>{
           const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
           return <div key={index} className="route-hit" data-candidate={index}>
-            <LocationButton data-hint={item.path} disabled={item.dirty || navigationCandidates.loading}
+            <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
               onClick={()=>chooseCandidate(item)}
               onKeyDown={e=>{
                 if(!addToChat(e.nativeEvent))return;
@@ -1106,6 +1111,7 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
+        <RouteCommand.Provider value={routes.command}>
         <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={problems.report}
           mapper={mapper && options.gutter && structureText !== undefined}
           onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active}
@@ -1129,6 +1135,7 @@ export function FilePreview({
           wrap={wrap}
           canEditTasks={!!document && !document.saving}
         />
+        </RouteCommand.Provider>
       ) : (
         <p className="p-3 text-sm text-ink-subtle">正在读取文件...</p>
       )}
