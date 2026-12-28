@@ -227,7 +227,7 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
         // The code sample previews the explicit editor size, independent of the UI scale.
         const editorPreview =
           file === "plugins/workbench/ui/EditorSettings.tsx" &&
-          value === "p.fontSize";
+          value === "previewSize ?? p.fontSize";
         const mermaidFont =
           file === "shared/ui/markdown/MermaidBlock.tsx" &&
           value === "`${uiFontSize}px`";

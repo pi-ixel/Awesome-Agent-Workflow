@@ -30,7 +30,36 @@ it("代码字体默认显示易读名称，切换和自定义保留完整回退�
     expect(screen.queryByLabelText("自定义代码字体")).toBeNull();
     await user.click(picker);
     await user.click(screen.getByRole("option", { name: "JetBrains Mono" }));
-    const sample = screen.getByText("const sum = (a, b) => a + b;");
+    const sample = screen.getByLabelText("代码字体预览");
+    expect(sample).toHaveTextContent("0 O 1 l I");
+    expect(sample.querySelector(".hljs-keyword")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "增大字号" }));
+    expect(sample.style.fontSize).toBe("15px");
+    await user.click(screen.getByRole("button", { name: "减小字号" }));
+    const size = screen.getByRole("spinbutton", { name: "代码字号（px）" });
+    expect(size).toHaveValue(14);
+    await user.clear(size);
+    await user.type(size, "20");
+    expect(sample.style.fontSize).toBe("20px");
+    await user.keyboard("{Enter}");
+    expect(wb.editorPreferences!.read().fontSize).toBe(20);
+    for (const [value, label] of [
+      ["8", "减小字号"],
+      ["72", "增大字号"],
+    ] as const) {
+      const input = screen.getByRole("spinbutton", { name: "代码字号（px）" });
+      await user.clear(input);
+      await user.type(input, value);
+      expect(screen.getByRole("button", { name: label })).toBeDisabled();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("button", { name: label })).toBeDisabled();
+      expect(sample.style.fontSize).toBe(value + "px");
+    }
+    const max = screen.getByRole("spinbutton", { name: "代码字号（px）" });
+    await user.clear(max);
+    await user.type(max, "16");
+    await user.click(screen.getByRole("button", { name: "增大字号" }));
+    expect(wb.editorPreferences!.read().fontSize).toBe(17);
     expect(sample.style.fontFamily).toContain("JetBrains Mono Variable");
     await user.click(picker);
     await user.click(screen.getByRole("option", { name: "自定义" }));
