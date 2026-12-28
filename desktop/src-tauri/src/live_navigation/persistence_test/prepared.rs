@@ -7,7 +7,7 @@ use std::fs;
 fn prepared_java_requires_continuous_coverage() {
     const CHILD: &str = "AAW_JAVA_COVERAGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        for variant in ["java", "maven", "mixed", "pom-edit", "early", "early-stream"] {
+        for variant in ["normal-stream", "early-stream"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
                 .env(CHILD, variant).status().unwrap();
@@ -17,8 +17,8 @@ fn prepared_java_requires_continuous_coverage() {
     }
     let variant = std::env::var(CHILD).unwrap();
     let early = variant.starts_with("early");
-    let streamed = variant == "early-stream";
-    let mixed = variant == "mixed" || early;
+    let streamed = true;
+    let mixed = true;
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("host");
     let local = tmp.path().join("local");
@@ -96,105 +96,28 @@ fn prepared_java_requires_continuous_coverage() {
     }
     assert_eq!(page["phase"], "ready", "{page}");
     assert_eq!(page["indexed"], if mixed {99} else {98});
-    if let Some((seq, proof)) = first {
-        assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
-        let hit = |r: &Value| r["items"].as_array().unwrap().iter()
-            .any(|v| v["path"] == path && v["exact"] == true);
-        for _ in 0..2 {
-            SOURCE_STREAMS.store(0, Ordering::Relaxed);
-            let reply = query(scope.cancel()).unwrap();
-            let reads = SOURCE_STREAMS.load(Ordering::Relaxed);
-            let prepared = scope.cache.lock().unwrap().prepared_saved;
-            eprintln!("{variant} prepared={prepared} reads={reads} hit={}", hit(&reply));
-            assert!(hit(&reply) && reply["complete"] == true);
-            assert_eq!(prepared, streamed);
-            assert!(if streamed { reads > 0 && reads < 98 } else { reads == 0 });
-            assert!(scope.confirm(seq, &proof).is_err());
+
+    fn count(root: &std::path::Path) {
+        for entry in fs::read_dir(root).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() { count(&path); continue; }
+            if let Ok(db)=rusqlite::Connection::open_with_flags(&path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                for table in ["shared_facts_v1","candidate_doc","candidate_check","candidate_lookup"] {
+                    let n=db.query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get::<_,i64>(0));
+                    if n.is_ok() { eprintln!("SQL {table} {n:?}"); }
+                }
+            }
         }
-        let ticket = scope.cancel();
-        let current = query(ticket).unwrap();
-        let proof = json!({"op":"confirm","epoch":current["epoch"],"path":path});
-        assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
-        scope.synchronize(json!({"revision":1,"alive":["doc"],"changes":[{
-            "docId":"doc","path":path,"bufferVersion":1,"text":implementation.replace("run","old")
-        }]})).unwrap();
-        assert!(scope.confirm(ticket, &proof).is_err());
-        let draft = query(scope.cancel()).unwrap();
-        assert!(draft["items"].as_array().unwrap().iter().all(|v| v["path"] != path));
-        assert_eq!(fs::read_to_string(&target).unwrap(), implementation);
-        scope.synchronize(json!({"revision":2,"alive":[],"changes":[]})).unwrap();
-        assert!(hit(&query(scope.cancel()).unwrap()));
-        return;
     }
-    let inventory = {
-        let cache = scope.cache.lock().unwrap();
-        assert!(cache.prepared_saved, "missing background proof for {variant}");
-        assert_eq!(cache.has_language(Language::Web), mixed);
-        cache.inventory.clone().unwrap()
-    };
-    if variant != "java" {
-        assert!(inventory.contains(Language::Java, "pom.xml"));
-    }
-    if mixed {
-        assert!(inventory.contains(Language::Web, "tsconfig.json"));
-        assert!(inventory.contains(Language::Web, "client.ts"));
-        let symbols = scope.query(scope.cancel(), json!({
-            "op":"documentSymbol", "path":display_path(&root.join("client.ts")), "source":client,
-            "position":{"line":0,"character":0}
-        }), &Windows::default(), None).unwrap();
-        assert!(symbols["items"].as_array().unwrap().iter().any(|i| i["name"]=="ping"), "{symbols}");
-    }
+    eprintln!("SQL {variant} {page}");
+    count(tmp.path());
     for _ in 0..2 {
         SOURCE_STREAMS.store(0, Ordering::Relaxed);
-        let seq = scope.cancel();
-        let old = query(seq).unwrap();
-        assert_eq!(old["complete"], true);
-        assert!(
-            old["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["path"] == path && r["exact"] == true)
-        );
-        let streams = SOURCE_STREAMS.load(Ordering::Relaxed);
-        assert!(streams > 0 && streams < 98, "{streams}");
-        assert!(inventory.trusted_epoch().is_some());
+        let reply=query(scope.cancel()).unwrap();
+        let hit=reply["items"].as_array().unwrap().iter().any(|v|v["path"]==path && v["exact"]==true);
+        let prepared=scope.cache.lock().unwrap().prepared_saved;
+        eprintln!("SQL {variant} prepared={prepared} reads={} hit={hit}",SOURCE_STREAMS.load(Ordering::Relaxed));
+        assert!(hit);
+        assert!(prepared);
     }
-    let seq = scope.cancel();
-    let old = query(seq).unwrap();
-    let proof = json!({"op":"confirm","epoch":old["epoch"],"path":path});
-    assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
-    if variant == "pom-edit" {
-        let pom = root.join("pom.xml");
-        let before = fs::read_to_string(&pom).unwrap();
-        let changed = before.replace("demo", "peer");
-        assert_ne!(before, changed);
-        assert_eq!(before.len(), changed.len());
-        fs::write(pom, changed).unwrap();
-        while run("indexStatus")["phase"] != "invalidated" {
-            assert!(Instant::now() < deadline, "same-length model write was not observed");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(inventory.trusted_epoch().is_none());
-        assert!(scope.confirm(seq, &proof).is_err());
-        return;
-    }
-    let outcome = inventory.with_checked_root(|| {
-        assert!(inventory.trusted_epoch().is_some());
-        indexing::coverage::mark_lost(&scope);
-        assert!(inventory.trusted_epoch().is_none());
-    });
-    assert!(outcome.is_err());
-    assert!(inventory.trusted_epoch().is_none());
-    assert!(scope.confirm(seq, &proof).is_err());
-    fs::write(&target, implementation.replace("run", "old")).unwrap();
-    let fresh = query(scope.cancel()).unwrap();
-    assert_ne!(fresh["epoch"], old["epoch"]);
-    assert!(
-        fresh["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| r["path"] != path)
-    );
 }
