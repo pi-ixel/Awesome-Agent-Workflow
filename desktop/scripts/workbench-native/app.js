@@ -601,10 +601,20 @@ export async function run(mode, root, stage, sleep) {
       await wait(() => btn("取消选区限定"), "repeat find scopes the new multiline selection");
       await press("Escape", "Escape", 27);
       await wait(() => !local(), "local find closed");
-      await focusEditor();
+      // After Ctrl+Shift+End virtual rows include only the final viewport.
+      const visible = () => lines().find(line => {
+        const area = line.closest(".cm-scroller").getBoundingClientRect();
+        const r = line.getBoundingClientRect();
+        return r.top > area.top + 30 && r.bottom < area.bottom - 15;
+      });
+      const focusVisible = async () => {
+        await click(visible, "focus editor at end of file", 35);
+        await wait(() => document.activeElement?.matches(".cm-content"), "editor focused at EOF");
+      };
+      await focusVisible();
       await press("f", "KeyF", 70, 2);
       await wait(() => local() && document.activeElement === local(), "focus file find");
-      await move(lines()[11], 35);
+      await move(await wait(visible, "visible source below find"), 35);
       await press("F", "KeyF", 70, 10);
       await wait(() => project() && document.activeElement === project(), "project search from file find");
       await press("Escape", "Escape", 27);
@@ -613,7 +623,7 @@ export async function run(mode, root, stage, sleep) {
       await wait(() => !local(), "file find closed");
       // Ctrl+Shift+End leaves the viewport at EOF. Restore the first page through
       // the editor before clicking a virtualized gutter row in the next journey.
-      await focusEditor();
+      await focusVisible();
       await press("Home", "Home", 36, 2);
       await wait(() => all(".cm-lineNumbers [data-annotation-line='1']")[0], "first page after scoped find");
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
