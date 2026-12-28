@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [701b682434a44953e06566d07a272caf7a1409ae]
+        rev: [15e147de7c08c73e569b516b0b7f27825bdcea20]
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -33,4 +33,4 @@ jobs:
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
         run: |
-          cargo test --locked --lib --target x86_64-pc-windows-msvc q106_direct_methods -- --ignored --nocapture
+          cargo test --locked --lib --target x86_64-pc-windows-msvc q106_retired_proof -- --ignored --nocapture
