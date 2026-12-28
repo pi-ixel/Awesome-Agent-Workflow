@@ -34,7 +34,7 @@ impl Audit {
     }
 
     fn semantic(&self) -> bool {
-        matches!(self.owner.as_str(), "query" | "bind_snapshot" | "resolve_request" | "resolve_page"
+        matches!(self.owner.as_str(), "query" | "bind_snapshot" | "bind_inner" | "resolve_request" | "resolve_page"
             | "resolve" | "assist" | "symbols" | "symbol_batch" | "editor_query")
     }
 }
@@ -166,7 +166,7 @@ fn registered_navigation_boundaries() {
         ("live_navigation/indexing.rs", "run"),
         ("language_services/domain/rebuild/background.rs", "background"),
         ("language_services/mod.rs", "SLICE symbols resolve resolve_page resolve_request"),
-        ("language_services/domain.rs", "open install bind_snapshot"),
+        ("language_services/domain.rs", "open install bind_snapshot bind_inner"),
         ("language_services/search.rs", "symbol_batch"),
         ("language_services/assistance.rs", "assist"),
     ] {

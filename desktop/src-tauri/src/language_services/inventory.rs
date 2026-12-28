@@ -94,6 +94,7 @@ pub(crate) struct Inventory {
     epoch: Arc<AtomicU64>,
     revision: u64,
     reads: Arc<ReadControl>,
+    trusted: Option<(u64, Arc<dyn Fn() -> bool + Send + Sync>)>,
 }
 
 const CHUNK: usize = 64 * 1024;
@@ -219,6 +220,29 @@ fn append(data: &mut Vec<u8>, chunk: &[u8], expected: usize) -> Result<()> {
 }
 
 impl Inventory {
+    pub(crate) fn ready_java(
+        root: &Path,
+        files: Vec<(String, [u8;32], u64)>,
+        epoch: Arc<AtomicU64>,
+        revision: u64,
+        reads: Arc<ReadControl>,
+        generation: u64,
+        current: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Result<Self> {
+        let mut entries = BTreeMap::new();
+        let language = Language::Java;
+        for (name, digest, bytes) in files {
+            if !name.ends_with(".java") { return Err(Error::Denied); }
+            let key = uri(language, root, &name)?;
+            let entry = Entry { name: name.into(), language, digest, bytes };
+            if entries.insert(key, entry).is_some() { return Err(Error::Invalid); }
+        }
+        let result = Self { root: root.into(), entries, epoch, revision, reads,
+            trusted: Some((generation, current)) };
+        if !result.valid() { return Err(Error::Stale); }
+        Ok(result)
+    }
+
     pub(crate) fn capture(
         root: &Path,
         names: &[String],
@@ -270,6 +294,7 @@ impl Inventory {
             epoch,
             revision,
             reads,
+            trusted: None,
         })
     }
 
@@ -323,6 +348,7 @@ impl Inventory {
     }
     pub(crate) fn valid(&self) -> bool {
         self.epoch.load(Ordering::Acquire) == self.revision
+            && self.trusted.as_ref().is_none_or(|(_, current)| current())
     }
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.values().map(|entry| entry.name.as_ref())
@@ -416,6 +442,18 @@ impl Inventory {
 }
 
 impl hyper_lsp_core::shared::WorkspaceFiles for Inventory {
+    fn trusted_epoch(&self) -> Option<u64> {
+        let (generation, _) = self.trusted.as_ref()?;
+        self.valid().then_some(*generation)
+    }
+    #[cfg(windows)]
+    fn confirmed_digest(&self, key: &str) -> Result<Option<[u8; 32]>> {
+        if self.trusted.is_none() { return Ok(None); }
+        if !self.valid() { return Err(Error::Stale); }
+        let entry = self.entries.get(key).ok_or(Error::Denied)?;
+        Ok(Some(entry.digest))
+    }
+
     fn visit(
         &self,
         cancel: &Cancellation,
