@@ -143,7 +143,7 @@ export async function run(mode, root, stage, sleep) {
       await stage(
         "target " + label + " " + [x, y, window.innerWidth, window.innerHeight] +
           " hit=" + hit?.tagName + "." + String(hit?.className).slice(0, 55) +
-          " row=" + (lines().indexOf(hit?.closest(".cm-line")) + 1),
+          " row=" + (hit?.closest(".cm-line")?.dataset.fileLine ?? "-"),
       );
     }
     await mouse("mousePressed", x, y);
@@ -189,6 +189,13 @@ export async function run(mode, root, stage, sleep) {
   const button = (t) => click(() => btn(t), t);
   const file = (t) => click(() => text(t), t);
   const lines = () => all(".cm-content .cm-line");
+  // CM virtualizes rows outside the viewport, so DOM order is not file order.
+  const { EditorView } = await import("@codemirror/view");
+  const editor = () => lines()[0] && EditorView.findFromDOM(lines()[0]);
+  const fileRow = n => {
+    const view = editor();
+    if (view) return lines().find(el => view.state.doc.lineAt(view.posAtDOM(el)).number === n);
+  };
   const insert = (text) => input("insertText", { text });
   try {
     if (mode.startsWith("reopen-")) {
@@ -226,8 +233,7 @@ export async function run(mode, root, stage, sleep) {
         await wait(() => all(dialog + '[aria-label="代码预览"] mark')
           .map(el => el.textContent).join("\n") === query, "multiline preview");
         await shot(11);
-        const { EditorView } = await import("@codemirror/view");
-        const currentEditor = () => lines()[0] && EditorView.findFromDOM(lines()[0]);
+        const currentEditor = editor;
         const prior = currentEditor();
         const matches = (editor) => {
           const range = editor?.state.selection.main;
@@ -338,13 +344,13 @@ export async function run(mode, root, stage, sleep) {
       await move(await wait(() => text("fixture"), "project"));
       await button("浏览项目文件");
       await file("SysUserMapper.java");
-      await wait(() => lines().length >= 4, "editor");
+      await wait(() => fileRow(3) && fileRow(4), "editor");
       await sleep(700);
       await shot(5);
       const entry = () => all('[aria-label="消息输入框"]')[0];
       const select = async (n) => {
-        await click(() => lines()[n - 1], "line" + n, 32);
-        const line = lines()[n - 1];
+        await click(() => fileRow(n), "line" + n, 32);
+        const line = fileRow(n);
         const wanted = line.textContent.trim();
         const rect = line.getBoundingClientRect();
         const x = rect.left + 1;
@@ -391,7 +397,20 @@ export async function run(mode, root, stage, sleep) {
         );
         await stage("accepted " + reply);
       };
+      await click(() => fileRow(3), "focus editor for quote check", 32);
+      await press("f", "KeyF", 70, 2);
+      const query = () => all('input[aria-label="搜索当前文件"]')[0];
+      await wait(() => query() && document.activeElement === query(), "find with composer");
+      await insert("findFirst");
+      await wait(() => all(".cm-searchMatch-selected").length, "generated hit");
+      await sleep(250);
+      if (!entry() || entry().value || btn("移除本次编辑器引用") || btn("批注"))
+        throw Error("implicit action from find hit");
       await select(3);
+      await wait(() => query() && btn("移除本次编辑器引用"), "explicit quote while finding");
+      await button("关闭查找");
+      await wait(() => !query() && btn("移除本次编辑器引用"), "quote retained after closing find");
+      await stage("find hit and drag silent until explicit quote");
       await shot(6);
       await send("解释这个方法", "FIRST");
       await shot(7);
@@ -466,7 +485,7 @@ export async function run(mode, root, stage, sleep) {
       await shot(12);
 
       // A click moves the caret. It is not a request to attach source.
-      await click(() => lines()[3], "cursor only", 25);
+      await click(() => fileRow(4), "cursor only", 25);
       await click(entry, "blur source");
       await sleep(500);
       const cursor = chip();
@@ -523,29 +542,29 @@ export async function run(mode, root, stage, sleep) {
     await button("浏览项目文件");
     if (on) await checkArrowCenter({ button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
     await file("SysUserMapper.java");
-    await wait(() => lines().length > 12, "editor");
+    await wait(() => fileRow(1) && editor().state.doc.lines >= 13, "editor");
     await sleep(600);
     await shot(4);
-    const first = lines()[0].innerText;
-    const before = lines()[11].innerText;
-    await click(() => lines()[11], "line12", 32);
+    const first = editor().state.doc.line(1).text;
+    const before = editor().state.doc.line(12).text;
+    await click(() => fileRow(12), "line12", 32);
     const report = async (phase) => {
       const selection = document.getSelection();
       const node = selection?.focusNode;
       const elem = node?.nodeType === 1 ? node : node?.parentElement;
       await stage(
-        phase + " row=" + (lines().indexOf(elem?.closest(".cm-line")) + 1) +
+        phase + " row=" + (elem?.closest(".cm-line")?.dataset.fileLine ?? "-") +
           " offset=" + selection?.focusOffset +
           " active=" + String(document.activeElement?.className).slice(0, 65) +
-          " editable=" + lines()[11].isContentEditable +
-          " Z=" + (lines().findIndex((line) => line.textContent.includes("Z")) + 1),
+          " editable=" + fileRow(12).isContentEditable +
+          " Z=" + (lines().find(line => line.textContent.includes("Z"))?.dataset.fileLine ?? "-"),
       );
     };
     await report("before");
     await insert("Z");
     await sleep(350);
     await report("after");
-    if (lines()[0].innerText !== first || !lines()[11].innerText.includes("Z"))
+    if (editor().state.doc.line(1).text !== first || !fileRow(12).innerText.includes("Z"))
       throw Error("wrong caret");
     await shot(5);
     await button("设置");
@@ -553,19 +572,19 @@ export async function run(mode, root, stage, sleep) {
     await shot(6);
     await button("关闭设置");
     await file("Other.java");
-    await wait(() => lines()[0]?.innerText.includes("Other"), "other");
+    await wait(() => fileRow(1)?.innerText.includes("Other"), "other");
     await file("SysUserMapper.java");
-    await wait(() => lines()[11]?.innerText.includes("Z"), "retained");
+    await wait(() => fileRow(12)?.innerText.includes("Z"), "retained");
     await shot(7);
-    await click(() => lines()[11], "refocus", 35);
+    await click(() => fileRow(12), "refocus", 35);
     await press("z", "KeyZ", 90, 2);
-    await wait(() => lines()[11]?.innerText === before, "undo after switch");
+    await wait(() => fileRow(12)?.innerText === before, "undo after switch");
     await shot(10);
     if (on) {
       const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] textarea[aria-label="搜索内容"]');
       const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
       const focusEditor = async () => {
-        await click(() => lines()[11], "focus editor body for search", 35);
+        await click(() => fileRow(12), "focus editor body for search", 35);
         await wait(() => document.activeElement?.matches(".cm-content"), "focused editor body");
       };
       const openProject = async (key) => {
@@ -579,12 +598,12 @@ export async function run(mode, root, stage, sleep) {
       await openProject("F");
       await focusEditor();
       await insert("中文");
-      await wait(() => lines()[11].innerText.includes("中文"), "text committed");
+      await wait(() => fileRow(12).innerText.includes("中文"), "text committed");
       await focusEditor();
       await openProject("f");
       await focusEditor();
       await press("z", "KeyZ", 90, 2);
-      await wait(() => lines()[11].innerText === before, "undo after project search");
+      await wait(() => fileRow(12).innerText === before, "undo after project search");
       await focusEditor();
       await press("f", "KeyF", 70, 2);
       await wait(() => local() && document.activeElement === local(), "local find from editor");
@@ -647,7 +666,7 @@ export async function run(mode, root, stage, sleep) {
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
     }
     // Preserve the original first click and dirty-navigation journey above.
-    const docText = () => lines().map(el => el.textContent);
+    const docText = () => editor().state.doc.toString().split("\n");
     const base = docText();
     const expected = base.map((line, i) => i === 2 || i === 3 ? "Q" + line : line);
     await click(() => all(".cm-lineNumbers [data-annotation-line='3']")[0], "start row three");
@@ -664,15 +683,18 @@ export async function run(mode, root, stage, sleep) {
       () => all(".cm-lineNumbers [data-annotation-line='7']")[0],
       "gutter7",
     );
-    const row7 = lines()[6].textContent;
+    // In a narrow editor CM may virtualize row 1 while clicking the row 7 gutter.
+    const row7 = () => fileRow(7)?.textContent;
+    const original = "    void lineSeven();";
+    await wait(() => row7() === original, "original physical row seven");
     await insert("M");
-    await wait(() => lines()[6].textContent === "M" + row7, "gutter insertion");
+    await wait(() => row7() === "M" + original, "gutter insertion");
     await shot(11);
     await button("关闭 文件");
     await wait(() => btn("放弃修改"), "dirty dialog");
     await shot(8);
     await button("取消");
-    await wait(() => lines()[6]?.textContent === "M" + row7, "cancel retained");
+    await wait(() => row7() === "M" + original, "cancel retained");
     await shot(9);
     await button("保存文件");
     await sleep(600);
