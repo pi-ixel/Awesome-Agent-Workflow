@@ -162,6 +162,39 @@ impl Scope {
     }
 }
 
+pub(super) fn hover(
+    cache: &Cache,
+    worker: &Workspace,
+    name: &str,
+    input: &Value,
+    cancel: &Cancellation,
+    epoch: u64,
+    root: &Path,
+) -> Result<Value> {
+    if !mapper_path(name) || cache.mapper_sources.is_none()
+        || (cache.dirty.contains_key(name) && !cache.editor.contains(name))
+    {
+        return Err(STALE.into());
+    }
+    let position: Position = serde_json::from_value(input["position"].clone()).map_err(|_| STALE)?;
+    let path = display_path(&root.join(name));
+    let mut items = Vec::new();
+    let complete = worker
+        .visit_mapper_items(name, Some(string(input, "source")?), Some(position), cancel, |item| {
+            if item.kind == "class" && item.detail.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                items.push(json!({
+                    "path":path,"name":item.name,"kind":item.kind,"epoch":epoch,
+                    "range":item.range,"line":item.range.start.line+1,"summary":item.detail,
+                    "exact":item.confidence == hyper_lsp_core::Confidence::Exact
+                }));
+            }
+        })
+        .map_err(query_error)?
+        && !cache.partial && !cache.mapper_incomplete && cache.deferred_mappers.is_empty()
+        && !cache.dirty.keys().any(|p| input_language(p) == Some(Language::Java) && !cache.editor.contains(p));
+    Ok(json!({"epoch":epoch,"items":items,"complete":complete}))
+}
+
 pub(super) fn origins(
     cache: &Cache,
     worker: &Workspace,

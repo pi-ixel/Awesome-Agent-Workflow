@@ -39,7 +39,7 @@ const languages = [
 const versions = {
   Desktop: version,
   Core: "0.1.4 · 7b579ff2",
-  Java: "0.1.4 · 3f9db58b",
+  Java: "0.1.4 · f444c1e3",
   Web: "0.1.4 · aa3f5e76",
   Rust: "0.1.5 · f029cd9e",
 };

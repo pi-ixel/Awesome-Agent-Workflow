@@ -267,7 +267,7 @@ export function navigationForGrant(
     indexProgress,
     editorCall: <T>(input: Record<string, unknown>) => {
       if (!current()) return Promise.reject<T>(Error("项目授权已变化"));
-      if (!["editor", "editorCapabilities", "editorCancel", "editorConfirm"].includes(String(input.op)))
+      if (!["editor", "editorCapabilities", "editorCancel", "editorConfirm", "mapperHover"].includes(String(input.op)))
         return Promise.reject<T>(Error("不支持的编辑请求"));
       return call<T>("code_navigation", { input: { ...input, root, session } });
     },
