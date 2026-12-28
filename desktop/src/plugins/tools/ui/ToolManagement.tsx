@@ -217,6 +217,7 @@ export function ToolManagement({
               </p>
             </div>
             <ActionButton
+              size="regular"
               tone="primary"
               type="button"
               onClick={onOpen}
@@ -238,6 +239,7 @@ export function ToolManagement({
               <p>还有未保存的设置，继续{pending.label}将放弃这些修改。</p>
               <div className="mg-actions">
                 <ActionButton
+                  size="regular"
                   tone="secondary"
                   ref={continueEditing}
                   type="button"
@@ -246,6 +248,7 @@ export function ToolManagement({
                   继续编辑
                 </ActionButton>
                 <DangerButton
+                  size="regular"
                   onClick={() => {
                     setPending(undefined);
                     pending.run();
@@ -362,6 +365,7 @@ export function ToolManagement({
                           恢复默认
                         </ActionButton>
                         <ActionButton
+                          size="regular"
                           tone="primary"
                           type="submit"
                           disabled={!dirty}
@@ -400,6 +404,7 @@ export function ToolManagement({
                 </div>
                 <div className="mg-actions">
                   <ActionButton
+                    size="regular"
                     tone="secondary"
                     type="button"
                     onClick={onExport}
@@ -591,12 +596,13 @@ export function ToolManagement({
                     >
                       取消
                     </ActionButton>
-                    <DangerButton disabled={busy} onClick={onRemove}>
+                    <DangerButton size="regular" disabled={busy} onClick={onRemove}>
                       确认卸载
                     </DangerButton>
                   </div>
                 ) : (
                   <ActionButton
+                    size="compact"
                     tone="ghost"
                     type="button"
                     className="remove-button"

@@ -225,6 +225,7 @@ export function ToolRuntimePanel({
           <div className="tool-runtime-error">
             <p role="alert">{error}</p>
             <ActionButton
+              size="regular"
               tone="secondary"
               type="button"
               onClick={() => {

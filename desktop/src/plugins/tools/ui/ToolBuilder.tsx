@@ -126,6 +126,7 @@ export function NewToolForm({
             </ActionButton>
           )}
           <ActionButton
+            size="regular"
             tone="primary"
             type="submit"
             disabled={!available || busy || !brief.trim()}
@@ -228,6 +229,7 @@ export function ProjectDetail({
           </div>
           <div className="build-stalled-actions">
             <ActionButton
+              size="regular"
               tone="secondary"
               type="button"
               onClick={() => void workshop.refreshProjects()}
@@ -257,6 +259,7 @@ export function ProjectDetail({
               </div>
               <div className="build-stalled-actions">
                 <ActionButton
+                  size="regular"
                   tone="primary"
                   type="button"
                   onClick={() => void workshop.verify()}
@@ -295,6 +298,7 @@ export function ProjectDetail({
             disabled 不再挂 `check`：清单读不出来的时候，正是要回去让 AI 修
             的时候——按钮灰掉等于把唯一出口也关上了。 */}
             <ActionButton
+              size="regular"
               tone="secondary"
               type="button"
               disabled={snapshot.busy}
@@ -303,6 +307,7 @@ export function ProjectDetail({
               继续开发
             </ActionButton>
             <ActionButton
+              size="regular"
               tone="secondary"
               type="button"
               onClick={onPreview}
@@ -314,6 +319,7 @@ export function ProjectDetail({
             没有校验结论（还在读 / 读失败）时也要有这一条：否则整块只剩灰按钮。 */}
             {!snapshot.stalled && (problems.length > 0 || !check) && (
               <ActionButton
+                size="regular"
                 tone="secondary"
                 type="button"
                 onClick={() => void workshop.verify()}
@@ -334,6 +340,7 @@ export function ProjectDetail({
             )}
             {snapshot.installed && !snapshot.drift ? (
               <ActionButton
+                size="regular"
                 tone="secondary"
                 type="button"
                 onClick={() => void workshop.install()}
@@ -343,6 +350,7 @@ export function ProjectDetail({
               </ActionButton>
             ) : (
               <ActionButton
+                size="regular"
                 tone="primary"
                 type="button"
                 onClick={() => void workshop.install()}

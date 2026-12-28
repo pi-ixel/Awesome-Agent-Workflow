@@ -237,6 +237,7 @@ export function CandidateControls({
         {loading ? "读取中…" : offset + 1 + "–" + (offset + page.items.length)}
       </span>
       <ActionButton
+        size="compact"
         tone="ghost"
         disabled={loading || previousOffset === undefined}
         onClick={() => previousOffset !== undefined && turn(previousOffset)}
@@ -244,6 +245,7 @@ export function CandidateControls({
         上一页
       </ActionButton>
       <ActionButton
+        size="compact"
         tone="ghost"
         disabled={loading || nextOffset === undefined}
         onClick={() => nextOffset !== undefined && turn(nextOffset)}

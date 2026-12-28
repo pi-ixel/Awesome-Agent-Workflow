@@ -140,7 +140,7 @@ export function ToolPreviewTab({
             ))}
           </ul>
         )}
-        <ActionButton tone="secondary" type="button" onClick={reread}>
+        <ActionButton size="regular" tone="secondary" type="button" onClick={reread}>
           重新读取
         </ActionButton>
       </div>

@@ -1101,7 +1101,7 @@ export function FilePreview({
       ) : fullSource && !currentResult.data && !dirty ? (
         <div className="flex flex-wrap items-center gap-2 p-3 text-ui-sm text-ink-subtle">
           <span role={safeError ? "alert" : "status"}>{safeError ?? "正在读取完整源码…"}</span>
-          <ActionButton tone="secondary" onClick={cancelFull}>{safeError ? "返回分段浏览" : "取消加载"}</ActionButton>
+          <ActionButton size="regular" tone="secondary" onClick={cancelFull}>{safeError ? "返回分段浏览" : "取消加载"}</ActionButton>
         </div>
       ) : safeError && !document ? (
         <p

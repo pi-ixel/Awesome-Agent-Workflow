@@ -163,6 +163,7 @@ export function ToolProjectList({
               {!expanded && (
                 <div className="build-project-actions">
                   <ActionButton
+                    size="regular"
                     tone="secondary"
                     type="button"
                     disabled={busy || !!project.broken}
@@ -233,6 +234,7 @@ export function ToolProjectList({
                           取消
                         </ActionButton>
                         <ActionButton
+                          size="regular"
                           tone="primary"
                           type="submit"
                           disabled={
@@ -267,6 +269,7 @@ export function ToolProjectList({
                         取消
                       </ActionButton>
                       <DangerButton
+                        size="regular"
                         disabled={
                           removal !== undefined && removal.note === undefined
                         }
@@ -284,6 +287,7 @@ export function ToolProjectList({
                     // 改名与删除是低频 + 破坏性动作，放在展开后的页脚，不占收起的行。
                     <div className="build-project-footer">
                       <ActionButton
+                        size="compact"
                         tone="ghost"
                         type="button"
                         onClick={() =>
@@ -297,6 +301,7 @@ export function ToolProjectList({
                         改名
                       </ActionButton>
                       <ActionButton
+                        size="compact"
                         tone="ghost"
                         type="button"
                         onClick={() => setConfirming(project.dir)}

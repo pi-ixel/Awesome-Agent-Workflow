@@ -59,7 +59,7 @@ function Btn({
       tone="secondary"
       disabled={disabled}
       aria-expanded={expanded}
-      className="px-3 py-1.5 text-ui-sm"
+      size="regular"
       onClick={onClick}
     >
       {children}

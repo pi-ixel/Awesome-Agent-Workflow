@@ -282,3 +282,30 @@ for (const theme of ["暖白", "暗夜"]) {
     },
   );
 }
+
+test("常规文字按钮的默认尺寸与设置页预设一致，边框不贴字", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?default-actions&secondary");
+  const buttons = page.getByRole("region", { name: "常规尺寸" }).getByRole("button");
+  await expect(buttons).toHaveCount(4);
+  for (const size of [12, 14, 20]) {
+    await page.evaluate((px) => {
+      document.documentElement.style.setProperty("--ui-font-size", px + "px");
+    }, size);
+    const geometry = await buttons.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        const label = node.querySelector(".action-button-label")!.getBoundingClientRect();
+        return {
+          height: box.height,
+          x: Math.min(label.left - box.left, box.right - label.right),
+          y: Math.min(label.top - box.top, box.bottom - label.bottom),
+        };
+      }),
+    );
+    expect(geometry[0]).toEqual(geometry[1]);
+    for (const { x, y } of geometry) {
+      expect(x).toBeGreaterThanOrEqual(8);
+      expect(y).toBeGreaterThanOrEqual(3);
+    }
+  }
+});

@@ -41,7 +41,7 @@ export async function migrateSessionFiles(): Promise<void> {
             {message}
           </p>
           {label && (
-            <ActionButton tone="primary" onClick={action}>
+            <ActionButton size="regular" tone="primary" onClick={action}>
               {label}
             </ActionButton>
           )}

@@ -751,6 +751,7 @@ export function MarketPage({
                     )}
                     <div className="flex flex-wrap items-center gap-2">
                       <ActionButton
+                        size="regular"
                         tone="secondary"
                         onClick={discardPreview}
                         disabled={!!busy}
@@ -758,6 +759,7 @@ export function MarketPage({
                         取消预检
                       </ActionButton>
                       <ActionButton
+                        size="regular"
                         tone="primary"
                         disabled={!!busy}
                         onClick={() => commit(draft)}

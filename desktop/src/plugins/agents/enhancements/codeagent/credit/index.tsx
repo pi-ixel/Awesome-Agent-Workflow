@@ -206,9 +206,10 @@ export function apply(ctx: Context): void {
           {isOpen && <QuotaPanel isActive />}
           <div className="mt-4 border-t border-line pt-3">
             <ActionButton
+              size="compact"
               tone="ghost"
               align="start"
-              className="w-full text-ui-caption"
+              className="w-full"
               onClick={() => {
                 panel.current?.hidePopover();
                 workbench.navigation.getState().openSettingsTab(name);

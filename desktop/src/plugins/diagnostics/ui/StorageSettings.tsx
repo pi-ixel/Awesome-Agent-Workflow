@@ -244,6 +244,7 @@ export function createStorageSettings(
               {failure}
             </p>
             <ActionButton
+              size="regular"
               tone="secondary"
               type="button"
               disabled={configuration.saving || conversation.saving}
@@ -271,6 +272,7 @@ export function createStorageSettings(
               </p>
               <div className="flex items-center gap-2">
                 <ActionButton
+                  size="regular"
                   tone="secondary"
                   type="button"
                   onClick={() => {
@@ -281,6 +283,7 @@ export function createStorageSettings(
                   查看存储
                 </ActionButton>
                 <ActionButton
+                  size="regular"
                   tone="secondary"
                   type="button"
                   onClick={() => setDismissedFailure(backgroundMessage)}

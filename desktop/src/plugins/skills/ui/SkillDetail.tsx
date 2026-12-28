@@ -201,6 +201,7 @@ export function SkillDetail({
 
         <div className="flex shrink-0 justify-end border-b border-line px-3 py-1 @min-[760px]:hidden">
           <ActionButton
+            size="compact"
             ref={inspectorToggle}
             tone="ghost"
             aria-controls={inspectorId}

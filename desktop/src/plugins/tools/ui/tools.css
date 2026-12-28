@@ -1334,6 +1334,7 @@
   border-color: var(--color-line-strong);
 }
 .aaw-tools .build-project-toggle {
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: 6px;

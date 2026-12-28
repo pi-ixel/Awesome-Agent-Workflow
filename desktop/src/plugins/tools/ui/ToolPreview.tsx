@@ -99,7 +99,7 @@ export function ToolPreview({
     >
       <header className={`preview-head${embedded ? " is-embedded" : ""}`}>
         {onBack && (
-          <ActionButton tone="ghost" type="button" onClick={onBack}>
+          <ActionButton size="compact" tone="ghost" type="button" onClick={onBack}>
             ← 返回
           </ActionButton>
         )}
@@ -211,6 +211,7 @@ export function ToolPreview({
           <div className="preview-logs-head">
             <span>运行日志</span>
             <ActionButton
+              size="compact"
               tone="ghost"
               type="button"
               onClick={() => setLogs([])}
