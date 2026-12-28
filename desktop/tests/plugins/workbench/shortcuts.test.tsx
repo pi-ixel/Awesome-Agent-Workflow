@@ -380,7 +380,7 @@ describe("工作台快捷键", () => {
       ui.unmount();
     }
   });
-  it("真实插件打开设置、按键查找、重绑后触发侧栏并同步提示，卸载后释放", async () => {
+  it("真实插件打开设置、分组筛选、重绑后触发侧栏并同步提示，卸载后释放", async () => {
     const context = new Context();
     try {
       await installDesktopFoundation(context);
@@ -455,8 +455,8 @@ describe("工作台快捷键", () => {
         expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();
         fireEvent.click(filter("全部"));
         expect(screen.getByText("下一个问题")).toBeVisible();
-        fireEvent.click(filter("常用"));
-        fireEvent.change(screen.getByRole("searchbox"), { target: { value: "下一个问题" } });
+        expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+        expect(screen.queryByText("按键搜索")).not.toBeInTheDocument();
         expect(filter("全部")).toHaveAttribute("aria-pressed", "true");
         expect(screen.getByText("下一个问题")).toBeVisible();
         fireEvent.click(filter("已修改"));
@@ -469,8 +469,7 @@ describe("工作台快捷键", () => {
         expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();
         expect(wb.shortcuts?.keys("editor.nextProblem")).toEqual(["F2"]);
         fireEvent.click(filter("常用"));
-        fireEvent.click(screen.getByText("按键搜索"));
-        fireEvent.keyDown(screen.getByRole("searchbox"), { key: "F2" });
+        fireEvent.click(filter("全部"));
         expect(screen.getByText("重命名")).toBeInTheDocument();
         expect(screen.getByText("下一个问题")).toBeInTheDocument();
         const toggle = screen.getByRole("button", { name: "展开/收起侧边栏" });

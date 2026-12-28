@@ -116,7 +116,8 @@ export async function run(mode, root, stage, sleep) {
   async function click(op, label, dx) {
     let el = await wait(op, label);
     await sleep(180);
-    const pane = el.closest(".cm-scroller");
+    const pane = el.closest(".cm-scroller") ??
+      el.closest("#settings-panel-shortcuts")?.closest(".overflow-auto");
     if (pane) {
       for (let i = 0; i < 5; i++) {
         el = await wait(op, label);
