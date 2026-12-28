@@ -68,14 +68,6 @@ export function EditorSettings() {
           {error}
         </p>
       )}
-      {service.supports("editorContext") && (
-        <SettingCard label="聊天">
-          <SettingRow label="自动关联当前文件" desc="发送消息时附带本地文件路径、光标位置和已选文字。排除敏感文件及忽略规则命中的文件。">
-            <ToggleSwitch label="自动关联当前文件" checked={p.editorContext}
-              onChange={(editorContext) => change(() => service.update({editorContext}))} />
-          </SettingRow>
-        </SettingCard>
-      )}
       {(service.supports("autoSave") || service.supports("remoteAutoSave")) && (
         <SettingCard label="保存">
           {service.supports("autoSave") && (

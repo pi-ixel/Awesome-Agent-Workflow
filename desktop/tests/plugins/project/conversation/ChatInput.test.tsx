@@ -406,7 +406,12 @@ describe("ChatInput 编辑器自动引用", () => {
     const alternateToken = {};
     const read = vi.fn(() => ({ ...selected, before: "不发送", after: "不发送" }));
     const listeners = new Set<() => void>();
+    let quote: (() => boolean) | undefined;
     const editorContext = {
+      onQuote(handler: () => boolean) {
+        quote = handler;
+        return () => { quote = undefined; };
+      },
       verify, read,
       selectionToken: (project: string) => project === "D:/other" ? alternateToken : token,
       subscribe(listener: () => void) {
@@ -414,13 +419,18 @@ describe("ChatInput 编辑器自动引用", () => {
         return () => { listeners.delete(listener); };
       },
     };
-    const select = (next = focus) => {
+    const select = (next = focus, explicit = true) => {
       token = {};
       selected = next;
       listeners.forEach((notify) => notify());
+      if (explicit) quote?.();
     };
     const fileContext = { fileReferences: { ...documentFileHost, editorContext } };
-    return { ...setup({ fileContext, isAgentRunning }), verify, select };
+    const output = setup({ fileContext, isAgentRunning });
+    act(() => select(focus, false));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => select());
+    return { ...output, verify, select };
   };
   afterEach(() => {
     act(() => {
@@ -428,7 +438,7 @@ describe("ChatInput 编辑器自动引用", () => {
       useSessionStore.setState({ agentKey: undefined, activeSessionId: null });
     });
   });
-  it("发送成功后清除自动引用，下一条消息不重复发送原选区", async () => {
+  it("普通选区不带入聊天，发送成功后清除主动引用，下一条消息不重复发送原选区", async () => {
     const { onSend } = owner();
     await userEvent.type(getTextarea(), "一次{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
@@ -468,11 +478,13 @@ describe("ChatInput 编辑器自动引用", () => {
     }));
   });
   it("切换项目不会屏蔽另一项目的引用，也不会复活已经发送的旧引用", async () => {
-    const { onSend } = owner();
+    const { onSend, select } = owner();
     await userEvent.type(getTextarea(), "首次{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
     act(() => useWorkspaceStore.setState({ activePath: "D:/other" }));
-    expect(screen.queryByLabelText("移除本次编辑器引用")).not.toBeNull();
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => select());
+    expect(screen.getByLabelText("移除本次编辑器引用")).toBeVisible();
     await userEvent.type(getTextarea(), "另一项目{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
     expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
