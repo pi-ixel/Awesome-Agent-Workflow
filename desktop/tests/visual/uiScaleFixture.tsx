@@ -77,7 +77,6 @@ function editorSurface() {
   } as unknown as WorkbenchService;
 }
 const editorWorkbench = editorSurface();
-const { View: NavigationSettings } = workbenchSettings.find(item => item.id === "code-intelligence")!;
 const { View: GeneralSettings } = workbenchSettings.find(
   (entry) => entry.id === "general",
 )!;
@@ -250,7 +249,6 @@ createRoot(document.querySelector("#root")!).render(
       {TerminalFixture && <TerminalFixture />}
       {BrowserFixture && <BrowserFixture />}
       {UpdateFixture && <UpdateFixture />}
-      {terminalParams.has("update-settings") && <NavigationSettings active />}
       {terminalParams.has("update-settings") && (
         <WorkbenchContext.Provider value={editorWorkbench}>
           <EditorSettings />
