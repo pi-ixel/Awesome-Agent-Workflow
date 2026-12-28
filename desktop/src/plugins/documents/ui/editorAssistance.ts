@@ -463,7 +463,12 @@ export function editorAssistance({
       this.ctrl = true;
       const word = view.state.wordAt(pos);
       if (!word || at < word.from || at >= word.to) return;
-      this.preview = { from: at, to: at + 1, result: this.loadHover(pos, side) };
+      const pending = { from: at, to: at + 1, result: this.loadHover(pos, side) };
+      this.preview = pending;
+      // 未获有效目标时不能用空预判吞掉随后由 CM 触发的正式悬停。
+      void pending.result.then(result => {
+        if (!result && this.preview === pending) this.preview = undefined;
+      });
     }
     resetHover() {
       this.preview = undefined;

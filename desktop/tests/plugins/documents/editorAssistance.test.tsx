@@ -536,6 +536,22 @@ const call = {
   summary: "普通说明",
   source: { path: "C:/workspace/src/Model.java", range: range(3, 8, 10) },
 } as const;
+it("预判被取消时不阻止正式悬停按当前版本查询", async () => {
+  const { view, content, query } = setup("value", ["hover"], async (q) => {
+    if (query.mock.calls.length === 1) throw Error("失效");
+    return page(q, [call]);
+  });
+  await act(() => Promise.resolve());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(2);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 20, right: 20, top: 0, bottom: 22 });
+  fireEvent.mouseMove(content, { ctrlKey: true, clientX: 20, clientY: 10 });
+  await act(() => Promise.resolve());
+  expect(query).toHaveBeenCalledOnce();
+  expect(content.querySelector(".aaw-definition-link")).toBeNull();
+  act(() => activateHover(view, 2, 1));
+  expect(await screen.findByText("声明位置 · Model.java:11:4")).toBeTruthy();
+  expect(query).toHaveBeenCalledTimes(2);
+});
 it.each([true, false])("Ctrl 链接在指针命中已验证符号后出现，点击先收起 %s", async (ctrlFirst) => {
   const { view, content, query } = setup("value", ["hover"], (q) =>
     Promise.resolve(page(q, [call])),
