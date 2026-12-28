@@ -204,6 +204,8 @@ fn navigation_native_restart() {
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
     if phase == "mapper_index" {
+        #[cfg(windows)]
+        indexing::coverage::initial_recovery(&scope);
         let folder = root.join("src/main/resources/mapper/demo");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(root.join("Item.java"),

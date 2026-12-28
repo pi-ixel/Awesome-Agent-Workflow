@@ -67,8 +67,23 @@ fn retire(scope: &Scope, pass: &Pass, event: Notice) {
     if !pass.current(scope) || !scope.indexing.0.lock().is_ok_and(|slot| {
         slot.as_ref().is_some_and(|p| std::ptr::eq(p.as_ref(), pass))
     }) { return; }
-    match event {
-        Notice::Changed | Notice::Overflow | Notice::Disconnected => scope.forget(&[]),
+    // On Windows the first traversal itself can coincide with a burst of
+    // directory writes. Retire everything as usual, then allow ONE clean
+    // scan after that enumeration drains. Never recover a coverage gap,
+    // a cancelled pass, or a pass that has begun indexing.
+    let drain = (event == Notice::Changed && pass.retry_scan
+        && pass.state.lock().is_ok_and(|s| s.phase == "scanning"))
+        .then(|| scope.catalog.lock().ok()?.upgrade()).flatten();
+    scope.forget(&[]);
+    if let Some(search) = drain
+        && let Some(owner) = active().filter(|s| std::ptr::eq(s.as_ref(), scope))
+        && !scope.revoked.load(Ordering::Acquire) && settings::running()
+        && !lifecycle::closing()
+        && let Ok(mut slot) = scope.indexing.0.lock()
+        && slot.as_ref().is_some_and(|p| std::ptr::eq(p.as_ref(), pass))
+        && let Ok(next) = start(&owner, pass.notify.clone(), pass.started, Some(search))
+    {
+        *slot = Some(next);
     }
 }
 
@@ -175,4 +190,41 @@ pub(in crate::live_navigation) fn mark_lost(scope: &Scope) {
     let pass = scope.indexing.0.lock().unwrap().clone().unwrap();
     let guard = pass.coverage.lock().unwrap();
     guard.as_ref().unwrap().2.store(true, Ordering::Release);
+}
+
+#[cfg(test)]
+pub(in crate::live_navigation) fn initial_recovery(scope: &Arc<Scope>) {
+    // Hold admission so events always race scanning, never a published batch.
+    let _foreground = scope.indexing.foreground();
+    let run = |op| dispatch(scope, op, None).unwrap();
+    let job = || scope.indexing.0.lock().unwrap().clone().unwrap();
+    for event in [Notice::Overflow, Notice::Disconnected] {
+        let _listing = scope.index();
+        assert_eq!(run("indexStart")["phase"], "scanning");
+        retire(scope, &job(), event);
+        assert_eq!(run("indexStatus")["phase"], "invalidated");
+    }
+    for cancel in [false, true] {
+        let old = scope.index();
+        let before = scope.epoch.load(Ordering::Acquire);
+        assert_eq!(run("indexStart")["phase"], "scanning");
+        let first = job();
+        retire(scope, &first, Notice::Changed);
+        assert!(!first.current(scope));
+        assert!(scope.epoch.load(Ordering::Acquire) > before);
+        assert_eq!(run("indexStatus")["phase"], "scanning");
+        let next = job();
+        assert!(!Arc::ptr_eq(&first, &next));
+        assert_eq!(first.started, next.started);
+        let fresh = scope.index();
+        assert!(!Arc::ptr_eq(&old, &fresh));
+        if cancel {
+            assert_eq!(run("indexCancel")["phase"], "cancelled");
+            retire(scope, &next, Notice::Changed);
+            assert_eq!(run("indexStatus")["phase"], "cancelled");
+        } else {
+            retire(scope, &next, Notice::Changed);
+            assert_eq!(run("indexStatus")["phase"], "invalidated");
+        }
+    }
 }

@@ -17,6 +17,8 @@ impl Drop for Foreground<'_> {
 }
 struct Pass {
     #[cfg(windows)]
+    retry_scan: bool,
+    #[cfg(windows)]
     coverage: Mutex<Option<coverage::Lease>>,
     // Own the same directory listing while coverage is active. No source text or query proofs.
     catalog: Mutex<Option<Arc<Search>>>,
@@ -397,10 +399,49 @@ impl Pass {
     }
 }
 
-fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
+// Called under the dispatch lock. An interrupted enumeration may finish, but
+// its entries can never seed the replacement pass or a foreground proof.
+fn start(
+    scope: &Arc<Scope>,
+    notify: Option<(tauri::AppHandle, String)>,
+    started: Instant,
+    drain: Option<Arc<Search>>,
+) -> Result<Arc<Pass>> {
+    let pass = Arc::new(Pass {
+        #[cfg(windows)]
+        coverage: Mutex::default(),
+        catalog: Mutex::default(),
+        epoch: AtomicU64::new(scope.epoch.load(Ordering::Acquire)),
+        notify,
+        started,
+        #[cfg(windows)]
+        retry_scan: drain.is_none(),
+        stopped: AtomicBool::new(false),
+        batch: Mutex::default(),
+        state: Mutex::new(State::new("scanning")),
+    });
+    let owner = scope.clone();
+    let job = pass.clone();
+    std::thread::Builder::new()
+        .name("local-index".into())
+        .spawn(move || worker(owner, job, drain))
+        .map_err(|_| "无法启动索引任务")?;
+    Ok(pass)
+}
+
+fn worker(scope: Arc<Scope>, pass: Arc<Pass>, drain: Option<Arc<Search>>) {
+    #[cfg(not(windows))]
+    drop(drain);
     #[cfg(windows)]
     let result = (|| {
         pass.check(&scope)?;
+        if let Some(discarded) = drain {
+            while discarded.sources()?.is_none() {
+                if !pass.current(&scope) { return Err(STALE.into()); }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            pass.check(&scope)?;
+        }
         let lease = coverage::arm(&scope, &pass)
             .map_err(|e| format!("监听不可用，无法确认索引状态：{e}"))?;
         {
@@ -474,24 +515,7 @@ pub(super) fn dispatch(
                     .is_ok_and(|s| matches!(s.phase, "scanning" | "indexing" | "ready"))
         })
     {
-        let pass = Arc::new(Pass {
-            #[cfg(windows)]
-            coverage: Mutex::default(),
-            catalog: Mutex::default(),
-            epoch: AtomicU64::new(scope.epoch.load(Ordering::Acquire)),
-            notify,
-            started: Instant::now(),
-            stopped: AtomicBool::new(false),
-            batch: Mutex::default(),
-            state: Mutex::new(State::new("scanning")),
-        });
-        let owner = scope.clone();
-        let job = pass.clone();
-        std::thread::Builder::new()
-            .name("local-index".into())
-            .spawn(move || worker(owner, job))
-            .map_err(|_| "无法启动索引任务")?;
-        *slot = Some(pass);
+        *slot = Some(start(scope, notify, Instant::now(), None)?);
     }
     let Some(pass) = slot.as_ref() else {
         return Ok(State::new("idle").value(0));
