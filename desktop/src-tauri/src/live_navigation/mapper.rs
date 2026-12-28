@@ -9,6 +9,7 @@ pub(super) fn navigation_language(name: &str) -> Option<Language> {
     }
 }
 
+use crate::language_services::inventory::ProbeFiles;
 use hyper_lsp_core::shared::WorkspaceFiles;
 
 // Existing providers keep their immutable manifest. Only the Java binding
@@ -75,6 +76,12 @@ impl Scope {
             .map_err(query_error)?,
         );
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        // Only the streamed Java binding must be replaced when this manifest
+        // changes. Release its attachment before allocating the probe, keeping
+        // the shared domain, session, drafts and other providers intact.
+        if cache.inventory.is_some() {
+            cache.workers.retain(|(lang, _)| *lang != Language::Java);
+        }
         let mut accepted = Vec::new();
         let mut retry = Vec::new();
         let mut incomplete = false;
@@ -87,24 +94,21 @@ impl Scope {
             domain
                 .edit_mappers(&self.key, &dirty)
                 .map_err(query_error)?;
+            let sources = Arc::new(ProbeFiles::new(files.clone(), budget.clone()));
             let probe = domain
                 .bind_snapshot(
                     Language::Java,
                     &self.key,
                     session,
                     None,
-                    Some(files.clone()),
+                    Some(sources.clone()),
                 )
                 .map_err(query_error)?;
             let cancel = self.reads.current_token().map_err(query_error)?;
             for name in &cache.deferred_mappers {
                 self.check_lane(lane, epoch)?;
-                let result = (|| {
+                let result = sources.with_document(|| {
                     use hyper_lsp_core::Error;
-                    // Source reads can hold the Vec and the Arc simultaneously.
-                    let bytes = files.source_bytes(Language::Java, name)?;
-                    let _lease =
-                        budget.reserve(bytes.checked_mul(2).ok_or(Error::BudgetExceeded)?)?;
                     let mut recognized = false;
                     let mut empty = true;
                     let complete = probe.visit_mapper_symbols(name, None, &cancel, |item| {
@@ -115,7 +119,7 @@ impl Scope {
                         return Err(Error::Invalid);
                     }
                     Ok(recognized)
-                })();
+                });
                 self.check_lane(lane, epoch)?;
                 match result {
                     Ok(true) => accepted.push(name.clone()),
@@ -151,7 +155,6 @@ impl Scope {
             cache.mapper_sources = Some(Arc::new(files));
             if cache.inventory.is_some() {
                 cache.manifest_has_java_source = true;
-                cache.workers.retain(|(lang, _)| *lang != Language::Java);
             } else {
                 cache.pending.extend(accepted);
             }
