@@ -254,6 +254,36 @@ export async function run(mode, root, stage, sleep) {
           await stage("multiline endpoints " + JSON.stringify(proof()));
         }
         await stage("multiline project search input preview and full selection passed");
+
+        // Each WebView2 input stays under the existing command budget.
+        // Verify the actual search field and preview on both sides of 2 KiB.
+        await press("F", "KeyF", 70, 10);
+        await wait(() => field() && document.activeElement === field(), "long literal focus");
+        await press("a", "KeyA", 65, 2);
+        const half = "界".repeat(341);
+        const at = half + half + "ab";
+        const after = at + "c";
+        const boundary = (value, count) => {
+          const hits = all(dialog + '[role="option"]');
+          return field()?.value === value && hits.length === count && hits.every((row, i) =>
+            row.title === "TextBoundary.java:" + (i + 1) + ":3" &&
+            row.querySelector('[aria-label="仅显示匹配前缀"]'));
+        };
+        const highlight = () => all(dialog + '[aria-label="代码预览"] mark')[0]?.textContent;
+        await insert(half);
+        await insert(half + "ab");
+        await wait(() => boundary(at, 2) && highlight() === at, "2048 UTF-8 bytes two matches");
+        await insert("c");
+        await wait(() => boundary(after, 1) && /^界+…界+abc$/.test(highlight()), "2049 UTF-8 bytes one match");
+        await shot(12);
+        await press("Enter", "Enter", 13);
+        await wait(() => {
+          const editor = currentEditor();
+          const range = editor?.state.selection.main;
+          return !field() && range?.from === 2 && editor.state.sliceDoc(range.from, range.to) === after &&
+            document.getSelection()?.toString() === after;
+        }, "long literal full selection");
+        await stage("project search UTF-8 2048=2 and 2049=1 complete selection passed");
         await button("设置");
         await file("代码智能");
         await clickTrack(master, "disable before restart");

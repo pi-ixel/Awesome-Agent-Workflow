@@ -963,3 +963,33 @@ it("同文件按新行号重新挂载时，只有新视图接收全文命中", a
     stop?.();
   }
 });
+
+it.each([2048, 2049])("按 %i 个 UTF-8 字节查找，显示前缀并选中完整文字", async (size) => {
+  const word = "界".repeat(682) + (size === 2048 ? "ab" : "abc");
+  expect(new TextEncoder().encode(word)).toHaveLength(size);
+  const prefix = word.slice(0, 85);
+  const row = {
+    ...a, matched: prefix, matchedTruncated: true, snippet: prefix, snippetOffset: 0,
+    endColumn: word.length + 1, hitByte: 0, endByte: size, proof: "signed",
+  };
+  const { grant, search } = setup([row], undefined, chunks(word));
+  const field = search(word);
+  const preview = await screen.findByLabelText("代码预览");
+  expect(field).toHaveValue(word);
+  expect(screen.getByLabelText("仅显示匹配前缀")).toBeTruthy();
+  const mark = preview.querySelector("mark")!.textContent;
+  if (size === 2048) expect(mark).toBe(word);
+  else expect(mark).toMatch(/^界+…界+abc$/);
+  const receive = vi.fn(() => true);
+  const stop = receiveLocation(grant as unknown as Grant, receive);
+  try {
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(receive).toHaveBeenCalledWith({
+      path: a.path, text: word, range: {
+        start: { line: 0, character: 0 }, end: { line: 0, character: word.length },
+      },
+    }));
+  } finally {
+    stop();
+  }
+});

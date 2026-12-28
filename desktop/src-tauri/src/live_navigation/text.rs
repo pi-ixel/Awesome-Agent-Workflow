@@ -1112,6 +1112,33 @@ mod tests {
     }
 
     #[test]
+    fn literal_switch_at_2048_utf8_bytes_keeps_exact_ranges_and_receipts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let at = format!("{}ab", "界".repeat(682));
+        let after = format!("{at}c");
+        std::fs::write(root.join("TextBoundary.txt"), format!("{after}\r\n{at}")).unwrap();
+        for (query, bytes, expected) in [(&at, 2048, 2), (&after, 2049, 1)] {
+            assert_eq!(query.len(), bytes);
+            let mut cursor = search(&root, "test", Files::new());
+            cursor.filters = Filters::compile(&json!({"caseSensitive":true}), query).unwrap();
+            let p = page(&mut cursor, &root, 0);
+            let rows = p["items"].as_array().unwrap();
+            assert_eq!(rows.len(), expected);
+            assert_eq!(p["partial"], false);
+            for (i, hit) in rows.iter().enumerate() {
+                let start = i * (after.len() + 2);
+                assert_eq!(hit["hitByte"], start);
+                assert_eq!(hit["endByte"], start + bytes);
+                assert_eq!(hit["column"], 1);
+                assert_eq!(hit["endColumn"], query.encode_utf16().count() + 1);
+                assert_eq!(hit["matchedTruncated"], true);
+                assert!(confirm(&root, &cursor.key, hit, None, || Ok(())).unwrap());
+            }
+        }
+    }
+
+    #[test]
     fn plain_long_unicode_query_uses_bounded_input_and_respects_cancellation() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
