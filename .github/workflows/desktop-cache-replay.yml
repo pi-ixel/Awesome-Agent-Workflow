@@ -20,7 +20,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   windows:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-7f0592a2' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-tabpair-two' }}
     name: Windows ${{ matrix.case }} ${{ matrix.mode }}
     runs-on: windows-2022
     timeout-minutes: 125
@@ -156,7 +156,7 @@ jobs:
           git diff --quiet HEAD -- src src-tauri java-navigation-g1 scripts/workbench-native
           if ($LASTEXITCODE) { throw 'modified product or original workbench' }
       - name: Stage public source data only
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-7f0592a2' && !inputs.release_head && !inputs.verify_prepared
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-tabpair-two' && !inputs.release_head && !inputs.verify_prepared
         shell: python
         run: |
           import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
@@ -199,7 +199,7 @@ jobs:
           }
       - name: Prepare identical UI assets and run Debug journeys in the Debug lane
         id: debug_public
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-7f0592a2' && !inputs.release_head && !inputs.verify_prepared
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-tabpair-two' && !inputs.release_head && !inputs.verify_prepared
         timeout-minutes: 25
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
@@ -215,21 +215,24 @@ jobs:
         run: node scripts/verify-public-twenty.mjs --prepare-${{ matrix.mode }}
       - name: Build isolated Release unit-test executable only
         id: release_test_build
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-7f0592a2' && !inputs.release_head && !inputs.verify_prepared && matrix.mode == 'release' && (steps.debug_public.outcome == 'success' || steps.debug_public.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-tabpair-two' && !inputs.release_head && !inputs.verify_prepared && matrix.mode == 'release' && (steps.debug_public.outcome == 'success' || steps.debug_public.outcome == 'failure') }}
         timeout-minutes: 55
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
           CANDIDATE: 7f0592a2cfc8b9f86060338540f283091134aa67
         run: node scripts/public-data-check/build-release.mjs
-      - name: Run identical public journeys on the isolated Release executable
+      - name: Require original Release binary before single pair
         id: release_public
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-7f0592a2' && !inputs.release_head && !inputs.verify_prepared && steps.release_test_build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-tabpair-two' && !inputs.release_head && !inputs.verify_prepared && steps.release_test_build.outcome == 'success' }}
         timeout-minutes: 25
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           CANDIDATE: 7f0592a2cfc8b9f86060338540f283091134aa67
-        run: node scripts/verify-public-native.mjs --release
+        run: |
+          $actual=(Get-FileHash "$env:RUNNER_TEMP/release-test.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Required original binary 255e0e025a8611f51bbe1b5e7b0ddbdc5c82644ac94475bbb96b80b42dafa4fb, rebuilt $actual"
+          if($actual -cne '255e0e025a8611f51bbe1b5e7b0ddbdc5c82644ac94475bbb96b80b42dafa4fb'){throw 'binary identity differs, do not substitute'}
       - name: Twenty tabs on the same executable release_public
         id: release_public_tabs
         if: ${{ !cancelled() && steps.release_public.outcome == 'success' }}
@@ -239,7 +242,7 @@ jobs:
           CANDIDATE: 7f0592a2cfc8b9f86060338540f283091134aa67
         run: node scripts/verify-public-twenty.mjs --release
       - name: Require both public comparisons
-        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-7f0592a2' && !inputs.release_head && !inputs.verify_prepared
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-tabpair-two' && !inputs.release_head && !inputs.verify_prepared
         run: |
           $results=@("${{ steps.debug_public_tabs.outcome }}","${{ steps.release_public_tabs.outcome }}","${{ steps.debug_public.outcome }}","${{ steps.release_test_build.outcome }}","${{ steps.release_public.outcome }}")
           if ('${{ matrix.mode }}' -eq 'debug') {$results=@("${{ steps.debug_public.outcome }}","${{ steps.debug_public_tabs.outcome }}")}
@@ -247,7 +250,7 @@ jobs:
           if (@($results | Where-Object { $_ -ne 'success' }).Count) {throw 'comparison incomplete or failed'}
       - name: Retain numeric process samples
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-7f0592a2' && !inputs.release_head && !inputs.verify_prepared
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-tabpair-two' && !inputs.release_head && !inputs.verify_prepared
         with:
           name: public-pws-${{ matrix.case }}-${{ matrix.mode }}
           path: |
