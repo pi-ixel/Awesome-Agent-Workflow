@@ -729,3 +729,24 @@ it.each([["3", 0], ["6", 1]] as const)(
     }
   },
 );
+it("Java 文档注释分层，普通注释与字符串不变", async () => {
+  const text = '/**\n * 用户\n * @param user 用户\n */\n// 常规\nString value = "/** 字符串 */";';
+  const documents = createTestDocuments({
+    ...documentFileHost,
+    preview: () => Promise.resolve({ kind: "text", content: text, mime: "text/plain", bytes: text.length }),
+    textWindow: undefined,
+    watch: () => Promise.resolve(() => {}),
+  });
+  const { unmount } = render(
+    <FilePreview documents={documents} path={path} project={project} onOpen={() => {}} />,
+  );
+  try {
+    const content = await screen.findByRole("textbox", { name: "文件源码" });
+    expect(content.querySelector(".aaw-javadoc .hljs-doctag")).toHaveTextContent("@param");
+    expect(content.querySelectorAll(".aaw-javadoc")).toHaveLength(4);
+    expect(EditorView.findFromDOM(content)!.state.doc.toString()).toBe(text);
+  } finally {
+    unmount();
+    documents.dispose();
+  }
+});

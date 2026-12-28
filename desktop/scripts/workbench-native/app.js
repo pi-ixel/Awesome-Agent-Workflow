@@ -586,8 +586,31 @@ export async function run(mode, root, stage, sleep) {
       await press("f", "KeyF", 70, 2);
       await wait(() => local() && document.activeElement === local(), "local find from editor");
       if (project()) throw Error("local shortcut opened project search");
+      await insert("priorQuery");
+      await wait(() => local()?.value === "priorQuery", "initial find query");
+      await focusEditor();
+      await press("Home", "Home", 36);
+      // Select through the last physical line, independently of wrapping and zoom.
+      await press("End", "End", 35, 10);
+      const selected = document.getSelection()?.toString() ?? "";
+      await stage("find selected lines " + selected.split("\n").length);
+      if (!selected.includes("\n")) throw Error("missing physical multiline selection");
+      await press("f", "KeyF", 70, 2);
+      await wait(() => local()?.value === "", "clear prior find query");
+      await wait(() => document.activeElement === local(), "focus repeat find");
+      await wait(() => btn("取消选区限定"), "repeat find scopes the new multiline selection");
       await press("Escape", "Escape", 27);
       await wait(() => !local(), "local find closed");
+      await focusEditor();
+      await press("f", "KeyF", 70, 2);
+      await wait(() => local() && document.activeElement === local(), "focus file find");
+      await move(lines()[11], 35);
+      await press("F", "KeyF", 70, 10);
+      await wait(() => project() && document.activeElement === project(), "project search from file find");
+      await press("Escape", "Escape", 27);
+      await wait(() => !project() && local() && document.activeElement === local(), "return to file find");
+      await press("Escape", "Escape", 27);
+      await wait(() => !local(), "file find closed");
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
     }
     // Preserve the original first click and dirty-navigation journey above.

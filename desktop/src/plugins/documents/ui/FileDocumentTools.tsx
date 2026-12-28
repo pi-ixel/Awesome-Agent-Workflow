@@ -164,9 +164,9 @@ export function FileDocumentTools({
   const name = `file-find-${scope.replace(/[^a-z0-9]/gi, "")}`;
   useEffect(() => documents.fileFind.register(scope), [documents, scope]);
   const openFind = useCallback(() => {
+    const selected = editorFind?.seedFromSelection();
+    if (selected !== undefined) setQuery(selected);
     if (!open) {
-      const selected = editorFind?.selectedText();
-      if (selected) setQuery(selected);
       if (!editorFind) reveal(Number.MAX_SAFE_INTEGER);
       setOpen(true);
     }
@@ -493,6 +493,7 @@ export function FileDocumentTools({
           </div>
           {open && (
             <FindBar
+              fileFind
               label="文件查找"
               placeholder="搜索当前文件"
               query={query}

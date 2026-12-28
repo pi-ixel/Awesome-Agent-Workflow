@@ -19,6 +19,7 @@ export function FindBar({
   onNext,
   onClose,
   inputRef,
+  fileFind = false,
   enterNavigates = false,
   docked = false,
   leading,
@@ -35,6 +36,7 @@ export function FindBar({
   readonly onPrevious: () => void;
   readonly onNext: () => void;
   readonly onClose: () => void;
+  readonly fileFind?: boolean;
   readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly enterNavigates?: boolean;
   readonly docked?: boolean;
@@ -52,6 +54,7 @@ export function FindBar({
     <HintSurface
       open
       role="dialog"
+      data-file-find={fileFind ? "" : undefined}
       aria-label={label}
       className={docked
         ? "@container/find order-first w-full shrink-0 rounded-flat! border-x-0 border-t-0 border-line shadow-none"
