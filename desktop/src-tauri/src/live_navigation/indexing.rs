@@ -18,7 +18,7 @@ impl Drop for Foreground<'_> {
 struct Pass {
     #[cfg(windows)]
     coverage: Mutex<Option<coverage::Lease>>,
-    epoch: u64,
+    epoch: AtomicU64,
     notify: Option<(tauri::AppHandle, String)>,
     started: Instant,
     stopped: AtomicBool,
@@ -112,7 +112,7 @@ impl Pass {
     }
     fn current(&self, scope: &Scope) -> bool {
         !self.stopped.load(Ordering::Acquire)
-            && scope.epoch.load(Ordering::Acquire) == self.epoch
+            && scope.epoch.load(Ordering::Acquire) == self.epoch.load(Ordering::Acquire)
             && settings::running()
             && !scope.revoked.load(Ordering::Acquire)
             && !lifecycle::closing()
@@ -126,7 +126,24 @@ impl Pass {
     fn run(&self, scope: &Scope) -> Result<bool> {
         self.check(scope)?;
         // A foreground catalog can predate acquisition of the coverage lease.
-        let search = Search::start(scope.root.clone());
+        let search = {
+            let _guard = scope.indexing.2.lock().map_err(|_| STALE)?;
+            let mut hints = scope.hints.lock().map_err(|_| STALE)?;
+            let mut slot = scope.catalog.lock().map_err(|_| STALE)?;
+            if !self.current(scope) { return Err(STALE.into()); }
+            if slot.strong_count() != 0 {
+                // Invalidate only pre-lease query proofs. Document overlays
+                // belong to scope.drafts and remain available across epochs.
+                let epoch = next_view();
+                scope.epoch.compare_exchange(self.epoch.load(Ordering::Acquire), epoch,
+                    Ordering::AcqRel, Ordering::Acquire).map_err(|_| STALE)?;
+                self.epoch.store(epoch, Ordering::Release);
+            }
+            hints.clear();
+            let fresh = Search::start(scope.root.clone());
+            *slot = Arc::downgrade(&fresh);
+            fresh
+        };
         let mut names = loop {
             if !self.current(scope) {
                 return Err(STALE.into());
@@ -175,6 +192,9 @@ impl Pass {
                     }
                 };
                 self.check(scope)?;
+                if cache.epoch != 0 && cache.epoch != self.epoch.load(Ordering::Acquire) {
+                    *cache = Cache::default();
+                }
                 if cache.saved_rust.is_some() {
                     return Err("等待编辑器完成磁盘版本交接".into());
                 }
@@ -308,7 +328,7 @@ pub(super) fn dispatch(
         let pass = Arc::new(Pass {
             #[cfg(windows)]
             coverage: Mutex::default(),
-            epoch: scope.epoch.load(Ordering::Acquire),
+            epoch: AtomicU64::new(scope.epoch.load(Ordering::Acquire)),
             notify,
             started: Instant::now(),
             stopped: AtomicBool::new(false),

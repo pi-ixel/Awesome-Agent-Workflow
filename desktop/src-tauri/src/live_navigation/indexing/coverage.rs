@@ -11,7 +11,7 @@ use std::{
     sync::Weak,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_NOTIFY_ENUM_DIR, ERROR_SUCCESS, WAIT_OBJECT_0},
+    Foundation::{ERROR_NOTIFY_ENUM_DIR, ERROR_SUCCESS, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
         FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
@@ -20,7 +20,7 @@ use windows_sys::Win32::{
     },
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
-        Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
+        Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject},
     },
 };
 
@@ -31,10 +31,14 @@ fn event() -> io::Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
-pub(super) struct Lease(Arc<OwnedHandle>, DirectoryIdentity, Arc<AtomicBool>);
+pub(super) struct Lease(Arc<OwnedHandle>, DirectoryIdentity, Arc<AtomicBool>, Arc<OwnedHandle>);
 impl Lease {
     pub(super) fn valid(&self, root: &Path) -> bool {
-        self.1.check(root).is_ok() && !self.2.load(Ordering::Acquire)
+        self.1.check(root).is_ok()
+            // A completed request may still be awaiting its handler. Do not
+            // assert coverage in the meantime.
+            && unsafe { WaitForSingleObject(self.3.as_raw_handle(), 0) } == WAIT_TIMEOUT
+            && !self.2.load(Ordering::Acquire)
     }
 }
 impl Drop for Lease {
@@ -78,8 +82,8 @@ pub(super) fn arm(scope: &Arc<Scope>, pass: &Arc<Pass>) -> io::Result<Lease> {
     let stop = Arc::new(event()?);
     identity.check_handle(&file)?;
     let lost = Arc::new(AtomicBool::new(false));
-    let lease = Lease(stop.clone(), identity, lost.clone());
-    let done = event()?;
+    let done = Arc::new(event()?);
+    let lease = Lease(stop.clone(), identity, lost.clone(), done.clone());
     let (send, recv) = std::sync::mpsc::channel();
     let owner: Weak<Scope> = Arc::downgrade(scope);
     let job = Arc::downgrade(pass);
