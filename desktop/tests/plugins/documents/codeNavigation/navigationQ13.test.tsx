@@ -1751,10 +1751,16 @@ it("HTTP 第五页仍显示当前文件箭头，多目标可往返分页且末�
       path:b,kind:"HTTP", name:"GET /list · 静态", line:i+offset+1, epoch:7,range,exact:true,
     })),
   });
-  const routePage: Grant["routePage"] = vi.fn((q:string, _prior:unknown, offset:number) =>
-    Promise.resolve(q === "/" ? marker(offset) : hits(offset)));
+  // Keep the final page pending so the test observes discovery and rendering separately.
+  let finish!: () => void;
+  const tail = new Promise<ReturnType<typeof marker>>(resolve => { finish = () => resolve(marker(600)); });
+  const routePage = vi.fn((q:string, _prior:unknown, offset:number) =>
+    q === "/" && offset === 600 ? tail : Promise.resolve(q === "/" ? marker(offset) : hits(offset)));
   const t=setup({routeSearch:() => Promise.resolve(marker(0)),routePage},()=> '@GetMapping("/list")');
   t.grant.candidates=vi.fn(() => Promise.resolve(hits(0)));
+  await waitFor(() => expect(routePage.mock.calls.map(call => call[2])).toEqual([150, 300, 450, 600]));
+  expect(screen.queryByRole("button", { name: /查找前端调用/ })).toBeNull();
+  await act(async () => { finish(); await tail; });
   fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
   expect(routePage).toHaveBeenCalledTimes(4);
   fireEvent.click(await screen.findByText("下一页"));
