@@ -463,12 +463,7 @@ export function editorAssistance({
       this.ctrl = true;
       const word = view.state.wordAt(pos);
       if (!word || at < word.from || at >= word.to) return;
-      const pending = { from: at, to: at + 1, result: this.loadHover(pos, side) };
-      this.preview = pending;
-      // 未获有效目标时不能用空预判吞掉随后由 CM 触发的正式悬停。
-      void pending.result.then(result => {
-        if (!result && this.preview === pending) this.preview = undefined;
-      });
+      this.preview = { from: at, to: at + 1, result: this.loadHover(pos, side) };
     }
     resetHover() {
       this.preview = undefined;
@@ -830,7 +825,13 @@ export function editorAssistance({
       const at = side < 0 ? pos - 1 : pos;
       const cached = this.preview;
       if (cached && at >= cached.from && at < cached.to) {
-        return cached.result.then(result => this.preview === cached && provider.current() ? result : null);
+        // 预判可能跨越索引切换。只复用成功结果；正式停留时允许一次独立的当前版本查询。
+        return cached.result.then(result => {
+          if (this.preview !== cached || !this.ctrl || !provider.current()) return null;
+          if (result) return result;
+          this.preview = undefined;
+          return this.loadHover(pos, side);
+        });
       }
       return this.loadHover(pos, side);
     }

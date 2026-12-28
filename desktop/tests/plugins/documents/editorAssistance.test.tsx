@@ -553,6 +553,23 @@ it("滚动前的光标测量迟到，不能取消后来的 Ctrl 指针查询", a
   expect(query.mock.calls[0]![1].aborted).toBe(false);
   await waitFor(() => expect(content.querySelector(".aaw-definition-link")).toBeTruthy());
 });
+it("预判在正式停留后才失效也要按当前版本查询", async () => {
+  let fail!: () => void;
+  const { view, content, query } = setup("value", ["hover"], async (q) => {
+    if (query.mock.calls.length === 1) {
+      await new Promise<void>((_, reject) => { fail = () => reject(Error("失效")); });
+    }
+    return page(q, [call]);
+  });
+  await act(() => Promise.resolve());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(2);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 20, right: 20, top: 0, bottom: 22 });
+  fireEvent.mouseMove(content, { ctrlKey: true, clientX: 20, clientY: 10 });
+  act(() => activateHover(view, 2, 1));
+  await act(() => Promise.resolve(fail()));
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText("声明位置 · Model.java:11:4")).toBeTruthy();
+});
 it("预判被取消时不阻止正式悬停按当前版本查询", async () => {
   const { view, content, query } = setup("value", ["hover"], async (q) => {
     if (query.mock.calls.length === 1) throw Error("失效");
