@@ -46,16 +46,19 @@ const versions = {
 function Btn({
   children,
   disabled,
+  expanded,
   onClick,
 }: {
   children: ReactNode;
   disabled?: boolean;
+  expanded?: boolean;
   onClick: () => void;
 }) {
   return (
     <ActionButton
       tone="secondary"
       disabled={disabled}
+      aria-expanded={expanded}
       className="px-3 py-1.5 text-ui-sm"
       onClick={onClick}
     >
@@ -232,8 +235,11 @@ function IntelligencePanel({ compact }: { compact: boolean }) {
       <Card label="代码智能">
         <Row
           label="启用代码智能"
-          desc="记住此开关，在后台为已授权的本地项目建立索引，无需新建会话。关闭后停止读写索引。"
+          desc={compact ? text : "记住此开关，在后台为已授权的本地项目建立索引，无需新建会话。关闭后停止读写索引。"}
         >
+          {compact && (
+            <Btn expanded={manage} onClick={() => setManage(!manage)}>{manage ? "收起索引设置" : "管理索引"}</Btn>
+          )}
           <ToggleSwitch
             label="本地代码导航与全文搜索"
             checked={on}
@@ -241,6 +247,7 @@ function IntelligencePanel({ compact }: { compact: boolean }) {
             onChange={(next) => void master(next)}
           />
         </Row>
+        {(!compact || manage) && (
         <Row
           label="当前工作区"
           desc={
@@ -262,10 +269,6 @@ function IntelligencePanel({ compact }: { compact: boolean }) {
             {text}
           </span>
         </Row>
-        {compact && (
-          <Row label="本地索引" desc={local && progress ? indexSummary(progress) : indexState()}>
-            <Btn onClick={() => setManage(!manage)}>{manage ? "收起索引设置" : "管理索引"}</Btn>
-          </Row>
         )}
       </Card>
       {(!compact || manage) && (<>
