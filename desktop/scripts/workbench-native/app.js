@@ -201,7 +201,7 @@ export async function run(mode, root, stage, sleep) {
       const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
       await wait(() => lines().some(el => el.textContent.trim() === "void middle();"), "source after restart");
       await button("设置");
-      await file("代码智能");
+      await file("编辑器");
       await wait(() => master() && !master().disabled && master().checked === enabled, "persisted toggle");
       await stage(mode + " restored setting");
       await wait(() => document.body.innerText.includes("当前工作区已授权") === enabled, "project authorization after opening");
@@ -285,7 +285,7 @@ export async function run(mode, root, stage, sleep) {
         }, "long literal full selection");
         await stage("project search UTF-8 2048=2 and 2049=1 complete selection passed");
         await button("设置");
-        await file("代码智能");
+        await file("编辑器");
         await clickTrack(master, "disable before restart");
         await wait(() => !master().checked && !master().disabled && !document.body.innerText.includes("当前工作区已授权"), "disabled");
       } else {
@@ -494,7 +494,7 @@ export async function run(mode, root, stage, sleep) {
       await click(() => toggle().closest("label"), "autosave off");
     if (toggle().checked) throw Error("autosave still on");
     await shot(13);
-    await file("代码智能");
+    await file("编辑器");
     await sleep(800);
     await shot(15);
     const master = () =>
@@ -654,7 +654,7 @@ export async function run(mode, root, stage, sleep) {
       );
       await stage("editor-off saved before enabling navigation");
       await button("设置");
-      await file("代码智能");
+      await file("编辑器");
       await wait(master, "code switch");
       if (master().checked || document.body.innerText.includes("当前工作区已授权"))
         throw Error("code changed during disabled checks");

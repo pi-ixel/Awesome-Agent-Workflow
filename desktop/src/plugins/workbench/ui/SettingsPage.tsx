@@ -110,14 +110,16 @@ function SettingsContent({
 }) {
   const workbenchLayout = useWorkbenchLayout();
   const entries = useWorkbenchEntries("settings");
+  const hasEditor = entries.some((tab) => tab.id === "editor");
   const tabs = useMemo(
     () =>
-      [...entries].sort(
+      entries.filter((tab) => !hasEditor || tab.id !== "code-intelligence").sort(
         (left, right) => (left.order ?? 100) - (right.order ?? 100),
       ),
-    [entries],
+    [entries, hasEditor],
   );
-  const activeEntry = tabs.find((tab) => tab.id === initialTab) ?? tabs[0];
+  const requested = hasEditor && initialTab === "code-intelligence" ? "editor" : initialTab;
+  const activeEntry = tabs.find((tab) => tab.id === requested) ?? tabs[0];
   const activeTab = activeEntry?.id;
   const [visited, setVisited] = useState(() => new Set<string>());
   if (activeTab !== undefined && !visited.has(activeTab)) {

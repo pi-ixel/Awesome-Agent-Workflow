@@ -45,16 +45,19 @@ const versions = {
 function Btn({
   children,
   disabled,
+  expanded,
   onClick,
 }: {
   children: ReactNode;
   disabled?: boolean;
+  expanded?: boolean;
   onClick: () => void;
 }) {
   return (
     <ActionButton
       tone="secondary"
       disabled={disabled}
+      aria-expanded={expanded}
       className="px-3 py-1.5 text-ui-sm"
       onClick={onClick}
     >
@@ -63,6 +66,13 @@ function Btn({
   );
 }
 export function CodeIntelligenceSettings() {
+  return <IntelligencePanel compact={false} />;
+}
+export function EditorIntelligence() {
+  return <IntelligencePanel compact />;
+}
+function IntelligencePanel({ compact }: { compact: boolean }) {
+  const [manage, setManage] = useState(false);
   const shortcuts = useWorkbenchShortcuts();
   useEffect(pref.inspect, []);
   const code = useSyncExternalStore(pref.subscribe, pref.read);
@@ -219,8 +229,11 @@ export function CodeIntelligenceSettings() {
       <Card label="代码智能">
         <Row
           label="启用代码智能"
-          desc="记住此开关，在后台为已授权的本地项目建立索引，无需新建会话。关闭后停止读写索引。"
+          desc={compact ? text : "记住此开关，在后台为已授权的本地项目建立索引，无需新建会话。关闭后停止读写索引。"}
         >
+          {compact && (
+            <Btn expanded={manage} onClick={() => setManage(!manage)}>{manage ? "收起索引设置" : "管理索引"}</Btn>
+          )}
           <ToggleSwitch
             label="本地代码导航与全文搜索"
             checked={on}
@@ -228,6 +241,7 @@ export function CodeIntelligenceSettings() {
             onChange={(next) => void master(next)}
           />
         </Row>
+        {(!compact || manage) && (
         <Row
           label="当前工作区"
           desc={
@@ -249,7 +263,9 @@ export function CodeIntelligenceSettings() {
             {text}
           </span>
         </Row>
+        )}
       </Card>
+      {(!compact || manage) && (<>
       {local && <EnvironmentSettings />}
       <Card label="全局搜索">
         {option(
@@ -531,6 +547,7 @@ export function CodeIntelligenceSettings() {
           </Btn>
         </Row>
       </Card>
+      </>)}
     </>
   );
 }
