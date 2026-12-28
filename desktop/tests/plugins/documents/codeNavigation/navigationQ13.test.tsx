@@ -1827,7 +1827,12 @@ it("Mapper Ctrl 提示只描述可查声明，不消费导航票据，松开、�
   expect(link()).toBeNull();
   fireEvent.keyDown(document, { key: "Control", ctrlKey: true });
   expect(link()?.textContent).toBe("selectUserById");
-  expect(screen.getByRole("tooltip")).toHaveTextContent("查找 Java 声明");
+  expect(link()?.closest("[title]")).toBeNull();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.mouseLeave(contentDOM);
+  expect(link()).toBeNull();
+  move(true);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("查找 Java 声明");
   fireEvent.keyUp(document, { key: "Control" });
   expect(link()).toBeNull();
   expect(screen.queryByRole("tooltip")).toBeNull();
@@ -1845,6 +1850,8 @@ it("Mapper Ctrl 提示只描述可查声明，不消费导航票据，松开、�
   move(true);
   fireEvent.keyDown(document, { key: "Escape", ctrlKey: true });
   expect(link()).toBeNull();
+  move(true);
+  expect(link()).not.toBeNull();
   t.revoke();
   move(true);
   expect(link()).toBeNull();

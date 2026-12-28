@@ -4,7 +4,7 @@ import type { CandidatePage } from "../../host/types.ts";
 import { assistTheme, documentation } from "../ui/assistancePopups.ts";
 import { sourceCoordinates } from "./sourceCoordinates.ts";
 
-type Origin = { from: number; to: number; name: string };
+type Origin = { from: number; to: number; name: string; expanded?: boolean };
 type Row = CandidatePage["items"][number];
 const update = StateEffect.define<Origin | null>();
 const hint = StateField.define<Origin | null>({
@@ -18,7 +18,7 @@ const hint = StateField.define<Origin | null>({
     EditorView.decorations.from(field, (item) => item
       ? Decoration.set([Decoration.mark({ class: "aaw-mapper-link" }).range(item.from, item.to)])
       : Decoration.none),
-    showTooltip.from(field, (item) => item
+    showTooltip.from(field, (item) => item?.expanded
       ? documentation(item.from, ["查找 Java 声明 · " + item.name]) : null),
     assistTheme,
     EditorView.theme({
@@ -42,11 +42,22 @@ export function mapperHint(view: EditorView, markers: {
     view.dispatch({ effects: StateEffect.appendConfig.of(hint) });
   let cursor: { x: number; y: number } | undefined;
   let positions: ReturnType<typeof sourceCoordinates>;
+  let timer: number | undefined;
   function show(item: Origin | null) {
     if (!view.dom.isConnected) return;
     const current = view.state.field(hint, false);
-    if (current !== undefined && current?.from !== item?.from)
-      view.dispatch({ effects: update.of(item) });
+    if (current === undefined || current?.from === item?.from) return;
+    window.clearTimeout(timer);
+    view.dispatch({ effects: update.of(item) });
+    if (item) {
+      // Match the editor hover dwell. The exact field object identifies this
+      // visit, even when the pointer re-enters the same word.
+      timer = window.setTimeout(() => {
+        if (!view.dom.isConnected || view.state.field(hint, false) !== item) return;
+        if (view.composing || !markers.valid()) return clear();
+        view.dispatch({ effects: update.of({ ...item, expanded: true }) });
+      }, 500);
+    }
   }
   function clear() {
     cursor = undefined;
@@ -92,6 +103,7 @@ export function mapperHint(view: EditorView, markers: {
   owner.defaultView?.addEventListener("blur", clear, { signal });
   return () => {
     controller.abort();
+    window.clearTimeout(timer);
     clear();
   };
 }
