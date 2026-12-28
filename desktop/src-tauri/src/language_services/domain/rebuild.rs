@@ -201,7 +201,10 @@ impl Domain {
                 .iter()
                 .map(|(lang, u)| {
                     let id = match lang {
-                        Language::Java => self.java.as_ref().ok_or(Error::Invalid)?.analysis(),
+                        Language::Java => {
+                            let java = self.java.as_ref().ok_or(Error::Invalid)?;
+                            if mapper_path(u) { java.mapper_analysis() } else { java.analysis() }
+                        }
                         Language::Web => self.web.as_ref().ok_or(Error::Invalid)?.spec(),
                         Language::Rust => self.rust.as_ref().ok_or(Error::Invalid)?.analysis(),
                     };

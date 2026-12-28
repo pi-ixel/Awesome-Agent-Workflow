@@ -86,3 +86,67 @@ fn background_facts_require_disk_evidence_without_touching_the_live_draft() {
     }
     assert_eq!(budget.in_use(), 0);
 }
+
+#[test]
+fn java_and_authorized_mapper_reopen_together_and_only_changed_xml_rebuilds() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let budget = Arc::new(Budget::new(100_000_000));
+    let open = || Domain::open(root.path(), "mapper-cache", budget.clone(), Some(cache.path())).unwrap();
+    let java = "src/main/java/demo/UserMapper.java";
+    let xml = "src/main/resources/mapper/user/UserMapper.xml";
+    let write = |name: &str, text: &str| {
+        let path = root.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(java, "package demo; public interface UserMapper { String find(); }");
+    write(xml, r#"<mapper namespace="demo.UserMapper"><select id="find">SELECT 1</select></mapper>"#);
+    let names = [java.to_owned(), xml.to_owned()];
+    let cancel = Cancellation::default();
+    let classify = |_: &str| Some(Language::Java);
+    let pass = |d: &mut Domain| {
+        let report = d.index_saved_batch("job", &names, classify, &budget, &cancel, || true).unwrap();
+        assert!(report.complete(), "{report:?}");
+        assert_eq!((report.analyzed, report.indexed), (2, 2));
+    };
+    {
+        let mut cold = open();
+        pass(&mut cold);
+        assert_eq!(cold.stats().unwrap().2, 2);
+    }
+    {
+        let mut warm = open();
+        pass(&mut warm);
+        let (hits, _, writes) = warm.stats().unwrap();
+        assert_eq!((hits, writes), (2, 0));
+        assert_eq!(warm.parses(), [0; 3]);
+    }
+    write(xml, r#"<mapper namespace="demo.UserMapper"><select id="find">SELECT 2</select></mapper>"#);
+    let mut changed = open();
+    pass(&mut changed);
+    let (hits, _, writes) = changed.stats().unwrap();
+    assert_eq!((hits, writes), (1, 1));
+    for excluded in ["pom.xml", "src/main/resources/other/Private.xml"] {
+        write(excluded, "<project/>");
+        let rejected = changed.index_saved_batch("blocked", &[excluded.into()], classify, &budget, &cancel, || true);
+        assert!(matches!(rejected, Err(Error::Denied)));
+    }
+
+    // A durable hit is not permission to reuse the revoked catalog.
+    let before = changed.stats().unwrap();
+    let only_mapper = &names[1..];
+    let expired = changed.index_saved_batch(
+        "expired", only_mapper, classify, &budget, &cancel, || false,
+    );
+    assert!(matches!(expired, Err(Error::Stale)));
+    let stopped = Cancellation::default();
+    stopped.cancel();
+    let cancelled = changed.index_saved_batch(
+        "cancelled", only_mapper, classify, &budget, &stopped, || true,
+    );
+    assert!(matches!(cancelled, Err(Error::Cancelled)));
+    assert_eq!(changed.stats().unwrap(), before);
+    drop(changed);
+    assert_eq!(budget.in_use(), 0);
+}

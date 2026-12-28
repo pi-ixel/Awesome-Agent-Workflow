@@ -55,7 +55,7 @@ it("按绑定启动一次，扫描不报百分比，展示真实分析、复用�
   await advance(5000);
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("覆盖不完整");
   expect(screen.queryByRole("button", { name: "取消后台索引" })).toBeNull();
-  expect(screen.getByLabelText("后台索引进度").textContent).toContain("2 个 XML 候选按需查询");
+  expect(screen.getByLabelText("后台索引进度").textContent).toContain("2 个 Mapper XML 候选");
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("索引库 5.23 MB");
   expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexStatus"]);
 });
