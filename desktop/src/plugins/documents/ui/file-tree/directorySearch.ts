@@ -6,7 +6,7 @@ import type {
 import { pathKey } from "../../../../shared/panelPaths.ts";
 import { DIRECTORY_READ_CONCURRENCY } from "../../config.ts";
 import { getRelativePath } from "./model.ts";
-import policy from "../../../../shared/directoryTraversal.json";
+import policy from "../../../../../src-tauri/src/directoryTraversal.json";
 
 const excluded = new Set(policy.excluded);
 const manifests = new Set(policy.manifests);

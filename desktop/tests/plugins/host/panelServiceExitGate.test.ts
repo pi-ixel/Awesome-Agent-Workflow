@@ -114,3 +114,18 @@ it("本地目录跨一万条后仍可取到尾项，换代则关闭游标且不�
   expect(invoke).toHaveBeenCalledTimes(2);
   expect(invoke).toHaveBeenLastCalledWith("panel_directory", expect.objectContaining({ cursor: 27, close: true }));
 });
+
+it("最后一页到达后排序前仍可取消，不发布过期目录", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  await root.plugin(hostPlugin);
+  const entry = { path: "D:/demo/b", name: "b", directory: false, symlink: false };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ entries: Array.from({ length: 1024 }, () => entry), cursor: 13 })
+    .mockResolvedValueOnce({ entries: [entry] });
+  let current = true;
+  const pending = root.host.files.directory("D:/demo", () => current);
+  // 本次任务中两次 IPC 均立即返回，下一次任务取消尚未发布的排序结果。
+  setTimeout(() => { current = false; }, 0);
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(invoke).toHaveBeenCalledTimes(2);
+});

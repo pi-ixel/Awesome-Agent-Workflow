@@ -1,4 +1,6 @@
 //! 右栏只读文件服务：逐层目录、有界预览，以及按消费者释放的原生监听。
+pub(crate) mod identity;
+use identity::DirectoryIdentity;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -130,14 +132,16 @@ pub struct Directory {
 const DIRECTORY_PAGE: usize = 1024;
 struct DirectoryReader {
     root: PathBuf,
+    guard: DirectoryIdentity,
     listing: Mutex<std::iter::Peekable<std::fs::ReadDir>>,
 }
 impl Resource for DirectoryReader {}
 impl DirectoryReader {
     fn open(path: &str) -> Result<Self, String> {
         let root = absolute(path)?;
+        let guard = DirectoryIdentity::open(&root).map_err(|e| e.to_string())?;
         let listing = std::fs::read_dir(&root).map_err(|e| e.to_string())?;
-        Ok(Self { root, listing: Mutex::new(listing.peekable()) })
+        Ok(Self { root, guard, listing: Mutex::new(listing.peekable()) })
     }
 
     fn page(&self, path: &str, size: usize) -> Result<(Vec<Entry>, bool), String> {
@@ -145,7 +149,7 @@ impl DirectoryReader {
             if absolute(path)? != self.root {
                 return Err("目录已变化".to_string());
             }
-            Ok(())
+            self.guard.check(&self.root).map_err(|e| e.to_string())
         };
         check()?;
         let mut listing = self.listing.lock().map_err(|_| "目录读取已失效")?;

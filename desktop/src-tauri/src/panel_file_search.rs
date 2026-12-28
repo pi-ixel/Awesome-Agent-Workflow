@@ -1,5 +1,5 @@
 //! 文件树单次搜索的索引。每个 WebView 独立持有，清空搜索时释放。
-use crate::panel_files::{absolute, display_path};
+use crate::panel_files::{absolute, display_path, identity::DirectoryIdentity};
 use serde::Serialize;
 use std::{
     collections::VecDeque,
@@ -28,7 +28,7 @@ struct Traversal {
 fn descend(parent: &Path, root: bool, folded: &str) -> io::Result<bool> {
     static POLICY: std::sync::OnceLock<Traversal> = std::sync::OnceLock::new();
     let policy = POLICY.get_or_init(|| {
-        serde_json::from_str(include_str!("../../src/shared/directoryTraversal.json"))
+        serde_json::from_str(include_str!("directoryTraversal.json"))
             .expect("invalid shared directory policy")
     });
     if policy.excluded.iter().any(|name| name == folded) {
@@ -160,18 +160,11 @@ fn publish(search: &Search, pending: &mut Vec<IndexedEntry>) {
 
 // 只接受从已规范化根和 read_dir 返回的真实名称构成的路径。
 // 入队后任意一级都可能变成链接，打开前后及每批发布前重新验证。
-fn check_directory(path: &Path) -> io::Result<()> {
-    if path.canonicalize()? != path {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(())
-}
-
-fn read_directory(path: &Path) -> io::Result<fs::ReadDir> {
-    check_directory(path)?;
+fn read_directory(path: &Path) -> io::Result<(DirectoryIdentity, fs::ReadDir)> {
+    let guard = DirectoryIdentity::open(path)?;
     let listing = fs::read_dir(path)?;
-    check_directory(path)?;
-    Ok(listing)
+    guard.check(path)?;
+    Ok((guard, listing))
 }
 
 fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, String> {
@@ -194,7 +187,7 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
             return Ok(notices);
         }
         let current = root.join(&dir);
-        let listing = match read_directory(&current) {
+        let (guard, listing) = match read_directory(&current) {
             Ok(listing) => listing,
             Err(error) if dir.as_os_str().is_empty() => {
                 return Err(format!("无法读取搜索目录：{error}"));
@@ -241,7 +234,7 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
             if search.stopped() {
                 return Ok(notices);
             }
-            if let Err(error) = check_directory(&current) {
+            if let Err(error) = guard.check(&current) {
                 if dir.as_os_str().is_empty() {
                     return Err(format!("无法读取搜索目录：{error}"));
                 }
