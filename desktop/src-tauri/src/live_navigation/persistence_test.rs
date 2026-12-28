@@ -252,6 +252,31 @@ fn navigation_native_restart() {
         watch_end(Some(73));
         assert!(scope.epoch.load(Ordering::Acquire) > before, "lost watcher must revoke the ready revision");
         assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{ERROR_NOTIFY_ENUM_DIR, ERROR_SUCCESS};
+            for failure in [Some(ERROR_SUCCESS), Some(ERROR_NOTIFY_ENUM_DIR), None] {
+                let mut status = run("indexStart").unwrap();
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while matches!(status["phase"].as_str(), Some("scanning" | "indexing")) {
+                    assert!(Instant::now() < deadline, "{status}");
+                    std::thread::sleep(Duration::from_millis(10));
+                    status = run("indexStatus").unwrap();
+                }
+                assert_eq!(status["phase"], "ready", "{status}");
+                let old = scope.epoch.load(Ordering::Acquire);
+                if let Some(error) = failure {
+                    indexing::coverage::inject(&scope, error, 0);
+                } else {
+                    std::fs::write(root.join("Only0.java"), "class OnlyX {}").unwrap();
+                }
+                while run("indexStatus").unwrap()["phase"] != "invalidated" {
+                    assert!(Instant::now() < deadline, "lost change {failure:?}");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(scope.epoch.load(Ordering::Acquire) > old);
+            }
+        }
         let busy = scope.cache.lock().unwrap();
         run("indexStart").unwrap();
         scope.invalidate();

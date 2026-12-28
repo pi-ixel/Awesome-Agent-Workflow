@@ -1,5 +1,7 @@
 //! One cancellable pass per bound workspace. A file count is not a semantic verdict.
 use super::*;
+#[cfg(windows)]
+pub(super) mod coverage;
 use std::sync::{TryLockError, atomic::AtomicBool};
 
 #[derive(Default)]
@@ -14,6 +16,8 @@ impl Drop for Foreground<'_> {
     }
 }
 struct Pass {
+    #[cfg(windows)]
+    coverage: Mutex<Option<coverage::Lease>>,
     epoch: u64,
     notify: Option<(tauri::AppHandle, String)>,
     started: Instant,
@@ -88,6 +92,8 @@ impl Pass {
     }
     fn stop(&self, phase: &'static str) -> bool {
         self.stopped.store(true, Ordering::Release);
+        #[cfg(windows)]
+        if let Ok(mut monitor) = self.coverage.lock() { monitor.take(); }
         self.interrupt();
         if let Ok(mut state) = self.state.lock() {
             if state.phase == "cancelled" {
@@ -218,6 +224,19 @@ impl Pass {
 }
 
 fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
+    #[cfg(windows)]
+    let result = (|| {
+        pass.check(&scope)?;
+        let lease = coverage::arm(&scope, &pass)
+            .map_err(|e| format!("监听不可用，无法确认索引状态：{e}"))?;
+        {
+            let mut guard = pass.coverage.lock().map_err(|_| STALE)?;
+            if !pass.current(&scope) { return Err(STALE.to_string()); }
+            *guard = Some(lease);
+        }
+        pass.run(&scope)
+    })();
+    #[cfg(not(windows))]
     let result = pass.run(&scope);
     if let Ok(mut cache) = scope.cache.lock()
         && let Ok(slot) = scope.indexing.0.lock()
@@ -265,6 +284,8 @@ pub(super) fn dispatch(
         })
     {
         let pass = Arc::new(Pass {
+            #[cfg(windows)]
+            coverage: Mutex::default(),
             epoch: scope.epoch.load(Ordering::Acquire),
             notify,
             started: Instant::now(),
