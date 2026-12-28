@@ -18,12 +18,9 @@ import {
 } from "./bindings/react.ts";
 import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
 
-import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  MinusIcon,
-  PlusIcon,
 } from "../../../shared/ui/icons.tsx";
 import { defaultEditorPreferences } from "../appearance/editorPreferences.ts";
 
@@ -37,24 +34,8 @@ const fonts = [
   { label: "自定义", value: "" },
 ];
 
-export function EditorSettings() {
-  const service = useEditorPreferenceService();
-  const root = useWorkbenchUiValue((state) => state.contextPath);
-  const p = useEditorPreferences();
-  const [previewSize, setPreviewSize] = useState<number>();
-  const remote = useEditorPreferences(root);
-  const [advanced, setAdvanced] = useState(false);
-  const [customBase, setCustomBase] = useState<string>();
-  const custom =
-    customBase === p.fontFamily || !fonts.some((f) => f.value === p.fontFamily);
+function usePreferenceChange() {
   const [error, report] = useState("");
-  if (!service?.supports()) return null;
-  const showRemote =
-    service.supports("remoteAutoSave") && root && isRemoteProjectPath(root);
-  const display =
-    service.supports("font") ||
-    service.supports("tabSize") ||
-    service.supports("softWrap");
   function change(apply: () => void) {
     try {
       apply();
@@ -63,16 +44,154 @@ export function EditorSettings() {
       report("无法保存编辑器设置，请检查存储后重试。");
     }
   }
-  function stepSize(delta: 1 | -1) {
-    change(() => {
-      if (!service) return;
-      const fontSize = Math.min(
-        72,
-        Math.max(8, service.read().fontSize + delta),
-      );
-      service.update({ fontSize });
-    });
-  }
+  return { error, change };
+}
+
+export function CodeDisplaySettings() {
+  const service = useEditorPreferenceService();
+  const p = useEditorPreferences();
+  const [previewSize, setPreviewSize] = useState<number>();
+  const [customBase, setCustomBase] = useState<string>();
+  const custom =
+    customBase === p.fontFamily || !fonts.some((f) => f.value === p.fontFamily);
+  const { error, change } = usePreferenceChange();
+  if (!service || (!service.supports("font") && !service.supports("softWrap")))
+    return null;
+  return (
+    <>
+      {error && (
+        <p role="alert" className="text-danger-ink">
+          {error}
+        </p>
+      )}
+      <SettingCard label="代码显示">
+        {service.supports("font") && (
+          <>
+            <SettingRow
+              label="代码字体"
+              footer={
+                custom && (
+                  <textarea
+                    aria-label="自定义代码字体"
+                    className={settingsTextareaClass}
+                    key={p.fontFamily}
+                    defaultValue={p.fontFamily}
+                    maxLength={160}
+                    rows={2}
+                    spellCheck={false}
+                    onKeyDown={(e) => {
+                      if (
+                        e.nativeEvent.isComposing ||
+                        e.nativeEvent.keyCode === 229
+                      )
+                        return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    onBlur={(event) => {
+                      const input = event.currentTarget;
+                      if (input.value === p.fontFamily) return;
+                      change(() => {
+                        // CSS 字体列表里的换行属于空白，存储层仅接收单行值。
+                        const fontFamily = input.value
+                          .replace(/[\r\n]+/g, " ")
+                          .trim();
+                        service.update({ fontFamily });
+                        input.value = service.read().fontFamily;
+                        setCustomBase(undefined);
+                      });
+                    }}
+                  />
+                )
+              }
+            >
+              <Listbox
+                label="代码字体"
+                fullWidth
+                options={fonts}
+                value={custom ? "" : p.fontFamily}
+                onChange={(fontFamily) => {
+                  if (!fontFamily) return setCustomBase(p.fontFamily);
+                  change(() => {
+                    service.update({ fontFamily });
+                    setCustomBase(undefined);
+                  });
+                }}
+              />
+            </SettingRow>
+            <SettingRow
+              label="代码字号（px）"
+              footer={
+                <code
+                  aria-label="代码字体预览"
+                  className="mt-1 block max-h-64 min-w-0 w-full overflow-auto whitespace-pre rounded-control border border-line bg-base px-4 py-3 text-ink"
+                  style={{
+                    fontFamily: p.fontFamily,
+                    fontSize: previewSize ?? p.fontSize,
+                    lineHeight: 1.75,
+                  }}
+                >
+                  <span className="hljs-comment">
+                    // 区分相似字符：0 O 1 l I
+                  </span>
+                  {"\n"}
+                  <span className="hljs-keyword">String</span>{" "}
+                  <span className="hljs-title">userLabel</span>(int id) {"{"}
+                  {"\n"}
+                  {"    "}
+                  <span className="hljs-keyword">return</span> id &gt;{" "}
+                  <span className="hljs-number">0</span> ?{" "}
+                  <span className="hljs-string">"用户 "</span> + id :{" "}
+                  <span className="hljs-string">"访客"</span>;{"\n"}
+                  {"}"}
+                </code>
+              }
+            >
+              <IntegerSettingInput
+                onPreview={setPreviewSize}
+                key={p.fontSize}
+                label="代码字号（px）"
+                value={p.fontSize}
+                min={8}
+                max={72}
+                emptyValue={p.fontSize}
+                round={Math.round}
+                blurOnEnter
+                onChange={(fontSize) =>
+                  change(() => service.update({ fontSize }))
+                }
+              />
+            </SettingRow>
+          </>
+        )}
+        {service.supports("softWrap") && (
+          <SettingRow label="默认软换行" desc="只影响显示，不修改文件内容。">
+            <ToggleSwitch
+              label="默认软换行"
+              checked={p.softWrap}
+              onChange={(softWrap) =>
+                change(() => service.update({ softWrap }))
+              }
+            />
+          </SettingRow>
+        )}
+      </SettingCard>
+    </>
+  );
+}
+
+export function EditorSettings() {
+  const service = useEditorPreferenceService();
+  const root = useWorkbenchUiValue((state) => state.contextPath);
+  const p = useEditorPreferences();
+  const remote = useEditorPreferences(root);
+  const [advanced, setAdvanced] = useState(false);
+  const { error, change } = usePreferenceChange();
+  if (!service?.supports()) return null;
+  const showRemote =
+    service.supports("remoteAutoSave") && root && isRemoteProjectPath(root);
   function number(
     label: string,
     field: "tabSize" | "autoSaveDelayMs",
@@ -131,151 +250,6 @@ export function EditorSettings() {
                 checked={remote.remoteAutoSave}
                 onChange={(value) =>
                   change(() => service.setRemoteAutoSave(root, value))
-                }
-              />
-            </SettingRow>
-          )}
-        </SettingCard>
-      )}
-      {display && (
-        <SettingCard label="代码显示">
-          {service.supports("font") && (
-            <>
-              <SettingRow
-                label="代码字体"
-                footer={
-                  custom && (
-                    <textarea
-                      aria-label="自定义代码字体"
-                      className={settingsTextareaClass}
-                      key={p.fontFamily}
-                      defaultValue={p.fontFamily}
-                      maxLength={160}
-                      rows={2}
-                      spellCheck={false}
-                      onKeyDown={(e) => {
-                        if (
-                          e.nativeEvent.isComposing ||
-                          e.nativeEvent.keyCode === 229
-                        )
-                          return;
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      onBlur={(event) => {
-                        const input = event.currentTarget;
-                        if (input.value === p.fontFamily) return;
-                        change(() => {
-                          // CSS 字体列表里的换行属于空白，存储层仅接收单行值。
-                          const fontFamily = input.value
-                            .replace(/[\r\n]+/g, " ")
-                            .trim();
-                          service.update({ fontFamily });
-                          input.value = service.read().fontFamily;
-                          setCustomBase(undefined);
-                        });
-                      }}
-                    />
-                  )
-                }
-              >
-                <Listbox
-                  label="代码字体"
-                  fullWidth
-                  options={fonts}
-                  value={custom ? "" : p.fontFamily}
-                  onChange={(fontFamily) => {
-                    if (!fontFamily) return setCustomBase(p.fontFamily);
-                    change(() => {
-                      service.update({ fontFamily });
-                      setCustomBase(undefined);
-                    });
-                  }}
-                />
-              </SettingRow>
-              <SettingRow
-                label="代码字号（px）"
-                footer={
-                  <code
-                    aria-label="代码字体预览"
-                    className="mt-1 block max-h-64 min-w-0 w-full overflow-auto whitespace-pre rounded-control border border-line bg-base px-4 py-3 text-ink"
-                    style={{
-                      fontFamily: p.fontFamily,
-                      fontSize: previewSize ?? p.fontSize,
-                      lineHeight: 1.75,
-                    }}
-                  >
-                    <span className="hljs-comment">
-                      // 区分相似字符：0 O 1 l I
-                    </span>
-                    {"\n"}
-                    <span className="hljs-keyword">String</span>{" "}
-                    <span className="hljs-title">userLabel</span>(int id) {"{"}
-                    {"\n"}
-                    {"    "}
-                    <span className="hljs-keyword">return</span> id &gt;{" "}
-                    <span className="hljs-number">0</span> ?{" "}
-                    <span className="hljs-string">"用户 "</span> + id :{" "}
-                    <span className="hljs-string">"访客"</span>;{"\n"}
-                    {"}"}
-                  </code>
-                }
-              >
-                <div
-                  className="inline-flex items-center rounded-control border border-line-strong bg-base p-0.5 focus-within:border-focus-ring [&_input]:max-w-14 [&_input]:appearance-none [&_input]:border-0 [&_input::-webkit-inner-spin-button]:appearance-none"
-                  onInput={(event) => {
-                    const target = event.target;
-                    if (target instanceof HTMLInputElement)
-                      setPreviewSize(
-                        target.validity.valid && target.value
-                          ? target.valueAsNumber
-                          : undefined,
-                      );
-                  }}
-                  onBlur={() => setPreviewSize(undefined)}
-                >
-                  <IconButton
-                    iconSize="standard"
-                    aria-label="减小字号"
-                    disabled={(previewSize ?? p.fontSize) <= 8}
-                    onClick={() => stepSize(-1)}
-                  >
-                    <MinusIcon />
-                  </IconButton>
-                  <IntegerSettingInput
-                    key={p.fontSize}
-                    label="代码字号（px）"
-                    value={p.fontSize}
-                    min={8}
-                    max={72}
-                    emptyValue={p.fontSize}
-                    round={Math.round}
-                    blurOnEnter
-                    onChange={(fontSize) =>
-                      change(() => service.update({ fontSize }))
-                    }
-                  />
-                  <IconButton
-                    iconSize="standard"
-                    aria-label="增大字号"
-                    disabled={(previewSize ?? p.fontSize) >= 72}
-                    onClick={() => stepSize(1)}
-                  >
-                    <PlusIcon />
-                  </IconButton>
-                </div>
-              </SettingRow>
-            </>
-          )}
-          {service.supports("softWrap") && (
-            <SettingRow label="默认软换行" desc="只影响显示，不修改文件内容。">
-              <ToggleSwitch
-                label="默认软换行"
-                checked={p.softWrap}
-                onChange={(softWrap) =>
-                  change(() => service.update({ softWrap }))
                 }
               />
             </SettingRow>

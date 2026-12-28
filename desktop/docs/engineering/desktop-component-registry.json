@@ -2296,7 +2296,7 @@
   },
   "plugins/workbench/ui/EditorSettings.tsx": {
     "definitions": {
-      "编辑输入": ["EditorSettings", "EditorSettings/number"]
+      "编辑输入": ["CodeDisplaySettings", "EditorSettings", "EditorSettings/number"]
     },
     "targets": []
   },

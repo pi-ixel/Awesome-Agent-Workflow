@@ -2,9 +2,20 @@ import { useState, type ReactNode } from "react";
 export { SegmentedControl } from "./controls/SegmentedControl.tsx";
 
 import { HelpHint } from "./HelpHint.tsx";
-import { settingsNumberInputClass } from "./inputStyles.ts";
-import { settingsLabelClass, settingsDescriptionClass } from "./settingsTypography.ts";
-export { dialogInputClass, fieldSurfaceClass, settingsInputClass, settingsNumberInputClass, settingsTextareaClass } from "./inputStyles.ts";
+import { IconButton } from "./IconButton.tsx";
+import { MinusIcon, PlusIcon } from "./icons.tsx";
+import { fieldSurfaceClass, settingsNumberInputClass } from "./inputStyles.ts";
+import {
+  settingsLabelClass,
+  settingsDescriptionClass,
+} from "./settingsTypography.ts";
+export {
+  dialogInputClass,
+  fieldSurfaceClass,
+  settingsInputClass,
+  settingsNumberInputClass,
+  settingsTextareaClass,
+} from "./inputStyles.ts";
 
 /** 整数设置在失焦或回车时提交，取整与空值规则由设置项提供。 */
 export function IntegerSettingInput({
@@ -15,6 +26,7 @@ export function IntegerSettingInput({
   round,
   emptyValue,
   blurOnEnter = false,
+  onPreview,
   onChange,
 }: {
   readonly label: string;
@@ -24,36 +36,71 @@ export function IntegerSettingInput({
   readonly round: (value: number) => number;
   readonly emptyValue: number;
   readonly blurOnEnter?: boolean;
+  readonly onPreview?: (value: number | undefined) => void;
   readonly onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
-  function commit() {
-    const parsed = draft.trim() === "" ? emptyValue : Number(draft);
-    const next = Number.isFinite(parsed)
-      ? Math.min(max, Math.max(min, round(parsed)))
-      : value;
+  const parsed = draft.trim() === "" ? emptyValue : Number(draft);
+  const current = Number.isFinite(parsed)
+    ? Math.min(max, Math.max(min, round(parsed)))
+    : value;
+  const name = label.replace(/（px）$/, "");
+  function commit(delta = 0) {
+    const next = Math.min(max, Math.max(min, current + delta));
     setDraft(String(next));
+    onPreview?.(undefined);
     if (next !== value) onChange(next);
   }
 
   return (
-    <input
-      type="number"
-      inputMode="numeric"
-      aria-label={label}
-      min={min}
-      max={max}
-      step={1}
-      value={draft}
-      onChange={(event) => setDraft(event.currentTarget.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter") return;
-        if (blurOnEnter) event.currentTarget.blur();
-        else commit();
-      }}
-      className={settingsNumberInputClass}
-    />
+    <div
+      className={`${fieldSurfaceClass} inline-flex min-h-8 items-center px-0.5 focus-within:border-focus-ring [&_input]:min-h-0 [&_input]:max-w-none [&_input]:border-0 [&_input]:bg-transparent [&_input]:px-0 [&_input]:appearance-none [&_input::-webkit-inner-spin-button]:appearance-none [&_input::-webkit-outer-spin-button]:appearance-none`}
+    >
+      <IconButton
+        iconSize="compact"
+        aria-label={"减小" + name}
+        disabled={current <= min}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => commit(-1)}
+      >
+        <MinusIcon />
+      </IconButton>
+      <input
+        type="number"
+        inputMode="numeric"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={1}
+        value={draft}
+        onChange={(event) => {
+          const input = event.currentTarget;
+          setDraft(input.value);
+          onPreview?.(
+            input.validity.valid && input.value
+              ? input.valueAsNumber
+              : undefined,
+          );
+        }}
+        onBlur={() => commit()}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          if (blurOnEnter) event.currentTarget.blur();
+          else commit();
+        }}
+        className={settingsNumberInputClass}
+        style={{ width: Math.max(4, String(max).length + 1) + "ch" }}
+      />
+      <IconButton
+        iconSize="compact"
+        aria-label={"增大" + name}
+        disabled={current >= max}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => commit(1)}
+      >
+        <PlusIcon />
+      </IconButton>
+    </div>
   );
 }
 
@@ -124,9 +171,7 @@ export function SettingRow({
           )}
           {help ? <HelpHint label={label} description={help} /> : null}
           {desc !== undefined && desc.length > 0 ? (
-            <p className={`mt-1 ${settingsDescriptionClass}`}>
-              {desc}
-            </p>
+            <p className={`mt-1 ${settingsDescriptionClass}`}>{desc}</p>
           ) : null}
         </div>
         {children !== undefined ? (
