@@ -92,6 +92,7 @@
     "专用渲染依赖 · @codemirror/view"
   ],
   "plugins/documents/ui/FileTree.tsx": ["FileTree · <canvas>"],
+  "plugins/documents/ui/IndexIndicator.tsx": ["IndexIndicator · <svg>"],
   "plugins/documents/ui/MarkdownSourceEditor.tsx": [
     "专用渲染依赖 · @codemirror/commands",
     "专用渲染依赖 · @codemirror/lang-markdown",
