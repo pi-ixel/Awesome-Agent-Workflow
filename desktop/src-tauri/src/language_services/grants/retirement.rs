@@ -107,3 +107,30 @@ fn retry_busy_retirement_after_restart_without_touching_live_or_unmarked_indexes
         second
     );
 }
+
+#[test]
+fn clean_v1_keeps_its_live_generation_and_never_adopts_an_unmarked_directory() {
+    let home = tempdir().unwrap();
+    let root = tempdir().unwrap();
+    let project = workspace(&[]);
+    let token = format!("{:032x}", 42);
+    let payload = json!({
+        "a": {
+            "identity": [root.path().canonicalize().unwrap(), "one", {"relatedPaths": []}],
+            "generation": &token
+        }
+    });
+    fs::write(home.path().join("grants-v1"), format!("{payload}\nclean-v1")).unwrap();
+    let mut ledger = Ledger::open(Some(home.path())).unwrap();
+    let current = ledger
+        .authorized("a", Some(&project), root.path(), "one", || 2)
+        .unwrap();
+    assert_eq!(current, token);
+    let unrelated = home.path().join(&token);
+    drop(Index::open(&unrelated, "unknown").unwrap());
+    assert!(ledger.directory(&current, root.path()).is_err());
+    assert!(!unrelated.join("registered-v1").exists());
+    ledger.revoke("a");
+    assert!(ledger.purge_retired().is_err());
+    assert!(unrelated.join("index-v1.sqlite").is_file());
+}
