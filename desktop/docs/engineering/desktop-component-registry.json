@@ -383,8 +383,10 @@
       "布局与操纵": [
         "Btn",
         "CodeIntelligenceSettings",
-        "CodeIntelligenceSettings/option",
-        "CodeIntelligenceSettings/prompt"
+        "EditorIntelligence",
+        "IntelligencePanel",
+        "IntelligencePanel/option",
+        "IntelligencePanel/prompt"
       ]
     },
     "targets": []
