@@ -234,6 +234,7 @@ impl Inventory {
     pub(crate) fn ready_java(
         root: &Path,
         files: Vec<(String, (String, [u8; 32], u64))>,
+        classify: impl Fn(&str) -> Option<Language>,
         epoch: Arc<AtomicU64>,
         revision: u64,
         reads: Arc<ReadControl>,
@@ -241,9 +242,12 @@ impl Inventory {
         current: Arc<dyn Fn(bool) -> bool + Send + Sync>,
     ) -> Result<Self> {
         let mut entries = BTreeMap::new();
-        let language = Language::Java;
         for (name, (confirmed, digest, bytes)) in files {
-            if !name.ends_with(".java") { return Err(Error::Denied); }
+            let language = match classify(&name) {
+                Some(Language::Java) if name.ends_with(".java") => Language::Java,
+                Some(Language::Web) if !super::project_model(&name) => Language::Web,
+                _ => return Err(Error::Denied),
+            };
             let key = uri(language, root, &name)?;
             if key != confirmed { return Err(Error::Stale); }
             let entry = Entry { name: name.into(), language, digest, bytes };

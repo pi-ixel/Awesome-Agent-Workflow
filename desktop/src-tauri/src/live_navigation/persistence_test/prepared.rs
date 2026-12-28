@@ -8,10 +8,10 @@ fn prepared_java_requires_continuous_coverage() {
     const CHILD: &str = "AAW_JAVA_COVERAGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
         for variant in ["java", "maven", "mixed"] {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
-            .env(CHILD,variant).status().unwrap();
-        assert!(status.success(), "{variant}");
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
+                .env(CHILD, variant).status().unwrap();
+            assert!(status.success(), "{variant}");
         }
         return;
     }
@@ -81,7 +81,8 @@ fn prepared_java_requires_continuous_coverage() {
         assert!(inventory.contains(Language::Web, "tsconfig.json"));
         assert!(inventory.contains(Language::Web, "client.ts"));
         let symbols = scope.query(scope.cancel(), json!({
-            "op":"documentSymbol", "path":display_path(&root.join("client.ts")), "source":client
+            "op":"documentSymbol", "path":display_path(&root.join("client.ts")), "source":client,
+            "position":{"line":0,"character":0}
         }), &Windows::default(), None).unwrap();
         assert!(symbols["items"].as_array().unwrap().iter().any(|i| i["name"]=="ping"), "{symbols}");
     }
