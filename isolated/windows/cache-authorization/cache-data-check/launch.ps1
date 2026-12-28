@@ -100,9 +100,9 @@ try {
          try {
            $logText=$reader.ReadToEnd()
            if ($Mode -eq "watch" -and $watchPhase -lt 2) {
-             $total=267-$watchPhase
+             $total=287-$watchPhase
              if($logText.Contains("I1 stage=CACHE watcher request $total status=None")){
-               if (!$logText.Contains("CACHE private root verified") -or !$logText.Contains("I1 stage=CACHE background partial") -or [IO.File]::ReadAllText("$privateLocal\com.aaw.i1.cache.$Seed\test-owner") -cne $Seed) { throw 'missing watcher ownership' }
+               if (!$logText.Contains("CACHE private root verified") -or !$logText.Contains("I1 stage=CACHE background ready") -or [IO.File]::ReadAllText("$privateLocal\com.aaw.i1.cache.$Seed\test-owner") -cne $Seed) { throw 'missing watcher ownership' }
                foreach($check in @($root,$dir,$homeRun,$fixture)) {
                  if(([IO.File]::GetAttributes($check) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'watcher target reparse'}
                }

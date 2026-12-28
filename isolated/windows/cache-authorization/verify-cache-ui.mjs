@@ -172,25 +172,25 @@ for(const name of ["preflight","cold","warm","watch","front"]){
   if(name!=="preflight"){
     assert.ok(fs.statSync(path.join(root,dir,"frame-09.png")).size>0);
     item.receipt=JSON.parse(fs.readFileSync(path.join(root,"run-"+seed,"receipt-"+name),"utf8"));
-    const q=progress.find(p=>p.phase==="partial");
-    assert.ok(q && q.planned>=266 && q.analyzed===q.planned && q.indexed===q.analyzed);
-    assert.ok(progress.every(v=>(["watch","front"].includes(name)?["scanning","indexing","partial","invalidated"]:["scanning","indexing","partial"]).includes(v.phase)&& v.analyzed<=v.planned && v.indexed<=v.analyzed));
+    const q=progress.find(p=>p.phase==="ready");
+    assert.ok(q && q.planned>=286 && q.analyzed===q.planned && q.indexed===q.analyzed);
+    assert.ok(progress.every(v=>(["watch","front"].includes(name)?["scanning","indexing","ready","invalidated"]:["scanning","indexing","ready"]).includes(v.phase)&& v.analyzed<=v.planned && v.indexed<=v.analyzed));
     if(name==="cold")assert.ok(progress.some(p=>p.phase==="scanning" || p.phase==="indexing"));
     const obs=Array.from(log.matchAll(/CACHE observed (\{.*?\})/g),m=>JSON.parse(m[1]));
-    if(name==="watch"){assert.ok(obs.length>=3);assert.ok(obs.some(v=>v.stats[2]===1&&v.parses[0]===1));assert.ok(log.includes("CACHE watcher confirmed 267")&&log.includes("CACHE watcher confirmed 266"));item.watcher=obs;}else if(name==="front")assert.ok(obs.length>=1);else assert.equal(obs.length,1);
+    if(name==="watch"){assert.ok(obs.length>=3);assert.ok(obs.some(v=>v.stats[2]===1&&v.parses[0]===1));assert.ok(log.includes("CACHE watcher confirmed 287")&&log.includes("CACHE watcher confirmed 286"));item.watcher=obs;}else if(name==="front")assert.ok(obs.length>=1);else assert.equal(obs.length,1);
     assert.equal(q.mapperCandidates,item.receipt.mapperCandidates);
     assert.ok(q.mapperCandidates>0);
     if(name!=="front")assert.equal(progress.at(-1).databaseBytes,item.receipt.sqliteBytes);
     item.background=obs[0];
     console.log("BACKGROUND",name,JSON.stringify(item.background),JSON.stringify(q));
     const [h,m,w]=obs[0].stats;
-    if(name==="cold")assert.ok(m>=266 && w>=266 && obs[0].parses[0]===266);
-    else assert.ok(h>=266 && m===0 && w===0 && obs[0].parses[0]===0);
-    assert.ok(log.includes("CACHE background partial ") && !log.includes("I1 stage=FAIL"));
+    if(name==="cold")assert.ok(m>=286 && w>=286 && obs[0].parses[0]===266);
+    else assert.ok(h>=286 && m===0 && w===0 && obs[0].parses[0]===0);
+    assert.ok(log.includes("CACHE background ready ") && !log.includes("I1 stage=FAIL"));
     if(name!=="front"){
       assert.ok(log.includes("CACHE no file opened")&&!log.includes("public source loaded")&&!log.includes("CACHE navigation"));
     }else{
-      assert.ok(log.indexOf("CACHE background partial ")<log.indexOf("I1 stage=measure panel "));
+      assert.ok(log.indexOf("CACHE background ready ")<log.indexOf("I1 stage=measure panel "));
       assert.ok(log.includes("CACHE navigation front L52 -> L127"));
       for(const event of ["typed","undo"]){assert.equal(log.split("CACHE unchanged "+event+" ").length,3); for(const round of [1,2])assert.ok(counters.some(c=>c.label===event+"-"+round));}
       assert.equal(Number(log.match(/CACHE final bytes (\d+)/)?.[1]),item.receipt.sqliteBytes);

@@ -145,6 +145,7 @@ if mode in sequence:
             if uri.lower().endswith(".java"):
                 java.add(next(path for path in wanted if uri.lower().endswith("/"+path.lower())))
             if uri.lower().endswith(".xml"): 
+                assert provider=='java-mybatis' and version==1
                 xml_rows+=1
                 xml.add(next(x for x in wanted_xml if uri.lower().endswith("/"+x.lower())))
             key=next((k for k,t in targets.items() if uri.lower().endswith("/"+t.lower())),digest((uri+"\n"+provider).encode()))
