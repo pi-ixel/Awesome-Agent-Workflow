@@ -342,7 +342,7 @@ impl Pass {
             if !self.current(scope) { return Err(STALE.into()); }
             *listing = Some(search.clone());
             drop(listing);
-            if complete && let Some(files) = receipts
+            eprintln!("AUDIT complete={complete} receipts={:?}", receipts.as_ref().map(Vec::len)); if complete && let Some(files) = receipts
                 && files.len() == names.len()
                 && self.state.lock().is_ok_and(|s| s.planned == files.len()
                     && s.indexed == s.planned && s.analyzed == s.planned)
@@ -365,7 +365,7 @@ impl Pass {
     ) {
         let Ok(mut cache) = scope.cache.try_lock() else { return };
         let epoch = self.epoch.load(Ordering::Acquire);
-        if cache.epoch != 0 && cache.epoch != epoch { return; }
+        eprintln!("AUDIT inventory={} disk={} pending={} workers={} dirty={} editor={} partial={} continuation={} cursors={} related={} busy={}",cache.inventory.is_some(),cache.disk.len(),cache.pending.len(),cache.workers.len(),cache.dirty.len(),cache.editor.len(),cache.partial,cache.continuation.is_some(),!scope.editor_cursors.is_empty(),cache.related.len(),scope.indexing.busy()); if cache.epoch != 0 && cache.epoch != epoch { return; }
         // A resident foreground session already has saved text. Adding a
         // manifest to it makes Java reconcile every resident file per query.
         // Only hand off an existing session if it was streaming from disk.
@@ -417,14 +417,14 @@ impl Pass {
                     (domain, session)
                 }
             };
-            let mut worker = inventory.with_checked_root(|| {
+            eprintln!("AUDIT binding"); let mut worker = inventory.with_checked_root(|| {
                 domain.bind_preparing_java(Language::Java, &scope.key, session.clone(),
                     None, Some(inventory.clone()), Some(&token))
             })??;
             worker.continuations = scope.editor_cursors.clone();
             Ok((inventory, session, worker))
         };
-        let result = prepare();
+        let result = prepare(); eprintln!("AUDIT error={:?} cancelled={}", result.as_ref().err(),token.cancelled());
         if let Ok(mut batch) = self.batch.lock() { batch.take(); }
         if let Ok((inventory, session, worker)) = result
             && !token.cancelled()
