@@ -991,6 +991,38 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn multiline_literal_keeps_original_offsets_and_complete_receipts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("source.txt");
+        let prefix = format!("\u{feff}{}🧭", " ".repeat(8192 - 3 - 4 - 1 - 3));
+        let word = "名".repeat(2300);
+        let raw = format!("尾\r\n{word}\r🧭");
+        let query = format!("尾\n{word}\n🧭");
+        let text = format!("{prefix}{raw} next");
+        std::fs::write(&path, &text).unwrap();
+        let mut c = search(&root, "test", Files::new());
+        c.filters = Filters::compile(&json!({}), &query).unwrap();
+        let hit = page(&mut c, &root, 0)["items"][0].clone();
+        assert_eq!(hit["line"], 1, "{hit}");
+        assert_eq!(hit["column"], prefix.encode_utf16().count());
+        assert_eq!(hit["endLine"], 3);
+        assert_eq!(hit["endColumn"], 3);
+        assert_eq!(hit["hitByte"], prefix.len());
+        assert_eq!(hit["endByte"], prefix.len() + raw.len());
+        assert_eq!(hit["matchedTruncated"], true);
+        assert!(hit.to_string().len() < 4096);
+        assert!(confirm(&root, &c.key, &hit, None, || Ok(())).unwrap());
+        let mut forged = hit.clone();
+        forged["endLine"] = json!(4);
+        assert!(!confirm(&root, &c.key, &forged, None, || Ok(())).unwrap());
+        let time = path.metadata().unwrap().modified().unwrap();
+        std::fs::write(&path, text.replacen("名", "错", 1)).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        assert!(!confirm(&root, &c.key, &hit, None, || Ok(())).unwrap());
+    }
     #[test]
     fn text_options() {
         let basic = Filters::compile(&json!({}), "a.b").unwrap();
