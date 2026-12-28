@@ -67,8 +67,23 @@ fn retire(scope: &Scope, pass: &Pass, event: Notice) {
     if !pass.current(scope) || !scope.indexing.0.lock().is_ok_and(|slot| {
         slot.as_ref().is_some_and(|p| std::ptr::eq(p.as_ref(), pass))
     }) { return; }
-    match event {
-        Notice::Changed | Notice::Overflow | Notice::Disconnected => scope.forget(&[]),
+    // On Windows the first traversal itself can coincide with a burst of
+    // directory writes. Retire everything as usual, then allow ONE clean
+    // scan after that enumeration drains. Never recover a coverage gap,
+    // a cancelled pass, or a pass that has begun indexing.
+    let drain = (event == Notice::Changed && pass.retry_scan
+        && pass.state.lock().is_ok_and(|s| s.phase == "scanning"))
+        .then(|| scope.catalog.lock().ok()?.upgrade()).flatten();
+    scope.forget(&[]);
+    if let Some(search) = drain
+        && let Some(owner) = active().filter(|s| std::ptr::eq(s.as_ref(), scope))
+        && !scope.revoked.load(Ordering::Acquire) && settings::running()
+        && !lifecycle::closing()
+        && let Ok(mut slot) = scope.indexing.0.lock()
+        && slot.as_ref().is_some_and(|p| std::ptr::eq(p.as_ref(), pass))
+        && let Ok(next) = start(&owner, pass.notify.clone(), pass.started, Some(search))
+    {
+        *slot = Some(next);
     }
 }
 
