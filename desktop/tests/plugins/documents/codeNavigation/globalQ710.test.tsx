@@ -11,6 +11,8 @@ import {
 } from "@testing-library/react";
 import { it, expect, vi, afterEach } from "vitest";
 import { GlobalSearch } from "../../../../src/plugins/documents/search/GlobalSearch.tsx";
+import { Feedback } from "../../../../src/shared/ui/feedback.ts";
+import { navigationPreference } from "../../../../src/shared/navigationPreference.ts";
 import {
   distinct,
   recentRows,
@@ -154,6 +156,55 @@ it.each([false, true])("没有可见文件面板时搜索不拦截，焦点留�
   } finally {
     chat.remove();
   }
+});
+it.each([
+  [root, "off", "请在设置 → 编辑器中开启代码智能，再搜索项目内容。"],
+  [root, "unavailable", "请在设置 → 编辑器中开启代码智能，再搜索项目内容。"],
+  [root, "on", "当前工作区尚未授权，暂时无法搜索项目内容。"],
+  ["//aaw-remote/test/project", "off", "远程项目仅支持文件名搜索。"],
+] as const)("未获正文搜索权限时只提示原因 %s %s", (project, preference, message) => {
+  const keys = searchShortcuts();
+  vi.spyOn(navigationPreference, "read").mockReturnValue(preference);
+  const optIn = vi.spyOn(navigationPreference, "set");
+  const notify = vi.fn();
+  const read = vi.fn();
+  const documents = { preview: read, openFileSearch: read, textWindow: read } as unknown as DocumentsService;
+  let visible = false;
+  render(
+    <Feedback.Provider value={notify}>
+      <textarea aria-label="聊天" />
+      <GlobalSearch root={project} documents={documents} shortcutScope={() => visible ? documents : undefined}
+        navigation={{ openPath: vi.fn(), openFileTree: vi.fn() }} current={() => true} />
+    </Feedback.Provider>,
+    { wrapper: keys.wrapper },
+  );
+  const chat = screen.getByLabelText("聊天");
+  chat.focus();
+  const find = { key: "f", code: "KeyF", shiftKey: true, ctrlKey: true };
+  expect(fireEvent.keyDown(chat, find)).toBe(true);
+  visible = true;
+  fireEvent.compositionStart(chat);
+  expect(fireEvent.keyDown(chat, find)).toBe(true);
+  fireEvent.compositionEnd(chat);
+  for (const excluded of ["terminal-panel", "browser-panel"]) {
+    chat.dataset.testid = excluded;
+    expect(fireEvent.keyDown(chat, find)).toBe(true);
+    delete chat.dataset.testid;
+  }
+  chat.setAttribute("aria-modal", "true");
+  expect(fireEvent.keyDown(chat, find)).toBe(true);
+  chat.removeAttribute("aria-modal");
+  expect(notify).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(chat, find)).toBe(false);
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message }));
+  act(() => keys.service.update("global.projectSearch", ["Alt+Shift+J"]));
+  expect(fireEvent.keyDown(chat, find)).toBe(true);
+  expect(fireEvent.keyDown(chat, { key: "j", code: "KeyJ", altKey: true, shiftKey: true })).toBe(false);
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(chat).toHaveFocus();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+  expect(optIn).not.toHaveBeenCalled();
 });
 it("双 Shift 显示六分类、当前工作区、去重的最近与会话文件，无预热", () => {
   const { preview, page, grant } = setup();

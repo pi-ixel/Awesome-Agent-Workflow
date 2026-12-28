@@ -1,6 +1,8 @@
 import { isEditingShortcut, projectFind, useSearchShortcuts } from "./projectFind.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
+import { navigationPreference } from "../../../shared/navigationPreference.ts";
+import { useFeedback } from "../../../shared/ui/feedback.ts";
 import { readQueries, saveQueries } from "../codeNavigation/historyStorage.ts";
 import { useDraftContext } from "../codeNavigation/draftContext.ts";
 import { useLayoutEffect } from "react";
@@ -65,6 +67,7 @@ function startSearchTiming() {
 
 export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScope: () => object | undefined }) {
   const { shortcuts } = useDocumentControls();
+  const notify = useFeedback();
   const [open, set] = useState<boolean | string>(false);
   const composing = useRef(false);
   const grant = useGrant(props.documents);
@@ -73,7 +76,6 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
       ? grant
       : undefined;
   useEffect(() => {
-    if (!local) return;
     function key(e: KeyboardEvent) {
       if (
         e.target instanceof Element &&
@@ -83,12 +85,22 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
       )
         return;
       if (
-        !composing.current && (shortcuts || projectFind(e)) && shortcutScope() && local?.current() &&
+        !composing.current && (shortcuts || projectFind(e)) && shortcutScope() &&
         !document.querySelector('[aria-modal="true"]')
       ) {
+        const authorized = local?.current() ? local : undefined;
+        if (!authorized && !notify) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        set(local?.id ?? false);
+        if (authorized) set(authorized.id);
+        else notify?.({
+          variant: "info",
+          message: isRemoteProjectPath(props.root)
+            ? "远程项目仅支持文件名搜索。"
+            : navigationPreference.read() === "on"
+              ? "当前工作区尚未授权，暂时无法搜索项目内容。"
+              : "请在设置 → 编辑器中开启代码智能，再搜索项目内容。",
+        });
       }
     }
     if (shortcuts) return shortcuts.bind("global.projectSearch", (e) => {
@@ -98,7 +110,7 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
     });
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [local, shortcuts, shortcutScope]);
+  }, [local, shortcuts, shortcutScope, notify, props.root]);
 
   const [memory, storeHistory] = useState<{
     grant: typeof local;
