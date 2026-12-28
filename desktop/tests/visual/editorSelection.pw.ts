@@ -113,9 +113,9 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         const editorRect = (await view.boundingBox())!;
         expect(Math.abs(dock.width - editorRect.width)).toBeLessThanOrEqual(2);
         expect(dock.y + dock.height).toBeLessThanOrEqual(editorRect.y + 1);
-        const menu = bar.getByLabel("更多查找选项");
-        await expect(menu.locator("svg:visible circle")).toHaveCount(1);
-        const controls = [menu, query, bar.getByLabel("在选区中搜索"), bar.getByLabel("关闭查找")];
+        const findMenu = bar.getByLabel("更多查找选项");
+        await expect(findMenu.locator("svg:visible circle")).toHaveCount(1);
+        const controls = [findMenu, query, bar.getByLabel("在选区中搜索"), bar.getByLabel("关闭查找")];
         let previousRight = dock.x;
         for (const control of controls) {
           const rect = (await control.boundingBox())!;
