@@ -20,7 +20,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   windows:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-cache-kept-e2cf9a34' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-cache-pin-ef0e2f0b' }}
     name: Windows ${{ matrix.case }}
     runs-on: windows-2022
     timeout-minutes: 125
@@ -37,7 +37,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: e2cf9a34504918bc1f7f479fb1929db5a4279281
+          ref: ef0e2f0b6d69862020546275c1c088fbb78f62a5
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -101,7 +101,7 @@ jobs:
         if: matrix.suite == 'native'
         timeout-minutes: 12
         env:
-          CANDIDATE: e2cf9a34504918bc1f7f479fb1929db5a4279281
+          CANDIDATE: ef0e2f0b6d69862020546275c1c088fbb78f62a5
         run: |
           $ErrorActionPreference = 'Stop'
           $head = git rev-parse HEAD
@@ -118,7 +118,7 @@ jobs:
         id: workbench
         timeout-minutes: 12
         env:
-          CANDIDATE: e2cf9a34504918bc1f7f479fb1929db5a4279281
+          CANDIDATE: ef0e2f0b6d69862020546275c1c088fbb78f62a5
         run: |
           $ErrorActionPreference='Stop'
           $head=git rev-parse HEAD
@@ -144,7 +144,7 @@ jobs:
         if: matrix.suite == 'native'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: workbench-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}-e2cf9a34504918bc1f7f479fb1929db5a4279281
+          name: workbench-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}-ef0e2f0b6d69862020546275c1c088fbb78f62a5
           path: ${{ runner.temp }}/workbench-summary.json
           if-no-files-found: error
           retention-days: 14
@@ -153,9 +153,9 @@ jobs:
         if: always() && !cancelled() && steps.pinned.outcome == 'success'
         run: |
           $ErrorActionPreference='Stop'
-          if($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_REF -cne 'refs/heads/codex/isolated-cache-kept-e2cf9a34'){throw 'identity boundary'}
+          if($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_REF -cne 'refs/heads/codex/isolated-cache-pin-ef0e2f0b'){throw 'identity boundary'}
           $id=Get-Content "$env:RUNNER_TEMP/compiled-identity.json" -Raw|ConvertFrom-Json
-          if((git rev-parse HEAD) -cne $id.commit -or $id.commit -cne 'e2cf9a34504918bc1f7f479fb1929db5a4279281' -or (Get-FileHash src-tauri/target/ci-tests/desktop-ci-tests.exe).Hash.ToLowerInvariant() -cne $id.exeSha256){throw 'wrong original binary'}
+          if((git rev-parse HEAD) -cne $id.commit -or $id.commit -cne 'ef0e2f0b6d69862020546275c1c088fbb78f62a5' -or (Get-FileHash src-tauri/target/ci-tests/desktop-ci-tests.exe).Hash.ToLowerInvariant() -cne $id.exeSha256){throw 'wrong original binary'}
           $base=Get-Item -LiteralPath "$env:RUNNER_TEMP/workbench-gate"
           if($base.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'workbench root link'}
           $cases=@(Get-ChildItem -LiteralPath $base.FullName -Directory -Filter 'run-*')
@@ -186,7 +186,7 @@ jobs:
           SCENARIO: ${{ matrix.case }}
         run: |
           $ErrorActionPreference='Stop'
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne 'e2cf9a34504918bc1f7f479fb1929db5a4279281') { throw 'unverified candidate' }
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne 'ef0e2f0b6d69862020546275c1c088fbb78f62a5') { throw 'unverified candidate' }
           if ((git -C ../.probe rev-parse HEAD) -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) { throw "unverified script source" }
           $lock=Get-Content -LiteralPath 'src-tauri/Cargo.lock' -Raw
           if (!$lock.Contains('name = "tao"'+[char]10+'version = "0.38.0"') -and !$lock.Contains('name = "tao"'+[char]13+[char]10+'version = "0.38.0"')) {throw 'unknown Tao version'}
@@ -202,7 +202,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'modified product or original workbench' }
       - name: Stage public source data only
         id: fixture
-        if: always() && !cancelled() && steps.bound.outcome == 'success' && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-cache-kept-e2cf9a34' && !inputs.release_head && !inputs.verify_prepared
+        if: always() && !cancelled() && steps.bound.outcome == 'success' && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-cache-pin-ef0e2f0b' && !inputs.release_head && !inputs.verify_prepared
         shell: python
         run: |
           import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
@@ -244,7 +244,7 @@ jobs:
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
-          CANDIDATE: e2cf9a34504918bc1f7f479fb1929db5a4279281
+          CANDIDATE: ef0e2f0b6d69862020546275c1c088fbb78f62a5
         run: node scripts/cache-data-check/build.mjs
       - name: Private app-data authorization without any native consent dialog
         id: ruoyi
@@ -252,7 +252,7 @@ jobs:
         timeout-minutes: 28
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
-          CANDIDATE: e2cf9a34504918bc1f7f479fb1929db5a4279281
+          CANDIDATE: ef0e2f0b6d69862020546275c1c088fbb78f62a5
         run: node scripts/verify-cache-ui.mjs
       - name: Require all phases and validate separate binaries
         if: always() && !cancelled()

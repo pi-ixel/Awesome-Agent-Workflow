@@ -11,7 +11,7 @@ import tailwind from "@tailwindcss/vite";
 const release=false;
 const profile=release?"release":"debug";
 assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
-assert.equal(process.env.GITHUB_REF,"refs/heads/codex/isolated-cache-kept-e2cf9a34");
+assert.equal(process.env.GITHUB_REF,"refs/heads/codex/isolated-cache-pin-ef0e2f0b");
 assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
 assert.equal(process.env.CHECKS_ONLY,"true");
 const desktop = fileURLToPath(new URL("../", import.meta.url));

@@ -1,6 +1,6 @@
 param([ValidateSet('preflight','cold','warm','watch','front')] [string]$Mode,[string]$Workspace,[string]$Seed)
 $ErrorActionPreference='Stop'
-if($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne 'refs/heads/codex/isolated-cache-kept-e2cf9a34' -or $env:CHECKS_ONLY -cne 'true'){throw "Ephemeral GitHub VM required"}
+if($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne 'refs/heads/codex/isolated-cache-pin-ef0e2f0b' -or $env:CHECKS_ONLY -cne 'true'){throw "Ephemeral GitHub VM required"}
 $root=(Resolve-Path -LiteralPath $Workspace).Path
 if ($root -ne [IO.Path]::Combine($env:RUNNER_TEMP,'cache-workbench')) {throw 'unknown root'}
 

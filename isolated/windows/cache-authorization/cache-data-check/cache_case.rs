@@ -24,7 +24,7 @@ fn cache_webview() {
     check_desktop();
     assert_eq!(env("GITHUB_REPOSITORY"),"pi-ixel/Awesome-Agent-Workflow");
     assert_eq!(env("GITHUB_EVENT_NAME"),"workflow_dispatch");
-    assert_eq!(env("GITHUB_REF"),"refs/heads/codex/isolated-cache-kept-e2cf9a34");
+    assert_eq!(env("GITHUB_REF"),"refs/heads/codex/isolated-cache-pin-ef0e2f0b");
     assert_eq!(env("CHECKS_ONLY"),"true");
     let id = env("EDITOR_UI_ID");
     let owner = env("CACHE_APP_OWNER");
