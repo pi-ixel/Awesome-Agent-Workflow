@@ -1,0 +1,131 @@
+name: Q106 Windows Desktop clean cache rollback
+on:
+  push:
+    branches: [probe/q106-rollback-93b7]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [71168558af2efdbd8a9785be20255cc4a35e4cbf]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Read pinned public Java sources only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP h
+          $list = Join-Path $env:RUNNER_TEMP files.txt
+          git init -q $root
+          git -C $root -c core.longpaths=true fetch -q --depth=1 https://github.com/apache/hadoop.git 4d7825309348956336b8f06a08322b78422849b1
+          if ($LASTEXITCODE) { throw 'fetch' }
+          git -C $root -c core.longpaths=true -c core.autocrlf=false checkout --detach FETCH_HEAD --quiet
+          if ($LASTEXITCODE) { throw 'checkout' }
+          git -C $root rev-parse HEAD
+          git -C $root -c core.quotepath=false ls-files -- '*.java' | Set-Content -Encoding utf8NoBOM $list
+          Get-Content $list | Measure-Object
+          "Q106_ROOT=$root" >> $env:GITHUB_ENV
+          "Q106_LIST=$list" >> $env:GITHUB_ENV
+      - name: Build separately pinned old and managed Desktop native hosts
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $product='desktop/src-tauri/src/language_services/domain.rs'
+          foreach ($mode in 'managed','bounded') {
+            if ($mode -eq 'bounded') {
+              if ((git rev-parse HEAD:legacy-domain.rs) -ne '8bc1754f49364d530fe62ddcfca63bc6cb160f7e') { throw 'legacy blob mismatch' }
+              Copy-Item -LiteralPath legacy-domain.rs -Destination $product
+              (Get-Item $product).LastWriteTime = Get-Date
+            }
+            $want=if($mode -eq 'bounded'){'8bc1754f49364d530fe62ddcfca63bc6cb160f7e'}else{'a9cffa17e329b9d97809a995e0ee2531b0d9ef17'}
+            if((git hash-object $product) -ne $want){throw 'unexpected domain'}
+            Write-Host "$mode $want"
+            Push-Location desktop/src-tauri
+            $messages=cargo test --locked --lib --target x86_64-pc-windows-msvc --no-run --message-format=json-render-diagnostics
+            if($LASTEXITCODE){throw 'build failed'}
+            $exe=@($messages | ForEach-Object {$_ | ConvertFrom-Json} | Where-Object {$_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable})
+            if ($exe.Count -ne 1){throw 'test target'}
+            Copy-Item -LiteralPath $exe[0].executable -Destination "$env:RUNNER_TEMP/$mode.exe"
+            Get-FileHash "$env:RUNNER_TEMP/$mode.exe"
+            Pop-Location
+          }
+      - name: Compare closed DB and fence before and after rollback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Add-Type -Path ./TreeProbe.cs
+          $dir=Join-Path $env:RUNNER_TEMP receipts
+          $env:Q106_CACHE=Join-Path $env:RUNNER_TEMP original
+          New-Item -ItemType Directory -Path $dir,$env:Q106_CACHE | Out-Null
+          function Get-CacheStamp {
+            Get-ChildItem -LiteralPath $env:Q106_CACHE -File -Force | Sort-Object Name | ForEach-Object { $_.Name + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash }
+          }
+          foreach ($phase in 'legacy','upgrade','rollback','reopen') {
+            $env:Q106_PHASE=$phase
+            if($phase -eq 'rollback'){
+              $dup=Join-Path $env:RUNNER_TEMP isolated-copy
+              Copy-Item -LiteralPath $env:Q106_CACHE -Destination $dup -Recurse
+              $env:Q106_CACHE=$dup
+              $before=Get-CacheStamp
+              $before
+            }
+            $mode=if($phase -in 'legacy','rollback'){'bounded'}else{'managed'}
+            $db=Join-Path $env:Q106_CACHE index-v1.sqlite
+            $journal=$db+'-journal'
+            $samples=[Collections.Generic.List[string]]::new()
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            $job=Start-Process -WindowStyle Hidden -FilePath "$env:RUNNER_TEMP/$mode.exe" -ArgumentList 'q106_rollback_copy','--ignored','--nocapture' -PassThru -RedirectStandardOutput "$dir/$phase.out" -RedirectStandardError "$dir/$phase.err"
+            $next=0
+            $ram=0L
+            $peak=0L
+            $logPeak=0L
+            while(!$job.HasExited){
+              $t=$timer.ElapsedMilliseconds
+              if ($t -ge $next){
+                $r=[TreeProbe]::Snapshot($job.Id,$t,"$dir/$phase-process.csv")
+                $ram=[Math]::Max($ram,[long]$r.Split(',')[2])
+                $next=$t+50
+              }
+              $main=[long]([IO.FileInfo]::new($db).Length)
+              $log=[long]([IO.FileInfo]::new($journal).Length)
+              $samples.Add("$t,$main,$log")
+              $peak=[Math]::Max($peak,($main+$log))
+              $logPeak=[Math]::Max($logPeak,$log)
+              Start-Sleep -Milliseconds 2
+            }
+            $job.WaitForExit()
+            $samples | Set-Content "$dir/$phase-disk.csv"
+            Get-Content "$dir/$phase.err","$dir/$phase.out"
+            Write-Host "$phase PWS=$ram DB+journal=$peak journal=$logPeak count=$($samples.Count)"
+            if ($job.ExitCode -or !(Select-String -Quiet -Path "$dir/$phase.out" -Pattern '1 passed')){throw 'native failed'}
+            if ($phase -eq 'rollback'){
+              $after=Get-CacheStamp
+              $after
+              if (Compare-Object $before $after){throw 'old runtime changed cache'}
+            }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: host-rollback-receipts
+          path: ${{ runner.temp }}/receipts/*.csv
