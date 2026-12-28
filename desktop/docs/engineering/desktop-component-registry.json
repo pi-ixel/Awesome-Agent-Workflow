@@ -400,6 +400,12 @@
     },
     "targets": []
   },
+  "plugins/documents/ui/selectionActions.tsx": {
+    "definitions": {
+      "导航与列表": ["SelectionActions"]
+    },
+    "targets": []
+  },
   "plugins/documents/ui/workbench.tsx": {
     "definitions": {
       "提示与确认": [
