@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [2c26d4ff7880d233b6aa9923706d8509ea39b53f, 8a6ea353529e0dda21a3fc679af628fe20d14e66]
+        rev: [3d9fb572c059a240a42ebe9da43f352faddafaba]
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -44,6 +44,6 @@ jobs:
           Get-Content $list | Measure-Object
           "Q106_ROOT=$root" >> $env:GITHUB_ENV
           "Q106_LIST=$list" >> $env:GITHUB_ENV
-      - name: Replay Desktop cold and reopen
+      - name: Check first and second Desktop relations after ready
         working-directory: desktop/src-tauri
-        run: cargo test --locked --lib --target x86_64-pc-windows-msvc q106_hadoop_host_durability -- --ignored --nocapture
+        run: cargo test --locked --lib --target x86_64-pc-windows-msvc q106_ready_scope -- --ignored --nocapture
