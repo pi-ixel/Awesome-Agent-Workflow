@@ -166,3 +166,10 @@ fn excluded_batch(buffer: &[u32], count: usize) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+pub(in crate::live_navigation) fn mark_lost(scope: &Scope) {
+    let pass = scope.indexing.0.lock().unwrap().clone().unwrap();
+    let guard = pass.coverage.lock().unwrap();
+    guard.as_ref().unwrap().2.store(true, Ordering::Release);
+}

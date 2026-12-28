@@ -117,7 +117,7 @@ impl Scope {
                 && doc.name.ends_with(".rs") && self.links.is_empty()
         });
         // Old results and cursors always expire, even if the saved facts survive.
-        self.reset_cache(|cache, previous, epoch| Cache {
+        self.reset_cache(true, |cache, previous, epoch| Cache {
             saved_rust: if let Some(doc) = closing {
                 SavedRust::advance(self, cache, previous, epoch, doc, true)
             } else {

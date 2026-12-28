@@ -268,12 +268,21 @@ impl Scope {
     // 先使清单与在途请求失效，不能等待调用方可能仍持有的分析缓存锁。
     // 撤权时保留 domain，最后一位读取者退出后再清理其持久化授权。
     fn fence_reads(&self) -> (u64, u64) {
+        self.fence(false)
+    }
+    fn fence(&self, draft_only: bool) -> (u64, u64) {
+        // Serialize a saved-index handover against its coverage callback. Revocation
+        // and filesystem changes always invalidate, even while this lock is held.
+        let change = draft_only.then(|| self.indexing.draft_fence()).flatten();
         let epoch = next_view();
         let previous = self.epoch.fetch_max(epoch, Ordering::AcqRel);
-        if let Ok(mut c) = self.catalog.lock() {
-            *c = std::sync::Weak::new();
+        if change.is_none() || !self.indexing.advance_saved(self, previous, epoch) {
+            if let Ok(mut c) = self.catalog.lock() {
+                *c = std::sync::Weak::new();
+            }
+            self.indexing.invalidate();
         }
-        self.indexing.invalidate();
+        drop(change);
         if let Ok(requests) = self.editor_requests.lock() {
             for cancel in requests.values() {
                 cancel.cancel()
@@ -284,10 +293,10 @@ impl Scope {
         (previous, epoch)
     }
     fn invalidate(&self) {
-        self.reset_cache(|_, _, _| Cache::default());
+        self.reset_cache(false, |_, _, _| Cache::default());
     }
-    fn reset_cache(&self, reset: impl FnOnce(Cache, u64, u64) -> Cache) {
-        let (previous, epoch) = self.fence_reads();
+    fn reset_cache(&self, draft_only: bool, reset: impl FnOnce(Cache, u64, u64) -> Cache) {
+        let (previous, epoch) = if draft_only { self.fence(true) } else { self.fence_reads() };
         if let Ok(mut t) = self.text.try_lock() {
             *t = None
         }
@@ -686,6 +695,7 @@ impl Scope {
         }
     }
     fn confirm_file(&self, lane: QueryLane<'_>, input: &Value) -> Result<Value> {
+        self.indexing.check_saved(self)?;
         self.verify()?;
         let epoch = input["epoch"].as_u64().ok_or(STALE)?;
         self.check_lane(lane, epoch)?;
@@ -780,6 +790,7 @@ impl Scope {
             return Err(STALE.into());
         }
         let _foreground = self.indexing.foreground();
+        self.indexing.check_saved(self)?;
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
@@ -1582,7 +1593,9 @@ impl Scope {
 }
 pub fn catalog(label: &str, path: &Path) -> Option<Arc<Search>> {
     let s = active()?;
-    (label == "main" && path == Path::new(&display_path(&s.root))).then(|| s.index())
+    if label != "main" || path != Path::new(&display_path(&s.root)) { return None; }
+    s.indexing.check_saved(&s).ok()?;
+    Some(s.index())
 }
 // Cache only exclusion hints while the existing recursive root watcher owns the lease.
 pub fn watch_start(path: &Path, id: u64) {
