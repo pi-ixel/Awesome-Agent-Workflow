@@ -1,3 +1,4 @@
+import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
 import { indexProgress, indexSummary } from "../../../shared/indexProgress.ts";
 import { EnvironmentSettings } from "./EnvironmentSettings.tsx";
 import { useWorkbenchShortcuts } from "./bindings/react.ts";
@@ -69,7 +70,12 @@ export function EditorIntelligence() {
   return <IntelligencePanel compact />;
 }
 function IntelligencePanel({ compact }: { compact: boolean }) {
-  const [manage, setManage] = useState(false);
+  const indexRequested = useWorkbenchUiValue((state) => state.settingsInitialTab === "code-intelligence");
+  const request = useWorkbenchUiValue((state) => state.settingsTabRequest);
+  const [manage, setManage] = useState(indexRequested);
+  useEffect(() => {
+    if (indexRequested) setManage(true);
+  }, [indexRequested, request]);
   const shortcuts = useWorkbenchShortcuts();
   useEffect(pref.inspect, []);
   const code = useSyncExternalStore(pref.subscribe, pref.read);

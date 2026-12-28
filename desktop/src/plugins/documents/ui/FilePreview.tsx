@@ -1,3 +1,4 @@
+import { IndexIndicator } from "./IndexIndicator.tsx";
 import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
 import { pendingCodeVisit } from "../search/textLocation.ts";
@@ -932,6 +933,7 @@ export function FilePreview({
           <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
           {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
         </span>}
+        <IndexIndicator command={grant?.current() && insidePath(grant.root, path) ? grant.indexProgress : undefined} />
         {problems.button}
         {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
           <FileTreeIcon className="ui-icon-16" />
