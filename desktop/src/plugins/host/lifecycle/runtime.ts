@@ -587,7 +587,7 @@ export class DesktopHost implements HostService {
       run: (request) => this.resources.run(() => runner.run(request)),
       exists: (path) => this.resources.run(() => runner.exists(path)),
     };
-    const panel = new NativePanelService(this.invoke);
+    const panel = new NativePanelService(this.invoke, this.exitGate.isExiting);
     const files = createDocumentFileHost(
       this.exitGate.isExiting,
       panel,
