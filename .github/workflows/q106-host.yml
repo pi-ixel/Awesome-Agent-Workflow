@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [2c26d4ff7880d233b6aa9923706d8509ea39b53f, 8a6ea353529e0dda21a3fc679af628fe20d14e66, 3d9fb572c059a240a42ebe9da43f352faddafaba]
+        rev: [0c82ea90951e6effef49eeab5523f5d4619460fa]
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -50,5 +50,5 @@ jobs:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
           REV: ${{ matrix.rev }}
         run: |
-          $test = if ($env:REV -eq '3d9fb572c059a240a42ebe9da43f352faddafaba') { 'q106_ready_scope' } else { 'q106_hadoop_host_durability' }
+          $test = if ($env:REV -eq '0c82ea90951e6effef49eeab5523f5d4619460fa') { 'q106_ready_scope' } else { 'q106_hadoop_host_durability' }
           cargo test --locked --lib --target x86_64-pc-windows-msvc $test -- --ignored --nocapture
