@@ -934,10 +934,6 @@ export function FilePreview({
             <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
             {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
           </span>}
-          {problems.button}
-          {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
-            <FileTreeIcon className="ui-icon-16" />
-          </IconButton>}
           {canSwitchView && !compactHeader && (
             <SegmentedControl
               groupLabel="文件视图"
@@ -960,6 +956,10 @@ export function FilePreview({
             {dirty ? "未保存" : null}
           </span>
         ) : null}
+        {problems.button}
+        {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
+          <FileTreeIcon className="ui-icon-16" />
+        </IconButton>}
         {remoteSource && document ? (
           <span className="text-ui-xs text-ink-subtle" data-hint="SSH 普通源码仅支持浏览">只读</span>
         ) : document ? (

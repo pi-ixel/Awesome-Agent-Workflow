@@ -786,6 +786,15 @@ export function SettingsIcon(props: IconProps) {
   );
 }
 
+export function CircleInfoIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 11v5M12 7.5h.01" />
+    </Svg>
+  );
+}
+
 /** 帮助（Lucide circle-help）。顶栏帮助菜单触发器。 */
 export function CircleHelpIcon(props: IconProps) {
   return (
