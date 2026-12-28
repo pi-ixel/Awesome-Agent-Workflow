@@ -113,13 +113,18 @@ const defaultMode = Facet.define<boolean, boolean>({
 
 function changedNodes(tr: Transaction, nodes: Node[]) {
   let lexical = false;
-  tr.changes.iterChanges((from, to, _, __, inserted) => {
+  tr.changes.iterChanges((from, to, next, _, inserted) => {
+    if (lexical) return;
+    const before = tr.startState.doc.lineAt(from);
     // Identifier edits away from a delimiter cannot affect the lexer. Include
     // both neighbours so splitting or joining a delimiter forces a new scan.
     if (
-      tr.startState.doc.lineAt(from).number !==
-        tr.startState.doc.lineAt(to).number ||
+      before.number !== tr.startState.doc.lineAt(to).number ||
       inserted.lines !== 1 ||
+      // A single hex digit can turn an escape into a Java delimiter or
+      // invalidate it. Check both lines, even for an identifier-only edit.
+      before.text.includes("\\") ||
+      tr.newDoc.lineAt(next).text.includes("\\") ||
       !/^\w*$/.test(inserted.toString()) ||
       !/^\w+$/.test(
         tr.startState.sliceDoc(

@@ -22,6 +22,7 @@ import {
   documentFileHost,
 } from "../../helpers/documents.ts";
 import { createMarkdownEditor } from "../../../src/plugins/documents/editor/editor.ts";
+import { docMode } from "../../../src/plugins/documents/ui/javaDocs.ts";
 import { SourceEditor } from "../../../src/plugins/documents/ui/SourceEditor.tsx";
 import { FilePreview } from "../../../src/plugins/documents/ui/FilePreview.tsx";
 
@@ -811,5 +812,33 @@ it("Java 文档单段切换只改变展示，选中隐藏文本时自动展开�
   } finally {
     ui.unmount();
     documents.dispose();
+  }
+});
+
+it("Java Unicode 转义改变注释边界时，增量渲染、撤回和重开保持一致", () => {
+  const doc = "/**\n * \\u0X2a/ class A {} /*\n */\n";
+  const from = doc.indexOf("X");
+  const make = (source: string) =>
+    new EditorView({ doc: source, extensions: docMode(true) });
+  const view = make(doc);
+  try {
+    expect(view.dom.querySelector(".aaw-doc-card")).not.toBeNull();
+    for (const insert of ["0", "X"]) {
+      view.dispatch({ changes: { from, to: from + 1, insert } });
+      const fresh = make(view.state.doc.toString());
+      try {
+        expect(view.dom.querySelectorAll(".aaw-doc-card")).toHaveLength(
+          fresh.dom.querySelectorAll(".aaw-doc-card").length,
+        );
+        if (insert === "0") {
+          expect(view.dom.querySelector(".aaw-doc-card")).toBeNull();
+          expect(view.contentDOM).toHaveTextContent("class A {}");
+        }
+      } finally {
+        fresh.destroy();
+      }
+    }
+  } finally {
+    view.destroy();
   }
 });
