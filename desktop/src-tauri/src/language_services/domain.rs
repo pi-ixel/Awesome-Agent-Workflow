@@ -43,13 +43,13 @@ impl Domain {
             {
                 return Err(Error::Denied);
             }
-            // Keep the cache volume reserve independent of the in-memory budget.
+            // Core admits writes against the real cache volume including its journal and slack.
             Some(Runtime::open_managed(
                 scope,
                 &base,
                 budget.clone(),
                 dir,
-                3 * 1024 * 1024 * 1024,
+                0,
             )?)
         } else {
             None

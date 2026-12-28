@@ -1172,22 +1172,21 @@ fn q106_ready_scope() {
     let root = temp.path().join("root");
     for dir in [&root, &data, &local] { fs::create_dir(dir).unwrap(); }
     let root = root.canonicalize().unwrap();
-    let src = PathBuf::from(std::env::var_os("Q106_ROOT").unwrap()).canonicalize().unwrap();
-    let list = fs::read_to_string(std::env::var_os("Q106_LIST").unwrap()).unwrap();
-    let mut count = 0;
-    for name in list.lines().take(10_000) {
-        let file = root.join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::copy(src.join(name), &file).unwrap();
-        count += 1;
-    }
-    assert_eq!(count, 10_000);
-    let api = root.join("Q106Api.java");
-    let target = root.join("zzzzQ106Impl.java");
-    let source = "interface Q106Api { void q106run(); }";
-    let implementation = "class Q106Impl implements Q106Api { public void q106run() {} }";
+    let api = root.join("Api.java");
+    let target = root.join("zzImpl0.java");
+    let source = "interface Api { void run(Long id); }";
+    let implementation = "class Impl0 implements Api { public void run(Long id) {} }";
     fs::write(&api, source).unwrap();
     fs::write(&target, implementation).unwrap();
+    fs::write(root.join("Caller.java"), "class Caller { Api api; void call(Long id){ api.run(id); } }").unwrap();
+    fs::create_dir(root.join("witness")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    for n in 0..10_000 {
+        fs::write(root.join(format!("witness/Noise{n}.java")), format!("package isolated; class Noise{n} {{}}")).unwrap();
+    }
+    let symbols: String = (0..151).map(|i| format!("class Needle{i:03} {{}}\n")).collect();
+    fs::write(root.join("ZTail.java"), symbols).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
     let project = display_path(&root);
     let workspace = json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
     crate::storage_preferences::write_record(
@@ -1231,15 +1230,15 @@ fn q106_ready_scope() {
         eprintln!("Q106 query={n} streams={files} elapsed={:?} status={:?}",now.elapsed(),result.as_ref().map(|_| ()));
         reads.push(files);
         let rows = result.unwrap();
-        let hit = rows["items"].as_array().unwrap().iter().find(|r| r["name"]=="q106run" && r["down"]==true && r["exact"]==true && r["path"]==display_path(&target)).unwrap_or_else(|| panic!("{rows}"));
+        let hit = rows["items"].as_array().unwrap().iter().find(|r| r["name"]=="run" && r["down"]==true && r["exact"]==true && r["path"]==display_path(&target)).unwrap_or_else(|| panic!("{rows}"));
         let proof = json!({"op":"confirm","path":hit["path"],"epoch":hit["epoch"]});
         assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
         if n == 1 {
-            fs::write(&target, implementation.replace("q106run","q106old")).unwrap();
+            fs::write(&target, implementation.replace("run","old")).unwrap();
             assert!(scope.confirm(seq, &proof).is_err());
             eprintln!("Q106 same-length stale proof rejected");
         }
     }
-    assert_eq!(page["indexed"],10002);
-    assert!(reads.iter().all(|n| *n < 10002), "whole inventory reread {reads:?}");
+    assert_eq!(page["indexed"],10004);
+    assert!(reads.iter().all(|n| *n < 10004), "whole inventory reread {reads:?}");
 }

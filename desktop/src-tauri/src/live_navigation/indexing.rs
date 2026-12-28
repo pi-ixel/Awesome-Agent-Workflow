@@ -149,7 +149,9 @@ impl Pass {
             token.cancel();
         }
     }
+    #[track_caller]
     fn stop(&self, phase: &'static str) -> bool {
+        eprintln!("Q106 stop {phase} {:?}", std::panic::Location::caller());
         self.stopped.store(true, Ordering::Release);
         if let Ok(mut listing) = self.catalog.lock() { listing.take(); }
         #[cfg(windows)]
