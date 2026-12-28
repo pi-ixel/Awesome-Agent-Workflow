@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { CircleInfoIcon } from "../../../shared/ui/icons.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { problemSourceKey } from "../editor/workbenchBindings.ts";
 import type { Shortcuts } from "../../workbench/service.ts";
@@ -61,7 +63,14 @@ export function useFileProblems(
       unbind();
     };
   }, [enabled, provider, shortcuts, view]);
-  const label = total ? "当前文件有 " + total + " 个问题" : "检查不完整";
+  const label = total ? "当前文件有 " + total + " 个问题" : "当前文件仅完成部分检查";
+  const expanded = !!panel && panel.owner === provider;
+  const hint = expanded ? undefined : [label, shortcuts?.label("global.problems")].filter(Boolean).join(" · ");
+  function toggle(event: React.MouseEvent<HTMLButtonElement>) {
+    if (!provider || expanded) return close();
+    const rect = event.currentTarget.getBoundingClientRect();
+    setPanel({ x: rect.left, y: rect.bottom, start: 0, owner: provider });
+  }
   const start = panel && panel.start < total ? panel.start : 0;
   const button =
     enabled && provider ? (
@@ -69,29 +78,30 @@ export function useFileProblems(
         {/* Diagnostics are cleared and recomputed on each change. Keep the
             save target stable while the result is in flight. */}
         <span className="inline-flex w-10 shrink-0 justify-center">
-          {(total > 0 || reason) && (
+          {total > 0 ? (
             <ActionButton
               tone="ghost"
               size="compact"
               type="button"
               className="text-warn-ink"
-              aria-label={total && reason ? label + "，检查不完整" : label}
-              data-hint={[label, reason, shortcuts?.label("global.problems")]
-                .filter(Boolean)
-                .join(" · ")}
-              onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                setPanel({
-                  x: rect.left,
-                  y: rect.bottom,
-                  start: 0,
-                  owner: provider,
-                });
-              }}
+              aria-label={reason ? label + "，检查不完整" : label}
+              aria-expanded={expanded}
+              data-hint={hint}
+              onClick={toggle}
             >
-              {total > 99 ? "99+" : total ? String(total) + (reason ? "+" : "") : "!"}
+              {total > 99 ? "99+" : String(total) + (reason ? "+" : "")}
             </ActionButton>
-          )}
+          ) : reason ? (
+            <IconButton
+              iconSize="compact"
+              aria-label={label}
+              aria-expanded={expanded}
+              data-hint={hint}
+              onClick={toggle}
+            >
+              <CircleInfoIcon />
+            </IconButton>
+          ) : null}
         </span>
         {panel?.owner === provider && (
           <NavigationPopup

@@ -398,6 +398,25 @@ it("主动检查保持独立，翻页保留部分原因，撤权后不能定位"
   fireEvent.click(last);
   expect(open).not.toHaveBeenCalled();
 });
+it("Java 仅部分检查且无确定问题时显示中性提示，展开后不重复悬浮说明", () => {
+  const { provider, content } = setup("run()", ["diagnostics"], q => Promise.resolve(page(q, [])));
+  const hook = renderHook(() => useFileProblems(provider, undefined, content));
+  act(() => hook.result.current.report({
+    items: [], complete: false,
+    reason: "Only explicit Java source signatures and provable argument mismatches are covered",
+    open: () => false, current: () => provider.current(),
+  }));
+  const ui = render(<>{hook.result.current.button}</>);
+  const info = screen.getByRole("button", { name: "当前文件仅完成部分检查" });
+  expect(info.querySelector("svg")).toBeTruthy();
+  expect(info).toHaveAttribute("data-hint", "当前文件仅完成部分检查");
+  fireEvent.click(info);
+  ui.rerender(<>{hook.result.current.button}</>);
+  expect(info).not.toHaveAttribute("data-hint");
+  expect(screen.getByText(/仅检查 Java 源码中声明的方法和能确定的参数不匹配/)).toBeTruthy();
+  expect(screen.queryByText("当前文件未发现问题")).toBeNull();
+});
+
 it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作", () => {
   const registry = createShortcuts(createConfigurationScope({
     getItem: () => null, setItem: () => {},

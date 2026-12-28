@@ -84,7 +84,7 @@ export function providerReason(reason?: string) {
     case "Only uniquely resolved direct calls are covered":
       return "部分结果，仅覆盖能唯一确定目标的直接调用";
     case "Only explicit Java source signatures and provable argument mismatches are covered":
-      return "部分结果，仅覆盖 Java 源码中的显式签名和可确定的实参不匹配";
+      return "仅检查 Java 源码中声明的方法和能确定的参数不匹配，其他问题可能未检出。";
     case "Rust path declarations only; local variables and inferred members are not enumerated":
       return "部分结果，仅列出 Rust 路径声明，不含局部变量和推断成员";
     case "Explicit interface members only":
