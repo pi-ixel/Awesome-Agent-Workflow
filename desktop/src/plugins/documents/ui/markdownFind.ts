@@ -54,6 +54,7 @@ const inScope: NonNullable<SearchQuery["test"]> = (_, state, from, to) => {
 function createMarkdownFind(view: EditorView) {
   const listeners = new Set<() => void>();
   let disposed = false;
+  let searchSelection = false;
   let matches: { from: number; to: number }[] = [];
   let snapshot = {
     limited: false,
@@ -79,7 +80,11 @@ function createMarkdownFind(view: EditorView) {
       });
   }
 
-  function update({ state, startState, docChanged, selectionSet }: ViewUpdate) {
+  function update({ state, startState, docChanged, selectionSet, transactions }: ViewUpdate) {
+    for (const tr of transactions) {
+      if (tr.selection || tr.docChanged)
+        searchSelection = tr.isUserEvent("select.search") || tr.isUserEvent("input.replace");
+    }
     const query = getSearchQuery(state);
     const open = searchPanelOpen(state);
     const wasOpen = searchPanelOpen(startState);
@@ -149,6 +154,7 @@ function createMarkdownFind(view: EditorView) {
         view.dispatch({
           selection: { anchor: match.from, head: match.to },
           scrollIntoView: true,
+          userEvent: "select.search",
         });
       }
     },
@@ -167,7 +173,9 @@ function createMarkdownFind(view: EditorView) {
     seedFromSelection() {
       const { doc, selection } = view.state;
       const { from, to } = selection.main;
-      if (disposed || from === to) return;
+      // Pressing Ctrl+F again on a generated hit must not replace a regex or
+      // widen the replacement scope. A user reselection counts even at the same offsets.
+      if (disposed || from === to || (searchSelection && searchPanelOpen(view.state))) return;
       const multiline = doc.lineAt(from).number !== doc.lineAt(to).number;
       const search = multiline ? "" : view.state.sliceDoc(from, to).replaceAll("\\", "\\\\");
       if (searchPanelOpen(view.state)) {
@@ -187,7 +195,7 @@ function createMarkdownFind(view: EditorView) {
       const selection = EditorSelection.create(
         matches.map(({ from, to }) => EditorSelection.range(from, to)),
       );
-      view.dispatch({ selection });
+      view.dispatch({ selection, userEvent: "select.search.matches" });
       view.focus();
     },
     destroy() {
