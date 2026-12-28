@@ -238,6 +238,16 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
   let drag: { id: string; focus: EditorFocus; accept: () => boolean } | undefined;
   function receiver(view: EditorView) {
     if (!active || active.view !== view || !current(active) || receivers.size !== 1) return;
+    // A search or a restored selection has no implicit intent. The user can
+    // still explicitly quote that unchanged range from the active editor.
+    if (focus && !focus.selection && !view.composing) {
+      const { main, ranges } = view.state.selection;
+      const doc = editor.snapshot(active.path);
+      if (main.empty || ranges.length !== 1 || doc?.docId !== focus.docId ||
+        doc.bufferVersion !== focus.version) return;
+      intent = { from: main.from, to: main.to, version: doc.bufferVersion };
+      update();
+    }
     if (!focus?.selection) return;
     return [...receivers][0];
   }
