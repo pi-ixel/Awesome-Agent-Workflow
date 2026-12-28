@@ -248,6 +248,27 @@ fn navigation_native_restart() {
         let bytes = database.metadata().unwrap().len();
         assert!(bytes > 0);
         assert_eq!(page["databaseBytes"].as_u64(), Some(bytes));
+        let saved_path = root.join("Only0.java");
+        let saved = std::fs::read(&saved_path).unwrap();
+        let before = scope.epoch.load(Ordering::Acquire);
+        let document = display_path(&saved_path);
+        let index_bytes = std::fs::read(&database).unwrap();
+        for revision in 1..=3 {
+            let change = if revision == 3 {
+                json!({"revision":revision,"alive":[],"changes":[]})
+            } else {
+                json!({"revision":revision,"alive":["doc"],"changes":[{
+                    "docId":"doc","path":document,"bufferVersion":revision,
+                    "text":format!("class DraftOnly{revision} {{}}")
+                }]})
+            };
+            scope.synchronize(change).unwrap();
+            assert!(scope.epoch.load(Ordering::Acquire) > before);
+            assert_eq!(run("indexStatus").unwrap(), page, "draft must not restart a covered disk index");
+            assert_eq!(std::fs::read(&saved_path).unwrap(), saved);
+            assert_eq!(std::fs::read(&database).unwrap(), index_bytes);
+        }
+        assert!(scope.confirm(scope.cancel(), &json!({"op":"confirm","epoch":before,"path":document})).is_err());
         let result = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         assert_eq!(result["indexed"], 67);
         assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
