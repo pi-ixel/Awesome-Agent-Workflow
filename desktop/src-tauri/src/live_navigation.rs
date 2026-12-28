@@ -1616,9 +1616,14 @@ pub fn watch_start(path: &Path, id: u64) {
 pub fn watch_end(id: Option<u64>) {
     if let Some(s) = active() {
         if let Ok(mut h) = s.hints.lock() {
-            if id.is_none() || h.watcher == id {
+            if h.watcher.is_some() && (id.is_none() || h.watcher == id) {
+                // Reverse the ready lease before releasing exclusion hints. An
+                // unrelated view's unwatch must not cancel the current scope.
+                s.invalidate();
                 h.clear();
                 h.watcher = None;
+            } else if id.is_none() {
+                h.clear();
             }
         }
     }
