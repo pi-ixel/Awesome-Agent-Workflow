@@ -445,12 +445,16 @@ mod tests {
         paths.sort();
         assert_eq!(paths, ["src/coverage/Hit.java", "src/dist/Hit.java", "src/node_modules/Hit.java"]);
         #[cfg(aaw_navigation)]
-        {
+        crate::live_navigation::check_source_masks(|enabled| {
             let mut sources = search.sources().unwrap().unwrap();
+            if !enabled {
+                assert!(sources.is_empty());
+                return;
+            }
             sources.sort();
             assert_eq!(sources.pop().as_deref(), Some("ui/package.json"));
             assert_eq!(sources, paths);
-        }
+        });
     }
 
     #[test]
