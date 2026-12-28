@@ -211,6 +211,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
     let previous = -1;
     for (const step of [
       "code checked false authorized=false",
+      "tree-only double Shift focused, Ctrl+Shift+F disabled notice",
       "editor-off saved before enabling navigation",
       "center code checked true authorized=true",
       "center passed same EOF clean",
@@ -229,6 +230,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
     }
   }
   if (name === "editor-on") {
+    assert.ok(log.includes("I1 stage=tree-only double Shift focused, Ctrl+Shift+F focused"));
     assert.ok(log.includes("I1 stage=center passed direct candidate history wheel clean"));
     assert.ok(log.includes("I1 stage=Alt+6 project groups filtered F4 Peer passed"));
     assert.ok(log.includes("I1 stage=double Shift and project search preview focus restored"));
