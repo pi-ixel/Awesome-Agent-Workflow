@@ -219,7 +219,10 @@ export async function run(mode, root, stage, sleep) {
   try {
     if(root.includes("workbench-gate-draft")){
     const pickAction=async(name,label)=>{
-      const row=()=>text(name)?.closest('[class~="group/project-row"]');
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
       await move(await wait(row,"project "+name),26);
       const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
       await click(action,label+" "+name);
@@ -276,7 +279,7 @@ export async function run(mode, root, stage, sleep) {
       }
       await button("添加文件夹");
       await button("创建项目");
-      await sleep(800);
+      await sleep(800);await stage("ADD "+place.split(/[\\/]/).pop()+" "+JSON.stringify(document.body.innerText.slice(0,380)));
     };
     const closeCancel=async label=>{
       await button("关闭 文件");
@@ -291,7 +294,7 @@ export async function run(mode, root, stage, sleep) {
         await click(()=>all("input")[i],"manual "+i);await insert(value);
       }
       await button("登录");await sleep(1100);
-      await add(root);
+      await add(root);await add(other);
       await button("设置");await file("编辑器");
       const toggle=()=>document.querySelector('input[aria-label="本地自动保存"]');
       await wait(toggle,"autosave");
@@ -301,7 +304,7 @@ export async function run(mode, root, stage, sleep) {
       await browse("alpha",base("alpha"));
       await edit("alpha");
       await closeCancel("alpha");
-      await add(other);
+      
       await browse("bravo",base("bravo"));
       await edit("bravo");
       await closeCancel("bravo");
@@ -341,7 +344,10 @@ export async function run(mode, root, stage, sleep) {
     const draft = label => "//"+label+"草稿🙂\n"+base(label);
     const ref = () => btn("移除本次编辑器引用");
     const pickAction=async(name,label)=>{
-      const row=()=>text(name)?.closest('[class~="group/project-row"]');
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
       await move(await wait(row,"project "+name),26);
       const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
       await click(action,label+" "+name);
@@ -392,7 +398,7 @@ export async function run(mode, root, stage, sleep) {
       }
       await button("添加文件夹");
       await button("创建项目");
-      await sleep(800);
+      await sleep(800);await stage("ADD "+place.split(/[\\/]/).pop()+" "+JSON.stringify(document.body.innerText.slice(0,380)));
     };
     const closeCancel=async label=>{
       await button("关闭 文件");
@@ -410,9 +416,9 @@ export async function run(mode, root, stage, sleep) {
     const entry=()=>all('[aria-label="消息输入框"]')[0];
     const pickLine=async label=>{
       await click(()=>fileRow(2),"second line",34);
-      await press("Home","Home",36);
+      await press("Home","Home",36,2);await press("ArrowDown","ArrowDown",40);
       await press("End","End",35,8);
-      const selected=()=>document.getSelection()?.toString().trim();
+      const selected=()=>{const v=editor().state;return v.sliceDoc(v.selection.main.from,v.selection.main.to).trim()};
       await stage("selected "+selected());
       await wait(()=>selected()==='String key = "'+label+'";',"selection "+label);
       if(ref())throw Error("implicit ref");
@@ -426,7 +432,7 @@ export async function run(mode, root, stage, sleep) {
       await wait(()=>text(reply)&&!ref()&&!entry()?.value,"payload "+reply);
     };
     for(const [name,place,label] of [["fixture",root,"alpha"],["twin",other,"bravo"]]){
-      await add(place);
+      if(place===root){await add(root);await add(other);}
       await pickAction(name,"新建会话");
       await wait(entry,"entry "+label);
       if(ref()||entry().value)throw Error("crossed input");
@@ -443,7 +449,10 @@ export async function run(mode, root, stage, sleep) {
     return;}
     if(root.includes("workbench-gate-search")){
     const pickAction=async(name,label)=>{
-      const row=()=>text(name)?.closest('[class~="group/project-row"]');
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
       await move(await wait(row,"project "+name),26);
       const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
       await click(action,label+" "+name);
