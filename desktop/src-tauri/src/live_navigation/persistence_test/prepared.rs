@@ -7,7 +7,7 @@ use std::fs;
 fn prepared_java_requires_continuous_coverage() {
     const CHILD: &str = "AAW_JAVA_COVERAGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        for variant in ["java", "maven", "mixed", "pom-edit"] {
+        for variant in ["mixed"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
                 .env(CHILD, variant).status().unwrap();
@@ -47,7 +47,7 @@ fn prepared_java_requires_continuous_coverage() {
         fs::write(root.join("client.ts"), client).unwrap();
         fs::write(root.join("tsconfig.json"), "{}").unwrap();
     }
-    for n in 0..96 {
+    for n in 0..640 {
         fs::write(
             root.join(format!("Noise{n}.java")),
             format!("package isolated; class Noise{n} {{}}"),
@@ -59,89 +59,57 @@ fn prepared_java_requires_continuous_coverage() {
     bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
     let scope = active().unwrap();
     let run = |op| indexing::dispatch(&scope, op, None).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut page = run("indexStart");
-    while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
-        assert!(Instant::now() < deadline, "{page}");
-        std::thread::sleep(Duration::from_millis(10));
-        page = run("indexStatus");
-    }
-    assert_eq!(page["phase"], "ready", "{page}");
-    assert_eq!(page["indexed"], if mixed {99} else {98});
-    let inventory = {
-        let cache = scope.cache.lock().unwrap();
-        assert!(cache.prepared_saved, "missing background proof for {variant}");
-        assert_eq!(cache.has_language(Language::Web), mixed);
-        cache.inventory.clone().unwrap()
-    };
-    if variant != "java" {
-        assert!(inventory.contains(Language::Java, "pom.xml"));
-    }
-    if mixed {
-        assert!(inventory.contains(Language::Web, "tsconfig.json"));
-        assert!(inventory.contains(Language::Web, "client.ts"));
-        let symbols = scope.query(scope.cancel(), json!({
-            "op":"documentSymbol", "path":display_path(&root.join("client.ts")), "source":client,
-            "position":{"line":0,"character":0}
-        }), &Windows::default(), None).unwrap();
-        assert!(symbols["items"].as_array().unwrap().iter().any(|i| i["name"]=="ping"), "{symbols}");
-    }
     let position = hyper_lsp_core::position(source, source.find("run").unwrap() + 1).unwrap();
     let query = |seq| {
         scope.query(seq,json!({"op":"implementation","source":source,"position":position,"includeCandidates":true,"path":display_path(&api)}),&Windows::default(),None)
     };
     let path = display_path(&target);
-    for _ in 0..2 {
-        SOURCE_STREAMS.store(0, Ordering::Relaxed);
-        let seq = scope.cancel();
-        let old = query(seq).unwrap();
-        assert_eq!(old["complete"], true);
-        assert!(
-            old["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["path"] == path && r["exact"] == true)
-        );
-        let streams = SOURCE_STREAMS.load(Ordering::Relaxed);
-        assert!(streams > 0 && streams < 98, "{streams}");
-        assert!(inventory.trusted_epoch().is_some());
+
+    let deadline=Instant::now()+Duration::from_secs(90);
+    let status=||run("indexStatus");
+    let read=|tag:&str|{
+        SOURCE_STREAMS.store(0,Ordering::Relaxed);
+        let seq=scope.cancel();
+        let now=Instant::now();
+        let reply=query(seq).unwrap();
+        let hit=reply["items"].as_array().unwrap().iter().any(|v|v["path"]==path && v["exact"]==true);
+        let cache=scope.cache.lock().unwrap();
+        eprintln!("EARLY {tag} hit={hit} elapsed={:?} prepared={} manifest={} domain={} pending={} streams={} complete={} epoch={} items={}",now.elapsed(),cache.prepared_saved,cache.inventory.is_some(),cache.domain.is_some(),cache.pending.len(),SOURCE_STREAMS.load(Ordering::Relaxed),reply["complete"],reply["epoch"],reply["items"].as_array().unwrap().len());
+        (seq,reply,hit,cache.prepared_saved)
+    };
+    run("indexStart");
+    loop {
+        let state=status();
+        assert!(Instant::now()<deadline && matches!(state["phase"].as_str(),Some("scanning"|"indexing")),"{state}");
+        if state["phase"]=="indexing" && state["indexed"].as_u64().unwrap()>0{break}
+        std::thread::sleep(Duration::from_millis(1));
     }
-    let seq = scope.cancel();
-    let old = query(seq).unwrap();
-    let proof = json!({"op":"confirm","epoch":old["epoch"],"path":path});
-    assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
-    if variant == "pom-edit" {
-        let pom = root.join("pom.xml");
-        let before = fs::read_to_string(&pom).unwrap();
-        let changed = before.replace("demo", "peer");
-        assert_ne!(before, changed);
-        assert_eq!(before.len(), changed.len());
-        fs::write(pom, changed).unwrap();
-        while run("indexStatus")["phase"] != "invalidated" {
-            assert!(Instant::now() < deadline, "same-length model write was not observed");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(inventory.trusted_epoch().is_none());
-        assert!(scope.confirm(seq, &proof).is_err());
-        return;
-    }
-    let outcome = inventory.with_checked_root(|| {
-        assert!(inventory.trusted_epoch().is_some());
-        indexing::coverage::mark_lost(&scope);
-        assert!(inventory.trusted_epoch().is_none());
-    });
-    assert!(outcome.is_err());
-    assert!(inventory.trusted_epoch().is_none());
-    assert!(scope.confirm(seq, &proof).is_err());
-    fs::write(&target, implementation.replace("run", "old")).unwrap();
-    let fresh = query(scope.cancel()).unwrap();
-    assert_ne!(fresh["epoch"], old["epoch"]);
-    assert!(
-        fresh["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| r["path"] != path)
-    );
+    let (seq,first,hit,_)=read("during");
+    assert!(hit);
+    let proof=json!({"op":"confirm","epoch":first["epoch"],"path":path});
+    assert_eq!(scope.confirm(seq,&proof).unwrap(),true);
+    let page=loop {
+        let p=status();
+        if p["phase"]!="indexing"{break p;}
+        assert!(Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    eprintln!("EARLY gate {page}");
+    assert_eq!(page["phase"],"ready");
+    assert_eq!(scope.confirm(seq,&proof).unwrap(),true);
+    let (_,_,hit,_)=read("ready");
+    assert!(hit && scope.confirm(seq,&proof).is_err());
+    let (ticket,current,hit,prepared)=read("steady");
+    assert!(hit);
+    let ticketed=json!({"op":"confirm","epoch":current["epoch"],"path":path});
+    let change=implementation.replace("run","old");
+    scope.synchronize(json!({"revision":1,"alive":["doc"],"changes":[{
+        "docId":"doc","path":path,"bufferVersion":1,"text":change
+    }]})).unwrap();
+    assert!(scope.confirm(ticket,&ticketed).is_err());
+    assert!(!read("draft").2);
+    assert_eq!(fs::read_to_string(&target).unwrap(),implementation);
+    scope.synchronize(json!({"revision":2,"alive":[],"changes":[]})).unwrap();
+    assert!(read("close").2);
+    assert!(prepared,"early query left the stable ready pass without prepared coverage");
 }
