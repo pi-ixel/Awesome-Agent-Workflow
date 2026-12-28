@@ -46,7 +46,7 @@ it("先发布根目录再读取同层目录，跳过依赖和链接，切词复�
   expect(readDirectory).toHaveBeenCalledTimes(10);
 });
 
-it("保留已读结果，提示单目录截断、读取失败和深度限制", async () => {
+it("保留宿主截断和读取失败告警，24 层之后仍可命中", async () => {
   readDirectory.mockImplementation((path) => {
     if (path.endsWith("bad")) throw new Error("denied");
     return Promise.resolve({
@@ -57,6 +57,8 @@ it("保留已读结果，提示单目录截断、读取失败和深度限制", a
               entry("D:/p/bad", true),
               entry("D:/p/a", true),
             ]
+          : path.split("/").length > 32
+          ? [entry(path + "/Tail.java")]
           : [entry(path + "/nested", true)],
       truncated: path === "D:/p",
     });
@@ -66,8 +68,9 @@ it("保留已读结果，提示单目录截断、读取失败和深度限制", a
   expect(page.entries[0]?.relativePath).toBe("ok.ts");
   while (!page.done) page = await search.page("ok", page.next);
   expect(page.notice).toContain("读取失败");
-  expect(page.notice).toContain("10000");
-  expect(page.notice).toContain("24");
+  expect(page.notice).toContain("不完整");
+  expect(page.notice).not.toContain("24");
+  expect((await search.page("tail.java", 0)).entries[0]?.path).toMatch(/nested\/Tail\.java$/);
 });
 
 it("宽泛查询按需取下一页，换词可以命中 20000 项之后的文件", async () => {
@@ -120,4 +123,25 @@ it("并发换词共享在途目录，关闭后忽略晚到的目录", async () =
     expect(page.done).toBe(true);
     expect(page.entries).toEqual([]);
   }
+});
+
+it("业务同名目录可搜，版本库、构建输出和真实依赖不下钻", async () => {
+  const folders = (path: string, names: string[]) => names.map((name) => entry(path + "/" + name, true));
+  readDirectory.mockImplementation((path) => Promise.resolve({
+    truncated: false,
+    entries: path === "D:/p" ? folders(path, ["src", "ui", ".git", "build", "out", "target"]) :
+      path === "D:/p/src" ? folders(path, ["dist", "coverage", "node_modules"]) :
+      path === "D:/p/ui" ? [entry(path + "/package.json"), ...folders(path, ["node_modules"])] :
+      [entry(path + "/Hit.java")],
+  }));
+  const search = directorySearch(documents, "D:/p");
+  const paths: string[] = [];
+  for (let cursor = 0; ; ) {
+    const page = await search.page("hit.java", cursor);
+    paths.push(...page.entries.map((e) => e.relativePath));
+    if (page.done) break;
+    cursor = page.next;
+  }
+  expect(paths.sort()).toEqual(["src/coverage/Hit.java", "src/dist/Hit.java", "src/node_modules/Hit.java"]);
+  await search.close();
 });

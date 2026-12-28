@@ -411,6 +411,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_directories_include_business_names_but_not_dependencies_or_outputs() {
+        let root = tempfile::tempdir().unwrap();
+        for dir in [
+            "src/dist", "src/coverage", "src/node_modules", "ui/node_modules", "node_modules",
+            "build", "target", "out", ".git",
+        ] {
+            let path = root.path().join(dir);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("Hit.java"), "class Hit {}").unwrap();
+        }
+        fs::write(root.path().join("ui/package.json"), "{}").unwrap();
+        let search = Search::default();
+        finish_scan(&search, root.path());
+        let matches = page(&search.index.lock().unwrap(), root.path(), "hit.java", 0).unwrap();
+        let mut paths: Vec<_> = matches.entries.into_iter().map(|item| item.relative_path).collect();
+        paths.sort();
+        assert_eq!(paths, ["src/coverage/Hit.java", "src/dist/Hit.java", "src/node_modules/Hit.java"]);
+        #[cfg(aaw_navigation)]
+        {
+            let mut sources = search.sources().unwrap().unwrap();
+            sources.sort();
+            assert_eq!(sources, paths);
+        }
+    }
+
+    #[test]
     fn index_matches_relative_paths_and_skips_nested_dependencies() {
         let parent = tempfile::tempdir().unwrap();
         let root = parent.path().join("only-in-root");
