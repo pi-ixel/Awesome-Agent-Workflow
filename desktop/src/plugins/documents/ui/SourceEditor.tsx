@@ -340,15 +340,19 @@ export function SourceEditor({
                 padding: "4px 10px",
                 color: "var(--color-ink)",
                 whiteSpace: "pre-wrap",
-                width: "clamp(10em, 100% - var(--doc-indent) - 0.5rem - 1px, 28em)",
-                maxWidth: "100%",
+                // On narrow panes reclaim indentation before wrapping any text.
+                "--card-indent": "clamp(0ch, 100% - 16em, var(--doc-indent))",
+                marginLeft: "calc(var(--card-indent) - var(--doc-indent))",
+                width: "min(28em, 100% - var(--card-indent) - 0.5rem - 1px)",
                 overflowWrap: "anywhere",
               },
               ".aaw-doc-card > .block:first-child": { fontWeight: "600" },
               ".aaw-doc-field": {
-                display: "grid",
-                gridTemplateColumns: "min(4em, 40%) minmax(0, 1fr)",
+                display: "flex",
+                flexWrap: "wrap",
               },
+              ".aaw-doc-field > :first-child": { width: "4em" },
+              ".aaw-doc-field > :last-child": { flex: "1 0 min(8em, 100%)" },
               ".aaw-doc-field .aaw-doc-param": { marginRight: "0.5em" },
             }),
           ]

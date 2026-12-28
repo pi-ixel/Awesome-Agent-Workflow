@@ -43,6 +43,8 @@ test("工作台保留未保存的代码并允许打开设置和切换文件", as
     prose: getComputedStyle(node.parentElement!).color,
   }));
   expect(source.color).not.toBe(source.prose);
+  await button("进入完整视图").click();
+  await expect(button("退出全屏视图")).toBeVisible();
   await button("渲染文档注释").click();
   const card = page.locator(".cm-content:visible .aaw-doc-card");
   await expect(card).toContainText("用户列表");
@@ -72,6 +74,16 @@ test("工作台保留未保存的代码并允许打开设置和切换文件", as
   expect(Math.abs(geometry.name.top - geometry.desc.top)).toBeLessThan(4);
   await button("显示注释源码").click();
   await expect(param).toHaveText("user");
+  await button("退出全屏视图").click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button("渲染文档注释").click();
+  await expect(card.locator(".aaw-doc-param")).toHaveText("user");
+  await expect.poll(() => row.evaluate((el) => el.clientWidth)).toBeLessThan(180);
+  expect(Math.abs((await card.boundingBox())!.y - (await row.boundingBox())!.y)).toBeLessThan(3);
+  expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await button("显示注释源码").click();
+  await expect(param).toHaveText("user");
+  await page.setViewportSize({ width: 1600, height: 900 });
   await text("SysUserMapper.java").first().click();
   await expect(target).toContainText("Z");
 });
