@@ -85,3 +85,23 @@ it("keeps the primary project when a linked directory is unavailable", async () 
     { op: "bind", ...project, related: [] },
   ]);
 });
+
+it("permits flags before binding but gates storage reads and drops late responses on release", async () => {
+  const calls: unknown[] = [];
+  const scope = navigationScope(<T,>(_command: string, args?: Parameters<NativeInvoke>[1]) => {
+    const { input } = args as { input: { op: string } };
+    calls.push(input);
+    return Promise.resolve({ session: "local", root: "D:/demo", mask: 14 } as T);
+  });
+  await expect(scope.settings("status")).rejects.toThrow();
+  await expect(scope.settings("clear")).rejects.toThrow();
+  expect(calls).toEqual([]);
+  await scope.settings("flags", 14);
+  expect(calls).toEqual([{ op: "settings", action: "flags", mask: 14 }]);
+  scope.select({ project: "D:/demo", root: "D:/demo" });
+  await waitFor(() => expect(scope.getSnapshot()).toBeDefined());
+  const pending = scope.settings("status");
+  scope.select();
+  await expect(pending).rejects.toThrow();
+  expect(calls[2]).toMatchObject({ op: "settings", action: "status", session: "local" });
+});
