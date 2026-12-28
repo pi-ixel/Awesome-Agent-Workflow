@@ -52,6 +52,7 @@ fn navigation_native_restart() {
             "edit",
             "revoke",
             "after",
+            "clear",
             "markers",
             "type_definition",
             "editor_partial",
@@ -80,6 +81,7 @@ fn navigation_native_restart() {
     };
     let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
     let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
+    settings::set_mask(15);
     if phase == "rust_drafts" {
         return rust_drafts::run();
     }
@@ -193,6 +195,11 @@ fn navigation_native_restart() {
     if phase == "cold" {
         let home = data.join("navigation-v1");
         assert!(!home.exists(), "binding alone must not open an index");
+        settings::set_mask(0);
+        assert!(scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).is_err());
+        assert!(scope.cache.lock().unwrap()._catalog.is_none());
+        assert!(!home.exists());
+        settings::set_mask(15);
         std::fs::write(&home, b"not an index").unwrap();
         let error = scope
             .query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None)
@@ -661,8 +668,26 @@ fn navigation_native_restart() {
                 assert!(d.stats().unwrap().0 >= 2)
             }
             "edit" => assert_eq!(d.parses(), [0, 1, 0]),
-            "revoke" => assert_eq!(d.parses(), [0, 0, 0]),
+            "revoke" | "clear" => assert_eq!(d.parses(), [0, 0, 0]),
             _ => assert_eq!(d.parses(), [1, 1, 0]),
+        }
+    }
+    if phase == "clear" || phase == "revoke" {
+        let home = data.join("navigation-v1");
+        let database = std::fs::read_dir(&home).unwrap()
+            .map(|entry| entry.unwrap().path().join("index-v1.sqlite"))
+            .find(|path| path.is_file()).unwrap();
+        let unrelated = database.with_file_name("other.txt");
+        std::fs::write(&unrelated, b"keep").unwrap();
+        if phase == "clear" {
+            lifecycle::clear(&scope, &mut scope.cache.lock().unwrap()).unwrap();
+            assert!(!database.exists());
+            assert_eq!(std::fs::read(&unrelated).unwrap(), b"keep");
+            scope.invalidate();
+            let page = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+            assert_eq!(page["persistent"], true);
+            assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [1, 1, 0]);
+            assert!(!database.exists(), "cleared generation must never be reused");
         }
     }
     if phase == "revoke" {
@@ -708,6 +733,13 @@ fn navigation_native_restart() {
     drop(scope);
     shutdown();
     assert!(released());
+    if phase == "revoke" {
+        let home = data.join("navigation-v1");
+        let dirs: Vec<_> = std::fs::read_dir(home).unwrap()
+            .map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect();
+        assert!(dirs.iter().all(|p| !p.join("index-v1.sqlite").exists()));
+        assert!(dirs.iter().any(|p| p.join("other.txt").is_file()));
+    }
 }
 
 // One isolated child, one temporary grant. Reuse the tiny filler files and
