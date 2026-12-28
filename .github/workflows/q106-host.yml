@@ -1,0 +1,60 @@
+name: Q106 Windows Desktop direct2 G1 mixed durability and Java controls
+on:
+  push:
+    branches: [probe/q106-286-direct2]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [3f3b81e0c48f371688ba7ef4e4fa738dfe83a705]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/java-navigation-g1 -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Read pinned public Java sources only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ruoyi
+          git init -q $root
+          git -C $root fetch -q --depth=1 https://github.com/yangzongzhuan/RuoYi-Vue.git e7e155063cfd8d6993625835b5bd3910260cc981
+          if ($LASTEXITCODE) { throw 'fetch' }
+          git -C $root -c core.autocrlf=false checkout --detach FETCH_HEAD --quiet
+          if ($LASTEXITCODE) { throw 'checkout' }
+          git -C $root rev-parse HEAD
+          "AAW_RUOYI=$root" >> $env:GITHUB_ENV
+      - name: Old real 286
+        working-directory: desktop/java-navigation-g1
+        env:
+          PHASE: old
+        run: cargo test --release --locked --test q106_migration -- --nocapture
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          clean: false
+          ref: 1b0a48907a0148c136e79b4114cb2dd607dec96e
+      - name: Current real 286
+        working-directory: desktop/java-navigation-g1
+        run: |
+          $env:PHASE='new'
+          cargo test --release --locked --test q106_migration -- --nocapture
+          if ($LASTEXITCODE){throw 'upgrade'}
+          $env:PHASE='repeat'
+          cargo test --release --locked --test q106_migration -- --nocapture
