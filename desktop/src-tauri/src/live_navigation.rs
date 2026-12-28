@@ -1,3 +1,4 @@
+mod indexing;
 mod drafts;
 mod environment;
 mod lifecycle;
@@ -70,6 +71,7 @@ const STALE: &str = "会话或文件已变化";
 const MAX_BYTES: usize = 6_000_000;
 #[derive(Default)]
 struct Cache {
+    indexer: Option<Domain>,
     saved_rust: Option<drafts::SavedRust>,
     overlay_version: i64,
     epoch: u64,
@@ -102,6 +104,7 @@ fn next_view() -> u64 {
     NEXT_VIEW.fetch_add(1, Ordering::AcqRel)
 }
 struct Scope {
+    indexing: indexing::Task,
     revoked: std::sync::atomic::AtomicBool,
     inspection: Mutex<Option<(String, Cancellation)>>,
     editor_requests: Mutex<std::collections::BTreeMap<String, Cancellation>>,
@@ -267,6 +270,10 @@ impl Scope {
     fn fence_reads(&self) -> (u64, u64) {
         let epoch = next_view();
         let previous = self.epoch.fetch_max(epoch, Ordering::AcqRel);
+        if let Ok(mut c) = self.catalog.lock() {
+            *c = std::sync::Weak::new();
+        }
+        self.indexing.invalidate();
         if let Ok(requests) = self.editor_requests.lock() {
             for cancel in requests.values() {
                 cancel.cancel()
@@ -281,9 +288,6 @@ impl Scope {
     }
     fn reset_cache(&self, reset: impl FnOnce(Cache, u64, u64) -> Cache) {
         let (previous, epoch) = self.fence_reads();
-        if let Ok(mut c) = self.catalog.lock() {
-            *c = std::sync::Weak::new();
-        }
         if let Ok(mut t) = self.text.try_lock() {
             *t = None
         }
@@ -775,6 +779,7 @@ impl Scope {
         if !settings::running() {
             return Err(STALE.into());
         }
+        let _foreground = self.indexing.foreground();
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
@@ -1130,6 +1135,7 @@ impl Scope {
                         // ticket is per binding, never a durable grant. Only opt into
                         // disk when the host supplies a durable grant generation.
                         self.verify()?;
+                        cache.indexer.take();
                         let mut d = lifecycle::open_domain(
                             self,
                             root,
@@ -1698,6 +1704,13 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         return Err(STALE.into());
     }
     match input["op"].as_str() {
+        Some(op @ ("indexStart" | "indexStatus" | "indexCancel")) => {
+            let notify = input["subscription"]
+                .as_str()
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .map(|id| (view.app_handle().clone(), id.to_string()));
+            return indexing::dispatch(&s, op, notify);
+        }
         Some("drafts") => {
             return tauri::async_runtime::spawn_blocking(move || s.synchronize(input))
                 .await
@@ -1840,6 +1853,7 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
     let key = serde_json::to_string(&("project-v1", &project)).map_err(|_| STALE)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     let scope = Scope {
+        indexing: Default::default(),
         revoked: Default::default(),
         links: linked::requested(&input, &data, &project)?,
         root,
