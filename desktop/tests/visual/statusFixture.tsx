@@ -54,7 +54,7 @@ export function StatusFixture() {
   const [completed, setCompleted] = useState(false);
   if (showIndex) return <Wrapper>
     <div className="fixed top-2 right-2 z-10 flex items-center overflow-hidden bg-base">
-      <ActionButton onClick={() => {}}>文件</ActionButton>
+      <ActionButton tone="ghost" onClick={() => {}}>文件</ActionButton>
       <IndexIndicator command={indexing} root="C:/workspace/RuoYi-Vue" />
       <span>文件结构</span>
     </div>
