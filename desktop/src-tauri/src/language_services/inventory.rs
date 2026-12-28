@@ -154,6 +154,9 @@ fn open(path: &Path) -> Result<(File, Metadata)> {
     Ok((file, meta))
 }
 
+#[cfg(test)]
+pub(crate) static Q106_READS: AtomicU64 = AtomicU64::new(0);
+
 fn stream(
     path: &Path,
     expected: Option<u64>,
@@ -161,6 +164,8 @@ fn stream(
     mut consume: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<([u8; 32], u64)> {
     check()?;
+    #[cfg(test)]
+    Q106_READS.fetch_add(1, Ordering::Relaxed);
     let (mut file, initial) = open(path)?;
     if expected.is_some_and(|bytes| bytes != initial.len()) {
         return Err(Error::Stale);
