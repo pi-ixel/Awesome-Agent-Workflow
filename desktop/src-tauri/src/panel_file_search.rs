@@ -455,6 +455,7 @@ mod tests {
         {
             let mut sources = search.sources().unwrap().unwrap();
             sources.sort();
+            assert_eq!(sources.pop().as_deref(), Some("ui/package.json"));
             assert_eq!(sources, paths);
         }
     }

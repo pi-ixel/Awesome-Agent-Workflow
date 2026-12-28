@@ -482,6 +482,29 @@ pub fn panel_unwatch(state: tauri::State<PanelWatchers>, id: u64) -> Result<(), 
 mod tests {
     use super::*;
     #[test]
+    fn directory_pages_reject_replacement_at_the_same_canonical_path() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("active");
+        let path = dir.to_str().unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("First.java"), "").unwrap();
+        std::fs::write(dir.join("Tail.java"), "").unwrap();
+        let reader = DirectoryReader::open(path).unwrap();
+        assert!(reader.page(path, 1).unwrap().1);
+        let original = absolute(path).unwrap();
+        match std::fs::rename(&dir, base.path().join("old")) {
+            Ok(()) => {}
+            // Some Windows filesystems exclude renames while FindFirstFile is open.
+            #[cfg(windows)]
+            Err(e) if e.raw_os_error() == Some(32) => return,
+            Err(e) => panic!("{e}"),
+        }
+        std::fs::create_dir(&dir).unwrap();
+        assert_eq!(absolute(path).unwrap(), original);
+        assert!(reader.page(path, 1).is_err());
+    }
+
+    #[test]
     fn directory_pages_keep_the_tail_previewable_and_reject_a_changed_root() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().to_str().unwrap();

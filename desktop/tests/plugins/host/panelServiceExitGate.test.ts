@@ -99,9 +99,10 @@ it("本地目录跨一万条后仍可取到尾项，换代则关闭游标且不�
   };
   vi.mocked(invoke)
     .mockResolvedValueOnce(first)
-    .mockResolvedValueOnce({ entries: [entry("Z-tail.java")], truncated: false });
+    .mockResolvedValueOnce({ entries: [entry("Z-tail.java"), { ...entry("Z-folder"), directory: true }], truncated: false });
   const result = await root.host.files.directory("D:/demo");
-  expect(result.entries).toHaveLength(10001);
+  expect(result.entries).toHaveLength(10002);
+  expect(result.entries[0]?.name).toBe("Z-folder");
   expect(result.entries.at(-1)?.path).toBe("D:/demo/Z-tail.java");
   expect(result.truncated).toBe(false);
   expect(invoke).toHaveBeenLastCalledWith("panel_directory", expect.objectContaining({ cursor: 27 }));
