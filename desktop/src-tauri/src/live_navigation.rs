@@ -1,3 +1,4 @@
+mod indexing;
 mod drafts;
 mod environment;
 mod lifecycle;
