@@ -58,11 +58,11 @@ export function FindBar({
         : "@container/find absolute top-3 left-1/2 z-30 w-[min(360px,calc(100%-1rem))] -translate-x-1/2 overflow-hidden"}
     >
       <div className={docked
-        ? "flex h-9 items-center gap-1 px-1 @max-[330px]/find:gap-0 @max-[260px]/find:overflow-x-auto"
+        ? "flex h-9 items-center gap-1 px-1 @max-[330px]/find:gap-0 @max-[285px]/find:px-0 @max-[199px]/find:overflow-x-auto"
         : "flex h-9 items-center gap-1.5 px-2 @max-[239px]/find:h-auto @max-[239px]/find:flex-wrap @max-[239px]/find:justify-end @max-[239px]/find:py-1"}>
         {leading}
         <div className={docked
-          ? "flex min-h-6 min-w-16 flex-1 items-center gap-1.5"
+          ? "flex min-h-6 min-w-12 flex-1 items-center gap-1.5"
           : "flex min-h-6 min-w-0 flex-1 items-center gap-1.5 @max-[239px]/find:basis-full"}>
           {!leading && <SearchIcon className="ui-icon-14 shrink-0 text-ink" />}
           <input
@@ -101,7 +101,9 @@ export function FindBar({
         >
           {matchCount > 0 ? activeIndex + 1 : 0}/{matchCount}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5">
+        <div className={docked
+          ? "flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5 @max-[285px]/find:hidden"
+          : "flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5"}>
           <IconButton
             iconSize="compact"
             type="button"

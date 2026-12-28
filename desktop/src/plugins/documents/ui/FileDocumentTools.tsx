@@ -558,6 +558,8 @@ export function FileDocumentTools({
                           onSelect: () => editorFind.setQuery({ [key]: !editorMatches.query[key] }),
                         })),
                         { type: "separator" },
+                        { id: "prev", label: "上一个结果", disabled: !matchCount, onSelect: () => move(-1) },
+                        { id: "next", label: "下一个结果", disabled: !matchCount, onSelect: () => move(1) },
                         { id: "select-matches", label: "选中全部匹配", disabled: !matchCount, onSelect: editorFind.selectAll },
                       ], { trigger: event.currentTarget });
                     }}
