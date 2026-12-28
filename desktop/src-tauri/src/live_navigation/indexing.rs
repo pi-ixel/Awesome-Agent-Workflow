@@ -216,6 +216,7 @@ impl Pass {
             std::thread::sleep(Duration::from_millis(15));
         };
         // Keep the complete fallback for project models, mixed languages and XML.
+        eprintln!("HADOOP catalog={} java={} pom={} xml_other={} models={}",names.len(),names.iter().filter(|n|n.ends_with(".java")).count(), names.iter().filter(|n|maven_model(n)).count(),names.iter().filter(|n|n.ends_with(".xml")&&!maven_model(n)).count(),names.iter().filter(|n|project_model(n)).count());
         let mut receipts = names.iter().all(|name| name.ends_with(".java"))
             .then(Vec::new);
         let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
