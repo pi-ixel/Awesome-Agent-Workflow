@@ -1,0 +1,165 @@
+"""Read only the original public snapshot or one fully exited isolated instance."""
+import sys,os,pathlib,hashlib,shutil,json,sqlite3,re,stat
+from contextlib import closing
+E=os.environ
+assert __debug__ and E["GITHUB_ACTIONS"]=="true" and E["RUNNER_ENVIRONMENT"]=="github-hosted" and E["GITHUB_EVENT_NAME"]=="workflow_dispatch" and E["CHECKS_ONLY"]=="true"
+assert E["GITHUB_REF"]=="refs/heads/codex/isolated-cache-watch-9a0b807e" and E["CANDIDATE"]=="9a0b807e1cb40088ba3a45e8fa97c37c382cb341"
+id_,owner,mode=E["EDITOR_UI_ID"],E["CACHE_APP_OWNER"],E["EDITOR_UI_MODE"]
+assert all(re.fullmatch("[0-9a-f]{32}",k) for k in [id_,owner])
+sequence="cold warm watch front".split()
+assert mode in sequence+["preflight"] and (mode in ("cold","preflight"))==(owner==id_)
+assert sys.argv[1] in ["before","after"]
+before=sys.argv[1]=="before"
+def checked(p,dir_=False):
+    for parent in (p,*p.parents):
+        m=parent.lstat()
+        assert not (m.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        if parent!=p or dir_: assert stat.S_ISDIR(m.st_mode)
+        else: assert stat.S_ISREG(m.st_mode) and m.st_nlink==1
+    return p
+p=pathlib.Path
+temp=checked(p(E["RUNNER_TEMP"]),True)
+root=checked(temp/"cache-workbench",True)
+run=checked(root/("run-"+id_),True)
+hub=checked(root/("run-"+owner),True)
+local=checked(p(E["CACHE_VM_LOCAL"]),True)
+assert local==hub/"vm"/"AppData"/"Local"
+data=local/("com.aaw.i1.cache."+owner)
+assert local.is_absolute() and temp.is_absolute() and local.drive and temp.drive
+if before and owner==id_:
+    assert not os.path.lexists(data) and not os.path.lexists(hub/"webview")
+else:
+    assert checked(data/"test-owner").read_text("ascii")==owner
+    checked(hub/"webview",True)
+fixture=checked(hub/"fixture",True)
+if not before:
+    rr=json.loads(checked(run/"run.json").read_bytes())
+    assert rr["id"]==id_ and rr["mode"]==mode and not rr["rc"] and not rr["sink"] and int(rr["after"].split(",")[1])==0
+if mode=="preflight":
+    assert not any(fixture.iterdir()) and not os.path.lexists(data/"navigation-v1")
+    sys.exit(0)
+position=sequence.index(mode)
+if before and position:
+    prev=checked(hub/("complete-"+sequence[position-1])).read_text("ascii")
+    assert re.fullmatch("[0-9a-f]{32}",prev)
+    assert checked(root/("run-"+prev)/"contained").read_text("ascii")==prev
+def digest(b): return hashlib.sha256(b).hexdigest()
+archive=checked(temp/"RuoYi-Vue",True)
+manifest=checked(temp/"RuoYi-Vue.json").read_bytes()
+assert digest(manifest)=="3b78f7d8296caedf0cd72ec5c0b99726a9951d806fbea45fcb213e600ddd2840"
+files=json.loads(manifest)
+assert len(files)==334
+def verify(base,expected):
+    seen={}
+    for item in base.rglob("*"):
+        if item.is_dir(): checked(item,True)
+        else: seen[item.relative_to(base).as_posix()]=digest(checked(item).read_bytes())
+    assert seen==expected,"unexpected fixture hash"
+if mode=="cold" and before:
+    assert not any(fixture.iterdir())
+    verify(archive,files)
+    shutil.copytree(archive,fixture,dirs_exist_ok=True)
+base="ruoyi-system/src/main/java/com/ruoyi/system/service/"
+targets={"equal":base+"impl/SysUserServiceImpl.java","one":base+"ISysUserService.java"}
+
+verify(fixture,files)
+print("CACHE validated",sys.argv[1],mode,"files",len(files))
+if before: sys.exit(0)
+nav=checked(data/"navigation-v1",True)
+raw=checked(nav/"grants-v1").read_bytes()
+summary={"phase":mode,"ledgerBytes":len(raw)}
+def dump(name,obj):
+    with (hub/name).open("x",encoding="ascii") as f: json.dump(obj,f)
+def load(name):
+    return json.loads(checked(hub/name).read_bytes())
+def directory_identity(raw):
+    # Admit exactly the trusted absolute local path, or its extended drive spelling.
+    # Never resolve arbitrary ledger input or print the path on failure.
+    why="drive"
+    try:
+        expected=str(fixture.resolve(strict=True))
+        if not re.fullmatch(r"[a-zA-Z]:\\[^:]+",expected) or str(fixture)!=expected:
+            raise ValueError
+        why="spelling"
+        if not isinstance(raw,str) or raw not in (expected,"\\\\?\\"+expected):
+            raise ValueError
+        why="reparse"
+        actual=checked(p(raw),True)
+        local_fixture=checked(fixture,True)
+        why="samefile"
+        if not os.path.samefile(actual,local_fixture):
+            raise ValueError
+        why="directory-id"
+        def fileid(path):
+            s=os.stat(path,follow_symlinks=False)
+            if not stat.S_ISDIR(s.st_mode) or s.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or not s.st_dev or not s.st_ino:
+                raise ValueError
+            return (s.st_dev,s.st_ino)
+        trusted=fileid(local_fixture)
+        if fileid(actual)!=trusted or fileid(checked(local_fixture,True))!=trusted:
+            raise ValueError
+        print("CACHE directory verified",("local" if raw==expected else "extended"),"samefile=true directoryId=true")
+    except Exception:
+        raise SystemExit("CACHE directory check rejected: "+why) from None
+if mode in sequence:
+    suffix=b"\nclean-v1"
+    assert raw.endswith(suffix),"missing clean shutdown marker"
+    ledger=json.loads(raw[:-len(suffix)])
+    assert len(ledger)==1
+    record=next(iter(ledger.values()))
+    directory_identity(record["identity"][0])
+    generation=record["generation"]
+    assert re.fullmatch("[0-9a-f]{32}",generation)
+    genHash=digest(generation.encode())
+    if mode=="cold":dump("initial-generation",genHash)
+    elif mode=="rebuild":
+        assert load("initial-generation")!=genHash
+        dump("second-generation",genHash)
+    else: assert load("initial-generation")==genHash
+    dump("active-"+mode,generation)
+    directory=checked(nav/generation,True)
+    assert checked(directory/"registered-v1").read_text("ascii")==generation
+    db=checked(directory/"index-v1.sqlite")
+    assert db.read_bytes()[:16]==b"SQLite format 3\x00"
+    for ext in ["-wal","-journal"]:
+        other=db.with_name(db.name+ext)
+        assert not os.path.lexists(other) or checked(other).stat().st_size==0
+    dbHash=digest(db.read_bytes())
+    rows={}
+    wanted={path for path in files if path.endswith(".java")}
+    assert len(wanted)==266
+    java=set()
+    probe=0
+    xml_rows=0
+    with closing(sqlite3.connect(db.as_uri()+"?mode=ro&immutable=1",uri=True)) as con:
+        con.execute("PRAGMA trusted_schema=OFF")
+        con.execute("PRAGMA query_only=ON")
+        assert con.execute("SELECT type FROM sqlite_master WHERE name='shared_facts_v1'").fetchall()==[("table",)]
+        for uri,provider,version,source in con.execute("SELECT uri,provider,version,source FROM shared_facts_v1"):
+            if mode in ["watch","front"] and uri.lower().endswith("/aawindexwatcherprobe.java"):
+                probe+=1
+                assert probe==1 and len(source)>0
+                continue
+            if uri.lower().endswith(".java"):
+                java.add(next(path for path in wanted if uri.lower().endswith("/"+path.lower())))
+            if uri.lower().endswith(".xml"): xml_rows+=1
+            key=next((k for k,t in targets.items() if uri.lower().endswith("/"+t.lower())),digest((uri+"\n"+provider).encode()))
+            assert key not in rows and len(source)>0
+            rows[key]=[version,digest(source)]
+    assert dbHash==digest(db.read_bytes())
+    assert java==wanted and xml_rows==0
+    assert set(targets)<=set(rows),"navigation target missing from saved facts"
+    changes=None
+    if mode in ["warm","watch","front"]:
+        prev=load("facts-"+sequence[position-1])
+        changed={k for k in set(rows)|set(prev) if prev.get(k)!=rows.get(k)}
+        changes=len(changed)
+        assert changed==({mode} if mode in targets else set()),"unexpected source fingerprint changes"
+    if mode=="off":
+        assert load("receipt-revoke")["sqliteSHA256"]==dbHash,"disabled startup changed SQLite"
+    dump("facts-"+mode,rows)
+    mapper_count=sum(1 for x in files if x.endswith(".xml") and not x.endswith("/pom.xml") and any(t in "/"+x for t in ["/src/main/resources/mapper/","/src/test/resources/mapper/"]))
+    summary.update(retiredProbeRows=probe,mapperCandidates=mapper_count,reusable=True,newGeneration=mode in ["cold","rebuild"],facts=len(rows),javaFacts=len(java),xmlFacts=xml_rows,changedFacts=changes,sqliteBytes=db.stat().st_size,sqliteSHA256=dbHash)
+print("CACHE receipt",json.dumps(summary))
+dump("receipt-"+mode,summary)
+with (hub/("complete-"+mode)).open("x",encoding="ascii") as f:f.write(id_)
