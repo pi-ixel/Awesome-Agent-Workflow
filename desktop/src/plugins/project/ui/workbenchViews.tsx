@@ -75,8 +75,10 @@ export interface ConversationPageProps {
   readonly lead?: React.ReactNode;
   /** 接在最后一条消息后面的内容。 */
   readonly tail?: React.ReactNode;
-  /** 只看得到说过的话和每轮的回答。 */
-  readonly isTalkOnly?: boolean;
+  /** 只摆对话本身：提问导航、宽度切换和附给 Agent 的说明不显示。 */
+  readonly isPlain?: boolean;
+  /** 草稿归在谁名下；不给时跟着会话。 */
+  readonly draftOwner?: string;
   /** 输入框平时的提示文字。 */
   readonly placeholder?: string;
   /** 输入框上沿的装饰；不给时是项目会话的小狐狸，null 不显示。 */
@@ -103,7 +105,8 @@ export function createConversationPage({
     draftPrompts,
     lead,
     tail,
-    isTalkOnly,
+    isPlain,
+    draftOwner,
     placeholder,
     composerDecoration,
     approvalNote,
@@ -158,7 +161,8 @@ export function createConversationPage({
           draftPrompts={draftPrompts}
           lead={lead}
           tail={tail}
-          isTalkOnly={isTalkOnly}
+          isPlain={isPlain}
+          draftOwner={draftOwner}
           placeholder={placeholder}
           composerDecoration={composerDecoration}
           costume={worn}

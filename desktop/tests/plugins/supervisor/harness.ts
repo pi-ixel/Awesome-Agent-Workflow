@@ -43,6 +43,7 @@ import type {
   ProjectService,
   SessionCopyQuestion,
   SessionGroupsState,
+  SessionTarget,
   SessionTurnEvent,
 } from "../../../src/plugins/project/service.ts";
 import type { SessionActivity } from "../../../src/plugins/project/types.ts";
@@ -157,10 +158,25 @@ export function fakeProject() {
   const busy = new Set<string>();
   /** 开着的会话；没开的读不到内容。 */
   const open = new Set<string>();
+  /** 会话打开时 Agent 的标识；拿别的标识找不到它。 */
+  const keys = new Map<string, string>();
+  /** 各会话的输入框里选着的模型和推理强度。 */
+  const models = new Map<string, string>();
+  const levels = new Map<string, string>();
   const items = new Map<string, readonly SessionItem[]>();
-  const listeners = new Map<string, Set<(event: SessionTurnEvent) => void>>();
+  const listeners = new Map<
+    string,
+    Set<{
+      readonly agentKey: string;
+      readonly tell: (event: SessionTurnEvent) => void;
+    }>
+  >();
+  const isFound = (sessionId: string, agentKey: string) =>
+    (keys.get(sessionId) ?? agentKey) === agentKey;
   const flags = {
     canSend: true,
+    /** 应用查到 Agent 程序在哪之后，标识会变。 */
+    agentKey: "",
     openError: "",
     forkError: "",
     /** 恢复旧会话时报的错。 */
@@ -198,8 +214,8 @@ export function fakeProject() {
   const emit = (sessionId: string, event: SessionTurnEvent) => {
     if (event.type === "started") busy.add(sessionId);
     else busy.delete(sessionId);
-    for (const listener of [...(listeners.get(sessionId) ?? [])])
-      listener(event);
+    for (const { agentKey, tell } of [...(listeners.get(sessionId) ?? [])])
+      if (isFound(sessionId, agentKey)) tell(event);
   };
   const add = (sessionId: string, ...more: readonly SessionItem[]) => {
     open.add(sessionId);
@@ -225,12 +241,10 @@ export function fakeProject() {
         if (request.resumeSessionId && flags.resumeError)
           throw new Error(flags.resumeError);
         const sessionId = request.resumeSessionId ?? `s-${++sequence}`;
+        const agentKey = flags.agentKey || (request.agentId ?? "agent");
         open.add(sessionId);
-        return {
-          workspacePath: request.workspacePath,
-          agentKey: request.agentId ?? "agent",
-          sessionId,
-        };
+        keys.set(sessionId, agentKey);
+        return { workspacePath: request.workspacePath, agentKey, sessionId };
       },
       forkPluginSession: async (request: {
         readonly workspacePath: string;
@@ -261,26 +275,49 @@ export function fakeProject() {
       closePluginSession: ({ sessionId }: { readonly sessionId: string }) => {
         closed.push(sessionId);
         open.delete(sessionId);
+        models.delete(sessionId);
+        levels.delete(sessionId);
         return Promise.resolve();
       },
       watchEvents: () => () => {},
       watchTurns: (
-        target: { readonly sessionId: string },
-        listener: (event: SessionTurnEvent) => void,
+        { sessionId, agentKey }: SessionTarget & { readonly sessionId: string },
+        tell: (event: SessionTurnEvent) => void,
       ) => {
-        const set = listeners.get(target.sessionId) ?? new Set();
-        listeners.set(target.sessionId, set.add(listener));
+        const set = listeners.get(sessionId) ?? new Set();
+        const listener = { agentKey, tell };
+        listeners.set(sessionId, set.add(listener));
         return () => set.delete(listener);
       },
-      readLiveSession: ({ sessionId }: { readonly sessionId: string }) =>
-        open.has(sessionId)
+      readLiveSession: ({
+        sessionId,
+        agentKey,
+      }: SessionTarget & { readonly sessionId: string }) => {
+        const model = models.get(sessionId);
+        return open.has(sessionId) && isFound(sessionId, agentKey)
           ? ({
               items: items.get(sessionId) ?? [],
               isAgentRunning: busy.has(sessionId),
+              model: model ? { id: model, name: model } : null,
+              chosenModelId: model ?? null,
+              thoughtLevel: levels.get(sessionId) ?? null,
             } as unknown as LiveSessionSnapshot)
-          : undefined,
+          : undefined;
+      },
     },
     conversation: {
+      switchModel: (
+        { sessionId }: { readonly sessionId: string },
+        model: string,
+      ) => {
+        models.set(sessionId, model);
+      },
+      switchThoughtLevel: (
+        { sessionId }: { readonly sessionId: string },
+        level: string,
+      ) => {
+        levels.set(sessionId, level);
+      },
       send: (
         { sessionId }: { readonly sessionId: string },
         text: string,
@@ -324,6 +361,8 @@ export function fakeProject() {
     asked,
     busy,
     open,
+    models,
+    levels,
     items,
     flags,
     forkSupport,
@@ -340,6 +379,9 @@ export function fakeProject() {
     /** 应用关掉：开着的会话都没了，订阅也没了。 */
     shutDown() {
       open.clear();
+      keys.clear();
+      models.clear();
+      levels.clear();
       busy.clear();
       listeners.clear();
     },

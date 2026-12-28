@@ -43,12 +43,13 @@ impl Domain {
             {
                 return Err(Error::Denied);
             }
-            Some(Runtime::open_cached(
+            // Core admits writes against the real cache volume including its journal and slack.
+            Some(Runtime::open_managed(
                 scope,
                 &base,
                 budget.clone(),
                 dir,
-                100_000_000,
+                0,
             )?)
         } else {
             None

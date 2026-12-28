@@ -632,7 +632,7 @@ impl Scope {
         let domain = lifecycle::open_domain(self, &self.root, budget.clone())?;
         let domain_was_memory = domain.memory_only();
         let report = domain
-            .rebuild_saved(&self.key, &names, &dirty, language, budget, &cancel, || {
+            .rebuild_saved(&self.key, &names, &dirty, navigation_language, budget, &cancel, || {
                 self.verify().is_ok() && self.check(seq, epoch).is_ok()
             })
             .map_err(|e| match e {
@@ -1013,7 +1013,9 @@ impl Scope {
             self.check_lane(lane, epoch)?;
             saved.restore(&mut cache, epoch);
         }
-        if rebuilding && (cache.partial || cache.inventory.is_some()) {
+        if rebuilding && (cache.partial || cache.inventory.is_some()
+            || !cache.deferred_mappers.is_empty() || cache.mapper_sources.is_some()
+            || cache.mapper_incomplete) {
             return self.rebuild_large(&mut cache, seq, epoch);
         }
         let mut indexed = 0usize;
@@ -1537,11 +1539,6 @@ impl Scope {
             if cache.domain.as_ref().is_some_and(|(d, _)| !d.memory_only() && !d.storage_ready()) {
                 return Err(lifecycle::UNAVAILABLE.into());
             }
-            // Manual rebuild only calls outline for ordinary sources. Discovery
-            // or an earlier navigation does not prove a durable Mapper fact.
-            complete &= cache.deferred_mappers.is_empty()
-                && cache.mapper_sources.is_none()
-                && !cache.mapper_incomplete;
             return Ok(
                 json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed,
                     "persistent":cache.domain.as_ref().is_some_and(|(d, _)| d.storage_ready())}),

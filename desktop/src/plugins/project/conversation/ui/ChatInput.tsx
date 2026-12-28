@@ -137,12 +137,12 @@ import {
 import {
   clearDraft,
   clearSentDraft,
-  draftScopeKey,
   readDraft,
   readDraftRecoveries,
   writeDraft,
 } from "../../composer/draftStore.ts";
 import { onDraftSelected } from "../../composer/runtimeDraft.ts";
+import { composerScopeKey, draftScopeKey } from "../../composer/scope.ts";
 import {
   projectDraftImageMigration,
   rememberDraftImageSource,
@@ -215,8 +215,8 @@ export interface ChatInputProps {
   readonly approvalNote?: string;
   /** 平时的提示文字。 */
   readonly placeholder?: string;
-  /** 不显示用量、上下文和模型。 */
-  readonly hidesStatus?: boolean;
+  /** 草稿归在谁名下；不给时跟着会话。 */
+  readonly draftOwner?: string;
   readonly queue?: ReactNode;
   readonly composerDecoration?: (
     input: RefObject<HTMLTextAreaElement | null>,
@@ -270,7 +270,7 @@ export function ChatInput({
   hideDetails = false,
   approvalNote,
   placeholder = idlePlaceholder,
-  hidesStatus = false,
+  draftOwner,
   queue,
   composerDecoration,
   header,
@@ -423,7 +423,7 @@ export function ChatInput({
   const draftKey =
     activePath === null
       ? null
-      : draftScopeKey(activePath, activeSessionId, agentKey);
+      : composerScopeKey(activePath, activeSessionId, agentKey, draftOwner);
   const imageScope = draftKey ?? "unbound";
   const draftTarget = useMemo(() => ({key:draftKey, prefix:""}), [draftKey]);
   const previousTarget = useRef(draftTarget);
@@ -770,6 +770,12 @@ export function ChatInput({
         setDraft(readDraft(draftKey));
       return;
     }
+    // 以前跟着会话存的那份，第一次打开时搬到它名下。
+    if (draftOwner !== undefined && activePath !== null)
+      annotationDrafts?.prepareLegacyDraft(
+        draftKey,
+        draftScopeKey(activePath, activeSessionId, agentKey),
+      );
     if (
       previousKey !== null &&
       annotationDrafts?.consumeMigration(previousKey, draftKey)
@@ -792,7 +798,7 @@ export function ChatInput({
     if (draftKey.endsWith("/__new__"))
       annotationDrafts?.consumeMigration(draftKey, "");
     historyIndexRef.current = null;
-  }, [draftKey, activePath, activeSessionId, agentKey, annotationDrafts, draftTarget]);
+  }, [draftKey, draftOwner, activePath, activeSessionId, agentKey, annotationDrafts, draftTarget]);
 
   useEffect(() => {
     if (!annotationDrafts || !imageStorage || !imagesLoaded || !draftKey)
@@ -2069,9 +2075,7 @@ export function ChatInput({
             </span>
           )}
           <span aria-hidden={true} className="flex-1" />
-          {!hidesStatus && (
-            <div className="contents" inert={locked}><InputStatusRight /></div>
-          )}
+          <div className="contents" inert={locked}><InputStatusRight /></div>
           </>}
           {/* 按钮形态（评审确认）：运行中「有草稿=发送（入队），无草稿=停止」；
               空闲时恒为发送。Esc 仍可全局停止（SessionView）。 */}

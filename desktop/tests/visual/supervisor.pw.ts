@@ -182,6 +182,68 @@ test("首页：一进来只有一件要问的，历史往上翻；答完回应�
   await shoot(page, "home-asked");
 });
 
+test("首页：它在做什么和项目会话里一样看得到；离开再回来，还是刚问的那句和它做到的地方", async ({
+  page,
+}) => {
+  await page.goto(url(""));
+  const log = page.getByRole("log", { name: "消息流" });
+  const asked = log.getByText("满减现在怎么样了");
+  await say(page, "满减现在怎么样了");
+  await page.evaluate(() => {
+    window.supervisorFixture.work("mcp__aaw-supervisor__matter_get");
+    window.supervisorFixture.work("mcp__aaw-supervisor__session_read");
+  });
+  await expect(log.getByText(/^工作中/)).toBeInViewport();
+  await expect(log.getByText("正在读会话内容")).toBeInViewport();
+  await shoot(page, "home-working");
+
+  await sidebar(page)
+    .getByRole("button", { name: /加铂金会员折扣/ })
+    .click();
+  await expect(asked).toHaveCount(0);
+  await sidebar(page).getByRole("button", { name: "Supervisor" }).click();
+  await expect(asked).toBeInViewport();
+  await expect(log.getByText("正在读会话内容")).toBeInViewport();
+  await expect(now(page)).not.toContainText("？");
+
+  await page.evaluate(() =>
+    window.supervisorFixture.reply("商城还差 2 个快照，今天能完。"),
+  );
+  await expect(asked).toBeInViewport();
+  await expect(log.getByText("商城还差 2 个快照")).toBeInViewport();
+  await expect(log.getByText(/^工作中/)).toHaveCount(0);
+  await expect(log.getByText("2 次工具调用")).toBeInViewport();
+  await shoot(page, "home-worked");
+});
+
+test("输入框：没发的话换去别的事项再回来还在，开始新的一段也在；模型就在这里选", async ({
+  page,
+}) => {
+  await page.goto(url(""));
+  const box = page.getByRole("textbox", { name: "消息输入框" });
+  const goHome = () =>
+    sidebar(page).getByRole("button", { name: "Supervisor" }).click();
+  await box.fill("写到一半的");
+  await sidebar(page)
+    .getByRole("button", { name: /加铂金会员折扣/ })
+    .click();
+  await expect(box).toHaveValue("");
+  await box.fill("说这件事的");
+  await goHome();
+  await expect(box).toHaveValue("写到一半的");
+  await page.getByRole("button", { name: "更多" }).click();
+  await page.getByRole("menuitem", { name: /开始新的一段/ }).click();
+  await expect(page.getByRole("region", { name: "以前的对话" })).toContainText(
+    "满减做到哪了",
+  );
+  await expect(box).toHaveValue("写到一半的");
+
+  const model = page.getByRole("button", { name: "模型选择" });
+  await model.click();
+  await page.getByRole("option", { name: "强一点的模型" }).click();
+  await expect(model).toContainText("强一点的模型");
+});
+
 test("事项页输入框显示专属职业狐狸，不带项目聊天节日装饰，且姿态随状态变化", async ({
   page,
 }) => {
@@ -523,6 +585,7 @@ test("设置·通用：通知、自动推进、内置能力、不查看的项目
     "我的 Agent",
   ]);
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("combobox", { name: "模型" })).toHaveCount(0);
   await openTab(page, "通用");
   // 关掉自动推进，次数上限就没有意义了。
   const limit = page.getByLabel("每日自动推进次数上限");

@@ -1,6 +1,6 @@
 /**
  * 中间的对话：首页是和 Supervisor 的主对话，每件事各有一段。
- * 用的是应用的主会话视图，提问、授权和项目会话一样；只摆说过的话，过程不摆。
+ * 用的是应用的主会话视图，过程、模型、提问、授权都和项目会话一样。
  */
 import {
   createElement,
@@ -179,7 +179,8 @@ export function ThreadView() {
               extension: null,
               draftPrompts: EMPTY_DRAFT_PROMPTS,
               approvalNote,
-              isTalkOnly: true,
+              isPlain: true,
+              draftOwner: threadId,
               placeholder: "对 Supervisor 说",
               ...(lead ? { lead } : {}),
               ...(tail ? { tail } : {}),

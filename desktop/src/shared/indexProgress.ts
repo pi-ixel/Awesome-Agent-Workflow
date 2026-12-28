@@ -169,8 +169,8 @@ export function indexSummary(value: Snapshot) {
     cancelled: "已取消后台索引", failed: "后台索引失败",
   }[p.phase];
   const count = p.planned ? p.analyzed + "/" + p.planned : p.analyzed;
-  const deferred = p.phase === "partial" && p.mapperCandidates
-    ? " · 另有 " + p.mapperCandidates + " 个 XML 候选按需查询"
+  const deferred = p.mapperCandidates
+    ? " · 含 " + p.mapperCandidates + " 个 Mapper XML 候选"
     : "";
   const size = typeof p.databaseBytes === "number" && Number.isSafeInteger(p.databaseBytes) && p.databaseBytes >= 0
     ? " · 索引库 " + (p.databaseBytes / 1e6).toFixed(2) + " MB"

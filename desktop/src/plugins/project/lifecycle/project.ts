@@ -74,6 +74,7 @@ import type {
 import { createEmbeddedSessionView } from "../conversation/ui/EmbeddedSessionView.tsx";
 import { describeRequest } from "../interactions/sessionRequest.ts";
 import { describeDoing } from "../conversation/sessionDoing.ts";
+import { registerToolLabel } from "../conversation/ui/workflowToolLabel.ts";
 import { createSessionRequestDialog } from "../interactions/ui/SessionRequestDialog.tsx";
 
 interface ProjectSessionView {
@@ -426,6 +427,8 @@ export class DesktopProject {
                     state.currentModelId,
                 }
               : null,
+            chosenModelId: state.pendingModelId ?? state.currentModelId,
+            thoughtLevel: state.thoughtLevel?.current ?? null,
           };
         },
         foregroundSessionSource: (project) => this.operations.foregroundSessionSource?.(project),
@@ -468,6 +471,7 @@ export class DesktopProject {
             ? describeDoing(view.store.getState().items)
             : undefined;
         },
+        registerToolLabel,
         RequestDialog: createSessionRequestDialog((target) => {
           const view = this.operations.findSession(target);
           return view && !view.disposed ? view.approval : undefined;

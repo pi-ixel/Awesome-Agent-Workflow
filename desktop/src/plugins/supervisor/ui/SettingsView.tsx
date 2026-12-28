@@ -1,5 +1,5 @@
 /** Supervisor 的设置：上面是它用哪个 Agent，下面四块，一次只看一块，每一条都能加、能改、能去掉。 */
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, type ComponentType } from "react";
 import { useStore } from "zustand";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import { BrandIcon } from "../../../shared/ui/BrandIcon.tsx";
@@ -100,9 +100,9 @@ export function SettingsView() {
   );
 }
 
-/** 它是谁：用哪个 Agent、哪个模型。换了之后对话接着聊，前面的还能看。 */
+/** 它是谁：用哪个 Agent。换了之后对话接着聊，前面的还能看。模型在对话的输入框里选。 */
 function Who() {
-  const { agents, project, home, settings } = useSupervisor();
+  const { agents, settings } = useSupervisor();
   const run = useRun();
   const state = useStore(settings.store);
   const configuration = useRegisteredSnapshot(
@@ -111,24 +111,7 @@ function Who() {
   );
   const active = configuration?.activeAgentId || agents.selectedId;
   const agentId = state.agentId || active;
-  const [models, setModels] = useState<
-    readonly { readonly value: string; readonly label: string }[]
-  >([]);
-  const workspacePath = home();
   useEffect(() => detectAgents(agents), [agents]);
-  useEffect(() => {
-    let isCurrent = true;
-    if (workspacePath)
-      void project.sessions
-        .backgroundPromptOptions(workspacePath, agentId)
-        .then((options) => {
-          if (isCurrent) setModels(options.models);
-        })
-        .catch(() => {});
-    return () => {
-      isCurrent = false;
-    };
-  }, [project, workspacePath, agentId]);
   const options = knownAgents(agents)
     .filter(
       ({ id, isInstalled }) => isInstalled || id === agentId || id === active,
@@ -143,41 +126,23 @@ function Who() {
   return (
     <div className="flex flex-col items-center gap-3">
       <SupervisorPortrait pose="ready" size="settings" />
-      <div className="flex max-w-full flex-wrap justify-center gap-1.5">
-        <Listbox
-          label="Agent"
-          value={agentId}
-          triggerLabel={
-            <span className="flex min-w-0 items-center gap-2">
-              {current?.icon ? (
-                <BrandIcon {...current.icon} />
-              ) : (
-                <TerminalIcon className="ui-icon-16 shrink-0 text-ink-mute" />
-              )}
-              <span className="truncate">{name}</span>
-            </span>
-          }
-          className="min-h-8 py-1 text-ui-base"
-          onChange={(next) =>
-            void run(settings.change({ agentId: next, model: "" }))
-          }
-          options={all}
-        />
-        <Listbox
-          label="模型"
-          value={state.model}
-          className="min-h-8 py-1 text-ui-base"
-          onChange={(model) => void run(settings.change({ model }))}
-          options={[
-            { value: "", label: "默认模型" },
-            ...models,
-            ...(state.model &&
-            !models.some(({ value }) => value === state.model)
-              ? [{ value: state.model, label: state.model }]
-              : []),
-          ]}
-        />
-      </div>
+      <Listbox
+        label="Agent"
+        value={agentId}
+        triggerLabel={
+          <span className="flex min-w-0 items-center gap-2">
+            {current?.icon ? (
+              <BrandIcon {...current.icon} />
+            ) : (
+              <TerminalIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+            )}
+            <span className="truncate">{name}</span>
+          </span>
+        }
+        className="min-h-8 py-1 text-ui-base"
+        onChange={(next) => void run(settings.change({ agentId: next }))}
+        options={all}
+      />
     </div>
   );
 }

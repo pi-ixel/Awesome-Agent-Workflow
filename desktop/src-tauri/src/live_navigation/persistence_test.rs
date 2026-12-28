@@ -227,18 +227,17 @@ fn navigation_native_restart() {
         let manual = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         eprintln!("MAPPER_INDEX auto={page} manual={manual}");
         assert_eq!(page["mapperCandidates"], 1, "{page}");
-        assert_eq!(page["phase"], "partial", "{page}");
-        assert_eq!(page["indexed"], 2, "{page}");
+        assert_eq!(page["phase"], "ready", "{page}");
+        assert_eq!(page["planned"], 3, "{page}");
+        assert_eq!(page["indexed"], 3, "{page}");
         assert_eq!(manual["indexed"], page["indexed"], "{manual}");
         assert_eq!(manual["persistent"], true, "{manual}");
-        assert_eq!(manual["complete"], false, "unindexed Mapper XML: {manual}");
-        let large = {
-            let mut cache = scope.cache.lock().unwrap();
-            let epoch = scope.epoch.load(Ordering::Acquire);
-            scope.rebuild_large(&mut cache, scope.cancel(), epoch).unwrap()
-        };
-        assert_eq!(large["complete"], false, "{large}");
-        assert_eq!(large["indexed"], 2, "{large}");
+        assert_eq!(manual["complete"], true, "persisted Mapper XML: {manual}");
+        // Rebuilding drops the bound catalog. Re-enter through the public command.
+        let large = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+        eprintln!("MAPPER_REPEAT {large}");
+        assert_eq!(large["complete"], true, "{large}");
+        assert_eq!(large["indexed"], 3, "{large}");
         return;
     }
     if phase == "background" {

@@ -7,8 +7,6 @@ export const settingsKey = "aaw-desktop/supervisor-settings.v1";
 export interface SupervisorSettings {
   /** 第一次用时记下当时选中的 Agent，之后不随应用切换。 */
   readonly agentId: string;
-  /** 为空时用 Agent 自己的默认模型。 */
-  readonly model: string;
   /** 用户自己写的做事准则。 */
   readonly rules: string;
   /** 停用的预制段落。 */
@@ -26,7 +24,6 @@ export interface SupervisorSettings {
 
 export const defaultSettings: SupervisorSettings = {
   agentId: "",
-  model: "",
   rules: "",
   disabled: [],
   isAuto: true,
@@ -58,7 +55,6 @@ export function parseSettings(raw: string | null): SupervisorSettings {
       : [];
   return {
     agentId: text(value.agentId),
-    model: text(value.model),
     rules: text(value.rules),
     disabled: list(value.disabled),
     isAuto: flag(value.isAuto, defaultSettings.isAuto),
