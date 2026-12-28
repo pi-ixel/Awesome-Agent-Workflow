@@ -6,6 +6,8 @@ static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
 #[derive(Default)]
 pub(crate) struct Frame {
+    pub(crate) callbacks: usize,
+    pub(crate) symbol_hash_bytes: usize,
     pub(crate) metadata: usize,
     pub(crate) entries: usize,
     pub(crate) enumerated: usize,
@@ -63,13 +65,26 @@ pub(crate) fn measure<T>(label: &str, action: impl FnOnce() -> T) -> (T, usize) 
     let value = action();
     let m = FRAME.lock().unwrap().take().unwrap();
     let (after, manifest) = totals(&scope);
-    eprintln!("QUERY_PROBE {label} manifest={manifest} dirs={} entries={} catalog={} metadata={} inventoryVisits={} reads={} bytes={} unique={} witness={} streamSHA={} streamSHABytes={} [Java,Web,Rust,hits,misses,writes]={before:?}->{after:?}",
-        m.directories.len(),m.entries,m.catalog,m.metadata,m.enumerated,m.reads,m.bytes,
+    eprintln!("QUERY_PROBE {label} manifest={manifest} callbacks={} symbolSHABytes={} dirs={} entries={} catalog={} metadata={} inventoryVisits={} reads={} bytes={} unique={} witness={} streamSHA={} streamSHABytes={} [Java,Web,Rust,hits,misses,writes]={before:?}->{after:?}",
+        m.callbacks,m.symbol_hash_bytes,m.directories.len(),m.entries,m.catalog,m.metadata,m.enumerated,m.reads,m.bytes,
         m.unique.len(),m.unrelated.len(),m.hashes,m.hashed);
     (value, m.unrelated.len())
 }
 
 const WITNESSES: usize = 33;
+
+#[test]
+fn indexed_scale_controls() {
+    let mut failed = Vec::new();
+    for lang in ["java-100", "java-extended", "java-10000"] {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "live_navigation::query_probe::indexed_query_costs", "--nocapture"])
+            .env("AAW_QUERY_PROBE", lang)
+            .status().unwrap();
+        if !status.success() { failed.push(lang); }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
 
 #[test]
 fn indexed_query_costs() {
@@ -85,8 +100,15 @@ fn indexed_query_costs() {
         assert!(failed.is_empty(), "{failed:?}");
         return;
     };
-    let manifest = lang.ends_with("-manifest");
-    let lang = lang.trim_end_matches("-manifest");
+    let (witnesses, graph) = match lang.as_str() {
+        "java-100" => (100, 1),
+        "java-10000" => (10_000, 1),
+        "java-extended" => (100, 3),
+        _ => (WITNESSES, 0),
+    };
+    let manifest = graph > 0 || lang.ends_with("-manifest");
+    let lang = if graph > 0 { "java" } else { lang.trim_end_matches("-manifest") };
+    eprintln!("QUERY_PROBE begin lang={lang} witness_count={witnesses} graph={graph}");
     let fixture = tempfile::tempdir().unwrap();
     let data = fixture.path().join("host");
     let local = fixture.path().join("local");
@@ -115,7 +137,7 @@ fn indexed_query_costs() {
     fs::write(root.join(target), declaration).unwrap();
     let local_web = "function run(name: string): void {}\r\n/*🧭*/ run('x');";
     if lang == "web" { fs::write(root.join("local.ts"), local_web).unwrap(); }
-    for n in 0..WITNESSES {
+    for n in 0..witnesses {
         let unrelated = match ext {
             "java" => format!("package isolated; class Noise{n} {{}}"),
             "ts" => format!("export const noise{n} = {n};"),
@@ -124,8 +146,12 @@ fn indexed_query_costs() {
         fs::write(root.join(format!("witness/Noise{n}.{ext}")), unrelated).unwrap();
     }
     if lang == "java" {
-        let symbols: String = (0..151).map(|i| format!("class Needle{i} {{}}\n")).collect();
+        let symbols: String = (0..151).map(|i| format!("class Needle{i:03} {{}}\n")).collect();
         fs::write(root.join("ZTail.java"), symbols).unwrap();
+    }
+    for i in 0..graph {
+        fs::write(root.join(format!("zzImpl{i}.java")),
+            format!("class Impl{i} implements Api {{ public void run(Long id) {{}} }}")).unwrap();
     }
     if manifest {
         fs::write(root.join("Padding.java"), format!("//{}", "x".repeat(2_000_001))).unwrap();
@@ -135,7 +161,7 @@ fn indexed_query_costs() {
     bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
     let scope = active().unwrap();
     let mut page = indexing::dispatch(&scope, "indexStart", None).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(if graph > 0 { 240 } else { 15 });
     while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
         assert!(Instant::now() < deadline, "{page}");
         std::thread::sleep(Duration::from_millis(10));
@@ -143,7 +169,7 @@ fn indexed_query_costs() {
     }
     assert_eq!(page["phase"], "ready", "{page}");
     assert_eq!(page["indexed"], page["planned"]);
-    assert!(page["indexed"].as_u64().unwrap() >= WITNESSES as u64 + 2);
+    assert!(page["indexed"].as_u64().unwrap() >= witnesses as u64 + 2);
     assert!(page["databaseBytes"].as_u64().unwrap() > 0);
     let path = display_path(&root.join(caller));
     let dest = display_path(&root.join(target));
@@ -167,11 +193,11 @@ fn indexed_query_costs() {
         let answer = answer.unwrap();
         assert_eq!(answer["path"], dest, "{answer}");
         assert_eq!(answer["range"]["start"],json!(hyper_lsp_core::position(declaration,declaration.find("run(").unwrap()).unwrap()));
-        if n == WITNESSES { sweeps.push((phase,"definition")); }
+        if n == witnesses { sweeps.push((phase,"definition")); }
         let (proof, n) = measure(&format!("{lang}/{phase}/confirm"), ||
             scope.confirm(ticket,&json!({"op":"confirm","path":dest,"epoch":epoch})));
         assert_eq!(proof.unwrap(),true);
-        if n == WITNESSES { sweeps.push((phase,"confirm")); }
+        if n == witnesses { sweeps.push((phase,"confirm")); }
         let (file,text,id,v) = if lang == "web" {
             (display_path(&root.join("local.ts")),local_web,"local",1)
         } else { (path.clone(),source,"caller",version) };
@@ -183,9 +209,27 @@ fn indexed_query_costs() {
         assert!(result["items"].as_array().unwrap().iter().any(|item| {
             item["replace"]["expected"]=="run" && item["replace"]["insert"]=="run"
         }),"{result}");
-        if n == WITNESSES { sweeps.push((phase,"completion")); }
+        if n == witnesses { sweeps.push((phase,"completion")); }
     }
     assert_eq!(scope.cache.lock().unwrap().inventory.is_some(), manifest);
+    if graph > 0 {
+        let ticket = scope.cancel();
+        let (hits,_) = measure("java/implementation",|| scope.query(ticket,json!({
+            "op":"implementation", "path":dest,"source":declaration,
+            "position":pos(declaration)
+        }), &Windows::default(), None));
+        let hits = hits.unwrap();
+        assert_eq!(hits["complete"],true,"{hits}");
+        let actual = hits["items"].as_array().unwrap().iter().map(|row| {
+            assert_eq!(row["exact"],true,"{row}");
+            row["path"].as_str().unwrap().to_owned()
+        }).collect::<BTreeSet<_>>();
+        let expected = (0..graph).map(|i|display_path(&root.join(format!("zzImpl{i}.java")))).collect::<BTreeSet<_>>();
+        assert_eq!(actual,expected);
+        eprintln!("QUERY_PROBE graph={graph} targets=ok");
+        watch_start(&root, 17);
+    }
+    let mut stale = false;
     if lang == "java" {
         let seq = scope.cancel();
         let search = |input| scope.query(seq,input,&Windows::default(),None).unwrap();
@@ -199,10 +243,41 @@ fn indexed_query_costs() {
         let (tail,_) = measure("java/symbols_tail",|| search(json!({"op":"symbolsPage","query":"Needle",
             "offset":150,"epoch":page["epoch"],"ticket":seq})));
         assert_eq!(tail["items"].as_array().unwrap().len(),1);
+        assert_eq!(page["complete"],true);
+        assert_eq!(tail["complete"],true);
         let names = [&page, &tail].into_iter().flat_map(|p|p["items"].as_array().unwrap())
-            .map(|i| i["name"].as_str().unwrap()).collect::<BTreeSet<_>>();
-        for i in 0..151 { assert!(names.contains(format!("Needle{i}").as_str())); }
+            .map(|i| i["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let expected = (0..151).map(|i|format!("Needle{i:03}")).collect::<Vec<_>>();
+        assert_eq!(names,expected);
+        if graph > 0 {
+            let (back,_) = measure("java/symbols_back",|| search(json!({"op":"symbolsPage",
+                "query":"Needle","offset":0,"epoch":page["epoch"],"ticket":seq})));
+            assert_eq!(back["items"],page["items"]);
+            eprintln!("QUERY_PROBE ordered_pages=ok graph={graph} witnesses={witnesses}");
+            watch_end(Some(17));
+            let target = root.join("ZTail.java");
+            let updated = fs::read_to_string(&target).unwrap().replace("Needle000","Needle999");
+            fs::write(&target, updated).unwrap();
+            let repeat = || scope.query(scope.cancel(),json!({"op":"symbolsFirst","query":"Needle"}),
+                &Windows::default(),None);
+            let (after,_) = measure("java/lost_watch",repeat);
+            stale = after.is_ok_and(|p| p["complete"]==true && p["items"]==page["items"]);
+            changed(&[target]);
+            let (fresh,_) = measure("java/explicit_invalidation",|| {
+                let mut first = repeat().unwrap();
+                if first["continuation"].is_number() {
+                    let seq = first["continuation"].as_u64().unwrap();
+                    first = scope.query(seq,json!({"op":"symbolsRest","query":"Needle",
+                        "epoch":first["epoch"],"continuation":seq}),&Windows::default(),None).unwrap();
+                }
+                first
+            });
+            assert_eq!(fresh["total"],151);
+            assert_eq!(fresh["complete"],true);
+            assert!(!fresh["items"].as_array().unwrap().iter().any(|r| r["name"]=="Needle000"));
+            eprintln!("QUERY_PROBE stale_complete={stale} explicit_invalidation=ok");
+        }
     }
     eprintln!("QUERY_PROBE {lang} manifest={manifest} truth=ok sweeps={sweeps:?}");
-    assert!(sweeps.is_empty(),"read every unrelated file: {sweeps:?}");
+    assert!(!stale && sweeps.is_empty(),"stale_complete={stale} sweeps={sweeps:?}");
 }

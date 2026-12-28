@@ -399,6 +399,8 @@ impl Inventory {
             }
             self.reads.check()
         };
+        #[cfg(all(test, windows, aaw_navigation))]
+        crate::live_navigation::query_probe::event(|m| m.callbacks += 1);
         let expected = usize::try_from(entry.bytes).map_err(|_| Error::BudgetExceeded)?;
         let mut data = Vec::new();
         let (digest, _) = stream(&path, Some(entry.bytes), &check, |chunk| {

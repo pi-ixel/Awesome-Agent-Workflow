@@ -1057,7 +1057,11 @@ impl Scope {
                 if total<=offset || rows.len()>=150{return}
                 let draft=cache.editor.contains(&path);
                 let dirty=cache.dirty.contains_key(&path) && !draft;
-                if !dirty && !draft {proofs.entry(path.clone()).or_insert_with(||<[u8;32]>::from(Sha256::digest(text.as_bytes())));}
+                if !dirty && !draft {proofs.entry(path.clone()).or_insert_with(||{
+                    #[cfg(all(test, windows))]
+                    query_probe::event(|m| m.symbol_hash_bytes += text.len());
+                    <[u8;32]>::from(Sha256::digest(text.as_bytes()))
+                });}
                 rows.push(json!({"epoch":epoch,"path":display_path(&self.root.join(&path)),"name":item.name,"kind":item.kind,"line":item.range.start.line+1,"range":item.range,"dirty":dirty,"draft":draft}));
             },Some(&self.hints))?;
             self.verify()?;
