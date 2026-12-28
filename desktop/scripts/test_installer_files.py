@@ -24,10 +24,36 @@ class InstallerFiles(unittest.TestCase):
             Path(os.environ["LOCALAPPDATA"]) / "tauri/NSIS-3.13/makensis.exe"
         )
 
-    def build(self, full=False, missing_model=False, unpack_error=False):
-        template = (
+    def template(self):
+        return (
             Path(__file__).parents[1] / "src-tauri/installer/installer.nsi"
         ).read_text(encoding="utf8")
+
+    def stop_sidecar_macro(self, template):
+        body = template.split("!macro AawStopSidecar\n", 1)[1].split("!macroend", 1)[0]
+        return (
+            "!include Win\\RestartManager.nsh\n!define /IfNDef ERROR_MORE_DATA 234\n"
+            "!macro AawStopSidecar\n" + body + "!macroend\n"
+        )
+
+    def program(self, path):
+        """用 ping 冒充 agent-browser 的后台进程：没有窗口，也不会自己退出。"""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/ping.exe", path)
+
+    def spawn(self, exe):
+        process = subprocess.Popen(
+            [exe, "-t", "127.0.0.1"],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            stdout=subprocess.DEVNULL,
+        )
+        # 清理按相反顺序执行：先结束，再等它放开临时目录里的文件。
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def build(self, full=False, missing_model=False, unpack_error=False):
+        template = self.template()
         block = template.split("  ; Copy main executable", 1)[1].split(
             "  ; Copy external binaries", 1
         )[0]
@@ -91,7 +117,7 @@ Var AawInner
 Var AawProgressPath
 Var AawStage
 Function AawReportStage
-''' + report + "FunctionEnd\n" + definitions + r'''
+''' + report + "FunctionEnd\n" + self.stop_sidecar_macro(template) + definitions + r'''
 Section Install
   StrCpy $AawInner 1
   StrCpy $AawProgressPath "$EXEDIR\stage"
@@ -187,23 +213,55 @@ Section Install
         )
         self.assertFalse(list(self.dest.glob("*.tmp")))
 
-    def test_running_sidecar_preserves_old_installation_until_retry(self):
+    def test_leftover_browser_processes_are_stopped_and_the_update_completes(self):
         self.build()
-        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/ping.exe", self.sidecar)
-        with subprocess.Popen(
-            [self.sidecar, "-t", "127.0.0.1"],
-            creationflags=subprocess.CREATE_NO_WINDOW,
-            stdout=subprocess.DEVNULL,
-        ) as running:
-            try:
-                self.assertNotEqual(self.install(), 0)
-                self.assertEqual(self.main.read_bytes(), b"old")
-                self.assertIsNone(running.poll())
-            finally:
-                running.terminate()
+        self.program(self.sidecar)
+        other = self.root / "elsewhere/agent-browser.exe"
+        self.program(other)
+        # 0.1.132 及更早版本：每个用过浏览器的会话各留一个。
+        leftovers = [self.spawn(self.sidecar) for _ in range(3)]
+        unrelated = self.spawn(other)
         self.assertEqual(self.install(), 0)
+        for process in leftovers:
+            self.assertIsNotNone(process.poll())
+        # 同名但不是从安装目录启动的进程不受影响。
+        self.assertIsNone(unrelated.poll())
         self.assertEqual(self.sidecar.read_bytes(), b"updated")
         self.assertEqual(self.main.read_bytes(), b"updated")
+
+    def test_uninstall_stops_leftover_browser_processes(self):
+        template = self.template()
+        uninstall = template.split("Section Uninstall\n", 1)[1]
+        call = uninstall.split('"${PRODUCTNAME}"\n', 1)[1].split(
+            "  ; Leave the menu registered", 1
+        )[0]
+        script = self.root / "uninstall.nsi"
+        script.write_text(
+            r'''Unicode true
+RequestExecutionLevel user
+Name "AAW uninstall test"
+OutFile "writer.exe"
+!include LogicLib.nsh
+''' + self.stop_sidecar_macro(template) + r'''
+Section Install
+  WriteUninstaller "$EXEDIR\uninstall-probe.exe"
+SectionEnd
+Section Uninstall
+''' + call + r'''
+  Delete "$INSTDIR\agent-browser\agent-browser.exe"
+SectionEnd
+''',
+            encoding="utf-8-sig",
+        )
+        subprocess.run([self.compiler, "/V2", script], check=True)
+        subprocess.run([self.root / "writer.exe", "/S"], check=True, timeout=15)
+        self.program(self.sidecar)
+        leftover = self.spawn(self.sidecar)
+        # `_?=` 让卸载程序原地同步执行；它必须放在最后，且不能加引号。
+        uninstaller = self.root / "uninstall-probe.exe"
+        subprocess.run(f'"{uninstaller}" /S _?={self.dest}', check=True, timeout=15)
+        self.assertIsNotNone(leftover.poll())
+        self.assertFalse(self.sidecar.exists())
 
 
 if __name__ == "__main__":
