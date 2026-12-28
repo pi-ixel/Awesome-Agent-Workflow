@@ -134,6 +134,7 @@ async fn verifies_and_reuses_absolute_shim_without_path_refresh() {
         "-g",
         "@codehub/codehub-cli",
         format!("--registry={REGISTRY}"),
+        "--strict-ssl=false",
         "--no-audit",
         "--no-fund"
     ]);
@@ -144,6 +145,8 @@ async fn verifies_and_reuses_absolute_shim_without_path_refresh() {
             .collect::<Vec<_>>(),
         [expected.to_string()]
     );
+    // npm 版本和全局路径探测不应携带安装专用的证书选项。
+    assert_eq!(calls.matches("--strict-ssl").count(), 1);
     let cli = read_cli(&fixture.cache).unwrap();
     assert!(Path::new(&cli).is_absolute());
     let cmd = super::super::command(false, Some(&fixture.cache), &["user".into(), "view".into()])
