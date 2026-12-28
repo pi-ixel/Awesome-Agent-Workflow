@@ -56,6 +56,27 @@ impl State {
     }
 }
 impl Task {
+    // A completion can be signalled before its callback runs. The foreground
+    // must not reuse a saved listing from that interval, even without polling.
+    pub(super) fn check_saved(&self, scope: &Scope) -> Result<()> {
+        #[cfg(windows)]
+        {
+            let _lifecycle = self.2.lock().map_err(|_| STALE)?;
+            let active = self.0.lock().map_err(|_| STALE)?.clone();
+            if let Some(pass) = active
+                && pass.current(scope)
+                && pass.pinned()?
+                && !pass.covered(scope)
+            {
+                scope.forget(&[]);
+                return Err(STALE.into());
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = scope;
+        Ok(())
+    }
+
     pub(super) fn draft_fence(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
         self.2.lock().ok()
     }
@@ -106,6 +127,10 @@ impl Task {
 }
 
 impl Pass {
+    #[cfg(windows)]
+    fn pinned(&self) -> Result<bool> {
+        Ok(self.catalog.lock().map_err(|_| STALE)?.is_some())
+    }
     #[cfg(windows)]
     fn covered(&self, scope: &Scope) -> bool {
         self.coverage.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|c| c.valid(&scope.root)))
@@ -271,9 +296,12 @@ impl Pass {
             }
         }
         self.check(scope)?;
-        let mut listing = self.catalog.lock().map_err(|_| STALE)?;
-        if !self.current(scope) { return Err(STALE.into()); }
-        *listing = Some(search);
+        #[cfg(windows)]
+        if !names.is_empty() && self.covered(scope) {
+            let mut listing = self.catalog.lock().map_err(|_| STALE)?;
+            if !self.current(scope) { return Err(STALE.into()); }
+            *listing = Some(search);
+        }
         Ok(complete)
     }
 }

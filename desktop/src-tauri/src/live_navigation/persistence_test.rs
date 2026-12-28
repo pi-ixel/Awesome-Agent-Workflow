@@ -293,12 +293,18 @@ fn navigation_native_restart() {
         watch_end(Some(74));
         assert_eq!(scope.epoch.load(Ordering::Acquire), before);
         watch_end(Some(73));
+        assert!(scope.draft_matches(&scope.root, "Only0.java", &json!({
+            "docId":"doc","bufferVersion":4,"text":"class Unsaved {}"
+        })).unwrap());
         assert!(scope.epoch.load(Ordering::Acquire) > before, "lost watcher must revoke the ready revision");
         assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
         #[cfg(windows)]
         {
             use windows_sys::Win32::Foundation::{ERROR_NOTIFY_ENUM_DIR, ERROR_SUCCESS};
-            for failure in [Some(ERROR_SUCCESS), Some(ERROR_NOTIFY_ENUM_DIR), None] {
+            #[derive(Debug, Copy, Clone)]
+            enum Failure { Overflow(u32), Pending, Rewrite }
+            use Failure::*;
+            for failure in [Overflow(ERROR_SUCCESS), Overflow(ERROR_NOTIFY_ENUM_DIR), Pending, Rewrite] {
                 let mut status = run("indexStart").unwrap();
                 let deadline = Instant::now() + Duration::from_secs(15);
                 while matches!(status["phase"].as_str(), Some("scanning" | "indexing")) {
@@ -308,10 +314,14 @@ fn navigation_native_restart() {
                 }
                 assert_eq!(status["phase"], "ready", "{status}");
                 let old = scope.epoch.load(Ordering::Acquire);
-                if let Some(error) = failure {
-                    indexing::coverage::inject(&scope, error, 0);
-                } else {
-                    std::fs::write(root.join("Only0.java"), "class OnlyX {}").unwrap();
+                match failure {
+                    Pending => {
+                        indexing::coverage::mark_lost(&scope);
+                        assert!(scope.query(scope.cancel(), json!({"op":"symbolsFirst","query":"Only64"}),
+                            &Windows::default(), None).is_err(), "pending loss must reject first lookup without status poll");
+                    }
+                    Overflow(error) => indexing::coverage::inject(&scope, error, 0),
+                    Rewrite => std::fs::write(root.join("Only0.java"), "class OnlyX {}").unwrap(),
                 }
                 while run("indexStatus").unwrap()["phase"] != "invalidated" {
                     assert!(Instant::now() < deadline, "lost change {failure:?}");

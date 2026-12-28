@@ -695,6 +695,7 @@ impl Scope {
         }
     }
     fn confirm_file(&self, lane: QueryLane<'_>, input: &Value) -> Result<Value> {
+        self.indexing.check_saved(self)?;
         self.verify()?;
         let epoch = input["epoch"].as_u64().ok_or(STALE)?;
         self.check_lane(lane, epoch)?;
@@ -789,6 +790,7 @@ impl Scope {
             return Err(STALE.into());
         }
         let _foreground = self.indexing.foreground();
+        self.indexing.check_saved(self)?;
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
@@ -1591,7 +1593,9 @@ impl Scope {
 }
 pub fn catalog(label: &str, path: &Path) -> Option<Arc<Search>> {
     let s = active()?;
-    (label == "main" && path == Path::new(&display_path(&s.root))).then(|| s.index())
+    if label != "main" || path != Path::new(&display_path(&s.root)) { return None; }
+    s.indexing.check_saved(&s).ok()?;
+    Some(s.index())
 }
 // Cache only exclusion hints while the existing recursive root watcher owns the lease.
 pub fn watch_start(path: &Path, id: u64) {
