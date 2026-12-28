@@ -601,20 +601,35 @@ export async function run(mode, root, stage, sleep) {
       await wait(() => btn("取消选区限定"), "repeat find scopes the new multiline selection");
       await press("Escape", "Escape", 27);
       await wait(() => !local(), "local find closed");
-      // After Ctrl+Shift+End virtual rows include only the final viewport.
-      const visible = () => lines().find(line => {
-        const area = line.closest(".cm-scroller").getBoundingClientRect();
-        const r = line.getBoundingClientRect();
-        return r.top > area.top + 30 && r.bottom < area.bottom - 15;
-      });
+      // A wrapped line can be taller than the viewport. Hit-test the visible
+      // source surface, not a DOM row index or the bounds of a whole line.
+      const sourcePoint = () => {
+        const content = lines()[0]?.closest(".cm-content");
+        if (!content) return;
+        const pane = content.closest(".cm-scroller").getBoundingClientRect();
+        const rect = content.getBoundingClientRect();
+        const x = (Math.max(rect.left, pane.left) + Math.min(rect.right, pane.right)) / 2;
+        const y = (pane.top + pane.bottom) / 2;
+        const line = document.elementFromPoint(x, y)?.closest(".cm-line");
+        if (line && content.contains(line)) return [x, y];
+      };
+      const hoverSource = async () => {
+        const point = await wait(sourcePoint, "visible source at EOF");
+        await mouse("mouseMoved", ...point);
+        await sleep(125);
+        return point;
+      };
       const focusVisible = async () => {
-        await click(visible, "focus editor at end of file", 35);
-        await wait(() => document.activeElement?.matches(".cm-content"), "editor focused at EOF");
+        const point = await hoverSource();
+        const n = trusted;
+        await mouse("mousePressed", ...point);
+        await mouse("mouseReleased", ...point);
+        await wait(() => trusted > n && document.activeElement?.matches(".cm-content"), "trusted editor focus at EOF");
       };
       await focusVisible();
       await press("f", "KeyF", 70, 2);
       await wait(() => local() && document.activeElement === local(), "focus file find");
-      await move(await wait(visible, "visible source below find"), 35);
+      await hoverSource();
       await press("F", "KeyF", 70, 10);
       await wait(() => project() && document.activeElement === project(), "project search from file find");
       await press("Escape", "Escape", 27);
