@@ -1,3 +1,4 @@
+/* global document */
 // Pause only the handoff to the real writer. Neither the editor's pending
 // version nor the native save and recovery acknowledgements are simulated.
 export function interceptSave(files) {
