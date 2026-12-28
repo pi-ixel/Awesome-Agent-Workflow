@@ -134,3 +134,28 @@ fn clean_v1_keeps_its_live_generation_and_never_adopts_an_unmarked_directory() {
     assert!(ledger.purge_retired().is_err());
     assert!(unrelated.join("index-v1.sqlite").is_file());
 }
+
+#[test]
+fn a_new_live_grant_protects_its_database_on_every_busy_retry() {
+    let home = tempdir().unwrap();
+    let root = tempdir().unwrap();
+    let project = workspace(&[]);
+    let mut ledger = Ledger::open(Some(home.path())).unwrap();
+    let old = ledger.authorized("a", Some(&project), root.path(), "first", || 17).unwrap();
+    let dir = ledger.directory(&old, root.path()).unwrap();
+    let hold = Index::open(&dir, &old).unwrap();
+    ledger.revoke("a");
+    assert!(ledger.purge_retired().is_err());
+
+    // Even a stale or duplicated nonce must never turn an old pending deletion
+    // back into a current project's index.
+    assert!(ledger.authorized("a", Some(&project), root.path(), "new", || 17).is_err());
+    let fresh = ledger.authorized("a", Some(&project), root.path(), "new", || 18).unwrap();
+    let current = ledger.directory(&fresh, root.path()).unwrap();
+    drop(Index::open(&current, &fresh).unwrap());
+    assert!(ledger.authorized("b", Some(&project), root.path(), "new", || 18).is_err());
+    drop(hold);
+    ledger.purge_retired().unwrap();
+    assert!(!dir.join("index-v1.sqlite").exists());
+    assert!(current.join("index-v1.sqlite").is_file());
+}
