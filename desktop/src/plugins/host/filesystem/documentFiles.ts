@@ -135,11 +135,13 @@ export function createDocumentFileHost(
           ? requireRemote().stat(path)
           : panel.stat(path),
       ),
-    directory: (path, isCurrent = () => true) =>
+    directory: (path, isCurrent) =>
       guardPanelRequest(isExiting, () =>
         isRemoteProjectPath(path)
           ? requireRemote().directory(path)
-          : panel.directory(path, () => !isExiting() && isCurrent()),
+          : isCurrent
+            ? panel.directory(path, () => !isExiting() && isCurrent())
+            : panel.directory(path),
       ),
     openFileSearch: isTauriEnv()
       ? (path) =>

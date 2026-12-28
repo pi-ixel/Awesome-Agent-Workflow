@@ -77,7 +77,10 @@ async function sortDirectory(entries: FileEntry[], current: () => boolean) {
 }
 
 export class NativePanelService {
-  constructor(private readonly invoke: NativeInvoke = defaultInvoke) {}
+  constructor(
+    private readonly invoke: NativeInvoke = defaultInvoke,
+    private readonly isExiting: () => boolean = () => false,
+  ) {}
 
   private async call<T>(
     command: string,
@@ -105,7 +108,8 @@ export class NativePanelService {
     return this.call<FileEntry>("panel_stat", { path });
   }
 
-  async directory(path: string, isCurrent = () => true): Promise<DirectoryResult> {
+  async directory(path: string, active = () => true): Promise<DirectoryResult> {
+    const isCurrent = () => !this.isExiting() && active();
     const entries: FileEntry[] = [];
     let cursor: number | undefined;
     let truncated = false;
