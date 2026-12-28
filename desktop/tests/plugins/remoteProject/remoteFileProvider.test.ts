@@ -100,6 +100,13 @@ describe("createDocumentFileHost + remoteFileProvider routing", () => {
     // 1. 本地目录走本地 panel
     await files.directory("D:/dev/local-project");
     expect(localPanel.directory).toHaveBeenCalledWith("D:/dev/local-project");
+    let current = true;
+    await files.directory("D:/dev/next", () => current);
+    expect(localPanel.directory).toHaveBeenLastCalledWith("D:/dev/next", expect.any(Function));
+    const valid = localPanel.directory.mock.calls[1]![1] as () => boolean;
+    expect(valid()).toBe(true);
+    current = false;
+    expect(valid()).toBe(false);
 
     // 2. 两个远程项目同名目录分别读取各自内容，且返回的 entry.path 携带各自 projectId
     const dirA = await files.directory(formatRemoteProjectPath("rp_alice", "/srv/app"));

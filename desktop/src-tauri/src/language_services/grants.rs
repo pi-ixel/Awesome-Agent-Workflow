@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod interrupted;
 #[cfg(all(test, windows))]
 mod retirement;
 
@@ -83,11 +84,7 @@ impl Ledger {
         if path.is_symlink() {
             return Err(invalid());
         }
-        let marker = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)?;
+        let marker = interrupted::open(&path, File::options().create(true).write(true))?;
         marker.set_len(1)?;
         marker.sync_all()
     }
@@ -109,23 +106,31 @@ impl Ledger {
         if path.is_symlink() {
             return Err(invalid());
         }
-        let mut file = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)?;
+        let mut file = interrupted::open(
+            &path,
+            File::options().read(true).write(true).create(true).truncate(false),
+        )?;
         file.try_lock().map_err(|_| invalid())?;
         if file.metadata()?.len() > 1_048_576 {
             return Err(invalid());
         }
         let mut raw = String::new();
         file.read_to_string(&mut raw)?;
+        #[cfg(windows)]
+        let _backup;
         let records = if raw.is_empty() {
             BTreeMap::new()
-        } else {
-            let payload = raw.strip_suffix("\nclean-v1").ok_or_else(invalid)?;
+        } else if let Some(payload) = raw.strip_suffix("\nclean-v1") {
             serde_json::from_str(payload).map_err(|_| invalid())?
+        } else {
+            #[cfg(not(windows))]
+            return Err(invalid());
+            #[cfg(windows)]
+            {
+                // Keep the synced archive handle pinned through truncation.
+                _backup = interrupted::archive(&home, &raw)?;
+                BTreeMap::new()
+            }
         };
         // A crash from this point leaves no reusable record, including if saving
         // changed preferences failed mid-flight. Exit must explicitly call finish.
@@ -145,7 +150,7 @@ impl Ledger {
             if marker.is_symlink() {
                 return Err(invalid());
             }
-            let marker = File::options().write(true).open(marker)?;
+            let marker = interrupted::open(&marker, File::options().write(true))?;
             marker.set_len(0)?;
             marker.sync_all()?;
         }
@@ -253,7 +258,10 @@ impl Ledger {
         if !meta.is_file() || meta.len() != 32 || marker.canonicalize()? != marker {
             return Err(invalid());
         }
-        Ok(fs::read(marker)? == key.as_bytes())
+        let mut file = interrupted::open(&marker, File::options().read(true))?;
+        let mut bytes = [0; 32];
+        file.read_exact(&mut bytes)?;
+        Ok(bytes.as_slice() == key.as_bytes())
     }
     pub fn registered(&self) -> io::Result<Vec<PathBuf>> {
         let mut dirs = Vec::new();

@@ -149,6 +149,6 @@ pub(crate) fn check_source_masks(check: impl Fn(bool)) {
     let _restore = Restore(FLAGS.load(Ordering::Acquire));
     set_mask(0);
     check(false);
-    set_mask(bit(Language::Java));
+    set_mask(bit(Language::Java) | bit(Language::Web));
     check(true);
 }
