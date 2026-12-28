@@ -345,6 +345,7 @@ impl Scope {
         windows: &Windows,
         plan: ReadPlan<'_>,
     ) -> Result<()> {
+        let phase=std::time::Instant::now(); let mut parts=[0u128;4];
         let mapping = matches!(plan, ReadPlan::Mapper | ReadPlan::MapperView(_));
         if cache.prepared_saved {
             // The background pass cannot inspect live window overlays.
@@ -469,6 +470,7 @@ impl Scope {
         }
         // Keep the shared list unchanged until the whole batch is valid. Cancellation
         // may leave a prefix already charged to disk, never an unaccounted hole.
+        let setup=phase.elapsed().as_micros();
         let mut left = Vec::new();
         let mut selected = 0;
         let mut staged = Files::new();
@@ -537,7 +539,8 @@ impl Scope {
                 left.push(name.clone());
                 continue;
             }
-            selected += 1;
+            let file_start=std::time::Instant::now();
+        selected += 1;
             let path = root.join(name);
             if name.contains(['%', ':', '\\', '?', '#'])
                 || path.canonicalize().ok().as_ref() != Some(&path)
@@ -568,7 +571,8 @@ impl Scope {
                 publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
                 continue;
             }
-            let Ok(file) = std::fs::File::open(&path) else {
+            parts[0]+=file_start.elapsed().as_nanos(); let opened=std::time::Instant::now();
+        let Ok(file) = std::fs::File::open(&path) else {
                 if project_model(name) {
                     return Err(STALE.into());
                 }
@@ -584,7 +588,8 @@ impl Scope {
                 return Err(STALE.into());
             }
             use std::io::Read;
-            let mut text = String::with_capacity(len as usize);
+            parts[1]+=opened.elapsed().as_nanos();let reading=std::time::Instant::now();
+        let mut text = String::with_capacity(len as usize);
             if file.take(len + 1).read_to_string(&mut text).is_err() {
                 if project_model(name) {
                     return Err(STALE.into());
@@ -595,7 +600,8 @@ impl Scope {
             if text.len() as u64 != len {
                 return Err(STALE.into());
             }
-            let text: Arc<str> = text.into();
+            parts[2]+=reading.elapsed().as_nanos();let copying=std::time::Instant::now();
+        let text: Arc<str> = text.into();
             cache.last_symbols = None;
             if staged
                 .keys()
@@ -607,13 +613,15 @@ impl Scope {
             }
             staged_bytes += len;
             staged.insert(name.clone(), text);
-            if staged.len() == 32 {
+            parts[3]+=copying.elapsed().as_nanos();
+        if staged.len() == 32 {
                 publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
                 staged_bytes = 0;
             }
         }
         publish(&mut staged, &mut cache.disk, &mut cache.bytes)?;
         self.check_lane(lane, epoch)?;
+        if selected>0 {eprintln!("SEG n={selected} setup={setup} io={parts:?} full={}",phase.elapsed().as_micros());}
         cache.pending = left;
         Ok(())
     }
@@ -825,6 +833,7 @@ impl Scope {
         epoch: u64,
         mut cache: std::sync::MutexGuard<'_, Cache>,
     ) -> Result<Value> {
+        let rt=std::time::Instant::now(); let trace=input["request"]["action"]["op"]=="completion";
         let mapper_hover = input["op"] == "mapperHover";
         let editing = mapper_hover || matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
         let read_token = if mapper_hover || input["op"] == "editor" {
@@ -1042,8 +1051,10 @@ impl Scope {
             (bytes + sub.bytes, count + sub.disk.len())
         });
         // Always enumerate and verify the current disk inputs before reattaching Core.
+        if trace {eprintln!("RS before_load={} saved={} disk={} dirty={} domain={}",rt.elapsed().as_micros(),cache.saved_rust.is_some(),cache.disk.len(),cache.dirty.len(),cache.domain.is_some());}
         let saved = cache.saved_rust.take();
         self.load(&self.root, used, &mut cache, lane, epoch, windows, plan)?;
+        if trace {eprintln!("RS restore_start={}",rt.elapsed().as_micros());}
         if let Some(saved) = saved {
             self.check_lane(lane, epoch)?;
             saved.restore(self, &mut cache, epoch);
@@ -1165,7 +1176,8 @@ impl Scope {
             } else {
                 cache.related.get_mut(root).ok_or(STALE)?
             };
-            let mut requested = Vec::new();
+            if trace {eprintln!("RS loaded={} disk={} dirty={} stream={} domain={}",rt.elapsed().as_micros(),cache.disk.len(),cache.dirty.len(),cache.inventory.is_some(),cache.domain.is_some());}
+        let mut requested = Vec::new();
             for lang in [Language::Java, Language::Web, Language::Rust] {
                 if !settings::enabled(lang)
                     || marker.as_ref().is_some_and(|p| language(p) != Some(lang))
@@ -1341,12 +1353,14 @@ impl Scope {
                             .find(|(l, _)| *l == lang)
                             .ok_or(STALE)?
                             .1;
-                        worker.assist(&name, req, &current, &read_token, display_path)
+                        if trace {eprintln!("RS before_assist={}",rt.elapsed().as_micros());}
+        worker.assist(&name, req, &current, &read_token, display_path)
                     }
                     .map_err(|e| format!("编辑请求未完成：{e:?}"))?;
                     self.verify()?;
                     self.check_lane(lane, epoch)?;
-                    // The provider only sees successfully admitted inputs. Its coverage
+                    if trace {eprintln!("RS after_assist={}",rt.elapsed().as_micros());}
+        // The provider only sees successfully admitted inputs. Its coverage
                     // does not certify files omitted by the host or missing overlays.
                     if input["op"] == "editor" && input["request"]["action"]["op"] != "format" {
                         let missing_draft = cache
