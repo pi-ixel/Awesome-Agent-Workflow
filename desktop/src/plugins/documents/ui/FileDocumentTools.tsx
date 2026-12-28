@@ -7,7 +7,7 @@ import { webviewStorage } from "../../host/service.ts";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
 import { FileAnnotations } from "./FileAnnotations.tsx";
 import { createPortal } from "react-dom";
-import { SearchIcon, ChevronRightIcon, EllipsisIcon } from "../../../shared/ui/icons.tsx";
+import { SearchIcon, ChevronRightIcon, EllipsisIcon, ListFilterIcon } from "../../../shared/ui/icons.tsx";
 import { FindBar, findActionClass, findFieldClass } from "../../../shared/ui/controls/FindBar.tsx";
 import { ActionButton, keyboardFocusClass, rowSelectedClass } from "../../../shared/ui/controls.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
@@ -34,8 +34,8 @@ const noFindSubscription = () => () => {};
 const noFindSnapshot = () => null;
 const markdownFindOptions: readonly { key: MarkdownFindOption; label: string }[] = [
   { key: "caseSensitive", label: "区分大小写" },
-  { key: "regexp", label: "正则表达式" },
   { key: "wholeWord", label: "全词匹配" },
+  { key: "regexp", label: "正则表达式" },
 ];
 // The percentage resolves against the split row; the width follows outer pane
 // resizing without observer-backed React state or inherited CSS variables.
@@ -505,12 +505,21 @@ export function FileDocumentTools({
               onClose={closeFind}
               inputRef={input}
               enterNavigates
-            >
-              {editorFind && editorMatches && (
-                <div className="flex min-h-8 flex-wrap items-center justify-end gap-0.5 border-t border-line px-2">
-                  {editorMatches.limited && <ActionButton tone="ghost" aria-label="取消选区限定"
-                    data-hint="取消选区限定" className="shrink-0 bg-selected px-1.5 text-ui-caption text-ink"
-                    onClick={() => editorFind.clearScope()}>选区 ×</ActionButton>}
+              docked={!!editorFind}
+              leading={editorFind && !editor?.readOnly && (
+                <IconButton
+                  iconSize="compact" type="button" aria-label="替换"
+                  data-hint={replaceOpen ? "收起替换" : "展开替换"}
+                  aria-expanded={replaceOpen}
+                  className={findActionClass}
+                  onClick={() => setReplaceOpen((expanded) => !expanded)}
+                >
+                  <ChevronRightIcon className={replaceOpen ? "ui-icon-14 rotate-90" : "ui-icon-14"} />
+                </IconButton>
+              )}
+              options={editorFind && editorMatches && (
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <div className="flex items-center gap-0.5 @max-[465px]/find:hidden">
                   {markdownFindOptions.map(({key,label}) => (
                     <IconButton key={key} iconSize="compact" type="button" aria-label={label}
                       data-hint={label} aria-pressed={editorMatches.query[key]}
@@ -519,21 +528,24 @@ export function FileDocumentTools({
                       <span aria-hidden="true" className="font-mono text-ui-caption">{key === "caseSensitive" ? "Aa" : key === "regexp" ? ".*" : "↔"}</span>
                     </IconButton>
                   ))}
-                  {!editor?.readOnly && <ActionButton
-                    tone="ghost"
-                    aria-expanded={replaceOpen}
-                    className="shrink-0 px-1.5 text-ui-caption"
-                    onClick={() => setReplaceOpen((expanded) => !expanded)}
-                  >
-                    替换
-                  </ActionButton>}
+                  </div>
+                  {editorMatches.limited && (
+                    <IconButton iconSize="compact" aria-label="取消选区限定"
+                      data-hint="取消选区限定" aria-pressed className={findActionClass + " " + rowSelectedClass}
+                      onClick={() => editorFind.clearScope()}>
+                      <ListFilterIcon className="ui-icon-14" />
+                    </IconButton>
+                  )}
+                </div>
+              )}
+              actions={editorFind && editorMatches && (
                   <IconButton iconSize="compact"
                     type="button"
                     aria-label="更多查找选项"
                     data-hint="更多查找选项"
                     aria-haspopup="menu"
                     aria-expanded={!!menu && !menu.closing}
-                    className={findActionClass}
+                    className={findActionClass + (markdownFindOptions.some(({key}) => editorMatches.query[key]) ? " @max-[465px]/find:bg-selected" : "")}
                     onClick={(event) => {
                       if (menu && !menu.closing) {
                         dismissMenu();
@@ -547,14 +559,16 @@ export function FileDocumentTools({
                           onSelect: () => editorFind.setQuery({ [key]: !editorMatches.query[key] }),
                         })),
                         { type: "separator" },
+                        { id: "prev", label: "上一个结果", disabled: !matchCount, onSelect: () => move(-1) },
+                        { id: "next", label: "下一个结果", disabled: !matchCount, onSelect: () => move(1) },
                         { id: "select-matches", label: "选中全部匹配", disabled: !matchCount, onSelect: editorFind.selectAll },
                       ], { trigger: event.currentTarget });
                     }}
                   >
                     <EllipsisIcon className="ui-icon-14" />
                   </IconButton>
-                </div>
               )}
+            >
               {!editor?.readOnly && editorFind && editorMatches && replaceOpen && (
                 <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2">
                   <input

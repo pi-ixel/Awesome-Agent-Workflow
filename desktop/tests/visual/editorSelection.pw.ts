@@ -60,7 +60,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         expect(await view.locator(".cm-content").evaluate(el => (el as HTMLElement).isContentEditable)).toBe(mode === "edit");
         await page.evaluate(() => document.fonts.ready.then(() => true));
         await line.scrollIntoViewIfNeeded();
-        const boxes = await line.evaluate(el => {
+        const readBoxes = () => line.evaluate(el => {
           const words = [];
           const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
           while (nodes.nextNode()) {
@@ -75,6 +75,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
           }
           return words;
         });
+        const boxes = await readBoxes();
         expect(boxes).toHaveLength(3);
         const { x, y, width, height } = boxes[2]!;
         const mid = y + height / 2;
@@ -107,7 +108,19 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         const query = page.getByPlaceholder("搜索当前文件");
         await expect(query).toHaveValue("SysUser");
         await expect(line.locator(".cm-searchMatch-selected")).toHaveText("SysUser");
-        const { backgrounds: search } = await backgrounds(page, boxes);
+        const bar = page.getByRole("dialog", { name: "文件查找" });
+        const dock = (await bar.boundingBox())!;
+        const editorRect = (await view.boundingBox())!;
+        expect(Math.abs(dock.width - editorRect.width)).toBeLessThanOrEqual(2);
+        expect(dock.y + dock.height).toBeLessThanOrEqual(editorRect.y + 1);
+        const controls = [query, bar.getByLabel("更多查找选项"), bar.getByLabel("关闭查找")];
+        for (const control of controls) {
+          const rect = (await control.boundingBox())!;
+          expect(Math.abs(rect.y + rect.height / 2 - (dock.y + dock.height / 2))).toBeLessThan(2);
+        }
+        const searchBoxes = await readBoxes();
+        expect(searchBoxes).toHaveLength(3);
+        const { backgrounds: search } = await backgrounds(page, searchBoxes);
         expect(distance(search[2]!, search[0]!)).toBeGreaterThan(50);
         await query.press("Escape");
         await expect(query).toBeHidden();
