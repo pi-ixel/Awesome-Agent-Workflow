@@ -178,3 +178,16 @@ export function indexSummary(value: Snapshot) {
     : "";
   return phase + deferred + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed + size;
 }
+
+/** Compact status shared by the editor preference and toolbar. */
+export function indexCaption(value: Snapshot) {
+  const p = value.data;
+  if (value.stopping || !p || p.phase === "scanning" || p.phase === "invalidated" || p.phase === "idle")
+    return indexSummary(value);
+  if (p.phase === "indexing") return p.planned > 0 && p.indexed >= 0 && p.indexed <= p.planned
+    ? "正在建立索引 · " + p.indexed + " / " + p.planned : "正在建立索引";
+  if (p.phase === "ready") return "索引已就绪";
+  if (p.phase === "partial") return "索引覆盖不完整";
+  if (p.phase === "cancelled") return "已取消后台索引";
+  return "后台索引失败";
+}
