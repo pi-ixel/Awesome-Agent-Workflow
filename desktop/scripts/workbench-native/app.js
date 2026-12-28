@@ -2,6 +2,7 @@
 import { dragQuote } from "./drag-quote.js";
 import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
+import { interceptSave, verifyInFlight } from "./save-flight.js";
 import { verifyToggle } from "./toggle.js";
 import { doubleShift as pressDoubleShift, verifyTreeSearch } from "./tree-search.js";
 import { checkFix } from "./fix.js";
@@ -21,9 +22,11 @@ export async function run(mode, root, stage, sleep) {
   await stage("shell starting");
   const counts = [];
   let rejectOnce = false;
+  let saveGate;
   Context.prototype.provide = function (name, service) {
     if (mode === "composer" && name === "host") {
       Reflect.deleteProperty(Context.prototype, "provide");
+      saveGate = interceptSave(service.files);
       const read = service.files.editorExclusions;
       service.files.editorExclusions = async (...args) => {
         if (rejectOnce) {
@@ -527,6 +530,7 @@ export async function run(mode, root, stage, sleep) {
       await send("解释拖入的代码", "DROPPED");
       if (await plain("继续")) throw Error("dragged reference revived");
       if (counts.join() !== "1,0,1,0,0,1,0") throw Error("wrong drag counts " + counts);
+      await verifyInFlight(saveGate, { all, btn, button, click, editor, file, insert, lines, press, shot, sleep, stage, wait });
       await stage("composer passed counts=1,0,1,0,0,1,0 trusted RuoYi drop", true);
       return;
     }
