@@ -1108,6 +1108,68 @@ Function AawCheckRunningApp
     Abort
 FunctionEnd
 
+; 0.1.132 及更早版本退出后会留下 agent-browser 后台进程，占着安装目录里的程序。
+; 它们没有界面、不持有用户数据，直接结束。只结束打开了这一个文件的同名进程；
+; 任何一步失败都跳过，安装时后面的占用检查仍会拦住。安装和卸载共用。
+!define /IfNDef ERROR_MORE_DATA 234
+!macro AawStopSidecar
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $R0
+  Push $R1
+  !insertmacro RestartManager_StartSession $R0
+  ${If} $R0 != ""
+    !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\agent-browser\agent-browser.exe"
+    ${If} $0 = 0
+      StrCpy $1 0
+      System::Call 'RSTRTMGR::RmGetList(p R0, *i .r1, *i 0, p 0, *i) i .r0'
+      ${If} $0 = ${ERROR_MORE_DATA}
+        ; sizeof(RM_PROCESS_INFO) = 668，第一个字段是进程号。
+        IntOp $2 $1 * 668
+        System::Alloc $2
+        Pop $R1
+        StrCpy $2 $1
+        System::Call 'RSTRTMGR::RmGetList(p R0, *i .r1, *i r2r2, p R1, *i) i .r0'
+        ${If} $0 = 0
+          StrCpy $3 0
+          ${While} $3 < $2
+            IntOp $4 $3 * 668
+            IntOp $4 $R1 + $4
+            System::Call '*$4(i .r5)'
+            ; SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
+            System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r5) p .r5'
+            ${If} $5 <> 0
+              StrCpy $4 ""
+              System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r4, *i ${NSIS_MAX_STRLEN}) i .r0'
+              StrCpy $4 $4 "" -18
+              ${If} $4 == "\agent-browser.exe"
+                System::Call 'kernel32::TerminateProcess(p r5, i 1)'
+                System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
+              ${EndIf}
+              System::Call 'kernel32::CloseHandle(p r5)'
+            ${EndIf}
+            IntOp $3 $3 + 1
+          ${EndWhile}
+        ${EndIf}
+        System::Free $R1
+      ${EndIf}
+    ${EndIf}
+    !insertmacro RestartManager_EndSession $R0
+  ${EndIf}
+  Pop $R1
+  Pop $R0
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
 Section Install
   StrCpy $AawStage "files"
   Call AawReportStage
@@ -1123,6 +1185,8 @@ Section Install
   Call AawReportStage
 
   ; Copy main executable
+  ; 先清掉旧版本留下的浏览器后台进程，再做占用检查。
+  !insertmacro AawStopSidecar
   ; 只打开已有文件，不截断内容。语音资源需要重命名权限，增量包不会改写它们。
   !macro AawCheckFile name access
     IfFileExists "$INSTDIR\${name}" 0 +6
@@ -1452,6 +1516,7 @@ Section Uninstall
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro AawStopSidecar
 
   ; Leave the menu registered if a newer installer has claimed it at a different path.
   ReadRegStr $R7 HKCU "${AAW_EXPLORER_VERB}\command" ""
