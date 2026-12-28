@@ -7,6 +7,7 @@ import { trailFor } from "../codeNavigation/navigationHistory.ts";
 import { navigationPreference } from "../../../shared/navigationPreference.ts";
 import {useGrant} from "../codeNavigation/useGrant.ts";
 import { GlobalSearch } from "../search/GlobalSearch.tsx";
+import { searchSurface, useSearchSurface } from "../search/searchSurface.ts";
 import { fileActions } from "./fileActions.ts";
 import {useNavigationOnce} from "../../../shared/state/navigationOnce.ts";
 import type { Context } from "cordis";
@@ -176,6 +177,7 @@ export function documentPanels(
     );
   }
   function WorkbenchFilePreview(props: ComponentProps<typeof FilePreview>) {
+    useSearchSurface(documents, props.project, props.contextTab);
     const view = useSyncExternalStore(
       projectView?.subscribe ?? noSubscription,
       projectView?.getState ?? noView,
@@ -388,6 +390,10 @@ export function apply(ctx: Context): void {
           const sessionId = useSyncExternalStore(session.subscribe, () => session.getState().openingSessionId ? undefined : session.getState().activeSessionId);
           const summary = useSyncExternalStore(session.subscribe, () => session.getState().sessionChanges);
           const panel = useStore(workbench.panels, state => root ? state.projects[pathKey(root)] : undefined);
+          const shortcutScope = useCallback(() => {
+            if (!root || !isActive() || currentProject() !== root) return;
+            return searchSurface(documents, root, workbench.panels.getState().projects[pathKey(root)]);
+          }, [root]);
           if (!root || !documents.openFileSearch) return null;
           const owner = sessionId && project.sessions.foregroundSessionSource?.(root);
           const changes = owner && owner.sessionId === sessionId && summary?.sessionId === sessionId &&
@@ -398,6 +404,7 @@ export function apply(ctx: Context): void {
             ...(panel.recentlyClosed ?? []).map(({tab,closedAt})=>({tab,time:closedAt})),
           ].sort((a,b)=>b.time-a.time).flatMap(({tab})=>readDocumentTab(tab,"file")?.path ?? []) : [];
           return <DocumentAnnotationContext.Provider value={project.drafts.annotationEditor}><GlobalSearch key={JSON.stringify([root,grant?.id])} root={root}
+            shortcutScope={shortcutScope}
             current={() => isActive() && currentProject() === root}
             recentFiles={recent} changedFiles={changes} documents={documents} navigation={navigation} /></DocumentAnnotationContext.Provider>;
         },

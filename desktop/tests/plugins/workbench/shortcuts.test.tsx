@@ -447,8 +447,9 @@ describe("工作台快捷键", () => {
         expect(screen.queryByText("主动补全")).not.toBeInTheDocument();
         expect(screen.queryByText("AI 行内修改")).not.toBeInTheDocument();
         act(() => {
-          wb.shortcuts?.enable("tree.rename", "editor.nextProblem");
+          wb.shortcuts?.enable("tree.rename", "editor.nextProblem", "global.projectSearch");
         });
+        expect(screen.getByText("文件树或文件")).toBeVisible();
         const filter = (name: string) => screen.getByRole("button", { name });
         expect(filter("常用")).toHaveAttribute("aria-pressed", "true");
         expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();

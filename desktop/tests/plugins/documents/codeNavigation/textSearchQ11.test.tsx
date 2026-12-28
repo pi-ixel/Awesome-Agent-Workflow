@@ -103,6 +103,7 @@ function setup(
         root={root}
         current={() => active}
         documents={documents}
+        shortcutScope={() => documents}
         navigation={{ openPath, openFileTree: vi.fn() }}
       />
     </DocumentAnnotationContext.Provider>,

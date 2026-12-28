@@ -138,7 +138,7 @@ function ShortcutList({
               key={id}
               label={title}
               desc={
-                scopes[scope] +
+                (id === "global.projectSearch" ? "文件树或文件" : scopes[scope]) +
                 (overrides[id] ? " · 已修改" : "") +
                 (shortcuts.conflicts(id, keys).length ? " · 按键冲突" : "")
               }
