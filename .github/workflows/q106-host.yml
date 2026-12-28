@@ -1,0 +1,57 @@
+name: Q106 Windows Desktop Release Java direct2 migration
+on:
+  push:
+    branches: [probe/q106-direct2-ed76]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [cedbf0b4a50cb7de29435c36f6c02c0f812957a6]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Seed direct1 cache and measure the same relation
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          PROBE_MODE: seed
+        run: |
+          cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_ready_scope -- --ignored --nocapture
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          clean: false
+          ref: 13feb8400472be5c91d4cebbfcc4d42751a12f6e
+      - name: Compare upgraded, unchanged, changed and cold on this VM
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          $bad=@()
+          foreach ($mode in @('upgrade','reopen','negative','cold','arg','direct')) {
+            $env:PROBE_MODE=$mode
+            $case=if($mode -in @('arg','direct')){'q106_direct_methods'}else{'q106_ready_scope'}
+            Write-Host "Q106 phase $mode"
+            cargo test --release --locked --lib --target x86_64-pc-windows-msvc $case -- --ignored --nocapture
+            if($LASTEXITCODE){$bad+=$mode}
+          }
+          if($bad.Count){throw "failed: $bad"}
