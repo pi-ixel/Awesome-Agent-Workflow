@@ -1125,6 +1125,37 @@ mod tests {
         assert!(confirm(&root, &c.key, &hit, None, || Ok(())).unwrap());
         assert!(confirm(&root, &c.key, &hit, None, || Err(STALE.into())).is_err());
     }
+
+    #[test]
+    fn multiline_word_boundary_changes_invalidate_the_receipt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("boundary.txt");
+        std::fs::write(&path, "。aa\r\nbb。").unwrap();
+        let mut cursor = search(&root, "test", Files::new());
+        cursor.filters = Filters::compile(&json!({"wholeWord":true}), "aa\nbb").unwrap();
+        let hit = page(&mut cursor, &root, 0)["items"][0].clone();
+        assert_eq!(hit["hitByte"], 3);
+        assert_eq!(hit["endByte"], 9);
+        assert!(confirm(&root, &cursor.key, &hit, None, || Ok(())).unwrap());
+        let time = path.metadata().unwrap().modified().unwrap();
+        for changed in ["名aa\r\nbb。", "。aa\r\nbb名"] {
+            std::fs::write(&path, changed).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(time).unwrap();
+            drop(file);
+            assert!(!confirm(&root, &cursor.key, &hit, None, || Ok(())).unwrap());
+        }
+    }
+
+    #[test]
+    fn multiline_regex_reports_the_existing_single_line_scope() {
+        let flags = json!({"regex":true});
+        let error = Filters::compile(&flags, "first\r\nsecond").err().unwrap();
+        assert!(error.starts_with("正则表达式"));
+        assert!(Filters::compile(&flags, r"first\s+second").is_ok());
+    }
+
     #[test]
     fn text_options() {
         let line = |f: Filters| match f.pattern {
