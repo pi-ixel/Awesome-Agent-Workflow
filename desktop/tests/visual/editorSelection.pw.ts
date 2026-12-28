@@ -97,7 +97,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await page.mouse.move(x + width - 1, mid, { steps: 10 });
         await expect.poll(selected).toBe("SysUser");
         await page.mouse.up();
-        const comment = page.getByRole("menuitem", { name: "批注", exact: true });
+        const comment = page.getByRole("menuitem", { name: "添加批注", exact: true });
         await expect(page.getByRole("group",{name:"选区操作"})).toBeHidden();
         await expect(view.locator(".cm-selectionMatch").first()).toBeVisible();
         await check();
@@ -130,12 +130,45 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await expect(page.getByRole("group",{name:"选区操作"})).toBeHidden();
         await check();
         await page.mouse.click(x + width / 2, mid, {button:"right"});
+        const menu = page.getByRole("menu", { name: "选区操作" });
+        await expect(menu).toBeVisible();
+        await expect.poll(() => menu.evaluate(el => el.getAnimations().length)).toBe(0);
+        const items = menu.getByRole("menuitem");
+        const commands = await items.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-menu-item")));
+        expect(commands).toEqual(mode === "read"
+          ? ["copy", "all", "annotation"]
+          : ["cut", "copy", "paste", "all", "annotation"]);
+        await expect(menu.getByRole("separator")).toHaveCount(1);
+        expect(Math.abs((await menu.boundingBox())!.width - 256)).toBeLessThan(2);
+        await expect(items.first()).toContainText(mode === "read" ? "Ctrl+C" : "Ctrl+X");
+        expect((await items.first().boundingBox())!.height).toBeGreaterThanOrEqual(32);
         await comment.click();
         await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("SysUser");
       });
     }
   });
 }
+
+test("窄窗口右键菜单留在视口内，末项批注可达", async ({ page }) => {
+  await page.setViewportSize({ width: 252, height: 192 });
+  await page.goto("/tests/visual/fileWrapFixture.html?selection=edit");
+  const line = page.locator('[data-source-editor] .cm-line[data-file-line="1"]').first();
+  await expect(line).toContainText("interface SysUserMapper");
+  const point = { x: 20, y: 10 };
+  await line.dblclick({ position: point });
+  await line.click({ position: point, button: "right" });
+  const menu = page.getByRole("menu", { name: "选区操作" });
+  await expect(menu).toBeVisible();
+  await expect.poll(() => menu.evaluate(el => el.getAnimations().length)).toBe(0);
+  const box = (await menu.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(8);
+  expect(box.x + box.width).toBeLessThanOrEqual(244);
+  expect(box.y).toBeGreaterThanOrEqual(8);
+  expect(box.y + box.height).toBeLessThanOrEqual(184);
+  expect(await menu.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await menu.getByRole("menuitem", { name: "添加批注" }).click();
+  await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("interface");
+});
 
 test("查找期间在视口内部拖选不会触发边缘自动滚动", async ({ page }) => {
   await page.goto("/tests/visual/fileWrapFixture.html?selection=drag");

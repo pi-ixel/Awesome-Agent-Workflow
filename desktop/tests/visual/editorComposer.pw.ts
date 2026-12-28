@@ -80,6 +80,12 @@ test("双击不会引用，右键和拖放已有选区分别主动引用", async
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString().length)).toBeGreaterThan(0);
   await expect(reference).toHaveCount(0);
   await page.mouse.click(x, y, { button: "right" });
+  const menu = page.getByRole("menu", { name: "选区操作" });
+  const items = menu.locator("[data-menu-item], [role=separator]");
+  await expect(menu).toBeVisible();
+  expect(await items.evaluateAll(nodes => nodes.slice(-3).map(node => node.getAttribute("data-menu-item"))))
+    .toEqual([null, "quote", "annotation"]);
+  await expect(menu.getByRole("menuitem", { name: /引用到聊天/ })).toContainText("Ctrl+Enter");
   await page.getByRole("menuitem", { name: /引用到聊天/ }).click();
   await expect(reference).toBeVisible();
   await reference.click();

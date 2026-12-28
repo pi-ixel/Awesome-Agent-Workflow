@@ -131,7 +131,7 @@ export function ContextMenu({
   readonly onDismiss: () => void;
   readonly portalContainer?: HTMLElement;
   readonly trigger?: HTMLElement;
-  readonly variant?: "menu" | "selection" | "field" | "grouped";
+  readonly variant?: "menu" | "selection" | "field" | "grouped" | "editor";
   readonly header?: ReactNode;
   readonly search?: ContextMenuSearch;
   /** 仅供递归子菜单共享浮层边界与根关闭入口。 */
@@ -141,6 +141,7 @@ export function ContextMenu({
 }) {
   const grouped = variant === "grouped";
   const isField = variant === "field";
+  const isEditor = variant === "editor";
   const isSelection = variant === "selection";
   const isSearchable = search !== undefined;
   const hasHeader = Boolean(header || search);
@@ -584,7 +585,7 @@ export function ContextMenu({
       <div
         key={`separator-${index}`}
         role="separator"
-        className="-mx-1 my-1 h-px bg-border"
+        className={isEditor ? "my-1 h-px shrink-0 bg-border" : "-mx-1 my-1 h-px bg-border"}
       />
     ) : (
       <Fragment key={entry.id}>
@@ -635,7 +636,7 @@ export function ContextMenu({
           } else if (expanded) setExpanded(null);
         }}
         onClick={(event) => selectEntry(entry, event.currentTarget)}
-        className={`relative flex ${grouped ? "min-h-8 text-ui-base/relaxed" : isField ? "min-h-[30px] text-ui-sm aria-selected:font-semibold" : "min-h-7 text-ui-base/relaxed"} w-full shrink-0 cursor-default items-center gap-2 rounded-control text-left text-ink outline-none select-none hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:text-ink disabled:pointer-events-none disabled:text-ink-subtlest [&_svg]:pointer-events-none [&_svg]:ui-icon-16 [&_svg]:shrink-0 ${
+        className={`relative flex ${grouped || isEditor ? "min-h-8 text-ui-base/relaxed" : isField ? "min-h-[30px] text-ui-sm aria-selected:font-semibold" : "min-h-7 text-ui-base/relaxed"} w-full shrink-0 cursor-default items-center gap-2 rounded-control text-left text-ink outline-none select-none hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:text-ink disabled:pointer-events-none disabled:text-ink-subtlest [&_svg]:pointer-events-none [&_svg]:ui-icon-16 [&_svg]:shrink-0 ${
           // radio 行对照 ZCode DropdownMenuRadioItem（dropdown-menu.tsx:149）：
           // py-1.5 pr-8 pl-2，右侧留出指示位；普通项维持 ContextMenuItem 的 px-2 py-1
           entry.radio || entry.checked !== undefined
@@ -715,7 +716,7 @@ export function ContextMenu({
             } : {}),
             visibility: measured ? "visible" : "hidden",
           }}
-          className={`z-[60] flex ${grouped ? "w-[270px]" : isField || isSelection ? "" : "w-max"} ${isField ? "min-w-0" : "min-w-[min(11rem,calc(100vw-1rem))]"} ${parentTree ? "max-w-[min(24rem,calc(100vw-1rem))]" : "max-w-[calc(100vw-1rem)]"} flex-col gap-0.5 overscroll-contain rounded-popover border border-border bg-menu p-1 text-ink shadow-floating outline-none ${
+          className={`z-[60] flex ${grouped ? "w-[270px]" : isEditor ? "w-64" : isField || isSelection ? "" : "w-max"} ${isField ? "min-w-0" : "min-w-[min(11rem,calc(100vw-1rem))]"} ${parentTree ? "max-w-[min(24rem,calc(100vw-1rem))]" : "max-w-[calc(100vw-1rem)]"} flex-col gap-0.5 overscroll-contain rounded-popover border border-border ${isEditor ? "bg-menu px-3 py-2.5" : "bg-menu p-1"} text-ink shadow-floating outline-none ${
             hasHeader ? "overflow-hidden" : "overflow-y-auto"
           } ${
             grouped ? "max-h-[min(430px,calc(100dvh-1rem))]" : isSelection

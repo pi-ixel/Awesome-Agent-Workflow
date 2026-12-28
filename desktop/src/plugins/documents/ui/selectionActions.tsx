@@ -67,7 +67,7 @@ export function SelectionActions({documents, editor, annotate, report}: {
       if (port || annotate) entries.push({type:"separator"});
       if (port) entries.push({id:"quote", label:"引用到聊天",shortcut:shortcuts?.label("editor.addToChat") ?? "Ctrl+Enter",
         onSelect:()=>{if(valid())quote();}});
-      if (annotate) entries.push({id:"annotation",label:"批注",onSelect:()=>{if(valid())annotate();}});
+      if (annotate) entries.push({id:"annotation",label:"添加批注",onSelect:()=>{if(valid())annotate();}});
       e.preventDefault();
       e.stopPropagation();
       open("editor-selection","选区操作",entries,{x:e.clientX,y:e.clientY,side:"bottom"});
@@ -83,6 +83,6 @@ export function SelectionActions({documents, editor, annotate, report}: {
       content.removeEventListener("dragend",end);
     };
   },[view,editor,port,open,annotate,report,shortcuts,addToChat,routeCommand]);
-  return menu && <ContextMenu entries={menu.entries} placement={menu.placement}
+  return menu && <ContextMenu variant="editor" entries={menu.entries} placement={menu.placement}
     label={menu.label} trigger={menu.trigger} closing={menu.closing} onDismiss={dismiss} />;
 }
