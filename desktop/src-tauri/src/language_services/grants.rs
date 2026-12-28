@@ -7,6 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(all(test, windows))]
+mod retirement;
+
 fn key(raw: &str) -> String {
     let p = raw.replace('\\', "/");
     if p.starts_with("//aaw-project/") {
@@ -64,6 +67,8 @@ pub struct Ledger {
     home: PathBuf,
     // Retry a busy retired database only after the last reader drops.
     retired: std::collections::BTreeSet<String>,
+    #[cfg(windows)]
+    rediscover_retired: bool,
 }
 fn invalid() -> io::Error {
     io::Error::other("invalid or unclean navigation grant registry")
@@ -131,6 +136,8 @@ impl Ledger {
             records,
             home,
             retired: Default::default(),
+            #[cfg(windows)]
+            rediscover_retired: true,
         };
         if !ledger.current() {
             ledger.records.clear();
@@ -158,7 +165,7 @@ impl Ledger {
         if !self.current() {
             return Err(invalid());
         }
-        let previous = self.records.remove(project);
+        let previous = self.retire(project);
         let canonical = root.canonicalize()?;
         if physical_id.is_empty()
             || !canonical.is_dir()
@@ -176,11 +183,24 @@ impl Ledger {
                     return Err(invalid());
                 }
                 let token = token.to_owned();
+                self.retired.remove(&token);
                 self.records.insert(project.into(), prev);
                 return Ok(token);
             }
         }
         let token = format!("{:032x}", new_generation());
+        // Only the exact identity match above can reopen a generation. A fresh
+        // grant must not inherit a retired, active or orphaned directory.
+        if self.home.join(&token).try_exists()?
+            || self.retired.iter().any(|key| key.eq_ignore_ascii_case(&token))
+            || self.records.values().any(|entry| {
+                entry["generation"]
+                    .as_str()
+                    .is_some_and(|key| key.eq_ignore_ascii_case(&token))
+            })
+        {
+            return Err(invalid());
+        }
         self.records.insert(
             project.into(),
             json!({"identity":identity,"generation":token}),
@@ -195,13 +215,6 @@ impl Ledger {
         if self.home.starts_with(&canonical) || canonical.starts_with(&self.home) {
             return Err(invalid());
         }
-        let path = self.home.join(generation);
-        if !path.exists() {
-            fs::create_dir(&path)?
-        }
-        if path.is_symlink() || path.canonicalize()? != path {
-            return Err(invalid());
-        }
         if !self
             .records
             .values()
@@ -209,8 +222,18 @@ impl Ledger {
         {
             return Err(invalid());
         }
-        let marker = path.join("registered-v1");
-        if !marker.try_exists()? {
+        let path = self.home.join(generation);
+        let fresh = !path.try_exists()?;
+        if fresh {
+            fs::create_dir(&path)?;
+        }
+        if !path.symlink_metadata()?.is_dir() || path.canonicalize()? != path {
+            return Err(invalid());
+        }
+        // An existing directory must already carry its exact marker. Otherwise
+        // a stale record could make an unrelated database eligible for eviction.
+        if fresh {
+            let marker = path.join("registered-v1");
             let mut file = File::options().create_new(true).write(true).open(&marker)?;
             file.write_all(generation.as_bytes())?;
             file.sync_all()?;
@@ -261,31 +284,61 @@ impl Ledger {
             if !changed(old, new, project) {
                 return true;
             }
-            if removed(new, project)
-                && let Some(key) = entry["generation"].as_str()
-            {
+            // An inactive project has no live domain to retire this generation.
+            // Losing membership or changing its configured roots also rotates it.
+            if let Some(key) = entry["generation"].as_str() {
                 self.retired.insert(key.to_owned());
             }
             false
         });
     }
-    pub fn revoke(&mut self, project: &str) {
-        if let Some(entry) = self.records.remove(project)
-            && let Some(key) = entry["generation"].as_str()
-        {
+    fn retire(&mut self, project: &str) -> Option<Value> {
+        let entry = self.records.remove(project)?;
+        if let Some(key) = entry["generation"].as_str() {
             self.retired.insert(key.to_owned());
         }
+        Some(entry)
+    }
+    pub fn revoke(&mut self, project: &str) {
+        drop(self.retire(project));
     }
     pub fn purge_retired(&mut self) -> io::Result<()> {
         if !self.current() {
             return Err(invalid());
         }
         #[cfg(windows)]
+        let live: std::collections::BTreeSet<_> = self
+            .records
+            .values()
+            .map(|entry| {
+                let key = entry["generation"].as_str().ok_or_else(invalid)?;
+                if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(invalid());
+                }
+                Ok(key.to_ascii_lowercase())
+            })
+            .collect::<io::Result<_>>()?;
+        #[cfg(windows)]
+        if self.rediscover_retired {
+            // grants-v1 deliberately loses its reusable grants on an unclean exit.
+            // A registered-v1 marker survives both that and a busy database at
+            // clean shutdown. It proves quota membership, never authorization.
+            for dir in self.registered()? {
+                let key = dir.file_name().and_then(|s| s.to_str()).ok_or_else(invalid)?;
+                if !live.contains(&key.to_ascii_lowercase())
+                    && dir.join("index-v1.sqlite").try_exists()?
+                {
+                    self.retired.insert(key.to_owned());
+                }
+            }
+            self.rediscover_retired = false;
+        }
+        #[cfg(windows)]
         for key in std::mem::take(&mut self.retired) {
             // Never pass a renderer path, a shared generation or an unregistered
             // directory to Core. Core further checks the lock and SQLite schema.
             if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit())
-                || self.records.values().any(|entry| entry["generation"] == key)
+                || live.contains(&key.to_ascii_lowercase())
             {
                 self.retired.insert(key);
                 continue;

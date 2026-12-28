@@ -126,11 +126,12 @@ fn apply(app: tauri::AppHandle, data: PathBuf, local: PathBuf, input: Value) -> 
             return Err(STALE.into());
         }
     }
-    let index_path = (cfg!(windows) && local == data)
+    let supported = cfg!(windows) && lifecycle::profile_local(&data) == Some(local.as_path());
+    let index_path = supported
         .then(|| display_path(&local.join("navigation-v1")));
     Ok(
         json!({"indexPath":index_path,"persistent":persistent,"storageError":storage_error,
-            "allowed":allowed,"quotaFailed":lifecycle::quota_failed(),"mask":FLAGS.load(Ordering::Acquire),"loaded":loaded,"files":files,"stats":stats,"parses":parses,"treeBytes":memory::tree_pws(),"used":BUDGET.get().map_or(0,|b|b.in_use()),"supported":cfg!(windows)&&local==data}),
+            "allowed":allowed,"quotaFailed":lifecycle::quota_failed(),"mask":FLAGS.load(Ordering::Acquire),"loaded":loaded,"files":files,"stats":stats,"parses":parses,"treeBytes":memory::tree_pws(),"used":BUDGET.get().map_or(0,|b|b.in_use()),"supported":supported}),
     )
 }
 

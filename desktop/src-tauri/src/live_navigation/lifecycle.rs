@@ -1,13 +1,26 @@
 use super::*;
 use crate::language_services::grants::{self, Ledger};
 use std::sync::atomic::AtomicBool;
-static LOCAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+// The native migration lock pins the active preferences path for the process.
+static PROFILE: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+pub(crate) fn set_profile(data: &Path, local: &Path) {
+    let _ = PROFILE.set((data.to_owned(), local.to_owned()));
+}
 pub(crate) fn set_local(data: &Path) {
-    let _ = LOCAL.set(data.to_owned());
+    set_profile(data, data);
+}
+pub(super) fn profile_local(data: &Path) -> Option<&'static Path> {
+    let (active, local) = PROFILE.get()?;
+    (active.as_path() == data).then_some(local.as_path())
+}
+fn index_home(data: &Path, create: bool) -> Option<PathBuf> {
+    // The private index stays at the OS local profile, never the migration
+    // target. The latter can be removable, remote or shared.
+    let local = profile_local(data)?;
+    private::home(local, local, create)
 }
 fn inactive_change(data: &Path, edit: impl FnOnce(&mut Ledger)) {
-    if let Some(local) = LOCAL.get()
-        && let Some(home) = super::private::home(data, local, false)
+    if let Some(home) = index_home(data, false)
         && home.join("grants-v1").exists()
     {
         match Ledger::open(Some(&home)) {
@@ -153,7 +166,7 @@ pub(super) fn permitted(data: &Path) -> bool {
             .is_some_and(|(dir, l)| dir == data && l.current())
     })
 }
-pub(super) const UNAVAILABLE: &str = "无法使用本地索引。请使用默认本机数据目录，检查 navigation-v1 的访问权限、磁盘空间和其他正在使用该目录的实例。";
+pub(super) const UNAVAILABLE: &str = "无法使用本地索引。请检查本机应用目录下 navigation-v1 的访问权限、磁盘空间和其他正在使用该目录的实例。";
 const CLEANUP: &str = "无法完成本地索引清理。请关闭其他实例并检查索引目录权限。";
 static FAILURE: Mutex<Option<(String, &'static str)>> = Mutex::new(None);
 
@@ -172,8 +185,7 @@ fn register<'a>(
     slot: &'a mut Option<(PathBuf, Ledger)>,
     data: &Path,
 ) -> Result<&'a mut Ledger> {
-    let local = LOCAL.get().ok_or(UNAVAILABLE)?;
-    let home = private::home(data, local, true).ok_or(UNAVAILABLE)?;
+    let home = index_home(data, true).ok_or(UNAVAILABLE)?;
     if slot.is_none() {
         let ledger = Ledger::open(Some(&home)).map_err(|_| UNAVAILABLE)?;
         *slot = Some((data.to_owned(), ledger));
