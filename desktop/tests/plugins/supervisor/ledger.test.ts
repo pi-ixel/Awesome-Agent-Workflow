@@ -17,7 +17,11 @@ import {
   permissionsKey,
   type Permission,
 } from "../../../src/plugins/supervisor/ledger/ledger.ts";
-import { createRecorder } from "../../../src/plugins/supervisor/ledger/recorder.ts";
+import {
+  createRecorder,
+  isOwnTool,
+  ownToolTitle,
+} from "../../../src/plugins/supervisor/ledger/recorder.ts";
 import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
 import {
   reviewKey,
@@ -898,4 +902,29 @@ it("让会话接着做、转达用户说过的话都不算替他定，写明定�
   expect(test.records().filter(({ decision }) => decision)).toEqual(own);
   // 列给他看的是定了什么，不是对会话说的整段话。
   expect(decisionContent(own[0]!).text).toBe("金额用整数分");
+});
+
+it.each([
+  "session_read",
+  "session read",
+  "mcp__aaw-supervisor__session_read",
+  "aaw-supervisor_session_read",
+  "aaw_supervisor.session_read",
+  "MCP Tool session_read",
+  "session_read (aaw-supervisor MCP Server)",
+])("各 Agent 写法不同，都认得出是应用给的工具：%s", (name) => {
+  expect(ownToolTitle(name)).toBe("读会话内容");
+  expect(isOwnTool(name)).toBe(true);
+});
+
+it.each([
+  "rg session_read src",
+  "Read session_read.ts",
+  "session_readme",
+  "constructor",
+  "",
+  null,
+])("命令和文件里提到工具名的不算：%s", (name) => {
+  expect(ownToolTitle(name)).toBeUndefined();
+  expect(isOwnTool(name)).toBe(false);
 });

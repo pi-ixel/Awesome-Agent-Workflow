@@ -74,6 +74,7 @@ function setup(
     extensionEntries?: readonly ProjectSlashEntry[];
     extensionGroup?: string;
     fileContext?: ContextType<typeof ConversationDocumentContext>;
+    draftOwner?: string;
   } = {},
 ) {
   const onSend = vi.fn<ChatInputProps["onSend"]>();
@@ -110,6 +111,7 @@ function setup(
         openDiagnostics={options.openDiagnostics}
         extensionEntries={options.extensionEntries}
         extensionGroup={options.extensionGroup}
+        draftOwner={options.draftOwner}
         isAgentRunning={options.isAgentRunning ?? false}
         onSend={onSend}
         onEnqueue={onEnqueue}
@@ -765,6 +767,41 @@ describe("ChatInput 草稿按（工作区 × 会话）持久化", () => {
     useSessionStore.setState({ activeSessionId: "s-1" });
     setup();
     expect(getTextarea()).toHaveValue("会话一草稿");
+  });
+
+  it("写明归在哪个对话的：背后换了会话、换了 Agent 都还在，别的对话看不到", async () => {
+    const first = setup({ draftOwner: "main" });
+    await userEvent.type(getTextarea(), "写到一半的");
+    act(() =>
+      useSessionStore.setState({ activeSessionId: "s-2", agentKey: "agent-b" }),
+    );
+    expect(getTextarea()).toHaveValue("写到一半的");
+    first.unmount();
+
+    const other = setup({ draftOwner: "m-1" });
+    expect(getTextarea()).toHaveValue("");
+    other.unmount();
+    const plain = setup();
+    expect(getTextarea()).toHaveValue("");
+    plain.unmount();
+
+    useSessionStore.setState({ activeSessionId: "s-3" });
+    const again = setup({ draftOwner: "main" });
+    expect(getTextarea()).toHaveValue("写到一半的");
+    await userEvent.type(getTextarea(), "{Enter}");
+    expect(again.onSend).toHaveBeenCalledWith("写到一半的");
+    again.unmount();
+    setup({ draftOwner: "main" });
+    expect(getTextarea()).toHaveValue("");
+  });
+
+  it("以前跟着会话存的草稿，第一次打开时搬到对话名下", () => {
+    const { agentKey } = useSessionStore.getState();
+    const before = draftScopeKey("D:/dev/demo", "s-1", agentKey);
+    writeDraft(before, "以前写的");
+    setup({ draftOwner: "main" });
+    expect(getTextarea()).toHaveValue("以前写的");
+    expect(readDraft(before)).toBe("");
   });
 });
 

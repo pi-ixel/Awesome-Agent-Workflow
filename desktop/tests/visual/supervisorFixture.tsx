@@ -10,6 +10,7 @@ import type {
 import { createBoard } from "../../src/plugins/taskBoard/board/state.ts";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
 import { SessionView } from "../../src/plugins/project/conversation/ui/SessionView.tsx";
+import { registerToolLabel } from "../../src/plugins/project/conversation/ui/workflowToolLabel.ts";
 import {
   ProjectViewContext,
   type ProjectViewBinding,
@@ -22,6 +23,7 @@ import type {
 import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
 import { createChat } from "../../src/plugins/supervisor/chat/chat.ts";
 import { createLedger } from "../../src/plugins/supervisor/ledger/ledger.ts";
+import { ownToolTitle } from "../../src/plugins/supervisor/ledger/recorder.ts";
 import { createMatterActions } from "../../src/plugins/supervisor/matters/actions.ts";
 import {
   statusOf,
@@ -631,7 +633,16 @@ const workspace = createStore(() => ({
   projectFolders: {},
 }));
 const foreground = createProjectForeground();
-foreground.view.session.setState({ agentKey: "chrys", isBound: true });
+foreground.view.session.setState({
+  agentKey: "chrys",
+  isBound: true,
+  availableModels: [
+    { modelId: "quick", name: "快一点的模型" },
+    { modelId: "strong", name: "强一点的模型" },
+  ],
+  currentModelId: "quick",
+});
+registerToolLabel(ownToolTitle);
 /** 各段对话里说过的话；没写的只说过一轮。 */
 const say = (id: string, text: string, ago = 600_000): UserMessageItem => ({
   kind: "user",
@@ -682,17 +693,36 @@ const talks: Readonly<Record<string, readonly SessionItem[]>> = {
   ],
 };
 let said = 100;
+/** 又有了一条，前面的步骤就都做完了。 */
 const talk = (item: SessionItem, isAgentRunning: boolean) =>
   foreground.view.session.setState((state) => ({
-    items: [...state.items, item],
+    items: [
+      ...state.items.map((one) =>
+        one.kind === "tool" && one.status === "in_progress"
+          ? { ...one, status: "completed" as const, endedAt: Date.now() }
+          : one,
+      ),
+      item,
+    ],
     isAgentRunning,
   }));
 const userSays = (text: string) => talk(say(`u${++said}`, text, 0), true);
+/** 离开时各段对话停在哪。 */
+const left = new Map<
+  string,
+  { readonly items: SessionItem[]; readonly isAgentRunning: boolean }
+>();
 const focusHome = (sessionId: string) => {
+  const { activeSessionId, items, isAgentRunning } =
+    foreground.view.session.getState();
+  if (activeSessionId)
+    left.set(activeSessionId, { items: [...items], isAgentRunning });
   workspace.setState({ activePath: home });
   foreground.view.session.setState({
     activeSessionId: sessionId,
     items: [...(talks[sessionId] ?? [])],
+    isAgentRunning: false,
+    ...left.get(sessionId),
   });
 };
 const project = {
@@ -705,11 +735,6 @@ const project = {
       focusHome(sessionId);
       return Promise.resolve();
     },
-    backgroundPromptOptions: () =>
-      Promise.resolve({
-        models: [{ value: "glm-4.6", label: "GLM-4.6" }],
-        efforts: [],
-      }),
   },
   conversation: {
     ...fake.service.conversation,
@@ -744,6 +769,8 @@ const conversationBinding = {
       foreground: foreground.snapshot,
       send: (_owner: unknown, text: string) => userSays(text),
       enqueue: (_owner: unknown, text: string) => userSays(text),
+      switchModel: (_owner: unknown, pendingModelId: string) =>
+        foreground.view.session.setState({ pendingModelId }),
       statusView: createStore<SessionStatusViewState>(() => ({ mode: "mini" })),
       setStatusMode: () => {},
     },
@@ -763,7 +790,8 @@ const conversationView = createStore(() => ({
     draftPrompts,
     lead,
     tail,
-    isTalkOnly,
+    isPlain,
+    draftOwner,
     placeholder,
     composerDecoration,
     approvalNote,
@@ -774,7 +802,8 @@ const conversationView = createStore(() => ({
           draftPrompts={draftPrompts}
           lead={lead}
           tail={tail}
-          isTalkOnly={isTalkOnly}
+          isPlain={isPlain}
+          draftOwner={draftOwner}
           placeholder={placeholder}
           composerDecoration={composerDecoration}
           approvalNote={approvalNote}
@@ -849,7 +878,6 @@ const threads = createThreads({
   },
   directory: (id) => Promise.resolve(id ? `${home}/threads/${id}` : home),
   agentId: () => "chrys",
-  model: () => "",
   agentKeyOf: (id) => id,
   agentName: () => "Chrys",
   contextPercent: () => Promise.resolve(10),
@@ -1230,6 +1258,8 @@ declare global {
       decided: string[];
       filled: string[];
       actions: typeof actions;
+      /** 在开着的对话里，它用一个工具。 */
+      work: (toolName: string) => void;
       /** 在开着的对话里，它回一句。 */
       reply: (text: string) => void;
     };
@@ -1242,6 +1272,26 @@ window.supervisorFixture = {
   decided,
   filled,
   actions,
+  work: (toolName) =>
+    talk(
+      {
+        kind: "tool",
+        id: `t${++said}`,
+        toolCallId: `t${said}`,
+        updateOrder: said,
+        toolName,
+        title: toolName,
+        toolKind: null,
+        status: "in_progress",
+        rawInput: {},
+        rawOutput: null,
+        inputSummary: "",
+        resultSummary: "",
+        startedAt: Date.now(),
+        endedAt: null,
+      },
+      true,
+    ),
   reply: (text) => talk(answer(`a${++said}`, text), false),
 };
 

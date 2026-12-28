@@ -74,7 +74,10 @@ export function HomeTail({
   const asking = useAsking();
   const [openedAt] = useState(Date.now);
   const { saidAt, reply, isRunning, hasTalked } = useLatestTalk();
-  const isTalking = hasNews || saidAt > openedAt;
+  // 它还在回他的时候进来的，也从他那句看起，回完了也不跳走。
+  const [wasRunning, setWasRunning] = useState(isRunning);
+  if (isRunning && !wasRunning) setWasRunning(true);
+  const isTalking = hasNews || wasRunning || saidAt > openedAt;
   const [ask] = askQueue(items, asking);
   // 上次停在它问他的一句上，还没有别的事要问：接着那句看起。
   const isLeftOpen = !hasRequest && !ask && isAsked(reply, "");
@@ -84,7 +87,7 @@ export function HomeTail({
   const isBare = !hasTalked && !hasEarlier && !items.length;
   const hasOpenMatters = items.some(isOpen);
   let content: ReactNode = null;
-  if (isTalking && isRunning) content = null;
+  if (isRunning) content = null;
   else if (hasRequest)
     content = (
       <Say pose="consult">
