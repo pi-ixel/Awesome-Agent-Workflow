@@ -1163,3 +1163,144 @@ fn lost_watch_rejects_old_symbols_and_recovers() {
     assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
     eprintln!("WATCH_PROBE old_ticket=rejected old_cursor=rejected same_length=true current=151");
 }
+
+#[test]
+#[ignore="fixed public Hadoop sources, isolated Windows process"]
+fn q106_hadoop_actual(){
+    use std::fs;
+    use crate::language_services::inventory::{SOURCE_STREAMS,POM_READS};
+    let mode=std::env::var("PROBE_MODE").unwrap();
+    let root=PathBuf::from(std::env::var_os("Q106_ROOT").unwrap()).canonicalize().unwrap();
+    let temp=PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());
+    let data=temp.join("hd-data");
+    let local=temp.join("hd-local");
+    if mode=="cold" {fs::create_dir(&data).unwrap();fs::create_dir(&local).unwrap();}
+    let first=memory::tree_pws().unwrap();
+    let high=Arc::new(std::sync::atomic::AtomicU64::new(first));
+    let peak=high.clone();
+    let stop=Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done=stop.clone();
+    let monitor=std::thread::spawn(move||{
+        while !done.load(Ordering::Relaxed){
+            if let Some(n)=memory::tree_pws(){peak.fetch_max(n,Ordering::Relaxed);}
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    eprintln!("HADOOP mode={mode} base={first}");
+    let project = display_path(&root);
+    let workspace = json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    ).unwrap();
+    lifecycle::set_profile(&data, &local);
+    settings::set_mask(15);
+    let begin=Instant::now();
+    bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let run = |op| indexing::dispatch(&scope, op, None).unwrap();
+    let start = Instant::now();
+    let mut page = run("indexStart");
+    let mut invalidations=0;
+    while matches!(page["phase"].as_str(), Some("scanning" | "indexing" | "invalidated")) {
+        assert!(start.elapsed() < Duration::from_secs(600), "{page}");
+        if page["phase"]=="invalidated" {
+            invalidations += 1;
+            eprintln!("Q106 recalibration {invalidations} {page}");
+            assert_eq!(invalidations,0);
+            std::thread::sleep(Duration::from_secs(6));
+            page = run("indexStart");
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+            page = run("indexStatus");
+        }
+    }
+    eprintln!("Q106 activation elapsed={:?}", start.elapsed());
+    eprintln!("Q106 background {page}");
+
+    use hyper_lsp_core::shared::WorkspaceFiles;
+    let prepared = scope.cache.lock().unwrap().inventory.as_ref().and_then(|i|i.trusted_epoch()).is_some();
+    eprintln!("Q106 prepared at ready={prepared}");
+
+    let (metrics,flag)={
+        let g=scope.cache.lock().unwrap();
+        (g.indexer.as_ref().or(g.domain.as_ref().map(|v|&v.0)).map(|d|(d.parses(),d.stats())),g.prepared_saved)
+    };
+    eprintln!("HADOOP mode={mode} index={page} metrics={metrics:?} prepared={prepared}/{flag} bind_to_ready={:?} absolute_peak={} now={:?}",begin.elapsed(),high.load(Ordering::Relaxed),memory::tree_pws());
+    let yarn=root.join("hadoop-yarn-project/hadoop-yarn");
+    let client=yarn.join("hadoop-yarn-common/src/main/java/org/apache/hadoop/yarn/server/api/impl/pb/service/ResourceManagerAdministrationProtocolPBServiceImpl.java");
+    let api=yarn.join("hadoop-yarn-api/src/main/java/org/apache/hadoop/yarn/server/api/ResourceManagerAdministrationProtocol.java");
+    let source=fs::read_to_string(&client).unwrap();
+    let pos=hyper_lsp_core::position(&source,source.find("real.refreshQueues(request)").unwrap()+6).unwrap();
+    assert_eq!(pos.line,161);
+    let mut exact=0;
+    if mode=="reopen" {
+        for attempt in 1..=2 {
+            SOURCE_STREAMS.store(0,Ordering::Relaxed);
+            POM_READS.store(0,Ordering::Relaxed);
+            let now=Instant::now();
+            let seq=scope.cancel();
+            let request=json!({"op":"definition","path":display_path(&client),"source":source,"includeCandidates":true,"position":pos});
+            let answer=scope.query(seq,request,&Windows::default(),None);
+            let elapsed=now.elapsed();
+            let found=answer.as_ref().is_ok_and(|v|v["path"].as_str().is_some_and(|name| Path::new(name)==Path::new(&display_path(&api)))&&v["range"]["start"]["line"]==78);
+            if found {exact+=1;}
+            eprintln!("HADOOP endpoint=PBServiceImpl:162->Protocol:79 attempt={attempt} elapsed={elapsed:?} bind_to_result={:?} exact={found} reads={} pom_reads={} absolute_peak={} now={:?} answer={}",begin.elapsed(),SOURCE_STREAMS.load(Ordering::Relaxed),POM_READS.load(Ordering::Relaxed),high.load(Ordering::Relaxed),memory::tree_pws(),format!("{answer:?}").chars().take(550).collect::<String>());
+        }
+    }
+    drop(scope);shutdown();assert!(released());
+    std::thread::sleep(Duration::from_secs(10));
+    stop.store(true,Ordering::Relaxed);monitor.join().unwrap();
+    eprintln!("HADOOP mode={mode} base={first} absolute_peak={} after10={:?}",high.load(Ordering::Relaxed),memory::tree_pws());
+    assert_eq!(page["phase"],"ready");
+    assert_eq!(page["analyzed"],page["planned"]);
+    assert!(page["analyzed"].as_u64().unwrap()>=11992);
+    assert_eq!(page["indexed"],12512);assert_eq!(invalidations,0);
+
+    let receipt=fs::read_to_string(std::env::var("HD_INDEX_RECEIPT").unwrap()).unwrap();
+    let expected=match mode.as_str(){
+        "cold"=>"([11992, 520, 0], (0, 12512, 12512))",
+        "upgrade"=>"([11992, 0, 0], (520, 11992, 11992))",
+        "reopen"=>"([0, 0, 0], (12512, 0, 0))",
+        _=>panic!()
+    };
+    eprintln!("HD migration {mode} receipt={receipt}");
+    assert_eq!(receipt,expected);
+    if mode=="reopen" {assert_eq!(exact,2);}
+}
+#[test]
+#[ignore="only isolated Windows migration"]
+fn q106_partition_check() {
+    use std::fs;
+    let mode=std::env::var("PROBE_MODE").unwrap();
+    let temp=PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());
+    let root=temp.join("other-sources");
+    let db=temp.join("other-db");
+    let cases=[
+        ("src/main/resources/mapper/demo/Item.xml",r#"<mapper namespace="demo.Item"><select id="work">select 1</select></mapper>"#),
+        ("src/lib.rs","pub fn greet() -> usize { 5 }"),
+        ("client.ts","export const n = 1;"),
+        ("Item.java","package demo; public interface Item { String work(); }"),
+    ];
+    if mode=="cold"{
+        fs::create_dir(&db).unwrap();
+        fs::create_dir_all(root.join("src/main/resources/mapper/demo")).unwrap();
+        fs::write(root.join("Cargo.toml"),"[package]\nname='example'\nversion='0.1.0'\nedition='2021'\n").unwrap();
+        for (path,text) in cases {fs::write(root.join(path),text).unwrap();}
+    }
+    settings::set_mask(15);
+    let budget=Arc::new(Budget::new(100_000_000));
+    let mut d=Domain::open(&root,"q106-other",budget.clone(),Some(&db)).unwrap();
+    for (name,_) in cases {
+        let mut paths=vec![name.to_string()];
+        if name.ends_with(".rs"){paths.push("Cargo.toml".to_string());}
+        let before=d.stats().unwrap();
+        let r=d.index_saved_batch("background",&paths,navigation_language,&budget,&Cancellation::default(),||true).unwrap();
+        let after=d.stats().unwrap();
+        let delta=(after.0-before.0,after.2-before.2);
+        eprintln!("PART {mode} name={name} hit_write={delta:?} parses={:?} indexed={} persistent={}",d.parses(),r.indexed,r.persistent);
+        assert!(r.persistent && r.indexed==1 && r.complete());
+        assert_eq!(delta,if mode=="cold" || mode=="upgrade"&&name.ends_with(".java"){(0,1)}else{(1,0)});
+    }
+    if mode=="reopen"{assert_eq!(d.parses(),[0,0,0]);}
+}
