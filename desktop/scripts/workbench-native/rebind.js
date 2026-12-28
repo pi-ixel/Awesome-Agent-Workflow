@@ -8,6 +8,8 @@ export async function rebindCarets({ all, button, click, insert, lines, press, s
   const before = text();
   await button("设置");
   await click(() => all("#settings-tab-shortcuts")[0], "shortcut settings");
+  const filter = label => all('[aria-label="快捷键筛选"] button').find(b => b.innerText.trim() === label);
+  await wait(() => filter("常用")?.getAttribute("aria-pressed") === "true" && !edit(), "common shortcuts only");
   await click(() => all('input[aria-label="搜索快捷键"]')[0], "search shortcuts");
   await insert(action);
   await click(edit, "edit shortcut");
@@ -39,9 +41,12 @@ export async function rebindCarets({ all, button, click, insert, lines, press, s
   await press("a", "KeyA", 65, 2);
   await insert(action);
   await wait(() => edit()?.innerText.trim() === "F9", "binding persisted across settings");
+  await click(() => filter("已修改"), "filter modified");
   await click(edit, "reopen F9 editor");
   await click(() => local("恢复默认"), "restore default");
   await click(() => local("保存"), "save default");
+  await wait(() => !capture() && !edit(), "restored no longer modified");
+  await click(() => filter("全部"), "all shortcuts");
   await wait(() => !capture() && edit()?.innerText.trim() === "Ctrl+Alt+ArrowDown", "restored default binding");
   await button("关闭设置");
   await wait(() => text() === before, "return to editor");
