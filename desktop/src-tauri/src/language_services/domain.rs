@@ -7,6 +7,10 @@ use hyper_web_lsp::WebAnalysis;
 
 pub struct Domain {
     rt: Runtime,
+    // Public foreground use permanently excludes this runtime from Saved/Release
+    // batches, even if a caller passes a different session identifier later.
+    foreground: std::sync::atomic::AtomicBool,
+    owner_budget: Arc<Budget>,
     memory_only: bool,
     root: PathBuf,
     base: String,
@@ -57,10 +61,12 @@ impl Domain {
         let memory_only = cached.is_none();
         let rt = match cached {
             Some(rt) => rt,
-            None => Runtime::new(scope, &base, budget)?,
+            None => Runtime::new(scope, &base, budget.clone())?,
         };
         Ok(Self {
             rt,
+            foreground: false.into(),
+            owner_budget: budget,
             memory_only,
             root,
             base,
@@ -98,6 +104,7 @@ impl Domain {
         Ok((s.hits, s.misses, s.writes))
     }
     pub fn session(&self, id: &str) -> Result<Arc<Session>> {
+        self.foreground.store(true, Ordering::Release);
         self.rt.session(id)
     }
     pub fn edit(
@@ -108,6 +115,7 @@ impl Domain {
         version: i64,
         text: Arc<str>,
     ) -> Result<()> {
+        self.foreground.store(true, Ordering::Release);
         self.rt.apply(&[Change::Edit {
             session: session.into(),
             document: Document {
@@ -118,6 +126,7 @@ impl Domain {
         }])
     }
     pub fn save(&self, lang: Language, files: &Files) -> Result<()> {
+        self.foreground.store(true, Ordering::Release);
         let saved = files
             .iter()
             .map(|(name, text)| {
