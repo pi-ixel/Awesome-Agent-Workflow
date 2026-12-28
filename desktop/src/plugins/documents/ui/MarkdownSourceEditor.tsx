@@ -241,12 +241,14 @@ export function MarkdownSourceEditor({
   onReady,
   onView,
   sourceExtensions,
+  navigationSeed,
 }: {
   editor: DocumentEditor;
   ownerProject?: string;
   contextTab?: string;
   onView?: (view: EditorView | null) => void;
   sourceExtensions?: Extension;
+  navigationSeed?: string;
   path: string;
   wrap: boolean;
   active: boolean;
@@ -276,18 +278,23 @@ export function MarkdownSourceEditor({
   useLayoutEffect(() => {
     modes.current = { wrappingMode, sourceMode, tabSize, fontSize, fontFamily };
   }, [wrappingMode, sourceMode, tabSize, fontSize, fontFamily]);
-  const value = useStore(
-    editor.state,
-    (state) => state.documents[pathKey(path)]?.text ?? "",
-  );
+  const text = useStore(editor.state, state => state.documents[pathKey(path)]?.text);
+  const value = text ?? "";
+  const waiting = navigationSeed !== undefined && text === undefined;
+  // A verified navigation handoff is display-only until disk and draft recovery finish.
+  // Keep one view so the first paint already has the gutter, wrapping and selection.
+  const seed = useRef(navigationSeed);
+  const barrier = useMemo(() => new Compartment(), []);
+  const historyOwner = useRef<ReturnType<typeof openHistory>>(undefined);
   useLayoutEffect(() => {
     const initial = editor.snapshot(path);
     const owner = initial && !readOnly && ownerProject
       ? openHistory(editor, initial, ownerProject, contextTab)
       : undefined;
+    historyOwner.current = owner;
     const history = owner?.history;
     // Initialise the first layout before onView can reveal a navigation target.
-    const doc = Text.of((initial?.text ?? "").split(/\r\n?|\n/));
+    const doc = Text.of((initial?.text ?? seed.current ?? "").split(/\r\n?|\n/));
     const { tabSize, fontSize, fontFamily } = modes.current;
     firstIndent.current = inferIndent(doc);
     const indent = indentation({}, firstIndent.current, tabSize);
@@ -312,6 +319,11 @@ export function MarkdownSourceEditor({
                 ),
               ]
             : [],
+          barrier.of(!initial && seed.current !== undefined ? [
+            EditorState.readOnly.of(true),
+            EditorView.contentAttributes.of({ "aria-readonly": "true" }),
+            EditorState.changeFilter.of(tr => !tr.docChanged || tr.annotation(Transaction.remote) === true),
+          ] : []),
           preferences.of(sourcePreferences(
             path, indent.tabSize, fontSize, fontFamily, indent.unit,
           )),
@@ -358,7 +370,7 @@ export function MarkdownSourceEditor({
                 },
               ]),
           EditorView.updateListener.of((update) => {
-            if (!readOnly && update.docChanged)
+            if (!update.startState.readOnly && update.docChanged)
               editor.edit(path, update.state.doc.toString());
             if (update.docChanged || update.selectionSet) {
               // 恢复光标也会触发 selectionSet，不能因此重复发送上次引用。
@@ -376,7 +388,7 @@ export function MarkdownSourceEditor({
     if (isSource) view.scrollDOM.dataset.codeScroll = "";
     const unbind = editor.bindTransactions(path, (changes, origin) => {
       if (
-        readOnly ||
+        view.state.readOnly ||
         view.composing ||
         view.state.doc.toString() !== editor.snapshot(path)?.text
       )
@@ -398,7 +410,7 @@ export function MarkdownSourceEditor({
     const disconnectHints = connectEditorHints(view.dom);
     onReady({
       contextView: {view,path},
-      readOnly,
+      get readOnly() { return view.state.readOnly; },
       find: view.plugin(markdownFindView)!,
       selection: () => {
         const selected = view.state.selection.main;
@@ -449,13 +461,14 @@ export function MarkdownSourceEditor({
     });
     return () => {
       const doc = editor.snapshot(path);
+      const activeOwner = historyOwner.current;
       if (
-        owner &&
+        activeOwner &&
         doc &&
         (undoDepth(view.state) || redoDepth(view.state)) &&
         doc.text === view.state.doc.toString()
       )
-        owner.park(doc, view.state.field(historyField));
+        activeOwner.park(doc, view.state.field(historyField));
       unbindCommands?.();
       unbind();
       onView?.(null);
@@ -470,6 +483,7 @@ export function MarkdownSourceEditor({
     contextTab,
     path,
     onReady,
+    barrier,
     wrapping,
     isSource,
     readOnly,
@@ -506,9 +520,29 @@ export function MarkdownSourceEditor({
     if (view && source.get(view.state) !== sourceMode)
       view.dispatch({ effects: source.reconfigure(sourceMode) });
   }, [source, sourceMode]);
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (waiting || !view || seed.current === undefined) return;
+    const doc = editor.snapshot(path);
+    if (!doc) return;
+    seed.current = undefined;
+    if (!historyOwner.current && ownerProject && !readOnly)
+      historyOwner.current = openHistory(editor, doc, ownerProject, contextTab);
+    // A recovered draft may differ from the disk handoff. Replace before
+    // unlocking, never turning that replacement into an edit or undo entry.
+    const changed = view.state.doc.toString() !== doc.text;
+    view.dispatch({
+      effects: barrier.reconfigure([]),
+      ...(changed ? {
+        changes: { from: 0, to: view.state.doc.length, insert: doc.text },
+        selection: { anchor: 0 },
+        annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
+      } : {}),
+    });
+  }, [waiting, editor, path, ownerProject, contextTab, readOnly, barrier]);
   useEffect(() => {
     const view = viewRef.current;
-    if (view && view.state.doc.toString() !== value)
+    if (!waiting && view && view.state.doc.toString() !== value)
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
         annotations: [
@@ -516,7 +550,7 @@ export function MarkdownSourceEditor({
           Transaction.remote.of(true),
         ],
       });
-  }, [value]);
+  }, [waiting, value]);
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (view && wrapping.get(view.state) !== wrappingMode)

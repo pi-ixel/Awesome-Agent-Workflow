@@ -88,6 +88,9 @@ export function revealJavaTarget(view: HTMLElement, target: DefinitionTarget, ce
       effects: center ? EditorView.scrollIntoView(anchor, { y: "center" }) : undefined,
     });
     current.focus();
+    // Resolve the pending CM scroll measurement in the receiving layout
+    // pass, before the browser can paint an uncentred target.
+    if (center && current.scrollDOM.clientHeight) current.lineBlockAtHeight(current.scrollDOM.scrollTop);
     return true;
   }
   const from = boundary(view, start),
