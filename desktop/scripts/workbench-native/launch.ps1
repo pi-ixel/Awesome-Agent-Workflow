@@ -38,6 +38,11 @@ if ($Mode -like 'editor-*') {
 }
 if ($Mode -eq "composer") {
   Copy-Item -LiteralPath "$root/SysUserServiceImpl.java" -Destination $fixture
+  $sourceFile = Join-Path $fixture 'SysUserServiceImpl.java'
+  $original = [IO.File]::ReadAllBytes($sourceFile)
+  $first = [byte[]]([Text.Encoding]::UTF8.GetBytes('//甲🙂') + $original)
+  $second = [byte[]]([Text.Encoding]::UTF8.GetBytes('//乙') + $first)
+  $verifiedFirst = $false
 }
 Add-Type -Path "$PSScriptRoot/I1V2.cs"
 Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
@@ -69,6 +74,9 @@ try {
   $baseline = "DISK public class Other {`n// middle`n}"
   $changed = $baseline + ' // external'
   while([I1Desktop]::Running()){
+    if ($Mode -eq 'composer' -and !$verifiedFirst -and (Test-Path -LiteralPath "$dir/frame-31.png")) {
+      $verifiedFirst = [Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $first)
+    }
     # Synchronize only on the two captured edits in this fresh, isolated run.
     if ($Mode -eq 'editor-off') {
       if ($outside -eq 0 -and (Test-Path -LiteralPath "$dir/frame-25.png")) {
@@ -107,6 +115,12 @@ if ($Mode -eq 'editor-off') {
 }
 
 if($rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
+if ($Mode -eq 'composer') {
+  if (!$verifiedFirst -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $second)) {
+    throw 'RuoYi save version bytes mismatch'
+  }
+  Write-Host "RuoYi disk bytes V=$($first.Length) V+1=$($second.Length)"
+}
 if($Mode -like "editor-*"){
   $saved=[IO.File]::ReadAllText("$fixture/SysUserMapper.java")
   if($saved -cne $java.Replace("    void lineSeven();","M    void lineSeven();")){throw "unexpected file after undo and save"}

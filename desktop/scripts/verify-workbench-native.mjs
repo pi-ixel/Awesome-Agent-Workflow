@@ -173,6 +173,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
+  if (name === "composer") assert.ok(log.includes("I1 stage=RuoYi saved V then V+1 recovery cleared"));
   if (name === "editor-on") {
     textHits = textHitTiming(log);
     console.log("Trusted text result microseconds", JSON.stringify(textHits));
