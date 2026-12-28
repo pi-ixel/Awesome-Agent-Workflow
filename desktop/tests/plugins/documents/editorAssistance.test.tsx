@@ -420,6 +420,12 @@ it("Java 仅部分检查且无确定问题时显示中性提示，展开后不�
   fireEvent.click(info);
   ui.rerender(<>{hook.result.current.button}</>);
   expect(info).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(info);
+  ui.rerender(<>{hook.result.current.button}</>);
+  expect(info).toHaveAttribute("aria-expanded", "true");
+  fireEvent(window, new Event("resize"));
+  ui.rerender(<>{hook.result.current.button}</>);
+  expect(info).toHaveAttribute("aria-expanded", "false");
 });
 
 it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作", () => {

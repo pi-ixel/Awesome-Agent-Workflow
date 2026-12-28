@@ -79,8 +79,9 @@ export function NavigationPopup({
   });
   useLayoutEffect(() => {
     const outside = (e: Event) => {
-      if (e.target instanceof Node && trigger?.current?.contains(e.target)) return;
-      if (!panel.current?.contains(e.target as Node)) close();
+      if (!(e.target instanceof Node)) return close();
+      if (trigger?.current?.contains(e.target)) return;
+      if (!panel.current?.contains(e.target)) close();
     };
     const scroll = (e: Event) => {
       if (
