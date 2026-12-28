@@ -18,6 +18,8 @@ impl Drop for Foreground<'_> {
 struct Pass {
     #[cfg(windows)]
     coverage: Mutex<Option<coverage::Lease>>,
+    // Own the same directory listing while coverage is active. No source text or query proofs.
+    catalog: Mutex<Option<Arc<Search>>>,
     epoch: AtomicU64,
     notify: Option<(tauri::AppHandle, String)>,
     started: Instant,
@@ -54,6 +56,51 @@ impl State {
     }
 }
 impl Task {
+    // A completion can be signalled before its callback runs. The foreground
+    // must not reuse a saved listing from that interval, even without polling.
+    pub(super) fn check_saved(&self, scope: &Scope) -> Result<()> {
+        #[cfg(windows)]
+        {
+            let _lifecycle = self.2.lock().map_err(|_| STALE)?;
+            let active = self.0.lock().map_err(|_| STALE)?.clone();
+            if let Some(pass) = active
+                && pass.current(scope)
+                && pass.pinned()?
+                && !pass.covered(scope)
+            {
+                scope.forget(&[]);
+                return Err(STALE.into());
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = scope;
+        Ok(())
+    }
+
+    pub(super) fn draft_fence(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        self.2.lock().ok()
+    }
+
+    // Only the saved-file progress survives. Never keep a query proof, dirty
+    // document, continuation or editor ticket on the previous request epoch.
+    pub(super) fn advance_saved(&self, scope: &Scope, before: u64, epoch: u64) -> bool {
+        #[cfg(not(windows))]
+        { let _ = (scope, before, epoch); false }
+        #[cfg(windows)]
+        {
+            let Some(pass) = self.0.lock().ok().and_then(|p| p.clone()) else { return false };
+            if before >= epoch || pass.stopped.load(Ordering::Acquire)
+                || !settings::running() || scope.revoked.load(Ordering::Acquire)
+                || !pass.state.lock().is_ok_and(|s| {
+                    matches!(s.phase, "ready" | "partial")
+                        && s.planned > 0 && s.planned == s.indexed && s.indexed == s.analyzed
+                })
+                || !pass.covered(scope)
+            { return false; }
+            pass.epoch.compare_exchange(before, epoch, Ordering::AcqRel, Ordering::Acquire).is_ok()
+                && pass.current(scope)
+        }
+    }
     pub(super) fn invalidate(&self) {
         use tauri::Emitter;
         let pass = self.0.lock().ok().and_then(|slot| slot.clone());
@@ -81,6 +128,10 @@ impl Task {
 
 impl Pass {
     #[cfg(windows)]
+    fn pinned(&self) -> Result<bool> {
+        Ok(self.catalog.lock().map_err(|_| STALE)?.is_some())
+    }
+    #[cfg(windows)]
     fn covered(&self, scope: &Scope) -> bool {
         self.coverage.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|c| c.valid(&scope.root)))
     }
@@ -96,6 +147,7 @@ impl Pass {
     }
     fn stop(&self, phase: &'static str) -> bool {
         self.stopped.store(true, Ordering::Release);
+        if let Ok(mut listing) = self.catalog.lock() { listing.take(); }
         #[cfg(windows)]
         if let Ok(mut monitor) = self.coverage.lock() { monitor.take(); }
         self.interrupt();
@@ -244,6 +296,12 @@ impl Pass {
             }
         }
         self.check(scope)?;
+        #[cfg(windows)]
+        if !names.is_empty() && self.covered(scope) {
+            let mut listing = self.catalog.lock().map_err(|_| STALE)?;
+            if !self.current(scope) { return Err(STALE.into()); }
+            *listing = Some(search);
+        }
         Ok(complete)
     }
 }
@@ -328,6 +386,7 @@ pub(super) fn dispatch(
         let pass = Arc::new(Pass {
             #[cfg(windows)]
             coverage: Mutex::default(),
+            catalog: Mutex::default(),
             epoch: AtomicU64::new(scope.epoch.load(Ordering::Acquire)),
             notify,
             started: Instant::now(),
