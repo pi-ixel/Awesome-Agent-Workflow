@@ -125,7 +125,7 @@ export interface DocumentFileHost {
   ): Promise<void>;
   assetUrl(this: void, path: string): string | undefined;
   stat(path: string): Promise<FileEntry>;
-  directory(path: string): Promise<DirectoryResult>;
+  directory(path: string, isCurrent?: () => boolean): Promise<DirectoryResult>;
   openFileSearch?(path: string): Promise<FileSearchSession>;
   preview(path: string): Promise<FilePreview>;
   listWorkspaceFiles(path: string): Promise<readonly string[] | null>;
