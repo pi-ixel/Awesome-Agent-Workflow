@@ -1,0 +1,60 @@
+name: Q106 Windows Desktop Same VM Release root comparison
+on:
+  push:
+    branches: [probe/q106-ab-de2b]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [0efec987418e7e49b7a6c04d9d4a92f0b3a016e3]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Baseline 1254008a
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          if ((git rev-parse HEAD) -cne '0efec987418e7e49b7a6c04d9d4a92f0b3a016e3') {throw 'wrong source'}
+          Write-Host "Q106 host=$env:RUNNER_NAME revision=0efec987418e7e49b7a6c04d9d4a92f0b3a016e3"
+          cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_ready_scope -- --ignored --nocapture
+          "BASE_RC=$LASTEXITCODE" >> $env:GITHUB_ENV
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          clean: false
+          ref: 77cb65d3d6920944437e3ed6e768b4a3b194c46a
+      - name: Revised de2bf259
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          if ((git rev-parse HEAD) -cne '77cb65d3d6920944437e3ed6e768b4a3b194c46a') {throw 'wrong source'}
+          Write-Host "Q106 host=$env:RUNNER_NAME revision=77cb65d3d6920944437e3ed6e768b4a3b194c46a"
+          cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_ready_scope -- --ignored --nocapture
+          "CANDIDATE_RC=$LASTEXITCODE" >> $env:GITHUB_ENV
+          cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_direct_methods -- --ignored --nocapture
+          if ($LASTEXITCODE) {throw 'direct methods'}
+      - name: Retain all unmet expectations
+        run: |
+          if ($env:BASE_RC -ne '0' -or $env:CANDIDATE_RC -ne '0') {throw "baseline=$env:BASE_RC candidate=$env:CANDIDATE_RC"}
