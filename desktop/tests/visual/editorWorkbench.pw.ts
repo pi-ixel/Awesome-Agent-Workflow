@@ -36,6 +36,42 @@ test("工作台保留未保存的代码并允许打开设置和切换文件", as
   await button("关闭设置").click();
   await text("Other.java").first().click();
   await expect(lines.first()).toHaveText("class Other {}");
+  const param = page.locator(".cm-content:visible .aaw-javadoc .aaw-doc-param");
+  await expect(param).toHaveText("user");
+  const source = await param.evaluate((node) => ({
+    color: getComputedStyle(node).color,
+    prose: getComputedStyle(node.parentElement!).color,
+  }));
+  expect(source.color).not.toBe(source.prose);
+  await button("渲染文档注释").click();
+  const card = page.locator(".cm-content:visible .aaw-doc-card");
+  await expect(card).toContainText("用户列表");
+  await expect(card.locator(".aaw-doc-param")).toHaveText("user");
+  const row = page.locator('.cm-content:visible .cm-line[data-file-line="3"]');
+  expect(Math.abs((await card.boundingBox())!.y - (await row.boundingBox())!.y)).toBeLessThan(3);
+  const geometry = await card.evaluate((el) => {
+    const rect = (text: string) => {
+      const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (nodes.nextNode()) {
+        const offset = nodes.currentNode.textContent!.indexOf(text);
+        if (offset < 0) continue;
+        const range = document.createRange();
+        range.setStart(nodes.currentNode, offset);
+        range.setEnd(nodes.currentNode, offset + text.length);
+        // The description may wrap. Compare only the start of its first line.
+        const { left, right, top } = range.getClientRects()[0]!;
+        return { left, right, top };
+      }
+      throw Error(text);
+    };
+    return { label: rect("参数"), name: rect("user"), desc: rect("用户信息"), result: rect("用户列表") };
+  });
+  expect(geometry.name.left - geometry.label.right).toBeGreaterThan(10);
+  expect(geometry.desc.left - geometry.name.right).toBeGreaterThan(8);
+  expect(Math.abs(geometry.name.left - geometry.result.left)).toBeLessThan(1);
+  expect(Math.abs(geometry.name.top - geometry.desc.top)).toBeLessThan(4);
+  await button("显示注释源码").click();
+  await expect(param).toHaveText("user");
   await text("SysUserMapper.java").first().click();
   await expect(target).toContainText("Z");
 });
