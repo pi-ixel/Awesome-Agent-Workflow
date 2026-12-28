@@ -1161,3 +1161,82 @@ fn lost_watch_rejects_old_symbols_and_recovers() {
     assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
     eprintln!("WATCH_PROBE old_ticket=rejected old_cursor=rejected same_length=true current=151");
 }
+
+#[test]
+#[ignore="fixed public Hadoop sources, isolated Windows process"]
+fn q106_hadoop_actual(){
+    use std::fs;
+    use crate::language_services::inventory::{SOURCE_STREAMS,POM_READS};
+    let mode=std::env::var("PROBE_MODE").unwrap();
+    let root=PathBuf::from(std::env::var_os("Q106_ROOT").unwrap()).canonicalize().unwrap();
+    let temp=PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());
+    let data=temp.join("hd-data");
+    let local=temp.join("hd-local");
+    if mode=="cold" {fs::create_dir(&data).unwrap();fs::create_dir(&local).unwrap();}
+    let first=memory::tree_pws().unwrap();
+    let high=Arc::new(std::sync::atomic::AtomicU64::new(first));
+    let peak=high.clone();
+    let stop=Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done=stop.clone();
+    let monitor=std::thread::spawn(move||{
+        while !done.load(Ordering::Relaxed){
+            if let Some(n)=memory::tree_pws(){peak.fetch_max(n,Ordering::Relaxed);}
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    eprintln!("HADOOP mode={mode} base={first}");
+    let project = display_path(&root);
+    let workspace = json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    ).unwrap();
+    lifecycle::set_profile(&data, &local);
+    settings::set_mask(15);
+    let begin=Instant::now();
+    bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let run = |op| indexing::dispatch(&scope, op, None).unwrap();
+    let start = Instant::now();
+    let mut page = run("indexStart");
+    if mode=="reopen" {
+       std::thread::sleep(Duration::from_millis(180));
+       let stopped=run("indexCancel");eprintln!("HADOOP cancel {stopped}");
+       assert_eq!(stopped["phase"],"cancelled");
+       page=run("indexStart");
+    }
+    let mut invalidations=0;
+    while matches!(page["phase"].as_str(), Some("scanning" | "indexing" | "invalidated")) {
+        assert!(start.elapsed() < Duration::from_secs(600), "{page}");
+        if page["phase"]=="invalidated" {
+            invalidations += 1;
+            eprintln!("Q106 recalibration {invalidations} {page}");
+            assert_eq!(invalidations,0);
+            std::thread::sleep(Duration::from_secs(6));
+            page = run("indexStart");
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+            page = run("indexStatus");
+        }
+    }
+    eprintln!("Q106 activation elapsed={:?}", start.elapsed());
+    eprintln!("Q106 background {page}");
+
+    use hyper_lsp_core::shared::WorkspaceFiles;
+    let prepared = scope.cache.lock().unwrap().inventory.as_ref().and_then(|i|i.trusted_epoch()).is_some();
+    eprintln!("Q106 prepared at ready={prepared}");
+
+    let (metrics,flag)={
+        let g=scope.cache.lock().unwrap();
+        (g.indexer.as_ref().or(g.domain.as_ref().map(|v|&v.0)).map(|d|(d.parses(),d.stats())),g.prepared_saved)
+    };
+    eprintln!("HADOOP mode={mode} index={page} metrics={metrics:?} prepared={prepared}/{flag} bind_to_ready={:?} absolute_peak={} now={:?}",begin.elapsed(),high.load(Ordering::Relaxed),memory::tree_pws());
+    drop(scope);shutdown();assert!(released());
+    std::thread::sleep(Duration::from_secs(10));
+    stop.store(true,Ordering::Relaxed);monitor.join().unwrap();
+    eprintln!("HADOOP mode={mode} base={first} absolute_peak={} after10={:?}",high.load(Ordering::Relaxed),memory::tree_pws());
+    assert_eq!(page["phase"],"ready");
+    assert_eq!(page["analyzed"],page["planned"]);
+    assert!(page["analyzed"].as_u64().unwrap()>=11992);
+    assert_eq!(page["indexed"],12512);assert_eq!(invalidations,0);
+}
