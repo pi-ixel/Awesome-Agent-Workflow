@@ -146,6 +146,8 @@ impl Source {
             return Err(Error::Stale);
         }
         check(None).map_err(|_| Error::Cancelled)?;
+        #[cfg(all(test, windows, aaw_navigation))]
+        crate::live_navigation::query_probe::read(&path, len as u64, false);
         Ok(String::from_utf8(data).map_err(|_| Error::Invalid)?.into())
     }
 }
