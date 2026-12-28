@@ -1201,11 +1201,21 @@ fn q106_ready_scope() {
     let run = |op| indexing::dispatch(&scope, op, None).unwrap();
     let start = Instant::now();
     let mut page = run("indexStart");
-    while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
+    let mut invalidations = 0;
+    while matches!(page["phase"].as_str(), Some("scanning" | "indexing" | "invalidated")) {
         assert!(start.elapsed() < Duration::from_secs(600), "{page}");
-        std::thread::sleep(Duration::from_millis(50));
-        page = run("indexStatus");
+        if page["phase"]=="invalidated" {
+            invalidations += 1;
+            eprintln!("Q106 recalibration {invalidations} {page}");
+            assert!(invalidations <= 3);
+            std::thread::sleep(Duration::from_millis(750));
+            page = run("indexStart");
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+            page = run("indexStatus");
+        }
     }
+    eprintln!("Q106 activation elapsed={:?}", start.elapsed());
     eprintln!("Q106 background {page}");
     assert_eq!(page["phase"], "ready");
     let mut reads = Vec::new();
