@@ -44,6 +44,7 @@ fn navigation_native_restart() {
         let id = uuid::Uuid::new_v4().to_string();
         let fixture = tempfile::tempdir().unwrap();
         for phase in [
+            "background",
             "memory",
             "drafts",
             "rust_drafts",
@@ -98,14 +99,14 @@ fn navigation_native_restart() {
         return maven_test::run();
     }
     let base = PathBuf::from(std::env::var_os("AAW_NAV_TEST_PARENT").unwrap())
-        .join(format!("aaw-check-{nonce}"));
+        .join(format!("aaw-check-{nonce}-{}", phase == "background"));
     let root = base.join("root");
     let data = base.join("host");
     // StorageLocation migrates workspace records, never the private native index.
     let local = base.join("local");
     assert!(!data.join("navigation-v1").exists());
     let project = display_path(&root);
-    if phase == "memory" {
+    if phase == "memory" || phase == "background" {
         std::fs::create_dir(&base).unwrap();
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&data).unwrap();
@@ -198,6 +199,57 @@ fn navigation_native_restart() {
     }
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
+    if phase == "background" {
+        for n in 0..65 {
+            std::fs::write(root.join(format!("Only{n}.java")), format!("class Only{n} {{}}")).unwrap();
+        }
+        let run = |op| indexing::dispatch(&scope, op, None);
+        settings::set_mask(0);
+        assert!(run("indexStart").is_err());
+        assert!(!data.join("navigation-v1").exists());
+        settings::set_mask(15);
+        let first = scope.indexing.foreground();
+        let second = scope.indexing.foreground();
+        drop(first);
+        run("indexStart").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while run("indexStatus").unwrap()["phase"] == "scanning" {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(run("indexStatus").unwrap()["indexed"], 0);
+        assert_eq!(run("indexCancel").unwrap()["phase"], "cancelled");
+        drop(second);
+        // No file panel, definition, rebuild or chat session involved.
+        let mut page = run("indexStart").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut last = 0;
+        while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
+            assert!(Instant::now() < deadline, "{page}");
+            let indexed = page["indexed"].as_u64().unwrap();
+            assert!(indexed >= last);
+            last = indexed;
+            std::thread::sleep(Duration::from_millis(10));
+            page = run("indexStatus").unwrap();
+        }
+        assert_eq!(page["phase"], "ready", "{page}");
+        assert_eq!(page["planned"], 67);
+        assert_eq!(page["indexed"], 67);
+        let result = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+        assert_eq!(result["indexed"], 67);
+        assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
+        scope.invalidate();
+        assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
+        let busy = scope.cache.lock().unwrap();
+        run("indexStart").unwrap();
+        scope.invalidate();
+        assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
+        assert_eq!(run("indexCancel").unwrap()["phase"], "cancelled");
+        scope.invalidate();
+        assert_eq!(run("indexStatus").unwrap()["phase"], "cancelled");
+        drop(busy);
+        return;
+    }
     if phase == "cold" {
         let home = local.join("navigation-v1");
         assert!(!home.exists(), "binding alone must not open an index");
