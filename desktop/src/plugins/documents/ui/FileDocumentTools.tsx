@@ -576,11 +576,11 @@ export function FileDocumentTools({
               )}
             >
               {!editor?.readOnly && editorFind && editorMatches && replaceOpen && (
-                <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2">
+                <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2 @max-[239px]/find:flex-wrap @max-[239px]/find:justify-end @max-[239px]/find:px-1 @max-[239px]/find:py-1">
                   <input
                     aria-label="替换为"
                     placeholder="替换为"
-                    className={findFieldClass}
+                    className={findFieldClass + " @max-[239px]/find:basis-full @max-[239px]/find:min-h-6"}
                     value={editorMatches.query.replace}
                     onChange={(event) => editorFind.setQuery({ replace: event.target.value })}
                     onKeyDown={(event) => {

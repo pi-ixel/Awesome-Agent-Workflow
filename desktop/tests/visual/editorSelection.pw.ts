@@ -195,6 +195,52 @@ test("文件查找宽栏按定稿排列，窄栏收纳时保留查找范围和�
   await expect(button("区分大小写")).toHaveAttribute("aria-pressed", "true");
 });
 
+for (const scale of [1, 1.25]) {
+  test.describe("替换栏缩放 " + scale, () => {
+    test.use({ deviceScaleFactor: scale });
+    test("极窄替换保留输入宽度与两个操作，替换后可撤销", async ({ page }) => {
+      await page.goto("/tests/visual/fileWrapFixture.html?selection=edit");
+      const panel = page.getByLabel("日志预览");
+      await panel.getByRole("button", { name: "搜索文件", exact: true }).click();
+      const bar = panel.getByRole("dialog", { name: "文件查找" });
+      const button = (name: string) => bar.getByRole("button", { name, exact: true });
+      const query = bar.getByPlaceholder("搜索当前文件");
+      await query.fill("SysUser");
+      await button("替换").click();
+      const replacement = bar.getByPlaceholder("替换为");
+      const current = button("替换当前");
+      const all = button("全部替换");
+      for (const width of [778, 158]) {
+        await panel.evaluate((el, w) => el.style.width = w + "px", width);
+        const bounds = (await bar.boundingBox())!;
+        const field = (await replacement.boundingBox())!;
+        expect(field.width).toBeGreaterThan(width === 158 ? 128 : 500);
+        for (const control of [current, all]) {
+          const rect = (await control.boundingBox())!;
+          expect(rect.x).toBeGreaterThanOrEqual(bounds.x);
+          expect(rect.x + rect.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+          if (width === 158) expect(rect.y).toBeGreaterThanOrEqual(field.y + field.height);
+          else expect(Math.abs(rect.y + rect.height / 2 - field.y - field.height / 2)).toBeLessThan(2);
+          await control.click({ trial: true });
+        }
+      }
+      await replacement.fill("Member");
+      await query.press("ArrowDown");
+      const count = bar.locator("[aria-live]");
+      await expect(count).toHaveText(/\/4$/);
+      await current.click();
+      await expect(count).toHaveText(/\/3$/);
+      await all.click();
+      await expect(count).toHaveText("0/0");
+      await panel.locator(".cm-content").click();
+      await page.keyboard.press("Control+z");
+      await expect(count).toHaveText(/\/3$/);
+      await page.keyboard.press("Control+z");
+      await expect(count).toHaveText(/\/4$/);
+    });
+  });
+}
+
 test("查找期间在视口内部拖选不会触发边缘自动滚动", async ({ page }) => {
   await page.goto("/tests/visual/fileWrapFixture.html?selection=drag");
   const editor = page.locator("[data-source-editor] .cm-editor").first();
