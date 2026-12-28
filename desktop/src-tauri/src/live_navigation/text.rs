@@ -1070,6 +1070,61 @@ mod tests {
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
         assert!(!confirm(&root, &c.key, &hit, None, || Ok(())).unwrap());
     }
+
+    #[test]
+    fn multiline_literal_rewinds_across_pages_and_never_reuses_an_old_draft() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("changed.txt");
+        std::fs::write(&path, "disk").unwrap();
+        let text = "xname\n界 name\r\n界y nAme\r界!\n".repeat(173);
+        let dirty = Files::from([("changed.txt".into(), text.clone().into())]);
+        let mut c = search(&root, "test", dirty);
+        c.filters = Filters::compile(
+            &json!({"caseSensitive":false,"wholeWord":true}),
+            "NAME\n界",
+        ).unwrap();
+        let mut offset = 0;
+        let mut first = None;
+        loop {
+            let p = page(&mut c, &root, offset);
+            assert_eq!(p["partial"], false);
+            for hit in p["items"].as_array().unwrap() {
+                assert_eq!(hit["dirty"], true);
+                assert_eq!(hit["line"], offset * 4 + 3);
+                assert_eq!(hit["endLine"], offset * 4 + 4);
+                assert_eq!(hit["endColumn"], 2);
+                first.get_or_insert_with(|| hit.clone());
+                offset += 1;
+            }
+            if p["done"] == true { break; }
+        }
+        assert_eq!(offset, 173);
+        let row = first.unwrap();
+        assert_eq!(page(&mut c, &root, 0)["items"][0], row);
+        assert!(confirm(&root, &c.key, &row, Some(&text), || Ok(())).unwrap());
+        assert!(!confirm(&root, &c.key, &row, Some(&text.replace("nAme", "name")), || Ok(())).unwrap());
+        assert!(!confirm(&root, &new_key().unwrap(), &row, Some(&text), || Ok(())).unwrap());
+        assert!(c.page(&root, 128, || Err(STALE.into())).is_err());
+    }
+
+    #[test]
+    fn plain_long_unicode_query_uses_bounded_input_and_respects_cancellation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let word = format!("{}终", "🧭[x]".repeat(35_000));
+        let prefix = "x".repeat(CHUNK - 1);
+        std::fs::write(root.join("one.txt"), format!("{prefix}{word}")).unwrap();
+        let mut c = search(&root, "test", Files::new());
+        c.filters = Filters::compile(&json!({}), &word).unwrap();
+        let hit = page(&mut c, &root, 0)["items"][0].clone();
+        assert_eq!(hit["column"], CHUNK);
+        assert_eq!(hit["endLine"], 1);
+        assert_eq!(hit["endColumn"], CHUNK + word.encode_utf16().count());
+        assert_eq!(hit["matchedTruncated"], true);
+        assert!(confirm(&root, &c.key, &hit, None, || Ok(())).unwrap());
+        assert!(confirm(&root, &c.key, &hit, None, || Err(STALE.into())).is_err());
+    }
     #[test]
     fn text_options() {
         let line = |f: Filters| match f.pattern {
