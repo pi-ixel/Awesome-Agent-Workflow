@@ -24,7 +24,9 @@ function excerpt(
   match: string,
   after: string,
 ): HitPreview | null {
-  if (!match || /[\r\n\0]/.test(match)) return null;
+  if (!match || match.includes("\0")) return null;
+  const shown = match.replace(/\r\n?/g, "\n");
+  const last = shown.lastIndexOf("\n");
   const left = before.replace(/\r\n?/g, "\n");
   const line = left.split("\n").length - 1;
   const character = left.length - left.lastIndexOf("\n") - 1;
@@ -34,10 +36,13 @@ function excerpt(
   const start = character + Number(cut);
   return {
     firstLine: row.line - line,
-    text: (cut ? "…" : "") + left + match + after.replace(/\r\n?/g, "\n"),
+    text: (cut ? "…" : "") + left + shown + after.replace(/\r\n?/g, "\n"),
     range: {
       start: { line, character: start },
-      end: { line, character: start + match.length },
+      end: {
+        line: line + shown.split("\n").length - 1,
+        character: last < 0 ? start + shown.length : shown.length - last - 1,
+      },
     },
   };
 }
@@ -48,7 +53,10 @@ function fromText(row: Hit, query: string, text: string) {
   let from = 0;
   for (let i = 0; i < hit.range.start.line; i++)
     from = text.indexOf("\n", from) + 1;
-  const end = from + hit.range.end.character;
+  let finalLine = from;
+  for (let i = hit.range.start.line; i < hit.range.end.line; i++)
+    finalLine = text.indexOf("\n", finalLine) + 1;
+  const end = finalLine + hit.range.end.character;
   from += hit.range.start.character;
   const slice = (a: number, b: number) => {
     if (/^[\uDC00-\uDFFF]$/.test(text.charAt(a))) a++;
@@ -60,6 +68,8 @@ function fromText(row: Hit, query: string, text: string) {
       ? slice(from, end)
       : slice(from, from + radius / 2) + "…" + slice(end - radius / 2, end);
   const bom = !row.dirty && text.startsWith("\uFEFF") ? 1 : 0;
+  if (end - from > radius && (row.endLine ?? row.line) !== row.line)
+    return excerpt(row, slice(Math.max(bom, from - radius), from), slice(from, from + radius) + "…", "");
   return excerpt(
     row,
     slice(Math.max(bom, from - radius), from),
@@ -117,16 +127,21 @@ export async function previewHit(
   active: () => boolean,
 ): Promise<HitPreview | null> {
   const match = row.matched ?? query;
+  const endLine = row.endLine ?? row.line;
+  const multiple = endLine !== row.line;
   const endColumn = row.endColumn ?? row.column + match.length;
   if (
     !query ||
     !match ||
-    ![row.line, row.column, endColumn].every(
+    endLine < row.line ||
+    ![row.line, row.column, endLine, endColumn].every(
       (n) => Number.isSafeInteger(n) && n > 0,
     ) ||
-    (row.matchedTruncated
-      ? !row.proof || endColumn <= row.column + match.length
-      : endColumn !== row.column + match.length)
+    (multiple
+      ? !row.proof || !row.matched || row.endColumn === undefined
+      : row.matchedTruncated
+        ? !row.proof || endColumn <= row.column + match.length
+        : endColumn !== row.column + match.length)
   )
     return null;
   return verifiedHit(
@@ -167,8 +182,10 @@ export async function previewHit(
         return Uint8Array.from(raw.slice(0, n), (c) => c.charCodeAt(0));
       };
       let { hitByte: start, endByte: end } = row;
-      if (start === undefined && end === undefined)
+      if (start === undefined && end === undefined) {
+        if (multiple) return null;
         [start, end] = await seek(read, row, endColumn);
+      }
       else if (
         !row.proof ||
         start === undefined ||
@@ -211,7 +228,11 @@ export async function previewHit(
           : prefix !== match
       )
         return null;
-      if (!split && prefix.length !== endColumn - row.column) return null;
+      if (multiple) {
+        if (split) return excerpt(row, left, prefix + "…", "");
+        const lines = prefix.split(/\r\n?|\n/);
+        if (lines.length !== endLine - row.line + 1 || lines.at(-1)!.length !== endColumn - 1) return null;
+      } else if (!split && prefix.length !== endColumn - row.column) return null;
       const shown = split ? prefix + "…" + suffix : prefix;
       const right = decode(
         tail.subarray(end - finish, end - finish + radius),

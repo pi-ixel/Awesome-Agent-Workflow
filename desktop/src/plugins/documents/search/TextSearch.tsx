@@ -102,7 +102,7 @@ function snippet(row: Hit) {
   return (
     <>
       {row.snippet.slice(0, i).trimStart()}
-      <mark>{row.matched}</mark>
+      <mark>{row.matched.replace(/\r\n?|\n/g, "↵ ")}</mark>
       {row.matchedTruncated ? (
         <span aria-label="仅显示匹配前缀">…</span>
       ) : (
@@ -349,7 +349,7 @@ export function TextSearch({
             const message =
               error instanceof Error ? error.message : String(error);
             report(
-              /^(正则表达式|文件掩码|仅支持单行文本|仅支持项目相对目录)/.test(
+              /^(正则表达式|文件掩码|全文搜索|仅支持单行文本|仅支持项目相对目录)/.test(
                 message,
               )
                 ? message
@@ -696,6 +696,7 @@ export function TextSearch({
                   >
                     <span className="shrink-0 font-mono text-ui-sm text-ink-faint">
                       {row.line}:{row.column}
+                    {row.endLine !== undefined && row.endLine > row.line && `–${row.endLine}:${row.endColumn}`}
                     </span>
                     <span className="truncate text-ui-sm">
                       {row.dirty ? "未保存 · " : ""}
@@ -737,7 +738,7 @@ export function TextSearch({
             new Set(rows.map((row) => JSON.stringify([row.path, row.line])))
               .size
           }{" "}
-          行 · {rows.length} 处 {status}
+          {rows.some((row) => row.endLine && row.endLine > row.line) ? "起始行" : "行"} · {rows.length} 处 {status}
         </span>
         {page && (page.offset > 0 || page.more) && (
           <div className="flex shrink-0 items-center gap-1">
