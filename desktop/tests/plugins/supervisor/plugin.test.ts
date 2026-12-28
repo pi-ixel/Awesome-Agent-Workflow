@@ -8,6 +8,7 @@ import type {
   AgentToolCall,
   AgentToolsHost,
 } from "../../../src/plugins/host/types.ts";
+import { friendlyWorkflowTool } from "../../../src/plugins/project/conversation/ui/workflowToolLabel.ts";
 import type {
   ProjectConversationViewProps,
   SessionToolProvider,
@@ -489,6 +490,21 @@ it("Supervisor 自己的目录不当成项目；第一次用时定下用哪个 A
       },
     },
   );
+});
+
+it("会话里它用自己的工具时写中文名，关掉插件就不认了", async () => {
+  const label = () =>
+    friendlyWorkflowTool({
+      title: "mcp__aaw-supervisor__matter_open",
+      toolName: undefined,
+      rawInput: {},
+      resultSummary: "",
+    })?.label;
+  await withRuntime(() => {
+    expect(label()).toBe("记下一件事");
+    return Promise.resolve();
+  });
+  expect(label()).toBeUndefined();
 });
 
 it("看板上的 Supervisor 按钮打开 Supervisor 页面", async () => {

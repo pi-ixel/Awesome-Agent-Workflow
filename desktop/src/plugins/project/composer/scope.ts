@@ -28,3 +28,15 @@ export function draftScopeKey(
     return `${PREFIX}v2/${encodeURIComponent(agentKey)}/${encodeURIComponent(workspacePath)}/${encodeURIComponent(sessionId)}`;
   return `${PREFIX}${encodeURIComponent(workspacePath)}/${session}`;
 }
+
+/** 输入框的草稿存在哪：平时跟着会话；owner 是背后会换会话的一个对话，草稿跟着它。 */
+export function composerScopeKey(
+  workspacePath: string,
+  sessionId: string | null,
+  agentKey: string | undefined,
+  owner: string | undefined,
+): string {
+  return owner === undefined
+    ? draftScopeKey(workspacePath, sessionId, agentKey)
+    : draftScopeKey(pathKey(workspacePath), owner);
+}

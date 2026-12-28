@@ -240,10 +240,14 @@ export function createToolset(deps: {
     event: SessionEvent,
   ) {
     if (event.type !== "tool_call" && event.type !== "tool_call_update") return;
-    recorder.observe(event, callerOf(threadId, target));
     const key = `${event.sessionId}#${event.toolCallId}`;
+    const isOwn = isOwnTool(event.toolName) || isOwnTool(event.title);
+    if (isOwn) seen.delete(key);
     const known = seen.get(key);
-    if (!known && (isOwnTool(event.toolName) || isOwnTool(event.title))) return;
+    // 应用给的工具执行时已经记过；之后的更新只有编号，没见过开头的就是它们的。
+    if (isOwn || (!known && event.type === "tool_call_update" && !event.title))
+      return;
+    recorder.observe(event, callerOf(threadId, target));
     const current = known ?? { title: "", input: "", at: now() };
     if (event.title) current.title = event.title;
     if (event.rawInput !== undefined && event.rawInput !== null)
@@ -251,7 +255,6 @@ export function createToolset(deps: {
     seen.set(key, current);
     if (event.status !== "completed" && event.status !== "failed") return;
     seen.delete(key);
-    if (isOwnTool(current.title)) return;
     runs.step(target.sessionId, {
       at: current.at,
       name: event.kind ?? "tool",

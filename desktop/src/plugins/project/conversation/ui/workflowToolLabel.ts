@@ -66,6 +66,27 @@ const WORKFLOW_MCP_TOOLS: readonly {
   },
 ];
 
+/** 别的插件给自己的工具起的名字；认不出的返回空。 */
+export type ToolLabel = (name: string) => string | undefined;
+const pluginLabels = new Set<ToolLabel>();
+export function registerToolLabel(label: ToolLabel): () => void {
+  pluginLabels.add(label);
+  return () => {
+    pluginLabels.delete(label);
+  };
+}
+function pluginLabelOf({
+  toolName,
+  title,
+}: Pick<ToolCallItem, "title" | "toolName">): string | undefined {
+  for (const name of [toolName, title])
+    for (const labelOf of pluginLabels) {
+      const label = name && labelOf(name);
+      if (label) return label;
+    }
+  return undefined;
+}
+
 /** 工具原来的名字。有的 Agent 不给名字，只把下划线换成空格当标题，如 “board list tasks”。 */
 export function toolNameOf({
   toolName,
@@ -135,7 +156,11 @@ export function friendlyWorkflowTool(
 ): { readonly label: string; readonly summary?: string } | null {
   const probe = `${toolNameOf(item)} ${item.title ?? ""}`;
   const matched = WORKFLOW_MCP_TOOLS.find((entry) => entry.pattern.test(probe));
-  if (!matched) return null;
+  if (!matched) {
+    // 结果是说给 Agent 听的，只写做了什么。
+    const label = pluginLabelOf(item);
+    return label ? { label: isRunning ? `正在${label}` : label } : null;
+  }
   const input =
     item.rawInput !== null && typeof item.rawInput === "object"
       ? (item.rawInput as Record<string, unknown>)

@@ -53,7 +53,11 @@ export interface Segment {
   readonly hasTalked?: true;
   /** 只能看，不再接着聊。 */
   readonly isClosed?: true;
+  /** 输入框里选着的模型和推理强度：恢复这一段、换到下一段时照着选。 */
+  readonly model?: string;
+  readonly thoughtLevel?: string;
 }
+type Choice = Pick<Segment, "model" | "thoughtLevel">;
 
 /** 建立时带进来的背景：这件事在哪段对话里谈的，当时说过的几轮。 */
 export interface ThreadSeed {
@@ -147,7 +151,6 @@ export function createThreads(deps: {
   /** Supervisor 的目录；给出对话名时是那个对话的目录。 */
   readonly directory: (threadId?: string) => Promise<string>;
   readonly agentId: () => string;
-  readonly model: () => string;
   readonly agentKeyOf: (agentId: string) => string;
   readonly agentName: (agentId: string) => string;
   readonly contextPercent: (
@@ -248,7 +251,10 @@ export function createThreads(deps: {
     isExpected: boolean;
     startedAt: number;
   }
-  const watched = new Map<string, () => void>();
+  const watched = new Map<
+    string,
+    { readonly agentKey: string; readonly stop: () => void }
+  >();
   const turns = new Map<string, Current>();
   /** 程序说的话会引起下一轮。 */
   const expected = new Map<string, TurnTrigger>();
@@ -258,8 +264,10 @@ export function createThreads(deps: {
     userMessagesOf(live(target)?.items ?? []).at(-1) ?? "";
 
   function watch(threadId: string, target: ThreadTarget) {
-    const { sessionId } = target;
-    if (watched.has(sessionId)) return;
+    const { sessionId, agentKey } = target;
+    const watching = watched.get(sessionId);
+    if (watching?.agentKey === agentKey) return;
+    watching?.stop();
     const stop = sessions.watchTurns(target, (event) => {
       if (event.type === "started") {
         const wanted = expected.get(sessionId);
@@ -311,9 +319,12 @@ export function createThreads(deps: {
           deps.onEvent?.(threadId, target, event),
         )
       : () => {};
-    watched.set(sessionId, () => {
-      stop();
-      stopEvents();
+    watched.set(sessionId, {
+      agentKey,
+      stop: () => {
+        stop();
+        stopEvents();
+      },
     });
   }
 
@@ -324,6 +335,7 @@ export function createThreads(deps: {
    */
   function markEnded({
     threadId,
+    target,
     startedAt,
     endedAt,
     trigger,
@@ -338,7 +350,7 @@ export function createThreads(deps: {
       (threadId === mainThread || trigger.kind === "user") &&
       !deps.isWatched?.(threadId);
     void save({
-      ...thread,
+      ...withChoice(thread, target.sessionId),
       toldAt,
       ...(isNew ? { isUnread: true as const } : {}),
     }).catch(() => {});
@@ -359,17 +371,40 @@ export function createThreads(deps: {
     const hasTalked = thread.segments.find(
       (segment) => segment.sessionId === sessionId,
     )?.hasTalked;
-    if (hasTalked && thread.rules === rules) return;
     void save({
-      ...thread,
+      ...withChoice(thread, sessionId, { hasTalked: true }),
       ...(rules === undefined ? {} : { rules }),
       updatedAt: hasTalked ? thread.updatedAt : now(),
-      segments: thread.segments.map((segment) =>
-        segment.sessionId === sessionId
-          ? { ...segment, hasTalked: true as const }
-          : segment,
-      ),
     }).catch(() => {});
+  }
+
+  // ---- 模型和推理强度：在输入框里选，和项目会话一样 ----
+
+  /** 这一段的输入框里选着什么；会话没开着时是上次记下的。 */
+  function choiceOf(segment: Segment): Choice {
+    const state = live(targetOf(segment));
+    return {
+      model: state?.chosenModelId ?? segment.model,
+      thoughtLevel: state?.thoughtLevel ?? segment.thoughtLevel,
+    };
+  }
+  const withChoice = (
+    thread: Thread,
+    sessionId: string,
+    extra: Partial<Segment> = {},
+  ): Thread => ({
+    ...thread,
+    segments: thread.segments.map((segment) =>
+      segment.sessionId === sessionId
+        ? { ...segment, ...choiceOf(segment), ...extra }
+        : segment,
+    ),
+  });
+  /** 照着选上；Agent 没有的不选，用它默认的。 */
+  function choose(target: ThreadTarget, { model, thoughtLevel }: Choice) {
+    if (model) conversation.switchModel(target, model);
+    if (thoughtLevel) conversation.switchThoughtLevel(target, thoughtLevel);
+    return target;
   }
 
   // ---- 被 Agent 压缩过 ----
@@ -398,10 +433,11 @@ export function createThreads(deps: {
       threadId,
       setTimeout(() => {
         resting.delete(threadId);
-        const last = get(threadId)?.segments.at(-1);
+        const thread = get(threadId);
+        const last = thread?.segments.at(-1);
         const target = last && home ? targetOf(last) : undefined;
         const state = target && live(target);
-        if (!target || !state) return;
+        if (!thread || !target || !state) return;
         const { opening, asking } = store.getState();
         if (
           state.isAgentRunning ||
@@ -410,6 +446,7 @@ export function createThreads(deps: {
           deps.isShown?.(threadId)
         )
           return rest(threadId);
+        void save(withChoice(thread, target.sessionId)).catch(() => {});
         void sessions.closePluginSession?.(target).catch(() => {});
       }, deps.restMs ?? restMs),
     );
@@ -464,6 +501,46 @@ export function createThreads(deps: {
       .join("\n\n");
   }
 
+  /** 新开的一段：接着用这个对话在同一个 Agent 里选过的模型，没选过的跟主对话一样。 */
+  function segmentOf(
+    thread: Thread,
+    opened: ThreadTarget,
+    agentId: string,
+    reason: SegmentReason,
+  ): Segment {
+    const choice = [...(get(mainThread)?.segments ?? []), ...thread.segments]
+      .filter((segment) => segment.agentId === agentId)
+      .map(choiceOf)
+      .filter(({ model }) => model)
+      .at(-1);
+    if (choice) choose(opened, choice);
+    return {
+      agentId,
+      agentKey: opened.agentKey,
+      sessionId: opened.sessionId,
+      at: now(),
+      reason,
+      ...choice,
+    };
+  }
+
+  /** 应用查到 Agent 程序在哪之后，同一个 Agent 的标识会变；会话按打开时的那个找。 */
+  function keepKey(
+    threadId: string,
+    segment: Segment,
+    agentKey: string,
+  ): ThreadTarget {
+    const thread = get(threadId);
+    if (thread && agentKey !== segment.agentKey)
+      void save({
+        ...thread,
+        segments: thread.segments.map((one) =>
+          one.sessionId === segment.sessionId ? { ...one, agentKey } : one,
+        ),
+      }).catch(() => {});
+    return targetOf({ ...segment, agentKey });
+  }
+
   async function connect(thread: Thread): Promise<ThreadTarget> {
     home ??= await deps.directory();
     const cwd = await deps.directory(thread.id);
@@ -497,8 +574,9 @@ export function createThreads(deps: {
             agentId,
             resumeSessionId: last.sessionId,
           });
-          if (opened.sessionId === last.sessionId) return target;
-          throw new Error("恢复出来的不是原来的会话");
+          if (opened.sessionId !== last.sessionId)
+            throw new Error("恢复出来的不是原来的会话");
+          return choose(keepKey(thread.id, last, opened.agentKey), last);
         } catch (cause) {
           failure = cause;
           reason = "lost";
@@ -512,29 +590,21 @@ export function createThreads(deps: {
         cwd,
         agentId,
         title: thread.title,
-        ...(deps.model() ? { model: deps.model() } : {}),
       });
     } catch (cause) {
       // 新的也开不了，说明是 Agent 连不上：留在原来那段，好了再接着聊。
       throw asError(failure ?? cause);
     }
-    if (!opened.sessionId) throw asError(failure ?? new Error("没有建立对话"));
-    const segment: Segment = {
+    const { sessionId } = opened;
+    if (!sessionId) throw asError(failure ?? new Error("没有建立对话"));
+    const talked = thread.segments.filter(({ hasTalked }) => hasTalked);
+    const segment = segmentOf(
+      thread,
+      { ...opened, sessionId },
       agentId,
-      agentKey: opened.agentKey,
-      sessionId: opened.sessionId,
-      at: now(),
-      reason: thread.segments.some(({ hasTalked }) => hasTalked) ? reason : "",
-    };
-    const next: Thread = {
-      ...thread,
-      updatedAt: now(),
-      segments: [
-        ...thread.segments.filter(({ hasTalked }) => hasTalked),
-        segment,
-      ],
-    };
-    await save(next);
+      talked.length ? reason : "",
+    );
+    await save({ ...thread, updatedAt: now(), segments: [...talked, segment] });
     return targetOf(segment);
   }
 
@@ -647,27 +717,25 @@ export function createThreads(deps: {
     if (live(targetOf(last))?.isAgentRunning)
       throw new Error("它还在回复，停下后再开新的一段");
     home ??= await deps.directory();
+    const agentId = deps.agentId();
     const opened = await sessions.openPluginSession({
       workspacePath: home,
       cwd: await deps.directory(threadId),
-      agentId: deps.agentId(),
+      agentId,
       title: thread.title,
-      ...(deps.model() ? { model: deps.model() } : {}),
     });
-    if (!opened.sessionId) throw new Error("没有建立对话");
+    const { sessionId } = opened;
+    if (!sessionId) throw new Error("没有建立对话");
+    const segment = segmentOf(
+      thread,
+      { ...opened, sessionId },
+      agentId,
+      "user",
+    );
     await save({
       ...thread,
       updatedAt: now(),
-      segments: [
-        ...thread.segments,
-        {
-          agentId: deps.agentId(),
-          agentKey: opened.agentKey,
-          sessionId: opened.sessionId,
-          at: now(),
-          reason: "user",
-        },
-      ],
+      segments: [...thread.segments, segment],
     });
   }
 
@@ -841,7 +909,7 @@ export function createThreads(deps: {
       stopActivity();
       for (const timer of resting.values()) clearTimeout(timer);
       resting.clear();
-      for (const stop of watched.values()) stop();
+      for (const { stop } of watched.values()) stop();
       watched.clear();
     },
   };

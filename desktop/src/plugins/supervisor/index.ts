@@ -39,7 +39,7 @@ import {
   needsAcceptance,
   permissionsKey,
 } from "./ledger/ledger.ts";
-import { createRecorder } from "./ledger/recorder.ts";
+import { createRecorder, ownToolTitle } from "./ledger/recorder.ts";
 import { createMatterActions } from "./matters/actions.ts";
 import { askText, plainAsk } from "./matters/asks.ts";
 import { legacyKey, migrateLegacy } from "./matters/migrate.ts";
@@ -338,7 +338,6 @@ export function apply(ctx: Context) {
         ? ledgerHost.home(threadId)
         : Promise.reject(new Error("只有桌面端能和 Supervisor 对话")),
     agentId: picker.own,
-    model: () => settings.store.getState().model,
     agentKeyOf: picker.keyOf,
     agentName: picker.nameOf,
     contextPercent: async (segment, workspace) => {
@@ -616,6 +615,8 @@ export function apply(ctx: Context) {
     createOwnerSource(matters, openMatter),
   );
   if (releaseOwner) ctx.effect(() => releaseOwner, "supervisor:session-owner");
+  const releaseLabel = project.conversation.registerToolLabel?.(ownToolTitle);
+  if (releaseLabel) ctx.effect(() => releaseLabel, "supervisor:tool-label");
   if (finder.isAvailable)
     ctx.effect(
       () =>

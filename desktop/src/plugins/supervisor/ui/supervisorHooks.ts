@@ -69,7 +69,7 @@ export interface SupervisorUi {
     readonly projects: Pick<ProjectService["projects"], "workspace">;
     readonly sessions: Pick<
       ProjectService["sessions"],
-      "activity" | "watchEvents" | "backgroundPromptOptions"
+      "activity" | "watchEvents"
     >;
     readonly conversation: Pick<
       ProjectService["conversation"],
