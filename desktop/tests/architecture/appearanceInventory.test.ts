@@ -107,6 +107,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     ),
   );
   expect(owners).toEqual([
+    "plugins/documents/codeNavigation/mapperHint.ts",
     "plugins/documents/codeNavigation/sourceCoordinates.ts",
     "plugins/documents/codeNavigation/useCodeNavigation.ts",
     "plugins/documents/codeNavigation/useOutline.tsx",

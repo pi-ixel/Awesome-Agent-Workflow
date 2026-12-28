@@ -190,7 +190,13 @@ export function createShortcuts(
       if (!event.ctrlKey && !event.altKey && !event.key.startsWith("F")) return;
       const key = chord(event);
       if (!key || !validKey(key)) return;
-      const focus = focusScope(event.target);
+      // The non-modal file find bar allows only the project search command
+      // to cross its boundary. Other dialogs still own all their shortcuts.
+      const bar = event.target instanceof Element
+        ? event.target.closest('[role="dialog"],[role="menu"],[inert],[hidden],[data-shortcut-capture],[data-browser-viewport],.xterm')
+        : null;
+      const inFind = bar !== null && bar.hasAttribute("data-file-find") && !bar.matches("[inert],[hidden]");
+      const focus = focusScope(inFind ? bar.parentElement : event.target);
       if (
         !focus ||
         host.document.querySelector("[aria-modal=true]:not([hidden])")
@@ -206,8 +212,9 @@ export function createShortcuts(
         // CM6 can handle a printable Shift chord as its unshifted binding.
         // Dispatch only the configured project search before the editor keymap.
         const editorSearch =
-          focus === "editor" && action.id === "global.projectSearch";
+          (focus === "editor" || inFind) && action.id === "global.projectSearch";
         if (
+          (inFind && !editorSearch) ||
           (action.scope === "global" && !editorSearch) !== global ||
           !applies(action.scope, focus) ||
           !(snapshot.overrides[action.id] ?? action.defaults).includes(key)

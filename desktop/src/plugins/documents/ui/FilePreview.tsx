@@ -309,16 +309,15 @@ function PreviewBody({
     [documents, path],
   );
   const showModeToggle = markdown || svg;
-  // Reserve a stable lane before asynchronous markers arrive, including during edits.
-  // XML 先确认有可查的声明才占位。按路径挂载的预览在滚动或编辑期间保持列宽。
-  const [mapperLane, reserveLane] = useState(false);
-  const reserve = mapper && (mapperLane || !!gutter);
-  if (mapperLane !== reserve) reserveLane(reserve);
-  const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && (reserve || /\.(java|rs|[jt]sx?|vue)$/i.test(path)) ? 22 : 0;
+  // 布局只依赖同步的路径与偏好。声明可见性和授权仍由 gutter 回调决定。
+  const { gutter: showMarkers } = useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
+  const markerRoot = projectFolderPath(project);
+  const reserve = mapper || isMapperXml(markerRoot, path);
+  const markerWidth = showMarkers && (reserve ? codeOptions.allows(path, markerRoot) : /\.(java|rs|[jt]sx?|vue)$/i.test(path)) ? 22 : 0;
   const marker = (index: number) => {
     if (!markerWidth) return null;
     const actions = gutter?.(index);
-    if (mapper && !actions) return null;
+    if (reserve && !actions) return null;
     return <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{actions}</span>;
   };
   const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
@@ -1066,7 +1065,7 @@ export function FilePreview({
         {navigationCandidates.page.items.map((item,index)=>{
           const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
           return <div key={index} className="route-hit" data-candidate={index}>
-            <LocationButton data-hint={item.path} disabled={item.dirty || navigationCandidates.loading}
+            <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
               onClick={()=>chooseCandidate(item)}
               onKeyDown={e=>{
                 if(!addToChat(e.nativeEvent))return;

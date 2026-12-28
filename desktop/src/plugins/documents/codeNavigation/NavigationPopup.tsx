@@ -1,8 +1,9 @@
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import type { ComponentProps } from "react";
 import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
-import { TriangleAlertIcon } from "../../../shared/ui/icons.tsx";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { TriangleAlertIcon, XIcon } from "../../../shared/ui/icons.tsx";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { CandidatePage } from "../../host/types.ts";
 import "./navigation.css";
@@ -35,6 +36,7 @@ export function NavigationPopup({
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const [focusedPath, setFocusedPath] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (panel.current && page?.offset !== undefined) {
       panel.current.scrollTop = 0;
@@ -67,10 +69,11 @@ export function NavigationPopup({
           ? y + 3
           : y - box.offsetHeight - 26,
       ) + "px";
-    if (!box.contains(document.activeElement))
-      box
-        .querySelector<HTMLButtonElement>("button:enabled")
-        ?.focus({ preventScroll: true });
+    if (!box.contains(document.activeElement)) {
+      const first = box.querySelector<HTMLButtonElement>(".route-hit > button:first-child:enabled")
+        ?? box.querySelector<HTMLButtonElement>("button:enabled");
+      first?.focus({ preventScroll: true });
+    }
   });
   useLayoutEffect(() => {
     const outside = (e: Event) => {
@@ -111,6 +114,10 @@ export function NavigationPopup({
       className="route-popup"
       role={status ? "status" : "dialog"}
       aria-label={label}
+      onFocus={(e) => {
+        const path = e.target.getAttribute("aria-description");
+        if (path) setFocusedPath(path);
+      }}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
         if (
@@ -162,6 +169,13 @@ export function NavigationPopup({
           {turn && (
             <CandidateControls page={page} turn={turn} loading={loading} />
           )}
+          <IconButton type="button" iconSize="compact" className="ml-auto shrink-0"
+            aria-label={"关闭" + label} onClick={() => {
+              close();
+              view?.focus({ preventScroll: true });
+            }}>
+            <XIcon className="ui-icon-14" />
+          </IconButton>
         </div>
       )}
       {reason && (
@@ -176,6 +190,11 @@ export function NavigationPopup({
       ) : (
         children
       )}
+      {focusedPath && page?.items.some((item) => item.path === focusedPath) && (
+        <div className="break-all border-t border-line px-2 py-1 text-ui-caption text-ink-subtle" aria-hidden="true">
+          {focusedPath}
+        </div>
+      )}
     </HintSurface>,
     document.body,
   );
@@ -188,7 +207,7 @@ export function LocationButton({
 }: Pick<
   ComponentProps<typeof ActionButton>,
   "children" | "disabled" | "onClick" | "onKeyDown"
-> & { "data-hint": string }) {
+> & ({ "data-hint": string } | { "aria-description": string })) {
   return (
     <ActionButton
       {...props}
