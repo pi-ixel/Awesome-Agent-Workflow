@@ -39,11 +39,13 @@ jobs:
           cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_ready_scope -- --ignored --nocapture
           "BASE_RC=$LASTEXITCODE" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: ${{ !cancelled() }}
         with:
           persist-credentials: false
           clean: false
           ref: 77cb65d3d6920944437e3ed6e768b4a3b194c46a
       - name: Revised de2bf259
+        if: ${{ !cancelled() }}
         working-directory: desktop/src-tauri
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
@@ -56,5 +58,6 @@ jobs:
           cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_direct_methods -- --ignored --nocapture
           if ($LASTEXITCODE) {throw 'direct methods'}
       - name: Retain all unmet expectations
+        if: ${{ !cancelled() }}
         run: |
           if ($env:BASE_RC -ne '0' -or $env:CANDIDATE_RC -ne '0') {throw "baseline=$env:BASE_RC candidate=$env:CANDIDATE_RC"}
