@@ -20,6 +20,9 @@ export function FindBar({
   onClose,
   inputRef,
   enterNavigates = false,
+  docked = false,
+  leading,
+  options,
   actions,
   children,
 }: {
@@ -34,6 +37,9 @@ export function FindBar({
   readonly onClose: () => void;
   readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly enterNavigates?: boolean;
+  readonly docked?: boolean;
+  readonly leading?: ReactNode;
+  readonly options?: ReactNode;
   readonly actions?: ReactNode;
   readonly children?: ReactNode;
 }) {
@@ -47,11 +53,18 @@ export function FindBar({
       open
       role="dialog"
       aria-label={label}
-      className="@container/find absolute top-3 left-1/2 z-30 w-[min(360px,calc(100%-1rem))] -translate-x-1/2 overflow-hidden"
+      className={docked
+        ? "@container/find order-first w-full shrink-0 rounded-none! border-x-0 border-t-0 border-line shadow-none"
+        : "@container/find absolute top-3 left-1/2 z-30 w-[min(360px,calc(100%-1rem))] -translate-x-1/2 overflow-hidden"}
     >
-      <div className="flex h-9 items-center gap-1.5 px-2 @max-[239px]/find:h-auto @max-[239px]/find:flex-wrap @max-[239px]/find:justify-end @max-[239px]/find:py-1">
-        <div className="flex min-h-6 min-w-0 flex-1 items-center gap-1.5 @max-[239px]/find:basis-full">
-          <SearchIcon className="ui-icon-14 shrink-0 text-ink" />
+      <div className={docked
+        ? "flex h-9 items-center gap-1 px-1 @max-[330px]/find:gap-0 @max-[260px]/find:overflow-x-auto"
+        : "flex h-9 items-center gap-1.5 px-2 @max-[239px]/find:h-auto @max-[239px]/find:flex-wrap @max-[239px]/find:justify-end @max-[239px]/find:py-1"}>
+        {leading}
+        <div className={docked
+          ? "flex min-h-6 min-w-16 flex-1 items-center gap-1.5"
+          : "flex min-h-6 min-w-0 flex-1 items-center gap-1.5 @max-[239px]/find:basis-full"}>
+          {!leading && <SearchIcon className="ui-icon-14 shrink-0 text-ink" />}
           <input
             ref={inputRef}
             value={query}
@@ -81,6 +94,7 @@ export function FindBar({
             className={findFieldClass}
           />
         </div>
+        {options}
         <div
           aria-live="polite"
           className="min-w-9 shrink-0 text-center text-xs font-medium text-ink-mute tabular-nums"

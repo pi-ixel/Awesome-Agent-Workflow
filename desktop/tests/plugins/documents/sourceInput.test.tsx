@@ -96,7 +96,13 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
       key("h");
       const search = await screen.findByLabelText("搜索当前文件");
       expect(screen.getByLabelText("取消选区限定")).toBeVisible();
+      const inline = screen.getByRole("dialog", { name: "文件查找" });
       const regexp = screen.getByLabelText("正则表达式");
+      expect(inline).toContainElement(regexp);
+      expect(screen.getByRole("button", { name: "替换" }).compareDocumentPosition(search)
+        & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(regexp.compareDocumentPosition(screen.getByLabelText("下一个结果"))
+        & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.click(regexp);
       expect(regexp).toHaveAttribute("aria-pressed", "true");
       fireEvent.change(search, { target: { value: "id(\\d)" } });
