@@ -11,7 +11,7 @@ import tailwind from "@tailwindcss/vite";
 const release=process.argv[2]==="--release";
 const profile=release?"release":"debug";
 assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
-assert.equal(process.env.GITHUB_REF,"refs/heads/codex/desktop-real-pws-fb4b7887");
+assert.equal(process.env.GITHUB_REF,"refs/heads/probe/q106-tabs-93b7");
 assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
 assert.equal(process.env.CHECKS_ONLY,"true");
 const desktop = fileURLToPath(new URL("../", import.meta.url));
@@ -109,7 +109,7 @@ assert.ok(release||preparing);
 const checks = [], failed = [];
 console.log("Runtime", process.version, "CPU and OS");
 execFileSync("pwsh",["-NoProfile","-Command",'Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,FreePhysicalMemory|Format-List; Get-CimInstance Win32_Processor|Select-Object Name,NumberOfLogicalProcessors|Format-List; Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Directory|Select-Object Name|Format-List'],{stdio:"inherit"});
-for (const name of preparing ? ["preflight"] : ["preflight", "composer", "editor-off", "editor-off", "composer", "composer", "editor-off"]) {
+for (const name of preparing ? ["preflight"] : ["preflight", "composer", "editor-off", "editor-on", "editor-on", "editor-off", "composer", "composer", "editor-off", "editor-on"]) {
   const previous = new Set(fs.readdirSync(root));
   try {
   execFileSync(
@@ -166,7 +166,7 @@ for (const name of preparing ? ["preflight"] : ["preflight", "composer", "editor
   assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
-  const marker = {preflight:"preflight-pass","editor-on":"public Java real editor 52 to 127 passed trusted=", "editor-off":"twenty tabs passed trusted=", composer:"empty panel baseline passed trusted="}[name];
+  const marker = {preflight:"preflight-pass","editor-on":"twenty tabs on passed trusted=", "editor-off":"twenty tabs passed trusted=", composer:"empty panel baseline passed trusted="}[name];
   assert.ok(
     log.includes("I1 stage=" + marker) &&
       log.includes("status=Some(true)") &&

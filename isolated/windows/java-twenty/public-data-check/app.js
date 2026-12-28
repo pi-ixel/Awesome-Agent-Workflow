@@ -304,8 +304,22 @@ export async function run(mode, root, stage, sleep) {
     await until(93000);
     if(kept.size!==20||[...kept].some(id=>!tabs().some(tab=>tab.dataset.sidePaneTabId===id)))throw Error("20 tabs not retained");
     await mark("twenty-end");
+    await button("设置");
+    await file("代码智能");
+    await wait(()=>master() && master().checked===on && !master().disabled,"matched master");
+    await until(97000);
+    if(on) await clickTrack(master, "disable after 20 tabs");
+    await wait(() => !master().checked && !document.body.innerText.includes("当前工作区已授权"), "authorization gone");
+    await until(100500);
+    await button("关闭设置");
+    const retained=()=>kept.size===20 && [...kept].every(id=>tabs().some(tab=>tab.dataset.sidePaneTabId===id)) && lines().length>2;
+    await wait(retained,"same 20 tabs remain");
+    await mark("disabled");
+    await sleep(12500);
+    await wait(retained,"20 tabs after idle");
+    await mark("idle-end");
     await shot(9);
-    await stage((on?"public Java real editor 52 to 127 passed trusted=":"twenty tabs passed trusted=")+trusted,true);
+    await stage((on?"twenty tabs on passed trusted=":"twenty tabs passed trusted=")+trusted,true);
   } catch (e) {
     await shot(19).catch(() => {});
     await stage(
