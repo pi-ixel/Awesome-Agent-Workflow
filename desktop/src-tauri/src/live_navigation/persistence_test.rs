@@ -101,11 +101,15 @@ fn navigation_native_restart() {
         .join(format!("aaw-check-{nonce}"));
     let root = base.join("root");
     let data = base.join("host");
+    // StorageLocation migrates workspace records, never the private native index.
+    let local = base.join("local");
+    assert!(!data.join("navigation-v1").exists());
     let project = display_path(&root);
     if phase == "memory" {
         std::fs::create_dir(&base).unwrap();
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&local).unwrap();
         let workspace =
             json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
         crate::storage_preferences::write_record(
@@ -174,7 +178,7 @@ fn navigation_native_restart() {
     if matches!(phase.as_str(), "memory" | "drafts") {
         lifecycle::policy(&data, None, false);
     } else {
-        set_local(&data);
+        set_local(&local);
     }
     // 无需会话身份文件。登记项目也不能越权访问其他根目录或未配置的关联目录。
     let input = json!({"project":project,"root":project,"related":[]});
@@ -193,7 +197,7 @@ fn navigation_native_restart() {
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
     if phase == "cold" {
-        let home = data.join("navigation-v1");
+        let home = local.join("navigation-v1");
         assert!(!home.exists(), "binding alone must not open an index");
         settings::set_mask(0);
         assert!(scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).is_err());
@@ -673,7 +677,7 @@ fn navigation_native_restart() {
         }
     }
     if phase == "clear" || phase == "revoke" {
-        let home = data.join("navigation-v1");
+        let home = local.join("navigation-v1");
         let database = std::fs::read_dir(&home).unwrap()
             .map(|entry| entry.unwrap().path().join("index-v1.sqlite"))
             .find(|path| path.is_file()).unwrap();
@@ -734,7 +738,7 @@ fn navigation_native_restart() {
     shutdown();
     assert!(released());
     if phase == "revoke" {
-        let home = data.join("navigation-v1");
+        let home = local.join("navigation-v1");
         let dirs: Vec<_> = std::fs::read_dir(home).unwrap()
             .map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect();
         assert!(dirs.iter().all(|p| !p.join("index-v1.sqlite").exists()));
