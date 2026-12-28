@@ -12,7 +12,7 @@ assert.equal(process.argv.length,2);
 const release=false;
 const profile=release?"release":"debug";
 assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
-assert.equal(process.env.GITHUB_REF,"refs/heads/codex/isolated-ruoyi-final-e3ad3a31");
+assert.equal(process.env.GITHUB_REF,"refs/heads/probe/q106-mixed-ed766d3b");
 assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
 assert.equal(process.env.CHECKS_ONLY,"true");
 const desktop = fileURLToPath(new URL("../", import.meta.url));
@@ -124,7 +124,7 @@ execFileSync("pwsh",["-NoProfile","-Command",'Get-CimInstance Win32_OperatingSys
 assert.equal(execFileSync("git",["-C","../.probe","rev-parse","HEAD"],{cwd:desktop,encoding:"utf8"}).trim(),process.env.GITHUB_SHA);
 const certified=JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP,"workbench-summary.json"),"utf8"));
 const originalReceipt=JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP,"workbench-gate","receipt.json"),"utf8"));
-assert.equal(commit,"e3ad3a31aadd00efdad8fb00c925cc8a0bb0e211");
+assert.equal(commit,"ed766d3b48e8add9fdba301416f5deefef657f3d");
 assert.equal(certified.commit,commit);
 assert.equal(originalReceipt.commit,commit);
 assert.equal(certified.exeSha256,exeSha256);
@@ -241,4 +241,3 @@ console.log("PUBLIC_AB outcomes",profile,checks,failed);
 fs.writeFileSync(path.join(root,"comparison.json"),JSON.stringify({profile,commit,exeSha256,bundleSha256,checks,failed,measurements}),{flag:"wx"});
 assert.deepEqual(failed,[]);assert.equal(measurements.length,6);
 console.log("Public smoke", {commit, exeSha256, bundleSha256, checks});
-
