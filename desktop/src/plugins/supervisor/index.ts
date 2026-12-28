@@ -186,8 +186,12 @@ export function apply(ctx: Context) {
       openThread(id);
     })().catch((cause: unknown) => view.setState({ error: errorText(cause) }));
   };
+  const openInbox = () => {
+    view.setState({ page: "inbox", error: "", recordsOf: null });
+    openPage();
+  };
   const openRun = (id: string) => {
-    openThread(mainThread);
+    openInbox();
     void scheduledTasks.openRunDetails(id).catch(() => {});
   };
   const openSession = (
@@ -208,7 +212,11 @@ export function apply(ctx: Context) {
       notifier.listen(({ kind, id }) => {
         if (kind === "matter") openMatter(id);
         else if (kind === "run") openRun(id);
-        else openThread(threads.threadOf(id) ?? mainThread);
+        else {
+          const target = threads.threadOf(id);
+          if (target && target !== mainThread) openThread(target);
+          else openInbox();
+        }
       }),
     "supervisor:notifications",
   );

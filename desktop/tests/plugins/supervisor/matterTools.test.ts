@@ -658,7 +658,7 @@ test("结果要由用户验收的，证据齐了也只是问他；不要的自�
   expect(statusOf(routine.matter())).toBe("ended");
 });
 
-test("请用户验收要写问他的那句话，写成一大段的退回去", async () => {
+test("请用户验收要写清问句；汇报支持结构化改动清单、备选方案与留意事项，超长倾倒才退回", async () => {
   const sv = await tested({ needsAcceptance: true });
   await proveAll(sv);
   const end = (extra: object) =>
@@ -670,15 +670,46 @@ test("请用户验收要写问他的那句话，写成一大段的退回去", as
   await expect(end({})).rejects.toThrow("在 ask 里写");
   for (const [ask, reason] of [
     ["满减做好了。", "问出口"],
-    ["做好了：\n- 满减\n行吗？", "不列条目"],
-    [`${"满减".repeat(60)}？`, "现在有 121 个字"],
+    [`${"满减".repeat(650)}？`, "汇报正文过长"],
   ] as const)
     await expect(end({ ask })).rejects.toThrow(reason);
   expect(sv.matter().waiting).toBeUndefined();
-  await end({ ask: "web 的[[满减]]做好了，行吗？" });
+  await end({
+    ask: "web 的[[满减]]核心改动已全部核实，详见下方改动清单。\n你看一眼，没问题我就收尾，行吗？",
+    deliverables: [
+      {
+        target: "src/checkout/promo.ts",
+        detail: "实现满 300 减 50 与优惠券叠加计算",
+      },
+    ],
+    attention: "改动暂未提交到远端，请先本地体验下单页。",
+  });
   expect(sv.matter().waiting).toMatchObject({
     result: "满减上线\n- 改动还没提交",
+    deliverables: [
+      {
+        target: "src/checkout/promo.ts",
+        detail: "实现满 300 减 50 与优惠券叠加计算",
+      },
+    ],
+    attention: "改动暂未提交到远端，请先本地体验下单页。",
   });
+
+  // 待决策支持携带备选方案对比。
+  const decide = await tested();
+  await decide.tool("matter_ask", {
+    id: decide.matter().id,
+    kind: "question",
+    text: "结算面板有两种做法，等你拍板：",
+    options: [
+      { label: "DOM 浮层", detail: "字更清晰、5 分钟做完", recommended: true },
+      { label: "Canvas 自绘", detail: "画风统一但维护重" },
+    ],
+  });
+  expect(decide.matter().waiting?.options).toEqual([
+    { label: "DOM 浮层", detail: "字更清晰、5 分钟做完", recommended: true },
+    { label: "Canvas 自绘", detail: "画风统一但维护重" },
+  ]);
 });
 
 test("请用户验收，他说可以了就通过：账本里记成直接通过", async () => {

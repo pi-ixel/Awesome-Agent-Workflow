@@ -253,6 +253,7 @@
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],
+  "plugins/supervisor/ui/InboxView.tsx": ["ReplyLine · <input>"],
   "plugins/supervisor/ui/InlineEdit.tsx": ["InlineEdit · <textarea>"],
   "plugins/supervisor/ui/ThreadView.tsx": ["TitleInput · <input>"],
   "plugins/supervisor/ui/parts.tsx": ["ProgressRing · 内嵌图形"],

@@ -16,6 +16,7 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   CornerDownRightIcon,
+  InboxIcon,
   SettingsIcon,
 } from "../../../shared/ui/icons.tsx";
 import { needsUser } from "../matters/asks.ts";
@@ -27,6 +28,7 @@ import { ProgressRing, useMatterStatus } from "./parts.tsx";
 import {
   timeText,
   useAsking,
+  useInboxSummary,
   useProjects,
   useSupervisor,
 } from "./supervisorHooks.ts";
@@ -44,7 +46,10 @@ export function SupervisorSidebar() {
       aria-label="Supervisor"
       className="flex min-h-0 flex-1 flex-col gap-2 px-2 pt-2.5 pb-2"
     >
-      <Self />
+      <div className="flex shrink-0 flex-col gap-1">
+        <Self />
+        <InboxEntry />
+      </div>
       <Matters />
     </section>
   );
@@ -62,6 +67,7 @@ function Self() {
   );
   const isCurrent = page === "chat" && threadId === mainThread;
   const news = isAsking ? "待授权" : hasReply ? "有新回复" : "";
+  const isSettings = page === "settings" || page === "records";
   return (
     <div
       className={`flex shrink-0 items-center rounded-control pr-1 ${isCurrent ? "bg-linear-to-r from-skill-reference-lilac/15 to-(--color-selected) to-60%" : "hover:bg-surface-hover"}`}
@@ -91,8 +97,8 @@ function Self() {
         iconSize="compact"
         aria-label="设置"
         data-hint="设置"
-        aria-current={(page !== "chat" && "page") || undefined}
-        className={`rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${page === "chat" ? "" : "bg-(--color-selected) text-ink"}`}
+        aria-current={(isSettings && "page") || undefined}
+        className={`rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${isSettings ? "bg-(--color-selected) text-ink" : ""}`}
         onClick={() =>
           view.setState({ page: "settings", error: "", recordsOf: null })
         }
@@ -100,6 +106,38 @@ function Self() {
         <SettingsIcon className="ui-icon-16" />
       </IconButton>
     </div>
+  );
+}
+
+/** 独立汇报箱入口：待拍板和定时汇报集中在这里，不挤占主对话。 */
+function InboxEntry() {
+  const { view } = useSupervisor();
+  const page = useStore(view, (state) => state.page);
+  const { total, actionCount } = useInboxSummary();
+  const isCurrent = page === "inbox";
+  return (
+    <NavigationRow
+      aria-current={isCurrent ? "page" : undefined}
+      className="gap-2.5 px-2.5 text-ui-base font-medium text-ink"
+      onClick={() =>
+        view.setState({ page: "inbox", error: "", recordsOf: null })
+      }
+    >
+      <InboxIcon className="ui-icon-16 shrink-0 text-ink-soft" />
+      <span className="min-w-0 flex-1 truncate">汇报箱</span>
+      {total > 0 && (
+        <span
+          aria-label={`${total} 项待处理`}
+          className={`shrink-0 rounded-pill border px-1.5 py-0.5 text-2xs leading-none font-medium tabular-nums ${
+            actionCount > 0
+              ? "border-warn-line bg-warn-bg/60 text-warn-ink"
+              : "border-line-strong bg-raised text-ink-soft"
+          }`}
+        >
+          {total}
+        </span>
+      )}
+    </NavigationRow>
   );
 }
 

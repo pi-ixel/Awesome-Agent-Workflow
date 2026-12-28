@@ -31,7 +31,8 @@ import type { BoardSource } from "../board/source.ts";
 import type { Chat } from "../chat/chat.ts";
 import type { Ledger } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
-import type { SessionRef, WorkSession } from "../matters/model.ts";
+import { askQueue } from "../matters/asks.ts";
+import { isOpen, type SessionRef, type WorkSession } from "../matters/model.ts";
 import type { MatterStore } from "../matters/store.ts";
 import type { Runs } from "../runs/runs.ts";
 import { ownSchedules } from "../schedules/own.ts";
@@ -200,6 +201,41 @@ export function useIsThinking(threadId: string): boolean {
 export function useAsking(): readonly string[] {
   const { threads } = useSupervisor();
   return useStore(threads.store, ({ asking }) => asking);
+}
+
+/** 汇报箱待处理汇总：待授权申请、待拍板事项、未读定时汇报。 */
+export function useInboxSummary() {
+  const { matters, ledger, scheduledTasks } = useSupervisor();
+  const items = useStore(matters.store, (state) => state.items);
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const openedRun = useStore(scheduledTasks.store, (state) => state.openedRun);
+  const asking = useAsking();
+  const { tasks, runs } = useSchedules();
+  const pendingPermissions = useMemo(
+    () => permissions.filter(({ status }) => status === "pending"),
+    [permissions],
+  );
+  const asks = useMemo(() => askQueue(items, asking), [items, asking]);
+  const freshRuns = useMemo(
+    () => runs.filter(({ id, unread }) => unread || id === openedRun),
+    [runs, openedRun],
+  );
+  const unreadRunCount = useMemo(
+    () => runs.filter(({ unread }) => unread).length,
+    [runs],
+  );
+  const openCount = useMemo(() => items.filter(isOpen).length, [items]);
+  const actionCount = pendingPermissions.length + asks.length;
+  return {
+    tasks,
+    pendingPermissions,
+    asks,
+    freshRuns,
+    unreadRunCount,
+    actionCount,
+    total: actionCount + unreadRunCount,
+    otherOpenCount: Math.max(0, openCount - asks.length),
+  };
 }
 
 const watchFocus = (listener: () => void) => {

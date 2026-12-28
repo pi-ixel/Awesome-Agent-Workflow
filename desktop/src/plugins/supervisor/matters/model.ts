@@ -161,11 +161,35 @@ export type WaitingKind =
   /** 推进几次没有新进展，或今天的自动推进次数用完。 */
   | "limit";
 
+/** 汇报里的单条交付或改动项，让用户不翻会话也能看清改了哪。 */
+export interface WaitingDeliverable {
+  /** 改动的文件、模块或入口路径。 */
+  readonly target: string;
+  /** 做了什么改动或产出。 */
+  readonly detail: string;
+}
+
+/** 待决策时的一个备选方案，便于在汇报箱里直接比较和拍板。 */
+export interface WaitingOption {
+  /** 方案名，例如「方案 A：DOM 浮层叠加」。 */
+  readonly label: string;
+  /** 做法、优缺点、成本或影响。 */
+  readonly detail: string;
+  /** Supervisor 推荐这一项。 */
+  readonly recommended?: true;
+}
+
 export interface Waiting {
   readonly kind: WaitingKind;
   readonly text: string;
   /** 请用户验收时：做成了什么，他通过后留作结果。 */
   readonly result?: string;
+  /** 核心改动与交付清单。 */
+  readonly deliverables?: readonly WaitingDeliverable[];
+  /** 备选方案对比（待决策时提供）。 */
+  readonly options?: readonly WaitingOption[];
+  /** 需要用户留意、默认取舍或体验确认的入口与风险。 */
+  readonly attention?: string;
   readonly category?: string;
   /** 这次交给用户在账本里的记录，处理后标上结果。 */
   readonly recordId?: string;

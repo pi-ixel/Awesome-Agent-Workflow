@@ -36,6 +36,8 @@ import {
   type MatterOrigin,
   type MatterSource,
   type Reference,
+  type WaitingDeliverable,
+  type WaitingOption,
   type Work,
   type WorkHow,
 } from "../matters/model.ts";
@@ -91,25 +93,45 @@ export interface MatterToolDeps {
 const askedText =
   "最后把问他的那句话原样说一遍（不带 [[ ]]），不加别的，然后停下等他。";
 
-/** 首页上他只看这一句，再长就读不完了。 */
-const askChars = 100;
-/** 问他的那句话；写成一大段的退回去，细节留在 result 里。 */
-function shortAsk(said: string): string {
+/** 汇报箱请示正文上限：放开足够篇幅交代背景与依据，只拦异常倾倒整篇日志。 */
+const askChars = 1200;
+function checkAsk(said: string): string {
   const { length } = [...said];
-  if (said.includes("\n") || length > askChars)
+  if (length > askChars)
     throw new Error(
-      `问用户的那句话要短：他在首页只看这一句，${length > askChars ? `现在有 ${length} 个字，最多 ${askChars} 个` : "不换行、不列条目"}。只留哪个项目的哪件事、现在怎样、要他定什么，别的写进 result 或不写`,
+      `汇报正文过长：现在有 ${length} 个字，最多 ${askChars} 个；把改动清单放进 deliverables，备选方案放进 options，要点写清即可`,
     );
   return said;
 }
 
-/** 请他验收的那句：说完做成了什么还要问出口，他回一个「行」就算通过。 */
+/** 请他验收的说明：说完结论和要点还要问出口，方便他直接确认收尾。 */
 function reviewAsk(said: string): string {
   if (said && !/[？?]\s*$/.test(said))
     throw new Error(
-      "请他验收的那句话最后要问出口，例如「你看一眼，没问题我就收尾，行吗？」",
+      "请他验收的说明最后要问出口，例如「你看一眼，没问题我就收尾，行吗？」",
     );
-  return shortAsk(said);
+  return checkAsk(said);
+}
+
+function deliverablesOf(value: unknown): readonly WaitingDeliverable[] {
+  return records(value)
+    .map((item) => ({
+      target: text(item.target),
+      detail: text(item.detail),
+    }))
+    .filter(({ target, detail }) => target || detail)
+    .slice(0, 8);
+}
+
+function optionsOf(value: unknown): readonly WaitingOption[] {
+  return records(value)
+    .map((item) => ({
+      label: text(item.label),
+      detail: text(item.detail),
+      ...(item.recommended === true ? { recommended: true as const } : {}),
+    }))
+    .filter(({ label, detail }) => label && detail)
+    .slice(0, 4);
 }
 
 /** 依据是核对过的用户原话。 */
@@ -1008,13 +1030,16 @@ export function createMatterTools(deps: MatterToolDeps) {
   async function askUser(args: ToolArgs, caller: Caller, recordId?: string) {
     const matter = openMatter(await matterOf(args, caller));
     const isReview = text(args.kind) === "review";
-    const said = (isReview ? reviewAsk : shortAsk)(text(args.text));
+    const said = (isReview ? reviewAsk : checkAsk)(text(args.text));
     if (!said) throw new Error("请写要用户定什么");
     if (!matter.approved)
       throw new Error("这件事还在商量，直接在对话里问用户就行");
     const result = text(args.result);
     if (isReview && !result)
       throw new Error("请用户验收时要写 result：做成了什么，他通过后留作结果");
+    const deliverables = deliverablesOf(args.deliverables);
+    const options = optionsOf(args.options);
+    const attention = text(args.attention);
     const unchecked = matter.criteria.filter(({ state }) => state === "open");
     if (isReview && unchecked.length)
       throw new Error(
@@ -1030,10 +1055,13 @@ export function createMatterTools(deps: MatterToolDeps) {
       kind: isReview ? "review" : "question",
       text: said,
       ...(result ? { result } : {}),
+      ...(deliverables.length ? { deliverables } : {}),
+      ...(options.length ? { options } : {}),
+      ...(attention ? { attention } : {}),
       ...(text(args.category) ? { category: text(args.category) } : {}),
       ...(recordId ? { recordId } : {}),
     });
-    return `已经在首页问他了。${askedText}`;
+    return `已经放进汇报箱等他处理了。${askedText}`;
   }
 
   async function end(args: ToolArgs, caller: Caller, recordId?: string) {
@@ -1088,15 +1116,19 @@ export function createMatterTools(deps: MatterToolDeps) {
       const ask = reviewAsk(text(args.ask));
       if (!ask)
         throw new Error(
-          "结果要由用户验收：再提交一次，在 ask 里写直接问他的那句话，说清哪个项目的哪件事做好了、去哪里看，最后问一句行不行",
+          "结果要由用户验收：再提交一次，在 ask 里写清楚给他的汇报与请示（说清做成了什么、去哪里看，最后问一句行不行），并尽量附上 deliverables 和 attention",
         );
+      const deliverables = deliverablesOf(args.deliverables);
+      const attention = text(args.attention);
       await actions.wait(matter.id, {
         kind: "review",
         text: ask,
         result,
+        ...(deliverables.length ? { deliverables } : {}),
+        ...(attention ? { attention } : {}),
         ...(recordId ? { recordId } : {}),
       });
-      return `每条标准都有证据，用户要求结果由他验收，已经请他看了。${askedText}`;
+      return `每条标准都有证据，用户要求结果由他验收，已经放进汇报箱请他看了。${askedText}`;
     }
     await actions.finish(matter.id, "completed", result, "supervisor", {
       ...(recordId ? { recordId } : {}),

@@ -322,7 +322,7 @@ it("执行会话停下后记下用的 Agent 和模型；设置里能加一类先
   });
 });
 
-it("首页一次只问一件；提示点开看过就灭，那件事仍在等他，标为完成才算做完", async () => {
+it("汇报箱集中显示待处理事项；提示点开看过就灭，那件事仍在等他，标为完成才算做完", async () => {
   const waiting = {
     kind: "review",
     text: "看一下结果",
@@ -349,13 +349,19 @@ it("首页一次只问一件；提示点开看过就灭，那件事仍在等他�
         createElement(entryOf(ctx, "supervisor").View, { project: null }),
       );
       const { unread } = entryOf(ctx, "supervisor");
-      const now = () =>
-        within(view.container).findByRole("region", { name: "现在" });
+      const openInbox = () =>
+        userEvent.click(
+          within(sidebar.container).getByRole("button", { name: /^汇报箱/ }),
+        );
+      const inbox = () =>
+        within(view.container).findByRole("region", { name: "汇报箱" });
       try {
         expect(unread?.getCount()).toBe(2);
-        const home = await now();
-        await waitFor(() => expect(home.textContent).toContain("第一步"));
-        expect(home.textContent).not.toContain("第二步");
+        // 主对话不再内嵌待办卡片，切到独立汇报箱后两件待验收都在。
+        await openInbox();
+        const box = await inbox();
+        await waitFor(() => expect(box.textContent).toContain("第一步"));
+        expect(box.textContent).toContain("第二步");
 
         const row = within(sidebar.container).getByRole("button", {
           name: /第一步/,
@@ -378,12 +384,12 @@ it("首页一次只问一件；提示点开看过就灭，那件事仍在等他�
             result: "都升好了，测试通过",
           }),
         );
-        await userEvent.click(
-          within(sidebar.container).getByRole("button", { name: "Supervisor" }),
-        );
-        await waitFor(async () =>
-          expect((await now()).textContent).toContain("第二步"),
-        );
+        await openInbox();
+        await waitFor(async () => {
+          const updated = await inbox();
+          expect(updated.textContent).not.toContain("第一步");
+          expect(updated.textContent).toContain("第二步");
+        });
       } finally {
         sidebar.unmount();
         view.unmount();
@@ -412,9 +418,12 @@ it("上次看到一半应用就关了，打开后接着看；在等用户的不�
   );
 });
 
-it("申请许可时显示给用户，点了之后在同一段对话里接着往下做", async () => {
+it("申请许可时显示在汇报箱里，点了之后在同一段对话里接着往下做", async () => {
   await withRuntime(async ({ ctx, fake, tool }) => {
     const view = show(ctx, "supervisor");
+    const sidebar = render(
+      createElement(entryOf(ctx, "supervisor").View, { project: null }),
+    );
     try {
       await waitFor(() => expect(fake.opened).toHaveLength(1));
       const sessionId = "s-1";
@@ -429,6 +438,9 @@ it("申请许可时显示给用户，点了之后在同一段对话里接着往�
       });
       expect(entryOf(ctx, "supervisor").unread?.getCount()).toBe(1);
       await userEvent.click(
+        within(sidebar.container).getByRole("button", { name: /^汇报箱/ }),
+      );
+      await userEvent.click(
         (await screen.findAllByRole("button", { name: "允许一次" }))[0]!,
       );
       await waitFor(() => expect(fake.sent).toHaveLength(1));
@@ -436,6 +448,7 @@ it("申请许可时显示给用户，点了之后在同一段对话里接着往�
       expect(fake.sent[0]!.text).toContain("允许：建分支");
       expect(fake.sent[0]!.text).toContain("只这一次");
     } finally {
+      sidebar.unmount();
       view.unmount();
     }
   });

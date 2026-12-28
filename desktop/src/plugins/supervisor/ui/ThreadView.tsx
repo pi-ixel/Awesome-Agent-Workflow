@@ -18,7 +18,11 @@ import {
   type ContextMenuEntry,
 } from "../../../shared/ui/ContextMenu.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
+import {
+  ActionButton,
+  Spinner,
+  StatusDot,
+} from "../../../shared/ui/controls.tsx";
 import {
   BanIcon,
   CheckIcon,
@@ -36,13 +40,14 @@ import { isPendingPermissionForThread } from "../ledger/ledger.ts";
 import { isAsked } from "../matters/asks.ts";
 import { isOpen, projectOf, type Matter } from "../matters/model.ts";
 import { mainThread } from "../threads/threads.ts";
-import { AskLine, SessionAction, useAskText } from "./Asks.tsx";
+import { AskLine, SessionAction, useAskText, useLatestTalk } from "./Asks.tsx";
 import { resolveMatterDockPose } from "./fox/pose.ts";
 import { SupervisorComposerFox } from "./fox/SupervisorComposerFox.tsx";
-import { HomeTail, useLatestTalk } from "./HomeTail.tsx";
+import { SupervisorPortrait } from "./fox/SupervisorPortrait.tsx";
 import { PendingPermissions } from "./LedgerView.tsx";
 import { iconClass, MatterReferences, useMatterStatus } from "./parts.tsx";
 import {
+  useInboxSummary,
   useIsFocused,
   useIsThinking,
   useProjects,
@@ -99,8 +104,6 @@ export function ThreadView() {
   );
   const View = useRegisteredSnapshot(conversationView, (state) => state?.View);
 
-  // 打开时有没有没看过的回复；看过就灭，先记下来。
-  const [hasNews] = useState(thread?.isUnread === true);
   // 开着但应用不在前台，不算看过。
   const isFocused = useIsFocused();
   useEffect(() => {
@@ -138,7 +141,9 @@ export function ThreadView() {
       origin
     );
   const tail = isMain ? (
-    <HomeTail hasEarlier={earlier.length > 0} hasNews={hasNews} />
+    !earlier.length && !current?.hasTalked ? (
+      <MainEmpty />
+    ) : undefined
   ) : (
     matter && <MatterTail matter={matter} />
   );
@@ -152,11 +157,14 @@ export function ThreadView() {
       ) : (
         <Header
           menu={
-            <Menu
-              threadId={threadId}
-              canRenew={isShown && current?.hasTalked === true}
-              isMain={isMain}
-            />
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isMain && <InboxJump />}
+              <Menu
+                threadId={threadId}
+                canRenew={isShown && current?.hasTalked === true}
+                isMain={isMain}
+              />
+            </div>
           }
         >
           <Title>{isMain ? "Supervisor" : (thread?.title ?? "")}</Title>
@@ -535,6 +543,56 @@ function MatterTail({ matter }: { readonly matter: Matter }) {
       )}
       {isAsking && <SessionAction matter={matter} />}
       <PendingPermissions threadId={matter.id} />
+    </div>
+  );
+}
+
+/** 主对话页顶栏里的轻量入口：有待处理项时可一键切去汇报箱，不侵入消息流。 */
+function InboxJump() {
+  const { view } = useSupervisor();
+  const { total, actionCount } = useInboxSummary();
+  if (!total) return null;
+  return (
+    <ActionButton
+      tone="secondary"
+      size="compact"
+      leadingIcon={<StatusDot tone={actionCount > 0 ? "warn" : "info"} />}
+      onClick={() =>
+        view.setState({ page: "inbox", error: "", recordsOf: null })
+      }
+    >
+      汇报箱 {total}
+    </ActionButton>
+  );
+}
+
+/** 第一次进入主对话、还没有任何消息时的简洁欢迎与快捷指令。 */
+function MainEmpty() {
+  const { chat } = useSupervisor();
+  const { hasTalked } = useLatestTalk();
+  const quickActions = useStore(chat.store, (state) => state.quickActions);
+  if (hasTalked) return null;
+  return (
+    <div className="my-auto flex flex-col items-center gap-5 pt-12 pb-10 text-center">
+      <SupervisorPortrait pose="ready" size="hero" />
+      <div className="flex w-full max-w-2xl flex-col items-center gap-4 text-ui-xl leading-loose text-balance text-ink *:max-w-full">
+        <p>想做什么，说一声就行。</p>
+        {quickActions.length > 0 && (
+          <div className="flex flex-wrap justify-center gap-2">
+            {quickActions.map(({ id, label, prompt }) => (
+              <ActionButton
+                key={id}
+                tone="secondary"
+                size="compact"
+                data-hint="填进输入框"
+                onClick={() => chat.fill(prompt)}
+              >
+                {label}
+              </ActionButton>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

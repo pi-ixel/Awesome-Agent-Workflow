@@ -5,16 +5,18 @@ import {
   type SupervisorPortraitPose,
 } from "./assets.ts";
 
-export type SupervisorPortraitSize = "avatar" | "settings" | "hero";
+export type SupervisorPortraitSize = "avatar" | "inbox" | "settings" | "hero";
 
 const frameClass: Record<SupervisorPortraitSize, string> = {
   avatar: "size-8",
+  inbox: "size-10",
   settings: "size-20",
   hero: "size-28",
 };
 
 const imageClass: Record<SupervisorPortraitSize, string> = {
   avatar: "size-full scale-105 object-cover object-top",
+  inbox: "size-full scale-105 object-cover object-top",
   settings: "size-full object-contain pt-1",
   hero: "size-full object-contain pt-1",
 };
@@ -26,8 +28,8 @@ export const SupervisorPortrait = memo(function SupervisorPortrait({
   readonly pose: SupervisorPortraitPose;
   readonly size: SupervisorPortraitSize;
 }) {
-  // 递上简报就是在等用户，外圈跟着提醒。
-  const ring = pose === "consult" ? "ring-warn/60" : "ring-line-strong";
+  // 递上简报就是在等用户，外圈用柔和暖描边提醒。
+  const ring = pose === "consult" ? "ring-warn-line/80" : "ring-line-strong";
   return (
     <span
       data-supervisor-portrait={pose}

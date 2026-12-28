@@ -2,7 +2,7 @@
 import { createStore } from "zustand/vanilla";
 import { mainThread } from "../threads/threads.ts";
 
-export type SupervisorPage = "chat" | "records" | "settings";
+export type SupervisorPage = "chat" | "inbox" | "records" | "settings";
 export type SettingsTab = "asks" | "rules" | "schedules" | "general";
 
 export interface SupervisorView {
@@ -23,7 +23,12 @@ export interface SupervisorView {
   readonly error: string;
 }
 
-const pages: readonly SupervisorPage[] = ["chat", "records", "settings"];
+const pages: readonly SupervisorPage[] = [
+  "chat",
+  "inbox",
+  "records",
+  "settings",
+];
 
 const parseFolded = (value: unknown): Readonly<Record<string, boolean>> =>
   typeof value === "object" && value !== null

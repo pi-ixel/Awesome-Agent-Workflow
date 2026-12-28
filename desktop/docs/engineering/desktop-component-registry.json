@@ -363,7 +363,11 @@
   },
   "plugins/documents/codeNavigation/useOutline.tsx": {
     "definitions": {
-      "命令按钮": ["useOutline/gutter", "useOutline/mapperGutter", "useOutline/relationGutter"]
+      "命令按钮": [
+        "useOutline/gutter",
+        "useOutline/mapperGutter",
+        "useOutline/relationGutter"
+      ]
     },
     "targets": ["useOutline/gutter → (inline)"]
   },
@@ -1761,6 +1765,7 @@
       "导航与列表": [
         "SupervisorSidebar",
         "Self",
+        "InboxEntry",
         "Matters",
         "Group",
         "Rows",
@@ -1802,12 +1807,23 @@
     },
     "targets": []
   },
-  "plugins/supervisor/ui/HomeTail.tsx": {
+  "plugins/supervisor/ui/InboxView.tsx": {
     "definitions": {
-      "布局与操纵": ["HomeTail", "Say"],
-      "内容与专用绘制": ["Ask"],
-      "命令按钮": ["Starters", "Upward"],
-      "导航与列表": ["Results"]
+      "布局与操纵": [
+        "InboxView",
+        "InboxCard",
+        "PermissionCard",
+        "MatterAskCard",
+        "ReportCard"
+      ],
+      "内容与专用绘制": [
+        "DeliverablesBlock",
+        "CriteriaChecksBlock",
+        "OptionsBlock",
+        "StartPlanBlock",
+        "AttentionBlock"
+      ],
+      "编辑输入": ["ReplyLine"]
     },
     "targets": []
   },
@@ -1902,9 +1918,15 @@
   },
   "plugins/supervisor/ui/ThreadView.tsx": {
     "definitions": {
-      "布局与操纵": ["ThreadView", "Header", "MatterHeader", "MatterTail"],
+      "布局与操纵": [
+        "ThreadView",
+        "Header",
+        "MatterHeader",
+        "MatterTail",
+        "MainEmpty"
+      ],
       "内容与专用绘制": ["MatterComposerFox", "Title"],
-      "命令按钮": ["Menu", "ProgressChip"],
+      "命令按钮": ["Menu", "ProgressChip", "InboxJump"],
       "编辑输入": ["TitleInput"]
     },
     "targets": []
@@ -3111,6 +3133,7 @@
         "GripVerticalIcon",
         "HandIcon",
         "ImportIcon",
+        "InboxIcon",
         "KanbanIcon",
         "FunnelIcon",
         "ListFilterIcon",

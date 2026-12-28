@@ -360,7 +360,20 @@ const matters: readonly Matter[] = params.has("empty")
         criteria: [criterion("c1", "铂金会员按折扣下单")],
         waiting: {
           kind: "question",
-          text: "商城的[[铂金会员折扣]]，黄金现在 9 折、白银 95 折，铂金没人定过，我打算按 85 折做，行吗？",
+          text: "商城的[[铂金会员折扣]]，黄金现在 9 折、白银 95 折，铂金档位还没定过折扣力度，等你拍板后我让会话继续：",
+          options: [
+            {
+              label: "85 折（梯度一致）",
+              detail:
+                "与白银 95 折、黄金 9 折保持每档 5% 阶梯，营销口径清晰；预计整体毛利下降约 0.4%。",
+              recommended: true,
+            },
+            {
+              label: "88 折（更保守）",
+              detail:
+                "兼顾高客单价毛利空间，但与黄金 9 折差距偏小，会员升级感知较弱。",
+            },
+          ],
           category: "折扣力度",
           at,
         },
@@ -368,16 +381,18 @@ const matters: readonly Matter[] = params.has("empty")
       }),
       matter("m-review", "补充技能管理的回归用例", {
         project: docsPath,
+        goal: "覆盖技能安装、版本升级与卸载清理三条核心链路，避免发版回归",
         approved,
         criteria: [
           {
             id: "c1",
-            text: "新增用例全部通过",
+            text: "安装、升级与卸载三条主链路新增用例全部通过",
             state: "met",
-            note: "",
+            note: "全量单测 142/142 通过，无跳过用例",
             evidence: {
               kind: "command",
-              quote: "142 passed",
+              quote:
+                "PASS tests/skills/install.test.ts (6 tests)\nPASS tests/skills/upgrade.test.ts (4 tests)\nTest Files  18 passed (18) · Tests  142 passed (142)",
               from: "npm test",
               at,
             },
@@ -386,8 +401,21 @@ const matters: readonly Matter[] = params.has("empty")
         ],
         waiting: {
           kind: "review",
-          text: "docs 的[[技能管理的回归用例]]补好了，安装、升级和卸载都覆盖了。你看一眼，没问题我就收尾，行吗？",
-          result: "补了 6 个用例，覆盖安装、升级和卸载",
+          text: "三条链路的回归用例都已补齐并跑通全量测试，确认没问题我就帮你收尾，行吗？",
+          result:
+            "补齐技能安装、升级和卸载 6 条回归用例，覆盖失败回滚与残留文件清理。",
+          deliverables: [
+            {
+              target: "tests/skills/install.test.ts",
+              detail: "新增首次安装、重装覆盖与损坏压缩包回滚 3 条用例",
+            },
+            {
+              target: "tests/skills/upgrade.test.ts",
+              detail: "新增跨版本升级配置保留与卸载残留校验 3 条用例",
+            },
+          ],
+          attention:
+            "用例使用本地临时目录模拟技能源，未覆盖真实内网代理超时场景；如需补代理超时用例请点「提修改意见」。",
           at,
         },
       }),
