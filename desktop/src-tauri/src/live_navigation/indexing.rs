@@ -179,7 +179,7 @@ impl Pass {
         }
         scope.verify()
     }
-    fn run(&self, scope: &Scope) -> Result<bool> {
+    fn run(self: &Arc<Self>, scope: &Arc<Scope>) -> Result<bool> {
         self.check(scope)?;
         // A foreground catalog can predate acquisition of the coverage lease.
         let search = loop {
@@ -215,6 +215,9 @@ impl Pass {
             }
             std::thread::sleep(Duration::from_millis(15));
         };
+        // Keep the complete fallback for project models, mixed languages and XML.
+        let mut receipts = names.iter().all(|name| name.ends_with(".java"))
+            .then(Vec::new);
         let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
         let manifest = names.iter().any(|n| n == "Cargo.toml") && settings::enabled(Language::Rust);
         names.retain(|n| {
@@ -270,6 +273,7 @@ impl Pass {
                 }
                 let valid = || self.current(scope) && ACTIVE_WRITERS.load(Ordering::Acquire) == 0;
                 let result = if let Some((domain, _)) = &mut cache.domain {
+                    receipts = None;
                     domain.index_batch(&key, &paths, navigation_language, budget, &cancel, valid)
                 } else {
                     if cache.indexer.is_none() {
@@ -301,6 +305,11 @@ impl Pass {
                     _ => format!("本地索引未完成：{e:?}"),
                 })?;
                 complete &= report.complete() && report.persistent && report.planned == group.len();
+                if !complete || report.verified.len() != group.len() {
+                    receipts = None;
+                } else if let Some(saved) = &mut receipts {
+                    saved.extend(group.iter().cloned().zip(report.verified));
+                }
                 let mut state = self.state.lock().map_err(|_| STALE)?;
                 #[cfg(windows)]
                 { state.database_bytes = bytes; }
@@ -314,9 +323,71 @@ impl Pass {
         if !names.is_empty() && self.covered(scope) {
             let mut listing = self.catalog.lock().map_err(|_| STALE)?;
             if !self.current(scope) { return Err(STALE.into()); }
-            *listing = Some(search);
+            *listing = Some(search.clone());
+            drop(listing);
+            if complete && let Some(files) = receipts
+                && files.len() == names.len()
+                && self.state.lock().is_ok_and(|s| s.planned == files.len()
+                    && s.indexed == s.planned && s.analyzed == s.planned)
+            {
+                self.prepare_java(scope, files, search);
+            }
         }
         Ok(complete)
+    }
+}
+
+#[cfg(windows)]
+impl Pass {
+    fn prepare_java(
+        self: &Arc<Self>,
+        scope: &Arc<Scope>,
+        files: Vec<(String, (String, [u8; 32], u64))>,
+        search: Arc<Search>,
+    ) {
+        let Ok(mut cache) = scope.cache.try_lock() else { return };
+        if cache.epoch != 0 || cache.domain.is_some() || !cache.related.is_empty()
+            || cache.saved_rust.is_some() || self.check(scope).is_err()
+            || scope.indexing.busy() || !self.covered(scope) { return; }
+        let Some(mut domain) = cache.indexer.take() else { return };
+        let token = Cancellation::default();
+        let Ok(_read) = scope.reads.begin_editor(token.clone()) else { return };
+        let Ok(mut batch) = self.batch.lock() else { return };
+        *batch = Some(token.clone());
+        drop(batch);
+        let epoch = self.epoch.load(Ordering::Acquire);
+        let weak = Arc::downgrade(scope);
+        let job = Arc::downgrade(self);
+        let current = Arc::new(move || {
+            let (Some(root), Some(pass)) = (weak.upgrade(), job.upgrade()) else { return false };
+            pass.current(&root)
+                && ACTIVE_WRITERS.load(Ordering::Acquire) == 0
+                && pass.covered(&root)
+        });
+        let prepare = || -> hyper_lsp_core::Result<_> {
+            if scope.indexing.busy() { return Err(hyper_lsp_core::Error::Cancelled); }
+            let inventory = Arc::new(Inventory::ready_java(&scope.root, files, scope.epoch.clone(),
+                epoch, scope.reads.clone(), next_view(), current)?);
+            let session = domain.session(&scope.key)?;
+            let mut worker = domain.bind_preparing_java(Language::Java, &scope.key, session.clone(),
+                None, Some(inventory.clone()), Some(&token))?;
+            worker.continuations = scope.editor_cursors.clone();
+            Ok((inventory, session, worker))
+        };
+        let result = prepare();
+        if let Ok(mut batch) = self.batch.lock() { batch.take(); }
+        if let Ok((inventory, session, worker)) = result
+            && !token.cancelled()
+            && !scope.indexing.busy()
+            && self.check(scope).is_ok()
+            && inventory.valid()
+        {
+            *cache = Cache {
+                prepared_saved: true, epoch, _catalog: Some(search), inventory: Some(inventory),
+                manifest_has_java_source: true, domain: Some((domain, session)),
+                workers: vec![(Language::Java, worker)], ..Cache::default()
+            };
+        }
     }
 }
 

@@ -226,6 +226,17 @@ impl Domain {
         manifest: Option<&str>,
         files: Option<Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>>,
     ) -> Result<Workspace> {
+        self.bind_preparing_java(lang, id, s, manifest, files, None)
+    }
+    pub(crate) fn bind_preparing_java(
+        &mut self,
+        lang: Language,
+        id: &str,
+        s: Arc<Session>,
+        manifest: Option<&str>,
+        files: Option<Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>>,
+        prepare: Option<&Cancellation>,
+    ) -> Result<Workspace> {
         self.install(lang, manifest)?;
         let needs_manifest = files.is_some();
         if files.as_ref().is_some_and(|f| !f.current()) {
@@ -237,10 +248,17 @@ impl Domain {
         let (provider, handle): (Arc<dyn LanguageProvider>, Handle) = match lang {
             Language::Java => {
                 let java = self.java.as_ref().ok_or(Error::Unavailable)?;
-                let p = Arc::new(match files {
+                let mut provider = match files {
                     Some(f) => java.provider_with_files(s, f),
                     None => java.provider(s),
-                });
+                };
+                #[cfg(windows)]
+                if let Some(cancel) = prepare {
+                    if !provider.prepare_navigation(id, cancel)? {
+                        return Err(Error::Unavailable);
+                    }
+                }
+                let p = Arc::new(provider);
                 extension = p.clone();
                 assistance = p.clone();
                 routes = Some(http::Source::Java(p.clone()));

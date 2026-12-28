@@ -3,6 +3,7 @@
 use super::*;
 
 mod rust_drafts;
+mod prepared;
 
 // 已登记的查询在等待缓存锁时，模拟 FilePreview 重绑发出的普通导航取消。
 fn while_rebinding(scope: &Scope, input: Value, cancel_editor: bool) -> Result<Value> {

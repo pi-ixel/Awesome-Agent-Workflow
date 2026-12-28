@@ -71,6 +71,7 @@ const STALE: &str = "会话或文件已变化";
 const MAX_BYTES: usize = 6_000_000;
 #[derive(Default)]
 struct Cache {
+    prepared_saved: bool,
     indexer: Option<Domain>,
     saved_rust: Option<drafts::SavedRust>,
     overlay_version: i64,
@@ -345,6 +346,16 @@ impl Scope {
         plan: ReadPlan<'_>,
     ) -> Result<()> {
         let mapping = matches!(plan, ReadPlan::Mapper | ReadPlan::MapperView(_));
+        if cache.prepared_saved {
+            // The background pass cannot inspect live window overlays.
+            // Refuse handoff on any unpublished text or a different generation.
+            if cache.epoch != epoch || root != self.root
+                || !cache.inventory.as_ref().is_some_and(|i| i.valid())
+                || !self.overlays(windows, root, false)?.0.is_empty()
+            {
+                *cache = Cache::default();
+            }
+        }
         if cache.epoch != epoch {
             *cache = Cache::default();
             let index = if root == self.root {

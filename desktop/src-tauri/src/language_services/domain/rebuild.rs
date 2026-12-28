@@ -17,6 +17,8 @@ pub struct Report {
     pub peak: usize,
     pub batches: usize,
     pub limited: bool,
+    // Only the confirmed idle batch produces these, in submitted URI order.
+    pub(crate) verified: Vec<(String, [u8; 32], u64)>,
 }
 impl Report {
     pub fn complete(&self) -> bool {
@@ -241,7 +243,14 @@ impl Domain {
                     return Err(Error::Stale);
                 }
                 let path = paths.get(uri).ok_or(Error::Denied)?;
-                background::confirm(path, &s.read(session, uri)?.text, cancel)?;
+                use sha2::{Digest, Sha256};
+                let snapshot = s.read(session, uri)?;
+                background::confirm(path, &snapshot.text, cancel)?;
+                report.verified.push((
+                    uri.clone(),
+                    Sha256::digest(snapshot.text.as_bytes()).into(),
+                    snapshot.text.len() as u64,
+                ));
             }
         }
         let uris: Vec<_> = keys.iter().map(|(_, u)| u.as_str()).collect();
