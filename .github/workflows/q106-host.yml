@@ -1,17 +1,17 @@
-name: Q106 Windows Desktop durable host
+name: Q106 Windows Desktop Release Java and Hadoop
 on:
   push:
-    branches: [probe/q106-host-93b7]
+    branches: [probe/q106-release-93b7]
 permissions:
   contents: read
 jobs:
   replay:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
-        rev: [2c26d4ff7880d233b6aa9923706d8509ea39b53f, 8a6ea353529e0dda21a3fc679af628fe20d14e66, 3d9fb572c059a240a42ebe9da43f352faddafaba]
+        rev: [6a18df108ec44f04a9eddcd27e143f58242af1a1]
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -50,5 +50,7 @@ jobs:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
           REV: ${{ matrix.rev }}
         run: |
-          $test = if ($env:REV -eq '3d9fb572c059a240a42ebe9da43f352faddafaba') { 'q106_ready_scope' } else { 'q106_hadoop_host_durability' }
-          cargo test --locked --lib --target x86_64-pc-windows-msvc $test -- --ignored --nocapture
+          cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_ready_scope -- --ignored --nocapture
+          $first=$LASTEXITCODE
+          cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_hadoop_host_durability -- --ignored --nocapture
+          if ($LASTEXITCODE -or $first){throw 'one or more checks failed'}
