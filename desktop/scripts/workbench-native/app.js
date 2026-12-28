@@ -586,6 +586,15 @@ export async function run(mode, root, stage, sleep) {
       await press("f", "KeyF", 70, 2);
       await wait(() => local() && document.activeElement === local(), "local find from editor");
       if (project()) throw Error("local shortcut opened project search");
+      await insert("priorQuery");
+      await wait(() => local()?.value === "priorQuery", "initial find query");
+      await focusEditor();
+      await press("Home", "Home", 36);
+      await press("ArrowDown", "ArrowDown", 40, 8);
+      await press("ArrowDown", "ArrowDown", 40, 8);
+      await press("f", "KeyF", 70, 2);
+      await wait(() => local()?.value === "" && document.activeElement === local()
+        && btn("取消选区限定"), "repeat find scopes the new multiline selection");
       await press("Escape", "Escape", 27);
       await wait(() => !local(), "local find closed");
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");

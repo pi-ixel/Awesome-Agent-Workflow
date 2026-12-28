@@ -88,6 +88,7 @@ function createMarkdownFind(view: EditorView) {
       open &&
       (docChanged ||
         !wasOpen ||
+        state.field(scope) !== startState.field(scope) ||
         query.test !== previous.test ||
         query.search !== previous.search ||
         query.regexp !== previous.regexp ||
@@ -163,12 +164,16 @@ function createMarkdownFind(view: EditorView) {
     focus() {
       if (!disposed) view.focus();
     },
-    selectedText() {
-      const { from, to } = view.state.selection.main;
-      return view.state.doc.lineAt(from).number ===
-        view.state.doc.lineAt(to).number
-        ? view.state.sliceDoc(from, to).replaceAll("\\", "\\\\")
-        : "";
+    seedFromSelection() {
+      const { doc, selection } = view.state;
+      const { from, to } = selection.main;
+      if (disposed || from === to) return;
+      const multiline = doc.lineAt(from).number !== doc.lineAt(to).number;
+      const search = multiline ? "" : view.state.sliceDoc(from, to).replaceAll("\\", "\\\\");
+      if (searchPanelOpen(view.state)) {
+        setQuery({ search }, multiline ? selection.main : null);
+      }
+      return search;
     },
     setQuery,
     move(direction: number) {
