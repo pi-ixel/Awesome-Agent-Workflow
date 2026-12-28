@@ -1,0 +1,83 @@
+name: Q106 Windows Desktop direct2 G1 mixed durability and Java controls
+on:
+  push:
+    branches: [probe/q106-pair2]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [de2bf2596970d6f16c0853541e563576e5cc5659, 571183727a6ee0b24a9dc42c4769b74441561f4f]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/java-navigation-g1 -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Pair
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'pair'
+          for project,commit,expected in [
+            ('RuoYi-Vue','e7e155063cfd8d6993625835b5bd3910260cc981',{'.java':266,'.xml':29}),
+            ('RuoYi-Vue3','2bdbc4b845194759001237fe0a0472509a057e52',{'.vue':96,'.js':69}),
+          ]:
+              manifest={}
+              counts=collections.Counter()
+              sizes=collections.Counter()
+              owner='macrozheng' if project=='mall' else 'yangzongzhuan'
+              assert not (root/project).exists() and not (root/(project+'.json')).exists()
+              with urllib.request.urlopen('https://codeload.github.com/'+owner+'/'+project+'/zip/'+commit,timeout=90) as response:
+                  z=zipfile.ZipFile(io.BytesIO(response.read()))
+              for f in z.infolist():
+                  path=pathlib.PurePosixPath(f.filename)
+                  assert path.parts[0]==project+'-'+commit and '..' not in path.parts and ':' not in f.filename and chr(92) not in f.filename
+                  if f.is_dir(): continue
+                  assert not stat.S_ISLNK(f.external_attr>>16)
+                  dest=root.joinpath(project,*path.parts[1:])
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  data=z.read(f)
+                  with dest.open('xb') as out: out.write(data)
+                  manifest[pathlib.PurePosixPath(*path.parts[1:]).as_posix()]=hashlib.sha256(data).hexdigest()
+                  if path.suffix not in expected: continue
+                  counts[path.suffix]+=1
+                  sizes[path.suffix]+=f.file_size
+              receipt=json.dumps(manifest,sort_keys=True).encode()
+              (root/(project+".json")).write_bytes(receipt)
+              print(project,commit,counts,sizes,"all files",len(manifest),"manifest",hashlib.sha256(receipt).hexdigest())
+              assert len(manifest)==len([f for f in z.infolist() if not f.is_dir()])
+              assert counts==expected
+              if project!='mall': assert hashlib.sha256(receipt).hexdigest()=={'RuoYi-Vue':'3b78f7d8296caedf0cd72ec5c0b99726a9951d806fbea45fcb213e600ddd2840','RuoYi-Vue3':'e05a5b427cf61625309a382ce3f9abba0a311ea744e0eceab8b81d0a603fae56'}[project]
+          c=next(root.rglob('SysUserController.java')).read_text(encoding='utf8')
+          assert '/system/user' in c and 'GetMapping("/list")' in c
+          u=(root/'RuoYi-Vue3/src/api/system/user.js').read_text(encoding='utf8')
+          print(ascii(u[:420]))
+          assert '/system/user/list' in u
+          with open(os.environ['GITHUB_ENV'],'a') as f: print('AAW_RUOYI='+str(root),file=f)
+      - name: G1 controls
+        working-directory: desktop/java-navigation-g1
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          $bad=@()
+          if('${{ matrix.rev }}' -ne 'de2bf2596970d6f16c0853541e563576e5cc5659'){
+            cargo test --release --locked --no-fail-fast
+            if($LASTEXITCODE){$bad+='ordinary'}
+          }
+          cargo test --release --locked --test shared_runtime ruoyi -- --ignored --exact --nocapture
+          if($LASTEXITCODE){$bad+='ruoyi'}
+          if($bad.Count){throw "failed $bad"}
