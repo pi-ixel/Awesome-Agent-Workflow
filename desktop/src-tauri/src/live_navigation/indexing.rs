@@ -54,6 +54,30 @@ impl State {
     }
 }
 impl Task {
+    pub(super) fn draft_fence(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        self.2.lock().ok()
+    }
+
+    // Only the saved-file progress survives. Never keep a query proof, dirty
+    // document, continuation or editor ticket on the previous request epoch.
+    pub(super) fn advance_saved(&self, scope: &Scope, before: u64, epoch: u64) -> bool {
+        #[cfg(not(windows))]
+        { let _ = (scope, before, epoch); false }
+        #[cfg(windows)]
+        {
+            let Some(pass) = self.0.lock().ok().and_then(|p| p.clone()) else { return false };
+            if before >= epoch || pass.stopped.load(Ordering::Acquire)
+                || !settings::running() || scope.revoked.load(Ordering::Acquire)
+                || !pass.state.lock().is_ok_and(|s| {
+                    matches!(s.phase, "ready" | "partial")
+                        && s.planned > 0 && s.planned == s.indexed && s.indexed == s.analyzed
+                })
+                || !pass.covered(scope)
+            { return false; }
+            pass.epoch.compare_exchange(before, epoch, Ordering::AcqRel, Ordering::Acquire).is_ok()
+                && pass.current(scope)
+        }
+    }
     pub(super) fn invalidate(&self) {
         use tauri::Emitter;
         let pass = self.0.lock().ok().and_then(|slot| slot.clone());
