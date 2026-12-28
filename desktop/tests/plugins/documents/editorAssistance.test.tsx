@@ -536,6 +536,26 @@ const call = {
   summary: "普通说明",
   source: { path: "C:/workspace/src/Model.java", range: range(3, 8, 10) },
 } as const;
+it.each([true, false])("Ctrl 链接在指针命中已验证符号后出现，点击先收起 %s", async (ctrlFirst) => {
+  const { view, content, query } = setup("value", ["hover"], (q) =>
+    Promise.resolve(page(q, [call])),
+  );
+  await act(() => Promise.resolve());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(2);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 20, right: 20, top: 0, bottom: 22 });
+  const move = () => fireEvent.mouseMove(content, { clientX: 20, clientY: 11, ctrlKey: ctrlFirst });
+  const control = () => fireEvent.keyDown(content, { key: "Control", ctrlKey: true });
+  if (ctrlFirst) { control(); move(); } else { move(); control(); }
+  const link = () => content.querySelector(".aaw-definition-link");
+  await waitFor(() => expect(link()?.textContent).toBe("value"));
+  expect(screen.queryByText(/声明位置/)).toBeNull();
+  act(() => activateHover(view, 2, 1));
+  expect(await screen.findByText("声明位置 · Model.java:11:4")).toBeTruthy();
+  expect(query).toHaveBeenCalledOnce();
+  fireEvent.pointerDown(content, { ctrlKey: true });
+  expect(link()).toBeNull();
+  expect(screen.queryByText(/声明位置/)).toBeNull();
+});
 it.each([
   [0, 1, 0],
   [5, -1, 4],
