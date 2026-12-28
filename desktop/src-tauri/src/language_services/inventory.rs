@@ -415,6 +415,34 @@ impl Inventory {
     }
 }
 
+// A transient probe reads one authorized source at a time. Charge both copies
+// while converting Vec to Arc; Core leases the returned source during extraction.
+pub(crate) struct ProbeFiles {
+    pub inventory: Arc<Inventory>,
+    pub budget: Arc<hyper_lsp_core::Budget>,
+}
+
+impl hyper_lsp_core::shared::WorkspaceFiles for ProbeFiles {
+    fn visit(
+        &self,
+        cancel: &Cancellation,
+        visit: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        self.inventory.enumerate(cancel, visit)
+    }
+    fn read(&self, key: &str) -> Result<Arc<str>> {
+        let entry = self.inventory.entries.get(key).ok_or(Error::Denied)?;
+        let bytes = usize::try_from(entry.bytes).map_err(|_| Error::BudgetExceeded)?;
+        let _copies = self
+            .budget
+            .reserve(bytes.checked_mul(2).ok_or(Error::BudgetExceeded)?)?;
+        self.inventory.read_uri(key)
+    }
+    fn current(&self) -> bool {
+        self.inventory.valid()
+    }
+}
+
 impl hyper_lsp_core::shared::WorkspaceFiles for Inventory {
     fn visit(
         &self,
