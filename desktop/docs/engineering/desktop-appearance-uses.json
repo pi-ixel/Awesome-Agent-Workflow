@@ -323,7 +323,7 @@
     "bindSecondaryWindowAppearance/theme · 主题分支 saved?.theme === \"warm\""
   ],
   "plugins/workbench/ui/DependencyCheck.tsx": ["DependencyCheck · <input>"],
-  "plugins/workbench/ui/EditorSettings.tsx": ["EditorSettings · <input>"],
+  "plugins/workbench/ui/EditorSettings.tsx": ["EditorSettings · <textarea>"],
   "plugins/workbench/ui/SettingsPage.tsx": [
     "SettingsContent · <h1>",
     "SettingsContent · role=tab"

@@ -5,14 +5,30 @@ import {
   SettingRow,
   SettingCard,
   IntegerSettingInput,
-  settingsInputClass,
+  settingsTextareaClass,
 } from "../../../shared/ui/SettingsPageParts.tsx";
-import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
+import {
+  ActionButton,
+  Listbox,
+  ToggleSwitch,
+} from "../../../shared/ui/controls.tsx";
 import {
   useEditorPreferenceService,
   useEditorPreferences,
 } from "./bindings/react.ts";
 import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
+
+import { defaultEditorPreferences } from "../appearance/editorPreferences.ts";
+
+const fonts = [
+  { label: "Consolas（默认）", value: defaultEditorPreferences.fontFamily },
+  {
+    label: "JetBrains Mono",
+    value: "'JetBrains Mono Variable', Consolas, monospace",
+  },
+  { label: "系统等宽", value: "monospace" },
+  { label: "自定义", value: "" },
+];
 
 export function EditorSettings() {
   const service = useEditorPreferenceService();
@@ -20,6 +36,9 @@ export function EditorSettings() {
   const p = useEditorPreferences();
   const remote = useEditorPreferences(root);
   const [advanced, setAdvanced] = useState(false);
+  const [customBase, setCustomBase] = useState<string>();
+  const custom =
+    customBase === p.fontFamily || !fonts.some((f) => f.value === p.fontFamily);
   const [error, report] = useState("");
   if (!service?.supports()) return null;
   const showRemote =
@@ -106,40 +125,66 @@ export function EditorSettings() {
             <>
               <SettingRow
                 label="代码字体"
-                htmlFor="editor-font"
                 footer={
-                  <code
-                    className="block max-w-full overflow-x-auto whitespace-pre text-ink"
-                    style={{
-                      fontFamily: p.fontFamily,
-                      fontSize: p.fontSize,
-                      lineHeight: 1.7,
-                    }}
-                  >
-                    const sum = (a, b) =&gt; a + b;
-                  </code>
+                  <div className="grid w-full min-w-0 gap-2">
+                    {custom && (
+                      <textarea
+                        aria-label="自定义代码字体"
+                        className={settingsTextareaClass}
+                        key={p.fontFamily}
+                        defaultValue={p.fontFamily}
+                        maxLength={160}
+                        rows={2}
+                        spellCheck={false}
+                        onKeyDown={(e) => {
+                          if (
+                            e.nativeEvent.isComposing ||
+                            e.nativeEvent.keyCode === 229
+                          )
+                            return;
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        onBlur={(event) => {
+                          const input = event.currentTarget;
+                          if (input.value === p.fontFamily) return;
+                          change(() => {
+                            // CSS 字体列表里的换行属于空白，存储层仅接收单行值。
+                            const fontFamily = input.value
+                              .replace(/[\r\n]+/g, " ")
+                              .trim();
+                            service.update({ fontFamily });
+                            input.value = service.read().fontFamily;
+                            setCustomBase(undefined);
+                          });
+                        }}
+                      />
+                    )}
+                    <code
+                      className="min-w-0 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]"
+                      style={{
+                        fontFamily: p.fontFamily,
+                        fontSize: p.fontSize,
+                        lineHeight: 1.7,
+                      }}
+                    >
+                      const sum = (a, b) =&gt; a + b;
+                    </code>
+                  </div>
                 }
               >
-                <input
-                  type="text"
-                  className={settingsInputClass}
-                  id="editor-font"
-                  key={p.fontFamily}
-                  defaultValue={p.fontFamily}
-                  maxLength={160}
-                  onKeyDown={(e) => {
-                    if (
-                      e.key === "Enter" &&
-                      !e.nativeEvent.isComposing &&
-                      e.nativeEvent.keyCode !== 229
-                    )
-                      e.currentTarget.blur();
-                  }}
-                  onBlur={(event) => {
-                    const input = event.currentTarget;
+                <Listbox
+                  label="代码字体"
+                  fullWidth
+                  options={fonts}
+                  value={custom ? "" : p.fontFamily}
+                  onChange={(fontFamily) => {
+                    if (!fontFamily) return setCustomBase(p.fontFamily);
                     change(() => {
-                      service.update({ fontFamily: input.value });
-                      input.value = service.read().fontFamily;
+                      service.update({ fontFamily });
+                      setCustomBase(undefined);
                     });
                   }}
                 />
@@ -162,27 +207,34 @@ export function EditorSettings() {
       )}
       {(service.supports("autoSave") || service.supports("tabSize")) && (
         <SettingCard label="高级">
-          <ActionButton tone="ghost" className="px-4 py-2 text-ui-sm" aria-expanded={advanced}
-            onClick={() => setAdvanced(!advanced)}>
+          <ActionButton
+            tone="ghost"
+            className="px-4 py-2 text-ui-sm"
+            aria-expanded={advanced}
+            onClick={() => setAdvanced(!advanced)}
+          >
             {advanced ? "收起高级设置" : "展开高级设置"}
           </ActionButton>
-          {advanced && <>
-          {service.supports("autoSave") && number(
-            "自动保存延迟（毫秒）",
-            "autoSaveDelayMs",
-            100,
-            600000,
-            "默认 3000 毫秒，连续输入时重新计时。",
+          {advanced && (
+            <>
+              {service.supports("autoSave") &&
+                number(
+                  "自动保存延迟（毫秒）",
+                  "autoSaveDelayMs",
+                  100,
+                  600000,
+                  "默认 3000 毫秒，连续输入时重新计时。",
+                )}
+              {service.supports("tabSize") &&
+                number(
+                  "默认缩进空格数",
+                  "tabSize",
+                  1,
+                  16,
+                  "未指定项目规则且无法从文件识别时使用。",
+                )}
+            </>
           )}
-          {service.supports("tabSize") &&
-            number(
-              "默认缩进空格数",
-              "tabSize",
-              1,
-              16,
-              "未指定项目规则且无法从文件识别时使用。",
-            )}
-          </>}
         </SettingCard>
       )}
     </>
