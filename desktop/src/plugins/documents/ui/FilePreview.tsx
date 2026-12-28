@@ -956,7 +956,11 @@ export function FilePreview({
             {dirty ? "未保存" : null}
           </span>
         ) : null}
-        {problems.button}
+        {/* Reserve the diagnostic slot while the provider binds. Otherwise the
+            index control moves out from under the pointer during calibration. */}
+        {problems.button ?? (richText !== undefined && (
+          <span aria-hidden="true" className="inline-flex w-10 shrink-0" />
+        ))}
         {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
           <FileTreeIcon className="ui-icon-16" />
         </IconButton>}
