@@ -99,6 +99,9 @@ try {
   if($focused){Write-Host "Foreground on dedicated GitHub-hosted VM"}
 } finally {$listener.Stop();$log.Dispose()}
 Get-Content "$dir/native.log" -Tail 60
+if ($Mode -eq "editor-on") {
+  Get-Content "$dir/native.log" | Select-String -SimpleMatch "I1 stage=D1000 " | ForEach-Object { "TRACE " + $_.Line }
+}
 if ($Mode -eq 'editor-off') {
   Write-Host "outside stage=$outside merged file=$([IO.File]::ReadAllText($other) -ceq ('LOCAL ' + $changed))"
 }

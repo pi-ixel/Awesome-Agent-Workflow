@@ -40,6 +40,9 @@ await build({
   publicDir: false,
   envFile: false,
   base: "./",
+  resolve: {
+    alias: [{ find: /^@tauri-apps\/api\/core$/, replacement: path.join(scripts, "trace-api.js").replaceAll("\\", "/") }],
+  },
   plugins: [
     {
       name: "private-workbench-only",

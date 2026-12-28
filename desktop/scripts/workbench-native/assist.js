@@ -1,4 +1,5 @@
 /* global document */
+import { beginProbe, finishProbe, mark } from "./trace-api.js";
 export async function checkAssistance({ all, click, file, input, lines, press, shot, stage, wait }) {
   const line = (text) => lines().find(el => el.textContent.trim() === text);
   const options = () => all('.aaw-assistance [aria-label="代码补全"] [role="option"]');
@@ -39,6 +40,8 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
   await shot(31);
   await undo();
   await wait(() => line("api.ru(id);"), "member undo");
+  const { EditorView } = await import("@codemirror/view");
+  beginProbe(EditorView);
   await file("TypeUse.java");
   const before = "class TypeUse { Arr names; }";
   // End follows the visual wrap. Click the rendered edge of Arr instead.
@@ -73,9 +76,15 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
     range.setEnd(sel.focusNode, sel.focusOffset);
     return range.toString() === "class TypeUse { Arr";
   }, "caret after Arr");
+  mark("caret after Arr");
   await complete();
+  mark("after press");
   const item = pkg => options().find(el => el.querySelector("small")?.textContent.includes(pkg + ".ArrayList"));
-  await wait(() => item("a") && item("b"), "both imports");
+  try {
+    await wait(() => item("a") && item("b"), "both imports");
+  } finally {
+    await finishProbe(stage);
+  }
   if (item("c")) throw Error("package-private import");
   await click(() => item("b"), "choose b.ArrayList");
   await wait(() => line("class TypeUse { ArrayList names; }") && line("import b.ArrayList;") && line("import java.util.Map; // keep"), "import transaction");
