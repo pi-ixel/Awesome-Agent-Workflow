@@ -1301,10 +1301,10 @@ it("后台清单换代后原位置重新获取可见箭头，点击只使用新 
   t.grant.confirm = confirm;
   const scroll = vi.spyOn(EditorView, "scrollIntoView");
   try {
-    await act(async () => {
+    act(() => {
       epoch = 5;
-      indexProgress.bind(async () => ({
-        phase: "partial", planned: 2, analyzed: 2, indexed: 2, elapsedMs: 37,
+      indexProgress.bind(() => Promise.resolve({
+        phase: "partial", catalogEpoch: epoch, planned: 2, analyzed: 2, indexed: 2, elapsedMs: 37,
       }), 1);
     });
     await waitFor(() => expect(t.inspectCode.mock.calls.filter((c) => c[3])).toHaveLength(2));

@@ -27,6 +27,7 @@ struct Pass {
 }
 struct State {
     phase: &'static str,
+    catalog_epoch: Option<u64>,
     mapper_candidates: usize,
     planned: usize,
     analyzed: usize,
@@ -39,6 +40,7 @@ impl State {
     fn new(phase: &'static str) -> Self {
         Self {
             phase,
+            catalog_epoch: None,
             mapper_candidates: 0,
             planned: 0,
             analyzed: 0,
@@ -49,7 +51,7 @@ impl State {
         }
     }
     fn value(&self, elapsed: u64) -> Value {
-        json!({"phase":self.phase, "mapperCandidates":self.mapper_candidates, "planned":self.planned, "analyzed":self.analyzed,
+        json!({"phase":self.phase, "catalogEpoch":self.catalog_epoch, "mapperCandidates":self.mapper_candidates, "planned":self.planned, "analyzed":self.analyzed,
             "indexed":self.indexed, "databaseBytes":self.database_bytes, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
     }
 }
@@ -67,6 +69,8 @@ impl Task {
     }
     pub(super) fn foreground(&self) -> Foreground<'_> {
         self.1.fetch_add(1, Ordering::AcqRel);
+        // Pair admission with the worker's busy check before taking a query epoch.
+        let _admission = self.2.lock().ok();
         if let Ok(slot) = self.0.lock()
             && let Some(pass) = &*slot
         {
@@ -126,8 +130,14 @@ impl Pass {
     fn run(&self, scope: &Scope) -> Result<bool> {
         self.check(scope)?;
         // A foreground catalog can predate acquisition of the coverage lease.
-        let search = {
-            let _guard = scope.indexing.2.lock().map_err(|_| STALE)?;
+        let search = loop {
+            let guard = scope.indexing.2.lock().map_err(|_| STALE)?;
+            if !self.current(scope) { return Err(STALE.into()); }
+            if scope.indexing.busy() {
+                drop(guard);
+                std::thread::sleep(Duration::from_millis(8));
+                continue;
+            }
             let mut hints = scope.hints.lock().map_err(|_| STALE)?;
             let mut slot = scope.catalog.lock().map_err(|_| STALE)?;
             if !self.current(scope) { return Err(STALE.into()); }
@@ -142,7 +152,7 @@ impl Pass {
             hints.clear();
             let fresh = Search::start(scope.root.clone());
             *slot = Arc::downgrade(&fresh);
-            fresh
+            break fresh;
         };
         let mut names = loop {
             if !self.current(scope) {
@@ -163,6 +173,7 @@ impl Pass {
             if !self.current(scope) {
                 return Err(STALE.into());
             }
+            state.catalog_epoch = Some(self.epoch.load(Ordering::Acquire));
             state.planned = names.len();
             state.mapper_candidates = mapper_candidates;
             state.phase = "indexing";

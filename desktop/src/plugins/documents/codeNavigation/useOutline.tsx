@@ -367,19 +367,16 @@ export function useOutline(
         if (--paused === 0 && active()) schedule();
       };
     });
-    const initialPhase = indexProgress.read()?.data?.phase;
-    let calibrated = initialPhase === "indexing" || initialPhase === "partial" || initialPhase === "ready";
-    // 后台监听就绪时，宿主可能已替换监听之前的清单。每轮只在扫描
-    // 结束后重取一次当前可见关系，不能让旧 epoch 的箭头继续响应点击。
+    // A completed scan may invalidate a pre-watch catalog. Keep matching
+    // inspections, and never restart the index from this observer.
+    let seenCatalog = indexProgress.read()?.data?.catalogEpoch;
     const stopCalibration = indexProgress.subscribe(() => {
-      const phase = indexProgress.read()?.data?.phase;
-      if (!phase || phase === "scanning" || phase === "invalidated") {
-        calibrated = false;
-        return;
-      }
-      if (calibrated || (phase !== "indexing" && phase !== "partial" && phase !== "ready")) return;
-      calibrated = true;
-      if (!live || !view || !grant.current()) return;
+      const data = indexProgress.read()?.data;
+      const epoch = data?.catalogEpoch;
+      if (epoch == null || epoch === seenCatalog ||
+          (data?.phase !== "indexing" && data?.phase !== "partial" && data?.phase !== "ready")) return;
+      seenCatalog = epoch;
+      if (!live || !view || !grant.current() || (doc && doc.page.epoch >= epoch)) return;
       live = false;
       refresh((n) => n + 1);
     });

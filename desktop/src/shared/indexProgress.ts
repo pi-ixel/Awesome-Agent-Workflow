@@ -1,5 +1,6 @@
 export type IndexProgress = {
   phase: "scanning" | "indexing" | "ready" | "partial" | "failed" | "cancelled" | "invalidated" | "idle";
+  catalogEpoch?: number | null;
   planned: number;
   mapperCandidates?: number;
   databaseBytes?: number | null;

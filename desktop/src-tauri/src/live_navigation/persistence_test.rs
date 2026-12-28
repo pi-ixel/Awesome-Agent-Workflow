@@ -218,12 +218,16 @@ fn navigation_native_restart() {
         let second = scope.indexing.foreground();
         drop(first);
         run("indexStart").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while run("indexStatus").unwrap()["phase"] == "scanning" {
-            assert!(Instant::now() < deadline);
+        // A foreground query must keep its proof even if a stale listing
+        // already exists. Calibration will replace it after the last reader.
+        let busy_epoch = scope.epoch.load(Ordering::Acquire);
+        for _ in 0..8 {
             std::thread::sleep(Duration::from_millis(10));
+            let status = run("indexStatus").unwrap();
+            assert_eq!(status["phase"], "scanning");
+            assert_eq!(status["indexed"], 0);
+            assert_eq!(scope.epoch.load(Ordering::Acquire), busy_epoch);
         }
-        assert_eq!(run("indexStatus").unwrap()["indexed"], 0);
         assert_eq!(run("indexCancel").unwrap()["phase"], "cancelled");
         drop(second);
         // No file panel, definition, rebuild or chat session involved.
