@@ -11,6 +11,7 @@ import "./navigation.css";
 export function NavigationPopup({
   view,
   anchor,
+  trigger,
   label,
   page,
   heading,
@@ -23,6 +24,7 @@ export function NavigationPopup({
   children,
 }: {
   view: HTMLElement | null;
+  trigger?: React.RefObject<HTMLButtonElement | null>;
   anchor: { x: number; y: number } | { line: number; gutter: boolean };
   label: string;
   page?: CandidatePage;
@@ -77,6 +79,7 @@ export function NavigationPopup({
   });
   useLayoutEffect(() => {
     const outside = (e: Event) => {
+      if (e.target instanceof Node && trigger?.current?.contains(e.target)) return;
       if (!panel.current?.contains(e.target as Node)) close();
     };
     const scroll = (e: Event) => {
@@ -105,7 +108,7 @@ export function NavigationPopup({
       window.removeEventListener("resize", outside);
       window.removeEventListener("keydown", escape, true);
     };
-  }, [view, close]);
+  }, [view, close, trigger]);
   return createPortal(
     <HintSurface
       open

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { CircleInfoIcon } from "../../../shared/ui/icons.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
@@ -23,6 +23,7 @@ export function useFileProblems(
   path?: string,
   onOpen?: (path: string, line?: number) => void,
 ) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const [data, report] = useState<DiagnosticReport>();
   const [panel, setPanel] = useState<{
     x: number;
@@ -85,6 +86,7 @@ export function useFileProblems(
               type="button"
               className="text-warn-ink"
               aria-label={reason ? label + "，检查不完整" : label}
+              ref={trigger}
               aria-expanded={expanded}
               data-hint={hint}
               onClick={toggle}
@@ -95,6 +97,7 @@ export function useFileProblems(
             <IconButton
               iconSize="compact"
               aria-label={label}
+              ref={trigger}
               aria-expanded={expanded}
               data-hint={hint}
               onClick={toggle}
@@ -107,6 +110,7 @@ export function useFileProblems(
           <NavigationPopup
             label="当前文件问题"
             anchor={panel}
+            trigger={trigger}
             view={view}
             close={close}
             reason={reason}

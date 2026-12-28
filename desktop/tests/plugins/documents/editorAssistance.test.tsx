@@ -415,6 +415,11 @@ it("Java 仅部分检查且无确定问题时显示中性提示，展开后不�
   expect(info).not.toHaveAttribute("data-hint");
   expect(screen.getByText(/仅检查 Java 源码中声明的方法和能确定的参数不匹配/)).toBeTruthy();
   expect(screen.queryByText("当前文件未发现问题")).toBeNull();
+  fireEvent.pointerDown(info);
+  ui.rerender(<>{hook.result.current.button}</>);
+  fireEvent.click(info);
+  ui.rerender(<>{hook.result.current.button}</>);
+  expect(info).toHaveAttribute("aria-expanded", "false");
 });
 
 it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作", () => {
