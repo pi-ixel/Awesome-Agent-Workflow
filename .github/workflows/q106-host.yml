@@ -1,0 +1,55 @@
+name: Q106 Windows Desktop Release Java candidate and Mapper
+on:
+  push:
+    branches: [probe/q106-1022-release]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [e5952fed17113c5b43da0192fd51a85a62de0813]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Read pinned public Java sources only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ruoyi
+          git init -q $root
+          git -C $root fetch -q --depth=1 https://github.com/yangzongzhuan/RuoYi-Vue.git e7e155063cfd8d6993625835b5bd3910260cc981
+          if ($LASTEXITCODE) { throw 'fetch' }
+          git -C $root -c core.autocrlf=false checkout --detach FETCH_HEAD --quiet
+          if ($LASTEXITCODE) { throw 'checkout' }
+          git -C $root rev-parse HEAD
+          "AAW_RUOYI=$root" >> $env:GITHUB_ENV
+      - name: Replay selected native host test
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          REV: ${{ matrix.rev }}
+        run: |
+          $bad=@()
+          $PSNativeCommandUseErrorActionPreference=$false
+          foreach($case in @('java_native_flow','java_mapper_host_contract','q106_direct_methods','q106_ready_scope')) {
+            cargo test --release --locked --lib --target x86_64-pc-windows-msvc $case -- --ignored --nocapture
+            if ($LASTEXITCODE) {$bad+=$case}
+          }
+          if ($bad.Count) {throw "failed: $bad"}
