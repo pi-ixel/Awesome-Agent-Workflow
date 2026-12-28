@@ -1,7 +1,7 @@
 name: Q106 Windows Desktop ready candidate proof
 on:
   push:
-    branches: [probe/q106-host-93b7]
+    branches: [probe/q106-candidates-a9cf]
 permissions:
   contents: read
 jobs:
