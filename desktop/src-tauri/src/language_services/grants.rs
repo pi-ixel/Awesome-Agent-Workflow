@@ -7,6 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod interrupted;
+#[cfg(all(test, windows))]
+mod retirement;
+
 fn key(raw: &str) -> String {
     let p = raw.replace('\\', "/");
     if p.starts_with("//aaw-project/") {
@@ -62,6 +66,10 @@ pub struct Ledger {
     file: File,
     records: BTreeMap<String, Value>,
     home: PathBuf,
+    // Retry a busy retired database only after the last reader drops.
+    retired: std::collections::BTreeSet<String>,
+    #[cfg(windows)]
+    rediscover_retired: bool,
 }
 fn invalid() -> io::Error {
     io::Error::other("invalid or unclean navigation grant registry")
@@ -76,11 +84,7 @@ impl Ledger {
         if path.is_symlink() {
             return Err(invalid());
         }
-        let marker = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)?;
+        let marker = interrupted::open(&path, File::options().create(true).write(true))?;
         marker.set_len(1)?;
         marker.sync_all()
     }
@@ -102,23 +106,31 @@ impl Ledger {
         if path.is_symlink() {
             return Err(invalid());
         }
-        let mut file = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)?;
+        let mut file = interrupted::open(
+            &path,
+            File::options().read(true).write(true).create(true).truncate(false),
+        )?;
         file.try_lock().map_err(|_| invalid())?;
         if file.metadata()?.len() > 1_048_576 {
             return Err(invalid());
         }
         let mut raw = String::new();
         file.read_to_string(&mut raw)?;
+        #[cfg(windows)]
+        let _backup;
         let records = if raw.is_empty() {
             BTreeMap::new()
-        } else {
-            let payload = raw.strip_suffix("\nclean-v1").ok_or_else(invalid)?;
+        } else if let Some(payload) = raw.strip_suffix("\nclean-v1") {
             serde_json::from_str(payload).map_err(|_| invalid())?
+        } else {
+            #[cfg(not(windows))]
+            return Err(invalid());
+            #[cfg(windows)]
+            {
+                // Keep the synced archive handle pinned through truncation.
+                _backup = interrupted::archive(&home, &raw)?;
+                BTreeMap::new()
+            }
         };
         // A crash from this point leaves no reusable record, including if saving
         // changed preferences failed mid-flight. Exit must explicitly call finish.
@@ -128,6 +140,9 @@ impl Ledger {
             file,
             records,
             home,
+            retired: Default::default(),
+            #[cfg(windows)]
+            rediscover_retired: true,
         };
         if !ledger.current() {
             ledger.records.clear();
@@ -135,13 +150,13 @@ impl Ledger {
             if marker.is_symlink() {
                 return Err(invalid());
             }
-            let marker = File::options().write(true).open(marker)?;
+            let marker = interrupted::open(&marker, File::options().write(true))?;
             marker.set_len(0)?;
             marker.sync_all()?;
         }
         Ok(ledger)
     }
-    // Only called after separate native authorization. Never accept identities
+    // Only called after native workspace authorization. Never accept identities
     // from a renderer. physical_id must include root + worktree file identity.
     pub fn authorized(
         &mut self,
@@ -155,7 +170,7 @@ impl Ledger {
         if !self.current() {
             return Err(invalid());
         }
-        let previous = self.records.remove(project);
+        let previous = self.retire(project);
         let canonical = root.canonicalize()?;
         if physical_id.is_empty()
             || !canonical.is_dir()
@@ -173,11 +188,24 @@ impl Ledger {
                     return Err(invalid());
                 }
                 let token = token.to_owned();
+                self.retired.remove(&token);
                 self.records.insert(project.into(), prev);
                 return Ok(token);
             }
         }
         let token = format!("{:032x}", new_generation());
+        // Only the exact identity match above can reopen a generation. A fresh
+        // grant must not inherit a retired, active or orphaned directory.
+        if self.home.join(&token).try_exists()?
+            || self.retired.iter().any(|key| key.eq_ignore_ascii_case(&token))
+            || self.records.values().any(|entry| {
+                entry["generation"]
+                    .as_str()
+                    .is_some_and(|key| key.eq_ignore_ascii_case(&token))
+            })
+        {
+            return Err(invalid());
+        }
         self.records.insert(
             project.into(),
             json!({"identity":identity,"generation":token}),
@@ -192,13 +220,6 @@ impl Ledger {
         if self.home.starts_with(&canonical) || canonical.starts_with(&self.home) {
             return Err(invalid());
         }
-        let path = self.home.join(generation);
-        if !path.exists() {
-            fs::create_dir(&path)?
-        }
-        if path.is_symlink() || path.canonicalize()? != path {
-            return Err(invalid());
-        }
         if !self
             .records
             .values()
@@ -206,8 +227,18 @@ impl Ledger {
         {
             return Err(invalid());
         }
-        let marker = path.join("registered-v1");
-        if !marker.try_exists()? {
+        let path = self.home.join(generation);
+        let fresh = !path.try_exists()?;
+        if fresh {
+            fs::create_dir(&path)?;
+        }
+        if !path.symlink_metadata()?.is_dir() || path.canonicalize()? != path {
+            return Err(invalid());
+        }
+        // An existing directory must already carry its exact marker. Otherwise
+        // a stale record could make an unrelated database eligible for eviction.
+        if fresh {
+            let marker = path.join("registered-v1");
             let mut file = File::options().create_new(true).write(true).open(&marker)?;
             file.write_all(generation.as_bytes())?;
             file.sync_all()?;
@@ -227,7 +258,10 @@ impl Ledger {
         if !meta.is_file() || meta.len() != 32 || marker.canonicalize()? != marker {
             return Err(invalid());
         }
-        Ok(fs::read(marker)? == key.as_bytes())
+        let mut file = interrupted::open(&marker, File::options().read(true))?;
+        let mut bytes = [0; 32];
+        file.read_exact(&mut bytes)?;
+        Ok(bytes.as_slice() == key.as_bytes())
     }
     pub fn registered(&self) -> io::Result<Vec<PathBuf>> {
         let mut dirs = Vec::new();
@@ -254,11 +288,88 @@ impl Ledger {
         hyper_lsp_core::index::trim_caches(&self.registered()?, limit).map_err(|_| invalid())
     }
     pub fn transition(&mut self, old: Option<&str>, new: Option<&str>) {
-        self.records
-            .retain(|project, _| !changed(old, new, project))
+        self.records.retain(|project, entry| {
+            if !changed(old, new, project) {
+                return true;
+            }
+            // An inactive project has no live domain to retire this generation.
+            // Losing membership or changing its configured roots also rotates it.
+            if let Some(key) = entry["generation"].as_str() {
+                self.retired.insert(key.to_owned());
+            }
+            false
+        });
+    }
+    fn retire(&mut self, project: &str) -> Option<Value> {
+        let entry = self.records.remove(project)?;
+        if let Some(key) = entry["generation"].as_str() {
+            self.retired.insert(key.to_owned());
+        }
+        Some(entry)
     }
     pub fn revoke(&mut self, project: &str) {
-        self.records.remove(project);
+        drop(self.retire(project));
+    }
+    pub fn purge_retired(&mut self) -> io::Result<()> {
+        if !self.current() {
+            return Err(invalid());
+        }
+        #[cfg(windows)]
+        let live: std::collections::BTreeSet<_> = self
+            .records
+            .values()
+            .map(|entry| {
+                let key = entry["generation"].as_str().ok_or_else(invalid)?;
+                if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(invalid());
+                }
+                Ok(key.to_ascii_lowercase())
+            })
+            .collect::<io::Result<_>>()?;
+        #[cfg(windows)]
+        if self.rediscover_retired {
+            // grants-v1 deliberately loses its reusable grants on an unclean exit.
+            // A registered-v1 marker survives both that and a busy database at
+            // clean shutdown. It proves quota membership, never authorization.
+            for dir in self.registered()? {
+                let key = dir.file_name().and_then(|s| s.to_str()).ok_or_else(invalid)?;
+                if !live.contains(&key.to_ascii_lowercase())
+                    && dir.join("index-v1.sqlite").try_exists()?
+                {
+                    self.retired.insert(key.to_owned());
+                }
+            }
+            self.rediscover_retired = false;
+        }
+        #[cfg(windows)]
+        for key in std::mem::take(&mut self.retired) {
+            // Never pass a renderer path, a shared generation or an unregistered
+            // directory to Core. Core further checks the lock and SQLite schema.
+            if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit())
+                || live.contains(&key.to_ascii_lowercase())
+            {
+                self.retired.insert(key);
+                continue;
+            }
+            let dir = self.home.join(&key);
+            let removed = (|| -> io::Result<bool> {
+                if !dir.try_exists()? {
+                    return Ok(true);
+                }
+                if !dir.symlink_metadata()?.is_dir() || dir.canonicalize()? != dir
+                    || !Self::marked(&dir, &key)?
+                {
+                    return Err(invalid());
+                }
+                hyper_lsp_core::index::trim_caches(std::slice::from_ref(&dir), 0)
+                    .map_err(|_| invalid())?;
+                Ok(!dir.join("index-v1.sqlite").try_exists()?)
+            })();
+            if !matches!(removed, Ok(true)) {
+                self.retired.insert(key);
+            }
+        }
+        if self.retired.is_empty() { Ok(()) } else { Err(invalid()) }
     }
     pub fn finish(mut self) -> io::Result<()> {
         if !self.current() {
