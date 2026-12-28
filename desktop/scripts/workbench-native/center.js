@@ -302,14 +302,14 @@ export async function checkArrowCenter({
   await cancelSearch("全局搜索");
   await press("F", "KeyF", 70, 10);
   const content = '[role="dialog"][aria-label="项目内容搜索"] ';
-  await wait(() => document.activeElement === all(content + 'input[aria-label="搜索内容"]')[0], "project search focus");
+  await wait(() => document.activeElement === all(content + 'textarea[aria-label="搜索内容"]')[0], "project search focus");
   await insert("findFirst");
   await wait(() => all(content + '[role="option"][aria-selected="true"]').some(el => el.title === "SysUserMapper.java:3:10"), "selected match");
   await wait(() => all(content + '[aria-label="代码预览"] mark').some(el => el.textContent === "findFirst"), "project preview");
   await shot(24);
   await cancelSearch("项目内容搜索");
   const projectKey = () => press("F", "KeyF", 70, 10);
-  const searchField = () => all(content + 'input[aria-label="搜索内容"]')[0];
+  const searchField = () => all(content + 'textarea[aria-label="搜索内容"]')[0];
   const focused = () => document.activeElement === searchField();
   const matches = () => all(content + '[role="listbox"]')[0];
   const hit = (line) => all(content + '[role="option"]').find(el => el.title === "Paging.java:" + line + ":4");

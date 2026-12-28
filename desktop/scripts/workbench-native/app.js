@@ -210,6 +210,30 @@ export async function run(mode, root, stage, sleep) {
       if (enabled) {
         await click(arrow, "restored arrow");
         await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
+        // Keep the existing search, paging and focus checks in editor-on.
+        // This separate process has a fresh search box and its own frame 11.
+        const dialog = '[role="dialog"][aria-label="项目内容搜索"] ';
+        const field = () => all(dialog + 'textarea[aria-label="搜索内容"]')[0];
+        const query = "public interface Same {\n    void middle();";
+        await press("F", "KeyF", 70, 10);
+        await wait(() => field() && document.activeElement === field(), "multiline search focus");
+        let trustedInput = false;
+        field().addEventListener("input", (e) => { trustedInput = e.isTrusted; }, { once: true });
+        await insert(query);
+        await wait(() => trustedInput && field()?.value === query, "trusted multiline input");
+        await wait(() => all(dialog + '[role="option"][aria-selected="true"]')
+          .some(el => el.title === "Same.java:2:1"), "multiline match");
+        await wait(() => all(dialog + '[aria-label="代码预览"] mark')
+          .map(el => el.textContent).join("\n") === query, "multiline preview");
+        await shot(11);
+        await press("Enter", "Enter", 13);
+        await wait(() => {
+          const selection = document.getSelection();
+          return !field() && selection?.toString() === query &&
+            lines().some(el => el.contains(selection.anchorNode)) &&
+            lines().some(el => el.contains(selection.focusNode));
+        }, "multiline editor selection");
+        await stage("multiline project search input preview and full selection passed");
         await button("设置");
         await file("代码智能");
         await clickTrack(master, "disable before restart");
@@ -485,7 +509,7 @@ export async function run(mode, root, stage, sleep) {
     await wait(() => lines()[11]?.innerText === before, "undo after switch");
     await shot(10);
     if (on) {
-      const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] input[aria-label="搜索内容"]');
+      const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] textarea[aria-label="搜索内容"]');
       const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
       const focusEditor = async () => {
         await click(() => lines()[11], "focus editor body for search", 35);
