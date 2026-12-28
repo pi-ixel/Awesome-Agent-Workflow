@@ -164,7 +164,7 @@ export async function run(mode, root, stage, sleep) {
       const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
       await wait(() => lines().some(el => el.textContent.trim() === "void middle();"), "source after restart");
       await button("设置");
-      await file("代码智能");
+      await file("编辑器");
       await wait(() => master() && !master().disabled && master().checked === enabled, "persisted toggle");
       await stage(mode + " restored setting");
       await wait(() => document.body.innerText.includes("当前工作区已授权") === enabled, "project authorization after opening");
@@ -174,7 +174,7 @@ export async function run(mode, root, stage, sleep) {
         await click(arrow, "restored arrow");
         await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
         await button("设置");
-        await file("代码智能");
+        await file("编辑器");
         await clickTrack(master, "disable before restart");
         await wait(() => !master().checked && !master().disabled && !document.body.innerText.includes("当前工作区已授权"), "disabled");
       } else {
@@ -223,7 +223,7 @@ export async function run(mode, root, stage, sleep) {
       await click(() => toggle().closest("label"), "autosave off");
     if (toggle().checked) throw Error("autosave still on");
     await shot(13);
-    await file("代码智能");
+    await file("编辑器");
     await sleep(800);
     await shot(15);
     const master = () =>
@@ -305,7 +305,7 @@ export async function run(mode, root, stage, sleep) {
     if(kept.size!==20||[...kept].some(id=>!tabs().some(tab=>tab.dataset.sidePaneTabId===id)))throw Error("20 tabs not retained");
     await mark("twenty-end");
     await button("设置");
-    await file("代码智能");
+    await file("编辑器");
     await wait(()=>master() && master().checked===on && !master().disabled,"matched master");
     await until(97000);
     await mark("disabling");
