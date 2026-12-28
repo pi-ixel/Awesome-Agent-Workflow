@@ -98,6 +98,22 @@ fn prepared_java_requires_continuous_coverage() {
     assert_eq!(page["indexed"], if mixed {99} else {98});
     assert_eq!(page["analyzed"], page["planned"]);
     eprintln!("{variant} {page}");
+
+    use sha2::Digest;
+    eprintln!("BINARY {variant} {:x}",sha2::Sha256::digest(fs::read(std::env::current_exe().unwrap()).unwrap()));
+    let dbpath=fs::read_dir(local.join("navigation-v1")).unwrap().map(|e|e.unwrap().path().join("index-v1.sqlite")).find(|p|p.is_file()).unwrap();
+    let db=rusqlite::Connection::open_with_flags(&dbpath,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let count=|name:&str| db.query_row(&format!("SELECT count(*) FROM {name}"),[],|r|r.get::<_,i64>(0));
+    let facts=count("shared_facts_v1").unwrap();
+    let docs=count("candidate_doc");
+    let checks=count("candidate_check");
+    let lookups=count("candidate_lookup");
+    eprintln!("SQL {variant} facts={facts} docs={docs:?} checks={checks:?} lookups={lookups:?} exe={:?}",std::env::current_exe().unwrap());
+    assert_eq!(facts, if mixed {99} else {98});
+    assert_eq!(docs.unwrap(),98);
+    assert_eq!(checks.unwrap(),98);
+    assert!(lookups.unwrap()>0);
+    drop(db);
     if let Some((seq, proof)) = first {
         assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
         let hit = |r: &Value| r["items"].as_array().unwrap().iter()
