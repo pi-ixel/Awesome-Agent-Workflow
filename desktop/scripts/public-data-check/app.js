@@ -421,6 +421,8 @@ export async function run(mode, root, stage, sleep) {
     const rounds=warm?5:1;
     const originalSource=source().text;
     if(originalSource.includes("/* dirty-control */")!==(warm!=="clean"))throw Error("wrong control");
+    const themeCounts=()=>{const css=Array.from(document.head.querySelectorAll("style"),el=>el.textContent).join("\n");return [css.match(/--aaw-source-font-size\s*:/g)?.length||0,css.match(/\.aaw-source-markers\s*\{/g)?.length||0,getComputedStyle(document.querySelector(".cm-scroller")).fontSize]};
+    await stage("theme-start "+JSON.stringify(themeCounts()));
     for(sample=0;sample<rounds;sample++)
     for(const [line,key,target] of [[1005,"project","pub project: String"],[949,"session_id","pub session_id: Option<String>"]]){
       await go(line,0);
@@ -453,6 +455,7 @@ export async function run(mode, root, stage, sleep) {
         await wait(()=>row("owner."+key),"returned");
       }
     }
+    await stage("theme-end "+JSON.stringify(themeCounts()));
     await stage("Rust journeys complete late="+late.join(","));
     // New request after both measured journeys, then interrupt via ordinary editor undo.
     await click(()=>all(".code-history button").find(b=>b.ariaLabel==="后退"&&!b.disabled),"history back cancellation");
