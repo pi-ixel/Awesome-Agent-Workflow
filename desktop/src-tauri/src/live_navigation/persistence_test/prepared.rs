@@ -7,12 +7,16 @@ use std::fs;
 fn prepared_java_requires_continuous_coverage() {
     const CHILD: &str = "AAW_JAVA_COVERAGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
-            .env(CHILD,"1").status().unwrap();
-        assert!(status.success());
+        for variant in ["java", "maven", "mixed", "pom-edit"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
+                .env(CHILD, variant).status().unwrap();
+            assert!(status.success(), "{variant}");
+        }
         return;
     }
+    let variant = std::env::var(CHILD).unwrap();
+    let mixed = variant == "mixed";
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("host");
     let local = tmp.path().join("local");
@@ -35,6 +39,14 @@ fn prepared_java_requires_continuous_coverage() {
     let implementation = "class Impl0 implements Api { public void run() {} }";
     fs::write(&api, source).unwrap();
     fs::write(&target, implementation).unwrap();
+    if variant != "java" {
+        fs::write(root.join("pom.xml"), "<project><artifactId>demo</artifactId></project>").unwrap();
+    }
+    let client = "export function ping() { return 1; }";
+    if mixed {
+        fs::write(root.join("client.ts"), client).unwrap();
+        fs::write(root.join("tsconfig.json"), "{}").unwrap();
+    }
     for n in 0..96 {
         fs::write(
             root.join(format!("Noise{n}.java")),
@@ -55,8 +67,25 @@ fn prepared_java_requires_continuous_coverage() {
         page = run("indexStatus");
     }
     assert_eq!(page["phase"], "ready", "{page}");
-    assert_eq!(page["indexed"], 98);
-    let inventory = scope.cache.lock().unwrap().inventory.clone().unwrap();
+    assert_eq!(page["indexed"], if mixed {99} else {98});
+    let inventory = {
+        let cache = scope.cache.lock().unwrap();
+        assert!(cache.prepared_saved, "missing background proof for {variant}");
+        assert_eq!(cache.has_language(Language::Web), mixed);
+        cache.inventory.clone().unwrap()
+    };
+    if variant != "java" {
+        assert!(inventory.contains(Language::Java, "pom.xml"));
+    }
+    if mixed {
+        assert!(inventory.contains(Language::Web, "tsconfig.json"));
+        assert!(inventory.contains(Language::Web, "client.ts"));
+        let symbols = scope.query(scope.cancel(), json!({
+            "op":"documentSymbol", "path":display_path(&root.join("client.ts")), "source":client,
+            "position":{"line":0,"character":0}
+        }), &Windows::default(), None).unwrap();
+        assert!(symbols["items"].as_array().unwrap().iter().any(|i| i["name"]=="ping"), "{symbols}");
+    }
     let position = hyper_lsp_core::position(source, source.find("run").unwrap() + 1).unwrap();
     let query = |seq| {
         scope.query(seq,json!({"op":"implementation","source":source,"position":position,"includeCandidates":true,"path":display_path(&api)}),&Windows::default(),None)
@@ -82,6 +111,21 @@ fn prepared_java_requires_continuous_coverage() {
     let old = query(seq).unwrap();
     let proof = json!({"op":"confirm","epoch":old["epoch"],"path":path});
     assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
+    if variant == "pom-edit" {
+        let pom = root.join("pom.xml");
+        let before = fs::read_to_string(&pom).unwrap();
+        let changed = before.replace("demo", "peer");
+        assert_ne!(before, changed);
+        assert_eq!(before.len(), changed.len());
+        fs::write(pom, changed).unwrap();
+        while run("indexStatus")["phase"] != "invalidated" {
+            assert!(Instant::now() < deadline, "same-length model write was not observed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(inventory.trusted_epoch().is_none());
+        assert!(scope.confirm(seq, &proof).is_err());
+        return;
+    }
     let outcome = inventory.with_checked_root(|| {
         assert!(inventory.trusted_epoch().is_some());
         indexing::coverage::mark_lost(&scope);
