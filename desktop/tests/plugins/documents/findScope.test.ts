@@ -42,6 +42,30 @@ it("limits multiline regex, maps edits and undoes all replacements together", ()
   find.clearScope();
   expect(find.getSnapshot()).toMatchObject({ limited: false, matchCount: 5 });
 });
+it("restricts to a real selection, rejects generated hits and keeps an erased scope safe", () => {
+  const find = setup("ab ab ab", 3, 5);
+  find.show("ab");
+  expect(find.getSnapshot().canLimit).toBe(true);
+  find.limitToSelection();
+  expect(find.getSnapshot()).toMatchObject({ limited: true, matchCount: 1 });
+  find.move(1);
+  find.clearScope();
+  expect(find.getSnapshot()).toMatchObject({ limited: false, matchCount: 3, canLimit: false });
+  find.limitToSelection();
+  expect(find.getSnapshot().limited).toBe(false);
+  view.dispatch({ selection: { anchor: 5, head: 3 }, userEvent: "select.pointer" });
+  find.limitToSelection();
+  view.dispatch({ changes: { from: 3, to: 5 } });
+  expect(find.getSnapshot()).toMatchObject({ limited: true, invalidScope: true, matchCount: 0 });
+  find.setQuery({ regexp: true, search: "^", replace: "!" });
+  find.replace(true);
+  expect(view.state.doc.toString()).toBe("ab  ab");
+  expect(undo(view)).toBe(true);
+  expect(find.getSnapshot().invalidScope).toBe(false);
+  find.clearScope();
+  expect(find.getSnapshot().limited).toBe(false);
+});
+
 it("counts escaped newlines and supports selecting over a thousand matches", () => {
   const find = setup("ab\n".repeat(1024), 0, 2);
   expect(find.seedFromSelection()).toBe("ab");
