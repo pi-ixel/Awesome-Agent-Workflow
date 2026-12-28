@@ -219,7 +219,10 @@ export async function run(mode, root, stage, sleep) {
   try {
     if(root.includes("workbench-gate-draft")){
     const pickAction=async(name,label)=>{
-      const row=()=>text(name)?.closest('[class~="group/project-row"]');
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
       await move(await wait(row,"project "+name),26);
       const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
       await click(action,label+" "+name);
@@ -341,7 +344,10 @@ export async function run(mode, root, stage, sleep) {
     const draft = label => "//"+label+"草稿🙂\n"+base(label);
     const ref = () => btn("移除本次编辑器引用");
     const pickAction=async(name,label)=>{
-      const row=()=>text(name)?.closest('[class~="group/project-row"]');
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
       await move(await wait(row,"project "+name),26);
       const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
       await click(action,label+" "+name);
@@ -443,7 +449,10 @@ export async function run(mode, root, stage, sleep) {
     return;}
     if(root.includes("workbench-gate-search")){
     const pickAction=async(name,label)=>{
-      const row=()=>text(name)?.closest('[class~="group/project-row"]');
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
       await move(await wait(row,"project "+name),26);
       const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
       await click(action,label+" "+name);
