@@ -150,3 +150,40 @@ fn java_and_authorized_mapper_reopen_together_and_only_changed_xml_rebuilds() {
     drop(changed);
     assert_eq!(budget.in_use(), 0);
 }
+
+#[test]
+#[ignore = "isolated public Hadoop fixture only"]
+fn q106_hadoop_host_durability() {
+    let root = std::path::PathBuf::from(std::env::var_os("Q106_ROOT").unwrap());
+    let names: Vec<String> = fs::read_to_string(std::env::var_os("Q106_LIST").unwrap())
+        .unwrap().lines().map(str::to_owned).collect();
+    assert!(names.len() >= 10_000);
+    assert!(names.iter().all(|n| n.ends_with(".java")));
+    let cache = tempfile::tempdir().unwrap();
+    let budget = Arc::new(Budget::new(100_000_000));
+    let cancel = Cancellation::default();
+    for phase in ["cold", "reopen"] {
+        let start = std::time::Instant::now();
+        let mut d = Domain::open(&root, "q106-hadoop", budget.clone(), Some(cache.path())).unwrap();
+        let mut total = 0;
+        for batch in names.chunks(32) {
+            let result = d.index_saved_batch("job", batch, |_| Some(Language::Java), &budget, &cancel, || true);
+            if !matches!(&result, Ok(r) if r.complete() && r.persistent && r.indexed == batch.len()) {
+                panic!("phase={phase} durable={total} bytes={:?} first={} result={result:?}", d.database_bytes(), batch[0]);
+            }
+            total += batch.len();
+            if total % 1024 == 0 {
+                eprintln!("{phase} {total} {:?} {:?}", d.database_bytes(), start.elapsed());
+            }
+        }
+        let (hits, _, writes) = d.stats().unwrap();
+        eprintln!("phase={phase} durable={total} bytes={:?} hits={hits} writes={writes} parses={:?} elapsed={:?}", d.database_bytes(), d.parses(), start.elapsed());
+        assert_eq!(total, names.len());
+        assert!(d.database_bytes().unwrap() > 100_000_000);
+        if phase == "reopen" {
+            assert_eq!((hits, writes), (total as u64, 0));
+            assert_eq!(d.parses(), [0; 3]);
+        }
+    }
+    assert_eq!(budget.in_use(), 0);
+}
