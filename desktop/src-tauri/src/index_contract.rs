@@ -92,6 +92,11 @@ impl<'ast> Visit<'ast> for Audit {
     }
 
     fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
+        if self.owner == "open" && let syn::Expr::Path(p) = &*e.func
+            && p.path.segments.last().is_some_and(|part| part.ident == "open_managed")
+        {
+            self.inspect_small(e.args.iter().rev().take(1));
+        }
         if self.semantic() && let syn::Expr::Path(p) = &*e.func
             && p.path.segments.last().is_some_and(|part| matches!(part.ident.to_string().as_str(),
                 "from_millis" | "from_secs" | "from_micros" | "timeout" | "with_capacity"))
@@ -179,7 +184,10 @@ fn registered_navigation_boundaries() {
 
 #[test]
 fn catches_undeclared_capacity_and_direct_query_io() {
+    let managed = scan("fn open() { Runtime::open_managed(scope, root, budget, dir, 0); }");
+    verify_scope(&managed, "open", &[0]).unwrap();
     for bad in [
+        "fn open() { Runtime::open_managed(scope, root, budget, dir, 1); }",
         "fn resolve() { results.take(47); }",
         "fn resolve() { fn helper() {} std::fs::read(path); }",
         "fn resolve() { fn helper() {} results.take(47); }",

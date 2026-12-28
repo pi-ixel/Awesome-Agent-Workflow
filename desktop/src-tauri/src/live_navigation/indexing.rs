@@ -295,7 +295,11 @@ impl Pass {
                     std::thread::sleep(Duration::from_millis(12));
                     continue;
                 }
-                let report = result.map_err(|e| format!("本地索引未完成：{e:?}"))?;
+                let report = result.map_err(|e| match e {
+                    hyper_lsp_core::Error::BudgetExceeded =>
+                        "本地索引未完成，缓存卷可用空间或内存预算不足。请检查本机应用目录所在磁盘的剩余空间，释放资源后重试。".to_owned(),
+                    _ => format!("本地索引未完成：{e:?}"),
+                })?;
                 complete &= report.complete() && report.persistent && report.planned == group.len();
                 let mut state = self.state.lock().map_err(|_| STALE)?;
                 #[cfg(windows)]
