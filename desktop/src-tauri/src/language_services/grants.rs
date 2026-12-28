@@ -7,6 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(all(test, windows))]
+mod retirement;
+
 fn key(raw: &str) -> String {
     let p = raw.replace('\\', "/");
     if p.starts_with("//aaw-project/") {
