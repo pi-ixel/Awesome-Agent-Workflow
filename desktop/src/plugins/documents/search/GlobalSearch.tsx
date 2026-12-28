@@ -63,9 +63,10 @@ function startSearchTiming() {
   return { start: performance.now(), files: false, symbols: false };
 }
 
-export function GlobalSearch(props: Props) {
+export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScope: () => object | undefined }) {
   const { shortcuts } = useDocumentControls();
   const [open, set] = useState<boolean | string>(false);
+  const composing = useRef(false);
   const grant = useGrant(props.documents);
   const local =
     grant && pathKey(grant.root) === pathKey(projectFolderPath(props.root))
@@ -82,7 +83,7 @@ export function GlobalSearch(props: Props) {
       )
         return;
       if (
-        (shortcuts || projectFind(e)) && local?.current() &&
+        !composing.current && (shortcuts || projectFind(e)) && shortcutScope() && local?.current() &&
         !document.querySelector('[aria-modal="true"]')
       ) {
         e.preventDefault();
@@ -97,7 +98,7 @@ export function GlobalSearch(props: Props) {
     });
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [local, shortcuts]);
+  }, [local, shortcuts, shortcutScope]);
 
   const [memory, storeHistory] = useState<{
     grant: typeof local;
@@ -113,18 +114,13 @@ export function GlobalSearch(props: Props) {
     saveQueries(local, data.queries);
   };
   useEffect(() => {
-    let last = -Infinity,
-      down = false;
+    let last = -Infinity, down = false, owner: object | undefined;
     function key(e: KeyboardEvent) {
       if (
-        e.target instanceof Element &&
-        e.target.closest(
+        !codeOptions.read().shift || e.key !== "Shift" || composing.current || e.keyCode === 229 ||
+        (e.target instanceof Element && e.target.closest(
           '.xterm, [data-testid="terminal-panel"], [data-testid="browser-panel"], [data-browser-viewport]',
-        )
-      )
-        return;
-      if (
-        !codeOptions.read().shift || e.key !== "Shift" ||
+        )) ||
         e.ctrlKey ||
         e.altKey ||
         e.metaKey ||
@@ -135,6 +131,12 @@ export function GlobalSearch(props: Props) {
         last = -Infinity;
         return;
       }
+      const surface = shortcutScope();
+      if (surface !== owner) {
+        reset();
+        owner = surface;
+      }
+      if (!surface) return;
       if (e.type === "keydown") {
         if (!e.repeat) down = true;
         return;
@@ -153,15 +155,21 @@ export function GlobalSearch(props: Props) {
       last = -Infinity;
       down = false;
     };
+    const start = () => { composing.current = true; reset(); };
+    const end = () => { composing.current = false; reset(); };
+    window.addEventListener("compositionstart", start, true);
+    window.addEventListener("compositionend", end, true);
     window.addEventListener("keydown", key);
     window.addEventListener("keyup", key);
-    window.addEventListener("blur", reset);
+    window.addEventListener("blur", end);
     return () => {
       window.removeEventListener("keydown", key);
       window.removeEventListener("keyup", key);
-      window.removeEventListener("blur", reset);
+      window.removeEventListener("compositionstart", start, true);
+      window.removeEventListener("compositionend", end, true);
+      window.removeEventListener("blur", end);
     };
-  }, []);
+  }, [shortcutScope]);
   const fallback = useCallback(
     (path: string) => Promise.resolve(directorySearch(props.documents, path)),
     [props.documents],

@@ -55,6 +55,7 @@ it("双 Shift 搜索区分空的部分页，旧查询不会覆盖新查询，Ctr
     <GlobalSearch
       root={root}
       documents={docs}
+      shortcutScope={() => docs}
       current={() => true}
       navigation={{ openPath: vi.fn(), openFileTree: vi.fn() }}
     />,
@@ -125,6 +126,7 @@ it("符号分页可以前后切换，保留覆盖提示", async () => {
     <GlobalSearch
       root={root}
       documents={docs}
+      shortcutScope={() => docs}
       current={() => true}
       navigation={{ openPath: vi.fn(), openFileTree: vi.fn() }}
     />,

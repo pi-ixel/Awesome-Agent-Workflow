@@ -42,7 +42,7 @@ const enter = () =>
 const result = (items: Row[]) => ({ items, complete: true });
 const entries = [{ path: file, relativePath: "Api.java", directory: false }];
 const found = { entries, next: 1, more: false, done: true, notice: null };
-function setup(keys?: ReturnType<typeof searchShortcuts>) {
+function setup(keys?: ReturnType<typeof searchShortcuts>, shortcutScope?: () => object | undefined) {
   let active = true;
   const openPath = vi.fn(() => Promise.resolve(true)),
     openFileTree = vi.fn();
@@ -80,6 +80,7 @@ function setup(keys?: ReturnType<typeof searchShortcuts>) {
       <GlobalSearch
         root={root}
         documents={documents}
+        shortcutScope={shortcutScope ?? (() => documents)}
         navigation={{ openPath, openFileTree }}
         current={() => active}
         recentFiles={[file, "D:/other/hidden.java"]}
@@ -105,6 +106,54 @@ afterEach(() => {
   cleanup();
   localStorage.removeItem("aaw-desktop/global-search-preview");
   vi.restoreAllMocks();
+});
+it.each([false, true])("没有可见文件面板时搜索不拦截，焦点留在聊天框，快捷键服务=%s", (managed) => {
+  const keys = managed ? searchShortcuts() : undefined;
+  let surface: object | undefined;
+  setup(keys, () => surface);
+  const chat = document.createElement("textarea");
+  document.body.append(chat);
+  try {
+    chat.focus();
+    const find = { key: "f", code: "KeyF", shiftKey: true, ctrlKey: true };
+    const shift = () => {
+      fireEvent.keyDown(chat, { key: "Shift" });
+      fireEvent.keyUp(chat, { key: "Shift" });
+    };
+    expect(fireEvent.keyDown(chat, find)).toBe(true);
+    shift(); shift();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(chat).toHaveFocus();
+    surface = {};
+    fireEvent.compositionStart(chat);
+    shift(); shift();
+    expect(fireEvent.keyDown(chat, find)).toBe(true);
+    fireEvent.compositionEnd(chat);
+    for (const excluded of ["terminal-panel", "browser-panel"]) {
+      chat.dataset.testid = excluded;
+      shift(); shift();
+      expect(fireEvent.keyDown(chat, find)).toBe(true);
+      delete chat.dataset.testid;
+    }
+    expect(screen.queryByRole("dialog")).toBeNull();
+    shift();
+    surface = {};
+    shift();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    shift();
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const rebound = { key: "j", code: "KeyJ", altKey: true, shiftKey: true };
+    if (keys) act(() => keys.service.update("global.projectSearch", ["Alt+Shift+J"]));
+    surface = undefined;
+    expect(fireEvent.keyDown(chat, keys ? rebound : find)).toBe(true);
+    surface = {};
+    expect(fireEvent.keyDown(chat, keys ? rebound : find)).toBe(false);
+    expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+  } finally {
+    chat.remove();
+  }
 });
 it("双 Shift 显示六分类、当前工作区、去重的最近与会话文件，无预热", () => {
   const { preview, page, grant } = setup();
@@ -329,6 +378,7 @@ it("切换会话后旧确认不打开，新会话不能看到旧查询和变更"
     <GlobalSearch
       root={root}
       documents={docs}
+      shortcutScope={() => docs}
       navigation={{ openPath, openFileTree: vi.fn() }}
       current={() => true}
       changedFiles={["feature/New.ts"]}

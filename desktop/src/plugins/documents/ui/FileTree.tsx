@@ -39,6 +39,7 @@ import {
   type CSSProperties,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { useSearchSurface } from "../search/searchSurface.ts";
 import {
   CopyIcon,
   ChevronDownIcon,
@@ -215,6 +216,7 @@ export function FileTree({
   const previewColRef = useRef<HTMLDivElement | null>(null);
   const particleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const treeVisible = split.visible;
+  useSearchSurface(documents, ownerProject, treeVisible || preview ? contextTab : undefined);
   const treeOnRight = useTreePositionMotion({
     position: treePosition,
     scope: `${ownerProject}\0${root}`,
