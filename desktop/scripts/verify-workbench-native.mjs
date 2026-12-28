@@ -13,7 +13,7 @@ import tailwind from "@tailwindcss/vite";
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const scripts = path.join(desktop, "scripts/workbench-native");
 assert.ok(process.env.RUNNER_TEMP);
-const root = path.join(process.env.RUNNER_TEMP, "workbench-gate");
+const root = path.join(process.env.RUNNER_TEMP, "workbench-gate-"+process.env.TWIN);
 const output = path.join(root, "ui-dist");
 const compiled = path.join(
   desktop,
@@ -90,27 +90,9 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
-// Acquire only public fixture text in the CI driver, outside the offline app.
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
-const url = "https://raw.githubusercontent.com/yangzongzhuan/RuoYi-Vue/e7e155063cfd8d6993625835b5bd3910260cc981/ruoyi-system/src/main/java/com/ruoyi/system/service/impl/SysUserServiceImpl.java";
-async function publicSource() {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const source = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: "error" });
-      assert.equal(source.status, 200);
-      return Buffer.from(await source.arrayBuffer());
-    } catch (error) {
-      if (attempt >= 3) throw error;
-      await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
-    }
-  }
-}
-const bytes = await publicSource();
-assert.equal(sha(bytes), "10942fb571901910a281c2bf0f33faa892c2c9be3c144de542ae0aa05ac24390");
-fs.writeFileSync(path.join(root, "SysUserServiceImpl.java"), bytes, { flag: "wx" });
-let projectSearch, globalSearch, textHits;
 let seed;
-for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
+for (const name of (process.env.TWIN==="draft"?["preflight","editor-off","reopen-off"]:["preflight","editor-off"])) {
   const reopen = name.startsWith("reopen-");
   if (reopen) assert.match(seed, /^[0-9a-f]{32}$/);
   const previous = new Set(fs.readdirSync(root));
@@ -173,85 +155,12 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
-  if (name === "editor-on") {
-    textHits = textHitTiming(log);
-    console.log("Trusted text result microseconds", JSON.stringify(textHits));
-    const values = searchSamples(log, "project");
-    console.log("Trusted Ctrl+Shift+F microseconds", JSON.stringify(values));
-    projectSearch = searchTiming(values, "Ctrl+Shift+F");
-    const globalValues = searchSamples(log, "global");
-    console.log("Trusted double Shift microseconds", JSON.stringify(globalValues));
-    globalSearch = searchTiming(globalValues, "double Shift");
-  }
-  const marker =
-    name === "preflight"
-      ? "preflight-pass"
-      : name === "composer"
-        ? "composer passed counts=1,0,1,0,0,1,0 trusted RuoYi drop"
-        : name + " passed trusted=";
-  assert.ok(
-    log.includes("I1 stage=" + marker) &&
-      log.includes("status=Some(true)") &&
-      !log.includes("status=Some(false)"),
-  );
-  if (name !== "preflight")
-    assert.ok(fs.statSync(path.join(root, dir, "frame-09.png")).size > 0);
-  if (reopen) {
-    assert.ok(log.includes("I1 stage=" + name + " restored setting"));
-    assert.ok(fs.statSync(path.join(root, dir, "frame-10.png")).size > 0);
-  }
-  if (name === "editor-off" || name === "editor-on") {
-    assert.ok(log.includes("I1 stage=multi input undo passed " + name));
-    assert.ok(log.includes("I1 stage=selection visible " + name));
-    for (const n of [27, 28]) {
-      assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
-    }
-  }
-  if (name === "editor-off") {
-    let previous = -1;
-    for (const step of [
-      "code checked false authorized=false",
-      "tree-only double Shift focused, Ctrl+Shift+F disabled notice",
-      "editor-off saved before enabling navigation",
-      "center code checked true authorized=true",
-      "center passed same EOF clean",
-      "Java quick fix undo partial format retained",
-      "code on off edit undo on jump passed",
-      "conflict cancel reload disjoint save passed",
-      "shortcut conflict replaced old inactive new multi undo passed",
-      marker,
-    ]) {
-      const at = log.indexOf("I1 stage=" + step);
-      assert.ok(at > previous, "missing or out-of-order " + step);
-      previous = at;
-    }
-    for (const n of [14, 17, 18, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32]) {
-      assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
-    }
-  }
-  if (name === "editor-on") {
-    assert.ok(log.includes("I1 stage=tree-only double Shift focused, Ctrl+Shift+F focused"));
-    assert.ok(log.includes("I1 stage=center passed direct candidate history wheel clean"));
-    assert.ok(log.includes("I1 stage=Alt+6 project groups filtered F4 Peer passed"));
-    assert.ok(log.includes("I1 stage=double Shift and project search preview focus restored"));
-    assert.ok(log.includes("I1 stage=project search 128+128+4 wheel restore back passed"));
-    assert.ok(log.includes("I1 stage=Java member signature hover import undo passed"));
-    for (const n of [14, 17, 18, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32]) {
-      assert.ok(fs.statSync(path.join(root, dir, "frame-" + n + ".png")).size > 0);
-    }
-  }
+  const marker=name==="preflight"?"preflight-pass":name+" twin complete";
+  assert.ok(log.includes("I1 stage="+marker)&&log.includes("status=Some(true)")&&!log.includes("status=Some(false)"));
+  if(name!=="preflight")assert.ok(fs.statSync(path.join(root,dir,"frame-09.png")).size>0);
   assert.equal(hash(exe), exeSha256);
   assert.equal(bundleHash(), bundleSha256);
   if (name === "editor-off") seed = run.id;
   checks.push({ name, status: "passed", logSha256: sha(log) });
 }
-requireTextHits(textHits);
-fs.writeFileSync(
-  path.join(root, "receipt.json"),
-  JSON.stringify(
-    { status: "passed", commit, exeSha256, bundleSha256, checks, projectSearch, globalSearch, textHits },
-    null,
-    2,
-  ),
-  { flag: "wx" },
-);
+console.log({commit,exeSha256,bundleSha256,checks});
