@@ -397,7 +397,6 @@ export function SourceEditor({
               type="button"
               aria-label={label}
               data-hint={label}
-              className="size-5 text-ink-subtle"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => action.change()}
               onContextMenu={(e) => {
