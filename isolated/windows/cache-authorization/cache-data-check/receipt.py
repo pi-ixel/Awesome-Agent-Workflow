@@ -3,7 +3,7 @@ import sys,os,pathlib,hashlib,shutil,json,sqlite3,re,stat
 from contextlib import closing
 E=os.environ
 assert __debug__ and E["GITHUB_ACTIONS"]=="true" and E["RUNNER_ENVIRONMENT"]=="github-hosted" and E["GITHUB_EVENT_NAME"]=="workflow_dispatch" and E["CHECKS_ONLY"]=="true"
-assert E["GITHUB_REF"]=="refs/heads/codex/isolated-cache-pin-ef0e2f0b" and E["CANDIDATE"]=="ef0e2f0b6d69862020546275c1c088fbb78f62a5"
+assert E["GITHUB_REF"]=="refs/heads/codex/isolated-mapper-5559dc0d" and E["CANDIDATE"]=="5559dc0d9d7d20a2e85349a0d41bd728efcb3da6"
 id_,owner,mode=E["EDITOR_UI_ID"],E["CACHE_APP_OWNER"],E["EDITOR_UI_MODE"]
 assert all(re.fullmatch("[0-9a-f]{32}",k) for k in [id_,owner])
 sequence="cold warm watch front".split()
@@ -130,6 +130,8 @@ if mode in sequence:
     assert len(wanted)==266
     java=set()
     probe=0
+    wanted_xml={x for x in files if x.endswith(".xml") and any(t in "/"+x for t in ["/src/main/resources/mapper/","/src/test/resources/mapper/"])}
+    xml=set()
     xml_rows=0
     with closing(sqlite3.connect(db.as_uri()+"?mode=ro&immutable=1",uri=True)) as con:
         con.execute("PRAGMA trusted_schema=OFF")
@@ -142,12 +144,14 @@ if mode in sequence:
                 continue
             if uri.lower().endswith(".java"):
                 java.add(next(path for path in wanted if uri.lower().endswith("/"+path.lower())))
-            if uri.lower().endswith(".xml"): xml_rows+=1
+            if uri.lower().endswith(".xml"): 
+                xml_rows+=1
+                xml.add(next(x for x in wanted_xml if uri.lower().endswith("/"+x.lower())))
             key=next((k for k,t in targets.items() if uri.lower().endswith("/"+t.lower())),digest((uri+"\n"+provider).encode()))
             assert key not in rows and len(source)>0
             rows[key]=[version,digest(source)]
     assert dbHash==digest(db.read_bytes())
-    assert java==wanted and xml_rows==0
+    assert java==wanted and xml_rows==20 and xml==wanted_xml
     assert set(targets)<=set(rows),"navigation target missing from saved facts"
     changes=None
     if mode in ["warm","watch","front"]:

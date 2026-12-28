@@ -298,11 +298,11 @@ export async function run(mode, root, stage, sleep) {
         await sleep(120);
       }
       const p=indexProgress.read()?.data;
-      if(!p || p.phase!=="partial" || p.error || !Number.isSafeInteger(p.planned) || !p.planned ||
+      if(!p || p.phase!=="ready" || p.error || !Number.isSafeInteger(p.planned) || !p.planned ||
          p.indexed!==p.planned || p.analyzed!==p.planned || !Number.isSafeInteger(p.elapsedMs) || p.elapsedMs<0)
         throw Error("incomplete real background indexing "+(p?.phase??"none"));
       if(!Number.isSafeInteger(p.mapperCandidates)||p.mapperCandidates<1||!Number.isSafeInteger(p.databaseBytes)||!p.databaseBytes)throw Error("missing XML or byte detail");
-      const label="索引覆盖不完整 · 另有 "+p.mapperCandidates+" 个 XML 候选按需查询 · 已分析 "+p.analyzed+"/"+p.planned+" 份，可复用 "+p.indexed+" 份 · "+(p.elapsedMs/1000).toFixed(1)+" 秒 · 索引库 "+(p.databaseBytes/1e6).toFixed(2)+" MB";
+      const label="索引已就绪 · 含 "+p.mapperCandidates+" 个 Mapper XML 候选 · 已分析 "+p.analyzed+"/"+p.planned+" 份，可复用 "+p.indexed+" 份 · "+(p.elapsedMs/1000).toFixed(1)+" 秒 · 索引库 "+(p.databaseBytes/1e6).toFixed(2)+" MB";
       await wait(()=>phase()?.textContent===label,"correct completed background counts");
       await scrollTo(phase,"progress");
       const g=(await runtime.ready).documents.navigationScope.getSnapshot();
@@ -310,19 +310,19 @@ export async function run(mode, root, stage, sleep) {
       const direct=await invoke("code_navigation",{input:{op:"indexStatus",root:g.root,session:g.id}});
       if(["phase","planned","analyzed","indexed","mapperCandidates","databaseBytes"].some(k=>p[k]!==direct[k]))throw Error("UI/host disagreement");
       if(document.querySelector(".cm-editor"))throw Error("source opened prematurely");
-      await stage("CACHE background partial "+JSON.stringify({mode,planned:p.planned,analyzed:p.analyzed,indexed:p.indexed,elapsedMs:p.elapsedMs,samples:phases.length}));
+      await stage("CACHE background ready "+JSON.stringify({mode,planned:p.planned,analyzed:p.analyzed,indexed:p.indexed,elapsedMs:p.elapsedMs,samples:phases.length}));
       await shot(15);
     } else if(indexProgress.read() || phase())throw Error("unexpected background task while off");
     if(mode==="watch"){
       const g=(await runtime.ready).documents.navigationScope.getSnapshot();
       if(!g?.id || pathKey(g.root)!==pathKey(root))throw Error("missing watch grant");
-      for(const count of [267,266]){
+      for(const count of [287,286]){
         const offset=phases.length;
         await stage("CACHE watcher request "+count);
         await wait(()=>phases.slice(offset).some(p=>p.phase==="invalidated"),"watcher event "+count);
         const q=await wait(()=>{
           const v=indexProgress.read()?.data;
-          return v?.phase==="partial" && v.planned===count && v;
+          return v?.phase==="ready" && v.planned===count && v;
         },"updated inventory "+count);
         const report=await invoke("code_navigation",{input:{op:"indexStatus",root:g.root,session:g.id}});
         if(q.analyzed!==count || q.indexed!==count || q.mapperCandidates!==20 || !q.databaseBytes ||
@@ -466,9 +466,9 @@ export async function run(mode, root, stage, sleep) {
       for(let i=0;i<220;i++){
         const state=indexProgress.read();
         if(state?.issue || state?.data?.phase==="failed")throw Error("failed progress "+label);
-        if(state?.data?.phase==="partial"){
+        if(state?.data?.phase==="ready"){
           const p=state.data;
-          check(p.planned===266 && p.mapperCandidates>0 && p.databaseBytes>0,"invalid background snapshot");
+          check(p.planned===286 && p.mapperCandidates>0 && p.databaseBytes>0,"invalid background snapshot");
           return p;
         }
         await sleep(100);
@@ -477,7 +477,7 @@ export async function run(mode, root, stage, sleep) {
     };
     const baseline=await stable("catalog");
     const metrics=["phase","catalogEpoch","planned","mapperCandidates","analyzed","indexed","elapsedMs","databaseBytes"];
-    check(baseline.catalogEpoch>0 && baseline.indexed===266 && baseline.mapperCandidates===20,"invalid catalog");
+    check(baseline.catalogEpoch>0 && baseline.indexed===286 && baseline.mapperCandidates===20,"invalid catalog");
     await stage("CACHE drafts begin");
     const recover=async(label,previous)=>{
       // Observe across the 750 ms rescan debounce. No trigger, retry or fabricated progress.
@@ -608,7 +608,7 @@ export async function run(mode, root, stage, sleep) {
     await wait(()=>master()?.checked && !master().disabled && !options.read().busy && options.read().status,"settings after close");
     const afterSettings=await status("settings-open");
     check(!afterSettings.loaded&&!afterSettings.persistent&&afterSettings.allowed,"settings changed released domain");
-    await wait(()=>indexStatus()?.textContent==="已启用 · 索引覆盖不完整"&&document.querySelector('[aria-label="索引位置"]')?.textContent===afterSettings.indexPath,"closed view settings");
+    await wait(()=>indexStatus()?.textContent==="已启用 · 索引已就绪"&&document.querySelector('[aria-label="索引位置"]')?.textContent===afterSettings.indexPath,"closed view settings");
     const last=await stable("closed");
     await stage("CACHE final bytes "+last.databaseBytes);
     await button("关闭设置");
