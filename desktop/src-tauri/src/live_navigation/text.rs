@@ -1137,7 +1137,7 @@ mod tests {
         let variants = ["ΐΰﬅKſσß", "ΐΰﬆKsςẞ", "ΐΰﬆKsςss", "ΐΰﬅkſςß"];
         let text = variants.map(|word| format!("{word}\r\nI\n")).concat()
             + "ΐΰﬅKſσß\nı\nΐΰﬅKſσß\nİ\n";
-        std::fs::write(&path, text).unwrap();
+        std::fs::write(&path, &text).unwrap();
         let mut c = search(&root, "test", Files::new());
         let query = "ΐΰﬅKſσß\ni";
         c.filters = Filters::compile(&json!({"caseSensitive":false}), query).unwrap();
