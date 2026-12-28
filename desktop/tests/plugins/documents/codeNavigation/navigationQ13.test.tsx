@@ -1903,3 +1903,54 @@ it("Mapper Ctrl 提示只描述可查声明，不消费导航票据，松开、�
   expect(t.resolveOrList).not.toHaveBeenCalled();
   expect(t.mapperOrigins).toHaveBeenCalledOnce();
 });
+
+it("Mapper 类型通过独立悬停读签名，保留推断、歧义和取消，空声明页不影响", async () => {
+  const source = '<mapper namespace="demo.Mapper">\n<resultMap type="SysUser" id="row"/>\n</mapper>';
+  const row = {
+    name: "SysUser", kind: "class", path: mapperXml, line: 2, epoch: 4, exact: false,
+    summary: "public class SysUser extends BaseEntity\ndemo.SysUser",
+    range: { start: { line: 1, character: 17 }, end: { line: 1, character: 24 } },
+  };
+  let rows = [row];
+  let late: (() => void) | undefined;
+  let defer = false;
+  const editorCall = vi.fn(async (input: Record<string, unknown>) => {
+    if (input.op !== "mapperHover") return;
+    if (defer) await new Promise<void>(resolve => { late = resolve; });
+    return { epoch: 4, complete: false, items: rows };
+  });
+  const origins = vi.fn((view: string) => Promise.resolve({ view, epoch: 4, items: [], complete: true }));
+  const t = setup({ mapperOrigins: origins, inspectCode: vi.fn(), cancelView: vi.fn(),
+    resolveOrList: vi.fn(), editorCall: editorCall as Grant["editorCall"] }, () => source, mapperXml);
+  const view = await mapperView('<resultMap type="SysUser" id="row"/>');
+  mapperViewport(view);
+  await waitFor(() => expect(origins).toHaveBeenCalled());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(view.state.doc.line(2).from + 19);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 10, right: 10, top: 0, bottom: 22 });
+  const move = () => fireEvent.mouseMove(view.contentDOM, { clientX: 12, clientY: 10, ctrlKey: true });
+  const clear = () => fireEvent.keyUp(document, { key: "Control" });
+  const link = () => view.contentDOM.querySelector(".aaw-mapper-link");
+  move();
+  await waitFor(() => expect(link()?.textContent).toBe("SysUser"));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip).toHaveTextContent("推断");
+  expect(tooltip).toHaveTextContent("public class SysUser extends BaseEntity");
+  expect(tooltip).toHaveTextContent("demo.SysUser");
+  clear();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  rows = [row, { ...row, summary: "other.SysUser" }];
+  move();
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("多个");
+  expect(screen.getByRole("tooltip")).not.toHaveTextContent("demo.SysUser");
+  clear();
+  defer = true;
+  move();
+  await waitFor(() => expect(late).toBeDefined());
+  clear();
+  late!();
+  await act(async () => { await Promise.resolve(); });
+  expect(editorCall).toHaveBeenCalledWith(expect.objectContaining({ op: "editorCancel" }));
+  expect(link()).toBeNull();
+  expect(t.resolve).not.toHaveBeenCalled();
+});

@@ -8,6 +8,19 @@ impl Workspace {
         name: &str,
         rendered: Option<&str>,
         cancel: &Cancellation,
+        visit: impl FnMut(Item),
+    ) -> Result<bool> {
+        self.visit_mapper_items(name, rendered, None, cancel, visit)
+    }
+
+    // Read-only H1 inspection. A hover never starts a navigation or replaces
+    // a user's active definition/references continuation.
+    pub(crate) fn visit_mapper_items(
+        &self,
+        name: &str,
+        rendered: Option<&str>,
+        position: Option<Position>,
+        cancel: &Cancellation,
         mut visit: impl FnMut(Item),
     ) -> Result<bool> {
         if self.language != Language::Java || !self.valid || self.session.is_empty() {
@@ -24,12 +37,16 @@ impl Workspace {
             workspace_id: self.id.clone(),
             session_id: self.session.clone(),
             revision: snapshot.revision,
-            operation: Operation::DocumentSymbol,
+            operation: if position.is_some() {
+                Operation::Hover
+            } else {
+                Operation::DocumentSymbol
+            },
             document: Some(Document {
                 uri: uri.clone(),
                 version: snapshot.version,
             }),
-            position: None,
+            position,
             query: None,
             include_declaration: None,
             limit: Some(200),

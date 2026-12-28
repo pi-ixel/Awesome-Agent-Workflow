@@ -436,6 +436,34 @@ fn java_mapper_host_contract() {
         assert_eq!(row["name"], "selectUserById");
         assert_eq!(row["range"]["start"]["line"], line);
     }
+    if !pressure {
+        let ticket = scope.request.load(Ordering::Acquire);
+        let input = json!({
+            "op":"mapperHover","request":{"requestId":"mapper-type"},
+            "path":display_path(&bound.join(xml)),"epoch":last_epoch,
+            "source":fs::read_to_string(bound.join(xml)).unwrap(),
+            "position":{"line":6,"character":23}
+        });
+        let hover = |request| scope.editor_query(ticket, request, &Windows::default());
+        let page = hover(input.clone()).unwrap();
+        assert_eq!(page["complete"], false);
+        assert_eq!(items(&page).len(), 1);
+        let row = &items(&page)[0];
+        assert_eq!(row["range"]["start"], json!({"line":6,"character":21}));
+        assert_eq!(row["range"]["end"], json!({"line":6,"character":28}));
+        assert_eq!(row["exact"], false);
+        assert_eq!(row["summary"], "public class SysUser extends BaseEntity\ncom.ruoyi.common.core.domain.entity.SysUser");
+        let mut stale = input.clone();
+        stale["epoch"] = json!(0);
+        assert!(hover(stale).is_err());
+        let mut wrong = input.clone();
+        wrong["source"] = json!("changed");
+        assert!(hover(wrong).is_err());
+        let mut plain = input;
+        plain["path"] = json!(display_path(&bound.join(other)));
+        assert!(hover(plain).is_err());
+        assert_eq!(scope.request.load(Ordering::Acquire), ticket);
+    }
     if mode == "large" || pressure {
         for (start, end) in [(big_java, big_xml), (big_xml, big_java)] {
             let text = fs::read_to_string(bound.join(start)).unwrap();
