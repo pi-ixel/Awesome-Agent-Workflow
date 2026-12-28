@@ -1,6 +1,8 @@
 // 重启只恢复用户明确开启的选择，每次重新校验项目权限。
 type Preference = "unavailable" | "off" | "on";
-let probe: (() => Promise<boolean>) | undefined;
+type Probe = (restore: boolean) => Promise<boolean>;
+let probe: Probe | undefined;
+let checking: Probe | undefined;
 let mounted = 0;
 // A reload can restore an explicit choice, never a session token or grant.
 const preferenceKey = "aaw.code-navigation.enabled.v1";
@@ -21,10 +23,14 @@ function updateScope(next: Scope) {
 }
 function refresh() {
   const check = probe;
-  if ((mounted || optedIn()) && check && value === "unavailable")
-    void check().catch(() => false).then((ok) => {
-      if (ok && probe === check && value === "unavailable") publish(optedIn() ? "on" : "off");
-    });
+  const restore = optedIn();
+  if ((!mounted && !restore) || !check || checking === check || value !== "unavailable") return;
+  checking = check;
+  void check(restore).catch(() => false).then((ok) => {
+    if (checking === check) checking = undefined;
+    if (ok && probe === check && value === "unavailable" && restore === optedIn())
+      publish(restore ? "on" : "off");
+  });
 }
 let value: Preference = "unavailable";
 const subscribers = new Set<() => void>();
@@ -42,7 +48,7 @@ export const navigationPreference = {
     };
   },
   register: (
-    check: () => Promise<boolean>,
+    check: Probe,
     observe?: (update: (scope: Scope) => void) => () => void,
   ) => {
     probe = check;
@@ -55,6 +61,7 @@ export const navigationPreference = {
       if (probe === check) {
         updateScope("unbound");
         probe = undefined;
+        checking = undefined;
         publish("unavailable");
       }
     };
