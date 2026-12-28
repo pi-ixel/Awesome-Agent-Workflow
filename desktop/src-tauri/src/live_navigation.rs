@@ -1046,7 +1046,7 @@ impl Scope {
         self.load(&self.root, used, &mut cache, lane, epoch, windows, plan)?;
         if let Some(saved) = saved {
             self.check_lane(lane, epoch)?;
-            saved.restore(&mut cache, epoch);
+            saved.restore(self, &mut cache, epoch);
         }
         if rebuilding && (cache.partial || cache.inventory.is_some()
             || !cache.deferred_mappers.is_empty() || cache.mapper_sources.is_some()

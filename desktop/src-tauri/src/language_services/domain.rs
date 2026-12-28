@@ -79,6 +79,9 @@ impl Domain {
     pub(crate) fn memory_only(&self) -> bool {
         self.memory_only
     }
+    pub(crate) fn belongs_to(&self, generation: &str) -> bool {
+        self.rt.scope() == generation && self.storage_ready()
+    }
     #[cfg(windows)]
     pub(crate) fn database_bytes(&self) -> Option<u64> {
         if self.memory_only() {
