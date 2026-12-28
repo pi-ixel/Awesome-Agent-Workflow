@@ -88,12 +88,19 @@ struct Entry {
     digest: [u8; 32],
     bytes: u64,
 }
+// A root proof is scoped to one synchronous call on this thread. Nested
+// bindings and other threads must independently establish directory identity.
+thread_local! {
+    static CHECKED_ROOT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 pub(crate) struct Inventory {
     root: PathBuf,
     entries: BTreeMap<String, Entry>,
     epoch: Arc<AtomicU64>,
     revision: u64,
     reads: Arc<ReadControl>,
+    trusted: Option<(u64, Arc<dyn Fn(bool) -> bool + Send + Sync>)>,
 }
 
 const CHUNK: usize = 64 * 1024;
@@ -154,6 +161,9 @@ fn open(path: &Path) -> Result<(File, Metadata)> {
     Ok((file, meta))
 }
 
+#[cfg(all(test, windows))]
+pub(crate) static SOURCE_STREAMS: AtomicU64 = AtomicU64::new(0);
+
 fn stream(
     path: &Path,
     expected: Option<u64>,
@@ -161,6 +171,8 @@ fn stream(
     mut consume: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<([u8; 32], u64)> {
     check()?;
+    #[cfg(all(test, windows))]
+    SOURCE_STREAMS.fetch_add(1, Ordering::Relaxed);
     let (mut file, initial) = open(path)?;
     if expected.is_some_and(|bytes| bytes != initial.len()) {
         return Err(Error::Stale);
@@ -219,6 +231,30 @@ fn append(data: &mut Vec<u8>, chunk: &[u8], expected: usize) -> Result<()> {
 }
 
 impl Inventory {
+    pub(crate) fn ready_java(
+        root: &Path,
+        files: Vec<(String, (String, [u8; 32], u64))>,
+        epoch: Arc<AtomicU64>,
+        revision: u64,
+        reads: Arc<ReadControl>,
+        generation: u64,
+        current: Arc<dyn Fn(bool) -> bool + Send + Sync>,
+    ) -> Result<Self> {
+        let mut entries = BTreeMap::new();
+        let language = Language::Java;
+        for (name, (confirmed, digest, bytes)) in files {
+            if !name.ends_with(".java") { return Err(Error::Denied); }
+            let key = uri(language, root, &name)?;
+            if key != confirmed { return Err(Error::Stale); }
+            let entry = Entry { name: name.into(), language, digest, bytes };
+            if entries.insert(key, entry).is_some() { return Err(Error::Invalid); }
+        }
+        let result = Self { root: root.into(), entries, epoch, revision, reads,
+            trusted: Some((generation, current)) };
+        if !result.valid() { return Err(Error::Stale); }
+        Ok(result)
+    }
+
     pub(crate) fn capture(
         root: &Path,
         names: &[String],
@@ -270,6 +306,7 @@ impl Inventory {
             epoch,
             revision,
             reads,
+            trusted: None,
         })
     }
 
@@ -323,6 +360,31 @@ impl Inventory {
     }
     pub(crate) fn valid(&self) -> bool {
         self.epoch.load(Ordering::Acquire) == self.revision
+            && self.trusted.as_ref().is_none_or(|(generation, current)| {
+                current(CHECKED_ROOT.get() == Some(*generation))
+            })
+    }
+
+    // No result escapes until a second identity check. Never reuse the proof
+    // between requests. Each stream still verifies its own path and SHA-256.
+    pub(crate) fn with_checked_root<T>(&self, run: impl FnOnce() -> T) -> Result<T> {
+        let Some((generation, current)) = &self.trusted else { return Ok(run()) };
+        let check = || {
+            if self.epoch.load(Ordering::Acquire) != self.revision || !current(false) {
+                return Err(Error::Stale);
+            }
+            Ok(())
+        };
+        struct Restore(Option<u64>);
+        impl Drop for Restore {
+            fn drop(&mut self) { CHECKED_ROOT.set(self.0); }
+        }
+        check()?;
+        let restore = Restore(CHECKED_ROOT.replace(Some(*generation)));
+        let result = run();
+        drop(restore);
+        check()?;
+        Ok(result)
     }
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.values().map(|entry| entry.name.as_ref())
@@ -501,6 +563,18 @@ impl hyper_lsp_core::shared::WorkspaceFiles for ProbeFiles {
 }
 
 impl hyper_lsp_core::shared::WorkspaceFiles for Inventory {
+    fn trusted_epoch(&self) -> Option<u64> {
+        let (generation, _) = self.trusted.as_ref()?;
+        self.valid().then_some(*generation)
+    }
+    #[cfg(windows)]
+    fn confirmed_digest(&self, key: &str) -> Result<Option<[u8; 32]>> {
+        if self.trusted.is_none() { return Ok(None); }
+        if !self.valid() { return Err(Error::Stale); }
+        let entry = self.entries.get(key).ok_or(Error::Denied)?;
+        Ok(Some(entry.digest))
+    }
+
     fn visit(
         &self,
         cancel: &Cancellation,

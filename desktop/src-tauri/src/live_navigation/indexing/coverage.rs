@@ -16,6 +16,7 @@ use windows_sys::Win32::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
         FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
         FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+        FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_ATTRIBUTES,
         ReadDirectoryChangesW,
     },
     System::{
@@ -34,10 +35,11 @@ fn event() -> io::Result<OwnedHandle> {
 pub(super) struct Lease(Arc<OwnedHandle>, DirectoryIdentity, Arc<AtomicBool>, Arc<OwnedHandle>);
 impl Lease {
     pub(super) fn valid(&self, root: &Path) -> bool {
-        self.1.check(root).is_ok()
-            // A completed request may still be awaiting its handler. Do not
-            // assert coverage in the meantime.
-            && unsafe { WaitForSingleObject(self.3.as_raw_handle(), 0) } == WAIT_TIMEOUT
+        self.1.check(root).is_ok() && self.uninterrupted()
+    }
+    pub(super) fn uninterrupted(&self) -> bool {
+        // A completed request may still be awaiting its handler.
+        (unsafe { WaitForSingleObject(self.3.as_raw_handle(), 0) } == WAIT_TIMEOUT)
             && !self.2.load(Ordering::Acquire)
     }
 }
@@ -100,7 +102,8 @@ pub(super) fn arm(scope: &Arc<Scope>, pass: &Arc<Pass>) -> io::Result<Lease> {
         let started = unsafe { ReadDirectoryChangesW(
             dir, buffer.as_mut_ptr().cast(), std::mem::size_of_val(&buffer) as u32, 1,
             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
-            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE |
+            FILE_NOTIFY_CHANGE_SECURITY | FILE_NOTIFY_CHANGE_ATTRIBUTES,
             null_mut(), &mut op, None,
         ) };
         if started == 0 {
