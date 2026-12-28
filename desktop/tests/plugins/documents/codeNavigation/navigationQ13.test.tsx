@@ -709,7 +709,7 @@ function mapperViewport(view: EditorView) {
   });
   fireEvent.scroll(body);
 }
-it("只有路径匹配且当前可见范围内无映射声明的 XML 不占用箭头栏", async () => {
+it("Mapper 路径即使当前无映射声明也保留空列，不生成虚假按钮", async () => {
   const mapperOrigins = vi.fn((view: string) => Promise.resolve({
     view, epoch: 4, complete: true, items: [],
   }));
@@ -719,7 +719,7 @@ it("只有路径匹配且当前可见范围内无映射声明的 XML 不占用�
   const view = await mapperView("<theme/>");
   mapperViewport(view);
   await waitFor(() => expect(mapperOrigins).toHaveBeenCalledOnce());
-  expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBeNull();
+  expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBeTruthy();
   expect(view.scrollDOM.querySelector(".code-gutter")).toBeNull();
 });
 async function mapperGutter(path: string) {
@@ -742,10 +742,13 @@ async function mapperGutter(path: string) {
   t.versions.set(mapperJava, "j1");
   t.versions.set(mapperXml, "x1");
   const view = await mapperView(xml ? xmlStatement : javaMethod);
+  const lane = view.scrollDOM.querySelector(".aaw-source-markers");
+  expect(lane).toBeTruthy();
   mapperViewport(view);
   const arrow = await screen.findByRole("button", {
     name: (xml ? "查找 Java 声明" : "查找 Mapper") + " selectUserById",
   });
+  expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBe(lane);
   return { ...t, arrow, inspectCode, mapperOrigins, resolveOrList, origin, view };
 }
 it.each([mapperJava, mapperXml])("Mapper 箭头按可见声明查找，点击后只查一次并居中：%s", async (path) => {
