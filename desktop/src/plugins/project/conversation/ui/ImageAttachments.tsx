@@ -1,4 +1,5 @@
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
+import { XIcon } from "../../../../shared/ui/icons.tsx";
 import { useState } from "react";
 import { ImagePreviewDialog } from "../../../../shared/ui/markdown/MarkdownImage.tsx";
 import type { DraftImage } from "../../composer/types.ts";
@@ -49,7 +50,7 @@ export function ImageAttachments({
                 onClick={() => onRemove(index)}
                 className="absolute -right-1 -top-1 flex items-center justify-center rounded-pill border border-line bg-surface text-ink opacity-0 group-hover/image:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
               >
-                ×
+                <XIcon />
               </IconButton>
             </div>
           ))}
