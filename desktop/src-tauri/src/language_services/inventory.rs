@@ -197,6 +197,8 @@ fn stream(
         return Err(Error::Stale);
     }
     check()?;
+    #[cfg(all(test, windows, aaw_navigation))]
+    crate::live_navigation::query_probe::read(path, bytes, true);
     Ok((digest.finalize().into(), bytes))
 }
 
@@ -373,6 +375,8 @@ impl Inventory {
                 return Err(Error::Stale);
             }
             self.reads.check()?;
+            #[cfg(all(test, windows, aaw_navigation))]
+            crate::live_navigation::query_probe::event(|m| m.enumerated += 1);
             visit(key)?;
         }
         if !self.valid() {

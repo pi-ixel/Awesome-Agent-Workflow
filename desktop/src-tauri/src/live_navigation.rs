@@ -372,6 +372,8 @@ impl Scope {
                     break;
                 }
                 self.check_lane(lane, epoch)?;
+                #[cfg(all(test, windows, aaw_navigation))]
+                crate::live_navigation::query_probe::event(|m| m.metadata += 1);
                 let path = root.join(name);
                 let meta = path.symlink_metadata().map_err(|_| STALE)?;
                 if !meta.is_file() {
@@ -575,6 +577,8 @@ impl Scope {
             if text.len() as u64 != len {
                 return Err(STALE.into());
             }
+            #[cfg(all(test, windows, aaw_navigation))]
+            crate::live_navigation::query_probe::read(&path, len, false);
             let text: Arc<str> = text.into();
             cache.last_symbols = None;
             if staged
@@ -731,6 +735,8 @@ impl Scope {
                 return Err(STALE.into());
             }
             let mut reader = std::fs::File::open(&target).map_err(|_| STALE)?;
+            #[cfg(all(test, windows))]
+            let mut proof_bytes = 0u64;
             let mut digest = Sha256::new();
             let mut bytes = [0; 64 * 1024];
             loop {
@@ -739,8 +745,12 @@ impl Scope {
                 if n == 0 {
                     break;
                 }
+                #[cfg(all(test, windows))]
+                { proof_bytes += n as u64; }
                 digest.update(&bytes[..n]);
             }
+            #[cfg(all(test, windows))]
+            query_probe::read(&target, proof_bytes, true);
             if <[u8; 32]>::from(digest.finalize()) != *proof
                 || target.canonicalize().ok().as_ref() != Some(&target)
             {
@@ -765,6 +775,8 @@ impl Scope {
         {
             return Err(STALE.into());
         }
+        #[cfg(all(test, windows, aaw_navigation))]
+        crate::live_navigation::query_probe::read(&self.root.join(&name), expected.len() as u64, false);
         self.verify()?;
         self.check_lane(lane, epoch)?;
         Ok(Value::Bool(true))
@@ -1464,6 +1476,8 @@ impl Scope {
                         {
                             return Err(STALE.into());
                         }
+                        #[cfg(all(test, windows, aaw_navigation))]
+                        crate::live_navigation::query_probe::read(&self.root.join(p), cache.disk[p].len() as u64, false);
                     }
                     self.verify()?;
                     self.check_lane(lane, epoch)?;
@@ -1904,3 +1918,6 @@ mod persistence_test;
 mod ruoyi_test;
 #[cfg(all(test, windows))]
 mod web_model_test;
+
+#[cfg(all(test, windows))]
+pub(crate) mod query_probe;

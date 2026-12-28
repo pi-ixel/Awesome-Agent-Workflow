@@ -188,6 +188,8 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
                 continue;
             }
         };
+        #[cfg(all(test, windows, aaw_navigation))]
+        crate::live_navigation::query_probe::directory(&current);
         let mut listing = listing.peekable();
         let mut prefix = relative_label(&dir);
         if !prefix.is_empty() {
@@ -232,6 +234,8 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
                 notices.unreadable = true;
                 break;
             }
+            #[cfg(all(test, windows, aaw_navigation))]
+            crate::live_navigation::query_probe::event(|m| m.entries += entries.len());
             for (name, folded_name, directory, link) in entries {
                 if directory && !link && !SKIP.contains(&folded_name.as_str()) {
                     queue.push_back(dir.join(&name));
@@ -295,6 +299,8 @@ impl Search {
         if index.notice.is_some() || index.error.is_some() {
             return Err("文件列表不完整".into());
         }
+        #[cfg(all(test, windows, aaw_navigation))]
+        crate::live_navigation::query_probe::event(|m| m.catalog += index.entries.len());
         Ok(Some(
             index
                 .entries
