@@ -501,7 +501,8 @@ export function editorAssistance({
         write: (visible) => {
           if (!visible)
             queueMicrotask(() => {
-              if (!this.disposed && generation === this.generation)
+              // 滚动时已清理旧悬停，此后的指针请求与屏外光标无关。
+              if (!this.disposed && generation === this.generation && !this.preview)
                 this.close();
             });
         },

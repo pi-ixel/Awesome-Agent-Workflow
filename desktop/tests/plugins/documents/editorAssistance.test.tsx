@@ -536,6 +536,23 @@ const call = {
   summary: "普通说明",
   source: { path: "C:/workspace/src/Model.java", range: range(3, 8, 10) },
 } as const;
+it("滚动前的光标测量迟到，不能取消后来的 Ctrl 指针查询", async () => {
+  const { view, content, query } = setup("value", ["hover"], (q) => Promise.resolve(page(q, [call])));
+  await act(() => Promise.resolve());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(2);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 20, right: 20, top: 0, bottom: 22 });
+  const measure = vi.spyOn(view, "requestMeasure");
+  fireEvent.scroll(view.scrollDOM);
+  const request = measure.mock.calls.map(args => args[0]).find(args =>
+    args?.key && typeof args.key === "object" && "scrolled" in args.key,
+  );
+  expect(request?.write).toBeDefined();
+  fireEvent.mouseMove(content, { ctrlKey: true, clientX: 20, clientY: 10 });
+  expect(query).toHaveBeenCalledOnce();
+  await act(() => Promise.resolve(request!.write!(false, view)));
+  expect(query.mock.calls[0]![1].aborted).toBe(false);
+  await waitFor(() => expect(content.querySelector(".aaw-definition-link")).toBeTruthy());
+});
 it("预判被取消时不阻止正式悬停按当前版本查询", async () => {
   const { view, content, query } = setup("value", ["hover"], async (q) => {
     if (query.mock.calls.length === 1) throw Error("失效");
