@@ -407,7 +407,9 @@ impl Workspace {
         // replaying the authenticated chain, never by accepting a provider cursor
         // from the renderer. Only a single page is resident between advances.
         let mut seen = BTreeSet::new();
+        let rt=std::time::Instant::now();
         let mut page = editor.run(ticket, cancel);
+        if payload["action"]["op"]=="completion" { eprintln!("RS provider_run={} items={}",rt.elapsed().as_micros(),page.items.len()); }
         for _ in 0..skip {
             editor.revalidate(&page, cancel)?;
             ticket = page.next.take().ok_or(Status::Stale)?;
