@@ -20,6 +20,7 @@ import {
 import { createRightPanelStore } from "../../../../src/plugins/workbench/layout/rightPanelStore.ts";
 import { webviewStorage } from "../../../../src/plugins/host/service.ts";
 import { pathKey } from "../../../../src/shared/panelPaths.ts";
+import { indexProgress } from "../../../../src/shared/indexProgress.ts";
 import { codeOptions } from "../../../../src/shared/codeOptions.ts";
 import { createConfigurationScope } from "../../../../src/plugins/configuration/storage/records.ts";
 import { createShortcuts } from "../../../../src/plugins/workbench/shortcuts/registry.ts";
@@ -1143,6 +1144,7 @@ it("候选加号只加入当前会话", async () => {
 });
 function richFixture(
   options: {
+    epoch?: () => number;
     partial?: boolean;
     multiple?: boolean;
     windows?: boolean;
@@ -1240,9 +1242,9 @@ function richFixture(
         : declarations;
       return Promise.resolve({
         view,
-        epoch: 4,
+        epoch: options.epoch?.() ?? 4,
         complete: !options.partial,
-        items: path === a ? items : [],
+        items: path === a ? items.map((item) => ({ ...item, epoch: options.epoch?.() ?? 4 })) : [],
       });
     },
   );
@@ -1291,6 +1293,32 @@ it("Hosted 可见范围一次查询，类名筛选重载，方法空行不误归
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(window.getSelection()?.toString()).toBe("deleteBrand");
 });
+it("后台清单换代后原位置重新获取可见箭头，点击只使用新 epoch", async () => {
+  let epoch = 4;
+  const t = richFixture({ epoch: () => epoch });
+  await t.ready();
+  const confirm = vi.fn<Grant["confirm"]>((_path, version) => Promise.resolve(version === epoch));
+  t.grant.confirm = confirm;
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  try {
+    act(() => {
+      epoch = 5;
+      indexProgress.bind(() => Promise.resolve({
+        phase: "partial", catalogEpoch: epoch, planned: 2, analyzed: 2, indexed: 2, elapsedMs: 37,
+      }), 1);
+    });
+    await waitFor(() => expect(t.inspectCode.mock.calls.filter((c) => c[3])).toHaveLength(2));
+    const arrow = await screen.findByRole("button", { name: /转到实现 go/ });
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(arrow);
+    await t.row(b);
+    expect(confirm).toHaveBeenCalledWith(b, 5);
+    expect(confirm).not.toHaveBeenCalledWith(b, 4);
+  } finally {
+    indexProgress.bind();
+  }
+});
+
 it("Hosted 只有可信唯一箭头可直接跳转", async () => {
   const t = richFixture();
   const arrow = await t.ready();

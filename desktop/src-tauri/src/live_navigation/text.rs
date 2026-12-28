@@ -701,6 +701,12 @@ impl Scope {
     ) -> Result<Value> {
         self.verify()?;
         let id = string(&input, "id")?.to_owned();
+        // The very first text search may reuse the directory listing even
+        // without a preceding semantic lookup or status poll.
+        let _foreground = (input["op"] != "textClose").then(|| self.indexing.foreground());
+        if _foreground.is_some() {
+            self.indexing.check_saved(self)?;
+        }
         let mut slot = self.text.lock().map_err(|_| STALE)?;
         if input["op"] == "textClose" {
             if slot.as_ref().is_some_and(|c| c.id == id) {

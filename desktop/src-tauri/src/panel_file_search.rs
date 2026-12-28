@@ -25,13 +25,21 @@ struct Traversal {
     manifests: Vec<String>,
 }
 
-fn descend(parent: &Path, root: bool, folded: &str) -> io::Result<bool> {
+fn policy() -> &'static Traversal {
     static POLICY: std::sync::OnceLock<Traversal> = std::sync::OnceLock::new();
-    let policy = POLICY.get_or_init(|| {
+    POLICY.get_or_init(|| {
         serde_json::from_str(include_str!("directoryTraversal.json"))
             .expect("invalid shared directory policy")
-    });
-    if policy.excluded.iter().any(|name| name == folded) {
+    })
+}
+
+pub(crate) fn always_excluded(folded: &str) -> bool {
+    policy().excluded.iter().any(|name| name == folded)
+}
+
+fn descend(parent: &Path, root: bool, folded: &str) -> io::Result<bool> {
+    let policy = policy();
+    if always_excluded(folded) {
         return Ok(false);
     }
     if folded != policy.dependency.as_str() {

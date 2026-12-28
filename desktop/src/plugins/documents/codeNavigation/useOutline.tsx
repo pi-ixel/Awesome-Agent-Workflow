@@ -2,6 +2,7 @@ import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { EditorView } from "@codemirror/view";
 import { ArrowDownIcon, ArrowUpIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
+import { indexProgress } from "../../../shared/indexProgress.ts";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { CandidatePage } from "../../host/types.ts";
 import type { DocumentsService } from "../service.ts";
@@ -210,6 +211,12 @@ export function useOutline(
       if (live) caret(new Event("selectionchange"));
     });
     let paused = 0;
+    let staleCatalog = false;
+    const reloadCatalog = () => {
+      if (!live || !grant.current()) return;
+      live = false;
+      refresh((n) => n + 1);
+    };
     let inspecting = false;
     const blocked = () =>
       !!document.querySelector(
@@ -363,8 +370,25 @@ export function useOutline(
         inspecting = false;
       }
       return () => {
-        if (--paused === 0 && active()) schedule();
+        if (--paused !== 0) return;
+        if (staleCatalog) reloadCatalog();
+        else if (active()) schedule();
       };
+    });
+    // A completed scan may invalidate a pre-watch catalog. Keep matching
+    // inspections, and never restart the index from this observer.
+    let seenCatalog = indexProgress.read()?.data?.catalogEpoch;
+    const stopCalibration = indexProgress.subscribe(() => {
+      const data = indexProgress.read()?.data;
+      const epoch = data?.catalogEpoch;
+      if (epoch == null || epoch === seenCatalog ||
+          (data?.phase !== "indexing" && data?.phase !== "partial" && data?.phase !== "ready")) return;
+      seenCatalog = epoch;
+      if (!live || (!view && !doc) || !grant.current()) return;
+      const inspected = doc?.page.epoch;
+      if (inspected !== undefined && inspected >= epoch) return;
+      if (paused) staleCatalog = true;
+      else reloadCatalog();
     });
     let observer: ResizeObserver | undefined;
     const ready = watchScope(documents, grant.root, (failed) => {
@@ -392,6 +416,7 @@ export function useOutline(
     document.addEventListener("selectionchange", caret);
     return () => {
       live = false;
+      stopCalibration();
       window.clearTimeout(timer);
       registerPause(undefined);
       observer?.disconnect();
