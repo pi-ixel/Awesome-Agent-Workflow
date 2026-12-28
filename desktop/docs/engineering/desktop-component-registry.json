@@ -278,6 +278,14 @@
       "PreviewBody/plugins/documents/ui/SourceEditor.tsx#SourceEditor@gutterLane → (inline)"
     ]
   },
+  "plugins/documents/ui/IndexIndicator.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "IndexIndicator"
+      ]
+    },
+    "targets": []
+  },
   "plugins/documents/ui/FileTree.tsx": {
     "definitions": {
       "导航与列表": ["FileTree"]
