@@ -73,7 +73,17 @@ impl Domain {
         cancel: &Cancellation,
         guard: impl Fn() -> bool,
     ) -> Result<Report> {
-        self.background(key, names, classify, budget, cancel, guard, false)
+        self.background(key, names, classify, budget, cancel, guard, false, false)
+    }
+
+    /// A clean foreground session may already have hot facts. A resident hit
+    /// alone cannot certify the backing store for the saved-file handoff.
+    pub(crate) fn index_covered_batch(
+        &mut self, key: &str, names: &[String],
+        classify: impl Fn(&str) -> Option<Language>, budget: &Arc<Budget>,
+        cancel: &Cancellation, guard: impl Fn() -> bool,
+    ) -> Result<Report> {
+        self.background(key, names, classify, budget, cancel, guard, false, true)
     }
 
     /// Dedicated background domain. Drop it on error or before the foreground
@@ -90,7 +100,7 @@ impl Domain {
         if self.foreground.load(Ordering::Acquire) {
             return Err(Error::Conflict);
         }
-        self.background(key, names, classify, budget, cancel, guard, true)
+        self.background(key, names, classify, budget, cancel, guard, true, false)
     }
 
     fn background(
@@ -102,6 +112,7 @@ impl Domain {
         cancel: &Cancellation,
         guard: impl Fn() -> bool,
         idle: bool,
+        verify_hot: bool,
     ) -> Result<Report> {
         let check = || {
             if cancel.cancelled() {
@@ -216,16 +227,24 @@ impl Domain {
             let receipts = self.retained().ok_or(Error::Unavailable)?;
             drop(handle.file_facts(key, analyzer, &id, cancel)?);
             check()?;
+            let retained = self.retained().and_then(|after| after.checked_sub(receipts));
+            #[cfg(windows)]
+            let proven = retained == Some(1) || (verify_hot && retained == Some(0) && {
+                let hit = handle.host.read_cached_facts(key, analyzer, &id, cancel)?;
+                hit.facts.is_some() && hit.snapshot.text == text
+            });
+            #[cfg(not(windows))]
+            let proven = retained == Some(1);
             confirm(&path, &text, cancel)?;
             if session.revision() != revision {
                 return Err(Error::Stale);
             }
             report.analyzed += 1;
-            if self
-                .retained()
-                .and_then(|after| after.checked_sub(receipts))
-                == Some(1)
-            {
+            if proven {
+                if verify_hot {
+                    use sha2::{Digest, Sha256};
+                    report.verified.push((id, Sha256::digest(text.as_bytes()).into(), text.len() as u64));
+                }
                 report.indexed += 1;
             } else {
                 report.limited = true;

@@ -17,7 +17,7 @@ pub struct Report {
     pub peak: usize,
     pub batches: usize,
     pub limited: bool,
-    // Only the confirmed idle batch produces these, in submitted URI order.
+    // Confirmed disk-backed sources only, in submitted URI order.
     pub(crate) verified: Vec<(String, [u8; 32], u64)>,
 }
 impl Report {

@@ -20,6 +20,9 @@ struct Resume {
 pub(crate) struct Continuations(Arc<Mutex<BTreeMap<String, Resume>>>);
 
 impl Continuations {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.lock().is_ok_and(|entries| entries.is_empty())
+    }
     pub(crate) fn cancel(&self, request_id: &str) {
         if let Ok(mut entries) = self.0.lock() {
             entries.remove(request_id);
