@@ -907,7 +907,7 @@ export function FilePreview({
         <Breadcrumb
           scroll
           label="文件路径"
-          className="min-w-0 flex-1 px-3 text-sm @max-[360px]/preview:px-0"
+          className="min-w-0 flex-1 px-3 text-sm"
           items={[
             ...(breadcrumb.rootLabel
               ? [{ key: breadcrumb.rootPath, label: breadcrumb.rootLabel, onSelect: onNavigate ? () => onNavigate(breadcrumb.rootPath) : undefined }]
@@ -948,7 +948,7 @@ export function FilePreview({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 pl-2 pr-1.5 @max-[360px]/preview:gap-0 @max-[360px]/preview:px-0">
-        <IndexIndicator command={grant?.current() && insidePath(grant.root, path) ? grant.indexProgress : undefined} />
+        {grant?.current() && insidePath(grant.root, path) && <IndexIndicator command={grant.indexProgress} />}
         {/* Keep the save button anchored through dirty, saving and clean states. */}
         {dirty || (document && !remoteSource) ? (
           <span

@@ -696,7 +696,15 @@ export async function run(mode, root, stage, sleep) {
     await button("取消");
     await wait(() => row7() === "M" + original, "cancel retained");
     await shot(9);
+    const saveTarget = btn("保存文件");
+    if (!saveTarget || saveTarget.disabled || !all('[data-hint="修改尚未写入磁盘"]').length)
+      throw Error("expected dirty document before save");
+    let savedByClick = false;
+    saveTarget.addEventListener("click", event => {
+      savedByClick = event.isTrusted && event.composedPath().includes(saveTarget);
+    }, {capture: true, once: true});
     await button("保存文件");
+    if (!savedByClick) throw Error("save button missed");
     await sleep(600);
     if (trusted < 23) throw Error("missing clicks");
     await wait(
