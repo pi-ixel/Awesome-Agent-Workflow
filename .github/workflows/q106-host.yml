@@ -1,0 +1,58 @@
+name: Q106 Windows Desktop direct2 G1 mixed durability and Java controls
+on:
+  push:
+    branches: [probe/q106-g1-direct2]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [ed766d3b48e8add9fdba301416f5deefef657f3d]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/java-navigation-g1 -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Read pinned public Java sources only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ruoyi
+          git init -q $root
+          git -C $root fetch -q --depth=1 https://github.com/yangzongzhuan/RuoYi-Vue.git e7e155063cfd8d6993625835b5bd3910260cc981
+          if ($LASTEXITCODE) { throw 'fetch' }
+          git -C $root -c core.autocrlf=false checkout --detach FETCH_HEAD --quiet
+          if ($LASTEXITCODE) { throw 'checkout' }
+          git -C $root rev-parse HEAD
+          "AAW_RUOYI=$root" >> $env:GITHUB_ENV
+      - name: Locked graph, ordinary controls and mixed saved batches
+        working-directory: desktop/java-navigation-g1
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          cargo tree --locked -p hyper-java-lsp --depth 1
+          if($LASTEXITCODE){throw 'graph'}
+          $bad=@()
+          cargo test --release --locked --no-fail-fast
+          if($LASTEXITCODE){$bad+='ordinary'}
+          cargo test --release --locked --test rebuild_batches large_restart -- --ignored --exact --nocapture
+          if($LASTEXITCODE){$bad+='mixed'}
+          cargo test --release --locked --test shared_runtime ruoyi_java_arrows -- --ignored --exact --nocapture
+          if($LASTEXITCODE){$bad+='arrows'}
+          cargo test --release --locked --test shared_runtime ruoyi -- --ignored --exact --nocapture
+          if($LASTEXITCODE){$bad+='ruoyi'}
+          if($bad.Count){throw "failed $bad"}
