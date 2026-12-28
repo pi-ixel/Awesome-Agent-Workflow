@@ -48,7 +48,7 @@ const scope = StateField.define<Range | null>({
 });
 const inScope: NonNullable<SearchQuery["test"]> = (_, state, from, to) => {
   const range = state.field(scope);
-  return !range || (from >= range.from && to <= range.to);
+  return !range || (range.from < range.to && from >= range.from && to <= range.to);
 };
 
 function createMarkdownFind(view: EditorView) {
@@ -58,6 +58,8 @@ function createMarkdownFind(view: EditorView) {
   let matches: { from: number; to: number }[] = [];
   let snapshot = {
     limited: false,
+    invalidScope: false,
+    canLimit: false,
     query: getSearchQuery(view.state),
     matchCount: 0,
     activeIndex: -1,
@@ -112,8 +114,11 @@ function createMarkdownFind(view: EditorView) {
     if (query === previous && !docChanged && !selectionSet && open === wasOpen)
       return;
     const selection = state.selection.main;
+    const range = state.field(scope);
     snapshot = {
-      limited: !!state.field(scope),
+      limited: !!range,
+      invalidScope: !!range && range.from === range.to,
+      canLimit: !selection.empty && !searchSelection,
       query,
       matchCount: matches.length,
       activeIndex: matches.findIndex(
@@ -164,6 +169,10 @@ function createMarkdownFind(view: EditorView) {
         setQuery({}, null);
       }
     },
+    limitToSelection() {
+      const selected = view.state.selection.main;
+      if (!disposed && !selected.empty && !searchSelection) setQuery({}, selected);
+    },
     clearScope() {
       setQuery({}, null);
     },
@@ -188,7 +197,7 @@ function createMarkdownFind(view: EditorView) {
       if (!disposed) (direction < 0 ? findPrevious : findNext)(view);
     },
     replace(all: boolean) {
-      if (!disposed) (all ? replaceAll : replaceNext)(view);
+      if (!disposed && !snapshot.invalidScope) (all ? replaceAll : replaceNext)(view);
     },
     selectAll(this: void) {
       if (disposed || !matches.length) return;

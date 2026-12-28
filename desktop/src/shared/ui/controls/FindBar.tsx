@@ -24,7 +24,8 @@ export function FindBar({
   docked = false,
   leading,
   options,
-  actions,
+  menu,
+  status,
   children,
 }: {
   readonly label: string;
@@ -42,7 +43,8 @@ export function FindBar({
   readonly docked?: boolean;
   readonly leading?: ReactNode;
   readonly options?: ReactNode;
-  readonly actions?: ReactNode;
+  readonly menu?: ReactNode;
+  readonly status?: string;
   readonly children?: ReactNode;
 }) {
   useEffect(() => {
@@ -61,77 +63,81 @@ export function FindBar({
         : "@container/find absolute top-3 left-1/2 z-30 w-[min(360px,calc(100%-1rem))] -translate-x-1/2 overflow-hidden"}
     >
       <div className={docked
-        ? "flex h-9 items-center gap-1 px-1 @max-[330px]/find:gap-0 @max-[285px]/find:px-0 @max-[199px]/find:overflow-x-auto"
+        ? "flex h-[37px] items-center gap-0.5 px-2 @min-[465px]/find:[&_button]:[--icon-button-box:27px]! @min-[465px]/find:[&_button]:h-7! @max-[465px]/find:px-1 @max-[330px]/find:gap-0 @max-[285px]/find:px-0"
         : "flex h-9 items-center gap-1.5 px-2 @max-[239px]/find:h-auto @max-[239px]/find:flex-wrap @max-[239px]/find:justify-end @max-[239px]/find:py-1"}>
-        {leading}
-        <div className={docked
-          ? "flex min-h-6 min-w-12 flex-1 items-center gap-1.5"
-          : "flex min-h-6 min-w-0 flex-1 items-center gap-1.5 @max-[239px]/find:basis-full"}>
-          {!leading && <SearchIcon className="ui-icon-14 shrink-0 text-ink" />}
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Escape") {
-                event.preventDefault();
-                onClose();
-              } else if (
-                event.key === "ArrowUp" ||
-                event.key === "ArrowDown" ||
-                (enterNavigates && event.key === "Enter")
-              ) {
-                event.preventDefault();
-                if (matchCount === 0) return;
-                if (
+        <div className={docked ? "flex h-full min-w-0 flex-1 items-center gap-[inherit] overflow-x-auto" : "contents"}>
+          {leading}
+          {menu}
+          <div className={docked
+            ? "flex min-h-6 min-w-12 @max-[199px]/find:min-w-9 flex-1 items-center gap-1.5"
+            : "flex min-h-6 min-w-0 flex-1 items-center gap-1.5 @max-[239px]/find:basis-full"}>
+            {!menu && <SearchIcon className="ui-icon-14 shrink-0 text-ink" />}
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  onClose();
+                } else if (
                   event.key === "ArrowUp" ||
-                  (event.key === "Enter" && event.shiftKey)
-                )
-                  onPrevious();
-                else onNext();
-              }
-            }}
-            placeholder={placeholder}
-            aria-label={placeholder}
-            className={findFieldClass}
-          />
-        </div>
-        {options}
-        <div
-          aria-live="polite"
-          className="min-w-9 shrink-0 text-center text-xs font-medium text-ink-mute tabular-nums"
-        >
-          {matchCount > 0 ? activeIndex + 1 : 0}/{matchCount}
-        </div>
-        <div className={docked
-          ? "flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5 @max-[285px]/find:hidden"
-          : "flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5"}>
-          <IconButton
-            iconSize="compact"
-            type="button"
-            aria-label="上一个结果"
-            data-hint="上一个结果"
-            disabled={!matchCount}
-            onClick={onPrevious}
-            className={findActionClass}
+                  event.key === "ArrowDown" ||
+                  (enterNavigates && event.key === "Enter")
+                ) {
+                  event.preventDefault();
+                  if (matchCount === 0) return;
+                  if (
+                    event.key === "ArrowUp" ||
+                    (event.key === "Enter" && event.shiftKey)
+                  )
+                    onPrevious();
+                  else onNext();
+                }
+              }}
+              placeholder={placeholder}
+              aria-label={placeholder}
+              className={findFieldClass}
+            />
+          </div>
+          {options}
+          <div
+            aria-live="polite"
+            className={docked
+              ? "min-w-9 @max-[199px]/find:min-w-0 shrink-0 text-center text-ui-caption text-ink-mute tabular-nums"
+              : "min-w-9 shrink-0 text-center text-xs font-medium text-ink-mute tabular-nums"}
           >
-            <ArrowUpIcon className="ui-icon-14" />
-          </IconButton>
-          <IconButton
-            iconSize="compact"
-            type="button"
-            aria-label="下一个结果"
-            data-hint="下一个结果"
-            disabled={!matchCount}
-            onClick={onNext}
-            className={findActionClass}
-          >
-            <ArrowDownIcon className="ui-icon-14" />
-          </IconButton>
+            {status ? <span className="text-danger-ink">{status}</span> : <>{matchCount > 0 ? activeIndex + 1 : 0}/{matchCount}</>}
+          </div>
+          <div className={docked
+            ? "flex shrink-0 items-center gap-0.5 before:h-4 before:border-l before:border-line @max-[285px]/find:hidden"
+            : "flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5"}>
+            <IconButton
+              iconSize="compact"
+              type="button"
+              aria-label="上一个结果"
+              data-hint="上一个结果"
+              disabled={!matchCount}
+              onClick={onPrevious}
+              className={findActionClass}
+            >
+              <ArrowUpIcon className="ui-icon-14" />
+            </IconButton>
+            <IconButton
+              iconSize="compact"
+              type="button"
+              aria-label="下一个结果"
+              data-hint="下一个结果"
+              disabled={!matchCount}
+              onClick={onNext}
+              className={findActionClass}
+            >
+              <ArrowDownIcon className="ui-icon-14" />
+            </IconButton>
+          </div>
         </div>
-        {actions}
-        <div className="ml-0.5 flex shrink-0 border-l border-line pl-1.5">
+        <div className={docked ? "flex shrink-0" : "ml-0.5 flex shrink-0 border-l border-line pl-1.5"}>
           <IconButton
             iconSize="compact"
             type="button"
