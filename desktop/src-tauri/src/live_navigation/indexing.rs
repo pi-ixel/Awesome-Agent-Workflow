@@ -279,9 +279,14 @@ impl Pass {
                     continue;
                 }
                 let valid = || self.current(scope) && ACTIVE_WRITERS.load(Ordering::Acquire) == 0;
+                let verify_hot = receipts.is_some() && cache.dirty.is_empty() && cache.editor.is_empty();
                 let result = if let Some((domain, _)) = &mut cache.domain {
-                    receipts = None;
-                    domain.index_batch(&key, &paths, navigation_language, budget, &cancel, valid)
+                    if verify_hot {
+                        domain.index_covered_batch(&key, &paths, navigation_language, budget, &cancel, valid)
+                    } else {
+                        receipts = None;
+                        domain.index_batch(&key, &paths, navigation_language, budget, &cancel, valid)
+                    }
                 } else {
                     if cache.indexer.is_none() {
                         cache.indexer =
@@ -354,16 +359,19 @@ impl Pass {
         search: Arc<Search>,
     ) {
         let Ok(mut cache) = scope.cache.try_lock() else { return };
-        if cache.epoch != 0 || cache.domain.is_some() || !cache.related.is_empty()
+        let epoch = self.epoch.load(Ordering::Acquire);
+        if cache.epoch != 0 && cache.epoch != epoch { return; }
+        if !cache.dirty.is_empty() || !cache.editor.is_empty() || cache.partial
+            || cache.continuation.is_some() || !scope.editor_cursors.is_empty()
+            || !cache.related.is_empty()
             || cache.saved_rust.is_some() || self.check(scope).is_err()
             || scope.indexing.busy() || !self.covered(scope) { return; }
-        let Some(mut domain) = cache.indexer.take() else { return };
+        let mut idle = cache.indexer.take();
         let token = Cancellation::default();
         let Ok(_read) = scope.reads.begin_editor(token.clone()) else { return };
         let Ok(mut batch) = self.batch.lock() else { return };
         *batch = Some(token.clone());
         drop(batch);
-        let epoch = self.epoch.load(Ordering::Acquire);
         let weak = Arc::downgrade(scope);
         let job = Arc::downgrade(self);
         let current = Arc::new(move |checked: bool| {
@@ -390,7 +398,14 @@ impl Pass {
                 inventory.include_verified(&extra)?;
             }
             let inventory = Arc::new(inventory);
-            let session = domain.session(&scope.key)?;
+            let (domain, session) = match cache.domain.as_mut() {
+                Some((domain, session)) => (domain, session.clone()),
+                None => {
+                    let domain = idle.as_mut().ok_or(hyper_lsp_core::Error::Unavailable)?;
+                    let session = domain.session(&scope.key)?;
+                    (domain, session)
+                }
+            };
             let mut worker = inventory.with_checked_root(|| {
                 domain.bind_preparing_java(Language::Java, &scope.key, session.clone(),
                     None, Some(inventory.clone()), Some(&token))
@@ -406,12 +421,20 @@ impl Pass {
             && self.check(scope).is_ok()
             && inventory.valid()
         {
-            *cache = Cache {
-                prepared_saved: true, epoch, _catalog: Some(search), inventory: Some(inventory),
-                manifest_has_java_source: true, manifest_has_web_source: has_web,
-                domain: Some((domain, session)),
-                workers: vec![(Language::Java, worker)], ..Cache::default()
-            };
+            // Keep active-session proofs, non-Java workers and history. The
+            // cache mutex serializes publication with readers and cancellation.
+            if cache.domain.is_none() {
+                let Some(domain) = idle else { return };
+                cache.domain = Some((domain, session));
+            }
+            cache.workers.retain(|(lang, _)| *lang != Language::Java);
+            cache.workers.push((Language::Java, worker));
+            cache.prepared_saved = true;
+            cache.epoch = epoch;
+            cache._catalog = Some(search);
+            cache.inventory = Some(inventory);
+            cache.manifest_has_java_source = true;
+            cache.manifest_has_web_source = has_web;
         }
     }
 }
