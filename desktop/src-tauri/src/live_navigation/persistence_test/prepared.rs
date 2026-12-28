@@ -7,7 +7,7 @@ use std::fs;
 fn prepared_java_requires_continuous_coverage() {
     const CHILD: &str = "AAW_JAVA_COVERAGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        for variant in ["java", "maven", "mixed", "pom-edit"] {
+        for variant in ["java", "maven", "mixed", "pom-edit", "early", "early-stream"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
                 .env(CHILD, variant).status().unwrap();
@@ -16,7 +16,9 @@ fn prepared_java_requires_continuous_coverage() {
         return;
     }
     let variant = std::env::var(CHILD).unwrap();
-    let mixed = variant == "mixed";
+    let early = variant.starts_with("early");
+    let streamed = variant == "early-stream";
+    let mixed = variant == "mixed" || early;
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("host");
     let local = tmp.path().join("local");
@@ -47,10 +49,11 @@ fn prepared_java_requires_continuous_coverage() {
         fs::write(root.join("client.ts"), client).unwrap();
         fs::write(root.join("tsconfig.json"), "{}").unwrap();
     }
+    let padding = " ".repeat(if streamed { 64_000 } else { 0 });
     for n in 0..96 {
         fs::write(
             root.join(format!("Noise{n}.java")),
-            format!("package isolated; class Noise{n} {{}}"),
+            format!("package isolated; class Noise{n} {{}}{padding}"),
         )
         .unwrap();
     }
@@ -59,8 +62,33 @@ fn prepared_java_requires_continuous_coverage() {
     bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
     let scope = active().unwrap();
     let run = |op| indexing::dispatch(&scope, op, None).unwrap();
+    let position = hyper_lsp_core::position(source, source.find("run").unwrap() + 1).unwrap();
+    let query = |seq| {
+        scope.query(seq,json!({"op":"implementation","source":source,"position":position,"includeCandidates":true,"path":display_path(&api)}),&Windows::default(),None)
+    };
+    let path = display_path(&target);
     let deadline = Instant::now() + Duration::from_secs(30);
+    // Block only batch admission until the real catalog is available.
+    let gate = early.then(|| scope.cache.lock().unwrap());
     let mut page = run("indexStart");
+    let mut first = None;
+    if early {
+        while page["phase"] == "scanning" {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+            page = run("indexStatus");
+        }
+        assert_eq!(page["phase"], "indexing");
+        let _admission = scope.indexing.foreground();
+        drop(gate);
+        let seq = scope.cancel();
+        let reply = query(seq).unwrap();
+        assert!(reply["items"].as_array().unwrap().iter().any(|v| v["path"] == path && v["exact"] == true));
+        let proof = json!({"op":"confirm","epoch":reply["epoch"],"path":path});
+        assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
+        assert_eq!(scope.cache.lock().unwrap().inventory.is_some(), streamed);
+        first = Some((seq, proof));
+    }
     while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
         assert!(Instant::now() < deadline, "{page}");
         std::thread::sleep(Duration::from_millis(10));
@@ -68,6 +96,36 @@ fn prepared_java_requires_continuous_coverage() {
     }
     assert_eq!(page["phase"], "ready", "{page}");
     assert_eq!(page["indexed"], if mixed {99} else {98});
+    if let Some((seq, proof)) = first {
+        assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
+        let hit = |r: &Value| r["items"].as_array().unwrap().iter()
+            .any(|v| v["path"] == path && v["exact"] == true);
+        for _ in 0..2 {
+            SOURCE_STREAMS.store(0, Ordering::Relaxed);
+            let reply = query(scope.cancel()).unwrap();
+            let reads = SOURCE_STREAMS.load(Ordering::Relaxed);
+            let prepared = scope.cache.lock().unwrap().prepared_saved;
+            eprintln!("{variant} prepared={prepared} reads={reads} hit={}", hit(&reply));
+            assert!(hit(&reply) && reply["complete"] == true);
+            assert_eq!(prepared, streamed);
+            assert!(if streamed { reads > 0 && reads < 98 } else { reads == 0 });
+            assert!(scope.confirm(seq, &proof).is_err());
+        }
+        let ticket = scope.cancel();
+        let current = query(ticket).unwrap();
+        let proof = json!({"op":"confirm","epoch":current["epoch"],"path":path});
+        assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
+        scope.synchronize(json!({"revision":1,"alive":["doc"],"changes":[{
+            "docId":"doc","path":path,"bufferVersion":1,"text":implementation.replace("run","old")
+        }]})).unwrap();
+        assert!(scope.confirm(ticket, &proof).is_err());
+        let draft = query(scope.cancel()).unwrap();
+        assert!(draft["items"].as_array().unwrap().iter().all(|v| v["path"] != path));
+        assert_eq!(fs::read_to_string(&target).unwrap(), implementation);
+        scope.synchronize(json!({"revision":2,"alive":[],"changes":[]})).unwrap();
+        assert!(hit(&query(scope.cancel()).unwrap()));
+        return;
+    }
     let inventory = {
         let cache = scope.cache.lock().unwrap();
         assert!(cache.prepared_saved, "missing background proof for {variant}");
@@ -86,11 +144,6 @@ fn prepared_java_requires_continuous_coverage() {
         }), &Windows::default(), None).unwrap();
         assert!(symbols["items"].as_array().unwrap().iter().any(|i| i["name"]=="ping"), "{symbols}");
     }
-    let position = hyper_lsp_core::position(source, source.find("run").unwrap() + 1).unwrap();
-    let query = |seq| {
-        scope.query(seq,json!({"op":"implementation","source":source,"position":position,"includeCandidates":true,"path":display_path(&api)}),&Windows::default(),None)
-    };
-    let path = display_path(&target);
     for _ in 0..2 {
         SOURCE_STREAMS.store(0, Ordering::Relaxed);
         let seq = scope.cancel();

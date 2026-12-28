@@ -361,6 +361,12 @@ impl Pass {
         let Ok(mut cache) = scope.cache.try_lock() else { return };
         let epoch = self.epoch.load(Ordering::Acquire);
         if cache.epoch != 0 && cache.epoch != epoch { return; }
+        // A resident foreground session already has saved text. Adding a
+        // manifest to it makes Java reconcile every resident file per query.
+        // Only hand off an existing session if it was streaming from disk.
+        if cache.domain.is_some() && (cache.inventory.is_none() || !cache.disk.is_empty()
+            || !cache.pending.is_empty() || cache.workers.iter().any(|(l, _)| *l != Language::Java))
+        { return; }
         if !cache.dirty.is_empty() || !cache.editor.is_empty() || cache.partial
             || cache.continuation.is_some() || !scope.editor_cursors.is_empty()
             || !cache.related.is_empty()
