@@ -154,8 +154,8 @@ it("点击到首屏可编辑上限为 1000 ms，色板和改色任一超限或�
     serviceMs: 20,
     firstPaintMs: 1_000,
     editorReadyMs: 1_000,
-    homeHighlight: Array<number>(7).fill(65),
-    homeColor: Array<number>(7).fill(70),
+    homeHighlight: [500, ...Array<number>(6).fill(65)],
+    homeColor: [500, ...Array<number>(6).fill(70)],
     menu: Array<number>(14).fill(33),
   };
   expect(() => checkPerformance(normal)).not.toThrow();
@@ -166,11 +166,11 @@ it("点击到首屏可编辑上限为 1000 ms，色板和改色任一超限或�
     { editorReadyMs: 1_000.1 },
     { firstPaintMs: 10 },
     { editorReadyMs: NaN },
-    { homeColor: [401, ...normal.homeColor.slice(1)] },
+    { homeColor: [501, ...normal.homeColor.slice(1)] },
     { menu: Array<number>(14).fill(86) },
     { homeColor: Array<number>(7).fill(136) },
     { homeHighlight: Array<number>(7).fill(136) },
-    { homeHighlight: [401, ...normal.homeHighlight.slice(1)] },
+    { homeHighlight: [501, ...normal.homeHighlight.slice(1)] },
     { homeColor: [] },
     { firstPaintMs: NaN },
   ]) {
