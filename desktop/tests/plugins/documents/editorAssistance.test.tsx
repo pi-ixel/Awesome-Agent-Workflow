@@ -546,7 +546,7 @@ it("滚动前的光标测量迟到，不能取消后来的 Ctrl 指针查询", a
   const request = measure.mock.calls.map(args => args[0]).find(args =>
     args?.key && typeof args.key === "object" && "scrolled" in args.key,
   );
-  expect(request?.write).toBeDefined();
+  expect(request).toHaveProperty("write");
   fireEvent.mouseMove(content, { ctrlKey: true, clientX: 20, clientY: 10 });
   expect(query).toHaveBeenCalledOnce();
   await act(() => Promise.resolve(request!.write!(false, view)));
@@ -571,9 +571,9 @@ it("预判在正式停留后才失效也要按当前版本查询", async () => {
   expect(await screen.findByText("声明位置 · Model.java:11:4")).toBeTruthy();
 });
 it("预判被取消时不阻止正式悬停按当前版本查询", async () => {
-  const { view, content, query } = setup("value", ["hover"], async (q) => {
-    if (query.mock.calls.length === 1) throw Error("失效");
-    return page(q, [call]);
+  const { view, content, query } = setup("value", ["hover"], (q) => {
+    if (query.mock.calls.length === 1) return Promise.reject(Error("失效"));
+    return Promise.resolve(page(q, [call]));
   });
   await act(() => Promise.resolve());
   vi.spyOn(view, "posAtCoords").mockReturnValue(2);
