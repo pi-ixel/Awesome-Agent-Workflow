@@ -6,6 +6,7 @@ use std::sync::{TryLockError, atomic::AtomicBool};
 pub(super) struct Task(Mutex<Option<Arc<Pass>>>);
 struct Pass {
     epoch: u64,
+    notify: Option<(tauri::AppHandle, String)>,
     started: Instant,
     stopped: AtomicBool,
     batch: Mutex<Option<Cancellation>>,
@@ -38,11 +39,15 @@ impl State {
     }
 }
 impl Task {
-    pub(super) fn stop(&self) {
-        if let Ok(slot) = self.0.lock()
-            && let Some(pass) = &*slot
+    pub(super) fn invalidate(&self) {
+        use tauri::Emitter;
+        let pass = self.0.lock().ok().and_then(|slot| slot.clone());
+        // No project path, grant or source content crosses this event boundary.
+        if let Some(pass) = pass
+            && pass.stop("invalidated")
+            && let Some((app, id)) = &pass.notify
         {
-            pass.cancel();
+            let _ = app.emit_to("main", "navigation-index-invalidated", id);
         }
     }
     pub(super) fn yield_to_ui(&self) {
@@ -65,14 +70,19 @@ impl Pass {
             token.cancel();
         }
     }
-    fn cancel(&self) {
+    fn stop(&self, phase: &'static str) -> bool {
         self.stopped.store(true, Ordering::Release);
         self.interrupt();
         if let Ok(mut state) = self.state.lock() {
-            state.phase = "cancelled";
+            if state.phase == "cancelled" {
+                return false;
+            }
+            state.phase = phase;
             state.elapsed.get_or_insert_with(|| self.elapsed());
             state.error = None;
+            return true;
         }
+        false
     }
     fn current(&self, scope: &Scope) -> bool {
         !self.stopped.load(Ordering::Acquire)
@@ -191,7 +201,9 @@ fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
     if let Ok(mut state) = pass.state.lock() {
         state.elapsed.get_or_insert_with(|| pass.elapsed());
         if !pass.current(&scope) {
-            state.phase = "cancelled";
+            if state.phase != "cancelled" {
+                state.phase = "invalidated";
+            }
         } else {
             state.phase = match result {
                 Ok(true) if state.planned == 0 => "idle",
@@ -208,7 +220,11 @@ fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
     }
 }
 
-pub(super) fn dispatch(scope: &Arc<Scope>, op: &str) -> Result<Value> {
+pub(super) fn dispatch(
+    scope: &Arc<Scope>,
+    op: &str,
+    notify: Option<(tauri::AppHandle, String)>,
+) -> Result<Value> {
     if !active().is_some_and(|s| Arc::ptr_eq(&s, scope)) || !settings::running() {
         return Err(STALE.into());
     }
@@ -223,6 +239,7 @@ pub(super) fn dispatch(scope: &Arc<Scope>, op: &str) -> Result<Value> {
     {
         let pass = Arc::new(Pass {
             epoch: scope.epoch.load(Ordering::Acquire),
+            notify,
             started: Instant::now(),
             stopped: AtomicBool::new(false),
             batch: Mutex::default(),
@@ -239,8 +256,10 @@ pub(super) fn dispatch(scope: &Arc<Scope>, op: &str) -> Result<Value> {
     let Some(pass) = slot.as_ref() else {
         return Ok(State::new("idle").value(0));
     };
-    if op == "indexCancel" || !pass.current(scope) {
-        pass.cancel();
+    if op == "indexCancel" {
+        pass.stop("cancelled");
+    } else if !pass.current(scope) {
+        pass.stop("invalidated");
     }
     let state = pass.state.lock().map_err(|_| STALE)?;
     Ok(state.value(pass.elapsed()))

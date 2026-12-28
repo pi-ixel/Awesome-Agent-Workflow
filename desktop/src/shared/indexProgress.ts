@@ -1,5 +1,5 @@
 export type IndexProgress = {
-  phase: "scanning" | "indexing" | "ready" | "partial" | "failed" | "cancelled" | "idle";
+  phase: "scanning" | "indexing" | "ready" | "partial" | "failed" | "cancelled" | "invalidated" | "idle";
   planned: number;
   mapperCandidates?: number;
   indexed: number;
@@ -7,7 +7,10 @@ export type IndexProgress = {
   elapsedMs: number;
   error?: string;
 };
-export type IndexCommand = (op: "indexStart" | "indexStatus" | "indexCancel") => Promise<IndexProgress>;
+export type IndexCommand = {
+  (op: "indexStart" | "indexStatus" | "indexCancel"): Promise<IndexProgress>;
+  subscribeInvalidation?: (notify: () => void) => () => void;
+};
 type Snapshot = {
   data?: IndexProgress;
   issue?: string;
@@ -36,6 +39,27 @@ function track(command: IndexCommand) {
   let stopping: Promise<boolean> | undefined;
   let active = false;
   let suppressed = false;
+  let enabled = false;
+  let disposed = false;
+  const detach = command.subscribeInvalidation?.(stale);
+  function dispose() {
+    disposed = true;
+    invalidate();
+    detach?.();
+  }
+  function stale() {
+    if (disposed || suppressed || !enabled || stopping) return;
+    const version = invalidate();
+    active = true;
+    publish({
+      data: { phase: "invalidated", analyzed: 0, indexed: 0, planned: 0, elapsedMs: 0 },
+      cancel: cancelAt(version),
+    });
+    // 等输入停顿再发起一次。已有启动请求必须先落地，取消和换项目可废弃排队请求。
+    timer = setTimeout(() => {
+      starting = Promise.resolve(starting).then(() => sample(version, "indexStart"));
+    }, 750);
+  }
   function invalidate() {
     clearTimeout(timer);
     return ++ticket;
@@ -50,6 +74,10 @@ function track(command: IndexCommand) {
     try {
       const data = await command(op);
       if (ticket !== version) return;
+      if (data.phase === "invalidated") {
+        stale();
+        return;
+      }
       active = running(data);
       if (data.phase === "cancelled") suppressed = true;
       if (active) {
@@ -68,7 +96,8 @@ function track(command: IndexCommand) {
     if (suppressed || active || stopping) return;
     const version = invalidate();
     publish();
-    if (!(mask & 7)) return;
+    enabled = !!(mask & 7);
+    if (!enabled) return;
     active = true;
     starting = sample(version, "indexStart");
   }
@@ -93,6 +122,7 @@ function track(command: IndexCommand) {
     }
   }
   function stop(manual: boolean): Promise<boolean> {
+    enabled = false;
     if (manual) suppressed = true;
     if (stopping) return stopping;
     if (!active) return Promise.resolve(true);
@@ -101,7 +131,7 @@ function track(command: IndexCommand) {
     publish({ data: snapshot?.data, stopping: true });
     return stopping;
   }
-  return { command, start, stop, invalidate };
+  return { command, start, stop, dispose };
 }
 
 let task: ReturnType<typeof track> | undefined;
@@ -113,7 +143,7 @@ export const indexProgress = {
   },
   bind(command?: IndexCommand, mask = 0) {
     if (task?.command === command) return;
-    task?.invalidate();
+    task?.dispose();
     task = command ? track(command) : undefined;
     if (task) task.start(mask);
     else publish();
@@ -130,6 +160,7 @@ export function indexSummary(value: Snapshot) {
   if (!p) return value.issue ?? "未能确认后台索引状态";
   const elapsed = (p.elapsedMs / 1000).toFixed(1) + " 秒";
   if (p.phase === "scanning") return "正在扫描文件 · " + elapsed;
+  if (p.phase === "invalidated") return "文件已变化，等待更新索引";
   if (p.phase === "idle") return "当前没有可索引的源文件";
   const phase = {
     indexing: "正在索引", ready: "索引已就绪", partial: "索引覆盖不完整",

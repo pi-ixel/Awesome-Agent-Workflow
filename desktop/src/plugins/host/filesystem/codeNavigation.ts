@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import type { IndexCommand, IndexProgress } from "../../../shared/indexProgress.ts";
 import { isMapperXml, type IndexStatus } from "../../../shared/codeOptions.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
@@ -97,15 +98,42 @@ export function navigationForGrant(
   // overlays for a text page, and never retain draft contents in the grant.
   const sendText = text?.invoke ?? call;
   // 后台任务只处理授权主根的已保存文件，不触发草稿同步或占用前台查询序列。
+  let eventId: string | undefined;
+  let subscription: string | undefined;
+  let listening: Promise<() => void> | undefined;
   const indexProgress: IndexCommand = async (op) => {
+    if (op === "indexStart" && listening) {
+      const pending = listening;
+      await pending;
+      if (pending !== listening) throw Error("索引订阅已变化");
+    }
     if (!current()) throw Error("项目授权已变化");
     const send = text?.invoke ?? invokeHost;
-    const result = await send<IndexProgress>("code_navigation", { input: { op, root, session } });
+    const input = { op, root, session, ...(op === "indexStart" && subscription ? { subscription } : {}) };
+    const result = await send<IndexProgress>("code_navigation", { input });
     if (!current()) throw Error("项目授权已变化");
-    if (!result || !["idle", "scanning", "indexing", "ready", "partial", "failed", "cancelled"].includes(result.phase) ||
+    if (!result || !["idle", "scanning", "indexing", "ready", "partial", "failed", "cancelled", "invalidated"].includes(result.phase) ||
         ![result.planned, result.analyzed, result.indexed, result.elapsedMs].every((n) => Number.isFinite(n) && n >= 0))
       throw Error("无法确认进度");
     return result;
+  };
+  indexProgress.subscribeInvalidation = (notify) => {
+    eventId ??= crypto.randomUUID();
+    const id = eventId;
+    subscription = id;
+    const pending = listen<string>("navigation-index-invalidated", ({ payload }) => {
+      if (current() && subscription === id && payload === id) notify();
+    });
+    listening = pending;
+    // A disabled language mask may never send indexStart.
+    void pending.catch(() => {});
+    return () => {
+      if (subscription === id) {
+        subscription = undefined;
+        listening = undefined;
+      }
+      void pending.then((off) => off()).catch(() => {});
+    };
   };
   let cursor: { id: string; versions: string } | undefined;
   const closeText = (id: string) => {

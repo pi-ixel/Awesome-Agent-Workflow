@@ -268,9 +268,12 @@ impl Scope {
     // 先使清单与在途请求失效，不能等待调用方可能仍持有的分析缓存锁。
     // 撤权时保留 domain，最后一位读取者退出后再清理其持久化授权。
     fn fence_reads(&self) -> (u64, u64) {
-        self.indexing.stop();
         let epoch = next_view();
         let previous = self.epoch.fetch_max(epoch, Ordering::AcqRel);
+        if let Ok(mut c) = self.catalog.lock() {
+            *c = std::sync::Weak::new();
+        }
+        self.indexing.invalidate();
         if let Ok(requests) = self.editor_requests.lock() {
             for cancel in requests.values() {
                 cancel.cancel()
@@ -285,9 +288,6 @@ impl Scope {
     }
     fn reset_cache(&self, reset: impl FnOnce(Cache, u64, u64) -> Cache) {
         let (previous, epoch) = self.fence_reads();
-        if let Ok(mut c) = self.catalog.lock() {
-            *c = std::sync::Weak::new();
-        }
         if let Ok(mut t) = self.text.try_lock() {
             *t = None
         }
@@ -1705,7 +1705,11 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
     }
     match input["op"].as_str() {
         Some(op @ ("indexStart" | "indexStatus" | "indexCancel")) => {
-            return indexing::dispatch(&s, op);
+            let notify = input["subscription"]
+                .as_str()
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .map(|id| (view.app_handle().clone(), id.to_string()));
+            return indexing::dispatch(&s, op, notify);
         }
         Some("drafts") => {
             return tauri::async_runtime::spawn_blocking(move || s.synchronize(input))

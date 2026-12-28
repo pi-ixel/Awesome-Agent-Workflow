@@ -166,7 +166,7 @@ it("扫描中代次过期自动续建，手工取消后不被文件事件重新�
   let changed!: () => void;
   const command = Object.assign(vi.fn<IndexCommand>()
     .mockResolvedValueOnce(sample("scanning"))
-    .mockResolvedValueOnce(sample("invalidated" as IndexProgress["phase"]))
+    .mockResolvedValueOnce(sample("invalidated"))
     .mockResolvedValueOnce(sample("indexing"))
     .mockResolvedValue(sample("cancelled")), {
     subscribeInvalidation(fn: () => void) {

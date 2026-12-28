@@ -197,7 +197,7 @@ fn navigation_native_restart() {
         for n in 0..65 {
             std::fs::write(root.join(format!("Only{n}.java")), format!("class Only{n} {{}}")).unwrap();
         }
-        let run = |op| indexing::dispatch(&scope, op);
+        let run = |op| indexing::dispatch(&scope, op, None);
         settings::set_mask(0);
         assert!(run("indexStart").is_err());
         assert!(!data.join("navigation-v1").exists());
