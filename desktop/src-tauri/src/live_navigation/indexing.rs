@@ -1,0 +1,236 @@
+//! One cancellable pass per bound workspace. A file count is not a semantic verdict.
+use super::*;
+use std::sync::{TryLockError, atomic::AtomicBool};
+
+#[derive(Default)]
+pub(super) struct Task(Mutex<Option<Arc<Pass>>>);
+struct Pass {
+    epoch: u64,
+    started: Instant,
+    stopped: AtomicBool,
+    batch: Mutex<Option<Cancellation>>,
+    state: Mutex<State>,
+}
+struct State {
+    phase: &'static str,
+    planned: usize,
+    analyzed: usize,
+    indexed: usize,
+    elapsed: Option<u64>,
+    error: Option<String>,
+}
+impl State {
+    fn new(phase: &'static str) -> Self {
+        Self {
+            phase,
+            planned: 0,
+            analyzed: 0,
+            indexed: 0,
+            elapsed: None,
+            error: None,
+        }
+    }
+    fn value(&self, elapsed: u64) -> Value {
+        json!({"phase":self.phase, "planned":self.planned, "analyzed":self.analyzed,
+            "indexed":self.indexed, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
+    }
+}
+impl Task {
+    pub(super) fn stop(&self) {
+        if let Ok(slot) = self.0.lock()
+            && let Some(pass) = &*slot
+        {
+            pass.cancel();
+        }
+    }
+    pub(super) fn yield_to_ui(&self) {
+        if let Ok(slot) = self.0.lock()
+            && let Some(pass) = &*slot
+        {
+            pass.interrupt();
+        }
+    }
+}
+
+impl Pass {
+    fn elapsed(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+    fn interrupt(&self) {
+        if let Ok(slot) = self.batch.lock()
+            && let Some(token) = &*slot
+        {
+            token.cancel();
+        }
+    }
+    fn cancel(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.interrupt();
+        if let Ok(mut state) = self.state.lock() {
+            state.phase = "cancelled";
+            state.elapsed.get_or_insert_with(|| self.elapsed());
+            state.error = None;
+        }
+    }
+    fn current(&self, scope: &Scope) -> bool {
+        !self.stopped.load(Ordering::Acquire)
+            && scope.epoch.load(Ordering::Acquire) == self.epoch
+            && settings::running()
+            && !scope.revoked.load(Ordering::Acquire)
+            && !lifecycle::closing()
+    }
+    fn check(&self, scope: &Scope) -> Result<()> {
+        if !self.current(scope) || !active().is_some_and(|s| std::ptr::eq(s.as_ref(), scope)) {
+            return Err(STALE.into());
+        }
+        scope.verify()
+    }
+    fn run(&self, scope: &Scope) -> Result<bool> {
+        self.check(scope)?;
+        let search = scope.index();
+        let mut names = loop {
+            if !self.current(scope) {
+                return Err(STALE.into());
+            }
+            if let Some(list) = search.sources()? {
+                break list;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        };
+        let has_mapper_inputs = names.iter().any(|name| mapper_path(name));
+        let manifest = names.iter().any(|n| n == "Cargo.toml") && settings::enabled(Language::Rust);
+        names.retain(|n| {
+            !project_model(n) && language(n).is_some() && n.rsplit('/').next() != Some("Cargo.toml")
+        });
+        {
+            let mut state = self.state.lock().map_err(|_| STALE)?;
+            if !self.current(scope) {
+                return Err(STALE.into());
+            }
+            state.planned = names.len();
+            state.phase = "indexing";
+        }
+        let key = uuid::Uuid::new_v4().to_string();
+        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        // Mapper XML is resolved separately by the Java H1 manifest. It cannot be
+        // counted as a durable Java source until the provider proves XML coverage.
+        let mut complete = !has_mapper_inputs;
+        for group in names.chunks(32) {
+            let mut paths = group.to_vec();
+            if manifest && paths.iter().any(|p| language(p) == Some(Language::Rust)) {
+                paths.push("Cargo.toml".into());
+            }
+            loop {
+                if !self.current(scope) {
+                    return Err(STALE.into());
+                }
+                std::thread::yield_now();
+                let mut cache = match scope.cache.try_lock() {
+                    Ok(cache) if ACTIVE_WRITERS.load(Ordering::Acquire) == 0 => cache,
+                    Err(TryLockError::Poisoned(_)) => return Err(STALE.into()),
+                    other => {
+                        drop(other);
+                        std::thread::sleep(Duration::from_millis(8));
+                        continue;
+                    }
+                };
+                self.check(scope)?;
+                if cache.saved_rust.is_some() {
+                    return Err("等待编辑器完成磁盘版本交接".into());
+                }
+                let cancel = Cancellation::default();
+                *self.batch.lock().map_err(|_| STALE)? = Some(cancel.clone());
+                let valid = || self.current(scope) && ACTIVE_WRITERS.load(Ordering::Acquire) == 0;
+                let result = if let Some((domain, _)) = &mut cache.domain {
+                    domain.index_batch(&key, &paths, language, budget, &cancel, valid)
+                } else {
+                    if cache.indexer.is_none() {
+                        cache.indexer =
+                            Some(lifecycle::open_domain(scope, &scope.root, budget.clone())?);
+                    }
+                    cache
+                        .indexer
+                        .as_mut()
+                        .ok_or(STALE)?
+                        .index_saved_batch(&key, &paths, language, budget, &cancel, valid)
+                };
+                self.batch.lock().map_err(|_| STALE)?.take();
+                if result.is_err() {
+                    cache.indexer.take();
+                }
+                drop(cache);
+                self.check(scope)?;
+                if cancel.cancelled() && result.is_err() {
+                    std::thread::sleep(Duration::from_millis(12));
+                    continue;
+                }
+                let report = result.map_err(|e| format!("本地索引未完成：{e:?}"))?;
+                complete &= report.complete() && report.persistent && report.planned == group.len();
+                let mut state = self.state.lock().map_err(|_| STALE)?;
+                state.indexed += report.indexed;
+                state.analyzed += report.analyzed;
+                break;
+            }
+        }
+        self.check(scope)?;
+        Ok(complete)
+    }
+}
+
+fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
+    let result = pass.run(&scope);
+    if let Ok(mut cache) = scope.cache.lock()
+        && let Ok(slot) = scope.indexing.0.lock()
+        && slot.as_ref().is_some_and(|p| Arc::ptr_eq(p, &pass))
+    {
+        cache.indexer.take();
+    }
+    if let Ok(mut state) = pass.state.lock() {
+        state.elapsed.get_or_insert_with(|| pass.elapsed());
+        if !pass.current(&scope) {
+            state.phase = "cancelled";
+        } else {
+            state.phase = match result {
+                Ok(true) if state.indexed == state.planned && state.analyzed == state.planned => {
+                    "ready"
+                }
+                Ok(_) => "partial",
+                Err(reason) => {
+                    state.error = Some(reason);
+                    "failed"
+                }
+            };
+        }
+    }
+}
+
+pub(super) fn dispatch(scope: &Arc<Scope>, op: &str) -> Result<Value> {
+    if !active().is_some_and(|s| Arc::ptr_eq(&s, scope)) || !settings::running() {
+        return Err(STALE.into());
+    }
+    let mut slot = scope.indexing.0.lock().map_err(|_| STALE)?;
+    if op == "indexStart" && !slot.as_ref().is_some_and(|p| p.current(scope)) {
+        let pass = Arc::new(Pass {
+            epoch: scope.epoch.load(Ordering::Acquire),
+            started: Instant::now(),
+            stopped: AtomicBool::new(false),
+            batch: Mutex::default(),
+            state: Mutex::new(State::new("scanning")),
+        });
+        let owner = scope.clone();
+        let job = pass.clone();
+        std::thread::Builder::new()
+            .name("local-index".into())
+            .spawn(move || worker(owner, job))
+            .map_err(|_| "无法启动索引任务")?;
+        *slot = Some(pass);
+    }
+    let Some(pass) = slot.as_ref() else {
+        return Ok(State::new("idle").value(0));
+    };
+    if op == "indexCancel" || !pass.current(scope) {
+        pass.cancel();
+    }
+    let state = pass.state.lock().map_err(|_| STALE)?;
+    Ok(state.value(pass.elapsed()))
+}

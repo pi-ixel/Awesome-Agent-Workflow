@@ -9,11 +9,15 @@ struct Source {
 
 impl shared::WorkspaceFiles for Source {
     fn visit(&self, c: &Cancellation, f: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
-        if c.cancelled() { return Err(Error::Cancelled); }
+        if c.cancelled() {
+            return Err(Error::Cancelled);
+        }
         f(&self.uri)
     }
     fn read(&self, uri: &str) -> Result<Arc<str>> {
-        if self.uri != uri { return Err(Error::Denied); }
+        if self.uri != uri {
+            return Err(Error::Denied);
+        }
         Ok(self.text.clone())
     }
 }
@@ -25,9 +29,14 @@ pub(super) fn confirm(path: &Path, text: &str, cancel: &Cancellation) -> Result<
     let mut file = std::fs::File::open(path).map_err(|_| Error::Stale)?;
     let mut chunk = [0u8; 16384];
     for part in text.as_bytes().chunks(chunk.len()) {
-        if cancel.cancelled() { return Err(Error::Cancelled); }
-        file.read_exact(&mut chunk[..part.len()]).map_err(|_| Error::Stale)?;
-        if &chunk[..part.len()] != part { return Err(Error::Stale); }
+        if cancel.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        file.read_exact(&mut chunk[..part.len()])
+            .map_err(|_| Error::Stale)?;
+        if &chunk[..part.len()] != part {
+            return Err(Error::Stale);
+        }
     }
     if file.read(&mut chunk[..1]).ok() != Some(0)
         || path.canonicalize().ok().as_deref() != Some(path)
@@ -39,9 +48,14 @@ pub(super) fn confirm(path: &Path, text: &str, cancel: &Cancellation) -> Result<
 
 fn load(path: &Path, budget: &Arc<Budget>) -> Result<(Arc<str>, Lease)> {
     let meta = path.symlink_metadata().map_err(|_| Error::Stale)?;
-    if !meta.is_file() { return Err(Error::Denied); }
+    if !meta.is_file() {
+        return Err(Error::Denied);
+    }
     let len = usize::try_from(meta.len()).map_err(|_| Error::BudgetExceeded)?;
-    let bytes = len.checked_add(1).and_then(|n| n.checked_mul(2)).ok_or(Error::BudgetExceeded)?;
+    let bytes = len
+        .checked_add(1)
+        .and_then(|n| n.checked_mul(2))
+        .ok_or(Error::BudgetExceeded)?;
     let lease = budget.reserve(bytes)?;
     let text = read(path, len).ok_or(Error::Stale)?;
     Ok((text, lease))
@@ -51,8 +65,13 @@ impl Domain {
     /// Never install providers, publish source changes, release saved views or
     /// replace a worker in an active runtime. Core's evictable facts stay shared.
     pub fn index_batch(
-        &mut self, key: &str, names: &[String], classify: impl Fn(&str) -> Option<Language>,
-        budget: &Arc<Budget>, cancel: &Cancellation, guard: impl Fn() -> bool,
+        &mut self,
+        key: &str,
+        names: &[String],
+        classify: impl Fn(&str) -> Option<Language>,
+        budget: &Arc<Budget>,
+        cancel: &Cancellation,
+        guard: impl Fn() -> bool,
     ) -> Result<Report> {
         self.background(key, names, classify, budget, cancel, guard, false)
     }
@@ -60,26 +79,48 @@ impl Domain {
     /// Dedicated background domain. Drop it on error or before the foreground
     /// takes ownership. Reuse the existing 32-file durable commit path.
     pub fn index_saved_batch(
-        &mut self, key: &str, names: &[String], classify: impl Fn(&str) -> Option<Language>,
-        budget: &Arc<Budget>, cancel: &Cancellation, guard: impl Fn() -> bool,
+        &mut self,
+        key: &str,
+        names: &[String],
+        classify: impl Fn(&str) -> Option<Language>,
+        budget: &Arc<Budget>,
+        cancel: &Cancellation,
+        guard: impl Fn() -> bool,
     ) -> Result<Report> {
-        if self.foreground.load(Ordering::Acquire) { return Err(Error::Conflict); }
+        if self.foreground.load(Ordering::Acquire) {
+            return Err(Error::Conflict);
+        }
         self.background(key, names, classify, budget, cancel, guard, true)
     }
 
     fn background(
-        &mut self, key: &str, names: &[String], classify: impl Fn(&str) -> Option<Language>,
-        budget: &Arc<Budget>, cancel: &Cancellation, guard: impl Fn() -> bool, idle: bool,
+        &mut self,
+        key: &str,
+        names: &[String],
+        classify: impl Fn(&str) -> Option<Language>,
+        budget: &Arc<Budget>,
+        cancel: &Cancellation,
+        guard: impl Fn() -> bool,
+        idle: bool,
     ) -> Result<Report> {
         let check = || {
-            if cancel.cancelled() { Err(Error::Cancelled) }
-            else if !guard() { Err(Error::Stale) }
-            else { Ok(()) }
+            if cancel.cancelled() {
+                Err(Error::Cancelled)
+            } else if !guard() {
+                Err(Error::Stale)
+            } else {
+                Ok(())
+            }
         };
         check()?;
-        if !Arc::ptr_eq(&self.owner_budget, budget) { return Err(Error::Denied); }
-        if !self.storage_ready() { return Err(Error::Unavailable); }
-        if names.is_empty() || names.len() > 33
+        if !Arc::ptr_eq(&self.owner_budget, budget) {
+            return Err(Error::Denied);
+        }
+        if !self.storage_ready() {
+            return Err(Error::Unavailable);
+        }
+        if names.is_empty()
+            || names.len() > 33
             || names.iter().filter(|n| *n != "Cargo.toml").count() > 32
         {
             return Err(Error::Invalid);
@@ -92,7 +133,9 @@ impl Domain {
             let lang = classify(name).ok_or(Error::Denied)?;
             let id = source_uri(lang, &self.root, name)?;
             let path = self.root.join(name);
-            if paths.insert(id.clone(), path.clone()).is_some() { return Err(Error::Invalid); }
+            if paths.insert(id.clone(), path.clone()).is_some() {
+                return Err(Error::Invalid);
+            }
             if name == "Cargo.toml" {
                 manifest = Some(path);
             } else if name.ends_with("/Cargo.toml") {
@@ -101,11 +144,17 @@ impl Domain {
                 plan.push((lang, id, path));
             }
         }
-        let manifest = manifest.map(|path| load(&path, budget).map(|(t, lease)| (path, t, lease))).transpose()?;
+        let manifest = manifest
+            .map(|path| load(&path, budget).map(|(t, lease)| (path, t, lease)))
+            .transpose()?;
         let before = self.parses();
         let session = self.rt.session(key)?;
         let revision = session.revision();
-        let mut report = Report { planned: plan.len(), persistent: true, ..Report::default() };
+        let mut report = Report {
+            planned: plan.len(),
+            persistent: true,
+            ..Report::default()
+        };
         let mut batch = Vec::new();
         let mut leases = Vec::new();
         let mut bytes = 0usize;
@@ -113,12 +162,22 @@ impl Domain {
             check()?;
             if lang == Language::Rust && manifest.is_none() {
                 report.limited = true;
-                continue;
             }
-            if idle && !batch.is_empty() && bytes.saturating_add(
-                path.symlink_metadata().map_err(|_| Error::Stale)?.len() as usize
-            ) > 4_000_000 {
-                self.flush_saved(&session, &mut batch, bytes, &mut report, cancel, &guard, Some((key, &paths)))?;
+            if idle
+                && !batch.is_empty()
+                && bytes.saturating_add(
+                    path.symlink_metadata().map_err(|_| Error::Stale)?.len() as usize
+                ) > 4_000_000
+            {
+                self.flush_saved(
+                    &session,
+                    &mut batch,
+                    bytes,
+                    &mut report,
+                    cancel,
+                    &guard,
+                    Some((key, &paths)),
+                )?;
                 leases.clear();
                 bytes = 0;
             }
@@ -147,15 +206,24 @@ impl Domain {
                 Ok(_) | Err(Error::Missing) => {}
                 Err(error) => return Err(error),
             }
-            let handle = session.handle_with_files(Arc::new(Source { uri: id.clone(), text: text.clone() }));
+            let handle = session.handle_with_files(Arc::new(Source {
+                uri: id.clone(),
+                text: text.clone(),
+            }));
             check()?;
             let receipts = self.retained().ok_or(Error::Unavailable)?;
             drop(handle.file_facts(key, analyzer, &id, cancel)?);
             check()?;
             confirm(&path, &text, cancel)?;
-            if session.revision() != revision { return Err(Error::Stale); }
+            if session.revision() != revision {
+                return Err(Error::Stale);
+            }
             report.analyzed += 1;
-            if self.retained().and_then(|after| after.checked_sub(receipts)) == Some(1) {
+            if self
+                .retained()
+                .and_then(|after| after.checked_sub(receipts))
+                == Some(1)
+            {
                 report.indexed += 1;
             } else {
                 report.limited = true;
@@ -165,12 +233,22 @@ impl Domain {
         }
         check()?;
         if !batch.is_empty() {
-            self.flush_saved(&session, &mut batch, bytes, &mut report, cancel, &guard, Some((key, &paths)))?;
+            self.flush_saved(
+                &session,
+                &mut batch,
+                bytes,
+                &mut report,
+                cancel,
+                &guard,
+                Some((key, &paths)),
+            )?;
         }
         if let Some((path, text, _)) = manifest {
             confirm(&path, &text, cancel)?;
         }
-        if !self.storage_ready() { return Err(Error::Unavailable); }
+        if !self.storage_ready() {
+            return Err(Error::Unavailable);
+        }
         check()?;
         let after = self.parses();
         report.parses = std::array::from_fn(|i| after[i].saturating_sub(before[i]));
