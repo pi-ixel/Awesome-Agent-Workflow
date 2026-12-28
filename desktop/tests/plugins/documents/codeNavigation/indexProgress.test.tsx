@@ -235,3 +235,16 @@ it("进度卡仅显示授权项目名称和已持久数量，Esc 关闭，换域
   await advance();
   expect(card()).toBeNull();
 });
+
+it("索引失败显示可操作的真实原因，未知异常不暴露本机路径", async () => {
+  const command = vi.fn<IndexCommand>().mockResolvedValue({
+    ...sample("failed", 100, 3, 2),
+    error: "本地索引未完成，缓存卷可用空间或内存预算不足。D:/private",
+  });
+  await mount(command);
+  fireEvent.focus(screen.getByRole("button", { name: "管理当前项目索引" }));
+  const card = screen.getByRole("group", { name: "项目索引进度" });
+  expect(card.textContent).toContain("磁盘空间或内存预算不足");
+  expect(card.textContent).not.toContain("D:/private");
+  expect(card.querySelector('[role="progressbar"]')).toBeNull();
+});
