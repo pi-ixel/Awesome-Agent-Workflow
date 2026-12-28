@@ -227,6 +227,7 @@ fn navigation_native_restart() {
                 page = indexing::dispatch(&scope, "indexStatus", None).unwrap();
             }
         }
+        assert!(!scope.cache.lock().unwrap().prepared_saved, "do not bypass the Mapper read plan");
         let manual = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         eprintln!("MAPPER_INDEX auto={page} manual={manual}");
         assert_eq!(page["mapperCandidates"], 1, "{page}");

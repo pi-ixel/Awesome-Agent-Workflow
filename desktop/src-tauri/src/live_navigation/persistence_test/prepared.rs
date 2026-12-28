@@ -7,7 +7,7 @@ use std::fs;
 fn prepared_java_requires_continuous_coverage() {
     const CHILD: &str = "AAW_JAVA_COVERAGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        for variant in ["java", "maven", "mixed"] {
+        for variant in ["java", "maven", "mixed", "pom-edit"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
                 .env(CHILD, variant).status().unwrap();
@@ -111,6 +111,21 @@ fn prepared_java_requires_continuous_coverage() {
     let old = query(seq).unwrap();
     let proof = json!({"op":"confirm","epoch":old["epoch"],"path":path});
     assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
+    if variant == "pom-edit" {
+        let pom = root.join("pom.xml");
+        let before = fs::read_to_string(&pom).unwrap();
+        let changed = before.replace("demo", "peer");
+        assert_ne!(before, changed);
+        assert_eq!(before.len(), changed.len());
+        fs::write(pom, changed).unwrap();
+        while run("indexStatus")["phase"] != "invalidated" {
+            assert!(Instant::now() < deadline, "same-length model write was not observed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(inventory.trusted_epoch().is_none());
+        assert!(scope.confirm(seq, &proof).is_err());
+        return;
+    }
     let outcome = inventory.with_checked_root(|| {
         assert!(inventory.trusted_epoch().is_some());
         indexing::coverage::mark_lost(&scope);
