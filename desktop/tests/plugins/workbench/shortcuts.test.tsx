@@ -440,6 +440,25 @@ describe("工作台快捷键", () => {
         act(() => {
           wb.shortcuts?.enable("tree.rename", "editor.nextProblem");
         });
+        const filter = (name: string) => screen.getByRole("button", { name });
+        expect(filter("常用")).toHaveAttribute("aria-pressed", "true");
+        expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();
+        fireEvent.click(filter("全部"));
+        expect(screen.getByText("下一个问题")).toBeVisible();
+        fireEvent.click(filter("常用"));
+        fireEvent.change(screen.getByRole("searchbox"), { target: { value: "下一个问题" } });
+        expect(filter("全部")).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByText("下一个问题")).toBeVisible();
+        fireEvent.click(filter("已修改"));
+        expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();
+        act(() => wb.shortcuts?.update("editor.nextProblem", []));
+        expect(screen.getByText("下一个问题")).toBeVisible();
+        fireEvent.click(screen.getByLabelText("编辑快捷键 下一个问题"));
+        fireEvent.click(filter("恢复默认"));
+        fireEvent.click(filter("保存"));
+        expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();
+        expect(wb.shortcuts?.keys("editor.nextProblem")).toEqual(["F2"]);
+        fireEvent.click(filter("常用"));
         fireEvent.click(screen.getByText("按键搜索"));
         fireEvent.keyDown(screen.getByRole("searchbox"), { key: "F2" });
         expect(screen.getByText("重命名")).toBeInTheDocument();

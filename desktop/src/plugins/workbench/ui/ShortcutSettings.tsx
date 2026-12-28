@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import {
+  SegmentedControl,
   SettingCard,
   SettingRow,
   settingsInputClass,
@@ -13,6 +14,18 @@ import {
 } from "../shortcuts/catalog.ts";
 import { chord, validKey } from "../shortcuts/keyboard.ts";
 import { useWorkbenchShortcuts } from "./bindings/react.ts";
+
+const groups = [
+  { value: "common", label: "常用" },
+  { value: "all", label: "全部" },
+  { value: "modified", label: "已修改" },
+] as const;
+
+const common = new Set([
+  "global.toggleSidebar", "global.projectSearch", "editor.find", "editor.replace",
+  "editor.save", "editor.definition", "editor.implementation", "editor.references",
+  "editor.format", "editor.quickFix", "editor.inlineEdit", "editor.addToChat",
+]);
 
 export function ShortcutSettings({ active }: { active: boolean }) {
   const shortcuts = useWorkbenchShortcuts();
@@ -30,12 +43,16 @@ function ShortcutList({
 }) {
   const searchInput = useRef<HTMLInputElement>(null);
   const [query, search] = useState(initial);
+  const [group, choose] = useState<(typeof groups)[number]["value"]>(initial ? "all" : "common");
   const [recording, record] = useState(false);
   const [editing, edit] = useState("");
   const { actions, overrides } = shortcuts.getSnapshot();
   const normalized = query.toLowerCase().replaceAll(" ", "");
-  const visible = actions.filter((action) =>
-    recording && query
+  const active = group === "common" && normalized ? "all" : group;
+  const visible = actions.filter((action) => {
+    if (active === "common" && !common.has(action.id)) return false;
+    if (active === "modified" && !overrides[action.id]) return false;
+    return recording && query
       ? shortcuts.keys(action.id).includes(query)
       : [
           action.title,
@@ -43,8 +60,8 @@ function ShortcutList({
           action.id,
           scopes[action.scope],
           ...shortcuts.keys(action.id),
-        ].some((text) => text.toLowerCase().includes(normalized)),
-  );
+        ].some((text) => text.toLowerCase().includes(normalized));
+  });
   return (
     <>
       <div className="flex items-center gap-2 px-4" data-shortcut-capture="">
@@ -95,9 +112,23 @@ function ShortcutList({
           {recording ? "按名称搜索" : "按键搜索"}
         </ActionButton>
       </div>
+      <div className="px-4">
+        <SegmentedControl
+          groupLabel="快捷键筛选"
+          value={active}
+          options={groups}
+          onChange={(value) => {
+            choose(value);
+            edit("");
+            if (value === "common") search("");
+          }}
+        />
+      </div>
       <SettingCard label="快捷键">
         {visible.length === 0 && (
-          <p className="p-4 text-ui-base text-ink-mute">未找到匹配的操作</p>
+          <p className="p-4 text-ui-base text-ink-mute">
+            {active === "modified" && !normalized ? "还没有修改快捷键" : "未找到匹配的操作"}
+          </p>
         )}
         {visible.map((action) => {
           const { id, title, scope } = action;

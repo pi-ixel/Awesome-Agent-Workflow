@@ -59,3 +59,28 @@ it("自动保存偏好按 SSH 项目隔离，类型换行覆盖全局，重启�
   });
   restored.dispose();
 });
+
+it("文档注释默认为源码，只持久化全局模式，重开和恢复默认设置一致", () => {
+  let data: string | null = null;
+  const make = () =>
+    createEditorPreferences(
+      createConfigurationScope(
+        {
+          getItem: () => data,
+          setItem: (_, next) => {
+            data = next;
+          },
+        },
+        "settings",
+      ),
+    );
+  const owner = make();
+  expect(owner.service.read().renderJavaDocs).toBe(false);
+  owner.service.update({ renderJavaDocs: true });
+  owner.dispose();
+  const restored = make();
+  expect(restored.service.read().renderJavaDocs).toBe(true);
+  restored.service.reset();
+  expect(restored.service.read().renderJavaDocs).toBe(false);
+  restored.dispose();
+});
