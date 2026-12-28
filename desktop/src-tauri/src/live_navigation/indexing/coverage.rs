@@ -125,6 +125,9 @@ pub(super) fn arm(scope: &Arc<Scope>, pass: &Arc<Pass>) -> io::Result<Lease> {
             io::Error::last_os_error().raw_os_error().unwrap_or(-1) as u32
         } else { ERROR_SUCCESS };
         let reason = notice(code, count);
+        let witness: Vec<_> = "witness".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        let raw: Vec<_> = buffer.iter().flat_map(|u| u.to_le_bytes()).take(count as usize).collect();
+        eprintln!("COVERAGE reason={reason:?} code={code} bytes={count} action={} witness_dir={}", buffer[1], raw.get(12..) == Some(witness.as_slice()));
         if reason == Notice::Changed && excluded_batch(&buffer, count as usize) {
             continue;
         }

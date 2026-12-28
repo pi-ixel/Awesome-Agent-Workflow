@@ -183,14 +183,26 @@ fn indexed_query_costs() {
     settings::set_mask(15);
     bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
     let scope = active().unwrap();
+    let cold_start = Instant::now();
     let mut page = indexing::dispatch(&scope, "indexStart", None).unwrap();
     let deadline = Instant::now() + Duration::from_secs(if graph > 0 { 240 } else { 15 });
-    while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
+    // The production controller schedules a new pass on invalidation only.
+    // Count the lost pass and debounce within the same cold-start deadline.
+    while matches!(page["phase"].as_str(), Some("scanning" | "indexing" | "invalidated")) {
+        if page["phase"] == "invalidated" {
+            assert!(Instant::now() < deadline, "coverage failed to converge: {page}");
+            eprintln!("QUERY_REVOKED epoch={} cold_ms={} status={page}",scope.epoch.load(Ordering::Acquire),cold_start.elapsed().as_millis());
+            std::thread::sleep(Duration::from_millis(750));
+            page = indexing::dispatch(&scope, "indexStart", None).unwrap();
+            continue;
+        }
         assert!(Instant::now() < deadline, "{page}");
         std::thread::sleep(Duration::from_millis(10));
         page = indexing::dispatch(&scope, "indexStatus", None).unwrap();
     }
+    assert!(Instant::now() < deadline);
     assert_eq!(page["phase"], "ready", "{page}");
+    eprintln!("QUERY_READY epoch={} total_ms={} status={page}", scope.epoch.load(Ordering::Acquire), cold_start.elapsed().as_millis());
     assert_eq!(page["indexed"], page["planned"]);
     assert!(page["indexed"].as_u64().unwrap() >= witnesses as u64 + 2);
     assert!(page["databaseBytes"].as_u64().unwrap() > 0);
