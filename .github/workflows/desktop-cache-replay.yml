@@ -1,4 +1,4 @@
-name: Q106 Windows RuoYi Release pairs 1254008a
+name: Q106 Windows RuoYi Release pairs 3bd47a3a
 on:
   workflow_dispatch:
     inputs:
@@ -20,7 +20,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   windows:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-1254' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-3bd47a3a' }}
     name: Windows ${{ matrix.case }} ${{ matrix.mode }}
     runs-on: windows-2022
     timeout-minutes: 125
@@ -38,7 +38,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: 1254008ab88f41d5711786048b14dd801cadb111
+          ref: 3bd47a3acb24ec34611ba27244e0b3c453be895d
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -101,7 +101,7 @@ jobs:
         if: matrix.suite == 'native'
         timeout-minutes: 12
         env:
-          CANDIDATE: 1254008ab88f41d5711786048b14dd801cadb111
+          CANDIDATE: 3bd47a3acb24ec34611ba27244e0b3c453be895d
         run: |
           $ErrorActionPreference = 'Stop'
           $head = git rev-parse HEAD
@@ -130,7 +130,7 @@ jobs:
         if: matrix.suite == 'native'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: workbench-${{ matrix.mode }}-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}-1254008ab88f41d5711786048b14dd801cadb111
+          name: workbench-${{ matrix.mode }}-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}-3bd47a3acb24ec34611ba27244e0b3c453be895d
           path: ${{ runner.temp }}/workbench-summary.json
           if-no-files-found: error
           retention-days: 14
@@ -146,7 +146,7 @@ jobs:
           SCENARIO: ${{ matrix.case }}
         run: |
           $ErrorActionPreference='Stop'
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne '1254008ab88f41d5711786048b14dd801cadb111') { throw 'unverified candidate' }
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne '3bd47a3acb24ec34611ba27244e0b3c453be895d') { throw 'unverified candidate' }
           $probe = "../.probe/isolated/windows/$env:SCENARIO"
           if ((Test-Path 'scripts/public-data-check') -or (Test-Path 'scripts/verify-public-native.mjs')) { throw 'staged script collision' }
           Copy-Item -LiteralPath "$probe/public-data-check" -Destination 'scripts/public-data-check' -Recurse
@@ -156,7 +156,7 @@ jobs:
           git diff --quiet HEAD -- src src-tauri java-navigation-g1 scripts/workbench-native
           if ($LASTEXITCODE) { throw 'modified product or original workbench' }
       - name: Stage public source data only
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-1254' && !inputs.release_head && !inputs.verify_prepared
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-3bd47a3a' && !inputs.release_head && !inputs.verify_prepared
         shell: python
         run: |
           import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
@@ -190,11 +190,11 @@ jobs:
 
       - name: Prepare identical UI assets and run Debug journeys in the Debug lane
         id: debug_public
-        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-1254' && !inputs.release_head && !inputs.verify_prepared
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-3bd47a3a' && !inputs.release_head && !inputs.verify_prepared
         timeout-minutes: 25
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
-          CANDIDATE: 1254008ab88f41d5711786048b14dd801cadb111
+          CANDIDATE: 3bd47a3acb24ec34611ba27244e0b3c453be895d
         run: node scripts/verify-public-native.mjs --prepare-${{ matrix.mode }}
       - name: Prepare identical tab assets and run Debug tabs in the Debug lane
         id: debug_public_tabs
@@ -202,24 +202,24 @@ jobs:
         timeout-minutes: 25
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
-          CANDIDATE: 1254008ab88f41d5711786048b14dd801cadb111
+          CANDIDATE: 3bd47a3acb24ec34611ba27244e0b3c453be895d
         run: node scripts/verify-public-twenty.mjs --prepare-${{ matrix.mode }}
       - name: Build isolated Release unit-test executable only
         id: release_test_build
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-1254' && !inputs.release_head && !inputs.verify_prepared && matrix.mode == 'release' && (steps.debug_public.outcome == 'success' || steps.debug_public.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-3bd47a3a' && !inputs.release_head && !inputs.verify_prepared && matrix.mode == 'release' && (steps.debug_public.outcome == 'success' || steps.debug_public.outcome == 'failure') }}
         timeout-minutes: 55
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
-          CANDIDATE: 1254008ab88f41d5711786048b14dd801cadb111
+          CANDIDATE: 3bd47a3acb24ec34611ba27244e0b3c453be895d
         run: node scripts/public-data-check/build-release.mjs
       - name: Run identical public journeys on the isolated Release executable
         id: release_public
-        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-1254' && !inputs.release_head && !inputs.verify_prepared && steps.release_test_build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-3bd47a3a' && !inputs.release_head && !inputs.verify_prepared && steps.release_test_build.outcome == 'success' }}
         timeout-minutes: 25
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
-          CANDIDATE: 1254008ab88f41d5711786048b14dd801cadb111
+          CANDIDATE: 3bd47a3acb24ec34611ba27244e0b3c453be895d
         run: node scripts/verify-public-native.mjs --release
       - name: Twenty tabs on the same executable release_public
         id: release_public_tabs
@@ -227,10 +227,10 @@ jobs:
         timeout-minutes: 25
         env:
           CHECKS_ONLY: ${{ inputs.checks_only }}
-          CANDIDATE: 1254008ab88f41d5711786048b14dd801cadb111
+          CANDIDATE: 3bd47a3acb24ec34611ba27244e0b3c453be895d
         run: node scripts/verify-public-twenty.mjs --release
       - name: Require both public comparisons
-        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-1254' && !inputs.release_head && !inputs.verify_prepared
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-3bd47a3a' && !inputs.release_head && !inputs.verify_prepared
         run: |
           $results=@("${{ steps.debug_public_tabs.outcome }}","${{ steps.release_public_tabs.outcome }}","${{ steps.debug_public.outcome }}","${{ steps.release_test_build.outcome }}","${{ steps.release_public.outcome }}")
           if ('${{ matrix.mode }}' -eq 'debug') {$results=@("${{ steps.debug_public.outcome }}","${{ steps.debug_public_tabs.outcome }}")}
@@ -238,7 +238,7 @@ jobs:
           if (@($results | Where-Object { $_ -ne 'success' }).Count) {throw 'comparison incomplete or failed'}
       - name: Retain numeric process samples
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-1254' && !inputs.release_head && !inputs.verify_prepared
+        if: always() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-profile-3bd47a3a' && !inputs.release_head && !inputs.verify_prepared
         with:
           name: public-pws-${{ matrix.case }}-${{ matrix.mode }}
           path: |
