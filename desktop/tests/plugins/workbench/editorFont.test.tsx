@@ -49,10 +49,17 @@ it("代码字体默认显示易读名称，切换和自定义保留完整回退�
     ] as const) {
       const input = screen.getByRole("spinbutton", { name: "代码字号（px）" });
       await user.clear(input);
-      await user.type(input, value + "{Enter}");
+      await user.type(input, value);
+      expect(screen.getByRole("button", { name: label })).toBeDisabled();
+      await user.keyboard("{Enter}");
       expect(screen.getByRole("button", { name: label })).toBeDisabled();
       expect(sample.style.fontSize).toBe(value + "px");
     }
+    const max = screen.getByRole("spinbutton", { name: "代码字号（px）" });
+    await user.clear(max);
+    await user.type(max, "16");
+    await user.click(screen.getByRole("button", { name: "增大字号" }));
+    expect(wb.editorPreferences!.read().fontSize).toBe(17);
     expect(sample.style.fontFamily).toContain("JetBrains Mono Variable");
     await user.click(picker);
     await user.click(screen.getByRole("option", { name: "自定义" }));

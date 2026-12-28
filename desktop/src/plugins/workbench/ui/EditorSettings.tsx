@@ -219,7 +219,7 @@ export function EditorSettings() {
                 }
               >
                 <div
-                  className="inline-flex items-center rounded-control border border-line-strong bg-base p-0.5 focus-within:border-focus [&_input]:max-w-14 [&_input]:appearance-none [&_input]:border-0 [&_input::-webkit-inner-spin-button]:appearance-none"
+                  className="inline-flex items-center rounded-control border border-line-strong bg-base p-0.5 focus-within:border-focus-ring [&_input]:max-w-14 [&_input]:appearance-none [&_input]:border-0 [&_input::-webkit-inner-spin-button]:appearance-none"
                   onInput={(event) => {
                     const target = event.target;
                     if (target instanceof HTMLInputElement)
@@ -234,7 +234,7 @@ export function EditorSettings() {
                   <IconButton
                     iconSize="standard"
                     aria-label="减小字号"
-                    disabled={p.fontSize <= 8}
+                    disabled={(previewSize ?? p.fontSize) <= 8}
                     onClick={() => stepSize(-1)}
                   >
                     <MinusIcon />
@@ -255,7 +255,7 @@ export function EditorSettings() {
                   <IconButton
                     iconSize="standard"
                     aria-label="增大字号"
-                    disabled={p.fontSize >= 72}
+                    disabled={(previewSize ?? p.fontSize) >= 72}
                     onClick={() => stepSize(1)}
                   >
                     <PlusIcon />
