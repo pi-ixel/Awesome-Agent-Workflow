@@ -75,12 +75,12 @@
       "file": "language_services/domain.rs",
       "scope": "open",
       "values": [
-        100000000
+        0
       ],
-      "units": "bytes",
-      "basis": "历史磁盘限制，已批准取消，等待统一 Core",
-      "effect": "旧缓存上限可能拒写，不能报告完整就绪",
-      "boundary": "大库重开逐项验证，待迁移"
+      "units": "extra free bytes",
+      "basis": "取消按项目设置的磁盘上限。沿用 Core 对实际缓存卷的事务空间检查，不附加设备专用预留",
+      "effect": "Core 计算日志、增长、并发占用和安全余量。拒写时不得报告完整就绪",
+      "boundary": "q106_hadoop_host_durability 大库重开，旧宿主拒绝超额副本后新版仍可复用"
     },
     {
       "file": "language_services/domain.rs",
