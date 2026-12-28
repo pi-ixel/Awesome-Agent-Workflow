@@ -1,3 +1,4 @@
+import { isMapperXml } from "../../../shared/codeOptions.ts";
 import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
 import { markdownDirty } from "../editor/editor.ts";
 import { completeNavigationText, navigationRead, editableSource, inspect, sourceContents } from "../files/textWindow.ts";
@@ -196,7 +197,7 @@ function channel(grant: Grant) {
 }
 // Use the existing short-lived, authorized handoff only; never cache the file in history.
 export function pendingCodeVisit(grant: Grant | undefined, path: string) {
-  if (!grant?.current() || !/\.(java|rs|[jt]sx?|vue)$/i.test(path)) return;
+  if (!grant?.current() || (!/\.(java|rs|[jt]sx?|vue)$/i.test(path) && !isMapperXml(grant.root, path))) return;
   const target = channels.get(grant)?.target;
   // 原生 Windows 路径与标签的分隔符可能不同，需与 receiveLocation 的接收方一致。
   return target && pathKey(target.path) === pathKey(path) ? target : undefined;
