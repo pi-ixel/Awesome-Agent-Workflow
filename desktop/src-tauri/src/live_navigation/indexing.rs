@@ -18,6 +18,8 @@ impl Drop for Foreground<'_> {
 struct Pass {
     #[cfg(windows)]
     coverage: Mutex<Option<coverage::Lease>>,
+    // Own the same directory listing while coverage is active. No source text or query proofs.
+    catalog: Mutex<Option<Arc<Search>>>,
     epoch: AtomicU64,
     notify: Option<(tauri::AppHandle, String)>,
     started: Instant,
@@ -120,6 +122,7 @@ impl Pass {
     }
     fn stop(&self, phase: &'static str) -> bool {
         self.stopped.store(true, Ordering::Release);
+        if let Ok(mut listing) = self.catalog.lock() { listing.take(); }
         #[cfg(windows)]
         if let Ok(mut monitor) = self.coverage.lock() { monitor.take(); }
         self.interrupt();
@@ -268,6 +271,9 @@ impl Pass {
             }
         }
         self.check(scope)?;
+        let mut listing = self.catalog.lock().map_err(|_| STALE)?;
+        if !self.current(scope) { return Err(STALE.into()); }
+        *listing = Some(search);
         Ok(complete)
     }
 }
@@ -352,6 +358,7 @@ pub(super) fn dispatch(
         let pass = Arc::new(Pass {
             #[cfg(windows)]
             coverage: Mutex::default(),
+            catalog: Mutex::default(),
             epoch: AtomicU64::new(scope.epoch.load(Ordering::Acquire)),
             notify,
             started: Instant::now(),

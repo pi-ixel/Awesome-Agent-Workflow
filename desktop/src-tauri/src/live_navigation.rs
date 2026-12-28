@@ -276,10 +276,10 @@ impl Scope {
         let change = draft_only.then(|| self.indexing.draft_fence()).flatten();
         let epoch = next_view();
         let previous = self.epoch.fetch_max(epoch, Ordering::AcqRel);
-        if let Ok(mut c) = self.catalog.lock() {
-            *c = std::sync::Weak::new();
-        }
         if change.is_none() || !self.indexing.advance_saved(self, previous, epoch) {
+            if let Ok(mut c) = self.catalog.lock() {
+                *c = std::sync::Weak::new();
+            }
             self.indexing.invalidate();
         }
         drop(change);
