@@ -1,29 +1,43 @@
-name: Desktop cache upgrade
-
+name: Desktop isolated native regression
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
-
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  rust:
+    if: ${{ inputs.checks_only && github.ref == 'refs/heads/codex/desktop-index-coverage-prototype-test' && github.event_name == 'workflow_dispatch' }}
     runs-on: windows-2022
     timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      TAURI_CONFIG: '{"bundle":{"resources":null}}'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          ref: fb12e2e4a7b4c4ac8469a223dea97f883ea216ad
           persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+      - shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne 'fb12e2e4a7b4c4ac8469a223dea97f883ea216ad') { throw 'unexpected candidate' }
+          rustup default stable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustc -Vv
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: 'false'
+      - name: Native host admission, one isolated synthetic project
+        working-directory: desktop/src-tauri
         shell: pwsh
-        env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+        run: |
+          cargo test --locked --lib --target x86_64-pc-windows-msvc live_navigation::persistence_test::navigation_native_restart -- --nocapture --test-threads=1 2>&1 | Tee-Object -Variable lines
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!($lines -match 'test result: ok. 1 passed;')) { throw 'incomplete test output' }
