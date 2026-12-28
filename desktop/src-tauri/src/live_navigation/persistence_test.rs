@@ -250,10 +250,22 @@ fn navigation_native_restart() {
         assert_eq!(page["databaseBytes"].as_u64(), Some(bytes));
         let saved_path = root.join("Only0.java");
         let saved = std::fs::read(&saved_path).unwrap();
-        let before = scope.epoch.load(Ordering::Acquire);
         let document = display_path(&Path::new(binding["root"].as_str().unwrap()).join("Only0.java"));
-        let index_bytes = std::fs::read(&database).unwrap();
+        let query = |seq, input| scope.query(seq, input, &Windows::default(), None);
+        let listing = scope.catalog.lock().unwrap().clone();
         for revision in 1..=3 {
+            let before = scope.epoch.load(Ordering::Acquire);
+            let ticket = scope.cancel();
+            let mut hit = query(ticket, json!({"op":"symbolsFirst","query":"Only64"})).unwrap();
+            if hit["continuation"].is_number() {
+                hit = query(ticket, json!({"op":"symbolsRest","query":"Only64",
+                    "epoch":hit["epoch"],"continuation":ticket})).unwrap();
+            }
+            assert_eq!(hit["items"][0]["name"], "Only64", "{hit}");
+            assert!(listing.ptr_eq(&scope.catalog.lock().unwrap()), "ready queries must reuse the covered directory listing");
+            let proof = json!({"op":"confirm","path":hit["items"][0]["path"],"epoch":hit["epoch"]});
+            assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
+            let index_bytes = std::fs::read(&database).unwrap();
             let change = if revision == 3 {
                 json!({"revision":revision,"alive":[],"changes":[]})
             } else {
@@ -264,14 +276,18 @@ fn navigation_native_restart() {
             };
             scope.synchronize(change).unwrap();
             assert!(scope.epoch.load(Ordering::Acquire) > before);
+            assert!(scope.confirm(ticket, &proof).is_err());
             assert_eq!(run("indexStatus").unwrap(), page, "draft must not restart a covered disk index");
             assert_eq!(std::fs::read(&saved_path).unwrap(), saved);
             assert_eq!(std::fs::read(&database).unwrap(), index_bytes);
         }
-        assert!(scope.confirm(scope.cancel(), &json!({"op":"confirm","epoch":before,"path":document})).is_err());
         let result = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         assert_eq!(result["indexed"], 67);
         assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
+        scope.synchronize(json!({"revision":4,"alive":["doc"],"changes":[{
+            "docId":"doc","path":document,"bufferVersion":4,"text":"class Unsaved {}"
+        }]})).unwrap();
+        assert_eq!(run("indexStatus").unwrap(), page);
         watch_start(&scope.root, 73);
         let before = scope.epoch.load(Ordering::Acquire);
         watch_end(Some(74));
@@ -302,6 +318,9 @@ fn navigation_native_restart() {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 assert!(scope.epoch.load(Ordering::Acquire) > old);
+                assert!(scope.draft_matches(&scope.root, "Only0.java", &json!({
+                    "docId":"doc","bufferVersion":4,"text":"class Unsaved {}"
+                })).unwrap());
             }
         }
         let busy = scope.cache.lock().unwrap();
