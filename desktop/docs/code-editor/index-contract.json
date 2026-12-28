@@ -123,15 +123,16 @@
       "file": "live_navigation/indexing.rs",
       "scope": "run",
       "values": [
+        8,
         15,
         100000000,
         32,
         8,
         12
       ],
-      "units": "ms,bytes,files,ms,ms",
+      "units": "ms,ms,bytes,files,ms,ms",
       "basis": "用户确认整机内存；内部调度与批量",
-      "effect": "等待文件清单、分批写入，前台查询和保存优先。工作内存不足或持久证据不足不得报告就绪",
+      "effect": "清单换代先让行前台查询，等待文件清单、分批写入，前台查询和保存优先。工作内存不足或持久证据不足不得报告就绪",
       "boundary": "两份旧清单加 65 份新增、前台抢占、取消、断连重校准及中断报错"
     },
     {
