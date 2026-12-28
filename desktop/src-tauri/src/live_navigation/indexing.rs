@@ -215,6 +215,7 @@ impl Pass {
             }
             std::thread::sleep(Duration::from_millis(15));
         };
+        eprintln!("HADOOP catalog={} java={} pom={} xml_other={} models={}",names.len(),names.iter().filter(|n|n.ends_with(".java")).count(), names.iter().filter(|n|maven_model(n)).count(),names.iter().filter(|n|n.ends_with(".xml")&&!maven_model(n)).count(),names.iter().filter(|n|project_model(n)).count());
         let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
         let manifest = names.iter().any(|n| n == "Cargo.toml") && settings::enabled(Language::Rust);
         names.retain(|n| {
@@ -344,6 +345,7 @@ fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
         && let Ok(slot) = scope.indexing.0.lock()
         && slot.as_ref().is_some_and(|p| Arc::ptr_eq(p, &pass))
     {
+        eprintln!("HD worker result={result:?} epoch pass={} actual={} metrics={:?}",pass.epoch.load(Ordering::Acquire),scope.epoch.load(Ordering::Acquire),cache.indexer.as_ref().map(|d|(d.parses(),d.stats())));
         cache.indexer.take();
     }
     if let Ok(mut state) = pass.state.lock() {
