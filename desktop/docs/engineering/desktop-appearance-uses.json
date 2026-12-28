@@ -63,6 +63,10 @@
   ],
   "plugins/diagnostics/ui/StorageSettings.tsx": ["ThresholdInput · <input>"],
   "plugins/diagnostics/ui/perf/MemoryChart.tsx": ["MemoryChart · <svg>"],
+  "plugins/documents/codeNavigation/mapperHint.ts": [
+    "专用渲染依赖 · @codemirror/state",
+    "专用渲染依赖 · @codemirror/view"
+  ],
   "plugins/documents/codeNavigation/sourceCoordinates.ts": [
     "专用渲染依赖 · @codemirror/state"
   ],
