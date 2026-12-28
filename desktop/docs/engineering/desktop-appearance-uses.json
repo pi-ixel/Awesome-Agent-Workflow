@@ -81,6 +81,7 @@
   "plugins/documents/editor/indentation.ts": [
     "专用渲染依赖 · @codemirror/state"
   ],
+  "plugins/documents/search/TextSearch.tsx": ["TextSearch · <textarea>"],
   "plugins/documents/ui/FileDocumentTools.tsx": [
     "FileDocumentTools · <input>",
     "FileDocumentTools · 内嵌图形",

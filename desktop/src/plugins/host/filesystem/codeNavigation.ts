@@ -51,6 +51,7 @@ type TextHit = {
   line: number;
   column: number;
   snippet: string;
+  endLine?: number;
   endColumn?: number;
   hitByte?: number;
   endByte?: number;

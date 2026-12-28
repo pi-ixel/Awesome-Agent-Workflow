@@ -31,53 +31,42 @@ export function location(
   query: string,
   text: string,
 ): DefinitionTarget | null {
-  const line = row.line - 1,
-    character = row.column - 1;
   const match = row.matched ?? query;
-  const end =
-    row.endColumn === undefined ? character + match.length : row.endColumn - 1;
+  const endLine = row.endLine ?? row.line;
+  const endColumn = row.endColumn ?? row.column + match.length;
   if (
-    !query ||
-    !match ||
-    !Number.isSafeInteger(line) ||
-    !Number.isSafeInteger(character) ||
-    !Number.isSafeInteger(end) ||
-    line < 0 ||
-    character < 0 ||
-    (row.matchedTruncated
-      ? !row.proof || !row.matched || end <= character + match.length
-      : end !== character + match.length)
-  )
-    return null;
-  // Search presents logical lines; navigation uses the original LF-based
-  // document, including the BOM and standalone CR code units.
-  let rawLine = 0,
-    rawStart = 0;
+    !query || !match || endLine < row.line ||
+    ![row.line, row.column, endLine, endColumn].every((n) => Number.isSafeInteger(n) && n > 0) ||
+    ((endLine !== row.line || row.matchedTruncated) && (!row.proof || !row.matched || row.endColumn === undefined))
+  ) return null;
+
+  // Search lines normalize CR, LF and CRLF. Navigation uses the original
+  // LF-based text, including a possible BOM and isolated CR code units.
+  let logical = 1, rawLine = 0, rawStart = 0;
   let from = !row.dirty && text.startsWith("\uFEFF") ? 1 : 0;
   const breaks = /\r\n?|\n/g;
-  for (let i = 0; i < line; i++) {
-    const br = breaks.exec(text);
-    if (!br) return null;
-    from = breaks.lastIndex;
-    if (br[0] !== "\r") {
-      rawLine++;
-      rawStart = from;
+  let br = breaks.exec(text);
+  function point(line: number, column: number) {
+    while (logical < line) {
+      if (!br) return;
+      from = breaks.lastIndex;
+      if (br[0] !== "\r") {
+        rawLine++;
+        rawStart = from;
+      }
+      br = breaks.exec(text);
+      logical++;
     }
+    const offset = from + column - 1;
+    if (offset > (br?.index ?? text.length) || /[\uDC00-\uDFFF]/.test(text.charAt(offset))) return;
+    return { offset, point: { line: rawLine, character: offset - rawStart } };
   }
-  const length = (breaks.exec(text)?.index ?? text.length) - from;
-  const shift = from - rawStart;
-  if (end > length || !text.startsWith(match, from + character)) return null;
-  // 展示前缀可以很短，完整范围由宿主复验过的结束列确定，不能截断代理对。
-  const last = text.charCodeAt(from + end);
-  if (last >= 0xdc00 && last <= 0xdfff) return null;
-  return {
-    path: row.path,
-    text,
-    range: {
-      start: { line: rawLine, character: character + shift },
-      end: { line: rawLine, character: end + shift },
-    },
-  };
+  const start = point(row.line, row.column);
+  const end = point(endLine, endColumn);
+  if (!start || !end || !text.startsWith(match, start.offset)) return null;
+  const length = end.offset - start.offset;
+  if (row.matchedTruncated ? length <= match.length : length !== match.length) return null;
+  return { path: row.path, text, range: { start: start.point, end: end.point } };
 }
 
 export async function readHit(
@@ -211,7 +200,7 @@ export function receiveLocation(grant: Grant, receive: Receiver) {
     entry.receivers.delete(receive);
   };
 }
-export function revealLocation(grant: Grant, target: Visit) {
+export function revealLocation(grant: Grant, target: Visit, afterTabOpen = false) {
   if (
     !grant.current() ||
     ![grant.root, ...(grant.related ?? [])].some((root) =>
@@ -220,6 +209,18 @@ export function revealLocation(grant: Grant, target: Visit) {
   )
     return;
   const entry = channel(grant);
+  if (afterTabOpen) {
+    // Panels accept a path synchronously, before React replaces the former
+    // path:line view. Stage the verified target for the incoming mount first.
+    // If the existing view survives, deliver once after the store update.
+    entry.target = target;
+    queueMicrotask(() => {
+      if (entry.target !== target) return;
+      delete entry.target;
+      revealLocation(grant, target);
+    });
+    return;
+  }
   delete entry.target;
   for (const receive of entry.receivers) if (receive(target)) return;
   entry.target = target;
