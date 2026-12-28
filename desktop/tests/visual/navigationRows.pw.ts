@@ -886,14 +886,6 @@ for (const deviceScaleFactor of [1, 1.25]) {
       ));
       for (const name of switchCoverage["plugins/workbench/ui/EditorSettings.tsx"].flat()) {
         const control = page.getByRole("switch", { name, exact: true });
-        if (name === "自动关联当前文件") {
-          await expect(control).toBeChecked();
-          await control.press("Space");
-          await expect(control).not.toBeChecked();
-          await control.press("Space");
-          await expect(control).toBeChecked();
-          await control.evaluate(element => element.blur());
-        }
         if (name === "当前 SSH 项目自动保存") {
           await expect(control).not.toBeChecked();
           await control.press("Space");

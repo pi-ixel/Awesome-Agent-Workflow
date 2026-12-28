@@ -1417,7 +1417,7 @@ it("选区批注浮钮不截获行内定义的一次 Escape", async () => {
   const n = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode()!;
   window.getSelection()!.setBaseAndExtent(n, 0, n, 2);
   fireEvent.pointerUp(code);
-  expect(await screen.findByLabelText("选区操作")).toBeTruthy();
+  expect(screen.queryByLabelText("选区操作")).toBeNull();
   fireEvent.keyDown(code, { key: "i", ctrlKey: true, shiftKey: true });
   expect(await screen.findByLabelText("行内定义")).toBeTruthy();
   expect(screen.queryByLabelText("选区操作")).toBeNull();
@@ -1426,7 +1426,7 @@ it("选区批注浮钮不截获行内定义的一次 Escape", async () => {
   expect(screen.queryByLabelText("行内定义")).toBeNull();
   expect(screen.queryByLabelText("选区操作")).toBeNull();
 });
-it("文件预览仅显示已验证的路由，右键和行号使用同一位置，旧快捷键不再触发", async () => {
+it.each([false, true])("文件预览仅显示已验证的路由，右键和行号使用同一位置，旧快捷键不再触发，选区 %s", async (selected) => {
   const source = '@GetMapping("/list")';
   const routeSearch = vi.fn(() => Promise.resolve(({
     epoch: 4, complete: true, items:[{path:a,kind:"HTTP",name:"GET /list",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:false}}]
@@ -1438,8 +1438,9 @@ it("文件预览仅显示已验证的路由，右键和行号使用同一位置�
   const marker=await screen.findByRole("button",{name:/查找前端调用/});
   fireEvent.keyDown(code,{ctrlKey:true,altKey:true,key:"h"});
   expect(query).not.toHaveBeenCalled();
-  fireEvent.contextMenu(code);
-  fireEvent.click(screen.getByText(/查找前端调用/));
+  if (selected) contextSelection(code);
+  else fireEvent.contextMenu(code);
+  fireEvent.click(await screen.findByText(/查找前端调用/));
   await screen.findByText(/Service.java · 1/);
   expect(screen.queryByText(/部分结果/)).toBeNull();
   const partial = screen.getByRole("img", {name:"部分结果"});
@@ -1815,6 +1816,50 @@ it("后页重载显示父类与准确的方法面包屑，父类列表筛选扫�
   fireEvent.change(input,{target:{value:"List<Long>"}});
   await waitFor(()=>expect(screen.getByRole("dialog",{name:"文件结构"}).textContent).toContain("deleteBrand(List<Long>)"));
 });
+
+function contextSelection(code: Element) {
+  if (!(code instanceof HTMLElement)) throw new Error("需要 HTML 文本节点");
+  const view = EditorView.findFromDOM(code)!;
+  act(() => {
+    view.focus();
+    view.dispatch({ selection: { anchor: 0, head: 2 }, userEvent: "select.pointer" });
+  });
+  fireEvent.contextMenu(code);
+  return view;
+}
+
+it.each([
+  ["转到定义", "definition"],
+  ["转到实现", "implementation"],
+  ["查找引用", "references"],
+  ["转到类型定义", "typeDefinition"],
+])("选区右键 %s 复用授权导航和原始选区", async (label, operation) => {
+  const t = setup();
+  const candidates = vi.fn(() => Promise.resolve(definitions()));
+  t.grant.candidates = candidates;
+  const view = contextSelection(await t.row(a));
+  expect(view.state.sliceDoc(0, 2)).toBe("go");
+  fireEvent.click(await screen.findByText(label));
+  if (operation === "definition") {
+    await t.row(b);
+  } else {
+    await waitFor(() => expect(candidates).toHaveBeenCalledWith(operation, a, text(a), range.start));
+  }
+});
+
+it("选区右键撤权后不再导航，下一次菜单隐藏不可用命令", async () => {
+  const t = setup();
+  const view = contextSelection(await t.row(a));
+  const go = await screen.findByText("转到定义");
+  t.revoke();
+  fireEvent.click(go);
+  expect(t.resolve).not.toHaveBeenCalled();
+  contextSelection(view.contentDOM);
+  await screen.findByText("复制");
+  expect(screen.queryByText("转到定义")).toBeNull();
+  expect(screen.queryByText("查找引用")).toBeNull();
+});
+
 it("Mapper Ctrl 提示只描述可查声明，不消费导航票据，松开、滚动和点击会清除", async () => {
   const t = await mapperGutter(mapperXml);
   const { contentDOM, scrollDOM } = t.view;

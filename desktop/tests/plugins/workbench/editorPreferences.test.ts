@@ -22,7 +22,6 @@ it("自动保存偏好按 SSH 项目隔离，类型换行覆盖全局，重启�
   const a = formatRemoteProjectPath("a", "/root");
   const b = formatRemoteProjectPath("b", "/root");
   expect(service.read()).toMatchObject({
-    editorContext: true,
     autoSave: true,
     autoSaveDelayMs: 3000,
     fontSize: 14,
@@ -30,13 +29,13 @@ it("自动保存偏好按 SSH 项目隔离，类型换行覆盖全局，重启�
   });
   expect(service.read(a)).toMatchObject({ autoSave: false, saveOnBlur: false });
   expect(service.read(a)).toBe(service.read(a));
-  service.update({ editorContext: false, autoSave: false, autoSaveDelayMs: 5000, tabSize: 2 });
+  service.update({ autoSave: false, autoSaveDelayMs: 5000, tabSize: 2 });
   service.setSoftWrap("Java", false);
   service.setRemoteAutoSave(a, true);
   owner.dispose();
   const restored = make();
   const s = restored.service;
-  expect(s.read().editorContext).toBe(false);
+  expect(s.read()).not.toHaveProperty("editorContext");
   expect(s.read("D:/project", "java")).toMatchObject({
     autoSave: false,
     saveOnBlur: false,
@@ -51,7 +50,7 @@ it("自动保存偏好按 SSH 项目隔离，类型换行覆盖全局，重启�
   });
   expect(s.read(b).autoSave).toBe(false);
   s.reset();
-  expect(s.read().editorContext).toBe(true);
+  expect(s.read()).not.toHaveProperty("editorContext");
   expect(s.read(a).autoSave).toBe(false);
   expect(s.read("D:/project", "java")).toMatchObject({
     autoSave: true,
