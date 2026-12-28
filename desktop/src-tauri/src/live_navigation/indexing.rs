@@ -217,9 +217,14 @@ impl Pass {
             }
             std::thread::sleep(Duration::from_millis(15));
         };
-        // Keep the complete fallback for project models, mixed languages and XML.
-        let mut receipts = names.iter().all(|name| name.ends_with(".java"))
-            .then(Vec::new);
+        // Only extend the pure Java handoff to Maven trees whose every input
+        // is covered below. Mapper resources and Cargo keep their own read plans.
+        let maven = names.iter().any(|n| maven_model(n));
+        let covered = names.iter().any(|n| n.ends_with(".java"))
+            && names.iter().all(|n| n.ends_with(".java")
+                || (maven && (project_model(n) || language(n) == Some(Language::Web))));
+        let models: Vec<_> = names.iter().filter(|n| covered && project_model(n)).cloned().collect();
+        let mut receipts = covered.then(Vec::new);
         let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
         let manifest = names.iter().any(|n| n == "Cargo.toml") && settings::enabled(Language::Rust);
         names.retain(|n| {
@@ -332,7 +337,7 @@ impl Pass {
                 && self.state.lock().is_ok_and(|s| s.planned == files.len()
                     && s.indexed == s.planned && s.analyzed == s.planned)
             {
-                self.prepare_java(scope, files, search);
+                self.prepare_java(scope, files, models, search);
             }
         }
         Ok(complete)
@@ -345,6 +350,7 @@ impl Pass {
         self: &Arc<Self>,
         scope: &Arc<Scope>,
         files: Vec<(String, (String, [u8; 32], u64))>,
+        models: Vec<String>,
         search: Arc<Search>,
     ) {
         let Ok(mut cache) = scope.cache.try_lock() else { return };
@@ -370,10 +376,20 @@ impl Pass {
                     })
                 })
         });
+        let has_web = files.iter().any(|(n, _)| language(n) == Some(Language::Web));
         let prepare = || -> hyper_lsp_core::Result<_> {
             if scope.indexing.busy() { return Err(hyper_lsp_core::Error::Cancelled); }
-            let inventory = Arc::new(Inventory::ready_java(&scope.root, files, scope.epoch.clone(),
-                epoch, scope.reads.clone(), next_view(), current)?);
+            let mut inventory = Inventory::ready_java(&scope.root, files, language, scope.epoch.clone(),
+                epoch, scope.reads.clone(), next_view(), current)?;
+            // Models have no saved source receipts. Verify their bytes under the
+            // same live lease before the provider sees any prepared manifest.
+            if !models.is_empty() {
+                let extra = Inventory::capture(&scope.root, &models, input_language,
+                    scope.epoch.clone(), epoch, scope.reads.clone(),
+                    || !token.cancelled() && inventory.valid())?;
+                inventory.include_verified(&extra)?;
+            }
+            let inventory = Arc::new(inventory);
             let session = domain.session(&scope.key)?;
             let mut worker = inventory.with_checked_root(|| {
                 domain.bind_preparing_java(Language::Java, &scope.key, session.clone(),
@@ -392,7 +408,8 @@ impl Pass {
         {
             *cache = Cache {
                 prepared_saved: true, epoch, _catalog: Some(search), inventory: Some(inventory),
-                manifest_has_java_source: true, domain: Some((domain, session)),
+                manifest_has_java_source: true, manifest_has_web_source: has_web,
+                domain: Some((domain, session)),
                 workers: vec![(Language::Java, worker)], ..Cache::default()
             };
         }
