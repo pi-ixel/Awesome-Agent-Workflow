@@ -1,5 +1,5 @@
 // Separate processes exercise actual Desktop binding, search catalog, hosted providers
-// and the shutdown hook. Native consent is supplied explicitly in this test.
+// and the shutdown hook. Only the two memory controls opt out of durable facts.
 use super::*;
 
 mod rust_drafts;
@@ -169,9 +169,11 @@ fn navigation_native_restart() {
             .unwrap();
         }
     }
-    let consent = !matches!(phase.as_str(), "memory" | "drafts");
-    let home = private::home(&data, &data, consent);
-    assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
+    if matches!(phase.as_str(), "memory" | "drafts") {
+        lifecycle::policy(&data, None, false);
+    } else {
+        set_local(&data);
+    }
     // 无需会话身份文件。登记项目也不能越权访问其他根目录或未配置的关联目录。
     let input = json!({"project":project,"root":project,"related":[]});
     if phase == "memory" {
@@ -188,6 +190,19 @@ fn navigation_native_restart() {
     }
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
+    if phase == "cold" {
+        let home = data.join("navigation-v1");
+        assert!(!home.exists(), "binding alone must not open an index");
+        std::fs::write(&home, b"not an index").unwrap();
+        let error = scope
+            .query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None)
+            .unwrap_err();
+        assert!(error.contains("本地索引"), "{error}");
+        assert_eq!(std::fs::read(&home).unwrap(), b"not an index");
+        assert!(scope.cache.lock().unwrap().domain.is_none());
+        std::fs::remove_file(home).unwrap();
+        scope.invalidate();
+    }
     if phase == "symbol_pages" {
         let search = |seq, input| scope.query(seq, input, &Windows::default(), None);
         let seq = scope.cancel();
@@ -634,6 +649,7 @@ fn navigation_native_restart() {
     {
         let cache = scope.cache.lock().unwrap();
         let d = &cache.domain.as_ref().unwrap().0;
+        assert_eq!(d.memory_only(), phase == "memory");
         eprintln!(
             "host phase={phase} parses={:?} disk={:?}",
             d.parses(),
