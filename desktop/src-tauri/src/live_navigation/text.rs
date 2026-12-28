@@ -1111,6 +1111,23 @@ mod tests {
         assert!(c.page(&root, 128, || Err(STALE.into())).is_err());
     }
 
+    // A non-empty batch can end at a time slice before the next line. These
+    // small fixtures require the complete answer, including every continuation.
+    fn complete_hits(cursor: &mut Cursor, root: &Path, expected: usize) -> Vec<Value> {
+        let mut rows = Vec::new();
+        loop {
+            let batch = page(cursor, root, rows.len() as u64);
+            assert_eq!(batch["offset"], rows.len());
+            assert_eq!(batch["partial"], false);
+            rows.extend(batch["items"].as_array().unwrap().iter().cloned());
+            assert!(rows.len() <= expected);
+            assert_eq!(batch["nextOffset"], rows.len());
+            if batch["done"] == true {
+                return rows;
+            }
+        }
+    }
+
     #[test]
     fn literal_switch_at_2048_utf8_bytes_keeps_exact_ranges_and_receipts() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1122,10 +1139,8 @@ mod tests {
             assert_eq!(query.len(), bytes);
             let mut cursor = search(&root, "test", Files::new());
             cursor.filters = Filters::compile(&json!({"caseSensitive":true}), query).unwrap();
-            let p = page(&mut cursor, &root, 0);
-            let rows = p["items"].as_array().unwrap();
+            let rows = complete_hits(&mut cursor, &root, expected);
             assert_eq!(rows.len(), expected);
-            assert_eq!(p["partial"], false);
             for (i, hit) in rows.iter().enumerate() {
                 let start = i * (after.len() + 2);
                 assert_eq!(hit["hitByte"], start);
@@ -1168,13 +1183,12 @@ mod tests {
         let mut c = search(&root, "test", Files::new());
         let query = "ΐΰﬅKſσß\ni";
         c.filters = Filters::compile(&json!({"caseSensitive":false}), query).unwrap();
-        let p = page(&mut c, &root, 0);
-        let hits = p["items"].as_array().unwrap();
         let reference = RegexBuilder::new(&regex::escape(query))
             .case_insensitive(true)
             .build().unwrap();
         let expected = reference.find_iter(&text.replace("\r\n", "\n")).count();
         assert_eq!(expected, 3);
+        let hits = complete_hits(&mut c, &root, expected);
         assert_eq!(hits.len(), expected);
         assert_eq!(hits[1]["matched"], "ΐΰﬆKsςẞ\r\nI");
         assert_eq!(hits[2]["line"], 7);
