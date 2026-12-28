@@ -63,6 +63,13 @@ function Btn({
   );
 }
 export function CodeIntelligenceSettings() {
+  return <IntelligencePanel compact={false} />;
+}
+export function EditorIntelligence() {
+  return <IntelligencePanel compact />;
+}
+function IntelligencePanel({ compact }: { compact: boolean }) {
+  const [manage, setManage] = useState(false);
   const shortcuts = useWorkbenchShortcuts();
   useEffect(pref.inspect, []);
   const code = useSyncExternalStore(pref.subscribe, pref.read);
@@ -249,7 +256,13 @@ export function CodeIntelligenceSettings() {
             {text}
           </span>
         </Row>
+        {compact && (
+          <Row label="本地索引" desc={local && progress ? indexSummary(progress) : indexState()}>
+            <Btn onClick={() => setManage(!manage)}>{manage ? "收起索引设置" : "管理索引"}</Btn>
+          </Row>
+        )}
       </Card>
+      {(!compact || manage) && (<>
       {local && <EnvironmentSettings />}
       <Card label="全局搜索">
         {option(
@@ -531,6 +544,7 @@ export function CodeIntelligenceSettings() {
           </Btn>
         </Row>
       </Card>
+      </>)}
     </>
   );
 }

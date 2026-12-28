@@ -395,8 +395,15 @@ describe("工作台快捷键", () => {
           "editor",
         );
         expect(screen.queryByLabelText("代码字体")).not.toBeInTheDocument();
+        expect(screen.queryByRole("tab", { name: "代码智能" })).toBeNull();
+        expect(screen.getByLabelText("本地代码导航与全文搜索")).toBeVisible();
+        expect(screen.queryByText("语言支持")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "管理索引" }));
+        expect(screen.getByText("语言支持")).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "收起索引设置" }));
         fireEvent.click(screen.getByLabelText("本地自动保存"));
         expect(wb.editorPreferences?.read().autoSave).toBe(false);
+        fireEvent.click(screen.getByRole("button", { name: "展开高级设置" }));
         const delay = screen.getByLabelText("自动保存延迟（毫秒）");
         fireEvent.change(delay, { target: { value: "1700" } });
         fireEvent.blur(delay);

@@ -1,3 +1,4 @@
+import { EditorIntelligence } from "./CodeIntelligenceSettings.tsx";
 import { useState } from "react";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import {
@@ -6,7 +7,7 @@ import {
   IntegerSettingInput,
   settingsInputClass,
 } from "../../../shared/ui/SettingsPageParts.tsx";
-import { ToggleSwitch } from "../../../shared/ui/controls.tsx";
+import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import {
   useEditorPreferenceService,
   useEditorPreferences,
@@ -18,6 +19,7 @@ export function EditorSettings() {
   const root = useWorkbenchUiValue((state) => state.contextPath);
   const p = useEditorPreferences();
   const remote = useEditorPreferences(root);
+  const [advanced, setAdvanced] = useState(false);
   const [error, report] = useState("");
   if (!service?.supports()) return null;
   const showRemote =
@@ -60,6 +62,7 @@ export function EditorSettings() {
   }
   return (
     <>
+      <EditorIntelligence />
       {error && (
         <p role="alert" className="text-danger-ink">
           {error}
@@ -102,13 +105,6 @@ export function EditorSettings() {
                 }
               />
             </SettingRow>
-          )}
-          {number(
-            "自动保存延迟（毫秒）",
-            "autoSaveDelayMs",
-            100,
-            600000,
-            "默认 3000 毫秒，连续输入时重新计时。",
           )}
         </SettingCard>
       )}
@@ -159,14 +155,6 @@ export function EditorSettings() {
               {number("代码字号（px）", "fontSize", 8, 72)}
             </>
           )}
-          {service.supports("tabSize") &&
-            number(
-              "默认缩进空格数",
-              "tabSize",
-              1,
-              16,
-              "未指定项目规则且无法从文件识别时使用。",
-            )}
           {service.supports("softWrap") && (
             <SettingRow label="默认软换行" desc="只影响显示，不修改文件内容。">
               <ToggleSwitch
@@ -178,6 +166,31 @@ export function EditorSettings() {
               />
             </SettingRow>
           )}
+        </SettingCard>
+      )}
+      {(service.supports("autoSave") || service.supports("tabSize")) && (
+        <SettingCard label="高级">
+          <ActionButton tone="ghost" className="px-4 py-2 text-ui-sm" aria-expanded={advanced}
+            onClick={() => setAdvanced(!advanced)}>
+            {advanced ? "收起高级设置" : "展开高级设置"}
+          </ActionButton>
+          {advanced && <>
+          {service.supports("autoSave") && number(
+            "自动保存延迟（毫秒）",
+            "autoSaveDelayMs",
+            100,
+            600000,
+            "默认 3000 毫秒，连续输入时重新计时。",
+          )}
+          {service.supports("tabSize") &&
+            number(
+              "默认缩进空格数",
+              "tabSize",
+              1,
+              16,
+              "未指定项目规则且无法从文件识别时使用。",
+            )}
+          </>}
         </SettingCard>
       )}
     </>
