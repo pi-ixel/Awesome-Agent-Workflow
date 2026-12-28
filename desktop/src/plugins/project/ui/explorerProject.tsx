@@ -164,6 +164,7 @@ export function createExplorerProjectEntry(
               );
             })}
             <ActionButton
+              size="regular"
               tone="secondary"
               className="self-end"
               onClick={dismiss}

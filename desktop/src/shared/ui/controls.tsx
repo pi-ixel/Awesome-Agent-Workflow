@@ -73,7 +73,7 @@ const actionTones = {
 };
 type ActionButtonProps = Omit<ComponentPropsWithoutRef<"button">, "dangerouslySetInnerHTML"> & {
   readonly tone: keyof typeof actionTones;
-  readonly size?: "compact" | "dialog" | "field";
+  readonly size?: "regular" | "compact" | "dialog" | "field";
   readonly leadingIcon?: ReactNode;
   readonly trailingIcon?: ReactNode;
   readonly labelOverflow?: "truncate" | "wrap";
@@ -92,7 +92,11 @@ export const ActionButton = forwardRef<HTMLButtonElement, ActionButtonProps>(fun
     ? "min-h-[34px] w-full min-w-0 px-2.5 text-ui-base aria-expanded:bg-surface-hover aria-expanded:border-focus-ring"
     : size === "dialog"
       ? "min-h-[30px] px-[17px] text-ui-caption whitespace-nowrap"
-      : size === "compact" ? (standard ? compactDimensions : btnSize) : "";
+      : size === "compact"
+        ? (standard ? compactDimensions : btnSize)
+        : size === "regular"
+          ? "px-3 py-1.5 text-ui-sm"
+          : standard && tone !== "ghost" ? "action-default-size" : "";
   return (
     <button
       {...props}

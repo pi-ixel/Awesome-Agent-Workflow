@@ -116,6 +116,7 @@ function Environment({
         }
       >
         <ActionButton
+          size="regular"
           tone="secondary"
           disabled={!snapshot || !!busy}
           onClick={reload}
@@ -135,6 +136,7 @@ function Environment({
             }
           >
             <ActionButton
+              size="regular"
               tone="secondary"
               disabled={!!busy}
               onClick={() => expand(!expanded)}
@@ -159,6 +161,7 @@ function Environment({
                     .join(" · ")}
                 >
                   <ActionButton
+                    size="regular"
                     tone="secondary"
                     disabled={!!busy}
                     aria-label={"核对 " + labels[tool] + " 目录"}

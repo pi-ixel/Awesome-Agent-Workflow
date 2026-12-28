@@ -303,6 +303,7 @@ export function AgentSwitchPanel({
               </p>
             )}
             <ActionButton
+              size="regular"
               tone="secondary"
               type="button"
               className="ml-auto shrink-0"

@@ -52,6 +52,9 @@ it("在本地授权下只显示配置与来源，手动核对不暴露路径或�
   expect(screen.queryByText("选择目录")).toBeNull();
   fireEvent.click(screen.getByText("核对目录"));
   expect(screen.getByText(/JAVA_HOME/)).toBeTruthy();
+  for (const label of ["重新识别", "收起", "核对 JDK 目录"]) {
+    expect(screen.getByRole("button", { name: label })).toHaveClass("px-3", "py-1.5");
+  }
   tools.chooseInstallation.mockResolvedValue({
     status: "candidate",
     tool: "jdk",

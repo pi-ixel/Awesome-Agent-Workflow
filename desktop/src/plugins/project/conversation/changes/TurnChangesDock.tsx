@@ -638,6 +638,7 @@ export function TurnChangesReview({
       <p role="status">{view.error ?? "正在读取变更内容…"}</p>
       {view.error && (
         <ActionButton
+          size="regular"
           tone="secondary"
           onClick={() => void changes.refresh(record.id)}
         >

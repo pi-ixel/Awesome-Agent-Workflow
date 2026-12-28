@@ -287,7 +287,7 @@ export function FileStructure({
               turn={(offset) => flip.current(offset)}
             />
           )}
-          <ActionButton tone="ghost" aria-label="关闭文件结构" onClick={close}>
+          <ActionButton size="compact" tone="ghost" aria-label="关闭文件结构" onClick={close}>
             Esc
           </ActionButton>
         </div>

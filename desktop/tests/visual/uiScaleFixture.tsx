@@ -227,6 +227,14 @@ createRoot(document.querySelector("#root")!).render(
           ))}
         </section>
       )}
+      {terminalParams.has("default-actions") && (
+        <section aria-label="常规尺寸" className="flex flex-wrap items-center gap-2">
+          <ActionButton tone="secondary">重新识别</ActionButton>
+          <ActionButton tone="secondary" size="regular">核对目录</ActionButton>
+          <ActionButton tone="primary">确认</ActionButton>
+          <ActionButton tone="danger">删除</ActionButton>
+        </section>
+      )}
       {terminalParams.has("command-feedback") && (
         <section aria-label="命令状态" className="grid min-w-0 gap-3 bg-surface p-3 text-ink">
           {(["default", "toolbar"] as const).map(appearance => (

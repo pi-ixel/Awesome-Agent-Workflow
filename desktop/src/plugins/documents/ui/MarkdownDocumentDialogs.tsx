@@ -271,6 +271,7 @@ export function MarkdownConflictActions({
         >
           <span>已恢复未保存内容。请核对后保存，自动保存已暂停。</span>
           <ActionButton
+            size="regular"
             tone="secondary"
             disabled={doc.saving}
             onClick={() => void editor.save(path)}
@@ -278,6 +279,7 @@ export function MarkdownConflictActions({
             保存
           </ActionButton>
           <ActionButton
+            size="regular"
             tone="ghost"
             disabled={doc.saving}
             onClick={() => setDecision({ action: "reload", snapshot: doc })}

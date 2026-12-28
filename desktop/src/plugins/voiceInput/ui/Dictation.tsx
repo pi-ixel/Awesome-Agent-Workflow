@@ -627,6 +627,7 @@ export function Dictation({
           </span>
           {permission && (
             <ActionButton
+              size="compact"
               tone="ghost"
               type="button"
               className="shrink-0 text-ink"

@@ -103,6 +103,7 @@ function EmptyLibrary({
       </ol>
       <div className="tools-empty-actions">
         <ActionButton
+          size="regular"
           tone="primary"
           type="button"
           className="tools-empty-primary"
@@ -112,6 +113,7 @@ function EmptyLibrary({
           开始做工具
         </ActionButton>
         <ActionButton
+          size="regular"
           tone="secondary"
           type="button"
           className="tools-empty-import"
@@ -660,6 +662,7 @@ export function ToolsPanel({
           </div>
           {host.isNative() && (
             <ActionButton
+              size="regular"
               tone="secondary"
               type="button"
               onClick={() => void openTool()}
@@ -668,6 +671,7 @@ export function ToolsPanel({
             </ActionButton>
           )}
           <ActionButton
+            size="regular"
             tone="secondary"
             type="button"
             aria-haspopup="menu"
@@ -822,6 +826,7 @@ export function ToolsPanel({
                     <div className="tool-remove is-row">
                       <div className="tool-remove-actions">
                         <ActionButton
+                          size="compact"
                           tone="ghost"
                           type="button"
                           onClick={() => setRemoving(undefined)}
@@ -830,6 +835,7 @@ export function ToolsPanel({
                         </ActionButton>
                         {/* 危险动作给危险配色，取消退回中性：之前两者权重是反的。 */}
                         <DangerButton
+                          size="regular"
                           onClick={() =>
                             void confirmRemove(tool.id, removing.files)
                           }
@@ -890,6 +896,7 @@ export function ToolsPanel({
                   </p>
                 </div>
                 <ActionButton
+                  size="compact"
                   tone="ghost"
                   type="button"
                   onClick={() => setSearch("")}

@@ -119,7 +119,7 @@ export function LoginScreen({ account }: { readonly account: AccountService }) {
               type="button"
               onClick={() => void loginWithSso()}
               disabled={ssoPending}
-              className="min-h-9 w-full text-sm"
+              className="min-h-9 w-full px-3 text-sm"
             >
               {ssoPending ? "正在认证…" : "企业身份登录"}
             </ActionButton>
@@ -154,7 +154,7 @@ export function LoginScreen({ account }: { readonly account: AccountService }) {
                 tone="ghost"
                 type="button"
                 onClick={() => setShowManualForm(true)}
-                className="mt-2 min-h-8 w-full text-sm"
+                className="mt-2 min-h-8 w-full px-3 text-sm"
               >
                 手动输入身份登录
               </ActionButton>
@@ -205,7 +205,7 @@ export function LoginScreen({ account }: { readonly account: AccountService }) {
             <ActionButton
               tone="primary"
               type="submit"
-              className="mt-1 min-h-9 text-sm"
+              className="mt-1 min-h-9 px-3 text-sm"
             >
               登录
             </ActionButton>

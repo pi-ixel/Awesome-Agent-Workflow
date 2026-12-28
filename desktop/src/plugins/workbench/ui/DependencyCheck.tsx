@@ -79,6 +79,7 @@ export function DependencyCheck({
               }}
             />
             <ActionButton
+              size="regular"
               tone="secondary"
               disabled={!allowed || busy}
               onClick={() => void check()}

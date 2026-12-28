@@ -175,6 +175,11 @@
 }
 
 @layer components {
+  /* 未声明预设的实体按钮也有安全间距。业务已指定的工具类优先。 */
+  .action-default-size {
+    @apply px-3 py-1.5 text-ui-sm;
+  }
+
   [data-action-button] {
     display: inline-flex;
     align-items: center;

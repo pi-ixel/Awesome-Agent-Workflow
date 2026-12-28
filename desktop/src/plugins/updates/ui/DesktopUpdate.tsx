@@ -580,6 +580,7 @@ export function UpdateController({
             openExternal={updates.openExternal}
           />
           <ActionButton
+            size="regular"
             tone="secondary"
             className="self-end"
             onClick={() => updates.setDialog(false)}
