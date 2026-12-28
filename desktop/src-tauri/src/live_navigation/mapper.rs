@@ -94,22 +94,20 @@ impl Scope {
             domain
                 .edit_mappers(&self.key, &dirty)
                 .map_err(query_error)?;
+            let sources = Arc::new(ProbeFiles::new(files.clone(), budget.clone()));
             let probe = domain
                 .bind_snapshot(
                     Language::Java,
                     &self.key,
                     session,
                     None,
-                    Some(Arc::new(ProbeFiles {
-                        inventory: files.clone(),
-                        budget: budget.clone(),
-                    })),
+                    Some(sources.clone()),
                 )
                 .map_err(query_error)?;
             let cancel = self.reads.current_token().map_err(query_error)?;
             for name in &cache.deferred_mappers {
                 self.check_lane(lane, epoch)?;
-                let result = (|| {
+                let result = sources.with_document(|| {
                     use hyper_lsp_core::Error;
                     let mut recognized = false;
                     let mut empty = true;
@@ -121,7 +119,7 @@ impl Scope {
                         return Err(Error::Invalid);
                     }
                     Ok(recognized)
-                })();
+                });
                 self.check_lane(lane, epoch)?;
                 match result {
                     Ok(true) => accepted.push(name.clone()),
