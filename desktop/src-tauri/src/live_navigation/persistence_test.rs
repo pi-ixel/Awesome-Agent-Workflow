@@ -1164,6 +1164,16 @@ fn lost_watch_rejects_old_symbols_and_recovers() {
 #[test]
 #[ignore = "separate Windows process, disposable public copy"]
 fn q106_ready_scope() {
+    q106_fixture(false);
+}
+
+#[test]
+#[ignore = "own Windows process, independent of the parameterized fallback case"]
+fn q106_direct_methods() {
+    q106_fixture(true);
+}
+
+fn q106_fixture(direct: bool) {
     use std::fs;
     use crate::language_services::inventory::Q106_READS;
     let temp = tempfile::tempdir().unwrap();
@@ -1174,11 +1184,18 @@ fn q106_ready_scope() {
     let root = root.canonicalize().unwrap();
     let api = root.join("Api.java");
     let target = root.join("zzImpl0.java");
-    let source = "interface Api { void run(Long id); }";
-    let implementation = "class Impl0 implements Api { public void run(Long id) {} }";
+    let (source, implementation, caller) = if direct {
+        ("interface Api { void run(); }",
+         "class Impl0 implements Api { public void run() {} }",
+         "class Caller { Api api; void call(){ api.run(); } }")
+    } else {
+        ("interface Api { void run(Long id); }",
+         "class Impl0 implements Api { public void run(Long id) {} }",
+         "class Caller { Api api; void call(Long id){ api.run(id); } }")
+    };
     fs::write(&api, source).unwrap();
     fs::write(&target, implementation).unwrap();
-    fs::write(root.join("Caller.java"), "class Caller { Api api; void call(Long id){ api.run(id); } }").unwrap();
+    fs::write(root.join("Caller.java"), caller).unwrap();
     fs::create_dir(root.join("witness")).unwrap();
     fs::create_dir(root.join("src")).unwrap();
     for n in 0..10_000 {
@@ -1219,6 +1236,39 @@ fn q106_ready_scope() {
     assert_eq!(page["phase"], "ready");
     let prepared = scope.cache.lock().unwrap().prepared_saved;
     eprintln!("Q106 prepared at ready={prepared}");
+    if direct {
+        let caller_path = root.join("Caller.java");
+        let mut missing = Vec::new();
+        for attempt in 1..=2 {
+            for (op, input, text, expected) in [
+                ("definition", &caller_path, caller, &api),
+                ("implementation", &api, source, &target),
+                ("references", &api, source, &caller_path),
+            ] {
+                let seq = scope.cancel();
+                let pos = hyper_lsp_core::position(text, text.find("run").unwrap() + 1).unwrap();
+                let request = json!({"op":op,"path":display_path(input),"source":text,
+                    "includeCandidates":true,"position":pos});
+                Q106_READS.store(0, Ordering::Relaxed);
+                let now = Instant::now();
+                let result = scope.query(seq, request, &Windows::default(), None);
+                let elapsed = now.elapsed();
+                let streams = Q106_READS.load(Ordering::Relaxed);
+                eprintln!("Q106 direct op={op} pass={attempt} elapsed={elapsed:?} streams={streams} answer={result:?}");
+                let Ok(answer) = result else { missing.push(op); continue };
+                let valid = answer["items"].as_array().is_some_and(|items|
+                    items.iter().any(|hit| hit["path"] == display_path(expected)
+                        && (op == "references" || hit["exact"] == true)));
+                if !valid || streams >= 10004 || answer["complete"] != true {
+                    missing.push(op);
+                }
+            }
+        }
+        indexing::coverage::mark_lost(&scope);
+        assert_ne!(run("indexStatus")["phase"], "ready");
+        assert!(prepared && missing.is_empty(), "direct failures {missing:?}");
+        return;
+    }
     let mut reads = Vec::new();
     for n in 0..2 {
         let seq = scope.cancel();
