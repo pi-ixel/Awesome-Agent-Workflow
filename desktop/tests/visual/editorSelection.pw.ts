@@ -113,9 +113,14 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         const editorRect = (await view.boundingBox())!;
         expect(Math.abs(dock.width - editorRect.width)).toBeLessThanOrEqual(2);
         expect(dock.y + dock.height).toBeLessThanOrEqual(editorRect.y + 1);
-        const controls = [query, bar.getByLabel("更多查找选项"), bar.getByLabel("关闭查找")];
+        const menu = bar.getByLabel("更多查找选项");
+        await expect(menu.locator("svg:visible circle")).toHaveCount(1);
+        const controls = [menu, query, bar.getByLabel("在选区中搜索"), bar.getByLabel("关闭查找")];
+        let previousRight = dock.x;
         for (const control of controls) {
           const rect = (await control.boundingBox())!;
+          expect(rect.x).toBeGreaterThanOrEqual(previousRight);
+          previousRight = rect.x + rect.width;
           expect(Math.abs(rect.y + rect.height / 2 - (dock.y + dock.height / 2))).toBeLessThan(2);
         }
         const searchBoxes = await readBoxes();
@@ -136,6 +141,59 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
     }
   });
 }
+
+test("文件查找宽栏按定稿排列，窄栏收纳时保留查找范围和所有命令", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await page.goto("/tests/visual/fileWrapFixture.html?selection=edit");
+  const panel = page.getByLabel("日志预览");
+  await panel.evaluate(el => el.style.width = "778px");
+  await panel.getByRole("button", { name: "搜索文件", exact: true }).click();
+  const bar = panel.getByRole("dialog", { name: "文件查找" });
+  const button = (name: string) => bar.getByRole("button", { name, exact: true });
+  const query = bar.getByPlaceholder("搜索当前文件");
+  await query.fill("SysUser");
+  const menu = button("更多查找选项");
+  const scope = button("在选区中搜索");
+  await expect(menu.locator("svg:visible circle")).toHaveCount(1);
+  await expect(button("全词匹配").locator("u")).toHaveText("W");
+  await expect(button("区分大小写")).toHaveText("Aa");
+  await expect(button("正则表达式")).toHaveText(".*");
+  await expect(scope).toBeDisabled();
+  const bounds = (await bar.boundingBox())!;
+  expect(Math.abs(bounds.height - 38)).toBeLessThanOrEqual(1);
+  const controls = [button("替换"), menu, query, button("区分大小写"), button("全词匹配"),
+    button("正则表达式"), scope, bar.locator("[aria-live]"), button("上一个结果"),
+    button("下一个结果"), button("关闭查找")];
+  let right = bounds.x;
+  for (const control of controls) {
+    const rect = (await control.boundingBox())!;
+    expect(rect.x).toBeGreaterThanOrEqual(right);
+    expect(Math.abs(rect.y + rect.height / 2 - bounds.y - bounds.height / 2)).toBeLessThan(2);
+    if (control !== query && control !== controls[7]) {
+      expect(Math.abs(rect.width - 27)).toBeLessThanOrEqual(1);
+      expect(Math.abs(rect.height - 28)).toBeLessThanOrEqual(1);
+    }
+    expect(rect.x - right).toBeLessThanOrEqual(9);
+    right = rect.x + rect.width;
+  }
+  expect(Math.abs(bounds.x + bounds.width - right - 8)).toBeLessThanOrEqual(1);
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: "选中全部匹配" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await panel.evaluate(el => el.style.width = "300px");
+  await expect(menu.locator("svg:visible circle")).toHaveCount(3);
+  await expect(button("全词匹配")).toBeHidden();
+  await expect(scope).toBeVisible();
+  await expect(query).toHaveValue("SysUser");
+  await expect(button("关闭查找")).toBeInViewport();
+  expect((await bar.boundingBox())!.height).toBe(bounds.height);
+  await menu.click();
+  for (const name of ["全词匹配", "区分大小写", "正则表达式"])
+    await expect(page.getByRole("menuitemcheckbox", { name })).toBeVisible();
+  await page.getByRole("menuitemcheckbox", { name: "区分大小写" }).click();
+  await panel.evaluate(el => el.style.width = "778px");
+  await expect(button("区分大小写")).toHaveAttribute("aria-pressed", "true");
+});
 
 test("查找期间在视口内部拖选不会触发边缘自动滚动", async ({ page }) => {
   await page.goto("/tests/visual/fileWrapFixture.html?selection=drag");

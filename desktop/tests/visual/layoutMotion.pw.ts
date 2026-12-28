@@ -1149,8 +1149,16 @@ test("file find floats above the document and keeps the query when switching to 
   await expect(count).toHaveText(/\/3$/);
   await expect(editor.locator(".cm-searchMatch")).toHaveCount(3);
   await expect(find.getByRole("textbox", { name: "替换为" })).toBeHidden();
-  await find.getByRole("button", { name: "更多查找选项" }).click();
-  await page.getByRole("menuitemcheckbox", { name: "区分大小写" }).click();
+  const menu = find.getByRole("button", { name: "更多查找选项" });
+  const direct = find.getByRole("button", { name: "区分大小写" });
+  if (await direct.isVisible()) {
+    await expect(menu.locator("svg:visible circle")).toHaveCount(1);
+    await direct.click();
+  } else {
+    await expect(menu.locator("svg:visible circle")).toHaveCount(3);
+    await menu.click();
+    await page.getByRole("menuitemcheckbox", { name: "区分大小写" }).click();
+  }
   await expect(count).toHaveText(/\/2$/);
   await find.getByRole("button", { name: "替换", exact: true }).click();
   const replacement = find.getByRole("textbox", { name: "替换为" });

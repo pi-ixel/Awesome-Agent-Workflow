@@ -133,6 +133,15 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
       key("z");
       expect(view.state.doc.toString()).toBe(text);
       expect(documents.editor.snapshot(path)?.text).toBe(text);
+      act(() => view.dispatch({ selection: { anchor: 4, head: 11 } }));
+      key("h");
+      fireEvent.change(screen.getByLabelText("搜索当前文件"), { target: { value: "id1" } });
+      act(() => view.dispatch({ changes: { from: 4, to: 11 } }));
+      expect(screen.getByText("选区已失效")).toBeVisible();
+      expect(screen.getByRole("button", { name: "全部替换" })).toBeDisabled();
+      fireEvent.click(screen.getByLabelText("取消选区限定"));
+      expect(screen.queryByText("选区已失效")).toBeNull();
+      expect(screen.getByRole("button", { name: "全部替换" })).toBeEnabled();
     } finally {
       ui.unmount();
     }
