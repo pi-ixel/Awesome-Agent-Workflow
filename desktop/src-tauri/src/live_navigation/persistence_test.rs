@@ -44,6 +44,7 @@ fn navigation_native_restart() {
         let id = uuid::Uuid::new_v4().to_string();
         let fixture = tempfile::tempdir().unwrap();
         for phase in [
+            "mapper_index",
             "background",
             "memory",
             "drafts",
@@ -99,14 +100,16 @@ fn navigation_native_restart() {
         return maven_test::run();
     }
     let base = PathBuf::from(std::env::var_os("AAW_NAV_TEST_PARENT").unwrap())
-        .join(format!("aaw-check-{nonce}-{}", phase == "background"));
+        .join(format!("aaw-check-{nonce}-{}", match phase.as_str() {
+            "mapper_index" => "mapper", "background" => "true", _ => "false",
+        }));
     let root = base.join("root");
     let data = base.join("host");
     // StorageLocation migrates workspace records, never the private native index.
     let local = base.join("local");
     assert!(!data.join("navigation-v1").exists());
     let project = display_path(&root);
-    if phase == "memory" || phase == "background" {
+    if matches!(phase.as_str(), "mapper_index" | "memory" | "background") {
         std::fs::create_dir(&base).unwrap();
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&data).unwrap();
@@ -199,6 +202,39 @@ fn navigation_native_restart() {
     }
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
+    if phase == "mapper_index" {
+        let folder = root.join("src/main/resources/mapper/demo");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(root.join("Item.java"),
+            "package demo; public interface Item { String work(); }").unwrap();
+        std::fs::write(folder.join("Item.xml"),
+            r#"<mapper namespace="demo.Item"><select id="work">SELECT 1</select></mapper>"#).unwrap();
+        std::fs::write(root.join("src/main/resources/Other.xml"), "<project/>").unwrap();
+        std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut page = indexing::dispatch(&scope, "indexStart", None).unwrap();
+        while matches!(page["phase"].as_str(), Some("scanning" | "indexing" | "invalidated")) {
+            assert!(Instant::now() < deadline, "{page}");
+            if page["phase"] == "invalidated" {
+                eprintln!("MAPPER_RECALIBRATE {page}");
+                std::thread::sleep(Duration::from_millis(750));
+                page = indexing::dispatch(&scope, "indexStart", None).unwrap();
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
+                page = indexing::dispatch(&scope, "indexStatus", None).unwrap();
+            }
+        }
+        let manual = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+        eprintln!("MAPPER_INDEX auto={page} manual={manual}");
+        assert_eq!(page["mapperCandidates"], 1, "{page}");
+        assert_eq!(page["planned"], 3, "Java, TS and Mapper XML only: {page}");
+        assert_eq!(page["phase"], "ready", "{page}");
+        assert_eq!(page["indexed"], 3, "{page}");
+        assert_eq!(manual["complete"], true, "{manual}");
+        assert_eq!(manual["persistent"], true, "{manual}");
+        assert_eq!(manual["indexed"], 3, "{manual}");
+        return;
+    }
     if phase == "background" {
         let stale_catalog = scope.index();
         let until = Instant::now() + Duration::from_secs(15);
