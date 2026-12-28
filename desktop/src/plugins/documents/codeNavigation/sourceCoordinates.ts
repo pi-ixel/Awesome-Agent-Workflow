@@ -58,7 +58,8 @@ export function sourceCoordinates(raw: string, doc: Text) {
       const end = raw.indexOf("\n", start);
       const at = start + character;
       const limit = end === -1 ? raw.length : end;
-      if (at > limit || (at === limit && raw[at - 1] === "\r")) return;
+      // The middle of a CRLF is invalid. A final bare CR is already a full line break.
+      if (at > limit || (at === end && raw[at - 1] === "\r")) return;
       const offset = at - removed;
       if (boundary(offset)) return offset;
     },

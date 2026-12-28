@@ -210,6 +210,50 @@ export async function run(mode, root, stage, sleep) {
       if (enabled) {
         await click(arrow, "restored arrow");
         await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
+        // Keep the existing search, paging and focus checks in editor-on.
+        // This separate process has a fresh search box and its own frame 11.
+        const dialog = '[role="dialog"][aria-label="项目内容搜索"] ';
+        const field = () => all(dialog + 'textarea[aria-label="搜索内容"]')[0];
+        const query = "public interface Same {\n    void middle();";
+        await press("F", "KeyF", 70, 10);
+        await wait(() => field() && document.activeElement === field(), "multiline search focus");
+        let trustedInput = false;
+        field().addEventListener("input", (e) => { trustedInput = e.isTrusted; }, { once: true });
+        await insert(query);
+        await wait(() => trustedInput && field()?.value === query, "trusted multiline input");
+        await wait(() => all(dialog + '[role="option"][aria-selected="true"]')
+          .some(el => el.title === "Same.java:2:1"), "multiline match");
+        await wait(() => all(dialog + '[aria-label="代码预览"] mark')
+          .map(el => el.textContent).join("\n") === query, "multiline preview");
+        await shot(11);
+        const { EditorView } = await import("@codemirror/view");
+        const currentEditor = () => lines()[0] && EditorView.findFromDOM(lines()[0]);
+        const prior = currentEditor();
+        const matches = (editor) => {
+          const range = editor?.state.selection.main;
+          return !!range && editor.state.sliceDoc(range.from, range.to) === query;
+        };
+        const proof = () => {
+          const selection = document.getSelection();
+          const current = currentEditor();
+          return {
+            closed: !field(), changed: current !== prior, previous: matches(prior),
+            model: matches(current), focused: !!current?.hasFocus,
+            exact: selection?.toString() === query,
+            anchor: lines().some(el => el.contains(selection?.anchorNode)),
+            head: lines().some(el => el.contains(selection?.focusNode)),
+          };
+        };
+        await press("Enter", "Enter", 13);
+        try {
+          await wait(() => {
+            const state = proof();
+            return state.closed && state.model && state.exact && state.anchor && state.head;
+          }, "multiline editor selection");
+        } finally {
+          await stage("multiline endpoints " + JSON.stringify(proof()));
+        }
+        await stage("multiline project search input preview and full selection passed");
         await button("设置");
         await file("代码智能");
         await clickTrack(master, "disable before restart");
@@ -485,7 +529,7 @@ export async function run(mode, root, stage, sleep) {
     await wait(() => lines()[11]?.innerText === before, "undo after switch");
     await shot(10);
     if (on) {
-      const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] input[aria-label="搜索内容"]');
+      const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] textarea[aria-label="搜索内容"]');
       const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
       const focusEditor = async () => {
         await click(() => lines()[11], "focus editor body for search", 35);
