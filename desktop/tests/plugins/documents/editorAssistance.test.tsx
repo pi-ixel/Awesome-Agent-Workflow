@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { useEffect } from "react";
 import { activateHover, EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
 import { Text } from "@codemirror/state";
@@ -340,6 +341,11 @@ it("隐藏检查面板不取消任务，显式取消只终止该次项目请求"
   const ui=render(<Project visible/>);
   fireEvent.click(screen.getByText("检查项目（当前语言）"));
   const signal=query.mock.calls[0]![1];
+  const project = screen.getByRole("region", { name: "项目检查" });
+  expect(project).toHaveAttribute("aria-busy", "true");
+  expect(project).toHaveTextContent("正在检查…");
+  expect(project).not.toHaveTextContent("未发现问题");
+  expect(screen.queryByRole("searchbox")).toBeNull();
   ui.rerender(<Project visible={false}/>);
   expect(signal.aborted).toBe(false);
   ui.rerender(<Project visible/>);
@@ -347,6 +353,47 @@ it("隐藏检查面板不取消任务，显式取消只终止该次项目请求"
   expect(signal.aborted).toBe(true);
   await act(()=>Promise.resolve());
   expect(screen.getByText("检查已取消")).toBeTruthy();
+});
+it.each([true, false])("项目零命中标清检查范围，无筛选框或重复说明，完整=%s", async (complete) => {
+  const reason = "仅覆盖已解析的方法";
+  const { provider, editor, content } = setup("run()", ["diagnostics"], q =>
+    Promise.resolve(page(q, [], { complete, reason: complete ? undefined : reason, current: () => true })));
+  function Problems() {
+    const { report, button } = useFileProblems(provider, undefined, content, editor, path, () => {});
+    useEffect(() => report({ items: [], complete: false, reason,
+      open: () => false, current: () => provider.current(),
+    }), [report]);
+    return button;
+  }
+  render(<Problems />);
+  fireEvent.click(screen.getByRole("button", { name: "当前文件仅完成部分检查" }));
+  expect(screen.getByRole("region", { name: "当前文件" })).toHaveTextContent(reason);
+  const project = screen.getByRole("region", { name: "项目检查" });
+  expect(project).not.toHaveTextContent("未发现问题");
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  await waitFor(() => expect(project).toHaveTextContent(complete ? "当前语言未发现问题" : "已检查范围内未发现问题"));
+  if (!complete) {
+    expect(project).toHaveTextContent("部分检查");
+    expect(project).not.toHaveTextContent("当前语言未发现问题");
+  }
+  expect(screen.getAllByText(reason)).toHaveLength(1);
+  expect(screen.queryByRole("searchbox")).toBeNull();
+});
+it("项目检查空分页只有本页结论，不能以空页宣告项目没有问题", async () => {
+  const { provider, editor } = setup("run()", ["diagnostics"], q =>
+    Promise.resolve(page(q, [], { complete: !!q.cursor, nextCursor: q.cursor ? null : "next", current: () => true })));
+  function Project() {
+    return useProjectCheck(provider, editor, path, () => {}, () => {});
+  }
+  render(<Project />);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  await screen.findByText("本页未发现问题 · 尚有下一页");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(screen.getByText("下一页检查结果"));
+  await screen.findByText("本页未发现问题");
+  expect(screen.queryByText("当前语言未发现问题")).toBeNull();
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(screen.getByText("上一页检查结果")).toBeEnabled();
 });
 it("切换文件后不保留上一份项目检查的错误", async () => {
   const {provider,editor}=setup("bad",["diagnostics"],()=>Promise.reject(Error()));

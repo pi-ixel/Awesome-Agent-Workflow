@@ -261,6 +261,15 @@ export async function checkArrowCenter({
     () => has("Caller.java") && has("Peer.java"),
     "both project groups",
   );
+  const scope = (name) => all(panel + ' section[aria-label="' + name + '"]')[0];
+  const project = scope("项目检查");
+  const current = scope("当前文件");
+  if (
+    !project?.innerText.includes("项目检查") || !current?.innerText.includes("当前文件") ||
+    !project.querySelector('input[aria-label="筛选本页项目问题"]') || current.querySelector("input") ||
+    project.getBoundingClientRect().bottom > current.getBoundingClientRect().top ||
+    !project.contains(has("Caller.java")) || !project.contains(has("Peer.java"))
+  ) throw Error("problem scopes overlap or filter is outside the project results");
   await click(
     () => all(panel + ' input[aria-label="筛选本页项目问题"]')[0],
     "project filter",

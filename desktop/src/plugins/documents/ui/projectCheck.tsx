@@ -18,6 +18,7 @@ type Page = {
   job: Job;
   rows: Row[];
   message: string;
+  reason?: string;
   current: () => boolean;
   index: number;
   next?: () => void;
@@ -32,6 +33,7 @@ export function useProjectCheck(
   close: () => void,
   shortcuts?: Shortcuts,
   panel?: object,
+  fileReason?: string,
 ) {
   const running = useRef<Job | undefined>(undefined);
   const [filter, setFilter] = useState("");
@@ -175,22 +177,20 @@ export function useProjectCheck(
             index++;
             continue;
           }
-          const message =
-            reason ||
-            (next
-              ? "检查结果尚有下一页"
-              : !answer.complete
-                ? "仅完成部分检查"
-                : rows.length
-                  ? "当前语言检查完成"
-                  : cursor
-                    ? "已到检查结果末尾"
-                    : "当前语言未发现问题");
+          // No matches on a page does not prove the whole project is clean.
+          const partial = !!reason || (!answer.complete && !next);
+          const summary = rows.length
+            ? (next || cursor ? "本页 " : "") + rows.length + " 个问题"
+            : next || cursor ? "本页未发现问题"
+            : partial ? "已检查范围内未发现问题" : "当前语言未发现问题";
+          const message = (partial ? "部分检查 · " : "") + summary +
+            (next ? " · 尚有下一页" : "");
           setPage({
             job,
             index,
             rows,
             message,
+            reason,
             current: valid,
             confirm: (file) =>
               answer.confirmTarget?.(file) ?? Promise.resolve(false),
@@ -224,8 +224,9 @@ export function useProjectCheck(
     else groups.set(row.path, [row]);
   }
   return (
-    <div className="border-b border-line p-1">
-      <div className="flex flex-wrap items-center justify-between">
+    <section aria-label="项目检查" aria-busy={checking} className="border-b border-line px-2 py-1">
+      <div className="flex flex-wrap items-center gap-x-1">
+        <strong className="mr-auto font-medium">项目检查</strong>
         <ActionButton
           tone="ghost"
           size="compact"
@@ -259,11 +260,14 @@ export function useProjectCheck(
         )}
       </div>
       {(checking || error || active) && (
-        <div role="status">
+        <div role="status" className="break-words py-1">
           {checking ? "正在检查…" : error || active?.message}
+          {!checking && !error && active?.reason && active.reason !== fileReason && (
+            <div className="text-ink-subtle">{active.reason}</div>
+          )}
         </div>
       )}
-      {!checking && active && (
+      {!checking && active && active.rows.length > 0 && (
         <>
           <PageFilterSearch
             compact
@@ -304,6 +308,6 @@ export function useProjectCheck(
           ))}
         </>
       )}
-    </div>
+    </section>
   );
 }
