@@ -60,6 +60,11 @@ impl State {
     }
 }
 impl Task {
+    pub(super) fn collecting(&self) -> bool {
+        self.0.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|pass| {
+            pass.state.lock().is_ok_and(|s| matches!(s.phase, "scanning" | "indexing"))
+        }))
+    }
     // A completion can be signalled before its callback runs. The foreground
     // must not reuse a saved listing from that interval, even without polling.
     pub(super) fn check_saved(&self, scope: &Scope) -> Result<()> {

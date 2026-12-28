@@ -1191,6 +1191,19 @@ impl Scope {
                         )?;
                         self.check_lane(lane, epoch)?;
                         let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
+                        // A resident read plan loads only the requested language.
+                        // Register other pending analyzers before any worker binds.
+                        // The background pass cannot install one into a live session.
+                        if root == self.root && cache.inventory.is_none() && self.indexing.collecting() {
+                            for kind in [Language::Java, Language::Web] {
+                                if settings::enabled(kind)
+                                    && cache.pending.iter().any(|n| navigation_language(n) == Some(kind))
+                                {
+                                    // An optional analyzer failure leaves that batch Partial.
+                                    let _ = d.install(kind, None);
+                                }
+                            }
+                        }
                         for kind in [Language::Java, Language::Web, Language::Rust] {
                             if !settings::enabled(kind) || !cache.has_language(kind) {
                                 continue;
