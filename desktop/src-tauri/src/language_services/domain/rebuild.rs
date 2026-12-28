@@ -155,12 +155,9 @@ impl Domain {
             self.flush_saved(&session, &mut batch, bytes, &mut report, cancel, &guard)?;
         }
         check()?;
-        #[cfg(windows)]
-        if report.persistent {
-            report.limited |= self
-                .rt
-                .cache_stats()
-                .map_or(true, |s| s.last_error.is_some());
+        if report.persistent && !self.storage_ready() {
+            report.persistent = false;
+            report.limited = true;
         }
         report.parses = self.parses();
         Ok(report)
