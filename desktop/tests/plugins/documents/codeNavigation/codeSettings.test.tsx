@@ -142,7 +142,7 @@ it("总开关控制本地索引，不另行授权，保留语言偏好和维护�
     await screen.findByText(/可复用 6981 份。索引覆盖不完整/);
     fireEvent.click(screen.getByText("展开诊断"));
     expect(screen.getByText("0.1.4 · 7b579ff2")).toBeTruthy();
-    expect(screen.getByText("0.1.4 · f444c1e3")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 1e3c646c")).toBeTruthy();
     expect(screen.getByText("0.1.4 · aa3f5e76")).toBeTruthy();
     expect(screen.getByText("0.1.5 · f029cd9e")).toBeTruthy();
   } finally {
