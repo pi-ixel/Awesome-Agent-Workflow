@@ -126,7 +126,7 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
     fireEvent.click(screen.getByText("展开诊断"));
     expect(screen.getByText("0.1.4 · 6b9d646a")).toBeTruthy();
     expect(screen.getByText("0.1.4 · 2bdbebb7")).toBeTruthy();
-    expect(screen.getByText("0.1.4 · 79e23692")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 0e3e847e")).toBeTruthy();
     expect(screen.getByText("0.1.5 · b7428a60")).toBeTruthy();
   } finally {
     act(() => {
