@@ -971,13 +971,13 @@
       "内容与专用绘制": [
         "HandoffTurn",
         "SessionItemView",
-        "renderSessionItem",
-        "renderTalkItem"
+        "renderPlainItem",
+        "renderSessionItem"
       ],
       "布局与操纵": ["SessionView"]
     },
     "targets": [
-      "SessionView/plugins/project/conversation/ui/ConversationTurnView.tsx#ConversationTurnView@renderItem → isTalkOnly ? renderTalkItem : renderSessionItem"
+      "SessionView/plugins/project/conversation/ui/ConversationTurnView.tsx#ConversationTurnView@renderItem → isPlain ? renderPlainItem : renderSessionItem"
     ]
   },
   "plugins/project/conversation/ui/SkillReferenceTokens.tsx": {

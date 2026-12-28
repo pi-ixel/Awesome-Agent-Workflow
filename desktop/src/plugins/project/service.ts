@@ -132,8 +132,10 @@ export interface ProjectConversationViewProps {
   readonly lead?: ReactNode;
   /** 接在最后一条消息后面的内容，和消息一起滚动；有它时空会话不显示问候。 */
   readonly tail?: ReactNode;
-  /** 只看得到说过的话和每轮的回答，中间的过程、用量和模型不显示。 */
-  readonly isTalkOnly?: boolean;
+  /** 只摆对话本身：提问导航、宽度切换和附给 Agent 的说明不显示，说了话就回到最下面。 */
+  readonly isPlain?: boolean;
+  /** 页面上的一个对话背后会换会话时给它的编号：草稿跟着它，不跟着会话。 */
+  readonly draftOwner?: string;
   /** 输入框平时的提示文字；不给时用项目会话的。 */
   readonly placeholder?: string;
   /**
@@ -416,6 +418,10 @@ export interface LiveSessionSnapshot {
   readonly agentCrashed: string | null;
   /** 会话现在用的模型；Agent 没有报告时为 null。 */
   readonly model: { readonly id: string; readonly name: string } | null;
+  /** 输入框里选着的模型，从下一句起用；没有另选时就是现在用的。 */
+  readonly chosenModelId: string | null;
+  /** 推理强度；Agent 不能选时为 null。 */
+  readonly thoughtLevel: string | null;
 }
 
 /** 会话停下来等用户的一件事。 */
@@ -471,6 +477,8 @@ export interface ProjectConversation {
   readRequest?(target: SessionTarget): SessionRequest | undefined;
   /** 会话这一轮做到哪了；没打开时为空。变化随 `sessions.watchEvents` 通知。 */
   readDoing?(target: SessionTarget): SessionDoing | undefined;
+  /** 给自己的工具起中文名，会话里每一步就写这个名字；认不出的返回空。返回的函数撤销。 */
+  registerToolLabel?(label: (name: string) => string | undefined): () => void;
   /** 不打开会话，直接处理它的授权。 */
   readonly RequestDialog?: ComponentType<SessionRequestDialogProps>;
   clear(target: ForegroundSessionTarget): void;

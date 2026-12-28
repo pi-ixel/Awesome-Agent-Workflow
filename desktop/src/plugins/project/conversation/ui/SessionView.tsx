@@ -111,7 +111,7 @@ import { ToolCallCard } from "./ToolCallCard.tsx";
 import { createConversationTurns } from "./conversationTurns.ts";
 import { decodeAnnotationMessage } from "../../composer/annotationMessage.ts";
 import type { ReplyQuote } from "../../composer/replyQuotes.ts";
-import { draftScopeKey } from "../../composer/draftStore.ts";
+import { composerScopeKey } from "../../composer/scope.ts";
 import { ConversationDocumentContext } from "./documentView.ts";
 import { ReplyQuoteNavigation } from "./replyQuoteView.ts";
 import { ReplyQuoteSelection } from "./ReplyQuoteSelection.tsx";
@@ -207,8 +207,8 @@ const renderSessionItem = (item: SessionItem): React.JSX.Element => (
   <SessionItemView item={item} />
 );
 
-/** 只看说过的话时，附给 Agent 的说明也不摆。 */
-const renderTalkItem = (item: SessionItem): React.JSX.Element =>
+/** 只摆对话本身时，附给 Agent 的说明不摆。 */
+const renderPlainItem = (item: SessionItem): React.JSX.Element =>
   item.kind === "user" ? (
     <UserMessage item={item} showContext={false} />
   ) : (
@@ -431,7 +431,8 @@ export function SessionView({
   draftPrompts,
   lead,
   tail,
-  isTalkOnly = false,
+  isPlain = false,
+  draftOwner,
   placeholder,
   approvalNote,
 }: {
@@ -458,8 +459,10 @@ export function SessionView({
   readonly lead?: ReactNode;
   /** 接在最后一条消息后面的内容；有它时空会话不显示问候。 */
   readonly tail?: ReactNode;
-  /** 只看得到说过的话和每轮的回答，中间的过程不显示。 */
-  readonly isTalkOnly?: boolean;
+  /** 只摆对话本身：提问导航、宽度切换和附给 Agent 的说明不显示。 */
+  readonly isPlain?: boolean;
+  /** 草稿归在谁名下；不给时跟着会话。 */
+  readonly draftOwner?: string;
   /** 输入框平时的提示文字。 */
   readonly placeholder?: string;
   /** 每次询问时，这里和平常的会话有什么不同。 */
@@ -871,7 +874,7 @@ export function SessionView({
     [queryBuilder, items, isAgentRunning],
   );
   // 只让内部内容列留位，主滚动视口始终延伸到悬浮卡右边。
-  const queryRailInset = !isTalkOnly && queries.length >= 2
+  const queryRailInset = !isPlain && queries.length >= 2
     ? "pl-[clamp(0px,calc(100cqw_-_816px),max(28px,calc(var(--ui-icon-unit)*36_-_8px)))]"
     : "";
   const syncActiveQuery = useCallback((): void => {
@@ -1051,7 +1054,7 @@ export function SessionView({
   const quoteScope =
     activePath === null
       ? null
-      : draftScopeKey(activePath, activeSessionId, agentKey);
+      : composerScopeKey(activePath, activeSessionId, agentKey, draftOwner);
   const focusComposer = useCallback(() => {
     footerRef.current
       ?.querySelector<HTMLTextAreaElement>("[data-chat-input] textarea")
@@ -1351,12 +1354,12 @@ export function SessionView({
     }
   };
   // 引用旧回复要先往上翻，发出后回到底部才看得到这条消息和回答；
-  // 只摆说过的话时，回答和接着要问的都在最下面，说了就回到那里。
+  // 只摆对话本身时，回答和接着要问的都在最下面，说了就回到那里。
   const sendAndReveal: typeof sendPrompt = (text, ...rest) => {
     const accepted = sendPrompt(text, ...rest);
     if (
       accepted !== false &&
-      (isTalkOnly || decodeAnnotationMessage(text)?.quotes.length)
+      (isPlain || decodeAnnotationMessage(text)?.quotes.length)
     )
       backToBottom();
     return accepted;
@@ -1655,7 +1658,7 @@ export function SessionView({
                       hideDetails={fullView?.messagesHidden}
                       approvalNote={approvalNote}
                       placeholder={placeholder ?? (worn ? `${worn.greeting} ${idlePlaceholder}` : undefined)}
-                      hidesStatus={isTalkOnly}
+                      draftOwner={draftOwner}
                       composerDecoration={
                         !isWindowDisplayed
                           ? undefined
@@ -1716,7 +1719,7 @@ export function SessionView({
           topLeft={
             <>
               {/* 宽度切换：钉在会话区左上角（外层定位容器），三档循环（标准 / 宽 / 全宽），档位持久化 */}
-              {!fullView?.isFloating && !isTalkOnly && <IconButton iconSize="compact"
+              {!fullView?.isFloating && !isPlain && <IconButton iconSize="compact"
                 type="button"
                 aria-label={`内容宽度：${
                   chatWidthOptions.find((option) => option.value === chatWidth)
@@ -1770,7 +1773,7 @@ export function SessionView({
             </>
           }
         >
-          {!isTalkOnly && (
+          {!isPlain && (
             <ConversationNavigator
               key={`${contextPath}:${activeSessionId}`}
               items={queries}
@@ -1915,7 +1918,6 @@ export function SessionView({
                         <li key={turn.id}>
                           <ConversationTurnView
                             turn={turn}
-                            isTalkOnly={isTalkOnly}
                             collapseHistory={messageStreamMode === "conclusion"}
                             revealHistory={
                               messageStreamMode === "conclusion" &&
@@ -1927,7 +1929,7 @@ export function SessionView({
                               turn.running &&
                               (turnState !== "running" || isAwaitingUser || !isWindowDisplayed || !!fullView?.messagesHidden)
                             }
-                            renderItem={isTalkOnly ? renderTalkItem : renderSessionItem}
+                            renderItem={isPlain ? renderPlainItem : renderSessionItem}
                           />
                         </li>
                       ))}

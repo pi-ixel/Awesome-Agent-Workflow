@@ -62,7 +62,6 @@ async function setup(
     },
     directory: (id) => Promise.resolve(id ? `${home}/threads/${id}` : home),
     agentId: () => control.agent,
-    model: () => "",
     agentKeyOf: (id) => id,
     agentName: (id) => id,
     contextPercent: () => Promise.resolve(control.percent),
@@ -161,6 +160,79 @@ test("Agent 连不上时不换段，留着原来的，写明原因", async () =>
   expect(threads.store.getState().errors[mainThread]).toContain("Agent 连不上");
   fake.flags.openError = "";
   expect((await threads.open(mainThread)).sessionId).toBe("s-1");
+});
+
+test("Agent 的程序路径查到之后标识变了，对话照样打得开，回复也收得到", async () => {
+  const first = await setup({ restMs: 30 });
+  await first.talk("你好");
+  first.fake.shutDown();
+  first.fake.flags.agentKey = "codex 在 C:/bin";
+  const { threads, fake, talk, turns } = await setup({
+    docs: first.docs,
+    fake: first.fake,
+    restMs: 30,
+  });
+  expect(await threads.open(mainThread)).toMatchObject({
+    sessionId: "s-1",
+    agentKey: "codex 在 C:/bin",
+  });
+  expect(threads.targetOf(mainThread)!.agentKey).toBe("codex 在 C:/bin");
+  await talk("还在吗");
+  expect(turns.at(-1)).toMatchObject({ reply: "答：还在吗" });
+
+  // 放着时关掉、再打开之间变了，也一样。
+  await threads.ensure("m-1", "满减");
+  const session = await talk("做到哪了", "m-1");
+  await vi.waitFor(() => expect(fake.closed).toContain(session), 5_000);
+  fake.flags.agentKey = "codex 在 D:/bin";
+  expect(await talk("改好没", "m-1")).toBe(session);
+  expect(turns.at(-1)).toMatchObject({ reply: "答：改好没" });
+});
+
+test("模型和推理强度跟着对话走：换一段接着用选好的，新开的事项和主对话一样", async () => {
+  const { threads, fake, control, talk, docs } = await setup();
+  const choiceOf = ({ sessionId }: { readonly sessionId: string }) => [
+    fake.models.get(sessionId),
+    fake.levels.get(sessionId),
+  ];
+  const chosen = ["强一点的", "high"];
+  const first = await talk("你好");
+  fake.models.set(first, "强一点的");
+  fake.levels.set(first, "high");
+  await threads.renew(mainThread);
+  const second = await threads.open(mainThread);
+  expect(second.sessionId).not.toBe(first);
+  expect(choiceOf(second)).toEqual(chosen);
+  await threads.ensure("m-1", "满减");
+  expect(choiceOf(await threads.open("m-1"))).toEqual(chosen);
+
+  // 别的 Agent 没有这个模型；换回来还是原来选的。
+  control.agent = "claude";
+  expect(choiceOf(await threads.open(mainThread))).toEqual([
+    undefined,
+    undefined,
+  ]);
+  await talk("换你来");
+  control.agent = "codex";
+  expect(choiceOf(await threads.open(mainThread))).toEqual(chosen);
+
+  // 新的一段还没说话就重启，不管这一段还打不打得开，都不丢。
+  for (const error of ["", "找不到会话"]) {
+    fake.shutDown();
+    fake.flags.resumeError = error;
+    const again = await setup({ docs, fake });
+    expect(choiceOf(await again.threads.open(mainThread))).toEqual(chosen);
+  }
+});
+
+test("选了模型还没说话，对话放着被关掉，再打开还是选好的", async () => {
+  const { threads, fake, talk } = await setup({ restMs: 30 });
+  await threads.ensure("m-1", "满减");
+  const session = await talk("做到哪了", "m-1");
+  fake.models.set(session, "强一点的");
+  await vi.waitFor(() => expect(fake.closed).toEqual([session]), 5_000);
+  expect((await threads.open("m-1")).sessionId).toBe(session);
+  expect(fake.models.get(session)).toBe("强一点的");
 });
 
 test("还没说过话的一段打不开时直接换掉，用户看不到换段", async () => {

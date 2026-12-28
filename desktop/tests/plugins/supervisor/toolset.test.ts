@@ -6,6 +6,7 @@ import {
   type ToolRunner,
 } from "../../../src/plugins/supervisor/agent/toolset.ts";
 import { toolServer } from "../../../src/plugins/supervisor/agent/definitions.ts";
+import type { Recorder } from "../../../src/plugins/supervisor/ledger/recorder.ts";
 import type { TurnTrigger } from "../../../src/plugins/supervisor/threads/threads.ts";
 import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
 import type { AgentToolCall } from "../../../src/plugins/host/types.ts";
@@ -24,7 +25,7 @@ async function setup() {
   const triggers = new Map<string, TurnTrigger>();
   /** 各段对话存下的当前一段。 */
   const saved = new Map<string, string>();
-  const observed = vi.fn();
+  const observed = vi.fn<Recorder["observe"]>();
   const run = vi.fn<ToolRunner>((name, _args, caller) => {
     callers.push(caller);
     return name === "matter_get"
@@ -295,10 +296,21 @@ it("它自带的工具做完时记一条，自己的工具不重复记", async (
     status: "completed",
     rawOutput: { output: "3 passed" },
   });
+  // 之后的更新可能只有编号，结束了还会再来一次。
+  for (const [toolCallId, title] of [
+    ["2", `${toolServer.name}_matter_list`],
+    ["3", "session find"],
+  ] as const) {
+    event({ type: "tool_call", toolCallId, title, kind: "execute" });
+    for (const status of ["in_progress", "completed", "completed"])
+      event({ type: "tool_call_update", toolCallId, status });
+  }
+  // 开头没认出来，后来才写明是自己的工具。
+  event({ type: "tool_call", toolCallId: "4", title: "调用工具" });
   event({
-    type: "tool_call",
-    toolCallId: "2",
-    title: `${toolServer.name}_matter_list`,
+    type: "tool_call_update",
+    toolCallId: "4",
+    toolName: `mcp__${toolServer.name}__matter_get`,
     status: "completed",
   });
   expect(test.steps).toMatchObject([
@@ -312,5 +324,9 @@ it("它自带的工具做完时记一条，自己的工具不重复记", async (
       },
     ],
   ]);
-  expect(test.observed).toHaveBeenCalledTimes(3);
+  expect(test.observed.mock.calls.map(([event]) => event)).toMatchObject([
+    { toolCallId: "1" },
+    { toolCallId: "1" },
+    { toolCallId: "4" },
+  ]);
 });

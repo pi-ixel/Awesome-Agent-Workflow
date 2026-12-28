@@ -104,11 +104,24 @@ const clip = (text: string, limit: number) =>
 const reasonOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
 
-/** 应用给 Supervisor 的工具已经在执行时记过；各 Agent 会加前缀，或把下划线换成空格。 */
+/**
+ * 应用给 Supervisor 的工具叫什么；认不出时为空。
+ * 各 Agent 会给名字加上服务名或别的前后缀，或把下划线换成空格。
+ */
+export function ownToolTitle(
+  name: string | null | undefined,
+): string | undefined {
+  const [, written] =
+    /^(?:MCP Tool |.*aaw[-_]supervisor[\W_]*)?([a-z]+(?:[ _][a-z]+)+)(?: \([^)]*\))?$/.exec(
+      name?.trim() ?? "",
+    ) ?? [];
+  const tool = written?.replaceAll(" ", "_");
+  return tool && Object.hasOwn(toolTitles, tool) ? toolTitles[tool] : undefined;
+}
+/** 应用给 Supervisor 的工具已经在执行时记过。 */
 export const isOwnTool = (name: string | null | undefined) =>
   name != null &&
-  (/aaw[-_]supervisor/.test(name) ||
-    Object.hasOwn(toolTitles, name.replaceAll(" ", "_")));
+  (/aaw[-_]supervisor/.test(name) || ownToolTitle(name) !== undefined);
 
 type Snapshot = ReadonlyMap<
   string,
