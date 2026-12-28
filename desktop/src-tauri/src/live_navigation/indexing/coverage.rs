@@ -127,7 +127,7 @@ pub(super) fn arm(scope: &Arc<Scope>, pass: &Arc<Pass>) -> io::Result<Lease> {
         let code = if complete == 0 {
             io::Error::last_os_error().raw_os_error().unwrap_or(-1) as u32
         } else { ERROR_SUCCESS };
-        let reason = notice(code, count);
+        let reason = notice(code, count);eprintln!("HD watch {reason:?} {count} bytes code {code}");
         if reason == Notice::Changed && excluded_batch(&buffer, count as usize) {
             continue;
         }
@@ -160,6 +160,7 @@ fn excluded_batch(buffer: &[u32], count: usize) -> bool {
         if len == 0 || len % 2 != 0 || len > rest.len() - 12 { return false; }
         let units = rest[12..12+len].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>();
         let Ok(name) = String::from_utf16(&units) else { return false; };
+        eprintln!("HD watch action={} path={name:?}",u32::from_le_bytes(rest[4..8].try_into().unwrap()));
         if !name.split('\\').rev().skip(1).any(|s| crate::panel_file_search::always_excluded(&s.to_ascii_lowercase())) {
             return false;
         }
