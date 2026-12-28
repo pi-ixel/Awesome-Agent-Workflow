@@ -43,12 +43,13 @@ impl Domain {
             {
                 return Err(Error::Denied);
             }
-            Some(Runtime::open_cached(
+            // Keep the cache volume reserve independent of the in-memory budget.
+            Some(Runtime::open_managed(
                 scope,
                 &base,
                 budget.clone(),
                 dir,
-                100_000_000,
+                3 * 1024 * 1024 * 1024,
             )?)
         } else {
             None
