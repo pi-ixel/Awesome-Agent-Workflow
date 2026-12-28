@@ -153,7 +153,7 @@ pub(super) fn permitted(data: &Path) -> bool {
             .is_some_and(|(dir, l)| dir == data && l.current())
     })
 }
-const UNAVAILABLE: &str = "无法使用本地索引。请使用默认本机数据目录，检查 navigation-v1 的访问权限、磁盘空间和其他正在使用该目录的实例。";
+pub(super) const UNAVAILABLE: &str = "无法使用本地索引。请使用默认本机数据目录，检查 navigation-v1 的访问权限、磁盘空间和其他正在使用该目录的实例。";
 const CLEANUP: &str = "无法完成本地索引清理。请关闭其他实例并检查索引目录权限。";
 static FAILURE: Mutex<Option<(String, &'static str)>> = Mutex::new(None);
 
@@ -251,7 +251,7 @@ pub(super) fn open_domain(
             return Err(UNAVAILABLE.into());
         }
         let domain = Domain::open(root, &generation, budget, Some(&path)).map_err(|_| UNAVAILABLE)?;
-        if domain.memory_only() {
+        if !domain.storage_ready() {
             return Err(UNAVAILABLE.into());
         }
         Ok(domain)
