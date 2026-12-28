@@ -1601,6 +1601,10 @@ it("路由翻页后使用当前文件的事实，迟到候选在撤权后丢弃"
   let done!:()=>void;
   const pending=new Promise<void>(resolve=>{done=resolve});
   t.grant.candidates=vi.fn(async()=>{await pending;return {epoch:7,complete:false,items:[{path:b,name:"GET /list",kind:"HTTP",line:1,epoch:7,range}]}});
+  // Wait for discovery before walking the whole toolbar's accessibility tree.
+  await waitFor(() => expect(routePage).toHaveBeenCalledWith(
+    "/", expect.objectContaining({ epoch: 7, ticket: 3, offset: 0, total: 2 }), 1,
+  ));
   fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
   await waitFor(()=>expect(t.grant.candidates).toHaveBeenCalledTimes(1));
   expect(routeSearch).toHaveBeenCalledWith("/", a);
