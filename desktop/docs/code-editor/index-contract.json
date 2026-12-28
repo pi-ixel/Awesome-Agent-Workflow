@@ -118,6 +118,34 @@
       "basis": "实现分批",
       "effect": "返回当前页和后续游标",
       "boundary": "第 151 条和过期游标"
+    },
+    {
+      "file": "live_navigation/indexing.rs",
+      "scope": "run",
+      "values": [
+        15,
+        100000000,
+        32,
+        8,
+        12
+      ],
+      "units": "ms,bytes,files,ms,ms",
+      "basis": "用户确认整机内存；内部调度与批量",
+      "effect": "等待文件清单、分批写入，前台查询和保存优先。工作内存不足或持久证据不足不得报告就绪",
+      "boundary": "两份旧清单加 65 份新增、前台抢占、取消、断连重校准及中断报错"
+    },
+    {
+      "file": "language_services/domain/rebuild/background.rs",
+      "scope": "background",
+      "values": [
+        33,
+        32,
+        4000000
+      ],
+      "units": "entries,sources,bytes",
+      "basis": "Core facts_batch 的提交窗口；内部分批",
+      "effect": "每批至多 32 个源与一份 Cargo 配置。合计超出窗口先提交前批，大单文件仍进入提取",
+      "boundary": "完整 67 项跨批校准、单改重开、草稿不写入、压力尾部"
     }
   ]
 }
