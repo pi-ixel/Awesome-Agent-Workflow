@@ -178,6 +178,10 @@ impl SavedRust {
             return None;
         }
         let (domain, session) = old.domain?;
+        if !domain.memory_only() && std::env::var("Q106_AB").unwrap()=="old" {
+            eprintln!("AB_DURABLE dropped");
+            return None;
+        }
         if !domain.memory_only() && (!domain.storage_ready() || scope.indexing.collecting()) {
             return None;
         }
@@ -228,7 +232,8 @@ impl SavedRust {
             // reads now, rather than keeping two resident copies of the project.
             cache.disk = self.disk;
             cache.overlay_version = self.overlay.unwrap_or_default();
-            cache.domain = Some((self.domain, self.session));
+            eprintln!("AB_DURABLE resumed");
+        cache.domain = Some((self.domain, self.session));
         }
     }
 }

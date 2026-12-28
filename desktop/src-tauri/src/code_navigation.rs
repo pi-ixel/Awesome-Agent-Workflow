@@ -11,7 +11,12 @@ pub async fn code_navigation(
     }
     #[cfg(aaw_navigation)]
     {
-        crate::live_navigation::dispatch(webview, input).await
+        let rt=std::time::Instant::now();
+        let op=input["op"].as_str().unwrap_or("").to_owned();
+        let action=input["request"]["action"]["op"].as_str().unwrap_or("").to_owned();
+        let result=crate::live_navigation::dispatch(webview,input).await;
+        if op.starts_with("editor")||op=="sync" { eprintln!("RS total={op} {action} {}",rt.elapsed().as_micros()); }
+        result
     }
     #[cfg(not(aaw_navigation))]
     {
