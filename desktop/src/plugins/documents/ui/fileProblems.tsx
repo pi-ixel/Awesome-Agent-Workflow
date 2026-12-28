@@ -40,7 +40,7 @@ export function useFileProblems(
       ? providerReason(active.reason) || "当前文件仅完成部分检查"
       : undefined;
   const close = () => setPanel(undefined);
-  const project = useProjectCheck(provider, editor, path, onOpen, close, shortcuts, panel);
+  const project = useProjectCheck(provider, editor, path, onOpen, close, shortcuts, panel, reason);
   const source = (index: number, fix = false) => {
     if (active?.open(index, fix)) close();
   };
@@ -113,77 +113,82 @@ export function useFileProblems(
             trigger={trigger}
             view={view}
             close={close}
-            reason={reason}
           >
             <div data-shortcut-scope="problems">
               {project}
-              {!active && <div role="status">尚无有效的检查结果</div>}
-              {active?.complete && !total && (
-                <div role="status">当前文件未发现问题</div>
-              )}
-              {active?.items.slice(start, start + pageSize).map((item, i) => (
-                <div
-                  className="route-hit"
-                  key={item.id}
-                  onKeyDown={(event) => {
-                    if (
-                      !problemSourceKey(shortcuts, event.nativeEvent) ||
-                      !active?.current()
-                    )
-                      return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    source(start + i);
-                  }}
-                >
-                  <LocationButton
-                    data-hint={item.message + " · " + item.rule}
-                    onClick={() => source(start + i)}
-                  >
-                    <span className="route-file">
-                      {item.location.range.start.line + 1}:
-                      {item.location.range.start.character + 1}
-                    </span>
-                    <code>{item.message}</code>
-                  </LocationButton>
-                  {item.fixIds.length > 0 &&
-                    provider.operations.includes("codeActions") && (
-                      <ActionButton
-                        type="button"
-                        size="compact"
-                        tone="ghost"
-                        onClick={() => source(start + i, true)}
-                      >
-                        快速修复
-                      </ActionButton>
-                    )}
-                </div>
-              ))}
-              {total > pageSize && (
-                <div className="flex items-center justify-between">
-                  <ActionButton
-                    tone="ghost"
-                    disabled={!start}
-                    onClick={() =>
-                      setPanel({ ...panel, start: start - pageSize })
-                    }
-                  >
-                    上一页
-                  </ActionButton>
-                  <span>
-                    {start + 1}–{Math.min(total, start + pageSize)} / {total}
+              <section aria-label="当前文件" className="px-2 py-1">
+                <div className="flex flex-wrap items-center gap-x-2">
+                  <strong className="font-medium">当前文件</strong>
+                  <span role="status" className="text-ink-subtle">
+                    {!active ? "尚无有效的检查结果" : total ? total + " 个问题"
+                      : reason ? "已检查范围内未发现问题" : "未发现问题"}
                   </span>
-                  <ActionButton
-                    tone="ghost"
-                    disabled={start + pageSize >= total}
-                    onClick={() =>
-                      setPanel({ ...panel, start: start + pageSize })
-                    }
-                  >
-                    下一页
-                  </ActionButton>
                 </div>
-              )}
+                {reason && <div className="break-words text-ink-subtle">{reason}</div>}
+                {active?.items.slice(start, start + pageSize).map((item, i) => (
+                  <div
+                    className="route-hit"
+                    key={item.id}
+                    onKeyDown={(event) => {
+                      if (
+                        !problemSourceKey(shortcuts, event.nativeEvent) ||
+                        !active?.current()
+                      )
+                        return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      source(start + i);
+                    }}
+                  >
+                    <LocationButton
+                      data-hint={item.message + " · " + item.rule}
+                      onClick={() => source(start + i)}
+                    >
+                      <span className="route-file">
+                        {item.location.range.start.line + 1}:
+                        {item.location.range.start.character + 1}
+                      </span>
+                      <code>{item.message}</code>
+                    </LocationButton>
+                    {item.fixIds.length > 0 &&
+                      provider.operations.includes("codeActions") && (
+                        <ActionButton
+                          type="button"
+                          size="compact"
+                          tone="ghost"
+                          onClick={() => source(start + i, true)}
+                        >
+                          快速修复
+                        </ActionButton>
+                      )}
+                  </div>
+                ))}
+                {total > pageSize && (
+                  <div className="flex items-center justify-between">
+                    <ActionButton
+                      tone="ghost"
+                      disabled={!start}
+                      onClick={() =>
+                        setPanel({ ...panel, start: start - pageSize })
+                      }
+                    >
+                      上一页
+                    </ActionButton>
+                    <span>
+                      {start + 1}–{Math.min(total, start + pageSize)} / {total}
+                    </span>
+                    <ActionButton
+                      tone="ghost"
+                      disabled={start + pageSize >= total}
+                      onClick={() =>
+                        setPanel({ ...panel, start: start + pageSize })
+                      }
+                    >
+                      下一页
+                    </ActionButton>
+                  </div>
+                )}
+              </section>
             </div>
           </NavigationPopup>
         )}

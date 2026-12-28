@@ -1496,6 +1496,17 @@ it("选区批注浮钮不截获行内定义的一次 Escape", async () => {
   expect(screen.queryByLabelText("行内定义")).toBeNull();
   expect(screen.queryByLabelText("选区操作")).toBeNull();
 });
+
+// Computing every button's accessible name during discovery can starve the
+// route timer. Keep the same deadline and full role, visibility and name check.
+function findRouteButton(timeout?: number) {
+  return waitFor(() => {
+    if (!document.querySelector('button[aria-label^="查找前端调用"]'))
+      throw new Error("等待前端调用标记挂载");
+    return screen.getByRole("button", { name: /查找前端调用/ });
+  }, timeout === undefined ? {} : { timeout });
+}
+
 it.each([false, true])("文件预览仅显示已验证的路由，右键和行号使用同一位置，旧快捷键不再触发，选区 %s", async (selected) => {
   const source = '@GetMapping("/list")';
   const routeSearch = vi.fn(() => Promise.resolve(({
@@ -1505,7 +1516,7 @@ it.each([false, true])("文件预览仅显示已验证的路由，右键和行�
   const query = vi.fn(() => Promise.resolve(({complete:false,epoch:4,items:[b,c].map(path=>({path,kind:"HTTP",name:"GET /list · 静态",line:1,epoch:4,range}))})));
   t.grant.candidates=query;
   const code = await screen.findByText("GetMapping",{exact:false}).catch(()=>document.querySelector("code")!);
-  const marker=await screen.findByRole("button",{name:/查找前端调用/});
+  const marker=await findRouteButton();
   fireEvent.keyDown(code,{ctrlKey:true,altKey:true,key:"h"});
   expect(query).not.toHaveBeenCalled();
   if (selected) contextSelection(code);
@@ -1583,7 +1594,7 @@ it("点击地球让未完成的视图查询让路，并且只打开一次候选�
     return Promise.resolve({ epoch: 7, complete: false, items: [] });
   });
   t.grant.candidates = candidates;
-  const globe = await screen.findByRole("button", { name: /查找前端调用/ });
+  const globe = await findRouteButton();
   await waitFor(() => expect(inspectCode).toHaveBeenCalledTimes(1));
   fireEvent.click(globe);
   await waitFor(() => expect(candidates).toHaveBeenCalledTimes(1));
@@ -1601,7 +1612,11 @@ it("路由翻页后使用当前文件的事实，迟到候选在撤权后丢弃"
   let done!:()=>void;
   const pending=new Promise<void>(resolve=>{done=resolve});
   t.grant.candidates=vi.fn(async()=>{await pending;return {epoch:7,complete:false,items:[{path:b,name:"GET /list",kind:"HTTP",line:1,epoch:7,range}]}});
-  fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
+  // Wait for discovery before walking the whole toolbar's accessibility tree.
+  await waitFor(() => expect(routePage).toHaveBeenCalledWith(
+    "/", expect.objectContaining({ epoch: 7, ticket: 3, offset: 0, total: 2 }), 1,
+  ));
+  fireEvent.click(await findRouteButton());
   await waitFor(()=>expect(t.grant.candidates).toHaveBeenCalledTimes(1));
   expect(routeSearch).toHaveBeenCalledWith("/", a);
   expect(routePage).toHaveBeenCalledTimes(1);
@@ -1624,7 +1639,7 @@ it("设置遮挡的文件恢复后再检索路由，避让待处理请求并重�
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)); });
   expect(routeSearch).not.toHaveBeenCalled();
   busy = false;
-  expect(await screen.findByRole("button", {name:/查找前端调用/}, {timeout:2000})).toBeTruthy();
+  expect(await findRouteButton(2000)).toBeTruthy();
   expect(routeSearch).toHaveBeenCalledTimes(2);
 });
 it("HTTP 首次点击后，其他面板的滚动不应关闭正在加载的候选", async () => {
@@ -1637,7 +1652,7 @@ it("HTTP 首次点击后，其他面板的滚动不应关闭正在加载的候�
     await ready;
     return {complete:false,epoch:4,items:[{path:b,kind:"HTTP",name:"GET /list · 静态",line:1,epoch:4,range}]};
   });
-  fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
+  fireEvent.click(await findRouteButton());
   await screen.findByText(/正在查找关联接口/);
   fireEvent.scroll(document.body);
   await act(() => Promise.resolve(finish()));
@@ -1651,7 +1666,7 @@ it("动态参数只标候选并解释具体路径段，完整列表不显示部�
     epoch:4,complete:true,items:[{path:a,name:"GET /system/user/{userId}",kind:"HTTP",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:true}}]
   }))}, () => '@GetMapping("/{userId}")');
   t.grant.candidates=vi.fn(()=>Promise.resolve(({complete:true,epoch:4,items:[{path:b,name:"GET /system/user/list · 候选",kind:"HTTP",line:1,epoch:4,range}]})));
-  fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
+  fireEvent.click(await findRouteButton());
   expect((await screen.findByText("候选")).getAttribute("data-hint")).toContain("「list」可能匹配「{userId}」");
   expect(screen.queryByRole("img",{name:"部分结果"})).toBeNull();
 });
@@ -1698,7 +1713,7 @@ it("HTTP 空结果保留原地浮窗、路由、数量和部分覆盖标识", as
     epoch:4,complete:true,items:[{path:a,name:"GET /system/user/{id}",kind:"HTTP",line:1,epoch:4,range,route:{direction:"definition" as const,uncertain:true}}]
   }))}, () => '@GetMapping("/system/user/{id}")');
   t.grant.candidates = () => Promise.resolve(({complete:false,epoch:4,items:[]}));
-  fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
+  fireEvent.click(await findRouteButton());
   const empty = await screen.findByText("已分析范围内没有可打开的匹配项");
   const dialog = screen.getByRole("dialog",{name:"HTTP 接口"});
   expect(empty.closest(".route-popup")).toBe(dialog);
@@ -1820,7 +1835,7 @@ it("HTTP 第五页仍显示当前文件箭头，多目标可往返分页且末�
   await waitFor(() => expect(routePage.mock.calls.map(call => call[2])).toEqual([150, 300, 450, 600]));
   expect(screen.queryByRole("button", { name: /查找前端调用/ })).toBeNull();
   await act(async () => { finish(); await tail; });
-  fireEvent.click(await screen.findByRole("button",{name:/查找前端调用/}));
+  fireEvent.click(await findRouteButton());
   expect(routePage).toHaveBeenCalledTimes(4);
   fireEvent.click(await screen.findByText("下一页"));
   expect(await screen.findByText("151–151 / 151")).toBeTruthy();
