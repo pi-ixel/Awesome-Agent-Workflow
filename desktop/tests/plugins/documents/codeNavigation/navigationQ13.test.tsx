@@ -300,7 +300,7 @@ it("同一布局重挂既有 CM 锚点时精确恢复双轴，后续用户滚动
   vi.spyOn(proto, "lineWrapping", "get").mockReturnValue(view.lineWrapping);
   vi.spyOn(proto, "defaultCharacterWidth", "get").mockReturnValue(view.defaultCharacterWidth);
   vi.spyOn(proto, "defaultLineHeight", "get").mockReturnValue(view.defaultLineHeight);
-  const lineAt = proto.lineBlockAt;
+  const lineAt = Object.getOwnPropertyDescriptor(proto, "lineBlockAt")!.value as EditorView["lineBlockAt"];
   vi.spyOn(proto, "lineBlockAt").mockImplementation(function (this: EditorView, pos) {
     return pos === caret && this.state.doc.lines === 420 ? first : lineAt.call(this, pos);
   });
