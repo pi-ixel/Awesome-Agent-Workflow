@@ -4,9 +4,16 @@ use regex::{Regex, RegexBuilder};
 use ring::{digest, hmac};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 
+mod literal;
+
+enum Pattern {
+    Line(Regex),
+    Stream(literal::Literal),
+}
+
 type Stamp = Option<(u64, std::time::SystemTime)>;
 struct Filters {
-    pattern: Regex,
+    pattern: Pattern,
     include: Option<Regex>,
     omit: Option<Regex>,
 }
@@ -63,6 +70,18 @@ fn masks(input: &Value) -> Result<Option<Regex>> {
 }
 impl Filters {
     fn compile(input: &Value, query: &str) -> Result<Self> {
+        if input["regex"] == true && query.contains(['\r', '\n']) {
+            return Err("正则表达式当前仅匹配单行，跨行查找文字请关闭正则表达式".into());
+        }
+        // Short, single-line literals keep the regex engine's fast literal path.
+        // Longer ones need no regex expansion, and may cross page/file-read boundaries.
+        if input["regex"] != true && (query.len() > 2048 || query.contains(['\r', '\n'])) {
+            return Ok(Self {
+                pattern: Pattern::Stream(literal::Literal::new(input, query)?),
+                include: masks(&input["includeMask"])?,
+                omit: masks(&input["excludeMask"])?,
+            });
+        }
         let mut expr = if input["regex"] == true {
             query.to_string()
         } else {
@@ -78,7 +97,7 @@ impl Filters {
             .build()
             .map_err(|_| "正则表达式无效或过于复杂")?;
         Ok(Self {
-            pattern,
+            pattern: Pattern::Line(pattern),
             include: masks(&input["includeMask"])?,
             omit: masks(&input["excludeMask"])?,
         })
@@ -113,6 +132,7 @@ struct Stream {
     skip: bool,
     skip_lf: bool,
     current: Option<Line>,
+    literal: Option<literal::Scanner>,
 }
 
 struct Line {
@@ -180,6 +200,7 @@ fn signed_row(row: &Value, evidence: &str) -> Result<Vec<u8>> {
         &row["path"],
         &row["line"],
         &row["column"],
+        &row["endLine"],
         &row["endColumn"],
         &row["hitByte"],
         &row["endByte"],
@@ -190,6 +211,12 @@ fn signed_row(row: &Value, evidence: &str) -> Result<Vec<u8>> {
         &row["dirty"],
     ))
     .map_err(|_| STALE.into())
+}
+
+fn sign(row: &mut Value, key: &hmac::Key, evidence: &str) -> Result<()> {
+    let signature = hmac::sign(key, &signed_row(row, evidence)?);
+    row["proof"] = json!(format!("{evidence}.{}", BASE64.encode(signature)));
+    Ok(())
 }
 
 fn confirm(
@@ -223,7 +250,12 @@ fn confirm(
         let Some(line) = text.get(range) else {
             return Ok(false);
         };
-        let valid = BASE64.encode(digest::digest(&digest::SHA256, line.as_bytes())) == hash;
+        let mut digest = digest::Context::new(&digest::SHA256);
+        for chunk in line.as_bytes().chunks(CHUNK) {
+            check()?;
+            digest.update(chunk);
+        }
+        let valid = BASE64.encode(digest.finish()) == hash;
         check()?;
         return Ok(valid);
     }
@@ -315,8 +347,7 @@ impl Line {
             self.evidence = Some(BASE64.encode(bytes));
         }
         let evidence = self.evidence.as_deref().ok_or(STALE)?;
-        let signature = hmac::sign(key, &signed_row(&row, evidence)?);
-        row["proof"] = json!(format!("{evidence}.{}", BASE64.encode(signature)));
+        sign(&mut row, key, evidence)?;
         Ok(row)
     }
 }
@@ -353,6 +384,7 @@ impl Stream {
             skip: false,
             skip_lf: false,
             current: None,
+            literal: None,
         })
     }
 
@@ -540,6 +572,28 @@ impl Cursor {
                 self.stream = Some(stream);
             }
             let f = self.stream.as_mut().ok_or(STALE)?;
+            let pattern = match &self.filters.pattern {
+                Pattern::Stream(needle) => {
+                    let scanner = f.literal.get_or_insert_with(Default::default);
+                    match scanner.next(
+                        needle, &mut f.reader, &f.path, f.stamp, &self.key, &check, &mut self.partial,
+                    )? {
+                        literal::Step::More => {}
+                        literal::Step::Done => {
+                            self.partial |= f.stamp.is_some() && f.stamp != stamp(&f.path);
+                            self.stream = None;
+                        }
+                        literal::Step::Hit(row) => {
+                            if self.offset >= target {
+                                rows.push(row);
+                            }
+                            self.offset += 1;
+                        }
+                    }
+                    continue;
+                }
+                Pattern::Line(pattern) => pattern,
+            };
             let Some(line) = f.current.as_mut() else {
                 if !f.read_chunk(&mut buf, &mut self.partial) {
                     self.stream = None;
@@ -555,7 +609,7 @@ impl Cursor {
                 }
                 continue;
             };
-            let point = match line.next(&self.filters.pattern) {
+            let point = match line.next(pattern) {
                 Advance::Hit(a, b, col, end) => (a, b, col, end),
                 Advance::Empty => {
                     self.empty_skipped = true;
@@ -658,11 +712,7 @@ impl Scope {
             let epoch = self.epoch.load(Ordering::Acquire);
             self.check(seq, epoch)?;
             slot.take();
-            let query = string(&input, "query")?.to_owned();
-            if query.len() > 2048 || query.contains(['\r', '\n']) {
-                return Err("仅支持单行文本".into());
-            }
-            let filters = Filters::compile(&input, &query)?;
+            let filters = Filters::compile(&input, string(&input, "query")?)?;
             let dirty = windows.overlays(&self.root, &self.key, true)?;
             let changes = match input.get_mut("draftPaths") {
                 Some(docs) => serde_json::from_value(docs.take()).map_err(|_| STALE)?,
@@ -991,17 +1041,204 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn multiline_literal_keeps_original_offsets_and_complete_receipts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("source.txt");
+        let prefix = format!("\u{feff}{}🧭", " ".repeat(8192 - 3 - 4 - 1 - 3));
+        let word = "名".repeat(2300);
+        let raw = format!("尾\r\n{word}\r🧭");
+        let query = format!("尾\n{word}\n🧭");
+        let text = format!("{prefix}{raw} next");
+        std::fs::write(&path, &text).unwrap();
+        let mut c = search(&root, "test", Files::new());
+        c.filters = Filters::compile(&json!({}), &query).unwrap();
+        let hit = page(&mut c, &root, 0)["items"][0].clone();
+        assert_eq!(hit["line"], 1, "{hit}");
+        assert_eq!(hit["column"], prefix.encode_utf16().count());
+        assert_eq!(hit["endLine"], 3);
+        assert_eq!(hit["endColumn"], 3);
+        assert_eq!(hit["hitByte"], prefix.len());
+        assert_eq!(hit["endByte"], prefix.len() + raw.len());
+        assert_eq!(hit["matchedTruncated"], true);
+        assert!(hit.to_string().len() < 4096);
+        assert!(confirm(&root, &c.key, &hit, None, || Ok(())).unwrap());
+        let mut forged = hit.clone();
+        forged["endLine"] = json!(4);
+        assert!(!confirm(&root, &c.key, &forged, None, || Ok(())).unwrap());
+        let time = path.metadata().unwrap().modified().unwrap();
+        std::fs::write(&path, text.replacen("名", "错", 1)).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        assert!(!confirm(&root, &c.key, &hit, None, || Ok(())).unwrap());
+    }
+
+    #[test]
+    fn multiline_literal_rewinds_across_pages_and_never_reuses_an_old_draft() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("changed.txt");
+        std::fs::write(&path, "disk").unwrap();
+        let text = "xname\n界 name\r\n界y nAme\r界!\n".repeat(173);
+        let dirty = Files::from([("changed.txt".into(), text.clone().into())]);
+        let mut c = search(&root, "test", dirty);
+        c.filters = Filters::compile(
+            &json!({"caseSensitive":false,"wholeWord":true}),
+            "NAME\n界",
+        ).unwrap();
+        let mut offset = 0;
+        let mut first = None;
+        loop {
+            let p = page(&mut c, &root, offset);
+            assert_eq!(p["partial"], false);
+            for hit in p["items"].as_array().unwrap() {
+                assert_eq!(hit["dirty"], true);
+                assert_eq!(hit["line"], offset * 4 + 3);
+                assert_eq!(hit["endLine"], offset * 4 + 4);
+                assert_eq!(hit["endColumn"], 2);
+                first.get_or_insert_with(|| hit.clone());
+                offset += 1;
+            }
+            if p["done"] == true { break; }
+        }
+        assert_eq!(offset, 173);
+        let row = first.unwrap();
+        assert_eq!(page(&mut c, &root, 0)["items"][0], row);
+        assert!(confirm(&root, &c.key, &row, Some(&text), || Ok(())).unwrap());
+        assert!(!confirm(&root, &c.key, &row, Some(&text.replace("nAme", "name")), || Ok(())).unwrap());
+        assert!(!confirm(&root, &new_key().unwrap(), &row, Some(&text), || Ok(())).unwrap());
+        assert!(c.page(&root, 128, || Err(STALE.into())).is_err());
+    }
+
+    // A non-empty batch can end at a time slice before the next line. These
+    // small fixtures require the complete answer, including every continuation.
+    fn complete_hits(cursor: &mut Cursor, root: &Path, expected: usize) -> Vec<Value> {
+        let mut rows = Vec::new();
+        loop {
+            let batch = page(cursor, root, rows.len() as u64);
+            assert_eq!(batch["offset"], rows.len());
+            assert_eq!(batch["partial"], false);
+            rows.extend(batch["items"].as_array().unwrap().iter().cloned());
+            assert!(rows.len() <= expected);
+            assert_eq!(batch["nextOffset"], rows.len());
+            if batch["done"] == true {
+                return rows;
+            }
+        }
+    }
+
+    #[test]
+    fn literal_switch_at_2048_utf8_bytes_keeps_exact_ranges_and_receipts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let at = format!("{}ab", "界".repeat(682));
+        let after = format!("{at}c");
+        std::fs::write(root.join("TextBoundary.txt"), format!("{after}\r\n{at}")).unwrap();
+        for (query, bytes, expected) in [(&at, 2048, 2), (&after, 2049, 1)] {
+            assert_eq!(query.len(), bytes);
+            let mut cursor = search(&root, "test", Files::new());
+            cursor.filters = Filters::compile(&json!({"caseSensitive":true}), query).unwrap();
+            let rows = complete_hits(&mut cursor, &root, expected);
+            assert_eq!(rows.len(), expected);
+            for (i, hit) in rows.iter().enumerate() {
+                let start = i * (after.len() + 2);
+                assert_eq!(hit["hitByte"], start);
+                assert_eq!(hit["endByte"], start + bytes);
+                assert_eq!(hit["column"], 1);
+                assert_eq!(hit["endColumn"], query.encode_utf16().count() + 1);
+                assert_eq!(hit["matchedTruncated"], true);
+                assert!(confirm(&root, &cursor.key, hit, None, || Ok(())).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn plain_long_unicode_query_uses_bounded_input_and_respects_cancellation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let word = format!("{}终", "🧭[x]".repeat(35_000));
+        let prefix = "x".repeat(CHUNK - 1);
+        std::fs::write(root.join("one.txt"), format!("{prefix}{word}")).unwrap();
+        let mut c = search(&root, "test", Files::new());
+        c.filters = Filters::compile(&json!({}), &word).unwrap();
+        let hit = page(&mut c, &root, 0)["items"][0].clone();
+        assert_eq!(hit["column"], CHUNK);
+        assert_eq!(hit["endLine"], 1);
+        assert_eq!(hit["endColumn"], CHUNK + word.encode_utf16().count());
+        assert_eq!(hit["matchedTruncated"], true);
+        assert!(confirm(&root, &c.key, &hit, None, || Ok(())).unwrap());
+        assert!(confirm(&root, &c.key, &hit, None, || Err(STALE.into())).is_err());
+    }
+
+    #[test]
+    fn multiline_insensitive_search_uses_regex_unicode_simple_folds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("folds.txt");
+        let variants = ["ΐΰﬅKſσß", "ΐΰﬆKsςẞ", "ΐΰﬆKsςss", "ΐΰﬅkſςß"];
+        let text = variants.map(|word| format!("{word}\r\nI\n")).concat()
+            + "ΐΰﬅKſσß\nı\nΐΰﬅKſσß\nİ\n";
+        std::fs::write(&path, &text).unwrap();
+        let mut c = search(&root, "test", Files::new());
+        let query = "ΐΰﬅKſσß\ni";
+        c.filters = Filters::compile(&json!({"caseSensitive":false}), query).unwrap();
+        let reference = RegexBuilder::new(&regex::escape(query))
+            .case_insensitive(true)
+            .build().unwrap();
+        let expected = reference.find_iter(&text.replace("\r\n", "\n")).count();
+        assert_eq!(expected, 3);
+        let hits = complete_hits(&mut c, &root, expected);
+        assert_eq!(hits.len(), expected);
+        assert_eq!(hits[1]["matched"], "ΐΰﬆKsςẞ\r\nI");
+        assert_eq!(hits[2]["line"], 7);
+    }
+
+    #[test]
+    fn multiline_word_boundary_changes_invalidate_the_receipt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("boundary.txt");
+        std::fs::write(&path, "。aa\r\nbb。").unwrap();
+        let mut cursor = search(&root, "test", Files::new());
+        cursor.filters = Filters::compile(&json!({"wholeWord":true}), "aa\nbb").unwrap();
+        let hit = page(&mut cursor, &root, 0)["items"][0].clone();
+        assert_eq!(hit["hitByte"], 3);
+        assert_eq!(hit["endByte"], 9);
+        assert!(confirm(&root, &cursor.key, &hit, None, || Ok(())).unwrap());
+        let time = path.metadata().unwrap().modified().unwrap();
+        for changed in ["名aa\r\nbb。", "。aa\r\nbb名"] {
+            std::fs::write(&path, changed).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(time).unwrap();
+            drop(file);
+            assert!(!confirm(&root, &cursor.key, &hit, None, || Ok(())).unwrap());
+        }
+    }
+
+    #[test]
+    fn multiline_regex_reports_the_existing_single_line_scope() {
+        let flags = json!({"regex":true});
+        let error = Filters::compile(&flags, "first\r\nsecond").err().unwrap();
+        assert!(error.starts_with("正则表达式"));
+        assert!(Filters::compile(&flags, r"first\s+second").is_ok());
+    }
+
     #[test]
     fn text_options() {
-        let basic = Filters::compile(&json!({}), "a.b").unwrap();
-        assert!(basic.pattern.is_match("a.b"));
-        assert!(!basic.pattern.is_match("A.b axb"));
+        let line = |f: Filters| match f.pattern {
+            Pattern::Line(pattern) => pattern,
+            _ => panic!("expected the single-line search path"),
+        };
+        let basic = line(Filters::compile(&json!({}), "a.b").unwrap());
+        assert!(basic.is_match("a.b"));
+        assert!(!basic.is_match("A.b axb"));
         let word =
             Filters::compile(&json!({"caseSensitive":false,"wholeWord":true}), "api").unwrap();
-        assert_eq!(word.pattern.find_iter("api API api2 _api api好").count(), 2);
+        assert_eq!(line(word).find_iter("api API api2 _api api好").count(), 2);
         let expr =
             Filters::compile(&json!({"regex":true,"wholeWord":true}), r"api\d+|cat").unwrap();
-        assert_eq!(expr.pattern.find_iter("api12 cat cats xapi2").count(), 2);
+        assert_eq!(line(expr).find_iter("api12 cat cats xapi2").count(), 2);
         assert!(Filters::compile(&json!({"regex":true}), "[").is_err());
     }
     #[test]

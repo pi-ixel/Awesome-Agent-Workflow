@@ -20,6 +20,7 @@ if ($SameFile) {
   )
   return @{
     'Same.java' = $same -join [char]10
+    'TextBoundary.java' = "//" + ("界" * 682) + "abc`r`n//" + ("界" * 682) + "ab"
     'FixApi.java' = 'interface FixApi { void save(String value); }'
     'FixCaller.java' = "class FixCaller {`nFixApi api;`nvoid go(Long id){`napi.save(id);`n}`n}"
   }

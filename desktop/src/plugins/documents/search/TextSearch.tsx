@@ -17,7 +17,8 @@ import {
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { FileDisplayIcon } from "../../../shared/ui/file-icons/fileDisplay.tsx";
 import { resolveIconName } from "../../../shared/ui/file-icons/fileDisplayHelpers.ts";
-import { ListFilterIcon, XIcon } from "../../../shared/ui/icons.tsx";
+import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
+import { ListFilterIcon, SearchIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { watchScope } from "../codeNavigation/watch.ts";
@@ -101,7 +102,7 @@ function snippet(row: Hit) {
   return (
     <>
       {row.snippet.slice(0, i).trimStart()}
-      <mark>{row.matched}</mark>
+      <mark>{row.matched.replace(/\r\n?|\n/g, "↵ ")}</mark>
       {row.matchedTruncated ? (
         <span aria-label="仅显示匹配前缀">…</span>
       ) : (
@@ -135,7 +136,7 @@ export function TextSearch({
     target: HitPreview | null;
   }>();
   const list = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const restore = useRef(initial?.scroll);
   const scroll = useRef(initial?.scroll ?? 0);
   const revision = useRef(0);
@@ -150,6 +151,7 @@ export function TextSearch({
   const index = rows.findIndex((row) => hitKey(row) === wanted);
   const selected = rows[index] ?? (!wanted || page?.done ? rows[0] : undefined);
   const query = form.query;
+  const queryRows = query.split("\n", 4).length;
   const valid = useCallback(
     () => grant.current() && current() && documents.isActive(),
     [grant, current, documents],
@@ -347,7 +349,7 @@ export function TextSearch({
             const message =
               error instanceof Error ? error.message : String(error);
             report(
-              /^(正则表达式|文件掩码|仅支持单行文本|仅支持项目相对目录)/.test(
+              /^(正则表达式|文件掩码|全文搜索|仅支持单行文本|仅支持项目相对目录)/.test(
                 message,
               )
                 ? message
@@ -423,7 +425,7 @@ export function TextSearch({
         () => {
           if (!active()) return;
           close();
-          revealLocation(grant, target);
+          revealLocation(grant, target, true);
         },
       );
       if (!opened && active()) report("未能打开该文件");
@@ -454,6 +456,10 @@ export function TextSearch({
       size="fileSearch"
       onDismiss={close}
       onPanelKeyDown={(e) => {
+        if (e.target === input.current && (
+          (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) ||
+          (queryRows > 1 && (e.key === "ArrowDown" || e.key === "ArrowUp"))
+        )) return;
         if (addToChat(e.nativeEvent)) {
           e.preventDefault();
           e.stopPropagation();
@@ -539,18 +545,22 @@ export function TextSearch({
         </IconButton>
       </div>
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
-        <PageFilterSearch
-          label="搜索内容"
-          className="min-w-0 flex-1"
-          inputProps={{
-            ref: input,
-            "aria-controls": "text-results",
-            "aria-activedescendant": selected ? "text-current" : undefined,
-          }}
-          value={query}
-          onChange={(query) => change({ query })}
-          placeholder={form.regex ? "输入单行正则表达式" : "输入搜索文本"}
-        />
+        <label className="relative flex min-w-0 flex-1 items-center">
+          <SearchIcon className="ui-icon-14 pointer-events-none absolute left-2.5 text-ink-mute" />
+          <textarea
+            ref={input}
+            aria-label="搜索内容"
+            aria-controls="text-results"
+            aria-activedescendant={selected ? "text-current" : undefined}
+            rows={queryRows}
+            wrap="off"
+            spellCheck={false}
+            className={`${fieldSurfaceClass} min-h-9 w-full resize-none py-1.5 pl-8 pr-2 text-ui-sm`}
+            value={query}
+            onChange={(event) => change({ query: event.target.value })}
+            placeholder={form.regex ? "输入单行正则表达式" : "输入搜索文本"}
+          />
+        </label>
         <div className="flex shrink-0 items-center gap-0.5">
           {switches.map(([key, caption, label]) => (
             <ActionButton
@@ -686,6 +696,7 @@ export function TextSearch({
                   >
                     <span className="shrink-0 font-mono text-ui-sm text-ink-faint">
                       {row.line}:{row.column}
+                    {row.endLine !== undefined && row.endLine > row.line && `–${row.endLine}:${row.endColumn}`}
                     </span>
                     <span className="truncate text-ui-sm">
                       {row.dirty ? "未保存 · " : ""}
@@ -727,7 +738,7 @@ export function TextSearch({
             new Set(rows.map((row) => JSON.stringify([row.path, row.line])))
               .size
           }{" "}
-          行 · {rows.length} 处 {status}
+          {rows.some((row) => row.endLine && row.endLine > row.line) ? "起始行" : "行"} · {rows.length} 处 {status}
         </span>
         {page && (page.offset > 0 || page.more) && (
           <div className="flex shrink-0 items-center gap-1">
@@ -761,7 +772,7 @@ export function TextSearch({
             </ActionButton>
           )}
         <span className="hidden shrink-0 sm:inline">
-          ↑ ↓ 选择 Enter 打开 Esc 关闭
+          {queryRows === 1 ? "↑ ↓ 选择 · " : ""}Shift+Enter 换行 · Enter 打开 · Esc 关闭
         </span>
       </footer>
     </ModalShell>

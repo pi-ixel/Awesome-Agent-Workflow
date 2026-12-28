@@ -22,7 +22,9 @@ export function SearchContext({
       {lines.map((raw, i) => {
         const line = from + i,
           text = raw.replace(/\r$/, ""),
-          active = line === start.line;
+          active = line >= start.line && line <= end.line,
+          left = line === start.line ? start.character : 0,
+          right = line === end.line ? end.character : text.length;
         return (
           <div
             key={line}
@@ -35,18 +37,16 @@ export function SearchContext({
               {line + firstLine}
             </span>
             <code className="pr-4">
-              {active &&
-              end.line === start.line &&
-              end.character > start.character ? (
+              {active && (right > left || line < end.line) ? (
                 <>
-                  {text.slice(0, start.character)}
+                  {text.slice(0, left)}
                   <mark
-                    ref={mark}
+                    ref={line === start.line ? mark : undefined}
                     className="rounded-control bg-warn-bg text-warn-ink ring-1 ring-warn-line"
                   >
-                    {text.slice(start.character, end.character)}
+                    {text.slice(left, right) || "↵"}
                   </mark>
-                  {text.slice(end.character)}
+                  {text.slice(right)}
                 </>
               ) : (
                 text
