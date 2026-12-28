@@ -115,7 +115,11 @@ fn apply(app: tauri::AppHandle, data: PathBuf, local: PathBuf, input: Value) -> 
             stats = d.stats().ok()
         }
         if let Some((d, _)) = &c.domain {
-            persistent = !d.memory_only();
+            persistent = d.storage_ready();
+            if !persistent {
+                storage_error = Some(lifecycle::UNAVAILABLE);
+                allowed = false;
+            }
             parses = Some(d.parses())
         }
         if !active().is_some_and(|a| Arc::ptr_eq(&a, &s)) {
