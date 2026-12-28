@@ -350,7 +350,7 @@ function Search({
             )
             .then(
               (page) => {
-                if (page) deliver(page);
+                if (page) { if(current())(window as any).__last={query,t:performance.now(),n:page.items.length,complete:page.complete};deliver(page); }
               },
               () => {
                 if (current() && !delivered)
@@ -648,6 +648,7 @@ function Search({
     (page && !rows.length && total > 150
       ? "当前页没有此类结果，可切换符号页继续查找"
       : null);
+  useLayoutEffect(()=>{(window as any).__screen={query,mode,pending,notice,n:rows.length,complete:page?.complete,total,paths:rows.map((r:any)=>r.path)}})
   const [past, pick] = useState(0);
   useLayoutEffect(() => {
     if (isHistory)
