@@ -611,6 +611,11 @@ export async function run(mode, root, stage, sleep) {
       await wait(() => !project() && local() && document.activeElement === local(), "return to file find");
       await press("Escape", "Escape", 27);
       await wait(() => !local(), "file find closed");
+      // Ctrl+Shift+End leaves the viewport at EOF. Restore the first page through
+      // the editor before clicking a virtualized gutter row in the next journey.
+      await focusEditor();
+      await press("Home", "Home", 36, 2);
+      await wait(() => all(".cm-lineNumbers [data-annotation-line='1']")[0], "first page after scoped find");
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
     }
     // Preserve the original first click and dirty-navigation journey above.
