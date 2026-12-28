@@ -4,9 +4,16 @@ use regex::{Regex, RegexBuilder};
 use ring::{digest, hmac};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 
+mod literal;
+
+enum Pattern {
+    Line(Regex),
+    Stream(literal::Literal),
+}
+
 type Stamp = Option<(u64, std::time::SystemTime)>;
 struct Filters {
-    pattern: Regex,
+    pattern: Pattern,
     include: Option<Regex>,
     omit: Option<Regex>,
 }
@@ -63,6 +70,15 @@ fn masks(input: &Value) -> Result<Option<Regex>> {
 }
 impl Filters {
     fn compile(input: &Value, query: &str) -> Result<Self> {
+        // Short, single-line literals keep the regex engine's fast literal path.
+        // Longer ones need no regex expansion, and may cross page/file-read boundaries.
+        if input["regex"] != true && (query.len() > 2048 || query.contains(['\r', '\n'])) {
+            return Ok(Self {
+                pattern: Pattern::Stream(literal::Literal::new(input, query)?),
+                include: masks(&input["includeMask"])?,
+                omit: masks(&input["excludeMask"])?,
+            });
+        }
         let mut expr = if input["regex"] == true {
             query.to_string()
         } else {
@@ -78,7 +94,7 @@ impl Filters {
             .build()
             .map_err(|_| "正则表达式无效或过于复杂")?;
         Ok(Self {
-            pattern,
+            pattern: Pattern::Line(pattern),
             include: masks(&input["includeMask"])?,
             omit: masks(&input["excludeMask"])?,
         })
@@ -113,6 +129,7 @@ struct Stream {
     skip: bool,
     skip_lf: bool,
     current: Option<Line>,
+    literal: Option<literal::Scanner>,
 }
 
 struct Line {
@@ -180,6 +197,7 @@ fn signed_row(row: &Value, evidence: &str) -> Result<Vec<u8>> {
         &row["path"],
         &row["line"],
         &row["column"],
+        &row["endLine"],
         &row["endColumn"],
         &row["hitByte"],
         &row["endByte"],
@@ -190,6 +208,12 @@ fn signed_row(row: &Value, evidence: &str) -> Result<Vec<u8>> {
         &row["dirty"],
     ))
     .map_err(|_| STALE.into())
+}
+
+fn sign(row: &mut Value, key: &hmac::Key, evidence: &str) -> Result<()> {
+    let signature = hmac::sign(key, &signed_row(row, evidence)?);
+    row["proof"] = json!(format!("{evidence}.{}", BASE64.encode(signature)));
+    Ok(())
 }
 
 fn confirm(
@@ -223,7 +247,12 @@ fn confirm(
         let Some(line) = text.get(range) else {
             return Ok(false);
         };
-        let valid = BASE64.encode(digest::digest(&digest::SHA256, line.as_bytes())) == hash;
+        let mut digest = digest::Context::new(&digest::SHA256);
+        for chunk in line.as_bytes().chunks(CHUNK) {
+            check()?;
+            digest.update(chunk);
+        }
+        let valid = BASE64.encode(digest.finish()) == hash;
         check()?;
         return Ok(valid);
     }
@@ -315,8 +344,7 @@ impl Line {
             self.evidence = Some(BASE64.encode(bytes));
         }
         let evidence = self.evidence.as_deref().ok_or(STALE)?;
-        let signature = hmac::sign(key, &signed_row(&row, evidence)?);
-        row["proof"] = json!(format!("{evidence}.{}", BASE64.encode(signature)));
+        sign(&mut row, key, evidence)?;
         Ok(row)
     }
 }
@@ -353,6 +381,7 @@ impl Stream {
             skip: false,
             skip_lf: false,
             current: None,
+            literal: None,
         })
     }
 
@@ -540,6 +569,28 @@ impl Cursor {
                 self.stream = Some(stream);
             }
             let f = self.stream.as_mut().ok_or(STALE)?;
+            let pattern = match &self.filters.pattern {
+                Pattern::Stream(needle) => {
+                    let scanner = f.literal.get_or_insert_with(Default::default);
+                    match scanner.next(
+                        needle, &mut f.reader, &f.path, f.stamp, &self.key, &check, &mut self.partial,
+                    )? {
+                        literal::Step::More => {}
+                        literal::Step::Done => {
+                            self.partial |= f.stamp.is_some() && f.stamp != stamp(&f.path);
+                            self.stream = None;
+                        }
+                        literal::Step::Hit(row) => {
+                            if self.offset >= target {
+                                rows.push(row);
+                            }
+                            self.offset += 1;
+                        }
+                    }
+                    continue;
+                }
+                Pattern::Line(pattern) => pattern,
+            };
             let Some(line) = f.current.as_mut() else {
                 if !f.read_chunk(&mut buf, &mut self.partial) {
                     self.stream = None;
@@ -555,7 +606,7 @@ impl Cursor {
                 }
                 continue;
             };
-            let point = match line.next(&self.filters.pattern) {
+            let point = match line.next(pattern) {
                 Advance::Hit(a, b, col, end) => (a, b, col, end),
                 Advance::Empty => {
                     self.empty_skipped = true;
@@ -658,11 +709,7 @@ impl Scope {
             let epoch = self.epoch.load(Ordering::Acquire);
             self.check(seq, epoch)?;
             slot.take();
-            let query = string(&input, "query")?.to_owned();
-            if query.len() > 2048 || query.contains(['\r', '\n']) {
-                return Err("仅支持单行文本".into());
-            }
-            let filters = Filters::compile(&input, &query)?;
+            let filters = Filters::compile(&input, string(&input, "query")?)?;
             let dirty = windows.overlays(&self.root, &self.key, true)?;
             let changes = match input.get_mut("draftPaths") {
                 Some(docs) => serde_json::from_value(docs.take()).map_err(|_| STALE)?,
@@ -1025,15 +1072,19 @@ mod tests {
     }
     #[test]
     fn text_options() {
-        let basic = Filters::compile(&json!({}), "a.b").unwrap();
-        assert!(basic.pattern.is_match("a.b"));
-        assert!(!basic.pattern.is_match("A.b axb"));
+        let line = |f: Filters| match f.pattern {
+            Pattern::Line(pattern) => pattern,
+            _ => panic!("expected the single-line search path"),
+        };
+        let basic = line(Filters::compile(&json!({}), "a.b").unwrap());
+        assert!(basic.is_match("a.b"));
+        assert!(!basic.is_match("A.b axb"));
         let word =
             Filters::compile(&json!({"caseSensitive":false,"wholeWord":true}), "api").unwrap();
-        assert_eq!(word.pattern.find_iter("api API api2 _api api好").count(), 2);
+        assert_eq!(line(word).find_iter("api API api2 _api api好").count(), 2);
         let expr =
             Filters::compile(&json!({"regex":true,"wholeWord":true}), r"api\d+|cat").unwrap();
-        assert_eq!(expr.pattern.find_iter("api12 cat cats xapi2").count(), 2);
+        assert_eq!(line(expr).find_iter("api12 cat cats xapi2").count(), 2);
         assert!(Filters::compile(&json!({"regex":true}), "[").is_err());
     }
     #[test]
