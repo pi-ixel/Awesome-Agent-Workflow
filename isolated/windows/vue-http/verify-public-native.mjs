@@ -12,7 +12,7 @@ assert.equal(process.argv.length,2);
 const release=false;
 const profile=release?"release":"debug";
 assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
-assert.equal(process.env.GITHUB_REF,"refs/heads/codex/isolated-ruoyi-final-10a16d27");
+assert.equal(process.env.GITHUB_REF,"refs/heads/codex/isolated-ruoyi-final-e3ad3a31");
 assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
 assert.equal(process.env.CHECKS_ONLY,"true");
 const desktop = fileURLToPath(new URL("../", import.meta.url));
@@ -124,7 +124,7 @@ execFileSync("pwsh",["-NoProfile","-Command",'Get-CimInstance Win32_OperatingSys
 assert.equal(execFileSync("git",["-C","../.probe","rev-parse","HEAD"],{cwd:desktop,encoding:"utf8"}).trim(),process.env.GITHUB_SHA);
 const certified=JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP,"workbench-summary.json"),"utf8"));
 const originalReceipt=JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP,"workbench-gate","receipt.json"),"utf8"));
-assert.equal(commit,"10a16d27664ca45bb4fbb5ebe6655df8dcf5ea87");
+assert.equal(commit,"e3ad3a31aadd00efdad8fb00c925cc8a0bb0e211");
 assert.equal(certified.commit,commit);
 assert.equal(originalReceipt.commit,commit);
 assert.equal(certified.exeSha256,exeSha256);
