@@ -17,24 +17,40 @@ use tauri::{Manager, Resource, ResourceId, Webview};
 const MAX_DIRECTORY_BATCH: usize = 10_000;
 const SCAN_SLICE: usize = 8192;
 const PAGE_SIZE: usize = 256;
-const SKIP: &[&str] = &[
-    ".git",
-    ".hg",
-    ".svn",
-    ".next",
-    ".nuxt",
-    ".cache",
-    ".idea",
-    ".venv",
-    "__pycache__",
-    "build",
-    "coverage",
-    "dist",
-    "node_modules",
-    "out",
-    "target",
-    "venv",
-];
+
+#[derive(serde::Deserialize)]
+struct Traversal {
+    excluded: Vec<String>,
+    dependency: String,
+    manifests: Vec<String>,
+}
+
+fn descend(parent: &Path, root: bool, folded: &str) -> io::Result<bool> {
+    static POLICY: std::sync::OnceLock<Traversal> = std::sync::OnceLock::new();
+    let policy = POLICY.get_or_init(|| {
+        serde_json::from_str(include_str!("../../src/shared/directoryTraversal.json"))
+            .expect("invalid shared directory policy")
+    });
+    if policy.excluded.iter().any(|name| name == folded) {
+        return Ok(false);
+    }
+    if folded != policy.dependency.as_str() {
+        return Ok(true);
+    }
+    if root {
+        return Ok(false);
+    }
+    // 仅在碰到同名目录时检查父工程标记，不读取内容或跟随标记链接。
+    for marker in &policy.manifests {
+        match fs::symlink_metadata(parent.join(marker)) {
+            Ok(meta) if !meta.is_dir() => return Ok(false),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
 
 struct IndexedEntry {
     relative: Box<str>,
@@ -119,7 +135,7 @@ fn relative_label(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn is_link(entry: &fs::DirEntry, kind: fs::FileType) -> io::Result<bool> {
+pub(crate) fn is_link(entry: &fs::DirEntry, kind: fs::FileType) -> io::Result<bool> {
     if kind.is_symlink() {
         return Ok(true);
     }
@@ -233,8 +249,15 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
                 break;
             }
             for (name, folded_name, directory, link) in entries {
-                if directory && !link && !SKIP.contains(&folded_name.as_str()) {
-                    queue.push_back(dir.join(&name));
+                if search.stopped() {
+                    return Ok(notices);
+                }
+                if directory && !link {
+                    match descend(&current, dir.as_os_str().is_empty(), &folded_name) {
+                        Ok(true) => queue.push_back(dir.join(&name)),
+                        Ok(false) => {}
+                        Err(_) => notices.unreadable = true,
+                    }
                 }
                 let name = name.to_string_lossy();
                 let folded = (prefix != folded_prefix || *name != folded_name).then(|| {

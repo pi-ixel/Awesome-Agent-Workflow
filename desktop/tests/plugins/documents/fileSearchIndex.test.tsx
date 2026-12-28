@@ -58,8 +58,8 @@ it("保留宿主截断和读取失败告警，24 层之后仍可命中", async (
               entry("D:/p/a", true),
             ]
           : path.split("/").length > 32
-          ? [entry(path + "/Tail.java")]
-          : [entry(path + "/nested", true)],
+            ? [entry(path + "/Tail.java")]
+            : [entry(path + "/nested", true)],
       truncated: path === "D:/p",
     });
   });
@@ -136,12 +136,31 @@ it("业务同名目录可搜，版本库、构建输出和真实依赖不下钻"
   }));
   const search = directorySearch(documents, "D:/p");
   const paths: string[] = [];
-  for (let cursor = 0; ; ) {
+  let cursor = 0;
+  for (;;) {
     const page = await search.page("hit.java", cursor);
     paths.push(...page.entries.map((e) => e.relativePath));
     if (page.done) break;
     cursor = page.next;
   }
   expect(paths.sort()).toEqual(["src/coverage/Hit.java", "src/dist/Hit.java", "src/node_modules/Hit.java"]);
+  await search.close();
+});
+
+it("不进入伪造的越界子目录或链接", async () => {
+  readDirectory.mockResolvedValue({
+    entries: [
+      entry("D:/other/foreign", true),
+      { ...entry("D:/p/junction", true), symlink: true },
+      entry("D:/p/Safe.java"),
+    ],
+    truncated: false,
+  });
+  const search = directorySearch(documents, "D:/p");
+  const page = await search.page("java", 0);
+  expect(page.entries.map((e) => e.relativePath)).toEqual(["Safe.java"]);
+  expect(page.notice).toContain("无效路径");
+  expect(page.done).toBe(true);
+  expect(readDirectory).toHaveBeenCalledOnce();
   await search.close();
 });

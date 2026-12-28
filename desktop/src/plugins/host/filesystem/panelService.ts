@@ -62,8 +62,40 @@ export class NativePanelService {
     return this.call<FileEntry>("panel_stat", { path });
   }
 
-  directory(path: string) {
-    return this.call<DirectoryResult>("panel_directory", { path });
+  async directory(path: string, isCurrent = () => true): Promise<DirectoryResult> {
+    const entries: FileEntry[] = [];
+    let cursor: number | undefined;
+    let truncated = false;
+    let multiple = false;
+    try {
+      do {
+        if (!isCurrent()) throw new DOMException("目录已切换", "AbortError");
+        const page = await this.call<DirectoryResult & { cursor?: number | null }>(
+          "panel_directory", { path, paged: true, cursor },
+        );
+        cursor = page.cursor ?? undefined;
+        if (!isCurrent()) throw new DOMException("目录已切换", "AbortError");
+        if (cursor !== undefined && !page.entries.length)
+          throw new Error("目录游标未前进");
+        multiple ||= cursor !== undefined;
+        truncated ||= page.truncated;
+        for (const entry of page.entries) entries.push(entry);
+      } while (cursor !== undefined);
+      if (multiple) {
+        const keys = new Map(entries.map((entry) => [entry, entry.name.toLowerCase()]));
+        entries.sort((a, b) => {
+          if (a.directory !== b.directory) return a.directory ? -1 : 1;
+          const x = keys.get(a)!;
+          const y = keys.get(b)!;
+          return x < y ? -1 : x > y ? 1 : 0;
+        });
+      }
+      return { entries, truncated };
+    } finally {
+      if (cursor !== undefined) {
+        await this.invoke("panel_directory", { path, cursor, close: true }).catch(() => {});
+      }
+    }
   }
 
   preview(path: string) {
@@ -147,7 +179,7 @@ export const panelService = {
   saveMarkdown: (...args: Parameters<NativePanelService["saveMarkdown"]>) =>
     standalone.saveMarkdown(...args),
   stat: (path: string) => standalone.stat(path),
-  directory: (path: string) => standalone.directory(path),
+  directory: (...args: Parameters<NativePanelService["directory"]>) => standalone.directory(...args),
   preview: (path: string) => standalone.preview(path),
   gitGraph: (log: string, query: GitHistoryQuery) =>
     standalone.gitGraph(log, query),

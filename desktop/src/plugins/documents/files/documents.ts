@@ -103,7 +103,7 @@ export function createDocuments(
       try {
         if (!isCurrent())
           throw new DOMException("Directory read superseded", "AbortError");
-        return await read(() => files.directory(path));
+        return await read(() => files.directory(path, () => !disposed && isCurrent()));
       } finally {
         const next = queuedDirectories.shift();
         if (next) next();

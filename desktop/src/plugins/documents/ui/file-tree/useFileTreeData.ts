@@ -176,9 +176,12 @@ export function useFileTreeData({
         });
         setKeyLoaded(key, true);
         if (key === rootKey) setRootTruncated(data.truncated);
+        else if (data.truncated)
+          setErrorByKey((current) => new Map(current).set(key, "宿主仅返回此目录的部分条目"));
         // 唯一子项是普通目录 → 静默预载，单链压扁才有数据可用。
         const only = data.entries[0];
         if (
+          !data.truncated &&
           data.entries.length === 1 &&
           only !== undefined &&
           only.directory &&

@@ -1009,7 +1009,7 @@ export function FileTree({
                   />
                   {!hasFileSearchQuery && tree.rootTruncated ? (
                     <p className="px-2 py-1 text-2xs text-warn-ink">
-                      此目录超过 10000 项，仅显示部分条目
+                      宿主仅返回此目录的部分条目
                     </p>
                   ) : null}
                 </div>

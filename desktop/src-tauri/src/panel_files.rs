@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use tauri::Emitter;
+use tauri::{Emitter, Manager, Resource, ResourceId, Webview};
 
 pub fn display_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
@@ -123,34 +123,87 @@ pub async fn panel_stat(path: String) -> Result<Entry, String> {
 pub struct Directory {
     entries: Vec<Entry>,
     truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<ResourceId>,
 }
 
-#[tauri::command]
-pub async fn panel_directory(path: String) -> Result<Directory, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = absolute(&path)?;
-        let mut entries = Vec::new();
-        let mut truncated = false;
-        for entry in std::fs::read_dir(root).map_err(|e| e.to_string())? {
-            if entries.len() >= 10_000 {
-                truncated = true;
-                break;
+const DIRECTORY_PAGE: usize = 1024;
+struct DirectoryReader {
+    root: PathBuf,
+    listing: Mutex<std::iter::Peekable<std::fs::ReadDir>>,
+}
+impl Resource for DirectoryReader {}
+impl DirectoryReader {
+    fn open(path: &str) -> Result<Self, String> {
+        let root = absolute(path)?;
+        let listing = std::fs::read_dir(&root).map_err(|e| e.to_string())?;
+        Ok(Self { root, listing: Mutex::new(listing.peekable()) })
+    }
+
+    fn page(&self, path: &str, size: usize) -> Result<(Vec<Entry>, bool), String> {
+        let check = || {
+            if absolute(path)? != self.root {
+                return Err("目录已变化".to_string());
             }
+            Ok(())
+        };
+        check()?;
+        let mut listing = self.listing.lock().map_err(|_| "目录读取已失效")?;
+        let mut entries = Vec::new();
+        for entry in listing.by_ref().take(size) {
             let entry = entry.map_err(|e| e.to_string())?;
             let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let symlink = crate::panel_file_search::is_link(&entry, kind).map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            let directory = {
+                use std::os::windows::fs::FileTypeExt;
+                kind.is_dir() || kind.is_symlink_dir()
+            };
+            #[cfg(not(windows))]
+            let directory = kind.is_dir();
             entries.push(Entry {
                 path: display_path(&entry.path()),
                 name: entry.file_name().to_string_lossy().into(),
-                directory: entry.path().is_dir(),
-                symlink: kind.is_symlink(),
+                directory,
+                symlink,
             });
         }
-        entries.sort_by(|a, b| {
-            b.directory
-                .cmp(&a.directory)
-                .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
-        Ok(Directory { entries, truncated })
+        let more = listing.peek().is_some();
+        check()?;
+        Ok((entries, more))
+    }
+}
+
+// 新宿主一次只取一页。游标只属于发起的 WebView，关闭、异常和末页均释放。
+#[tauri::command]
+pub async fn panel_directory(
+    webview: Webview,
+    path: String,
+    paged: Option<bool>,
+    cursor: Option<ResourceId>,
+    close: Option<bool>,
+) -> Result<Directory, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(id) = cursor {
+            let reader = webview.resources_table().get::<DirectoryReader>(id).map_err(|e| e.to_string())?;
+            let result = if close == Some(true) {
+                Ok((Vec::new(), false))
+            } else {
+                reader.page(&path, DIRECTORY_PAGE)
+            };
+            if !matches!(&result, Ok((_, true))) {
+                let _ = webview.resources_table().take::<DirectoryReader>(id);
+            }
+            let (entries, more) = result?;
+            return Ok(Directory { entries, truncated: false, cursor: more.then_some(id) });
+        }
+        let reader = DirectoryReader::open(&path)?;
+        let (mut entries, more) = reader.page(&path, if paged == Some(true) { DIRECTORY_PAGE } else { usize::MAX })?;
+        if !more {
+            entries.sort_by_cached_key(|e| (!e.directory, e.name.to_lowercase()));
+        }
+        let cursor = more.then(|| webview.resources_table().add(reader));
+        Ok(Directory { entries, truncated: false, cursor })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -428,6 +481,34 @@ pub fn panel_unwatch(state: tauri::State<PanelWatchers>, id: u64) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directory_pages_keep_the_tail_previewable_and_reject_a_changed_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().to_str().unwrap();
+        for i in 0..10_001 {
+            std::fs::write(temp.path().join(format!("S{i:05}.java")), "class Source {}").unwrap();
+        }
+        let reader = DirectoryReader::open(path).unwrap();
+        let mut names = std::collections::BTreeSet::new();
+        let mut last = String::new();
+        loop {
+            let (entries, more) = reader.page(path, DIRECTORY_PAGE).unwrap();
+            assert!(entries.len() <= DIRECTORY_PAGE);
+            for e in entries {
+                assert!(names.insert(e.name));
+                last = e.path;
+            }
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(names.len(), 10_001);
+        assert!(names.contains("S10000.java"));
+        assert_eq!(read_preview(&last).unwrap().content, "class Source {}");
+        let other = tempfile::tempdir().unwrap();
+        assert!(reader.page(other.path().to_str().unwrap(), DIRECTORY_PAGE).is_err());
+    }
+
     #[test]
     fn file_manager_opens_only_directories_and_reveals_both_files_and_directories() {
         let root = std::env::temp_dir().join(format!("aaw-file-manager-{}", std::process::id()));

@@ -6,27 +6,10 @@ import type {
 import { pathKey } from "../../../../shared/panelPaths.ts";
 import { DIRECTORY_READ_CONCURRENCY } from "../../config.ts";
 import { getRelativePath } from "./model.ts";
+import policy from "../../../../shared/directoryTraversal.json";
 
-const SEARCH_SKIP_DIRECTORIES = new Set([
-  ".git",
-  ".hg",
-  ".svn",
-  ".next",
-  ".nuxt",
-  ".cache",
-  ".idea",
-  ".venv",
-  "__pycache__",
-  "build",
-  "coverage",
-  "dist",
-  "node_modules",
-  "out",
-  "target",
-  "venv",
-]);
-
-const SEARCH_MAX_DEPTH = 24;
+const excluded = new Set(policy.excluded);
+const manifests = new Set(policy.manifests);
 
 // SSH 和无原生索引的宿主共用游标协议。改词时复用已读目录和正在进行的一批请求。
 export function directorySearch(
@@ -36,7 +19,7 @@ export function directorySearch(
   const index: (FileSearchMatch & { folded: string })[] = [];
   const notices = new Set<string>();
   const visited = new Set([pathKey(root)]);
-  const queue = [{ path: root, depth: 0 }];
+  const queue = [root];
   let head = 0;
   let closed = false;
   let pending: Promise<void> | undefined;
@@ -45,7 +28,7 @@ export function directorySearch(
     const batch = queue.slice(head, head + DIRECTORY_READ_CONCURRENCY);
     head += batch.length;
     const results = await Promise.all(
-      batch.map(async ({ path }) => {
+      batch.map(async (path) => {
         try {
           return await documents.directory(path, () => !closed);
         } catch {
@@ -58,9 +41,21 @@ export function directorySearch(
     for (const [i, data] of results.entries()) {
       if (!data) continue;
       if (data.truncated)
-        notices.add("部分目录超过 10000 项，搜索结果不完整。");
-      const depth = batch[i]!.depth + 1;
-      for (const { path, name, directory, symlink } of data.entries) {
+        notices.add("宿主仅返回部分目录条目，搜索结果不完整。");
+      const parent = batch[i]!;
+      const dependencyRoot = parent === root || data.truncated ||
+        data.entries.some((e) => !e.directory && manifests.has(e.name));
+      for (const [at, item] of data.entries.entries()) {
+        if (at > 0 && at % 1024 === 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          if (closed) return;
+        }
+        const { path, name, directory, symlink } = item;
+        if (!name || name === "." || name === ".." || /[\\/]/.test(name) ||
+            pathKey(path) !== pathKey(parent + "/" + name)) {
+          notices.add("目录返回了无效路径，搜索结果不完整。");
+          continue;
+        }
         const relativePath = getRelativePath(root, path);
         index.push({
           path,
@@ -71,17 +66,14 @@ export function directorySearch(
         if (
           !directory ||
           symlink ||
-          SEARCH_SKIP_DIRECTORIES.has(name.toLowerCase())
+          excluded.has(name.toLowerCase()) ||
+          (dependencyRoot && name.toLowerCase() === policy.dependency)
         )
           continue;
-        if (depth >= SEARCH_MAX_DEPTH) {
-          notices.add("部分目录超过 24 层，搜索结果不完整。");
-          continue;
-        }
         const key = pathKey(path);
         if (!visited.has(key)) {
           visited.add(key);
-          queue.push({ path, depth });
+          queue.push(path);
         }
       }
     }
