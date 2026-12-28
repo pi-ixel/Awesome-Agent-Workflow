@@ -48,17 +48,19 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
   await wait(() => {
     const hint = card(), word = link();
     if (!hint || !word || all(tip).length !== 1) return false;
-    const [location, signature, action] = hint.children;
+    const [location, signature, action, coverage] = hint.children;
     if (!location?.innerText.includes("Api.java") ||
         !signature?.innerText.includes("run(Boolean)") ||
         signature.querySelector("b")?.innerText !== "run" ||
-        !/^Ctrl \+ 单击(转到|查找)声明$/.test(action?.innerText)) return false;
+        action?.innerText !== "Ctrl + 单击查找声明" ||
+        !coverage?.innerText.includes("部分结果")) return false;
     const rect = hint.getBoundingClientRect(), label = word.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0 &&
       rect.left >= 0 && rect.right <= window.innerWidth && rect.top >= 0 && rect.bottom <= window.innerHeight &&
       (rect.bottom <= label.top || rect.top >= label.bottom) &&
       location.getBoundingClientRect().bottom <= signature.getBoundingClientRect().top &&
       signature.getBoundingClientRect().bottom <= action.getBoundingClientRect().top &&
+      action.getBoundingClientRect().bottom <= coverage.getBoundingClientRect().top &&
       window.getComputedStyle(word).cursor === "pointer" &&
       window.getComputedStyle(word).textDecorationLine.includes("underline");
   }, "Ctrl hover declaration layout");

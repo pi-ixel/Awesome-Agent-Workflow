@@ -66,6 +66,7 @@ export const assistTheme = EditorView.theme({
   ".cm-tooltip-hover:has(.aaw-definition-card)": {
     border: "none",
     background: "transparent",
+    padding: "0.25rem",
   },
   ".cm-tooltip .aaw-assistance.aaw-definition-card": {
     padding: ".6rem .8rem",
@@ -81,7 +82,10 @@ export const assistTheme = EditorView.theme({
   ".aaw-definition-card p.aaw-definition-signature": {
     color: "var(--color-ink)",
     fontSize: "var(--text-ui-sm)",
-    padding: ".35rem 0",
+    margin: ".35rem 0",
+  },
+  ".aaw-definition-card p:nth-child(4)": {
+    marginTop: ".2rem",
   },
   ".aaw-problem-error": {
     textDecoration: "underline wavy var(--color-danger-ink)",
@@ -104,7 +108,8 @@ export function providerReason(reason?: string, context?: "declaration") {
     case "Only uniquely resolved direct calls are covered":
       return "部分结果，仅覆盖能唯一确定目标的直接调用";
     case "Only explicit Java source signatures and provable argument mismatches are covered":
-      if (context === "declaration") return "部分结果，仅覆盖 Java 源码中声明的方法";
+      if (context === "declaration")
+        return "部分结果，仅覆盖 Java 源码中声明的方法";
       return "仅检查 Java 源码中声明的方法和能确定的参数不匹配，其他问题可能未检出。";
     case "Rust path declarations only; local variables and inferred members are not enumerated":
       return "部分结果，仅列出 Rust 路径声明，不含局部变量和推断成员";
