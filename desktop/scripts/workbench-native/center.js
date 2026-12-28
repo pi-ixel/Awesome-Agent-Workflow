@@ -1,5 +1,5 @@
 import { checkAssistance } from "./assist.js";
-/* global document */
+/* global document, requestAnimationFrame, cancelAnimationFrame */
 // Use only WebView2 input for interactions. Read the rendered row, not an
 // estimated CodeMirror offset, to verify the viewport at fractional scaling.
 export async function checkArrowCenter({
@@ -176,13 +176,35 @@ export async function checkArrowCenter({
   await shot(14);
   const hops = [];
   const onFocus = (event) => hops.push(event.target);
+  const sourcePane = pane();
+  let frame, destinationPane, paintFailure, firstOffset;
+  function observePaint() {
+    const current = pane();
+    if (current !== sourcePane || destinationPane) {
+      const el = row(jump);
+      if (!current || !el || !current.contains(el))
+        paintFailure ??= "blank or unformatted target";
+      else {
+        destinationPane ??= current;
+        firstOffset ??= delta(el);
+        if (current !== destinationPane || Math.abs(delta(el) - firstOffset) > 1)
+          paintFailure ??= "target moved after first paint";
+      }
+    }
+    frame = requestAnimationFrame(observePaint);
+  }
   document.addEventListener("focusin", onFocus);
+  frame = requestAnimationFrame(observePaint);
   try {
     await click(() => arrow(147), "direct arrow");
     await measure(jump, 183, "direct", "jump");
   } finally {
+    cancelAnimationFrame(frame);
     document.removeEventListener("focusin", onFocus);
   }
+  if (paintFailure || !destinationPane)
+    throw Error(paintFailure ?? "destination paint not observed");
+  await stage("direct arrow first frame delta=" + firstOffset.toFixed(2));
   const destination = row(jump)?.closest(".cm-content");
   if (!destination || document.activeElement !== destination ||
       hops.includes(destination.closest("aside")))

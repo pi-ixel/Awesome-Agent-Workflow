@@ -181,6 +181,7 @@ export function SourceEditor({
   peekLine,
   peek,
   restoring,
+  navigationSeed,
 }: {
   editor: DocumentEditor;
   ownerProject?: string;
@@ -198,6 +199,7 @@ export function SourceEditor({
   peekLine?: number;
   peek?: ReactNode;
   restoring?: boolean;
+  navigationSeed?: string;
 }) {
   const java = /\.java$/i.test(path);
   const { preferences, preferenceService } = useDocumentControls();
@@ -378,6 +380,7 @@ export function SourceEditor({
         path={path}
         wrap={wrap}
         active={!restoring}
+        navigationSeed={navigationSeed}
         onReady={onTools}
         onView={onReady}
         sourceExtensions={extra}

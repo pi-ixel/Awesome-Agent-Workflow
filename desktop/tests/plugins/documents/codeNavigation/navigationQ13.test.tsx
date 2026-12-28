@@ -224,6 +224,56 @@ function setup(hosted?: Partial<Grant>, content = text, initial = a) {
     },
   };
 }
+it("首次跨文件跳转复核期间直接显示同一编辑器和目标选区，完成前拒绝写入", async () => {
+  const { docs, jump, row } = setup();
+  await row(a);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const open = docs.editor.openFile.bind(docs.editor);
+  const pending = vi.spyOn(docs.editor, "openFile").mockImplementation(async (...args) => {
+    await gate;
+    return open(...args);
+  });
+  await jump(a);
+  await waitFor(() => expect(pending).toHaveBeenCalled());
+  const content = document.querySelector<HTMLElement>(".cm-content");
+  expect(content?.textContent).toEqual(text(b));
+  const view = EditorView.findFromDOM(content!)!;
+  expect(view.state.readOnly).toBe(true);
+  expect(view.state.sliceDoc(0, 2)).toBe("go");
+  expect(view.state.selection.main.to).toBe(2);
+  act(() => view.dispatch({ changes: { from: 0, insert: "wrong" } }));
+  expect(view.state.doc.toString()).toBe(text(b));
+  expect(docs.editor.snapshot(b)).toBeUndefined();
+  await act(async () => { release(); await gate; });
+  await waitFor(() => expect(view.state.readOnly).toBe(false));
+  expect(document.querySelector(".cm-content")).toBe(content);
+  expect(view.state.selection.main.to).toBe(2);
+  act(() => view.dispatch({ changes: { from: 0, insert: "ok" } }));
+  expect(docs.editor.snapshot(b)?.text).toEqual("ok" + text(b));
+});
+it("目标恢复了不同草稿时取消旧选区，保留草稿且不写回旧正文", async () => {
+  const { docs, jump, row } = setup();
+  await row(a);
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const pending = vi.spyOn(docs.editor, "openFile").mockImplementation(async (path, raw) => {
+    await gate;
+    docs.editor.receive(path, raw);
+    docs.editor.edit(path, "recovered");
+  });
+  await jump(a);
+  await waitFor(() => expect(pending).toHaveBeenCalled());
+  const view = EditorView.findFromDOM(document.querySelector(".cm-content")!)!;
+  expect(view.state.readOnly).toBe(true);
+  const edits = vi.spyOn(docs.editor, "edit");
+  await act(async () => { finish(); await gate; });
+  await waitFor(() => expect(view.state.readOnly).toBe(false));
+  expect(view.state.selection.main.empty).toBe(true);
+  expect(view.state.doc.toString()).toBe("recovered");
+  expect(docs.editor.snapshot(b)?.text).toBe("recovered");
+  expect(edits).toHaveBeenCalledExactlyOnceWith(b, "recovered");
+});
 it("跨文件跳转用完整首块核验并显示小文件，不重复请求全文预览", async () => {
   const { docs, jump, row } = setup();
   await row(a);

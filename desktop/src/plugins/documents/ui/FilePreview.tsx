@@ -391,7 +391,7 @@ function PreviewBody({
             <MermaidBlock code={data.content} theme={theme} />
           </div>
         </div>
-      ) : documents.editor.snapshot(path) ? (
+      ) : documents.editor.snapshot(path) || restoring ? (
         <SourceEditor
           contextTab={contextTab}
           ownerProject={ownerProject}
@@ -404,6 +404,7 @@ function PreviewBody({
               {docAction ?? marker(index)}
 </>}
           restoring={restoring}
+          navigationSeed={restoring && !documents.editor.snapshot(path) ? data.content : undefined}
           peekLine={peek?.line}
           peek={peek && <section aria-label="行内定义" className="sticky left-0 flex h-64 max-h-[42vh] w-full min-w-0 flex-col border-y border-focus-ring bg-surface">
               <div className="flex shrink-0 items-center gap-2 border-b border-line bg-raised px-3 py-1 text-ui-sm">
