@@ -194,6 +194,79 @@ it("keeps manual drafts across navigation and limits close decisions to the remo
   }
 });
 
+it("项目搜索只属于实际可见的文件区域，不跨后台页签、工作区或全屏对话", async () => {
+  const runtime = createTestDesktopRuntime(
+    { attachPreloading: () => () => {}, close: () => Promise.resolve() },
+    undefined, installDesktopWorkbench,
+  );
+  const path = "D:/search-panel";
+  const workspace = localStorage.getItem("aaw-desktop/workspace/v1");
+  const directory = vi.spyOn(NativePanelService.prototype, "directory").mockResolvedValue({ entries: [], truncated: false });
+  let unmount: (() => void) | undefined;
+  try {
+    const { workbench, project, documents } = await runtime.ready;
+    // 文件搜索在原生宿主中注册，jsdom 只替换文件系统会话。
+    Object.assign(documents, { openFileSearch: () => Promise.resolve({
+      page: () => Promise.resolve({ entries: [], next: 0, more: false, done: true, notice: null }),
+      close: () => Promise.resolve(),
+    }) });
+    const panel = workbench.getSnapshot().panels.find(({ id }) => id === "files")!;
+    const overlay = workbench.getSnapshot().overlays.find(({ id }) => id === "documents-global-search")!;
+    const panels = workbench.panels.getState();
+    const tree = { id: "files", kind: "files" };
+    const view = (mounted: boolean) => createElement(WorkbenchContext.Provider, { value: workbench },
+      createElement("textarea", { "aria-label": "聊天区" }),
+      createElement(overlay.View),
+      mounted && createElement(panel.View, { project: path, tab: tree, visible: true, openPath: vi.fn() }),
+    );
+    project.projects.openWorkspace(path);
+    const rendered = render(view(false));
+    unmount = rendered.unmount;
+    const chat = screen.getByLabelText("聊天区");
+    const search = (expected: boolean) => {
+      chat.focus();
+      for (let i = 0; i < 2; i++) {
+        fireEvent.keyDown(chat, { key: "Shift" });
+        fireEvent.keyUp(chat, { key: "Shift" });
+      }
+      const field = screen.queryByRole("searchbox", { name: "全局搜索" });
+      if (expected) {
+        expect(field).toHaveFocus();
+        fireEvent.keyDown(field!, { key: "Escape" });
+      } else {
+        expect(field).toBeNull();
+        expect(chat).toHaveFocus();
+      }
+    };
+    search(false);
+    act(() => panels.openTab(path, tree));
+    rendered.rerender(view(true));
+    search(true);
+    fireEvent.click(screen.getByLabelText("收起目录"));
+    search(false);
+    fireEvent.click(screen.getByLabelText("展开目录"));
+    search(true);
+    act(() => panels.collapse(path));
+    search(false);
+    act(() => panels.open(path));
+    act(() => panels.openNewTab(path));
+    search(false);
+    act(() => panels.activate(path, tree.id));
+    act(() => panels.fullViewOpen(path, "conversation"));
+    search(false);
+    act(() => panels.fullViewPatch(path, { surface: "side-pane" }));
+    search(true);
+    act(() => project.projects.openWorkspace("D:/another"));
+    search(false);
+  } finally {
+    unmount?.();
+    await runtime.shutdown();
+    directory.mockRestore();
+    if (workspace === null) localStorage.removeItem("aaw-desktop/workspace/v1");
+    else localStorage.setItem("aaw-desktop/workspace/v1", workspace);
+  }
+});
+
 it("reattaches Git status to a mounted file tree on the same root", async () => {
   let root: Context | undefined;
   const runtime = createTestDesktopRuntime(

@@ -538,6 +538,33 @@ export async function run(mode, root, stage, sleep) {
     )
       throw Error("authorization not ready");
     await button("关闭设置");
+    if (on) {
+      await wait(() => !document.querySelector('[aria-modal="true"]'), "settings dismissed before search");
+      const keys = [];
+      const observe = (event) => keys.push(event);
+      window.addEventListener("keydown", observe, true);
+      try {
+        for (let i = 0; i < 2; i++) {
+          for (const type of ["rawKeyDown", "keyUp"]) {
+            await input("dispatchKeyEvent", {
+              type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
+              modifiers: type === "keyUp" ? 0 : 8,
+            });
+          }
+          await sleep(65);
+        }
+        if (document.querySelector('[role="dialog"][aria-label="全局搜索"]'))
+          throw Error("double Shift opened without files");
+        await press("F", "KeyF", 70, 10);
+        if (keys.map(event => event.code).join() !== "ShiftLeft,ShiftLeft,KeyF" ||
+          keys.some(event => !event.isTrusted || event.defaultPrevented) ||
+          document.querySelector('[role="dialog"][aria-label="项目内容搜索"]'))
+          throw Error("search shortcuts captured without files");
+      } finally {
+        window.removeEventListener("keydown", observe, true);
+      }
+      await stage("no project search before opening files");
+    }
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
     if (on) await checkArrowCenter({ button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
