@@ -16,12 +16,11 @@ export const defaultEditorPreferences = {
   softWrap: true,
   tabSize: 4,
   inlineEdit: true,
-  editorContext: true,
 };
 export type EditorPreferences = Readonly<typeof defaultEditorPreferences>;
 type Options = Omit<EditorPreferences, "remoteAutoSave" | "saveOnBlur">;
 export type EditorCapability =
-  "autoSave" | "remoteAutoSave" | "font" | "tabSize" | "softWrap" | "editorContext";
+  "autoSave" | "remoteAutoSave" | "font" | "tabSize" | "softWrap";
 export interface EditorPreferenceService {
   enable(...capabilities: EditorCapability[]): () => void;
   supports(capability?: EditorCapability): boolean;
@@ -66,7 +65,6 @@ function settings(value: unknown): Options {
     tabSize: bounded(raw.tabSize, d.tabSize, 1, 16),
     softWrap: raw.softWrap !== false,
     inlineEdit: raw.inlineEdit !== false,
-    editorContext: raw.editorContext !== false,
   };
 }
 function flags(value: unknown): Record<string, boolean> {

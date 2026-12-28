@@ -1417,7 +1417,7 @@ it("选区批注浮钮不截获行内定义的一次 Escape", async () => {
   const n = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode()!;
   window.getSelection()!.setBaseAndExtent(n, 0, n, 2);
   fireEvent.pointerUp(code);
-  expect(await screen.findByLabelText("选区操作")).toBeTruthy();
+  expect(screen.queryByLabelText("选区操作")).toBeNull();
   fireEvent.keyDown(code, { key: "i", ctrlKey: true, shiftKey: true });
   expect(await screen.findByLabelText("行内定义")).toBeTruthy();
   expect(screen.queryByLabelText("选区操作")).toBeNull();

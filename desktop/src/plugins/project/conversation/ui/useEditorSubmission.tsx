@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { EditorFocus } from "../../../../contracts/composer/editorContext.ts";
 import type { DocumentAnnotation } from "../../../../shared/annotations/types.ts";
 import { pathKey, projectFolderPath } from "../../../../shared/panelPaths.ts";
@@ -14,9 +14,6 @@ import {
   readCandidate,
 } from "../editorSubmission.ts";
 import type { ConversationDocumentView } from "./documentView.ts";
-
-// 仅记不透明的选区身份。组件重挂仍有效，文档释放后不保留路径和正文。
-const consumed = new WeakSet<object>();
 
 interface Input {
   readonly documents?: ConversationDocumentView["fileReferences"];
@@ -69,8 +66,7 @@ interface Decision {
 export function useEditorSubmission(input: Input) {
   const { documents, project, agentKey, sessionId, scope, extension } = input;
   const preferences = useEditorPreferences(project);
-  const enabled = !input.hideDetails &&
-    (!("editorContext" in preferences) || preferences.editorContext === true);
+  const enabled = !input.hideDetails;
   const source = documents?.editorContext;
   const workspace = useWorkspaceService();
   const session = useConversation()?.session;
@@ -78,21 +74,26 @@ export function useEditorSubmission(input: Input) {
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState<Decision>();
   const pending = useRef<{ cancel?: () => void } | null>(null);
-  const [, refresh] = useReducer((value: number) => value + 1, 0);
+  const [quote, setQuote] = useState<{
+    scope: string; project: string; agentKey: string; sessionId: string | null;
+    source: NonNullable<typeof source>; focus: EditorFocus;
+  }>();
+  const accept = useCallback(() => {
+    if (!source || !project || !agentKey || !scope || !enabled || extension) return false;
+    const selection = readCandidate(source, project, agentKey);
+    if (!selection?.selection) return false;
+    setQuote({ scope, project, agentKey, sessionId, source, focus: selection });
+    return true;
+  }, [source, project, agentKey, sessionId, scope, enabled, extension]);
   useLayoutEffect(() => {
-    if (!enabled || !source || extension) return;
-    return source.subscribe(refresh);
-  }, [enabled, source, extension]);
+    if (!enabled || extension || !scope || !project || !agentKey) return;
+    return source?.onQuote?.(accept);
+  }, [source, accept, enabled, extension, scope, project, agentKey]);
 
-  const candidate = enabled && !extension && scope
-    ? readCandidate(source, project, agentKey)
-    : undefined;
-  const token = candidate?.selection && project && agentKey
-    ? source?.selectionToken?.(project, agentKey)
-    : undefined;
-  const focus = candidate && token && !consumed.has(token) && !duplicate(input, candidate)
-    ? candidate
-    : undefined;
+  const active = quote && enabled && !extension && quote.source === source &&
+    quote.scope === scope && quote.project === project && quote.agentKey === agentKey &&
+    quote.sessionId === sessionId;
+  const focus = active && !duplicate(input, quote.focus) ? quote.focus : undefined;
 
   useLayoutEffect(() => {
     return () => {
@@ -160,7 +161,7 @@ export function useEditorSubmission(input: Input) {
       <ActionButton type="button" tone="ghost" size="compact"
         onClick={() => decision.choose(false)}>取消</ActionButton>
     </div>
-  ) : focus?.selection && token && scope ? (
+  ) : focus?.selection && scope ? (
     <div className="flex items-center gap-2 px-3 pt-2 text-ui-caption text-ink-mute">
       <span className="truncate" data-hint={focus.path}>
         {focus.path} · 选区 L{focus.selection.from.line + 1}–{focus.selection.to.line + 1}
@@ -168,8 +169,7 @@ export function useEditorSubmission(input: Input) {
       <ActionButton type="button" tone="ghost" size="compact"
         aria-label="移除本次编辑器引用"
         onClick={() => {
-          // Discard only this gesture. A fresh selection gets a different token.
-          consumed.add(token);
+          setQuote(undefined);
           dismiss();
         }}>移除</ActionButton>
     </div>
@@ -179,11 +179,11 @@ export function useEditorSubmission(input: Input) {
     controls,
     busy,
     submit,
+    drop(id: string) {
+      return source?.dropQuote?.(id, accept) ?? false;
+    },
     accepted() {
-      if (token && !consumed.has(token)) {
-        consumed.add(token);
-        refresh();
-      }
+      if (active) setQuote((current) => current === quote ? undefined : current);
     },
   };
 }
