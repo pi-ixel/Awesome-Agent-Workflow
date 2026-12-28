@@ -306,9 +306,10 @@ fn navigation_native_restart() {
         {
             use windows_sys::Win32::Foundation::{ERROR_NOTIFY_ENUM_DIR, ERROR_SUCCESS};
             #[derive(Debug, Copy, Clone)]
-            enum Failure { Overflow(u32), Pending, Rewrite }
+            enum Failure { Overflow(u32), Pending, Text(&'static str), Rewrite }
             use Failure::*;
-            for failure in [Overflow(ERROR_SUCCESS), Overflow(ERROR_NOTIFY_ENUM_DIR), Pending, Rewrite] {
+            for failure in [Overflow(ERROR_SUCCESS), Overflow(ERROR_NOTIFY_ENUM_DIR), Pending,
+                Text("text"), Text("textPage"), Text("textConfirm"), Rewrite] {
                 let mut status = run("indexStart").unwrap();
                 let deadline = Instant::now() + Duration::from_secs(15);
                 while matches!(status["phase"].as_str(), Some("scanning" | "indexing")) {
@@ -323,6 +324,26 @@ fn navigation_native_restart() {
                         indexing::coverage::mark_lost(&scope);
                         assert!(scope.query(scope.cancel(), json!({"op":"symbolsFirst","query":"Only64"}),
                             &Windows::default(), None).is_err(), "pending loss must reject first lookup without status poll");
+                    }
+                    Text(op) => {
+                        let seq = scope.cancel();
+                        let run_text = |input| scope.text_query(seq, input, &Windows::default());
+                        let first = json!({"id":"search","op":"text","query":"Only64"});
+                        let mut hit = run_text(first.clone()).unwrap();
+                        while hit["items"].as_array().unwrap().is_empty() {
+                            assert!(hit["done"] != true && Instant::now() < deadline, "{hit}");
+                            hit = run_text(json!({"id":"search","op":"textPage"})).unwrap();
+                        }
+                        let proof = json!({"id":"search","op":"textConfirm","row":hit["items"][0]});
+                        assert_eq!(run_text(proof.clone()).unwrap(), true);
+                        indexing::coverage::mark_lost(&scope);
+                        let request = match op {
+                            "text" => first,
+                            "textConfirm" => proof,
+                            _ => json!({"id":"search","op":"textPage","offset":0}),
+                        };
+                        assert!(run_text(request).is_err(), "lost coverage cannot validate {op}");
+                        assert!(run_text(json!({"id":"search","op":"textClose"})).is_ok());
                     }
                     Overflow(error) => indexing::coverage::inject(&scope, error, 0),
                     Rewrite => std::fs::write(root.join("Only0.java"), "class OnlyX {}").unwrap(),
