@@ -161,7 +161,7 @@ impl Ledger {
         if !self.current() {
             return Err(invalid());
         }
-        let previous = self.records.remove(project);
+        let previous = self.retire(project);
         let canonical = root.canonicalize()?;
         if physical_id.is_empty()
             || !canonical.is_dir()
@@ -179,6 +179,7 @@ impl Ledger {
                     return Err(invalid());
                 }
                 let token = token.to_owned();
+                self.retired.remove(&token);
                 self.records.insert(project.into(), prev);
                 return Ok(token);
             }
@@ -272,12 +273,15 @@ impl Ledger {
             false
         });
     }
-    pub fn revoke(&mut self, project: &str) {
-        if let Some(entry) = self.records.remove(project)
-            && let Some(key) = entry["generation"].as_str()
-        {
+    fn retire(&mut self, project: &str) -> Option<Value> {
+        let entry = self.records.remove(project)?;
+        if let Some(key) = entry["generation"].as_str() {
             self.retired.insert(key.to_owned());
         }
+        Some(entry)
+    }
+    pub fn revoke(&mut self, project: &str) {
+        drop(self.retire(project));
     }
     pub fn purge_retired(&mut self) -> io::Result<()> {
         if !self.current() {
