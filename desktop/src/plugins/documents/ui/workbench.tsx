@@ -355,10 +355,19 @@ export function apply(ctx: Context): void {
             publish(path && isRemoteProjectPath(path) ? "ssh" :
               path && grant?.current() && pathKey(grant.root) === pathKey(projectFolderPath(path)) ? "ready" : "unbound");
           };
-          const offBinding = binding.subscribe(()=>{codeOptions.changed();refresh()});
+          const changed = () => {
+            const grant = binding.getSnapshot();
+            const path = currentProject();
+            const command = navigationPreference.read() === "on" && path &&
+              !isRemoteProjectPath(path) && grant?.current() &&
+              pathKey(grant.root) === pathKey(projectFolderPath(path)) ? grant.indexProgress : undefined;
+            codeOptions.changed(command);
+            refresh();
+          };
+          const offBinding = binding.subscribe(changed);
           const offWorkspace = workspace.subscribe(refresh);
           const offPage = workbench.navigation.subscribe(refresh);
-          refresh();
+          changed();
           return () => { offBinding(); offWorkspace(); offPage(); };
         });
         const stopPreference=navigationPreference.subscribe(update);

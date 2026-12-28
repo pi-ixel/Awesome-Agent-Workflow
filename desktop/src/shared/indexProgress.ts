@@ -1,0 +1,139 @@
+export type IndexProgress = {
+  phase: "scanning" | "indexing" | "ready" | "partial" | "failed" | "cancelled" | "idle";
+  planned: number;
+  indexed: number;
+  analyzed: number;
+  elapsedMs: number;
+  error?: string;
+};
+export type IndexCommand = (op: "indexStart" | "indexStatus" | "indexCancel") => Promise<IndexProgress>;
+type Snapshot = {
+  data?: IndexProgress;
+  issue?: string;
+  cancel?: () => void;
+  stopping?: boolean;
+};
+
+// 进度独立订阅，避免半秒一次的状态回执使全部编辑器重新渲染。
+let snapshot: Snapshot | undefined;
+const listeners = new Set<() => void>();
+function publish(next?: Snapshot) {
+  snapshot = next;
+  for (const notify of listeners) notify();
+}
+
+function running(data: IndexProgress) {
+  return data.phase === "scanning" || data.phase === "indexing";
+}
+
+// 一个授权只保留一条请求链。关闭与换项目由宿主 release 终止旧任务，
+// UI 先同步失效；清理和切换语言则必须先确认同一授权的后台任务已停止。
+function track(command: IndexCommand) {
+  let ticket = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let starting: Promise<void> | undefined;
+  let stopping: Promise<boolean> | undefined;
+  let active = false;
+  let suppressed = false;
+  function invalidate() {
+    clearTimeout(timer);
+    return ++ticket;
+  }
+  function cancelAt(version: number) {
+    return () => {
+      if (ticket === version) void stop(true);
+    };
+  }
+  async function sample(version: number, op: "indexStart" | "indexStatus") {
+    if (ticket !== version) return;
+    try {
+      const data = await command(op);
+      if (ticket !== version) return;
+      active = running(data);
+      if (data.phase === "cancelled") suppressed = true;
+      if (active) {
+        timer = setTimeout(() => void sample(version, "indexStatus"), 500);
+        publish({ data, cancel: cancelAt(version) });
+      } else {
+        publish({ data });
+      }
+    } catch {
+      if (ticket === version)
+        publish({ issue: "未能确认后台索引状态", cancel: cancelAt(version) });
+    }
+  }
+  function start(mask: number, rebuild = false) {
+    if (rebuild) suppressed = false;
+    if (suppressed || active || stopping) return;
+    const version = invalidate();
+    publish();
+    if (!(mask & 7)) return;
+    active = true;
+    starting = sample(version, "indexStart");
+  }
+  async function confirmStop(version: number) {
+    try {
+      // 若启动尚未返回，避免取消先于启动到达宿主。无需等待在途的只读轮询。
+      await starting;
+      if (ticket !== version) return false;
+      const data = await command("indexCancel");
+      if (ticket !== version) return false;
+      if (data.phase !== "cancelled" && data.phase !== "idle" &&
+          data.phase !== "ready" && data.phase !== "partial") throw Error("尚未停止");
+      active = false;
+      publish({ data });
+      return true;
+    } catch {
+      if (ticket === version)
+        publish({ issue: "未能确认后台索引已停止", cancel: cancelAt(version) });
+      return false;
+    } finally {
+      if (ticket === version) stopping = undefined;
+    }
+  }
+  function stop(manual: boolean): Promise<boolean> {
+    if (manual) suppressed = true;
+    if (stopping) return stopping;
+    if (!active) return Promise.resolve(true);
+    const version = invalidate();
+    stopping = confirmStop(version);
+    publish({ data: snapshot?.data, stopping: true });
+    return stopping;
+  }
+  return { command, start, stop, invalidate };
+}
+
+let task: ReturnType<typeof track> | undefined;
+export const indexProgress = {
+  read: () => snapshot,
+  subscribe: (notify: () => void) => {
+    listeners.add(notify);
+    return () => { listeners.delete(notify); };
+  },
+  bind(command?: IndexCommand, mask = 0) {
+    if (task?.command === command) return;
+    task?.invalidate();
+    task = command ? track(command) : undefined;
+    if (task) task.start(mask);
+    else publish();
+  },
+  available: () => !!task,
+  suspend: (manual: boolean) => task?.stop(manual) ?? Promise.resolve(true),
+  resume: (mask: number, rebuild = false) => task?.start(mask, rebuild),
+  cleared: () => publish(),
+};
+
+export function indexSummary(value: Snapshot) {
+  if (value.stopping) return "正在取消后台索引…";
+  const p = value.data;
+  if (!p) return value.issue ?? "未能确认后台索引状态";
+  const elapsed = (p.elapsedMs / 1000).toFixed(1) + " 秒";
+  if (p.phase === "scanning") return "正在扫描文件 · " + elapsed;
+  if (p.phase === "idle") return "尚未建立索引";
+  const phase = {
+    indexing: "正在索引", ready: "索引已就绪", partial: "索引覆盖不完整",
+    cancelled: "已取消后台索引", failed: "后台索引失败",
+  }[p.phase];
+  const count = p.planned ? p.analyzed + "/" + p.planned : p.analyzed;
+  return phase + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed;
+}

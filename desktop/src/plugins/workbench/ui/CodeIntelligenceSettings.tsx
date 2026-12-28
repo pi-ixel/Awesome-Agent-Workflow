@@ -1,3 +1,4 @@
+import { indexProgress, indexSummary } from "../../../shared/indexProgress.ts";
 import { EnvironmentSettings } from "./EnvironmentSettings.tsx";
 import { useWorkbenchShortcuts } from "./bindings/react.ts";
 import { downloadText } from "../../../shared/ui/markdown/downloadText.ts";
@@ -13,7 +14,7 @@ import {
   SettingCard as Card,
   SettingRow as Row,
 } from "../../../shared/ui/SettingsPageParts.tsx";
-import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
+import { ActionButton, ProgressBar, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { webviewStorage } from "../../host/service.ts";
 import { version } from "../../../../package.json";
 
@@ -67,6 +68,10 @@ export function CodeIntelligenceSettings() {
   const code = useSyncExternalStore(pref.subscribe, pref.read);
   const scope = useSyncExternalStore(pref.subscribeScope, pref.scope);
   const p = useSyncExternalStore(options.subscribe, options.read);
+  const progress = useSyncExternalStore(indexProgress.subscribe, indexProgress.read);
+  const data = progress?.data;
+  const settled = data && (data.phase === "ready" || data.phase === "partial" || data.phase === "failed")
+    ? data : undefined;
   const [expanded, expand] = useState("");
   const [confirm, ask] = useState("");
   const [message, report] = useState("");
@@ -120,7 +125,7 @@ export function CodeIntelligenceSettings() {
   }
   useEffect(() => {
     if (local) void options.run("status");
-  }, [local, p.binding]);
+  }, [local, p.binding, settled]);
   async function master(next: boolean) {
     if (!next) {
       pref.set(false);
@@ -208,7 +213,7 @@ export function CodeIntelligenceSettings() {
       <Card label="代码智能">
         <Row
           label="启用代码智能"
-          desc="记住此开关，已授权的本地项目按需加载并在本机保存索引，无需新建会话。关闭后停止读写索引。"
+          desc="记住此开关，在后台为已授权的本地项目建立索引，无需新建会话。关闭后停止读写索引。"
         >
           <ToggleSwitch
             label="本地代码导航与全文搜索"
@@ -406,6 +411,22 @@ export function CodeIntelligenceSettings() {
         >
           <span role="status" aria-label="本地索引状态">{indexState()}</span>
         </Row>
+        {local && progress && (
+          <Row
+            label="后台索引"
+            desc="只分析当前工作树中已保存的文件。取消后仍可按需查询。"
+            footer={
+              <div className="w-full text-ink-subtle">
+                <span role="status" aria-label="后台索引进度">{indexSummary(progress)}</span>
+                {data?.phase === "indexing" && data.planned > 0 && !progress.stopping && (
+                  <ProgressBar label="文件分析进度" value={data.analyzed} max={data.planned} />
+                )}
+              </div>
+            }
+          >
+            {progress.cancel && <Btn disabled={p.busy} onClick={progress.cancel}>取消索引</Btn>}
+          </Row>
+        )}
         <Row
           label="当前工作树"
           desc={
@@ -468,7 +489,7 @@ export function CodeIntelligenceSettings() {
               {["重建索引", "清理缓存"].map((k) => (
                 <Btn
                   key={k}
-                  disabled={!local || p.busy || !status}
+                  disabled={!local || p.busy || !status || (k === "重建索引" && !(p.mask & 7))}
                   onClick={() => ask(k)}
                 >
                   {k}
