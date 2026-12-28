@@ -94,7 +94,13 @@ export function CodeIntelligenceSettings() {
     if (status.storageError) return status.storageError;
     if (!status.supported) return "当前目录或平台不支持本地索引";
     if (!(p.mask & 7)) return "未启用语言";
-    return status.persistent && status.allowed ? "已启用 · 正在使用" : "已启用 · 按需建立";
+    if (status.persistent && status.allowed) return "已启用 · 正在使用";
+    if (data?.phase === "ready") return "已启用 · 索引已就绪";
+    if (data?.phase === "partial") return "已启用 · 索引覆盖不完整";
+    if (data?.phase === "indexing" || data?.phase === "scanning") return "已启用 · 正在建立";
+    if (data?.phase === "failed") return "已启用 · 后台索引失败";
+    if (data?.phase === "invalidated") return "已启用 · 等待更新";
+    return "已启用 · 按需建立";
   }
   const text =
     scope === "ssh"

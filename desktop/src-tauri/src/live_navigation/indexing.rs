@@ -27,6 +27,7 @@ struct State {
     planned: usize,
     analyzed: usize,
     indexed: usize,
+    database_bytes: Option<u64>,
     elapsed: Option<u64>,
     error: Option<String>,
 }
@@ -38,13 +39,14 @@ impl State {
             planned: 0,
             analyzed: 0,
             indexed: 0,
+            database_bytes: None,
             elapsed: None,
             error: None,
         }
     }
     fn value(&self, elapsed: u64) -> Value {
         json!({"phase":self.phase, "mapperCandidates":self.mapper_candidates, "planned":self.planned, "analyzed":self.analyzed,
-            "indexed":self.indexed, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
+            "indexed":self.indexed, "databaseBytes":self.database_bytes, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
     }
 }
 impl Task {
@@ -188,6 +190,9 @@ impl Pass {
                         .index_saved_batch(&key, &paths, language, budget, &cancel, valid)
                 };
                 self.batch.lock().map_err(|_| STALE)?.take();
+                #[cfg(windows)]
+                let bytes = cache.domain.as_ref().map(|(d, _)| d)
+                    .or(cache.indexer.as_ref()).and_then(Domain::database_bytes);
                 if result.is_err() {
                     cache.indexer.take();
                 }
@@ -200,6 +205,8 @@ impl Pass {
                 let report = result.map_err(|e| format!("本地索引未完成：{e:?}"))?;
                 complete &= report.complete() && report.persistent && report.planned == group.len();
                 let mut state = self.state.lock().map_err(|_| STALE)?;
+                #[cfg(windows)]
+                { state.database_bytes = bytes; }
                 state.indexed += report.indexed;
                 state.analyzed += report.analyzed;
                 break;

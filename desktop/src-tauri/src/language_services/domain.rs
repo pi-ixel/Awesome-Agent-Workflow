@@ -78,6 +78,13 @@ impl Domain {
     pub(crate) fn memory_only(&self) -> bool {
         self.memory_only
     }
+    #[cfg(windows)]
+    pub(crate) fn database_bytes(&self) -> Option<u64> {
+        if self.memory_only() {
+            return None;
+        }
+        self.rt.cache_stats().ok().map(|s| s.database_bytes)
+    }
     pub fn storage_ready(&self) -> bool {
         #[cfg(windows)]
         {

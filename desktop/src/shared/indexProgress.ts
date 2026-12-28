@@ -2,6 +2,7 @@ export type IndexProgress = {
   phase: "scanning" | "indexing" | "ready" | "partial" | "failed" | "cancelled" | "invalidated" | "idle";
   planned: number;
   mapperCandidates?: number;
+  databaseBytes?: number | null;
   indexed: number;
   analyzed: number;
   elapsedMs: number;
@@ -170,5 +171,8 @@ export function indexSummary(value: Snapshot) {
   const deferred = p.phase === "partial" && p.mapperCandidates
     ? " · 另有 " + p.mapperCandidates + " 个 XML 候选按需查询"
     : "";
-  return phase + deferred + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed;
+  const size = typeof p.databaseBytes === "number" && Number.isSafeInteger(p.databaseBytes) && p.databaseBytes >= 0
+    ? " · 索引库 " + (p.databaseBytes / 1e6).toFixed(2) + " MB"
+    : "";
+  return phase + deferred + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed + size;
 }
