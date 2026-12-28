@@ -224,7 +224,7 @@ export function useProjectCheck(
     else groups.set(row.path, [row]);
   }
   return (
-    <section aria-label="项目检查" aria-busy={checking} className="border-b border-line px-2 py-1">
+    <section aria-label="项目检查" aria-busy={checking} className="mb-1 border-b border-line px-2 py-1">
       <div className="flex flex-wrap items-center gap-x-1">
         <strong className="mr-auto font-medium">项目检查</strong>
         <ActionButton
