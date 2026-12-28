@@ -10,6 +10,29 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+// Only the UI preference mask and per-process nonce source are stand-ins.
+// Generation comparison, private directories, grants and retirement use production code.
+mod settings {
+    static MASK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    pub fn running() -> bool {
+        MASK.load(super::Ordering::Acquire) != 0
+    }
+    pub fn set_mask(mask: u8) {
+        MASK.store(mask, super::Ordering::Release);
+    }
+}
+mod uuid {
+    pub struct Uuid(u128);
+    impl Uuid {
+        pub fn new_v4() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            Self(NEXT.fetch_add(1, super::Ordering::Relaxed) as u128)
+        }
+        pub fn as_u128(&self) -> u128 {
+            self.0
+        }
+    }
+}
 mod language_services {
     pub use desktop_java_g1::grants;
 }
@@ -33,6 +56,8 @@ struct Cache {
     related: BTreeMap<PathBuf, Cache>,
 }
 struct Scope {
+    root: PathBuf,
+    ticket: String,
     data: PathBuf,
     project: String,
     links: Vec<PathBuf>,
@@ -41,6 +66,15 @@ struct Scope {
     cancelled: AtomicBool,
 }
 impl Scope {
+    fn verify(&self) -> Result<()> {
+        if self.revoked.load(Ordering::Acquire)
+            || lifecycle::fenced(&self.data)
+            || !self.root.is_dir()
+        {
+            return Err(STALE.into());
+        }
+        lifecycle::check_project(&self.data, &self.project)
+    }
     fn fence_reads(&self) {
         self.cancelled.store(true, Ordering::Release)
     }
@@ -59,6 +93,17 @@ impl Drop for Scope {
 mod lifecycle;
 #[test]
 fn last_reader_and_exit() {
+    // Shutdown intentionally cannot be reversed within a process.
+    const CHILD: &str = "AAW_G1_EXIT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "last_reader_and_exit", "--nocapture"])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     let _serial = SERIAL.lock().unwrap();
     let root = std::env::temp_dir().join(format!(
         "aaw-hook-{}-{}",
@@ -85,6 +130,8 @@ fn last_reader_and_exit() {
         let d = Domain::open(&root, "test", Arc::new(Budget::new(100_000_000)), None).unwrap();
         let s = d.session("current").unwrap();
         let grant = Arc::new(Scope {
+            root: root.clone(),
+            ticket: uuid::Uuid::new_v4().as_u128().to_string(),
             data: root.clone(),
             project: project.into(),
             links: vec![root.join("related")],
@@ -126,6 +173,7 @@ fn last_reader_and_exit() {
     assert!(live.cache.lock().unwrap().domain.is_none());
     assert!(lifecycle::check_project(&root, project).is_err());
 }
+#[cfg(windows)]
 #[test]
 fn native_policy_restart_and_disable() {
     let _serial = SERIAL.lock().unwrap();
@@ -140,11 +188,13 @@ fn native_policy_restart_and_disable() {
             .as_nanos()
     ));
     let root = base.join("project");
-    let home = base.join("private");
-    for path in [&root, &home, &base.join("configuration")] {
+    for path in [&root, &base.join("configuration")] {
         std::fs::create_dir_all(path).unwrap();
     }
-    let doc = r#"{"version":1,"recent":[{"path":"D:/demo"}],"favorites":[],"removedProjects":[]}"#;
+    let home = private::home(&base, &base, true).unwrap();
+    let project = root.to_str().unwrap().replace('\\', "/").to_lowercase();
+    let doc = serde_json::json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]}).to_string();
+    let root = root.canonicalize().unwrap();
     std::fs::write(
         base.join("configuration/preferences.json"),
         serde_json::json!({"aaw-desktop/workspace/v1":doc}).to_string(),
@@ -158,19 +208,25 @@ fn native_policy_restart_and_disable() {
         (2, true, 1),
         (3, true, 0),
         (4, false, 1),
-        (5, true, 1),
+        // Memory-only access must not silently purge an authorized store.
+        (5, true, 0),
+        // The explicit clear below must prevent reuse even with identical bytes.
+        (6, true, 1),
     ] {
         assert_eq!(lifecycle::policy(&base, Some(&home), accept), accept);
-        let mut d = lifecycle::open_domain(
-            &base,
-            "d:/demo",
-            &root,
-            &root,
-            "volume/file",
-            budget.clone(),
-            || i,
-        )
-        .unwrap();
+        let scope = Arc::new(Scope {
+            data: base.clone(),
+            project: project.clone(),
+            root: root.clone(),
+            ticket: format!("policy-{i}"),
+            links: vec![],
+            revoked: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            cache: Mutex::default(),
+        });
+        *ACTIVE.lock().unwrap() = Some(scope.clone());
+        let mut d = lifecycle::open_domain(&scope, &root, budget.clone()).unwrap();
+        assert_eq!(d.storage_ready(), accept);
         let text = std::fs::read_to_string(root.join("Item.java")).unwrap();
         let files: Files = [("Item.java".into(), text.into())].into();
         d.save(Java, &files).unwrap();
@@ -188,6 +244,10 @@ fn native_policy_restart_and_disable() {
         }
         drop(w);
         drop(d);
+        if i == 5 {
+            lifecycle::clear(&scope, &mut scope.cache.lock().unwrap()).unwrap();
+        }
+        ACTIVE.lock().unwrap().take();
         lifecycle::finish_registry();
     }
 }
