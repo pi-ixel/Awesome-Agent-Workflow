@@ -226,13 +226,33 @@ export async function run(mode, root, stage, sleep) {
         await wait(() => all(dialog + '[aria-label="代码预览"] mark')
           .map(el => el.textContent).join("\n") === query, "multiline preview");
         await shot(11);
-        await press("Enter", "Enter", 13);
-        await wait(() => {
+        const { EditorView } = await import("@codemirror/view");
+        const currentEditor = () => lines()[0] && EditorView.findFromDOM(lines()[0]);
+        const prior = currentEditor();
+        const matches = (editor) => {
+          const range = editor?.state.selection.main;
+          return !!range && editor.state.sliceDoc(range.from, range.to) === query;
+        };
+        const proof = () => {
           const selection = document.getSelection();
-          return !field() && selection?.toString() === query &&
-            lines().some(el => el.contains(selection.anchorNode)) &&
-            lines().some(el => el.contains(selection.focusNode));
-        }, "multiline editor selection");
+          const current = currentEditor();
+          return {
+            closed: !field(), changed: current !== prior, previous: matches(prior),
+            model: matches(current), focused: !!current?.hasFocus,
+            exact: selection?.toString() === query,
+            anchor: lines().some(el => el.contains(selection?.anchorNode)),
+            head: lines().some(el => el.contains(selection?.focusNode)),
+          };
+        };
+        await press("Enter", "Enter", 13);
+        try {
+          await wait(() => {
+            const state = proof();
+            return state.closed && state.model && state.exact && state.anchor && state.head;
+          }, "multiline editor selection");
+        } finally {
+          await stage("multiline endpoints " + JSON.stringify(proof()));
+        }
         await stage("multiline project search input preview and full selection passed");
         await button("设置");
         await file("代码智能");

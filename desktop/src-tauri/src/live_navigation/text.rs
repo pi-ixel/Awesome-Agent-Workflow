@@ -1130,6 +1130,30 @@ mod tests {
     }
 
     #[test]
+    fn multiline_insensitive_search_uses_regex_unicode_simple_folds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("folds.txt");
+        let variants = ["ΐΰﬅKſσß", "ΐΰﬆKsςẞ", "ΐΰﬆKsςss", "ΐΰﬅkſςß"];
+        let text = variants.map(|word| format!("{word}\r\nI\n")).concat()
+            + "ΐΰﬅKſσß\nı\nΐΰﬅKſσß\nİ\n";
+        std::fs::write(&path, text).unwrap();
+        let mut c = search(&root, "test", Files::new());
+        let query = "ΐΰﬅKſσß\ni";
+        c.filters = Filters::compile(&json!({"caseSensitive":false}), query).unwrap();
+        let p = page(&mut c, &root, 0);
+        let hits = p["items"].as_array().unwrap();
+        let reference = RegexBuilder::new(&regex::escape(query))
+            .case_insensitive(true)
+            .build().unwrap();
+        let expected = reference.find_iter(&text.replace("\r\n", "\n")).count();
+        assert_eq!(expected, 3);
+        assert_eq!(hits.len(), expected);
+        assert_eq!(hits[1]["matched"], "ΐΰﬆKsςẞ\r\nI");
+        assert_eq!(hits[2]["line"], 7);
+    }
+
+    #[test]
     fn multiline_word_boundary_changes_invalidate_the_receipt() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();

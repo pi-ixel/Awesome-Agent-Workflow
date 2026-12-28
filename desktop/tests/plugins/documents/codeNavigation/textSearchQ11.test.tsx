@@ -932,3 +932,34 @@ it("跨行回点复核起止位置，预览和正式打开使用完整原文坐�
   expect(grant.textConfirm).toHaveBeenCalledWith(expect.any(String), row);
   stop();
 });
+
+it("同文件按新行号重新挂载时，只有新视图接收全文命中", async () => {
+  const { grant, search, openPath } = setup([b]);
+  const field = search();
+  await screen.findByRole("option");
+  const ticket = grant as unknown as Grant;
+  const oldView = vi.fn(() => true);
+  const newView = vi.fn(() => true);
+  const detach = receiveLocation(ticket, oldView);
+  let stop: (() => void) | undefined;
+  openPath.mockImplementation((_project, _path, _line, valid, opened) => {
+    if (!valid?.()) return Promise.resolve(false);
+    // Opening a file tab updates the panel store synchronously. React commits
+    // its new path:line key after the store invokes the acceptance callback.
+    queueMicrotask(() => {
+      detach();
+      stop = receiveLocation(ticket, newView);
+    });
+    opened?.();
+    return Promise.resolve(true);
+  });
+  try {
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(newView).toHaveBeenCalledTimes(1));
+    expect(oldView).not.toHaveBeenCalled();
+    expect(newView).toHaveBeenCalledWith(expect.objectContaining({ path: b.path }));
+  } finally {
+    detach();
+    stop?.();
+  }
+});
