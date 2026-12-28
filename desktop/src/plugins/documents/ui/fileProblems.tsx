@@ -78,7 +78,7 @@ export function useFileProblems(
       <>
         {/* Diagnostics are cleared and recomputed on each change. Keep the
             save target stable while the result is in flight. */}
-        <span className="inline-flex w-10 shrink-0 justify-center">
+        <span className="inline-flex w-10 shrink-0 justify-end">
           {total > 0 ? (
             <ActionButton
               tone="ghost"
