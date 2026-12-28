@@ -36,6 +36,30 @@ if ($Mode -like 'editor-*') {
     [IO.File]::WriteAllText((Join-Path $fixture $file), $centerSources[$file])
   }
 }
+if ($Mode -eq 'editor-on') {
+  $bulk = Join-Path $dir "00Bulk"
+  $model = Join-Path $dir "01Cases"
+  [void][IO.Directory]::CreateDirectory($bulk)
+  for ($n=0; $n -lt 10000; ++$n) {
+    [IO.File]::WriteAllText((Join-Path $bulk ("F" + $n.ToString('D5') + ".txt")), "")
+  }
+  $tail = "package boundary;`npublic interface ZBoundaryTail {`n    void boundaryJump();`n}"
+  [IO.File]::WriteAllText("$bulk/ZBoundaryTail.java",$tail)
+  $deep = 'src/dist/' + ('d/' * 32)
+  $impl = "package boundary;`npublic class ZBoundaryDeep implements ZBoundaryTail {`n    public void boundaryJump() {}`n}"
+  [void][IO.Directory]::CreateDirectory("$model/$deep")
+  [IO.File]::WriteAllText("$model/${deep}ZBoundaryDeep.java",$impl)
+  foreach ($folder in 'src/coverage','src/node_modules','ui/node_modules','target','build','out','.git') {
+    [void][IO.Directory]::CreateDirectory("$model/$folder")
+    [IO.File]::WriteAllText("$model/$folder/ZBoundaryMarker.txt","synthetic")
+  }
+  [IO.File]::WriteAllText("$model/ui/package.json","{}")
+  $outsideFolder = Join-Path $dir "synthetic-external"
+  [void][IO.Directory]::CreateDirectory($outsideFolder)
+  [IO.File]::WriteAllText("$outsideFolder/ZBoundaryExternal.txt","synthetic")
+  [void](New-Item -ItemType Junction -Path "$model/link" -Target $outsideFolder)
+  $published = $false
+}
 Add-Type -Path "$PSScriptRoot/I1V2.cs"
 Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
 $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -78,7 +102,13 @@ try {
         $outside = 2
       }
     }
-    while($listener.Pending()){ $listener.AcceptTcpClient().Dispose();$denied++ }
+    if ($Mode -eq 'editor-on' -and !$published -and (Test-Path -LiteralPath "$dir/frame-28.png")) {
+    [IO.Directory]::Move($model,"$fixture/01Cases")
+    [IO.Directory]::Move($bulk,"$fixture/00Bulk")
+    $published = $true
+    Write-Host "Published synthetic 10001 items, depth 34 and project policy controls"
+  }
+  while($listener.Pending()){ $listener.AcceptTcpClient().Dispose();$denied++ }
     if($known -contains [I1Desktop]::Foreground()){$focused=$true}
     if((Get-Date) -ge $next){
        $ms = [long]((Get-Date)-$start).TotalMilliseconds
@@ -119,4 +149,10 @@ if ($Mode -like 'editor-*') {
 
 if ($Mode -eq 'editor-off' -and ($outside -ne 2 -or [IO.File]::ReadAllText($other) -cne ('LOCAL ' + $changed))) {
   throw 'expected both disjoint edits after explicit save'
+}
+
+if ($Mode -eq 'editor-on') {
+  if (!$published -or [IO.Directory]::GetFiles("$fixture/00Bulk").Length -ne 10001) { throw "fixture not published" }
+  if ([IO.File]::ReadAllText("$fixture/00Bulk/ZBoundaryTail.java") -cne $tail -or
+      [IO.File]::ReadAllText("$fixture/01Cases/${deep}ZBoundaryDeep.java") -cne $impl) { throw "navigation changed fixture" }
 }

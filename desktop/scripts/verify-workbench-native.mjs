@@ -198,6 +198,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
     }
   }
   if (name === "editor-on") {
+    assert.ok(log.includes("I1 stage=directory 10001 deep arrow four matches clean"));
     assert.ok(log.includes("I1 stage=center passed direct candidate history wheel clean"));
     assert.ok(log.includes("I1 stage=Alt+6 project groups filtered F4 Peer passed"));
     assert.ok(log.includes("I1 stage=double Shift and project search preview focus restored"));

@@ -3,6 +3,7 @@ import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
 import { verifyToggle } from "./toggle.js";
 import { checkFix } from "./fix.js";
+import { checkDirectory } from "./directory.js";
 import { checkArrowCenter } from "./center.js";
 import { Context } from "cordis";
 import { createComposerAgent } from "../../tests/visual/editorFakeAgent.ts";
@@ -575,6 +576,7 @@ export async function run(mode, root, stage, sleep) {
     }
     const { checkSelection } = await import("./selection.js");
     await checkSelection({ all, click, file, input, mouse, press, sleep, stage, wait, mode });
+    if (mode === "editor-on") await checkDirectory({ all, btn, click, input, insert, lines, press, sleep, stage, wait });
     await stage(mode + " passed trusted=" + trusted, true);
   } catch (e) {
     await shot(19).catch(() => {});
