@@ -508,7 +508,16 @@ export function navigationScope(call: NativeInvoke) {
         if (draftSource === reader) draftSource = undefined;
       };
     },
-    settings: (action:string,mask?:number) => call<IndexStatus>("code_navigation",{input:{op:"settings",action,mask,session:value?.id}}),
+    settings: async (action: string, mask?: number) => {
+      const grant = value;
+      // 语言设置可早于绑定，状态和清理仅限当前已授权项目。
+      if (action !== "flags" && !grant?.current()) throw Error("需要当前本地项目");
+      const status = await call<IndexStatus>("code_navigation", {
+        input: { op: "settings", action, mask, session: grant?.id },
+      });
+      if (action !== "flags" && !grant?.current()) throw Error("项目授权已变化");
+      return status;
+    },
     available: () =>
       call<boolean>("code_navigation", { input: { op: "available" } }).catch(
         () => false,

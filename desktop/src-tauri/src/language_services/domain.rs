@@ -72,6 +72,16 @@ impl Domain {
     pub(crate) fn memory_only(&self) -> bool {
         self.memory_only
     }
+    pub fn storage_ready(&self) -> bool {
+        #[cfg(windows)]
+        {
+            !self.memory_only() && self.rt.cache_stats().is_ok_and(|stats| stats.last_error.is_none())
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
     pub fn revoke(&self) -> Result<()> {
         self.rt.try_revoke()
     }

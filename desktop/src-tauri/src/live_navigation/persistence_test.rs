@@ -1,5 +1,5 @@
 // Separate processes exercise actual Desktop binding, search catalog, hosted providers
-// and the shutdown hook. Native consent is supplied explicitly in this test.
+// and the shutdown hook. Only the two memory controls opt out of durable facts.
 use super::*;
 
 mod rust_drafts;
@@ -52,6 +52,7 @@ fn navigation_native_restart() {
             "edit",
             "revoke",
             "after",
+            "clear",
             "markers",
             "type_definition",
             "editor_partial",
@@ -80,6 +81,7 @@ fn navigation_native_restart() {
     };
     let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
     let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
+    settings::set_mask(15);
     if phase == "rust_drafts" {
         return rust_drafts::run();
     }
@@ -99,11 +101,15 @@ fn navigation_native_restart() {
         .join(format!("aaw-check-{nonce}"));
     let root = base.join("root");
     let data = base.join("host");
+    // StorageLocation migrates workspace records, never the private native index.
+    let local = base.join("local");
+    assert!(!data.join("navigation-v1").exists());
     let project = display_path(&root);
     if phase == "memory" {
         std::fs::create_dir(&base).unwrap();
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&local).unwrap();
         let workspace =
             json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
         crate::storage_preferences::write_record(
@@ -169,9 +175,13 @@ fn navigation_native_restart() {
             .unwrap();
         }
     }
-    let consent = !matches!(phase.as_str(), "memory" | "drafts");
-    let home = private::home(&data, &data, consent);
-    assert_eq!(lifecycle::policy(&data, home.as_deref(), consent), consent);
+    if matches!(phase.as_str(), "memory" | "drafts") {
+        lifecycle::policy(&data, None, false);
+    } else {
+        lifecycle::set_profile(&data, &local);
+        assert_eq!(lifecycle::profile_local(&data), Some(local.as_path()));
+        assert!(lifecycle::profile_local(&root).is_none());
+    }
     // 无需会话身份文件。登记项目也不能越权访问其他根目录或未配置的关联目录。
     let input = json!({"project":project,"root":project,"related":[]});
     if phase == "memory" {
@@ -188,6 +198,24 @@ fn navigation_native_restart() {
     }
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
+    if phase == "cold" {
+        let home = local.join("navigation-v1");
+        assert!(!home.exists(), "binding alone must not open an index");
+        settings::set_mask(0);
+        assert!(scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).is_err());
+        assert!(scope.cache.lock().unwrap()._catalog.is_none());
+        assert!(!home.exists());
+        settings::set_mask(15);
+        std::fs::write(&home, b"not an index").unwrap();
+        let error = scope
+            .query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None)
+            .unwrap_err();
+        assert!(error.contains("本地索引"), "{error}");
+        assert_eq!(std::fs::read(&home).unwrap(), b"not an index");
+        assert!(scope.cache.lock().unwrap().domain.is_none());
+        std::fs::remove_file(home).unwrap();
+        scope.invalidate();
+    }
     if phase == "symbol_pages" {
         let search = |seq, input| scope.query(seq, input, &Windows::default(), None);
         let seq = scope.cancel();
@@ -634,6 +662,7 @@ fn navigation_native_restart() {
     {
         let cache = scope.cache.lock().unwrap();
         let d = &cache.domain.as_ref().unwrap().0;
+        assert_eq!(d.memory_only(), phase == "memory");
         eprintln!(
             "host phase={phase} parses={:?} disk={:?}",
             d.parses(),
@@ -645,8 +674,26 @@ fn navigation_native_restart() {
                 assert!(d.stats().unwrap().0 >= 2)
             }
             "edit" => assert_eq!(d.parses(), [0, 1, 0]),
-            "revoke" => assert_eq!(d.parses(), [0, 0, 0]),
+            "revoke" | "clear" => assert_eq!(d.parses(), [0, 0, 0]),
             _ => assert_eq!(d.parses(), [1, 1, 0]),
+        }
+    }
+    if phase == "clear" || phase == "revoke" {
+        let home = local.join("navigation-v1");
+        let database = std::fs::read_dir(&home).unwrap()
+            .map(|entry| entry.unwrap().path().join("index-v1.sqlite"))
+            .find(|path| path.is_file()).unwrap();
+        let unrelated = database.with_file_name("other.txt");
+        std::fs::write(&unrelated, b"keep").unwrap();
+        if phase == "clear" {
+            lifecycle::clear(&scope, &mut scope.cache.lock().unwrap()).unwrap();
+            assert!(!database.exists());
+            assert_eq!(std::fs::read(&unrelated).unwrap(), b"keep");
+            scope.invalidate();
+            let page = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+            assert_eq!(page["persistent"], true);
+            assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [1, 1, 0]);
+            assert!(!database.exists(), "cleared generation must never be reused");
         }
     }
     if phase == "revoke" {
@@ -692,6 +739,13 @@ fn navigation_native_restart() {
     drop(scope);
     shutdown();
     assert!(released());
+    if phase == "revoke" {
+        let home = local.join("navigation-v1");
+        let dirs: Vec<_> = std::fs::read_dir(home).unwrap()
+            .map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect();
+        assert!(dirs.iter().all(|p| !p.join("index-v1.sqlite").exists()));
+        assert!(dirs.iter().any(|p| p.join("other.txt").is_file()));
+    }
 }
 
 // One isolated child, one temporary grant. Reuse the tiny filler files and
