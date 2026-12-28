@@ -579,3 +579,20 @@ pub(super) fn dispatch(
     let state = pass.state.lock().map_err(|_| STALE)?;
     Ok(state.value(pass.elapsed()))
 }
+impl Task {
+    pub(super) fn proof_guard(&self,scope:&Scope,epoch:u64,n:usize)->Option<Arc<dyn Fn(bool)->bool+Send+Sync>>{
+        let owner=active()?;
+        if !std::ptr::eq(owner.as_ref(),scope){return None;}
+        let pass=self.0.lock().ok()?.clone()?;
+        let state=pass.state.lock().ok()?;
+        eprintln!("RB phase={} planned={} indexed={} n={n}",state.phase,state.planned,state.indexed);
+        if state.phase!="ready"||state.indexed!=n||state.planned!=n||state.analyzed!=n||!pass.current(scope)||scope.epoch.load(Ordering::Acquire)!=epoch{return None}
+        drop(state);
+        let weak=Arc::downgrade(&owner);let job=Arc::downgrade(&pass);
+        Some(Arc::new(move |fast|{
+            let (Some(root),Some(p))=(weak.upgrade(),job.upgrade()) else{return false};
+            p.current(&root)&&ACTIVE_WRITERS.load(Ordering::Acquire)==0&&p.coverage.lock().is_ok_and(|slot|slot.as_ref().is_some_and(|l|if fast{l.uninterrupted()}else{l.valid(&root.root)}))
+        }))
+    }
+}
+

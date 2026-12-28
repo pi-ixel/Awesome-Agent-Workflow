@@ -177,7 +177,7 @@ impl SavedRust {
         {
             return None;
         }
-        let (domain, session) = old.domain?;
+        let (mut domain, session) = old.domain?;
         if !domain.memory_only() && (!domain.storage_ready() || scope.indexing.collecting()) {
             return None;
         }
@@ -192,6 +192,7 @@ impl SavedRust {
                 return None;
             }
             let clean = session.replace_clean(session.revision(), &Cancellation::default()).ok()?;
+            domain.retire_proof();
             return Some(Self {
                 epoch, overlay: None, name: doc.name.clone(), disk: old.disk, domain, session: clean,
             });
