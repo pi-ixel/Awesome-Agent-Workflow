@@ -1,29 +1,229 @@
-name: Desktop cache upgrade
-
+name: Validate automatic private project indexes through the Windows workbench
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
+      release_cache:
+        type: choice
+        options: [cold]
+        default: cold
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-cache-released-8550d1dc' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 125
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native]
+        case: [cache-active-project]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 8550d1dc9486c34d0c35341e9e7681cdb02681ba
+          persist-credentials: false
+
+      - name: Set up Rust stable
+        if: matrix.suite != 'ops'
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      # 只缓存编译出的测试程序，每次仍执行所有测试。包含 Rust 引用的外部资源和更新配置。
+      - name: Fingerprint native test build
+        id: native_inputs
+        if: matrix.suite == 'native' && inputs.release_cache != 'cold'
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$({
+            rustc -vV
+            git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs
+            # 仅跟踪 Rust 编译时嵌入的前端资源；架构测试校验 include_*! 的覆盖范围。
+            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json voice-input/bundled.json
+            git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
+            printf '%s\0' "$PWD" "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
+          } | sha256sum | cut -d' ' -f1)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native test executable
+        id: native_test
+        if: steps.native_inputs.outputs.key != ''
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: desktop-native-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_inputs.outputs.key }}
+          path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
+
+      - name: Cache Rust dependencies and build output
+        if: matrix.suite == 'native' && steps.native_test.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: 'false'
+
+      - name: Native Rust tests
+        if: matrix.suite == 'native'
         env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+          # 单测使用独立进程和临时文件。实际打包资源由 Windows 打包作业检查。
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          AAW_NATIVE_TEST_CACHE_HIT: ${{ steps.native_test.outputs.cache-hit }}
+        run: node scripts/test-native-ci.mjs
+
+      - name: Set up Node for the native workbench
+        if: matrix.suite == 'native'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Run native workbench on this checkout
+        if: matrix.suite == 'native'
+        timeout-minutes: 12
+        env:
+          CANDIDATE: 8550d1dc9486c34d0c35341e9e7681cdb02681ba
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:CANDIDATE) { throw 'Wrong checkout' }
+          $exe = 'src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          $env:WORKBENCH_EXE_SHA = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          npm ci --prefer-offline --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path -LiteralPath "$env:RUNNER_TEMP/workbench-gate") { throw 'Stale receipt' }
+          # A prepared release may check out a different commit from the dispatch ref.
+          $env:GITHUB_SHA = $head
+          node scripts/verify-workbench-native.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-workbench-receipt.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Retain synthetic workbench failure frames
+        if: failure() && matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: synthetic-frames-${{ matrix.case }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/workbench-gate/run-*/frame-19.png
+          retention-days: 1
+
+      - name: Retain validated workbench evidence
+        if: matrix.suite == 'native'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: workbench-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}-8550d1dc9486c34d0c35341e9e7681cdb02681ba
+          path: ${{ runner.temp }}/workbench-summary.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Stage the selected test harness only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: .probe
+          sparse-checkout: isolated/windows/cache-authorization
+          persist-credentials: false
+      - name: Bind verified candidate tree and isolated probe
+        env:
+          SCENARIO: ${{ matrix.case }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (git rev-parse HEAD) -cne '8550d1dc9486c34d0c35341e9e7681cdb02681ba') { throw 'unverified candidate' }
+          if ((git -C ../.probe rev-parse HEAD) -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) { throw "unverified script source" }
+          $lock=Get-Content -LiteralPath 'src-tauri/Cargo.lock' -Raw
+          if (!$lock.Contains('name = "tao"'+[char]10+'version = "0.38.0"') -and !$lock.Contains('name = "tao"'+[char]13+[char]10+'version = "0.38.0"')) {throw 'unknown Tao version'}
+          $cache = "../.probe/isolated/windows/cache-authorization"
+          if ((Test-Path 'scripts/cache-data-check') -or (Test-Path 'scripts/verify-cache-ui.mjs')) { throw 'staged supplemental script collision' }
+          Copy-Item -LiteralPath "$cache/cache-data-check" -Destination 'scripts/cache-data-check' -Recurse
+          Copy-Item -LiteralPath "$cache/verify-cache-ui.mjs" -Destination 'scripts/verify-cache-ui.mjs'
+          foreach ($file in @('scripts/cache-data-check/app.js','scripts/cache-data-check/boot.js','scripts/verify-cache-ui.mjs')) {
+            node --check $file
+            if ($LASTEXITCODE) { throw 'invalid harness' }
+          }
+          git diff --quiet HEAD -- src src-tauri java-navigation-g1 scripts/workbench-native
+          if ($LASTEXITCODE) { throw 'modified product or original workbench' }
+      - name: Stage public source data only
+        if: matrix.suite == 'native' && github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/codex/isolated-cache-released-8550d1dc' && !inputs.release_head && !inputs.verify_prepared
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          for project,commit,expected in [
+            ('RuoYi-Vue','e7e155063cfd8d6993625835b5bd3910260cc981',{'.java':266,'.xml':29})]:
+              manifest={}
+              counts=collections.Counter()
+              sizes=collections.Counter()
+              owner='yangzongzhuan'
+              assert not (root/project).exists() and not (root/(project+'.json')).exists()
+              with urllib.request.urlopen('https://codeload.github.com/'+owner+'/'+project+'/zip/'+commit,timeout=90) as response:
+                  z=zipfile.ZipFile(io.BytesIO(response.read()))
+              for f in z.infolist():
+                  path=pathlib.PurePosixPath(f.filename)
+                  assert path.parts[0]==project+'-'+commit and '..' not in path.parts and ':' not in f.filename and chr(92) not in f.filename
+                  if f.is_dir(): continue
+                  assert not stat.S_ISLNK(f.external_attr>>16)
+                  dest=root.joinpath(project,*path.parts[1:])
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  data=z.read(f)
+                  with dest.open('xb') as out: out.write(data)
+                  manifest[pathlib.PurePosixPath(*path.parts[1:]).as_posix()]=hashlib.sha256(data).hexdigest()
+                  if path.suffix not in expected: continue
+                  counts[path.suffix]+=1
+                  sizes[path.suffix]+=f.file_size
+              receipt=json.dumps(manifest,sort_keys=True).encode()
+              (root/(project+".json")).write_bytes(receipt)
+              print(project,commit,counts,sizes,"all files",len(manifest),"manifest",hashlib.sha256(receipt).hexdigest())
+              assert len(manifest)==len([f for f in z.infolist() if not f.is_dir()])
+              assert counts==expected
+              assert len(manifest)==334 and hashlib.sha256(receipt).hexdigest()=='3b78f7d8296caedf0cd72ec5c0b99726a9951d806fbea45fcb213e600ddd2840'
+              if project=='RuoYi-Vue': assert sizes=={'.java':991043,'.xml':128913}
+
+      - name: Build only the additional test entry offline in the existing target
+        timeout-minutes: 15
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          CANDIDATE: 8550d1dc9486c34d0c35341e9e7681cdb02681ba
+        run: node scripts/cache-data-check/build.mjs
+      - name: Private app-data authorization without any native consent dialog
+        timeout-minutes: 28
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+          CANDIDATE: 8550d1dc9486c34d0c35341e9e7681cdb02681ba
+        run: node scripts/verify-cache-ui.mjs
+      - name: Require all phases and validate separate binaries
+        if: always() && !cancelled()
+        run: |
+          $public=Get-Content -Raw -LiteralPath "$env:RUNNER_TEMP/workbench-summary.json" | ConvertFrom-Json
+          $cache=Get-Content -Raw -LiteralPath "$env:RUNNER_TEMP/cache-workbench/comparison.json" | ConvertFrom-Json
+          if ($public.checks.Count -ne 6 -or $cache.issues.Count -or $cache.checks.Count -ne 13 -or $public.commit -cne $cache.commit -or $public.exeSha256 -ceq $cache.exeSha256) {throw 'supplemental checks failed or incomplete'}
+          git diff --quiet HEAD -- src src-tauri java-navigation-g1 scripts/workbench-native
+          if ($LASTEXITCODE) {throw 'unexpected checkout changes'}
+      - name: Retain numeric samples and validated hashes only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: real-cache-active-project
+          path: |
+            ${{ runner.temp }}/cache-workbench/run-*/*.csv
+            ${{ runner.temp }}/cache-workbench/*-summary.json
+            ${{ runner.temp }}/cache-workbench/comparison.json
+          retention-days: 5
+          if-no-files-found: error
