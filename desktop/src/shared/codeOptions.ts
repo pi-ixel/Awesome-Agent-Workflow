@@ -9,6 +9,8 @@ export function isMapperXml(root: string, file: string) {
     /(?:^|\/)src\/(?:main|test)\/resources\/mapper\/.+\.xml$/.test(relative);
 }
 
+import { indexProgress, type IndexCommand } from "./indexProgress.ts";
+
 export type IndexStatus = {
   allowed: boolean;
   supported: boolean;
@@ -90,9 +92,15 @@ async function run(action: Action, mask?: number, rebuild = false, master = fals
   const target = host;
   if (!target || state.busy) return false;
   const id = ++request;
+  if (master && !mask) indexProgress.bind();
   if (action !== "status") update({ busy: true, error: "", notice: "", ...(master && { status: undefined }) });
   try {
     const binding = state.binding;
+    if (!master && action !== "status" && indexProgress.available()) {
+      const stopped = await indexProgress.suspend(action === "clear");
+      if (id !== request) return false;
+      if (!stopped) throw Error("后台索引未停止");
+    }
     let status = await target.run(action, mask);
     if (id !== request) return false;
     if (master) {
@@ -104,7 +112,7 @@ async function run(action: Action, mask?: number, rebuild = false, master = fals
     let notice = "";
     if ((rebuild || action === "clear") && binding !== state.binding)
       throw Error("工作区已切换");
-    if (rebuild) {
+    if (rebuild && !indexProgress.available()) {
       const result = await target.rebuild();
       if (id !== request) return false;
       if (binding !== state.binding) throw Error("工作区已切换");
@@ -122,8 +130,11 @@ async function run(action: Action, mask?: number, rebuild = false, master = fals
           : result.complete
             ? "已重新分析 " + result.indexed + " 个文件"
             : "已重建可分析部分，覆盖不完整";
-    } else if (action === "clear")
-      notice = "已停止复用当前项目的旧索引，下次查询时重新生成。";
+    } else if (action === "clear") {
+      indexProgress.cleared();
+      if (rebuild) indexProgress.resume(status.mask, true);
+      else notice = "已停止复用当前项目的旧索引，下次查询时重新生成。";
+    }
     if (id !== request) return false;
     update({
       status,
@@ -132,7 +143,10 @@ async function run(action: Action, mask?: number, rebuild = false, master = fals
       notice: action === "status" ? state.notice : notice,
       revision: state.revision + Number(action !== "status"),
     });
-    if (action === "flags") persist();
+    if (action === "flags") {
+      persist();
+      indexProgress.resume(status.mask);
+    }
     return true;
   } catch {
     if (id === request)
@@ -154,8 +168,9 @@ export const codeOptions = {
       listeners.delete(fn);
     };
   },
-  changed: () => {
+  changed: (command?: IndexCommand) => {
     request++;
+    indexProgress.bind(command, state.mask);
     update({ binding: state.binding + 1, status: undefined, notice: "", error: "", busy: false });
   },
   attach: (service: Host) => {
@@ -163,6 +178,7 @@ export const codeOptions = {
     return () => {
       if (host === service) {
         host = undefined;
+        indexProgress.bind();
         request++;
         update({ status: undefined, busy: false, notice: "", error: "" });
       }

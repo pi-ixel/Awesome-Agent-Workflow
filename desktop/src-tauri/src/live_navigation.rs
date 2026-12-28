@@ -1,3 +1,4 @@
+mod indexing;
 mod drafts;
 mod environment;
 mod lifecycle;
@@ -70,6 +71,7 @@ const STALE: &str = "会话或文件已变化";
 const MAX_BYTES: usize = 6_000_000;
 #[derive(Default)]
 struct Cache {
+    indexer: Option<Domain>,
     saved_rust: Option<drafts::SavedRust>,
     overlay_version: i64,
     epoch: u64,
@@ -102,6 +104,7 @@ fn next_view() -> u64 {
     NEXT_VIEW.fetch_add(1, Ordering::AcqRel)
 }
 struct Scope {
+    indexing: indexing::Task,
     revoked: std::sync::atomic::AtomicBool,
     inspection: Mutex<Option<(String, Cancellation)>>,
     editor_requests: Mutex<std::collections::BTreeMap<String, Cancellation>>,
@@ -265,8 +268,21 @@ impl Scope {
     // 先使清单与在途请求失效，不能等待调用方可能仍持有的分析缓存锁。
     // 撤权时保留 domain，最后一位读取者退出后再清理其持久化授权。
     fn fence_reads(&self) -> (u64, u64) {
+        self.fence(false)
+    }
+    fn fence(&self, draft_only: bool) -> (u64, u64) {
+        // Serialize a saved-index handover against its coverage callback. Revocation
+        // and filesystem changes always invalidate, even while this lock is held.
+        let change = draft_only.then(|| self.indexing.draft_fence()).flatten();
         let epoch = next_view();
         let previous = self.epoch.fetch_max(epoch, Ordering::AcqRel);
+        if change.is_none() || !self.indexing.advance_saved(self, previous, epoch) {
+            if let Ok(mut c) = self.catalog.lock() {
+                *c = std::sync::Weak::new();
+            }
+            self.indexing.invalidate();
+        }
+        drop(change);
         if let Ok(requests) = self.editor_requests.lock() {
             for cancel in requests.values() {
                 cancel.cancel()
@@ -277,13 +293,10 @@ impl Scope {
         (previous, epoch)
     }
     fn invalidate(&self) {
-        self.reset_cache(|_, _, _| Cache::default());
+        self.reset_cache(false, |_, _, _| Cache::default());
     }
-    fn reset_cache(&self, reset: impl FnOnce(Cache, u64, u64) -> Cache) {
-        let (previous, epoch) = self.fence_reads();
-        if let Ok(mut c) = self.catalog.lock() {
-            *c = std::sync::Weak::new();
-        }
+    fn reset_cache(&self, draft_only: bool, reset: impl FnOnce(Cache, u64, u64) -> Cache) {
+        let (previous, epoch) = if draft_only { self.fence(true) } else { self.fence_reads() };
         if let Ok(mut t) = self.text.try_lock() {
             *t = None
         }
@@ -682,6 +695,7 @@ impl Scope {
         }
     }
     fn confirm_file(&self, lane: QueryLane<'_>, input: &Value) -> Result<Value> {
+        self.indexing.check_saved(self)?;
         self.verify()?;
         let epoch = input["epoch"].as_u64().ok_or(STALE)?;
         self.check_lane(lane, epoch)?;
@@ -775,6 +789,8 @@ impl Scope {
         if !settings::running() {
             return Err(STALE.into());
         }
+        let _foreground = self.indexing.foreground();
+        self.indexing.check_saved(self)?;
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
@@ -1130,6 +1146,7 @@ impl Scope {
                         // ticket is per binding, never a durable grant. Only opt into
                         // disk when the host supplies a durable grant generation.
                         self.verify()?;
+                        cache.indexer.take();
                         let mut d = lifecycle::open_domain(
                             self,
                             root,
@@ -1576,7 +1593,9 @@ impl Scope {
 }
 pub fn catalog(label: &str, path: &Path) -> Option<Arc<Search>> {
     let s = active()?;
-    (label == "main" && path == Path::new(&display_path(&s.root))).then(|| s.index())
+    if label != "main" || path != Path::new(&display_path(&s.root)) { return None; }
+    s.indexing.check_saved(&s).ok()?;
+    Some(s.index())
 }
 // Cache only exclusion hints while the existing recursive root watcher owns the lease.
 pub fn watch_start(path: &Path, id: u64) {
@@ -1592,9 +1611,14 @@ pub fn watch_start(path: &Path, id: u64) {
 pub fn watch_end(id: Option<u64>) {
     if let Some(s) = active() {
         if let Ok(mut h) = s.hints.lock() {
-            if id.is_none() || h.watcher == id {
+            if h.watcher.is_some() && (id.is_none() || h.watcher == id) {
+                // Reverse the ready lease before releasing exclusion hints. An
+                // unrelated view's unwatch must not cancel the current scope.
+                s.invalidate();
                 h.clear();
                 h.watcher = None;
+            } else if id.is_none() {
+                h.clear();
             }
         }
     }
@@ -1698,6 +1722,13 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         return Err(STALE.into());
     }
     match input["op"].as_str() {
+        Some(op @ ("indexStart" | "indexStatus" | "indexCancel")) => {
+            let notify = input["subscription"]
+                .as_str()
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .map(|id| (view.app_handle().clone(), id.to_string()));
+            return indexing::dispatch(&s, op, notify);
+        }
         Some("drafts") => {
             return tauri::async_runtime::spawn_blocking(move || s.synchronize(input))
                 .await
@@ -1840,6 +1871,7 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
     let key = serde_json::to_string(&("project-v1", &project)).map_err(|_| STALE)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     let scope = Scope {
+        indexing: Default::default(),
         revoked: Default::default(),
         links: linked::requested(&input, &data, &project)?,
         root,

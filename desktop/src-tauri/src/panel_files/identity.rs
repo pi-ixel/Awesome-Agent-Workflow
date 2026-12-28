@@ -43,6 +43,14 @@ impl DirectoryIdentity {
         Ok(Self(file))
     }
 
+    #[cfg(all(windows, aaw_navigation))]
+    pub(crate) fn check_handle(&self, file: &File) -> io::Result<()> {
+        if id(&self.0)? != id(file)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn check(&self, path: &Path) -> io::Result<()> {
         let current = Self::open(path)?;
         if id(&self.0)? != id(&current.0)? {
