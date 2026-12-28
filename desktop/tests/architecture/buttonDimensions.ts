@@ -20,6 +20,13 @@ export function checkButtonDimensions(
   namespaces: Set<string>,
 ) {
   const issues: string[] = [];
+  function binds(pattern: ts.BindingName, name: string): boolean {
+    if (ts.isIdentifier(pattern)) return pattern.text === name;
+    return pattern.elements.some(
+      (part) => ts.isBindingElement(part) && binds(part.name, name),
+    );
+  }
+
   // Resolve only preceding const initializers in the current lexical chain.
   // Each recursive step moves backwards, so cycles and self references fail closed.
   function initializer(id: ts.Identifier): ts.Expression | null | undefined {
@@ -30,19 +37,20 @@ export function checkButtonDimensions(
     ) {
       if (
         ts.isFunctionLike(scope) &&
-        scope.parameters.some((p) => p.name.getText() === id.text)
+        scope.parameters.some((p) => binds(p.name, id.text))
       )
         return null;
       if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue;
       for (const stmt of scope.statements) {
         if (!ts.isVariableStatement(stmt)) continue;
         for (const decl of stmt.declarationList.declarations) {
-          if (ts.isIdentifier(decl.name) && decl.name.text === id.text)
-            return stmt.declarationList.flags & ts.NodeFlags.Const &&
-              decl.initializer &&
-              decl.initializer.end <= id.pos
-              ? decl.initializer
-              : null;
+          if (!binds(decl.name, id.text)) continue;
+          if (!ts.isIdentifier(decl.name)) return null;
+          return stmt.declarationList.flags & ts.NodeFlags.Const &&
+            decl.initializer &&
+            decl.initializer.end <= id.pos
+            ? decl.initializer
+            : null;
         }
       }
     }
@@ -150,8 +158,29 @@ export function checkButtonDimensions(
       )
     )
       return;
-    if (sized("size", attr("size")) || sized("className", attr("className")))
-      return;
+    // A later known spread can explicitly erase a previously valid preset.
+    function retained(key: string) {
+      const value = attr(key);
+      if (!value || !sized(key, value)) return false;
+      return attrs.every(
+        (p) =>
+          p.pos < value.end ||
+          !ts.isJsxSpreadAttribute(p) ||
+          branches(
+            p.expression,
+            (obj) =>
+              !ts.isObjectLiteralExpression(obj) ||
+              obj.properties.every(
+                (prop) =>
+                  !prop.name ||
+                  prop.name.getText() !== key ||
+                  (ts.isPropertyAssignment(prop) &&
+                    sized(key, prop.initializer)),
+              ),
+          ),
+      );
+    }
+    if (retained("size") || retained("className")) return;
     if (
       attrs.some(
         (p) =>

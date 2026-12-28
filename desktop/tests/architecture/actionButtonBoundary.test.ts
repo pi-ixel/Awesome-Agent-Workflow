@@ -374,6 +374,9 @@ it("全页面实体命令逐分支核对双轴尺寸，兼容组件别名、转�
   for (const bad of [
     '<Command tone="secondary">修复</Command>',
     '<UI.DangerButton>删除</UI.DangerButton>',
+    'const rest = { size: undefined }; const e = <Command tone="primary" size="regular" {...rest}/>;',
+    'const pad = "p-3"; function Demo({ pad }) { return <Command tone="primary" className={pad}/>; }',
+    'const pad = "p-3"; function Demo(props) { const { x: pad } = props; return <Command tone="primary" className={pad}/>; }',
     '<Alias tone="primary" className="px-3">保存</Alias>',
     '<Choice className="min-h-8">继续</Choice>',
     'const local = "px-3"; function Other(){ const local = "p-2"; } const a = <Choice className={local}/>;',
