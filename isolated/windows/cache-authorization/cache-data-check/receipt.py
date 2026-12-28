@@ -3,7 +3,7 @@ import sys,os,pathlib,hashlib,shutil,json,sqlite3,re,stat
 from contextlib import closing
 E=os.environ
 assert __debug__ and E["GITHUB_ACTIONS"]=="true" and E["RUNNER_ENVIRONMENT"]=="github-hosted" and E["GITHUB_EVENT_NAME"]=="workflow_dispatch" and E["CHECKS_ONLY"]=="true"
-assert E["GITHUB_REF"]=="refs/heads/codex/isolated-mapper-5559dc0d" and E["CANDIDATE"]=="5559dc0d9d7d20a2e85349a0d41bd728efcb3da6"
+assert E["GITHUB_REF"]=="refs/heads/codex/isolated-mapper-38b25627" and E["CANDIDATE"]=="38b25627233033652e917ee4fdec575fe989fc30"
 id_,owner,mode=E["EDITOR_UI_ID"],E["CACHE_APP_OWNER"],E["EDITOR_UI_MODE"]
 assert all(re.fullmatch("[0-9a-f]{32}",k) for k in [id_,owner])
 sequence="cold warm watch front".split()

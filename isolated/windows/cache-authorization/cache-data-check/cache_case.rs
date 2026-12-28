@@ -1,4 +1,3 @@
-
 // Appended only to the existing cfg(all(test, windows, feature = "local-navigation"))
 // workbench module inside the disposable runner. The original isolated entry and
 // all production authorization, persistence and IPC implementations stay intact.
@@ -24,7 +23,7 @@ fn cache_webview() {
     check_desktop();
     assert_eq!(env("GITHUB_REPOSITORY"),"pi-ixel/Awesome-Agent-Workflow");
     assert_eq!(env("GITHUB_EVENT_NAME"),"workflow_dispatch");
-    assert_eq!(env("GITHUB_REF"),"refs/heads/codex/isolated-mapper-5559dc0d");
+    assert_eq!(env("GITHUB_REF"),"refs/heads/codex/isolated-mapper-38b25627");
     assert_eq!(env("CHECKS_ONLY"),"true");
     let id = env("EDITOR_UI_ID");
     let owner = env("CACHE_APP_OWNER");
