@@ -901,3 +901,34 @@ it("实际全文输入保留粘贴的换行、长字面量、输入法和行内�
   ));
   expect(openPath).not.toHaveBeenCalled();
 });
+
+it("跨行回点复核起止位置，预览和正式打开使用完整原文坐标", async () => {
+  const prefix = "\uFEFFbegin\r\n🧭 ";
+  const matched = "start\r\n二\rend🧭";
+  const text = prefix + matched + "!";
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+  const row = {
+    ...b, endLine: 4, endColumn: 6, hitByte: bytes(prefix), endByte: bytes(prefix + matched),
+    proof: "full", matched, snippet: matched, snippetOffset: 0,
+  };
+  const { grant, search, openPath } = setup([row], undefined, chunks(text));
+  const field = search("start\n二\nend🧭");
+  const preview = await screen.findByLabelText("代码预览");
+  expect([...preview.querySelectorAll("mark")].map((m) => m.textContent)).toEqual([
+    "start", "二", "end🧭",
+  ]);
+  expect(location({ ...row, proof: undefined }, matched, text)).toBeNull();
+  expect(location({ ...row, endColumn: 5 }, matched, text)).toBeNull();
+  expect(location({ ...row, endLine: 3 }, matched, text)).toBeNull();
+  const receive = vi.fn(() => true);
+  const stop = receiveLocation(grant as unknown as Grant, receive);
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(openPath).toHaveBeenCalledTimes(1));
+  expect(receive).toHaveBeenCalledWith({
+    path: b.path, text, range: {
+      start: { line: 1, character: 3 }, end: { line: 2, character: 7 },
+    },
+  });
+  expect(grant.textConfirm).toHaveBeenCalledWith(expect.any(String), row);
+  stop();
+});
