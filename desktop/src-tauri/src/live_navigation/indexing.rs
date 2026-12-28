@@ -358,19 +358,25 @@ impl Pass {
         let epoch = self.epoch.load(Ordering::Acquire);
         let weak = Arc::downgrade(scope);
         let job = Arc::downgrade(self);
-        let current = Arc::new(move || {
+        let current = Arc::new(move |checked: bool| {
             let (Some(root), Some(pass)) = (weak.upgrade(), job.upgrade()) else { return false };
             pass.current(&root)
                 && ACTIVE_WRITERS.load(Ordering::Acquire) == 0
-                && pass.covered(&root)
+                && pass.coverage.lock().is_ok_and(|slot| {
+                    slot.as_ref().is_some_and(|lease| {
+                        if checked { lease.uninterrupted() } else { lease.valid(&root.root) }
+                    })
+                })
         });
         let prepare = || -> hyper_lsp_core::Result<_> {
             if scope.indexing.busy() { return Err(hyper_lsp_core::Error::Cancelled); }
             let inventory = Arc::new(Inventory::ready_java(&scope.root, files, scope.epoch.clone(),
                 epoch, scope.reads.clone(), next_view(), current)?);
             let session = domain.session(&scope.key)?;
-            let mut worker = domain.bind_preparing_java(Language::Java, &scope.key, session.clone(),
-                None, Some(inventory.clone()), Some(&token))?;
+            let mut worker = inventory.with_checked_root(|| {
+                domain.bind_preparing_java(Language::Java, &scope.key, session.clone(),
+                    None, Some(inventory.clone()), Some(&token))
+            })??;
             worker.continuations = scope.editor_cursors.clone();
             Ok((inventory, session, worker))
         };

@@ -88,13 +88,19 @@ struct Entry {
     digest: [u8; 32],
     bytes: u64,
 }
+// A root proof is scoped to one synchronous call on this thread. Nested
+// bindings and other threads must independently establish directory identity.
+thread_local! {
+    static CHECKED_ROOT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 pub(crate) struct Inventory {
     root: PathBuf,
     entries: BTreeMap<String, Entry>,
     epoch: Arc<AtomicU64>,
     revision: u64,
     reads: Arc<ReadControl>,
-    trusted: Option<(u64, Arc<dyn Fn() -> bool + Send + Sync>)>,
+    trusted: Option<(u64, Arc<dyn Fn(bool) -> bool + Send + Sync>)>,
 }
 
 const CHUNK: usize = 64 * 1024;
@@ -232,7 +238,7 @@ impl Inventory {
         revision: u64,
         reads: Arc<ReadControl>,
         generation: u64,
-        current: Arc<dyn Fn() -> bool + Send + Sync>,
+        current: Arc<dyn Fn(bool) -> bool + Send + Sync>,
     ) -> Result<Self> {
         let mut entries = BTreeMap::new();
         let language = Language::Java;
@@ -354,7 +360,31 @@ impl Inventory {
     }
     pub(crate) fn valid(&self) -> bool {
         self.epoch.load(Ordering::Acquire) == self.revision
-            && self.trusted.as_ref().is_none_or(|(_, current)| current())
+            && self.trusted.as_ref().is_none_or(|(generation, current)| {
+                current(CHECKED_ROOT.get() == Some(*generation))
+            })
+    }
+
+    // No result escapes until a second identity check. Never reuse the proof
+    // between requests. Each stream still verifies its own path and SHA-256.
+    pub(crate) fn with_checked_root<T>(&self, run: impl FnOnce() -> T) -> Result<T> {
+        let Some((generation, current)) = &self.trusted else { return Ok(run()) };
+        let check = || {
+            if self.epoch.load(Ordering::Acquire) != self.revision || !current(false) {
+                return Err(Error::Stale);
+            }
+            Ok(())
+        };
+        struct Restore(Option<u64>);
+        impl Drop for Restore {
+            fn drop(&mut self) { CHECKED_ROOT.set(self.0); }
+        }
+        check()?;
+        let restore = Restore(CHECKED_ROOT.replace(Some(*generation)));
+        let result = run();
+        drop(restore);
+        check()?;
+        Ok(result)
     }
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.values().map(|entry| entry.name.as_ref())

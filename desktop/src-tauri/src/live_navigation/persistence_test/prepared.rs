@@ -82,7 +82,12 @@ fn prepared_java_requires_continuous_coverage() {
     let old = query(seq).unwrap();
     let proof = json!({"op":"confirm","epoch":old["epoch"],"path":path});
     assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
-    indexing::coverage::mark_lost(&scope);
+    let outcome = inventory.with_checked_root(|| {
+        assert!(inventory.trusted_epoch().is_some());
+        indexing::coverage::mark_lost(&scope);
+        assert!(inventory.trusted_epoch().is_none());
+    });
+    assert!(outcome.is_err());
     assert!(inventory.trusted_epoch().is_none());
     assert!(scope.confirm(seq, &proof).is_err());
     fs::write(&target, implementation.replace("run", "old")).unwrap();

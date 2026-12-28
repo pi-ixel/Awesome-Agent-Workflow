@@ -793,7 +793,7 @@ impl Scope {
     fn query(
         &self,
         seq: u64,
-        mut input: Value,
+        input: Value,
         windows: &Windows,
         inspection: Option<(u64, Cancellation)>,
     ) -> Result<Value> {
@@ -805,6 +805,26 @@ impl Scope {
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
+        if cache.prepared_saved && !cache.inventory.as_ref().is_some_and(|i| i.valid()) {
+            *cache = Cache::default();
+        }
+        let proof = cache.inventory.clone().filter(|_| cache.prepared_saved);
+        let run = || self.query_snapshot(seq, input, windows, inspection, epoch, cache);
+        let Some(proof) = proof else { return run() };
+        let result = proof.with_checked_root(run).map_err(|_| STALE)?;
+        self.verify()?;
+        result
+    }
+
+    fn query_snapshot(
+        &self,
+        seq: u64,
+        mut input: Value,
+        windows: &Windows,
+        inspection: Option<(u64, Cancellation)>,
+        epoch: u64,
+        mut cache: std::sync::MutexGuard<'_, Cache>,
+    ) -> Result<Value> {
         let editing = matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
         let read_token = if input["op"] == "editor" {
             let id = string(&input["request"], "requestId")?;

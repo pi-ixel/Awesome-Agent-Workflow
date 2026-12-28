@@ -34,7 +34,7 @@
     },
     {
       "file": "live_navigation.rs",
-      "scope": "query",
+      "scope": "query_snapshot",
       "values": [
         512,
         150,

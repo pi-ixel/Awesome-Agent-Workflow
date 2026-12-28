@@ -34,7 +34,7 @@ impl Audit {
     }
 
     fn semantic(&self) -> bool {
-        matches!(self.owner.as_str(), "query" | "bind_snapshot" | "bind_preparing_java" | "resolve_request" | "resolve_page"
+        matches!(self.owner.as_str(), "query" | "query_snapshot" | "bind_snapshot" | "bind_preparing_java" | "resolve_request" | "resolve_page"
             | "resolve" | "assist" | "symbols" | "symbol_batch" | "editor_query")
     }
 }
@@ -77,7 +77,7 @@ impl<'ast> Visit<'ast> for Audit {
     fn visit_expr_if(&mut self, e: &'ast syn::ExprIf) {
         // The host revalidates a saved destination before opening it. Only
         // exempt this exact comparison with its fail-closed body, not query().
-        if self.owner == "query" && e.else_branch.is_none() {
+        if self.owner == "query_snapshot" && e.else_branch.is_none() {
             let allowed: syn::ExprIf = syn::parse_quote! {
                 if file.canonicalize().ok().as_ref() != Some(&file)
                     || std::fs::read_to_string(file).ok().as_deref()
@@ -162,7 +162,7 @@ fn registered_navigation_boundaries() {
         assert!(declared.insert(key, values).is_none());
     }
     for (file, scopes) in [
-        ("live_navigation.rs", "MAX_BYTES load query editor_query"),
+        ("live_navigation.rs", "MAX_BYTES load query query_snapshot editor_query"),
         ("live_navigation/indexing.rs", "run"),
         ("language_services/domain/rebuild/background.rs", "background"),
         ("language_services/mod.rs", "SLICE symbols resolve resolve_page resolve_request"),
