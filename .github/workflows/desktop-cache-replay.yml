@@ -1,19 +1,16 @@
-name: Desktop cache upgrade
-
+name: Desktop candidate-key upgrade and warm replay
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
-
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  direct_upgrade:
+    if: ${{ inputs.checks_only && github.ref == 'refs/heads/codex/ruoyi-real-upgrade-fb4b7887' }}
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -21,9 +18,89 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+      - name: Stage pinned RuoYi as data
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          for project,commit,expected in [
+            ('RuoYi-Vue','e7e155063cfd8d6993625835b5bd3910260cc981',{'.java':266,'.xml':29})]:
+              manifest={}
+              counts=collections.Counter()
+              sizes=collections.Counter()
+              owner='yangzongzhuan'
+              assert not (root/project).exists() and not (root/(project+'.json')).exists()
+              with urllib.request.urlopen('https://codeload.github.com/'+owner+'/'+project+'/zip/'+commit,timeout=90) as response:
+                  z=zipfile.ZipFile(io.BytesIO(response.read()))
+              for f in z.infolist():
+                  path=pathlib.PurePosixPath(f.filename)
+                  assert path.parts[0]==project+'-'+commit and '..' not in path.parts and ':' not in f.filename and chr(92) not in f.filename
+                  if f.is_dir(): continue
+                  assert not stat.S_ISLNK(f.external_attr>>16)
+                  dest=root.joinpath(project,*path.parts[1:])
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  data=z.read(f)
+                  with dest.open('xb') as out: out.write(data)
+                  manifest[pathlib.PurePosixPath(*path.parts[1:]).as_posix()]=hashlib.sha256(data).hexdigest()
+                  if path.suffix not in expected: continue
+                  counts[path.suffix]+=1
+                  sizes[path.suffix]+=f.file_size
+              receipt=json.dumps(manifest,sort_keys=True).encode()
+              (root/(project+".json")).write_bytes(receipt)
+              print(project,commit,counts,sizes,"all files",len(manifest),"manifest",hashlib.sha256(receipt).hexdigest())
+              assert len(manifest)==len([f for f in z.infolist() if not f.is_dir()])
+              assert counts==expected
+              assert len(manifest)==334 and hashlib.sha256(receipt).hexdigest()=='3b78f7d8296caedf0cd72ec5c0b99726a9951d806fbea45fcb213e600ddd2840'
+              names=sorted(p for p in manifest if p.endswith('.java') or (p.endswith('.xml') and '/src/main/resources/mapper/' in p))
+              assert len(names)==286
+              (root/'names.txt').write_text('\n'.join(names),encoding='utf8')
+      - name: Isolated pinned Cargo replay
         shell: pwsh
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = 'f0e4d3f555df10e90ae0c12faebad79a826cc7d4'
+          $new = 'fb4b7887f0e5449d7ce3262966ae866c25153830'
+          $base = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+          $project = "$env:RUNNER_TEMP/RuoYi-Vue"
+          $cache = (New-Item -Type Directory -Path "$base/private").FullName
+          $code = @'
+          use desktop_java_g1::{Files, Language::*, domain::Domain};
+          use hyper_lsp_core::{Budget, Cancellation};
+          use std::{path::Path, sync::Arc};
+          fn main() {
+              let mut args = std::env::args_os().skip(1);
+              let root = args.next().unwrap();
+              let cache = args.next().unwrap();
+              let phase = args.next().unwrap().into_string().unwrap();
+              let budget = Arc::new(Budget::new(100_000_000));
+              let mut domain = Domain::open(Path::new(&root), "g1-upgrade", budget.clone(), Some(Path::new(&cache))).unwrap();
+              let include = phase!="cold" && phase!="old-reopen";
+              let names:Vec<String>=std::fs::read_to_string(std::env::var("RUNNER_TEMP").unwrap()+"/names.txt").unwrap().lines().filter(|p| include || p.ends_with(".java")).map(String::from).collect();
+              let start=std::time::Instant::now();
+              let report=domain.rebuild_saved("upgrade",&names,&Files::default(),|_|Some(Java),&budget,&Cancellation::default(),||true).unwrap();
+              println!("PHASE={phase} elapsed={:?} {report:?}",start.elapsed());
+              assert!(report.complete() && report.persistent);
+              assert_eq!(report.indexed,if include {286}else{266});
+              assert_eq!(report.parses[0],if phase.ends_with("reopen"){0}else{266});
+              assert_eq!(budget.in_use(),0);
+          }
+          '@
+          foreach ($rev in @($old,$new)) {
+            $dest = "$base/$rev"
+            git -C desktop archive --format=zip --output="$dest.zip" $rev -- java-navigation-g1 src-tauri/src/language_services
+            if ($LASTEXITCODE) { throw "archive failed $rev" }
+            Expand-Archive -LiteralPath "$dest.zip" -DestinationPath $dest
+            $crate = "$dest/java-navigation-g1"
+            New-Item -Type Directory -Path "$crate/examples" | Out-Null
+            Set-Content -LiteralPath "$crate/examples/upgrade.rs" -Value $code -Encoding utf8NoBOM
+            Write-Host "SNAPSHOT=$rev"
+            Select-String -Path "$crate/Cargo.lock" -Pattern 'git\+https://github.com/Hok1/hyper-' | ForEach-Object { Write-Host $_.Line }
+            $phases = if ($rev -eq $old) { 'cold','old-reopen' } else { 'upgrade','new-reopen' }
+            foreach ($phase in $phases) {
+              cargo run --manifest-path "$crate/Cargo.toml" --target-dir "$base/target" --example upgrade --locked -j1 -- $project $cache $phase
+              if ($LASTEXITCODE) { throw "failed $rev $phase" }
+            }
+          }
