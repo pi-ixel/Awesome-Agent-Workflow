@@ -349,9 +349,7 @@ export async function run(mode, root, stage, sleep) {
       await press("Enter","Enter",13);
       await wait(()=>document.activeElement.matches(".cm-content"),"focus");
     };
-    if(on) {
-      await click(arrow,"public implementation arrow");
-    } else {
+    {
       const folder=dest.slice(0,dest.lastIndexOf("/"))+"/impl";
       await treeClick(folder);
       await treeClick(folder+"/SysUserServiceImpl.java");
@@ -363,8 +361,7 @@ export async function run(mode, root, stage, sleep) {
     await mark("navigation");
     await until(60000);
     await mark("back-start");
-    if(on) await click(()=>all(".code-history button").find(b=>b.ariaLabel==="后退"&&!b.disabled),"history back");
-    else {
+    {
       await treeClick(dest);
       await wait(()=>lines().length && !row("return userMapper.selectUserById(userId);"),"source again");
       await click(()=>lines().find(el=>el.getBoundingClientRect().top>pane().getBoundingClientRect().top+15),"focus source");
@@ -378,6 +375,7 @@ export async function run(mode, root, stage, sleep) {
     await file("代码智能");
     await wait(()=>master() && master().checked===on && !master().disabled,"matched master");
     await until(73000);
+    await mark("disabling");
     if(on) await clickTrack(master, "disable after navigation");
     await wait(() => !master().checked && !document.body.innerText.includes("当前工作区已授权"), "authorization gone");
     await until(76500);

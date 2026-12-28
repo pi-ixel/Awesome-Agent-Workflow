@@ -8,6 +8,8 @@ public static class TreeProbe {
     [DllImport("ntdll.dll")]
     static extern int NtQuerySystemInformation(int info, IntPtr buffer, int size, out int used);
     static readonly Dictionary<int,long> known = new Dictionary<int,long>();
+    public static HashSet<int> Web = new HashSet<int>();
+    public static HashSet<int> Anchors = new HashSet<int>();
     public static int[] Members() {
         var ids = new int[known.Count];
         known.Keys.CopyTo(ids, 0);
@@ -28,12 +30,19 @@ public static class TreeProbe {
                 if (offset > length-104 || (offset & 7) != 0) throw new InvalidDataException("bad process record");
                 IntPtr row = IntPtr.Add(buffer, offset);
                 int next = Marshal.ReadInt32(row);
+                if (Marshal.ReadInt16(row,56) == 2*"msedgewebview2.exe".Length &&
+                    String.Equals(Marshal.PtrToStringUni(Marshal.ReadIntPtr(row,64),Marshal.ReadInt16(row,56)/2),"msedgewebview2.exe",StringComparison.OrdinalIgnoreCase))
+                    Web.Add(checked((int)Marshal.ReadInt64(row,80)));
                 nodes.Add(checked((int)Marshal.ReadInt64(row,80)), (checked((int)Marshal.ReadInt64(row,88)), Marshal.ReadInt64(row,32), Marshal.ReadInt64(row,8)));
                 if (next == 0) break;
                 if (next < 104) throw new InvalidDataException("short process record");
                 offset = checked(offset + next);
             }
         } finally { Marshal.FreeHGlobal(buffer); }
+        var webRows = new StringBuilder();
+        foreach (int pid in Web) if (nodes.TryGetValue(pid, out var stats))
+            webRows.AppendLine(elapsed+","+pid+","+stats.parent+","+stats.born+","+stats.bytes);
+        if(webRows.Length > 0) File.AppendAllText(Path.Combine(Path.GetDirectoryName(log),"web.csv"),webRows.ToString());
         var rows = new StringBuilder();
         var processed = new HashSet<int>();
         long sum = 0;
@@ -47,7 +56,7 @@ public static class TreeProbe {
                 if (known.TryGetValue(id, out long first)) {
                     if (first != data.born) throw new InvalidDataException("PID reuse");
                 } else {
-                    if (id != root && (!known.TryGetValue(data.parent, out long parentBorn) || parentBorn > data.born)) continue;
+                    if (id != root && !Anchors.Contains(id) && (!known.TryGetValue(data.parent, out long parentBorn) || parentBorn > data.born)) continue;
                     known.Add(id, data.born);
                     changed = true;
                 }

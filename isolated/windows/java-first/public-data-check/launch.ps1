@@ -60,6 +60,7 @@ try {
   $next=$start
   $known=@($owner)
   $seen=0
+  $webCount=0
   $outside = 0
   $other = Join-Path $fixture 'Other.java'
   $baseline = "DISK public class Other {`n// middle`n}"
@@ -71,6 +72,15 @@ try {
        $ms = [long]((Get-Date)-$start).TotalMilliseconds
        $sample = [TreeProbe]::Snapshot($owner,$ms,"$dir/process.csv")
        [IO.File]::AppendAllText("$dir/pws.csv",($sample+[Environment]::NewLine))
+       if ([TreeProbe]::Web.Count -gt $webCount) {
+         $webCount=[TreeProbe]::Web.Count
+         foreach($w in @(Get-CimInstance -ClassName Win32_Process -Filter "Name='msedgewebview2.exe'" -Property ProcessId,ParentProcessId,CommandLine)) {
+           $match=([string]$w.CommandLine).IndexOf($profileFolder,[StringComparison]::OrdinalIgnoreCase) -ge 0
+           $browser=([string]$w.CommandLine) -notmatch '--type='
+           if($match){[void][TreeProbe]::Anchors.Add([int]$w.ProcessId)}
+           [IO.File]::AppendAllText("$dir/profile.csv",("$ms,$($w.ProcessId),$($w.ParentProcessId),$match,$browser"+[Environment]::NewLine))
+         }
+       }
        $known = [TreeProbe]::Members()
        if ($Mode -ne 'preflight') {
          $reader=[IO.StreamReader]::new([IO.File]::Open("$dir/native.log",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite))
@@ -106,6 +116,8 @@ try {
   }
   $family=[Collections.Generic.HashSet[int]]::new()
   [void]$family.Add($owner)
+  foreach ($wid in [TreeProbe]::Anchors) {[void]$family.Add($wid)}
+  if ($Mode -ne 'preflight' -and [TreeProbe]::Anchors.Count -eq 0) { throw "no identified isolated WebView2 profile" }
   do {
     $before=$family.Count
     foreach($e in $events){if ($e.kind -eq 'spawn' -and $family.Contains([int]$e.parent)) {[void]$family.Add([int]$e.id)}}

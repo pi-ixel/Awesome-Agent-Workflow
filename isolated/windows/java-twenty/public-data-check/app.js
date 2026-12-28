@@ -308,6 +308,7 @@ export async function run(mode, root, stage, sleep) {
     await file("代码智能");
     await wait(()=>master() && master().checked===on && !master().disabled,"matched master");
     await until(97000);
+    await mark("disabling");
     if(on) await clickTrack(master, "disable after 20 tabs");
     await wait(() => !master().checked && !document.body.innerText.includes("当前工作区已授权"), "authorization gone");
     await until(100500);
