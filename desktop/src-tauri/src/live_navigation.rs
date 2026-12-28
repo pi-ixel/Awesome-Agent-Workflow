@@ -794,8 +794,9 @@ impl Scope {
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
-        let editing = matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
-        let read_token = if input["op"] == "editor" {
+        let mapper_hover = input["op"] == "mapperHover";
+        let editing = mapper_hover || matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
+        let read_token = if mapper_hover || input["op"] == "editor" {
             let id = string(&input["request"], "requestId")?;
             self.editor_requests
                 .lock()
@@ -848,7 +849,7 @@ impl Scope {
             }
             Some("definition") => Operation::Definition,
             Some("typeDefinition") => Operation::TypeDefinition,
-            Some("hover") => Operation::Hover,
+            Some("hover" | "mapperHover") => Operation::Hover,
             Some(
                 "documentSymbol" | "outline" | "relations" | "mapperOrigins" | "editor"
                 | "editorCapabilities",
@@ -995,11 +996,14 @@ impl Scope {
             ReadPlan::Routes
         } else {
             let (_, relative) = self.locate(Path::new(string(&input, "path")?))?;
-            if mapper_path(&relative) && op != Operation::Definition {
+            if mapper_hover && (!mapper_path(&relative) || input["epoch"].as_u64() != Some(epoch)) {
+                return Err(STALE.into());
+            }
+            if mapper_path(&relative) && !mapper_hover && op != Operation::Definition {
                 return Err(STALE.into());
             }
             match navigation_language(&relative).ok_or(STALE)? {
-                Language::Java if op == Operation::Definition => ReadPlan::Mapper,
+                Language::Java if mapper_hover || op == Operation::Definition => ReadPlan::Mapper,
                 lang => ReadPlan::Single(lang),
             }
         };
@@ -1262,6 +1266,12 @@ impl Scope {
                 }
                 if routes {
                     continue;
+                }
+                if mapper_hover {
+                    let page = mapper::hover(cache, w, &name, &input, &read_token, epoch, root)?;
+                    self.verify()?;
+                    self.check_lane(lane, epoch)?;
+                    return Ok(page);
                 }
                 if editing {
                     let mut result = if input["op"] == "editorCapabilities" {
@@ -1812,7 +1822,7 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         s.cancel_editor(id)?;
         return Ok(Value::Null);
     }
-    if matches!(input["op"].as_str(), Some("editor" | "editorCapabilities")) {
+    if matches!(input["op"].as_str(), Some("editor" | "editorCapabilities" | "mapperHover")) {
         let seq = s.request.load(Ordering::Acquire);
         return tauri::async_runtime::spawn_blocking(move || {
             s.editor_query(seq, input, &view.state::<Windows>())

@@ -30,6 +30,7 @@ const before = (p: Point, q: Point) =>
   p.line < q.line || (p.line === q.line && p.character < q.character);
 type Markers = Pick<State, "grant" | "path" | "source" | "valid"> & {
   byLine: Map<number, Row[]>;
+  epoch: number;
   xml: boolean;
 };
 
@@ -157,7 +158,7 @@ export function useOutline(
     )
       return;
     const xml = isMapperXml(grant.root, path);
-    const origins = enabled && (xml || path.endsWith(".java")) && grant.resolveOrList
+    const origins = (xml || (enabled && path.endsWith(".java"))) && grant.resolveOrList
       ? grant.mapperOrigins : undefined;
     if (xml && !origins) return;
     const lines = source.split("\n");
@@ -342,11 +343,11 @@ export function useOutline(
           const byLine = page && !page.unsupported && page.view === current &&
             page.epoch !== undefined && (!doc || page.epoch === doc.page.epoch)
             ? mapperRows(page, path, xml, lines, windowRange) : undefined;
-          if (page && byLine?.size && await grant.confirm(path, page.epoch)) {
+          if (page?.epoch !== undefined && byLine && (byLine.size || xml) && await grant.confirm(path, page.epoch)) {
             if (!ok()) return;
-            const allowed = () => active() && codeOptions.read().gutter &&
+            const allowed = () => active() && (xml || codeOptions.read().gutter) &&
               codeOptions.read().binding === binding && codeOptions.read().revision === settingsRevision;
-            mark({ grant, path, source, byLine, xml, valid: allowed });
+            mark({ grant, path, source, byLine, xml, epoch: page.epoch, valid: allowed });
           } else if (ok()) mark(undefined);
           if (!ok()) return;
         }
@@ -480,7 +481,7 @@ export function useOutline(
     markers.source === source && markers.valid() ? markers : undefined;
   useEffect(() => editor && mapped?.xml ? mapperHint(editor, mapped) : undefined, [editor, mapped]);
   function mapperGutter(line: number) {
-    if (!mapped || !editor) return null;
+    if (!enabled || !mapped || !editor) return null;
     const rows = mapped.byLine.get(line);
     if (!rows) return null;
     return rows.map((row) => {
@@ -598,7 +599,7 @@ export function useOutline(
   return {
     relations: current,
     page: current?.page,
-    hasMappers: !!mapped,
+    hasMappers: enabled && !!mapped?.byLine.size,
     gutter(line: number) {
       const relations = relationGutter(line);
       const markers = mapperGutter(line);
