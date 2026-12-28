@@ -1,4 +1,4 @@
-import type { IndexStatus } from "../../../shared/codeOptions.ts";
+import { isMapperXml, type IndexStatus } from "../../../shared/codeOptions.ts";
 import { navigationDigest } from "../../../shared/navigationDigest.ts";
 import { invoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { withDrafts, type DraftSource } from "./navigationDrafts.ts";
@@ -323,6 +323,27 @@ export function navigationForGrant(
         throw Error("视图失效");
       return page;
     },
+    mapperOrigins: async (
+      view: string,
+      path: string,
+      source: string,
+      visible: Destination["range"],
+      epoch?: number,
+    ) => {
+      const version = generation;
+      if (!current() || !insidePath(root, path) ||
+          (!path.endsWith(".java") && !isMapperXml(root, path)))
+        throw Error("项目授权已变化");
+      const page = await call<CandidatePage>("code_navigation", {
+        input: { op: "mapperOrigins", view, root, session, path, source, visible,
+          ...(epoch === undefined ? {} : { epoch }) },
+      });
+      if (!current() || generation !== version || page.view !== view ||
+          page.epoch === undefined || !Number.isSafeInteger(page.epoch) ||
+          (epoch !== undefined && page.epoch !== epoch))
+        throw Error("映射声明已失效");
+      return page;
+    },
     cancelView: (view: string) =>
       void call("code_navigation", {
         input: { op: "cancelView", view, root, session },
@@ -400,7 +421,7 @@ export function navigationForGrant(
   };
 }
 type NativeGrant = ReturnType<typeof navigationForGrant>;
-type OptionalGrantFeatures = "resolveOrList" | "subscribeEditorInvalidation";
+type OptionalGrantFeatures = "resolveOrList" | "mapperOrigins" | "subscribeEditorInvalidation";
 export type NavigationGrant = Omit<NativeGrant, OptionalGrantFeatures> &
   Partial<Pick<NativeGrant, OptionalGrantFeatures>>;
 

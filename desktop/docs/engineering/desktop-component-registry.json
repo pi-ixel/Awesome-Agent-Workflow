@@ -268,6 +268,7 @@
         "FilePreview",
         "LocalImage",
         "PreviewBody",
+        "PreviewBody/marker",
         "PreviewBody/plugins/documents/ui/SourceEditor.tsx#SourceEditor@gutterLane",
         "PreviewBody/renderLocalImage"
       ]
@@ -354,11 +355,9 @@
   },
   "plugins/documents/codeNavigation/useOutline.tsx": {
     "definitions": {
-      "命令按钮": ["useOutline/gutter"]
+      "命令按钮": ["useOutline/gutter", "useOutline/mapperGutter", "useOutline/relationGutter"]
     },
-    "targets": [
-      "useOutline/gutter → plugins/documents/codeNavigation/useOutline.tsx#useOutline/gutter"
-    ]
+    "targets": ["useOutline/gutter → (inline)"]
   },
   "plugins/documents/codeNavigation/useRouteMarkers.tsx": {
     "definitions": {

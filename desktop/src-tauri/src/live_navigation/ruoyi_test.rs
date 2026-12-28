@@ -3,7 +3,7 @@
 use super::*;
 use std::fs;
 
-fn stage(input: &Path, output: &Path) -> (usize, usize) {
+fn stage(input: &Path, output: &Path, include_xml: bool) -> (usize, usize) {
     let (mut count, mut hits) = (0, 0);
     for entry in fs::read_dir(input).unwrap() {
         let e = entry.unwrap();
@@ -21,10 +21,14 @@ fn stage(input: &Path, output: &Path) -> (usize, usize) {
                 continue;
             }
             fs::create_dir(&target).unwrap();
-            let (n, m) = stage(&e.path(), &target);
+            let (n, m) = stage(&e.path(), &target, include_xml);
             count += n;
             hits += m;
-        } else if kind.is_file() && target.extension().is_some_and(|x| x == "java") {
+        } else if kind.is_file()
+            && target
+                .extension()
+                .is_some_and(|x| x == "java" || (include_xml && x == "xml"))
+        {
             let text = fs::read_to_string(e.path()).unwrap();
             hits += text.matches("selectUserById").count();
             fs::write(target, text).unwrap();
@@ -58,7 +62,7 @@ fn java_native_flow() {
         .canonicalize()
         .unwrap();
     assert!(!root.canonicalize().unwrap().starts_with(&source));
-    let (count, expected) = stage(&source, &root);
+    let (count, expected) = stage(&source, &root, false);
     assert!(count >= 266);
     let project = display_path(&root);
     let workspace =
@@ -192,4 +196,310 @@ fn java_native_flow() {
         "navigation, revoke and release OK elapsed_ms={}",
         start.elapsed().as_millis()
     );
+}
+
+#[test]
+#[ignore = "Only locked public RuoYi fixture in an isolated process"]
+fn java_mapper_host_contract() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("root");
+    let data = temp.path().join("host");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&data).unwrap();
+    let source = PathBuf::from(std::env::var_os("AAW_RUOYI").unwrap());
+    let java = "ruoyi-system/src/main/java/com/ruoyi/system/mapper/SysUserMapper.java";
+    let xml = "ruoyi-system/src/main/resources/mapper/system/SysUserMapper.xml";
+    let other = "ruoyi-system/src/main/resources/mapper/system/OtherMapper.xml";
+    let source = source.canonicalize().unwrap();
+    assert!(!root.canonicalize().unwrap().starts_with(&source));
+    let mode = std::env::var("AAW_MAPPER_STREAM").unwrap_or_default();
+    let pressure = mode == "budget";
+    if pressure {
+        for file in [java, xml, "pom.xml", "ruoyi-system/pom.xml"] {
+            let dest = root.join(file);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::copy(source.join(file), dest).unwrap();
+        }
+    } else {
+        assert_eq!(stage(&source, &root, true).0, 295);
+    }
+    let streamed = !mode.is_empty();
+    let invalid = mode == "invalid";
+    if invalid {
+        let dir = root.join("ruoyi-system/src/main/resources/mapper");
+        fs::write(dir.join("Data.xml"), [0xff, 0xfe, 0x00]).unwrap();
+        fs::write(
+            dir.join("Large.xml"),
+            format!("<other>{}</other>", " ".repeat(3_400_000)),
+        )
+        .unwrap();
+    }
+    let big_java = "ruoyi-system/src/main/java/example/Probe.java";
+    let big_xml = "ruoyi-system/src/main/resources/mapper/Additional.xml";
+    if mode == "large" || pressure {
+        fs::create_dir_all(root.join(big_java).parent().unwrap()).unwrap();
+        fs::write(
+            root.join(big_java),
+            "package example; public interface Probe { int singleQuery(); }",
+        )
+        .unwrap();
+        let content = format!(
+            "<mapper namespace=\"example.Probe\">\n<select id=\"singleQuery\">SELECT 1</select>\n<!--{}-->\n</mapper>",
+            " ".repeat(if pressure { 29_000_000 } else { 3_400_000 })
+        );
+        fs::write(root.join(big_xml), content).unwrap();
+    } else if streamed {
+        fs::write(root.join("filler.ts"), " ".repeat(2_000_001)).unwrap();
+    }
+    let blank = "ruoyi-system/src/main/resources/mapper/system/Empty.xml";
+    let missing = "ruoyi-system/src/main/resources/mapper/system/Missing.xml";
+    fs::write(
+        root.join(missing),
+        r#"<mapper namespace=""><select id="selectUserById"/></mapper>"#,
+    )
+    .unwrap();
+    fs::write(root.join(blank), r#"<mapper namespace="sample.Empty"/>"#).unwrap();
+    fs::write(
+        root.join(other),
+        r#"<unrelated><select id="selectUserById"/></unrelated>"#,
+    )
+    .unwrap();
+    let project = display_path(&root);
+    let workspace =
+        json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    )
+    .unwrap();
+    let home = private::home(&data, &data, true);
+    assert!(lifecycle::policy(&data, home.as_deref(), true));
+    let binding = bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let bound = Path::new(binding["root"].as_str().unwrap());
+    let scope = active().unwrap();
+    let mut failures = Vec::new();
+    let symbols = |file: &str| {
+        let path = bound.join(file);
+        scope.query(
+            scope.cancel(),
+            json!({"op":"documentSymbol","path":display_path(&path),
+                "source":fs::read_to_string(path).unwrap(),"position":{"line":0,"character":0}}),
+            &Windows::default(),
+            None,
+        )
+    };
+    assert!(!items(&symbols(java).unwrap()).is_empty());
+    assert!(!scope.cache.lock().unwrap().deferred_mappers.is_empty());
+    let session = {
+        let cache = scope.cache.lock().unwrap();
+        assert_eq!(cache.inventory.is_some(), streamed);
+        cache.domain.as_ref().unwrap().1.clone()
+    };
+    let mut delayed_epoch = None;
+    if pressure {
+        // Run in an isolated process. The larger XML needs >58 MB for the
+        // byte buffer plus Arc. A real lease leaves at most 56 MB available.
+        let budget = BUDGET.get().unwrap();
+        let denied = budget.denials();
+        let held = budget.reserve(44_000_000).unwrap();
+        let contract = fs::read_to_string(bound.join(java)).unwrap();
+        let page = scope.query(
+            scope.cancel(),
+            json!({"op":"definition","includeCandidates":true,
+                    "path":display_path(&bound.join(java)),"source":contract,
+                    "position":position(&contract, "selectUserById", 1)}),
+            &Windows::default(),
+            None,
+        );
+        eprintln!(
+            "MAPPER blocked used={} denied={} error={:?}",
+            budget.in_use(),
+            budget.denials() - denied,
+            page.as_ref().err()
+        );
+        let page = page.unwrap();
+        assert!(budget.denials() > denied);
+        assert_eq!(page["complete"], false);
+        assert!(page["reason"].is_string());
+        assert!(items(&page).iter().any(|v| {
+            same_path(&v["path"], &display_path(&bound.join(xml)))
+                && v["range"]["start"]["line"] == 128
+        }));
+        let cache = scope.cache.lock().unwrap();
+        assert!(cache.saved(xml));
+        assert!(!cache.saved(big_xml));
+        assert_eq!(cache.deferred_mappers, [big_xml]);
+        delayed_epoch = Some(cache.epoch);
+        eprintln!(
+            "MAPPER pressure epoch={} denials={} acknowledged=1 deferred=1",
+            cache.epoch,
+            budget.denials() - denied
+        );
+        drop(cache);
+        drop(held);
+    }
+    let mut admitted = None;
+    let mut last_epoch = delayed_epoch;
+    for (file, line, target, dest) in [
+        (java, 53, xml, 129),
+        (xml, 129, java, 53),
+        (java, 53, xml, 129),
+        (other, 1, "", 0),
+    ] {
+        let text = fs::read_to_string(bound.join(file)).unwrap();
+        let pos = position(&text, "selectUserById", 1);
+        assert_eq!(pos.line as usize + 1, line);
+        let start = Instant::now();
+        let result = scope.query(
+            scope.cancel(),
+            json!({"op":"definition","includeCandidates":true,
+            "path":display_path(&bound.join(file)),"position":pos,"source":text}),
+            &Windows::default(),
+            None,
+        );
+        let elapsed = start.elapsed();
+        let cache = scope.cache.lock().unwrap();
+        assert!(cache.deferred_mappers.is_empty());
+        if pressure {
+            assert!(cache.saved(xml) && cache.saved(big_xml));
+            assert!(!cache.mapper_incomplete);
+        }
+        assert!(Arc::ptr_eq(&session, &cache.domain.as_ref().unwrap().1));
+        let current = cache.mapper_sources.as_ref().unwrap().clone();
+        assert!(Arc::ptr_eq(
+            admitted.get_or_insert_with(|| current.clone()),
+            &current
+        ));
+        if let Some(previous) = last_epoch.replace(cache.epoch) {
+            assert_eq!(previous, cache.epoch);
+        }
+        drop(cache);
+        eprintln!(
+            "MAPPER {file}:{line} {elapsed:?} => {:?}",
+            result.as_ref().map(|v| (&v["path"], &v["range"]))
+        );
+        if file == other {
+            assert!(result.is_err());
+            assert!(!scope.cache.lock().unwrap().saved(other));
+        } else if invalid {
+            let page = result.unwrap();
+            assert_eq!(page["complete"], false);
+            assert!(page["reason"].is_string());
+            assert!(items(&page).iter().any(|v| same_path(
+                &v["path"],
+                &display_path(&bound.join(target))
+            ) && v["range"]["start"]["line"] == dest - 1));
+        } else if !result.is_ok_and(|v| {
+            same_path(&v["path"], &display_path(&bound.join(target)))
+                && v["range"]["start"]["line"] == dest - 1
+        }) {
+            failures.push(file);
+        }
+    }
+    let page = symbols(xml).unwrap();
+    assert!(
+        items(&page)
+            .iter()
+            .any(|i| i["name"] == "selectUserById" && i["kind"] == "statement")
+    );
+    assert!(symbols(other).is_err());
+    assert!(symbols(blank).is_err());
+    assert!(symbols(missing).is_err());
+    assert!(!scope.cache.lock().unwrap().saved(blank));
+    for (file, line, kind) in [(java, 52, "method"), (xml, 128, "statement")] {
+        let path = bound.join(file);
+        let input = json!({
+            "op":"mapperOrigins","view":"mapper-window","path":display_path(&path),
+            "source":fs::read_to_string(&path).unwrap(),"epoch":last_epoch,
+            "visible":{"start":{"line":line,"character":0},"end":{"line":line+1,"character":0}}
+        });
+        let inspect = |input, cancel| {
+            scope.query(
+                scope.request.load(Ordering::Acquire),
+                input,
+                &Windows::default(),
+                Some((next_view(), cancel)),
+            )
+        };
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        assert!(inspect(input.clone(), cancel).is_err());
+        let mut stale = input.clone();
+        stale["epoch"] = json!(0);
+        assert!(inspect(stale, Cancellation::default()).is_err());
+        let started = Instant::now();
+        let page = inspect(input, Cancellation::default()).unwrap();
+        eprintln!("MAPPER hints {file} {:?} {page}", started.elapsed());
+        assert_eq!(items(&page).len(), 1);
+        let row = &items(&page)[0];
+        assert_eq!(row["kind"], kind);
+        assert_eq!(row["name"], "selectUserById");
+        assert_eq!(row["range"]["start"]["line"], line);
+    }
+    if mode == "large" || pressure {
+        for (start, end) in [(big_java, big_xml), (big_xml, big_java)] {
+            let text = fs::read_to_string(bound.join(start)).unwrap();
+            let page = scope
+                .query(
+                    scope.cancel(),
+                    json!({"op":"definition","includeCandidates":true,
+                    "path":display_path(&bound.join(start)),"source":text,
+                    "position":position(&text,"singleQuery",1)}),
+                    &Windows::default(),
+                    None,
+                )
+                .unwrap();
+            eprintln!(
+                "MAPPER large {start} -> {} {:?}",
+                page["path"], page["range"]
+            );
+            assert!(same_path(&page["path"], &display_path(&bound.join(end))));
+        }
+    }
+    drop(session);
+    drop(admitted);
+    if mode.is_empty() {
+        let path = display_path(&bound.join(xml));
+        let saved = fs::read_to_string(bound.join(xml)).unwrap();
+        let draft = format!("\n{saved}");
+        scope
+            .synchronize(json!({
+                "revision":1,"alive":["mapper"],"changes":[
+                    {"path":path,"docId":"mapper","bufferVersion":2,"text":draft}
+                ]
+            }))
+            .unwrap();
+        assert!(
+            scope
+                .confirm(
+                    scope.request.load(Ordering::Acquire),
+                    &json!({
+                        "op":"confirm","path":path,"epoch":last_epoch
+                    })
+                )
+                .is_err()
+        );
+        assert!(!items(&symbols(java).unwrap()).is_empty());
+        let contract = fs::read_to_string(bound.join(java)).unwrap();
+        let result = scope
+            .query(
+                scope.cancel(),
+                json!({
+                    "op":"definition","includeCandidates":true,
+                    "path":display_path(&bound.join(java)),"source":contract,
+                    "position":position(&contract, "selectUserById", 1)
+                }),
+                &Windows::default(),
+                None,
+            )
+            .unwrap();
+        assert!(same_path(&result["path"], &path));
+        assert_eq!(result["range"]["start"]["line"], 129);
+        assert_eq!(fs::read_to_string(bound.join(xml)).unwrap(), saved);
+        assert!(symbols(xml).is_err());
+    }
+    drop(scope);
+    shutdown();
+    assert!(released());
+    assert!(failures.is_empty(), "missing definitions from {failures:?}");
 }
