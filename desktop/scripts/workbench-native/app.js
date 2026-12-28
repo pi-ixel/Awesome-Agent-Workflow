@@ -3,6 +3,7 @@ import { dragQuote } from "./drag-quote.js";
 import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
 import { verifyToggle } from "./toggle.js";
+import { doubleShift, verifyTreeSearch } from "./tree-search.js";
 import { checkFix } from "./fix.js";
 import { checkArrowCenter } from "./center.js";
 import { Context } from "cordis";
@@ -554,15 +555,7 @@ export async function run(mode, root, stage, sleep) {
       const observe = (event) => keys.push(event);
       window.addEventListener("keydown", observe, true);
       try {
-        for (let i = 0; i < 2; i++) {
-          for (const type of ["rawKeyDown", "keyUp"]) {
-            await input("dispatchKeyEvent", {
-              type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
-              modifiers: type === "keyUp" ? 0 : 8,
-            });
-          }
-          await sleep(65);
-        }
+        await doubleShift(input, sleep);
         if (document.querySelector('[role="dialog"][aria-label="全局搜索"]'))
           throw Error("double Shift opened without files");
         await press("F", "KeyF", 70, 10);
@@ -577,6 +570,7 @@ export async function run(mode, root, stage, sleep) {
     }
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
+    await verifyTreeSearch({ on, all, click, input, press, sleep, stage, wait });
     if (on) await checkArrowCenter({ button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
     await file("SysUserMapper.java");
     await wait(() => fileRow(1) && editor().state.doc.lines >= 13, "editor");
