@@ -29,6 +29,8 @@ async function openConversation(page: Page, baseURL: string | undefined, mode = 
     await page.locator(".cm-content:visible .cm-line").nth(line - 1).click();
     await page.keyboard.press("Home");
     await page.keyboard.press("Shift+End");
+    await expect(reference).toHaveCount(0);
+    await page.keyboard.press("Control+Enter");
     await expect(page.getByText("SysUserMapper.java · 选区 L" + line + "–" + line, { exact: true })).toBeVisible();
   };
   const send = async (message: string, reply: string) => {
@@ -64,5 +66,34 @@ test("引用被排除规则拒绝后保留输入和选区，移除引用可按�
   await button("发送").click();
   await expect(page.getByText("PLAIN", { exact: true })).toBeVisible();
   await expect(page.getByText("FIRST", { exact: true })).toHaveCount(0);
+  await expect(input).toHaveValue("");
+});
+
+test("双击不会引用，右键和拖放已有选区分别主动引用", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const { input, reference } = await openConversation(page, baseURL);
+  const line = page.locator(".cm-content:visible .cm-line").nth(2);
+  const box = (await line.boundingBox())!;
+  const x = box.x + 60;
+  const y = box.y + 9;
+  await page.mouse.dblclick(x, y);
+  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString().length)).toBeGreaterThan(0);
+  await expect(reference).toHaveCount(0);
+  await page.mouse.click(x, y, { button: "right" });
+  await page.getByRole("menuitem", { name: /引用到聊天/ }).click();
+  await expect(reference).toBeVisible();
+  await reference.click();
+  await page.mouse.click(x, y);
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await expect(reference).toHaveCount(0);
+  const to = (await input.boundingBox())!;
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(600);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 20, to.y + 10, { steps: 18 });
+  await page.mouse.move(to.x + 22, to.y + 11);
+  await page.mouse.up();
+  await expect(reference).toBeVisible();
   await expect(input).toHaveValue("");
 });

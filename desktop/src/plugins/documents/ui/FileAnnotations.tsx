@@ -2,6 +2,7 @@ import {
   AnnotationPopover,
   type AnnotationAnchor,
 } from "../../../shared/ui/AnnotationPopover.tsx";
+import { SelectionActions } from "./selectionActions.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
@@ -425,7 +426,14 @@ export function FileAnnotations({
           </IconButton>
         </div>
       )}
-      {editor && (editor.open || !navigating) && (
+      {sourceEditor?.contextView && !navigating && (
+        <SelectionActions documents={documents} editor={sourceEditor} report={setNotice}
+          annotate={editor && !editor.open ? () => {
+            if (editor.owner.current(project) === editor.target)
+              setEditor({...editor,open:true});
+          } : undefined} />
+      )}
+      {editor && (editor.open || (!navigating && !sourceEditor?.contextView)) && (
         <AnnotationPopover
           root={root}
           anchor={editor.anchor}

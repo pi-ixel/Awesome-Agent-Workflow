@@ -17,8 +17,11 @@ export interface EditorFocus {
   };
 }
 
-/** 由文档域提供。仅供普通聊天自动引用，不授予 Agent 访问文件的能力。 */
+/** 由文档域提供。仅供主动引用，不授予 Agent 访问文件的能力。 */
 export interface EditorContextSource {
+  /** 显式引用命令只投递给当前窗口内唯一的可用输入框。 */
+  onQuote?(this: void, accept: () => boolean): () => void;
+  dropQuote?(this: void, id: string, accept: () => boolean): boolean;
   subscribe(this: void, listener: () => void): () => void;
   /** 仅返回当前标签已获授权、未被忽略的候选，未知时不返回候选。 */
   read(

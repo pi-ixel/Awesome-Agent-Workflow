@@ -96,11 +96,11 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await page.mouse.move(x + width - 1, mid, { steps: 10 });
         await expect.poll(selected).toBe("SysUser");
         await page.mouse.up();
-        const comment = page.getByRole("button", { name: "批注", exact: true });
-        await expect(comment).toBeVisible();
+        const comment = page.getByRole("menuitem", { name: "批注", exact: true });
+        await expect(page.getByRole("group",{name:"选区操作"})).toBeHidden();
         await expect(view.locator(".cm-selectionMatch").first()).toBeVisible();
         await check();
-        await comment.focus();
+        await page.getByRole("button", { name: "搜索文件", exact: true }).first().focus();
         await expect(view.locator(".cm-content")).not.toBeFocused();
         await check();
         await page.getByRole("button", { name: "搜索文件", exact: true }).first().click();
@@ -114,8 +114,9 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await page.mouse.click(boxes[0]!.x + 3, mid);
         await page.mouse.dblclick(x + width / 2, mid);
         await expect.poll(selected).toBe("SysUser");
-        await expect(comment).toBeVisible();
+        await expect(page.getByRole("group",{name:"选区操作"})).toBeHidden();
         await check();
+        await page.mouse.click(x + width / 2, mid, {button:"right"});
         await comment.click();
         await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("SysUser");
       });
