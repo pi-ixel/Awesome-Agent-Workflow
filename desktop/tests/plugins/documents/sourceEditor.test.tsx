@@ -750,3 +750,66 @@ it("Java 文档注释分层，普通注释与字符串不变", async () => {
     documents.dispose();
   }
 });
+
+it("Java 文档单段切换只改变展示，选中隐藏文本时自动展开原文", async () => {
+  const text = [
+    "class X {",
+    "  /** 用户说明 <img src=x>",
+    "   * @param name 姓名",
+    "   * @return 用户",
+    "   */",
+    "  User get(String name);",
+    '  String s = "/** 假注释 */";',
+    '  String s2 = """',
+    "  /** 文本块 */",
+    '  """;',
+    "  /*",
+    "  /** 普通块 */",
+    "  /** 另一个 */",
+    "}",
+  ].join("\n");
+  const documents = createTestDocuments({
+    ...documentFileHost,
+    preview: () =>
+      Promise.resolve({
+        kind: "text",
+        content: text,
+        mime: "text/plain",
+        bytes: text.length,
+      }),
+    textWindow: undefined,
+    watch: () => Promise.resolve(() => {}),
+  });
+  const ui = render(
+    <FilePreview
+      documents={documents}
+      path={path}
+      project={project}
+      onOpen={() => {}}
+    />,
+  );
+  try {
+    const content = await screen.findByRole("textbox", { name: "文件源码" });
+    const view = EditorView.findFromDOM(content)!;
+    const controls = await screen.findAllByRole("button", {
+      name: "渲染文档注释",
+    });
+    expect(controls).toHaveLength(2);
+    fireEvent.click(controls[0]!);
+    const card = content.querySelector(".aaw-doc-card")!;
+    expect(card).toHaveTextContent("用户说明 <img src=x>");
+    expect(card.querySelector("img")).toBeNull();
+    expect(card).toHaveTextContent("参数 name 姓名");
+    expect(card).toHaveTextContent("返回 用户");
+    expect(view.state.doc.toString()).toBe(text);
+    expect(undo(view)).toBe(false);
+    const from = text.indexOf("姓名");
+    act(() => view.dispatch({ selection: { anchor: from, head: from + 2 } }));
+    expect(content.querySelector(".aaw-doc-card")).toBeNull();
+    expect(view.state.sliceDoc(from, from + 2)).toBe("姓名");
+    expect(documents.editor.unsaved(project)).toHaveLength(0);
+  } finally {
+    ui.unmount();
+    documents.dispose();
+  }
+});

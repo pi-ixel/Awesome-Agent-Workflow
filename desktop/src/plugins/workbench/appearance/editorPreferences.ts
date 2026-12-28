@@ -16,6 +16,7 @@ export const defaultEditorPreferences = {
   softWrap: true,
   tabSize: 4,
   inlineEdit: true,
+  renderJavaDocs: false,
   editorContext: true,
 };
 export type EditorPreferences = Readonly<typeof defaultEditorPreferences>;
@@ -66,6 +67,7 @@ function settings(value: unknown): Options {
     tabSize: bounded(raw.tabSize, d.tabSize, 1, 16),
     softWrap: raw.softWrap !== false,
     inlineEdit: raw.inlineEdit !== false,
+    renderJavaDocs: raw.renderJavaDocs === true,
     editorContext: raw.editorContext !== false,
   };
 }

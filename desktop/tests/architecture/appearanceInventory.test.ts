@@ -121,6 +121,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/documents/ui/editorAssistance.ts",
     "plugins/documents/ui/file-tree/FileTreeRow.tsx",
     "plugins/documents/ui/javaDefinition.ts",
+    "plugins/documents/ui/javaDocs.ts",
     "plugins/documents/ui/markdownFind.ts",
     "plugins/documents/ui/sourceCommands.ts",
     "plugins/git/ui/MergeEditor.tsx",
