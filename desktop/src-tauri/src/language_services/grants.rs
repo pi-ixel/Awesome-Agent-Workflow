@@ -67,6 +67,8 @@ pub struct Ledger {
     home: PathBuf,
     // Retry a busy retired database only after the last reader drops.
     retired: std::collections::BTreeSet<String>,
+    #[cfg(windows)]
+    rediscover_retired: bool,
 }
 fn invalid() -> io::Error {
     io::Error::other("invalid or unclean navigation grant registry")
@@ -134,6 +136,8 @@ impl Ledger {
             records,
             home,
             retired: Default::default(),
+            #[cfg(windows)]
+            rediscover_retired: true,
         };
         if !ledger.current() {
             ledger.records.clear();
@@ -288,11 +292,38 @@ impl Ledger {
             return Err(invalid());
         }
         #[cfg(windows)]
+        let live: std::collections::BTreeSet<_> = self
+            .records
+            .values()
+            .map(|entry| {
+                let key = entry["generation"].as_str().ok_or_else(invalid)?;
+                if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(invalid());
+                }
+                Ok(key.to_ascii_lowercase())
+            })
+            .collect::<io::Result<_>>()?;
+        #[cfg(windows)]
+        if self.rediscover_retired {
+            // grants-v1 deliberately loses its reusable grants on an unclean exit.
+            // A registered-v1 marker survives both that and a busy database at
+            // clean shutdown. It proves quota membership, never authorization.
+            for dir in self.registered()? {
+                let key = dir.file_name().and_then(|s| s.to_str()).ok_or_else(invalid)?;
+                if !live.contains(&key.to_ascii_lowercase())
+                    && dir.join("index-v1.sqlite").try_exists()?
+                {
+                    self.retired.insert(key.to_owned());
+                }
+            }
+            self.rediscover_retired = false;
+        }
+        #[cfg(windows)]
         for key in std::mem::take(&mut self.retired) {
             // Never pass a renderer path, a shared generation or an unregistered
             // directory to Core. Core further checks the lock and SQLite schema.
             if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit())
-                || self.records.values().any(|entry| entry["generation"] == key)
+                || live.contains(&key.to_ascii_lowercase())
             {
                 self.retired.insert(key);
                 continue;
