@@ -361,6 +361,7 @@
   },
   "plugins/documents/codeNavigation/useRouteMarkers.tsx": {
     "definitions": {
+      "布局与操纵": ["RouteCommand"],
       "命令按钮": ["useRouteMarkers/gutter"]
     },
     "targets": ["useRouteMarkers/gutter → (inline)"]
