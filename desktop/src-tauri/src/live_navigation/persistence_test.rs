@@ -252,20 +252,75 @@ fn navigation_native_restart() {
         let bytes = database.metadata().unwrap().len();
         assert!(bytes > 0);
         assert_eq!(page["databaseBytes"].as_u64(), Some(bytes));
+        let saved_path = root.join("Only0.java");
+        let saved = std::fs::read(&saved_path).unwrap();
+        let document = display_path(&Path::new(binding["root"].as_str().unwrap()).join("Only0.java"));
+        let query = |seq, input| scope.query(seq, input, &Windows::default(), None);
+        let symbols = |ticket, needle: &str| {
+            let mut hit = query(ticket, json!({"op":"symbolsFirst","query":needle})).unwrap();
+            if hit["continuation"].is_number() {
+                hit = query(ticket, json!({"op":"symbolsRest","query":needle,
+                    "epoch":hit["epoch"],"continuation":ticket})).unwrap();
+            }
+            hit
+        };
+        let listing = scope.catalog.lock().unwrap().clone();
+        for revision in 1..=3 {
+            let before = scope.epoch.load(Ordering::Acquire);
+            let ticket = scope.cancel();
+            let hit = symbols(ticket, "Only64");
+            assert_eq!(hit["items"][0]["name"], "Only64", "{hit}");
+            assert!(listing.ptr_eq(&scope.catalog.lock().unwrap()), "ready queries must reuse the covered directory listing");
+            let proof = json!({"op":"confirm","path":hit["items"][0]["path"],"epoch":hit["epoch"]});
+            assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
+            let index_bytes = std::fs::read(&database).unwrap();
+            let change = if revision == 3 {
+                json!({"revision":revision,"alive":[],"changes":[]})
+            } else {
+                json!({"revision":revision,"alive":["doc"],"changes":[{
+                    "docId":"doc","path":document,"bufferVersion":revision,
+                    "text":format!("class DraftOnly{revision} {{}}")
+                }]})
+            };
+            scope.synchronize(change).unwrap();
+            assert!(scope.epoch.load(Ordering::Acquire) > before);
+            assert!(scope.confirm(ticket, &proof).is_err());
+            assert_eq!(run("indexStatus").unwrap(), page, "draft must not restart a covered disk index");
+            assert_eq!(std::fs::read(&saved_path).unwrap(), saved);
+            assert_eq!(std::fs::read(&database).unwrap(), index_bytes);
+            let needle = if revision == 3 { "Only0".to_owned() } else { format!("DraftOnly{revision}") };
+            let hits = symbols(scope.cancel(), &needle);
+            assert!(hits["items"].as_array().unwrap().iter().any(|row|
+                row["path"] == document && row["name"] == needle && row["draft"] == (revision != 3)
+            ), "{hits}");
+        }
+        let closed = symbols(scope.cancel(), "DraftOnly2");
+        assert_eq!(closed["total"], 0, "{closed}");
         let result = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         assert_eq!(result["indexed"], 67);
         assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
+        scope.synchronize(json!({"revision":4,"alive":["doc"],"changes":[{
+            "docId":"doc","path":document,"bufferVersion":4,"text":"class Unsaved {}"
+        }]})).unwrap();
+        assert_eq!(run("indexStatus").unwrap(), page);
         watch_start(&scope.root, 73);
         let before = scope.epoch.load(Ordering::Acquire);
         watch_end(Some(74));
         assert_eq!(scope.epoch.load(Ordering::Acquire), before);
         watch_end(Some(73));
+        assert!(scope.draft_matches(&scope.root, "Only0.java", &json!({
+            "docId":"doc","bufferVersion":4,"text":"class Unsaved {}"
+        })).unwrap());
         assert!(scope.epoch.load(Ordering::Acquire) > before, "lost watcher must revoke the ready revision");
         assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
         #[cfg(windows)]
         {
             use windows_sys::Win32::Foundation::{ERROR_NOTIFY_ENUM_DIR, ERROR_SUCCESS};
-            for failure in [Some(ERROR_SUCCESS), Some(ERROR_NOTIFY_ENUM_DIR), None] {
+            #[derive(Debug, Copy, Clone)]
+            enum Failure { Overflow(u32), Pending, Text(&'static str), Rewrite }
+            use Failure::*;
+            for failure in [Overflow(ERROR_SUCCESS), Overflow(ERROR_NOTIFY_ENUM_DIR), Pending,
+                Text("text"), Text("textPage"), Text("textConfirm"), Rewrite] {
                 let mut status = run("indexStart").unwrap();
                 let deadline = Instant::now() + Duration::from_secs(15);
                 while matches!(status["phase"].as_str(), Some("scanning" | "indexing")) {
@@ -275,16 +330,43 @@ fn navigation_native_restart() {
                 }
                 assert_eq!(status["phase"], "ready", "{status}");
                 let old = scope.epoch.load(Ordering::Acquire);
-                if let Some(error) = failure {
-                    indexing::coverage::inject(&scope, error, 0);
-                } else {
-                    std::fs::write(root.join("Only0.java"), "class OnlyX {}").unwrap();
+                match failure {
+                    Pending => {
+                        indexing::coverage::mark_lost(&scope);
+                        assert!(scope.query(scope.cancel(), json!({"op":"symbolsFirst","query":"Only64"}),
+                            &Windows::default(), None).is_err(), "pending loss must reject first lookup without status poll");
+                    }
+                    Text(op) => {
+                        let seq = scope.cancel();
+                        let run_text = |input| scope.text_query(seq, input, &Windows::default());
+                        let first = json!({"id":"search","op":"text","query":"Only64"});
+                        let mut hit = run_text(first.clone()).unwrap();
+                        while hit["items"].as_array().unwrap().is_empty() {
+                            assert!(hit["done"] != true && Instant::now() < deadline, "{hit}");
+                            hit = run_text(json!({"id":"search","op":"textPage"})).unwrap();
+                        }
+                        let proof = json!({"id":"search","op":"textConfirm","row":hit["items"][0]});
+                        assert_eq!(run_text(proof.clone()).unwrap(), true);
+                        indexing::coverage::mark_lost(&scope);
+                        let request = match op {
+                            "text" => first,
+                            "textConfirm" => proof,
+                            _ => json!({"id":"search","op":"textPage","offset":0}),
+                        };
+                        assert!(run_text(request).is_err(), "lost coverage cannot validate {op}");
+                        assert!(run_text(json!({"id":"search","op":"textClose"})).is_ok());
+                    }
+                    Overflow(error) => indexing::coverage::inject(&scope, error, 0),
+                    Rewrite => std::fs::write(root.join("Only0.java"), "class OnlyX {}").unwrap(),
                 }
                 while run("indexStatus").unwrap()["phase"] != "invalidated" {
                     assert!(Instant::now() < deadline, "lost change {failure:?}");
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 assert!(scope.epoch.load(Ordering::Acquire) > old);
+                assert!(scope.draft_matches(&scope.root, "Only0.java", &json!({
+                    "docId":"doc","bufferVersion":4,"text":"class Unsaved {}"
+                })).unwrap());
             }
         }
         let busy = scope.cache.lock().unwrap();
