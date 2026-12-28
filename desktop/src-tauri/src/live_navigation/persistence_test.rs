@@ -245,7 +245,12 @@ fn navigation_native_restart() {
         let result = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         assert_eq!(result["indexed"], 67);
         assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
-        scope.invalidate();
+        watch_start(&scope.root, 73);
+        let before = scope.epoch.load(Ordering::Acquire);
+        watch_end(Some(74));
+        assert_eq!(scope.epoch.load(Ordering::Acquire), before);
+        watch_end(Some(73));
+        assert!(scope.epoch.load(Ordering::Acquire) > before, "lost watcher must revoke the ready revision");
         assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
         let busy = scope.cache.lock().unwrap();
         run("indexStart").unwrap();
