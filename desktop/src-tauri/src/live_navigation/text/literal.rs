@@ -189,7 +189,7 @@ impl Scanner {
             if self.matched == size {
                 if !needle.word(self.left) && !needle.word(next) {
                     self.matched = 0;
-                    return self.hit(path, stamp, key, check).map(Step::Hit);
+                    return self.hit(path, stamp, key, needle.word.is_some(), next, check).map(Step::Hit);
                 }
                 self.matched = needle.fallback[size - 1];
             }
@@ -217,8 +217,27 @@ impl Scanner {
         Ok(Step::More)
     }
 
-    fn hit(&self, path: &Path, version: Stamp, key: &hmac::Key, check: &impl Fn() -> Result<()>) -> Result<Value> {
+    fn hit(
+        &self,
+        path: &Path,
+        version: Stamp,
+        key: &hmac::Key,
+        word: bool,
+        next: Option<char>,
+        check: &impl Fn() -> Result<()>,
+    ) -> Result<Value> {
+        // A whole-word result depends on both neighbours even when the bytes
+        // and timestamp of the match itself have not changed. Do not expand
+        // the displayed selection or include these neighbours in its snippet.
         let mut hash = digest::Context::new(&digest::SHA256);
+        let mut proof_start = self.begin.byte;
+        let mut proof_end = self.end.byte;
+        if let Some(left) = self.left.filter(|_| word) {
+            let mut scratch = [0; 4];
+            let neighbour = raw(left, &mut scratch);
+            proof_start = proof_start.checked_sub(neighbour.len() as u64).ok_or(STALE)?;
+            hash.update(neighbour.as_bytes());
+        }
         let mut snippet = String::new();
         let mut truncated = false;
         let mut block = Vec::with_capacity(8192);
@@ -237,9 +256,15 @@ impl Scanner {
             }
         }
         hash.update(&block);
+        if let Some(right) = next.filter(|_| word) {
+            let mut scratch = [0; 4];
+            let neighbour = raw(right, &mut scratch);
+            proof_end = proof_end.checked_add(neighbour.len() as u64).ok_or(STALE)?;
+            hash.update(neighbour.as_bytes());
+        }
         let hash = BASE64.encode(hash.finish());
         let evidence = BASE64.encode(serde_json::to_vec(&(
-            self.begin.byte, self.end.byte - self.begin.byte, version, hash,
+            proof_start, proof_end - proof_start, version, hash,
         )).map_err(|_| STALE)?);
         let mut row = json!({
             "path":display_path(path), "dirty":version.is_none(),

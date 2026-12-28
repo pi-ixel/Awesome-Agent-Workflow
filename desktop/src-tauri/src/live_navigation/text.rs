@@ -70,6 +70,9 @@ fn masks(input: &Value) -> Result<Option<Regex>> {
 }
 impl Filters {
     fn compile(input: &Value, query: &str) -> Result<Self> {
+        if input["regex"] == true && query.contains(['\r', '\n']) {
+            return Err("正则表达式当前仅匹配单行，跨行查找文字请关闭正则表达式".into());
+        }
         // Short, single-line literals keep the regex engine's fast literal path.
         // Longer ones need no regex expansion, and may cross page/file-read boundaries.
         if input["regex"] != true && (query.len() > 2048 || query.contains(['\r', '\n'])) {

@@ -558,7 +558,7 @@ export function TextSearch({
             className={`${fieldSurfaceClass} min-h-9 w-full resize-none py-1.5 pl-8 pr-2 text-ui-sm`}
             value={query}
             onChange={(event) => change({ query: event.target.value })}
-            placeholder={form.regex ? "输入正则表达式" : "输入搜索文本"}
+            placeholder={form.regex ? "输入单行正则表达式" : "输入搜索文本"}
           />
         </label>
         <div className="flex shrink-0 items-center gap-0.5">
