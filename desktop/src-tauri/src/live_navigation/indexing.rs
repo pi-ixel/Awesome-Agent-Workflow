@@ -218,7 +218,7 @@ impl Pass {
         let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
         let manifest = names.iter().any(|n| n == "Cargo.toml") && settings::enabled(Language::Rust);
         names.retain(|n| {
-            !project_model(n) && language(n).is_some() && n.rsplit('/').next() != Some("Cargo.toml")
+            !project_model(n) && navigation_language(n).is_some() && n.rsplit('/').next() != Some("Cargo.toml")
         });
         {
             let mut state = self.state.lock().map_err(|_| STALE)?;
@@ -232,9 +232,8 @@ impl Pass {
         }
         let key = uuid::Uuid::new_v4().to_string();
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
-        // Mapper XML is resolved separately by the Java H1 manifest. It cannot be
-        // counted as a durable Java source until the provider proves XML coverage.
-        let mut complete = mapper_candidates == 0;
+        // A saved Mapper fact proves indexing, not a unique semantic match.
+        let mut complete = true;
         for group in names.chunks(32) {
             let mut paths = group.to_vec();
             if manifest && paths.iter().any(|p| language(p) == Some(Language::Rust)) {
@@ -271,7 +270,7 @@ impl Pass {
                 }
                 let valid = || self.current(scope) && ACTIVE_WRITERS.load(Ordering::Acquire) == 0;
                 let result = if let Some((domain, _)) = &mut cache.domain {
-                    domain.index_batch(&key, &paths, language, budget, &cancel, valid)
+                    domain.index_batch(&key, &paths, navigation_language, budget, &cancel, valid)
                 } else {
                     if cache.indexer.is_none() {
                         cache.indexer =
@@ -281,7 +280,7 @@ impl Pass {
                         .indexer
                         .as_mut()
                         .ok_or(STALE)?
-                        .index_saved_batch(&key, &paths, language, budget, &cancel, valid)
+                        .index_saved_batch(&key, &paths, navigation_language, budget, &cancel, valid)
                 };
                 self.batch.lock().map_err(|_| STALE)?.take();
                 #[cfg(windows)]

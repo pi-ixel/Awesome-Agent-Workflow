@@ -191,7 +191,9 @@ impl Domain {
                 continue;
             }
             let analyzer = match lang {
-                Language::Java => self.java.as_ref().map(|a| a.analysis()),
+                Language::Java => self.java.as_ref().map(|java| {
+                    if mapper_path(&id) { java.mapper_analysis() } else { java.analysis() }
+                }),
                 Language::Web => self.web.as_ref().map(|a| a.spec()),
                 Language::Rust => self.rust.as_ref().map(|a| a.analysis()),
             };
