@@ -493,6 +493,7 @@ export function FileDocumentTools({
           </div>
           {open && (
             <FindBar
+              fileFind
               label="文件查找"
               placeholder="搜索当前文件"
               query={query}
