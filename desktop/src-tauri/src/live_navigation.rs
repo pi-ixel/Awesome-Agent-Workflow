@@ -8,6 +8,8 @@ use mapper::navigation_language;
 mod private;
 mod route_pages;
 mod settings;
+#[cfg(test)]
+pub(crate) use settings::check_source_masks;
 pub(crate) use lifecycle::{set_local, shutdown, workspace_will_change};
 mod text;
 // 主窗口只能绑定已登记项目，不信任前端传入的任意路径。

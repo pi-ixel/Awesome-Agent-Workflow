@@ -605,7 +605,14 @@ mod tests {
         drop(index);
         #[cfg(aaw_navigation)]
         {
-            assert_eq!(search.sources().unwrap().unwrap(), vec!["public.java"]);
+            crate::live_navigation::check_source_masks(|enabled| {
+                let sources = search.sources().unwrap().unwrap();
+                if enabled {
+                    assert_eq!(sources, vec!["public.java"]);
+                } else {
+                    assert!(sources.is_empty());
+                }
+            });
             let mut offset = 0;
             assert_eq!(
                 search.next_file(&mut offset).unwrap().0.as_deref(),
@@ -634,10 +641,14 @@ mod tests {
         assert!(result.notice.is_none());
         drop(index);
         #[cfg(aaw_navigation)]
-        assert_eq!(
-            search.sources().unwrap().unwrap(),
-            vec!["a/".repeat(36) + "Tail.java"]
-        );
+        crate::live_navigation::check_source_masks(|enabled| {
+            let sources = search.sources().unwrap().unwrap();
+            if enabled {
+                assert_eq!(sources, vec!["a/".repeat(36) + "Tail.java"]);
+            } else {
+                assert!(sources.is_empty());
+            }
+        });
         let missing = Search::default();
         finish_scan(&missing, &root.path().join("missing"));
         assert!(page(&missing.index.lock().unwrap(), root.path(), "html", 0).is_err());

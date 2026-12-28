@@ -133,3 +133,21 @@ fn apply(app: tauri::AppHandle, data: PathBuf, local: PathBuf, input: Value) -> 
             "allowed":allowed,"quotaFailed":lifecycle::quota_failed(),"mask":FLAGS.load(Ordering::Acquire),"loaded":loaded,"files":files,"stats":stats,"parses":parses,"treeBytes":memory::tree_pws(),"used":BUDGET.get().map_or(0,|b|b.in_use()),"supported":cfg!(windows)&&local==data}),
     )
 }
+
+#[cfg(test)]
+pub(crate) fn check_source_masks(check: impl Fn(bool)) {
+    // Serialize explicit startup states for the file scanner tests. Other
+    // navigation tests that change language flags run in isolated processes.
+    let _choice = CHOICE.lock().unwrap();
+    struct Restore(u8);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_mask(self.0);
+        }
+    }
+    let _restore = Restore(FLAGS.load(Ordering::Acquire));
+    set_mask(0);
+    check(false);
+    set_mask(bit(Language::Java));
+    check(true);
+}
