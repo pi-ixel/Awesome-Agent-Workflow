@@ -8,7 +8,7 @@ const festivals: readonly {
   readonly to: readonly [month: number, day: number];
 }[] = [
   { id: "christmas", from: [12, 20], to: [12, 27] },
-  { id: "new-year", from: [12, 28], to: [1, 5] },
+  { id: "new-year", from: [12, 31], to: [1, 1] },
 ];
 
 const dayOf = ([month, day]: readonly [number, number]) => month * 100 + day;
