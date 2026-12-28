@@ -78,6 +78,7 @@ interface Mark {
   to: number;
   item: DiagnosticEntry;
 }
+const hoverDelay = 500;
 const interactive: EditorOperation[] = [
   "completion",
   "signatureHelp",
@@ -176,6 +177,16 @@ export function editorAssistance({
     },
     provide: (field) => EditorView.decorations.from(field),
   });
+  const link = StateEffect.define<DecorationSet>();
+  const links = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(value, tr) {
+      for (const effect of tr.effects)
+        if (effect.is(link)) return effect.value;
+      return tr.docChanged || tr.selection ? Decoration.none : value;
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  });
   class Assistance {
     readonly queries = editorQueries(editor, path, provider);
     readonly release: (() => void)[] = [];
@@ -190,15 +201,37 @@ export function editorAssistance({
     ctrl = false;
     pointer?: { pos: number; side: -1 | 1 };
     pinned = false;
+    coords?: {x: number; y: number};
+    preview?: {from: number; to: number; result: Promise<Tooltip | null>};
+    suppressed = false;
     constructor(readonly view: EditorView) {
       const key = (event: KeyboardEvent) => {
+        if (event.key === "Escape" && this.ctrl) {
+          this.suppress();
+          return;
+        }
         if (event.key !== "Control" || this.blocked(event)) return;
+        if (this.coords && event.type === "keydown") {
+          const settled = this.pointer;
+          if (event.shiftKey || event.altKey || event.metaKey || !this.modifier(true)) return;
+          this.previewAtPointer();
+          // CM 在普通提示已显示后不会再按计时器重查静止的指针。
+          if (settled && this.preview) {
+            activateHover(view, settled.pos, settled.side, { tooltip: hoverInfo });
+          }
+          return;
+        }
+        if (event.type === "keyup" && this.coords && this.preview) {
+          this.resetHover();
+          return;
+        }
         const pointer = this.pointer;
         if (!this.modifier(event.type === "keydown") || !pointer) return;
         this.pinned = true;
         activateHover(view, pointer.pos, pointer.side, { tooltip: hoverInfo });
       };
       const leave = () => {
+        this.coords = undefined;
         // Ordinary tooltips may stay open when moving into their text.
         if (this.ctrl || this.pinned) this.resetHover();
         else this.pointer = undefined;
@@ -370,6 +403,7 @@ export function editorAssistance({
       this.view.dispatch({ effects: [closeHoverTooltips, popup.of(value)] });
     }
     cancel() {
+      this.preview = undefined;
       this.pointer = undefined;
       this.generation++;
       this.menu = undefined;
@@ -379,10 +413,10 @@ export function editorAssistance({
       this.cancel();
       if (
         !this.disposed &&
-        (this.view.state.field(tooltip, false) ||
+        (this.view.state.field(links, false)?.size || this.view.state.field(tooltip, false) ||
           hasHoverTooltips(this.view.state))
       )
-        this.view.dispatch({ effects: [popup.of(null), closeHoverTooltips] });
+        this.view.dispatch({ effects: [link.of(Decoration.none), popup.of(null), closeHoverTooltips] });
     }
     invalidate() {
       this.cancel();
@@ -395,7 +429,7 @@ export function editorAssistance({
         this.view.dispatch({
           effects:
             generation === this.generation
-              ? [clear, popup.of(null), closeHoverTooltips]
+              ? [clear, link.of(Decoration.none), popup.of(null), closeHoverTooltips]
               : clear,
         });
       });
@@ -406,14 +440,41 @@ export function editorAssistance({
       this.ctrl = ctrl;
       return true;
     }
+    suppress() {
+      this.suppressed = true;
+      this.coords = undefined;
+      this.resetHover();
+    }
+    previewAtPointer() {
+      const { coords, view } = this;
+      if (!coords || !this.ctrl || !this.queries.supports("hover")) return;
+      const pos = view.posAtCoords(coords);
+      const rect = pos == null ? null : view.coordsAtPos(pos);
+      if (!rect || pos == null || coords.y < rect.top || coords.y > rect.bottom ||
+          Math.abs(coords.x - rect.left) > view.defaultCharacterWidth) {
+        this.resetHover();
+        this.ctrl = true;
+        return;
+      }
+      const side = coords.x < rect.left ? -1 : 1;
+      const at = side < 0 ? pos - 1 : pos;
+      if (this.preview && at >= this.preview.from && at < this.preview.to) return;
+      this.resetHover();
+      this.ctrl = true;
+      const word = view.state.wordAt(pos);
+      if (!word || at < word.from || at >= word.to) return;
+      this.preview = { from: at, to: at + 1, result: this.loadHover(pos, side) };
+    }
     resetHover() {
+      this.preview = undefined;
       this.pointer = undefined;
       this.pinned = this.ctrl = false;
       this.queries.cancel("hover");
-      if (this.view.state.field(hoverInfo.active, false)?.length)
-        this.view.dispatch({ effects: closeHoverTooltip(hoverInfo) });
+      if (this.view.state.field(hoverInfo.active, false)?.length || this.view.state.field(links, false)?.size)
+        this.view.dispatch({ effects: [link.of(Decoration.none), closeHoverTooltip(hoverInfo)] });
     }
     scrolled() {
+      this.coords = undefined;
       // Typing near a viewport edge can scroll the caret into view while a
       // completion or signature is in flight. Only hover follows the pointer.
       const view = this.view;
@@ -435,7 +496,8 @@ export function editorAssistance({
         write: (visible) => {
           if (!visible)
             queueMicrotask(() => {
-              if (!this.disposed && generation === this.generation)
+              // 滚动时已清理旧悬停，此后的指针请求与屏外光标无关。
+              if (!this.disposed && generation === this.generation && !this.preview)
                 this.close();
             });
         },
@@ -758,13 +820,28 @@ export function editorAssistance({
       );
       this.show(list.tooltip, list.menu);
     }
-    async hover(pos: number, side: -1 | 1) {
+    hover(pos: number, side: -1 | 1) {
+      if (this.suppressed) return null;
+      const at = side < 0 ? pos - 1 : pos;
+      const cached = this.preview;
+      if (cached && at >= cached.from && at < cached.to) {
+        // 预判可能跨越索引切换。只复用成功结果；正式停留时允许一次独立的当前版本查询。
+        return cached.result.then(result => {
+          if (this.preview !== cached || !this.ctrl || !provider.current()) return null;
+          if (result) return result;
+          this.preview = undefined;
+          return this.loadHover(pos, side);
+        });
+      }
+      return this.loadHover(pos, side);
+    }
+    async loadHover(pos: number, side: -1 | 1) {
       const { selection, doc } = this.view.state;
       if (
         this.menu ||
         this.composing ||
         this.view.composing ||
-        !selection.main.empty
+        (!this.ctrl && !selection.main.empty)
       )
         return null;
       const diagnostic = this.diagnostics?.current()
@@ -799,6 +876,19 @@ export function editorAssistance({
           return fallback;
         const label = locationLabel(entry.source, path, ownerProject);
         if (!label) return fallback;
+        if (this.preview) {
+          this.preview.from = call.from;
+          this.preview.to = call.to;
+        }
+        // CM 的 hoverTooltip 会在任意事务中取消尚未返回的提示。
+        // 等它接收结果后再挂下划线，并复查当前授权、选区和指针请求。
+        const generation = this.generation;
+        setTimeout(() => {
+          if (this.disposed || !this.ctrl || generation !== this.generation || !page.current()) return;
+          this.view.dispatch({ effects: link.of(Decoration.set([
+            Decoration.mark({class: "aaw-definition-link"}).range(call.from, call.to),
+          ])) });
+        }, 0);
         const coverage = providerReason(page.reason);
         return documentation(pos, [
           label,
@@ -822,7 +912,7 @@ export function editorAssistance({
   const hoverInfo = hoverTooltip(
     (view, pos, side) => view.plugin(controller)?.hover(pos, side) ?? null,
     {
-      hoverTime: 500,
+      hoverTime: hoverDelay,
       hideOn: (tr) => tr.docChanged || !!tr.selection,
     },
   );
@@ -830,6 +920,7 @@ export function editorAssistance({
     assistTheme,
     tooltip,
     underlines,
+    links,
     controller,
     hoverInfo,
     Prec.highest(
@@ -839,7 +930,13 @@ export function editorAssistance({
           if (!owner) return;
           if (owner.pinned) owner.resetHover();
           owner.pointer = undefined;
-          owner.modifier(event.ctrlKey);
+          owner.suppressed = false;
+          owner.coords = {x: event.clientX, y: event.clientY};
+          owner.modifier(event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey);
+          if (owner.ctrl && !event.buttons) owner.previewAtPointer();
+        },
+        pointerdown(_event, view) {
+          view.plugin(controller)?.suppress();
         },
         scroll(_event, view) {
           view.plugin(controller)?.scrolled();
