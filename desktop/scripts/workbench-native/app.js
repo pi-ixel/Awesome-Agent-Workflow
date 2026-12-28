@@ -1,4 +1,5 @@
 /* global document, window, devicePixelRatio */
+import { dragQuote } from "./drag-quote.js";
 import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
 import { verifyToggle } from "./toggle.js";
@@ -349,7 +350,7 @@ export async function run(mode, root, stage, sleep) {
       await sleep(700);
       await shot(5);
       const entry = () => all('[aria-label="消息输入框"]')[0];
-      const select = async (n) => {
+      const select = async (n, quote = true) => {
         await click(() => fileRow(n), "line" + n, 32);
         const line = fileRow(n);
         const wanted = line.textContent.trim();
@@ -374,6 +375,7 @@ export async function run(mode, root, stage, sleep) {
         );
         await sleep(250);
         if (btn("移除本次编辑器引用") || btn("批注")) throw Error("implicit selection action");
+        if (!quote) return;
         await press("Enter", "Enter", 13, 2);
         await wait(() => btn("移除本次编辑器引用"), "context");
       };
@@ -500,7 +502,14 @@ export async function run(mode, root, stage, sleep) {
       if (chip()) throw Error("reference appeared on passive mount");
       if (JSON.stringify(counts) !== "[1,0,1,0,0]") throw Error("wrong final counts " + counts);
       await shot(13);
-      await stage("composer passed counts=1,0,1,0,0", true);
+      await file("SysUserServiceImpl.java");
+      await wait(() => fileRow(3)?.textContent.trim() === "import java.util.ArrayList;", "RuoYi source");
+      await select(3, false);
+      await dragQuote({ entry, mouse, input, sleep, wait, chip });
+      await send("解释拖入的代码", "DROPPED");
+      if (await plain("继续")) throw Error("dragged reference revived");
+      if (counts.join() !== "1,0,1,0,0,1,0") throw Error("wrong drag counts " + counts);
+      await stage("composer passed counts=1,0,1,0,0,1,0 trusted RuoYi drop", true);
       return;
     }
     await button("设置");

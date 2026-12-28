@@ -88,6 +88,24 @@ function bundleHash() {
 }
 const bundleSha256 = bundleHash();
 const checks = [];
+// Acquire only public fixture text in the CI driver, outside the offline app.
+assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+const url = "https://raw.githubusercontent.com/yangzongzhuan/RuoYi-Vue/e7e155063cfd8d6993625835b5bd3910260cc981/ruoyi-system/src/main/java/com/ruoyi/system/service/impl/SysUserServiceImpl.java";
+async function publicSource() {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const source = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: "error" });
+      assert.equal(source.status, 200);
+      return Buffer.from(await source.arrayBuffer());
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
+    }
+  }
+}
+const bytes = await publicSource();
+assert.equal(sha(bytes), "10942fb571901910a281c2bf0f33faa892c2c9be3c144de542ae0aa05ac24390");
+fs.writeFileSync(path.join(root, "SysUserServiceImpl.java"), bytes, { flag: "wx" });
 let seed;
 for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
   const reopen = name.startsWith("reopen-");
@@ -156,7 +174,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
     name === "preflight"
       ? "preflight-pass"
       : name === "composer"
-        ? "composer passed counts=1,0,1"
+        ? "composer passed counts=1,0,1,0,0,1,0 trusted RuoYi drop"
         : name + " passed trusted=";
   assert.ok(
     log.includes("I1 stage=" + marker) &&

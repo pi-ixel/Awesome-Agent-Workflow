@@ -38,12 +38,19 @@ export function createComposerAgent(record?: (count: number) => void) {
           refs.push(...(parsed as unknown[]));
         }
       }
+      if (!refs.length && JSON.stringify(params.prompt).includes("import java.util.ArrayList;"))
+        throw Error("Source leaked into plain message");
       record?.(refs.length);
       const wire = JSON.stringify(refs);
       const first = wire.includes("findFirst");
       const next = wire.includes("findNext");
       const referenced = refs.length === 1;
-      const text =
+      const ref = asRecord(refs[0]);
+      const selected = asRecord(ref?.selection)?.text;
+      const dropped = referenced && typeof ref?.path === "string" &&
+        ref.path.endsWith("SysUserServiceImpl.java") && typeof selected === "string" &&
+        selected.trim() === "import java.util.ArrayList;";
+      const text = dropped ? "DROPPED" :
         referenced && first !== next
           ? first
             ? "FIRST"
