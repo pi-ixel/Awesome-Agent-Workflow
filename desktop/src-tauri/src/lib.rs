@@ -47,6 +47,8 @@ mod panel_file_search;
 mod code_navigation;
 #[cfg(aaw_navigation)]
 mod language_services;
+#[cfg(test)]
+mod index_contract;
 #[cfg(aaw_navigation)]
 mod live_navigation;
 #[cfg(feature = "navigation-probe")]
