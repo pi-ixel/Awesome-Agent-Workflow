@@ -776,3 +776,126 @@ fn admission_boundaries() {
     shutdown();
     assert!(released());
 }
+
+// Synthetic Windows-only host probe. Run this test by exact name in its own process.
+#[test]
+fn admission_tail_journeys() {
+    use std::fs;
+    const CALLER: &str = "class Caller { ZzApi api; void go(Long id){ api.run(id); } }";
+    const API: &str = "interface ZzApi { void run(Long id); }";
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let data = tmp.path().join("host");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&data).unwrap();
+    let project = display_path(&root.canonicalize().unwrap());
+    let workspace = json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    ).unwrap();
+    lifecycle::policy(&data, None, false);
+    bind(data.clone(), json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let windows = Windows::default();
+    let path = display_path(&scope.root.join("Caller.java"));
+    let target = display_path(&scope.root.join("ZzApi.java"));
+    let pos = hyper_lsp_core::position(CALLER, CALLER.find("n(id)").unwrap()).unwrap();
+    let symbols = (0..151).map(|i| format!("class Needle{i:03} {{}}\n")).collect::<String>();
+    fs::write(root.join("Caller.java"), CALLER).unwrap();
+    fs::write(root.join("ZyNeedle.java"), &symbols).unwrap();
+    let filler = |i: usize| root.join(format!("aa{i:04}.ts"));
+    let ask = || json!({"op":"editor","path":path,"request":{
+        "path":path,"requestId":"query","docId":"caller","bufferVersion":1,
+        "text":CALLER,"action":{"op":"completion","position":pos}
+    }});
+    let mut failed = vec![];
+    let mut verify = |axis: &str, value: usize, streamed: bool| {
+        scope.invalidate();
+        let seq = scope.cancel();
+        let completion = scope.editor_query(seq, ask(), &windows);
+        let cache = scope.cache.lock().unwrap();
+        let names = cache._catalog.as_ref().unwrap().sources().unwrap().unwrap();
+        let sizes = names.iter().map(|n| fs::metadata(root.join(n)).unwrap().len() as usize).collect::<Vec<_>>();
+        let total = sizes.iter().sum::<usize>();
+        let largest = *sizes.iter().max().unwrap();
+        let manifest = cache.inventory.is_some();
+        drop(cache);
+        assert_eq!(names.last().unwrap(), "ZzApi.java");
+        assert_eq!(match axis { "single" => largest, "total" => total, _ => names.len() }, value);
+        let complete = completion.as_ref().is_ok_and(|v| v["items"].as_array()
+            .is_some_and(|rows| rows.iter().any(|item| item["label"] == "run(Long)")));
+        let nav = scope.query(scope.cancel(), json!({"op":"definition","path":path,
+            "source":CALLER,"position":pos,"includeCandidates":true}), &windows, None);
+        let at = |v: &Value| v["path"] == target
+            && v["range"]["start"]["line"] == (axis == "single") as usize
+            && v["range"]["start"]["character"] == API.find("run").unwrap()
+            && v["range"]["end"]["character"] == API.find("run").unwrap() + 3;
+        if let Ok(v) = &nav {
+            eprintln!("TARGET {axis}={value} range={} listed_range={} status={}", v["range"], v["items"][0]["range"], v["status"]);
+        }
+        let direct = nav.as_ref().is_ok_and(|v| at(v) && v["text"].as_str().is_some_and(|s| s.ends_with(API)));
+        let listed = nav.as_ref().is_ok_and(|v| v["items"].as_array().is_some_and(|rows| rows.iter().any(at)));
+        let ticket = scope.cancel();
+        let pages = (|| -> Result<bool> {
+            let page = scope.query(ticket, json!({"op":"symbols","query":"Needle"}), &windows, None)?;
+            let next = |offset| scope.query(ticket, json!({"op":"symbolsPage","offset":offset,
+                "query":"Needle","ticket":ticket,"epoch":page["epoch"]}), &windows, None);
+            if next(149).is_ok() { return Err("accepted forged offset".into()); }
+            let last = next(150)?;
+            let first = page["items"].as_array().ok_or(STALE)?;
+            let tail = last["items"].as_array().ok_or(STALE)?;
+            let unique = first.iter().chain(tail.iter()).filter_map(|r| r["name"].as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            let ok = first.len() == 150 && tail.len() == 1 && unique.len() == 151
+                && unique.contains("Needle150") && page["total"] == 151 && last["total"] == 151;
+            eprintln!("PAGES {axis}={value} unique={} complete={}/{} coverage={}",
+                unique.len(), page["complete"], last["complete"], page["coverage"]);
+            scope.cancel();
+            Ok(ok && next(0).is_err())
+        })();
+        eprintln!("ADMISSION {axis}={value} files={} bytes={total} max={largest} manifest={manifest} completion={complete} direct={direct} listed={listed} pages={pages:?} completion_error={:?} nav_error={:?}",
+            names.len(), completion.as_ref().err(), nav.as_ref().err());
+        if manifest != streamed || !complete || !(direct || listed) || !matches!(pages, Ok(true)) {
+            failed.push(format!("{axis}={value}"));
+        }
+    };
+    for size in 1_999_999..=2_000_001 {
+        let padded = format!("{}\n{API}", " ".repeat(size - API.len() - 1));
+        fs::write(root.join("ZzApi.java"), padded).unwrap();
+        verify("single", size, size > 2_000_000);
+    }
+    fs::write(root.join("ZzApi.java"), API).unwrap();
+    for i in 0..3 {
+        fs::write(filler(i), " ".repeat(1_500_000)).unwrap();
+    }
+    for size in 5_999_999..=6_000_001 {
+        let rest = size - 4_500_000 - API.len() - CALLER.len() - symbols.len();
+        fs::write(filler(3), " ".repeat(rest)).unwrap();
+        verify("total", size, size > 6_000_000);
+    }
+    for i in 0..3996 {
+        fs::write(filler(i), " ").unwrap();
+    }
+    verify("count", 3999, false);
+    for count in [4000, 4001] {
+        fs::write(filler(count - 4), " ").unwrap();
+        verify("count", count, count > 4000);
+    }
+    assert!(while_rebinding(&scope, ask(), true).is_err());
+    let fresh = while_rebinding(&scope, ask(), false).unwrap();
+    assert!(fresh["items"].as_array().unwrap().iter().any(|row| row["label"] == "run(Long)"));
+    let seq = scope.request.load(Ordering::Acquire);
+    let check = json!({"op":"editorConfirm","path":path,"epoch":fresh["epoch"],"id":"query"});
+    assert_eq!(scope.confirm(seq, &check).unwrap(), true);
+    let removed = json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});
+    workspace_will_change(&data, Some(&workspace.to_string()), Some(&removed.to_string()));
+    assert!(scope.confirm(seq, &check).is_err());
+    assert!(scope.editor_query(seq, ask(), &windows).is_err());
+    assert!(active().is_none());
+    eprintln!("BOUNDARY cancellation=true fresh=true revoked=true");
+    drop(scope);
+    shutdown();
+    assert!(released());
+    assert!(failed.is_empty(), "journey failures: {failed:?}");
+}
