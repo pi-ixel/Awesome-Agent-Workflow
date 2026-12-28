@@ -552,6 +552,7 @@ impl Scope {
         *cache = Cache::default();
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
         let domain = lifecycle::open_domain(self, &self.root, budget.clone())?;
+        let domain_was_memory = domain.memory_only();
         let report = domain
             .rebuild_saved(&self.key, &names, &dirty, language, budget, &cancel, || {
                 self.verify().is_ok() && self.check(seq, epoch).is_ok()
@@ -562,6 +563,9 @@ impl Scope {
             })?;
         self.verify()?;
         self.check(seq, epoch)?;
+        if !report.persistent && !domain_was_memory {
+            return Err(lifecycle::UNAVAILABLE.into());
+        }
         Ok(
             json!({"complete": report.complete(), "indexed": report.indexed,
             "analyzed": report.analyzed, "planned": report.planned,
@@ -1413,9 +1417,12 @@ impl Scope {
         if rebuilding {
             self.verify()?;
             self.check_lane(lane, epoch)?;
+            if cache.domain.as_ref().is_some_and(|(d, _)| !d.memory_only() && !d.storage_ready()) {
+                return Err(lifecycle::UNAVAILABLE.into());
+            }
             return Ok(
                 json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed,
-                    "persistent":cache.domain.as_ref().is_some_and(|(d, _)| !d.memory_only())}),
+                    "persistent":cache.domain.as_ref().is_some_and(|(d, _)| d.storage_ready())}),
             );
         }
         if routes {
