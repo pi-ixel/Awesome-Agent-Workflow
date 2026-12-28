@@ -825,6 +825,7 @@ impl Scope {
         epoch: u64,
         mut cache: std::sync::MutexGuard<'_, Cache>,
     ) -> Result<Value> {
+        let rt=std::time::Instant::now(); let trace=input["request"]["action"]["op"]=="completion";
         let mapper_hover = input["op"] == "mapperHover";
         let editing = mapper_hover || matches!(input["op"].as_str(), Some("editor" | "editorCapabilities"));
         let read_token = if mapper_hover || input["op"] == "editor" {
@@ -1042,6 +1043,7 @@ impl Scope {
             (bytes + sub.bytes, count + sub.disk.len())
         });
         // Always enumerate and verify the current disk inputs before reattaching Core.
+        if trace {eprintln!("RS before_load={} saved={} disk={} dirty={} domain={}",rt.elapsed().as_micros(),cache.saved_rust.is_some(),cache.disk.len(),cache.dirty.len(),cache.domain.is_some());}
         let saved = cache.saved_rust.take();
         self.load(&self.root, used, &mut cache, lane, epoch, windows, plan)?;
         if let Some(saved) = saved {
@@ -1165,7 +1167,8 @@ impl Scope {
             } else {
                 cache.related.get_mut(root).ok_or(STALE)?
             };
-            let mut requested = Vec::new();
+            if trace {eprintln!("RS loaded={} disk={} dirty={} stream={} domain={}",rt.elapsed().as_micros(),cache.disk.len(),cache.dirty.len(),cache.inventory.is_some(),cache.domain.is_some());}
+        let mut requested = Vec::new();
             for lang in [Language::Java, Language::Web, Language::Rust] {
                 if !settings::enabled(lang)
                     || marker.as_ref().is_some_and(|p| language(p) != Some(lang))
@@ -1350,12 +1353,14 @@ impl Scope {
                             .find(|(l, _)| *l == lang)
                             .ok_or(STALE)?
                             .1;
-                        worker.assist(&name, req, &current, &read_token, display_path)
+                        if trace {eprintln!("RS before_assist={}",rt.elapsed().as_micros());}
+        worker.assist(&name, req, &current, &read_token, display_path)
                     }
                     .map_err(|e| format!("编辑请求未完成：{e:?}"))?;
                     self.verify()?;
                     self.check_lane(lane, epoch)?;
-                    // The provider only sees successfully admitted inputs. Its coverage
+                    if trace {eprintln!("RS after_assist={}",rt.elapsed().as_micros());}
+        // The provider only sees successfully admitted inputs. Its coverage
                     // does not certify files omitted by the host or missing overlays.
                     if input["op"] == "editor" && input["request"]["action"]["op"] != "format" {
                         let missing_draft = cache
