@@ -44,6 +44,7 @@ import {
   assistTheme,
   providerReason,
   choicePopup,
+  declarationHint,
   documentation,
   signaturePopup,
   type Choice,
@@ -868,6 +869,8 @@ export function editorAssistance({
       if (locate) {
         if (
           page.items.length !== 1 ||
+          typeof entry.signature !== "string" ||
+          !entry.signature.trim() ||
           page.next ||
           at < call.from ||
           at >= call.to ||
@@ -889,16 +892,18 @@ export function editorAssistance({
             Decoration.mark({class: "aaw-definition-link"}).range(call.from, call.to),
           ])) });
         }, 0);
-        const coverage = providerReason(page.reason);
-        return documentation(pos, [
+        const coverage = providerReason(page.reason, "declaration");
+        return declarationHint(
+          pos,
           label,
           entry.signature,
+          doc.sliceString(call.from, call.to),
           page.complete
             ? ""
             : coverage && coverage !== page.reason
               ? coverage
               : "部分结果",
-        ]);
+        );
       }
       return documentation(pos, [
         entry.signature,
