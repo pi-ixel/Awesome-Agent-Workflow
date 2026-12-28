@@ -3,7 +3,7 @@ import { dragQuote } from "./drag-quote.js";
 import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
 import { verifyToggle } from "./toggle.js";
-import { doubleShift, verifyTreeSearch } from "./tree-search.js";
+import { doubleShift as pressDoubleShift, verifyTreeSearch } from "./tree-search.js";
 import { checkFix } from "./fix.js";
 import { checkArrowCenter } from "./center.js";
 import { Context } from "cordis";
@@ -49,6 +49,14 @@ export async function run(mode, root, stage, sleep) {
     }
     return this.reflect.provide(name, service);
   };
+  // The workbench consumes handled shortcuts with stopImmediatePropagation.
+  // Observe them first, without preventing or redispatching the event.
+  let observeSearch;
+  const observe = (event) => observeSearch?.(event);
+  if (mode === "editor-on") {
+    window.addEventListener("keydown", observe, true);
+    window.addEventListener("keyup", observe, true);
+  }
   startDesktopRuntime(undefined, installDesktopWorkbench, {
     createHostBackend() {
       const h = createDemoHost();
@@ -139,7 +147,10 @@ export async function run(mode, root, stage, sleep) {
     }
     const [x, y] = await move(el, dx);
     const hit = document.elementFromPoint(x, y);
-    if (!hit || ((pane || label === "保存文件") && !el.contains(hit)))
+    if (label === "关闭查找")
+      await stage("find close x=" + x + " dock=" + el.closest("[data-file-find]")?.clientWidth +
+        " hit=" + hit?.tagName + " owned=" + el.contains(hit));
+    if (!hit || ((pane || label === "保存文件" || label === "关闭查找") && !el.contains(hit)))
       throw Error("target not visible " + label);
     const n = trusted;
     if (label === "line12" || label === "gutter7") {
@@ -413,6 +424,7 @@ export async function run(mode, root, stage, sleep) {
       await select(3);
       await wait(() => query() && btn("移除本次编辑器引用"), "explicit quote while finding");
       await button("关闭查找");
+      await stage("after close query=" + !!query() + " quoted=" + !!btn("移除本次编辑器引用"));
       await wait(() => !query() && btn("移除本次编辑器引用"), "quote retained after closing find");
       await stage("find hit and drag silent until explicit quote");
       await shot(6);
@@ -542,6 +554,7 @@ export async function run(mode, root, stage, sleep) {
         " authorized=" +
         document.body.innerText.includes("当前工作区已授权"),
     );
+    let finishSearchSamples;
     const on = mode === "editor-on";
     if (
       master().checked !== on ||
@@ -555,7 +568,7 @@ export async function run(mode, root, stage, sleep) {
       const observe = (event) => keys.push(event);
       window.addEventListener("keydown", observe, true);
       try {
-        await doubleShift(input, sleep);
+        await pressDoubleShift(input, sleep);
         if (document.querySelector('[role="dialog"][aria-label="全局搜索"]'))
           throw Error("double Shift opened without files");
         await press("F", "KeyF", 70, 10);
@@ -571,7 +584,75 @@ export async function run(mode, root, stage, sleep) {
     await move(await wait(() => text("fixture"), "project"));
     await button("浏览项目文件");
     await verifyTreeSearch({ on, all, click, input, press, sleep, stage, wait });
-    if (on) await checkArrowCenter({ button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
+    const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] textarea[aria-label="搜索内容"]');
+    const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
+    const globalField = () => document.querySelector('[role="dialog"][aria-label="全局搜索"] input[aria-label="全局搜索"]');
+    let sample = 0, globalSample = 0;
+    const measure = async (field, startEvent, trigger, label) => {
+      if (project() || globalField() || !document.activeElement?.matches(".cm-content"))
+        throw Error(label + " must start in editor");
+      const ready = () => {
+        const el = field();
+        if (!el || el !== document.activeElement || el.disabled || el.readOnly ||
+            el.matches('[aria-disabled="true"], [inert] *') || local()) return false;
+        const box = el.getBoundingClientRect();
+        return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+          box.width > 0 && box.height > 0 &&
+          document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === el;
+      };
+      let elapsed;
+      const start = (e) => {
+        if (!e.isTrusted || e.isComposing || e.repeat ||
+            !e.target?.matches(".cm-content") || !startEvent(e)) return;
+        observeSearch = undefined;
+        const at = e.timeStamp;
+        // Allow a paint between two consecutive valid, focused frames.
+        let previous = false;
+        const frame = () => {
+          const visible = ready();
+          const ms = window.performance.now() - at;
+          if (visible && previous) elapsed = ms;
+          else if (ms < 5000) {
+            previous = visible;
+            window.requestAnimationFrame(frame);
+          }
+        };
+        window.requestAnimationFrame(frame);
+      };
+      observeSearch = start;
+      try {
+        await trigger();
+        if (observeSearch) throw Error("missing trusted " + label + " input");
+        await wait(() => elapsed !== undefined && ready(), "painted focused " + label);
+      } finally {
+        observeSearch = undefined;
+      }
+      return elapsed;
+    };
+    const projectKey = async (key = "F") => {
+      const elapsed = await measure(project,
+        e => e.type === "keydown" && e.ctrlKey && e.shiftKey && e.code === "KeyF",
+        () => press(key, "KeyF", 70, 10), "project search");
+      await stage("ux-project-search " + sample++ + " " + Math.ceil(elapsed * 1000));
+    };
+    const doubleShift = async () => {
+      let releases = 0;
+      const elapsed = await measure(globalField,
+        e => e.type === "keyup" && e.key === "Shift" && ++releases === 2,
+        async () => {
+          for (let tap = 0; tap < 2; tap++) {
+            for (const type of ["rawKeyDown", "keyUp"])
+              await input("dispatchKeyEvent", {
+                type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
+                modifiers: type === "keyUp" ? 0 : 8,
+              });
+            await sleep(65);
+          }
+        }, "global search");
+      if (project()) throw Error("double Shift opened project search");
+      await stage("ux-global-search " + globalSample++ + " " + Math.ceil(elapsed * 1000));
+    };
+    if (on) await checkArrowCenter({ projectKey, doubleShift, button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
     await file("SysUserMapper.java");
     await wait(() => fileRow(1) && editor().state.doc.lines >= 13, "editor");
     await sleep(600);
@@ -612,14 +693,12 @@ export async function run(mode, root, stage, sleep) {
     await wait(() => fileRow(12)?.innerText === before, "undo after switch");
     await shot(10);
     if (on) {
-      const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] textarea[aria-label="搜索内容"]');
-      const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
       const focusEditor = async () => {
         await click(() => fileRow(12), "focus editor body for search", 35);
         await wait(() => document.activeElement?.matches(".cm-content"), "focused editor body");
       };
       const openProject = async (key) => {
-        await press(key, "KeyF", 70, 10);
+        await projectKey(key);
         await wait(() => project() && document.activeElement === project(), "project search from editor " + key);
         if (local()) throw Error("project shortcut opened local find");
         await press("Escape", "Escape", 27);
@@ -695,6 +774,20 @@ export async function run(mode, root, stage, sleep) {
       await press("Home", "Home", 36, 2);
       await wait(() => all(".cm-lineNumbers [data-annotation-line='1']")[0], "first page after scoped find");
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
+      finishSearchSamples = async () => {
+        while (sample < 21) {
+          await focusEditor();
+          await openProject("F");
+        }
+        while (globalSample < 21) {
+          await focusEditor();
+          await doubleShift();
+          await press("Escape", "Escape", 27);
+          await wait(() => !document.querySelector('[role="dialog"][aria-label="全局搜索"]'), "global search closed");
+        }
+        window.removeEventListener("keydown", observe, true);
+        window.removeEventListener("keyup", observe, true);
+      };
     }
     // Preserve the original first click and dirty-navigation journey above.
     const docText = () => editor().state.doc.toString().split("\n");
@@ -766,6 +859,7 @@ export async function run(mode, root, stage, sleep) {
     }
     const { checkSelection } = await import("./selection.js");
     await checkSelection({ all, click, file, input, mouse, press, sleep, stage, wait, mode });
+    if (on) await finishSearchSamples();
     await stage(mode + " passed trusted=" + trusted, true);
   } catch (e) {
     await shot(19).catch(() => {});
