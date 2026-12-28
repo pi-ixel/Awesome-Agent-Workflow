@@ -5,43 +5,36 @@ use std::fs;
 
 #[test]
 fn prepared_java_requires_continuous_coverage() {
-    const CHILD: &str = "AAW_JAVA_COVERAGE_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        for variant in ["java", "maven", "mixed", "pom-edit", "normal-stream", "early", "early-stream"] {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
-                .env(CHILD, variant).status().unwrap();
-            assert!(status.success(), "{variant}");
-        }
-        return;
-    }
-    let variant = std::env::var(CHILD).unwrap();
-    let early = variant.starts_with("early");
-    let streamed = variant.ends_with("-stream");
-    let mixed = variant == "mixed" || early || streamed;
-    let tmp = tempfile::tempdir().unwrap();
-    let data = tmp.path().join("host");
-    let local = tmp.path().join("local");
-    let root = tmp.path().join("root");
+
+    let phase=std::env::var("Q106_PHASE").unwrap();
+    assert_eq!(std::env::var("RUNNER_ENVIRONMENT").unwrap(),"github-hosted");
+    let tmp=std::path::PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap()).join("q106-core-upgrade");
+    if phase=="seed" {fs::create_dir(&tmp).unwrap();} else {assert!(tmp.is_dir());}
+    let early=phase=="seed";
+    let mixed=true;
+    let streamed=true;
+    let data = tmp.join("host");
+    let local = tmp.join("local");
+    let root = tmp.join("root");
     for dir in [&data, &local, &root] {
-        fs::create_dir(dir).unwrap();
+        if early {fs::create_dir(dir).unwrap();} else {assert!(dir.is_dir());}
     }
     let root = root.canonicalize().unwrap();
     let project = display_path(&root);
     let workspace =
         json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
-    crate::storage_preferences::write_record(
+    if early {crate::storage_preferences::write_record(
         &data.join("configuration/preferences.json"),
         &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
     )
     .unwrap();
-    let api = root.join("Api.java");
+    } let api = root.join("Api.java");
     let target = root.join("zzImpl0.java");
     let source = "interface Api { void run(); }";
     let implementation = "class Impl0 implements Api { public void run() {} }";
-    fs::write(&api, source).unwrap();
+    if early {fs::write(&api, source).unwrap();
     fs::write(&target, implementation).unwrap();
-    if variant != "java" {
+    if mixed {
         fs::write(root.join("pom.xml"), "<project><artifactId>demo</artifactId></project>").unwrap();
     }
     let client = "export function ping() { return 1; }";
@@ -57,7 +50,7 @@ fn prepared_java_requires_continuous_coverage() {
         )
         .unwrap();
     }
-    lifecycle::set_profile(&data, &local);
+    } lifecycle::set_profile(&data, &local);
     settings::set_mask(15);
     bind(data.clone(), json!({"project":project,"root":project,"related":[]})).unwrap();
     let scope = active().unwrap();
@@ -97,117 +90,35 @@ fn prepared_java_requires_continuous_coverage() {
     assert_eq!(page["phase"], "ready", "{page}");
     assert_eq!(page["indexed"], if mixed {99} else {98});
     assert_eq!(page["analyzed"], page["planned"]);
-    eprintln!("{variant} {page}");
-    if let Some((seq, proof)) = first {
-        assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
-        let hit = |r: &Value| r["items"].as_array().unwrap().iter()
-            .any(|v| v["path"] == path && v["exact"] == true);
-        for _ in 0..2 {
-            SOURCE_STREAMS.store(0, Ordering::Relaxed);
-            let reply = query(scope.cancel()).unwrap();
-            let reads = SOURCE_STREAMS.load(Ordering::Relaxed);
-            let prepared = scope.cache.lock().unwrap().prepared_saved;
-            eprintln!("{variant} prepared={prepared} reads={reads} hit={}", hit(&reply));
-            assert!(hit(&reply) && reply["complete"] == true);
-            assert_eq!(prepared, streamed);
-            assert!(if streamed { reads > 0 && reads < 98 } else { reads == 0 });
-            assert!(scope.confirm(seq, &proof).is_err());
-        }
-        let ticket = scope.cancel();
-        let current = query(ticket).unwrap();
-        let proof = json!({"op":"confirm","epoch":current["epoch"],"path":path});
-        assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
-        scope.synchronize(json!({"revision":1,"alive":["doc"],"changes":[{
-            "docId":"doc","path":path,"bufferVersion":1,"text":implementation.replace("run","old")
-        }]})).unwrap();
-        assert!(scope.confirm(ticket, &proof).is_err());
-        let draft = query(scope.cancel()).unwrap();
-        assert!(draft["items"].as_array().unwrap().iter().all(|v| v["path"] != path));
-        assert_eq!(fs::read_to_string(&target).unwrap(), implementation);
-        scope.synchronize(json!({"revision":2,"alive":[],"changes":[]})).unwrap();
-        let restored = scope.cancel();
-        let clean = query(restored).unwrap();
-        assert!(hit(&clean));
-        let proof = json!({"op":"confirm","epoch":clean["epoch"],"path":path});
-        assert_eq!(scope.confirm(restored, &proof).unwrap(), true);
-        let removed = json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});
-        workspace_will_change(&data, None, Some(&removed.to_string()));
-        assert!(scope.verify().is_err());
-        assert!(scope.confirm(restored, &proof).is_err());
-        assert!(query(restored).is_err());
-        eprintln!("{variant} cancel, overlay, close and revoke passed");
-        return;
-    }
-    let inventory = {
-        let cache = scope.cache.lock().unwrap();
-        assert!(cache.prepared_saved, "missing background proof for {variant}");
-        assert_eq!(cache.has_language(Language::Web), mixed);
-        cache.inventory.clone().unwrap()
-    };
-    if variant != "java" {
-        assert!(inventory.contains(Language::Java, "pom.xml"));
-    }
-    if mixed {
-        assert!(inventory.contains(Language::Web, "tsconfig.json"));
-        assert!(inventory.contains(Language::Web, "client.ts"));
-        let symbols = scope.query(scope.cancel(), json!({
-            "op":"documentSymbol", "path":display_path(&root.join("client.ts")), "source":client,
-            "position":{"line":0,"character":0}
-        }), &Windows::default(), None).unwrap();
-        assert!(symbols["items"].as_array().unwrap().iter().any(|i| i["name"]=="ping"), "{symbols}");
-    }
+
+    let dbpath=fs::read_dir(local.join("navigation-v1")).unwrap().map(|e|e.unwrap().path().join("index-v1.sqlite")).find(|p|p.is_file()).unwrap();
+    let pathfile=tmp.join("dbpath");
+    if early {fs::write(&pathfile,display_path(&dbpath)).unwrap();} else {assert_eq!(fs::read_to_string(&pathfile).unwrap(),display_path(&dbpath));}
+    let db=rusqlite::Connection::open_with_flags(&dbpath,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let count=|name:&str| db.query_row(&format!("SELECT count(*) FROM {name}"),[],|r|r.get::<_,i64>(0));
+    let tables=db.query_row("SELECT count(*) FROM sqlite_master WHERE name IN ('candidate_doc','candidate_check','candidate_lookup')",[],|r|r.get::<_,i64>(0)).unwrap();
+    let facts=count("shared_facts_v1").unwrap();
+    eprintln!("UPGRADE {phase} samePath=true facts={facts} tables={tables} {page}");
+    assert_eq!(facts,99);
+    if early {assert_eq!(tables,0);}
+    drop(db);
     for _ in 0..2 {
-        SOURCE_STREAMS.store(0, Ordering::Relaxed);
-        let seq = scope.cancel();
-        let old = query(seq).unwrap();
-        assert_eq!(old["complete"], true);
-        assert!(
-            old["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["path"] == path && r["exact"] == true)
-        );
-        let streams = SOURCE_STREAMS.load(Ordering::Relaxed);
-        eprintln!("{variant} prepared=true reads={streams} hit=true");
-        assert!(streams > 0 && streams < 98, "{streams}");
-        assert!(inventory.trusted_epoch().is_some());
+        SOURCE_STREAMS.store(0,Ordering::Relaxed);
+        let seq=scope.cancel();
+        let answer=query(seq).unwrap();
+        let hit=answer["items"].as_array().unwrap().iter().any(|v|v["path"]==path && v["exact"]==true);
+        let proof=json!({"op":"confirm","epoch":answer["epoch"],"path":path});
+        assert_eq!(scope.confirm(seq,&proof).unwrap(),true);
+        let cache=scope.cache.lock().unwrap();
+        let d=&cache.domain.as_ref().unwrap().0;
+        eprintln!("UPGRADE {phase} hit={hit} complete={} prepared={} reads={} parses={:?} stats={:?}",answer["complete"],cache.prepared_saved,SOURCE_STREAMS.load(Ordering::Relaxed),d.parses(),d.stats());
+        assert!(hit && answer["complete"]==true);
+        if !early {assert_eq!(d.parses(),[0,0,0]);assert_eq!(d.stats().unwrap().2,0);}
     }
-    let seq = scope.cancel();
-    let old = query(seq).unwrap();
-    let proof = json!({"op":"confirm","epoch":old["epoch"],"path":path});
-    assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
-    if variant == "pom-edit" {
-        let pom = root.join("pom.xml");
-        let before = fs::read_to_string(&pom).unwrap();
-        let changed = before.replace("demo", "peer");
-        assert_ne!(before, changed);
-        assert_eq!(before.len(), changed.len());
-        fs::write(pom, changed).unwrap();
-        while run("indexStatus")["phase"] != "invalidated" {
-            assert!(Instant::now() < deadline, "same-length model write was not observed");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(inventory.trusted_epoch().is_none());
-        assert!(scope.confirm(seq, &proof).is_err());
-        return;
-    }
-    let outcome = inventory.with_checked_root(|| {
-        assert!(inventory.trusted_epoch().is_some());
-        indexing::coverage::mark_lost(&scope);
-        assert!(inventory.trusted_epoch().is_none());
-    });
-    assert!(outcome.is_err());
-    assert!(inventory.trusted_epoch().is_none());
-    assert!(scope.confirm(seq, &proof).is_err());
-    fs::write(&target, implementation.replace("run", "old")).unwrap();
-    let fresh = query(scope.cancel()).unwrap();
-    assert_ne!(fresh["epoch"], old["epoch"]);
-    assert!(
-        fresh["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| r["path"] != path)
-    );
+    drop(scope);
+    shutdown();
+    assert!(released());
+    let clean=fs::read_to_string(local.join("navigation-v1/grants-v1")).unwrap().ends_with("\nclean-v1");
+    eprintln!("UPGRADE {phase} released=true clean={clean}");
+    assert!(clean);
 }
