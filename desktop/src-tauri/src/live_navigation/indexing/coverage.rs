@@ -191,3 +191,40 @@ pub(in crate::live_navigation) fn mark_lost(scope: &Scope) {
     let guard = pass.coverage.lock().unwrap();
     guard.as_ref().unwrap().2.store(true, Ordering::Release);
 }
+
+#[cfg(test)]
+pub(in crate::live_navigation) fn initial_recovery(scope: &Arc<Scope>) {
+    // Hold admission so events always race scanning, never a published batch.
+    let _foreground = scope.indexing.foreground();
+    let run = |op| dispatch(scope, op, None).unwrap();
+    let job = || scope.indexing.0.lock().unwrap().clone().unwrap();
+    for event in [Notice::Overflow, Notice::Disconnected] {
+        let _listing = scope.index();
+        assert_eq!(run("indexStart")["phase"], "scanning");
+        retire(scope, &job(), event);
+        assert_eq!(run("indexStatus")["phase"], "invalidated");
+    }
+    for cancel in [false, true] {
+        let old = scope.index();
+        let before = scope.epoch.load(Ordering::Acquire);
+        assert_eq!(run("indexStart")["phase"], "scanning");
+        let first = job();
+        retire(scope, &first, Notice::Changed);
+        assert!(!first.current(scope));
+        assert!(scope.epoch.load(Ordering::Acquire) > before);
+        assert_eq!(run("indexStatus")["phase"], "scanning");
+        let next = job();
+        assert!(!Arc::ptr_eq(&first, &next));
+        assert_eq!(first.started, next.started);
+        let fresh = scope.index();
+        assert!(!Arc::ptr_eq(&old, &fresh));
+        if cancel {
+            assert_eq!(run("indexCancel")["phase"], "cancelled");
+            retire(scope, &next, Notice::Changed);
+            assert_eq!(run("indexStatus")["phase"], "cancelled");
+        } else {
+            retire(scope, &next, Notice::Changed);
+            assert_eq!(run("indexStatus")["phase"], "invalidated");
+        }
+    }
+}
