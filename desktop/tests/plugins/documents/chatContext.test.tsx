@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { expect, it, vi } from "vitest";
 import {
@@ -418,6 +418,42 @@ it("普通路径选中密钥正文也不自动附带，冻结引用派发时复�
     }
   } finally {
     unmount();
+    env.dispose();
+  }
+});
+
+it("查找命中与恢复的选区仅在用户主动触发引用后生效，撤权保持阻断", async () => {
+  const env = setup();
+  const { source, documents } = env;
+  const ui = render(
+    <FilePreview documents={documents} contextTab="file-1" path={path} project={project} onOpen={() => {}} />,
+  );
+  const receive = vi.fn(() => !!source.read(project, "agent")?.selection);
+  const stop = source.onQuote!(receive);
+  try {
+    await waitFor(() => expect(source.read(project, "agent")).toBeDefined());
+    const view = EditorView.findFromDOM(await screen.findByRole("textbox", { name: "文件源码" }))!;
+    const shortcut = () => fireEvent.keyDown(view.contentDOM, { key: "Enter", ctrlKey: true });
+    act(() => {
+      view.focus();
+      view.dispatch({ selection: { anchor: 5, head: 7 }, userEvent: "select.search" });
+    });
+    expect(receive).not.toHaveBeenCalled();
+    expect(source.read(project, "agent")?.selection).toBeUndefined();
+    shortcut();
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(source.read(project, "agent")?.selection?.text).toBe("甲乙");
+    act(() => view.dispatch({ selection: { anchor: 0, head: 2 } }));
+    expect(receive).toHaveBeenCalledTimes(1);
+    shortcut();
+    expect(receive).toHaveBeenCalledTimes(2);
+    expect(source.read(project, "agent")?.selection?.text).toBe("前文");
+    env.toggle();
+    shortcut();
+    expect(receive).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    ui.unmount();
     env.dispose();
   }
 });
