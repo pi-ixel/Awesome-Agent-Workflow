@@ -1109,7 +1109,7 @@ Function AawCheckRunningApp
 FunctionEnd
 
 ; 0.1.132 及更早版本退出后会留下 agent-browser 后台进程，占着安装目录里的程序。
-; 它们没有界面、不持有用户数据，直接结束。只结束打开了这一个文件的同名进程；
+; 仅清理 Restart Manager 中创建时间、完整安装路径均匹配的进程。
 ; 任何一步失败都跳过，安装时后面的占用检查仍会拦住。安装和卸载共用。
 !define /IfNDef ERROR_MORE_DATA 234
 !macro AawStopSidecar
@@ -1121,6 +1121,34 @@ FunctionEnd
   Push $5
   Push $R0
   Push $R1
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  Push $R2
+  ; Keep the expected file open without write/delete sharing until RM cleanup.
+  ; Only accept a fully resolved DOS path. Truncation or aliases fail closed.
+  StrLen $6 $INSTDIR
+  StrLen $7 "\agent-browser\agent-browser.exe"
+  IntOp $6 $6 + $7
+  IntOp $6 $6 + 4
+  IntCmp $6 ${NSIS_MAX_STRLEN} aawSidecarDone 0 aawSidecarDone
+  StrCpy $R2 "$INSTDIR\agent-browser\agent-browser.exe"
+  System::Call 'kernel32::CreateFileW(w R2, i 0x80, i 1, p 0, i 3, i 0, p 0) p .r8'
+  StrCmp $8 -1 aawSidecarDone
+  System::Call 'kernel32::GetFinalPathNameByHandleW(p r8, w .r9, i ${NSIS_MAX_STRLEN}, i 0) i .r0'
+  StrCmp $0 0 aawSidecarCloseFile
+  IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseFile 0 aawSidecarCloseFile
+  ; The shell can supply an 8.3 installation directory. Expand it before
+  ; comparing with the kernel's normalized final path. Reject redirections.
+  System::Call 'kernel32::GetLongPathNameW(w R2, w .r7, i ${NSIS_MAX_STRLEN}) i .r0'
+  StrCmp $0 0 aawSidecarCloseFile
+  IntOp $0 $0 + 4
+  IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseFile 0 aawSidecarCloseFile
+  StrCpy $R2 $7
+  StrCpy $7 "\\?\$R2"
+  System::Call 'kernel32::CompareStringOrdinal(w r9, i -1, w r7, i -1, i 0) i .r0'
+  StrCmp $0 2 0 aawSidecarCloseFile
   !insertmacro RestartManager_StartSession $R0
   ${If} $R0 != ""
     !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\agent-browser\agent-browser.exe"
@@ -1140,16 +1168,27 @@ FunctionEnd
             IntOp $4 $3 * 668
             IntOp $4 $R1 + $4
             System::Call '*$4(i .r5)'
+            IntOp $4 $4 + 4
+            System::Call '*$4(l .r6)'
             ; SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
             System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r5) p .r5'
             ${If} $5 <> 0
-              StrCpy $4 ""
+              ; RM_UNIQUE_PROCESS is DWORD pid followed by FILETIME creation.
+              ; Compare all 64 bits using the same handle as the eventual stop.
+              System::Call 'kernel32::GetProcessTimes(p r5, *l .r7, *l, *l, *l) i .r0'
+              StrCmp $0 0 aawSidecarCloseProcess
+              StrCmp $6 $7 0 aawSidecarCloseProcess
               System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r4, *i ${NSIS_MAX_STRLEN}) i .r0'
-              StrCpy $4 $4 "" -18
-              ${If} $4 == "\agent-browser.exe"
+              StrCmp $0 0 aawSidecarCloseProcess
+              System::Call 'kernel32::GetLongPathNameW(w r4, w .r7, i ${NSIS_MAX_STRLEN}) i .r0'
+              StrCmp $0 0 aawSidecarCloseProcess
+              IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseProcess 0 aawSidecarCloseProcess
+              System::Call 'kernel32::CompareStringOrdinal(w r7, i -1, w R2, i -1, i 0) i .r0'
+              ${If} $0 = 2
                 System::Call 'kernel32::TerminateProcess(p r5, i 1)'
                 System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
               ${EndIf}
+              aawSidecarCloseProcess:
               System::Call 'kernel32::CloseHandle(p r5)'
             ${EndIf}
             IntOp $3 $3 + 1
@@ -1160,6 +1199,14 @@ FunctionEnd
     ${EndIf}
     !insertmacro RestartManager_EndSession $R0
   ${EndIf}
+  aawSidecarCloseFile:
+  System::Call 'kernel32::CloseHandle(p r8)'
+  aawSidecarDone:
+  Pop $R2
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
   Pop $R1
   Pop $R0
   Pop $5
