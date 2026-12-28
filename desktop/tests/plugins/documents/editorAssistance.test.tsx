@@ -536,6 +536,76 @@ const call = {
   summary: "普通说明",
   source: { path: "C:/workspace/src/Model.java", range: range(3, 8, 10) },
 } as const;
+it("滚动前的光标测量迟到，不能取消后来的 Ctrl 指针查询", async () => {
+  const { view, content, query } = setup("value", ["hover"], (q) => Promise.resolve(page(q, [call])));
+  await act(() => Promise.resolve());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(2);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 20, right: 20, top: 0, bottom: 22 });
+  const measure = vi.spyOn(view, "requestMeasure");
+  fireEvent.scroll(view.scrollDOM);
+  const request = measure.mock.calls.map(args => args[0]).find(args =>
+    args?.key && typeof args.key === "object" && "scrolled" in args.key,
+  );
+  expect(request).toHaveProperty("write");
+  fireEvent.mouseMove(content, { ctrlKey: true, clientX: 20, clientY: 10 });
+  expect(query).toHaveBeenCalledOnce();
+  await act(() => Promise.resolve(request!.write!(false, view)));
+  expect(query.mock.calls[0]![1].aborted).toBe(false);
+  await waitFor(() => expect(content.querySelector(".aaw-definition-link")).toBeTruthy());
+});
+it("预判在正式停留后才失效也要按当前版本查询", async () => {
+  let fail!: () => void;
+  const { view, content, query } = setup("value", ["hover"], async (q) => {
+    if (query.mock.calls.length === 1) {
+      await new Promise<void>((_, reject) => { fail = () => reject(Error("失效")); });
+    }
+    return page(q, [call]);
+  });
+  await act(() => Promise.resolve());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(2);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 20, right: 20, top: 0, bottom: 22 });
+  fireEvent.mouseMove(content, { ctrlKey: true, clientX: 20, clientY: 10 });
+  act(() => activateHover(view, 2, 1));
+  await act(() => Promise.resolve(fail()));
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText("声明位置 · Model.java:11:4")).toBeTruthy();
+});
+it("预判被取消时不阻止正式悬停按当前版本查询", async () => {
+  const { view, content, query } = setup("value", ["hover"], (q) => {
+    if (query.mock.calls.length === 1) return Promise.reject(Error("失效"));
+    return Promise.resolve(page(q, [call]));
+  });
+  await act(() => Promise.resolve());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(2);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 20, right: 20, top: 0, bottom: 22 });
+  fireEvent.mouseMove(content, { ctrlKey: true, clientX: 20, clientY: 10 });
+  await act(() => Promise.resolve());
+  expect(query).toHaveBeenCalledOnce();
+  expect(content.querySelector(".aaw-definition-link")).toBeNull();
+  act(() => activateHover(view, 2, 1));
+  expect(await screen.findByText("声明位置 · Model.java:11:4")).toBeTruthy();
+  expect(query).toHaveBeenCalledTimes(2);
+});
+it.each([true, false])("Ctrl 链接在指针命中已验证符号后出现，点击先收起 %s", async (ctrlFirst) => {
+  const { view, content, query } = setup("value", ["hover"], (q) =>
+    Promise.resolve(page(q, [call])),
+  );
+  await act(() => Promise.resolve());
+  vi.spyOn(view, "posAtCoords").mockReturnValue(2);
+  vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 20, right: 20, top: 0, bottom: 22 });
+  const move = () => fireEvent.mouseMove(content, { clientX: 20, clientY: 11, ctrlKey: ctrlFirst });
+  const control = () => fireEvent.keyDown(content, { key: "Control", ctrlKey: true });
+  if (ctrlFirst) { control(); move(); } else { move(); control(); }
+  const link = () => content.querySelector(".aaw-definition-link");
+  await waitFor(() => expect(link()?.textContent).toBe("value"));
+  expect(screen.queryByText(/声明位置/)).toBeNull();
+  act(() => activateHover(view, 2, 1));
+  expect(await screen.findByText("声明位置 · Model.java:11:4")).toBeTruthy();
+  expect(query).toHaveBeenCalledOnce();
+  fireEvent.pointerDown(content, { ctrlKey: true });
+  expect(link()).toBeNull();
+  expect(screen.queryByText(/声明位置/)).toBeNull();
+});
 it.each([
   [0, 1, 0],
   [5, -1, 4],

@@ -2,6 +2,11 @@ import { EditorView, type Tooltip } from "@codemirror/view";
 import type { SignatureEntry } from "../editor/intelligence.ts";
 
 export const assistTheme = EditorView.theme({
+  ".aaw-definition-link, .aaw-definition-link *": {
+    color: "var(--color-accent-ink)",
+    textDecoration: "underline",
+    cursor: "pointer",
+  },
   ".cm-tooltip.aaw-assistance, .cm-tooltip .aaw-assistance": {
     background: "var(--color-surface)",
     color: "var(--color-ink)",
