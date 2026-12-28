@@ -22,7 +22,7 @@ import {
   documentFileHost,
 } from "../../helpers/documents.ts";
 import { createMarkdownEditor } from "../../../src/plugins/documents/editor/editor.ts";
-import { docMode } from "../../../src/plugins/documents/ui/javaDocs.ts";
+import { docMode, markDocParameters } from "../../../src/plugins/documents/ui/javaDocs.ts";
 import { SourceEditor } from "../../../src/plugins/documents/ui/SourceEditor.tsx";
 import { FilePreview } from "../../../src/plugins/documents/ui/FilePreview.tsx";
 
@@ -730,6 +730,18 @@ it.each([["3", 0], ["6", 1]] as const)(
     }
   },
 );
+it("只标记参数名，保留泛型、无说明、制表符和 Unicode 的源码坐标", () => {
+  for (const [comment, names] of [
+    ["/** @param <T>*/", ["<T>"]],
+    ["/**\n * 😀 说明 @param notATag\n * @param\t用户ID 编号\n * @param $name\n */", ["用户ID", "$name"]],
+    ["/** @param <img src=a> */", []],
+  ] as const) {
+    const spans: string[] = [];
+    markDocParameters(comment, (a, b) => spans.push(comment.slice(a, b)));
+    expect(spans).toEqual(names);
+  }
+});
+
 it("Java 文档注释分层，普通注释与字符串不变", async () => {
   const text = '/**\n * 用户\n * @param user 用户\n */\n// 常规\nString value = "/** 字符串 */";';
   const documents = createTestDocuments({
@@ -744,6 +756,7 @@ it("Java 文档注释分层，普通注释与字符串不变", async () => {
   try {
     const content = await screen.findByRole("textbox", { name: "文件源码" });
     expect(content.querySelector(".aaw-javadoc .hljs-doctag")).toHaveTextContent("@param");
+    expect(content.querySelector(".aaw-javadoc .aaw-doc-param")).toHaveTextContent(/^user$/);
     expect(content.querySelectorAll(".aaw-javadoc")).toHaveLength(4);
     expect(EditorView.findFromDOM(content)!.state.doc.toString()).toBe(text);
   } finally {
@@ -757,6 +770,9 @@ it("Java 文档单段切换只改变展示，选中隐藏文本时自动展开�
     "class X {",
     "  /** 用户说明 <img src=x>",
     "   * @param name 姓名",
+    "   * @param <T> 类型",
+    "   * @param 用户ID",
+    "   * @param <img src=x> 不解析",
     "   * @return 用户",
     "   */",
     "  User get(String name);",
@@ -808,6 +824,10 @@ it("Java 文档单段切换只改变展示，选中隐藏文本时自动展开�
     expect(card).toHaveTextContent("用户说明 <img src=x>");
     expect(card.querySelector("img")).toBeNull();
     expect(card).toHaveTextContent("参数 name 姓名");
+    expect(Array.from(card.querySelectorAll(".aaw-doc-param"), (s) => s.textContent)).toEqual([
+      "name", "<T>", "用户ID",
+    ]);
+    expect(card).toHaveTextContent("参数 <img src=x> 不解析");
     expect(card).toHaveTextContent("返回 用户");
     expect(view.state.doc.toString()).toBe(text);
     expect(undo(view)).toBe(false);

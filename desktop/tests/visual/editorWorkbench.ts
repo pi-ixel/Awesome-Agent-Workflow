@@ -26,7 +26,16 @@ Object.assign(NativePanelService.prototype, {
   watch: () => Promise.resolve(() => {}),
   preview: (path: string) => Promise.resolve({
     kind: "text",
-    content: path.endsWith('/Other.java') ? 'class Other {}' : source,
+    content: path.endsWith('/Other.java') ? [
+      "class Other {}",
+      "interface Service {",
+      "    /** 查询用户",
+      "     * @param user 用户信息",
+      "     * @return 用户列表",
+      "     */",
+      "    String find(String user);",
+      "}",
+    ].join("\n") : source,
     mime: "text/plain",
     bytes: new TextEncoder().encode(source).length,
   }),

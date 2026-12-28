@@ -1,5 +1,5 @@
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
-import { docActionsChanged, docAt, docMode } from "./javaDocs.ts";
+import { docActionsChanged, docAt, docMode, markDocParameters } from "./javaDocs.ts";
 import { CodeIcon, FileReadIcon } from "../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
@@ -107,6 +107,10 @@ function syntax(language: string): Extension {
           marks.push(
             Decoration.mark({ class: docComment ? "hljs-comment aaw-javadoc" : node.className }).range(start, offset),
           );
+          if (docComment)
+            markDocParameters(node.textContent, (a, b) => {
+              marks.push(Decoration.mark({ class: "aaw-doc-param" }).range(start + a, start + b));
+            });
         }
       }
       visit(template.content);
@@ -130,6 +134,7 @@ function syntax(language: string): Extension {
     EditorView.outerDecorations.of(build),
     EditorView.theme({
       ".aaw-javadoc": { color: "var(--color-ok-ink)" },
+      ".aaw-doc-param": { color: "var(--color-ink)" },
       ".aaw-javadoc .hljs-doctag": {
         color: "inherit",
         fontWeight: "600",
@@ -335,9 +340,20 @@ export function SourceEditor({
                 padding: "4px 10px",
                 color: "var(--color-ink)",
                 whiteSpace: "pre-wrap",
-                maxWidth: "100%",
+                // On narrow panes reclaim indentation before wrapping any text.
+                "--card-indent": "clamp(0ch, 100% - 16em, var(--doc-indent))",
+                marginLeft: "calc(var(--card-indent) - var(--doc-indent))",
+                width: "min(28em, 100% - var(--card-indent) - 0.5rem - 1px)",
+                overflowWrap: "anywhere",
               },
-              ".aaw-doc-card > :first-child": { fontWeight: "600" },
+              ".aaw-doc-card > .block:first-child": { fontWeight: "600" },
+              ".aaw-doc-field": {
+                display: "flex",
+                flexWrap: "wrap",
+              },
+              ".aaw-doc-field > :first-child": { width: "4em" },
+              ".aaw-doc-field > :last-child": { flex: "1 0 min(8em, 100%)" },
+              ".aaw-doc-field .aaw-doc-param": { marginRight: "0.5em" },
             }),
           ]
         : []),
