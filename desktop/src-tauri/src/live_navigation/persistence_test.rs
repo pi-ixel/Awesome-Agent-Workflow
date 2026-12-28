@@ -200,6 +200,12 @@ fn navigation_native_restart() {
     let binding = bind(data.clone(), input.clone()).unwrap();
     let scope = active().unwrap();
     if phase == "background" {
+        let stale_catalog = scope.index();
+        let until = Instant::now() + Duration::from_secs(15);
+        while stale_catalog.sources().unwrap().is_none() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
         for n in 0..65 {
             std::fs::write(root.join(format!("Only{n}.java")), format!("class Only{n} {{}}")).unwrap();
         }
@@ -245,8 +251,38 @@ fn navigation_native_restart() {
         let result = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         assert_eq!(result["indexed"], 67);
         assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
-        scope.invalidate();
+        watch_start(&scope.root, 73);
+        let before = scope.epoch.load(Ordering::Acquire);
+        watch_end(Some(74));
+        assert_eq!(scope.epoch.load(Ordering::Acquire), before);
+        watch_end(Some(73));
+        assert!(scope.epoch.load(Ordering::Acquire) > before, "lost watcher must revoke the ready revision");
         assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{ERROR_NOTIFY_ENUM_DIR, ERROR_SUCCESS};
+            for failure in [Some(ERROR_SUCCESS), Some(ERROR_NOTIFY_ENUM_DIR), None] {
+                let mut status = run("indexStart").unwrap();
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while matches!(status["phase"].as_str(), Some("scanning" | "indexing")) {
+                    assert!(Instant::now() < deadline, "{status}");
+                    std::thread::sleep(Duration::from_millis(10));
+                    status = run("indexStatus").unwrap();
+                }
+                assert_eq!(status["phase"], "ready", "{status}");
+                let old = scope.epoch.load(Ordering::Acquire);
+                if let Some(error) = failure {
+                    indexing::coverage::inject(&scope, error, 0);
+                } else {
+                    std::fs::write(root.join("Only0.java"), "class OnlyX {}").unwrap();
+                }
+                while run("indexStatus").unwrap()["phase"] != "invalidated" {
+                    assert!(Instant::now() < deadline, "lost change {failure:?}");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(scope.epoch.load(Ordering::Acquire) > old);
+            }
+        }
         let busy = scope.cache.lock().unwrap();
         run("indexStart").unwrap();
         scope.invalidate();
@@ -888,4 +924,112 @@ fn admission_boundaries() {
     drop(scope);
     shutdown();
     assert!(released());
+}
+
+#[test]
+fn lost_watch_rejects_old_symbols_and_recovers() {
+    const CHILD: &str = "AAW_LOST_WATCH_SYMBOLS";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "live_navigation::persistence_test::lost_watch_rejects_old_symbols_and_recovers",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    use std::fs;
+    let fixture = tempfile::tempdir().unwrap();
+    let data = fixture.path().join("host");
+    let local = fixture.path().join("local");
+    let root = fixture.path().join("root");
+    for dir in [&data, &local, &root] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let root = root.canonicalize().unwrap();
+    let project = display_path(&root);
+    let workspace =
+        json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    )
+    .unwrap();
+    let file = root.join("ZTail.java");
+    let original = (0..151)
+        .map(|i| format!("class Needle{i:03} {{}}\n"))
+        .collect::<String>();
+    fs::write(&file, &original).unwrap();
+    lifecycle::set_profile(&data, &local);
+    settings::set_mask(15);
+    bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let run = |op| indexing::dispatch(&scope, op, None).unwrap();
+    let calibrate = || {
+        let mut page = run("indexStart");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while matches!(page["phase"].as_str(), Some("scanning" | "indexing")) {
+            assert!(Instant::now() < deadline, "{page}");
+            std::thread::sleep(Duration::from_millis(10));
+            page = run("indexStatus");
+        }
+        assert_eq!(page["phase"], "ready", "{page}");
+        assert_eq!(page["indexed"], 1);
+    };
+    let query = |seq, input| scope.query(seq, input, &Windows::default(), None);
+    let first = |seq| {
+        let mut page = query(seq, json!({"op":"symbolsFirst","query":"Needle"})).unwrap();
+        if page["continuation"].is_number() {
+            page = query(seq, json!({"op":"symbolsRest","query":"Needle",
+                "epoch":page["epoch"],"continuation":seq})).unwrap();
+        }
+        assert_eq!(page["complete"], true);
+        assert_eq!(page["total"], 151);
+        page
+    };
+    let tail = |seq, page: &Value| {
+        query(seq, json!({"op":"symbolsPage","query":"Needle",
+            "epoch":page["epoch"],"ticket":seq,"offset":150}))
+    };
+    watch_start(&root, 17);
+    calibrate();
+    let old = scope.cancel();
+    let page = first(old);
+    assert_eq!(page["items"][0]["name"], "Needle000");
+    let proof = json!({"op":"confirm","path":display_path(&file),"epoch":page["epoch"]});
+    watch_end(Some(18));
+    assert_eq!(scope.confirm(old, &proof).unwrap(), true);
+    watch_end(Some(17));
+    let updated = original.replace("Needle000", "Needle999");
+    assert_eq!(original.len(), updated.len());
+    fs::write(&file, updated).unwrap();
+    // No changed() notification, forced invalidation or new ticket before these checks.
+    assert!(scope.confirm(old, &proof).is_err());
+    assert!(tail(old, &page).is_err());
+    assert_eq!(run("indexStatus")["phase"], "invalidated");
+    let fresh = first(scope.cancel());
+    assert_ne!(fresh["epoch"], page["epoch"]);
+    assert!(!fresh["items"].as_array().unwrap().iter().any(|i| i["name"] == "Needle000"));
+    watch_start(&root, 19);
+    calibrate();
+    let ticket = scope.cancel();
+    let current = first(ticket);
+    let last = tail(ticket, &current).unwrap();
+    assert_eq!(last["complete"], true);
+    let names = [&current, &last].into_iter()
+        .flat_map(|p| p["items"].as_array().unwrap())
+        .map(|r| r["name"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), 151);
+    assert!(names.contains("Needle999") && !names.contains("Needle000"));
+    for n in 1..151 {
+        assert!(names.contains(format!("Needle{n:03}").as_str()));
+    }
+    let proof = json!({"op":"confirm","path":display_path(&file),"epoch":last["epoch"]});
+    assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
+    eprintln!("WATCH_PROBE old_ticket=rejected old_cursor=rejected same_length=true current=151");
 }

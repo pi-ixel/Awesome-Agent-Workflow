@@ -1,9 +1,11 @@
 //! One cancellable pass per bound workspace. A file count is not a semantic verdict.
 use super::*;
+#[cfg(windows)]
+pub(super) mod coverage;
 use std::sync::{TryLockError, atomic::AtomicBool};
 
 #[derive(Default)]
-pub(super) struct Task(Mutex<Option<Arc<Pass>>>, AtomicU64);
+pub(super) struct Task(Mutex<Option<Arc<Pass>>>, AtomicU64, Mutex<()>);
 
 // Register before looking for an in-flight token. A worker about to acquire
 // the cache may not have installed its token yet.
@@ -14,6 +16,8 @@ impl Drop for Foreground<'_> {
     }
 }
 struct Pass {
+    #[cfg(windows)]
+    coverage: Mutex<Option<coverage::Lease>>,
     epoch: u64,
     notify: Option<(tauri::AppHandle, String)>,
     started: Instant,
@@ -76,6 +80,10 @@ impl Task {
 }
 
 impl Pass {
+    #[cfg(windows)]
+    fn covered(&self, scope: &Scope) -> bool {
+        self.coverage.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|c| c.valid(&scope.root)))
+    }
     fn elapsed(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
@@ -88,6 +96,8 @@ impl Pass {
     }
     fn stop(&self, phase: &'static str) -> bool {
         self.stopped.store(true, Ordering::Release);
+        #[cfg(windows)]
+        if let Ok(mut monitor) = self.coverage.lock() { monitor.take(); }
         self.interrupt();
         if let Ok(mut state) = self.state.lock() {
             if state.phase == "cancelled" {
@@ -115,7 +125,8 @@ impl Pass {
     }
     fn run(&self, scope: &Scope) -> Result<bool> {
         self.check(scope)?;
-        let search = scope.index();
+        // A foreground catalog can predate acquisition of the coverage lease.
+        let search = Search::start(scope.root.clone());
         let mut names = loop {
             if !self.current(scope) {
                 return Err(STALE.into());
@@ -218,6 +229,24 @@ impl Pass {
 }
 
 fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
+    #[cfg(windows)]
+    let result = (|| {
+        pass.check(&scope)?;
+        let lease = coverage::arm(&scope, &pass)
+            .map_err(|e| format!("监听不可用，无法确认索引状态：{e}"))?;
+        {
+            let mut guard = pass.coverage.lock().map_err(|_| STALE)?;
+            if !pass.current(&scope) { return Err(STALE.to_string()); }
+            *guard = Some(lease);
+        }
+        let result = pass.run(&scope)?;
+        if !pass.covered(&scope) {
+            coverage::disconnect(&scope, &pass);
+            return Err(STALE.to_string());
+        }
+        Ok(result)
+    })();
+    #[cfg(not(windows))]
     let result = pass.run(&scope);
     if let Ok(mut cache) = scope.cache.lock()
         && let Ok(slot) = scope.indexing.0.lock()
@@ -255,6 +284,18 @@ pub(super) fn dispatch(
     if !active().is_some_and(|s| Arc::ptr_eq(&s, scope)) || !settings::running() {
         return Err(STALE.into());
     }
+    let _dispatch = scope.indexing.2.lock().map_err(|_| STALE)?;
+    #[cfg(windows)]
+    {
+        let active = scope.indexing.0.lock().map_err(|_| STALE)?.clone();
+        if let Some(p) = active
+            && p.current(scope)
+            && p.state.lock().is_ok_and(|s| matches!(s.phase, "partial" | "ready"))
+            && !p.covered(scope)
+        {
+            scope.forget(&[]);
+        }
+    }
     let mut slot = scope.indexing.0.lock().map_err(|_| STALE)?;
     if op == "indexStart"
         && !slot.as_ref().is_some_and(|p| {
@@ -265,6 +306,8 @@ pub(super) fn dispatch(
         })
     {
         let pass = Arc::new(Pass {
+            #[cfg(windows)]
+            coverage: Mutex::default(),
             epoch: scope.epoch.load(Ordering::Acquire),
             notify,
             started: Instant::now(),
