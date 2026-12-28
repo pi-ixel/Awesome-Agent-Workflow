@@ -232,6 +232,17 @@ fn navigation_native_restart() {
         assert_eq!(manual["indexed"], page["indexed"], "{manual}");
         assert_eq!(manual["persistent"], true, "{manual}");
         assert_eq!(manual["complete"], false, "unindexed Mapper XML: {manual}");
+        let name = "src/main/resources/mapper/demo/Item.xml";
+        let path = Path::new(binding["root"].as_str().unwrap()).join(name);
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let marker = scope.query(scope.cancel(),json!({
+            "op":"mapperOrigins","path":display_path(&path),"source":xml,
+            "visible":{"start":{"line":0,"character":0},"end":{"line":1,"character":0}}
+        }), &Windows::default(), Some((next_view(), Cancellation::default()))).unwrap();
+        assert!(scope.cache.lock().unwrap().mapper_sources.is_some(), "{marker}");
+        let report = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+        eprintln!("MAPPER_ACTIVE marker={marker} rebuild={report}");
+        assert_eq!(report["complete"],false);
         let large = {
             let mut cache = scope.cache.lock().unwrap();
             let epoch = scope.epoch.load(Ordering::Acquire);
@@ -239,6 +250,15 @@ fn navigation_native_restart() {
         };
         assert_eq!(large["complete"], false, "{large}");
         assert_eq!(large["indexed"], 2, "{large}");
+        for n in 0..4001 {
+            std::fs::write(root.join(format!("unrelated{n}.ts")), "export const enabled = 1").unwrap();
+        }
+        scope.forget(&[]);
+        let report = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+        eprintln!("MAPPER_LARGE {report}");
+        assert_eq!(report["complete"],false);
+        assert_eq!(report["planned"],4003);
+        assert_eq!(report["indexed"],4003);
         return;
     }
     if phase == "background" {
