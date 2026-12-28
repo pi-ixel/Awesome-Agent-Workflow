@@ -1256,6 +1256,15 @@ fn q106_fixture(direct: bool) {
                 let streams = Q106_READS.load(Ordering::Relaxed);
                 eprintln!("Q106 direct op={op} pass={attempt} elapsed={elapsed:?} streams={streams} answer={result:?}");
                 let Ok(answer) = result else { missing.push(op); continue };
+                if op == "definition" {
+                    assert_eq!(answer["path"], display_path(expected));
+                    assert_eq!(answer["text"], "interface Api { void run(); }");
+                    assert_eq!(answer["range"], json!({
+                        "start":{"line":0,"character":21},"end":{"line":0,"character":24}
+                    }));
+                    assert!(streams < 10004);
+                    continue;
+                }
                 let valid = answer["items"].as_array().is_some_and(|items|
                     items.iter().any(|hit| hit["path"] == display_path(expected)
                         && (op == "references" || hit["exact"] == true)));
