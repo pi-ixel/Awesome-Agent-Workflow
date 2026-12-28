@@ -189,6 +189,18 @@ impl Ledger {
             }
         }
         let token = format!("{:032x}", new_generation());
+        // Only the exact identity match above can reopen a generation. A fresh
+        // grant must not inherit a retired, active or orphaned directory.
+        if self.home.join(&token).try_exists()?
+            || self.retired.iter().any(|key| key.eq_ignore_ascii_case(&token))
+            || self.records.values().any(|entry| {
+                entry["generation"]
+                    .as_str()
+                    .is_some_and(|key| key.eq_ignore_ascii_case(&token))
+            })
+        {
+            return Err(invalid());
+        }
         self.records.insert(
             project.into(),
             json!({"identity":identity,"generation":token}),
