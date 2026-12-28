@@ -728,6 +728,15 @@ it("Mapper 路径即使当前无映射声明也保留空列，不生成虚假按
   expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBeTruthy();
   expect(view.scrollDOM.querySelector(".code-gutter")).toBeNull();
 });
+// origins() runs before epoch confirmation and the React effect installing the listener.
+function trackMapperHover(view: EditorView) {
+  const listeners = vi.spyOn(view.contentDOM, "addEventListener");
+  return async () => {
+    await waitFor(() => expect(listeners.mock.calls.some(([event, , options]) =>
+      event === "mousemove" && typeof options === "object" && !!options?.signal)).toBe(true));
+    listeners.mockRestore();
+  };
+}
 async function mapperGutter(path: string) {
   const xml = path === mapperXml;
   const origin = xml ? xmlSpan : javaSpan;
@@ -748,6 +757,7 @@ async function mapperGutter(path: string) {
   t.versions.set(mapperJava, "j1");
   t.versions.set(mapperXml, "x1");
   const view = await mapperView(xml ? xmlStatement : javaMethod);
+  const hoverInstalled = xml ? trackMapperHover(view) : undefined;
   const lane = view.scrollDOM.querySelector(".aaw-source-markers");
   expect(lane).toBeTruthy();
   mapperViewport(view);
@@ -755,6 +765,7 @@ async function mapperGutter(path: string) {
     name: (xml ? "查找 Java 声明" : "查找 Mapper") + " selectUserById",
   });
   expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBe(lane);
+  await hoverInstalled?.();
   return { ...t, arrow, inspectCode, mapperOrigins, resolveOrList, origin, view };
 }
 it.each([mapperJava, mapperXml])("Mapper 箭头按可见声明查找，点击后只查一次并居中：%s", async (path) => {
@@ -1923,8 +1934,10 @@ it("Mapper 类型通过独立悬停读签名，保留推断、歧义和取消，
   const t = setup({ mapperOrigins: origins, inspectCode: vi.fn(), cancelView: vi.fn(),
     resolveOrList: vi.fn(), editorCall: editorCall as Grant["editorCall"] }, () => source, mapperXml);
   const view = await mapperView('<resultMap type="SysUser" id="row"/>');
+  const hoverInstalled = trackMapperHover(view);
   mapperViewport(view);
-  await waitFor(() => expect(origins).toHaveBeenCalled());
+  await hoverInstalled();
+  expect(origins).toHaveBeenCalled();
   vi.spyOn(view, "posAtCoords").mockReturnValue(view.state.doc.line(2).from + 19);
   vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 10, right: 10, top: 0, bottom: 22 });
   const move = () => fireEvent.mouseMove(view.contentDOM, { clientX: 12, clientY: 10, ctrlKey: true });
@@ -1937,6 +1950,13 @@ it("Mapper 类型通过独立悬停读签名，保留推断、歧义和取消，
   expect(tooltip).toHaveTextContent("推断");
   expect(tooltip).toHaveTextContent("public class SysUser extends BaseEntity");
   expect(tooltip).toHaveTextContent("demo.SysUser");
+  const pressed = link()!;
+  fireEvent.mouseDown(pressed, { ctrlKey: true, clientX: 12, clientY: 10, button: 0 });
+  expect(link()).toBe(pressed);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.mouseLeave(view.contentDOM);
+  expect(link()).toBeNull();
+  expect(t.grant.resolveOrList).not.toHaveBeenCalled();
   clear();
   expect(screen.queryByRole("tooltip")).toBeNull();
   rows = [row, { ...row, summary: "other.SysUser" }];

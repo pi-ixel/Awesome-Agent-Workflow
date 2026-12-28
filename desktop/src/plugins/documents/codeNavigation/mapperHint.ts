@@ -154,11 +154,23 @@ export function mapperHint(view: EditorView, markers: {
       show(null);
     }
   }
+  function press(event: MouseEvent) {
+    if (event.button !== 0 || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+        !(event.target instanceof Element) || !event.target.closest(".aaw-mapper-link")) return clear();
+    const item = view.state.field(hint, false);
+    if (!item || !markers.valid() || view.composing) return clear();
+    // Keep the pressed DOM target alive until click. Removing the decoration
+    // or letting CM start a selection here suppresses Chromium's click.
+    event.preventDefault();
+    window.clearTimeout(timer);
+    if (item.expanded) view.dispatch({ effects: update.of({ ...item, expanded: false }) });
+  }
   const controller = new AbortController();
   const { signal } = controller;
   content.addEventListener("mousemove", move, { signal });
   content.addEventListener("mouseleave", clear, { signal });
-  content.addEventListener("mousedown", clear, { signal });
+  content.addEventListener("mousedown", press, { capture: true, signal });
+  content.addEventListener("click", clear, { signal });
   scrollDOM.addEventListener("scroll", clear, { signal });
   owner.addEventListener("keydown", key, { capture: true, signal });
   owner.addEventListener("keyup", key, { capture: true, signal });
