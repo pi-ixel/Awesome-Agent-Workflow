@@ -20,10 +20,11 @@ it("按本地日期算：起止当天都算，元旦跨年，平常没有", () =
   expect(on(12, 19, 23)).toBeNull();
   expect(on(12, 20, 0)).toBe("christmas");
   expect(on(12, 27, 23)).toBe("christmas");
-  expect(on(12, 28, 0)).toBe("new-year");
-  expect(on(1, 1)).toBe("new-year");
-  expect(on(1, 5, 23)).toBe("new-year");
-  expect(on(1, 6, 0)).toBeNull();
+  expect(on(12, 28, 0)).toBeNull();
+  expect(on(12, 30, 23)).toBeNull();
+  expect(on(12, 31, 0)).toBe("new-year");
+  expect(on(1, 1, 23)).toBe("new-year");
+  expect(on(1, 2, 0)).toBeNull();
   expect(on(6, 15)).toBeNull();
   expect(untilTomorrow(new Date(2026, 11, 27, 23, 59, 30))).toBe(31_000);
 });
@@ -41,9 +42,14 @@ async function start(now: Date) {
 }
 
 it("过了午夜自动换装，节过完换回平常；停用时马上脱下", async () => {
-  const { fiber, worn } = await start(new Date(2026, 11, 27, 23, 59, 30));
-  expect(worn()).toBe("christmas");
+  const { fiber, worn } = await start(new Date(2026, 11, 30, 23, 59, 30));
+  expect(worn()).toBeNull();
   await vi.advanceTimersByTimeAsync(31_000);
+  expect(worn()).toBe("new-year");
+  await vi.advanceTimersByTimeAsync(2 * 86_400_000);
+  expect(worn()).toBeNull();
+  vi.setSystemTime(new Date(2026, 11, 31, 9));
+  window.dispatchEvent(new Event("focus"));
   expect(worn()).toBe("new-year");
   await fiber.dispose();
   expect(worn()).toBeNull();
