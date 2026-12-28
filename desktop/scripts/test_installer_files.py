@@ -229,6 +229,21 @@ Section Install
         self.assertEqual(self.sidecar.read_bytes(), b"updated")
         self.assertEqual(self.main.read_bytes(), b"updated")
 
+    def test_reused_pid_with_wrong_restart_manager_creation_time_is_not_stopped(self):
+        # Keep RM's real PID and the correct executable, but invalidate its FILETIME.
+        original = self.template()
+        read_pid = "System::Call '*$4(i .r5)'"
+        self.assertEqual(original.count(read_pid), 1)
+        self.template = lambda: original.replace(
+            read_pid, read_pid + "\nSystem::Call '*$4(i r5, i 0, i 0)'"
+        )
+        self.build()
+        self.program(self.sidecar)
+        process = self.spawn(self.sidecar)
+        self.assertNotEqual(self.install(), 0)
+        self.assertIsNone(process.poll())
+        self.assertEqual(self.main.read_bytes(), b"old")
+
     def test_same_name_reader_of_installed_resource_is_not_the_installed_process(self):
         self.build()
         self.program(self.sidecar)
