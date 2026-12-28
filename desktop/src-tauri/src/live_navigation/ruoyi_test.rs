@@ -457,7 +457,11 @@ fn java_mapper_host_contract() {
         stale["epoch"] = json!(0);
         assert!(hover(stale).is_err());
         let mut wrong = input.clone();
-        wrong["source"] = json!("changed");
+        let current = input["source"].as_str().unwrap();
+        let changed = current.replacen("SysUser", "SysRole", 1);
+        assert_ne!(current, changed);
+        assert_eq!(current.len(), changed.len());
+        wrong["source"] = json!(changed);
         assert!(hover(wrong).is_err());
         let mut plain = input;
         plain["path"] = json!(display_path(&bound.join(other)));
