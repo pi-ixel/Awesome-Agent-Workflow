@@ -1930,6 +1930,14 @@ it.each([
   t.grant.candidates = candidates;
   const view = contextSelection(await t.row(a));
   expect(view.state.sliceDoc(0, 2)).toBe("go");
+  const menu = await screen.findByRole("menu", { name: "选区操作" });
+  const commands = Array.from(menu.querySelectorAll("[data-menu-item],[role=separator]"),
+    item => item.getAttribute("data-menu-item") ?? "|");
+  const from = commands.indexOf("definition");
+  expect(commands.slice(from - 1, from + 4)).toEqual([
+    "|", "definition", "implementation", "references", "type-definition",
+  ]);
+  expect(commands).not.toContain("inlineEdit");
   fireEvent.click(await screen.findByText(label));
   if (operation === "definition") {
     await t.row(b);

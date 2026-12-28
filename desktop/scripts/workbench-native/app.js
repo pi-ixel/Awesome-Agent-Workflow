@@ -361,6 +361,11 @@ export async function run(mode, root, stage, sleep) {
       await sleep(700);
       await shot(5);
       const entry = () => all('[aria-label="消息输入框"]')[0];
+      const annotationVisible = () =>
+        !!btn("批注") || !!btn("添加批注") ||
+        all('[role="menuitem"]').some(el =>
+          [el.ariaLabel, el.innerText.trim()].some(label => label === "批注" || label === "添加批注"),
+        );
       const select = async (n, quote = true) => {
         await click(() => fileRow(n), "line" + n, 32);
         const line = fileRow(n);
@@ -385,7 +390,7 @@ export async function run(mode, root, stage, sleep) {
           "complete wrapped selection",
         );
         await sleep(250);
-        if (btn("移除本次编辑器引用") || btn("批注")) throw Error("implicit selection action");
+        if (btn("移除本次编辑器引用") || annotationVisible()) throw Error("implicit selection action");
         if (!quote) return;
         await press("Enter", "Enter", 13, 2);
         await wait(() => btn("移除本次编辑器引用"), "context");
@@ -418,7 +423,7 @@ export async function run(mode, root, stage, sleep) {
       await insert("findFirst");
       await wait(() => all(".cm-searchMatch-selected").length, "generated hit");
       await sleep(250);
-      if (!entry() || entry().value || btn("移除本次编辑器引用") || btn("批注"))
+      if (!entry() || entry().value || btn("移除本次编辑器引用") || annotationVisible())
         throw Error("implicit action from find hit");
       await select(3);
       await wait(() => query() && btn("移除本次编辑器引用"), "explicit quote while finding");
