@@ -233,11 +233,9 @@ fn navigation_native_restart() {
         assert_eq!(manual["indexed"], page["indexed"], "{manual}");
         assert_eq!(manual["persistent"], true, "{manual}");
         assert_eq!(manual["complete"], true, "persisted Mapper XML: {manual}");
-        let large = {
-            let mut cache = scope.cache.lock().unwrap();
-            let epoch = scope.epoch.load(Ordering::Acquire);
-            scope.rebuild_large(&mut cache, scope.cancel(), epoch).unwrap()
-        };
+        // Rebuilding drops the bound catalog. Re-enter through the public command.
+        let large = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
+        eprintln!("MAPPER_REPEAT {large}");
         assert_eq!(large["complete"], true, "{large}");
         assert_eq!(large["indexed"], 3, "{large}");
         return;
