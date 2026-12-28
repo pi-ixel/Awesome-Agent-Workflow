@@ -5,7 +5,37 @@ use hyper_lsp_core::shared::{Runtime, Session};
 use hyper_rust_lsp::core::SharedRust;
 use hyper_web_lsp::WebAnalysis;
 
+
+struct Snapshot {
+    sources: BTreeMap<String,(Arc<str>,[u8;32])>,
+    live: Arc<dyn Fn(bool)->bool + Send + Sync>,
+    generation: u64,
+    reads: AtomicU64,
+}
+impl hyper_lsp_core::shared::WorkspaceFiles for Snapshot {
+    fn current(&self)->bool { (self.live)(true) }
+    fn trusted_epoch(&self)->Option<u64>{self.current().then_some(self.generation)}
+    fn confirmed_digest(&self,k:&str)->Result<Option<[u8;32]>>{
+        if !self.current(){return Err(Error::Stale)}
+        Ok(Some(self.sources.get(k).ok_or(Error::Denied)?.1))
+    }
+    fn read(&self,k:&str)->Result<Arc<str>>{
+        if !self.current(){return Err(Error::Stale)}
+        self.reads.fetch_add(1,Ordering::Relaxed);
+        Ok(self.sources.get(k).ok_or(Error::Denied)?.0.clone())
+    }
+    fn visit(&self,c:&Cancellation,f:&mut dyn FnMut(&str)->Result<()>)->Result<()>{
+        for k in self.sources.keys(){
+            if c.cancelled(){return Err(Error::Cancelled)}
+            if !self.current(){return Err(Error::Stale)}
+            f(k)?;
+        }
+        Ok(())
+    }
+}
+type Witness=(Arc<Snapshot>,hyper_lsp_core::shared::CandidateScope);
 pub struct Domain {
+    proof: Option<Arc<std::sync::OnceLock<Witness>>>,
     rt: Runtime,
     // Public foreground use permanently excludes this runtime from Saved/Release
     // batches, even if a caller passes a different session identifier later.
@@ -19,6 +49,30 @@ pub struct Domain {
     rust: Option<SharedRust>,
 }
 impl Domain {
+    pub(crate) fn start_proof(&mut self,s:&Arc<Session>,id:&str,disk:&Files,live:Arc<dyn Fn(bool)->bool+Send+Sync>,generation:u64){
+        if self.proof.is_some() || self.memory_only() || !self.storage_ready() {return}
+        let Some(rust)=&self.rust else {return};
+        let spec=rust.analysis().clone();
+        let slot=Arc::new(std::sync::OnceLock::new());
+        self.proof=Some(slot.clone());
+        let root=self.root.clone();let files=disk.clone();let id=id.to_owned();let session=s.clone();
+        std::thread::spawn(move||{
+            use sha2::{Digest,Sha256};
+            let rt=std::time::Instant::now();
+            if !live(false){eprintln!("RB stale_start");return}
+            let mut sources=BTreeMap::new();
+            for (n,t) in files {
+                let Ok(k)=uri(Language::Rust,&root,&n) else{return};
+                let digest=Sha256::digest(t.as_bytes()).into();
+                if sources.insert(k,(t,digest)).is_some(){return}
+            }
+            let snap=Arc::new(Snapshot{sources,live,generation,reads:AtomicU64::new(0)});
+            let h=session.handle_with_files(snap.clone());
+            let result=h.host.prepare_candidates(&id,&spec,&Cancellation::default());
+            eprintln!("RB prepare={} files={} result={:?}",rt.elapsed().as_micros(),snap.sources.len(),result.as_ref().map(|v|v.is_some()));
+            if let Ok(Some(w))=result && (snap.live)(false) {let _=slot.set((snap,w));}
+        });
+    }
     // Caller supplies an opaque grant identity, not a path or a renderer-controlled key.
     pub fn open(
         root: &Path,
@@ -73,7 +127,7 @@ impl Domain {
             base,
             java: None,
             web: None,
-            rust: None,
+            rust: None, proof:None,
         })
     }
     pub(crate) fn memory_only(&self) -> bool {
@@ -282,10 +336,20 @@ impl Domain {
             }
             Language::Rust => {
                 let rust = self.rust.as_ref().ok_or(Error::Unavailable)?;
-                let (p, h) = match files {
+                let rt=std::time::Instant::now();
+                let mut chosen=None;
+                if files.is_none() && let Some(c)=prepare && let Some((snap,w))=self.proof.as_ref().and_then(|v|v.get()) {
+                    if !(snap.live)(false){return Err(Error::Stale)}
+                    let (provider,h)=rust.bind_with_files(s.clone(),snap.clone(),SLICE)?;
+                    let bound=provider.rebind_candidates(&h,id,w,c);
+                    eprintln!("RB bind={} result={bound:?} reads={}",rt.elapsed().as_micros(),snap.reads.load(Ordering::Relaxed));
+                    if !(snap.live)(false){return Err(Error::Stale)}
+                    if bound? {chosen=Some((provider,h))}
+                }
+                let (p, h) = if let Some(pair)=chosen{pair}else{match files {
                     Some(f) => rust.bind_with_files(s, f, SLICE)?,
                     None => rust.bind(s, SLICE)?,
-                };
+                }};
                 let p = Arc::new(p);
                 extension = p.clone();
                 assistance = p.clone();

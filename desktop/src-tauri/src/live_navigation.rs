@@ -1240,16 +1240,25 @@ impl Scope {
                     }
                     let (domain, session) = cache.domain.as_mut().ok_or(STALE)?;
                     let mut w = domain
-                        .bind_snapshot(
+                        .bind_preparing_java(
                             lang,
                             &self.key,
                             session.clone(),
                             cache.disk.get("Cargo.toml").map(AsRef::as_ref),
                             mapper::manifest(lang, &cache.inventory, &cache.mapper_sources),
+                            (lang==Language::Rust && cache.dirty.len()==1).then_some(&read_token),
                         )
                         .map_err(|e| format!("{e:?}"))?;
                     w.continuations = self.editor_cursors.clone();
                     cache.workers.push((lang, w));
+                }
+                if lang==Language::Rust && cache.dirty.is_empty() && cache.editor.is_empty() && cache.pending.is_empty()
+                && cache.inventory.is_none() && !cache.partial && cache.disk.contains_key("Cargo.toml")
+                && cache.disk.keys().all(|n|n=="Cargo.toml"||n.ends_with(".rs"))
+                && std::env::var("Q106_AB").as_deref()==Ok("new")
+                && let Some(guard)=self.indexing.proof_guard(self,epoch,cache.disk.len()-1)
+                && let Some((d,s))=cache.domain.as_mut(){
+                    d.start_proof(s,&self.key,&cache.disk,guard,next_view());
                 }
                 requested.push(lang);
             }
