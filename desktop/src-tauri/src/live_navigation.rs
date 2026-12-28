@@ -268,6 +268,7 @@ impl Scope {
     // 先使清单与在途请求失效，不能等待调用方可能仍持有的分析缓存锁。
     // 撤权时保留 domain，最后一位读取者退出后再清理其持久化授权。
     fn fence_reads(&self) -> (u64, u64) {
+        eprintln!("FENCE {}",std::backtrace::Backtrace::force_capture());
         let epoch = next_view();
         let previous = self.epoch.fetch_max(epoch, Ordering::AcqRel);
         if let Ok(mut c) = self.catalog.lock() {

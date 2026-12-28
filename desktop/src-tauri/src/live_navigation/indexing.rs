@@ -95,6 +95,7 @@ impl Pass {
         }
     }
     fn stop(&self, phase: &'static str) -> bool {
+        eprintln!("PASS stop={phase} stack={}",std::backtrace::Backtrace::force_capture());
         self.stopped.store(true, Ordering::Release);
         #[cfg(windows)]
         if let Ok(mut monitor) = self.coverage.lock() { monitor.take(); }
@@ -268,6 +269,7 @@ fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
     })();
     #[cfg(not(windows))]
     let result = pass.run(&scope);
+    eprintln!("PASS done={result:?} epoch={}/{} stopped={}",scope.epoch.load(Ordering::Acquire),pass.epoch.load(Ordering::Acquire),pass.stopped.load(Ordering::Acquire));
     if let Ok(mut cache) = scope.cache.lock()
         && let Ok(slot) = scope.indexing.0.lock()
         && slot.as_ref().is_some_and(|p| Arc::ptr_eq(p, &pass))

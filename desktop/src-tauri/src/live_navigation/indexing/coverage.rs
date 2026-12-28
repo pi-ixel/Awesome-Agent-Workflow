@@ -60,6 +60,7 @@ fn notice(error: u32, bytes: u32) -> Notice {
 }
 
 fn retire(scope: &Scope, pass: &Pass, event: Notice) {
+    eprintln!("RETIRE kind={event:?}");
     // Serialize replacement and cancellation without holding the slot during invalidate().
     let Ok(_lifecycle) = scope.indexing.2.lock() else { return };
     if !pass.current(scope) || !scope.indexing.0.lock().is_ok_and(|slot| {
@@ -125,6 +126,7 @@ pub(super) fn arm(scope: &Arc<Scope>, pass: &Arc<Pass>) -> io::Result<Lease> {
             io::Error::last_os_error().raw_os_error().unwrap_or(-1) as u32
         } else { ERROR_SUCCESS };
         let reason = notice(code, count);
+        eprintln!("WATCH kind={reason:?} code={code} count={count} action={}",buffer[1]);
         if reason == Notice::Changed && excluded_batch(&buffer, count as usize) {
             continue;
         }
