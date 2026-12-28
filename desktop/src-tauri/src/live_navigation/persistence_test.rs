@@ -1160,3 +1160,88 @@ fn lost_watch_rejects_old_symbols_and_recovers() {
     assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
     eprintln!("WATCH_PROBE old_ticket=rejected old_cursor=rejected same_length=true current=151");
 }
+
+#[test]
+#[ignore = "separate Windows process, disposable public copy"]
+fn q106_ready_scope() {
+    use std::fs;
+    use crate::language_services::inventory::Q106_READS;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("host");
+    let local = temp.path().join("local");
+    let root = temp.path().join("root");
+    for dir in [&root, &data, &local] { fs::create_dir(dir).unwrap(); }
+    let root = root.canonicalize().unwrap();
+    let api = root.join("Api.java");
+    let target = root.join("zzImpl0.java");
+    let source = "interface Api { void run(Long id); }";
+    let implementation = "class Impl0 implements Api { public void run(Long id) {} }";
+    fs::write(&api, source).unwrap();
+    fs::write(&target, implementation).unwrap();
+    fs::write(root.join("Caller.java"), "class Caller { Api api; void call(Long id){ api.run(id); } }").unwrap();
+    fs::create_dir(root.join("witness")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    for n in 0..10_000 {
+        fs::write(root.join(format!("witness/Noise{n}.java")), format!("package isolated; class Noise{n} {{}}")).unwrap();
+    }
+    let symbols: String = (0..151).map(|i| format!("class Needle{i:03} {{}}\n")).collect();
+    fs::write(root.join("ZTail.java"), symbols).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    let project = display_path(&root);
+    let workspace = json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    ).unwrap();
+    lifecycle::set_profile(&data, &local);
+    settings::set_mask(15);
+    bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let run = |op| indexing::dispatch(&scope, op, None).unwrap();
+    let start = Instant::now();
+    let mut page = run("indexStart");
+    let mut invalidations = 0;
+    while matches!(page["phase"].as_str(), Some("scanning" | "indexing" | "invalidated")) {
+        assert!(start.elapsed() < Duration::from_secs(600), "{page}");
+        if page["phase"]=="invalidated" {
+            invalidations += 1;
+            eprintln!("Q106 recalibration {invalidations} {page}");
+            assert!(invalidations <= 3);
+            std::thread::sleep(Duration::from_millis(750));
+            page = run("indexStart");
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+            page = run("indexStatus");
+        }
+    }
+    eprintln!("Q106 activation elapsed={:?}", start.elapsed());
+    eprintln!("Q106 background {page}");
+    assert_eq!(page["phase"], "ready");
+    let prepared = scope.cache.lock().unwrap().prepared_saved;
+    eprintln!("Q106 prepared at ready={prepared}");
+    let mut reads = Vec::new();
+    for n in 0..2 {
+        let seq = scope.cancel();
+        Q106_READS.store(0, Ordering::Relaxed);
+        let now = Instant::now();
+        let result = scope.query(seq, json!({
+            "op":"relations","path":display_path(&api),"source":source,
+            "visible":{"start":{"line":0,"character":0},"end":{"line":0,"character":source.len()}}
+        }), &Windows::default(), Some((next_view(), Cancellation::default())));
+        let files = Q106_READS.load(Ordering::Relaxed);
+        eprintln!("Q106 query={n} streams={files} elapsed={:?} status={:?}",now.elapsed(),result.as_ref().map(|_| ()));
+        reads.push(files);
+        let rows = result.unwrap();
+        let hit = rows["items"].as_array().unwrap().iter().find(|r| r["name"]=="run" && r["down"]==true && r["exact"]==true && r["path"]==display_path(&target)).unwrap_or_else(|| panic!("{rows}"));
+        let proof = json!({"op":"confirm","path":hit["path"],"epoch":hit["epoch"]});
+        assert_eq!(scope.confirm(seq, &proof).unwrap(), true);
+        if n == 1 {
+            fs::write(&target, implementation.replace("run","old")).unwrap();
+            assert!(scope.confirm(seq, &proof).is_err());
+            eprintln!("Q106 same-length stale proof rejected");
+        }
+    }
+    assert_eq!(page["indexed"],10004);
+    assert!(prepared);
+    assert!(reads.iter().all(|n| *n < 10004), "whole inventory reread {reads:?}");
+}
