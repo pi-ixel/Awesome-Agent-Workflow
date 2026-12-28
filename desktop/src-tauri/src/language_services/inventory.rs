@@ -197,6 +197,8 @@ fn stream(
         return Err(Error::Stale);
     }
     check()?;
+    #[cfg(all(test, windows, aaw_navigation))]
+    crate::live_navigation::query_probe::read(path, bytes, true);
     Ok((digest.finalize().into(), bytes))
 }
 
@@ -373,6 +375,8 @@ impl Inventory {
                 return Err(Error::Stale);
             }
             self.reads.check()?;
+            #[cfg(all(test, windows, aaw_navigation))]
+            crate::live_navigation::query_probe::visited(key);
             visit(key)?;
         }
         if !self.valid() {
@@ -395,6 +399,8 @@ impl Inventory {
             }
             self.reads.check()
         };
+        #[cfg(all(test, windows, aaw_navigation))]
+        crate::live_navigation::query_probe::event(|m| m.callbacks += 1);
         let expected = usize::try_from(entry.bytes).map_err(|_| Error::BudgetExceeded)?;
         let mut data = Vec::new();
         let (digest, _) = stream(&path, Some(entry.bytes), &check, |chunk| {
