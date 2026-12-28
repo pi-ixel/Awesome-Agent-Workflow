@@ -7,6 +7,7 @@ import {
 // This is the editor's own persisted font size, independent of the chrome.
 const fontSize = 14;
 export const defaultEditorPreferences = {
+  renderJavaDocs: false,
   autoSave: true,
   autoSaveDelayMs: 3000,
   saveOnBlur: true,
@@ -48,6 +49,7 @@ function settings(value: unknown): Options {
   const d = defaultEditorPreferences;
   const fontSize = bounded(raw.fontSize, d.fontSize, 8, 72);
   return {
+    renderJavaDocs: raw.renderJavaDocs === true,
     autoSave: raw.autoSave !== false,
     autoSaveDelayMs: bounded(
       raw.autoSaveDelayMs,

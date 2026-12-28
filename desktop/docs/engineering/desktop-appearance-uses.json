@@ -125,6 +125,10 @@
   "plugins/documents/ui/javaDefinition.ts": [
     "专用渲染依赖 · @codemirror/view"
   ],
+  "plugins/documents/ui/javaDocs.ts": [
+    "专用渲染依赖 · @codemirror/state",
+    "专用渲染依赖 · @codemirror/view"
+  ],
   "plugins/documents/ui/markdownFind.ts": [
     "专用渲染依赖 · @codemirror/search",
     "专用渲染依赖 · @codemirror/state",
