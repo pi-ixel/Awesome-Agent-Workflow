@@ -1,6 +1,7 @@
 export type IndexProgress = {
   phase: "scanning" | "indexing" | "ready" | "partial" | "failed" | "cancelled" | "idle";
   planned: number;
+  mapperCandidates?: number;
   indexed: number;
   analyzed: number;
   elapsedMs: number;
@@ -129,11 +130,14 @@ export function indexSummary(value: Snapshot) {
   if (!p) return value.issue ?? "未能确认后台索引状态";
   const elapsed = (p.elapsedMs / 1000).toFixed(1) + " 秒";
   if (p.phase === "scanning") return "正在扫描文件 · " + elapsed;
-  if (p.phase === "idle") return "尚未建立索引";
+  if (p.phase === "idle") return "当前没有可索引的源文件";
   const phase = {
     indexing: "正在索引", ready: "索引已就绪", partial: "索引覆盖不完整",
     cancelled: "已取消后台索引", failed: "后台索引失败",
   }[p.phase];
   const count = p.planned ? p.analyzed + "/" + p.planned : p.analyzed;
-  return phase + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed;
+  const deferred = p.phase === "partial" && p.mapperCandidates
+    ? " · 另有 " + p.mapperCandidates + " 个 XML 候选按需查询"
+    : "";
+  return phase + deferred + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed;
 }

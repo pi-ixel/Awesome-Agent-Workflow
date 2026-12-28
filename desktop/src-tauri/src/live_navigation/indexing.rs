@@ -13,6 +13,7 @@ struct Pass {
 }
 struct State {
     phase: &'static str,
+    mapper_candidates: usize,
     planned: usize,
     analyzed: usize,
     indexed: usize,
@@ -23,6 +24,7 @@ impl State {
     fn new(phase: &'static str) -> Self {
         Self {
             phase,
+            mapper_candidates: 0,
             planned: 0,
             analyzed: 0,
             indexed: 0,
@@ -31,7 +33,7 @@ impl State {
         }
     }
     fn value(&self, elapsed: u64) -> Value {
-        json!({"phase":self.phase, "planned":self.planned, "analyzed":self.analyzed,
+        json!({"phase":self.phase, "mapperCandidates":self.mapper_candidates, "planned":self.planned, "analyzed":self.analyzed,
             "indexed":self.indexed, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
     }
 }
@@ -97,7 +99,7 @@ impl Pass {
             }
             std::thread::sleep(Duration::from_millis(15));
         };
-        let has_mapper_inputs = names.iter().any(|name| mapper_path(name));
+        let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
         let manifest = names.iter().any(|n| n == "Cargo.toml") && settings::enabled(Language::Rust);
         names.retain(|n| {
             !project_model(n) && language(n).is_some() && n.rsplit('/').next() != Some("Cargo.toml")
@@ -108,13 +110,14 @@ impl Pass {
                 return Err(STALE.into());
             }
             state.planned = names.len();
+            state.mapper_candidates = mapper_candidates;
             state.phase = "indexing";
         }
         let key = uuid::Uuid::new_v4().to_string();
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
         // Mapper XML is resolved separately by the Java H1 manifest. It cannot be
         // counted as a durable Java source until the provider proves XML coverage.
-        let mut complete = !has_mapper_inputs;
+        let mut complete = mapper_candidates == 0;
         for group in names.chunks(32) {
             let mut paths = group.to_vec();
             if manifest && paths.iter().any(|p| language(p) == Some(Language::Rust)) {
@@ -191,6 +194,7 @@ fn worker(scope: Arc<Scope>, pass: Arc<Pass>) {
             state.phase = "cancelled";
         } else {
             state.phase = match result {
+                Ok(true) if state.planned == 0 => "idle",
                 Ok(true) if state.indexed == state.planned && state.analyzed == state.planned => {
                     "ready"
                 }
@@ -209,7 +213,14 @@ pub(super) fn dispatch(scope: &Arc<Scope>, op: &str) -> Result<Value> {
         return Err(STALE.into());
     }
     let mut slot = scope.indexing.0.lock().map_err(|_| STALE)?;
-    if op == "indexStart" && !slot.as_ref().is_some_and(|p| p.current(scope)) {
+    if op == "indexStart"
+        && !slot.as_ref().is_some_and(|p| {
+            p.current(scope)
+                && p.state
+                    .lock()
+                    .is_ok_and(|s| matches!(s.phase, "scanning" | "indexing" | "ready"))
+        })
+    {
         let pass = Arc::new(Pass {
             epoch: scope.epoch.load(Ordering::Acquire),
             started: Instant::now(),
