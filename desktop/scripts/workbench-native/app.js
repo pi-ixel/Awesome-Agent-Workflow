@@ -137,7 +137,10 @@ export async function run(mode, root, stage, sleep) {
     }
     const [x, y] = await move(el, dx);
     const hit = document.elementFromPoint(x, y);
-    if (!hit || ((pane || label === "保存文件") && !el.contains(hit)))
+    if (label === "关闭查找")
+      await stage("find close x=" + x + " dock=" + el.closest("[data-file-find]")?.clientWidth +
+        " hit=" + hit?.tagName + " owned=" + el.contains(hit));
+    if (!hit || ((pane || label === "保存文件" || label === "关闭查找") && !el.contains(hit)))
       throw Error("target not visible " + label);
     const n = trusted;
     if (label === "line12" || label === "gutter7") {
@@ -410,6 +413,7 @@ export async function run(mode, root, stage, sleep) {
       await select(3);
       await wait(() => query() && btn("移除本次编辑器引用"), "explicit quote while finding");
       await button("关闭查找");
+      await stage("after close query=" + !!query() + " quoted=" + !!btn("移除本次编辑器引用"));
       await wait(() => !query() && btn("移除本次编辑器引用"), "quote retained after closing find");
       await stage("find hit and drag silent until explicit quote");
       await shot(6);

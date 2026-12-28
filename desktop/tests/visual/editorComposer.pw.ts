@@ -43,6 +43,38 @@ async function openConversation(page: Page, baseURL: string | undefined, mode = 
   return { select, send, reference, input, button };
 }
 
+test("窄屏查找手动选区引用后，关闭按钮可点且已添加的引用保留", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1028, height: 750 });
+  const { button, reference } = await openConversation(page, baseURL);
+  const line = page.locator('.cm-content:visible .cm-line[data-file-line="3"]');
+  await line.click({ position: { x: 32, y: 5 } });
+  await page.keyboard.press("Control+f");
+  const query = page.getByPlaceholder("搜索当前文件");
+  await query.fill("findFirst");
+  await expect(line.locator(".cm-searchMatch-selected").first()).toBeVisible();
+  await line.click({ position: { x: 32, y: 5 } });
+  const box = (await line.boundingBox())!;
+  await page.mouse.move(box.x + 1, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height - 5, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString().trim())).toBe("void findFirst();");
+  await expect(reference).toHaveCount(0);
+  await page.keyboard.press("Control+Enter");
+  await expect(reference).toBeVisible();
+  const close = button("关闭查找");
+  const hit = await close.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const target = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return { hit: el.contains(target), x: rect.x, width: rect.width, dock: el.closest('[data-file-find]')?.getBoundingClientRect(), viewport: innerWidth };
+  });
+  expect(hit, JSON.stringify(hit)).toMatchObject({ hit: true });
+  await close.click();
+  await expect(query).toHaveCount(0);
+  await expect(reference).toBeVisible();
+});
+
 test("引用只随本次消息发送，重新选择代码后可再次发送", async ({ page, baseURL }) => {
   test.setTimeout(90_000);
   const { select, send } = await openConversation(page, baseURL);
