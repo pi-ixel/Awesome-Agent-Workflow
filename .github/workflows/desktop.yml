@@ -492,6 +492,21 @@ jobs:
           AAW_NATIVE_TEST_CACHE_HIT: ${{ steps.native_test.outputs.cache-hit }}
         run: node scripts/test-native-ci.mjs
 
+      - name: Check code intelligence architecture
+        if: matrix.suite == 'native'
+        working-directory: desktop/src-tauri
+        env:
+          CANDIDATE: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:CANDIDATE) { throw 'Wrong checkout' }
+          $lines = & .\target\ci-tests\desktop-ci-tests.exe index_contract:: --test-threads=1 --nocapture
+          $exit = $LASTEXITCODE
+          $lines
+          if ($exit -ne 0 -or !($lines -match 'test result: ok\. 2 passed; 0 failed; 0 ignored;')) {
+            throw 'Missing or failed architecture checks'
+          }
+
       - name: Set up Node for the native workbench
         if: matrix.suite == 'native'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -576,6 +591,7 @@ jobs:
               | ($jobs | max_by(.id)) as $last
               | $last
               | select(.conclusion == "success" and .started_at and .completed_at and .runner_id and .head_sha)
+              | select(any(.steps[]; .name == "Check code intelligence architecture" and .conclusion == "success"))
               | select(any(.steps[]; .name == "Native Rust tests" and .conclusion == "success"))
               | select(any(.steps[]; .name == "Run native workbench on this checkout" and .conclusion == "success"))
               | select(any(.steps[]; .name == "Retain validated workbench evidence" and .conclusion == "success"))
