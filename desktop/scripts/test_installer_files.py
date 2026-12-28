@@ -229,6 +229,45 @@ Section Install
         self.assertEqual(self.sidecar.read_bytes(), b"updated")
         self.assertEqual(self.main.read_bytes(), b"updated")
 
+    def test_same_name_reader_of_installed_resource_is_not_the_installed_process(self):
+        self.build()
+        self.program(self.sidecar)
+        other = self.root / "other installation/agent-browser.exe"
+        other.parent.mkdir()
+        # A real process in RM's resource list, not just an unrelated namesake.
+        source = self.root / "Reader.cs"
+        source.write_text("""
+using System;
+using System.IO;
+class Reader {
+    static void Main(string[] args) {
+        using (var held = File.Open(args[0], FileMode.Open, FileAccess.Read, FileShare.Read)) {
+            Console.WriteLine("ready");
+            Console.ReadLine();
+        }
+    }
+}
+""", encoding="ascii")
+        compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
+        subprocess.run([compiler, "/nologo", "/out:" + str(other), source], check=True, timeout=30)
+        with subprocess.Popen(
+            [other, self.sidecar], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            creationflags=subprocess.CREATE_NO_WINDOW, text=True,
+        ) as reader:
+            try:
+                self.assertEqual(reader.stdout.readline().strip(), "ready")
+                result = self.install()
+                self.assertIsNone(reader.poll(), "installer stopped a different executable")
+                self.assertNotEqual(result, 0)
+                self.assertEqual(self.main.read_bytes(), b"old")
+                self.assertEqual(
+                    (self.root / "stage").read_text(),
+                    r"file-error:check:32:agent-browser\agent-browser.exe",
+                )
+            finally:
+                reader.communicate(timeout=10)
+        self.assertEqual(self.install(), 0)
+
     def test_uninstall_stops_leftover_browser_processes(self):
         template = self.template()
         uninstall = template.split("Section Uninstall\n", 1)[1]
