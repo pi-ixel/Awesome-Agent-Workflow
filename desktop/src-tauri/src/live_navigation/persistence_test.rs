@@ -1173,7 +1173,15 @@ fn q106_direct_methods() {
     q106_fixture(true);
 }
 
+#[test]
+#[ignore = "independent process with retired watcher and same-length replacement"]
+fn q106_retired_proof() {
+    q106_fixture_inner(true, true);
+}
 fn q106_fixture(direct: bool) {
+    q106_fixture_inner(direct, false);
+}
+fn q106_fixture_inner(direct: bool, retire: bool) {
     use std::fs;
     use crate::language_services::inventory::Q106_READS;
     let temp = tempfile::tempdir().unwrap();
@@ -1198,7 +1206,7 @@ fn q106_fixture(direct: bool) {
     fs::write(root.join("Caller.java"), caller).unwrap();
     fs::create_dir(root.join("witness")).unwrap();
     fs::create_dir(root.join("src")).unwrap();
-    for n in 0..10_000 {
+    for n in 0..(if retire { 20 } else { 10_000 }) {
         fs::write(root.join(format!("witness/Noise{n}.java")), format!("package isolated; class Noise{n} {{}}")).unwrap();
     }
     let symbols: String = (0..151).map(|i| format!("class Needle{i:03} {{}}\n")).collect();
@@ -1237,6 +1245,30 @@ fn q106_fixture(direct: bool) {
     let prepared = scope.cache.lock().unwrap().prepared_saved;
     eprintln!("Q106 prepared at ready={prepared}");
     if direct {
+        if retire {
+            use hyper_lsp_core::shared::WorkspaceFiles;
+            let inventory = scope.cache.lock().unwrap().inventory.clone().unwrap();
+            let position = hyper_lsp_core::position(source, source.find("run").unwrap()+1).unwrap();
+            let query = |seq| scope.query(seq, json!({"op":"implementation","source":source,
+                "position":position,"includeCandidates":true,"path":display_path(&api)}),
+                &Windows::default(), None);
+            let seq = scope.cancel();
+            let old = query(seq).unwrap();
+            let path = display_path(&target);
+            assert!(old["items"].as_array().unwrap().iter().any(|r|r["path"] == path && r["exact"] == true));
+            let proof = json!({"op":"confirm","epoch":old["epoch"],"path":path});
+            assert_eq!(scope.confirm(seq,&proof).unwrap(),true);
+            assert!(inventory.trusted_epoch().is_some());
+            indexing::coverage::mark_lost(&scope);
+            assert!(inventory.trusted_epoch().is_none());
+            assert!(scope.confirm(seq,&proof).is_err());
+            fs::write(&target, implementation.replace("run","old")).unwrap();
+            let fresh = query(scope.cancel()).unwrap();
+            eprintln!("Q106 retired {:?} fresh {fresh:?}",old["epoch"]);
+            assert_ne!(fresh["epoch"],old["epoch"]);
+            assert!(fresh["items"].as_array().unwrap().iter().all(|r|r["path"] != path));
+            return;
+        }
         let caller_path = root.join("Caller.java");
         let mut missing = Vec::new();
         for attempt in 1..=2 {
