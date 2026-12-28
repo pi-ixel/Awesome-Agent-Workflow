@@ -601,6 +601,16 @@ export async function run(mode, root, stage, sleep) {
       await wait(() => btn("取消选区限定"), "repeat find scopes the new multiline selection");
       await press("Escape", "Escape", 27);
       await wait(() => !local(), "local find closed");
+      await focusEditor();
+      await press("f", "KeyF", 70, 2);
+      await wait(() => local() && document.activeElement === local(), "focus file find");
+      await move(lines()[11], 35);
+      await press("F", "KeyF", 70, 10);
+      await wait(() => project() && document.activeElement === project(), "project search from file find");
+      await press("Escape", "Escape", 27);
+      await wait(() => !project() && local() && document.activeElement === local(), "return to file find");
+      await press("Escape", "Escape", 27);
+      await wait(() => !local(), "file find closed");
       await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
     }
     // Preserve the original first click and dirty-navigation journey above.

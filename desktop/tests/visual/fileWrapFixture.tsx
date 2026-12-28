@@ -17,7 +17,8 @@ const token = "0123456789".repeat(24);
 const rows = Number(new URLSearchParams(location.search).get("rows"));
 const content = selection
   ? "interface SysUserMapper {\n" + "    //\n".repeat(19) +
-    "    public List<SysUser> selectUserList(SysUser sysUser);\n}"
+    "    public List<SysUser> selectUserList(SysUser sysUser);\n" +
+    (selection === "drag" ? "    // more lines\n".repeat(80) : "") + "}"
   : [108, 1008, 10008].includes(rows)
   ? "row\n".repeat(rows - 2) + `${token}\nnext log entry`
   : `${token}\nnext log entry`;

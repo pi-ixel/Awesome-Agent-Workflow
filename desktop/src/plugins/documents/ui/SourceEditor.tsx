@@ -95,10 +95,13 @@ function syntax(language: string): Extension {
         if (node.nodeType === Node.TEXT_NODE)
           offset += node.textContent?.length ?? 0;
         else for (const child of node.childNodes) visit(child);
-        if (node instanceof HTMLElement && node.className && offset > start)
+        if (node instanceof HTMLElement && node.className && offset > start) {
+          const docComment = language === "java" && node.classList.contains("hljs-comment")
+            && node.textContent?.startsWith("/**");
           marks.push(
-            Decoration.mark({ class: node.className }).range(start, offset),
+            Decoration.mark({ class: docComment ? "hljs-comment aaw-javadoc" : node.className }).range(start, offset),
           );
+        }
       }
       visit(template.content);
     }
@@ -119,6 +122,15 @@ function syntax(language: string): Extension {
   }
   return [
     EditorView.outerDecorations.of(build),
+    EditorView.theme({
+      ".aaw-javadoc": { color: "var(--color-ok-ink)" },
+      ".aaw-javadoc .hljs-doctag": {
+        color: "inherit",
+        fontWeight: "600",
+        textDecoration: "underline",
+        textUnderlineOffset: "0.15em",
+      },
+    }),
     ViewPlugin.fromClass(
       class {
         decorations;

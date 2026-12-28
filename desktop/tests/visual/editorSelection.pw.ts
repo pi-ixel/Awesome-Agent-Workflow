@@ -122,3 +122,30 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
     }
   });
 }
+
+test("查找期间在视口内部拖选不会触发边缘自动滚动", async ({ page }) => {
+  await page.goto("/tests/visual/fileWrapFixture.html?selection=drag");
+  const editor = page.locator("[data-source-editor] .cm-editor").first();
+  const scroll = editor.locator(".cm-scroller");
+  const row = (n: number) => editor.locator('.cm-line[data-file-line="' + n + '"]');
+  await expect(row(10)).toBeVisible();
+  await page.getByRole("button", { name: "搜索文件", exact: true }).first().click();
+  await expect(page.getByPlaceholder("搜索当前文件")).toBeFocused();
+  const viewport = (await scroll.boundingBox())!;
+  const panel = await editor.locator(".cm-panels-bottom").evaluate(el => el.getBoundingClientRect().top);
+  expect(Math.abs(panel - viewport.y - viewport.height)).toBeLessThanOrEqual(1);
+  const start = (await row(10).boundingBox())!, end = (await row(13).boundingBox())!;
+  const before = await scroll.evaluate(el => el.scrollTop);
+  expect(await scroll.evaluate(el => el.scrollHeight)).toBeGreaterThan(viewport.height);
+  await page.mouse.move(start.x + 12, start.y + start.height / 2);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(end.x + 32, end.y + end.height / 2, { steps: 8 });
+    await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toContain("\n");
+    // Hold through multiple CM drag auto-scroll ticks even on a fast runner.
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 350)));
+    expect(await scroll.evaluate(el => el.scrollTop)).toBe(before);
+  } finally {
+    await page.mouse.up();
+  }
+});
