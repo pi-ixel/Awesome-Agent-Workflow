@@ -64,22 +64,13 @@ test("批注根据日志可见首行对齐，横向滚动后重算并保留已�
     }, end);
   const popup = page.getByRole("group", { name: "选区操作" });
   const editor = page.getByRole("dialog", { name: "文档批注" });
-  const expectAligned = async (anchor: { x: number; y: number }) => {
-    await expect
-      .poll(async () =>
-        popup.evaluate((element, expected) => {
-          const box = element.getBoundingClientRect();
-          return (
-            Math.abs(box.x + box.width / 2 - expected.x) +
-            Math.abs(box.bottom - (expected.y - 6))
-          );
-        }, anchor),
-      )
-      .toBeLessThan(2);
+  const annotate = async ({x,y}:{x:number;y:number}) => {
+    await expect(popup).toBeHidden();
+    await page.mouse.click(x,y+4,{button:"right"});
+    await page.getByRole("menuitem",{name:"批注",exact:true}).click();
   };
   await select(90);
-  await expectAligned(await rangeCenter(code, 90));
-  await popup.getByRole("button", { name: "批注", exact: true }).click();
+  await annotate(await rangeCenter(code, 90));
   await expect(editor.getByText("第 1 行")).toBeVisible();
   await expect(editor.locator("blockquote")).toHaveText(
     "0123456789".repeat(24).slice(12, 90),
@@ -90,12 +81,11 @@ test("批注根据日志可见首行对齐，横向滚动后重算并保留已�
   await page.getByRole("menuitemradio", { name: "自动换行" }).click();
   await expect(code).toHaveCSS("white-space", "pre");
   await select(55);
-  await expectAligned(await rangeCenter(code, 55));
+  await expect(popup).toBeHidden();
   await code.evaluate((element) => {
     element.closest(".cm-scroller")!.scrollLeft = 85;
   });
-  await expectAligned(await rangeCenter(code, 55));
-  await popup.getByRole("button", { name: "批注", exact: true }).click();
+  await annotate(await rangeCenter(code, 55));
   const input = editor.getByRole("textbox", { name: "批注意见" });
   await input.fill("保留本行线索");
   await code.evaluate((element) => {

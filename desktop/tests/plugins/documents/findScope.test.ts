@@ -51,3 +51,20 @@ it("counts escaped newlines and supports selecting over a thousand matches", () 
   find.selectAll();
   expect(view.state.selection.ranges.length).toBe(1024);
 });
+it("does not promote a generated hit into a new search or drop the replacement scope", () => {
+  const find = setup("id1\nid2\nid3\nid4", 4, 11);
+  find.show("");
+  find.setQuery({ regexp: true });
+  find.show("id(\\d)");
+  expect(view.state.selection.main.from).toBe(4);
+  expect(find.seedFromSelection()).toBeUndefined();
+  find.move(1);
+  expect(view.state.selection.main.from).toBe(8);
+  expect(find.seedFromSelection()).toBeUndefined();
+  find.selectAll();
+  expect(find.seedFromSelection()).toBeUndefined();
+  expect(find.getSnapshot()).toMatchObject({ limited: true, matchCount: 2, query: { search: "id(\\d)" } });
+  view.dispatch({ selection: { anchor: 8, head: 11 }, userEvent: "select.pointer" });
+  expect(find.seedFromSelection()).toBe("id3");
+  expect(find.getSnapshot().limited).toBe(false);
+});

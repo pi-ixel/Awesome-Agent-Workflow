@@ -4,7 +4,7 @@ import { pendingCodeVisit } from "../search/textLocation.ts";
 import {useOutline} from "../codeNavigation/useOutline.tsx";
 import type {CandidatePage} from "../../host/types.ts";
 import { FileStructure } from "../codeNavigation/FileStructure.tsx";
-import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
+import { RouteCommand, useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
 import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
 import { completeNavigationText, navigationRead, editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
@@ -396,11 +396,11 @@ function PreviewBody({
           ownerProject={ownerProject}
           intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={onDiagnostics}
           editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
-          markerWidth={blame?.rows ? `calc(${attributionWidth} + ${markerWidth}px)` : markerWidth}
-          gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
+          markerWidth={blame?.rows ? `calc(${attributionWidth} + ${/\.java$/i.test(path) ? 22 : markerWidth}px)` : markerWidth}
+          gutterLane={(index, docAction)=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
                 {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
               </span>}
-              {marker(index)}
+              {docAction ?? marker(index)}
 </>}
           restoring={restoring}
           peekLine={peek?.line}
@@ -1105,6 +1105,7 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
+        <RouteCommand.Provider value={routes.command}>
         <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={problems.report}
           mapper={mapper && options.gutter && structureText !== undefined}
           onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active}
@@ -1128,6 +1129,7 @@ export function FilePreview({
           wrap={wrap}
           canEditTasks={!!document && !document.saving}
         />
+        </RouteCommand.Provider>
       ) : (
         <p className="p-3 text-sm text-ink-subtle">正在读取文件...</p>
       )}

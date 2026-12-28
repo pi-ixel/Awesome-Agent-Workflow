@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { createContext, useCallback } from "react";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { GlobeIcon } from "../../../shared/ui/icons.tsx";
@@ -14,6 +14,9 @@ import { readSmallText, type Grant } from "../search/textLocation.ts";
 import { allowed } from "./navigationHistory.ts";
 import { watchScope } from "./watch.ts";
 import "./navigation.css";
+
+type MenuAction = { id: string; label: string; onSelect(): void };
+export const RouteCommand = createContext<((event: MouseEvent) => MenuAction | undefined) | null>(null);
 
 type Row = CandidatePage["items"][number];
 type Open = (
@@ -306,6 +309,12 @@ export function useRouteMarkers(
     open(item, menu.rows[0]!.range!, menu.markers.valid, adding);
     close();
   }
+  function popupAt(e: MouseEvent) {
+    if (!(e.target instanceof Element)) return;
+    const line = Number(e.target.closest<HTMLElement>("[data-file-line]")?.dataset.fileLine);
+    const rows = markers?.lines.get(line);
+    if (markers && rows && markers.valid()) return { markers, rows, x: e.clientX, y: e.clientY };
+  }
   const start = menu?.page?.offset ?? 0;
   const total = menu?.page?.total ?? 0;
   return {
@@ -313,17 +322,26 @@ export function useRouteMarkers(
     registerPause: useCallback((value: typeof pauseInspection.current) => { pauseInspection.current = value; }, []),
     hasMarkers: !!markers,
     active: !!menu,
+    command(this: void, e: MouseEvent) {
+      const at = popupAt(e);
+      if (!at) return;
+      const first = at.rows[0]!;
+      const action = first.route!.direction === "definition" ? "查找前端调用" : "转到后端接口";
+      return {
+        id: "route",
+        label: action + " " + first.name,
+        onSelect: () => {
+          if (at.markers.valid()) void query(at);
+        },
+      };
+    },
     context(e: React.MouseEvent) {
-      const line = Number(
-        (e.target as Element).closest<HTMLElement>("[data-file-line]")?.dataset
-          .fileLine,
-      );
-      const rows = markers?.lines.get(line);
-      if (!markers || !rows) return;
+      const at = popupAt(e.nativeEvent);
+      if (!at) return;
       e.preventDefault();
       e.stopPropagation();
       seq.current++;
-      setPopup({ markers, rows, x: e.clientX, y: e.clientY, context: true });
+      setPopup({ ...at, context: true });
     },
     gutter(index: number) {
       const rows = markers?.lines.get(index + 1);

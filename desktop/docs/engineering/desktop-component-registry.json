@@ -361,6 +361,7 @@
   },
   "plugins/documents/codeNavigation/useRouteMarkers.tsx": {
     "definitions": {
+      "布局与操纵": ["RouteCommand"],
       "命令按钮": ["useRouteMarkers/gutter"]
     },
     "targets": ["useRouteMarkers/gutter → (inline)"]
@@ -397,6 +398,12 @@
   "plugins/documents/ui/projectCheck.tsx": {
     "definitions": {
       "导航与列表": ["useProjectCheck"]
+    },
+    "targets": []
+  },
+  "plugins/documents/ui/selectionActions.tsx": {
+    "definitions": {
+      "导航与列表": ["SelectionActions"]
     },
     "targets": []
   },

@@ -1,3 +1,8 @@
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
+import { docActionsChanged, docAt, docMode } from "./javaDocs.ts";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
+import { useMenuController } from "../../../shared/ui/useMenuController.ts";
 import type { EditorIntelligence } from "../editor/intelligence.ts";
 import type { Shortcuts } from "../../workbench/service.ts";
 import { editorAssistance, type DiagnosticReport } from "./editorAssistance.ts";
@@ -188,14 +193,20 @@ export function SourceEditor({
   intelligence?: EditorIntelligence;
   shortcuts?: Shortcuts;
   onDiagnostics?: (report: DiagnosticReport | undefined) => void;
-  gutterLane?: (index: number) => ReactNode;
+  gutterLane?: (index: number, docAction?: ReactNode) => ReactNode;
   markerWidth: number | string;
   peekLine?: number;
   peek?: ReactNode;
   restoring?: boolean;
 }) {
+  const java = /\.java$/i.test(path);
+  const { preferences, preferenceService } = useDocumentControls();
+  const all = preferences.renderJavaDocs;
+  const { menu, open, dismiss } = useMenuController();
   const [slots, setSlots] = useState<readonly HTMLElement[]>([]);
-  const markerSize = typeof markerWidth === "number" ? markerWidth + "px" : markerWidth;
+  if (java && !markerWidth) markerWidth = 22;
+  const markerSize =
+    typeof markerWidth === "number" ? markerWidth + "px" : markerWidth;
   // 仅请求测量不足以令 CM 复测可见行：展开标记列时滚动容器尺寸可能不变。
   // 通过主题同步预留整列，切换主题时 CM 会重新测量正文，再更新所有边栏行高。
   const markerLayout = useMemo(
@@ -204,6 +215,7 @@ export function SourceEditor({
   );
   const lane = useMemo(() => {
     const elements = new Set<HTMLElement>();
+    const views = new WeakMap<HTMLElement, EditorView>();
     let queued = false;
     const refresh = () => {
       if (queued) return;
@@ -220,11 +232,12 @@ export function SourceEditor({
       override eq(other: Marker) {
         return other.index === this.index;
       }
-      override toDOM() {
+      override toDOM(view: EditorView) {
         const row = document.createElement("span");
         row.dataset.codeGutterLine = String(this.index + 1);
         row.dataset.annotationGutter = "";
         row.className = "flex items-start";
+        views.set(row, view);
         elements.add(row);
         refresh();
         return row;
@@ -234,13 +247,17 @@ export function SourceEditor({
         refresh();
       }
     }
-    return gutter({
-      class: "aaw-source-markers",
-      renderEmptyElements: true,
-      lineMarker(view, line) {
-        return new Marker(view.state.doc.lineAt(line.from).number - 1);
-      },
-    });
+    return {
+      views,
+      refresh,
+      gutter: gutter({
+        class: "aaw-source-markers",
+        renderEmptyElements: true,
+        lineMarker(view, line) {
+          return new Marker(view.state.doc.lineAt(line.from).number - 1);
+        },
+      }),
+    };
   }, []);
   const highlighting = useMemo(
     () => syntax(path.split(".").at(-1)?.toLowerCase() ?? "text"),
@@ -269,6 +286,8 @@ export function SourceEditor({
             this.sync(view);
           }
           update(update: ViewUpdate) {
+            if (docActionsChanged(update.startState, update.state))
+              lane.refresh();
             if (update.docChanged || update.viewportChanged)
               this.sync(update.view);
           }
@@ -300,7 +319,25 @@ export function SourceEditor({
       ),
       locateNumber,
       markerLayout,
-      ...(markerWidth ? [lane] : []),
+      ...(markerWidth ? [lane.gutter] : []),
+      ...(java
+        ? [
+            docMode(all),
+            EditorView.theme({
+              ".aaw-doc-card": {
+                display: "inline-block",
+                background:
+                  "color-mix(in srgb,var(--color-ok-ink) 6%,transparent)",
+                borderLeft: "3px solid var(--color-ok-ink)",
+                padding: "4px 10px",
+                color: "var(--color-ink)",
+                whiteSpace: "pre-wrap",
+                maxWidth: "100%",
+              },
+              ".aaw-doc-card > :first-child": { fontWeight: "600" },
+            }),
+          ]
+        : []),
       highlighting,
       assistance,
       extensions ?? [],
@@ -318,7 +355,19 @@ export function SourceEditor({
           })
         : [],
     ],
-    [markerWidth, markerSize, markerLayout, lane, highlighting, assistance, extensions, peekLine, anchor],
+    [
+      java,
+      all,
+      markerWidth,
+      markerSize,
+      markerLayout,
+      lane,
+      highlighting,
+      assistance,
+      extensions,
+      peekLine,
+      anchor,
+    ],
   );
   return (
     <>
@@ -334,13 +383,63 @@ export function SourceEditor({
         sourceExtensions={extra}
       />
       {markerWidth !== 0 &&
-        slots.map((slot) =>
-          createPortal(
-            gutterLane?.(Number(slot.dataset.codeGutterLine) - 1),
+        slots.map((slot) => {
+          const view = lane.views.get(slot);
+          const line = Number(slot.dataset.codeGutterLine);
+          const action =
+            java && view && view.dom.isConnected
+              ? docAt(view, line)
+              : undefined;
+          const label = action?.rendered ? "显示注释源码" : "渲染文档注释";
+          const docAction = action ? (
+            <IconButton
+              iconSize="compact"
+              type="button"
+              aria-label={label}
+              data-hint={label}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => action.change()}
+              onContextMenu={(e) => {
+                if (!preferenceService) return;
+                e.preventDefault();
+                e.stopPropagation();
+                open(
+                  "java-docs",
+                  "文档注释",
+                  [
+                    {
+                      id: "all",
+                      label: "渲染全部文档注释",
+                      checked: all,
+                      onSelect: () => {
+                        preferenceService.update({ renderJavaDocs: !all });
+                        action.change(!all);
+                      },
+                    },
+                  ],
+                  { x: e.clientX, y: e.clientY, side: "bottom" },
+                );
+              }}
+            >
+              <span aria-hidden="true">{action.rendered ? "◧" : "▧"}</span>
+            </IconButton>
+          ) : undefined;
+          return createPortal(
+            gutterLane ? gutterLane(line - 1, docAction) : docAction,
             slot,
             slot.dataset.codeGutterLine,
-          ),
-        )}
+          );
+        })}
+      {menu && (
+        <ContextMenu
+          entries={menu.entries}
+          label={menu.label}
+          placement={menu.placement}
+          trigger={menu.trigger}
+          closing={menu.closing}
+          onDismiss={dismiss}
+        />
+      )}
       {peek && createPortal(peek, anchor)}
     </>
   );

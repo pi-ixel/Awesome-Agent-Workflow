@@ -25,6 +25,9 @@ type Mount = { project: string; tab: string; path: string; view: EditorView };
 type Bindings = {
   controls(value: Controls): () => void;
   attach(mount: Mount): () => void;
+  quote(view: EditorView): boolean;
+  startDrag(view: EditorView): string | undefined;
+  endDrag(): void;
 };
 const ports = new WeakMap<EditorContextSource, Bindings>();
 const updates = new WeakMap<EditorView, (renew: boolean) => void>();
@@ -231,7 +234,37 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
         () => {},
       );
   }
+  const receivers = new Set<() => boolean>();
+  let drag: { id: string; focus: EditorFocus; accept: () => boolean } | undefined;
+  function receiver(view: EditorView) {
+    if (!active || active.view !== view || !current(active) || receivers.size !== 1) return;
+    // A search or a restored selection has no implicit intent. The user can
+    // still explicitly quote that unchanged range from the active editor.
+    if (focus && !focus.selection && !view.composing) {
+      const { main, ranges } = view.state.selection;
+      const doc = editor.snapshot(active.path);
+      if (main.empty || ranges.length !== 1 || doc?.docId !== focus.docId ||
+        doc.bufferVersion !== focus.version) return;
+      intent = { from: main.from, to: main.to, version: doc.bufferVersion };
+      update();
+    }
+    if (!focus?.selection) return;
+    return [...receivers][0];
+  }
   const source: EditorContextSource = {
+    onQuote(accept) {
+      receivers.add(accept);
+      return () => {
+        receivers.delete(accept);
+        if (drag?.accept === accept) drag = undefined;
+      };
+    },
+    dropQuote(id, accept) {
+      const start = drag;
+      drag = undefined;
+      return !!start && start.id === id && start.focus === focus &&
+        start.accept === accept && receivers.has(accept) && accept();
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -279,6 +312,16 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     },
   };
   ports.set(source, {
+    quote(view) {
+      return receiver(view)?.() ?? false;
+    },
+    startDrag(view) {
+      const accept = receiver(view);
+      if (!focus || !accept) return;
+      drag = { id: crypto.randomUUID(), accept, focus };
+      return drag.id;
+    },
+    endDrag() { drag = undefined; },
     controls(value) {
       detach?.();
       controls = value;
@@ -344,6 +387,8 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       active = undefined;
       refresh(true);
       tokens.clear();
+      receivers.clear();
+      drag = undefined;
       listeners.clear();
       ports.delete(source);
     },

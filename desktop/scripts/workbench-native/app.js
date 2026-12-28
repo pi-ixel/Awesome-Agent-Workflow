@@ -365,6 +365,9 @@ export async function run(mode, root, stage, sleep) {
           () => document.getSelection()?.toString().trim() === wanted,
           "complete wrapped selection",
         );
+        await sleep(250);
+        if (btn("移除本次编辑器引用") || btn("批注")) throw Error("implicit selection action");
+        await press("Enter", "Enter", 13, 2);
         await wait(() => btn("移除本次编辑器引用"), "context");
       };
       const send = async (msg, reply) => {

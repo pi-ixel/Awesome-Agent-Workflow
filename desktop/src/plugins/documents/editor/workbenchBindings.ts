@@ -26,7 +26,7 @@ export function enableDocumentControls(
   const releaseContext =
     preferences &&
     binding?.controls({
-      enabled: () => preferences.read().editorContext,
+      enabled: () => true,
       active(project, tab) {
         const current = workbench.navigation.getState().contextPath;
         if (current && pathKey(project) !== pathKey(current)) return false;
@@ -56,7 +56,6 @@ export function enableDocumentControls(
         };
       },
     });
-  const releaseOption = binding && preferences?.enable("editorContext");
   const settings = workbench.editorPreferences?.enable(
     "autoSave",
     "font",
@@ -93,7 +92,6 @@ export function enableDocumentControls(
   );
   return () => {
     releaseContext?.();
-    releaseOption?.();
     shortcuts?.();
     settings?.();
   };
