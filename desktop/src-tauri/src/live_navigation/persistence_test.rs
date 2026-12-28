@@ -251,7 +251,7 @@ fn navigation_native_restart() {
         let saved_path = root.join("Only0.java");
         let saved = std::fs::read(&saved_path).unwrap();
         let before = scope.epoch.load(Ordering::Acquire);
-        let document = display_path(&saved_path);
+        let document = display_path(&Path::new(binding["root"].as_str().unwrap()).join("Only0.java"));
         let index_bytes = std::fs::read(&database).unwrap();
         for revision in 1..=3 {
             let change = if revision == 3 {
