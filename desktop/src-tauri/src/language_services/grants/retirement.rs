@@ -44,3 +44,29 @@ fn changed_membership_retires_the_idle_generation_only() {
         b
     );
 }
+
+#[test]
+fn replacement_and_failed_revalidation_do_not_strand_previous_databases() {
+    let home = tempdir().unwrap();
+    let root = tempdir().unwrap();
+    let project = workspace(&[]);
+    let mut ledger = Ledger::open(Some(home.path())).unwrap();
+    let first = ledger
+        .authorized("a", Some(&project), root.path(), "original", || 1)
+        .unwrap();
+    let stale = ledger.directory(&first, root.path()).unwrap();
+    drop(Index::open(&stale, &first).unwrap());
+
+    let next = ledger
+        .authorized("a", Some(&project), root.path(), "replaced", || 2)
+        .unwrap();
+    let kept = ledger.directory(&next, root.path()).unwrap();
+    drop(Index::open(&kept, &next).unwrap());
+    ledger.purge_retired().unwrap();
+    assert!(!stale.join("index-v1.sqlite").exists());
+    assert!(kept.join("index-v1.sqlite").is_file());
+
+    assert!(ledger.authorized("a", None, root.path(), "replaced", || 3).is_err());
+    ledger.purge_retired().unwrap();
+    assert!(!kept.join("index-v1.sqlite").exists());
+}
