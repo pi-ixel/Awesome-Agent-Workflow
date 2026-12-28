@@ -1,5 +1,4 @@
-import { useState, useRef } from "react";
-import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
+import { useState } from "react";
 import {
   SegmentedControl,
   SettingCard,
@@ -41,77 +40,22 @@ function ShortcutList({
   shortcuts: Shortcuts;
   initial: string;
 }) {
-  const searchInput = useRef<HTMLInputElement>(null);
-  const [query, search] = useState(initial);
-  const [group, choose] = useState<(typeof groups)[number]["value"]>(initial ? "all" : "common");
-  const [recording, record] = useState(false);
+  const [active, choose] = useState<(typeof groups)[number]["value"]>(initial ? "all" : "common");
   const [editing, edit] = useState("");
   const { actions, overrides } = shortcuts.getSnapshot();
-  const normalized = query.toLowerCase().replaceAll(" ", "");
-  const active = group === "common" && normalized ? "all" : group;
   const visible = actions.filter((action) => {
-    if (active === "common" && !common.has(action.id)) return false;
-    if (active === "modified" && !overrides[action.id]) return false;
-    return recording && query
-      ? shortcuts.keys(action.id).includes(query)
-      : [
-          action.title,
-          action.group ?? "",
-          action.id,
-          scopes[action.scope],
-          ...shortcuts.keys(action.id),
-        ].some((text) => text.toLowerCase().includes(normalized));
+    if (active === "common") return common.has(action.id);
+    if (active === "modified") return !!overrides[action.id];
+    return true;
   });
+  // Surface the requested action or group first without hiding other bindings.
+  if (initial && active === "all") {
+    const priority = (action: ShortcutAction) =>
+      Number(action.id === initial || action.group === initial);
+    visible.sort((a, b) => priority(b) - priority(a));
+  }
   return (
     <>
-      <div className="flex items-center gap-2 px-4" data-shortcut-capture="">
-        <div
-          className="min-w-0 flex-1"
-          onKeyDown={(event) => {
-            if (
-              !recording ||
-              (event.key === "Tab" && !event.ctrlKey) ||
-              event.key === "Escape"
-            )
-              return;
-            const key = chord(event.nativeEvent);
-            if (!key) return;
-            event.preventDefault();
-            event.stopPropagation();
-            search(key);
-            edit("");
-          }}
-        >
-          <PageFilterSearch
-            label="搜索快捷键"
-            className="w-full"
-            value={query}
-            inputProps={{ ref: searchInput }}
-            placeholder={
-              recording ? "直接按下要查找的快捷键" : "搜索操作名称、范围或按键"
-            }
-            onChange={(value) => {
-              search(value);
-              edit("");
-            }}
-          />
-        </div>
-        <ActionButton
-          tone="ghost"
-          size="compact"
-          type="button"
-          aria-pressed={recording}
-          className="aria-pressed:bg-surface-subtle"
-          onClick={() => {
-            record(!recording);
-            search("");
-            edit("");
-            searchInput.current?.focus();
-          }}
-        >
-          {recording ? "按名称搜索" : "按键搜索"}
-        </ActionButton>
-      </div>
       <div className="px-4">
         <SegmentedControl
           groupLabel="快捷键筛选"
@@ -120,14 +64,13 @@ function ShortcutList({
           onChange={(value) => {
             choose(value);
             edit("");
-            if (value === "common") search("");
           }}
         />
       </div>
       <SettingCard label="快捷键">
         {visible.length === 0 && (
           <p className="p-4 text-ui-base text-ink-mute">
-            {active === "modified" && !normalized ? "还没有修改快捷键" : "未找到匹配的操作"}
+            {active === "modified" ? "还没有修改快捷键" : "暂无可用操作"}
           </p>
         )}
         {visible.map((action) => {
