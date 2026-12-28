@@ -10,29 +10,66 @@ const PAIR: char = '\0';
 fn raw(unit: char, scratch: &mut [u8; 4]) -> &str {
     if unit == PAIR { "\r\n" } else { unit.encode_utf8(scratch) }
 }
-fn normalize(unit: char, insensitive: bool) -> char {
+
+// Only classes present in this query can participate in the prefix automaton.
+// Use the exact same Unicode simple folds as the single-line regex engine.
+// Compile each distinct query scalar once. Scanning the haystack never builds
+// a class, and ASCII uses a direct table lookup.
+struct Fold {
+    ascii: [char; 128],
+    aliases: std::collections::HashMap<char, char>,
+}
+
+impl Fold {
+    fn new(query: &str) -> Result<Self> {
+        use regex_syntax::hir::{ClassUnicode, ClassUnicodeRange};
+        let mut seen = Vec::<u64>::new();
+        let mut aliases = std::collections::HashMap::new();
+        for c in query.chars() {
+            let index = c as usize / 64;
+            let bit = 1_u64 << (c as usize % 64);
+            if index >= seen.len() {
+                seen.resize(index + 1, 0);
+            }
+            if seen[index] & bit != 0 {
+                continue;
+            }
+            seen[index] |= bit;
+            let mut class = ClassUnicode::new([ClassUnicodeRange::new(c, c)]);
+            class.try_case_fold_simple().map_err(|_| "全文搜索无法使用 Unicode 大小写规则")?;
+            let first = class.ranges().first().ok_or(STALE)?.start();
+            for range in class.iter() {
+                for alias in range.start()..=range.end() {
+                    if alias != first {
+                        aliases.insert(alias, first);
+                    }
+                }
+            }
+        }
+        let ascii = std::array::from_fn(|i| {
+            let c = char::from(i as u8);
+            aliases.get(&c).copied().unwrap_or(c)
+        });
+        Ok(Self { ascii, aliases })
+    }
+}
+
+fn normalize(unit: char, fold: Option<&Fold>) -> char {
     if matches!(unit, PAIR | '\r' | '\n') {
         return '\n';
     }
-    if !insensitive || unit == 'ı' {
-        return unit;
+    match fold {
+        None => unit,
+        Some(f) if unit.is_ascii() => f.ascii[unit as usize],
+        Some(f) => f.aliases.get(&unit).copied().unwrap_or(unit),
     }
-    // A literal matches one scalar at a time, never expanding e.g. ß into ss.
-    let mut lower = unit.to_lowercase();
-    let first = lower.next().unwrap_or(unit);
-    if lower.next().is_some() {
-        return unit;
-    }
-    let mut upper = first.to_uppercase();
-    let one = upper.next().unwrap_or(first);
-    if upper.next().is_some() { first } else { one }
 }
 
 pub(super) struct Literal {
     needle: Vec<char>,
     fallback: Vec<usize>,
     word: Option<Regex>,
-    insensitive: bool,
+    fold: Option<Box<Fold>>,
     _lease: hyper_lsp_core::Lease,
 }
 
@@ -41,12 +78,17 @@ impl Literal {
         if query.contains('\0') || query.is_empty() {
             return Err("全文搜索不支持空字串或二进制字符".into());
         }
-        let insensitive = input["caseSensitive"] == false;
         let count = query.chars().count();
         // One prefix table and one rolling window for the active stream.
         let bytes = count.saturating_mul(2 * size_of::<char>() + size_of::<usize>());
         let lease = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)))
             .reserve(bytes).map_err(|_| MEMORY)?;
+        let fold = if input["caseSensitive"] == false {
+            let rules = Fold::new(query)?;
+            (!rules.aliases.is_empty()).then(|| Box::new(rules))
+        } else {
+            None
+        };
         let mut needle = Vec::new();
         let mut fallback = Vec::new();
         needle.try_reserve_exact(count).map_err(|_| MEMORY)?;
@@ -57,7 +99,7 @@ impl Literal {
             if c == '\r' {
                 chars.next_if_eq(&'\n');
             }
-            let c = normalize(c, insensitive);
+            let c = normalize(c, fold.as_deref());
             while matched > 0 && needle[matched] != c {
                 matched = fallback[matched - 1];
             }
@@ -72,7 +114,7 @@ impl Literal {
         } else {
             None
         };
-        Ok(Self { needle, fallback, word, insensitive, _lease: lease })
+        Ok(Self { needle, fallback, word, fold, _lease: lease })
     }
 
     fn word(&self, c: Option<char>) -> bool {
@@ -206,7 +248,7 @@ impl Scanner {
             }
             self.end.push(c);
             self.ring.push_back(c);
-            let c = normalize(c, needle.insensitive);
+            let c = normalize(c, needle.fold.as_deref());
             while self.matched > 0 && needle.needle[self.matched] != c {
                 self.matched = needle.fallback[self.matched - 1];
             }
