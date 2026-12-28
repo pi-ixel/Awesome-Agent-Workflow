@@ -280,17 +280,45 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
   await row(c);
 });
 it("同一布局重挂既有 CM 锚点时精确恢复双轴，后续用户滚动不被重置", async () => {
-  const t = setup();
+  const contents = Array.from({ length: 420 }, () => text(a)).join("\n");
+  const t = setup({}, path => path === a ? contents : text(path));
   const pane = () => document.querySelector<HTMLElement>("[data-code-scroll]")!;
   await t.row(a);
   const original = pane();
+  // jsdom 没有排版引擎。先从实际长文档取一组有效行块，两次挂载复用同一组
+  // 布局读数，避免把已测量和待测量的 CM 当作相同布局。滚动与历史仍由组件处理。
+  const view = EditorView.findFromDOM(original.querySelector<HTMLElement>(".cm-content")!)!;
+  const first = view.lineBlockAtHeight(1545 - view.documentPadding.top);
+  const caret = first.from + 1;
+  expect(first.from).toBeGreaterThan(0);
+  expect(first.top + view.documentPadding.top).toBeLessThanOrEqual(1545);
+  expect(first.bottom + view.documentPadding.top).toBeGreaterThan(1545);
+  expect(view.contentHeight).toBeGreaterThan(1545 + 300);
+  const proto = EditorView.prototype;
+  vi.spyOn(proto, "documentPadding", "get").mockReturnValue(view.documentPadding);
+  vi.spyOn(proto, "contentHeight", "get").mockReturnValue(view.contentHeight);
+  vi.spyOn(proto, "lineWrapping", "get").mockReturnValue(view.lineWrapping);
+  vi.spyOn(proto, "defaultCharacterWidth", "get").mockReturnValue(view.defaultCharacterWidth);
+  vi.spyOn(proto, "defaultLineHeight", "get").mockReturnValue(view.defaultLineHeight);
+  const lineAt = proto.lineBlockAt;
+  vi.spyOn(proto, "lineBlockAt").mockImplementation(function (this: EditorView, pos) {
+    return pos === caret && this.state.doc.lines === 420 ? first : lineAt.call(this, pos);
+  });
+  vi.spyOn(proto, "viewportLineBlocks", "get").mockImplementation(function (this: EditorView) {
+    return this.state.doc.lines === 420 ? [first] : [this.lineBlockAt(0)];
+  });
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(610);
-  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(4745);
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(Math.ceil(view.contentHeight));
+  vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(720);
+  act(() => {
+    view.dispatch({ selection: { anchor: caret } });
+    view.focus();
+  });
   original.scrollTop = 1545;
   original.scrollLeft = 23;
   const capture = vi.spyOn(EditorView.prototype, "scrollSnapshot");
-  await t.jump(a);
+  fireEvent.keyDown(view.contentDOM, { key: "b", ctrlKey: true });
   await t.row(b);
   expect(capture).toHaveBeenCalledOnce();
   expect(trailFor(t.grant).destination(b, -1)?.scroll).toEqual({ top: 1545, left: 23 });
@@ -298,6 +326,7 @@ it("同一布局重挂既有 CM 锚点时精确恢复双轴，后续用户滚动
   await t.row(a);
   const restored = pane();
   expect(restored).not.toBe(original);
+  expect(EditorView.findFromDOM(restored.querySelector<HTMLElement>(".cm-content")!)?.state.selection.main.head).toBe(caret);
   expect(restored.scrollTop).toBe(1545);
   expect(restored.scrollLeft).toBe(23);
   restored.scrollTop = 1230;

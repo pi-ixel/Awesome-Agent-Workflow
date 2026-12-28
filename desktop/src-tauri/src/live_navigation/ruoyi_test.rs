@@ -212,8 +212,17 @@ fn java_mapper_host_contract() {
     let other = "ruoyi-system/src/main/resources/mapper/system/OtherMapper.xml";
     let source = source.canonicalize().unwrap();
     assert!(!root.canonicalize().unwrap().starts_with(&source));
-    assert_eq!(stage(&source, &root, true).0, 295);
     let mode = std::env::var("AAW_MAPPER_STREAM").unwrap_or_default();
+    let pressure = mode == "budget";
+    if pressure {
+        for file in [java, xml, "pom.xml", "ruoyi-system/pom.xml"] {
+            let dest = root.join(file);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::copy(source.join(file), dest).unwrap();
+        }
+    } else {
+        assert_eq!(stage(&source, &root, true).0, 295);
+    }
     let streamed = !mode.is_empty();
     let invalid = mode == "invalid";
     if invalid {
@@ -227,7 +236,7 @@ fn java_mapper_host_contract() {
     }
     let big_java = "ruoyi-system/src/main/java/example/Probe.java";
     let big_xml = "ruoyi-system/src/main/resources/mapper/Additional.xml";
-    if mode == "large" {
+    if mode == "large" || pressure {
         fs::create_dir_all(root.join(big_java).parent().unwrap()).unwrap();
         fs::write(
             root.join(big_java),
@@ -236,7 +245,7 @@ fn java_mapper_host_contract() {
         .unwrap();
         let content = format!(
             "<mapper namespace=\"example.Probe\">\n<select id=\"singleQuery\">SELECT 1</select>\n<!--{}-->\n</mapper>",
-            " ".repeat(3_400_000)
+            " ".repeat(if pressure { 29_000_000 } else { 3_400_000 })
         );
         fs::write(root.join(big_xml), content).unwrap();
     } else if streamed {
@@ -286,8 +295,51 @@ fn java_mapper_host_contract() {
         assert_eq!(cache.inventory.is_some(), streamed);
         cache.domain.as_ref().unwrap().1.clone()
     };
+    let mut delayed_epoch = None;
+    if pressure {
+        // Run in an isolated process. The larger XML needs >58 MB for the
+        // byte buffer plus Arc. A real lease leaves at most 56 MB available.
+        let budget = BUDGET.get().unwrap();
+        let denied = budget.denials();
+        let held = budget.reserve(44_000_000).unwrap();
+        let contract = fs::read_to_string(bound.join(java)).unwrap();
+        let page = scope.query(
+            scope.cancel(),
+            json!({"op":"definition","includeCandidates":true,
+                    "path":display_path(&bound.join(java)),"source":contract,
+                    "position":position(&contract, "selectUserById", 1)}),
+            &Windows::default(),
+            None,
+        );
+        eprintln!(
+            "MAPPER blocked used={} denied={} error={:?}",
+            budget.in_use(),
+            budget.denials() - denied,
+            page.as_ref().err()
+        );
+        let page = page.unwrap();
+        assert!(budget.denials() > denied);
+        assert_eq!(page["complete"], false);
+        assert!(page["reason"].is_string());
+        assert!(items(&page).iter().any(|v| {
+            same_path(&v["path"], &display_path(&bound.join(xml)))
+                && v["range"]["start"]["line"] == 128
+        }));
+        let cache = scope.cache.lock().unwrap();
+        assert!(cache.saved(xml));
+        assert!(!cache.saved(big_xml));
+        assert_eq!(cache.deferred_mappers, [big_xml]);
+        delayed_epoch = Some(cache.epoch);
+        eprintln!(
+            "MAPPER pressure epoch={} denials={} acknowledged=1 deferred=1",
+            cache.epoch,
+            budget.denials() - denied
+        );
+        drop(cache);
+        drop(held);
+    }
     let mut admitted = None;
-    let mut last_epoch = None;
+    let mut last_epoch = delayed_epoch;
     for (file, line, target, dest) in [
         (java, 53, xml, 129),
         (xml, 129, java, 53),
@@ -308,6 +360,10 @@ fn java_mapper_host_contract() {
         let elapsed = start.elapsed();
         let cache = scope.cache.lock().unwrap();
         assert!(cache.deferred_mappers.is_empty());
+        if pressure {
+            assert!(cache.saved(xml) && cache.saved(big_xml));
+            assert!(!cache.mapper_incomplete);
+        }
         assert!(Arc::ptr_eq(&session, &cache.domain.as_ref().unwrap().1));
         let current = cache.mapper_sources.as_ref().unwrap().clone();
         assert!(Arc::ptr_eq(
@@ -380,7 +436,7 @@ fn java_mapper_host_contract() {
         assert_eq!(row["name"], "selectUserById");
         assert_eq!(row["range"]["start"]["line"], line);
     }
-    if mode == "large" {
+    if mode == "large" || pressure {
         for (start, end) in [(big_java, big_xml), (big_xml, big_java)] {
             let text = fs::read_to_string(bound.join(start)).unwrap();
             let page = scope
