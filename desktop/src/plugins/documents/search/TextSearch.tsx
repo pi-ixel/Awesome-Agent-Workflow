@@ -425,7 +425,7 @@ export function TextSearch({
         () => {
           if (!active()) return;
           close();
-          revealLocation(grant, target);
+          revealLocation(grant, target, true);
         },
       );
       if (!opened && active()) report("未能打开该文件");

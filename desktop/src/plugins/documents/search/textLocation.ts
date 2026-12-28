@@ -200,7 +200,7 @@ export function receiveLocation(grant: Grant, receive: Receiver) {
     entry.receivers.delete(receive);
   };
 }
-export function revealLocation(grant: Grant, target: Visit) {
+export function revealLocation(grant: Grant, target: Visit, afterTabOpen = false) {
   if (
     !grant.current() ||
     ![grant.root, ...(grant.related ?? [])].some((root) =>
@@ -209,6 +209,18 @@ export function revealLocation(grant: Grant, target: Visit) {
   )
     return;
   const entry = channel(grant);
+  if (afterTabOpen) {
+    // Panels accept a path synchronously, before React replaces the former
+    // path:line view. Stage the verified target for the incoming mount first.
+    // If the existing view survives, deliver once after the store update.
+    entry.target = target;
+    queueMicrotask(() => {
+      if (entry.target !== target) return;
+      delete entry.target;
+      revealLocation(grant, target);
+    });
+    return;
+  }
   delete entry.target;
   for (const receive of entry.receivers) if (receive(target)) return;
   entry.target = target;
