@@ -133,3 +133,55 @@ it("后台失败不降级到旧重建、不泄露异常，关闭后不再读取�
   expect(screen.queryByLabelText("后台索引进度")).toBeNull();
   expect(screen.queryByRole("button", { name: "取消后台索引" })).toBeNull();
 });
+
+it("就绪后立即撤下旧状态，连续文件变更只合并重启一次，解绑取消排队", async () => {
+  let changed!: () => void;
+  const detach = vi.fn();
+  const command = Object.assign(vi.fn<IndexCommand>().mockResolvedValue(sample("ready", 7, 7, 7)), {
+    subscribeInvalidation(fn: () => void) {
+      changed = fn;
+      return detach;
+    },
+  });
+  await mount(command);
+  await advance(30000);
+  expect(command).toHaveBeenCalledOnce();
+  act(() => changed());
+  expect(document.body.textContent).not.toContain("索引已就绪");
+  await advance(400);
+  act(() => changed());
+  await advance(400);
+  expect(command).toHaveBeenCalledOnce();
+  await advance(30000);
+  expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStart"]);
+  act(() => changed());
+  act(() => codeOptions.changed());
+  act(() => changed());
+  await advance(30000);
+  expect(detach).toHaveBeenCalledOnce();
+  expect(command).toHaveBeenCalledTimes(2);
+});
+
+it("扫描中代次过期自动续建，手工取消后不被文件事件重新启动", async () => {
+  let changed!: () => void;
+  const command = Object.assign(vi.fn<IndexCommand>()
+    .mockResolvedValueOnce(sample("scanning"))
+    .mockResolvedValueOnce(sample("invalidated" as IndexProgress["phase"]))
+    .mockResolvedValueOnce(sample("indexing"))
+    .mockResolvedValue(sample("cancelled")), {
+    subscribeInvalidation(fn: () => void) {
+      changed = fn;
+      return () => {};
+    },
+  });
+  await mount(command);
+  await advance(500);
+  await advance(800);
+  expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexStart"]);
+  act(() => changed());
+  fireEvent.click(screen.getByRole("button", { name: "取消后台索引" }));
+  await advance();
+  act(() => changed());
+  await advance(30000);
+  expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexStart", "indexCancel"]);
+});

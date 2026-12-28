@@ -225,7 +225,15 @@ fn navigation_native_restart() {
         assert_eq!(result["indexed"], 67);
         assert_eq!(scope.cache.lock().unwrap().domain.as_ref().unwrap().0.parses(), [0; 3]);
         scope.invalidate();
-        assert_ne!(run("indexStatus").unwrap()["phase"], "ready");
+        assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
+        let busy = scope.cache.lock().unwrap();
+        run("indexStart").unwrap();
+        scope.invalidate();
+        assert_eq!(run("indexStatus").unwrap()["phase"], "invalidated");
+        assert_eq!(run("indexCancel").unwrap()["phase"], "cancelled");
+        scope.invalidate();
+        assert_eq!(run("indexStatus").unwrap()["phase"], "cancelled");
+        drop(busy);
         return;
     }
     if phase == "cold" {
