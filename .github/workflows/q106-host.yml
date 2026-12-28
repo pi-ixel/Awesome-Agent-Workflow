@@ -1,0 +1,85 @@
+name: Q106 Windows Desktop Release Java and Hadoop
+on:
+  push:
+    branches: [probe/q106-hadoop-watch]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [e738e1c13cc3c1e52fc96c56b98ec95aaf788e75]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Read pinned public Java sources only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP h
+          $list = Join-Path $env:RUNNER_TEMP files.txt
+          git init -q $root
+          git -C $root -c core.longpaths=true fetch -q --depth=1 https://github.com/apache/hadoop.git 4d7825309348956336b8f06a08322b78422849b1
+          if ($LASTEXITCODE) { throw 'fetch' }
+          git -C $root -c core.longpaths=true -c core.autocrlf=false checkout --detach FETCH_HEAD --quiet
+          if ($LASTEXITCODE) { throw 'checkout' }
+          git -C $root rev-parse HEAD
+          git -C $root -c core.quotepath=false ls-files -- '*.java' | Set-Content -Encoding utf8NoBOM $list
+          Get-Content $list | Measure-Object
+          "Q106_ROOT=$root" >> $env:GITHUB_ENV
+          "Q106_LIST=$list" >> $env:GITHUB_ENV
+      - name: Count pinned input classes without executing Hadoop
+        shell: python
+        run: |
+          import pathlib,os,collections,xml.etree.ElementTree as ET,subprocess
+          root=pathlib.Path(os.environ['Q106_ROOT'])
+          names=subprocess.check_output(['git','-C',str(root),'ls-files','-z']).decode().split(chr(0))
+          counts=collections.Counter()
+          deps=set()
+          ids=set()
+          for name in names:
+              f=root/name
+              if not name.endswith(('.java','.xml')):continue
+              kind='pom' if f.name=='pom.xml' else f.suffix
+              data=f.read_bytes()
+              counts[kind]+=1
+              counts[kind+'-bytes']+=len(data)
+              counts[kind+'-lines']+=len(data.splitlines())
+              if kind=='pom':
+                  try: model=ET.fromstring(data)
+                  except ET.ParseError as exc:
+                      print('POM parse error',name,exc);continue
+                  ids.add(model.findtext('{*}artifactId'))
+                  for d in model.findall('.//{*}dependency'):
+                      deps.add((d.findtext('{*}groupId'),d.findtext('{*}artifactId')))
+          print(counts,'modules',len(ids),'deps',len(deps),'outside',len([a for a in deps if a[1] not in ids]))
+          assert counts['.java']==11992 and counts['pom']==115
+      - name: Empty-cache background indexing and independent reopen queries
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          $bad=@()
+          foreach($mode in @('cold','reopen')){
+            $env:PROBE_MODE=$mode
+            cargo test --release --locked --lib --target x86_64-pc-windows-msvc q106_hadoop_actual -- --ignored --nocapture
+            if($LASTEXITCODE){$bad+=$mode}
+          }
+          if($bad.Count){throw "failed: $bad"}
