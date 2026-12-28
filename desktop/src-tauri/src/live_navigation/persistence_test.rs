@@ -1161,3 +1161,117 @@ fn lost_watch_rejects_old_symbols_and_recovers() {
     assert_eq!(scope.confirm(ticket, &proof).unwrap(), true);
     eprintln!("WATCH_PROBE old_ticket=rejected old_cursor=rejected same_length=true current=151");
 }
+
+#[test]
+#[ignore="fixed public Hadoop sources, isolated Windows process"]
+fn q106_hadoop_actual(){
+    use std::fs;
+    use crate::language_services::inventory::{SOURCE_STREAMS,POM_READS};
+    let mode=std::env::var("PROBE_MODE").unwrap();
+    let root=PathBuf::from(std::env::var_os("Q106_ROOT").unwrap()).canonicalize().unwrap();
+    let temp=PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());
+    let data=temp.join("hd-data");
+    let local=temp.join("hd-local");
+    if mode=="cold" {fs::create_dir(&data).unwrap();fs::create_dir(&local).unwrap();}
+    let first=memory::tree_pws().unwrap();
+    let high=Arc::new(std::sync::atomic::AtomicU64::new(first));
+    let peak=high.clone();
+    let stop=Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done=stop.clone();
+    let monitor=std::thread::spawn(move||{
+        while !done.load(Ordering::Relaxed){
+            if let Some(n)=memory::tree_pws(){peak.fetch_max(n,Ordering::Relaxed);}
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    eprintln!("HADOOP mode={mode} base={first}");
+    let project = display_path(&root);
+    let workspace = json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
+    crate::storage_preferences::write_record(
+        &data.join("configuration/preferences.json"),
+        &json!({"aaw-desktop/workspace/v1":workspace.to_string()}),
+    ).unwrap();
+    lifecycle::set_profile(&data, &local);
+    settings::set_mask(15);
+    let begin=Instant::now();
+    {
+        let tree=Search::start(root.clone());
+        loop {
+            match tree.sources() {
+                Ok(Some(names))=>{
+                    eprintln!("HD foreground-list elapsed={:?} total={} java={} pom={} other={} model={}",begin.elapsed(),names.len(),names.iter().filter(|n|n.ends_with(".java")).count(),names.iter().filter(|n|maven_model(n)).count(),names.iter().filter(|n|!maven_model(n)&&!n.ends_with(".java")).count(),names.iter().filter(|n|project_model(n)).count());
+                    break;
+                }
+                Ok(None)=>{assert!(begin.elapsed()<Duration::from_secs(90));std::thread::sleep(Duration::from_millis(20));}
+                Err(e)=>{eprintln!("HD foreground-list error={e}");break;}
+            }
+        }
+    }
+    let bind_start=Instant::now();
+    bind(data, json!({"project":project,"root":project,"related":[]})).unwrap();
+    let scope = active().unwrap();
+    let run = |op| indexing::dispatch(&scope, op, None).unwrap();
+    let start = Instant::now();
+    let mut page = run("indexStart");
+    if mode=="reopen" {
+       std::thread::sleep(Duration::from_millis(180));
+       let stopped=run("indexCancel");eprintln!("HADOOP cancel {stopped}");
+       assert_eq!(stopped["phase"],"cancelled");
+       page=run("indexStart");
+    }
+    let mut invalidations=0;
+    while matches!(page["phase"].as_str(), Some("scanning" | "indexing" | "invalidated")) {
+        assert!(start.elapsed() < Duration::from_secs(600), "{page}");
+        if page["phase"]=="invalidated" {
+            invalidations += 1;
+            eprintln!("Q106 recalibration {invalidations} {page}");
+            if invalidations==4 {break;}
+            std::thread::sleep(Duration::from_secs(6));
+            page = run("indexStart");
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+            page = run("indexStatus");
+        }
+    }
+    eprintln!("Q106 activation elapsed={:?}", start.elapsed());
+    eprintln!("Q106 background {page}");
+
+    use hyper_lsp_core::shared::WorkspaceFiles;
+    let prepared = scope.cache.lock().unwrap().inventory.as_ref().and_then(|i|i.trusted_epoch()).is_some();
+    eprintln!("Q106 prepared at ready={prepared}");
+
+    let (metrics,flag)={
+        let g=scope.cache.lock().unwrap();
+        (g.indexer.as_ref().or(g.domain.as_ref().map(|v|&v.0)).map(|d|(d.parses(),d.stats())),g.prepared_saved)
+    };
+    eprintln!("HADOOP mode={mode} index={page} metrics={metrics:?} prepared={prepared}/{flag} tree_to_ready={:?} bind_start={bind_start:?} absolute_peak={} now={:?}",begin.elapsed(),high.load(Ordering::Relaxed),memory::tree_pws());
+    let yarn=root.join("hadoop-yarn-project/hadoop-yarn");
+    let client=yarn.join("hadoop-yarn-common/src/main/java/org/apache/hadoop/yarn/server/api/impl/pb/service/ResourceManagerAdministrationProtocolPBServiceImpl.java");
+    let api=yarn.join("hadoop-yarn-api/src/main/java/org/apache/hadoop/yarn/server/api/ResourceManagerAdministrationProtocol.java");
+    let source=fs::read_to_string(&client).unwrap();
+    let pos=hyper_lsp_core::position(&source,source.find("real.refreshQueues(request)").unwrap()+6).unwrap();
+    assert_eq!(pos.line,161);
+    let mut exact=0;
+    if mode=="reopen" {
+        for attempt in 1..=2 {
+            SOURCE_STREAMS.store(0,Ordering::Relaxed);
+            POM_READS.store(0,Ordering::Relaxed);
+            let now=Instant::now();
+            let seq=scope.cancel();
+            let request=json!({"op":"definition","path":display_path(&client),"source":source,"includeCandidates":true,"position":pos});
+            let answer=scope.query(seq,request,&Windows::default(),None);
+            let elapsed=now.elapsed();
+            let found=answer.as_ref().is_ok_and(|v|v["path"]==display_path(&api)&&v["range"]["start"]["line"]==78);
+            if found {exact+=1;}
+            eprintln!("HADOOP endpoint=PBServiceImpl:162->Protocol:79 attempt={attempt} elapsed={elapsed:?} tree_to_result={:?} exact={found} reads={} pom_reads={} absolute_peak={} now={:?} answer={}",begin.elapsed(),SOURCE_STREAMS.load(Ordering::Relaxed),POM_READS.load(Ordering::Relaxed),high.load(Ordering::Relaxed),memory::tree_pws(),format!("{answer:?}").chars().take(550).collect::<String>());
+        }
+    }
+    drop(scope);shutdown();assert!(released());
+    std::thread::sleep(Duration::from_secs(10));
+    stop.store(true,Ordering::Relaxed);monitor.join().unwrap();
+    eprintln!("HADOOP mode={mode} base={first} absolute_peak={} after10={:?}",high.load(Ordering::Relaxed),memory::tree_pws());
+    assert_eq!(page["phase"],"ready");
+    assert_eq!(page["analyzed"],page["planned"]);
+    assert!(page["analyzed"].as_u64().unwrap()>=11992);
+    if mode=="reopen"{assert_eq!(exact,2);}
+}
