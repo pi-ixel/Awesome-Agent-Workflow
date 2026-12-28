@@ -1,5 +1,5 @@
 import { checkAssistance } from "./assist.js";
-/* global document, requestAnimationFrame, cancelAnimationFrame */
+/* global document, window, requestAnimationFrame, cancelAnimationFrame */
 // Use only WebView2 input for interactions. Read the rendered row, not an
 // estimated CodeMirror offset, to verify the viewport at fractional scaling.
 export async function checkArrowCenter({
@@ -12,7 +12,7 @@ export async function checkArrowCenter({
   sleep,
   stage,
   wait,
-  button, press, insert, lines,
+  button, press, insert, lines, projectKey, doubleShift,
   sameFile = false,
 }) {
   const pane = () => all(".cm-scroller[data-code-scroll]")[0];
@@ -310,15 +310,7 @@ export async function checkArrowCenter({
     await wait(() => !all('[role="dialog"][aria-label="' + label + '"]').length, label + " closed");
     await wait(() => peer() && document.activeElement === editor, label + " focus restored");
   };
-  for (let i = 0; i < 2; i++) {
-    for (const type of ["rawKeyDown", "keyUp"]) {
-      await input("dispatchKeyEvent", {
-        type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
-        modifiers: type === "keyUp" ? 0 : 8,
-      });
-    }
-    await sleep(65);
-  }
+  await doubleShift();
   const global = '[role="dialog"][aria-label="全局搜索"] ';
   const globalInput = () => all(global + 'input[aria-label="全局搜索"]')[0];
   await wait(() => document.activeElement === globalInput(), "double Shift focus");
@@ -334,15 +326,60 @@ export async function checkArrowCenter({
   await wait(() => all(global + '[aria-label="代码预览"] code').some(el => el.textContent.includes("findFirst")), "global preview");
   await shot(23);
   await cancelSearch("全局搜索");
-  await press("F", "KeyF", 70, 10);
+  await projectKey();
   const content = '[role="dialog"][aria-label="项目内容搜索"] ';
   await wait(() => document.activeElement === all(content + 'textarea[aria-label="搜索内容"]')[0], "project search focus");
-  await insert("findFirst");
+  const measureHit = async (sample, query, title) => {
+    const field = all(content + 'textarea[aria-label="搜索内容"]')[0];
+    const hit = () => field === document.activeElement && field.value === query &&
+      all(content + '[role="listbox"] [role="option"][aria-selected="true"]').find(
+        row => row.title === title && row.querySelector("mark")?.textContent === query,
+      );
+    if (!field || field !== document.activeElement || field.value === query)
+      throw Error("search must start from another focused query");
+    let at, previous, elapsed, frame;
+    const paint = () => {
+      const row = hit();
+      if (row && !row.matches(':disabled, [aria-disabled="true"], [inert] *') &&
+          row.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+        const box = row.getBoundingClientRect();
+        if (box.width > 0 && box.height > 0 && row.contains(document.elementFromPoint(
+          box.left + box.width / 2, box.top + box.height / 2,
+        ))) {
+          if (previous === row) {
+            elapsed = Math.ceil((window.performance.now() - at) * 1000);
+            return;
+          }
+          previous = row;
+        } else previous = undefined;
+      } else previous = undefined;
+      frame = window.requestAnimationFrame(paint);
+    };
+    const observe = e => {
+      if (e.isTrusted && e.target === field && !e.isComposing &&
+          document.activeElement === field && field.value === query && at === undefined) {
+        at = e.timeStamp;
+        frame = window.requestAnimationFrame(paint);
+      }
+    };
+    await insert(query.slice(0, -1));
+    if (field.value !== query.slice(0, -1)) throw Error("incomplete search prefix");
+    window.addEventListener("input", observe, true);
+    try {
+      await insert(query.slice(-1));
+      if (at === undefined) throw Error("no trusted final search input");
+      await wait(() => elapsed && hit() === previous, "visible search result " + title);
+    } finally {
+      window.removeEventListener("input", observe, true);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    }
+    await stage("ux-text-hit " + sample + " " + title + " " + elapsed);
+  };
+  await measureHit(0, "findFirst", "SysUserMapper.java:3:10");
   await wait(() => all(content + '[role="option"][aria-selected="true"]').some(el => el.title === "SysUserMapper.java:3:10"), "selected match");
   await wait(() => all(content + '[aria-label="代码预览"] mark').some(el => el.textContent === "findFirst"), "project preview");
   await shot(24);
   await cancelSearch("项目内容搜索");
-  const projectKey = () => press("F", "KeyF", 70, 10);
   const searchField = () => all(content + 'textarea[aria-label="搜索内容"]')[0];
   const focused = () => document.activeElement === searchField();
   const matches = () => all(content + '[role="listbox"]')[0];
@@ -375,6 +412,14 @@ export async function checkArrowCenter({
   await turn("上一页", 129);
   await cancelSearch("项目内容搜索");
   await stage("project search 128+128+4 wheel restore back passed");
+  await projectKey();
+  await wait(() => focused() && searchField().value === "NativePageHit", "warm search ready");
+  for (let i = 1; i <= 20; i++) {
+    await press("a", "KeyA", 65, 2);
+    const line = 220 + i;
+    await measureHit(i, "NativePageHit " + line, "Paging.java:" + line + ":4");
+  }
+  await cancelSearch("项目内容搜索");
   await stage("double Shift and project search preview focus restored");
   if (tree()?.getAttribute("aria-selected") !== "true")
     await click(tree, "return file tree");

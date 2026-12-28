@@ -1,3 +1,5 @@
+import { textHitTiming, requireTextHits } from "./workbench-text-results.mjs";
+import { searchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -106,6 +108,7 @@ async function publicSource() {
 const bytes = await publicSource();
 assert.equal(sha(bytes), "10942fb571901910a281c2bf0f33faa892c2c9be3c144de542ae0aa05ac24390");
 fs.writeFileSync(path.join(root, "SysUserServiceImpl.java"), bytes, { flag: "wx" });
+let projectSearch, globalSearch, textHits;
 let seed;
 for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
   const reopen = name.startsWith("reopen-");
@@ -170,6 +173,16 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
+  if (name === "editor-on") {
+    textHits = textHitTiming(log);
+    console.log("Trusted text result microseconds", JSON.stringify(textHits));
+    const values = searchSamples(log, "project");
+    console.log("Trusted Ctrl+Shift+F microseconds", JSON.stringify(values));
+    projectSearch = searchTiming(values, "Ctrl+Shift+F");
+    const globalValues = searchSamples(log, "global");
+    console.log("Trusted double Shift microseconds", JSON.stringify(globalValues));
+    globalSearch = searchTiming(globalValues, "double Shift");
+  }
   const marker =
     name === "preflight"
       ? "preflight-pass"
@@ -230,10 +243,11 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   if (name === "editor-off") seed = run.id;
   checks.push({ name, status: "passed", logSha256: sha(log) });
 }
+requireTextHits(textHits);
 fs.writeFileSync(
   path.join(root, "receipt.json"),
   JSON.stringify(
-    { status: "passed", commit, exeSha256, bundleSha256, checks },
+    { status: "passed", commit, exeSha256, bundleSha256, checks, projectSearch, globalSearch, textHits },
     null,
     2,
   ),
