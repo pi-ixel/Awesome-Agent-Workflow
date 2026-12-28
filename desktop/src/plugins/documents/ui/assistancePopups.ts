@@ -63,6 +63,30 @@ export const assistTheme = EditorView.theme({
     color: "var(--color-accent-ink)",
     textDecoration: "underline",
   },
+  ".cm-tooltip-hover:has(.aaw-definition-card)": {
+    border: "none",
+    background: "transparent",
+    padding: "0.25rem",
+  },
+  ".cm-tooltip .aaw-assistance.aaw-definition-card": {
+    padding: ".6rem .8rem",
+    maxWidth: "min(29rem,85vw)",
+    fontFamily: "var(--font-sans)",
+  },
+  ".aaw-definition-card p": {
+    color: "var(--color-ink-subtle)",
+    fontSize: "var(--text-ui-caption)",
+    padding: "0",
+    lineHeight: "1.5",
+  },
+  ".aaw-definition-card p.aaw-definition-signature": {
+    color: "var(--color-ink)",
+    fontSize: "var(--text-ui-sm)",
+    margin: ".35rem 0",
+  },
+  ".aaw-definition-card p:nth-child(4)": {
+    marginTop: ".2rem",
+  },
   ".aaw-problem-error": {
     textDecoration: "underline wavy var(--color-danger-ink)",
     textUnderlineOffset: "3px",
@@ -79,11 +103,13 @@ export const assistTheme = EditorView.theme({
   ".aaw-problem-deprecated": { textDecoration: "line-through" },
 });
 
-export function providerReason(reason?: string) {
+export function providerReason(reason?: string, context?: "declaration") {
   switch (reason) {
     case "Only uniquely resolved direct calls are covered":
       return "部分结果，仅覆盖能唯一确定目标的直接调用";
     case "Only explicit Java source signatures and provable argument mismatches are covered":
+      if (context === "declaration")
+        return "部分结果，仅覆盖 Java 源码中声明的方法";
       return "仅检查 Java 源码中声明的方法和能确定的参数不匹配，其他问题可能未检出。";
     case "Rust path declarations only; local variables and inferred members are not enumerated":
       return "部分结果，仅列出 Rust 路径声明，不含局部变量和推断成员";
@@ -174,6 +200,47 @@ export function documentation(pos: number, lines: readonly string[]): Tooltip {
       dom.className = "aaw-assistance";
       dom.setAttribute("role", "tooltip");
       for (const line of lines) if (line) dom.append(element("p", line));
+      return { dom };
+    },
+  };
+}
+
+export function declarationHint(
+  pos: number,
+  location: string,
+  signature: string,
+  symbol: string,
+  coverage: string,
+): Tooltip {
+  return {
+    pos,
+    above: false,
+    create() {
+      const dom = element("div");
+      dom.className = "aaw-assistance aaw-definition-card";
+      dom.setAttribute("role", "tooltip");
+      const line = element("p", signature);
+      line.className = "aaw-definition-signature";
+      // 仅标记签名中的独立名称，不补写返回类型或改写参数。
+      const head = signature.split("(", 1)[0]!.trimEnd();
+      const start = head.length - symbol.length;
+      if (
+        symbol &&
+        head.endsWith(symbol) &&
+        (!start || !/[\p{ID_Continue}$]/u.test(head[start - 1]!))
+      ) {
+        line.replaceChildren(
+          signature.slice(0, start),
+          element("b", symbol),
+          signature.slice(head.length),
+        );
+      }
+      dom.append(
+        element("p", location),
+        line,
+        element("p", coverage ? "Ctrl + 单击查找声明" : "Ctrl + 单击转到声明"),
+      );
+      if (coverage) dom.append(element("p", coverage));
       return { dom };
     },
   };

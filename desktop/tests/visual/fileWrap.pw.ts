@@ -67,7 +67,7 @@ test("批注根据日志可见首行对齐，横向滚动后重算并保留已�
   const annotate = async ({x,y}:{x:number;y:number}) => {
     await expect(popup).toBeHidden();
     await page.mouse.click(x,y+4,{button:"right"});
-    await page.getByRole("menuitem",{name:"批注",exact:true}).click();
+    await page.getByRole("menuitem",{name:"添加批注",exact:true}).click();
   };
   await select(90);
   await annotate(await rangeCenter(code, 90));

@@ -630,6 +630,22 @@ it("滚动前的光标测量迟到，不能取消后来的 Ctrl 指针查询", a
   expect(query.mock.calls[0]![1].aborted).toBe(false);
   await waitFor(() => expect(content.querySelector(".aaw-definition-link")).toBeTruthy());
 });
+it("Ctrl 悬停按声明文件、签名、操作提示分层，只强调标识符并保留源签名", async () => {
+  const signature = "List<value> value(value user)";
+  const { view, content } = setup("value", ["hover"], (q) =>
+    Promise.resolve(page(q, [{ ...call, signature }])));
+  await act(() => Promise.resolve());
+  fireEvent.mouseMove(content, { ctrlKey: true });
+  act(() => activateHover(view, 2, 1));
+  const tip = await screen.findByRole("tooltip");
+  expect(Array.from(tip.children, row => row.textContent)).toEqual([
+    "声明位置 · Model.java:11:4", signature, "Ctrl + 单击转到声明",
+  ]);
+  const name = tip.querySelector("b");
+  expect(name?.textContent).toBe("value");
+  expect(name?.previousSibling?.textContent).toBe("List<value> ");
+  expect(tip.querySelector("value")).toBeNull();
+});
 it("预判在正式停留后才失效也要按当前版本查询", async () => {
   let fail!: () => void;
   const { view, content, query } = setup("value", ["hover"], async (q) => {
@@ -717,6 +733,7 @@ it.each(
   (
     [
       [call, call],
+      [{ ...call, signature: " " }],
       [
         {
           ...call,
