@@ -313,6 +313,8 @@ async fn npm_install(
         "-g",
         "@codehub/codehub-cli",
         &format!("--registry={REGISTRY}"),
+        // 内网源的证书可能不受本机信任，仅对本次安装关闭证书校验。
+        "--strict-ssl=false",
         "--no-audit",
         "--no-fund",
     ];
