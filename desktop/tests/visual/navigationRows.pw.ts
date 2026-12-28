@@ -992,6 +992,8 @@ test("代码导航在本地支持时按窗口开启和关闭", async ({page})=>{
   await expect(nav).not.toBeChecked();
   await nav.press("Space");
   await expect(nav).toBeChecked();
+  await expect(page.getByRole("switch", { name: "在本机保存索引", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "本地索引状态" })).toBeVisible();
   await nav.press("Space");
   await expect(nav).not.toBeChecked();
   await page.reload();
