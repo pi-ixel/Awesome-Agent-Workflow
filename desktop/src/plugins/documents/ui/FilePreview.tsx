@@ -4,7 +4,7 @@ import { pendingCodeVisit } from "../search/textLocation.ts";
 import {useOutline} from "../codeNavigation/useOutline.tsx";
 import type {CandidatePage} from "../../host/types.ts";
 import { FileStructure } from "../codeNavigation/FileStructure.tsx";
-import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
+import { RouteCommand, useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
 import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
 import { completeNavigationText, navigationRead, editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
@@ -1105,6 +1105,7 @@ export function FilePreview({
           {safeError}
         </p>
       ) : effectiveData ? (
+        <RouteCommand.Provider value={routes.command}>
         <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={problems.report}
           mapper={mapper && options.gutter && structureText !== undefined}
           onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active}
@@ -1128,6 +1129,7 @@ export function FilePreview({
           wrap={wrap}
           canEditTasks={!!document && !document.saving}
         />
+        </RouteCommand.Provider>
       ) : (
         <p className="p-3 text-sm text-ink-subtle">正在读取文件...</p>
       )}

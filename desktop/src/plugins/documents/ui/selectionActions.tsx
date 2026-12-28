@@ -1,11 +1,13 @@
-import { useLayoutEffect } from "react";
+import { RouteCommand } from "../codeNavigation/useRouteMarkers.tsx";
+import { useContext, useLayoutEffect } from "react";
 import { ContextMenu, type ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
 import { contextBindings } from "../editor/chatContext.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import type { DocumentsService } from "../service.ts";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
-import { typeDefinitionMenu } from "./javaDefinition.ts";
+import { selectionNavigation } from "./javaDefinition.ts";
+import { formatMenu } from "./editorAssistance.ts";
 
 export function SelectionActions({documents, editor, annotate, report}: {
   documents: DocumentsService;
@@ -15,6 +17,7 @@ export function SelectionActions({documents, editor, annotate, report}: {
 }) {
   const {menu, open, dismiss} = useMenuController();
   const {shortcuts, addToChat} = useDocumentControls();
+  const routeCommand = useContext(RouteCommand);
   const view = editor.contextView?.view;
   const port = contextBindings(documents.editorContext);
   useLayoutEffect(() => {
@@ -55,8 +58,12 @@ export function SelectionActions({documents, editor, annotate, report}: {
       entries.push({id:"all",label:"全选",shortcut:"Ctrl+A",onSelect:()=>{
         if (valid()) { view.focus(); view.dispatch({selection:{anchor:0,head:doc.length},userEvent:"select"}); }
       }});
-      const type = typeDefinitionMenu(view, context.path, shortcuts?.label("editor.typeDefinition"));
-      if (type) entries.push({type:"separator"},type);
+      const format = !editor.readOnly && formatMenu(view, context.path, shortcuts?.label("editor.format"));
+      if (format) entries.push(format);
+      const navigation = selectionNavigation(view, context.path, shortcuts);
+      const route = routeCommand?.(e);
+      if (navigation.length || route) entries.push({type:"separator"}, ...navigation);
+      if (route) entries.push({...route, onSelect: () => { if (valid()) route.onSelect(); }});
       if (port || annotate) entries.push({type:"separator"});
       if (port) entries.push({id:"quote", label:"引用到聊天",shortcut:shortcuts?.label("editor.addToChat") ?? "Ctrl+Enter",
         onSelect:()=>{if(valid())quote();}});
@@ -75,7 +82,7 @@ export function SelectionActions({documents, editor, annotate, report}: {
       content.removeEventListener("dragstart",drag);
       content.removeEventListener("dragend",end);
     };
-  },[view,editor,port,open,annotate,report,shortcuts,addToChat]);
+  },[view,editor,port,open,annotate,report,shortcuts,addToChat,routeCommand]);
   return menu && <ContextMenu entries={menu.entries} placement={menu.placement}
     label={menu.label} trigger={menu.trigger} closing={menu.closing} onDismiss={dismiss} />;
 }
