@@ -87,3 +87,29 @@ describe("退出收口闸", () => {
     }
   });
 });
+
+it("本地目录跨一万条后仍可取到尾项，换代则关闭游标且不读取下一页", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  await root.plugin(hostPlugin);
+  const entry = (name: string) => ({ name, directory: false, symlink: false, path: "D:/demo/" + name });
+  const first = {
+    entries: Array.from({ length: 10000 }, (_, n) => entry("A" + n)),
+    truncated: false,
+    cursor: 27,
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ entries: [entry("Z-tail.java")], truncated: false });
+  const result = await root.host.files.directory("D:/demo");
+  expect(result.entries).toHaveLength(10001);
+  expect(result.entries.at(-1)?.path).toBe("D:/demo/Z-tail.java");
+  expect(result.truncated).toBe(false);
+  expect(invoke).toHaveBeenLastCalledWith("panel_directory", expect.objectContaining({ cursor: 27 }));
+  vi.mocked(invoke).mockClear().mockResolvedValueOnce(first);
+  // 目录结果在退出之后才送达。
+  const pending = root.host.files.directory("D:/demo");
+  root.host.exitGate.begin();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenLastCalledWith("panel_directory", expect.objectContaining({ cursor: 27, close: true }));
+});
