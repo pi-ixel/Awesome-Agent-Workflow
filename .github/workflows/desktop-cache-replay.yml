@@ -1,29 +1,258 @@
-name: Desktop cache upgrade
-
+name: Q106 V14 offline Windows
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
+      release_cache:
+        type: choice
+        options: [cold]
+        default: cold
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-manual-glyph' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 125
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native]
+        case: [V14-offline]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 6803eddcda0bdc1483a5dfe2f9d80861cec3f7fd
+          persist-credentials: false
+
+      - name: Set up Rust stable
+        if: matrix.suite != 'ops'
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      # 只缓存编译出的测试程序，每次仍执行所有测试。包含 Rust 引用的外部资源和更新配置。
+      - name: Fingerprint native test build
+        id: native_inputs
+        if: matrix.suite == 'native' && inputs.release_cache != 'cold'
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$({
+            rustc -vV
+            git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs
+            # 仅跟踪 Rust 编译时嵌入的前端资源；架构测试校验 include_*! 的覆盖范围。
+            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json voice-input/bundled.json
+            git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
+            printf '%s\0' "$PWD" "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
+          } | sha256sum | cut -d' ' -f1)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native test executable
+        id: native_test
+        if: steps.native_inputs.outputs.key != ''
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: desktop-native-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_inputs.outputs.key }}
+          path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
+
+      - name: Cache Rust dependencies and build output
+        if: matrix.suite == 'native' && steps.native_test.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: 'false'
+
+      - name: Native Rust tests
+        if: matrix.suite == 'native'
         env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+          # 单测使用独立进程和临时文件。实际打包资源由 Windows 打包作业检查。
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          AAW_NATIVE_TEST_CACHE_HIT: ${{ steps.native_test.outputs.cache-hit }}
+        run: node scripts/test-native-ci.mjs
+
+      - name: Set up Node for the native workbench
+        if: matrix.suite == 'native'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Prepare isolated offline driver
+        shell: python
+        run: |
+          from pathlib import Path
+          import shutil
+          d=Path("scripts/v14-probe")
+          shutil.copytree("scripts/workbench-native",d)
+          def replace(s,old,new):
+           assert s.count(old)==1,old
+           return s.replace(old,new)
+          import urllib.request,hashlib
+          data=urllib.request.urlopen('https://raw.githubusercontent.com/yangzongzhuan/RuoYi-Vue/e7e155063cfd8d6993625835b5bd3910260cc981/ruoyi-system/src/main/java/com/ruoyi/system/service/impl/SysUserServiceImpl.java',timeout=60).read()
+          assert data.splitlines()[2:4]==[b'import java.util.ArrayList;',b'import java.util.Date;']
+          print('SysUserServiceImpl SHA256',hashlib.sha256(data).hexdigest())
+          (d/'SysUserServiceImpl.java').write_bytes(data)
+          lp=d/'launch.ps1'
+          lp.write_text(replace(lp.read_text('utf8'),'  [IO.File]::WriteAllText("$fixture/SysUserMapper.java",$java)','  Copy-Item "$PSScriptRoot/SysUserServiceImpl.java" "$fixture/SysUserServiceImpl.java"'),'utf8')
+          a=(d/"app.js").read_text("utf8")
+          a=replace(a,'../../tests/visual/editorFakeAgent.ts','./offline.ts')
+          a=replace(a,'const counts = [];','const counts = [], received=[]; let hold=false,resume;')
+          a=replace(a,'(n) => counts.push(n)','async (n, payload) => {counts.push(n);received.push(payload);if(hold){hold=false; await new Promise(r=>resume=r)}}')
+          a=replace(a,'const select = async (n) =>','const select = async (n, enabled=true) =>')
+          a=replace(a,'        await wait(() => btn("移除本次编辑器引用"), "context");','''        if(enabled) await wait(() => btn("移除本次编辑器引用") && document.body.innerText.includes("选区 L"+n+"–"+n), "context");''')
+          a=replace(a,'        await press("Enter", "Enter", 13, 2);','        if(!enabled) return; await press("Enter", "Enter", 13, 2);')
+          i=a.index('      await select(3);',a.index('const plain = async'))
+          j=a.index('      return;',i)+len('      return;')
+          a=a[:i]+'''      const visible = n => chip() && document.body.innerText.includes("选区 L"+n+"–"+n);
+                const check = (v,label) => {if(!v) throw Error("V14 "+label)};
+                const inspect = async (tag,expected) => {
+                  const a=received.at(-1);
+                  await stage("V14 "+tag+" "+JSON.stringify(a));
+                  check(a.count===expected && (expected || !a.source),tag);
+                };
+                const neutral = async (label) => {
+                  await click(entry,"composer focus");
+                  const r=lines()[2].getBoundingClientRect();
+                  for (const deltaY of [125,-125]) await input("dispatchMouseEvent",{type:"mouseWheel",x:r.left+35,y:r.top+4,deltaX:0,deltaY});
+                  await sleep(450);
+                  check(!chip(),label+" before");
+                  const before=counts.length;
+                  await insert(label); await sleep(250);
+                  check(!chip() && entry().value===label,label+" send");
+                  await button("发送");
+                  await wait(()=>counts.length===before+1,"wire "+label);
+                  await inspect(label,0);
+                  await wait(()=>btn("发送") && !entry().value,"ready "+label);
+                  await sleep(800);
+                  check(!chip(),label+" reply");
+                };
+                await stage("V14 initial "+JSON.stringify(received));
+                check(received[0].first && !received[0].next && !received[1].source && received[2].next && !received[2].first,"initial isolation");
+                await neutral("plainAfterSuccess");
+                await select(3);
+                await button("移除本次编辑器引用");
+                await neutral("plainAfterRemove");
+                await select(3);
+                await click(entry,"compose pending"); await insert("pending");await sleep(230);
+                check(visible(3),"pending visible");
+                hold=true;
+                await button("发送");
+                await wait(()=>!!resume,"receiver waiting");
+                await inspect("pending",1);
+                check(received.at(-1).first && !received.at(-1).next,"pending payload");
+                await select(4);
+                resume();
+                await wait(()=>btn("发送") && !entry().value,"pending completed");
+                await sleep(800);
+                check(visible(4),"lost new selection");
+                await send("newSelection","NEXT");
+                await inspect("newSelection",1);
+                check(!received.at(-1).first && received.at(-1).next,"new payload");
+                await neutral("plainAfterNew");
+                await select(3,false);
+                await press("f","KeyF",70,2);
+                const local=()=>document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
+                await wait(()=>local() && document.activeElement===local(),"local search");
+                await stage("V14 CtrlF "+!!local().value);
+                await press("Escape","Escape",27);await wait(()=>!local(),"closed");
+                await neutral("plainAfterFind");
+                await stage("V14 real file wire verified");
+                const r3=lines()[2].getBoundingClientRect(),mx=r3.left+60,my=r3.top+8;
+                const tap=async(button,clickCount)=>{for(const type of ["mousePressed","mouseReleased"])await input("dispatchMouseEvent",{type,x:mx,y:my,button,buttons:type==="mouseReleased"?0:button==="left"?1:2,clickCount})};
+                await tap("left",1);await tap("left",2);await sleep(450);
+                check(document.getSelection()?.toString().length && !chip() && !btn("批注") && !entry().value,"double click");
+                await shot(13);
+                await tap("right",1);
+                await click(()=>all('[role="menuitem"]').find(e=>e.innerText.includes("引用到聊天")),"quote menu");
+                await wait(()=>chip(),"menu chip");await shot(14);
+                await stage("V14 menu success");
+                await button("移除本次编辑器引用");
+                await select(3,false);
+                const selected=document.getSelection().getRangeAt(0);
+                const range=Array.from(selected.getClientRects()).find(r=>r.width>=27 && r.height<30);
+                check(range,"visible text run");
+                await shot(16);
+                const sx=range.left+range.width/2,sy=range.top+range.height/2;
+                await stage("V14 selected="+document.getSelection().toString().length+" source="+document.elementFromPoint(sx,sy)?.tagName);
+                const dragTrace=[];
+                for(const kind of ["mousedown","dragstart","dragenter","dragover","drop","dragend","mouseup"])document.addEventListener(kind,e=>{
+                  const data=[kind,e.isTrusted,e.target.tagName,e.target===entry(),[...(e.dataTransfer?.types??[])]];
+                  if(JSON.stringify(dragTrace.at(-1))!==JSON.stringify(data))dragTrace.push(data);
+                },true);
+                const dst=entry().getBoundingClientRect();
+                await mouse("mouseMoved",sx,sy);await sleep(650);
+                check(document.getSelection()?.toString().trim()==="import java.util.ArrayList;","selected before down");
+                await mouse("mousePressed",sx,sy);
+                await sleep(180);
+                await stage("V14 after down selected="+document.getSelection()?.toString().length+" draggable="+!!document.querySelector(".cm-content[draggable=true]"));
+                for(const dx of [1,3,6,9]){await input("dispatchMouseEvent",{type:"mouseMoved",x:sx+dx,y:sy,buttons:1,button:"left"});await sleep(60);}
+                for(let i=1;i<=18;i++) {await sleep(35); await input("dispatchMouseEvent",{type:"mouseMoved",x:sx+(dst.left+20-sx)*i/18,y:sy+(dst.top+10-sy)*i/18,buttons:1,button:"left"});}
+                await input("dispatchMouseEvent",{type:"mouseMoved",x:dst.left+22,y:dst.top+11,buttons:1,button:"left"});
+                await mouse("mouseReleased",dst.left+22,dst.top+11);
+                await sleep(750);await shot(15);
+                await stage("V14 dropped="+chip()+" valueLen="+entry().value.length+" scale="+devicePixelRatio+" target="+document.elementFromPoint(dst.left+22,dst.top+11)?.tagName);
+                for (const row of dragTrace.slice(-22)) await stage("V14 drag "+JSON.stringify(row));
+                await wait(()=>chip()&&!entry().value,"drop chip");
+                await stage("V14 real drop success");
+                await stage("V14 passed "+counts.join(","),true);
+                return;'''+a[j:]
+          a=a.replace('SysUserMapper.java','SysUserServiceImpl.java')
+          (d/"app.js").write_text(a,"utf8")
+          s=Path("tests/visual/editorFakeAgent.ts").read_text("utf8").replace('peer.onLine((line)', 'peer.onLine(async (line)').replace('record?.(refs.length);','''const raw=JSON.stringify(params.prompt);
+                await record?.(refs.length,{count:refs.length,source:/findFirst|findNext|SysUserMapper/.test(raw),first:raw.includes("findFirst"),next:raw.includes("findNext")});''')
+          s=s.replace('findFirst','ArrayList').replace('findNext','java.util.Date').replace('SysUserMapper','SysUserServiceImpl')
+          (d/"offline.ts").write_text(s,"utf8")
+          s=Path("scripts/verify-workbench-native.mjs").read_text("utf8").replace('scripts/workbench-native','scripts/v14-probe').replace('["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]','["preflight", "composer"]').replace('composer passed counts=1,0,1','V14 passed 1,0,1,0,0,1,1,0,0')
+          Path("scripts/verify-v14.mjs").write_text(s,"utf8")
+      - name: Run native workbench on this checkout
+        if: matrix.suite == 'native'
+        timeout-minutes: 12
+        env:
+          CANDIDATE: 6803eddcda0bdc1483a5dfe2f9d80861cec3f7fd
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:CANDIDATE) { throw 'Wrong checkout' }
+          $exe = 'src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          $env:WORKBENCH_EXE_SHA = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          npm ci --prefer-offline --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path -LiteralPath "$env:RUNNER_TEMP/workbench-gate") { throw 'Stale receipt' }
+          # A prepared release may check out a different commit from the dispatch ref.
+          $env:GITHUB_SHA = $head
+          node scripts/verify-v14.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Report synthetic observations
+        if: always()
+        run: |
+          Get-ChildItem "$env:RUNNER_TEMP/workbench-gate" -Recurse -Filter native.log | ForEach-Object {Get-Content $_.FullName | Select-String "I1 stage=|status=Some" | Select-Object -Last 28}
+          git diff --exit-code HEAD -- src src-tauri scripts/workbench-native
+      - name: Keep offline evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: v14-offline
+          path: |
+            ${{ runner.temp }}/workbench-gate/run-*/native.log
+            ${{ runner.temp }}/workbench-gate/receipt.json
+            ${{ runner.temp }}/workbench-gate/run-*/frame-*.png
+          retention-days: 5
