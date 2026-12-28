@@ -54,7 +54,7 @@ export function FindBar({
       role="dialog"
       aria-label={label}
       className={docked
-        ? "@container/find order-first w-full shrink-0 rounded-none! border-x-0 border-t-0 border-line shadow-none"
+        ? "@container/find order-first w-full shrink-0 rounded-flat! border-x-0 border-t-0 border-line shadow-none"
         : "@container/find absolute top-3 left-1/2 z-30 w-[min(360px,calc(100%-1rem))] -translate-x-1/2 overflow-hidden"}
     >
       <div className={docked
