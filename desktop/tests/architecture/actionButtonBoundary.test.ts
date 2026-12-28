@@ -3,6 +3,7 @@ import { join } from "node:path";
 import postcss from "postcss";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { checkButtonDimensions } from "./buttonDimensions.ts";
 
 it("更新入口在下载、校验和重试期间复用同一按钮与共享浮层", () => {
   const source = readFileSync("src/plugins/updates/ui/DesktopUpdate.tsx", "utf8");
@@ -60,6 +61,7 @@ function inspectButtons(file: string, text: string) {
     }
   }
 
+  const dimensions = checkButtonDimensions(file, source, aliases, namespaces);
   const report = (node: ts.Node, message: string) => {
     const line =
       source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -87,6 +89,7 @@ function inspectButtons(file: string, text: string) {
   function visit(node: ts.Node) {
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
       const open = ts.isJsxElement(node) ? node.openingElement : node;
+      dimensions.inspect(open);
       const tag = open.tagName;
       const callerClasses =
         open.attributes.properties
@@ -143,7 +146,7 @@ function inspectButtons(file: string, text: string) {
             report(open, "标签栏文字按钮与标签使用同一 text-ui-base 字号");
           }
           const gitForm = file.startsWith("plugins/git/ui/") || file === "plugins/project/ui/CloneProject.tsx" || file === "shared/ui/BranchSelect.tsx";
-          if (gitForm && !/["'](?:compact|dialog|field)["']/.test(size) && !/\bp-\d|\bpx-\d.*\bpy-\d/.test(classes))
+          if (gitForm && !/["'](?:compact|dialog|field|regular)["']/.test(size) && !/\bp-\d|\bpx-\d.*\bpy-\d/.test(classes))
             report(open, "Git 操作必须声明控件尺寸，避免按钮退化为裸文字");
           if (file === "shared/ui/BranchSelect.tsx" && !/["']field["']/.test(size))
             report(open, "分支选择器使用表单控件尺寸");
@@ -152,7 +155,7 @@ function inspectButtons(file: string, text: string) {
           if (
             changesAlignment.test(classes) ||
             (props.has("align") && /\b(?:justify|text)-center\b/.test(classes)) ||
-            (/["'](?:compact|field|dialog)["']/.test(size) && changesCompactSize.test(classes))
+            (/["'](?:compact|field|dialog|regular)["']/.test(size) && changesCompactSize.test(classes))
           ) {
             report(
               open,
@@ -170,7 +173,7 @@ function inspectButtons(file: string, text: string) {
     ts.forEachChild(node, visit);
   }
   visit(source);
-  return { issues, compoundUses, toolNativeUses };
+  return { issues, compoundUses, toolNativeUses, sizeIssues: dimensions.issues };
 }
 
 function inspectCss(file: string, text: string) {
@@ -223,7 +226,7 @@ it("普通文字按钮使用共享内容和对齐，复合按钮仅保留已登�
         issues.push(...inspectCss(file, text));
     } else {
       const result = inspectButtons(file, text);
-      issues.push(...result.issues);
+      issues.push(...result.issues, ...result.sizeIssues);
       compoundUses.push(...result.compoundUses);
       toolNativeUses.push(...result.toolNativeUses);
     }
@@ -357,4 +360,38 @@ it("Git 弹窗防止遗漏按钮大小或用普通按钮替代表单控件",()=>
   expect(inspectButtons("plugins/project/ui/CloneProject.tsx",bare).issues).toHaveLength(1);
   expect(inspectButtons("shared/ui/BranchSelect.tsx",bare.replace("tone=", 'size="compact" tone=')).issues).toHaveLength(1);
   expect(inspectButtons("shared/ui/BranchSelect.tsx",bare.replace("tone=", 'size="field" tone=')).issues).toEqual([]);
+});
+
+it("全页面实体命令逐分支核对双轴尺寸，兼容组件别名、转发和内联语义", () => {
+  const check = (code: string) =>
+    inspectButtons("plugins/sample/ui/Panel.tsx", `
+      import { ActionButton as Command } from "./controls";
+      import * as UI from "./controls";
+      const Choice = danger ? UI.DangerButton : "button";
+      const Alias = Command;
+      ${code}
+    `).sizeIssues;
+  for (const bad of [
+    '<Command tone="secondary">修复</Command>',
+    '<UI.DangerButton>删除</UI.DangerButton>',
+    '<Alias tone="primary" className="px-3">保存</Alias>',
+    '<Choice className="min-h-8">继续</Choice>',
+    'const local = "px-3"; function Other(){ const local = "p-2"; } const a = <Choice className={local}/>;',
+    'const pad = "p-2"; function Panel(pad){ return <Choice className={pad}/>; }',
+    'const x = y, y = x; const a = <Choice className={x}/>;',
+    'const x = x; const a = <Choice className={x}/>;',
+    '<DangerButton className="p-0 hover:p-2">删除</DangerButton>',
+    '<DangerButton size={busy ? "compact" : undefined}>提交</DangerButton>',
+    '<Command tone="secondary" className={x ? "px-2" : "py-1"}>更新</Command>',
+    'const styles = x ? {size:"dialog"} : {}; const e = <DangerButton {...styles}>删除</DangerButton>;',
+  ]) expect(check(bad), bad).toHaveLength(1);
+  for (const good of [
+    '<Command tone="primary" size="regular">确认</Command>',
+    '<UI.DangerButton size={busy ? "compact" : "dialog"}>删除</UI.DangerButton>',
+    '<Alias tone="secondary" className="min-h-7 px-3">修复</Alias>',
+    '<Choice className="py-0.5 px-2">继续</Choice>',
+    '<Command tone="ghost" className="absolute inset-0" />',
+    '<Command tone="menu">选择</Command>',
+    'const styles = x ? {size:"dialog"} : {className:"p-2"}; const e = <DangerButton {...styles}>删除</DangerButton>;',
+  ]) expect(check(good), good).toEqual([]);
 });
