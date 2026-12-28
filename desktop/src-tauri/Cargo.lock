@@ -1854,7 +1854,7 @@ dependencies = [
 [[package]]
 name = "hyper-java-lsp"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-java-lsp?rev=f444c1e3b140dcb5b5aaa34f78291f71c4acf775#f444c1e3b140dcb5b5aaa34f78291f71c4acf775"
+source = "git+https://github.com/Hok1/hyper-java-lsp?rev=8de4821c2dd49208a884413e696c79207ab3e678#8de4821c2dd49208a884413e696c79207ab3e678"
 dependencies = [
  "hyper-lsp-core",
  "roxmltree",

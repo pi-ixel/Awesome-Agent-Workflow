@@ -176,5 +176,29 @@ export function indexSummary(value: Snapshot) {
   const size = typeof p.databaseBytes === "number" && Number.isSafeInteger(p.databaseBytes) && p.databaseBytes >= 0
     ? " · 索引库 " + (p.databaseBytes / 1e6).toFixed(2) + " MB"
     : "";
-  return phase + deferred + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed + size;
+  const reason = p.phase === "failed" ? " · " + failureHint(p.error) : "";
+  return phase + reason + deferred + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed + size;
+}
+
+// Never render a raw host error: it may include paths and system details.
+function failureHint(error?: string) {
+  if (error?.startsWith("本地索引未完成，缓存卷可用空间或内存预算不足"))
+    return "磁盘空间或内存预算不足，请释放资源后重试";
+  if (error?.startsWith("监听不可用")) return "无法监听文件变化，请重新打开项目";
+  if (error?.startsWith("无法使用本地索引")) return "请检查索引目录权限、可用空间和其他运行实例";
+  if (error === "等待编辑器完成磁盘版本交接") return "请等待文件保存完成后重试";
+  return "当前项目的索引未完成，请在管理索引中检查";
+}
+
+/** Compact status shared by the editor preference and toolbar. */
+export function indexCaption(value: Snapshot) {
+  const p = value.data;
+  if (value.stopping || !p || p.phase === "scanning" || p.phase === "invalidated" || p.phase === "idle")
+    return indexSummary(value);
+  if (p.phase === "indexing") return p.planned > 0 && p.indexed >= 0 && p.indexed <= p.planned
+    ? "正在建立索引 · " + p.indexed + " / " + p.planned : "正在建立索引";
+  if (p.phase === "ready") return "索引已就绪";
+  if (p.phase === "partial") return "索引覆盖不完整";
+  if (p.phase === "cancelled") return "已取消后台索引";
+  return "后台索引失败";
 }

@@ -1,4 +1,5 @@
 import {
+  countColumn,
   StateEffect,
   StateField,
   type Text,
@@ -64,6 +65,25 @@ function comments(doc: Text): Node[] {
   return nodes;
 }
 
+// Java identifiers and generic type parameters only. Preserve malformed tags
+// verbatim instead of treating their description or markup as a name.
+function parameter(text: string) {
+  return /^(?:[$_\p{ID_Start}][$\p{ID_Continue}]*|<[$_\p{ID_Start}][$\p{ID_Continue}]*>)(?=\s|$)/u.exec(text)?.[0];
+}
+
+export function markDocParameters(
+  comment: string,
+  mark: (from: number, to: number) => void,
+) {
+  const body = comment.endsWith("*/") ? comment.slice(0, -2) : comment;
+  for (const match of body.matchAll(/^(?:\/\*\*|[ \t]*\*)?[ \t]*@param[ \t]+(\S+)/gm)) {
+    const name = parameter(match[1]!);
+    if (!name) continue;
+    const end = match.index + match[0].length;
+    mark(end - name.length, end);
+  }
+}
+
 class Card extends WidgetType {
   constructor(
     readonly doc: Text,
@@ -77,17 +97,22 @@ class Card extends WidgetType {
       this.doc === other.doc && this.from === other.from && this.to === other.to
     );
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const raw = this.doc.sliceString(this.from, this.to);
     const card = document.createElement("span");
     card.className = "aaw-doc-card";
+    // The indentation stays in the document before the inline widget. Leave
+    // space for it so CM doesn't wrap the whole card below its gutter button.
+    const prefix = this.doc.sliceString(this.doc.lineAt(this.from).from, this.from);
+    card.style.setProperty("--doc-indent", countColumn(prefix, view.state.tabSize) + "ch");
     for (const line of raw.slice(3, -2).split("\n")) {
-      const body = line.trim().replace(/^\*\s?/, "");
+      const body = line.trim().replace(/^\*\s*/, "");
       if (!body) continue;
       const row = document.createElement("span");
       row.className = "block";
       const tag = /^@(param|return|throws|exception)\s+(.+)$/.exec(body);
       if (tag) {
+        row.className = "aaw-doc-field";
         const label = document.createElement("span");
         label.className = "text-ink-subtle";
         label.textContent =
@@ -96,7 +121,16 @@ class Card extends WidgetType {
             : tag[1] === "return"
               ? "返回 "
               : "异常 ";
-        row.append(label, tag[2]!);
+        const value = document.createElement("span");
+        const text = tag[2]!;
+        const name = tag[1] === "param" && parameter(text);
+        if (name) {
+          const id = document.createElement("span");
+          id.className = "aaw-doc-param";
+          id.textContent = name;
+          value.append(id, text.slice(name.length));
+        } else value.textContent = text;
+        row.append(label, value);
       } else row.textContent = body;
       card.append(row);
     }

@@ -1,5 +1,5 @@
 import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
-import { indexProgress, indexSummary } from "../../../shared/indexProgress.ts";
+import { indexCaption, indexProgress, indexSummary } from "../../../shared/indexProgress.ts";
 import { EnvironmentSettings } from "./EnvironmentSettings.tsx";
 import { useWorkbenchShortcuts } from "./bindings/react.ts";
 import { downloadText } from "../../../shared/ui/markdown/downloadText.ts";
@@ -39,7 +39,7 @@ const languages = [
 const versions = {
   Desktop: version,
   Core: "0.1.4 · 7b579ff2",
-  Java: "0.1.4 · f444c1e3",
+  Java: "0.1.4 · 8de4821c",
   Web: "0.1.4 · aa3f5e76",
   Rust: "0.1.5 · f029cd9e",
 };
@@ -233,7 +233,7 @@ function IntelligencePanel({ compact }: { compact: boolean }) {
       <Card label="代码智能">
         <Row
           label="启用代码智能"
-          desc={compact ? text : "记住此开关，在后台为已授权的本地项目建立索引，无需新建会话。关闭后停止读写索引。"}
+          desc={compact ? (local && progress ? text + " · " + indexCaption(progress) : text) : "记住此开关，在后台为已授权的本地项目建立索引，无需新建会话。关闭后停止读写索引。"}
         >
           {compact && (
             <Btn expanded={manage} onClick={() => choose({ request, open: !manage })}>{manage ? "收起索引设置" : "管理索引"}</Btn>

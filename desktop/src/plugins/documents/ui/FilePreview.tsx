@@ -945,7 +945,7 @@ export function FilePreview({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 pl-2 pr-1.5 @max-[360px]/preview:gap-0 @max-[360px]/preview:px-0">
-        {grant?.current() && insidePath(grant.root, path) && <IndexIndicator command={grant.indexProgress} />}
+        {grant?.current() && insidePath(grant.root, path) && <IndexIndicator root={grant.root} command={grant.indexProgress} />}
         {/* Keep the save button anchored through dirty, saving and clean states. */}
         {dirty || (document && !remoteSource) ? (
           <span
@@ -956,7 +956,11 @@ export function FilePreview({
             {dirty ? "未保存" : null}
           </span>
         ) : null}
-        {problems.button}
+        {/* Reserve the diagnostic slot while the provider binds. Otherwise the
+            index control moves out from under the pointer during calibration. */}
+        {problems.button ?? (richText !== undefined && (
+          <span aria-hidden="true" className="inline-flex w-10 shrink-0" />
+        ))}
         {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
           <FileTreeIcon className="ui-icon-16" />
         </IconButton>}

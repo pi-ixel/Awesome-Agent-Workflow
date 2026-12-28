@@ -80,3 +80,42 @@ for (const theme of ["暖白", "暗夜"]) {
     },
   );
 }
+
+test("项目索引卡片按已持久化进度展示，移入可操作，键盘可退出且不挤动工具栏", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?status-controls&index-progress");
+  const icon = page.getByRole("button", {name:"管理当前项目索引"});
+  const card = page.getByRole("group", {name:"项目索引进度"});
+  const bar = card.getByRole("progressbar", {name:"已持久化文件"});
+  await expect(icon).toBeVisible();
+  for (const width of [960, 320]) {
+    await page.setViewportSize({ width, height: 480 });
+    const start = await icon.boundingBox();
+    await icon.hover();
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("RuoYi-Vue");
+    await expect(card).toContainText("183 / 286");
+    await expect(bar).toHaveAttribute("aria-valuenow", "183");
+    await expect(bar).toHaveAttribute("aria-valuemax", "286");
+    const rect = (await card.boundingBox())!;
+    expect(rect.y).toBeGreaterThanOrEqual(start!.y + start!.height);
+    expect(rect.x).toBeGreaterThanOrEqual(0);
+    expect(rect.x + rect.width).toBeLessThanOrEqual(width);
+    const link = card.getByRole("button", {name:"管理索引"});
+    await link.hover();
+    expect((await bar.boundingBox())!.y).toBeLessThan((await link.boundingBox())!.y);
+    expect(await icon.boundingBox()).toEqual(start);
+    await page.keyboard.press("Escape");
+    await expect(card).toBeHidden();
+    await page.getByRole("button", {name:"文件", exact:true}).click();
+    await page.keyboard.press("Tab");
+    await expect(icon).toBeFocused();
+    await expect(card).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(card).toBeHidden();
+    await expect(icon).toBeFocused();
+    await page.mouse.click(1, 1);
+    await expect(icon).not.toBeFocused();
+  }
+});

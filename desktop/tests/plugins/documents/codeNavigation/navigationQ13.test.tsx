@@ -1140,6 +1140,15 @@ it("文件结构按需读取当前文件、过滤并用 Enter 在原标签定位
   expect(window.getSelection()?.toString()).toBe("go");
   expect(panel().tabs).toHaveLength(1);
 });
+it("在诊断能力就绪前为工具栏保留同宽的位置，避免鼠标滑出索引按钮", async () => {
+  const { row } = setup();
+  await row(a);
+  const structure = await screen.findByRole("button", { name: "文件结构" });
+  const slot = structure.previousElementSibling;
+  expect(slot).toHaveClass("w-10", "shrink-0");
+  expect(slot).toHaveAttribute("aria-hidden", "true");
+});
+
 it("文件结构撤权后不展示迟到结果，Esc 释放请求", async () => {
   const { grant, row, revoke, cancel } = setup();
   await row(a);

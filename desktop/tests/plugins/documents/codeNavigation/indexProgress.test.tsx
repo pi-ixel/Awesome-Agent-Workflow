@@ -27,7 +27,7 @@ async function mount(command: IndexCommand) {
   pref.supported();
   pref.set(true);
   codeOptions.changed(command);
-  render(<><HeaderIndicators /><IndexIndicator command={command} /><CodeIntelligenceSettings /></>);
+  render(<><HeaderIndicators /><IndexIndicator command={command} root="D:/demo/RuoYi-Vue" /><CodeIntelligenceSettings /></>);
   await advance();
   return { run, rebuild };
 }
@@ -57,7 +57,9 @@ it("按绑定启动一次，扫描不报百分比，展示真实分析、复用�
   expect(bar.getAttribute("aria-valuenow")).toBe("6");
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("可复用 4");
   await advance(5000);
-  expect(indicator.getAttribute("data-hint")).toContain("覆盖不完整");
+  expect(indicator.hasAttribute("data-hint")).toBe(false);
+  fireEvent.focus(indicator);
+  expect(screen.getByRole("group", {name:"项目索引进度"}).textContent).toContain("覆盖不完整");
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("覆盖不完整");
   expect(screen.queryByRole("button", { name: "取消后台索引" })).toBeNull();
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("2 个 Mapper XML 候选");
@@ -208,4 +210,41 @@ it("扫描中代次过期自动续建，手工取消后不被文件事件重新�
   act(() => changed());
   await advance(30000);
   expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexStart", "indexCancel"]);
+});
+
+it("进度卡仅显示授权项目名称和已持久数量，Esc 关闭，换域立即失效", async () => {
+  const command = vi.fn<IndexCommand>()
+    .mockResolvedValueOnce(sample("scanning"))
+    .mockResolvedValue(sample("indexing", 286, 189, 183));
+  await mount(command);
+  const trigger = screen.getByRole("button", {name:"管理当前项目索引"});
+  const card = () => screen.queryByRole("group", {name:"项目索引进度"});
+  fireEvent.mouseEnter(trigger);
+  expect(card()?.textContent).toContain("RuoYi-Vue");
+  expect(card()?.textContent).not.toContain("D:/");
+  expect(card()?.querySelector('[role="progressbar"]')).toBeNull();
+  await advance(500);
+  expect(card()?.textContent).toContain("183 / 286");
+  expect(card()?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe("183");
+  expect(card()?.querySelector("button")?.textContent).toContain("管理索引");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(card()).toBeNull();
+  fireEvent.focus(trigger);
+  expect(card()).toBeTruthy();
+  act(() => codeOptions.changed(vi.fn<IndexCommand>().mockResolvedValue(sample("ready"))));
+  await advance();
+  expect(card()).toBeNull();
+});
+
+it("索引失败显示可操作的真实原因，未知异常不暴露本机路径", async () => {
+  const command = vi.fn<IndexCommand>().mockResolvedValue({
+    ...sample("failed", 100, 3, 2),
+    error: "本地索引未完成，缓存卷可用空间或内存预算不足。D:/private",
+  });
+  await mount(command);
+  fireEvent.focus(screen.getByRole("button", { name: "管理当前项目索引" }));
+  const card = screen.getByRole("group", { name: "项目索引进度" });
+  expect(card.textContent).toContain("磁盘空间或内存预算不足");
+  expect(card.textContent).not.toContain("D:/private");
+  expect(card.querySelector('[role="progressbar"]')).toBeNull();
 });
