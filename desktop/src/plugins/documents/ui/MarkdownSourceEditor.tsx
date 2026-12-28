@@ -199,8 +199,12 @@ const editorTheme = EditorView.theme({
     backgroundColor: "var(--color-surface)",
     borderColor: "var(--color-line)",
   },
+  // CM derives the drag auto-scroll boundary from the top of the panel.
+  // Keep its rect at the viewport bottom even when the find UI is external.
   ".cm-panels:has(> .aaw-markdown-find-anchor:only-child)": {
-    display: "none",
+    height: "0",
+    border: "0",
+    overflow: "hidden",
   },
   ".cm-textfield": {
     color: "var(--color-ink)",
