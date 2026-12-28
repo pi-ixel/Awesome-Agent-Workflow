@@ -1,29 +1,91 @@
-name: Desktop cache upgrade
-
+name: Slides paired 286
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
 permissions:
   contents: read
-
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  paired:
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+      BASE: 1e8b82b8d13746684fac4aa2931b310192a1b59d
+      TEST: fb4b7887f0e5449d7ce3262966ae866c25153830
+    defaults:
+      run:
+        working-directory: desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+      - name: Require identical Slides source and compilation inputs
+        shell: bash
+        run: |
+          set -eu
+          git diff --exit-code "$BASE" "$TEST" -- .gitattributes .cargo prototypes/.cargo prototypes/presentation scripts/test-slides-ci.mjs package-lock.json
+          git diff --name-only "$BASE" "$TEST" | head -80
+      - name: Fingerprint presentation test binaries
+        id: slides_inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$({
+            rustc -vV
+            git ls-tree HEAD -- .gitattributes .cargo prototypes/.cargo prototypes/presentation scripts/test-slides-ci.mjs
+            git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
+            printf '%s\0' "$PWD" "$CARGO_PROFILE_DEV_DEBUG" "$CARGO_INCREMENTAL"
+          } | sha256sum | cut -d' ' -f1)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore presentation test binaries
+        if: steps.slides_inputs.outputs.key != ''
+        id: slides_tests
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: desktop-slides-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.slides_inputs.outputs.key }}
+          path: desktop/prototypes/presentation/target/ci-tests/*.exe
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - id: inputs
+        shell: bash
+        working-directory: desktop
+        run: echo "key=$(node scripts/ci-node/key.mjs)-$(npm --version)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: desktop/node_modules
+          key: desktop-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.key }}-${{ hashFiles('.npmrc', 'desktop/.npmrc', 'desktop/scripts/ci-node/**') }}
+      - name: Same fixture baseline / candidate / candidate / baseline twice
         shell: pwsh
-        env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+        run: |
+          if ('${{ steps.cache.outputs.cache-hit }}' -ne 'true' -or '${{ steps.slides_tests.outputs.cache-hit }}' -ne 'true') { throw "cache miss" }
+          $env:AAW_SLIDES_PERF_DIR = Join-Path $env:RUNNER_TEMP 'slides-fixture'
+          New-Item -ItemType Directory $env:AAW_SLIDES_PERF_DIR
+          $env:AAW_SLIDES_EXE = (Resolve-Path prototypes/presentation/target/ci-tests/aaw-slides.exe).Path
+          Get-FileHash prototypes/presentation/target/ci-tests/*.exe
+          ./prototypes/presentation/target/ci-tests/slides-tests.exe tests::build_history_perf_fixtures --ignored --exact
+          if ($LASTEXITCODE) { throw 'fixture' }
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          (Get-Item $edge).VersionInfo.ProductVersion
+          $bad = 0
+          $i = 0
+          foreach ($rev in @($env:BASE,$env:TEST,$env:TEST,$env:BASE,$env:TEST,$env:BASE,$env:BASE,$env:TEST)) {
+            git checkout --detach $rev
+            if ($LASTEXITCODE) { throw 'checkout' }
+            $i++
+            $sample = Join-Path $env:AAW_SLIDES_PERF_DIR "286"
+            Write-Host "PAIR $i $rev $((Get-FileHash $sample/history.json).Hash) $((Get-FileHash $sample/sample.pptx).Hash) $((Get-FileHash $env:AAW_SLIDES_EXE).Hash)"
+            Push-Location prototypes/presentation
+            node verify-desktop-editor.cjs "$sample/sample.pptx" "$edge" --history-perf
+            $rc = $LASTEXITCODE
+            Pop-Location
+            if ($rc) { $bad++ }
+            Write-Host "PAIR END $i rc=$rc"
+          }
+          if ($bad) { throw "$bad failed measurements" }
