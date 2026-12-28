@@ -10,16 +10,52 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
     for (let i = 0; i < suffix.length; i++) await press("ArrowLeft", "ArrowLeft", 37);
   };
   await file("Member.java");
+
+  const values = {completion:[],signature:[],hover:[]};
+  const visible = el => {
+    if(!el || !el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
+    const r=el.getBoundingClientRect();
+    return r.width>0 && r.height>0 && r.bottom>0 && r.right>0 && r.left<innerWidth && r.top<innerHeight;
+  };
+  async function timed(kind,key,action,find) {
+    if(visible(find())) throw Error("stale popup "+kind);
+    const event=key?"keydown":"mousemove";
+    let start=null;
+    const capture=e=>{
+      if(start===null && e.isTrusted && (!key||e.code===key)) start=performance.now();
+    };
+    window.addEventListener(event,capture,true);
+    try {
+      const begin=performance.now();
+      const posted=action();
+      const frame=()=>new Promise(r=>requestAnimationFrame(r));
+      while(performance.now()-begin<5000) {
+        await frame();
+        if(start===null||!visible(find())) continue;
+        await frame();
+        if(!visible(find())) continue;
+        const raw=performance.now()-start;
+        if(kind==="hover"&&raw<500)throw Error("hover did not dwell");
+        const duration=+(raw-(kind==="hover"?500:0)).toFixed(2);
+        values[kind].push(duration);
+        await posted;
+        await stage("ux-"+kind+" n="+values[kind].length+" raw="+raw.toFixed(2)+" elapsed="+duration);
+        return;
+      }
+      throw Error("timed "+kind+" trusted="+(start!==null));
+    } finally {window.removeEventListener(event,capture,true);}
+  }
+  for(let trial=0;trial<=20;trial++){
   await endBefore("api.ru(id);", "(id);");
-  await complete();
+  await timed("completion","Slash",complete,()=>options().find(el=>el.textContent.includes("run(Boolean)")));
   await wait(() => options().some(el => el.textContent.includes("run(Boolean)")), "run completion");
-  await shot(29);
-  await press("Enter", "Enter", 13);
+  if(!trial) await shot(29);
+  await timed("signature","Enter",()=>press("Enter", "Enter",13),()=>line("api.run(id);") && all('.aaw-assistance[role="tooltip"] strong').find(el=>el.textContent.includes("Boolean")));
   const call = () => line("api.run(id);");
   await wait(call, "member applied");
   const tip = '.aaw-assistance[role="tooltip"]';
   await wait(() => all(tip + " strong").some(el => el.textContent.includes("Boolean")), "active parameter");
-  await shot(30);
+  if(!trial) await shot(30);
   await press("Escape", "Escape", 27);
   const walker = document.createTreeWalker(call(), 4);
   let offset = call().textContent.indexOf("run") + 1;
@@ -30,15 +66,22 @@ export async function checkAssistance({ all, click, file, input, lines, press, s
       range.setStart(node, offset);
       range.setEnd(node, offset + 1);
       const rect = range.getBoundingClientRect();
-      await input("dispatchMouseEvent", {type: "mouseMoved", x: rect.left + rect.width / 2, y: rect.top + rect.height / 2});
+      await timed("hover",null,()=>input("dispatchMouseEvent",{type:"mouseMoved",x:rect.left+rect.width/2,y:rect.top+rect.height/2}),()=>all(tip).find(el=>el.textContent.includes("run(Boolean)") && el.textContent.includes("Api") && !el.querySelector("strong")));
       break;
     }
     offset -= node.length;
   }
   await wait(() => all(tip).some(el => el.textContent.includes("run(Boolean)") && el.textContent.includes("Api") && !el.querySelector("strong")), "method hover");
-  await shot(31);
+  if(!trial) await shot(31);
   await undo();
   await wait(() => line("api.ru(id);"), "member undo");
+
+  }
+  for (const [kind,data] of Object.entries(values)) {
+    if (data.length!==21) throw Error("incomplete series");
+    const p95=data.slice(1).sort((a,b)=>a-b)[18];
+    await stage("ux-summary "+kind+" first="+data[0]+" hotP95="+p95+" n=20");
+  }
   await file("TypeUse.java");
   const before = "class TypeUse { Arr names; }";
   // End follows the visual wrap. Click the rendered edge of Arr instead.
