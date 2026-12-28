@@ -3,10 +3,10 @@ import { indexProgress, indexSummary, type IndexCommand } from "../../../shared/
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { Spinner } from "../../../shared/ui/controls.tsx";
 import { TriangleAlertIcon } from "../../../shared/ui/icons.tsx";
-import { useIndexSettings } from "../../workbench/service.ts";
+import { useDocumentIndexSettings } from "../editor/workbenchBindings.ts";
 
 export function IndexIndicator({ command }: { command?: IndexCommand }) {
-  const open = useIndexSettings();
+  const open = useDocumentIndexSettings(command);
   const current = useSyncExternalStore(indexProgress.subscribe, indexProgress.read);
   const value = indexProgress.owns(command) ? current : undefined;
   const data = value?.data;
@@ -21,7 +21,7 @@ export function IndexIndicator({ command }: { command?: IndexCommand }) {
       {visible && value && (
         <IconButton iconSize="compact" aria-label="管理当前项目索引"
           data-hint={indexSummary(value)}
-          onClick={() => open(() => indexProgress.owns(command))}>
+          onClick={open}>
           {warning ? <TriangleAlertIcon className="ui-icon-16 text-warn-ink" /> :
             ratio && data ? (
               <svg viewBox="0 0 20 20" className="ui-icon-16 text-accent-ink" fill="none" aria-hidden="true">
