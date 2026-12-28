@@ -149,27 +149,6 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
   });
 }
 
-test("窄窗口右键菜单留在视口内，末项批注可达", async ({ page }) => {
-  await page.setViewportSize({ width: 252, height: 192 });
-  await page.goto("/tests/visual/fileWrapFixture.html?selection=edit");
-  const line = page.locator('[data-source-editor] .cm-line[data-file-line="1"]').first();
-  await expect(line).toContainText("interface SysUserMapper");
-  const point = { x: 20, y: 10 };
-  await line.dblclick({ position: point });
-  await line.click({ position: point, button: "right" });
-  const menu = page.getByRole("menu", { name: "选区操作" });
-  await expect(menu).toBeVisible();
-  await expect.poll(() => menu.evaluate(el => el.getAnimations().length)).toBe(0);
-  const box = (await menu.boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(8);
-  expect(box.x + box.width).toBeLessThanOrEqual(244);
-  expect(box.y).toBeGreaterThanOrEqual(8);
-  expect(box.y + box.height).toBeLessThanOrEqual(184);
-  expect(await menu.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await menu.getByRole("menuitem", { name: "添加批注" }).click();
-  await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("interface");
-});
-
 test("查找期间在视口内部拖选不会触发边缘自动滚动", async ({ page }) => {
   await page.goto("/tests/visual/fileWrapFixture.html?selection=drag");
   const editor = page.locator("[data-source-editor] .cm-editor").first();
@@ -195,4 +174,25 @@ test("查找期间在视口内部拖选不会触发边缘自动滚动", async ({
   } finally {
     await page.mouse.up();
   }
+});
+
+test("窄窗口右键菜单留在视口内，末项批注可达", async ({ page }) => {
+  await page.setViewportSize({ width: 252, height: 192 });
+  await page.goto("/tests/visual/fileWrapFixture.html?selection=edit");
+  const line = page.locator('[data-source-editor] .cm-line[data-file-line="1"]').first();
+  await expect(line).toContainText("interface SysUserMapper");
+  const point = { x: 20, y: 10 };
+  await line.dblclick({ position: point });
+  await line.click({ position: point, button: "right" });
+  const menu = page.getByRole("menu", { name: "选区操作" });
+  await expect(menu).toBeVisible();
+  await expect.poll(() => menu.evaluate(el => el.getAnimations().length)).toBe(0);
+  const box = (await menu.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(8);
+  expect(box.x + box.width).toBeLessThanOrEqual(244);
+  expect(box.y).toBeGreaterThanOrEqual(8);
+  expect(box.y + box.height).toBeLessThanOrEqual(184);
+  expect(await menu.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await menu.getByRole("menuitem", { name: "添加批注" }).click();
+  await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("interface");
 });
