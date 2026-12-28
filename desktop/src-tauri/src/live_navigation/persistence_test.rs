@@ -50,6 +50,7 @@ fn navigation_native_restart() {
             "memory",
             "drafts",
             "rust_drafts",
+            "rust_drafts_durable",
             "cold",
             "warm",
             "edit",
@@ -85,8 +86,8 @@ fn navigation_native_restart() {
     let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
     let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
     settings::set_mask(15);
-    if phase == "rust_drafts" {
-        return rust_drafts::run();
+    if matches!(phase.as_str(), "rust_drafts" | "rust_drafts_durable") {
+        return rust_drafts::run(phase == "rust_drafts_durable");
     }
     if phase == "thresholds" {
         return admission_boundaries();
