@@ -7,7 +7,7 @@ import { webviewStorage } from "../../host/service.ts";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
 import { FileAnnotations } from "./FileAnnotations.tsx";
 import { createPortal } from "react-dom";
-import { SearchIcon, ChevronRightIcon, EllipsisIcon, ListFilterIcon } from "../../../shared/ui/icons.tsx";
+import { SearchIcon, ChevronRightIcon, EllipsisIcon, FitIcon } from "../../../shared/ui/icons.tsx";
 import { FindBar, findActionClass, findFieldClass } from "../../../shared/ui/controls/FindBar.tsx";
 import { ActionButton, keyboardFocusClass, rowSelectedClass } from "../../../shared/ui/controls.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
@@ -525,20 +525,25 @@ export function FileDocumentTools({
                       data-hint={label} aria-pressed={editorMatches.query[key]}
                       className={findActionClass + (editorMatches.query[key] ? " " + rowSelectedClass : "")}
                       onClick={() => editorFind.setQuery({[key]: !editorMatches.query[key]})}>
-                      <span aria-hidden="true" className="font-mono text-ui-caption">{key === "caseSensitive" ? "Aa" : key === "regexp" ? ".*" : "↔"}</span>
+                      <span aria-hidden="true" className="text-ui-base">
+                        {key === "caseSensitive" ? "Aa" : key === "regexp" ? ".*" : <u>W</u>}
+                      </span>
                     </IconButton>
                   ))}
                   </div>
-                  {editorMatches.limited && (
-                    <IconButton iconSize="compact" aria-label="取消选区限定"
-                      data-hint="取消选区限定" aria-pressed className={findActionClass + " " + rowSelectedClass}
-                      onClick={() => editorFind.clearScope()}>
-                      <ListFilterIcon className="ui-icon-14" />
-                    </IconButton>
-                  )}
+                  <IconButton iconSize="compact"
+                    aria-label={editorMatches.limited ? "取消选区限定" : "在选区中搜索"}
+                    data-hint={editorMatches.limited ? "取消选区限定" : "在选区中搜索"}
+                    aria-pressed={editorMatches.limited}
+                    disabled={!editorMatches.limited && !editorMatches.canLimit}
+                    className={findActionClass + (editorMatches.limited ? " " + rowSelectedClass : "")}
+                    onClick={() => editorMatches.limited ? editorFind.clearScope() : editorFind.limitToSelection()}>
+                    <FitIcon className="ui-icon-14" />
+                  </IconButton>
                 </div>
               )}
-              actions={editorFind && editorMatches && (
+              status={editorMatches?.invalidScope ? "选区已失效" : undefined}
+              menu={editorFind && editorMatches && (
                   <IconButton iconSize="compact"
                     type="button"
                     aria-label="更多查找选项"
@@ -565,12 +570,13 @@ export function FileDocumentTools({
                       ], { trigger: event.currentTarget });
                     }}
                   >
-                    <EllipsisIcon className="ui-icon-14" />
+                    <SearchIcon className="ui-icon-14 @max-[465px]/find:hidden" />
+                    <EllipsisIcon className="ui-icon-14 @min-[465px]/find:hidden" />
                   </IconButton>
               )}
             >
               {!editor?.readOnly && editorFind && editorMatches && replaceOpen && (
-                <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2">
+                <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2 @max-[239px]/find:flex-wrap @max-[239px]/find:justify-end @max-[239px]/find:px-1 @max-[239px]/find:py-1 @max-[239px]/find:[&>input]:basis-full @max-[239px]/find:[&>input]:min-h-6">
                   <input
                     aria-label="替换为"
                     placeholder="替换为"

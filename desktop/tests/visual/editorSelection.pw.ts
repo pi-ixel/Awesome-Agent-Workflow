@@ -113,9 +113,14 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         const editorRect = (await view.boundingBox())!;
         expect(Math.abs(dock.width - editorRect.width)).toBeLessThanOrEqual(2);
         expect(dock.y + dock.height).toBeLessThanOrEqual(editorRect.y + 1);
-        const controls = [query, bar.getByLabel("更多查找选项"), bar.getByLabel("关闭查找")];
+        const menu = bar.getByLabel("更多查找选项");
+        await expect(menu.locator("svg:visible circle")).toHaveCount(1);
+        const controls = [menu, query, bar.getByLabel("在选区中搜索"), bar.getByLabel("关闭查找")];
+        let previousRight = dock.x;
         for (const control of controls) {
           const rect = (await control.boundingBox())!;
+          expect(rect.x).toBeGreaterThanOrEqual(previousRight);
+          previousRight = rect.x + rect.width;
           expect(Math.abs(rect.y + rect.height / 2 - (dock.y + dock.height / 2))).toBeLessThan(2);
         }
         const searchBoxes = await readBoxes();
@@ -146,6 +151,105 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("SysUser");
       });
     }
+  });
+}
+
+test("文件查找宽栏按定稿排列，窄栏收纳时保留查找范围和所有命令", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await page.goto("/tests/visual/fileWrapFixture.html?selection=edit");
+  const panel = page.getByLabel("日志预览");
+  await panel.evaluate(el => el.style.width = "778px");
+  await panel.getByRole("button", { name: "搜索文件", exact: true }).click();
+  const bar = panel.getByRole("dialog", { name: "文件查找" });
+  const button = (name: string) => bar.getByRole("button", { name, exact: true });
+  const query = bar.getByPlaceholder("搜索当前文件");
+  await query.fill("SysUser");
+  const menu = button("更多查找选项");
+  const scope = button("在选区中搜索");
+  await expect(menu.locator("svg:visible circle")).toHaveCount(1);
+  await expect(button("全词匹配").locator("u")).toHaveText("W");
+  await expect(button("区分大小写")).toHaveText("Aa");
+  await expect(button("正则表达式")).toHaveText(".*");
+  await expect(scope).toBeDisabled();
+  const bounds = (await bar.boundingBox())!;
+  expect(Math.abs(bounds.height - 38)).toBeLessThanOrEqual(1);
+  const controls = [button("替换"), menu, query, button("区分大小写"), button("全词匹配"),
+    button("正则表达式"), scope, bar.locator("[aria-live]"), button("上一个结果"),
+    button("下一个结果"), button("关闭查找")];
+  let right = bounds.x;
+  for (const control of controls) {
+    const rect = (await control.boundingBox())!;
+    expect(rect.x).toBeGreaterThanOrEqual(right);
+    expect(Math.abs(rect.y + rect.height / 2 - bounds.y - bounds.height / 2)).toBeLessThan(2);
+    if (control !== query && control !== controls[7]) {
+      expect(Math.abs(rect.width - 27)).toBeLessThanOrEqual(1);
+      expect(Math.abs(rect.height - 28)).toBeLessThanOrEqual(1);
+    }
+    expect(rect.x - right).toBeLessThanOrEqual(9);
+    right = rect.x + rect.width;
+  }
+  expect(Math.abs(bounds.x + bounds.width - right - 8)).toBeLessThanOrEqual(1);
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: "选中全部匹配" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await panel.evaluate(el => el.style.width = "300px");
+  await expect(menu.locator("svg:visible circle")).toHaveCount(3);
+  await expect(button("全词匹配")).toBeHidden();
+  await expect(scope).toBeVisible();
+  await expect(query).toHaveValue("SysUser");
+  await expect(button("关闭查找")).toBeInViewport();
+  expect((await bar.boundingBox())!.height).toBe(bounds.height);
+  await menu.click();
+  for (const name of ["全词匹配", "区分大小写", "正则表达式"])
+    await expect(page.getByRole("menuitemcheckbox", { name })).toBeVisible();
+  await page.getByRole("menuitemcheckbox", { name: "区分大小写" }).click();
+  await panel.evaluate(el => el.style.width = "778px");
+  await expect(button("区分大小写")).toHaveAttribute("aria-pressed", "true");
+});
+
+for (const scale of [1, 1.25]) {
+  test.describe("替换栏缩放 " + scale, () => {
+    test.use({ deviceScaleFactor: scale });
+    test("极窄替换保留输入宽度与两个操作，替换后可撤销", async ({ page }) => {
+      await page.goto("/tests/visual/fileWrapFixture.html?selection=edit");
+      const panel = page.getByLabel("日志预览");
+      await panel.getByRole("button", { name: "搜索文件", exact: true }).click();
+      const bar = panel.getByRole("dialog", { name: "文件查找" });
+      const button = (name: string) => bar.getByRole("button", { name, exact: true });
+      const query = bar.getByPlaceholder("搜索当前文件");
+      await query.fill("SysUser");
+      await button("替换").click();
+      const replacement = bar.getByPlaceholder("替换为");
+      const current = button("替换当前");
+      const all = button("全部替换");
+      for (const width of [778, 158]) {
+        await panel.evaluate((el, w) => el.style.width = w + "px", width);
+        const bounds = (await bar.boundingBox())!;
+        const field = (await replacement.boundingBox())!;
+        expect(field.width).toBeGreaterThan(width === 158 ? 128 : 500);
+        for (const control of [current, all]) {
+          const rect = (await control.boundingBox())!;
+          expect(rect.x).toBeGreaterThanOrEqual(bounds.x);
+          expect(rect.x + rect.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+          if (width === 158) expect(rect.y).toBeGreaterThanOrEqual(field.y + field.height);
+          else expect(Math.abs(rect.y + rect.height / 2 - field.y - field.height / 2)).toBeLessThan(2);
+          await control.click({ trial: true });
+        }
+      }
+      await replacement.fill("Member");
+      await query.press("ArrowDown");
+      const count = bar.locator("[aria-live]");
+      await expect(count).toHaveText(/\/4$/);
+      await current.click();
+      await expect(count).toHaveText(/\/3$/);
+      await all.click();
+      await expect(count).toHaveText("0/0");
+      await panel.locator(".cm-content").click();
+      await page.keyboard.press("Control+z");
+      await expect(count).toHaveText(/\/3$/);
+      await page.keyboard.press("Control+z");
+      await expect(count).toHaveText(/\/4$/);
+    });
   });
 }
 
