@@ -446,6 +446,9 @@ impl Inventory {
         self.reads.check()
     }
     pub(crate) fn read_uri(&self, key: &str) -> Result<Arc<str>> {
+        self.read_or_verify(key, None)
+    }
+    fn read_or_verify(&self, key: &str, prior: Option<&Arc<str>>) -> Result<Arc<str>> {
         if !self.valid() {
             return Err(Error::Stale);
         }
@@ -460,7 +463,10 @@ impl Inventory {
         let expected = usize::try_from(entry.bytes).map_err(|_| Error::BudgetExceeded)?;
         let mut data = Vec::new();
         let (digest, _) = stream(&path, Some(entry.bytes), &check, |chunk| {
-            append(&mut data, chunk, expected)
+            if prior.is_none() {
+                append(&mut data, chunk, expected)?;
+            }
+            Ok(())
         })?;
         // UTF-8 字符允许跨块。String 接管原缓冲区，只有 Core 要求的 Arc<str> 另占一份。
         let text = String::from_utf8(data).map_err(|_| Error::Invalid)?;
@@ -468,12 +474,91 @@ impl Inventory {
             return Err(Error::Stale);
         }
         check()?;
-        let text: Arc<str> = text.into();
+        let text = prior.cloned().unwrap_or_else(|| text.into());
         check()?;
         Ok(text)
     }
     pub(crate) fn read_source(&self, language: Language, name: &str) -> Result<Arc<str>> {
         self.read_uri(&uri(language, &self.root, name)?)
+    }
+}
+
+// Delivery keeps its original snapshot alive through finish. Charge it across
+// every page of this document, independently of Core's extraction leases.
+struct ProbeSnapshot {
+    key: String,
+    text: Arc<str>,
+    _source: hyper_lsp_core::Lease,
+}
+
+pub(crate) struct ProbeFiles {
+    inventory: Arc<Inventory>,
+    budget: Arc<hyper_lsp_core::Budget>,
+    snapshot: Mutex<Option<ProbeSnapshot>>,
+}
+
+impl ProbeFiles {
+    pub(crate) fn new(inventory: Arc<Inventory>, budget: Arc<hyper_lsp_core::Budget>) -> Self {
+        Self {
+            inventory,
+            budget,
+            snapshot: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn with_document<T>(&self, visit: impl FnOnce() -> Result<T>) -> Result<T> {
+        struct Reset<'a>(&'a ProbeFiles);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0
+                    .snapshot
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+            }
+        }
+        let _reset = Reset(self);
+        visit()
+    }
+}
+
+impl hyper_lsp_core::shared::WorkspaceFiles for ProbeFiles {
+    fn visit(
+        &self,
+        cancel: &Cancellation,
+        visit: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<()> {
+        self.inventory.enumerate(cancel, visit)
+    }
+    fn read(&self, key: &str) -> Result<Arc<str>> {
+        let mut slot = self.snapshot.lock().map_err(|_| Error::Unavailable)?;
+        if !self.inventory.valid() {
+            return Err(Error::Stale);
+        }
+        self.inventory.reads.check()?;
+        if let Some(prior) = slot.as_ref() {
+            // This manifest serves only single-source DocumentSymbol requests.
+            if prior.key != key {
+                return Err(Error::Invalid);
+            }
+            return self.inventory.read_or_verify(key, Some(&prior.text));
+        }
+        let entry = self.inventory.entries.get(key).ok_or(Error::Denied)?;
+        let bytes = usize::try_from(entry.bytes).map_err(|_| Error::BudgetExceeded)?;
+        let source = self.budget.reserve(bytes)?;
+        let text = {
+            let _buffer = self.budget.reserve(bytes)?;
+            self.inventory.read_uri(key)?
+        };
+        *slot = Some(ProbeSnapshot {
+            key: key.into(),
+            text: text.clone(),
+            _source: source,
+        });
+        Ok(text)
+    }
+    fn current(&self) -> bool {
+        self.inventory.valid()
     }
 }
 
@@ -509,6 +594,53 @@ impl hyper_lsp_core::shared::WorkspaceFiles for Inventory {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn probe_reuses_one_charged_source_but_rechecks_digest_and_authorization() {
+        use hyper_lsp_core::shared::WorkspaceFiles;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let name = "src/main/resources/mapper/Mapper.xml";
+        fs::create_dir_all(root.join("src/main/resources/mapper")).unwrap();
+        let text = "<mapper/>";
+        fs::write(root.join(name), text).unwrap();
+        let key = uri(Language::Java, &root, name).unwrap();
+        let reads = Arc::new(ReadControl::default());
+        let _active = reads.begin(1, Cancellation::default()).unwrap();
+        let epoch = Arc::new(AtomicU64::new(1));
+        let files = Inventory::capture(
+            &root,
+            &[name.into()],
+            |_| Some(Language::Java),
+            epoch.clone(),
+            1,
+            reads.clone(),
+            || true,
+        )
+        .unwrap();
+        let budget = Arc::new(hyper_lsp_core::Budget::new(text.len() * 2));
+        let probe = ProbeFiles::new(Arc::new(files), budget.clone());
+        let pressure = budget.reserve(1).unwrap();
+        assert_eq!(
+            probe.with_document(|| probe.read(&key).map(drop)),
+            Err(Error::BudgetExceeded)
+        );
+        drop(pressure);
+        assert_eq!(budget.in_use(), 0);
+        let result = probe.with_document(|| {
+            let first = probe.read(&key)?;
+            assert_eq!(budget.in_use(), text.len());
+            let _core = budget.reserve(text.len())?;
+            assert!(Arc::ptr_eq(&first, &probe.read(&key)?));
+            fs::write(root.join(name), "<Mapper/>").unwrap();
+            assert_eq!(probe.read(&key), Err(Error::Stale));
+            fs::write(root.join(name), text).unwrap();
+            epoch.fetch_add(1, Ordering::AcqRel);
+            probe.read(&key).map(drop)
+        });
+        assert_eq!(result, Err(Error::Stale));
+        assert_eq!(budget.in_use(), 0);
+    }
 
     #[test]
     fn stream_stops_after_one_chunk_on_cancellation_and_rejects_file_growth() {
