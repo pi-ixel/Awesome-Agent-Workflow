@@ -25,7 +25,7 @@ function setup(doc: string, anchor: number, head: number) {
 it("limits multiline regex, maps edits and undoes all replacements together", () => {
   const doc = "id1\nid2\nid3\nid4";
   const find = setup(doc, 4, 11);
-  expect(find.selectedText()).toBe("");
+  expect(find.seedFromSelection()).toBe("");
   find.show("id(\\d)");
   find.setQuery({ regexp: true, replace: "key$1\\n!" });
   expect(find.getSnapshot()).toMatchObject({ limited: true, matchCount: 2 });
@@ -44,10 +44,27 @@ it("limits multiline regex, maps edits and undoes all replacements together", ()
 });
 it("counts escaped newlines and supports selecting over a thousand matches", () => {
   const find = setup("ab\n".repeat(1024), 0, 2);
-  expect(find.selectedText()).toBe("ab");
+  expect(find.seedFromSelection()).toBe("ab");
   find.show("ab\\n");
   expect(find.getSnapshot().matchCount).toBe(1024);
   find.show("ab");
   find.selectAll();
   expect(view.state.selection.ranges.length).toBe(1024);
+});
+it("does not promote a generated hit into a new search or drop the replacement scope", () => {
+  const find = setup("id1\nid2\nid3\nid4", 4, 11);
+  find.show("");
+  find.setQuery({ regexp: true });
+  find.show("id(\\d)");
+  expect(view.state.selection.main.from).toBe(4);
+  expect(find.seedFromSelection()).toBeUndefined();
+  find.move(1);
+  expect(view.state.selection.main.from).toBe(8);
+  expect(find.seedFromSelection()).toBeUndefined();
+  find.selectAll();
+  expect(find.seedFromSelection()).toBeUndefined();
+  expect(find.getSnapshot()).toMatchObject({ limited: true, matchCount: 2, query: { search: "id(\\d)" } });
+  view.dispatch({ selection: { anchor: 8, head: 11 }, userEvent: "select.pointer" });
+  expect(find.seedFromSelection()).toBe("id3");
+  expect(find.getSnapshot().limited).toBe(false);
 });

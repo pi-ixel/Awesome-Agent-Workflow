@@ -1,3 +1,4 @@
+import { mapperHint } from "./mapperHint.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { EditorView } from "@codemirror/view";
 import { ArrowDownIcon, ArrowUpIcon } from "../../../shared/ui/icons.tsx";
@@ -477,6 +478,7 @@ export function useOutline(
   }, [current]);
   const mapped = markers && markers.grant === grant && markers.path === path &&
     markers.source === source && markers.valid() ? markers : undefined;
+  useEffect(() => editor && mapped?.xml ? mapperHint(editor, mapped) : undefined, [editor, mapped]);
   function mapperGutter(line: number) {
     if (!mapped || !editor) return null;
     const rows = mapped.byLine.get(line);
