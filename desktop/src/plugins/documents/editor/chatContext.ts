@@ -19,7 +19,7 @@ type Rules = NonNullable<DocumentFileHost["editorExclusions"]>;
 type Controls = {
   enabled(): boolean;
   active(project: string, tab: string): boolean;
-  subscribe(refresh: () => void): () => void;
+  subscribe(refresh: () => void, closed: (project: string, tab: string) => void): () => void;
 };
 type Mount = { project: string; tab: string; path: string; view: EditorView };
 type Bindings = {
@@ -27,9 +27,9 @@ type Bindings = {
   attach(mount: Mount): () => void;
 };
 const ports = new WeakMap<EditorContextSource, Bindings>();
-const updates = new WeakMap<EditorView, () => void>();
-export function editorFocusChanged(view: EditorView) {
-  updates.get(view)?.();
+const updates = new WeakMap<EditorView, (renew: boolean) => void>();
+export function editorFocusChanged(view: EditorView, renew: boolean) {
+  updates.get(view)?.(renew);
 }
 export function contextBindings(source?: EditorContextSource) {
   return source && ports.get(source);
@@ -127,6 +127,15 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
   let controls: Controls | undefined, detach: (() => void) | undefined;
   let active: Mount | undefined;
   let mountedId: string | undefined;
+  // 干净文件切出后会释放快照。令牌随项目和标签生存，树内按文件区分，
+  // 不持有正文、选区或编辑器实例。只有实际读取引用时才分配。
+  const tokens = new Map<string, Map<string, Map<string, object>>>();
+  function closeTab(project: string, tab: string) {
+    const key = pathKey(project);
+    const tabs = tokens.get(key);
+    tabs?.delete(tab);
+    if (tabs?.size === 0) tokens.delete(key);
+  }
   let checkedVersion: number | undefined;
   let sensitive = false;
   let allowed = false,
@@ -134,6 +143,9 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     disposed = false,
     generation = 0;
   let focus: EditorFocus | undefined;
+  // A restored CM selection, navigation, or a passive mount is not a user quote.
+  // The gesture survives moving focus to the composer, not a new mount or edit.
+  let intent: { from: number; to: number; version: number } | undefined;
   const enabled = () => !disposed && !!controls?.enabled();
   function current(m: Mount) {
     return (
@@ -170,7 +182,8 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
           const line = text.lineAt(pos);
           return { line: line.number - 1, column: pos - line.from };
         };
-        const selected = doc.text.slice(from, to);
+        const selected = intent?.version === doc.bufferVersion &&
+          intent.from === from && intent.to === to ? doc.text.slice(from, to) : "";
         if (
           !sensitive &&
           (!selected || selected === text.sliceString(from, to))
@@ -200,6 +213,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     const show = !!mount && !!current(mount);
     if (!force && visible === show) return;
     visible = show;
+    intent = undefined;
     const ticket = ++generation;
     allowed = false;
     update();
@@ -210,6 +224,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
         (ok) => {
           if (ticket === generation && current(mount)) {
             allowed = ok;
+            if (!ok || !mount.view.hasFocus) intent = undefined;
             update();
           }
         },
@@ -240,6 +255,18 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       )
         return focus;
     },
+    selectionToken(project, agentKey) {
+      if (!active || !source.read(project, agentKey)) return;
+      const key = pathKey(project);
+      const tabs = tokens.get(key) ?? new Map<string, Map<string, object>>();
+      const files = tabs.get(active.tab) ?? new Map<string, object>();
+      const file = pathKey(active.path);
+      const token = files.get(file) ?? {};
+      files.set(file, token);
+      tabs.set(active.tab, files);
+      tokens.set(key, tabs);
+      return token;
+    },
     // 排队、重发时标签可能已关闭。仅以发送目标和冻结的相对路径重新访问授权端口。
     async verify(project, agentKey, frozen) {
       if (!agentKey || !enabled() || privateKey(frozen.selection?.text ?? ""))
@@ -255,7 +282,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
     controls(value) {
       detach?.();
       controls = value;
-      detach = value.subscribe(() => refresh());
+      detach = value.subscribe(() => refresh(), closeTab);
       refresh(true);
       return () => {
         if (controls === value) {
@@ -270,8 +297,21 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       active = m;
       checkedVersion = undefined;
       mountedId = editor.snapshot(m.path)?.docId;
-      const change = () => {
-        if (active === m) update();
+      const owner = pathKey(m.project);
+      const file = pathKey(m.path);
+      const change = (renew = false) => {
+        if (active !== m) return;
+        const { main, ranges } = m.view.state.selection;
+        const doc = editor.snapshot(m.path);
+        if (renew && !main.empty && ranges.length === 1 && doc &&
+          m.view.hasFocus && current(m) && !m.view.composing) {
+          intent = { from: main.from, to: main.to, version: doc.bufferVersion };
+          tokens.get(owner)?.get(m.tab)?.delete(file);
+        } else if (!intent || ranges.length !== 1 || intent.from !== main.from ||
+          intent.to !== main.to || intent.version !== doc?.bufferVersion) {
+          intent = undefined;
+        }
+        update();
       };
       updates.set(m.view, change);
       const end = () => queueMicrotask(change);
@@ -292,6 +332,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
   return {
     source,
     release(project: string) {
+      tokens.delete(pathKey(project));
       if (active && pathKey(project) === pathKey(active.project)) {
         active = undefined;
         refresh(true);
@@ -302,6 +343,7 @@ export function createChatContext(editor: DocumentEditor, rules: Rules) {
       detach?.();
       active = undefined;
       refresh(true);
+      tokens.clear();
       listeners.clear();
       ports.delete(source);
     },

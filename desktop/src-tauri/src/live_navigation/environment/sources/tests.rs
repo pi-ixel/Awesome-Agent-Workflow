@@ -355,3 +355,132 @@ fn refuses_ambiguous_missing_and_linked_archives() {
         assert_eq!(check().err(), Some(Failure::Denied));
     }
 }
+
+#[test]
+fn implementation_reauthorizes_each_range_in_one_external_source() {
+    use hyper_lsp_core::{
+        Applied, Cancellation, Change, Confidence, Delivery, Error, Handle, HostServices, Item,
+        Lease, Position, Range, Request, Result, Snapshot, Status,
+    };
+    use serde_json::json;
+    use std::sync::{Arc, atomic::AtomicUsize, mpsc};
+
+    struct Host {
+        grant: Grant,
+        binding: Binding,
+        uri: String,
+        reads: AtomicUsize,
+        allow_second: bool,
+        advance: bool,
+    }
+
+    impl HostServices for Host {
+        fn has_manifest(&self) -> bool {
+            true
+        }
+        fn read_dependency(&self, uri: &str) -> Result<Arc<str>> {
+            assert_eq!(uri, self.uri);
+            let first = self.reads.fetch_add(1, Ordering::SeqCst) == 0;
+            self.grant
+                .open(&self.binding, self.grant.ticket(), LIMITS, || {
+                    first || self.allow_second
+                })
+                .map(|preview| preview.text.into())
+                .map_err(|_| Error::Denied)
+        }
+        fn revision(&self) -> u64 {
+            let changed = self.advance && self.reads.load(Ordering::SeqCst) >= 2;
+            self.binding.revision + u64::from(changed)
+        }
+        fn read(&self, _: &str, _: &str) -> Result<Snapshot> {
+            Err(Error::Denied)
+        }
+        fn reserve(&self, _: usize) -> Result<Lease> {
+            Err(Error::Unavailable)
+        }
+        fn list(&self) -> Vec<String> {
+            vec![]
+        }
+        fn subscribe(&self) -> Result<mpsc::Receiver<Applied>> {
+            Err(Error::Unavailable)
+        }
+        fn apply(&self, _: &[Change]) -> Result<Applied> {
+            Err(Error::Denied)
+        }
+        fn release(&self, _: Option<&str>) {}
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp
+        .path()
+        .join("org/example/demo/1.0/demo-1.0-sources.jar");
+    let source =
+        "package example; class Api {\r\n/*😀*/void run() {}\r\n/*😀*/void run(int i) {}\r\n}";
+    archive(&path, &[("example/Api.java", source)]);
+    let b = binding();
+    let request: Request = serde_json::from_value(json!({
+        "contract":"H1", "operation":"implementation", "revision":b.revision,
+        "workspaceId":b.project, "sessionId":b.session, "requestId":"two-ranges",
+        "limit":2
+    }))
+    .unwrap();
+    for (allow_second, advance, expected) in [
+        (true, false, Status::Ok),
+        (false, false, Status::Error),
+        (true, true, Status::Stale),
+        (false, true, Status::Stale),
+    ] {
+        let grant = Grant::authorize(&b, &path, LIMITS, || true).unwrap();
+        let uri = format!(
+            "jar:file:///fixture/{}.jar!/example/Api.java",
+            grant.ticket()
+        );
+        let host = Arc::new(Host {
+            grant,
+            binding: b.clone(),
+            uri: uri.clone(),
+            reads: AtomicUsize::new(0),
+            allow_second,
+            advance,
+        });
+        let handle = Handle {
+            workspace: b.project.clone(),
+            host: host.clone(),
+        };
+        let items = [1, 2]
+            .map(|line| Item {
+                uri: uri.clone(),
+                range: Range {
+                    start: Position {
+                        line,
+                        character: 11,
+                    },
+                    end: Position {
+                        line,
+                        character: 14,
+                    },
+                },
+                name: "run".into(),
+                kind: "method".into(),
+                confidence: Confidence::Inferred,
+                provider_id: "java".into(),
+                detail: None,
+                symbol_id: None,
+                reason: None,
+                parent_symbol_id: None,
+            })
+            .to_vec();
+        let mut page = request.page(Status::Ok, items);
+        page.complete = false;
+        page.next_cursor = Some("more".into());
+        let cancel = Cancellation::default();
+        let result = Delivery::begin(&handle, &request, &cancel).finish(page.clone());
+        assert_eq!(host.reads.load(Ordering::SeqCst), 2);
+        assert_eq!(result.status, expected);
+        if expected == Status::Ok {
+            assert_eq!(result, page);
+        } else {
+            assert!(result.items.is_empty() && !result.complete && result.next_cursor.is_none());
+        }
+    }
+}

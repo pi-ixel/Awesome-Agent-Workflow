@@ -253,7 +253,6 @@ test("程序叫它来看的显示成提示，这一轮的起因也记成程序",
   const target = await threads.say("m-1", {
     visible: "「写满减」停下了",
     folded: "现在的记录",
-    foldLabel: "记录",
     trigger: { kind: "work", text: "「写满减」停下了" },
   });
   const [message] = fake.sent;
@@ -275,7 +274,6 @@ test("问一句等它答完；太久没做完就让它停下", async () => {
       {
         visible: "看一下",
         folded: "",
-        foldLabel: "",
         trigger: { kind: "program", text: "看一下" },
       },
       30,

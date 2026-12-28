@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { isMapperXml } from "../../../shared/codeOptions.ts";
 import type { EditorView } from "@codemirror/view";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import type { useOutline } from "./useOutline.tsx";
@@ -32,6 +33,54 @@ import {
   type Place,
   type CodeOpener,
 } from "./navigationHistory.ts";
+
+// A new tab may have a different wrapping width. Keep the CodeMirror anchor
+// only for this live history entry. Persisted history still uses plain offsets.
+const snapshots = new WeakMap<object, {
+  anchor: ReturnType<EditorView["scrollSnapshot"]>;
+  layout?: string;
+}>();
+
+// CM 只测量视口附近的折行。同宽重挂也可能改变前文的估计高度。
+// 只比较已有布局，不强制测量，不把行对象、文档或 DOM 留在历史中。
+function layout(editor: EditorView, top: number) {
+  const body = editor.scrollDOM;
+  if (!body.clientWidth || !body.clientHeight) return;
+  const padding = editor.documentPadding.top;
+  const blocks = editor.viewportLineBlocks;
+  const last = blocks.at(-1);
+  const first = blocks.find((block) => block.bottom + padding > top) ??
+    (last?.to === editor.state.doc.length ? last : undefined);
+  if (!first || (first.from > 0 && first.top + padding > top)) return;
+  const caret = editor.lineBlockAt(editor.state.selection.main.from);
+  return [
+    body.clientWidth, body.clientHeight, body.scrollWidth, body.scrollHeight,
+    editor.contentDOM.clientWidth, editor.contentHeight, editor.lineWrapping,
+    editor.defaultLineHeight, editor.defaultCharacterWidth, padding,
+    first.from, first.top, first.height, caret.from, caret.top, caret.height,
+  ].join("/");
+}
+
+function captureViewport(el: HTMLElement, editor?: EditorView | null) {
+  const scroll = viewport(el);
+  if (editor && el.contains(editor.dom) && editor.scrollDOM.clientHeight > 0)
+    snapshots.set(scroll, { anchor: editor.scrollSnapshot(), layout: layout(editor, scroll.top) });
+  return scroll;
+}
+
+function restoreViewport(el: HTMLElement, scroll: NonNullable<Visit["scroll"]>, editor?: EditorView | null) {
+  const snapshot = snapshots.get(scroll);
+  if (snapshot && editor && (!snapshot.layout || snapshot.layout !== layout(editor, scroll.top))) {
+    // 顶行或选区的纵向位置改变时，原像素与原内容位置不再等价。
+    editor.dispatch({ effects: snapshot.anchor });
+    return;
+  }
+  const body = editor?.scrollDOM ?? el.querySelector<HTMLElement>("[data-code-scroll]");
+  if (body) {
+    body.scrollTop = scroll.top;
+    body.scrollLeft = scroll.left;
+  }
+}
 
 type Request = {
   grant: Grant;
@@ -82,7 +131,8 @@ export function useCodeNavigation(
     (Request & { target: Visit; candidateEpoch?: number }) | null
   >(null);
   const [, refresh] = useState(0);
-  const origin = useRef<Place | undefined>(undefined);
+  // 箭头按声明位置查询和翻页，后退仍恢复点击前的光标或选区。
+  const origin = useRef<(Place & { returnRange?: Place["range"] }) | undefined>(undefined);
   const revision = useRef(0);
   const inspecting = useRef<(() => void) | undefined>(undefined);
   const relations = useRef<ReturnType<typeof useOutline>["relations"]>(undefined);
@@ -114,17 +164,12 @@ export function useCodeNavigation(
         el.closest('[hidden],[aria-hidden="true"]')
       )
         return false;
-      el.focus({ preventScroll: true });
+      // CodeMirror focuses its content after selecting the target.
+      if (!editor) el.focus({ preventScroll: true });
       const restored = revealJavaTarget(el, target, !target.scroll, editor);
       if (restored) {
         setHint(target.partialJump ? {grant, path, message:"可能还有其他匹配", returnable:true} : undefined);
-        if (target.scroll) {
-          const body = el.querySelector<HTMLElement>("[data-code-scroll]");
-          if (body) {
-            body.scrollTop = target.scroll.top;
-            body.scrollLeft = target.scroll.left;
-          }
-        }
+        if (target.scroll) restoreViewport(el, target.scroll, editor);
       }
       return restored;
     });
@@ -197,13 +242,15 @@ export function useCodeNavigation(
         await confirmPair(grant, path, target.path, candidateEpoch);
       if (!valid()) return;
       if (!authorized || !before || !after || snapshot?.text !== target.text) {
+        if (candidateEpoch !== undefined) set(null);
         dismiss();
         actions.current.unavailable();
         return;
       }
       present(target, valid, () =>
         trail.visit(
-          { ...from, version: before, proof: fromProof },
+          { path: from.path, range: from.returnRange ?? from.range, scroll: from.scroll,
+            version: before, proof: fromProof },
           {
             path: target.path,
             range: target.range,
@@ -213,7 +260,10 @@ export function useCodeNavigation(
         ),
       );
     } catch {
-      if (valid()) actions.current.unavailable();
+      if (valid()) {
+        if (candidateEpoch !== undefined) set(null);
+        actions.current.unavailable();
+      }
     }
   }
   useLayoutEffect(() => {
@@ -224,7 +274,7 @@ export function useCodeNavigation(
       ![grant.root, ...(grant.related ?? [])].some(
         (r) => pathKey(r) === pathKey(projectFolderPath(root)),
       ) ||
-      !/\.(java|rs|ts|tsx|js|jsx|vue)$/i.test(path) ||
+      (!/\.(java|rs|ts|tsx|js|jsx|vue)$/i.test(path) && !isMapperXml(grant.root, path)) ||
       source === undefined ||
       !allowed(grant, path)
     )
@@ -235,12 +285,12 @@ export function useCodeNavigation(
       shortcuts,
       canRefresh: true,
       current,
-      begin(range) {
+      begin(range, returnRange) {
         revision.current++;
         setHint(undefined);
         set(null);
         inspect(null);
-        origin.current = { path, range, scroll: viewport(el) };
+        origin.current = { path, range, returnRange, scroll: captureViewport(el, editor) };
       },
       show: (op, page, valid, line, previewOnly) => {
         if (!valid()) return;
@@ -373,7 +423,7 @@ export function useCodeNavigation(
     if (!grant || !el || !trail?.can(path, delta) || !current()) return;
     const ticket = ++revision.current;
     const valid = () => ticket === revision.current && current();
-    const scroll = viewport(el);
+    const scroll = captureViewport(el, editor);
     void trail.seek(delta, documents, grant, valid).then((next) => {
       if (!valid()) return;
       if (!next) {
@@ -473,7 +523,7 @@ export function useCodeNavigation(
     const definition = request === candidates &&
       (candidates?.op === "definition" || candidates?.op === "typeDefinition") ? candidates : undefined;
     if (row.origin && el)
-      origin.current = { path, range: row.origin, scroll: viewport(el) };
+      origin.current = { path, range: row.origin, scroll: captureViewport(el, editor) };
     void (async () => {
       const confirmed = async () =>
         valid() && await confirmPair(grant, path, row.path, row.epoch) && valid();
@@ -484,8 +534,10 @@ export function useCodeNavigation(
         valid,
         true,
       );
-      if (!snapshot || !(await confirmed()) || !draftValid() ||
-          (draftDoc && snapshot.text !== draftDoc.text)) throw Error("过期");
+      // 跳转的第二次双端复核由 visit 在版本、摘要齐备后执行。预览和引用在此交付。
+      const confirmHere = append || definition?.previewOnly || row.epoch === undefined;
+      if (!snapshot || !valid() || (confirmHere && !(await confirmed())) ||
+          !draftValid() || (draftDoc && snapshot.text !== draftDoc.text)) throw Error("过期");
       if (append) {
         append(row.path, { path: row.path, text: snapshot.text, range });
         return;
@@ -502,7 +554,7 @@ export function useCodeNavigation(
         el?.focus({ preventScroll: true });
         return;
       }
-      await visit(target, stillValid, snapshot.version);
+      await visit(target, stillValid, snapshot.version, row.epoch);
     })().catch(() => {
       if (valid()) {
         close();
@@ -531,7 +583,7 @@ export function useCodeNavigation(
       partialJump = false,
     ) => {
       if (!grant || !el || !current() || !valid()) return;
-      origin.current = { path, range: start, scroll: viewport(el) };
+      origin.current = { path, range: start, scroll: captureViewport(el, editor) };
       choose(item, adding, {
         grant,
         sourcePath: path,
@@ -549,7 +601,7 @@ export function useCodeNavigation(
       if (!grant || !el || !current() || !valid() || !page.items.length) return;
       close();
       dismiss();
-      origin.current = { path, range, scroll: viewport(el) };
+      origin.current = { path, range, scroll: captureViewport(el, editor) };
       const request = {
         grant,
         sourcePath: path,

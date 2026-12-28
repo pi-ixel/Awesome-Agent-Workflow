@@ -342,12 +342,11 @@ export function apply(ctx: Context): void {
             return result;
           }
         });
-        const available = async () => {
-          if (!(await binding.available())) return false;
-          // 在首个项目开始索引前恢复语言开关。
-          const mask = codeOptions.read().mask;
-          if (mask !== 15) await binding.settings("flags", mask);
-          return true;
+        let attached = true;
+        const available = async (restore: boolean) => {
+          if (!(await binding.available()) || !attached) return false;
+          // 只在重启恢复已启用的偏好时同步语言。关闭时打开设置只需确认功能可用。
+          return !restore || codeOptions.syncEnabled(true);
         };
         const unregister=navigationPreference.register(available, (publish) => {
           const refresh = () => {
@@ -356,17 +355,26 @@ export function apply(ctx: Context): void {
             publish(path && isRemoteProjectPath(path) ? "ssh" :
               path && grant?.current() && pathKey(grant.root) === pathKey(projectFolderPath(path)) ? "ready" : "unbound");
           };
-          const offBinding = binding.subscribe(()=>{codeOptions.changed();refresh()});
+          const changed = () => {
+            const grant = binding.getSnapshot();
+            const path = currentProject();
+            const command = navigationPreference.read() === "on" && path &&
+              !isRemoteProjectPath(path) && grant?.current() &&
+              pathKey(grant.root) === pathKey(projectFolderPath(path)) ? grant.indexProgress : undefined;
+            codeOptions.changed(command);
+            refresh();
+          };
+          const offBinding = binding.subscribe(changed);
           const offWorkspace = workspace.subscribe(refresh);
           const offPage = workbench.navigation.subscribe(refresh);
-          refresh();
+          changed();
           return () => { offBinding(); offWorkspace(); offPage(); };
         });
         const stopPreference=navigationPreference.subscribe(update);
         const stopPage = workbench.navigation.subscribe(update);
         const stopWorkspace = workspace.subscribe(update);
         update();
-        return () => { stopPreference();detach();unregister();stopPage(); stopWorkspace(); binding.select(); stopTemporary(); };
+        return () => { attached = false; stopPreference();detach();unregister();stopPage(); stopWorkspace(); binding.select(); stopTemporary(); };
       });
       scoped.effect(() => workbench.register("overlays", {
         id: "documents-global-search",
@@ -455,9 +463,27 @@ export function apply(ctx: Context): void {
   ctx.effect(
     () =>
       workbench.navigationGuard.register({
-        pending: () => documents.editor.unsaved().length > 0,
+        pending: () => documents.editor.state.getState().confirmation,
         confirm: () => documents.editor.confirm(),
-        guard: (action, path) => documents.editor.guard(action, path),
+        guard: (action, path, closing) => {
+          const { editor } = documents;
+          if (path !== undefined) return editor.guard(action, path);
+          if (editor.state.getState().confirmation) return false;
+          // Navigation unmounts views but retains dirty buffers. Only a removed tab
+          // transfers responsibility for its unsaved contents to the close dialog.
+          if (!closing) return true;
+          const paths = closing.tabs.flatMap((tab) => {
+            const file = readDocumentTab(tab, "file");
+            return file ? [file.path] : [];
+          });
+          if (closing.tabs.some((tab) => tab.kind === fileTreeId || tab.kind === "directory")) {
+            const kept = new Set(closing.remaining.map((tab) => tab.id));
+            for (const doc of editor.unsaved(closing.project)) {
+              if (!kept.has(documentTab(doc.path, false).id)) paths.push(doc.path);
+            }
+          }
+          return !paths.length || editor.guard(action, undefined, paths);
+        },
       }),
     "documents:navigation-check",
   );

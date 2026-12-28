@@ -63,16 +63,14 @@ it("构建无服务时禁用开关", async () => {
     act(release);
   }
 });
-it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内存，维护操作二次确认", async () => {
+it("总开关控制本地索引，不另行授权，保留语言偏好和维护操作确认", async () => {
   const { codeOptions } = await import("../../../../src/shared/codeOptions.ts");
-  let allowed = false,
-    mask = 15;
+  let mask = 15;
   const run = vi.fn((action: string, bits?: number) => {
-    if (action === "enable") allowed = true;
-    if (action === "disable") allowed = false;
     if (action === "flags") mask = bits!;
     return Promise.resolve({
-      allowed,
+      allowed: mask !== 0, persistent: false,
+      indexPath: "D:/private/navigation-v1", storageError: null,
       mask,
       loaded: 1,
       files: 7,
@@ -95,19 +93,38 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
     await screen.findByText("已关闭");
     const click = (name: string) =>
       fireEvent.click(screen.getByLabelText(name));
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.queryByRole("switch", { name: "在本机保存索引" })).toBeNull();
     click("本地代码导航与全文搜索");
-    await screen.findByText("已授权 · 本机私有目录");
+    await screen.findByText("已启用 · 按需建立");
+    expect(screen.getByLabelText("索引位置").textContent).toBe("D:/private/navigation-v1");
+    expect(run.mock.calls.map(([action]) => action)).toEqual(["flags", "status"]);
     expect(preference.read()).toBe("on");
     click("Java");
     await screen.findByText("请同时启用 Java 和 TypeScript / JavaScript。");
     expect(
       screen.getByLabelText<HTMLButtonElement>("HTTP 双向导航").disabled,
     ).toBe(true);
+    click("本地代码导航与全文搜索");
+    await waitFor(() => expect(codeOptions.read().busy).toBe(false));
+    expect(preference.read()).toBe("off");
+    expect(run).toHaveBeenLastCalledWith("flags", 0);
+    expect(codeOptions.read().mask).toBe(14);
+    expect(codeOptions.read().status).toBeUndefined();
+    expect(screen.queryByLabelText("索引位置")).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "清理缓存" }).disabled).toBe(true);
+    click("本地代码导航与全文搜索");
+    await screen.findByText("已启用 · 按需建立");
+    expect(run.mock.calls.filter(([op]) => op === "flags").map(([, bits]) => bits)).toEqual([15, 14, 0, 14]);
+    expect(codeOptions.http()).toBe(false);
     click("Java");
     await waitFor(() => expect(codeOptions.http()).toBe(true));
-    click("在本机保存索引");
-    await screen.findByText("仅用内存");
     expect(preference.read()).toBe("on");
+    fireEvent.click(screen.getByText("清理缓存"));
+    expect(run.mock.calls.some(([op]) => op === "clear")).toBe(false);
+    fireEvent.click(screen.getByText("确认清理缓存"));
+    await screen.findByText(/已停止复用当前项目的旧索引/);
+    expect(rebuild).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("重建索引"));
     expect(rebuild).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("确认重建索引"));
@@ -117,22 +134,59 @@ it("真实设置组件等待宿主授权，语言联动 HTTP，撤销保留内�
     rebuild.mockResolvedValueOnce(limited);
     fireEvent.click(screen.getByText("重建索引"));
     fireEvent.click(screen.getByText("确认重建索引"));
-    await screen.findByText(/仅用内存，已分批分析 10274 份文件/);
+    await screen.findByText(/已分批分析 10274 份文件。未保留完整索引/);
     const partial = { ...limited, indexed: 6981, persistent: true };
     rebuild.mockResolvedValueOnce(partial);
     fireEvent.click(screen.getByText("重建索引"));
     fireEvent.click(screen.getByText("确认重建索引"));
     await screen.findByText(/可复用 6981 份。索引覆盖不完整/);
     fireEvent.click(screen.getByText("展开诊断"));
-    expect(screen.getByText("0.1.4 · ff1690ca")).toBeTruthy();
-    expect(screen.getByText("0.1.4 · 9216abdb")).toBeTruthy();
-    expect(screen.getByText("0.1.4 · d2413797")).toBeTruthy();
-    expect(screen.getByText("0.1.5 · 9644f385")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 6b9d646a")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 2bdbebb7")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 0e3e847e")).toBeTruthy();
+    expect(screen.getByText("0.1.5 · b4522119")).toBeTruthy();
   } finally {
     act(() => {
       preference.set(false);
       detach();
       off();
     });
+  }
+});
+it("切换到 SSH 后不显示或导出旧项目的索引路径，迟到的状态不得恢复", async () => {
+  const { codeOptions } = await import("../../../../src/shared/codeOptions.ts");
+  let update!: (scope: "ready" | "ssh") => void;
+  let finish!: () => void;
+  const delay = new Promise<void>((done) => { finish = done; });
+  const run = vi.fn(async (op: string) => {
+    if (op === "status") await delay;
+    return {
+      allowed: true, persistent: true, supported: true, mask: 15,
+      indexPath: "D:/private/previous", loaded: 1, files: 73, used: 1000, stats: null,
+    };
+  });
+  const detach = codeOptions.attach({
+    run, queries: () => [], rebuild: () => Promise.resolve({ complete: true, indexed: 0 }),
+  });
+  const release = preference.register(() => Promise.resolve(true), (publish) => {
+    update = publish;
+    publish("ready");
+    return () => {};
+  });
+  try {
+    panel();
+    await screen.findByText("已关闭");
+    fireEvent.click(screen.getByLabelText("本地代码导航与全文搜索"));
+    await waitFor(() => expect(run.mock.calls.map(([op]) => op)).toEqual(["flags", "status"]));
+    act(() => { codeOptions.changed(); update("ssh"); });
+    await act(async () => { finish(); await delay; });
+    expect(screen.getByText("SSH · 仅文件搜索")).toBeTruthy();
+    expect(codeOptions.read().status).toBeUndefined();
+    expect(document.body.textContent).not.toContain("D:/private/previous");
+    fireEvent.click(screen.getByText("展开诊断"));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "刷新状态" }).disabled).toBe(true);
+    expect(run).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => { preference.set(false); release(); detach(); });
   }
 });

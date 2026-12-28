@@ -32,6 +32,7 @@ pub mod domain;
 pub mod grants;
 pub mod http;
 pub(crate) mod inventory;
+mod mapper;
 pub mod outline;
 mod page_reads;
 pub struct Workspace {
@@ -77,10 +78,35 @@ pub(crate) fn maven_model(name: &str) -> bool {
     name.rsplit('/').next() == Some("pom.xml")
 }
 
+// Only names from the authorized catalog can become Mapper inputs. A path
+// match is necessary but not sufficient: H1 must recognize the document.
+pub(crate) fn mapper_path(name: &str) -> bool {
+    name.ends_with(".xml")
+        && !maven_model(name)
+        && ["src/main/resources/mapper/", "src/test/resources/mapper/"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix) || name.contains(&format!("/{prefix}")))
+}
+
 // Only admit configuration that this Web provider can actually consume.
 // A config reference cannot add a path outside the authorized file catalog.
+// Nested tsconfig paths are relative to their own project, never the workspace root.
 pub(crate) fn web_model(name: &str) -> bool {
     matches!(name, "tsconfig.json" | "pnpm-workspace.yaml")
+        || (name.ends_with("/tsconfig.json")
+            && !name.split('/').any(|part| {
+                matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    ".git"
+                        | ".ssh"
+                        | ".gnupg"
+                        | ".aws"
+                        | ".kube"
+                        | ".azure"
+                        | ".docker"
+                        | "node_modules"
+                )
+            }))
         || matches!(
             name.rsplit('/').next(),
             Some("package.json" | ".prettierrc" | ".prettierrc.json")
@@ -102,7 +128,7 @@ fn source_uri(language: Language, root: &Path, name: &str) -> Result<String> {
 // reads from user-provided URLs. In particular, dependency URIs never enter this map.
 fn uri(language: Language, root: &Path, name: &str) -> Result<String> {
     let supported = match language {
-        Language::Java => name.ends_with(".java") || maven_model(name),
+        Language::Java => name.ends_with(".java") || maven_model(name) || mapper_path(name),
         Language::Web => {
             web_model(name)
                 || [".ts", ".tsx", ".js", ".jsx", ".vue"]
@@ -477,15 +503,20 @@ impl Workspace {
         ) {
             return Err(Error::Invalid);
         }
+        if request.operation == Operation::Definition {
+            check_page_status(page.status)?;
+        }
         let Some(item) = page.direct(&request) else {
             return Ok(None);
         };
         let path = self.target_path(item)?;
-        let snap = self.handle.read(&self.session, &item.uri)?;
+        let mut targets = page_reads::Targets::new(self, request.revision, |snap| snap.text);
+        let text = targets.read(&item.uri)?.clone();
+        targets.check()?;
         Ok(Some(Destination {
             path,
             range: item.range,
-            text: snap.text,
+            text,
         }))
     }
     fn target_path(&self, item: &Item) -> Result<String> {
@@ -530,6 +561,17 @@ impl Answer {
         self.page.status
     }
 }
+// A failed H1 query is not an empty page, including for the legacy single-target API.
+fn check_page_status(status: Status) -> Result<()> {
+    match status {
+        Status::Ok | Status::Partial => Ok(()),
+        Status::BudgetExceeded => Err(Error::BudgetExceeded),
+        Status::Stale => Err(Error::Stale),
+        Status::Cancelled => Err(Error::Cancelled),
+        Status::Unsupported | Status::Error => Err(Error::Unavailable),
+    }
+}
+
 impl Pending {
     pub fn cancellation(&self) -> Cancellation {
         self.token.clone()
@@ -573,13 +615,7 @@ impl Pending {
             }
             let answer = self.resolve_request(request.clone());
             let page = &answer.page;
-            match page.status {
-                Status::Ok | Status::Partial => {}
-                Status::BudgetExceeded => return Err(Error::BudgetExceeded),
-                Status::Stale => return Err(Error::Stale),
-                Status::Cancelled => return Err(Error::Cancelled),
-                Status::Unsupported | Status::Error => return Err(Error::Unavailable),
-            }
+            check_page_status(page.status)?;
             let next = if let Some(cursor) = page.next_cursor.as_deref() {
                 // 按 2 的幂保存检查点检测环，避免随页数累积令牌。
                 if cursor.is_empty()
@@ -645,6 +681,8 @@ fn web_config_uris_are_inputs_only_and_do_not_admit_arbitrary_json() {
     let root = fixture.path().canonicalize().unwrap();
     for name in [
         "tsconfig.json",
+        "nested/tsconfig.json",
+        "nested/client/tsconfig.json",
         "pnpm-workspace.yaml",
         "package.json",
         "app/package.json",
@@ -658,7 +696,12 @@ fn web_config_uris_are_inputs_only_and_do_not_admit_arbitrary_json() {
     }
     for name in [
         "tsconfig.build.json",
-        "nested/tsconfig.json",
+        "nested/tsconfig.build.json",
+        "nested/jsconfig.json",
+        "nested/.SSH/tsconfig.json",
+        ".aws/tsconfig.json",
+        "nested/node_modules/tsconfig.json",
+        "../tsconfig.json",
         "nested/pnpm-workspace.yaml",
         "jsconfig.json",
         "package-lock.json",
@@ -673,4 +716,85 @@ fn web_config_uris_are_inputs_only_and_do_not_admit_arbitrary_json() {
     ] {
         assert!(uri(Language::Web, &root, name).is_err(), "{name}");
     }
+}
+
+#[test]
+fn legacy_definition_does_not_turn_stale_or_cancelled_pages_into_no_match() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut domain = domain::Domain::open(
+        tmp.path(),
+        "legacy-definition",
+        Arc::new(Budget::new(100_000_000)),
+        None,
+    )
+    .unwrap();
+    let session = domain.session("editor").unwrap();
+    let source = "class Caller { Api api; void call(Long id){ api.run(id); } }";
+    let files = Files::from([
+        ("Caller.java".into(), source.into()),
+        (
+            "Api.java".into(),
+            "interface Api { void run(Long id); }".into(),
+        ),
+    ]);
+    domain.save(Language::Java, &files).unwrap();
+    let mut workspace = domain.bind(Language::Java, "editor", session, None).unwrap();
+    let point = position(source, source.find("run").unwrap()).unwrap();
+    let revision = workspace.handle.revision();
+    let pending = workspace.begin("Caller.java", point, source).unwrap();
+    pending.cancellation().cancel();
+    let cancelled = pending.resolve();
+    assert_eq!(cancelled.status(), Status::Cancelled);
+    assert!(matches!(workspace.commit(cancelled), Err(Error::Cancelled)));
+
+    for status in [
+        Status::Ok,
+        Status::Partial,
+        Status::Stale,
+        Status::Cancelled,
+        Status::BudgetExceeded,
+        Status::Error,
+        Status::Unsupported,
+    ] {
+        let mut answer = workspace
+            .begin("Caller.java", point, source)
+            .unwrap()
+            .resolve();
+        // Isolate the provider response from the host generation check.
+        answer.page = answer.request.page(status, Vec::new());
+        if status == Status::Partial {
+            answer.page.reason = Some("incomplete coverage".into());
+        }
+        let result = workspace.commit(answer);
+        match status {
+            Status::Ok | Status::Partial => assert!(matches!(result, Ok(None))),
+            Status::Stale => assert!(matches!(result, Err(Error::Stale))),
+            Status::Cancelled => assert!(matches!(result, Err(Error::Cancelled))),
+            Status::BudgetExceeded => assert!(matches!(result, Err(Error::BudgetExceeded))),
+            Status::Error | Status::Unsupported => {
+                assert!(matches!(result, Err(Error::Unavailable)))
+            }
+        }
+    }
+
+    // No source edits or session reset: a fresh request must still reach the
+    // exact target after the provider reported stale or failed.
+    let pending = workspace.begin("Caller.java", point, source).unwrap();
+    let (page, previous, next) = pending.resolve_page(0).unwrap();
+    assert!(previous.is_none() && next.is_none());
+    assert!(page.allows_direct());
+    let (items, complete) = workspace.candidates(page).unwrap();
+    assert!(complete);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].0, "Api.java");
+
+    let fresh = workspace
+        .begin("Caller.java", point, source)
+        .unwrap()
+        .resolve();
+    assert_eq!(fresh.request.revision, revision);
+    let dest = workspace.commit(fresh).unwrap().unwrap();
+    assert_eq!(dest.path, items[0].0);
+    assert_eq!(dest.range, items[0].1.range);
+    assert_eq!(dest.text.as_ref(), "interface Api { void run(Long id); }");
 }

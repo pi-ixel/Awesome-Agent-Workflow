@@ -10,6 +10,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { indentUnit } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { createRightPanelStore } from "../../../src/plugins/workbench/layout/rightPanelStore.ts";
@@ -97,7 +98,7 @@ it("无聊天会话时 Java 可输入，保存保留 BOM 和换行，整批修�
   unmount();
   documents.dispose();
 });
-it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名重开不串历史", async () => {
+it.each(["file", "files", "directory"])("%s 跨标签和保存回执保留撤销重做，关闭、外部修改和同名重开不串历史", async (kind) => {
   const editor = createMarkdownEditor({
     saveText: vi.fn().mockResolvedValue(undefined),
     saveMarkdown: vi.fn(),
@@ -112,7 +113,9 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
   });
   const tabs = historyTabs(editor, panels.snapshot);
   const stop = tabs.attach();
-  const tab = documentTab(path, false);
+  const tab = kind === "files"
+    ? { kind, id: kind }
+    : kind === "directory" ? documentTab(project, true) : documentTab(path, false);
   const other = documentTab(project + "/other.vue", false);
   const open = (text: string) => {
     panels.store.getState().openTab(project, tab);
@@ -121,6 +124,7 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
     const ui = render(
       <SourceEditor
         editor={editor}
+        contextTab={tab.id}
         ownerProject={project}
         path={path}
         wrap
@@ -186,6 +190,143 @@ it("跨标签和保存回执保留撤销重做，关闭、外部修改和同名�
     editor.dispose();
   }
 });
+function treePreview(save = false, initial = "hello") {
+  let disk = Promise.resolve(initial);
+  const documents = createTestDocuments({
+    ...documentFileHost,
+    ...(save ? { saveText: vi.fn().mockResolvedValue(undefined) } : {}),
+    preview: (file) => (file === path ? disk : Promise.resolve("other")).then((content) => ({
+      kind: "text" as const,
+      content,
+      mime: "text/plain",
+      bytes: content.length,
+    })),
+    textWindow: undefined,
+    watch: () => Promise.resolve(() => {}),
+  });
+  const panels = createRightPanelStore(sessionStorage, {
+    pending: () => false,
+    confirm: () => Promise.resolve(true),
+    guard: () => true,
+    isActive: () => true,
+    register: () => () => {},
+    run: (action) => action(),
+  });
+  const stop = historyTabs(documents.editor, panels.snapshot).attach();
+  const tree = { id: "files", kind: "files" };
+  const preview = (file: string) => (
+    <FilePreview
+      key={file}
+      project={project}
+      contextTab={tree.id}
+      documents={documents}
+      path={file}
+      onOpen={() => {}}
+    />
+  );
+  const view = async () => EditorView.findFromDOM(await screen.findByLabelText("文件源码"))!;
+  panels.store.getState().openTab(project, tree);
+  const ui = render(preview(path));
+  return {
+    ui, preview, view, documents, panels, tree,
+    read: (next: Promise<string>) => { disk = next; },
+    close: () => {
+      ui.unmount();
+      stop();
+      panels.dispose();
+      documents.dispose();
+    },
+  };
+}
+
+it("普通 Java 文件打开、输入和重绘无需编码整份正文", async () => {
+  const source = "// source line.\n".repeat(4096);
+  const encode = vi.spyOn(TextEncoder.prototype, "encode");
+  const allocations = (text: string) =>
+    encode.mock.results.flatMap((result, i) =>
+      result.type === "return" && encode.mock.calls[i]?.[0] === text
+        ? [result.value.byteLength]
+        : [],
+    );
+  const { ui, preview, view, documents, close } = treePreview(false, source);
+  try {
+    const editor = await view();
+    expect(editor.state.doc.toString()).toBe(source);
+    const opening = allocations(source);
+    encode.mockClear();
+    const insert = "// 中文";
+    act(() => editor.dispatch({ changes: { from: source.length, insert } }));
+    const edited = source + insert;
+    expect(documents.editor.snapshot(path)?.text).toBe(edited);
+    const input = allocations(edited);
+    encode.mockClear();
+    ui.rerender(preview(path));
+    expect(await view()).toBe(editor);
+    expect(editor.state.doc.toString()).toBe(edited);
+    const repaint = allocations(edited);
+    expect({ opening, input, repaint }).toEqual({ opening: [], input: [], repaint: [] });
+  } finally {
+    close();
+  }
+});
+
+it("文件树预览切换文件后 Ctrl+Z 恢复当前草稿，关闭树后不复用撤销记录", async () => {
+  const { ui, preview, view, panels, tree, read, close } = treePreview();
+  try {
+    const original = await view();
+    act(() => original.dispatch({ changes: { from: 2, insert: "Z" } }));
+    ui.rerender(preview(project + "/Other.java"));
+    expect((await view()).state.doc.toString()).toBe("other");
+    let resume!: () => void;
+    read(new Promise<string>((resolve) => { resume = () => resolve("hello"); }));
+    ui.rerender(preview(path));
+    const back = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+    expect(back.state.doc.toString()).toBe("heZllo");
+    act(() => back.focus());
+    fireEvent.keyDown(back.contentDOM, { key: "z", code: "KeyZ", ctrlKey: true });
+    expect(back.state.doc.toString()).toBe("hello");
+    expect(back.dom.isConnected).toBe(true);
+    act(resume);
+    ui.rerender(preview(project + "/Other.java"));
+    await view();
+    panels.store.getState().closeTab(project, tree.id);
+    panels.store.getState().openTab(project, tree);
+    ui.rerender(preview(path));
+    expect(redo(await view())).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+it.each(["相同", "替换", "删除"])("文件树回访保存过的文件先核对磁盘版本再恢复撤销 (%s)", async (state) => {
+  const { ui, preview, view, documents, read, close } = treePreview(true);
+  try {
+    const original = await view();
+    act(() => original.dispatch({ changes: { from: 2, insert: "Z" } }));
+    await act(async () => { expect(await documents.editor.save(path)).toBe(true); });
+    ui.rerender(preview(project + "/Other.java"));
+    await view();
+    let finish!: () => void;
+    read(new Promise<string>((resolve, reject) => {
+      finish = () => state === "删除" ? reject(Error("ENOENT")) : resolve(state === "相同" ? "heZllo" : "changed");
+    }));
+    ui.rerender(preview(path));
+    expect(screen.queryByLabelText("文件源码")).toBeNull();
+    act(finish);
+    if (state === "删除") {
+      await screen.findByRole("alert");
+      expect(screen.queryByLabelText("文件源码")).toBeNull();
+      return;
+    }
+    const back = await view();
+    expect(back.state.doc.toString()).toBe(state === "相同" ? "heZllo" : "changed");
+    act(() => { expect(undo(back)).toBe(state === "相同"); });
+    expect(back.state.doc.toString()).toBe(state === "相同" ? "hello" : "changed");
+  } finally {
+    close();
+  }
+});
+
 it("独立预览由外部持有文件时，切回相同项目仍能撤销首行插入", async () => {
   const documents = createTestDocuments({
     ...documentFileHost,
@@ -522,3 +663,69 @@ it("追溯列展开和收起后重新测量换行，保留视图且相同宽度�
     editor.dispose();
   }
 });
+
+it("首次交付导航视图时已应用源码扩展和折行偏好，切换偏好保留选区及撤销", () => {
+  const editor = createMarkdownEditor(documentFileHost);
+  editor.receive(path, "class Hello {}");
+  const ready = vi.fn((view: EditorView | null) => view && ({
+    view, label: view.contentDOM.getAttribute("aria-label"),
+    wrap: view.contentDOM.classList.contains("cm-lineWrapping"),
+  }));
+  const tools = vi.fn();
+  const extension = EditorView.contentAttributes.of({ "aria-label": "当前源码" });
+  const show = (wrap: boolean) => (
+    <SourceEditor editor={editor} path={path} wrap={wrap} extensions={extension}
+      onReady={ready} onTools={tools} markerWidth={0} />
+  );
+  const ui = render(show(false));
+  try {
+    const first = ready.mock.results[0]!.value as { view: EditorView; label: string | null; wrap: boolean };
+    expect(first.label).toBe("当前源码");
+    expect(first.wrap).toBe(false);
+    const view = first.view;
+    act(() => view.dispatch({ changes: { from: 6, to: 11, insert: "World" }, selection: { anchor: 6, head: 11 } }));
+    ui.rerender(show(true));
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(view.contentDOM.classList.contains("cm-lineWrapping")).toBe(true);
+    expect(view.state.sliceDoc(6, 11)).toBe("World");
+    expect(view.state.selection.main.from).toBe(6);
+    expect(view.state.selection.main.to).toBe(11);
+    act(() => { expect(undo(view)).toBe(true); });
+    expect(view.state.doc.toString()).toBe("class Hello {}");
+  } finally {
+    ui.unmount();
+    editor.dispose();
+  }
+});
+
+it.each([["3", 0], ["6", 1]] as const)(
+  "首次导航按文件推断缩进，仅在异步规则改变时重配视图 (indent_size=%s)",
+  async (size, expectedUpdates) => {
+    const editor = createMarkdownEditor(documentFileHost);
+    editor.receive(path, "class Hello {\n   int x;\n}");
+    const rules = vi.fn(() => Promise.resolve({ indent_size: size, tab_width: "4" }));
+    const ready = vi.fn((view: EditorView | null) => view && ({
+      indent: view.state.facet(indentUnit), tabSize: view.state.tabSize,
+    }));
+    const reconfigured = vi.fn();
+    const observer = EditorView.updateListener.of(update => {
+      if (update.transactions.some(tr => tr.reconfigured)) reconfigured();
+    });
+    const ui = render(
+      <SourceEditor editor={{ ...editor, indentOptions: rules }} path={path} wrap={false}
+        extensions={observer} onReady={ready} onTools={vi.fn()} markerWidth={0} />,
+    );
+    try {
+      await act(async () => { await rules.mock.results[0]!.value; });
+      expect(rules).toHaveBeenCalledWith(path);
+      expect(ready.mock.results[0]!.value).toEqual({ indent: "   ", tabSize: 4 });
+      expect(reconfigured).toHaveBeenCalledTimes(expectedUpdates);
+      const view = EditorView.findFromDOM(screen.getByLabelText("文件源码"))!;
+      expect(view.state.facet(indentUnit)).toBe(" ".repeat(Number(size)));
+      expect(ready).toHaveBeenCalledTimes(1);
+    } finally {
+      ui.unmount();
+      editor.dispose();
+    }
+  },
+);

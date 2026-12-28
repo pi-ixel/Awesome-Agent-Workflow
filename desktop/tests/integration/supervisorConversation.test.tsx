@@ -65,7 +65,7 @@ it("Supervisor 借用前台时只解析一份回复，归还后恢复原项目�
   });
 
   act(() => navigation.openSidebar("supervisor"));
-  const chat = within(await screen.findByRole("region", { name: "主对话" }));
+  const chat = within(await screen.findByRole("region", { name: "首页" }));
   const composer = await chat.findByRole("textbox", input);
   expect(project.projects.workspace.getState().activePath).toBe(home);
   expect(composer).toHaveValue("");

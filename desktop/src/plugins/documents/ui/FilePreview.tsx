@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
-import { codeOptions } from "../../../shared/codeOptions.ts";
+import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
 import { pendingCodeVisit } from "../search/textLocation.ts";
 import {useOutline} from "../codeNavigation/useOutline.tsx";
 import type {CandidatePage} from "../../host/types.ts";
@@ -7,7 +7,7 @@ import { FileStructure } from "../codeNavigation/FileStructure.tsx";
 import { useRouteMarkers } from "../codeNavigation/useRouteMarkers.tsx";
 import { useGrant } from "../codeNavigation/useGrant.ts";
 import { WindowPreview } from "./WindowPreview.tsx";
-import { editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
+import { completeNavigationText, navigationRead, editableSource, preferSegments, utf8Bytes, sourceContents, inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
 import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
@@ -25,7 +25,7 @@ import { useEditorIntelligence } from "../editor/intelligenceHost.ts";
 import { MarkdownConflictActions } from "./MarkdownDocumentDialogs.tsx";
 import { useStore } from "zustand";
 import type { DocumentsService } from "../service.ts";
-import { markdownDirty } from "../editor/editor.ts";
+import { markdownDirty, markdownUnsaved } from "../editor/editor.ts";
 import { FileDocumentTools } from "./FileDocumentTools.tsx";
 /**
  * 右栏文件预览（ZCode PreviewPane 的 desktop 移植，独立外壳形态）：
@@ -203,9 +203,10 @@ function LocalImage({
 }
 
 export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
+type PreviewContent = Pick<Preview, "kind" | "content" | "mime">;
 function PreviewBody({
   intelligence, shortcuts, onDiagnostics,
-  gutter,peek,choosing,restoring,onView,
+  gutter,mapper,peek,choosing,restoring,onView,
   readBlame,onCommit,
   contextTab,ownerProject,
   documents,
@@ -230,13 +231,14 @@ function PreviewBody({
   ownerProject:string;
   onView:(view:EditorView|null)=>void;
   gutter?:(line:number)=>React.ReactNode;
+  mapper:boolean;
   peek?:Peek;
   choosing?:boolean;
   restoring?:boolean;
   onCommit:(id:string)=>void;
   toolbar: HTMLElement | null;
   scope: string;
-  data: Preview;
+  data: PreviewContent;
   path: string;
   project: string;
   line?: number;
@@ -307,7 +309,17 @@ function PreviewBody({
   );
   const showModeToggle = markdown || svg;
   // Reserve a stable lane before asynchronous markers arrive, including during edits.
-  const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && /\.(java|rs|[jt]sx?|vue)$/i.test(path) ? 22 : 0;
+  // XML 先确认有可查的声明才占位。按路径挂载的预览在滚动或编辑期间保持列宽。
+  const [mapperLane, reserveLane] = useState(false);
+  const reserve = mapper && (mapperLane || !!gutter);
+  if (mapperLane !== reserve) reserveLane(reserve);
+  const markerWidth = useSyncExternalStore(codeOptions.subscribe,codeOptions.read).gutter && (reserve || /\.(java|rs|[jt]sx?|vue)$/i.test(path)) ? 22 : 0;
+  const marker = (index: number) => {
+    if (!markerWidth) return null;
+    const actions = gutter?.(index);
+    if (mapper && !actions) return null;
+    return <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{actions}</span>;
+  };
   const isSource = !markdown && !mermaid && (!svg || mode === "code") && data.kind === "text";
   const sharing = !restoring && (isSource || (markdown && mode === "code"));
   useLayoutEffect(()=>{
@@ -329,6 +341,7 @@ function PreviewBody({
           className="min-h-0 flex-1 overflow-hidden"
         >
           <MarkdownSourceEditor
+            contextTab={contextTab}
             ownerProject={ownerProject}
             editor={documents.editor}
             path={path}
@@ -380,6 +393,7 @@ function PreviewBody({
         </div>
       ) : documents.editor.snapshot(path) ? (
         <SourceEditor
+          contextTab={contextTab}
           ownerProject={ownerProject}
           intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={onDiagnostics}
           editor={documents.editor} path={path} wrap={wrap} onReady={onView} onTools={setEditor}
@@ -387,7 +401,7 @@ function PreviewBody({
           gutterLane={index=><>{blame?.rows&&<span style={{width:attributionWidth}} className="shrink-0 truncate border-r border-line text-ink-faint select-none">
                 {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
               </span>}
-              {markerWidth > 0 && <span data-annotation-gutter className="sticky left-0 z-10 flex shrink-0 items-start bg-base select-none code-gutter" style={{width:markerWidth}}>{gutter?.(index)}</span>}
+              {marker(index)}
 </>}
           restoring={restoring}
           peekLine={peek?.line}
@@ -511,15 +525,21 @@ export function FilePreview({
         data: { kind: "text", mime: "text/plain", content: pending.text, bytes },
       });
   }
-  const document = useStore(
+  const snapshot = useStore(
     documents.editor.state,
     (state) => state.documents[pathKey(path)],
   );
+  // 干净快照可能只因撤销历史仍在内存。回访先核对磁盘，再挂载编辑器。
+  // 已展示的草稿在等待读取期间即使撤销到干净状态，也要保持编辑器和焦点。
+  const [initialDraft] = useState(() => snapshot && markdownUnsaved(snapshot) ? snapshot.docId : undefined);
+  const verified = currentResult.data?.kind === "text" && (!result.seedGrant || currentResult.data.content === snapshot?.base);
+  const document = snapshot && (verified || snapshot.docId === initialDraft || markdownUnsaved(snapshot))
+    ? snapshot : undefined;
   const navigationText = document ? markdownDirty(document) ? document.text : document.base : currentResult.data?.content;
   const [sourceView,setSourceView] = useState<EditorView|null>(null);
   const { bindRelations, hint: jumpHint, element, relation, openRoute, previous, next, back, forward, preview:peek, view: navigationRef, candidates: navigationCandidates, turn: turnCandidates, close: closeCandidates, canAdd, choose: chooseCandidate } = useCodeNavigation(
     documents, project, path,
-    codeOptions.allows(path) && !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
+    codeOptions.allows(path, grant?.root) && !currentResult.windowInfo && currentResult.data?.kind === "text" ? navigationText : undefined,
     onOpen, () => notify?.({ message: "暂无可确认的导航目标", variant: "danger" }),openCode, sourceView,
   );
   const initialAnnotation =
@@ -588,6 +608,7 @@ export function FilePreview({
 
   useEffect(() => {
     let current = true,
+      fullLoaded = false,
       generation = 0;
     const load = () => {
       const request = ++generation;
@@ -599,13 +620,19 @@ export function FilePreview({
           : null;
       const fetchPreview = async () => {
         if (documents.textWindow && !imagePath.test(path)) {
-          const chunk = await documents.textWindow(path, { op: "read", offset: 0 });
+          const action = navigationRead(path);
+          const navigating = request === 1 && !fullSource && initialVisit?.path === path &&
+            initialVisit.grant?.current() && action.navigation;
+          const chunk = await documents.textWindow(path, navigating ? action : { op: "read", offset: 0 });
           if (!current || request !== generation) return;
           if (chunk) {
+            const content = navigating ? completeNavigationText(chunk) : undefined;
+            if (content !== undefined)
+              return { kind: "text" as const, content, mime: "text/plain", bytes: chunk.bytes };
             const info = inspect(path, chunk);
             const open = documents.editor.snapshot(path);
             const full = fullSource && !fullSource.controller.signal.aborted;
-            if (fullSource && !open && (chunk.version !== fullSource.version || chunk.bytes !== fullSource.bytes))
+            if (fullSource && !fullLoaded && (chunk.version !== fullSource.version || chunk.bytes !== fullSource.bytes))
               throw Error("文件已变化，请重新确认完整编辑");
             // Do not strand an existing unsaved editor when the disk version grows.
             if (!info || (!remoteSource && editableSource(path,info) &&
@@ -640,6 +667,7 @@ export function FilePreview({
             if (data.kind === "text" && !/\.(mermaid|mmd)$/i.test(path))
               await documents.editor.openFile(path,data.content,ownerProject,()=>current && request===generation);
             if(!current || request!==generation)return;
+            fullLoaded = true;
             setResult({ path, data });
             if (nonce !== null) documents.finishAnnotation(nonce);
           }
@@ -696,7 +724,7 @@ export function FilePreview({
       window.removeEventListener("focus", reload);
       unsubscribe();
     };
-  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource]);
+  }, [documents, path, project, ownerProject, revision, remoteSource, fullSource, initialVisit]);
 
   const safeError = currentResult.error
     ? getSafeErrorMessage(currentResult.error, path)
@@ -828,21 +856,23 @@ export function FilePreview({
 
   // 头部内片段（面包屑视口 + 动作钮）：独占形态包 h-10 壳内联；portal 形态
   // 只传片段，壳（h-10/border-b/bg）由宿主头部行提供，避免双层壳。
-  const effectiveData: Preview | undefined = document
+  const effectiveData: PreviewContent | undefined = document
     ? {
         kind: "text",
         content: document.text,
         mime: "text/plain",
-        bytes: new TextEncoder().encode(document.text).length,
       }
-    : currentResult.data;
+    : snapshot && result.seedGrant ? undefined : currentResult.data;
 
   const options=useSyncExternalStore(codeOptions.subscribe,codeOptions.read);
-  const structureText = codeOptions.allows(path) && pureCode && (!dirty || documents.navigationScope?.provideDrafts) && !currentResult.windowInfo && effectiveData?.kind === "text" &&
-    /\.(java|rs|[jt]sx?|vue)$/i.test(path) && grant && insidePath(grant.root,path) ? navigationText : undefined;
-  const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?structureText:undefined,element,openRoute,canAdd);
+  const mapper = !!grant && isMapperXml(grant.root, path);
+  const structureText = codeOptions.allows(path, grant?.root) && pureCode && (!dirty || documents.navigationScope?.provideDrafts) && !currentResult.windowInfo && effectiveData?.kind === "text" &&
+    (mapper || /\.(java|rs|[jt]sx?|vue)$/i.test(path)) && grant && insidePath(grant.root,path) ? navigationText : undefined;
+  // Mapper 仅开放 H1 定义与文档符号，不向 Java 编辑、HTTP 或富结构接口投送 XML。
+  const richText = mapper ? undefined : structureText;
+  const routes = useRouteMarkers(documents,grant,path,options.gutter && codeOptions.http()?richText:undefined,element,openRoute,canAdd);
   const structure=useOutline(documents,grant,path,structureText,element,relation,routes.discovery,routes.registerPause,sourceView);
-  const intelligence = useEditorIntelligence(documents,path,structureText === undefined ? undefined : grant,structure.page?.epoch);
+  const intelligence = useEditorIntelligence(documents,path,richText === undefined ? undefined : grant,structure.page?.epoch);
   const problems = useFileProblems(intelligence, shortcuts, element, documents.editor, path, onOpen);
   useLayoutEffect(() => { bindRelations(structure.relations); }, [bindRelations, structure.relations]);
   const [outline,setOutline] = useState<{grant:typeof grant;path:string;text:string;owner?:CandidatePage["items"][number]}>();
@@ -914,9 +944,14 @@ export function FilePreview({
             onChange={setMode}
           />
         )}
-        {dirty ? (
-          <span className="text-ui-xs text-warn-ink" data-hint="修改尚未写入磁盘">
-            未保存
+        {/* Keep the save button anchored through dirty, saving and clean states. */}
+        {dirty || (document && !remoteSource) ? (
+          <span
+            className="inline-flex w-[3em] shrink-0 whitespace-nowrap text-ui-xs text-warn-ink"
+            data-hint={dirty ? "修改尚未写入磁盘" : undefined}
+            aria-hidden={dirty ? undefined : true}
+          >
+            {dirty ? "未保存" : null}
           </span>
         ) : null}
         {remoteSource && document ? (
@@ -1072,7 +1107,13 @@ export function FilePreview({
         </p>
       ) : effectiveData ? (
         <PreviewBody contextTab={contextTab} ownerProject={ownerProject} intelligence={intelligence} shortcuts={shortcuts} onDiagnostics={problems.report}
-          onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active} gutter={structure.page || routes.hasMarkers ? index => <>{routes.gutter(index)}{structure.gutter(index)}</> : undefined} peek={peek}
+          mapper={mapper && options.gutter && structureText !== undefined}
+          onView={setSourceView} restoring={restoring} choosing={!!navigationCandidates || routes.active}
+          gutter={structure.page || structure.hasMappers || routes.hasMarkers ? index => {
+            const route = routes.gutter(index);
+            const actions = structure.gutter(index);
+            return route && actions ? <>{route}{actions}</> : route ?? actions;
+          } : undefined} peek={peek}
           readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}
           openExternal={openExternal}

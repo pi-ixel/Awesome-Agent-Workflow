@@ -338,7 +338,9 @@ export class DesktopHost implements HostService {
     this.codeagentSdk = isTauriEnv()
       ? createCodeAgentSdkHost(this.invoke, this.resources)
       : undefined;
-    this.codehub = isTauriEnv() ? createCodehubHost(this.invoke) : undefined;
+    this.codehub = isTauriEnv()
+      ? createCodehubHost(this.invoke, this.resources)
+      : undefined;
     this.optimization = isTauriEnv() ? createOptimizationHost((command, args) => this.resources.run(() => this.invoke(command, args))) : undefined;
     this.trace = isTauriEnv()
       ? createTraceHost((command,args) => this.resources.run(() => this.invoke(command,args)))
@@ -585,7 +587,7 @@ export class DesktopHost implements HostService {
       run: (request) => this.resources.run(() => runner.run(request)),
       exists: (path) => this.resources.run(() => runner.exists(path)),
     };
-    const panel = new NativePanelService(this.invoke);
+    const panel = new NativePanelService(this.invoke, this.exitGate.isExiting);
     const files = createDocumentFileHost(
       this.exitGate.isExiting,
       panel,

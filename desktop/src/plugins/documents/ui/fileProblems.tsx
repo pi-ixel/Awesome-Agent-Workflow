@@ -66,29 +66,33 @@ export function useFileProblems(
   const button =
     enabled && provider ? (
       <>
-        {(total > 0 || reason) && (
-          <ActionButton
-            tone="ghost"
-            size="compact"
-            type="button"
-            className="text-warn-ink"
-            aria-label={label}
-            data-hint={[label, reason, shortcuts?.label("global.problems")]
-              .filter(Boolean)
-              .join(" · ")}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setPanel({
-                x: rect.left,
-                y: rect.bottom,
-                start: 0,
-                owner: provider,
-              });
-            }}
-          >
-            {total ? String(total) + (reason ? "+" : "") : "!"}
-          </ActionButton>
-        )}
+        {/* Diagnostics are cleared and recomputed on each change. Keep the
+            save target stable while the result is in flight. */}
+        <span className="inline-flex w-10 shrink-0 justify-center">
+          {(total > 0 || reason) && (
+            <ActionButton
+              tone="ghost"
+              size="compact"
+              type="button"
+              className="text-warn-ink"
+              aria-label={total && reason ? label + "，检查不完整" : label}
+              data-hint={[label, reason, shortcuts?.label("global.problems")]
+                .filter(Boolean)
+                .join(" · ")}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setPanel({
+                  x: rect.left,
+                  y: rect.bottom,
+                  start: 0,
+                  owner: provider,
+                });
+              }}
+            >
+              {total > 99 ? "99+" : total ? String(total) + (reason ? "+" : "") : "!"}
+            </ActionButton>
+          )}
+        </span>
         {panel?.owner === provider && (
           <NavigationPopup
             label="当前文件问题"

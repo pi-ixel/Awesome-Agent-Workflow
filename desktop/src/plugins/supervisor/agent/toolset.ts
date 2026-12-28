@@ -73,7 +73,7 @@ export function createToolset(deps: {
   >;
   readonly isMatter: (threadId: string) => boolean;
   /** 别的插件并进来的工具，如看板。 */
-  readonly extras: readonly AgentToolDefinition[];
+  readonly extras: () => readonly AgentToolDefinition[];
   readonly run: ToolRunner;
   readonly recorder: Pick<Recorder, "record" | "observe">;
   readonly runs: Pick<Runs, "step">;
@@ -96,7 +96,7 @@ export function createToolset(deps: {
     };
   }
 
-  const tools = [...supervisorTools, ...deps.extras];
+  const toolsNow = () => [...supervisorTools, ...deps.extras()];
   const serverOf = ({ name, url, token }: Endpoint): McpServerHttp => ({
     type: "http",
     name,
@@ -108,7 +108,8 @@ export function createToolset(deps: {
     const home = deps.home();
     return home !== null && pathKey(workspacePath) === pathKey(home);
   };
-  const trustedNames = new Set(tools.flatMap(({ name }) => callNames(name)));
+  const isTrustedName = (name: string) =>
+    toolsNow().some((tool) => callNames(tool.name).includes(name));
 
   const provide: SessionToolProvider = async (context) => {
     if (!isHome(context.workspacePath)) return [];
@@ -138,7 +139,7 @@ export function createToolset(deps: {
   function endpointOf(threadId: string): Promise<Endpoint> {
     const known = endpoints.get(threadId);
     if (known) return known;
-    const created = host.bind({ ...toolServer, tools });
+    const created = host.bind({ ...toolServer, tools: toolsNow() });
     endpoints.set(threadId, created);
     // 没领成的不留着，下次再领。
     created.catch(() => endpoints.delete(threadId));
@@ -162,14 +163,14 @@ export function createToolset(deps: {
         isHome(workspacePath) &&
         !handsOnKinds.has(kind) &&
         typeof name === "string" &&
-        trustedNames.has(name.trim())
+        isTrustedName(name.trim())
       );
     },
   });
 
   /** MCP 页面检测用：领一个临时令牌，查完归还。 */
   async function probeServer() {
-    const endpoint = await host.bind({ ...toolServer, tools });
+    const endpoint = await host.bind({ ...toolServer, tools: toolsNow() });
     return {
       server: serverOf(endpoint),
       release: () => host.unbind(endpoint.token),

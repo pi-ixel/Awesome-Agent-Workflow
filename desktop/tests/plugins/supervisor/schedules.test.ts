@@ -82,7 +82,7 @@ it("把原定时间和没人在场的约束交给它；等授权时标出来", a
   );
 });
 
-it("在对话里建、改、停用定时任务，和界面上是同一份", async () => {
+it("在对话里建、改、停用、去掉定时任务，和界面上是同一份", async () => {
   let saved: TaskData = { tasks: [], runs: [] };
   const scheduler = createScheduler({
     read: () => saved,
@@ -142,6 +142,11 @@ it("在对话里建、改、停用定时任务，和界面上是同一份", asyn
       time: "6点",
     }),
   ).rejects.toThrow("HH:MM");
+  await expect(run("schedule_delete", { id: "没有的" })).rejects.toThrow(
+    "没有找到定时任务",
+  );
+  expect(await run("schedule_delete", { id })).toContain("去掉「写日报」");
+  expect(await run("schedule_list", {})).not.toContain("写今天的日报");
   scheduler.dispose();
 });
 

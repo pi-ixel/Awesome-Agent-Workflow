@@ -1,6 +1,22 @@
+import { insidePath, isRemoteProjectPath, normalizePath } from "./panelPaths.ts";
+
+// 这里只限定 Mapper 输入范围；命名空间、语句与 Java 方法的关系由语言服务确认。
+export function isMapperXml(root: string, file: string) {
+  if (!root || !file.endsWith(".xml") || isRemoteProjectPath(file) ||
+      !insidePath(root, file) || /(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(file)) return false;
+  const relative = normalizePath(file).slice(normalizePath(root).replace(/\/$/, "").length + 1);
+  return !/[#%]/.test(relative) && !relative.endsWith("/pom.xml") &&
+    /(?:^|\/)src\/(?:main|test)\/resources\/mapper\/.+\.xml$/.test(relative);
+}
+
+import { indexProgress, type IndexCommand } from "./indexProgress.ts";
+
 export type IndexStatus = {
   allowed: boolean;
   supported: boolean;
+  persistent?: boolean;
+  indexPath?: string | null;
+  storageError?: string | null;
   mask: number;
   loaded: number;
   files: number;
@@ -10,7 +26,7 @@ export type IndexStatus = {
   parses?: number[] | null;
   used: number;
 };
-type Action = "status" | "enable" | "disable" | "flags" | "clear";
+type Action = "status" | "flags" | "clear";
 type Host = {
   run: (action: Action, mask?: number) => Promise<IndexStatus>;
   queries: (next?: string[]) => string[];
@@ -72,19 +88,31 @@ function update(patch: Partial<typeof state>) {
   for (const fn of listeners) fn();
 }
 let request = 0;
-async function run(action: Action, mask?: number, rebuild = false) {
+async function run(action: Action, mask?: number, rebuild = false, master = false) {
   const target = host;
   if (!target || state.busy) return false;
   const id = ++request;
-  if (action !== "status") update({ busy: true, error: "", notice: "" });
+  if (master && !mask) indexProgress.bind();
+  if (action !== "status") update({ busy: true, error: "", notice: "", ...(master && { status: undefined }) });
   try {
     const binding = state.binding;
+    if (!master && action !== "status" && indexProgress.available()) {
+      const stopped = await indexProgress.suspend(action === "clear");
+      if (id !== request) return false;
+      if (!stopped) throw Error("后台索引未停止");
+    }
     let status = await target.run(action, mask);
     if (id !== request) return false;
+    if (master) {
+      // 总开关关闭时宿主暂用 0，绝不覆盖用户原有的语言偏好。
+      if (status.mask !== mask) throw Error("未应用语言设置");
+      update({ revision: state.revision + 1 });
+      return true;
+    }
     let notice = "";
     if ((rebuild || action === "clear") && binding !== state.binding)
       throw Error("工作区已切换");
-    if (rebuild) {
+    if (rebuild && !indexProgress.available()) {
       const result = await target.rebuild();
       if (id !== request) return false;
       if (binding !== state.binding) throw Error("工作区已切换");
@@ -94,7 +122,7 @@ async function run(action: Action, mask?: number, rebuild = false) {
           ? `已重建 ${result.indexed} 份文件索引`
           : result.persistent
             ? `已分析 ${result.analyzed} 份文件，可复用 ${result.indexed} 份。索引覆盖不完整。`
-            : `仅用内存，已分批分析 ${result.analyzed} 份文件。未保留完整索引，查询时会按需读取。`
+            : `已分批分析 ${result.analyzed} 份文件。未保留完整索引，查询时会按需读取。`
         : result.limited
         ? "工作树超出单次重建预算，已停止复用旧索引，将按需读取。"
         : result.indexed === 0
@@ -102,18 +130,23 @@ async function run(action: Action, mask?: number, rebuild = false) {
           : result.complete
             ? "已重新分析 " + result.indexed + " 个文件"
             : "已重建可分析部分，覆盖不完整";
-    } else if (action === "clear")
-      notice = "已停止复用当前项目的旧索引，下次查询时重新生成。";
-    else if (action === "enable" && !status.allowed)
-      notice = "本次仅使用内存，未取得本地缓存授权或私有目录不可用。";
+    } else if (action === "clear") {
+      indexProgress.cleared();
+      if (rebuild) indexProgress.resume(status.mask, true);
+      else notice = "已停止复用当前项目的旧索引，下次查询时重新生成。";
+    }
     if (id !== request) return false;
     update({
       status,
       mask: status.mask,
+      error: "",
       notice: action === "status" ? state.notice : notice,
       revision: state.revision + Number(action !== "status"),
     });
-    if (action === "flags") persist();
+    if (action === "flags") {
+      persist();
+      indexProgress.resume(status.mask);
+    }
     return true;
   } catch {
     if (id === request)
@@ -135,13 +168,17 @@ export const codeOptions = {
       listeners.delete(fn);
     };
   },
-  changed: () =>
-    update({ binding: state.binding + 1, status: undefined, notice: "" }),
+  changed: (command?: IndexCommand) => {
+    request++;
+    indexProgress.bind(command, state.mask);
+    update({ binding: state.binding + 1, status: undefined, notice: "", error: "", busy: false });
+  },
   attach: (service: Host) => {
     host = service;
     return () => {
       if (host === service) {
         host = undefined;
+        indexProgress.bind();
         request++;
         update({ status: undefined, busy: false, notice: "", error: "" });
       }
@@ -153,8 +190,9 @@ export const codeOptions = {
     update({ [key]: enabled });
     persist();
   },
-  run,
+  run: (action: Action, mask?: number, rebuild = false) => run(action, mask, rebuild),
+  syncEnabled: (enabled: boolean) => run("flags", enabled ? state.mask : 0, false, true),
   http: () => (state.mask & 11) === 11,
-  allows: (file: string) =>
-    !!(state.mask & (/\.java$/i.test(file) ? 1 : /\.rs$/i.test(file) ? 4 : 2)),
+  allows: (file: string, root?: string) =>
+    !!(state.mask & (/\.java$/i.test(file) || (root && isMapperXml(root, file)) ? 1 : /\.rs$/i.test(file) ? 4 : 2)),
 };

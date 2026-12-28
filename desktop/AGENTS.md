@@ -14,7 +14,7 @@ AAW Desktop 是 AI Agent Workspace：通过共享会话服务承载 ACP（Agent 
 
 | 目录                  | 是什么                                                           | 技术栈              |
 | --------------------- | ---------------------------------------------------------------- | ------------------- |
-| `src/plugins/`        | Cordis 插件（31 个），全部业务能力所在                           | TypeScript          |
+| `src/plugins/`        | Cordis 插件（32 个），全部业务能力所在                           | TypeScript          |
 | `src/contracts/`      | 协议契约与报文校验（含标准 ACP 协议 `acp/`）                     | TypeScript          |
 | `src/shared/`         | 跨插件共享代码与主题样式（token 源在 `styles/index.css`）        | TypeScript + CSS    |
 | `src/bootstrap/`      | 启动装配层                                                       | TypeScript          |
@@ -30,7 +30,7 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ### Cordis 插件
 
-前端能力全部以插件组织在 `src/plugins/`（31 个）：account、acpConnection、acpRuntime、agentRuntime、agents、browser、codeagentSdk、configuration、diagnostics、documents、experiments、git、host、marketplace、mcp、office、optimization、project、trace、remoteProject、scheduledTasks、skills、supervisor、taskBoard、terminal、tools、updates、visual、voiceInput、workbench、workflow。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
+前端能力全部以插件组织在 `src/plugins/`（32 个）：account、acpConnection、acpRuntime、agentRuntime、agents、browser、codeagentSdk、configuration、diagnostics、documents、experiments、festival、git、host、marketplace、mcp、office、optimization、project、trace、remoteProject、scheduledTasks、skills、supervisor、taskBoard、terminal、tools、updates、visual、voiceInput、workbench、workflow。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
 
 装配主链为 `project → agentRuntime`。acpRuntime 和 codeagentSdk 向公共服务注册，前者通过 acpConnection 使用宿主，后者通过 host 使用 Rust 本机服务。依赖图以 `docs/architecture/cordis-plugin-dependencies.mmd` 为源，`tests/architecture/cordisArchitecture.test.ts` 核对图源、文档表格与实际装配三者一致——改插件依赖必须同步 `.mmd` 与依赖文档，否则测试失败。
 
@@ -45,6 +45,10 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 语言边界：前端 TypeScript 在 `src/plugins/`；桌面壳与原生能力 Rust 在 `src-tauri/`；工作流引擎是独立 Rust 服务，在 `workflow-engine-rs/`，与 Desktop 经 NDJSON over stdio 通信（`src-tauri/src/workflow_service.rs`）。
 
 ## 4. 验证与门禁
+
+代码编辑与智能辅助按[实机验收与证据](docs/code-editor/acceptance.md)分层验证。按 PR、候选与发布阶段核对必测范围，附本次执行证据。
+
+工作台编辑、导航与输入框改动需保留真实交互回归。Windows Edge 分片自动运行 `tests/visual/editorWorkbench.pw.ts`。从生产工作台入口用鼠标与键盘验证点击行、输入、打开和关闭设置、切换文件及草稿内容。禁止直接写组件状态或用脚本点击代替用户动作。浏览器中的文件系统替身不能替代隔离 Tauri 窗口验收。
 
 | 命令                     | 作用                                                    |
 | ------------------------ | ------------------------------------------------------- |

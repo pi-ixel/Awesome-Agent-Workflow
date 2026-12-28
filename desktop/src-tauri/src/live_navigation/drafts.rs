@@ -104,10 +104,29 @@ impl Scope {
         {
             return Err(STALE.into());
         }
+        let single = next.iter().next().filter(|(id, doc)| {
+            next.len() == 1
+                && (state.entries.is_empty()
+                    || (state.entries.len() == 1 && state.entries.contains_key(*id)))
+                && doc.root == self.root
+                && doc.name.ends_with(".rs")
+                && self.links.is_empty()
+        });
+        let closing = state.entries.values().next().filter(|doc| {
+            next.is_empty() && state.entries.len() == 1 && doc.root == self.root
+                && doc.name.ends_with(".rs") && self.links.is_empty()
+        });
+        // Old results and cursors always expire, even if the saved facts survive.
+        self.reset_cache(true, |cache, previous, epoch| Cache {
+            saved_rust: if let Some(doc) = closing {
+                SavedRust::advance(self, cache, previous, epoch, doc, true)
+            } else {
+                single.and_then(|(_, doc)| SavedRust::advance(self, cache, previous, epoch, doc, false))
+            },
+            ..Cache::default()
+        });
         state.entries = next;
         state.revision = batch.revision;
-        // 与在途查询共用代次栅栏，提交后的确认操作无法复用切换前的结果。
-        self.invalidate();
         Ok(json!(batch.revision))
     }
 
@@ -132,5 +151,79 @@ impl Scope {
             editor.insert(doc.name.clone());
         }
         Ok((dirty, editor))
+    }
+}
+
+// This is a one-use handoff, never an alternate source of query answers. Only
+// Core owns facts and its lease. No old worker, cursor or disk proof survives.
+pub(super) struct SavedRust {
+    epoch: u64,
+    overlay: Option<i64>,
+    name: String,
+    disk: Files,
+    domain: Domain,
+    session: Arc<hyper_lsp_core::shared::Session>,
+}
+
+impl SavedRust {
+    fn advance(scope: &Scope, old: Cache, previous: u64, epoch: u64, doc: &Draft, closing: bool) -> Option<Self> {
+        if old.epoch != previous
+            || old.inventory.is_some()
+            || old.partial
+            || !old.related.is_empty()
+            || !old.disk.contains_key(&doc.name)
+            || old.disk.keys().any(|n| input_language(n) != Some(Language::Rust))
+            || old.dirty.keys().any(|n| n != &doc.name || !old.editor.contains(n))
+        {
+            return None;
+        }
+        let (domain, session) = old.domain?;
+        if !domain.memory_only() {
+            return None;
+        }
+        if closing {
+            use hyper_lsp_core::HostServices;
+            // Retire the old attachment now. The new session has no draft, and
+            // cannot serve queries until load has verified the complete disk set.
+            if !old.pending.is_empty() || old.dirty.len() != 1
+                || scope.revoked.load(Ordering::Acquire)
+                || scope.epoch.load(Ordering::Acquire) != epoch
+            {
+                return None;
+            }
+            let clean = session.replace_clean(session.revision(), &Cancellation::default()).ok()?;
+            return Some(Self {
+                epoch, overlay: None, name: doc.name.clone(), disk: old.disk, domain, session: clean,
+            });
+        }
+        // Fresh domains apply overlays at 2. Advance independently of UI versions.
+        let version = old.overlay_version.max(2).checked_add(1)?;
+        domain.edit(Language::Rust, &scope.key, &doc.name, version, doc.text.clone()).ok()?;
+        Some(Self { epoch, overlay: Some(version), name: doc.name.clone(), disk: old.disk, domain, session })
+    }
+
+    pub(super) fn needs_siblings(&self, epoch: u64, name: &str) -> bool {
+        self.epoch == epoch
+            && self.name == name
+            && self.disk.keys().any(|p| p != name && p.ends_with(".rs"))
+    }
+
+    pub(super) fn restore(self, cache: &mut Cache, epoch: u64) {
+        if epoch == self.epoch
+            && cache.epoch == epoch
+            && cache.inventory.is_none()
+            && !cache.partial
+            && match self.overlay {
+                Some(_) => cache.dirty.len() == 1 && cache.editor.contains(&self.name),
+                None => cache.pending.is_empty() && cache.dirty.is_empty() && cache.editor.is_empty(),
+            }
+            && cache.disk == self.disk
+        {
+            // Core still owns the original Arcs. Drop the identical temporary
+            // reads now, rather than keeping two resident copies of the project.
+            cache.disk = self.disk;
+            cache.overlay_version = self.overlay.unwrap_or_default();
+            cache.domain = Some((self.domain, self.session));
+        }
     }
 }

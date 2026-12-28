@@ -53,6 +53,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
     "plugins/project/conversation/ui/ChatInput.tsx#StopIcon · 内嵌图形",
     "plugins/project/conversation/ui/InputStatusBar.tsx#ContextRing · 内嵌图形",
     "plugins/project/conversation/ui/SessionPerformanceBadge.tsx#SessionPerformanceBadge · 内嵌图形",
+    "plugins/supervisor/ui/parts.tsx#ProgressRing · 内嵌图形",
     "plugins/tools/ui/ToolManagement.tsx#Section · 内嵌图形",
     "plugins/tools/ui/ToolPath.tsx#ToolPath · 内嵌图形",
     "shared/ui/BrandLoading.tsx#BrandLoading · 内嵌图形",

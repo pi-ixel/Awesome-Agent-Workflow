@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { fixture, DocumentAnnotationContext } from "./contextFixture.ts";
 import {
   act,
@@ -19,6 +20,7 @@ import {
 import { createRightPanelStore } from "../../../../src/plugins/workbench/layout/rightPanelStore.ts";
 import { webviewStorage } from "../../../../src/plugins/host/service.ts";
 import { pathKey } from "../../../../src/shared/panelPaths.ts";
+import { indexProgress } from "../../../../src/shared/indexProgress.ts";
 import { codeOptions } from "../../../../src/shared/codeOptions.ts";
 import { createConfigurationScope } from "../../../../src/plugins/configuration/storage/records.ts";
 import { createShortcuts } from "../../../../src/plugins/workbench/shortcuts/registry.ts";
@@ -51,7 +53,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-function panels() {
+function panels(initial = a) {
   const guard = vi.fn(() => true);
   const host = createRightPanelStore(webviewStorage, {
     guard,
@@ -66,7 +68,7 @@ function panels() {
   const panel = () => state().projects[pathKey(root)]!;
   const add = (path: string, temporary?: symbol) =>
     state().openTab(root, { ...documentTab(path, false), temporary });
-  add(a);
+  add(initial);
   return { state, panel, add, guard, store: host.store };
 }
 it("同一授权只复用一个临时位置，正式标签、固定、编辑保护和跨会话均保留", () => {
@@ -90,7 +92,7 @@ it("同一授权只复用一个临时位置，正式标签、固定、编辑保�
   add(b);
   expect(panel().tabs.at(-1)?.temporary).toBeUndefined();
 });
-function setup(hosted?: Partial<Grant>, content = text) {
+function setup(hosted?: Partial<Grant>, content = text, initial = a) {
   vi.stubGlobal("CSS", { highlights: new Map() });
   vi.stubGlobal(
     "ResizeObserver",
@@ -100,7 +102,7 @@ function setup(hosted?: Partial<Grant>, content = text) {
       unobserve() {}
     },
   );
-  const { state, panel, store } = panels();
+  const { state, panel, store } = panels(initial);
   const versions = new Map(paths.map((p) => [p, "v1"]));
   let active = true;
   const resolve = vi.fn((path: string) =>
@@ -137,7 +139,7 @@ function setup(hosted?: Partial<Grant>, content = text) {
     })),
     textWindow: (path) => Promise.resolve(({
       offset: 0,
-      bytes: text(path).length,
+      bytes: content(path).length,
       content: btoa(content(path)),
       version: versions.get(path) ?? "removed",
       dirty: false,
@@ -216,11 +218,24 @@ function setup(hosted?: Partial<Grant>, content = text) {
     panel,
     versions,
     cancel,
+    docs,
     revoke: () => {
       active = false;
     },
   };
 }
+it("跨文件跳转用完整首块核验并显示小文件，不重复请求全文预览", async () => {
+  const { docs, jump, row } = setup();
+  await row(a);
+  const preview = vi.spyOn(docs, "preview");
+  const read = vi.spyOn(docs, "textWindow");
+  await jump(a);
+  await row(b);
+  expect(read.mock.calls.filter(([path]) => pathKey(path) === pathKey(b)).length)
+    .toBeGreaterThanOrEqual(3);
+  expect(preview.mock.calls.filter(([path]) => pathKey(path) === pathKey(b)))
+    .toHaveLength(0);
+});
 it("Controller → Service → Impl → Mapper，多步返回前进恢复位置和选区", async () => {
   const { row, jump, panel } = setup();
   await row(a);
@@ -244,6 +259,7 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
       if (n.textContent?.includes("正在读取文件...")) flashes.push("loading");
   });
   observe.observe(document.body,{childList:true,subtree:true});
+  const editorScroll = vi.spyOn(EditorView, "scrollIntoView");
   const centered = vi.spyOn(HTMLElement.prototype,"scrollIntoView");
   for (const path of [c, b, a]) {
     arrow("ArrowLeft");
@@ -254,6 +270,7 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
   observe.disconnect();
   expect(flashes).toEqual([]);
   expect(centered.mock.contexts.filter(el => (el as HTMLElement)?.closest("[data-code-scroll]"))).toHaveLength(0);
+  expect(editorScroll).not.toHaveBeenCalled();
   centered.mockRestore();
   expect(restored.scrollTop).toBe(1545);
   expect(restored.scrollLeft).toBe(23);
@@ -262,6 +279,147 @@ it("Controller → Service → Impl → Mapper，多步返回前进恢复位置�
   await row(b);
   fireEvent.mouseUp(document.querySelector("aside")!, { button: 4 });
   await row(c);
+});
+it("同一布局重挂既有 CM 锚点时精确恢复双轴，后续用户滚动不被重置", async () => {
+  const contents = Array.from({ length: 420 }, () => text(a)).join("\n");
+  const t = setup({}, path => path === a ? contents : text(path));
+  const pane = () => document.querySelector<HTMLElement>("[data-code-scroll]")!;
+  await t.row(a);
+  const original = pane();
+  // jsdom 没有排版引擎。先从实际长文档取一组有效行块，两次挂载复用同一组
+  // 布局读数，避免把已测量和待测量的 CM 当作相同布局。滚动与历史仍由组件处理。
+  const view = EditorView.findFromDOM(original.querySelector<HTMLElement>(".cm-content")!)!;
+  const first = view.lineBlockAtHeight(1545 - view.documentPadding.top);
+  const caret = first.from + 1;
+  expect(first.from).toBeGreaterThan(0);
+  expect(first.top + view.documentPadding.top).toBeLessThanOrEqual(1545);
+  expect(first.bottom + view.documentPadding.top).toBeGreaterThan(1545);
+  expect(view.contentHeight).toBeGreaterThan(1545 + 300);
+  const proto = EditorView.prototype;
+  vi.spyOn(proto, "documentPadding", "get").mockReturnValue(view.documentPadding);
+  vi.spyOn(proto, "contentHeight", "get").mockReturnValue(view.contentHeight);
+  vi.spyOn(proto, "lineWrapping", "get").mockReturnValue(view.lineWrapping);
+  vi.spyOn(proto, "defaultCharacterWidth", "get").mockReturnValue(view.defaultCharacterWidth);
+  vi.spyOn(proto, "defaultLineHeight", "get").mockReturnValue(view.defaultLineHeight);
+  const lineAt = Object.getOwnPropertyDescriptor(proto, "lineBlockAt")!.value as EditorView["lineBlockAt"];
+  vi.spyOn(proto, "lineBlockAt").mockImplementation(function (this: EditorView, pos) {
+    return pos === caret && this.state.doc.lines === 420 ? first : lineAt.call(this, pos);
+  });
+  vi.spyOn(proto, "viewportLineBlocks", "get").mockImplementation(function (this: EditorView) {
+    return this.state.doc.lines === 420 ? [first] : [this.lineBlockAt(0)];
+  });
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(610);
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(Math.ceil(view.contentHeight));
+  vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(720);
+  act(() => {
+    view.dispatch({ selection: { anchor: caret } });
+    view.focus();
+  });
+  original.scrollTop = 1545;
+  original.scrollLeft = 23;
+  const capture = vi.spyOn(EditorView.prototype, "scrollSnapshot");
+  fireEvent.keyDown(view.contentDOM, { key: "b", ctrlKey: true });
+  await t.row(b);
+  expect(capture).toHaveBeenCalledOnce();
+  expect(trailFor(t.grant).destination(b, -1)?.scroll).toEqual({ top: 1545, left: 23 });
+  fireEvent.keyDown(document.querySelector("aside")!, { key: "ArrowLeft", ctrlKey: true, altKey: true });
+  await t.row(a);
+  const restored = pane();
+  expect(restored).not.toBe(original);
+  expect(EditorView.findFromDOM(restored.querySelector<HTMLElement>(".cm-content")!)?.state.selection.main.head).toBe(caret);
+  expect(restored.scrollTop).toBe(1545);
+  expect(restored.scrollLeft).toBe(23);
+  restored.scrollTop = 1230;
+  restored.scrollLeft = 5;
+  fireEvent.scroll(restored);
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  expect(restored.scrollTop).toBe(1230);
+  expect(restored.scrollLeft).toBe(5);
+});
+it.each([
+  [1575, 4745, 4647],
+  [6671, 11801, 11580],
+])("窗口同宽但虚拟文档高度改变时只恢复 CM 锚点，不覆盖为旧像素 %i", async (top, before, after) => {
+  const t = setup();
+  const pane = () => document.querySelector<HTMLElement>("[data-code-scroll]")!;
+  await t.row(a);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(612);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(610);
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(before);
+  pane().scrollTop = top;
+  const capture = vi.spyOn(EditorView.prototype, "scrollSnapshot");
+  await t.jump(a);
+  await t.row(b);
+  const snapshot: unknown = capture.mock.results[0]!.value;
+  expect(trailFor(t.grant).destination(b, -1)?.scroll?.top).toBe(top);
+  height.mockReturnValue(after);
+  const updates = vi.spyOn(EditorView.prototype, "update");
+  fireEvent.keyDown(document.querySelector("aside")!, { key: "ArrowLeft", ctrlKey: true, altKey: true });
+  await t.row(a);
+  expect(updates.mock.calls.some(([transactions]) =>
+    transactions.some(tr => tr.effects.some(effect => effect === snapshot)))).toBe(true);
+  expect(pane().scrollTop).not.toBe(top);
+});
+it("实时历史跨宽度重挂复用 CM 锚点，新授权仅按旧版双轴元数据恢复", async () => {
+  const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  const historyKey = "wrapped-navigation";
+  const t = setup({ historyKey });
+  const pane = () => document.querySelector<HTMLElement>("[data-code-scroll]")!;
+  const arrow = (key: string) =>
+    fireEvent.keyDown(document.querySelector("aside")!, { key, altKey: true });
+  await t.row(a);
+  const narrow = pane();
+  Object.defineProperties(narrow, { clientHeight: { value: 300 }, clientWidth: { value: 240 } });
+  narrow.scrollTop = 128;
+  narrow.scrollLeft = 9;
+  const capture = vi.spyOn(EditorView.prototype, "scrollSnapshot");
+  await t.jump(a);
+  await t.row(b);
+  expect(capture).toHaveBeenCalledOnce();
+  const snapshot: unknown = capture.mock.results[0]!.value;
+  const live = trailFor(t.grant).destination(b, -1)!.scroll;
+  expect(live).toStrictEqual({ top: 128, left: 9 });
+  const other = pane();
+  Object.defineProperty(other, "clientHeight", { value: 300 });
+  other.scrollTop = 61;
+  other.scrollLeft = 4;
+  const updates = vi.spyOn(EditorView.prototype, "update");
+  const sent = (effect: unknown) => updates.mock.calls.some(([transactions]) =>
+    transactions.some(tr => tr.effects.some(e => e === effect)));
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
+  arrow("ArrowLeft");
+  await t.row(a);
+  expect(pane().clientWidth).toBeGreaterThan(narrow.clientWidth);
+  expect(pane()).not.toBe(narrow);
+  expect(sent(snapshot)).toBe(true);
+  expect(capture).toHaveBeenCalledTimes(2);
+  const forward: unknown = capture.mock.results[1]!.value;
+  const restored = trailFor({ ...t.grant, id: "rebound" });
+  expect(restored.current?.scroll).toStrictEqual({ top: 128, left: 9 });
+  expect(restored.current?.scroll).not.toBe(live);
+  expect(restored.destination(a, 1)?.scroll).toStrictEqual({ top: 61, left: 4 });
+  updates.mockClear();
+  arrow("ArrowRight");
+  await t.row(b);
+  expect(sent(forward)).toBe(true);
+  // 再次回退，在会话重建前留下新的双轴位置。
+  Object.defineProperty(pane(), "clientHeight", { value: 300 });
+  pane().scrollTop = 73;
+  pane().scrollLeft = 7;
+  arrow("ArrowLeft");
+  await t.row(a);
+  const last: unknown = capture.mock.results.at(-1)!.value;
+  cleanup();
+  updates.mockClear();
+  const next = setup({ historyKey });
+  await next.row(a);
+  arrow("ArrowRight");
+  await next.row(b);
+  expect(sent(last)).toBe(false);
+  expect(pane().scrollTop).toBe(73);
+  expect(pane().scrollLeft).toBe(7);
 });
 it("Ctrl+Shift+I 行下预览，Esc 不打开，显式打开才产生历史", async () => {
   const { jump, panel, grant, row } = setup();
@@ -402,6 +560,241 @@ it("打开类型定义菜单后撤权不发请求", async () => {
   expect(candidates).not.toHaveBeenCalled();
   expect(t.panel().tabs).toHaveLength(1);
 });
+it("跨文件导航直接聚焦选区，不先切到文件面板再失焦", async () => {
+  const t = setup({ resolveOrList: () => Promise.resolve(target(b)) });
+  await t.row(a);
+  const focused: EventTarget[] = [];
+  const record = (event: FocusEvent) => { if (event.target) focused.push(event.target); };
+  document.addEventListener("focusin", record);
+  try {
+    await t.jump(a);
+    await t.row(b);
+    const pane = document.querySelector("aside")!;
+    const code = pane.querySelector(".cm-content")!;
+    expect(document.activeElement).toBe(code);
+    expect(window.getSelection()?.toString()).toBe("go");
+    expect(focused).toContain(code);
+    expect(focused).not.toContain(pane);
+  } finally {
+    document.removeEventListener("focusin", record);
+  }
+});
+
+const mapperJava = root + "/src/main/java/demo/SysUserMapper.java";
+const mapperXml = root + "/src/main/resources/mapper/system/SysUserMapper.xml";
+const javaMethod = "    public SysUser selectUserById(Long userId);";
+const xmlStatement = '    <select id="selectUserById">';
+const mapperSource = (path: string) => pathKey(path) === pathKey(mapperJava)
+  ? ["package demo;", "interface SysUserMapper {", javaMethod, "}"].join("\n")
+  : ['<mapper namespace="demo.SysUserMapper">', xmlStatement, "    </select>", "</mapper>"].join("\n");
+const javaSpan = { start: { line: 2, character: 19 }, end: { line: 2, character: 33 } };
+const xmlSpan = { start: { line: 1, character: 16 }, end: { line: 1, character: 30 } };
+async function mapperView(line: string) {
+  const content = () => document.querySelector<HTMLElement>(".cm-content");
+  await waitFor(() => expect(content()?.textContent).toContain(line));
+  await act(async () => { await Promise.resolve(); });
+  return EditorView.findFromDOM(content()!)!;
+}
+function mapperKey(view: EditorView) {
+  const from = view.state.doc.toString().indexOf("selectUserById");
+  act(() => {
+    view.dispatch({ selection: { anchor: from, head: from + 14 } });
+    view.focus();
+  });
+  fireEvent.keyDown(view.contentDOM, { ctrlKey: true, key: "b" });
+}
+it("Mapper Ctrl+B 双向选中声明并居中，后退恢复 XML 选区", async () => {
+  const resolveOrList = vi.fn((path: string) => {
+    const down = pathKey(path) === pathKey(mapperJava);
+    const target = down ? mapperXml : mapperJava;
+    return Promise.resolve({ path: target, text: mapperSource(target), range: down ? xmlSpan : javaSpan });
+  });
+  const t = setup({ resolveOrList }, mapperSource, mapperJava);
+  t.versions.set(mapperJava, "j1");
+  t.versions.set(mapperXml, "x1");
+  const java = await mapperView(javaMethod);
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  mapperKey(java);
+  const xml = await mapperView(xmlStatement);
+  const selected = (view: EditorView) => {
+    const { from, to } = view.state.selection.main;
+    expect(view.state.sliceDoc(from, to)).toBe("selectUserById");
+    expect(scroll).toHaveBeenCalledWith(from, { y: "center" });
+  };
+  selected(xml);
+  scroll.mockClear();
+  mapperKey(xml);
+  selected(await mapperView(javaMethod));
+  expect(resolveOrList.mock.calls.map(([p]) => p)).toEqual([mapperJava, mapperXml]);
+  fireEvent.click(screen.getByRole("button", { name: "后退" }));
+  const back = await mapperView(xmlStatement);
+  expect(back.state.selection.main.from).toBe(back.state.doc.line(2).from + 16);
+  expect(window.getSelection()?.toString()).toBe("selectUserById");
+});
+it("Mapper XML 结构仅调用 H1 文档符号，按语句定位且不请求 Java 类型操作", async () => {
+  const inspectCode = vi.fn(() => Promise.reject(new Error("未提供 XML 富结构")));
+  const t = setup({ inspectCode, cancelView: vi.fn() }, mapperSource, mapperXml);
+  const query = vi.fn(() => Promise.resolve({
+    epoch: 7,
+    complete: false,
+    items: [{
+      path: mapperXml, owner: "demo.SysUserMapper", name: "selectUserById",
+      kind: "statement", epoch: 7, line: 2, range: xmlSpan,
+    }],
+  }));
+  t.grant.candidates = query;
+  const view = await mapperView(xmlStatement);
+  fireEvent.keyDown(view.contentDOM, { ctrlKey: true, altKey: true, key: "b" });
+  fireEvent.keyDown(view.contentDOM, { ctrlKey: true, key: "F12" });
+  await screen.findByText("demo.SysUserMapper · selectUserById");
+  expect(query).toHaveBeenCalledExactlyOnceWith("documentSymbol", mapperXml, mapperSource(mapperXml), range.start);
+  expect(inspectCode).not.toHaveBeenCalled();
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.keyDown(screen.getByLabelText("筛选文件结构"), { key: "Enter" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const { from, to } = view.state.selection.main;
+  expect(view.state.sliceDoc(from, to)).toBe("selectUserById");
+  expect(scroll).toHaveBeenCalledWith(from, { y: "center" });
+});
+it.each(["普通 XML", "原声明", "切换工作区", "撤销授权"])(
+  "Mapper 定义不打开过期、越界或指回自身的目标：%s",
+  async (change) => {
+    const source = change === "普通 XML" ? mapperJava : mapperXml;
+    const target = change === "普通 XML" ? root + "/settings.xml"
+      : change === "原声明" ? mapperXml : mapperJava;
+    const destination = {
+      path: target, text: mapperSource(target),
+      range: target === mapperJava ? javaSpan : xmlSpan,
+    };
+    let finish!: (result: typeof destination) => void;
+    const resolveOrList = vi.fn(() => new Promise<typeof destination>((done) => { finish = done; }));
+    const t = setup({ resolveOrList }, mapperSource, source);
+    const view = await mapperView(source === mapperJava ? javaMethod : xmlStatement);
+    mapperKey(view);
+    expect(resolveOrList).toHaveBeenCalledOnce();
+    if (change === "切换工作区") act(() => codeOptions.changed());
+    if (change === "撤销授权") t.revoke();
+    await act(() => Promise.resolve(finish(destination)));
+    expect(t.panel().tabs.map((tab) => tab.data?.path)).toEqual([source]);
+    expect(trailFor(t.grant).current).toBeUndefined();
+    expect(screen.queryByRole("dialog", { name: "选择定义" })).toBeNull();
+  },
+);
+it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开", async () => {
+  const page: CandidatePage = {
+    epoch: 7, ticket: 12, offset: 0, status: "partial", complete: false,
+    reason: "ambiguous or incomplete static resolution",
+    items: [{ name: "selectUserById", kind: "statement", line: 2,
+      path: mapperXml, epoch: 7, exact: false, range: xmlSpan }],
+  };
+  const t = setup({ resolveOrList: () => Promise.resolve(page) }, mapperSource, mapperJava);
+  mapperKey(await mapperView(javaMethod));
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  expect(modal.textContent).toContain("SysUserMapper.xml · 2");
+  expect(modal.textContent).toContain("静态分析存在歧义或覆盖不完整");
+  expect(screen.getByRole("img", { name: "部分结果" })).toBeTruthy();
+  expect(t.panel().tabs).toHaveLength(1);
+  t.grant.confirm = (path) => Promise.resolve(path !== mapperXml);
+  fireEvent.click(modal.querySelector(".route-hit button")!);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
+function mapperViewport(view: EditorView) {
+  const body = view.scrollDOM;
+  Object.defineProperty(body, "clientHeight", { value: 300 });
+  body.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  body.querySelectorAll<HTMLElement>("[data-file-line]").forEach((el, i) => {
+    el.getBoundingClientRect = () => ({ top: i * 20, bottom: (i + 1) * 20 }) as DOMRect;
+  });
+  fireEvent.scroll(body);
+}
+it("只有路径匹配且当前可见范围内无映射声明的 XML 不占用箭头栏", async () => {
+  const mapperOrigins = vi.fn((view: string) => Promise.resolve({
+    view, epoch: 4, complete: true, items: [],
+  }));
+  setup({
+    mapperOrigins, inspectCode: vi.fn(), resolveOrList: vi.fn(), cancelView: vi.fn(),
+  }, () => "<theme/>", mapperXml);
+  const view = await mapperView("<theme/>");
+  mapperViewport(view);
+  await waitFor(() => expect(mapperOrigins).toHaveBeenCalledOnce());
+  expect(view.scrollDOM.querySelector(".aaw-source-markers")).toBeNull();
+  expect(view.scrollDOM.querySelector(".code-gutter")).toBeNull();
+});
+async function mapperGutter(path: string) {
+  const xml = path === mapperXml;
+  const origin = xml ? xmlSpan : javaSpan;
+  const to = xml ? mapperJava : mapperXml;
+  const inspectCode = vi.fn((view: string) => Promise.resolve({
+    view, epoch: 4, complete: true, items: [],
+  }));
+  const mapperOrigins = vi.fn<NonNullable<Grant["mapperOrigins"]>>((view) => Promise.resolve({
+    view, epoch: 4, complete: !xml, items: [{
+      epoch: 4, line: origin.start.line + 1, path, kind: xml ? "statement" : "method",
+      name: "selectUserById", range: origin,
+    }],
+  }));
+  const resolveOrList = vi.fn(() => Promise.resolve({
+    path: to, text: mapperSource(to), range: xml ? javaSpan : xmlSpan,
+  }));
+  const t = setup({ mapperOrigins, inspectCode, resolveOrList, cancelView: vi.fn() }, mapperSource, path);
+  t.versions.set(mapperJava, "j1");
+  t.versions.set(mapperXml, "x1");
+  const view = await mapperView(xml ? xmlStatement : javaMethod);
+  mapperViewport(view);
+  const arrow = await screen.findByRole("button", {
+    name: (xml ? "查找 Java 声明" : "查找 Mapper") + " selectUserById",
+  });
+  return { ...t, arrow, inspectCode, mapperOrigins, resolveOrList, origin, view };
+}
+it.each([mapperJava, mapperXml])("Mapper 箭头按可见声明查找，点击后只查一次并居中：%s", async (path) => {
+  const t = await mapperGutter(path);
+  expect(t.arrow.closest("[data-code-gutter-line]")?.getAttribute("data-code-gutter-line"))
+    .toBe(String(t.origin.start.line + 1));
+  expect(t.mapperOrigins).toHaveBeenCalledTimes(1);
+  expect(t.resolveOrList).not.toHaveBeenCalled();
+  if (path === mapperXml) {
+    expect(t.inspectCode).not.toHaveBeenCalled();
+    expect(document.querySelectorAll(".code-gutter")).toHaveLength(1);
+  } else expect(t.mapperOrigins.mock.calls[0]?.[4]).toBe(4);
+  const caret = t.view.state.doc.line(t.origin.start.line + 1).from + t.origin.start.character + 3;
+  act(() => {
+    t.view.dispatch({ selection: { anchor: caret } });
+    t.view.focus();
+  });
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.click(t.arrow);
+  const view = await mapperView(path === mapperXml ? javaMethod : xmlStatement);
+  expect(t.resolveOrList).toHaveBeenCalledExactlyOnceWith(path, mapperSource(path), t.origin.start);
+  const { from, to } = view.state.selection.main;
+  expect(view.state.sliceDoc(from, to)).toBe("selectUserById");
+  expect(scroll).toHaveBeenCalledWith(from, { y: "center" });
+  scroll.mockClear();
+  fireEvent.keyDown(view.contentDOM, { key: "ArrowLeft", ctrlKey: true, altKey: true });
+  const back = await mapperView(path === mapperXml ? xmlStatement : javaMethod);
+  expect(back.state.selection.main.empty).toBe(true);
+  expect(back.state.selection.main.head).toBe(caret);
+  expect(scroll).not.toHaveBeenCalled();
+});
+it.each(["撤权", "禁用标记", "快照过期"])("Mapper 箭头失效后不请求定义：%s", async (change) => {
+  const t = await mapperGutter(mapperXml);
+  const confirm = vi.fn(() => Promise.resolve(false));
+  t.grant.confirm = confirm;
+  if (change === "撤权") t.revoke();
+  if (change === "禁用标记") {
+    dispose.push(() => codeOptions.set("gutter", true));
+    act(() => codeOptions.set("gutter", false));
+    expect(screen.queryByRole("button", { name: /查找 Java 声明/ })).toBeNull();
+  }
+  fireEvent.click(t.arrow);
+  await act(async () => { await Promise.resolve(); });
+  if (change === "快照过期") expect(confirm).toHaveBeenCalledExactlyOnceWith(mapperXml, 4);
+  else expect(confirm).not.toHaveBeenCalled();
+  expect(t.resolveOrList).not.toHaveBeenCalled();
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
 it("定义完整且原生返回直达目标时只查一次", async () => {
   const resolveOrList = vi.fn(() => Promise.resolve(target(b)));
   const t = setup({ resolveOrList });
@@ -427,6 +820,43 @@ it("跨文件定义即使只有一条精确候选，部分结果也须选择并�
   expect(resolveOrList).toHaveBeenCalledTimes(1);
   expect(t.resolve).not.toHaveBeenCalled();
   expect(trailFor(t.grant).can(b, -1)).toBe(true);
+});
+it.each([mapperJava, mapperXml])("候选历史摘要等待期间宿主撤销文件权限，拒绝跳转：%s", async (revoked) => {
+  const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  let release!: () => void;
+  const gate = new Promise<void>((done) => { release = done; });
+  const digest = webcrypto.subtle.digest.bind(webcrypto.subtle);
+  const paused = vi.spyOn(webcrypto.subtle, "digest").mockImplementation(async (...args) => {
+    const result = await digest(...args);
+    await gate;
+    return result;
+  });
+  const page: CandidatePage = {
+    ...definitions(),
+    items: [{ name: "selectUserById", kind: "statement", line: 2,
+      path: mapperXml, epoch: 7, exact: false, range: xmlSpan }],
+  };
+  const t = setup({
+    historyKey: "mapper-proof", resolveOrList: () => Promise.resolve(page),
+  }, mapperSource, mapperJava);
+  t.versions.set(mapperJava, "j1");
+  t.versions.set(mapperXml, "x1");
+  let denied = false;
+  const confirm = vi.fn<Grant["confirm"]>((path) => Promise.resolve(!denied || path !== revoked));
+  t.grant.confirm = confirm;
+  mapperKey(await mapperView(javaMethod));
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  fireEvent.click(modal.querySelector(".route-hit button")!);
+  await waitFor(() => expect(paused).toHaveBeenCalledTimes(2));
+  // 整体工作区授权仍在，只有宿主对原文件版本的复核能察觉变化。
+  expect(t.grant.current()).toBe(true);
+  denied = true;
+  release();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "选择定义" })).toBeNull());
+  expect(t.panel().tabs.map((tab) => tab.data?.path)).toEqual([mapperJava]);
+  expect(trailFor(t.grant).current).toBeUndefined();
+  expect(confirm.mock.calls).toEqual([[mapperXml, 7], [mapperJava, 7], [mapperXml, 7], [mapperJava, 7]]);
 });
 it("快速定义选中候选只行内预览，显式打开时再次复权", async () => {
   const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
@@ -714,10 +1144,12 @@ it("候选加号只加入当前会话", async () => {
 });
 function richFixture(
   options: {
+    epoch?: () => number;
     partial?: boolean;
     multiple?: boolean;
     windows?: boolean;
     wrongOrigin?: boolean;
+    nativePath?: boolean;
     exact?: boolean;
     down?: boolean;
   } = {},
@@ -772,7 +1204,7 @@ function richFixture(
     },
   ];
   const link = {
-    path: b,
+    path: options.nativePath ? b.replaceAll("/", "\\") : b,
     name: "go",
     line: 1,
     epoch: 4,
@@ -810,14 +1242,14 @@ function richFixture(
         : declarations;
       return Promise.resolve({
         view,
-        epoch: 4,
+        epoch: options.epoch?.() ?? 4,
         complete: !options.partial,
-        items: path === a ? items : [],
+        items: path === a ? items.map((item) => ({ ...item, epoch: options.epoch?.() ?? 4 })) : [],
       });
     },
   );
   const result = setup({ inspectCode, cancelView: vi.fn() }, (p) =>
-    p === a ? source : text(p),
+    p === a ? source : text(p.replaceAll("\\", "/")),
   );
   return {
     ...result,
@@ -861,11 +1293,49 @@ it("Hosted 可见范围一次查询，类名筛选重载，方法空行不误归
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(window.getSelection()?.toString()).toBe("deleteBrand");
 });
+it("后台清单换代后原位置重新获取可见箭头，点击只使用新 epoch", async () => {
+  let epoch = 4;
+  const t = richFixture({ epoch: () => epoch });
+  await t.ready();
+  const confirm = vi.fn<Grant["confirm"]>((_path, version) => Promise.resolve(version === epoch));
+  t.grant.confirm = confirm;
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  try {
+    act(() => {
+      epoch = 5;
+      indexProgress.bind(() => Promise.resolve({
+        phase: "partial", catalogEpoch: epoch, planned: 2, analyzed: 2, indexed: 2, elapsedMs: 37,
+      }), 1);
+    });
+    await waitFor(() => expect(t.inspectCode.mock.calls.filter((c) => c[3])).toHaveLength(2));
+    const arrow = await screen.findByRole("button", { name: /转到实现 go/ });
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(arrow);
+    await t.row(b);
+    expect(confirm).toHaveBeenCalledWith(b, 5);
+    expect(confirm).not.toHaveBeenCalledWith(b, 4);
+  } finally {
+    indexProgress.bind();
+  }
+});
+
 it("Hosted 只有可信唯一箭头可直接跳转", async () => {
   const t = richFixture();
-  fireEvent.click(await t.ready());
+  const arrow = await t.ready();
+  const scroll = vi.spyOn(EditorView, "scrollIntoView");
+  fireEvent.click(arrow);
   await t.row(b);
+  expect(scroll).toHaveBeenCalledWith(0, { y: "center" });
   expect(t.panel().tabs.at(-1)?.temporary).toBeTruthy();
+});
+it("Windows 原生箭头路径经标签规范化后，裸行号不能覆盖目标选区", async () => {
+  const t = richFixture({ nativePath: true });
+  fireEvent.click(await t.ready());
+  const row = await t.row(b);
+  if (!(row instanceof HTMLElement)) throw new Error("目标行未挂载");
+  const view = EditorView.findFromDOM(row)!;
+  const { from, to } = view.state.selection.main;
+  expect(view.state.sliceDoc(from, to)).toBe("go");
 });
 it("Hosted 单条精确关系覆盖不完整也直达，提示可返回", async () => {
   const t = richFixture({partial:true});

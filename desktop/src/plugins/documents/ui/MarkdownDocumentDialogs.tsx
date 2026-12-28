@@ -86,14 +86,17 @@ export function MarkdownDocumentDialogs({
 }) {
   const open = useStore(editor.state, (state) => state.confirmation);
   const project = useStore(editor.state, (state) => state.confirmationProject);
+  const paths = useStore(editor.state, (state) => state.confirmationPaths);
   const documents = useStore(editor.state, (state) => state.documents);
   const error = useStore(editor.state, (state) => state.promptError);
   const [busy, setBusy] = useState(false);
   if (!open) return null;
-  const unsaved =
+  const dirty =
     project === undefined
       ? Object.values(documents).filter(markdownUnsaved)
       : editor.unsaved(project);
+  const keys = paths && new Set(paths.map((path) => pathKey(path)));
+  const unsaved = keys ? dirty.filter((doc) => keys.has(pathKey(doc.path))) : dirty;
   const choose = (choice: "save" | "discard" | "cancel") => {
     if (busy) return;
     setBusy(true);

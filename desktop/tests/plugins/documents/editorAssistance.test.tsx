@@ -431,9 +431,13 @@ it("Alt+6 打开部分结果，翻页后复核定位，失效列表不可操作"
   hook.rerender();
   expect(hook.result.current.button).toBeNull();
 });
-it.each([true, false])(
-  "覆盖完整度为 %s 时只展示已核对的修复，用户确认后一次撤销",
-  async (complete) => {
+it.each([
+  [true, path],
+  [false, path],
+  [true, "C:\\workspace\\App.java"],
+] as const)(
+  "覆盖完整度为 %s、路径为 %s 时只展示已核对的修复，用户确认后一次撤销",
+  async (complete, diagnosticPath) => {
     const { view, content, diagnostics, key, caret, query } = setup(
       "bad()",
       ["diagnostics", "codeActions"],
@@ -446,7 +450,7 @@ it.each([true, false])(
                   {
                     op: "diagnostics",
                     id: "bad-call",
-                    location: { path, range: range(0, 3) },
+                    location: { path: diagnosticPath, range: range(0, 3) },
                     severity: "error",
                     message: "未定义方法",
                     rule: "undefined",
@@ -689,6 +693,68 @@ it("拒绝错误原文、重叠导入、代理对中部、越界和携带其他�
   const other = { ...edit(2, "foo", "bar"), path: "other.java" };
   expect(checkedEdits(text, [other])).toBeUndefined();
 });
+it.each(["Li", "La"])("重开同路径同版本为 %s 时拒绝旧补全并应用新补全", async (next) => {
+  const editor = createMarkdownEditor({ saveMarkdown: vi.fn() });
+  const project = "C:/workspace";
+  const text = Text.of(["Li"]);
+  const action = { op: "completion", position: pos(2) } as const;
+  const oldItem = completion(0, "Li", "ListOld");
+  const nextText = Text.of([next]);
+  const newItem = completion(0, next, next + "New");
+  let resolve!: (value: EditorPage) => void;
+  const query = vi.fn<EditorIntelligence["query"]>((q) =>
+    Promise.resolve(page(q, [newItem])),
+  );
+  query.mockImplementationOnce(
+    () => new Promise<EditorPage>((done) => {
+      resolve = done;
+    }),
+  );
+  const queue = editorQueries(editor, path, {
+    operations: ["completion"],
+    current: () => true,
+    query,
+  });
+  let release = editor.retain(path, project);
+  try {
+    editor.receive(path, text.toString());
+    const original = editor.snapshot(path)!;
+    const delayed = queue.query(action, text);
+    const [request, signal] = query.mock.calls[0]!;
+    release();
+    expect(editor.snapshot(path)).toBeUndefined();
+    release = editor.retain(path, project);
+    editor.receive(path, next);
+    const reopened = editor.snapshot(path)!;
+    expect(reopened.path).toBe(original.path);
+    expect(reopened.text).toBe(next);
+    expect(reopened.bufferVersion).toBe(original.bufferVersion);
+    expect(reopened.docId).not.toBe(original.docId);
+
+    // 先交付旧响应，避免新请求主动取消它而掩盖文档身份校验。
+    expect(signal.aborted).toBe(false);
+    resolve(page(request, [oldItem]));
+    expect(await delayed).toBeUndefined();
+    const oldEdits = checkedEdits(text, [oldItem.replace])!;
+    expect(editor.applyEdits(original, oldEdits, "completion")).toBe(false);
+    expect(editor.snapshot(path)).toBe(reopened);
+
+    const result = await queue.query(action, nextText);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1]![0].docId).toBe(reopened.docId);
+    expect(result?.current()).toBe(true);
+    const item = result?.items[0];
+    if (!result || item?.op !== "completion") throw Error("缺少新文档的补全");
+    const edits = checkedEdits(nextText, [item.replace])!;
+    expect(editor.applyEdits(result.snapshot, edits, "completion")).toBe(true);
+    expect(editor.snapshot(path)?.text).toBe(next + "New");
+  } finally {
+    queue.dispose();
+    release();
+    editor.dispose();
+  }
+});
+
 it("同类请求取消，迟到和伪造版本失效，循环游标不继续翻页", async () => {
   let resolve!: (page: EditorPage) => void;
   const { editor, provider, query } = setup(
@@ -801,3 +867,247 @@ it("多页查询线性校验，仍保留各页独立的失效通知", async () =
   expect(result?.current()).toBe(false);
   queue.dispose();
 });
+it("项目问题按完整路径分组，筛选后 F4 复核同名文件", async () => {
+  const registry = createShortcuts(
+    createConfigurationScope(
+      {
+        getItem: () => null,
+        setItem: () => {},
+      },
+      "test",
+    ),
+    () => {},
+  );
+  disposers.push(registry.attach(window), () => registry.dispose());
+  disposers.push(registry.service.enable("problems.source"));
+  const open = vi.fn();
+  const confirmTarget = vi.fn(() => Promise.resolve(true));
+  const { provider, editor } = setup("bad", ["diagnostics"], (q) =>
+    Promise.resolve(
+      page(
+        q,
+        ["one/A.java", "two/A.java", "one/A.java"].map((file, i) => ({
+          op: "diagnostics" as const,
+          id: String(i),
+          location: { path: file, range: range(0, 1) },
+          severity: "error" as const,
+          message: "问题" + i,
+          rule: "type",
+          related: [],
+          fixIds: [],
+        })),
+        { current: () => true, confirmTarget },
+      ),
+    ),
+  );
+  function Project() {
+    return useProjectCheck(
+      provider,
+      editor,
+      path,
+      open,
+      () => {},
+      registry.service,
+    );
+  }
+  render(<Project />);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  await screen.findByText("问题2");
+  expect(
+    screen.getByRole("group", { name: "one/A.java" }).textContent,
+  ).toContain("问题2");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "TWO" } });
+  expect(screen.queryByText("问题0")).toBeNull();
+  fireEvent.keyDown(screen.getByText("问题1"), { key: "F4", code: "F4" });
+  await waitFor(() => expect(open).toHaveBeenCalledWith("two/A.java", 1));
+  expect(confirmTarget).toHaveBeenCalledWith("two/A.java");
+});
+
+it("本页筛选无匹配仍可向前后翻页，保留筛选并丢弃旧定位复核", async () => {
+  let confirm!: (ok: boolean) => void;
+  const open = vi.fn();
+  const { provider, editor } = setup("bad", ["diagnostics"], (q) =>
+    Promise.resolve(
+      page(
+        q,
+        [
+          {
+            op: "diagnostics",
+            id: "x",
+            location: { path, range: range(0, 1) },
+            severity: "error",
+            message: q.cursor ? "末页" : "首页",
+            rule: "type",
+            related: [],
+            fixIds: [],
+          },
+        ],
+        {
+          current: () => true,
+          complete: false,
+          nextCursor: q.cursor ? null : "next",
+          confirmTarget: () =>
+            new Promise<boolean>((resolve) => {
+              confirm = resolve;
+            }),
+        },
+      ),
+    ),
+  );
+  function Project() {
+    return useProjectCheck(provider, editor, path, open, () => {});
+  }
+  render(<Project />);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  fireEvent.click(await screen.findByText("首页"));
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "末页" },
+  });
+  await act(() => Promise.resolve(confirm(true)));
+  expect(open).not.toHaveBeenCalled();
+  expect(screen.getByText("本页无匹配问题")).toBeTruthy();
+  fireEvent.click(screen.getByText("下一页检查结果"));
+  await screen.findByText("末页");
+  fireEvent.click(screen.getByText("上一页检查结果"));
+  await screen.findByText("本页无匹配问题");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+  expect(screen.getByText("首页")).toBeTruthy();
+});
+it("第三页往回走仅重放所需游标，中途取消后不显示晚到结果", async () => {
+  let rounds = 0;
+  let finish!: () => void;
+  const { provider, editor, query } = setup("bad", ["diagnostics"], (q) => {
+    if (!q.cursor) rounds++;
+    const result = page(
+      q,
+      [
+        {
+          op: "diagnostics",
+          id: "x",
+          location: { path, range: range(0, 1) },
+          severity: "error",
+          message: q.cursor ?? "首页",
+          rule: "type",
+          related: [],
+          fixIds: [],
+        },
+      ],
+      {
+        current: () => true,
+        complete: false,
+        nextCursor: q.cursor === "三" ? null : q.cursor ? "三" : "二",
+      },
+    );
+    if (rounds === 2 && q.cursor === "二")
+      return new Promise<EditorPage>((resolve) => {
+        finish = () => resolve(result);
+      });
+    return Promise.resolve(result);
+  });
+  function Project() {
+    return useProjectCheck(
+      provider,
+      editor,
+      path,
+      () => {},
+      () => {},
+    );
+  }
+  render(<Project />);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  fireEvent.click(await screen.findByText("下一页检查结果"));
+  await screen.findByText("二");
+  fireEvent.click(screen.getByText("下一页检查结果"));
+  await screen.findByText("三");
+  fireEvent.click(screen.getByText("上一页检查结果"));
+  await waitFor(() =>
+    expect(query.mock.calls.map(([q]) => q.cursor)).toEqual([
+      undefined,
+      "二",
+      "三",
+      undefined,
+      "二",
+    ]),
+  );
+  fireEvent.click(screen.getByText("取消检查"));
+  await act(() => Promise.resolve(finish()));
+  expect(screen.queryByText("二")).toBeNull();
+  expect(screen.getByText("检查已取消")).toBeTruthy();
+});
+it("F4 复核失败后翻页显示新页部分检查原因，不再显示旧定位错误", async () => {
+  const registry = createShortcuts(
+    createConfigurationScope(
+      { getItem: () => null, setItem: () => {} },
+      "test",
+    ),
+    () => {},
+  );
+  disposers.push(registry.service.enable("problems.source"), () =>
+    registry.dispose(),
+  );
+  const open = vi.fn();
+  const { provider, editor } = setup("bad", ["diagnostics"], (q) =>
+    Promise.resolve(
+      page(
+        q,
+        [
+          {
+            op: "diagnostics",
+            id: "x",
+            location: { path, range: range(0, 1) },
+            severity: "error",
+            message: q.cursor ? "第二条" : "第一条",
+            rule: "type",
+            related: [],
+            fixIds: [],
+          },
+        ],
+        {
+          current: () => true,
+          complete: false,
+          nextCursor: q.cursor ? null : "next",
+          reason: q.cursor ? "仅部分依赖" : undefined,
+          confirmTarget: () => Promise.resolve(false),
+        },
+      ),
+    ),
+  );
+  function Project() {
+    return useProjectCheck(
+      provider,
+      editor,
+      path,
+      open,
+      () => {},
+      registry.service,
+    );
+  }
+  render(<Project />);
+  fireEvent.click(screen.getByText("检查项目（当前语言）"));
+  fireEvent.keyDown(await screen.findByText("第一条"), {
+    key: "F4",
+    code: "F4",
+  });
+  await screen.findByText("目标已变化，请重新检查");
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("下一页检查结果"));
+  await screen.findByText("第二条");
+  expect(screen.queryByText("目标已变化，请重新检查")).toBeNull();
+  expect(screen.getByText("仅部分依赖")).toBeTruthy();
+});
+
+it.each(["C:\\workspace\\app.java", "C:\\workspace\\sub\\..\\App.java", "C:\\other\\App.java"])(
+  "诊断路径 %s 不能借分隔符归一化附着到当前文件",
+  async (foreign) => {
+    const { content, diagnostics, query } = setup("bad()", ["diagnostics"], q =>
+      Promise.resolve(page(q, [{
+        op: "diagnostics", id: "foreign", location: { path: foreign, range: range(0, 3) },
+        severity: "error", message: "其他文件", rule: "type", related: [], fixIds: [],
+      }])),
+    );
+    await waitFor(() => expect(query).toHaveBeenCalled());
+    await act(async () => { await query.mock.results[0]?.value; });
+    expect(content.querySelector(".aaw-problem-error")).toBeNull();
+    expect(diagnostics.mock.calls.every(call => call[0] === undefined)).toBe(true);
+  },
+);

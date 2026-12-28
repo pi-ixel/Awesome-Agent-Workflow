@@ -1,5 +1,5 @@
 //! 文件树单次搜索的索引。每个 WebView 独立持有，清空搜索时释放。
-use crate::panel_files::{absolute, display_path};
+use crate::panel_files::{absolute, display_path, identity::DirectoryIdentity};
 use serde::Serialize;
 use std::{
     collections::VecDeque,
@@ -17,24 +17,48 @@ use tauri::{Manager, Resource, ResourceId, Webview};
 const MAX_DIRECTORY_BATCH: usize = 10_000;
 const SCAN_SLICE: usize = 8192;
 const PAGE_SIZE: usize = 256;
-const SKIP: &[&str] = &[
-    ".git",
-    ".hg",
-    ".svn",
-    ".next",
-    ".nuxt",
-    ".cache",
-    ".idea",
-    ".venv",
-    "__pycache__",
-    "build",
-    "coverage",
-    "dist",
-    "node_modules",
-    "out",
-    "target",
-    "venv",
-];
+
+#[derive(serde::Deserialize)]
+struct Traversal {
+    excluded: Vec<String>,
+    dependency: String,
+    manifests: Vec<String>,
+}
+
+fn policy() -> &'static Traversal {
+    static POLICY: std::sync::OnceLock<Traversal> = std::sync::OnceLock::new();
+    POLICY.get_or_init(|| {
+        serde_json::from_str(include_str!("directoryTraversal.json"))
+            .expect("invalid shared directory policy")
+    })
+}
+
+pub(crate) fn always_excluded(folded: &str) -> bool {
+    policy().excluded.iter().any(|name| name == folded)
+}
+
+fn descend(parent: &Path, root: bool, folded: &str) -> io::Result<bool> {
+    let policy = policy();
+    if always_excluded(folded) {
+        return Ok(false);
+    }
+    if folded != policy.dependency.as_str() {
+        return Ok(true);
+    }
+    if root {
+        return Ok(false);
+    }
+    // 仅在碰到同名目录时检查父工程标记，不读取内容或跟随标记链接。
+    for marker in &policy.manifests {
+        match fs::symlink_metadata(parent.join(marker)) {
+            Ok(meta) if !meta.is_dir() => return Ok(false),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
 
 struct IndexedEntry {
     relative: Box<str>,
@@ -119,7 +143,7 @@ fn relative_label(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn is_link(entry: &fs::DirEntry, kind: fs::FileType) -> io::Result<bool> {
+pub(crate) fn is_link(entry: &fs::DirEntry, kind: fs::FileType) -> io::Result<bool> {
     if kind.is_symlink() {
         return Ok(true);
     }
@@ -144,18 +168,11 @@ fn publish(search: &Search, pending: &mut Vec<IndexedEntry>) {
 
 // 只接受从已规范化根和 read_dir 返回的真实名称构成的路径。
 // 入队后任意一级都可能变成链接，打开前后及每批发布前重新验证。
-fn check_directory(path: &Path) -> io::Result<()> {
-    if path.canonicalize()? != path {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(())
-}
-
-fn read_directory(path: &Path) -> io::Result<fs::ReadDir> {
-    check_directory(path)?;
+fn read_directory(path: &Path) -> io::Result<(DirectoryIdentity, fs::ReadDir)> {
+    let guard = DirectoryIdentity::open(path)?;
     let listing = fs::read_dir(path)?;
-    check_directory(path)?;
-    Ok(listing)
+    guard.check(path)?;
+    Ok((guard, listing))
 }
 
 fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, String> {
@@ -178,7 +195,7 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
             return Ok(notices);
         }
         let current = root.join(&dir);
-        let listing = match read_directory(&current) {
+        let (guard, listing) = match read_directory(&current) {
             Ok(listing) => listing,
             Err(error) if dir.as_os_str().is_empty() => {
                 return Err(format!("无法读取搜索目录：{error}"));
@@ -225,7 +242,7 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
             if search.stopped() {
                 return Ok(notices);
             }
-            if let Err(error) = check_directory(&current) {
+            if let Err(error) = guard.check(&current) {
                 if dir.as_os_str().is_empty() {
                     return Err(format!("无法读取搜索目录：{error}"));
                 }
@@ -233,8 +250,15 @@ fn scan<const BATCH: usize>(search: &Search, root: &Path) -> Result<Notices, Str
                 break;
             }
             for (name, folded_name, directory, link) in entries {
-                if directory && !link && !SKIP.contains(&folded_name.as_str()) {
-                    queue.push_back(dir.join(&name));
+                if search.stopped() {
+                    return Ok(notices);
+                }
+                if directory && !link {
+                    match descend(&current, dir.as_os_str().is_empty(), &folded_name) {
+                        Ok(true) => queue.push_back(dir.join(&name)),
+                        Ok(false) => {}
+                        Err(_) => notices.unreadable = true,
+                    }
                 }
                 let name = name.to_string_lossy();
                 let folded = (prefix != folded_prefix || *name != folded_name).then(|| {
@@ -409,6 +433,37 @@ pub fn panel_file_search_stop(webview: Webview, id: ResourceId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_directories_include_business_names_but_not_dependencies_or_outputs() {
+        let root = tempfile::tempdir().unwrap();
+        for dir in [
+            "src/dist", "src/coverage", "src/node_modules", "ui/node_modules", "node_modules",
+            "build", "target", "out", ".git",
+        ] {
+            let path = root.path().join(dir);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("Hit.java"), "class Hit {}").unwrap();
+        }
+        fs::write(root.path().join("ui/package.json"), "{}").unwrap();
+        let search = Search::default();
+        finish_scan(&search, root.path());
+        let matches = page(&search.index.lock().unwrap(), root.path(), "hit.java", 0).unwrap();
+        let mut paths: Vec<_> = matches.entries.into_iter().map(|item| item.relative_path).collect();
+        paths.sort();
+        assert_eq!(paths, ["src/coverage/Hit.java", "src/dist/Hit.java", "src/node_modules/Hit.java"]);
+        #[cfg(aaw_navigation)]
+        crate::live_navigation::check_source_masks(|enabled| {
+            let mut sources = search.sources().unwrap().unwrap();
+            if !enabled {
+                assert!(sources.is_empty());
+                return;
+            }
+            sources.sort();
+            assert_eq!(sources.pop().as_deref(), Some("ui/package.json"));
+            assert_eq!(sources, paths);
+        });
+    }
 
     #[test]
     fn index_matches_relative_paths_and_skips_nested_dependencies() {
@@ -605,7 +660,14 @@ mod tests {
         drop(index);
         #[cfg(aaw_navigation)]
         {
-            assert_eq!(search.sources().unwrap().unwrap(), vec!["public.java"]);
+            crate::live_navigation::check_source_masks(|enabled| {
+                let sources = search.sources().unwrap().unwrap();
+                if enabled {
+                    assert_eq!(sources, vec!["public.java"]);
+                } else {
+                    assert!(sources.is_empty());
+                }
+            });
             let mut offset = 0;
             assert_eq!(
                 search.next_file(&mut offset).unwrap().0.as_deref(),
@@ -634,10 +696,14 @@ mod tests {
         assert!(result.notice.is_none());
         drop(index);
         #[cfg(aaw_navigation)]
-        assert_eq!(
-            search.sources().unwrap().unwrap(),
-            vec!["a/".repeat(36) + "Tail.java"]
-        );
+        crate::live_navigation::check_source_masks(|enabled| {
+            let sources = search.sources().unwrap().unwrap();
+            if enabled {
+                assert_eq!(sources, vec!["a/".repeat(36) + "Tail.java"]);
+            } else {
+                assert!(sources.is_empty());
+            }
+        });
         let missing = Search::default();
         finish_scan(&missing, &root.path().join("missing"));
         assert!(page(&missing.index.lock().unwrap(), root.path(), "html", 0).is_err());

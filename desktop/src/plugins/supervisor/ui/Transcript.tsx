@@ -1,6 +1,7 @@
 /** 存在本机的对话内容，只读：会话还没接上时先看它，换过一段的也用它接在前面。 */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
+import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { Spinner } from "../../../shared/ui/controls.tsx";
 import type { SessionRecordTurn } from "../../host/types.ts";
 import type { Matter } from "../matters/model.ts";
@@ -77,22 +78,41 @@ function Turns({ turns }: { readonly turns: readonly SeedTurn[] }) {
   ));
 }
 
-/** 接在现在这段前面的上一段：换了一段，看到的仍是同一个对话。 */
-export function PreviousSegment({
-  previous,
+/** 接在现在这段前面的：换了一段，看到的仍是同一个对话；再早的点了才读。 */
+export function EarlierSegments({
+  earlier,
   current,
+  origin,
 }: {
-  readonly previous: Segment;
+  /** 旧的在前，至少一段。 */
+  readonly earlier: readonly Segment[];
   readonly current: Segment;
+  /** 第一段前面的内容。 */
+  readonly origin?: ReactNode;
 }) {
-  const { read, isReading } = useTranscripts([previous]);
+  const [isAll, setAll] = useState(false);
+  const shown = isAll ? earlier : earlier.slice(-1);
+  const { read, isReading } = useTranscripts(shown);
   return (
-    <section aria-label="上一段对话" className="flex flex-col gap-5">
-      <SegmentLine segment={previous} />
-      {isReading ? (
-        <Spinner className="ui-icon-14 self-center text-ink-mute" />
+    <section aria-label="以前的对话" className="flex flex-col gap-5">
+      {shown.length < earlier.length ? (
+        <TextLink
+          className="self-center text-ui-sm text-ink-mute"
+          onClick={() => setAll(true)}
+        >
+          更早的对话
+        </TextLink>
       ) : (
-        <Turns turns={read[previous.sessionId] ?? []} />
+        origin
+      )}
+      {shown.map((segment) => (
+        <Fragment key={segment.sessionId}>
+          <SegmentLine segment={segment} />
+          <Turns turns={read[segment.sessionId] ?? []} />
+        </Fragment>
+      ))}
+      {isReading && (
+        <Spinner className="ui-icon-14 self-center text-ink-mute" />
       )}
       <SegmentLine segment={current} />
     </section>

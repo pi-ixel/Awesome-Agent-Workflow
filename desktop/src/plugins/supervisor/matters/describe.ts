@@ -128,6 +128,18 @@ export function describeNews(
   ].join("\n");
 }
 
+/** 首页上正摆着的那句：他在主对话里说的话，多半是在回它。 */
+export const describeAsk = (matter: Matter, ask: string): string =>
+  [
+    `首页上正在问用户这件事，他这句多半是在回它：\n[${matter.id}] ${ask}`,
+    "- 他同意了，或说了该怎样：照他说的办。会话要接着做的，用 work_say 告诉它；结果看过了的，用 matter_end；同意开始的，用 matter_start；都在 userSaid 照抄他这句，matterId 或 id 写上面这个。",
+    "- 他说不对，也说了该怎样：先让做错的停下（work_stop），要求变了用 matter_update 改，再让会话照新的做。",
+    "- 他只说不对，没说哪儿不对：先什么都不动，问他哪儿不对。",
+    "- 他说晚点再说，或他自己去办：用 matter_update 的 isLater 先放着。",
+    "- 他说的是别的：照常回他，不用提这件。",
+    "回他一两句就停，不要接着问下一件，首页会接着问。",
+  ].join("\n");
+
 /** 列表里的一条。 */
 export const matterLine = (matter: Matter): string =>
   [

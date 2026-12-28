@@ -1,6 +1,7 @@
 import { FileDisplayIcon } from "./file-icons/fileDisplay.tsx";
 import { resolveIconName } from "./file-icons/fileDisplayHelpers.ts";
 import { useHintImage, type ReadHintImage } from "./controls/hintImage.ts";
+import { ReferenceLink, referenceClass } from "./ReferenceLink.tsx";
 import { TextLink } from "./TextLink.tsx";
 import { copyText } from "./clipboard.ts";
 import { ContextMenu } from "./ContextMenu.tsx";
@@ -584,7 +585,38 @@ const ReplyMarkdownBlock = memo(function ReplyMarkdownBlock(props: BlockProps) {
   );
 });
 
-const replyFileClass = "markdown-reply-file items-center gap-1 rounded-control bg-info-bg pl-1 pr-1.5 text-ui-base";
+/** 正文里写成 [[名称]] 的，认出来是什么就显示成能点开的引用，样子和文件一样。 */
+export interface MarkdownReference {
+  readonly icon: ReactNode;
+  readonly hint?: string;
+  readonly open: () => void;
+}
+export const MarkdownReferences = createContext<
+  ((name: string) => MarkdownReference | undefined) | null
+>(null);
+
+const namePrefix = "#aaw-name-";
+/** 代码里的方括号不动。 */
+const linkNames = (text: string) =>
+  text.replace(
+    /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|\[\[([^[\]\n]{1,60})\]\]/g,
+    (whole, code: string | undefined, name: string) =>
+      code === undefined
+        ? `[${name}](${namePrefix}${encodeURIComponent(name.trim())})`
+        : whole,
+  );
+
+function NamedReference({ name }: { readonly name: string }) {
+  const found = useContext(MarkdownReferences)?.(name);
+  return found ? (
+    <ReferenceLink icon={found.icon} hint={found.hint} onClick={found.open}>
+      {name}
+    </ReferenceLink>
+  ) : (
+    name
+  );
+}
+
 
 function fileLabel(text: string) {
   const suffix = /\.[a-z0-9]{1,12}(?:(?::\d+){1,2}|#L\d+(?:-L?\d+)?)?$/i.exec(text);
@@ -636,7 +668,7 @@ function VerifiedReplyFile({
       {available?.lookup !== lookup ? children : (
         <TextLink
           type="button"
-          className={inTextBlock ? "[white-space:inherit]" : replyFileClass}
+          className={inTextBlock ? "[white-space:inherit]" : referenceClass}
           aria-label={fileName}
           ref={hintImageRef}
           data-hint={path}
@@ -1033,6 +1065,13 @@ function buildMarkdownComponents(options: {
           {children}
         </LinkLabelContext.Provider>
       );
+      const nameAt = typeof href === "string" ? href.indexOf(namePrefix) : -1;
+      if (nameAt >= 0 && nameAt <= 1)
+        return (
+          <NamedReference
+            name={decodeMarkdownHref(href!.slice(nameAt + namePrefix.length))}
+          />
+        );
       if (typeof href === "string" && /^\/?#.+/u.test(href) && !streaming) {
         const slug = decodeMarkdownHref(href.slice(href.indexOf("#") + 1));
         return (
@@ -1326,7 +1365,7 @@ function MarkdownViewBase({
    */
   readonly canUseCodeRenderers?: boolean;
   /** compact 用在卡片里：小一号字，标题不放大，段落贴紧。 */
-  readonly size?: "base" | "compact";
+  readonly size?: "base" | "compact" | "large";
 }) {
   const systemBrowser = useContext(MarkdownSystemBrowser);
   // 独立页面嵌入的回复不能借用后台会话检查文件或打开隐藏的项目面板。
@@ -1341,10 +1380,13 @@ function MarkdownViewBase({
     () => buildMarkdownComponents({ canRenderMedia, logger, streaming }),
     [canRenderMedia, streaming, logger],
   );
+  const hasNames = useContext(MarkdownReferences) !== null;
   const { normalized, toggleTask } = useMemo(() => {
     const originalLines =
       onToggleTask && !streaming ? ([] as number[]) : undefined;
-    const content = normalizeMessageSingleDollarMath(text);
+    const content = normalizeMessageSingleDollarMath(
+      hasNames ? linkNames(text) : text,
+    );
     const normalized = content.includes("![")
       ? normalizeConsecutiveMarkdownImageBlocks(content, originalLines)
       : content;
@@ -1358,7 +1400,7 @@ function MarkdownViewBase({
           }
         : undefined;
     return { normalized, toggleTask };
-  }, [onToggleTask, streaming, text]);
+  }, [hasNames, onToggleTask, streaming, text]);
   const actions = useMemo(
     () => ({
       fileRoot,

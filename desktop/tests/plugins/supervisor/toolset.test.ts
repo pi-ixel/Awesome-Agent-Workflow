@@ -67,7 +67,7 @@ async function setup() {
       },
     },
     isMatter: (threadId) => threadId.startsWith("m-"),
-    extras: [],
+    extras: () => [],
     run,
     recorder: {
       record: (_call, _caller, work) => work(undefined),

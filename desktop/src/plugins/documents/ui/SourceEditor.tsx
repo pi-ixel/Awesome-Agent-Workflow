@@ -9,6 +9,7 @@ import {
   EditorView,
   gutter,
   GutterMarker,
+  lineNumbers,
   ViewPlugin,
   WidgetType,
   type ViewUpdate,
@@ -19,6 +20,39 @@ import {
   type MarkdownEditorApi,
 } from "./MarkdownSourceEditor.tsx";
 import type { DocumentEditor } from "../types.ts";
+
+// 行号不属于可编辑正文。由 CM 还原实际逻辑行，避免软换行、折叠和滚动时按像素猜行。
+const locateNumber = lineNumbers({
+  domEventHandlers: {
+    pointerdown(view, block, event) {
+      if (
+        !(event instanceof PointerEvent) ||
+        !event.isPrimary ||
+        event.button !== 0 ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.defaultPrevented ||
+        view.composing ||
+        view.state.readOnly ||
+        !(event.target instanceof HTMLElement) ||
+        !event.target.matches(".cm-gutterElement[data-annotation-line]")
+      )
+        return false;
+      const line = view.state.doc.lineAt(block.from);
+      if (String(line.number) !== event.target.dataset.annotationLine)
+        return false;
+      // 允许批注层继续跟踪跨行拖动。CM 会对已处理的指针事件调用 preventDefault。
+      view.dispatch({
+        selection: { anchor: line.from },
+        userEvent: "select.pointer",
+      });
+      view.focus();
+      return true;
+    },
+  },
+});
 
 // 保持行内的文字归 CM 管理。高亮器只提供可见区的样式区间，绝不挂载其 HTML。
 function syntax(language: string): Extension {
@@ -116,6 +150,7 @@ class PeekWidget extends WidgetType {
 export function SourceEditor({
   editor,
   ownerProject,
+  contextTab,
   path,
   wrap,
   onReady,
@@ -132,6 +167,7 @@ export function SourceEditor({
 }: {
   editor: DocumentEditor;
   ownerProject?: string;
+  contextTab?: string;
   path: string;
   wrap: boolean;
   onReady: (view: EditorView | null) => void;
@@ -250,6 +286,7 @@ export function SourceEditor({
           }
         },
       ),
+      locateNumber,
       markerLayout,
       ...(markerWidth ? [lane] : []),
       highlighting,
@@ -276,6 +313,7 @@ export function SourceEditor({
       <MarkdownSourceEditor
         editor={editor}
         ownerProject={ownerProject}
+        contextTab={contextTab}
         path={path}
         wrap={wrap}
         active={!restoring}

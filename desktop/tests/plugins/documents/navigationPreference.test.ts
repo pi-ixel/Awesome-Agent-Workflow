@@ -10,6 +10,7 @@ it("does not contact the host on startup, checks support on settings mount and p
   expect(preference.read()).toBe("unavailable");
   const close = preference.inspect();
   await vi.waitFor(() => expect(preference.read()).toBe("off"));
+  expect(available).toHaveBeenCalledExactlyOnceWith(false);
   preference.set(true);
   close();
   expect(preference.read()).toBe("on");
@@ -65,8 +66,10 @@ it("restores an explicit opt-in after restart only after a new host capability c
   await Promise.resolve();
   expect(preference.read()).toBe("unavailable");
   denied();
-  const release = preference.register(() => Promise.resolve(true));
+  const resume = vi.fn(() => Promise.resolve(true));
+  const release = preference.register(resume);
   await vi.waitFor(() => expect(preference.read()).toBe("on"));
+  expect(resume).toHaveBeenCalledExactlyOnceWith(true);
   preference.set(false);
   release();
   const probe = vi.fn(() => Promise.resolve(true));

@@ -8,7 +8,10 @@ import type {
   AgentToolCall,
   AgentToolsHost,
 } from "../../../src/plugins/host/types.ts";
-import type { SessionToolProvider } from "../../../src/plugins/project/service.ts";
+import type {
+  ProjectConversationViewProps,
+  SessionToolProvider,
+} from "../../../src/plugins/project/service.ts";
 import type { Matter } from "../../../src/plugins/supervisor/matters/model.ts";
 import type {} from "../../../src/plugins/supervisor/service.ts";
 import { createMemoryDocs } from "../../../src/plugins/supervisor/storage/docs.ts";
@@ -141,6 +144,11 @@ async function withRuntime(
           read: () => Promise.resolve({ lines, hasMore: false }),
         },
       });
+      // 会话视图只放它外面接上的那一屏，消息流有自己的测试。
+      context.provide("projectViews", {
+        ConversationView: ({ tail }: ProjectConversationViewProps) =>
+          createElement("div", null, tail),
+      });
       options.prepare?.(context, fake);
       const { sessions, conversation } = context.project;
       const from = fake.service.sessions;
@@ -268,7 +276,7 @@ it("待办交给 Supervisor：记成事项并在它自己的对话里谈，做�
   });
 });
 
-it("执行会话停下后记下用的 Agent 和模型；设置里只有一个总的放手程度", async () => {
+it("执行会话停下后记下用的 Agent 和模型；设置里能加一类先问他的事", async () => {
   await withRuntime(async ({ ctx, fake, tool }) => {
     const view = show(ctx, "supervisor");
     const sidebar = render(
@@ -298,16 +306,14 @@ it("执行会话停下后记下用的 Agent 和模型；设置里只有一个总
       await userEvent.click(
         within(sidebar.container).getByRole("button", { name: "设置" }),
       );
-      const stance = await within(view.container).findByRole("group", {
-        name: "没写明的怎么办",
+      const block = await within(view.container).findByRole("region", {
+        name: "需要你确认的事项",
       });
-      const routine = within(stance).getByRole("button", {
-        name: "常规的自己定",
-      });
-      await userEvent.click(routine);
-      await waitFor(() =>
-        expect(routine.getAttribute("aria-pressed")).toBe("true"),
-      );
+      await userEvent.type(within(block).getByRole("combobox"), "发版{Enter}");
+      expect(
+        await within(block).findByRole("group", { name: "发版" }),
+      ).toBeDefined();
+      expect(await tool("main", "ledger_list")).toContain("、发版。");
     } finally {
       sidebar.unmount();
       view.unmount();
@@ -315,55 +321,67 @@ it("执行会话停下后记下用的 Agent 和模型；设置里只有一个总
   });
 });
 
-it("用户点通过才算做完；提示点开看过就灭，事情仍在「等你」里", async () => {
+it("首页一次只问一件；提示点开看过就灭，那件事仍在等他，标为完成才算做完", async () => {
   const waiting = {
     kind: "review",
     text: "看一下结果",
     result: "都升好了，测试通过",
     at: 1,
   } as const;
-  const task = "task-1";
-  const fresh = { approved, waiting, taskId: task, isUnseen: true } as const;
-  const first = seeded({ title: "第一步", ...fresh });
-  const second = seeded({ title: "第二步", ...fresh });
+  const first = seeded({
+    title: "第一步",
+    approved,
+    waiting,
+    isUnseen: true,
+  });
+  const second = seeded({
+    title: "第二步",
+    approved,
+    waiting: { ...waiting, at: 2 },
+    isUnseen: true,
+  });
   localStorage.setItem("aaw-desktop/supervisor-view.v1", "");
   await withRuntime(
     async ({ ctx }) => {
-      const taskId = await ctx.taskBoard.create({
-        title: "改版",
-        project: web,
-      });
-      expect(taskIn(ctx, taskId)).toBeDefined();
       const view = show(ctx, "supervisor");
       const sidebar = render(
         createElement(entryOf(ctx, "supervisor").View, { project: null }),
       );
       const { unread } = entryOf(ctx, "supervisor");
+      const now = () =>
+        within(view.container).findByRole("region", { name: "现在" });
       try {
         expect(unread?.getCount()).toBe(2);
-        const brief = within(view.container).getByRole("region", {
-          name: "等你",
+        const home = await now();
+        await waitFor(() => expect(home.textContent).toContain("第一步"));
+        expect(home.textContent).not.toContain("第二步");
+
+        const row = within(sidebar.container).getByRole("button", {
+          name: /第一步/,
         });
-        await userEvent.click(
-          within(within(brief).getAllByRole("region")[0]!).getByRole("button", {
-            name: "通过",
-          }),
-        );
+        await userEvent.click(row);
         await waitFor(() => expect(unread?.getCount()).toBe(1));
-        const done = items(ctx).find(({ outcome }) => outcome);
-        expect(done).toMatchObject({
-          outcome: "completed",
-          result: "都升好了，测试通过",
-        });
-        const left = items(ctx).find(({ outcome }) => !outcome)!;
+        expect(items(ctx).find(({ id }) => id === first.id)?.waiting).toEqual(
+          waiting,
+        );
         await userEvent.click(
-          within(sidebar.container).getByRole("button", {
-            name: new RegExp(left.title),
+          within(view.container).getByRole("button", { name: "更多" }),
+        );
+        await userEvent.click(
+          await screen.findByRole("menuitem", { name: "标为完成" }),
+        );
+        await waitFor(() =>
+          expect(items(ctx).find(({ outcome }) => outcome)).toMatchObject({
+            id: first.id,
+            outcome: "completed",
+            result: "都升好了，测试通过",
           }),
         );
-        await waitFor(() => expect(unread?.getCount()).toBe(0));
-        expect(items(ctx).find(({ id }) => id === left.id)?.waiting).toEqual(
-          waiting,
+        await userEvent.click(
+          within(sidebar.container).getByRole("button", { name: "Supervisor" }),
+        );
+        await waitFor(async () =>
+          expect((await now()).textContent).toContain("第二步"),
         );
       } finally {
         sidebar.unmount();

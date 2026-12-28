@@ -83,13 +83,17 @@ async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
   return { sv, store, asked, needs, control, waker, id, event, turn };
 }
 
-test("会话停下就去看，带上它最后说的、事项的记录和放手程度", async () => {
+test("会话停下就去看，带上它最后说的、事项的记录和哪类事先问用户", async () => {
   const { asked, waker, id, event, control } = await setup();
   waker.wake(id, event());
   await settle();
   expect(asked).toHaveLength(1);
   expect(asked[0]!.visible).toBe("「写满减」停下了，来核对");
-  for (const part of ["做完了", "折后满 300 减 50", "没写明的：都问我"])
+  for (const part of [
+    "做完了",
+    "折后满 300 减 50",
+    "先问用户的事：删除、推送、对外发送、花钱",
+  ])
     expect(asked[0]!.folded).toContain(part);
   expect(control.usage?.used).toBe(1);
 });
@@ -184,7 +188,7 @@ test("问题没定下来就一直挂着：反问、说别的都不顶掉它，�
   const { sv, waker, id, turn } = await setup();
   await sv.runTool(
     "matter_ask",
-    { id, kind: "question", text: "写 npm 还是 pnpm？", reply: "用 npm" },
+    { id, kind: "question", text: "打算用 npm，行吗？" },
     sv.callerIn(id),
     "r1",
   );

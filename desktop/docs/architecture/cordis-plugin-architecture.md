@@ -31,7 +31,7 @@ project、optimization → agentRuntime ← acpRuntime → acpConnection → hos
 
 ## 2. 插件与目录
 
-生产目录包含 31 个插件。
+生产目录包含 32 个插件。
 
 ```text
 src/
@@ -71,6 +71,7 @@ src/
     supervisor/
     voiceInput/
     visual/
+    festival/
     workbench/
   shared/                     # 通用工具、展示组件、无状态日志接口
 ```
@@ -161,6 +162,7 @@ Project 的 `ProjectFactory` 和 `ProjectContext` 管理项目归属、历史目
 | **workflow**  | 引擎客户端、节点会话宿主、问题池中继、画布快照、工作流健康检查                                  | `workflow`：工作流库、运行控制、干预、运行列表与画布快照                                            | host、project、agents、configuration、diagnostics                              | 运行列表、画布快照、会话与运行的关联；节点会话及其历史由 Project 呈现和管理                                     | 工作流面板、入口、侧栏会话分组、工作区健康检查                    | 结束引擎客户端与宿主装配，解除广播、健康检查和退出参与注册                     |
 | **voiceInput** | 完整离线版本地听写 | voiceInput | host、workbench、project | 本机偏好与词典 | 输入栏动作与设置 | 停止采集并回收进程 |
 | **visual**    | 讲解图分流（Shadow DOM 内联 / 沙箱 iframe）、v-* 设计套件、高度缓存 | `visual`：接管的围栏语言 | 无必需依赖；可选 host、project；UI 部分依赖 workbench | 解析与高度缓存（仅内存） | 向 workbench 的 `markdownCodeRenderers` 登记 ```visual 渲染器；向 project 登记会话附加工具，随会话下发可视化演示 MCP（只返回写法） | 撤销渲染器与会话附加工具登记；已注册的 v-* 自定义元素随窗口存续。详见 [讲解图插件](../../src/plugins/visual/docs/visual-explain.md) |
+| **festival**  | 节日日历、小狐狸的节日头饰、输入框装饰和配色 | `festival`：今天过什么节（只读） | project | 今天的节日（按本机日期推算，不保存） | 到节日时用 `project.conversation.wearCostume` 登记一套装扮（占位文案、头饰、装饰、配色名），过了零点自动换；project 只认“有没有装扮”，不知道节日 | 停用时停下日历并收回装扮，输入区回到平时的样子 |
 
 > 2026-11-11（ADR 024 批次一）：workflow 插件由「AAW CLI 状态查询」重写为
 > 「Rust 引擎的 Cordis 宿主」。公开服务面、依赖清单（83 条依赖关系见

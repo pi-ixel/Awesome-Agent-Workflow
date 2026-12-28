@@ -268,6 +268,7 @@
         "FilePreview",
         "LocalImage",
         "PreviewBody",
+        "PreviewBody/marker",
         "PreviewBody/plugins/documents/ui/SourceEditor.tsx#SourceEditor@gutterLane",
         "PreviewBody/renderLocalImage"
       ]
@@ -342,55 +343,37 @@
   },
   "plugins/documents/codeNavigation/FileStructure.tsx": {
     "definitions": {
-      "导航与列表": [
-        "FileStructure",
-        "SymbolIcon"
-      ]
+      "导航与列表": ["FileStructure", "SymbolIcon"]
     },
     "targets": []
   },
   "plugins/documents/codeNavigation/NavigationPopup.tsx": {
     "definitions": {
-      "提示与确认": [
-        "CandidateControls", "LocationButton", "NavigationPopup"
-      ]
+      "提示与确认": ["CandidateControls", "LocationButton", "NavigationPopup"]
     },
     "targets": []
   },
   "plugins/documents/codeNavigation/useOutline.tsx": {
     "definitions": {
-      "命令按钮": [
-        "useOutline/gutter"
-      ]
+      "命令按钮": ["useOutline/gutter", "useOutline/mapperGutter", "useOutline/relationGutter"]
     },
-    "targets": [
-      "useOutline/gutter → plugins/documents/codeNavigation/useOutline.tsx#useOutline/gutter"
-    ]
+    "targets": ["useOutline/gutter → (inline)"]
   },
   "plugins/documents/codeNavigation/useRouteMarkers.tsx": {
     "definitions": {
-      "命令按钮": [
-        "useRouteMarkers/gutter"
-      ]
+      "命令按钮": ["useRouteMarkers/gutter"]
     },
-    "targets": [
-      "useRouteMarkers/gutter → (inline)"
-    ]
+    "targets": ["useRouteMarkers/gutter → (inline)"]
   },
   "plugins/documents/search/SearchContext.tsx": {
     "definitions": {
-      "内容与专用绘制": [
-        "SearchContext"
-      ]
+      "内容与专用绘制": ["SearchContext"]
     },
     "targets": []
   },
   "plugins/documents/search/TextSearch.tsx": {
     "definitions": {
-      "导航与列表": [
-        "TextSearch",
-        "snippet"
-      ]
+      "导航与列表": ["TextSearch", "snippet"]
     },
     "targets": []
   },
@@ -406,16 +389,23 @@
     "targets": []
   },
   "plugins/documents/search/GlobalSearch.tsx": {
-    "definitions": { "导航与列表": ["GlobalSearch", "Search"] },
+    "definitions": {
+      "导航与列表": ["GlobalSearch", "Search"]
+    },
     "targets": []
   },
   "plugins/documents/ui/projectCheck.tsx": {
-    "definitions": { "导航与列表": ["useProjectCheck"] },
+    "definitions": {
+      "导航与列表": ["useProjectCheck"]
+    },
     "targets": []
   },
   "plugins/documents/ui/workbench.tsx": {
     "definitions": {
-      "提示与确认": ["apply/overlays/\"documents-dialogs\"/View", "apply/overlays/\"documents-global-search\"/View"],
+      "提示与确认": [
+        "apply/overlays/\"documents-dialogs\"/View",
+        "apply/overlays/\"documents-global-search\"/View"
+      ],
       "布局与操纵": [
         "documentPanels/\"directory\"/View",
         "documentPanels/\"file\"/View",
@@ -781,7 +771,11 @@
   },
   "plugins/project/conversation/ui/AssistantMessage.tsx": {
     "definitions": {
-      "内容与专用绘制": ["AssistantMessage", "AssistantMessageBase", "ReplyForkAction"]
+      "内容与专用绘制": [
+        "AssistantMessage",
+        "AssistantMessageBase",
+        "ReplyForkAction"
+      ]
     },
     "targets": []
   },
@@ -870,7 +864,9 @@
     "targets": []
   },
   "plugins/project/conversation/ui/FoxMotion.tsx": {
-    "definitions": { "内容与专用绘制": ["FoxMotion"] },
+    "definitions": {
+      "内容与专用绘制": ["FoxMotion"]
+    },
     "targets": []
   },
   "plugins/project/conversation/ui/ImageAttachmentThumbnail.tsx": {
@@ -972,11 +968,16 @@
   "plugins/project/conversation/ui/SessionView.tsx": {
     "definitions": {
       "状态与统计": ["DraftPromptChips", "EmptyPrompts"],
-      "内容与专用绘制": ["HandoffTurn", "SessionItemView", "renderSessionItem"],
+      "内容与专用绘制": [
+        "HandoffTurn",
+        "SessionItemView",
+        "renderSessionItem",
+        "renderTalkItem"
+      ],
       "布局与操纵": ["SessionView"]
     },
     "targets": [
-      "SessionView/plugins/project/conversation/ui/ConversationTurnView.tsx#ConversationTurnView@renderItem → plugins/project/conversation/ui/SessionView.tsx#renderSessionItem"
+      "SessionView/plugins/project/conversation/ui/ConversationTurnView.tsx#ConversationTurnView@renderItem → isTalkOnly ? renderTalkItem : renderSessionItem"
     ]
   },
   "plugins/project/conversation/ui/SkillReferenceTokens.tsx": {
@@ -1715,13 +1716,16 @@
     "definitions": {},
     "targets": [
       "apply/\"supervisor\"/Icon → shared/ui/icons.tsx#BotIcon",
-      "apply/Icon → shared/ui/icons.tsx#BotIcon",
       "apply/View → plugins/project/service.ts#ConversationView",
       "apply/View → undefined",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#BotIcon",
       "apply/sidebar/section/View → wrap(SupervisorSidebar)",
       "apply/sidebar/section/WorkArea → wrap(SupervisorWorkspace)"
     ]
+  },
+  "plugins/supervisor/sessions/owner.ts": {
+    "definitions": {},
+    "targets": ["createOwnerSource/Icon → shared/ui/icons.tsx#BotIcon"]
   },
   "plugins/supervisor/ui/LedgerView.tsx": {
     "definitions": {
@@ -1735,21 +1739,20 @@
     },
     "targets": []
   },
-  "plugins/supervisor/ui/SchedulesView.tsx": {
-    "definitions": {
-      "布局与操纵": ["SchedulesView", "RuleRow", "RunCard"]
-    },
-    "targets": []
-  },
   "plugins/supervisor/ui/SupervisorSidebar.tsx": {
     "definitions": {
-      "导航与列表": ["SupervisorSidebar", "MatterGroup", "MatterRow"]
+      "导航与列表": [
+        "SupervisorSidebar",
+        "Self",
+        "Matters",
+        "Group",
+        "Rows",
+        "MoreRow",
+        "MatterRow"
+      ],
+      "提示与确认": ["MatterCard"]
     },
-    "targets": [
-      "SupervisorSidebar/Icon → shared/ui/icons.tsx#ActivityIcon",
-      "SupervisorSidebar/Icon → shared/ui/icons.tsx#ClockIcon",
-      "SupervisorSidebar/Icon → shared/ui/icons.tsx#SettingsIcon"
-    ]
+    "targets": []
   },
   "plugins/supervisor/ui/QuickActionsManager.tsx": {
     "definitions": {
@@ -1763,78 +1766,98 @@
     },
     "targets": []
   },
-  "plugins/supervisor/ui/Abilities.tsx": {
+  "plugins/supervisor/ui/Asks.tsx": {
     "definitions": {
-      "布局与操纵": ["Abilities", "Field"]
+      "内容与专用绘制": ["AskLine"],
+      "命令按钮": ["SessionAction"]
     },
     "targets": []
   },
-  "plugins/supervisor/ui/Boundaries.tsx": {
+  "plugins/supervisor/ui/fox/SupervisorComposerFox.tsx": {
     "definitions": {
-      "命令按钮": ["AskNextTime"],
-      "编辑输入": ["AddRule"],
-      "布局与操纵": ["Boundaries", "Column", "RecentChoices"],
-      "导航与列表": ["Rule"]
+      "内容与专用绘制": ["SupervisorComposerFox"]
     },
     "targets": []
   },
-  "plugins/supervisor/ui/Progress.tsx": {
+  "plugins/supervisor/ui/fox/SupervisorPortrait.tsx": {
     "definitions": {
-      "布局与操纵": ["NowCard"],
-      "状态与统计": [
-        "Line",
-        "WorkLine",
-        "SupervisorLine",
-        "Said",
-        "Meta",
-        "SupervisorNow",
-        "WorkNow"
-      ]
+      "图标与内容标识": ["SupervisorPortrait"]
     },
     "targets": []
   },
-  "plugins/supervisor/ui/BriefView.tsx": {
+  "plugins/supervisor/ui/HomeTail.tsx": {
     "definitions": {
-      "布局与操纵": ["BriefView"],
-      "导航与列表": [
-        "WaitingList",
-        "WaitingLine",
-        "MovingLine",
-        "MatterList",
-        "MatterLine"
-      ]
+      "布局与操纵": ["HomeTail", "Say"],
+      "内容与专用绘制": ["Ask"],
+      "命令按钮": ["Starters", "Upward"],
+      "导航与列表": ["Results"]
     },
     "targets": []
   },
-  "plugins/supervisor/ui/MatterView.tsx": {
+  "plugins/supervisor/ui/InlineEdit.tsx": {
     "definitions": {
-      "布局与操纵": [
-        "MatterView",
-        "WaitingCard",
-        "WaitingBody",
-        "LetDecide",
-        "SessionAsk",
-        "Suggestion",
-        "Criteria",
-        "Criteria/rows",
-        "Works",
-        "WorkRow",
-        "Fold",
-        "Changes",
-        "ChangeRow"
-      ],
-      "编辑输入": ["Terms"],
-      "状态与统计": ["CriterionMark", "WorkMark"],
-      "内容与专用绘制": [
-        "CriterionRow",
-        "CriterionText",
-        "Unsure",
-        "Origin",
-        "Decisions",
-        "Sources",
-        "History",
-        "Text"
-      ]
+      "编辑输入": ["InlineEdit"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/ProgressPanel.tsx": {
+    "definitions": {
+      "布局与操纵": ["ProgressPanel", "Section"],
+      "命令按钮": ["EditButton"],
+      "状态与统计": ["Mark"],
+      "内容与专用绘制": ["Goal", "Criteria", "OwnChoices"],
+      "导航与列表": ["LeftRow", "DoneRow", "Works", "WorkRow"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/RunPanel.tsx": {
+    "definitions": {
+      "布局与操纵": ["RunPanel"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/AskSettings.tsx": {
+    "definitions": {
+      "布局与操纵": ["AskSettings"],
+      "编辑输入": ["Tag", "AddTag"]
+    },
+    "targets": [
+      "代码写法 → shared/ui/icons.tsx#CodeIcon",
+      "修改接口 → shared/ui/icons.tsx#PlugIcon",
+      "修改表结构 → shared/ui/icons.tsx#DatabaseIcon",
+      "修改配置 → shared/ui/icons.tsx#SlidersHorizontalIcon",
+      "功能取舍 → shared/ui/icons.tsx#SparklesIcon",
+      "升级版本 → shared/ui/icons.tsx#ArrowUpIcon",
+      "命名 → shared/ui/icons.tsx#PencilIcon",
+      "安装依赖 → shared/ui/icons.tsx#PuzzleIcon",
+      "结果验收 → shared/ui/icons.tsx#CheckIcon"
+    ]
+  },
+  "plugins/supervisor/ui/settings/GeneralSettings.tsx": {
+    "definitions": {
+      "布局与操纵": ["GeneralSettings", "Fold", "Excluded"],
+      "导航与列表": ["FoldRow"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/RuleSettings.tsx": {
+    "definitions": {
+      "布局与操纵": ["RuleSettings"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/ScheduleSettings.tsx": {
+    "definitions": {
+      "布局与操纵": ["ScheduleSettings"],
+      "导航与列表": ["TaskRow"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/blocks.tsx": {
+    "definitions": {
+      "布局与操纵": ["Block", "Row"],
+      "提示与确认": ["RemoveAction"],
+      "编辑输入": ["AddLine"]
     },
     "targets": []
   },
@@ -1847,14 +1870,25 @@
   },
   "plugins/supervisor/ui/SettingsView.tsx": {
     "definitions": {
-      "布局与操纵": ["SettingsView", "SettingsView/toggle", "AgentRow"],
-      "编辑输入": ["RulesCard"]
+      "布局与操纵": ["SettingsView", "Who"]
     },
-    "targets": []
+    "targets": [
+      "\"asks\"/Icon → shared/ui/icons.tsx#ShieldCheckIcon",
+      "\"asks\"/View → plugins/supervisor/ui/settings/AskSettings.tsx#AskSettings",
+      "\"general\"/Icon → shared/ui/icons.tsx#SlidersHorizontalIcon",
+      "\"general\"/View → plugins/supervisor/ui/settings/GeneralSettings.tsx#GeneralSettings",
+      "\"rules\"/Icon → shared/ui/icons.tsx#TaskListIcon",
+      "\"rules\"/View → plugins/supervisor/ui/settings/RuleSettings.tsx#RuleSettings",
+      "\"schedules\"/Icon → shared/ui/icons.tsx#ClockIcon",
+      "\"schedules\"/View → plugins/supervisor/ui/settings/ScheduleSettings.tsx#ScheduleSettings"
+    ]
   },
   "plugins/supervisor/ui/ThreadView.tsx": {
     "definitions": {
-      "布局与操纵": ["ThreadView"]
+      "布局与操纵": ["ThreadView", "Header", "MatterHeader", "MatterTail"],
+      "内容与专用绘制": ["MatterComposerFox", "Title"],
+      "命令按钮": ["Menu", "ProgressChip"],
+      "编辑输入": ["TitleInput"]
     },
     "targets": []
   },
@@ -1862,8 +1896,8 @@
     "definitions": {
       "内容与专用绘制": [
         "Divider",
+        "EarlierSegments",
         "MatterOrigin",
-        "PreviousSegment",
         "SegmentLine",
         "Transcript",
         "Turns"
@@ -1873,8 +1907,8 @@
   },
   "plugins/supervisor/ui/parts.tsx": {
     "definitions": {
-      "状态与统计": ["MatterMark", "ProjectTag"],
-      "内容与专用绘制": ["SectionTitle"]
+      "状态与统计": ["ProgressRing", "ProjectTag"],
+      "内容与专用绘制": ["MatterReferences"]
     },
     "targets": []
   },
@@ -2183,7 +2217,9 @@
     "targets": []
   },
   "plugins/voiceInput/ui/Settings.tsx": {
-    "definitions": { "布局与操纵": ["Resources", "Settings", "VoiceShortcut"] },
+    "definitions": {
+      "布局与操纵": ["Resources", "Settings", "VoiceShortcut"]
+    },
     "targets": []
   },
   "plugins/workbench/composition/workbench.ts": {
@@ -2706,6 +2742,7 @@
       "布局与操纵": [
         "AppErrorBoundary",
         "AppFallback",
+        "DecorationErrorBoundary",
         "ErrorBoundaryBase",
         "PanelFallback",
         "ScopedErrorBoundary",
@@ -2742,7 +2779,8 @@
         "LinkLabelContext",
         "MarkdownActions",
         "ReplyFilesContext",
-        "ReplyStreamEnd"
+        "ReplyStreamEnd",
+        "MarkdownReferences"
       ],
       "内容与专用绘制": [
         "MarkdownCode",
@@ -2772,7 +2810,8 @@
         "buildMarkdownComponents/ul",
         "fileLabel",
         "renderTextBlockReferences",
-        "trimTrailingNewlinesInCodeTree"
+        "trimTrailingNewlinesInCodeTree",
+        "NamedReference"
       ]
     },
     "targets": [
@@ -2798,6 +2837,12 @@
       "buildMarkdownComponents/tr → (inline)",
       "buildMarkdownComponents/ul → (inline)"
     ]
+  },
+  "shared/ui/ReferenceLink.tsx": {
+    "definitions": {
+      "导航与列表": ["ReferenceLink"]
+    },
+    "targets": []
   },
   "shared/ui/MetricStrip.tsx": {
     "definitions": {
@@ -3104,7 +3149,8 @@
         "WorkflowIcon",
         "WrapTextIcon",
         "WrenchIcon",
-        "XIcon"
+        "XIcon",
+        "FlagIcon"
       ]
     },
     "targets": []

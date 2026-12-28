@@ -50,13 +50,15 @@ export function createRightPanelStore(
       if (!active || !isCurrent()) return;
       const current = get().projects[pathKey(project)] ?? emptyPanel;
       const next = fn(current);
-      const leaving =
-        next.active !== current.active ||
-        (current.open && !next.open) ||
-        current.tabs.some(
-          (tab) => !next.tabs.some((item) => item.id === tab.id),
-        );
-      if (leaving && !guard.guard(() => update(project, fn, isCurrent, onOpened))) return;
+      const removed = current.tabs.filter(
+        (tab) => !next.tabs.some((item) => item.id === tab.id),
+      );
+      const leaving = next.active !== current.active || (current.open && !next.open) || removed.length > 0;
+      if (leaving && !guard.guard(
+        () => update(project, fn, isCurrent, onOpened),
+        undefined,
+        removed.length ? { project, tabs: removed, remaining: next.tabs } : undefined,
+      )) return;
       set((state) => {
         const key = pathKey(project);
         const projects = {

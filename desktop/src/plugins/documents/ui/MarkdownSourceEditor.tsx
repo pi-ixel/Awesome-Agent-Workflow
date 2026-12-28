@@ -15,6 +15,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import {
   Compartment,
   EditorState,
+  Text,
   Transaction,
   type Extension,
 } from "@codemirror/state";
@@ -168,16 +169,31 @@ const editorTheme = EditorView.theme({
     ".cm-foldGutter span[data-hint]": { opacity: "1" },
   },
   ".cm-cursor": { borderLeftColor: "var(--color-ink)" },
+  // CodeMirror draws selection rectangles behind the text and line decorations.
+  // An opaque active line masks the selection in the light theme.
   ".cm-activeLine": {
-    backgroundColor: "var(--color-selected)",
+    backgroundColor: "color-mix(in srgb, var(--color-ink) 6%, transparent)",
   },
   ".cm-activeLineGutter": {
     backgroundColor: "transparent",
     color: "var(--color-ink)",
     fontWeight: "500",
   },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection":
-    { backgroundColor: "var(--color-selected)" },
+  ".cm-selectionBackground": {
+    backgroundColor: "color-mix(in srgb, var(--color-accent-ink) 25%, var(--color-base))",
+  },
+  // Match the focused drawSelection layer, including its built-in light theme.
+  "&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+    backgroundColor: "color-mix(in srgb, var(--color-accent-ink) 30%, var(--color-base))",
+  },
+  ".cm-selectionMatch": {
+    backgroundColor: "color-mix(in srgb, var(--color-ok-ink) 12%, transparent)",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    backgroundColor: "transparent",
+    outline: "1px solid var(--color-accent-ink)",
+    outlineOffset: "-1px",
+  },
   ".cm-panels": {
     color: "var(--color-ink)",
     backgroundColor: "var(--color-surface)",
@@ -214,6 +230,7 @@ const highlight = syntaxHighlighting(
 export function MarkdownSourceEditor({
   editor,
   ownerProject,
+  contextTab,
   path,
   wrap,
   active,
@@ -223,6 +240,7 @@ export function MarkdownSourceEditor({
 }: {
   editor: DocumentEditor;
   ownerProject?: string;
+  contextTab?: string;
   onView?: (view: EditorView | null) => void;
   sourceExtensions?: Extension;
   path: string;
@@ -242,6 +260,18 @@ export function MarkdownSourceEditor({
   const readOnly = isSource && isRemoteProjectPath(path);
   const source = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
+  // A jump may set selection and scroll as soon as onView runs. Build the
+  // first layout with the final extensions; keep subsequent changes in place.
+  const wrappingMode = useMemo(() => wrap ? EditorView.lineWrapping : [], [wrap]);
+  const sourceMode = useMemo(() => sourceExtensions ?? [], [sourceExtensions]);
+  const modes = useRef({ wrappingMode, sourceMode, tabSize, fontSize, fontFamily });
+  const applied = useRef<{
+    tabSize: number; unit: string; fontSize: number; fontFamily: string;
+  } | null>(null);
+  const firstIndent = useRef<ReturnType<typeof inferIndent> | null>(null);
+  useLayoutEffect(() => {
+    modes.current = { wrappingMode, sourceMode, tabSize, fontSize, fontFamily };
+  }, [wrappingMode, sourceMode, tabSize, fontSize, fontFamily]);
   const value = useStore(
     editor.state,
     (state) => state.documents[pathKey(path)]?.text ?? "",
@@ -249,13 +279,19 @@ export function MarkdownSourceEditor({
   useLayoutEffect(() => {
     const initial = editor.snapshot(path);
     const owner = initial && !readOnly && ownerProject
-      ? openHistory(editor, initial, ownerProject)
+      ? openHistory(editor, initial, ownerProject, contextTab)
       : undefined;
     const history = owner?.history;
+    // Initialise the first layout before onView can reveal a navigation target.
+    const doc = Text.of((initial?.text ?? "").split(/\r\n?|\n/));
+    const { tabSize, fontSize, fontFamily } = modes.current;
+    firstIndent.current = inferIndent(doc);
+    const indent = indentation({}, firstIndent.current, tabSize);
+    applied.current = { ...indent, fontSize, fontFamily };
     const view = new EditorView({
       parent: root.current!,
       state: EditorState.create({
-        doc: initial?.text ?? "",
+        doc,
         extensions: [
           readOnly
             ? [
@@ -272,8 +308,10 @@ export function MarkdownSourceEditor({
                 ),
               ]
             : [],
-          preferences.of([]),
-          source.of([]),
+          preferences.of(sourcePreferences(
+            path, indent.tabSize, fontSize, fontFamily, indent.unit,
+          )),
+          source.of(modes.current.sourceMode),
           shortcuts ? managedCommands : [],
           basicSetup,
           history === undefined ? [] : historyField.init(() => history),
@@ -298,7 +336,7 @@ export function MarkdownSourceEditor({
           isSource ? [] : [markdown(), highlight],
           editorTheme,
           lineNumbers,
-          wrapping.of(EditorView.lineWrapping),
+          wrapping.of(modes.current.wrappingMode),
           EditorView.contentAttributes.of({
             "aria-label": isSource ? "文件源码" : "Markdown 源码编辑器",
             "aria-multiline": "true",
@@ -318,7 +356,14 @@ export function MarkdownSourceEditor({
           EditorView.updateListener.of((update) => {
             if (!readOnly && update.docChanged)
               editor.edit(path, update.state.doc.toString());
-            if (update.docChanged || update.selectionSet) editorFocusChanged(update.view);
+            if (update.docChanged || update.selectionSet) {
+              // 恢复光标也会触发 selectionSet，不能因此重复发送上次引用。
+              editorFocusChanged(update.view, !update.docChanged &&
+                update.transactions.some((tr) => {
+                  const event = tr.annotation(Transaction.userEvent);
+                  return event === "select" || event === "select.pointer";
+                }));
+            }
           }),
         ],
       }),
@@ -418,6 +463,7 @@ export function MarkdownSourceEditor({
   }, [
     editor,
     ownerProject,
+    contextTab,
     path,
     onReady,
     wrapping,
@@ -431,11 +477,16 @@ export function MarkdownSourceEditor({
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const inferred = inferIndent(view.state.doc);
+    const inferred = firstIndent.current ?? inferIndent(view.state.doc);
+    firstIndent.current = null;
     let current = true;
     function configure(options: Parameters<typeof indentation>[0]) {
       if (!current || !view || view !== viewRef.current) return;
       const indent = indentation(options, inferred, tabSize);
+      const prior = applied.current;
+      if (prior && prior.tabSize === indent.tabSize && prior.unit === indent.unit &&
+          prior.fontSize === fontSize && prior.fontFamily === fontFamily) return;
+      applied.current = { ...indent, fontSize, fontFamily };
       view.dispatch({
         effects: preferences.reconfigure(
           sourcePreferences(path, indent.tabSize, fontSize, fontFamily, indent.unit),
@@ -445,12 +496,12 @@ export function MarkdownSourceEditor({
     configure({});
     if (!readOnly) void editor.indentOptions?.(path).then(configure, () => {});
     return () => { current = false; };
-  }, [preferences, ownerProject, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
+  }, [preferences, ownerProject, contextTab, path, tabSize, fontSize, fontFamily, shortcuts, editor, readOnly, onReady, onView, isSource]);
   useLayoutEffect(() => {
-    viewRef.current?.dispatch({
-      effects: source.reconfigure(sourceExtensions ?? []),
-    });
-  }, [source, sourceExtensions, path, ownerProject]);
+    const view = viewRef.current;
+    if (view && source.get(view.state) !== sourceMode)
+      view.dispatch({ effects: source.reconfigure(sourceMode) });
+  }, [source, sourceMode]);
   useEffect(() => {
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value)
@@ -462,13 +513,11 @@ export function MarkdownSourceEditor({
         ],
       });
   }, [value]);
-  // A new document/view needs the current preference even when wrap itself
-  // has not changed. Reconfiguring preserves the editor's selection/undo.
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []),
-    });
-  }, [wrap, wrapping, path, onReady, ownerProject]);
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view && wrapping.get(view.state) !== wrappingMode)
+      view.dispatch({ effects: wrapping.reconfigure(wrappingMode) });
+  }, [wrapping, wrappingMode]);
   useEffect(() => {
     if (active) {
       viewRef.current?.requestMeasure();

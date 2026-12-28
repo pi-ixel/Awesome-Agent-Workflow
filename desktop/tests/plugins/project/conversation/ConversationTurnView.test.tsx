@@ -43,6 +43,38 @@ const base: ConversationTurn = {
 const renderItem = (item: { id: string }) => <p>{item.id}</p>;
 
 describe("ConversationTurnView", () => {
+  it("只摆说过的话时不显示过程，但没做成的原因和没再开口的最后一句要说出来", () => {
+    const notice = (id: string, level: "info" | "error") => ({
+      kind: "system" as const,
+      id,
+      level,
+      text: id,
+    });
+    const show = (turn: Partial<ConversationTurn>) => (
+      <ConversationTurnView
+        turn={{ ...base, running: false, ...turn }}
+        isTalkOnly
+        renderItem={renderItem}
+      />
+    );
+    const history = [
+      ...base.history,
+      tool("step"),
+      notice("已切换模型", "info"),
+      notice("额度用完了", "error"),
+    ];
+    const view = render(show({ history }));
+    expect(screen.getByText("final")).toBeVisible();
+    expect(screen.getByText("额度用完了")).toBeVisible();
+    for (const hidden of ["progress", "step", "已切换模型", "已处理"])
+      expect(screen.queryByText(hidden)).toBeNull();
+    // 最后做的是事、没有再说话：之前说的那句就是回答；还在做时先不摆。
+    view.rerender(show({ history, answer: undefined, running: true }));
+    expect(screen.queryByText("progress")).toBeNull();
+    view.rerender(show({ history, answer: undefined, stopped: true }));
+    expect(screen.getByText("progress")).toBeVisible();
+    expect(screen.getByText("已停止")).toBeVisible();
+  });
   it("keeps all reply text visible when work details collapse at completion", async () => {
     const turn = {
       ...base,

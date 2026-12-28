@@ -47,6 +47,8 @@ mod panel_file_search;
 mod code_navigation;
 #[cfg(aaw_navigation)]
 mod language_services;
+#[cfg(test)]
+mod index_contract;
 #[cfg(aaw_navigation)]
 mod live_navigation;
 #[cfg(feature = "navigation-probe")]
@@ -171,7 +173,10 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             desktop_update::recover_interrupted(app.handle()).map_err(std::io::Error::other)?;
             if let Ok(data_dir) = app.path().app_local_data_dir() {
                 #[cfg(aaw_navigation)]
-                live_navigation::set_local(&data_dir);
+                live_navigation::set_profile(
+                    &storage_location::data_dir(app.handle()).map_err(std::io::Error::other)?,
+                    &data_dir,
+                );
                 if let Err(error) = remove_legacy_document_drafts(&data_dir) {
                     eprintln!("清理旧文档草稿失败: {error}");
                 }
@@ -498,6 +503,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             panel_git::panel_git_commits_since,
             codehub::codehub_auth_status,
             codehub::codehub_run,
+            codehub::codehub_install,
             commands::run_command,
             command_cancellation::run_cancellable_command,
             command_cancellation::cancel_command,

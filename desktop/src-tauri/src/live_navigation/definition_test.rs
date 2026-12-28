@@ -44,6 +44,28 @@ pub(super) fn run() {
     let query = |list: bool| {
         scope.query(scope.cancel(),json!({"op":"definition","includeCandidates":list,"path":path,"source":source,"position":pos}),&windows,None)
     };
+    // Normal save and panel_window use different writer locks. Model their
+    // overlapping lifetimes without relying on scheduler timing.
+    for save_finishes_first in [true, false] {
+        let save = editing(&path, true);
+        let window = editing(&destination, true);
+        let (first, last) = if save_finishes_first {
+            (save, window)
+        } else {
+            (window, save)
+        };
+        assert!(
+            matches!(query(true), Err(ref error) if error == STALE),
+            "definition must stay stale while both writers are active"
+        );
+        drop(first);
+        assert!(
+            matches!(query(true), Err(ref error) if error == STALE),
+            "definition must stay stale until the last writer exits"
+        );
+        drop(last);
+        assert_eq!(query(true).unwrap()["items"][0]["path"], destination);
+    }
     assert_eq!(query(false).unwrap(), Value::Null);
     assert!(scope.cache.lock().unwrap().largest_rust_source >= 92_000);
     let page = query(true).unwrap();

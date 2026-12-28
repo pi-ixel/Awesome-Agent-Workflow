@@ -1,6 +1,7 @@
 import { rememberReadingPosition, resumeScrollTop, type ProjectResumeRef } from "./sessionResume.ts";
 import { containOffscreenReplies, readVisibleMessageAnchor, readingAdjustment } from "./conversationResize.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
+import type { ComposerCostume } from "../../types.ts";
 import type { SessionHandoff, SessionItem } from "../types.ts";
 import type { SkillsService } from "../../../skills/service.ts";
 import type { GitService } from "../../../git/service.ts";
@@ -93,7 +94,7 @@ import {
   WidthWideIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { AssistantMessage } from "./AssistantMessage.tsx";
-import { ChatInput } from "./ChatInput.tsx";
+import { ChatInput, idlePlaceholder } from "./ChatInput.tsx";
 import { ComposerPet, type ComposerPetPose } from "./ComposerPet.tsx";
 import { ProjectWelcomeArt } from "../../ui/ProjectWelcomeArt.tsx";
 import { pathKey, projectFolderPath } from "../../../../shared/panelPaths.ts";
@@ -205,6 +206,14 @@ function HandoffTurn({ handoff }: { readonly handoff: SessionHandoff }) {
 const renderSessionItem = (item: SessionItem): React.JSX.Element => (
   <SessionItemView item={item} />
 );
+
+/** 只看说过的话时，附给 Agent 的说明也不摆。 */
+const renderTalkItem = (item: SessionItem): React.JSX.Element =>
+  item.kind === "user" ? (
+    <UserMessage item={item} showContext={false} />
+  ) : (
+    renderSessionItem(item)
+  );
 
 /** 时段问候（hero 主标题的一部分；测试以系统时间驱动）。 */
 function greetingOfHour(hour: number): string {
@@ -417,8 +426,13 @@ export function SessionView({
   openArchiveSettings,
   showComposerPet = true,
   composerPetPose,
+  composerDecoration,
+  costume = null,
   draftPrompts,
   lead,
+  tail,
+  isTalkOnly = false,
+  placeholder,
   approvalNote,
 }: {
   readonly projectResume?: ProjectResumeRef;
@@ -434,10 +448,20 @@ export function SessionView({
   readonly openArchiveSettings?: () => void;
   readonly showComposerPet?: boolean;
   readonly composerPetPose?: ComposerPetPose;
+  /** 换掉输入框上沿的小狐狸；null 不显示。 */
+  readonly composerDecoration?: ReactNode;
+  /** 小狐狸和输入框穿的装扮。 */
+  readonly costume?: ComposerCostume | null;
   /** 空会话下方的建议，点了填进输入框；不给时用项目会话的默认建议。 */
   readonly draftPrompts?: readonly DraftPrompt[];
   /** 接在第一条消息前面的内容；有它时空会话不显示问候。 */
   readonly lead?: ReactNode;
+  /** 接在最后一条消息后面的内容；有它时空会话不显示问候。 */
+  readonly tail?: ReactNode;
+  /** 只看得到说过的话和每轮的回答，中间的过程不显示。 */
+  readonly isTalkOnly?: boolean;
+  /** 输入框平时的提示文字。 */
+  readonly placeholder?: string;
   /** 每次询问时，这里和平常的会话有什么不同。 */
   readonly approvalNote?: string;
 }) {
@@ -468,6 +492,8 @@ export function SessionView({
     findOpen && findQuery.trim() ? state.historyPreview?.items ?? state.items : undefined,
   );
   const isAgentRunning = useSessionValue((state) => state.isAgentRunning);
+  const hasPet = composerDecoration === undefined && showComposerPet;
+  const worn = hasPet ? costume : null;
   const turnState = useSessionValue((state) => state.turnState);
   const isAwaitingUser = useSessionValue((state) => state.isAwaitingUser);
   const {
@@ -587,7 +613,7 @@ export function SessionView({
   const isCenteredEmpty =
     !fullView?.isFloating &&
     (showConnectionIntro ||
-      (items.length === 0 && pendingCount === 0 && handoff === null && !lead));
+      (items.length === 0 && pendingCount === 0 && handoff === null && !lead && !tail));
   // 草稿可编辑时保留快捷入口，避免模型加载完成后改变居中布局。
   const showDraftChips =
     isCenteredEmpty &&
@@ -845,7 +871,7 @@ export function SessionView({
     [queryBuilder, items, isAgentRunning],
   );
   // 只让内部内容列留位，主滚动视口始终延伸到悬浮卡右边。
-  const queryRailInset = queries.length >= 2
+  const queryRailInset = !isTalkOnly && queries.length >= 2
     ? "pl-[clamp(0px,calc(100cqw_-_816px),max(28px,calc(var(--ui-icon-unit)*36_-_8px)))]"
     : "";
   const syncActiveQuery = useCallback((): void => {
@@ -1324,10 +1350,14 @@ export function SessionView({
       syncActiveQuery();
     }
   };
-  // 引用旧回复要先往上翻，发出后回到底部才看得到这条消息和回答。
+  // 引用旧回复要先往上翻，发出后回到底部才看得到这条消息和回答；
+  // 只摆说过的话时，回答和接着要问的都在最下面，说了就回到那里。
   const sendAndReveal: typeof sendPrompt = (text, ...rest) => {
     const accepted = sendPrompt(text, ...rest);
-    if (accepted !== false && decodeAnnotationMessage(text)?.quotes.length)
+    if (
+      accepted !== false &&
+      (isTalkOnly || decodeAnnotationMessage(text)?.quotes.length)
+    )
       backToBottom();
     return accepted;
   };
@@ -1580,6 +1610,7 @@ export function SessionView({
             不重挂 */}
                   <div
                     data-composer-dock
+                    data-composer-costume={fullView?.isFloating ? undefined : worn?.id}
                     className={fullView?.messagesHidden ? "[&>:not([data-chat-input])]:hidden" : undefined}
                   >
                     <SessionDock>
@@ -1623,17 +1654,27 @@ export function SessionView({
                       compact={fullView?.isFloating}
                       hideDetails={fullView?.messagesHidden}
                       approvalNote={approvalNote}
+                      placeholder={placeholder ?? (worn ? `${worn.greeting} ${idlePlaceholder}` : undefined)}
+                      hidesStatus={isTalkOnly}
                       composerDecoration={
-                        showComposerPet && isWindowDisplayed
-                          ? (inputRef) => (
-                              <ComposerPet
-                                key={contextPath ?? "default"}
-                                sessionId={activeSessionId}
-                                inputRef={inputRef}
-                                previewPose={composerPetPose}
-                              />
-                            )
-                          : undefined
+                        !isWindowDisplayed
+                          ? undefined
+                          : hasPet
+                            ? (inputRef, isRunning) => (
+                                <>
+                                  {worn && <worn.Garland isRunning={isRunning} />}
+                                  <ComposerPet
+                                    key={contextPath ?? "default"}
+                                    sessionId={activeSessionId}
+                                    inputRef={inputRef}
+                                    costume={worn}
+                                    previewPose={composerPetPose}
+                                  />
+                                </>
+                              )
+                            : composerDecoration
+                              ? () => composerDecoration
+                              : undefined
                       }
                       queue={<QueueDock />}
                       fileCandidates={fileCandidates}
@@ -1675,7 +1716,7 @@ export function SessionView({
           topLeft={
             <>
               {/* 宽度切换：钉在会话区左上角（外层定位容器），三档循环（标准 / 宽 / 全宽），档位持久化 */}
-              {!fullView?.isFloating && <IconButton iconSize="compact"
+              {!fullView?.isFloating && !isTalkOnly && <IconButton iconSize="compact"
                 type="button"
                 aria-label={`内容宽度：${
                   chatWidthOptions.find((option) => option.value === chatWidth)
@@ -1729,12 +1770,14 @@ export function SessionView({
             </>
           }
         >
-          <ConversationNavigator
-            key={`${contextPath}:${activeSessionId}`}
-            items={queries}
-            activeId={activeQueryId}
-            onJump={jumpToQuery}
-          />
+          {!isTalkOnly && (
+            <ConversationNavigator
+              key={`${contextPath}:${activeSessionId}`}
+              items={queries}
+              activeId={activeQueryId}
+              onJump={jumpToQuery}
+            />
+          )}
           <div
             ref={scrollRef}
             onScroll={handleScroll}
@@ -1845,7 +1888,7 @@ export function SessionView({
                       将重新连接 agent 并恢复该项目的会话。
                     </p>
                   </div>
-                ) : items.length === 0 && handoff === null && !lead ? (
+                ) : items.length === 0 && handoff === null && !lead && !tail ? (
                   pendingCount > 0 ? (
                     <p className="py-16 text-center text-sm leading-relaxed text-ink-faint">
                       会话暂无消息，当前有 {pendingCount}{" "}
@@ -1872,6 +1915,7 @@ export function SessionView({
                         <li key={turn.id}>
                           <ConversationTurnView
                             turn={turn}
+                            isTalkOnly={isTalkOnly}
                             collapseHistory={messageStreamMode === "conclusion"}
                             revealHistory={
                               messageStreamMode === "conclusion" &&
@@ -1883,7 +1927,7 @@ export function SessionView({
                               turn.running &&
                               (turnState !== "running" || isAwaitingUser || !isWindowDisplayed || !!fullView?.messagesHidden)
                             }
-                            renderItem={renderSessionItem}
+                            renderItem={isTalkOnly ? renderTalkItem : renderSessionItem}
                           />
                         </li>
                       ))}
@@ -1895,6 +1939,9 @@ export function SessionView({
                       {/* 轮次相位行长在消息流末尾：思考中 / 工具运行中 n / 生成中 */}
                       <TurnStatusRow />
                     </ol>
+                    {tail && (
+                      <div className={`mx-auto mt-5 ${widthClass}`}>{tail}</div>
+                    )}
                   </ExpansionScopeProvider>
                 )}
               </ScopedErrorBoundary>

@@ -411,7 +411,11 @@ try {
   if (!$backup -and (!$parentProcess -or $parentProcess.HasExited) -and (Test-Path -LiteralPath $Executable -PathType Leaf)) {
     Start-Process -FilePath $Executable -WorkingDirectory $Destination
   }
-  $null = Show-UpdateFailure $failure
+  # 回滚没做完时不能当作旧版可用。重试交给应用启动时的恢复接着做，它要先拿到安装锁。
+  if ((Show-UpdateFailure $failure) -eq 'Retry' -and $backup) {
+    $lease.Dispose()
+    Start-Process -FilePath $Executable -WorkingDirectory $Destination
+  }
   exit 1
 } finally {
   $lease.Dispose()
