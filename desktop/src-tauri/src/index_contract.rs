@@ -18,13 +18,23 @@ fn test_only(attrs: &[syn::Attribute]) -> bool {
 impl Audit {
     fn inspect(&mut self, name: String, block: &syn::Block) {
         self.values.entry(name.clone()).or_default();
-        self.owner = name;
+        let parent = std::mem::replace(&mut self.owner, name);
         self.visit_block(block);
-        self.owner.clear();
+        self.owner = parent;
+    }
+
+    fn inspect_small<'s>(&mut self, args: impl Iterator<Item = &'s syn::Expr>) {
+        for expr in args {
+            if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(n), .. }) = expr
+                && let Ok(value @ 0..=1) = n.base10_parse::<u64>()
+            {
+                self.values.entry(self.owner.clone()).or_default().push(value);
+            }
+        }
     }
 
     fn semantic(&self) -> bool {
-        matches!(self.owner.as_str(), "bind_snapshot" | "resolve_request" | "resolve_page"
+        matches!(self.owner.as_str(), "query" | "bind_snapshot" | "resolve_request" | "resolve_page"
             | "resolve" | "assist" | "symbols" | "symbol_batch" | "editor_query")
     }
 }
@@ -64,8 +74,35 @@ impl<'ast> Visit<'ast> for Audit {
         }
     }
 
+    fn visit_expr_if(&mut self, e: &'ast syn::ExprIf) {
+        // The host revalidates a saved destination before opening it. Only
+        // exempt this exact comparison with its fail-closed body, not query().
+        if self.owner == "query" && e.else_branch.is_none() {
+            let allowed: syn::ExprIf = syn::parse_quote! {
+                if file.canonicalize().ok().as_ref() != Some(&file)
+                    || std::fs::read_to_string(file).ok().as_deref()
+                        != cache.disk.get(p).map(AsRef::as_ref)
+                {
+                    return Err(STALE.into());
+                }
+            };
+            if *e == allowed { return; }
+        }
+        visit::visit_expr_if(self, e);
+    }
+
+    fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
+        if self.semantic() && let syn::Expr::Path(p) = &*e.func
+            && p.path.segments.last().is_some_and(|part| matches!(part.ident.to_string().as_str(),
+                "from_millis" | "from_secs" | "from_micros" | "timeout" | "with_capacity"))
+        {
+            self.inspect_small(e.args.iter());
+        }
+        visit::visit_expr_call(self, e);
+    }
+
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        if self.semantic() && path.segments.iter().any(|part| matches!(
+        if self.semantic() && path.segments.len() > 1 && path.segments.iter().any(|part| matches!(
             part.ident.to_string().as_str(),
             "fs" | "File" | "OpenOptions" | "rusqlite" | "Connection" | "walkdir"
                 | "read_dir" | "read_to_string" | "read_to_end" | "WalkDir"
@@ -77,8 +114,12 @@ impl<'ast> Visit<'ast> for Audit {
 
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         if self.semantic() && matches!(e.method.to_string().as_str(),
-            "read_dir" | "read_to_end" | "read_to_string" | "open_with_flags") {
+            "read_dir" | "read_to_end" | "read_to_string" | "open_with_flags" | "read_link" | "metadata" | "symlink_metadata") {
             self.issues.push(format!("{}: {}", self.owner, e.method));
+        }
+        if self.semantic() && matches!(e.method.to_string().as_str(),
+            "take" | "truncate" | "limit" | "min" | "max" | "chunks" | "skip" | "timeout") {
+            self.inspect_small(e.args.iter());
         }
         visit::visit_expr_method_call(self, e);
     }
@@ -90,13 +131,13 @@ fn scan(source: &str) -> Audit {
     result
 }
 
-#[cfg(test)]
-fn audit(source: &str) -> Vec<String> {
-    let mut result = scan(source);
-    if result.values.values().any(|v| !v.is_empty()) {
-        result.issues.push("unregistered policy".into());
+fn verify_scope(report: &Audit, scope: &str, expected: &[u64]) -> Result<(), String> {
+    if !report.issues.is_empty() { return Err(format!("{:?}", report.issues)); }
+    match report.values.get(scope) {
+        Some(actual) if actual == expected => Ok(()),
+        Some(actual) => Err(format!("expected {expected:?}, got {actual:?}")),
+        None => Err(format!("missing {scope}")),
     }
-    result.issues
 }
 
 #[test]
@@ -125,9 +166,10 @@ fn registered_navigation_boundaries() {
         let report = scan(&fs::read_to_string(Path::new("src").join(file)).unwrap());
         assert!(report.issues.is_empty(), "{file}: {:?}", report.issues);
         for scope in scopes.split_whitespace() {
-            let actual = report.values.get(scope).unwrap_or_else(|| panic!("missing {file}/{scope}"));
             let expected = declared.remove(&(file, scope)).unwrap_or_default();
-            assert_eq!(*actual, expected, "{file}/{scope}: review scope, units, approval, consequence and boundary test");
+            verify_scope(&report, scope, &expected).unwrap_or_else(|error| {
+                panic!("{file}/{scope}: review scope, units, approval, consequence and boundary test: {error}")
+            });
         }
     }
     assert!(declared.is_empty(), "orphaned entries: {declared:?}");
@@ -137,12 +179,23 @@ fn registered_navigation_boundaries() {
 fn catches_undeclared_capacity_and_direct_query_io() {
     for bad in [
         "fn resolve() { results.take(47); }",
+        "fn resolve() { fn helper() {} std::fs::read(path); }",
+        "fn resolve() { fn helper() {} results.take(47); }",
+        "fn resolve() { results.take(1); }",
+        "fn resolve() { results.truncate(0); }",
+        "fn query() { std::fs::read(path); }",
+        "fn assist() { Duration::from_secs(1); }",
         "fn bind_snapshot() { std::fs::read_dir(root); }",
         "use std::fs as disk; fn resolve() { disk::read_to_string(path); }",
         "fn assist() { rusqlite::Connection::open(db); }",
         "fn symbols() { Duration::from_millis(999); }",
     ] {
-        assert!(!audit(bad).is_empty(), "unprotected: {bad}");
+        let scope = bad.split_once("fn ").unwrap().1.split('(').next().unwrap();
+        let report = scan(bad);
+        assert!(report.values.contains_key(scope));
+        assert!(verify_scope(&report, scope, &[]).is_err(), "unprotected: {bad}");
     }
-    assert!(audit("#[cfg(test)] fn resolve() { std::fs::read(p); }").is_empty());
+    let valid = scan("#[cfg(test)] fn resolve() { std::fs::read(p); } fn query() { results.take(47); }");
+    assert!(!valid.values.contains_key("resolve"));
+    verify_scope(&valid, "query", &[47]).unwrap();
 }
