@@ -526,7 +526,8 @@ mod tests {
         use hyper_lsp_core::shared::WorkspaceFiles;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let name = "Mapper.xml";
+        let name = "src/main/resources/mapper/Mapper.xml";
+        fs::create_dir_all(root.join("src/main/resources/mapper")).unwrap();
         let text = "<mapper/>";
         fs::write(root.join(name), text).unwrap();
         let key = uri(Language::Java, &root, name).unwrap();
