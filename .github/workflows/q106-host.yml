@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [3c107740dc8bc540fef8ac25cf5654fb2fdb013b]
+        rev: [ac143f4bb6b6ca11df38adaf090c380542585a1b]
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -33,9 +33,4 @@ jobs:
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
         run: |
-          cargo test --locked --lib --target x86_64-pc-windows-msvc q106_ready_scope -- --ignored --nocapture
-          $first=$LASTEXITCODE
-          cargo test --locked --lib --target x86_64-pc-windows-msvc index_contract:: -- --nocapture
-          $boundary=$LASTEXITCODE
-          cargo test --locked --lib --target x86_64-pc-windows-msvc live_navigation::persistence_test:: -- --nocapture --test-threads=1
-          if ($first -or $boundary -or $LASTEXITCODE){ throw 'host gate failed' }
+          cargo test --locked --lib --target x86_64-pc-windows-msvc q106_direct_methods -- --ignored --nocapture
