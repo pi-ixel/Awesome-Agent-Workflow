@@ -18,7 +18,8 @@ function Start-Process {
      [IO.File]::WriteAllText($exe, 'broken')
      if ($global:handoffTest_writerPath) {
        [IO.File]::WriteAllText($global:handoffTest_writerPath, 'corrupted')
-       $global:handoffTest_writer = [IO.File]::Open($global:handoffTest_writerPath, 'Open', 'Write', 'ReadWrite, Delete')
+       $share = if ($global:handoffTest_writerLocked) { 'Read' } else { 'ReadWrite, Delete' }
+       $global:handoffTest_writer = [IO.File]::Open($global:handoffTest_writerPath, 'Open', 'Write', $share)
      }
      [void][IO.Directory]::CreateDirectory((Join-Path $testRoot 'voice-input'))
      [IO.File]::WriteAllText((Join-Path $testRoot 'voice-input/aaw-voice.exe'), 'new')
@@ -37,6 +38,10 @@ function Start-Process {
     if ($global:handoffTest_lockCleanup) {
       $global:handoffTest_hold=[IO.File]::Open($ok,'Open','Read','Read')
     }
+ }
+ if ($global:handoffTest_leasePath) {
+    # 应用启动时的恢复要能拿到安装锁；拿不到会直接抛错。
+    [IO.File]::Open($global:handoffTest_leasePath, 'Open', 'ReadWrite', 'None').Dispose()
  }
  $global:handoffTest_events.Add('desktop-restarted')
  $fake = [pscustomobject]@{Id=100; HasExited=$false}
@@ -142,4 +147,30 @@ try {
 } finally {
   if ($global:handoffTest_hold) { $global:handoffTest_hold.Dispose() }
   $global:handoffTest_lockCleanup=$false
+}
+
+# 回滚没做完时，“重试”要放开安装锁并打开应用，让启动时的恢复接着做。
+$global:handoffTest_writerPath = $browser
+$global:handoffTest_writerLocked = $true
+$global:handoffTest_leasePath = Join-Path (Split-Path -Parent $global:handoffTest_readyPath) 'install.lock'
+[IO.File]::WriteAllText($browser, 'unchanged')
+[IO.File]::WriteAllText($exe, 'test')
+try {
+  foreach ($choice in 'Close','Retry') {
+    $global:handoffTest_retry = $choice -eq 'Retry'
+    $global:handoffTest_exitCode = 1
+    $global:handoffTest_events.Clear()
+    & $scriptPath -ParentPid 1 -Installer $global:handoffTest_installer -Destination $testRoot -Executable $exe -Ready $global:handoffTest_readyPath -Log (Join-Path $testRoot 'install.log') -ExpectedSha256 $installerHash -TargetVersion '1.2.3'
+    $expected = 'parent-exited,installer-started,installer-finished,failure'
+    if ($choice -eq 'Retry') { $expected += ',desktop-restarted' }
+    if (($global:handoffTest_events -join ',') -ne $expected) { throw "incomplete rollback, $choice : $($global:handoffTest_events -join ',')" }
+    $global:handoffTest_writer.Dispose()
+    [IO.File]::WriteAllText($browser, 'unchanged')
+  }
+  'PASS: retry after an incomplete rollback reopens Desktop so recovery can finish'
+} finally {
+  $global:handoffTest_writerPath = $null
+  $global:handoffTest_writerLocked = $false
+  $global:handoffTest_leasePath = $null
+  if ($global:handoffTest_writer) { $global:handoffTest_writer.Dispose() }
 }

@@ -164,12 +164,19 @@ class Release(unittest.TestCase):
         )
         main = self.root / "desktop.exe"
         main.write_bytes(b"updated")
+        stop_sidecar = template.split("!macro AawStopSidecar\n", 1)[1].split(
+            "!macroend", 1
+        )[0]
+        prelude = (
+            "!include Win\\RestartManager.nsh\n!define /IfNDef ERROR_MORE_DATA 234\n"
+            f"!macro AawStopSidecar\n{stop_sidecar}!macroend"
+        )
         full_script = "\n".join(
             lines[: lines.index("  !ifndef AAW_DELTA" + guard)]
             + [f'!define MAINBINARYSRCPATH "{main}"', block, "SectionEnd"]
         ).replace(
             "Var UpdateMode",
-            "Var UpdateMode\nVar AawStage\nFunction AawReportStage\nFunctionEnd",
+            "Var UpdateMode\nVar AawStage\nFunction AawReportStage\nFunctionEnd\n" + prelude,
         )
         nsi.write_text(
             full_script.replace("\x24{OUTFILE}", "full.exe"), encoding="utf-8-sig"
