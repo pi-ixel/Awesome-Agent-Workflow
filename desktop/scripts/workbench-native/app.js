@@ -136,7 +136,7 @@ export async function run(mode, root, stage, sleep) {
     }
     const [x, y] = await move(el, dx);
     const hit = document.elementFromPoint(x, y);
-    if (!hit || (pane && !el.contains(hit)))
+    if (!hit || ((pane || label === "保存文件") && !el.contains(hit)))
       throw Error("target not visible " + label);
     const n = trusted;
     if (label === "line12" || label === "gutter7") {
@@ -647,11 +647,11 @@ export async function run(mode, root, stage, sleep) {
     await button("保存文件");
     await sleep(600);
     if (trusted < 23) throw Error("missing clicks");
+    await wait(
+      () => btn("保存文件")?.disabled && !all('[data-hint="修改尚未写入磁盘"]').length,
+      "saved before navigation",
+    );
     if (mode === "editor-off") {
-      await wait(
-        () => btn("保存文件")?.disabled && !all('[data-hint="修改尚未写入磁盘"]').length,
-        "saved before navigation",
-      );
       await stage("editor-off saved before enabling navigation");
       await button("设置");
       await file("编辑器");

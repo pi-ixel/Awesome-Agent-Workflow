@@ -892,59 +892,63 @@ export function FilePreview({
   const headerInner = (
     <div
       ref={setHeaderRow}
-      className="flex min-w-0 flex-1 items-center"
+      className="@container/preview flex min-w-0 flex-1 items-center overflow-x-auto"
       data-shortcut-scope="editor"
       data-file-search-scope={scope}
     >
-      {grant && <div className="code-history">
-        {([["后退","←",back,previous],["前进","→",forward,next]] as const).map(([label,arrow,move,dest])=>
-          <IconButton iconSize="compact" type="button" key={label} aria-label={label} disabled={!move} onClick={move}
-            data-hint={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+shortcutHint(arrow==="←"?"back":"forward","Ctrl+Alt+"+arrow)}>
-            {label==="前进" ? <ArrowRightIcon className="ui-icon-16" /> : <ArrowLeftIcon className="ui-icon-16" />}
-          </IconButton>)}
-      </div>}
-      <Breadcrumb
-        scroll
-        label="文件路径"
-        className="min-w-0 flex-1 px-3 text-sm"
-        items={[
-          ...(breadcrumb.rootLabel
-            ? [{ key: breadcrumb.rootPath, label: breadcrumb.rootLabel, onSelect: onNavigate ? () => onNavigate(breadcrumb.rootPath) : undefined }]
-            : []),
-          ...breadcrumb.parentSegments.map((segment) => ({
-            key: segment.path,
-            label: segment.label,
-            onSelect: onNavigate ? () => onNavigate(segment.path) : undefined,
-          })),
-          {
-            key: path,
-            current:true,
-            label: breadcrumb.file.label,
-            icon: <FileDisplayIcon name={breadcrumb.file.iconName} className="shrink-0" />,
-          },
-          ...structure.crumbs(owner=>{
-            if(grant?.current()&&structureText!==undefined)setOutline({grant,path,text:structureText,owner});
-          }),
-        ]}
-      />
-      <div className="flex shrink-0 items-center gap-2 pr-1.5">
-        {jumpHint && <span role="status" className="inline-flex items-center gap-2 text-ui-sm text-ink-subtle">
-          <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
-          {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
-        </span>}
+      <div className="flex min-w-0 flex-1 items-center overflow-x-auto">
+        {grant && <div className="code-history">
+          {([["后退","←",back,previous],["前进","→",forward,next]] as const).map(([label,arrow,move,dest])=>
+            <IconButton iconSize="compact" type="button" key={label} aria-label={label} disabled={!move} onClick={move}
+              data-hint={label+(dest?" · "+pathName(dest.path)+" 第 "+(dest.range.start.line+1)+" 行":"")+shortcutHint(arrow==="←"?"back":"forward","Ctrl+Alt+"+arrow)}>
+              {label==="前进" ? <ArrowRightIcon className="ui-icon-16" /> : <ArrowLeftIcon className="ui-icon-16" />}
+            </IconButton>)}
+        </div>}
+        <Breadcrumb
+          scroll
+          label="文件路径"
+          className="min-w-0 flex-1 px-3 text-sm @max-[360px]/preview:px-0"
+          items={[
+            ...(breadcrumb.rootLabel
+              ? [{ key: breadcrumb.rootPath, label: breadcrumb.rootLabel, onSelect: onNavigate ? () => onNavigate(breadcrumb.rootPath) : undefined }]
+              : []),
+            ...breadcrumb.parentSegments.map((segment) => ({
+              key: segment.path,
+              label: segment.label,
+              onSelect: onNavigate ? () => onNavigate(segment.path) : undefined,
+            })),
+            {
+              key: path,
+              current:true,
+              label: breadcrumb.file.label,
+              icon: <FileDisplayIcon name={breadcrumb.file.iconName} className="shrink-0" />,
+            },
+            ...structure.crumbs(owner=>{
+              if(grant?.current()&&structureText!==undefined)setOutline({grant,path,text:structureText,owner});
+            }),
+          ]}
+        />
+        <div className="flex shrink-0 items-center gap-2 @max-[360px]/preview:gap-0">
+          {jumpHint && <span role="status" className="inline-flex items-center gap-2 text-ui-sm text-ink-subtle">
+            <span className="max-w-[28vw] truncate">{jumpHint.message}</span>
+            {jumpHint.returnable && previous && <ActionButton tone="ghost" type="button" className="cursor-pointer rounded-control px-1 text-ink hover:bg-surface-hover" onClick={back}>返回</ActionButton>}
+          </span>}
+          {problems.button}
+          {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
+            <FileTreeIcon className="ui-icon-16" />
+          </IconButton>}
+          {canSwitchView && !compactHeader && (
+            <SegmentedControl
+              groupLabel="文件视图"
+              value={mode}
+              options={fileViewOptions}
+              onChange={setMode}
+            />
+          )}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2 pl-2 pr-1.5 @max-[360px]/preview:gap-0 @max-[360px]/preview:px-0">
         <IndexIndicator command={grant?.current() && insidePath(grant.root, path) ? grant.indexProgress : undefined} />
-        {problems.button}
-        {structureText !== undefined && <IconButton iconSize="compact" type="button" className="code-tree" data-hint={"文件结构"+shortcutHint("structure","Ctrl+F12")} aria-label="文件结构" onClick={openOutline}>
-          <FileTreeIcon className="ui-icon-16" />
-        </IconButton>}
-        {canSwitchView && !compactHeader && (
-          <SegmentedControl
-            groupLabel="文件视图"
-            value={mode}
-            options={fileViewOptions}
-            onChange={setMode}
-          />
-        )}
         {/* Keep the save button anchored through dirty, saving and clean states. */}
         {dirty || (document && !remoteSource) ? (
           <span

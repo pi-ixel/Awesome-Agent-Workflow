@@ -1,3 +1,4 @@
+import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
 import { useSyncExternalStore } from "react";
 import { indexProgress, indexSummary, type IndexCommand } from "../../../shared/indexProgress.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -24,12 +25,12 @@ export function IndexIndicator({ command }: { command?: IndexCommand }) {
           onClick={open}>
           {warning ? <TriangleAlertIcon className="ui-icon-16 text-warn-ink" /> :
             ratio && data ? (
-              <svg viewBox="0 0 20 20" className="ui-icon-16 text-accent-ink" fill="none" aria-hidden="true">
+              <UiIcon viewBox="0 0 20 20" className="ui-icon-16 text-accent-ink" fill="none">
                 <circle cx="10" cy="10" r="8" pathLength={data.planned}
                   stroke="currentColor" strokeWidth="2" transform="rotate(-90 10 10)"
                   strokeDasharray={data.indexed + " " + data.planned} />
                 <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="2" opacity=".25" />
-              </svg>
+              </UiIcon>
             ) : <Spinner className="ui-icon-16 motion-reduce:animate-none" />}
         </IconButton>
       )}
