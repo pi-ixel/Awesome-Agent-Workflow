@@ -1,6 +1,10 @@
 //! File-local facts for an explicitly requested rebuild larger than the live snapshot.
 //! A complete pass never proves cross-file resolution or changes jump eligibility.
 use super::*;
+
+mod background;
+#[cfg(all(test, windows))]
+mod background_test;
 use std::{collections::BTreeSet, io::Read};
 
 #[derive(Default, Debug)]
@@ -136,7 +140,7 @@ impl Domain {
             let len = meta.len() as usize;
             if !batch.is_empty() && (batch.len() == 32 || bytes + len > 4_000_000) {
                 check()?;
-                self.flush_saved(&session, &mut batch, bytes, &mut report, cancel, &guard)?;
+                self.flush_saved(&session, &mut batch, bytes, &mut report, cancel, &guard, None)?;
                 leases.clear();
                 bytes = 0;
             }
@@ -152,7 +156,7 @@ impl Domain {
         }
         check()?;
         if !batch.is_empty() {
-            self.flush_saved(&session, &mut batch, bytes, &mut report, cancel, &guard)?;
+            self.flush_saved(&session, &mut batch, bytes, &mut report, cancel, &guard, None)?;
         }
         check()?;
         if report.persistent && !self.storage_ready() {
@@ -171,6 +175,7 @@ impl Domain {
         report: &mut Report,
         cancel: &Cancellation,
         guard: &impl Fn() -> bool,
+        proof: Option<(&str, &BTreeMap<String, PathBuf>)>,
     ) -> Result<()> {
         let before = self.retained();
         let mut keys = Vec::with_capacity(batch.len());
@@ -226,6 +231,15 @@ impl Domain {
         }
         if !guard() {
             return Err(Error::Stale);
+        }
+        if let Some((session, paths)) = proof {
+            for (_, uri) in &keys {
+                if !guard() {
+                    return Err(Error::Stale);
+                }
+                let path = paths.get(uri).ok_or(Error::Denied)?;
+                background::confirm(path, &s.read(session, uri)?.text, cancel)?;
+            }
         }
         let uris: Vec<_> = keys.iter().map(|(_, u)| u.as_str()).collect();
         if self.rt.release_saved(s, revision, &uris, cancel)? != bytes {

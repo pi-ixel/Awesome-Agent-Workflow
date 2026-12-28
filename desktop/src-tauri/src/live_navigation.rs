@@ -1,3 +1,4 @@
+mod indexing;
 mod drafts;
 mod environment;
 mod lifecycle;
@@ -66,6 +67,7 @@ const STALE: &str = "会话或文件已变化";
 const MAX_BYTES: usize = 6_000_000;
 #[derive(Default)]
 struct Cache {
+    indexer: Option<Domain>,
     saved_rust: Option<drafts::SavedRust>,
     overlay_version: i64,
     epoch: u64,
@@ -95,6 +97,7 @@ fn next_view() -> u64 {
     NEXT_VIEW.fetch_add(1, Ordering::AcqRel)
 }
 struct Scope {
+    indexing: indexing::Task,
     revoked: std::sync::atomic::AtomicBool,
     inspection: Mutex<Option<(String, Cancellation)>>,
     editor_requests: Mutex<std::collections::BTreeMap<String, Cancellation>>,
@@ -243,6 +246,7 @@ impl Scope {
     // 先使清单与在途请求失效，不能等待调用方可能仍持有的分析缓存锁。
     // 撤权时保留 domain，最后一位读取者退出后再清理其持久化授权。
     fn fence_reads(&self) -> (u64, u64) {
+        self.indexing.stop();
         let epoch = next_view();
         let previous = self.epoch.fetch_max(epoch, Ordering::AcqRel);
         if let Ok(requests) = self.editor_requests.lock() {
@@ -710,6 +714,7 @@ impl Scope {
         if !settings::running() {
             return Err(STALE.into());
         }
+        self.indexing.yield_to_ui();
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
@@ -1045,6 +1050,7 @@ impl Scope {
                         // ticket is per binding, never a durable grant. Only opt into
                         // disk when the host supplies a durable grant generation.
                         self.verify()?;
+                        cache.indexer.take();
                         let mut d = lifecycle::open_domain(
                             self,
                             root,
@@ -1598,6 +1604,9 @@ pub async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value> {
         return Err(STALE.into());
     }
     match input["op"].as_str() {
+        Some(op @ ("indexStart" | "indexStatus" | "indexCancel")) => {
+            return indexing::dispatch(&s, op);
+        }
         Some("drafts") => {
             return tauri::async_runtime::spawn_blocking(move || s.synchronize(input))
                 .await
@@ -1737,6 +1746,7 @@ fn bind(data: PathBuf, input: Value) -> Result<Value> {
     let key = serde_json::to_string(&("project-v1", &project)).map_err(|_| STALE)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     let scope = Scope {
+        indexing: Default::default(),
         revoked: Default::default(),
         links: linked::requested(&input, &data, &project)?,
         root,
