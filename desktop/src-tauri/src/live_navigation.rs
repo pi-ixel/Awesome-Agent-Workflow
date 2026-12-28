@@ -551,15 +551,7 @@ impl Scope {
         dirty.retain(|n, _| !project_model(n));
         *cache = Cache::default();
         let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
-        let domain = lifecycle::open_domain(
-            &self.data,
-            &self.project,
-            &self.root,
-            &self.root,
-            &private::physical(&self.root).unwrap_or_default(),
-            budget.clone(),
-            || uuid::Uuid::new_v4().as_u128(),
-        )?;
+        let domain = lifecycle::open_domain(self, &self.root, budget.clone())?;
         let report = domain
             .rebuild_saved(&self.key, &names, &dirty, language, budget, &cancel, || {
                 self.verify().is_ok() && self.check(seq, epoch).is_ok()
@@ -711,6 +703,9 @@ impl Scope {
         windows: &Windows,
         inspection: Option<(u64, Cancellation)>,
     ) -> Result<Value> {
+        if !settings::running() {
+            return Err(STALE.into());
+        }
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
@@ -1047,15 +1042,9 @@ impl Scope {
                         // disk when the host supplies a durable grant generation.
                         self.verify()?;
                         let mut d = lifecycle::open_domain(
-                            &self.data,
-                            &self.project,
-                            &self.root,
+                            self,
                             root,
-                            &private::physical(&self.root).unwrap_or_default(),
-                            BUDGET
-                                .get_or_init(|| Arc::new(Budget::new(100_000_000)))
-                                .clone(),
-                            || uuid::Uuid::new_v4().as_u128(),
+                            BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000))).clone(),
                         )?;
                         self.check_lane(lane, epoch)?;
                         let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
@@ -1425,7 +1414,8 @@ impl Scope {
             self.verify()?;
             self.check_lane(lane, epoch)?;
             return Ok(
-                json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed}),
+                json!({"complete":complete && indexed>0 && cache.dirty.is_empty(),"indexed":indexed,
+                    "persistent":cache.domain.as_ref().is_some_and(|(d, _)| !d.memory_only())}),
             );
         }
         if routes {
