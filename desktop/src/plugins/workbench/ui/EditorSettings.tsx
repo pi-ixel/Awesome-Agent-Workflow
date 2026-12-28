@@ -151,7 +151,11 @@ export function EditorSettings() {
                           const input = event.currentTarget;
                           if (input.value === p.fontFamily) return;
                           change(() => {
-                            service.update({ fontFamily: input.value });
+                            // CSS 字体列表里的换行属于空白，存储层仅接收单行值。
+                            const fontFamily = input.value
+                              .replace(/[\r\n]+/g, " ")
+                              .trim();
+                            service.update({ fontFamily });
                             input.value = service.read().fontFamily;
                             setCustomBase(undefined);
                           });

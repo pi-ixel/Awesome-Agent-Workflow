@@ -37,10 +37,17 @@ it("代码字体默认显示易读名称，切换和自定义保留完整回退�
     const field = screen.getByRole("textbox", { name: "自定义代码字体" });
     await user.clear(field);
     await user.type(field, "Fira Code, Consolas, monospace{Enter}");
+    expect(wb.editorPreferences!.read().fontFamily).toBe(
+      "Fira Code, Consolas, monospace",
+    );
+    const changed = screen.getByLabelText("自定义代码字体");
+    await user.clear(changed);
+    await user.paste("Source Code Pro,\nConsolas, monospace\n");
+    await user.tab();
     ui.unmount();
     const next = mount();
     expect(screen.getByLabelText("自定义代码字体")).toHaveValue(
-      "Fira Code, Consolas, monospace",
+      "Source Code Pro, Consolas, monospace",
     );
     await user.click(screen.getByRole("combobox", { name: "代码字体" }));
     await user.click(screen.getByRole("option", { name: "Consolas（默认）" }));
