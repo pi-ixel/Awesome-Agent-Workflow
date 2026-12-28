@@ -691,6 +691,12 @@ it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开
   mapperKey(await mapperView(javaMethod));
   const modal = await screen.findByRole("dialog", { name: "选择定义" });
   expect(modal.textContent).toContain("SysUserMapper.xml · 2");
+  const first = modal.querySelector(".route-hit button")!;
+  expect(first).toHaveFocus();
+  expect(first).not.toHaveAttribute("data-hint");
+  expect(first).not.toHaveAttribute("title");
+  expect(first).toHaveAccessibleDescription(mapperXml);
+  expect(modal.querySelector('[aria-label="关闭选择定义"]')).toBeVisible();
   expect(modal.textContent).toContain("静态分析存在歧义或覆盖不完整");
   expect(screen.getByRole("img", { name: "部分结果" })).toBeTruthy();
   expect(t.panel().tabs).toHaveLength(1);

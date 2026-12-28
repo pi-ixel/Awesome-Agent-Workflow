@@ -1063,7 +1063,7 @@ export function FilePreview({
         {navigationCandidates.page.items.map((item,index)=>{
           const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
           return <div key={index} className="route-hit" data-candidate={index}>
-            <LocationButton data-hint={item.path} disabled={item.dirty || navigationCandidates.loading}
+            <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
               onClick={()=>chooseCandidate(item)}
               onKeyDown={e=>{
                 if(!addToChat(e.nativeEvent))return;
