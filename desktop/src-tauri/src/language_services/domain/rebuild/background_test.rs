@@ -187,3 +187,40 @@ fn q106_hadoop_host_durability() {
     }
     assert_eq!(budget.in_use(), 0);
 }
+
+#[test]
+#[ignore = "isolated rollback sequence only"]
+fn q106_rollback_copy() {
+    let phase = std::env::var("Q106_PHASE").unwrap();
+    let root = std::path::PathBuf::from(std::env::var_os("Q106_ROOT").unwrap());
+    let cache = std::path::PathBuf::from(std::env::var_os("Q106_CACHE").unwrap());
+    let names: Vec<String> = fs::read_to_string(std::env::var_os("Q106_LIST").unwrap())
+        .unwrap().lines().map(str::to_owned).collect();
+    let budget = Arc::new(Budget::new(100_000_000));
+    let start = std::time::Instant::now();
+    let result = Domain::open(&root, "q106-rollback", budget.clone(), Some(&cache));
+    if phase == "rollback" {
+        assert!(matches!(result, Err(Error::BudgetExceeded)));
+        eprintln!("Q106 rollback BudgetExceeded");
+        return;
+    }
+    let mut d = result.unwrap();
+    let (count, prior) = match phase.as_str() {
+        "legacy" => (512,0),
+        "upgrade" => (2048,512),
+        "reopen" => (2048,2048),
+        _ => panic!("unexpected phase"),
+    };
+    let c = Cancellation::default();
+    for group in names[..count].chunks(32) {
+        let r = d.index_saved_batch("job", group, |_| Some(Language::Java), &budget, &c, || true).unwrap();
+        assert!(r.complete() && r.persistent && r.indexed == group.len(), "{r:?}");
+    }
+    let (hits, _, writes) = d.stats().unwrap();
+    eprintln!("Q106 {phase} durable={count} bytes={:?} hits={hits} writes={writes} parses={:?} elapsed={:?}", d.database_bytes(), d.parses(), start.elapsed());
+    assert_eq!((hits, writes), (prior as u64, (count-prior) as u64));
+    assert_eq!(d.parses(), [count-prior,0,0]);
+    assert_eq!(d.database_bytes().unwrap()>100_000_000/3, phase!="legacy");
+    drop(d);
+    assert_eq!(budget.in_use(), 0);
+}
