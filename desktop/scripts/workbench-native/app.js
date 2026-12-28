@@ -136,7 +136,7 @@ export async function run(mode, root, stage, sleep) {
     }
     const [x, y] = await move(el, dx);
     const hit = document.elementFromPoint(x, y);
-    if (!hit || (pane && !el.contains(hit)))
+    if (!hit || ((pane || label === "保存文件") && !el.contains(hit)))
       throw Error("target not visible " + label);
     const n = trusted;
     if (label === "line12" || label === "gutter7") {
@@ -696,14 +696,22 @@ export async function run(mode, root, stage, sleep) {
     await button("取消");
     await wait(() => row7() === "M" + original, "cancel retained");
     await shot(9);
+    const saveTarget = btn("保存文件");
+    if (!saveTarget || saveTarget.disabled || !all('[data-hint="修改尚未写入磁盘"]').length)
+      throw Error("expected dirty document before save");
+    let savedByClick = false;
+    saveTarget.addEventListener("click", event => {
+      savedByClick = event.isTrusted && event.composedPath().includes(saveTarget);
+    }, {capture: true, once: true});
     await button("保存文件");
+    if (!savedByClick) throw Error("save button missed");
     await sleep(600);
     if (trusted < 23) throw Error("missing clicks");
+    await wait(
+      () => btn("保存文件")?.disabled && !all('[data-hint="修改尚未写入磁盘"]').length,
+      "saved before navigation",
+    );
     if (mode === "editor-off") {
-      await wait(
-        () => btn("保存文件")?.disabled && !all('[data-hint="修改尚未写入磁盘"]').length,
-        "saved before navigation",
-      );
       await stage("editor-off saved before enabling navigation");
       await button("设置");
       await file("编辑器");

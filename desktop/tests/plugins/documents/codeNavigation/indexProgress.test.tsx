@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { IndexIndicator } from "../../../../src/plugins/documents/ui/IndexIndicator.tsx";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { codeOptions } from "../../../../src/shared/codeOptions.ts";
@@ -26,7 +27,7 @@ async function mount(command: IndexCommand) {
   pref.supported();
   pref.set(true);
   codeOptions.changed(command);
-  render(<><HeaderIndicators /><CodeIntelligenceSettings /></>);
+  render(<><HeaderIndicators /><IndexIndicator command={command} /><CodeIntelligenceSettings /></>);
   await advance();
   return { run, rebuild };
 }
@@ -44,20 +45,42 @@ it("按绑定启动一次，扫描不报百分比，展示真实分析、复用�
   await mount(command);
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("正在扫描");
   const stop = screen.getByRole("button", { name: "取消后台索引" });
+  const indicator = screen.getByRole("button", { name: "管理当前项目索引" });
+  expect(indicator.querySelector("circle")).toBeNull();
   expect(stop.getAttribute("data-hint")).not.toContain("%");
   expect(screen.queryByRole("progressbar", { name: "文件分析进度" })).toBeNull();
   act(() => codeOptions.changed(command));
   await advance(500);
   const bar = screen.getByRole("progressbar", { name: "文件分析进度" });
+  expect(indicator.querySelector("circle")?.getAttribute("stroke-dasharray")).toBe("4 12");
   expect(bar.getAttribute("aria-valuemax")).toBe("12");
   expect(bar.getAttribute("aria-valuenow")).toBe("6");
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("可复用 4");
   await advance(5000);
+  expect(indicator.getAttribute("data-hint")).toContain("覆盖不完整");
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("覆盖不完整");
   expect(screen.queryByRole("button", { name: "取消后台索引" })).toBeNull();
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("2 个 Mapper XML 候选");
   expect(screen.getByLabelText("后台索引进度").textContent).toContain("索引库 5.23 MB");
   expect(command.mock.calls.flat()).toEqual(["indexStart", "indexStatus", "indexStatus"]);
+});
+
+it("未切换的旧编辑器不显示另一项目的索引操作，新项目就绪后图标收起", async () => {
+  const previous = vi.fn<IndexCommand>().mockResolvedValue(sample("indexing", 9, 4, 3));
+  await mount(previous);
+  const indicator = () => screen.queryByRole("button", { name: "管理当前项目索引" });
+  expect(indicator()).toBeTruthy();
+  const next = vi.fn<IndexCommand>()
+    .mockResolvedValueOnce(sample("indexing", 15, 8, 7))
+    .mockResolvedValue(sample("ready", 15, 15, 15));
+  act(() => codeOptions.changed(next));
+  await advance();
+  expect(indicator()).toBeNull();
+  render(<IndexIndicator command={next} />);
+  expect(indicator()?.querySelector("circle")?.getAttribute("stroke-dasharray")).toBe("7 15");
+  await advance(500);
+  expect(indicator()).toBeNull();
+  expect(next.mock.calls.flat()).toEqual(["indexStart", "indexStatus"]);
 });
 
 it("取消令未返回的进度过期，切换语言不恢复，只有确认重建才重新启动", async () => {

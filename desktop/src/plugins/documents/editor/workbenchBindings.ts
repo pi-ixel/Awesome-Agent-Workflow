@@ -1,3 +1,4 @@
+import { indexProgress, type IndexCommand } from "../../../shared/indexProgress.ts";
 import { useLayoutEffect } from "react";
 import type { EditorOperation } from "./intelligence.ts";
 // 文档插件的工作台适配层。编辑器内核与文件端口不需要加载工作台。
@@ -6,12 +7,18 @@ import { pathKey } from "../../../shared/panelPaths.ts";
 import type { DocumentsService } from "../service.ts";
 import {
   matchesShortcut,
+  useIndexSettings,
   useEditorPreferenceService,
   useEditorPreferences,
   useWorkbenchShortcuts,
   type WorkbenchService,
   type Shortcuts,
 } from "../../workbench/service.ts";
+
+export function useDocumentIndexSettings(command?: IndexCommand) {
+  const open = useIndexSettings();
+  return () => open(() => indexProgress.owns(command));
+}
 
 export function problemSourceKey(shortcuts: Shortcuts | undefined, event: KeyboardEvent) {
   return matchesShortcut(shortcuts, "problems.source", event);

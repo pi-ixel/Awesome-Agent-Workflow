@@ -90,3 +90,8 @@ export function useWorkbenchPathOpener() {
   );
   return resolvers.length ? openPath : undefined;
 }
+
+export function useIndexSettings() {
+  const service = useContext(WorkbenchContext);
+  return (current: () => boolean) => service?.navigation.getState().openSettingsTab("code-intelligence", current);
+}

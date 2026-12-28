@@ -28,7 +28,7 @@ declare module "cordis" {
 
 export { matchesShortcut } from "./shortcuts/keyboard.ts";
 export type { Shortcuts, ShortcutAction, ShortcutScope } from "./shortcuts/catalog.ts";
-export { useWorkbenchShortcuts, useEditorPreferences, useEditorPreferenceService } from "./ui/bindings/react.ts";
+export { useIndexSettings, useWorkbenchShortcuts, useEditorPreferences, useEditorPreferenceService } from "./ui/bindings/react.ts";
 
 export interface WorkbenchService extends WorkbenchExit, WorkbenchLayout {
   readonly shortcuts?: Shortcuts;
