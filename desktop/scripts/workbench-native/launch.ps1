@@ -36,6 +36,9 @@ if ($Mode -like 'editor-*') {
     [IO.File]::WriteAllText((Join-Path $fixture $file), $centerSources[$file])
   }
 }
+if ($Mode -eq "composer") {
+  Copy-Item -LiteralPath "$root/SysUserServiceImpl.java" -Destination $fixture
+}
 Add-Type -Path "$PSScriptRoot/I1V2.cs"
 Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
 $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
