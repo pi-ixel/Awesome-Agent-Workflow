@@ -886,3 +886,18 @@ it("正文首次只发主根路径，按清单逐份读取，保留文件名字�
   await expect(grant.textPage("id3", form)).rejects.toThrow();
   expect(calls.some((c) => c.id === "id3")).toBe(false);
 });
+
+it("实际全文输入保留粘贴的换行、长字面量、输入法和行内移动", async () => {
+  const { search, grant, openPath } = setup([]);
+  const word = "用户🧭".repeat(1024);
+  const field = search(word + "\r\nnext");
+  expect(field).toHaveValue(word + "\nnext");
+  expect(field).toHaveFocus();
+  expect(fireEvent.keyDown(field, { key: "Enter", shiftKey: true })).toBe(true);
+  expect(fireEvent.keyDown(field, { key: "Enter", isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(field, { key: "ArrowUp" })).toBe(true);
+  await waitFor(() => expect(grant.textPage).toHaveBeenCalledWith(
+    expect.any(String), expect.objectContaining({ query: word + "\nnext", regex: false }),
+  ));
+  expect(openPath).not.toHaveBeenCalled();
+});
