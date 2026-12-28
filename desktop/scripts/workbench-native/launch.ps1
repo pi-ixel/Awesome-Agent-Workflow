@@ -43,6 +43,8 @@ if ($Mode -eq "composer") {
   $first = [byte[]]([Text.Encoding]::UTF8.GetBytes('//甲🙂') + $original)
   $second = [byte[]]([Text.Encoding]::UTF8.GetBytes('//乙') + $first)
   $verifiedFirst = $false
+  $outsideBytes = [byte[]]([Text.Encoding]::UTF8.GetBytes('//丙') + $first)
+  $verifiedSecond = $false
 }
 Add-Type -Path "$PSScriptRoot/I1V2.cs"
 Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
@@ -76,6 +78,16 @@ try {
   while([I1Desktop]::Running()){
     if ($Mode -eq 'composer' -and !$verifiedFirst -and (Test-Path -LiteralPath "$dir/frame-31.png")) {
       $verifiedFirst = [Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $first)
+    }
+    if ($Mode -eq 'composer' -and !$verifiedSecond -and (Test-Path -LiteralPath "$dir/commit-ready")) {
+      if (!$verifiedFirst -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile),$second)) {throw "second version mismatch"}
+      if ($outsideBytes.Length -ne $second.Length) {throw "not equal length"}
+      $stamp=[IO.File]::GetLastWriteTimeUtc($sourceFile)
+      [IO.File]::WriteAllBytes($sourceFile,$outsideBytes)
+      [IO.File]::SetLastWriteTimeUtc($sourceFile,$stamp)
+      $verifiedSecond=$true
+      [IO.File]::WriteAllText("$dir/external-done","ok")
+      Write-Host "RACE external bytes=$($outsideBytes.Length) sameUTC=$([IO.File]::GetLastWriteTimeUtc($sourceFile) -eq $stamp)"
     }
     # Synchronize only on the two captured edits in this fresh, isolated run.
     if ($Mode -eq 'editor-off') {
@@ -116,7 +128,7 @@ if ($Mode -eq 'editor-off') {
 
 if($rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
 if ($Mode -eq 'composer') {
-  if (!$verifiedFirst -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $second)) {
+  if (!$verifiedSecond -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $outsideBytes)) {
     throw 'RuoYi save version bytes mismatch'
   }
   Write-Host "RuoYi disk bytes V=$($first.Length) V+1=$($second.Length)"

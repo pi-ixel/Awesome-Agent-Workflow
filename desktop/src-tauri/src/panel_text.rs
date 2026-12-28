@@ -200,7 +200,22 @@ pub async fn panel_save_text(
     }
     let data = crate::storage_location::data_dir(window.app_handle())?;
     tauri::async_runtime::spawn_blocking(move || {
-        save(&data, &root, &path, &expected, &contents, || {})
+        save(&data, &root, &path, &expected, &contents, || {
+            #[cfg(test)]
+            if contents.starts_with("//race//乙") && std::env::var("EDITOR_UI_MODE").as_deref()==Ok("composer") {
+                let run=data.parent().unwrap();
+                assert_eq!(std::env::var("RUNNER_ENVIRONMENT").unwrap(),"github-hosted");
+                assert_eq!(run.canonicalize().unwrap(),run);
+                assert_eq!(std::path::Path::new(&path).canonicalize().unwrap(),run.join("fixture/SysUserServiceImpl.java"));
+                eprintln!("RACE native temporary synced before revalidation");
+                fs::File::create_new(run.join("commit-ready")).unwrap();
+                let deadline=std::time::Instant::now()+std::time::Duration::from_secs(6);
+                while !run.join("external-done").is_file() {
+                    assert!(std::time::Instant::now()<deadline);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        })
     })
     .await
     .map_err(|e| e.to_string())?

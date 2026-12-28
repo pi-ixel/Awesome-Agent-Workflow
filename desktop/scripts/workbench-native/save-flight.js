@@ -75,4 +75,30 @@ export async function verifyInFlight(gate, ui) {
       expected !== first || norm(contents) !== next || source() !== next)
     throw Error("wrong second write");
   await stage("RuoYi saved V then V+1 recovery cleared");
+
+  const attempted="//race"+next;
+  await prepend("//check", "//check"+next);
+  await press("z","KeyZ",90,2);
+  await wait(()=>source()===next&&!dirty(),"undo UTF8 draft to clean");
+  await stage("RACE undo clean");
+  await prepend("//race",attempted);
+  await button("保存文件");
+  const conflict=()=>all('[role="alert"]').some(el=>/文件已变化|未覆盖磁盘内容/.test(el.textContent));
+  await sleep(550);
+  await stage("RACE local="+(source()===attempted)+" dirty="+dirty()+" alerts="+all('[role="alert"]').map(el=>el.textContent).join("|").slice(0,150));
+  await wait(()=>conflict()&&source()===attempted&&dirty(),"visible conflict and preserved source");
+  const r=await receipt(x=>x?.text===attempted&&x.base===contents);
+  await stage("RACE retained "+r.savedVersion+" "+r.bufferVersion);
+  await button("重新载入");
+  const dialog=()=>all('[role="dialog"][aria-label="放弃本地修改并重新载入？"]')[0];
+  await wait(dialog,"confirm reload");
+  await button("取消");
+  await wait(()=>!dialog()&&conflict()&&source()===attempted&&dirty(),"cancel retained");
+  await button("重新载入");
+  await wait(dialog,"confirm reload again");
+  await button("放弃并重新载入");
+  await wait(()=>source()==="//丙"+v&&!dirty()&&!conflict(),"use external only after confirmation");
+  await receipt(x=>x===null);
+  await stage("RACE confirmed external and recovery cleared");
 }
+
