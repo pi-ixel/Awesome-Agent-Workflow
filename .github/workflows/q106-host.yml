@@ -1,0 +1,33 @@
+name: Q106 Windows Desktop direct2 G1 mixed durability and Java controls
+on:
+  push:
+    branches: [probe/q106-g1-lifecycle]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [7f113ab4cc3d63f49fcdebb715df8879967edb79]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+      AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.rev }}
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: |
+            desktop/java-navigation-g1 -> target
+            desktop/workflow-engine-rs -> target
+          save-if: "false"
+      - name: Run G1 including the production lifecycle module
+        working-directory: desktop/java-navigation-g1
+        run: cargo test --release --locked --no-fail-fast
