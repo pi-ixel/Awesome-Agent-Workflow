@@ -2,6 +2,7 @@ import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { EditorView } from "@codemirror/view";
 import { ArrowDownIcon, ArrowUpIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
+import { indexProgress } from "../../../shared/indexProgress.ts";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { CandidatePage } from "../../host/types.ts";
 import type { DocumentsService } from "../service.ts";
@@ -366,6 +367,22 @@ export function useOutline(
         if (--paused === 0 && active()) schedule();
       };
     });
+    const initialPhase = indexProgress.read()?.data?.phase;
+    let calibrated = initialPhase === "indexing" || initialPhase === "partial" || initialPhase === "ready";
+    // 后台监听就绪时，宿主可能已替换监听之前的清单。每轮只在扫描
+    // 结束后重取一次当前可见关系，不能让旧 epoch 的箭头继续响应点击。
+    const stopCalibration = indexProgress.subscribe(() => {
+      const phase = indexProgress.read()?.data?.phase;
+      if (!phase || phase === "scanning" || phase === "invalidated") {
+        calibrated = false;
+        return;
+      }
+      if (calibrated || (phase !== "indexing" && phase !== "partial" && phase !== "ready")) return;
+      calibrated = true;
+      if (!live || !view || !grant.current()) return;
+      live = false;
+      refresh((n) => n + 1);
+    });
     let observer: ResizeObserver | undefined;
     const ready = watchScope(documents, grant.root, (failed) => {
       if (!live) return;
@@ -392,6 +409,7 @@ export function useOutline(
     document.addEventListener("selectionchange", caret);
     return () => {
       live = false;
+      stopCalibration();
       window.clearTimeout(timer);
       registerPause(undefined);
       observer?.disconnect();
