@@ -30,6 +30,16 @@ try { npm run codehub:demo } finally { Remove-Item Env:AAW_CODEHUB_MOCK_FAIL }
 - 如果终端启动可用、更新后从桌面启动报 `session expired`，说明 CLI 已启动。核对 CodeAgent 是否在生产环境登录以及凭证是否过期，避免记录令牌或原始 CLI 输出。在没有终端环境令牌时，桌面版优先读取 `devUCOAuth`，再尝试 `idaasOAuth`。会话过期只应提示重新登录 CodeAgent。
 - 若找不到 CLI，缺 Node.js 或 npm 时只显示「重新检测」。依赖齐全时应自动安装一次，并在验证绝对路径后自动重读待办。验证可直接运行下方测试。Playwright 使用模拟安装事件，Rust 使用临时目录中的 npm 替身，不会修改本机全局包。
 
+## 查找安装日志
+
+在 Desktop 打开「帮助 → 打开诊断 → 日志」，保留「全部级别」和「全部会话」，在「模块」输入 `codehub-install`。点开一条记录的详情，选择「关联操作」查看这一次检测到结束的全过程。需要对比两台电脑时，各自点「导出匹配日志」，分别保留一次成功和一次失败的记录。
+
+- 先看运行环境中的 Node.js 和 npm 版本。探测失败时，`nodeError` 或 `npmError` 会区分未找到程序、启动失败、超时、退出异常和输出无效。
+- 出现「正在通过 npm 安装」才表示进入安装阶段。已有 CLI 可能直接进入验证。只有安装开始记录时，可用时间戳和 `timeoutMs` 判断已等待多久。
+- `durationMs` 是从本次检测开始的累计耗时，`npmDurationMs` 是 npm 安装耗时。若 npm 返回可识别的错误，查看 `npmCode` 和 `category`。若 npm 成功但之后报错，查看全局目录、CLI 版本验证或路径保存阶段的 `reason`。
+
+日志不包含命令原文、凭证、安装路径或完整 npm 输出。普通的待办查询不产生安装日志。
+
 ## 自动化回归
 
 ```powershell
