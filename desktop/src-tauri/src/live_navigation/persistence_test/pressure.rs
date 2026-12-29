@@ -255,6 +255,35 @@ fn navigation_pressure() {
     let next = open(&second);
     assert!(indexing::dispatch(&scope, "indexStatus", None).is_err());
     drop(scope);
+    // Keep another user's lease through the entire first attempt. Release only
+    // after the worker publishes deferred work, without starting a new scan.
+    let expected = if control { 100_000_000 } else { 200_000_000 };
+    let held = budget.admit(expected - budget.in_use()).unwrap();
+    indexing::dispatch(&next, "indexStart", None).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let before = loop {
+        let page = indexing::dispatch(&next, "indexStatus", None).unwrap();
+        if page["memoryDeferred"].as_u64().unwrap() > 0 {
+            break page;
+        }
+        assert!(Instant::now() < deadline, "{page}");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    drop(held);
+    loop {
+        let page = indexing::dispatch(&next, "indexStatus", None).unwrap();
+        assert_eq!(page["catalogEpoch"], before["catalogEpoch"]);
+        if page["phase"] == "ready" {
+            assert_eq!(page["indexed"], 4);
+            assert_eq!(page["memoryDeferred"], 0);
+            break;
+        }
+        assert!(
+            page["phase"] == "indexing" && Instant::now() < deadline,
+            "{page}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let hit = query(&next, "definition", "caller.ts", caller, "getUser").unwrap();
     assert_eq!(hit["path"], display_path(&other.join("service.ts")));
     drop(next);
@@ -264,7 +293,6 @@ fn navigation_pressure() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(released());
-    let expected = if control { 100_000_000 } else { 200_000_000 };
     assert!(budget.admit(expected).is_ok());
     assert!(matches!(
         budget.admit(expected + 1),

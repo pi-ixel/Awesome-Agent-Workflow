@@ -33,7 +33,6 @@ struct State {
     phase: &'static str,
     catalog_epoch: Option<u64>,
     mapper_candidates: usize,
-    memory_deferred: usize,
     deferred: std::collections::BTreeSet<String>,
     planned: usize,
     analyzed: usize,
@@ -48,7 +47,6 @@ impl State {
             phase,
             catalog_epoch: None,
             mapper_candidates: 0,
-            memory_deferred: 0,
             deferred: Default::default(),
             planned: 0,
             analyzed: 0,
@@ -60,7 +58,7 @@ impl State {
     }
     fn value(&self, elapsed: u64) -> Value {
         json!({"phase":self.phase, "catalogEpoch":self.catalog_epoch, "mapperCandidates":self.mapper_candidates, "planned":self.planned, "analyzed":self.analyzed,
-            "memoryDeferred":self.memory_deferred, "indexed":self.indexed, "databaseBytes":self.database_bytes, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
+            "memoryDeferred":self.deferred.len(), "indexed":self.indexed, "databaseBytes":self.database_bytes, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
     }
 }
 impl Task {
@@ -271,7 +269,8 @@ impl Pass {
         let budget = shared_budget();
         // A saved Mapper fact proves indexing, not a unique semantic match.
         let mut complete = true;
-        for group in names.chunks(32) {
+        let mut held_at_failure = 0;
+        let mut index_group = |group: &[String], retry: bool| -> Result<usize> {
             let mut paths = group.to_vec();
             if manifest && paths.iter().any(|p| language(p) == Some(Language::Rust)) {
                 paths.push("Cargo.toml".into());
@@ -307,6 +306,7 @@ impl Pass {
                 }
                 let valid = || self.current(scope) && ACTIVE_WRITERS.load(Ordering::Acquire) == 0;
                 let verify_hot = receipts.is_some() && cache.dirty.is_empty() && cache.editor.is_empty();
+                let held = budget.in_use();
                 let result = if let Some((domain, _)) = &mut cache.domain {
                     if verify_hot {
                         domain.index_covered_batch(&key, &paths, navigation_language, budget, &cancel, valid)
@@ -329,8 +329,11 @@ impl Pass {
                 #[cfg(windows)]
                 let bytes = cache.domain.as_ref().map(|(d, _)| d)
                     .or(cache.indexer.as_ref()).and_then(Domain::database_bytes);
-                if let Ok(report) = &result && !report.deferred_positions.is_empty() {
+                if let Ok(report) = &result && (retry || !report.deferred_positions.is_empty()) {
                     let mut state = self.state.lock().map_err(|_| STALE)?;
+                    if retry {
+                        for name in group { state.deferred.remove(name); }
+                    }
                     for &at in &report.deferred_positions {
                         state.deferred.insert(group.get(at).ok_or(STALE)?.clone());
                     }
@@ -348,7 +351,13 @@ impl Pass {
                     continue;
                 }
                 let report = result.map_err(|e| format!("本地索引未完成：{e:?}"))?;
-                complete &= report.complete() && report.persistent && report.planned == group.len();
+                // A memory omission is provisional until the isolated retry.
+                // Missing Rust models and unproven writes remain partial.
+                complete &= report.persistent && report.planned == group.len()
+                    && (report.complete() || (!retry && report.memory_deferred > 0
+                        && report.analyzed == report.indexed
+                        && report.indexed + report.memory_deferred == group.len()
+                        && (manifest || !group.iter().any(|n| n.ends_with(".rs")))));
                 if !complete || report.verified.len() != group.len() {
                     receipts = None;
                 } else if let Some(saved) = &mut receipts {
@@ -359,13 +368,32 @@ impl Pass {
                 { state.database_bytes = bytes; }
                 state.indexed += report.indexed;
                 state.analyzed += report.analyzed;
-                state.memory_deferred += report.memory_deferred;
                 if let Some(reason) = report.storage_failure {
                     return Err(reason.to_owned());
                 }
-                break;
+                return Ok(if report.memory_deferred == 0 { 0 } else { held });
+            }
+        };
+        for group in names.chunks(32) {
+            held_at_failure = held_at_failure.max(index_group(group, false)?);
+        }
+        if held_at_failure > 0 {
+            // Leave the cache unlocked. Only revisit failed paths, once, after
+            // competing leases actually shrink. Never loop on a large source.
+            let until = Instant::now() + Duration::from_millis(500);
+            while budget.in_use() >= held_at_failure && Instant::now() < until {
+                self.check(scope)?;
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            if budget.in_use() < held_at_failure {
+                let pending: Vec<_> = self.state.lock().map_err(|_| STALE)?
+                    .deferred.iter().cloned().collect();
+                for group in pending.chunks(32) {
+                    index_group(group, true)?;
+                }
             }
         }
+        complete &= self.state.lock().map_err(|_| STALE)?.deferred.is_empty();
         self.check(scope)?;
         #[cfg(windows)]
         if !names.is_empty() && self.covered(scope) {
