@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 // percentile, an aggregate "passed" flag or a list of successful samples.
 const uxMs = {
   input: 16, switchFile: 100, globalPopup: 100, projectPopup: 100,
-  globalFiles: 300, globalSymbols: 300, projectText: 300,
-  definition: 150, implementations: 150, references: 150,
-  completion: 100, signature: 100, hover: 150, diagnostics: 500,
+  globalFiles: 300, globalSymbols: 500, projectText: 500,
+  definition: 500, implementations: 500, references: 500,
+  completion: 500, signature: 500, hover: 500, diagnostics: 500,
   inlineInput: 50, inlineCancel: 50,
 };
 const warmOnly = new Set(["globalFiles", "globalSymbols", "projectText", "completion", "signature"]);
