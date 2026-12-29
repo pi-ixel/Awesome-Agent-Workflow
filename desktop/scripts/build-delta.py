@@ -38,7 +38,15 @@ source = script.read_text(encoding="utf-8-sig")
 # Count uncompressed installed files before excluding reusable assets.
 sources = re.findall(r'(?m)^\s*File /a "/oname=[^"]+" "([^"]+)"', source)
 main = re.search(r'(?m)^!define MAINBINARYSRCPATH "([^"]+)"', source)
-if main:
+if snapshot := os.environ.get("AAW_DELTA_DESKTOP"):
+    if not main or Path(snapshot).name != "desktop.exe":
+        raise ValueError("Expected the rendered Desktop executable")
+    original = Path(main[1].replace("$$", "$"))
+    if original.resolve() != (script.parent / "../../desktop.exe").resolve():
+        raise ValueError("Unexpected NSIS Desktop input")
+    source = source[:main.start(1)] + snapshot.replace("$", "$$") + source[main.end(1):]
+    sources.append(snapshot.replace("$", "$$"))
+elif main:
     sources.append(main[1])
 unpacked = sum(Path(name.replace("$$", "$")).stat().st_size for name in sources)
 source = re.sub(r'File /a "/oname=voice-input\\([^"]+)" "([^"]+)"', exclude, source)
