@@ -124,6 +124,7 @@ export interface BrowserHost {
   setOcclusion?(sessionId: string, tabId: string, overlays: readonly BrowserBounds[]): Promise<void>;
   onNativePointer?(receive: (event: { sessionId: string; tabId: string }) => void): Promise<() => void>;
   setZoom(sessionId: string, tabId: string, zoom: number): Promise<void>;
+  openBlockedPopup?(sessionId: string, popupId: string): Promise<BrowserTab>;
   snapshot(sessionId: string): Promise<BrowserSpace>;
   createMcpEndpoint(options?: { inspection: boolean }): Promise<BrowserMcpEndpoint>;
   mcpStatus(sessionId: string): Promise<BrowserMcpStatus>;

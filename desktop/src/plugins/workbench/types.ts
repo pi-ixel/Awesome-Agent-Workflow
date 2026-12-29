@@ -219,6 +219,7 @@ export interface WorkbenchContributions {
   accessGates: { id: string; View: ComponentType<WorkspaceGateProps> };
   activityRailActions: {
     id: string;
+    order?: number;
     /** 带额度的入口接管用量按钮，保留跳转到通用使用统计的能力。 */
     providesUsage?: boolean;
     View: ComponentType<{ readonly openUsage?: () => void }>;

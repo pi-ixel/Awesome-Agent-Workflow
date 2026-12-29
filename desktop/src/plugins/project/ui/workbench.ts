@@ -9,6 +9,7 @@ import type { GitService } from "../../git/service.ts";
 import type { GitReviewNavigation } from "../../git/types.ts";
 import type { ProjectExtension } from "./extension.ts";
 import type { DocumentNavigation } from "../../documents/service.ts";
+import type {} from "../../wrapped/service.ts";
 import {
   createProjectSidebar,
   createConversationPage,
@@ -163,6 +164,19 @@ export function apply(ctx: Context): void {
     return () => binding.dispose();
   }, "project:git-review");
   const skillsSettings = createStore<{ view?: SkillsSettingsView }>(() => ({}));
+  const wrappedEntry = createStore<{ open?: () => void }>(() => ({}));
+  ctx.effect(() => {
+    const binding = ctx.inject(["wrapped"], function projectWrappedEntry(scoped) {
+      const wrapped = scoped.wrapped;
+      scoped.effect(() => {
+        wrappedEntry.setState({
+          open: wrapped.isSeason() ? () => void wrapped.open() : undefined,
+        });
+        return () => wrappedEntry.setState({ open: undefined });
+      });
+    });
+    return () => binding.dispose();
+  }, "project:wrapped-entry");
   ctx.effect(() => {
     const binding = ctx.inject(["skillsUi"], function projectSkillsSettings(scoped) {
       const view = scoped.skillsUi;
@@ -376,6 +390,7 @@ export function apply(ctx: Context): void {
   if (ctx.host.storage.managed?.available()) ctx.effect(() =>
     workbench.register("settings", createUsageSettingsEntry(
       agents.listBuiltins().filter((agent) => agent.promptUsage),
+      wrappedEntry,
     )),
   );
   for (const settings of createProjectSettings(LegacyAgentData, skillsSettings, agents))

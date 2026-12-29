@@ -6,7 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import { MetricStrip } from "../../../shared/ui/MetricStrip.tsx";
-import { Listbox } from "../../../shared/ui/controls.tsx";
+import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { CircleHelpIcon } from "../../../shared/ui/icons.tsx";
 import {
@@ -143,25 +143,51 @@ function Trend({ days, series }: { days: Day[]; series: TrendSeries[] }) {
 }
 
 type AgentFilter = StoreApi<{ agent: string }>;
+type WrappedOpener = StoreApi<{ open?: () => void }>;
 
 export function UsageAgentFilter({
   agents,
   filter,
+  wrapped,
 }: {
   agents: readonly { id: string; displayName: string;runtimeStores?:readonly string[] }[];
   filter: AgentFilter;
+  wrapped?: WrappedOpener;
 }) {
   const agent = useStore(filter, (state) => state.agent);
+  const openWrapped = useStore(
+    wrapped ?? fallbackWrappedOpener,
+    (state) => state.open,
+  );
   return (
-    <Listbox
-      label="Agent"
-      value={agent}
-      options={[{ value: "", label: "全部 Agent" }, ...agents.flatMap(({id,displayName,runtimeStores})=>[{value:id,label:displayName},...(runtimeStores?.length?[...runtimeStores,"unknown"].map(runtime=>({value:id+"/"+runtime,label:displayName+" · "+(runtime==="unknown"?"来源未核实":runtime.toUpperCase())})):[])])]}
-      onChange={(value) => filter.setState({ agent: value })}
-      className="py-1.5 text-ui-base"
-    />
+    <div className="flex flex-wrap items-center gap-2">
+      {openWrapped && (
+        <ActionButton
+          type="button"
+          tone="secondary"
+          size="compact"
+          onClick={() => openWrapped()}
+        >
+          查看年度回顾
+        </ActionButton>
+      )}
+      <Listbox
+        label="Agent"
+        value={agent}
+        options={[{ value: "", label: "全部 Agent" }, ...agents.flatMap(({id,displayName,runtimeStores})=>[{value:id,label:displayName},...(runtimeStores?.length?[...runtimeStores,"unknown"].map(runtime=>({value:id+"/"+runtime,label:displayName+" · "+(runtime==="unknown"?"来源未核实":runtime.toUpperCase())})):[])])]}
+        onChange={(value) => filter.setState({ agent: value })}
+        className="py-1.5 text-ui-base"
+      />
+    </div>
   );
 }
+
+const fallbackWrappedOpener: WrappedOpener = {
+  getState: () => ({}),
+  getInitialState: () => ({}),
+  setState: () => {},
+  subscribe: () => () => {},
+};
 
 const usageRefreshMs = 60_000;
 

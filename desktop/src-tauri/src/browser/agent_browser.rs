@@ -21,6 +21,28 @@ pub(crate) use process::shutdown;
 
 static PINNED_TARGETS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
+// 同一 daemon 只有一个当前标签。切换目标和执行命令必须成对完成。
+pub(super) async fn lock_target(
+    session_id: &str,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    type Locks = HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>;
+    static LOCKS: OnceLock<Mutex<Locks>> = OnceLock::new();
+    let lock = {
+        let mut locks = LOCKS
+            .get_or_init(Default::default)
+            .lock()
+            .map_err(|_| "BROWSER_LOCK_FAILED")?;
+        locks.retain(|_, weak| weak.strong_count() > 0);
+        let slot = locks.entry(session_key(session_id)).or_default();
+        slot.upgrade().unwrap_or_else(|| {
+            let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+            *slot = std::sync::Arc::downgrade(&lock);
+            lock
+        })
+    };
+    Ok(lock.lock_owned().await)
+}
+
 fn pinned_targets() -> &'static Mutex<HashMap<String, String>> {
     PINNED_TARGETS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -249,6 +271,13 @@ pub(crate) async fn exec_on_target(
         Ok(value) => Ok(value),
         Err(err) if err.contains("tab_gone") || err.contains("TARGET_CLOSED") => {
             invalidate_pin(session_id);
+            // 点击或按键可能已经触发业务逻辑，不能重放。
+            if matches!(
+                command_args.first().map(String::as_str),
+                Some("click" | "press")
+            ) {
+                return Err(err);
+            }
             ensure_pinned_target(app, session_id, cdp_port, target_id).await?;
             run_json(app, session_id, None, extra_global_args, command_args).await
         }

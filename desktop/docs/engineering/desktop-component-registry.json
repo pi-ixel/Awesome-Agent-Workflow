@@ -1,7 +1,9 @@
 {
   "plugins/account/ui/LoginScreen.tsx": {
     "definitions": {
-      "布局与操纵": ["LoginScreen"]
+      "布局与操纵": [
+        "LoginScreen"
+      ]
     },
     "targets": []
   },
@@ -19,28 +21,34 @@
   },
   "plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx": {
     "definitions": {
-      "布局与操纵": ["QuotaContent", "TokenContent"],
-      "导航与列表": ["QuotaRow"],
-      "状态与统计": ["QuotaStatus"]
+      "布局与操纵": [
+        "QuotaContent",
+        "TokenContent"
+      ],
+      "导航与列表": [
+        "QuotaRow"
+      ],
+      "状态与统计": [
+        "QuotaStatus"
+      ]
     },
     "targets": []
   },
   "plugins/agents/enhancements/codeagent/credit/index.tsx": {
     "definitions": {
-      "布局与操纵": ["apply/QuotaPanel", "apply/Settings"],
-      "命令按钮": ["apply/RailAction"]
+      "布局与操纵": [
+        "apply/QuotaPanel",
+        "apply/Settings"
+      ],
+      "命令按钮": [
+        "apply/RailAction"
+      ]
     },
     "targets": [
       "apply/sync/activityRailActions/name/View → plugins/agents/enhancements/codeagent/credit/index.tsx#apply/RailAction",
       "apply/sync/settings/name/Icon → shared/ui/icons.tsx#CreditIcon",
       "apply/sync/settings/name/View → plugins/agents/enhancements/codeagent/credit/index.tsx#apply/Settings"
     ]
-  },
-  "plugins/agents/ui/AgentSwitchPanel.tsx": {
-    "definitions": {
-      "提示与确认": ["AgentSwitchPanel", "FocusDialogOnOpen"]
-    },
-    "targets": []
   },
   "plugins/agents/ui/AgentDetail.tsx": {
     "definitions": {
@@ -52,29 +60,55 @@
         "PathRow",
         "ProgramRow"
       ],
-      "图标与内容标识": ["AgentIcon", "MonoLine"],
-      "命令按钮": ["RowAction"],
-      "提示与确认": ["ErrorLine"],
-      "状态与统计": ["InstallProgress"]
+      "图标与内容标识": [
+        "AgentIcon",
+        "MonoLine"
+      ],
+      "命令按钮": [
+        "RowAction"
+      ],
+      "提示与确认": [
+        "ErrorLine"
+      ],
+      "状态与统计": [
+        "InstallProgress"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/agents/ui/AgentSwitchPanel.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "AgentSwitchPanel",
+        "FocusDialogOnOpen"
+      ]
     },
     "targets": []
   },
   "plugins/agents/ui/AgentsSettings.tsx": {
     "definitions": {
-      "布局与操纵": ["AgentsSettingsSection"],
-      "导航与列表": ["AgentListItem"]
+      "布局与操纵": [
+        "AgentsSettingsSection"
+      ],
+      "导航与列表": [
+        "AgentListItem"
+      ]
     },
     "targets": []
   },
   "plugins/agents/ui/CustomAgentForm.tsx": {
     "definitions": {
-      "布局与操纵": ["CustomAgentForm"]
+      "布局与操纵": [
+        "CustomAgentForm"
+      ]
     },
     "targets": []
   },
   "plugins/agents/ui/ProtocolReportDialog.tsx": {
     "definitions": {
-      "提示与确认": ["ProtocolReportDialog"]
+      "提示与确认": [
+        "ProtocolReportDialog"
+      ]
     },
     "targets": []
   },
@@ -84,7 +118,9 @@
         "apply/about/\"active-agent\"/Value",
         "settings/\"agents\"/View"
       ],
-      "提示与确认": ["overlays/\"agent-switch-progress\"/View"]
+      "提示与确认": [
+        "overlays/\"agent-switch-progress\"/View"
+      ]
     },
     "targets": [
       "apply/about/\"active-agent\"/Value → (inline)",
@@ -95,25 +131,36 @@
   },
   "plugins/browser/ui/BrowserDataSettings.tsx": {
     "definitions": {
-      "布局与操纵": ["BrowserDataSettings"]
+      "布局与操纵": [
+        "BrowserDataSettings"
+      ]
     },
     "targets": []
   },
   "plugins/browser/ui/BrowserPanel.tsx": {
     "definitions": {
-      "内容与专用绘制": ["BrowserPanel", "BrowserPanelSession"]
+      "内容与专用绘制": [
+        "BrowserPanel",
+        "BrowserPanelSession"
+      ]
     },
     "targets": []
   },
   "plugins/browser/ui/BrowserToolRecovery.tsx": {
     "definitions": {
-      "提示与确认": ["BrowserToolRecovery", "BrowserToolRecoverySession"]
+      "提示与确认": [
+        "BrowserToolRecovery",
+        "BrowserToolRecoverySession"
+      ]
     },
     "targets": []
   },
   "plugins/browser/ui/settings.tsx": {
     "definitions": {
-      "布局与操纵": ["BrowserAgentControlSettings", "BrowserViewSettings"]
+      "布局与操纵": [
+        "BrowserAgentControlSettings",
+        "BrowserViewSettings"
+      ]
     },
     "targets": []
   },
@@ -137,42 +184,61 @@
   },
   "plugins/diagnostics/index.ts": {
     "definitions": {},
-    "targets": ["loadWindow/import → ./ui/DiagnosticsWindow.tsx"]
+    "targets": [
+      "loadWindow/import → ./ui/DiagnosticsWindow.tsx"
+    ]
   },
   "plugins/diagnostics/ui/ConnectionReport.tsx": {
     "definitions": {
-      "布局与操纵": ["ConnectionReport", "RuntimeDetails"]
+      "布局与操纵": [
+        "ConnectionReport",
+        "RuntimeDetails"
+      ]
     },
     "targets": []
   },
   "plugins/diagnostics/ui/DiagnosticsPage.tsx": {
     "definitions": {
-      "布局与操纵": ["DiagnosticsPage", "RuntimeView"]
+      "布局与操纵": [
+        "DiagnosticsPage",
+        "RuntimeView"
+      ]
     },
     "targets": []
   },
   "plugins/diagnostics/ui/DiagnosticsWindow.tsx": {
     "definitions": {
-      "布局与操纵": ["DiagnosticsWindow"]
+      "布局与操纵": [
+        "DiagnosticsWindow"
+      ]
     },
     "targets": []
   },
   "plugins/diagnostics/ui/LogView.tsx": {
     "definitions": {
-      "布局与操纵": ["LogView"]
+      "布局与操纵": [
+        "LogView"
+      ]
     },
     "targets": []
   },
   "plugins/diagnostics/ui/PerfHud.tsx": {
     "definitions": {
-      "状态与统计": ["PerfHud", "PerfReport"]
+      "状态与统计": [
+        "PerfHud",
+        "PerfReport"
+      ]
     },
     "targets": []
   },
   "plugins/diagnostics/ui/ResourceAnomalyMonitor.tsx": {
     "definitions": {
-      "状态与统计": ["createResourceAnomalyMonitor/Indicator"],
-      "提示与确认": ["createResourceAnomalyMonitor/Modal"]
+      "状态与统计": [
+        "createResourceAnomalyMonitor/Indicator"
+      ],
+      "提示与确认": [
+        "createResourceAnomalyMonitor/Modal"
+      ]
     },
     "targets": [
       "createResourceAnomalyMonitor/Indicator → plugins/diagnostics/ui/ResourceAnomalyMonitor.tsx#createResourceAnomalyMonitor/Indicator",
@@ -181,27 +247,41 @@
   },
   "plugins/diagnostics/ui/ResourceReport.tsx": {
     "definitions": {
-      "内容与专用绘制": ["Chart"],
-      "状态与统计": ["ResourceReport", "DesktopWorkingSetDetails"]
-    },
-    "targets": []
-  },
-  "plugins/diagnostics/ui/StorageLocationSetting.tsx": {
-    "definitions": {
-      "布局与操纵": ["StorageLocationSetting"]
+      "内容与专用绘制": [
+        "Chart"
+      ],
+      "状态与统计": [
+        "ResourceReport",
+        "DesktopWorkingSetDetails"
+      ]
     },
     "targets": []
   },
   "plugins/diagnostics/ui/SessionFilter.tsx": {
     "definitions": {
-      "布局与操纵": ["SessionDot", "SessionFilter"]
+      "布局与操纵": [
+        "SessionDot",
+        "SessionFilter"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/diagnostics/ui/StorageLocationSetting.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "StorageLocationSetting"
+      ]
     },
     "targets": []
   },
   "plugins/diagnostics/ui/StorageSettings.tsx": {
     "definitions": {
-      "编辑输入": ["ThresholdInput"],
-      "状态与统计": ["createStorageSettings/Monitor"],
+      "编辑输入": [
+        "ThresholdInput"
+      ],
+      "状态与统计": [
+        "createStorageSettings/Monitor"
+      ],
       "布局与操纵": [
         "createStorageSettings/Settings",
         "createStorageSettings/Settings/render"
@@ -220,14 +300,21 @@
         "StorageView",
         "StorageView/categories"
       ],
-      "状态与统计": ["EmptyStorageGroup", "StorageCategoryName"],
-      "导航与列表": ["StorageCategoryTable"]
+      "状态与统计": [
+        "EmptyStorageGroup",
+        "StorageCategoryName"
+      ],
+      "导航与列表": [
+        "StorageCategoryTable"
+      ]
     },
     "targets": []
   },
   "plugins/diagnostics/ui/perf/MemoryChart.tsx": {
     "definitions": {
-      "状态与统计": ["MemoryChart"]
+      "状态与统计": [
+        "MemoryChart"
+      ]
     },
     "targets": []
   },
@@ -242,22 +329,100 @@
       "apply/settings/\"storage\"/View → plugins/diagnostics/ui/StorageSettings.tsx#createStorageSettings/Settings"
     ]
   },
+  "plugins/documents/codeNavigation/FileStructure.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "FileStructure",
+        "SymbolIcon"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/documents/codeNavigation/NavigationPopup.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "CandidateControls",
+        "LocationButton",
+        "NavigationPopup"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/documents/codeNavigation/useOutline.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "useOutline/gutter",
+        "useOutline/mapperGutter",
+        "useOutline/relationGutter"
+      ]
+    },
+    "targets": [
+      "useOutline/gutter → (inline)"
+    ]
+  },
+  "plugins/documents/codeNavigation/useRouteMarkers.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "RouteCommand"
+      ],
+      "命令按钮": [
+        "useRouteMarkers/gutter"
+      ]
+    },
+    "targets": [
+      "useRouteMarkers/gutter → (inline)"
+    ]
+  },
+  "plugins/documents/search/GlobalSearch.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "GlobalSearch",
+        "Search"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/documents/search/SearchContext.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "SearchContext"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/documents/search/TextSearch.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "TextSearch",
+        "snippet"
+      ]
+    },
+    "targets": []
+  },
   "plugins/documents/ui/FileAnnotations.tsx": {
     "definitions": {
-      "内容与专用绘制": ["FileAnnotations"]
+      "内容与专用绘制": [
+        "FileAnnotations"
+      ]
     },
     "targets": []
   },
   "plugins/documents/ui/FileDocumentTools.tsx": {
     "definitions": {
-      "内容与专用绘制": ["FileDocumentTools"],
-      "布局与操纵": ["FileDocumentTools/renderBranch"]
+      "内容与专用绘制": [
+        "FileDocumentTools"
+      ],
+      "布局与操纵": [
+        "FileDocumentTools/renderBranch"
+      ]
     },
     "targets": []
   },
   "plugins/documents/ui/FileMarkdownPreview.tsx": {
     "definitions": {
-      "内容与专用绘制": ["FileMarkdownPreview"]
+      "内容与专用绘制": [
+        "FileMarkdownPreview"
+      ]
     },
     "targets": []
   },
@@ -277,6 +442,14 @@
       "PreviewBody/plugins/documents/ui/SourceEditor.tsx#SourceEditor@gutterLane → (inline)"
     ]
   },
+  "plugins/documents/ui/FileTree.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "FileTree"
+      ]
+    },
+    "targets": []
+  },
   "plugins/documents/ui/IndexIndicator.tsx": {
     "definitions": {
       "状态与统计": [
@@ -285,40 +458,49 @@
     },
     "targets": []
   },
-  "plugins/documents/ui/FileTree.tsx": {
-    "definitions": {
-      "导航与列表": ["FileTree"]
-    },
-    "targets": []
-  },
   "plugins/documents/ui/MarkdownDocumentDialogs.tsx": {
     "definitions": {
-      "提示与确认": ["DocumentDialog", "MarkdownDocumentDialogs"],
-      "命令按钮": ["MarkdownConflictActions"]
+      "提示与确认": [
+        "DocumentDialog",
+        "MarkdownDocumentDialogs"
+      ],
+      "命令按钮": [
+        "MarkdownConflictActions"
+      ]
     },
     "targets": []
   },
   "plugins/documents/ui/MarkdownSourceEditor.tsx": {
     "definitions": {
-      "编辑输入": ["MarkdownSourceEditor"]
+      "编辑输入": [
+        "MarkdownSourceEditor"
+      ]
     },
     "targets": []
   },
   "plugins/documents/ui/SourceEditor.tsx": {
     "definitions": {
-      "编辑输入": ["SourceEditor"]
-    },
-    "targets": []
-  },
-  "plugins/documents/ui/annotationView.ts": {
-    "definitions": {
-      "布局与操纵": ["DocumentAnnotationContext"]
+      "编辑输入": [
+        "SourceEditor"
+      ]
     },
     "targets": []
   },
   "plugins/documents/ui/WindowPreview.tsx": {
     "definitions": {
-      "内容与专用绘制": ["Block", "WindowPreview", "button"]
+      "内容与专用绘制": [
+        "Block",
+        "WindowPreview",
+        "button"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/documents/ui/annotationView.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "DocumentAnnotationContext"
+      ]
     },
     "targets": []
   },
@@ -329,7 +511,9 @@
         "FileTreeList/plugins/documents/ui/file-tree/FileTreeList.tsx#StaticBranch@renderRow",
         "FileTreeList/renderRow"
       ],
-      "布局与操纵": ["StaticBranch"]
+      "布局与操纵": [
+        "StaticBranch"
+      ]
     },
     "targets": [
       "FileTreeList/plugins/documents/ui/file-tree/FileTreeList.tsx#StaticBranch@renderRow → (inline)",
@@ -338,81 +522,33 @@
   },
   "plugins/documents/ui/file-tree/FileTreeRow.tsx": {
     "definitions": {
-      "导航与列表": ["FileTreeRow"]
+      "导航与列表": [
+        "FileTreeRow"
+      ]
     },
     "targets": []
   },
   "plugins/documents/ui/file-tree/FileTreeStickyFolders.tsx": {
     "definitions": {
-      "导航与列表": ["FileTreeStickyFolders"]
-    },
-    "targets": []
-  },
-  "plugins/documents/codeNavigation/FileStructure.tsx": {
-    "definitions": {
-      "导航与列表": ["FileStructure", "SymbolIcon"]
-    },
-    "targets": []
-  },
-  "plugins/documents/codeNavigation/NavigationPopup.tsx": {
-    "definitions": {
-      "提示与确认": ["CandidateControls", "LocationButton", "NavigationPopup"]
-    },
-    "targets": []
-  },
-  "plugins/documents/codeNavigation/useOutline.tsx": {
-    "definitions": {
-      "命令按钮": ["useOutline/gutter", "useOutline/mapperGutter", "useOutline/relationGutter"]
-    },
-    "targets": ["useOutline/gutter → (inline)"]
-  },
-  "plugins/documents/codeNavigation/useRouteMarkers.tsx": {
-    "definitions": {
-      "布局与操纵": ["RouteCommand"],
-      "命令按钮": ["useRouteMarkers/gutter"]
-    },
-    "targets": ["useRouteMarkers/gutter → (inline)"]
-  },
-  "plugins/documents/search/SearchContext.tsx": {
-    "definitions": {
-      "内容与专用绘制": ["SearchContext"]
-    },
-    "targets": []
-  },
-  "plugins/documents/search/TextSearch.tsx": {
-    "definitions": {
-      "导航与列表": ["TextSearch", "snippet"]
-    },
-    "targets": []
-  },
-  "plugins/workbench/ui/CodeIntelligenceSettings.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "Btn",
-        "CodeIntelligenceSettings",
-        "EditorIntelligence",
-        "IntelligencePanel",
-        "IntelligencePanel/option",
-        "IntelligencePanel/prompt"
+      "导航与列表": [
+        "FileTreeStickyFolders"
       ]
-    },
-    "targets": []
-  },
-  "plugins/documents/search/GlobalSearch.tsx": {
-    "definitions": {
-      "导航与列表": ["GlobalSearch", "Search"]
     },
     "targets": []
   },
   "plugins/documents/ui/projectCheck.tsx": {
     "definitions": {
-      "导航与列表": ["useProjectCheck"]
+      "导航与列表": [
+        "useProjectCheck"
+      ]
     },
     "targets": []
   },
   "plugins/documents/ui/selectionActions.tsx": {
     "definitions": {
-      "导航与列表": ["SelectionActions"]
+      "导航与列表": [
+        "SelectionActions"
+      ]
     },
     "targets": []
   },
@@ -427,8 +563,12 @@
         "documentPanels/\"file\"/View",
         "documentPanels/fileTreeId/View"
       ],
-      "内容与专用绘制": ["documentPanels/WorkbenchFilePreview"],
-      "导航与列表": ["documentPanels/WorkbenchFileTree"]
+      "内容与专用绘制": [
+        "documentPanels/WorkbenchFilePreview"
+      ],
+      "导航与列表": [
+        "documentPanels/WorkbenchFileTree"
+      ]
     },
     "targets": [
       "apply/overlays/\"documents-dialogs\"/View → (inline)",
@@ -443,7 +583,9 @@
   },
   "plugins/experiments/index.ts": {
     "definitions": {
-      "布局与操纵": ["apply/settings/\"experiments\"/View"]
+      "布局与操纵": [
+        "apply/settings/\"experiments\"/View"
+      ]
     },
     "targets": [
       "apply/settings/\"experiments\"/Icon → shared/ui/icons.tsx#SparklesIcon",
@@ -452,44 +594,122 @@
   },
   "plugins/experiments/ui/ExperimentsSettings.tsx": {
     "definitions": {
-      "布局与操纵": ["ExperimentsSettings"]
+      "布局与操纵": [
+        "ExperimentsSettings"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/BranchPanel.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "BranchPanel",
+        "BranchPanel/renderRow"
+      ],
+      "状态与统计": [
+        "Tracking"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/BranchStart.tsx": {
+    "definitions": {
+      "选择控件": [
+        "BranchStart"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/CodeReview.tsx": {
     "definitions": {
-      "导航与列表": ["CodeReviewSidebar"],
-      "布局与操纵": ["CodeReviewWorkArea"]
+      "导航与列表": [
+        "CodeReviewSidebar"
+      ],
+      "布局与操纵": [
+        "CodeReviewWorkArea"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitActions.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GitActions",
+        "Suggest",
+        "GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection"
+      ],
+      "命令按钮": [
+        "GitActions/action",
+        "GitActions/submitAction"
+      ],
+      "编辑输入": [
+        "GitActions/input"
+      ]
+    },
+    "targets": [
+      "GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection → (inline)",
+      "GitActions/plugins/git/ui/MergeEditor.tsx#MergeEditor@Suggestion → plugins/git/ui/GitActions.tsx#Suggest"
+    ]
+  },
+  "plugins/git/ui/GitBatch.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GitBatch"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitDialog.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GitDialogHeader",
+        "GitConfirmationDialog",
+        "GitField",
+        "GitFooter",
+        "RepositoryHeading"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/GitDiffView.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GitDiffView"]
+      "内容与专用绘制": [
+        "GitDiffView"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/GitDrawer.tsx": {
     "definitions": {
-      "布局与操纵": ["GitDrawer"]
+      "布局与操纵": [
+        "GitDrawer"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitEntry.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "BranchList",
+        "GitEntry"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/GitFileGrouping.tsx": {
     "definitions": {
-      "布局与操纵": ["GitFileGrouping"]
+      "布局与操纵": [
+        "GitFileGrouping"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/GitFileStats.tsx": {
     "definitions": {
-      "导航与列表": ["GitFileStats", "BranchComparison"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/HistoryFiles.tsx": {
-    "definitions": {
-      "导航与列表": ["HistoryFiles", "HistoryPatch"]
+      "导航与列表": [
+        "GitFileStats",
+        "BranchComparison"
+      ]
     },
     "targets": []
   },
@@ -507,46 +727,10 @@
   },
   "plugins/git/ui/GitLineStats.tsx": {
     "definitions": {
-      "布局与操纵": ["GitLineStats", "GitLineTotals"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/GitBatch.tsx": {
-    "definitions": {
-      "布局与操纵": ["GitBatch"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/GitActions.tsx": {
-    "definitions": {
       "布局与操纵": [
-        "GitActions",
-        "Suggest",
-        "GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection"
-      ],
-      "命令按钮": ["GitActions/action", "GitActions/submitAction"],
-      "编辑输入": ["GitActions/input"]
-    },
-    "targets": [
-      "GitActions/plugins/git/ui/GitReviewDiff.tsx#GitReviewDiff@renderSelection → (inline)",
-      "GitActions/plugins/git/ui/MergeEditor.tsx#MergeEditor@Suggestion → plugins/git/ui/GitActions.tsx#Suggest"
-    ]
-  },
-  "plugins/git/ui/MergeEditor.tsx": {
-    "definitions": {
-      "内容与专用绘制": ["MergeCode", "MergeEditor", "MergeEditor/pane"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/PullForm.tsx": {
-    "definitions": {
-      "布局与操纵": ["PullForm"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/useGitFilters.ts": {
-    "definitions": {
-      "布局与操纵": ["ListContext"]
+        "GitLineStats",
+        "GitLineTotals"
+      ]
     },
     "targets": []
   },
@@ -558,6 +742,55 @@
         "GitListHeader",
         "GitListProvider",
         "GitListSlot"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitOutput.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GitOutput",
+        "PatchBody",
+        "PreviewFile",
+        "SummaryRows"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitPanel.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "GitFileTree"
+      ],
+      "布局与操纵": [
+        "GitPanel",
+        "GitPanel/render"
+      ],
+      "内容与专用绘制": [
+        "GitReview",
+        "GitReview/renderChange"
+      ]
+    },
+    "targets": [
+      "GitPanel/render → (inline)"
+    ]
+  },
+  "plugins/git/ui/GitReviewDiff.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "GitImageDiff",
+        "GitReviewDiff",
+        "GitReviewDiff/cell",
+        "GitReviewDiff/spacer",
+        "useLineControls/(returned)"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitRowMenu.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GitRowMenu"
       ]
     },
     "targets": []
@@ -576,88 +809,151 @@
   },
   "plugins/git/ui/GitWorkspace.tsx": {
     "definitions": {
-      "布局与操纵": ["CommitForm", "PickFiles"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/BranchPanel.tsx": {
-    "definitions": {
-      "导航与列表": ["BranchPanel", "BranchPanel/renderRow"],
-      "状态与统计": ["Tracking"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/BranchStart.tsx": {
-    "definitions": {
-      "选择控件": ["BranchStart"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/GitEntry.tsx": {
-    "definitions": {
-      "导航与列表": ["BranchList", "GitEntry"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/GitPanel.tsx": {
-    "definitions": {
-      "导航与列表": ["GitFileTree"],
-      "布局与操纵": ["GitPanel", "GitPanel/render"],
-      "内容与专用绘制": ["GitReview", "GitReview/renderChange"]
-    },
-    "targets": ["GitPanel/render → (inline)"]
-  },
-  "plugins/git/ui/GitReviewDiff.tsx": {
-    "definitions": {
-      "内容与专用绘制": [
-        "GitImageDiff",
-        "GitReviewDiff",
-        "GitReviewDiff/cell",
-        "GitReviewDiff/spacer",
-        "useLineControls/(returned)"
+      "布局与操纵": [
+        "CommitForm",
+        "PickFiles"
       ]
     },
     "targets": []
   },
   "plugins/git/ui/GithubPullFiles.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GithubPullFiles"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/GithubPullRequestReview.tsx": {
-    "definitions": {
-      "内容与专用绘制": ["GithubPullRequestReview", "GithubPullReviewContent"]
+      "内容与专用绘制": [
+        "GithubPullFiles"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/GithubPullNotes.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GithubPullNotes"]
+      "内容与专用绘制": [
+        "GithubPullNotes"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/GithubPullRequestList.tsx": {
     "definitions": {
-      "导航与列表": ["GithubPullRequestList"]
+      "导航与列表": [
+        "GithubPullRequestList"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GithubPullRequestReview.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "GithubPullRequestReview",
+        "GithubPullReviewContent"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/GithubPullSummary.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GithubPullSummary"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/ReviewFileTree.tsx": {
-    "definitions": {
-      "导航与列表": ["ReviewFileTree", "ReviewFileTree/entries"]
+      "内容与专用绘制": [
+        "GithubPullSummary"
+      ]
     },
     "targets": []
   },
   "plugins/git/ui/GithubReviewResource.tsx": {
     "definitions": {
-      "状态与统计": ["CodehubProblem", "GithubReviewResource"]
+      "状态与统计": [
+        "CodehubProblem",
+        "GithubReviewResource"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/HistoryFiles.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "HistoryFiles",
+        "HistoryPatch"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/MergeEditor.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "MergeCode",
+        "MergeEditor",
+        "MergeEditor/pane"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/PullForm.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "PullForm"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/RemoteFields.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "PruneChoice",
+        "PushSummary",
+        "PushTarget"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/RemotePanel.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "RemotePanel",
+        "RemoteLine",
+        "EditorDialog"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/ReviewFileTree.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "ReviewFileTree",
+        "ReviewFileTree/entries"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/StashPanel.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "StashPanel",
+        "StashPanel/actions",
+        "SavedFiles",
+        "SavedDiff"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/WorktreeDialog.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "WorktreeDialog"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/WorktreePicker.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "WorktreePicker"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/useGitFilters.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "ListContext"
+      ]
     },
     "targets": []
   },
@@ -682,53 +978,81 @@
   },
   "plugins/marketplace/ui/MarketPage.tsx": {
     "definitions": {
-      "布局与操纵": ["MarketPage"]
+      "布局与操纵": [
+        "MarketPage"
+      ]
     },
     "targets": []
   },
   "plugins/mcp/index.ts": {
     "definitions": {
-      "布局与操纵": ["apply/View"]
+      "布局与操纵": [
+        "apply/View"
+      ]
     },
-    "targets": ["apply/View → (inline)"]
+    "targets": [
+      "apply/View → (inline)"
+    ]
   },
   "plugins/mcp/ui/McpEditor.tsx": {
     "definitions": {
-      "编辑输入": ["Field", "HeadersEditor"],
-      "布局与操纵": ["McpEditor"]
+      "编辑输入": [
+        "Field",
+        "HeadersEditor"
+      ],
+      "布局与操纵": [
+        "McpEditor"
+      ]
     },
     "targets": []
   },
   "plugins/mcp/ui/McpImportDialog.tsx": {
     "definitions": {
-      "布局与操纵": ["McpImportDialog"]
+      "布局与操纵": [
+        "McpImportDialog"
+      ]
     },
     "targets": []
   },
   "plugins/mcp/ui/McpServiceDetails.tsx": {
     "definitions": {
-      "布局与操纵": ["McpServiceDetails"]
+      "布局与操纵": [
+        "McpServiceDetails"
+      ]
     },
     "targets": []
   },
   "plugins/mcp/ui/McpView.tsx": {
     "definitions": {
-      "布局与操纵": ["McpView"],
-      "导航与列表": ["McpServiceRow"],
-      "选择控件": ["McpView/builtinToggle"],
-      "命令按钮": ["McpView/testButton"]
+      "布局与操纵": [
+        "McpView"
+      ],
+      "导航与列表": [
+        "McpServiceRow"
+      ],
+      "选择控件": [
+        "McpView/builtinToggle"
+      ],
+      "命令按钮": [
+        "McpView/testButton"
+      ]
     },
     "targets": []
   },
   "plugins/mcp/ui/ProjectMcpStatus.tsx": {
     "definitions": {
-      "状态与统计": ["ProjectMcpStatus"]
+      "状态与统计": [
+        "ProjectMcpStatus"
+      ]
     },
     "targets": []
   },
   "plugins/mcp/ui/workbench.tsx": {
     "definitions": {
-      "布局与操纵": ["McpView", "McpWorkbench"]
+      "布局与操纵": [
+        "McpView",
+        "McpWorkbench"
+      ]
     },
     "targets": [
       "default → plugins/mcp/ui/McpView.tsx#McpView",
@@ -737,51 +1061,124 @@
   },
   "plugins/office/ui/PresentationEditor.tsx": {
     "definitions": {
-      "内容与专用绘制": ["PresentationEditor"]
+      "内容与专用绘制": [
+        "PresentationEditor"
+      ]
     },
     "targets": []
   },
   "plugins/office/ui/PresentationOverlays.tsx": {
     "definitions": {
-      "提示与确认": ["PresentationOverlays"]
+      "提示与确认": [
+        "PresentationOverlays"
+      ]
     },
     "targets": []
   },
   "plugins/office/ui/workbench.tsx": {
     "definitions": {
-      "布局与操纵": ["apply/panels/panelId/View"],
-      "图标与内容标识": ["PresentationTabIcon"]
+      "布局与操纵": [
+        "apply/panels/panelId/View"
+      ],
+      "图标与内容标识": [
+        "PresentationTabIcon"
+      ]
     },
-    "targets": ["apply/panels/panelId/View → (inline)"]
+    "targets": [
+      "apply/panels/panelId/View → (inline)"
+    ]
+  },
+  "plugins/optimization/index.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "apply/View"
+      ]
+    },
+    "targets": [
+      "apply/View → (inline)"
+    ]
+  },
+  "plugins/optimization/ui/JobDetail.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "CandidateDiff"
+      ],
+      "布局与操纵": [
+        "JobDetail"
+      ],
+      "编辑输入": [
+        "PlanEditor"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/optimization/ui/OptimizationView.tsx": {
+    "definitions": {
+      "编辑输入": [
+        "NewOptimization"
+      ],
+      "布局与操纵": [
+        "OptimizationPage",
+        "OptimizationView"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/optimization/ui/workbench.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "apply/CapabilityOptimizationPage"
+      ]
+    },
+    "targets": []
   },
   "plugins/project/conversation/changes/DiffAnnotationReview.tsx": {
     "definitions": {
-      "提示与确认": ["DiffAnnotationReview"]
+      "提示与确认": [
+        "DiffAnnotationReview"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/changes/TurnChangesDock.tsx": {
     "definitions": {
-      "状态与统计": ["Statistics", "TurnChangesReview/summary"],
+      "状态与统计": [
+        "Statistics",
+        "TurnChangesReview/summary"
+      ],
       "布局与操纵": [
         "TurnChangesDock",
         "TurnChangesSlot",
         "TurnChangesReview",
         "TurnChangesReview/panel"
       ],
-      "命令按钮": ["TurnChangesReview/controls"]
+      "命令按钮": [
+        "TurnChangesReview/controls"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/ActionRow.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "ActionRow"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/AnnotationCards.tsx": {
     "definitions": {
-      "提示与确认": ["AnnotationCards"]
+      "提示与确认": [
+        "AnnotationCards"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/AnnotationSummary.tsx": {
     "definitions": {
-      "布局与操纵": ["AnnotationSummary"]
+      "布局与操纵": [
+        "AnnotationSummary"
+      ]
     },
     "targets": []
   },
@@ -797,27 +1194,39 @@
   },
   "plugins/project/conversation/ui/BrowserElementSummary.tsx": {
     "definitions": {
-      "图标与内容标识": ["BrowserElementSummary"]
+      "图标与内容标识": [
+        "BrowserElementSummary"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ChatInput.tsx": {
     "definitions": {
-      "编辑输入": ["ChatInput"],
-      "命令按钮": ["ComposerActionHint"],
-      "图标与内容标识": ["StopIcon"]
+      "编辑输入": [
+        "ChatInput"
+      ],
+      "命令按钮": [
+        "ComposerActionHint"
+      ],
+      "图标与内容标识": [
+        "StopIcon"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ComposerPet.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ComposerPet"]
+      "内容与专用绘制": [
+        "ComposerPet"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ConversationNavigator.tsx": {
     "definitions": {
-      "导航与列表": ["ConversationNavigator"]
+      "导航与列表": [
+        "ConversationNavigator"
+      ]
     },
     "targets": []
   },
@@ -828,7 +1237,9 @@
         "ConversationTurnViewBase",
         "ConversationTurnViewBase/renderWorkItem"
       ],
-      "布局与操纵": ["WorkGroup"]
+      "布局与操纵": [
+        "WorkGroup"
+      ]
     },
     "targets": [
       "ConversationTurnViewBase/plugins/project/conversation/ui/ConversationTurnView.tsx#WorkGroup@renderItem → plugins/project/conversation/ui/ConversationTurnView.tsx#ConversationTurnViewBase/renderItem",
@@ -837,7 +1248,9 @@
   },
   "plugins/project/conversation/ui/EditDiffView.tsx": {
     "definitions": {
-      "导航与列表": ["DiffRowsView"],
+      "导航与列表": [
+        "DiffRowsView"
+      ],
       "内容与专用绘制": [
         "EditCard",
         "EditDiffView",
@@ -850,7 +1263,9 @@
   },
   "plugins/project/conversation/ui/EditorReferences.tsx": {
     "definitions": {
-      "内容与专用绘制": ["EditorReferences"]
+      "内容与专用绘制": [
+        "EditorReferences"
+      ]
     },
     "targets": []
   },
@@ -869,128 +1284,177 @@
         "EmbeddedUserRow",
         "EmbeddedWorkingIndicator"
       ],
-      "提示与确认": ["EmbeddedInteractions"]
+      "提示与确认": [
+        "EmbeddedInteractions"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/FileReferenceList.tsx": {
     "definitions": {
-      "内容与专用绘制": ["FileReferenceList"]
+      "内容与专用绘制": [
+        "FileReferenceList"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/FoxMotion.tsx": {
     "definitions": {
-      "内容与专用绘制": ["FoxMotion"]
+      "内容与专用绘制": [
+        "FoxMotion"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ImageAttachmentThumbnail.tsx": {
     "definitions": {
-      "图标与内容标识": ["ImageAttachmentThumbnail"]
+      "图标与内容标识": [
+        "ImageAttachmentThumbnail"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ImageAttachments.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ImageAttachments"]
+      "内容与专用绘制": [
+        "ImageAttachments"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/InputStatusBar.tsx": {
     "definitions": {
-      "状态与统计": ["ContextRing", "InputStatusRight"],
-      "图标与内容标识": ["ModelIcon", "ModelTag"],
-      "选择控件": ["ThoughtLevelPicker"],
-      "导航与列表": ["TurnStatusRow"]
+      "状态与统计": [
+        "ContextRing",
+        "InputStatusRight"
+      ],
+      "图标与内容标识": [
+        "ModelIcon",
+        "ModelTag"
+      ],
+      "选择控件": [
+        "ThoughtLevelPicker"
+      ],
+      "导航与列表": [
+        "TurnStatusRow"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/MessageAttachments.tsx": {
     "definitions": {
-      "内容与专用绘制": ["MessageAttachments"]
+      "内容与专用绘制": [
+        "MessageAttachments"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/OrdinaryToolCallCard.tsx": {
     "definitions": {
-      "布局与操纵": ["OrdinaryToolCallCard"]
+      "布局与操纵": [
+        "OrdinaryToolCallCard"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/PlanCard.tsx": {
     "definitions": {
-      "图标与内容标识": ["EntryStatusIcon"],
-      "内容与专用绘制": ["PlanCard", "PlanCardBase"]
+      "图标与内容标识": [
+        "EntryStatusIcon"
+      ],
+      "内容与专用绘制": [
+        "PlanCard",
+        "PlanCardBase"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/QueueDock.tsx": {
     "definitions": {
-      "布局与操纵": ["QueueDock"]
+      "布局与操纵": [
+        "QueueDock"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ReconnectButton.tsx": {
     "definitions": {
-      "命令按钮": ["ReconnectButton"],
-      "布局与操纵": ["SessionReconnect"]
+      "命令按钮": [
+        "ReconnectButton"
+      ],
+      "布局与操纵": [
+        "SessionReconnect"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ReplyQuotePopover.tsx": {
     "definitions": {
-      "提示与确认": ["ReplyQuotePopover"]
+      "提示与确认": [
+        "ReplyQuotePopover"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ReplyQuoteSelection.tsx": {
     "definitions": {
-      "布局与操纵": ["ReplyQuoteSelection"]
+      "布局与操纵": [
+        "ReplyQuoteSelection"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ReplyQuotes.tsx": {
     "definitions": {
-      "图标与内容标识": ["ComposerReplyQuotes", "SentReplyQuotes"]
-    },
-    "targets": []
-  },
-  "plugins/project/conversation/ui/replyQuoteView.ts": {
-    "definitions": {
-      "布局与操纵": ["ReplyQuoteNavigation"]
+      "图标与内容标识": [
+        "ComposerReplyQuotes",
+        "SentReplyQuotes"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/SessionDock.tsx": {
     "definitions": {
-      "布局与操纵": ["SessionDock"]
+      "布局与操纵": [
+        "SessionDock"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/SessionPerformanceBadge.tsx": {
     "definitions": {
-      "状态与统计": ["SessionPerformanceBadge"]
+      "状态与统计": [
+        "SessionPerformanceBadge"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/SessionStatusOverlay.tsx": {
     "definitions": {
-      "布局与操纵": ["Section"],
-      "提示与确认": ["SessionStatusOverlay"]
+      "布局与操纵": [
+        "Section"
+      ],
+      "提示与确认": [
+        "SessionStatusOverlay"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/SessionView.tsx": {
     "definitions": {
-      "状态与统计": ["DraftPromptChips", "EmptyPrompts"],
+      "状态与统计": [
+        "DraftPromptChips",
+        "EmptyPrompts"
+      ],
       "内容与专用绘制": [
         "HandoffTurn",
         "SessionItemView",
         "renderPlainItem",
         "renderSessionItem"
       ],
-      "布局与操纵": ["SessionView"]
+      "布局与操纵": [
+        "SessionView"
+      ]
     },
     "targets": [
       "SessionView/plugins/project/conversation/ui/ConversationTurnView.tsx#ConversationTurnView@renderItem → isPlain ? renderPlainItem : renderSessionItem"
@@ -998,129 +1462,180 @@
   },
   "plugins/project/conversation/ui/SkillReferenceTokens.tsx": {
     "definitions": {
-      "图标与内容标识": ["SkillReferenceToken"],
-      "布局与操纵": ["SkillReferenceTokens"]
+      "图标与内容标识": [
+        "SkillReferenceToken"
+      ],
+      "布局与操纵": [
+        "SkillReferenceTokens"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/StatusChipMenu.tsx": {
     "definitions": {
-      "提示与确认": ["StatusChipMenu"]
+      "提示与确认": [
+        "StatusChipMenu"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/StatusTaskProgress.tsx": {
     "definitions": {
-      "状态与统计": ["StatusTaskProgress", "TaskIndicator"],
-      "导航与列表": ["TaskRows"]
+      "状态与统计": [
+        "StatusTaskProgress",
+        "TaskIndicator"
+      ],
+      "导航与列表": [
+        "TaskRows"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/SubagentDetails.tsx": {
     "definitions": {
-      "布局与操纵": ["SubagentDetails"]
+      "布局与操纵": [
+        "SubagentDetails"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/SubagentProgressView.tsx": {
     "definitions": {
-      "状态与统计": ["SubagentProgressView"]
+      "状态与统计": [
+        "SubagentProgressView"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/SubagentToolRow.tsx": {
     "definitions": {
-      "导航与列表": ["SubagentToolRow"]
+      "导航与列表": [
+        "SubagentToolRow"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/SystemNotice.tsx": {
     "definitions": {
-      "状态与统计": ["SystemNotice", "SystemNoticeBase"]
+      "状态与统计": [
+        "SystemNotice",
+        "SystemNoticeBase"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/TerminalOutput.tsx": {
     "definitions": {
-      "内容与专用绘制": ["TerminalOutput"]
+      "内容与专用绘制": [
+        "TerminalOutput"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ThoughtBlock.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ThoughtBlock", "ThoughtBlockBase"]
+      "内容与专用绘制": [
+        "ThoughtBlock",
+        "ThoughtBlockBase"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ToolCallCard.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ToolCallCard", "ToolCallCardBase"]
+      "内容与专用绘制": [
+        "ToolCallCard",
+        "ToolCallCardBase"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/ToolContent.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ToolContent"]
+      "内容与专用绘制": [
+        "ToolContent"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/TurnUsageBadge.tsx": {
     "definitions": {
-      "状态与统计": ["TurnUsageBadge"]
+      "状态与统计": [
+        "TurnUsageBadge"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/UserMessage.tsx": {
     "definitions": {
-      "内容与专用绘制": ["UserMessage", "UserMessageBase"]
-    },
-    "targets": []
-  },
-  "plugins/project/conversation/ui/ActionRow.tsx": {
-    "definitions": {
-      "布局与操纵": ["ActionRow"]
+      "内容与专用绘制": [
+        "UserMessage",
+        "UserMessageBase"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/WorkGroupCard.tsx": {
     "definitions": {
-      "布局与操纵": ["WorkGroupCard"]
+      "布局与操纵": [
+        "WorkGroupCard"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/WorkIcon.tsx": {
     "definitions": {
-      "图标与内容标识": ["WorkIcon"]
+      "图标与内容标识": [
+        "WorkIcon"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/documentView.ts": {
     "definitions": {
-      "布局与操纵": ["ConversationDocumentContext"]
+      "布局与操纵": [
+        "ConversationDocumentContext"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/expansionState.tsx": {
     "definitions": {
-      "布局与操纵": ["ExpansionScopeProvider"]
+      "布局与操纵": [
+        "ExpansionScopeProvider"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/replyQuoteView.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "ReplyQuoteNavigation"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/toolAction.ts": {
     "definitions": {
-      "布局与操纵": ["FileLabels"]
+      "布局与操纵": [
+        "FileLabels"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/useExpansionState.ts": {
     "definitions": {
-      "布局与操纵": ["ExpansionScope"]
+      "布局与操纵": [
+        "ExpansionScope"
+      ]
     },
     "targets": []
   },
   "plugins/project/conversation/ui/workMotion.ts": {
     "definitions": {
-      "图标与内容标识": ["liveWorkContext"]
+      "图标与内容标识": [
+        "liveWorkContext"
+      ]
     },
     "targets": []
   },
@@ -1140,7 +1655,10 @@
   },
   "plugins/project/interactions/ui/ApprovalModal.tsx": {
     "definitions": {
-      "提示与确认": ["ApprovalDialog", "ApprovalModal"]
+      "提示与确认": [
+        "ApprovalDialog",
+        "ApprovalModal"
+      ]
     },
     "targets": []
   },
@@ -1152,21 +1670,32 @@
         "FormCard",
         "FormQueue"
       ],
-      "提示与确认": ["ElicitationModal", "ElicitationModalView"]
+      "提示与确认": [
+        "ElicitationModal",
+        "ElicitationModalView"
+      ]
     },
     "targets": []
   },
   "plugins/project/interactions/ui/QuestionDock.tsx": {
     "definitions": {
-      "布局与操纵": ["QuestionDock"],
-      "提示与确认": ["QuestionQueue"]
+      "布局与操纵": [
+        "QuestionDock"
+      ],
+      "提示与确认": [
+        "QuestionQueue"
+      ]
     },
     "targets": []
   },
   "plugins/project/interactions/ui/QuestionPanel.tsx": {
     "definitions": {
-      "选择控件": ["QuestionChoices"],
-      "布局与操纵": ["QuestionPanel"]
+      "选择控件": [
+        "QuestionChoices"
+      ],
+      "布局与操纵": [
+        "QuestionPanel"
+      ]
     },
     "targets": []
   },
@@ -1179,99 +1708,55 @@
     },
     "targets": []
   },
-  "plugins/project/ui/CloneProject.tsx": {
-    "definitions": {
-      "布局与操纵": ["CloneProject"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/GitRowMenu.tsx": {
-    "definitions": {
-      "布局与操纵": ["GitRowMenu"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/StashPanel.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "StashPanel",
-        "StashPanel/actions",
-        "SavedFiles",
-        "SavedDiff"
-      ]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/GitDialog.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "GitDialogHeader",
-        "GitConfirmationDialog",
-        "GitField",
-        "GitFooter",
-        "RepositoryHeading"
-      ]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/GitOutput.tsx": {
-    "definitions": {
-      "布局与操纵": ["GitOutput", "PatchBody", "PreviewFile", "SummaryRows"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/RemoteFields.tsx": {
-    "definitions": {
-      "布局与操纵": ["PruneChoice", "PushSummary", "PushTarget"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/RemotePanel.tsx": {
-    "definitions": {
-      "布局与操纵": ["RemotePanel", "RemoteLine", "EditorDialog"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/WorktreeDialog.tsx": {
-    "definitions": {
-      "布局与操纵": ["WorktreeDialog"]
-    },
-    "targets": []
-  },
-  "plugins/git/ui/WorktreePicker.tsx": {
-    "definitions": {
-      "布局与操纵": ["WorktreePicker"]
-    },
-    "targets": []
-  },
   "plugins/project/ui/AddProjectPanel.tsx": {
     "definitions": {
-      "布局与操纵": ["AddProjectPanel"],
-      "导航与列表": ["KnownProjectRow", "RemovedProjects"]
+      "布局与操纵": [
+        "AddProjectPanel"
+      ],
+      "导航与列表": [
+        "KnownProjectRow",
+        "RemovedProjects"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/ArchiveManagementSection.tsx": {
     "definitions": {
-      "布局与操纵": ["ArchiveManagementSection"]
+      "布局与操纵": [
+        "ArchiveManagementSection"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/ArchiveNotice.tsx": {
     "definitions": {
-      "提示与确认": ["ArchiveNotice"]
+      "提示与确认": [
+        "ArchiveNotice"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/project/ui/CloneProject.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "CloneProject"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/FilePathButton.tsx": {
     "definitions": {
-      "命令按钮": ["FilePathButton"]
+      "命令按钮": [
+        "FilePathButton"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/InteractionPicker.tsx": {
     "definitions": {
-      "选择控件": ["InteractionPicker"],
+      "选择控件": [
+        "InteractionPicker"
+      ],
       "内容与专用绘制": [
         "InteractionPicker/plugins/project/ui/SettingsPreviewPicker.tsx#SettingsPreviewPicker@renderPreview",
         "InteractionPreview"
@@ -1292,7 +1777,9 @@
   },
   "plugins/project/ui/MessageStreamPicker.tsx": {
     "definitions": {
-      "选择控件": ["MessageStreamPicker"],
+      "选择控件": [
+        "MessageStreamPicker"
+      ],
       "内容与专用绘制": [
         "MessageStreamPicker/plugins/project/ui/SettingsPreviewPicker.tsx#SettingsPreviewPicker@renderPreview",
         "renderPreviewItem"
@@ -1305,7 +1792,9 @@
   },
   "plugins/project/ui/NewTaskButtonGroup.tsx": {
     "definitions": {
-      "命令按钮": ["NewTaskButtonGroup"]
+      "命令按钮": [
+        "NewTaskButtonGroup"
+      ]
     },
     "targets": [
       "NewTaskButtonGroup/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#SquarePenIcon"
@@ -1313,15 +1802,23 @@
   },
   "plugins/project/ui/ProjectOverview.tsx": {
     "definitions": {
-      "布局与操纵": ["ProjectOverview"],
-      "状态与统计": ["ProjectSetup"],
-      "导航与列表": ["ProjectStatusRow"]
+      "布局与操纵": [
+        "ProjectOverview"
+      ],
+      "状态与统计": [
+        "ProjectSetup"
+      ],
+      "导航与列表": [
+        "ProjectStatusRow"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/ProjectRenameDialog.tsx": {
     "definitions": {
-      "提示与确认": ["ProjectRenameDialog"]
+      "提示与确认": [
+        "ProjectRenameDialog"
+      ]
     },
     "targets": []
   },
@@ -1359,37 +1856,49 @@
         "SessionsView",
         "TreeSection"
       ],
-      "编辑输入": ["SessionRenameInput"]
+      "编辑输入": [
+        "SessionRenameInput"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/ProjectWelcomeArt.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ProjectWelcomeArt"]
+      "内容与专用绘制": [
+        "ProjectWelcomeArt"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/SessionChildren.tsx": {
     "definitions": {
-      "导航与列表": ["SessionChildren"]
+      "导航与列表": [
+        "SessionChildren"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/SessionForkDialog.tsx": {
     "definitions": {
-      "提示与确认": ["SessionForkDialog"]
+      "提示与确认": [
+        "SessionForkDialog"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/SessionRunningIndicator.tsx": {
     "definitions": {
-      "状态与统计": ["SessionRunningIndicator"]
+      "状态与统计": [
+        "SessionRunningIndicator"
+      ]
     },
     "targets": []
   },
   "plugins/project/ui/SettingsPreviewPicker.tsx": {
     "definitions": {
-      "选择控件": ["SettingsPreviewPicker"]
+      "选择控件": [
+        "SettingsPreviewPicker"
+      ]
     },
     "targets": []
   },
@@ -1405,8 +1914,12 @@
   },
   "plugins/project/ui/bindings/workbenchNavigation.ts": {
     "definitions": {
-      "提示与确认": ["createProjectViewNavigation/renderAddProjectForm"],
-      "布局与操纵": ["createProjectViewNavigation/renderEditProjectForm"]
+      "提示与确认": [
+        "createProjectViewNavigation/renderAddProjectForm"
+      ],
+      "布局与操纵": [
+        "createProjectViewNavigation/renderEditProjectForm"
+      ]
     },
     "targets": [
       "createProjectViewNavigation/renderAddProjectForm → (inline)",
@@ -1415,9 +1928,13 @@
   },
   "plugins/project/ui/explorerProject.tsx": {
     "definitions": {
-      "选择控件": ["createExplorerProjectEntry/View"]
+      "选择控件": [
+        "createExplorerProjectEntry/View"
+      ]
     },
-    "targets": ["createExplorerProjectEntry/View → (inline)"]
+    "targets": [
+      "createExplorerProjectEntry/View → (inline)"
+    ]
   },
   "plugins/project/ui/preferencesView.tsx": {
     "definitions": {
@@ -1436,8 +1953,13 @@
         "NewSessionHeaderAction",
         "OwnerButton"
       ],
-      "提示与确认": ["ConnectErrorBanner"],
-      "布局与操纵": ["OverviewBar", "SessionBar"]
+      "提示与确认": [
+        "ConnectErrorBanner"
+      ],
+      "布局与操纵": [
+        "OverviewBar",
+        "SessionBar"
+      ]
     },
     "targets": [
       "projectConversationPageId/Banner → plugins/project/ui/projectHeaders.tsx#ConnectErrorBanner",
@@ -1448,7 +1970,9 @@
   },
   "plugins/project/ui/sessionArchiveMotion.ts": {
     "definitions": {
-      "布局与操纵": ["ArchiveMotionContext"]
+      "布局与操纵": [
+        "ArchiveMotionContext"
+      ]
     },
     "targets": []
   },
@@ -1503,15 +2027,21 @@
   },
   "plugins/project/ui/workbenchViews.tsx": {
     "definitions": {
-      "提示与确认": ["ProjectDialogs"],
-      "状态与统计": ["ProjectExitDetails"],
+      "提示与确认": [
+        "ProjectDialogs"
+      ],
+      "状态与统计": [
+        "ProjectExitDetails"
+      ],
       "布局与操纵": [
         "createProjectPages/OverviewPage",
         "createProjectPages/SessionPage",
         "createConversationPage/SessionPage",
         "createProjectPages/ConversationPage"
       ],
-      "导航与列表": ["createProjectSidebar/ProjectSidebar"]
+      "导航与列表": [
+        "createProjectSidebar/ProjectSidebar"
+      ]
     },
     "targets": [
       "\"project-dialogs\"/View → plugins/project/ui/workbenchViews.tsx#ProjectDialogs",
@@ -1519,30 +2049,38 @@
       "createProjectPages/projectOverviewPageId/View → plugins/project/ui/workbenchViews.tsx#createProjectPages/OverviewPage"
     ]
   },
-  "plugins/remoteProject/ui/ProjectFolderFields.tsx": {
-    "definitions": {
-      "布局与操纵": ["ProjectFolderFields"]
-    },
-    "targets": []
-  },
   "plugins/project/ui/workspaces/RemoveProjectDialog.tsx": {
     "definitions": {
-      "提示与确认": ["RemoveProjectDialog"]
+      "提示与确认": [
+        "RemoveProjectDialog"
+      ]
     },
     "targets": []
   },
   "plugins/project/usage/UsageHeatmap.tsx": {
     "definitions": {
-      "布局与操纵": ["Cell"],
-      "状态与统计": ["DailyCell", "UsageHeatmap", "WeeklyColumn"]
+      "布局与操纵": [
+        "Cell"
+      ],
+      "状态与统计": [
+        "DailyCell",
+        "UsageHeatmap",
+        "WeeklyColumn"
+      ]
     },
     "targets": []
   },
   "plugins/project/usage/UsageSettings.tsx": {
     "definitions": {
-      "状态与统计": ["Trend"],
-      "选择控件": ["UsageAgentFilter"],
-      "布局与操纵": ["UsageSettings"]
+      "状态与统计": [
+        "Trend"
+      ],
+      "选择控件": [
+        "UsageAgentFilter"
+      ],
+      "布局与操纵": [
+        "UsageSettings"
+      ]
     },
     "targets": []
   },
@@ -1561,25 +2099,42 @@
   },
   "plugins/remoteProject/ui/AddRemoteProjectModal.tsx": {
     "definitions": {
-      "提示与确认": ["AddRemoteProjectModal", "CreateProjectFormBody"]
+      "提示与确认": [
+        "AddRemoteProjectModal",
+        "CreateProjectFormBody"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/remoteProject/ui/ProjectFolderFields.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "ProjectFolderFields"
+      ]
     },
     "targets": []
   },
   "plugins/remoteProject/ui/RemoteDirectoryPickerModal.tsx": {
     "definitions": {
-      "提示与确认": ["RemoteDirectoryPickerModal"]
+      "提示与确认": [
+        "RemoteDirectoryPickerModal"
+      ]
     },
     "targets": []
   },
   "plugins/remoteProject/ui/RemoteHostFormModal.tsx": {
     "definitions": {
-      "提示与确认": ["RemoteHostFormModal"]
+      "提示与确认": [
+        "RemoteHostFormModal"
+      ]
     },
     "targets": []
   },
   "plugins/remoteProject/ui/RemoteHostsSettings.tsx": {
     "definitions": {
-      "布局与操纵": ["RemoteHostsSettings"]
+      "布局与操纵": [
+        "RemoteHostsSettings"
+      ]
     },
     "targets": []
   },
@@ -1626,24 +2181,44 @@
   },
   "plugins/scheduledTasks/ui/TaskEditor.tsx": {
     "definitions": {
-      "布局与操纵": ["EditorForm", "TaskEditor"],
-      "提示与确认": ["TrialResult"]
+      "布局与操纵": [
+        "EditorForm",
+        "TaskEditor"
+      ],
+      "提示与确认": [
+        "TrialResult"
+      ]
     },
     "targets": []
   },
   "plugins/scheduledTasks/ui/TaskPanels.tsx": {
     "definitions": {
-      "命令按钮": ["CloseButton"],
-      "内容与专用绘制": ["LogPanel"],
-      "布局与操纵": ["ScriptPanel"]
+      "命令按钮": [
+        "CloseButton"
+      ],
+      "内容与专用绘制": [
+        "LogPanel"
+      ],
+      "布局与操纵": [
+        "ScriptPanel"
+      ]
     },
     "targets": []
   },
   "plugins/scheduledTasks/ui/TaskViews.tsx": {
     "definitions": {
-      "导航与列表": ["RunHistory", "TaskSidebar"],
-      "布局与操纵": ["Section", "TaskPage", "TaskWorkspace"],
-      "状态与统计": ["SidebarMark"]
+      "导航与列表": [
+        "RunHistory",
+        "TaskSidebar"
+      ],
+      "布局与操纵": [
+        "Section",
+        "TaskPage",
+        "TaskWorkspace"
+      ],
+      "状态与统计": [
+        "SidebarMark"
+      ]
     },
     "targets": [
       "TaskSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
@@ -1651,9 +2226,17 @@
   },
   "plugins/scheduledTasks/ui/TriggerFields.tsx": {
     "definitions": {
-      "内容与专用绘制": ["CallExample"],
-      "编辑输入": ["EventFields", "Field", "ScheduleFields"],
-      "导航与列表": ["TriggerRows"]
+      "内容与专用绘制": [
+        "CallExample"
+      ],
+      "编辑输入": [
+        "EventFields",
+        "Field",
+        "ScheduleFields"
+      ],
+      "导航与列表": [
+        "TriggerRows"
+      ]
     },
     "targets": []
   },
@@ -1668,65 +2251,82 @@
       "\"time\"/Icon → shared/ui/icons.tsx#ClockIcon"
     ]
   },
-  "plugins/taskBoard/index.ts": {
+  "plugins/skills/ui/SkillCards.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "ActionsRow"
+      ],
+      "布局与操纵": [
+        "SkillCard"
+      ],
+      "导航与列表": [
+        "SkillGroup"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/skills/ui/SkillDetail.tsx": {
     "definitions": {
       "布局与操纵": [
-        "apply/sidebar/section/View",
-        "apply/sidebar/section/WorkArea"
+        "SkillDetail"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/skills/ui/SkillLibrary.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "LibraryPage",
+        "SkillLibrary"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/skills/ui/SkillPackageActions.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "SkillPackageActions"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/skills/ui/SkillsInstallerSection.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "SkillsInstallerSection"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/skills/ui/SkillsSourceSettings.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "SkillsSourceSettings"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/skills/ui/workbench.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "apply/Installer",
+        "apply/Source",
+        "apply/sidebar/\"plugin-management\"/WorkArea"
+      ],
+      "导航与列表": [
+        "apply/Sidebar"
       ]
     },
     "targets": [
-      "apply/sidebar/section/Icon → shared/ui/icons.tsx#KanbanIcon",
-      "apply/sidebar/section/View → (inline)",
-      "apply/sidebar/section/WorkArea → (inline)"
+      "apply/Installer → (inline)",
+      "apply/Sidebar/\"mcp\"/Icon → shared/ui/icons.tsx#PlugIcon",
+      "apply/Sidebar/\"optimization\"/Icon → shared/ui/icons.tsx#PuzzleIcon",
+      "apply/Sidebar/\"skills\"/Icon → shared/ui/icons.tsx#SkillIcon",
+      "apply/Source → (inline)",
+      "apply/sidebar/\"plugin-management\"/Icon → shared/ui/icons.tsx#PuzzleIcon",
+      "apply/sidebar/\"plugin-management\"/View → plugins/skills/ui/workbench.tsx#apply/Sidebar",
+      "apply/sidebar/\"plugin-management\"/WorkArea → (inline)"
     ]
-  },
-  "plugins/taskBoard/ui/BoardViews.tsx": {
-    "definitions": {
-      "布局与操纵": ["BoardColumn", "BoardWorkspace", "TaskCard"],
-      "导航与列表": ["BoardSidebar", "BoardSidebar/row"]
-    },
-    "targets": [
-      "BoardSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
-    ]
-  },
-  "plugins/taskBoard/ui/CalendarView.tsx": {
-    "definitions": {
-      "布局与操纵": ["CalendarView", "WeekRow"],
-      "内容与专用绘制": ["CalendarBar"]
-    },
-    "targets": []
-  },
-  "plugins/taskBoard/ui/DueBadge.tsx": {
-    "definitions": {
-      "状态与统计": ["DueBadge"]
-    },
-    "targets": []
-  },
-  "plugins/taskBoard/ui/LinkStatusMark.tsx": {
-    "definitions": {
-      "状态与统计": ["LinkStatusMark"]
-    },
-    "targets": []
-  },
-  "plugins/taskBoard/ui/TaskDetail.tsx": {
-    "definitions": {
-      "布局与操纵": ["TaskDetail"]
-    },
-    "targets": []
-  },
-  "plugins/taskBoard/ui/TimelineView.tsx": {
-    "definitions": {
-      "布局与操纵": ["TimelineView", "TimelineHeader", "EdgeHandle"],
-      "内容与专用绘制": ["TimelineRow"]
-    },
-    "targets": []
-  },
-  "plugins/taskBoard/ui/TaskMatterMark.tsx": {
-    "definitions": {
-      "状态与统计": ["TaskMatterMark"]
-    },
-    "targets": []
   },
   "plugins/supervisor/index.ts": {
     "definitions": {},
@@ -1741,7 +2341,47 @@
   },
   "plugins/supervisor/sessions/owner.ts": {
     "definitions": {},
-    "targets": ["createOwnerSource/Icon → shared/ui/icons.tsx#BotIcon"]
+    "targets": [
+      "createOwnerSource/Icon → shared/ui/icons.tsx#BotIcon"
+    ]
+  },
+  "plugins/supervisor/ui/Asks.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "AskLine"
+      ],
+      "命令按钮": [
+        "SessionAction"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/HomeTail.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "HomeTail",
+        "Say"
+      ],
+      "内容与专用绘制": [
+        "Ask"
+      ],
+      "命令按钮": [
+        "Starters",
+        "Upward"
+      ],
+      "导航与列表": [
+        "Results"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/InlineEdit.tsx": {
+    "definitions": {
+      "编辑输入": [
+        "InlineEdit"
+      ]
+    },
+    "targets": []
   },
   "plugins/supervisor/ui/LedgerView.tsx": {
     "definitions": {
@@ -1751,142 +2391,76 @@
         "GroupCard",
         "RecordRow"
       ],
-      "内容与专用绘制": ["Scope", "Input", "Detail", "Change"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/SupervisorSidebar.tsx": {
-    "definitions": {
-      "导航与列表": [
-        "SupervisorSidebar",
-        "Self",
-        "Matters",
-        "Group",
-        "Rows",
-        "MoreRow",
-        "MatterRow"
-      ],
-      "提示与确认": ["MatterCard"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/QuickActionsManager.tsx": {
-    "definitions": {
-      "布局与操纵": ["QuickActionsManager"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
-    "definitions": {
-      "布局与操纵": ["SupervisorWorkspace", "SidePanel"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/Asks.tsx": {
-    "definitions": {
-      "内容与专用绘制": ["AskLine"],
-      "命令按钮": ["SessionAction"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/fox/SupervisorComposerFox.tsx": {
-    "definitions": {
-      "内容与专用绘制": ["SupervisorComposerFox"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/fox/SupervisorPortrait.tsx": {
-    "definitions": {
-      "图标与内容标识": ["SupervisorPortrait"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/HomeTail.tsx": {
-    "definitions": {
-      "布局与操纵": ["HomeTail", "Say"],
-      "内容与专用绘制": ["Ask"],
-      "命令按钮": ["Starters", "Upward"],
-      "导航与列表": ["Results"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/InlineEdit.tsx": {
-    "definitions": {
-      "编辑输入": ["InlineEdit"]
+      "内容与专用绘制": [
+        "Scope",
+        "Input",
+        "Detail",
+        "Change"
+      ]
     },
     "targets": []
   },
   "plugins/supervisor/ui/ProgressPanel.tsx": {
     "definitions": {
-      "布局与操纵": ["ProgressPanel", "Section"],
-      "命令按钮": ["EditButton"],
-      "状态与统计": ["Mark"],
-      "内容与专用绘制": ["Goal", "Criteria", "OwnChoices"],
-      "导航与列表": ["LeftRow", "DoneRow", "Works", "WorkRow"]
+      "布局与操纵": [
+        "ProgressPanel",
+        "Section"
+      ],
+      "命令按钮": [
+        "EditButton"
+      ],
+      "状态与统计": [
+        "Mark"
+      ],
+      "内容与专用绘制": [
+        "Goal",
+        "Criteria",
+        "OwnChoices"
+      ],
+      "导航与列表": [
+        "LeftRow",
+        "DoneRow",
+        "Works",
+        "WorkRow"
+      ]
     },
     "targets": []
   },
-  "plugins/supervisor/ui/RunPanel.tsx": {
+  "plugins/supervisor/ui/QuickActionsManager.tsx": {
     "definitions": {
-      "布局与操纵": ["RunPanel"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/settings/AskSettings.tsx": {
-    "definitions": {
-      "布局与操纵": ["AskSettings"],
-      "编辑输入": ["Tag", "AddTag"]
-    },
-    "targets": [
-      "代码写法 → shared/ui/icons.tsx#CodeIcon",
-      "修改接口 → shared/ui/icons.tsx#PlugIcon",
-      "修改表结构 → shared/ui/icons.tsx#DatabaseIcon",
-      "修改配置 → shared/ui/icons.tsx#SlidersHorizontalIcon",
-      "功能取舍 → shared/ui/icons.tsx#SparklesIcon",
-      "升级版本 → shared/ui/icons.tsx#ArrowUpIcon",
-      "命名 → shared/ui/icons.tsx#PencilIcon",
-      "安装依赖 → shared/ui/icons.tsx#PuzzleIcon",
-      "结果验收 → shared/ui/icons.tsx#CheckIcon"
-    ]
-  },
-  "plugins/supervisor/ui/settings/GeneralSettings.tsx": {
-    "definitions": {
-      "布局与操纵": ["GeneralSettings", "Fold", "Excluded"],
-      "导航与列表": ["FoldRow"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/settings/RuleSettings.tsx": {
-    "definitions": {
-      "布局与操纵": ["RuleSettings"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/settings/ScheduleSettings.tsx": {
-    "definitions": {
-      "布局与操纵": ["ScheduleSettings"],
-      "导航与列表": ["TaskRow"]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/settings/blocks.tsx": {
-    "definitions": {
-      "布局与操纵": ["Block", "Row"],
-      "提示与确认": ["RemoveAction"],
-      "编辑输入": ["AddLine"]
+      "布局与操纵": [
+        "QuickActionsManager"
+      ]
     },
     "targets": []
   },
   "plugins/supervisor/ui/RecordsView.tsx": {
     "definitions": {
-      "布局与操纵": ["RecordsView", "RunList", "RunCard"],
-      "提示与确认": ["ExportDialog"]
+      "布局与操纵": [
+        "RecordsView",
+        "RunList",
+        "RunCard"
+      ],
+      "提示与确认": [
+        "ExportDialog"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/RunPanel.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "RunPanel"
+      ]
     },
     "targets": []
   },
   "plugins/supervisor/ui/SettingsView.tsx": {
     "definitions": {
-      "布局与操纵": ["SettingsView", "Who"]
+      "布局与操纵": [
+        "SettingsView",
+        "Who"
+      ]
     },
     "targets": [
       "\"asks\"/Icon → shared/ui/icons.tsx#ShieldCheckIcon",
@@ -1899,12 +2473,51 @@
       "\"schedules\"/View → plugins/supervisor/ui/settings/ScheduleSettings.tsx#ScheduleSettings"
     ]
   },
+  "plugins/supervisor/ui/SupervisorSidebar.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "SupervisorSidebar",
+        "Self",
+        "Matters",
+        "Group",
+        "Rows",
+        "MoreRow",
+        "MatterRow"
+      ],
+      "提示与确认": [
+        "MatterCard"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "SupervisorWorkspace",
+        "SidePanel"
+      ]
+    },
+    "targets": []
+  },
   "plugins/supervisor/ui/ThreadView.tsx": {
     "definitions": {
-      "布局与操纵": ["ThreadView", "Header", "MatterHeader", "MatterTail"],
-      "内容与专用绘制": ["MatterComposerFox", "Title"],
-      "命令按钮": ["Menu", "ProgressChip"],
-      "编辑输入": ["TitleInput"]
+      "布局与操纵": [
+        "ThreadView",
+        "Header",
+        "MatterHeader",
+        "MatterTail"
+      ],
+      "内容与专用绘制": [
+        "MatterComposerFox",
+        "Title"
+      ],
+      "命令按钮": [
+        "Menu",
+        "ProgressChip"
+      ],
+      "编辑输入": [
+        "TitleInput"
+      ]
     },
     "targets": []
   },
@@ -1921,93 +2534,221 @@
     },
     "targets": []
   },
+  "plugins/supervisor/ui/fox/SupervisorComposerFox.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "SupervisorComposerFox"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/fox/SupervisorPortrait.tsx": {
+    "definitions": {
+      "图标与内容标识": [
+        "SupervisorPortrait"
+      ]
+    },
+    "targets": []
+  },
   "plugins/supervisor/ui/parts.tsx": {
     "definitions": {
-      "状态与统计": ["ProgressRing", "ProjectTag"],
-      "内容与专用绘制": ["MatterReferences"]
+      "状态与统计": [
+        "ProgressRing",
+        "ProjectTag"
+      ],
+      "内容与专用绘制": [
+        "MatterReferences"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/AskSettings.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "AskSettings"
+      ],
+      "编辑输入": [
+        "Tag",
+        "AddTag"
+      ]
+    },
+    "targets": [
+      "代码写法 → shared/ui/icons.tsx#CodeIcon",
+      "修改接口 → shared/ui/icons.tsx#PlugIcon",
+      "修改表结构 → shared/ui/icons.tsx#DatabaseIcon",
+      "修改配置 → shared/ui/icons.tsx#SlidersHorizontalIcon",
+      "功能取舍 → shared/ui/icons.tsx#SparklesIcon",
+      "升级版本 → shared/ui/icons.tsx#ArrowUpIcon",
+      "命名 → shared/ui/icons.tsx#PencilIcon",
+      "安装依赖 → shared/ui/icons.tsx#PuzzleIcon",
+      "结果验收 → shared/ui/icons.tsx#CheckIcon"
+    ]
+  },
+  "plugins/supervisor/ui/settings/GeneralSettings.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "GeneralSettings",
+        "Fold",
+        "Excluded"
+      ],
+      "导航与列表": [
+        "FoldRow"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/RuleSettings.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "RuleSettings"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/ScheduleSettings.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "ScheduleSettings"
+      ],
+      "导航与列表": [
+        "TaskRow"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/blocks.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "Block",
+        "Row"
+      ],
+      "提示与确认": [
+        "RemoveAction"
+      ],
+      "编辑输入": [
+        "AddLine"
+      ]
     },
     "targets": []
   },
   "plugins/supervisor/ui/supervisorHooks.ts": {
     "definitions": {
-      "布局与操纵": ["SupervisorUiContext"]
+      "布局与操纵": [
+        "SupervisorUiContext"
+      ]
     },
     "targets": []
   },
-  "plugins/skills/ui/SkillCards.tsx": {
-    "definitions": {
-      "命令按钮": ["ActionsRow"],
-      "布局与操纵": ["SkillCard"],
-      "导航与列表": ["SkillGroup"]
-    },
-    "targets": []
-  },
-  "plugins/skills/ui/SkillDetail.tsx": {
-    "definitions": {
-      "布局与操纵": ["SkillDetail"]
-    },
-    "targets": []
-  },
-  "plugins/skills/ui/SkillLibrary.tsx": {
-    "definitions": {
-      "布局与操纵": ["LibraryPage", "SkillLibrary"]
-    },
-    "targets": []
-  },
-  "plugins/skills/ui/SkillPackageActions.tsx": {
-    "definitions": {
-      "命令按钮": ["SkillPackageActions"]
-    },
-    "targets": []
-  },
-  "plugins/skills/ui/SkillsInstallerSection.tsx": {
-    "definitions": {
-      "布局与操纵": ["SkillsInstallerSection"]
-    },
-    "targets": []
-  },
-  "plugins/skills/ui/SkillsSourceSettings.tsx": {
-    "definitions": {
-      "布局与操纵": ["SkillsSourceSettings"]
-    },
-    "targets": []
-  },
-  "plugins/skills/ui/workbench.tsx": {
+  "plugins/taskBoard/index.ts": {
     "definitions": {
       "布局与操纵": [
-        "apply/Installer",
-        "apply/Source",
-        "apply/sidebar/\"plugin-management\"/WorkArea"
-      ],
-      "导航与列表": ["apply/Sidebar"]
+        "apply/sidebar/section/View",
+        "apply/sidebar/section/WorkArea"
+      ]
     },
     "targets": [
-      "apply/Installer → (inline)",
-      "apply/Sidebar/\"mcp\"/Icon → shared/ui/icons.tsx#PlugIcon",
-      "apply/Sidebar/\"optimization\"/Icon → shared/ui/icons.tsx#PuzzleIcon",
-      "apply/Sidebar/\"skills\"/Icon → shared/ui/icons.tsx#SkillIcon",
-      "apply/Source → (inline)",
-      "apply/sidebar/\"plugin-management\"/Icon → shared/ui/icons.tsx#PuzzleIcon",
-      "apply/sidebar/\"plugin-management\"/View → plugins/skills/ui/workbench.tsx#apply/Sidebar",
-      "apply/sidebar/\"plugin-management\"/WorkArea → (inline)"
+      "apply/sidebar/section/Icon → shared/ui/icons.tsx#KanbanIcon",
+      "apply/sidebar/section/View → (inline)",
+      "apply/sidebar/section/WorkArea → (inline)"
     ]
+  },
+  "plugins/taskBoard/ui/BoardViews.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "BoardColumn",
+        "BoardWorkspace",
+        "TaskCard"
+      ],
+      "导航与列表": [
+        "BoardSidebar",
+        "BoardSidebar/row"
+      ]
+    },
+    "targets": [
+      "BoardSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
+    ]
+  },
+  "plugins/taskBoard/ui/CalendarView.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "CalendarView",
+        "WeekRow"
+      ],
+      "内容与专用绘制": [
+        "CalendarBar"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/DueBadge.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "DueBadge"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/LinkStatusMark.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "LinkStatusMark"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/TaskDetail.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "TaskDetail"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/TaskMatterMark.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "TaskMatterMark"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/TimelineView.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "TimelineView",
+        "TimelineHeader",
+        "EdgeHandle"
+      ],
+      "内容与专用绘制": [
+        "TimelineRow"
+      ]
+    },
+    "targets": []
   },
   "plugins/terminal/ui/TerminalPanel.tsx": {
     "definitions": {
-      "内容与专用绘制": ["TerminalPanel"],
-      "导航与列表": ["TerminalTabChip"]
+      "内容与专用绘制": [
+        "TerminalPanel"
+      ],
+      "导航与列表": [
+        "TerminalTabChip"
+      ]
     },
     "targets": []
   },
   "plugins/terminal/ui/TerminalSessionView.tsx": {
     "definitions": {
-      "内容与专用绘制": ["TerminalSessionView"]
+      "内容与专用绘制": [
+        "TerminalSessionView"
+      ]
     },
     "targets": []
   },
   "plugins/terminal/ui/workbench.ts": {
     "definitions": {
-      "布局与操纵": ["terminalDock/\"terminal\"/View"]
+      "布局与操纵": [
+        "terminalDock/\"terminal\"/View"
+      ]
     },
     "targets": [
       "apply/docks → plugins/terminal/ui/workbench.ts#terminalDock",
@@ -2017,66 +2758,97 @@
   },
   "plugins/tools/ui/ToolBuilder.tsx": {
     "definitions": {
-      "编辑输入": ["NewToolForm"],
-      "状态与统计": ["ViolationList"],
-      "内容与专用绘制": ["ProjectDetail"]
+      "编辑输入": [
+        "NewToolForm"
+      ],
+      "状态与统计": [
+        "ViolationList"
+      ],
+      "内容与专用绘制": [
+        "ProjectDetail"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/ToolManagement.tsx": {
     "definitions": {
-      "布局与操纵": ["Section"],
-      "内容与专用绘制": ["ToolManagement"]
+      "布局与操纵": [
+        "Section"
+      ],
+      "内容与专用绘制": [
+        "ToolManagement"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/ToolPath.tsx": {
     "definitions": {
-      "布局与操纵": ["ToolPath"]
+      "布局与操纵": [
+        "ToolPath"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/ToolPreview.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ToolPreview"]
+      "内容与专用绘制": [
+        "ToolPreview"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/ToolPreviewTab.tsx": {
     "definitions": {
-      "布局与操纵": ["ToolPreviewTab"]
+      "布局与操纵": [
+        "ToolPreviewTab"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/ToolProjects.tsx": {
     "definitions": {
-      "导航与列表": ["ToolProjectList"]
+      "导航与列表": [
+        "ToolProjectList"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/ToolRuntimePanel.tsx": {
     "definitions": {
-      "布局与操纵": ["ToolRuntimePanel"]
+      "布局与操纵": [
+        "ToolRuntimePanel"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/ToolsPanel.tsx": {
     "definitions": {
-      "提示与确认": ["EmptyLibrary"],
-      "布局与操纵": ["ToolsPanel"]
+      "提示与确认": [
+        "EmptyLibrary"
+      ],
+      "布局与操纵": [
+        "ToolsPanel"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/surface.tsx": {
     "definitions": {
-      "布局与操纵": ["ToolsPanelSurface"]
+      "布局与操纵": [
+        "ToolsPanelSurface"
+      ]
     },
     "targets": []
   },
   "plugins/tools/ui/workbench.tsx": {
     "definitions": {
-      "布局与操纵": ["apply/RuntimeView", "apply/ToolsView"],
-      "内容与专用绘制": ["apply/panels/previewKind/View"]
+      "布局与操纵": [
+        "apply/RuntimeView",
+        "apply/ToolsView"
+      ],
+      "内容与专用绘制": [
+        "apply/panels/previewKind/View"
+      ]
     },
     "targets": [
       "apply/panels/\"tools\"/Icon → shared/ui/icons.tsx#ToolboxIcon",
@@ -2087,13 +2859,17 @@
   },
   "plugins/trace/ui/AgentView.tsx": {
     "definitions": {
-      "状态与统计": ["AgentView"]
+      "状态与统计": [
+        "AgentView"
+      ]
     },
     "targets": []
   },
   "plugins/trace/ui/StepDetail.tsx": {
     "definitions": {
-      "状态与统计": ["Metrics"],
+      "状态与统计": [
+        "Metrics"
+      ],
       "内容与专用绘制": [
         "Content",
         "Fold",
@@ -2102,54 +2878,77 @@
         "StepDetail"
       ]
     },
-    "targets": ["import → react-markdown"]
+    "targets": [
+      "import → react-markdown"
+    ]
   },
   "plugins/trace/ui/TraceAnalysis.tsx": {
     "definitions": {
-      "状态与统计": ["RoundTimeline", "TokenAnalysis", "TraceUsage"]
+      "状态与统计": [
+        "RoundTimeline",
+        "TokenAnalysis",
+        "TraceUsage"
+      ]
     },
     "targets": []
   },
   "plugins/trace/ui/TraceEvidence.tsx": {
     "definitions": {
-      "导航与列表": ["TraceEvidence", "TraceEvidence/agentRows"]
+      "导航与列表": [
+        "TraceEvidence",
+        "TraceEvidence/agentRows"
+      ]
     },
     "targets": []
   },
   "plugins/trace/ui/TraceFiles.tsx": {
     "definitions": {
-      "导航与列表": ["TraceFiles"]
+      "导航与列表": [
+        "TraceFiles"
+      ]
     },
     "targets": []
   },
   "plugins/trace/ui/TraceInspector.tsx": {
     "definitions": {
-      "导航与列表": ["RoundSteps"],
-      "布局与操纵": ["TraceInspector"]
+      "导航与列表": [
+        "RoundSteps"
+      ],
+      "布局与操纵": [
+        "TraceInspector"
+      ]
     },
     "targets": []
   },
   "plugins/trace/ui/TracePanel.tsx": {
     "definitions": {
-      "布局与操纵": ["TracePanel"]
+      "布局与操纵": [
+        "TracePanel"
+      ]
     },
     "targets": []
   },
   "plugins/trace/ui/TraceStatus.tsx": {
     "definitions": {
-      "状态与统计": ["StatusLabel"]
+      "状态与统计": [
+        "StatusLabel"
+      ]
     },
     "targets": []
   },
   "plugins/trace/ui/TraceTree.tsx": {
     "definitions": {
-      "导航与列表": ["TraceTree"]
+      "导航与列表": [
+        "TraceTree"
+      ]
     },
     "targets": []
   },
   "plugins/trace/ui/workbench.tsx": {
     "definitions": {
-      "布局与操纵": ["apply/panels/\"trace\"/View"]
+      "布局与操纵": [
+        "apply/panels/\"trace\"/View"
+      ]
     },
     "targets": [
       "apply/panels/\"trace\"/Icon → shared/ui/icons.tsx#ActivityIcon",
@@ -2158,7 +2957,9 @@
   },
   "plugins/updates/ui/DesktopUpdate.tsx": {
     "definitions": {
-      "命令按钮": ["UpdateButton"],
+      "命令按钮": [
+        "UpdateButton"
+      ],
       "布局与操纵": [
         "DownloadSummary",
         "TransferDetails",
@@ -2170,13 +2971,18 @@
   },
   "plugins/updates/ui/ReleaseHistory.tsx": {
     "definitions": {
-      "布局与操纵": ["ReleaseHistory"]
+      "布局与操纵": [
+        "ReleaseHistory"
+      ]
     },
     "targets": []
   },
   "plugins/updates/ui/UpdateReleaseNotes.tsx": {
     "definitions": {
-      "布局与操纵": ["ReleaseNotes", "UpdateReleaseNotes"]
+      "布局与操纵": [
+        "ReleaseNotes",
+        "UpdateReleaseNotes"
+      ]
     },
     "targets": []
   },
@@ -2186,7 +2992,9 @@
         "apply/headerIndicators/\"updates\"/View",
         "updateSettings/\"updates\"/View"
       ],
-      "提示与确认": ["apply/overlays/\"updates-dialog\"/View"]
+      "提示与确认": [
+        "apply/overlays/\"updates-dialog\"/View"
+      ]
     },
     "targets": [
       "apply/headerIndicators/\"updates\"/View → (inline)",
@@ -2204,14 +3012,20 @@
         "VisualBlock",
         "VisualBody"
       ],
-      "命令按钮": ["VisualActions"],
-      "状态与统计": ["VisualPending"]
+      "命令按钮": [
+        "VisualActions"
+      ],
+      "状态与统计": [
+        "VisualPending"
+      ]
     },
     "targets": []
   },
   "plugins/visual/ui/workbench.tsx": {
     "definitions": {
-      "内容与专用绘制": ["apply/VisualBlockView"]
+      "内容与专用绘制": [
+        "apply/VisualBlockView"
+      ]
     },
     "targets": [
       "apply/markdownCodeRenderers/\"visual\"/View → plugins/visual/ui/workbench.tsx#apply/VisualBlockView"
@@ -2219,7 +3033,9 @@
   },
   "plugins/voiceInput/index.ts": {
     "definitions": {
-      "布局与操纵": ["apply/settings/name/View"]
+      "布局与操纵": [
+        "apply/settings/name/View"
+      ]
     },
     "targets": [
       "apply/settings/name/Icon → shared/ui/icons.tsx#MicIcon",
@@ -2228,19 +3044,27 @@
   },
   "plugins/voiceInput/ui/Dictation.tsx": {
     "definitions": {
-      "布局与操纵": ["Dictation"]
+      "布局与操纵": [
+        "Dictation"
+      ]
     },
     "targets": []
   },
   "plugins/voiceInput/ui/Settings.tsx": {
     "definitions": {
-      "布局与操纵": ["Resources", "Settings", "VoiceShortcut"]
+      "布局与操纵": [
+        "Resources",
+        "Settings",
+        "VoiceShortcut"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/composition/workbench.ts": {
     "definitions": {
-      "选择控件": ["DesktopWorkbench/overlays/\"open-with\"/View"]
+      "选择控件": [
+        "DesktopWorkbench/overlays/\"open-with\"/View"
+      ]
     },
     "targets": [
       "DesktopWorkbench/Window → plugins/workbench/composition/workbench.ts#DesktopWorkbench/Window",
@@ -2255,106 +3079,174 @@
   },
   "plugins/workbench/ui/ActivityRail.tsx": {
     "definitions": {
-      "导航与列表": ["ActivityRail", "ActivityRailEntry"]
+      "导航与列表": [
+        "ActivityRail",
+        "ActivityRailEntry"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/CloseConfirmModal.tsx": {
     "definitions": {
-      "提示与确认": ["CloseConfirmModal", "ExitOverlay"]
+      "提示与确认": [
+        "CloseConfirmModal",
+        "ExitOverlay"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/CloseGuard.tsx": {
     "definitions": {
-      "提示与确认": ["CloseGuard"]
+      "提示与确认": [
+        "CloseGuard"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/workbench/ui/CodeIntelligenceSettings.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "Btn",
+        "CodeIntelligenceSettings",
+        "EditorIntelligence",
+        "IntelligencePanel",
+        "IntelligencePanel/option",
+        "IntelligencePanel/prompt"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/ContentArea.tsx": {
     "definitions": {
-      "布局与操纵": ["ContentArea"]
+      "布局与操纵": [
+        "ContentArea"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/ContextBar.tsx": {
     "definitions": {
-      "布局与操纵": ["ContextBar", "DockToggle", "SidePaneToggle"],
-      "提示与确认": ["HelpMenu", "HelpMenuButton"]
+      "布局与操纵": [
+        "ContextBar",
+        "DockToggle",
+        "SidePaneToggle"
+      ],
+      "提示与确认": [
+        "HelpMenu",
+        "HelpMenuButton"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/DependencyCheck.tsx": {
     "definitions": {
-      "编辑输入": ["DependencyCheck"]
+      "编辑输入": [
+        "DependencyCheck"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/EditorSettings.tsx": {
     "definitions": {
-      "编辑输入": ["CodeDisplaySettings", "EditorSettings", "EditorSettings/number"]
+      "编辑输入": [
+        "CodeDisplaySettings",
+        "EditorSettings",
+        "EditorSettings/number"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/EnvironmentSettings.tsx": {
     "definitions": {
-      "布局与操纵": ["BoundEnvironment", "Environment", "EnvironmentSettings"]
+      "布局与操纵": [
+        "BoundEnvironment",
+        "Environment",
+        "EnvironmentSettings"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/HeaderIndicators.tsx": {
     "definitions": {
-      "状态与统计": ["HeaderIndicators"]
+      "状态与统计": [
+        "HeaderIndicators"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/SettingsPage.tsx": {
     "definitions": {
-      "提示与确认": ["ResetConfirm"],
-      "布局与操纵": ["SettingsContent", "SettingsPage", "SettingsPanel"]
+      "提示与确认": [
+        "ResetConfirm"
+      ],
+      "布局与操纵": [
+        "SettingsContent",
+        "SettingsPage",
+        "SettingsPanel"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/ShortcutSettings.tsx": {
     "definitions": {
-      "编辑输入": ["EditKeys"],
-      "导航与列表": ["ShortcutList", "ShortcutSettings"]
+      "编辑输入": [
+        "EditKeys"
+      ],
+      "导航与列表": [
+        "ShortcutList",
+        "ShortcutSettings"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/SidebarFooter.tsx": {
     "definitions": {
-      "导航与列表": ["SidebarFooter"]
+      "导航与列表": [
+        "SidebarFooter"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/SidebarToggle.tsx": {
     "definitions": {
-      "导航与列表": ["SidebarToggle"]
+      "导航与列表": [
+        "SidebarToggle"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/StartupGate.tsx": {
     "definitions": {
-      "布局与操纵": ["StartupGate", "StartupScreen"]
+      "布局与操纵": [
+        "StartupGate",
+        "StartupScreen"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/ToastHost.tsx": {
     "definitions": {
-      "状态与统计": ["ToastEntry", "ToastHost"]
+      "状态与统计": [
+        "ToastEntry",
+        "ToastHost"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/WindowControls.tsx": {
     "definitions": {
-      "布局与操纵": ["WindowControls"]
+      "布局与操纵": [
+        "WindowControls"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/WorkbenchShell.tsx": {
     "definitions": {
-      "布局与操纵": ["WorkbenchShell"]
+      "布局与操纵": [
+        "SidebarWordmark",
+        "WorkbenchShell"
+      ]
     },
     "targets": [
       "WorkbenchShell/plugins/workbench/ui/WorkbenchShell.tsx#WorkbenchShell/Footer@Footer → plugins/workbench/ui/SidebarFooter.tsx#SidebarFooter"
@@ -2362,13 +3254,19 @@
   },
   "plugins/workbench/ui/WorkbenchWindow.tsx": {
     "definitions": {
-      "布局与操纵": ["WindowContent", "WorkbenchWindow"]
+      "布局与操纵": [
+        "WindowContent",
+        "WorkbenchWindow"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/WorkspaceGate.tsx": {
     "definitions": {
-      "布局与操纵": ["BlockingScreen", "WorkspaceGate"]
+      "布局与操纵": [
+        "BlockingScreen",
+        "WorkspaceGate"
+      ]
     },
     "targets": [
       "WorkspaceGate/plugins/workbench/ui/WorkspaceGate.tsx#WorkspaceGate/Gate@BlockingScreen → plugins/workbench/ui/WorkspaceGate.tsx#BlockingScreen"
@@ -2376,44 +3274,63 @@
   },
   "plugins/workbench/ui/bindings/react.ts": {
     "definitions": {
-      "布局与操纵": ["WorkbenchContext"]
+      "布局与操纵": [
+        "WorkbenchContext"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/columnResizeContext.ts": {
     "definitions": {
-      "布局与操纵": ["ColumnResizeContext"]
+      "布局与操纵": [
+        "ColumnResizeContext"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/right-panel/FullViewHost.tsx": {
     "definitions": {
-      "布局与操纵": ["FullViewHost"]
+      "布局与操纵": [
+        "FullViewHost"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/right-panel/NewTabPane.tsx": {
     "definitions": {
-      "导航与列表": ["Available", "NewTabPane"]
+      "导航与列表": [
+        "Available",
+        "NewTabPane"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/right-panel/PanelTabStrip.tsx": {
     "definitions": {
-      "导航与列表": ["PanelTabStrip", "PanelTabTrigger"]
+      "导航与列表": [
+        "PanelTabStrip",
+        "PanelTabTrigger"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/right-panel/RightPanel.tsx": {
     "definitions": {
-      "布局与操纵": ["PanelWorkspace", "ProjectPanel"]
+      "布局与操纵": [
+        "PanelWorkspace",
+        "ProjectPanel"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/right-panel/TabOverviewPopover.tsx": {
     "definitions": {
-      "提示与确认": ["TabOverviewPopover"],
-      "导航与列表": ["TabOverviewPopover/renderRows"]
+      "提示与确认": [
+        "TabOverviewPopover"
+      ],
+      "导航与列表": [
+        "TabOverviewPopover/renderRows"
+      ]
     },
     "targets": []
   },
@@ -2429,13 +3346,17 @@
   },
   "plugins/workbench/ui/right-panel/panelTabModel.tsx": {
     "definitions": {
-      "图标与内容标识": ["PanelTabIcon"]
+      "图标与内容标识": [
+        "PanelTabIcon"
+      ]
     },
     "targets": []
   },
   "plugins/workbench/ui/settingsContributions.tsx": {
     "definitions": {
-      "布局与操纵": ["GeneralSettings"]
+      "布局与操纵": [
+        "GeneralSettings"
+      ]
     },
     "targets": [
       "\"code-intelligence\"/Icon → shared/ui/icons.tsx#CodeSlashIcon",
@@ -2458,25 +3379,35 @@
   },
   "plugins/workflow/editing/draftSessions.ts": {
     "definitions": {
-      "布局与操纵": ["createDraftEditor/renderSession"]
+      "布局与操纵": [
+        "createDraftEditor/renderSession"
+      ]
     },
-    "targets": ["createDraftEditor/renderSession → (inline)"]
+    "targets": [
+      "createDraftEditor/renderSession → (inline)"
+    ]
   },
   "plugins/workflow/ui/AiComposeDialog.tsx": {
     "definitions": {
-      "编辑输入": ["AiComposeDialog"]
+      "编辑输入": [
+        "AiComposeDialog"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/DisposePanel.tsx": {
     "definitions": {
-      "布局与操纵": ["DisposePanel"]
+      "布局与操纵": [
+        "DisposePanel"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/DraftPage.tsx": {
     "definitions": {
-      "布局与操纵": ["DraftPage"]
+      "布局与操纵": [
+        "DraftPage"
+      ]
     },
     "targets": []
   },
@@ -2492,99 +3423,149 @@
   },
   "plugins/workflow/ui/KnowledgeDetail.tsx": {
     "definitions": {
-      "内容与专用绘制": ["KnowledgeDetail"]
+      "内容与专用绘制": [
+        "KnowledgeDetail"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/MoreMenu.tsx": {
     "definitions": {
-      "提示与确认": ["MoreMenu"]
+      "提示与确认": [
+        "MoreMenu"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/NodeDetail.tsx": {
     "definitions": {
-      "内容与专用绘制": ["NodeDetail"]
+      "内容与专用绘制": [
+        "NodeDetail"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/NodeReview.tsx": {
     "definitions": {
-      "内容与专用绘制": ["NodeReview"]
+      "内容与专用绘制": [
+        "NodeReview"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/RunList.tsx": {
     "definitions": {
-      "导航与列表": ["RunRow"],
-      "图标与内容标识": ["MarkGlyph"],
-      "提示与确认": ["RunMarkLegend"]
+      "导航与列表": [
+        "RunRow"
+      ],
+      "图标与内容标识": [
+        "MarkGlyph"
+      ],
+      "提示与确认": [
+        "RunMarkLegend"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/RunManager.tsx": {
     "definitions": {
-      "布局与操纵": ["RunManager"],
-      "导航与列表": ["RunManager/renderRuns", "RunManager/row"],
-      "命令按钮": ["RunManager/row/guarded"]
+      "布局与操纵": [
+        "RunManager"
+      ],
+      "导航与列表": [
+        "RunManager/renderRuns",
+        "RunManager/row"
+      ],
+      "命令按钮": [
+        "RunManager/row/guarded"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/RunSummaryPage.tsx": {
     "definitions": {
-      "布局与操纵": ["RunSummaryPage"]
+      "布局与操纵": [
+        "RunSummaryPage"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/RunView.tsx": {
     "definitions": {
-      "布局与操纵": ["RunView"]
+      "布局与操纵": [
+        "RunView"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/SplitPane.tsx": {
     "definitions": {
-      "布局与操纵": ["SplitPane", "SplitStorageContext"]
+      "布局与操纵": [
+        "SplitPane",
+        "SplitStorageContext"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/StatusWord.tsx": {
     "definitions": {
-      "状态与统计": ["StatusWord"]
+      "状态与统计": [
+        "StatusWord"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/WorkflowDetailView.tsx": {
     "definitions": {
-      "布局与操纵": ["WorkflowDetailView"]
+      "布局与操纵": [
+        "WorkflowDetailView"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/WorkflowLibrary.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ImportPreviewCard"],
-      "布局与操纵": ["WorkflowCard", "WorkflowLibrary"],
-      "提示与确认": ["CardDelete"],
-      "导航与列表": ["CardName", "DraftCard"]
+      "内容与专用绘制": [
+        "ImportPreviewCard"
+      ],
+      "布局与操纵": [
+        "WorkflowCard",
+        "WorkflowLibrary"
+      ],
+      "提示与确认": [
+        "CardDelete"
+      ],
+      "导航与列表": [
+        "CardName",
+        "DraftCard"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/WorkflowPanel.tsx": {
     "definitions": {
-      "布局与操纵": ["WorkflowPanel"]
+      "布局与操纵": [
+        "WorkflowPanel"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/WorkflowSessionBanner.tsx": {
     "definitions": {
-      "布局与操纵": ["WorkflowSessionBanner"],
-      "状态与统计": ["Strip"]
+      "布局与操纵": [
+        "WorkflowSessionBanner"
+      ],
+      "状态与统计": [
+        "Strip"
+      ]
     },
     "targets": []
   },
   "plugins/workflow/ui/WorkflowSidebar.tsx": {
     "definitions": {
-      "导航与列表": ["WorkflowSidebar"]
+      "导航与列表": [
+        "WorkflowSidebar"
+      ]
     },
     "targets": [
       "WorkflowSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#SparklesIcon"
@@ -2592,7 +3573,9 @@
   },
   "plugins/workflow/ui/WorkflowWorkspace.tsx": {
     "definitions": {
-      "布局与操纵": ["WorkflowWorkspace"]
+      "布局与操纵": [
+        "WorkflowWorkspace"
+      ]
     },
     "targets": []
   },
@@ -2618,125 +3601,230 @@
       "entryCommands/`workflow:${workflow.id}:${entry.id}`/Icon → shared/ui/icons.tsx#WorkflowIcon"
     ]
   },
+  "plugins/wrapped/index.ts": {
+    "definitions": {
+      "内容与专用绘制": [
+        "installWorkbench/Overlay",
+        "installWorkbench/RailAction"
+      ]
+    },
+    "targets": [
+      "installWorkbench/activityRailActions/\"wrapped-gift\"/View → plugins/wrapped/index.ts#installWorkbench/RailAction",
+      "installWorkbench/overlays/\"wrapped-story\"/View → plugins/wrapped/index.ts#installWorkbench/Overlay"
+    ]
+  },
+  "plugins/wrapped/ui/WrappedModal.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "CitySlide",
+        "CodeSlide",
+        "FinaleSlide",
+        "HoursSlide",
+        "ModelsSlide",
+        "OverviewSlide",
+        "ThreadSlide",
+        "WorkdaySlide",
+        "WrappedModal"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/wrapped/ui/WrappedOverlay.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "createWrappedOverlay/WrappedOverlay"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/wrapped/ui/WrappedRailAction.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "createWrappedRailAction/WrappedRailAction"
+      ]
+    },
+    "targets": []
+  },
   "shared/logging/react.ts": {
     "definitions": {
-      "布局与操纵": ["LoggerContext"]
-    },
-    "targets": []
-  },
-  "shared/ui/BrandLoading.tsx": {
-    "definitions": {
-      "状态与统计": ["BrandLoading"]
-    },
-    "targets": []
-  },
-  "shared/ui/BrandMark.tsx": {
-    "definitions": {
-      "图标与内容标识": ["BrandMark"]
-    },
-    "targets": []
-  },
-  "shared/ui/BrandOrb.tsx": {
-    "definitions": {
-      "状态与统计": ["BrandOrb"]
-    },
-    "targets": []
-  },
-  "shared/ui/Breadcrumb.tsx": {
-    "definitions": {
-      "导航与列表": ["Breadcrumb"]
-    },
-    "targets": []
-  },
-  "shared/ui/Callout.tsx": {
-    "definitions": {
-      "提示与确认": ["Callout"],
-      "图标与内容标识": ["ToneIcon"]
-    },
-    "targets": []
-  },
-  "shared/ui/CapabilityCard.tsx": {
-    "definitions": {
-      "布局与操纵": ["CapabilityCard"]
-    },
-    "targets": []
-  },
-  "shared/ui/CapabilityCardEdge.tsx": {
-    "definitions": {
-      "状态与统计": ["CapabilityCardEdge"]
-    },
-    "targets": []
-  },
-  "shared/ui/CapabilityListRow.tsx": {
-    "definitions": {
-      "导航与列表": ["CapabilityListRow"]
-    },
-    "targets": []
-  },
-  "shared/ui/CapabilityPage.tsx": {
-    "definitions": {
-      "布局与操纵": ["CapabilityPage"]
-    },
-    "targets": []
-  },
-  "shared/ui/ConfirmIconAction.tsx": {
-    "definitions": {
-      "提示与确认": ["ConfirmIconAction"]
-    },
-    "targets": []
-  },
-  "shared/ui/ConfirmationDialog.tsx": {
-    "definitions": {
-      "提示与确认": ["ConfirmationDialog"]
-    },
-    "targets": []
-  },
-  "shared/ui/BrandIcon.tsx": {
-    "definitions": {
-      "图标与内容标识": ["BrandIcon"]
-    },
-    "targets": []
-  },
-  "shared/ui/BranchSelect.tsx": {
-    "definitions": {
-      "选择控件": ["BranchSelect", "BranchSelect/icon"]
-    },
-    "targets": []
-  },
-  "shared/ui/ContextMenu.tsx": {
-    "definitions": {
-      "提示与确认": ["ContextMenu"]
-    },
-    "targets": []
-  },
-  "shared/ui/CopyButton.tsx": {
-    "definitions": {
-      "命令按钮": ["CopyButton"]
+      "布局与操纵": [
+        "LoggerContext"
+      ]
     },
     "targets": []
   },
   "shared/ui/AnnotationPopover.tsx": {
     "definitions": {
-      "提示与确认": ["AnnotationPopover"]
+      "提示与确认": [
+        "AnnotationPopover"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/BranchSelect.tsx": {
+    "definitions": {
+      "选择控件": [
+        "BranchSelect",
+        "BranchSelect/icon"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/BrandIcon.tsx": {
+    "definitions": {
+      "图标与内容标识": [
+        "BrandIcon"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/BrandLoading.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "BrandLoading"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/BrandMark.tsx": {
+    "definitions": {
+      "图标与内容标识": [
+        "BrandMark"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/BrandOrb.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "BrandOrb"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/Breadcrumb.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "Breadcrumb"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/Callout.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "Callout"
+      ],
+      "图标与内容标识": [
+        "ToneIcon"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/CapabilityCard.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "CapabilityCard"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/CapabilityCardEdge.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "CapabilityCardEdge"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/CapabilityListRow.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "CapabilityListRow"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/CapabilityPage.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "CapabilityPage"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/ConfirmIconAction.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "ConfirmIconAction"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/ConfirmationDialog.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "ConfirmationDialog"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/ContextMenu.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "ContextMenu"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/CopyButton.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "CopyButton"
+      ]
     },
     "targets": []
   },
   "shared/ui/DiffAnnotations.tsx": {
     "definitions": {
-      "提示与确认": ["DiffAnnotationActions", "DiffAnnotationForm"],
-      "内容与专用绘制": ["DiffLineNumber"]
+      "提示与确认": [
+        "DiffAnnotationActions",
+        "DiffAnnotationForm"
+      ],
+      "内容与专用绘制": [
+        "DiffLineNumber"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/DiffContent.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "DiffContent",
+        "DiffViewport",
+        "DiffViewport/renderRows",
+        "DiffViewport/row"
+      ],
+      "布局与操纵": [
+        "DiffViewport/row/gutter"
+      ]
     },
     "targets": []
   },
   "shared/ui/Disclosure.tsx": {
     "definitions": {
-      "布局与操纵": ["Disclosure"]
+      "布局与操纵": [
+        "Disclosure"
+      ]
     },
     "targets": []
   },
   "shared/ui/DocumentPreview.tsx": {
     "definitions": {
-      "内容与专用绘制": ["DocumentPreview", "MarkdownView"]
+      "内容与专用绘制": [
+        "DocumentPreview",
+        "MarkdownView"
+      ]
     },
     "targets": [
       "default → shared/ui/MarkdownView.tsx#MarkdownView",
@@ -2745,7 +3833,9 @@
   },
   "shared/ui/EmptyState.tsx": {
     "definitions": {
-      "状态与统计": ["EmptyState"]
+      "状态与统计": [
+        "EmptyState"
+      ]
     },
     "targets": []
   },
@@ -2765,21 +3855,31 @@
   },
   "shared/ui/HelpHint.tsx": {
     "definitions": {
-      "提示与确认": ["HelpHint"]
+      "提示与确认": [
+        "HelpHint"
+      ]
     },
     "targets": []
   },
   "shared/ui/IconButton.tsx": {
     "definitions": {
-      "图标与内容标识": ["IconHoverProvider"],
-      "布局与操纵": ["PlacementContext"],
-      "命令按钮": ["IconButton"]
+      "图标与内容标识": [
+        "IconHoverProvider"
+      ],
+      "布局与操纵": [
+        "PlacementContext"
+      ],
+      "命令按钮": [
+        "IconButton"
+      ]
     },
     "targets": []
   },
   "shared/ui/InlineConfirm.tsx": {
     "definitions": {
-      "提示与确认": ["InlineConfirm"]
+      "提示与确认": [
+        "InlineConfirm"
+      ]
     },
     "targets": []
   },
@@ -2850,96 +3950,143 @@
       "buildMarkdownComponents/ul → (inline)"
     ]
   },
-  "shared/ui/ReferenceLink.tsx": {
-    "definitions": {
-      "导航与列表": ["ReferenceLink"]
-    },
-    "targets": []
-  },
   "shared/ui/MetricStrip.tsx": {
     "definitions": {
-      "状态与统计": ["MetricStrip"]
+      "状态与统计": [
+        "MetricStrip"
+      ]
     },
     "targets": []
   },
   "shared/ui/ModalShell.tsx": {
     "definitions": {
-      "布局与操纵": ["ModalDepth"],
-      "提示与确认": ["ModalShell"]
+      "布局与操纵": [
+        "ModalDepth"
+      ],
+      "提示与确认": [
+        "ModalShell"
+      ]
     },
     "targets": []
   },
   "shared/ui/NavigationRow.tsx": {
     "definitions": {
-      "导航与列表": ["NavigationRow"]
+      "导航与列表": [
+        "NavigationRow"
+      ]
     },
     "targets": []
   },
   "shared/ui/PageFilterControls.tsx": {
     "definitions": {
-      "编辑输入": ["PageFilterSearch"],
-      "选择控件": ["PageFilterListbox"]
+      "编辑输入": [
+        "PageFilterSearch"
+      ],
+      "选择控件": [
+        "PageFilterListbox"
+      ]
     },
     "targets": []
   },
   "shared/ui/PageHeader.tsx": {
     "definitions": {
-      "布局与操纵": ["PageHeader"]
+      "布局与操纵": [
+        "PageHeader"
+      ]
     },
     "targets": []
   },
   "shared/ui/PageVisibility.ts": {
     "definitions": {
-      "布局与操纵": ["PageVisibility"]
+      "布局与操纵": [
+        "PageVisibility"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/ReferenceLink.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "ReferenceLink"
+      ]
     },
     "targets": []
   },
   "shared/ui/SessionInventory.tsx": {
     "definitions": {
-      "状态与统计": ["SessionInventory"]
+      "状态与统计": [
+        "SessionInventory"
+      ]
     },
     "targets": []
   },
   "shared/ui/SettingsPageParts.tsx": {
     "definitions": {
-      "编辑输入": ["IntegerSettingInput"],
-      "布局与操纵": ["SettingCard", "SettingRow"]
+      "编辑输入": [
+        "IntegerSettingInput"
+      ],
+      "布局与操纵": [
+        "SettingCard",
+        "SettingRow"
+      ]
     },
     "targets": []
   },
   "shared/ui/SidebarCreateButton.tsx": {
     "definitions": {
-      "命令按钮": ["SidebarCreateButton"]
+      "命令按钮": [
+        "SidebarCreateButton"
+      ]
     },
     "targets": []
   },
   "shared/ui/SidebarFooterRow.tsx": {
     "definitions": {
-      "导航与列表": ["SidebarFooterRow"]
+      "导航与列表": [
+        "SidebarFooterRow"
+      ]
     },
     "targets": []
   },
   "shared/ui/SidebarItemTitle.tsx": {
     "definitions": {
-      "导航与列表": ["SidebarItemTitle"]
+      "导航与列表": [
+        "SidebarItemTitle"
+      ]
     },
     "targets": []
   },
   "shared/ui/TextLink.tsx": {
     "definitions": {
-      "命令按钮": ["TextLink"]
+      "命令按钮": [
+        "TextLink"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/ToolProjectSelector.tsx": {
+    "definitions": {
+      "选择控件": [
+        "ToolProjectSelector"
+      ]
     },
     "targets": []
   },
   "shared/ui/TreeMotion.tsx": {
     "definitions": {
-      "导航与列表": ["CollapsibleTreePane", "TreeBranch"]
+      "导航与列表": [
+        "CollapsibleTreePane",
+        "TreeBranch"
+      ]
     },
     "targets": []
   },
   "shared/ui/UiIcon.tsx": {
     "definitions": {
-      "图标与内容标识": ["Svg", "UiIcon"]
+      "图标与内容标识": [
+        "Svg",
+        "UiIcon"
+      ]
     },
     "targets": []
   },
@@ -2959,91 +4106,114 @@
         "RadioDot",
         "ToggleSwitch"
       ],
-      "命令按钮": ["ActionButton", "DangerButton"]
+      "命令按钮": [
+        "ActionButton",
+        "DangerButton"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/ColumnResizer.tsx": {
     "definitions": {
-      "布局与操纵": ["ColumnResizer"]
+      "布局与操纵": [
+        "ColumnResizer"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/EdgeDrawer.tsx": {
     "definitions": {
-      "提示与确认": ["EdgeDrawer"]
+      "提示与确认": [
+        "EdgeDrawer"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/FindBar.tsx": {
     "definitions": {
-      "编辑输入": ["FindBar"]
+      "编辑输入": [
+        "FindBar"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/HintNumber.tsx": {
     "definitions": {
-      "布局与操纵": ["HintNumber"]
+      "布局与操纵": [
+        "HintNumber"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/HintSurface.tsx": {
     "definitions": {
-      "提示与确认": ["HintSurface"]
-    },
-    "targets": []
-  },
-  "shared/ui/ToolProjectSelector.tsx": {
-    "definitions": {
-      "选择控件": ["ToolProjectSelector"]
+      "提示与确认": [
+        "HintSurface"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/HintTooltip.tsx": {
     "definitions": {
-      "提示与确认": ["HintTooltip"]
+      "提示与确认": [
+        "HintTooltip"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/RefreshButton.tsx": {
     "definitions": {
-      "命令按钮": ["RefreshButton"]
+      "命令按钮": [
+        "RefreshButton"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/SegmentedControl.tsx": {
     "definitions": {
-      "选择控件": ["SegmentedControl"]
+      "选择控件": [
+        "SegmentedControl"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/UsageMeter.tsx": {
     "definitions": {
-      "状态与统计": ["UsageMeter"]
+      "状态与统计": [
+        "UsageMeter"
+      ]
     },
     "targets": []
   },
   "shared/ui/controls/hintMotion.ts": {
     "definitions": {
-      "布局与操纵": ["HintOpening"]
+      "布局与操纵": [
+        "HintOpening"
+      ]
     },
     "targets": []
   },
   "shared/ui/feedback.ts": {
     "definitions": {
-      "布局与操纵": ["Feedback"]
+      "布局与操纵": [
+        "Feedback"
+      ]
     },
     "targets": []
   },
   "shared/ui/file-icons/FileEntryLabel.tsx": {
     "definitions": {
-      "导航与列表": ["FileEntryLabel"]
+      "导航与列表": [
+        "FileEntryLabel"
+      ]
     },
     "targets": []
   },
   "shared/ui/file-icons/fileDisplay.tsx": {
     "definitions": {
-      "图标与内容标识": ["FileDisplayIcon"]
+      "图标与内容标识": [
+        "FileDisplayIcon"
+      ]
     },
     "targets": []
   },
@@ -3071,8 +4241,8 @@
         "ArrowRightIcon",
         "ArrowUpFromLineIcon",
         "ArrowUpIcon",
-        "BarChart3Icon",
         "BanIcon",
+        "BarChart3Icon",
         "BotIcon",
         "BrainIcon",
         "CalendarIcon",
@@ -3087,6 +4257,7 @@
         "CircleInfoIcon",
         "ClipboardPasteIcon",
         "ClockIcon",
+        "CloudIcon",
         "CodeIcon",
         "CodeSlashIcon",
         "CopyIcon",
@@ -3100,9 +4271,11 @@
         "FileSearchIcon",
         "FileTreeIcon",
         "FitIcon",
+        "FlagIcon",
         "FolderGlyph",
         "ForkArrowIcon",
-        "CloudIcon",
+        "FunnelIcon",
+        "GiftIcon",
         "GitBranchIcon",
         "GitPullRequestIcon",
         "GlobeIcon",
@@ -3111,7 +4284,6 @@
         "HardDriveIcon",
         "ImportIcon",
         "KanbanIcon",
-        "FunnelIcon",
         "KeyboardIcon",
         "ListFilterIcon",
         "LogInIcon",
@@ -3130,11 +4302,11 @@
         "PanelLeftOpenIcon",
         "PanelRightCloseIcon",
         "PanelRightOpenIcon",
+        "PauseIcon",
         "PencilIcon",
         "PinIcon",
         "PinOffIcon",
         "PlayIcon",
-        "PauseIcon",
         "PlugIcon",
         "PlusIcon",
         "ProjectGlyph",
@@ -3170,31 +4342,45 @@
         "WorkflowIcon",
         "WrapTextIcon",
         "WrenchIcon",
-        "XIcon",
-        "FlagIcon"
+        "XIcon"
       ]
     },
     "targets": []
   },
   "shared/ui/markdown/CodeBlock.tsx": {
     "definitions": {
-      "内容与专用绘制": ["CodeBlock"],
-      "布局与操纵": ["CodeBlockContext"],
-      "命令按钮": ["CodeBlockPreviewButton", "CodeBlockWrapButton"]
+      "内容与专用绘制": [
+        "CodeBlock"
+      ],
+      "布局与操纵": [
+        "CodeBlockContext"
+      ],
+      "命令按钮": [
+        "CodeBlockPreviewButton",
+        "CodeBlockWrapButton"
+      ]
     },
     "targets": []
   },
   "shared/ui/markdown/DiagramPreviewDialog.tsx": {
     "definitions": {
-      "图标与内容标识": ["CircleIcon"],
-      "提示与确认": ["DiagramPreviewDialog"]
+      "图标与内容标识": [
+        "CircleIcon"
+      ],
+      "提示与确认": [
+        "DiagramPreviewDialog"
+      ]
     },
     "targets": []
   },
   "shared/ui/markdown/MarkdownImage.tsx": {
     "definitions": {
-      "图标与内容标识": ["ImagePlaceholderIcon"],
-      "提示与确认": ["ImagePreviewDialog"],
+      "图标与内容标识": [
+        "ImagePlaceholderIcon"
+      ],
+      "提示与确认": [
+        "ImagePreviewDialog"
+      ],
       "内容与专用绘制": [
         "MarkdownImage",
         "MarkdownImageFallback",
@@ -3205,72 +4391,47 @@
   },
   "shared/ui/markdown/MarkdownTable.tsx": {
     "definitions": {
-      "内容与专用绘制": ["MarkdownTable"],
-      "导航与列表": ["TableEdgeShadow"],
-      "提示与确认": ["TablePreviewDialog"]
+      "内容与专用绘制": [
+        "MarkdownTable"
+      ],
+      "导航与列表": [
+        "TableEdgeShadow"
+      ],
+      "提示与确认": [
+        "TablePreviewDialog"
+      ]
     },
     "targets": []
   },
   "shared/ui/markdown/MermaidBlock.tsx": {
     "definitions": {
-      "内容与专用绘制": ["MermaidBlock"]
+      "内容与专用绘制": [
+        "MermaidBlock"
+      ]
     },
     "targets": []
   },
   "shared/ui/markdown/codeRenderers.ts": {
     "definitions": {
-      "布局与操纵": ["MarkdownCodeRenderers"]
+      "布局与操纵": [
+        "MarkdownCodeRenderers"
+      ]
     },
     "targets": []
   },
   "shared/ui/markdown/systemBrowser.ts": {
     "definitions": {
-      "布局与操纵": ["MarkdownSystemBrowser"]
+      "布局与操纵": [
+        "MarkdownSystemBrowser"
+      ]
     },
     "targets": []
   },
   "shared/ui/markdown/theme.ts": {
     "definitions": {
-      "布局与操纵": ["MarkdownAppearance"]
-    },
-    "targets": []
-  },
-  "plugins/optimization/index.ts": {
-    "definitions": {
-      "布局与操纵": ["apply/View"]
-    },
-    "targets": ["apply/View → (inline)"]
-  },
-  "plugins/optimization/ui/JobDetail.tsx": {
-    "definitions": {
-      "内容与专用绘制": ["CandidateDiff"],
-      "布局与操纵": ["JobDetail"],
-      "编辑输入": ["PlanEditor"]
-    },
-    "targets": []
-  },
-  "plugins/optimization/ui/OptimizationView.tsx": {
-    "definitions": {
-      "编辑输入": ["NewOptimization"],
-      "布局与操纵": ["OptimizationPage", "OptimizationView"]
-    },
-    "targets": []
-  },
-  "shared/ui/DiffContent.tsx": {
-    "definitions": {
-      "内容与专用绘制": [
-        "DiffContent",
-        "DiffViewport",
-        "DiffViewport/renderRows",
-        "DiffViewport/row"
-      ],
-      "布局与操纵": ["DiffViewport/row/gutter"]
-    },
-    "targets": []
-  },
-  "plugins/optimization/ui/workbench.tsx": {
-    "definitions": {
-      "布局与操纵": ["apply/CapabilityOptimizationPage"]
+      "布局与操纵": [
+        "MarkdownAppearance"
+      ]
     },
     "targets": []
   }
