@@ -19,13 +19,13 @@ ManifestDPIAwareness PerMonitorV2
     !endif
   !endif
   !ifdef AAW_USE_COMPONENTS
-    SetCompressor lzma
+    ; The component archive is already compressed with LZMA. Deflate the changing application files.
+    SetCompressor zlib
   !else
     SetCompressor /SOLID "{{compression}}"
-  !endif
-  !if "{{compression}}" == "lzma"
-    ; 让固实压缩覆盖 Desktop 与本机 PPTX 编辑器的共同代码和资源。
-    SetCompressorDictSize 16
+    !if "{{compression}}" == "lzma"
+      SetCompressorDictSize 16
+    !endif
   !endif
 !endif
 
