@@ -1,0 +1,57 @@
+name: Desktop navigation Release evidence
+on:
+  push:
+    branches: [codex/1099-budget-candidate]
+permissions:
+  contents: read
+jobs:
+  release-evidence:
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./desktop/scripts/ci-node
+      - name: Compile the isolated Release host
+        shell: pwsh
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/pressure/target"
+          cargo test --locked --release --lib --no-run
+          if ($LASTEXITCODE) { throw 'Release build failed' }
+          $exe = @(Get-ChildItem "$env:CARGO_TARGET_DIR/release/deps/desktop_lib-*.exe")
+          if ($exe.Count -ne 1) { throw 'Missing unique Release test host' }
+          New-Item -ItemType Directory -Path target/ci-tests
+          Copy-Item -LiteralPath $exe[0].FullName -Destination target/ci-tests/desktop-ci-tests.exe
+          Get-FileHash target/ci-tests/desktop-ci-tests.exe
+      - name: Run the offline Windows navigation journey
+        working-directory: desktop
+        shell: pwsh
+        env:
+          WORKBENCH_GROUP: navigation
+        run: |
+          $env:CANDIDATE = git rev-parse HEAD
+          node scripts/verify-workbench-native.mjs
+      - name: Replay the pinned public source sets
+        if: always() && hashFiles('desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe') != ''
+        shell: pwsh
+        run: |
+          function Get-SourceSet([string]$repo,[string]$rev,[string]$name) {
+            $path = "$env:RUNNER_TEMP/$name"
+            git init -q $path
+            git -C $path fetch --depth=1 --no-tags "https://github.com/$repo.git" $rev
+            if ($LASTEXITCODE -or (git -C $path rev-parse FETCH_HEAD) -cne $rev) { throw "Failed to verify $name" }
+            git -C $path -c core.longpaths=true -c core.autocrlf=false checkout -q --detach FETCH_HEAD
+            if ($LASTEXITCODE) { throw "Failed to check out $name" }
+          }
+          Get-SourceSet apache/hadoop 4d7825309348956336b8f06a08322b78422849b1 hadoop
+          Get-SourceSet yangzongzhuan/RuoYi-Vue e7e155063cfd8d6993625835b5bd3910260cc981 ruoyi
+          Get-SourceSet Hok1/hyper-rust-lsp 72cc85a76bda74304fe2d1f645972eb446143550 rustsrc
+          Get-SourceSet pi-ixel/Awesome-Agent-Workflow e52d143f9672abd414403452e9503abb01c347a9 aaw
+          $root = $env:RUNNER_TEMP
+          git -C "$root/hadoop" ls-files -- '*.java' | Set-Content "$root/hadoop.txt" -Encoding utf8NoBOM
+          git -C "$root/aaw" ls-files | Where-Object { $_ -cmatch '\.(java|rs|js|jsx|ts|tsx|vue)$' } | Set-Content "$root/aaw.txt" -Encoding utf8NoBOM
+          ./desktop/scripts/verify-navigation-pressure.ps1 -Run -AawRoot "$root/aaw" -AawList "$root/aaw.txt" -RustRepo "$root/rustsrc" -HadoopRoot "$root/hadoop" -HadoopList "$root/hadoop.txt" -RuoYi "$root/ruoyi" -Output "$root/evidence" -TargetDir "$root/pressure/target"
