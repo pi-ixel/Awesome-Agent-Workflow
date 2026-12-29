@@ -81,7 +81,7 @@ impl Scan<'_> {
                 check(Some(cancel.clone()))?;
                 let page = collect(provider.as_ref(), &handle, &request, &cancel);
                 check(None)?;
-                match page.status {
+                if !page.complete&&page.next_cursor.is_none(){eprintln!("PARTPROV {:?} {:?} n={} first={:?}",lang,page.status,batch.files.len(),batch.files.keys().next());} match page.status {
                     Status::Ok => {}
                     Status::Partial => partial = true,
                     Status::Cancelled | Status::Stale => return Err("符号快照已失效".into()),

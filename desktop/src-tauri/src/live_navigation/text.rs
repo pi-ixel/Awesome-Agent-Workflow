@@ -545,7 +545,7 @@ impl Cursor {
                 let (path, end, warning) = self.index.next_file(&mut self.at)?;
                 let Some(name) = path else {
                     done = end;
-                    self.partial |=
+                    if warning{eprintln!("PARTWARN");} self.partial |=
                         warning || (end && self.seen_dirty < self.dirty.len() + self.editor.len());
                     break;
                 };
@@ -565,7 +565,7 @@ impl Cursor {
                     self.waiting = Some(path);
                     continue;
                 }
-                let Some(stream) = Stream::open(path, draft) else {
+                let Some(stream) = Stream::open(path, draft) else { if !self.partial{eprintln!("PARTOPEN {:?}",name);}
                     self.partial = true;
                     continue;
                 };

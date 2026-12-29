@@ -800,11 +800,13 @@ impl Scope {
         if !settings::running() {
             return Err(STALE.into());
         }
+        let q11start=std::time::Instant::now();
         let _foreground = self.indexing.foreground();
         self.indexing.check_saved(self)?;
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
+        if input["op"].as_str().is_some_and(|s|s.starts_with("symbols")){eprintln!("Q11N {} lock {} prepared {}",seq,q11start.elapsed().as_micros(),cache.prepared_saved);}
         if cache.prepared_saved && !cache.inventory.as_ref().is_some_and(|i| i.valid()) {
             *cache = Cache::default();
         }
@@ -912,6 +914,7 @@ impl Scope {
             0
         };
         let rebuilding = input["op"] == "rebuild";
+        let q11=std::time::Instant::now();
         let symbols = op == Operation::WorkspaceSymbol;
         let catalog = input["op"] == "routeSearch";
         let routes = catalog || input["op"] == "routes";
@@ -961,6 +964,7 @@ impl Scope {
                         page["ticket"] = json!(seq);
                     }
                     self.check_lane(lane, epoch)?;
+                    eprintln!("Q11N {} reuse {}",seq,q11.elapsed().as_micros());
                     cache.last_symbols = Some((query.into(), page.clone()));
                     return Ok(page);
                 }
@@ -1044,6 +1048,7 @@ impl Scope {
         // Always enumerate and verify the current disk inputs before reattaching Core.
         let saved = cache.saved_rust.take();
         self.load(&self.root, used, &mut cache, lane, epoch, windows, plan)?;
+        if symbols {eprintln!("Q11N {} load {} inventory {} pending {}",seq,q11.elapsed().as_micros(),cache.inventory.is_some(),cache.pending.len());}
         if let Some(saved) = saved {
             self.check_lane(lane, epoch)?;
             saved.restore(self, &mut cache, epoch);
@@ -1085,6 +1090,7 @@ impl Scope {
                 query,
             };
             let mut total = 0usize;
+            eprintln!("Q11N {} scan {} names {}",seq,q11.elapsed().as_micros(),names.len());
             let report=scan.visit_indexed(&names,language,|cancel|{
                 if let Some(c)=cancel{*self.token.lock().map_err(|_|STALE)?=Some(c);}
                 self.check_lane(lane,epoch)
@@ -1098,6 +1104,7 @@ impl Scope {
             },Some(&self.hints))?;
             self.verify()?;
             self.check_lane(lane, epoch)?;
+            eprintln!("Q11N {} scanned {} total {} cachepart {} files {} crates {} partb {} budget {} batches {}",seq,q11.elapsed().as_micros(),total,cache.partial,report.skipped_files,report.skipped_crates,report.partial_batches,report.budget_failures,report.batches);
             cache.proofs = proofs;
             let complete = !cache.partial
                 && report.skipped_files == 0

@@ -286,14 +286,14 @@ export function TextSearch({
         if (!currentPage()) return;
         try {
           // 宿主按时间片交付，空页也可能仍在读文件或追赶旧偏移。
-          const result: Result =
+          const began=performance.now();const result: Result =
             ahead?.offset === next
               ? ahead
               : first && next === 0
                 ? await grant.textPage(id, form)
                 : await grant.textPage(id, first ? form : undefined, next);
           if (!currentPage()) return;
-          first = false;
+          (window as any).__steps?.push(["text",began,performance.now(),result.items.length]);first = false;
           ahead = undefined;
           if (result.done && !items.length && !result.items.length && at > 0) {
             move(0);
@@ -435,6 +435,7 @@ export function TextSearch({
       if (active()) setOpening(false);
     }
   }
+  (window as any).__text={query,n:rows.length,done:page?.done,more:page?.more,partial:page?.partial,paths:rows.map(r=>r.path)};
   const status =
     notice ||
     (!watching

@@ -215,7 +215,7 @@ impl Scanner {
     ) -> Result<Step> {
         if self.at == self.block.len() && !self.eof {
             if self.refill(reader, stamp.is_some()).is_err() {
-                *partial = true;
+                if !*partial{eprintln!("PARTLITERAL {:?}",path);} *partial = true;
                 return Ok(Step::Done);
             }
             if self.at == self.block.len() && !self.eof {
