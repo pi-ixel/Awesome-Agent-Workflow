@@ -1,29 +1,107 @@
-name: Desktop cache upgrade
-
+name: Q106 embedded SDK compatibility
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
+      release_cache:
+        type: choice
+        options: [cold]
+        default: cold
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-sdk-compat3' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 125
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native]
+        case: [SDK]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
-        env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: d7f6bf54c20c3b0016a9fd0e6a26fe863731eca8
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up Rust stable
+        if: matrix.suite != 'ops'
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      # 只缓存编译出的测试程序，每次仍执行所有测试。包含 Rust 引用的外部资源和更新配置。
+      - name: Pair
+        shell: python
+        run: |
+          import io,os,pathlib,urllib.request,zipfile,collections,stat,hashlib,json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'pair'
+          for project,commit,expected in [
+            ('RuoYi-Vue3','2bdbc4b845194759001237fe0a0472509a057e52',{'.js':69,'.vue':96}),
+            ('RuoYi-Vue','e7e155063cfd8d6993625835b5bd3910260cc981',{'.java':266,'.xml':29}),
+          ]:
+              manifest={}
+              counts=collections.Counter()
+              sizes=collections.Counter()
+              owner='macrozheng' if project=='mall' else 'yangzongzhuan'
+              assert not (root/project).exists() and not (root/(project+'.json')).exists()
+              with urllib.request.urlopen('https://codeload.github.com/'+owner+'/'+project+'/zip/'+commit,timeout=90) as response:
+                  z=zipfile.ZipFile(io.BytesIO(response.read()))
+              for f in z.infolist():
+                  path=pathlib.PurePosixPath(f.filename)
+                  assert path.parts[0]==project+'-'+commit and '..' not in path.parts and ':' not in f.filename and chr(92) not in f.filename
+                  if f.is_dir(): continue
+                  assert not stat.S_ISLNK(f.external_attr>>16)
+                  dest=root.joinpath(project,*path.parts[1:])
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  data=z.read(f)
+                  with dest.open('xb') as out: out.write(data)
+                  manifest[pathlib.PurePosixPath(*path.parts[1:]).as_posix()]=hashlib.sha256(data).hexdigest()
+                  if path.suffix not in expected: continue
+                  counts[path.suffix]+=1
+                  sizes[path.suffix]+=f.file_size
+              fingerprint=hashlib.sha256()
+              for key in sorted(manifest):
+                  fingerprint.update((key+' '+manifest[key]+chr(10)).encode())
+              print("TREE",project,fingerprint.hexdigest())
+              receipt=json.dumps(manifest,sort_keys=True).encode()
+              (root/(project+".json")).write_bytes(receipt)
+              print(project,commit,counts,sizes,"all files",len(manifest),"manifest",hashlib.sha256(receipt).hexdigest())
+              assert len(manifest)==len([f for f in z.infolist() if not f.is_dir()])
+              assert counts==expected
+              if project!='mall': assert hashlib.sha256(receipt).hexdigest()=={'RuoYi-Vue':'3b78f7d8296caedf0cd72ec5c0b99726a9951d806fbea45fcb213e600ddd2840','RuoYi-Vue3':'e05a5b427cf61625309a382ce3f9abba0a311ea744e0eceab8b81d0a603fae56'}[project]
+      - name: Verify single Core, shared host, actions and exact route multisets
+        run: |
+          foreach ($manifest in @('src-tauri','java-navigation-g1')) {
+            $graph = cargo tree --color never --manifest-path "$manifest/Cargo.toml" --locked --prefix none --depth 99
+            if ($LASTEXITCODE) { throw 'dependency graph unavailable' }
+            $core = @($graph | Where-Object { $_ -match '^hyper-lsp-core ' } | ForEach-Object { $_.Replace(' (*)','') } | Sort-Object -Unique)
+            Write-Host "$manifest $core"
+            if ($core.Count -ne 1 -or $core[0] -notmatch '681feb24') { throw 'unexpected Core' }
+          }
+          Set-Location java-navigation-g1
+          cargo test --locked --test navigation --test http --test hosted_desktop --test providers --test shared_runtime -- --nocapture
+          if ($LASTEXITCODE) { throw 'SDK tests failed' }
+          $env:AAW_RUOYI_PAIR=Join-Path $env:RUNNER_TEMP pair
+          cargo test --locked --test ruoyi_pair -- --ignored --nocapture
+          if ($LASTEXITCODE) { throw 'route facts mismatch' }
+          cargo test --locked --test lifecycle -- --nocapture
+          if ($LASTEXITCODE) { throw 'lifecycle failed' }
