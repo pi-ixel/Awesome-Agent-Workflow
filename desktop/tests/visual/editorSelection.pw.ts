@@ -98,7 +98,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await expect.poll(selected).toBe("SysUser");
         await page.mouse.up();
         const comment = page.getByRole("menuitem", { name: "添加批注", exact: true });
-        await expect(page.getByRole("group",{name:"选区操作"})).toBeHidden();
+        await expect(page.getByRole("button", { name: "批注", exact: true })).toBeVisible();
         await expect(view.locator(".cm-selectionMatch").first()).toBeVisible();
         await check();
         await page.getByRole("button", { name: "搜索文件", exact: true }).first().focus();
@@ -132,7 +132,7 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await page.mouse.click(boxes[0]!.x + 3, mid);
         await page.mouse.dblclick(x + width / 2, mid);
         await expect.poll(selected).toBe("SysUser");
-        await expect(page.getByRole("group",{name:"选区操作"})).toBeHidden();
+        await expect(page.getByRole("button", { name: "批注", exact: true })).toBeVisible();
         await check();
         await page.mouse.click(x + width / 2, mid, {button:"right"});
         const menu = page.getByRole("menu", { name: "选区操作" });

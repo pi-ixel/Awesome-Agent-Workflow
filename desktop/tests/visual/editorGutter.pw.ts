@@ -69,9 +69,7 @@ test("批注开启时，点击换行后的行号可放置光标，正文拖选�
   await page.mouse.move(right, y, { steps: 8 });
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("next");
   await page.mouse.up();
-  await expect(page.getByRole("group", {name:"选区操作"})).toBeHidden();
-  await page.mouse.click(left+1, y, {button:"right"});
-  await page.getByRole("menuitem", { name: "添加批注", exact: true }).click();
+  await page.getByRole("button", { name: "批注", exact: true }).click({ timeout: 3000 });
   const editor = page.getByRole("dialog", { name: "文档批注" });
   await expect(editor.getByText("第 2 行")).toBeVisible();
   await expect(editor.locator("blockquote")).toHaveText("next");
@@ -89,7 +87,7 @@ test("从行号拖到另一行正文仍能按整行添加批注", async ({ page 
   await page.mouse.move(box!.x + 40, box!.y + 10, { steps: 8 });
   await page.mouse.up();
   const popup = page.getByRole("group", { name: "选区操作" });
-  await expect(popup).toBeHidden();
+  await expect(popup.getByRole("button", { name: "批注", exact: true })).toBeVisible();
   await page.mouse.click(box!.x + 40, box!.y + 10, {button:"right"});
   await page.getByRole("menuitem", { name: "添加批注", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "文档批注" });
