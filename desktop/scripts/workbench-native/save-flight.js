@@ -1,4 +1,5 @@
 /* global document */
+import { openCodeSettings } from "./toggle.js";
 // Pause only the handoff to the real writer. Neither the editor's pending
 // version nor the native save and recovery acknowledgements are simulated.
 export function interceptSave(files) {
@@ -17,9 +18,9 @@ export function interceptSave(files) {
 }
 
 export async function verifyInFlight(gate, ui) {
-  const { all, btn, button, click, editor, file, insert, lines, press, shot, sleep, stage, wait } = ui;
+  const { all, btn, button, click, editor, insert, lines, press, shot, sleep, stage, wait } = ui;
   await button("设置");
-  await file("代码智能");
+  await openCodeSettings({ all, click, wait });
   const toggle = () => document.querySelector('input[aria-label="本地自动保存"]');
   await wait(toggle, "autosave");
   if (toggle().checked) await click(() => toggle().closest("label"), "manual save");
