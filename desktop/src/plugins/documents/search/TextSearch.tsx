@@ -443,6 +443,7 @@ export function TextSearch({
       if (active()) setOpening(false);
     }
   }
+  (window as any).__enc={query,mask:form.includeMask,regex:form.regex,done:page?.done,more:page?.more,partial:page?.partial,rows,verify:()=>selected&&id&&grant.textConfirm(id,selected)};
   const status =
     notice ||
     (!watching
