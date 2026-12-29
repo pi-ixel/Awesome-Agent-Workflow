@@ -2143,3 +2143,21 @@ it("同文件候选只显示一次路径，旧预览晚到不能覆盖当前选�
   expect(screen.getByLabelText("代码预览")).toHaveTextContent(text(c));
   expect(read.mock.calls.map(([path]) => path)).toEqual([b, c]);
 });
+
+it.each(["version", "offset", "epoch"])("候选预览拒绝错位或失效的 %s", async fault => {
+  const page = definitions();
+  const t = setup({ resolveOrList: () => Promise.resolve(page) });
+  await t.jump(a);
+  await screen.findByRole("dialog", { name: "选择定义" });
+  if (fault === "epoch") page.items[0]!.epoch = 8;
+  const read = vi.spyOn(t.docs, "textWindow").mockImplementation(async (_path, action) => {
+    const offset = action.op === "read" ? action.offset : 0;
+    return { offset: fault === "offset" ? 1 : offset, version: offset ? "v2" : "v1",
+      bytes: 4, dirty: false, edits: [], content: btoa(offset ? "()" : "go") };
+  });
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  await screen.findByText("无法安全预览该位置");
+  expect(read).toHaveBeenCalledTimes(fault === "epoch" ? 0 : fault === "offset" ? 1 : 2);
+  expect(screen.queryByLabelText("代码预览")).toBeNull();
+  expect(t.panel().tabs.at(-1)?.data?.path).toBe(a);
+});

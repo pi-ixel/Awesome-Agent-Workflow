@@ -164,3 +164,5 @@
 .candidate-body.expanded { height: 224px; }
 .candidate-popup .route-hit > button:first-child { min-height: 28px; padding-block: 3px; }
 .candidate-popup .route-title { flex-shrink: 0; }
+.candidate-body [aria-label="代码预览"] code { white-space: pre; overflow: visible; }
+.candidate-body .route-file { font-variant-numeric: tabular-nums; color: var(--color-ink-subtle); }

@@ -50,6 +50,8 @@ export function NavigationPopup({
   useLayoutEffect(() => {
     if (panel.current && page?.offset !== undefined) {
       panel.current.scrollTop = 0;
+      const list = panel.current.querySelector(".candidate-body > div");
+      if (list) list.scrollTop = 0;
       panel.current
         .querySelector<HTMLButtonElement>(
           ".route-hit > button:first-child:enabled",
@@ -131,7 +133,7 @@ export function NavigationPopup({
         if (previewSource && page && index !== undefined && e.target.hasAttribute("aria-description"))
           select({ page, index: Number(index) });
         const path = e.target.getAttribute("aria-description");
-        if (path) setFocusedPath(path);
+        if (path && !previewSource) setFocusedPath(path);
       }}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
@@ -218,7 +220,7 @@ export function NavigationPopup({
           </div>}
         </div> : children
       )}
-      {focusedPath && page?.items.some((item) => item.path === focusedPath) && (
+      {!previewSource && focusedPath && page?.items.some((item) => item.path === focusedPath) && (
         <div className="break-all border-t border-line px-2 py-1 text-ui-caption text-ink-subtle" aria-hidden="true">
           {focusedPath}
         </div>

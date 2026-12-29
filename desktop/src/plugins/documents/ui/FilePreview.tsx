@@ -1092,23 +1092,23 @@ export function FilePreview({
               <span className="ml-2 text-ink-faint">{file.slice(0, -pathName(file).length)}</span>
             </div>
             {rows.map(({item,index})=>{
-          const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
-          return <div key={index} className="route-hit" data-candidate={index}>
-            <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
-              onClick={event => event.currentTarget.focus({preventScroll:true})}
-              onDoubleClick={()=>chooseCandidate(item)}
-              onKeyDown={event=>{
-                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                event.preventDefault();
-                event.stopPropagation();
-                chooseCandidate(item);
-              }}>
-              <span className="route-file">{item.line}</span>
-              <code>{item.name}</code>
-              {item.dirty || item.draft ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
-            </LocationButton>
-            {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint="加入当前会话" onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
-          </div>;
+                const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
+                return <div key={index} className="route-hit" data-candidate={index}>
+                  <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
+                    onClick={event => event.currentTarget.focus({preventScroll:true})}
+                    onDoubleClick={()=>chooseCandidate(item)}
+                    onKeyDown={event=>{
+                      if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      chooseCandidate(item);
+                    }}>
+                    <span className="route-file">{item.line}</span>
+                    <code>{item.name}</code>
+                    {item.dirty || item.draft ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
+                  </LocationButton>
+                  {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint="加入当前会话" onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
+                </div>;
             })}
           </section>
         )}
