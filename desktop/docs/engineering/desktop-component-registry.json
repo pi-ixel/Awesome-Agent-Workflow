@@ -2354,7 +2354,7 @@
   },
   "plugins/workbench/ui/WorkbenchShell.tsx": {
     "definitions": {
-      "布局与操纵": ["WorkbenchShell"]
+      "布局与操纵": ["SidebarWordmark", "WorkbenchShell"]
     },
     "targets": [
       "WorkbenchShell/plugins/workbench/ui/WorkbenchShell.tsx#WorkbenchShell/Footer@Footer → plugins/workbench/ui/SidebarFooter.tsx#SidebarFooter"

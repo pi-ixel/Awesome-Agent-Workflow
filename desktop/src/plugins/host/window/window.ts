@@ -5,6 +5,9 @@ import { invoke } from "../adapters/invoke.ts";
 import { observePlacement, readPlacement, restorePlacement } from "./windowPlacement.ts";
 
 export const windowChromeHost = {
+  startResizeDragging: typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent)
+    ? async (direction) => getCurrentWindow().startResizeDragging(direction)
+    : undefined,
   minimize: async () => getCurrentWindow().minimize(),
   toggleMaximize: async () => getCurrentWindow().toggleMaximize(),
   requestClose: async () => getCurrentWindow().close(),
