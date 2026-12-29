@@ -29,6 +29,12 @@ class InstallerFiles(unittest.TestCase):
             Path(__file__).parents[1] / "src-tauri/installer/installer.nsi"
         ).read_text(encoding="utf8")
 
+    def test_full_compression_is_independent_of_component_cache(self):
+        self.assertRegex(
+            self.template(),
+            r'!ifndef AAW_DELTA\s+SetCompressor zlib\s+!else\s+SetCompressor /SOLID "{{compression}}"',
+        )
+
     def stop_sidecar_macro(self, template):
         body = template.split("!macro AawStopSidecar\n", 1)[1].split("!macroend", 1)[0]
         return (

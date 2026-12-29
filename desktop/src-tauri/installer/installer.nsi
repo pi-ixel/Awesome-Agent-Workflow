@@ -12,13 +12,13 @@ ManifestDPIAwareness PerMonitorV2
 !if "{{compression}}" == "none"
   SetCompress off
 !else
-  ; Set the compression algorithm. We default to LZMA.
+  ; Full installers use zlib with or without cached components. build-delta.py sets LZMA:23 for updates.
   !ifdef AAW_COMPONENT_CACHE
     !ifndef AAW_DELTA
       !define AAW_USE_COMPONENTS
     !endif
   !endif
-  !ifdef AAW_USE_COMPONENTS
+  !ifndef AAW_DELTA
     SetCompressor zlib
   !else
     SetCompressor /SOLID "{{compression}}"
