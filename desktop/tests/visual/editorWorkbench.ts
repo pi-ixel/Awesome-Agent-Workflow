@@ -65,8 +65,8 @@ const hits = samples.flatMap((text, index) => text.split("\n").flatMap((snippet,
   const offset = snippet.indexOf(matched);
   return offset < 0 ? [] : [{path: entries[index]!.path, line:i+1, column:offset+1, snippet, matched, snippetOffset:offset, dirty:false}];
 }));
-const items = hits.slice(1).map(hit=>({path:hit.path, line:hit.line, name:hit.matched, epoch:1, kind:"method", exact:false, range:{start:{line:hit.line-1,character:hit.column-1},end:{line:hit.line-1,character:hit.column-1+hit.matched.length}}}));
-const candidate = () => Promise.resolve({items,epoch:1,complete:true,offset:0,total:items.length,ticket:1});
+const items = hits.filter(h=>h.snippet.includes(".selectUserById")).map(hit=>({path:hit.path, line:hit.line, name:hit.matched, epoch:1, kind:"method", exact:true, range:{start:{line:hit.line-1,character:hit.column-1},end:{line:hit.line-1,character:hit.column-1+hit.matched.length}}}));
+const candidate = () => Promise.resolve({items,status:"ok",epoch:1,complete:true,offset:0,total:items.length,ticket:1});
 dialogHost.pickDirectory = () => Promise.resolve(root);
 Object.assign(NativePanelService.prototype, {
   directory: () => Promise.resolve({ entries, truncated: false }),
