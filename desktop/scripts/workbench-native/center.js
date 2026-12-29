@@ -320,8 +320,15 @@ export async function checkArrowCenter({
   const result = () => all(global + '[role="option"]').find(el => el.textContent.includes("SysUserMapper.java"));
   await wait(result, "global file");
   const previewButton = () => all(global + '[aria-label="预览搜索结果"]')[0];
-  if (previewButton()?.getAttribute("aria-pressed") !== "true")
+  if (previewButton()?.getAttribute("aria-pressed") !== "true") {
+    const dialog = all(global.trim())[0];
+    if (dialog.offsetWidth > 560 || !previewButton()?.closest('[role="toolbar"]'))
+      throw Error("global search compact layout");
+    await click(result, "select without opening");
+    await wait(() => result()?.getAttribute("aria-selected") === "true" &&
+      document.activeElement === globalInput(), "single click keeps global search open");
     await click(previewButton, "enable preview");
+  }
   await click(result, "file preview");
   await wait(() => all(global + '[aria-label="代码预览"] code').some(el => el.textContent.includes("findFirst")), "global preview");
   await shot(23);

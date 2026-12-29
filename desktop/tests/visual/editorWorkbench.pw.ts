@@ -28,6 +28,24 @@ test("工作台保留未保存的代码并允许打开设置和切换文件", as
   const target = lines.nth(11);
   await expect(target).toContainText("find9()");
   await target.click({ position: { x: 55, y: 8 } });
+  await page.keyboard.press("Shift");
+  await page.keyboard.press("Shift");
+  const search = page.getByRole("dialog", { name: "全局搜索" });
+  await expect(search.locator('input[aria-label="全局搜索"]')).toBeFocused();
+  const toolbar = search.getByRole("toolbar", { name: "搜索分类" });
+  await expect(toolbar).toBeVisible();
+  await expect(search).toHaveCSS("width", "560px");
+  const searchBox = await search.evaluate((panel) => ({
+    width: (panel as HTMLElement).offsetWidth,
+    height: panel.getBoundingClientRect().height,
+    background: getComputedStyle(panel.parentElement!).backgroundColor,
+  }));
+  expect(searchBox.width).toBeCloseTo(560, 0);
+  expect(searchBox.height).toBeLessThan(480);
+  expect(searchBox.background).toBe("rgba(0, 0, 0, 0)");
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
+  await expect(page.locator(".cm-content:visible").first()).toBeFocused();
   await page.keyboard.type("Z");
   await expect(target).toContainText("Z");
   await expect(lines.first()).toHaveText("package example;");
