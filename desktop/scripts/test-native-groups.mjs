@@ -112,6 +112,9 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
   }
   assert.ok(filters.includes("panel_git::actions::"));
   assert.ok(filters.includes("codeagent_sdk::"));
+  for (const prefix of ["panel_git::history::", "task_triggers::"]) {
+    assert.equal(filters.filter((filter) => filter === prefix).length, 1);
+  }
   // 探测失败不能跳过其他用例，也不能被后续成功结果覆盖。
   const savedExit = process.exitCode;
   try {

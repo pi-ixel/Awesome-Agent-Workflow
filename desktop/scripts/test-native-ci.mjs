@@ -11,6 +11,7 @@ const probePassed = await runTests([probe]);
 // 其余各组独立进程并行，组内串行。
 const isolatedGroups = [
   [
+    "task_triggers::",
     "acp_process::tests::page_reload_reclaims_only_its_old_processes",
     "codeagent_delete::tests::refuses_reparse_directories_and_a_live_external_session",
   ],
@@ -18,7 +19,11 @@ const isolatedGroups = [
     "session_snapshots::deletion_tests::migration_streams_a_100_mib_history_and_preserves_other_sessions",
     "resource_monitor::tests::",
   ],
-  ["notification_links::windows_relay::tests::", "panel_git::tests::"],
+  [
+    "notification_links::windows_relay::tests::",
+    "panel_git::tests::",
+    "panel_git::history::",
+  ],
   // 两组分别使用临时 Git 仓库与独立的 Agent 进程，不与剩余用例争用同一测试进程。
   ["panel_git::actions::"],
   ["codeagent_sdk::"],
