@@ -9,13 +9,16 @@ export async function rebindCarets({ all, button, click, insert, lines, press, s
   await button("设置");
   await click(() => all("#settings-tab-shortcuts")[0], "shortcut settings");
   const filter = label => all('[aria-label="快捷键筛选"] button').find(b => b.innerText.trim() === label);
-  await wait(() => filter("常用")?.getAttribute("aria-pressed") === "true" && !edit(), "common shortcuts only");
+  const section = label => all("#settings-panel-shortcuts summary").find(el => el.innerText.trim() === label);
+  await wait(() => filter("全部")?.getAttribute("aria-pressed") === "true" && edit(), "enabled shortcuts visible");
   const find = () => all('[aria-label="编辑快捷键 查找"]')[0];
   if (all('#settings-panel-shortcuts input[type="search"]').length ||
       all('#settings-panel-shortcuts button').some(el => el.innerText.trim() === "按键搜索"))
     throw Error("unexpected shortcut search controls");
-  await click(() => filter("全部"), "show all shortcuts");
-  await wait(() => filter("全部")?.getAttribute("aria-pressed") === "true" && edit(), "all shortcuts visible");
+  await click(() => section("编辑"), "collapse editing shortcuts");
+  await wait(() => !edit() && find(), "editing collapsed, find still visible");
+  await click(() => section("编辑"), "expand editing shortcuts");
+  await wait(() => edit() && find(), "editing visible again");
   await click(edit, "edit from all shortcuts");
   await click(() => local("Ctrl+Alt+ArrowDown"), "select old chord");
   await click(capture, "record conflicting chord");
@@ -31,10 +34,9 @@ export async function rebindCarets({ all, button, click, insert, lines, press, s
     await click(() => local("保存"), "save restored owner");
     await wait(() => !target() && !capture(), "owner no longer modified");
   }
-  await click(() => filter("常用"), "return to common");
-  await wait(() => !edit() && find()?.innerText.trim() === "Ctrl+F", "restored Ctrl+F");
+  await click(() => filter("全部"), "return to all");
+  await wait(() => edit() && find()?.innerText.trim() === "Ctrl+F", "restored Ctrl+F");
   await stage("chord conflict moved both owners and restored defaults");
-  await click(() => filter("全部"), "all shortcuts for rebind");
   await click(edit, "edit shortcut");
   await click(() => local("Ctrl+Alt+ArrowDown"), "replace existing chord");
   await click(capture, "capture shortcut");

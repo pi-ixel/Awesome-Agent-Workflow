@@ -1,30 +1,62 @@
 import { useState } from "react";
 import {
   SegmentedControl,
-  SettingCard,
   SettingRow,
   settingsInputClass,
 } from "../../../shared/ui/SettingsPageParts.tsx";
+import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
-import {
-  scopes,
-  type ShortcutAction,
-  type Shortcuts,
-} from "../shortcuts/catalog.ts";
+import { type ShortcutAction, type Shortcuts } from "../shortcuts/catalog.ts";
 import { chord, validKey } from "../shortcuts/keyboard.ts";
 import { useWorkbenchShortcuts } from "./bindings/react.ts";
 
 const groups = [
-  { value: "common", label: "常用" },
   { value: "all", label: "全部" },
   { value: "modified", label: "已修改" },
 ] as const;
 
-const common = new Set([
-  "global.toggleSidebar", "global.projectSearch", "editor.find", "editor.replace",
-  "editor.save", "editor.definition", "editor.implementation", "editor.references",
-  "editor.format", "editor.quickFix", "editor.inlineEdit", "editor.addToChat",
-]);
+const categories = [
+  "编辑",
+  "查找",
+  "导航",
+  "代码",
+  "文件",
+  "Agent",
+  "工作台",
+] as const;
+
+function category({
+  id,
+  scope,
+  group,
+}: ShortcutAction): (typeof categories)[number] {
+  switch (id) {
+    case "global.projectSearch":
+    case "editor.find":
+    case "editor.replace":
+      return "查找";
+    case "editor.goToLine":
+    case "problems.source":
+      return "导航";
+    case "editor.completion":
+    case "editor.format":
+    case "editor.nextProblem":
+    case "editor.previousProblem":
+    case "editor.quickFix":
+    case "global.problems":
+      return "代码";
+    case "editor.save":
+    case "editor.closeTab":
+    case "editor.recentTabs":
+      return "文件";
+    case "editor.inlineEdit":
+      return "Agent";
+  }
+  if (group === "代码导航") return "导航";
+  if (scope === "chat") return "Agent";
+  if (scope === "tree") return "文件";
+  return scope === "editor" ? "编辑" : "工作台";
+}
 
 export function ShortcutSettings({ active }: { active: boolean }) {
   const shortcuts = useWorkbenchShortcuts();
@@ -40,20 +72,22 @@ function ShortcutList({
   shortcuts: Shortcuts;
   initial: string;
 }) {
-  const [active, choose] = useState<(typeof groups)[number]["value"]>(initial ? "all" : "common");
+  const [active, choose] = useState<(typeof groups)[number]["value"]>("all");
   const [editing, edit] = useState("");
   const { actions, overrides } = shortcuts.getSnapshot();
-  const visible = actions.filter((action) => {
-    if (active === "common") return common.has(action.id);
-    if (active === "modified") return !!overrides[action.id];
-    return true;
-  });
-  // Surface the requested action or group first without hiding other bindings.
-  if (initial && active === "all") {
-    const priority = (action: ShortcutAction) =>
-      Number(action.id === initial || action.group === initial);
-    visible.sort((a, b) => priority(b) - priority(a));
-  }
+  // 只显示插件已经启用的动作，右键进入时将请求的动作和所属分类置顶。
+  const visible = actions.filter(({ id }) => active === "all" || overrides[id]);
+  const target = visible.find(({ id }) => id === initial);
+  const first = target
+    ? category(target)
+    : initial === "代码导航"
+      ? "导航"
+      : undefined;
+  const order = first
+    ? [first, ...categories.filter((name) => name !== first)]
+    : categories;
+  if (target)
+    visible.sort((a, b) => Number(b === target) - Number(a === target));
   return (
     <>
       <div className="px-4">
@@ -67,50 +101,67 @@ function ShortcutList({
           }}
         />
       </div>
-      <SettingCard label="快捷键">
+      <div className="min-w-0 divide-y divide-line">
         {visible.length === 0 && (
           <p className="p-4 text-ui-base text-ink-mute">
             {active === "modified" ? "还没有修改快捷键" : "暂无可用操作"}
           </p>
         )}
-        {visible.map((action) => {
-          const { id, title, scope } = action;
-          const keys = shortcuts.keys(id);
+        {order.map((name) => {
+          const rows = visible.filter((action) => category(action) === name);
+          if (!rows.length) return null;
           return (
-            <SettingRow
-              key={id}
-              label={title}
-              desc={
-                (id === "global.projectSearch" ? "文件树或文件" : scopes[scope]) +
-                (overrides[id] ? " · 已修改" : "") +
-                (shortcuts.conflicts(id, keys).length ? " · 按键冲突" : "")
-              }
-              footer={
-                editing === id ? (
-                  <EditKeys
-                    action={action}
-                    shortcuts={shortcuts}
-                    close={() => edit("")}
-                  />
-                ) : undefined
-              }
+            <Disclosure
+              key={active + name}
+              layout="row"
+              defaultOpen
+              summary={<span className="font-semibold text-ink">{name}</span>}
+              onOpenChange={(open) => {
+                if (!open && rows.some(({ id }) => editing === id)) edit("");
+              }}
             >
-              <ActionButton
-                tone="ghost"
-                size="compact"
-                type="button"
-                className="min-w-0 max-w-full font-mono"
-                labelOverflow="wrap"
-                aria-label={"编辑快捷键 " + title}
-                aria-expanded={editing === id}
-                onClick={() => edit(editing === id ? "" : id)}
-              >
-                {keys.length ? keys.join(" / ") : "添加快捷键"}
-              </ActionButton>
-            </SettingRow>
+              {rows.map((action) => {
+                const { id, title } = action;
+                const keys = shortcuts.keys(id);
+                return (
+                  <SettingRow
+                    key={id}
+                    density="compact"
+                    label={title}
+                    desc={
+                      shortcuts.conflicts(id, keys).length
+                        ? "按键冲突"
+                        : undefined
+                    }
+                    footer={
+                      editing === id ? (
+                        <EditKeys
+                          action={action}
+                          shortcuts={shortcuts}
+                          close={() => edit("")}
+                        />
+                      ) : undefined
+                    }
+                  >
+                    <ActionButton
+                      tone="ghost"
+                      size="compact"
+                      type="button"
+                      className="min-w-0 max-w-full font-mono"
+                      labelOverflow="wrap"
+                      aria-label={"编辑快捷键 " + title}
+                      aria-expanded={editing === id}
+                      onClick={() => edit(editing === id ? "" : id)}
+                    >
+                      {keys.length ? keys.join(" / ") : "添加快捷键"}
+                    </ActionButton>
+                  </SettingRow>
+                );
+              })}
+            </Disclosure>
           );
         })}
-      </SettingCard>
+      </div>
     </>
   );
 }
