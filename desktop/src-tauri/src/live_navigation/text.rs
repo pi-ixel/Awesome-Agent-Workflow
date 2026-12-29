@@ -817,6 +817,8 @@ impl Scope {
 mod tests {
     use super::*;
 
+    mod encoded_tests;
+
     fn search(root: &Path, query: &str, dirty: Files) -> Cursor {
         Cursor {
             id: "test".to_owned(),
