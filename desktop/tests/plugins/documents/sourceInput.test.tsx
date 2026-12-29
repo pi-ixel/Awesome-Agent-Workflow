@@ -133,12 +133,14 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
       key("z");
       key("z");
       key("z");
-      act(() => view.dispatch({ selection: { anchor: 1 } }));
+      act(() => view.dispatch({ selection: { anchor: 3, head: 1 } }));
       key("Enter");
       expect(view.state.doc.toString()).toBe("i\nd1\nid1\nid1\nid1");
       expect(view.state.selection.main.head).toBe(1);
       key("z");
       expect(view.state.doc.toString()).toBe(text);
+      expect(view.state.selection.main).toMatchObject({ anchor: 3, head: 1 });
+      act(() => view.dispatch({ selection: { anchor: 1 } }));
       fireEvent.keyDown(content, {
         key: "j",
         altKey: true,

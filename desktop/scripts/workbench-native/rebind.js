@@ -16,9 +16,9 @@ export async function rebindCarets({ all, button, click, insert, lines, press, s
       all('#settings-panel-shortcuts button').some(el => el.innerText.trim() === "按键搜索"))
     throw Error("unexpected shortcut search controls");
   await click(() => section("编辑"), "collapse editing shortcuts");
-  await wait(() => !edit() && find(), "editing collapsed, find still visible");
+  await wait(() => !section("编辑").parentElement.open && !edit()?.checkVisibility({contentVisibilityAuto: true}) && find()?.checkVisibility({contentVisibilityAuto: true}), "editing collapsed, find still visible");
   await click(() => section("编辑"), "expand editing shortcuts");
-  await wait(() => edit() && find(), "editing visible again");
+  await wait(() => section("编辑").parentElement.open && edit()?.checkVisibility({contentVisibilityAuto: true}) && find(), "editing visible again");
   await click(edit, "edit from all shortcuts");
   await click(() => local("Ctrl+Alt+ArrowDown"), "select old chord");
   await click(capture, "record conflicting chord");
@@ -35,7 +35,7 @@ export async function rebindCarets({ all, button, click, insert, lines, press, s
     await wait(() => !target() && !capture(), "owner no longer modified");
   }
   await click(() => filter("全部"), "return to all");
-  await wait(() => edit() && find()?.innerText.trim() === "Ctrl+F", "restored Ctrl+F");
+  await wait(() => section("编辑").parentElement.open && edit()?.checkVisibility({contentVisibilityAuto: true}) && find()?.innerText.trim() === "Ctrl+F", "restored Ctrl+F");
   await stage("chord conflict moved both owners and restored defaults");
   await click(edit, "edit shortcut");
   await click(() => local("Ctrl+Alt+ArrowDown"), "replace existing chord");

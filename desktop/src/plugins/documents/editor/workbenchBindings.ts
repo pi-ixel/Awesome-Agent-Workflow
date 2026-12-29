@@ -115,6 +115,8 @@ export function useDocumentControls(root?: string | null, fileType?: string) {
     preferences,
     preferenceService,
     shortcuts,
+    saveCurrent: (event: KeyboardEvent) =>
+      matchesShortcut(shortcuts, "editor.save", event),
     projectSearch: (event: KeyboardEvent) =>
       matchesShortcut(shortcuts, "global.projectSearch", event),
   };

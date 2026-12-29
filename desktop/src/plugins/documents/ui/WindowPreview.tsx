@@ -1,3 +1,4 @@
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import {
   memo,
   useEffectEvent,
@@ -103,6 +104,7 @@ export function WindowPreview({
   openFull?: () => void;
   reload: () => void;
 }) {
+  const { saveCurrent } = useDocumentControls();
   const remote = isRemoteProjectPath(path);
   const [encoding, setEncoding] = useState(info.encoding);
   const [formatted, setFormatted] = useState(true);
@@ -471,10 +473,7 @@ export function WindowPreview({
     <div
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => {
-        if (
-          (event.ctrlKey || event.metaKey) &&
-          event.key.toLowerCase() === "s"
-        ) {
+        if (!event.defaultPrevented && saveCurrent(event.nativeEvent)) {
           event.preventDefault();
           event.stopPropagation();
           if (dirty || editing) void save(remote);

@@ -4,7 +4,6 @@ import {
   copyLineDown,
   copyLineUp,
   deleteLine,
-  splitLine,
   moveLineDown,
   moveLineUp,
   redo,
@@ -41,7 +40,21 @@ const commands: Readonly<Record<string, Command>> = {
   toggleComment: toggleLineComment,
   moveLineUp,
   deleteLine,
-  splitLine,
+  splitLine(view) {
+    if (view.state.readOnly) return false;
+    // Ctrl+Enter 曾用于引用选区。拆行只插入换行，不能删除选中的代码。
+    const change = view.state.changeByRange(({ head }) => ({
+      changes: { from: head, insert: view.state.lineBreak },
+      range: EditorSelection.cursor(head),
+    }));
+    view.dispatch({
+      ...change,
+      scrollIntoView: true,
+      userEvent: "input",
+      annotations: separateHistory,
+    });
+    return true;
+  },
   moveLineDown,
   copyLineUp,
   copyLineDown,

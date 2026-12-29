@@ -182,7 +182,11 @@ function EditKeys({
   const [error, warn] = useState("");
   const keys = draft ?? action.defaults;
   const conflicts = shortcuts.conflicts(id, keys);
-  const changed = keys !== current || conflicts.length > 0;
+  const changed =
+    draft === undefined ||
+    keys.length !== current.length ||
+    keys.some((key, index) => key !== current[index]) ||
+    conflicts.length > 0;
   function save() {
     try {
       shortcuts.update(id, draft, conflicts.length > 0);
