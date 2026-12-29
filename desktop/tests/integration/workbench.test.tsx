@@ -17,7 +17,7 @@ import type { ReactNode } from "react";
  * - 「+ 新会话」直接开一条空会话（不强制走 AAW 入口向导）；
  * - 会话内 AAW 面板：SR 快捷 / AAW 按钮开合，启动分段可发首条 prompt；
  * - 【+】面板两个 tab：新建会话开空会话、添加项目走目录对话框；
- * - 侧边栏收起 / 展开（树列整体隐藏、图标窄栏常驻、拖宽热区隐藏、
+ * - 侧边栏收起 / 展开（树列整体隐藏、图标窄栏常驻、保留向右拖出的热区、
  *   持久化）；
  * - 会话视角：跨项目拍平按 updatedAt 降序、点会话自动重连、空态、
  *   视角持久化。
@@ -1266,7 +1266,7 @@ describe("【+】弹出面板", () => {
 });
 
 describe("侧边栏收起与展开", () => {
-  it("点树带开关收起：树列整体隐藏（拖宽热区一并隐藏），开关移入顶栏左端；再点展开并持久化", async () => {
+  it("点树带开关收起：树列整体隐藏（保留向右拖出的热区），开关移入顶栏左端；再点展开并持久化", async () => {
     renderProjectWithExpandedSessions();
     const tree = screen.getByLabelText("项目树");
 
@@ -1274,12 +1274,12 @@ describe("侧边栏收起与展开", () => {
     await userEvent.click(
       within(tree).getByRole("button", { name: "展开/收起侧边栏" }),
     );
-    // 收起态：项目树与拖宽热区（separator）都不在；开关移到顶栏左端
+    // 收起态：隐藏项目树，保留拖动热区；开关移到顶栏左端
     // （ZCode DesktopTopOverlay 同位）
     expect(screen.getByLabelText("项目树")).not.toBeVisible();
     expect(
-      screen.queryByRole("separator", { name: "调整左栏宽度" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("separator", { name: "调整左栏宽度" }),
+    ).toBeVisible();
     expect(screen.getByTestId("workspace-header")).toBeInTheDocument();
     const headerToggle = screen
       .getByTestId("workspace-header")
@@ -1291,7 +1291,7 @@ describe("侧边栏收起与展开", () => {
     ).toBe("1");
     expect(useWorkbenchUiStore.getState().sidebarCollapsed).toBe(true);
 
-    // 再点顶栏左端的开关展开：树回来、热区回来，持久化翻转
+    // 再点顶栏左端的开关展开：树重新显示，持久化翻转
     await userEvent.click(headerToggle!);
     expect(screen.getByLabelText("项目树")).toBeInTheDocument();
     expect(
