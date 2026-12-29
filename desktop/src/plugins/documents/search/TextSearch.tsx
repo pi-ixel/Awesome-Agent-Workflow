@@ -17,7 +17,7 @@ import {
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { FileDisplayIcon } from "../../../shared/ui/file-icons/fileDisplay.tsx";
 import { resolveIconName } from "../../../shared/ui/file-icons/fileDisplayHelpers.ts";
-import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
+import { composerFieldClass, fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { ListFilterIcon, SearchIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
@@ -570,7 +570,7 @@ export function TextSearch({
             rows={queryRows}
             wrap="off"
             spellCheck={false}
-            className="min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 pl-8 pr-1 text-ui-sm outline-none placeholder:text-ink-ghost"
+            className={`${composerFieldClass} min-h-9 flex-1 resize-none py-1.5 pl-8 pr-1`}
             value={query}
             onChange={(event) => change({ query: event.target.value })}
             placeholder={form.regex ? "输入单行正则表达式" : "输入搜索文本"}
