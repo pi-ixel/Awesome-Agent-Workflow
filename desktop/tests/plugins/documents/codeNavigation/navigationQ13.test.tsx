@@ -2097,3 +2097,25 @@ it("Mapper 类型通过独立悬停读签名，保留推断、歧义和取消，
   expect(link()).toBeNull();
   expect(t.resolve).not.toHaveBeenCalled();
 });
+it("候选单击只选中，展开仅预览所选文件，收起与退出不产生跳转", async () => {
+  const page = definitions();
+  page.items.push(...definitions(c, "otherImpl").items);
+  const t = setup({ resolveOrList: () => Promise.resolve(page) });
+  await t.jump(a);
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  const read = vi.spyOn(t.docs, "textWindow");
+  const other = screen.getByText("otherImpl").closest("button")!;
+  fireEvent.click(other);
+  await act(async () => { await Promise.resolve(); });
+  expect(other).toHaveFocus();
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  await waitFor(() => expect(modal.querySelector("mark")).toHaveTextContent("go"));
+  expect(read.mock.calls.map(([path]) => path)).toEqual([c]);
+  expect(read.mock.calls[0]?.[1]).toEqual({ op: "read", offset: 0 });
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  expect(modal.querySelector("mark")).toBeNull();
+  fireEvent.keyDown(other, { key: "Escape" });
+  expect(t.panel().tabs.at(-1)?.data?.path).toBe(a);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});

@@ -94,7 +94,7 @@ export type Peek = {
   close: () => void;
   open: () => void;
 };
-async function confirmPair(grant: Grant, path: string, target: string, epoch?: number) {
+export async function confirmPair(grant: Grant, path: string, target: string, epoch?: number) {
   if (path === target) return grant.confirm(path, epoch);
   return (await Promise.all([
     grant.confirm(target, epoch),

@@ -1076,6 +1076,7 @@ export function FilePreview({
         <FileStructure provided={structure.page} owner={outline.owner} selectedId={structure.active?.symbolId} documents={documents} grant={grant} path={path} text={outline.text} view={element} close={()=>setOutline(undefined)} />}
       {navigationCandidates && <NavigationPopup
         view={element} close={closeCandidates} page={navigationCandidates.page}
+        previewSource={{documents,request:navigationCandidates}}
         turn={turnCandidates} loading={navigationCandidates.loading}
         anchor={{line:navigationCandidates.line,gutter:navigationCandidates.op==="relations"}}
         label={navigationCandidates.op==="definition"
@@ -1088,7 +1089,14 @@ export function FilePreview({
           const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
           return <div key={index} className="route-hit" data-candidate={index}>
             <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
-              onClick={()=>chooseCandidate(item)}>
+              onClick={event => event.currentTarget.focus({preventScroll:true})}
+              onDoubleClick={()=>chooseCandidate(item)}
+              onKeyDown={event=>{
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                event.preventDefault();
+                event.stopPropagation();
+                chooseCandidate(item);
+              }}>
               <span className="route-file">{pathName(item.path)} · {item.line}</span>
               <code>{item.name}</code>
               {item.dirty || item.draft ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
