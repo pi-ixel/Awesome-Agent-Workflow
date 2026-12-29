@@ -17,7 +17,7 @@ import {
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { FileDisplayIcon } from "../../../shared/ui/file-icons/fileDisplay.tsx";
 import { resolveIconName } from "../../../shared/ui/file-icons/fileDisplayHelpers.ts";
-import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
+import { composerFieldClass, fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { ListFilterIcon, SearchIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
@@ -56,6 +56,7 @@ type Page = {
   emptySkipped?: boolean;
 };
 type Props = {
+  initialQuery?: string;
   grant: Grant;
   root: string;
   documents: DocumentsService;
@@ -89,7 +90,7 @@ const empty = {
 };
 const switches = [
   ["caseSensitive", "Aa", "区分大小写"],
-  ["wholeWord", "W", "全字匹配"],
+  ["wholeWord", "ab", "全字匹配"],
   ["regex", ".*", "正则表达式"],
 ] as const;
 function snippet(row: Hit) {
@@ -117,6 +118,7 @@ const relative = (grant: Grant, path: string) =>
   path.slice(grant.root.length + 1).replaceAll("\\", "/");
 
 export function TextSearch({
+  initialQuery,
   grant,
   root,
   documents,
@@ -124,7 +126,17 @@ export function TextSearch({
   current,
   close,
 }: Props) {
-  const [initial] = useState(() => saved.get(grant));
+  const [initial] = useState(() => {
+    const previous = saved.get(grant);
+    if (!initialQuery) return previous;
+    return {
+      form: { ...(previous?.form ?? empty), query: initialQuery },
+      expanded: previous?.expanded ?? false,
+      key: undefined,
+      offset: 0,
+      scroll: 0,
+    };
+  });
   const [form, setForm] = useState(initial?.form ?? empty);
   const [expanded, expand] = useState(initial?.expanded ?? false);
   const [wanted, select] = useState(initial?.key);
@@ -547,7 +559,8 @@ export function TextSearch({
         </IconButton>
       </div>
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
-        <label className="relative flex min-w-0 flex-1 items-center">
+        <div role="search" aria-label="搜索内容与匹配方式"
+          className={`${fieldSurfaceClass} relative flex min-w-0 flex-1 items-center gap-0.5 pr-1 focus-within:border-focus-ring`}>
           <SearchIcon className="ui-icon-14 pointer-events-none absolute left-2.5 text-ink-mute" />
           <textarea
             ref={input}
@@ -557,34 +570,31 @@ export function TextSearch({
             rows={queryRows}
             wrap="off"
             spellCheck={false}
-            className={`${fieldSurfaceClass} min-h-9 w-full resize-none py-1.5 pl-8 pr-2 text-ui-sm`}
+            className={`${composerFieldClass} min-h-9 flex-1 resize-none py-1.5 pl-8 pr-1`}
             value={query}
             onChange={(event) => change({ query: event.target.value })}
             placeholder={form.regex ? "输入单行正则表达式" : "输入搜索文本"}
           />
-        </label>
-        <div className="flex shrink-0 items-center gap-0.5">
+          {query && (
+            <IconButton iconSize="compact" appearance="toolbar" aria-label="清空搜索内容"
+              onClick={() => { change({ query: "" }); input.current?.focus(); }}>
+              <XIcon className="ui-icon-14" />
+            </IconButton>
+          )}
           {switches.map(([key, caption, label]) => (
-            <ActionButton
+            <IconButton
               key={key}
-              tone="menu"
-              title={label}
+              appearance="toolbar"
+              iconSize="compact"
               aria-label={label}
               aria-pressed={form[key]}
-              className="font-mono aria-pressed:bg-(--color-selected) aria-pressed:text-ink"
+              className="flex shrink-0 items-center justify-center rounded-control font-mono text-ui-sm text-ink-subtle hover:bg-hover aria-pressed:bg-(--color-selected) aria-pressed:text-ink"
               onClick={() => change({ [key]: !form[key] })}
             >
-              {caption}
-            </ActionButton>
+              <span className={key === "wholeWord" ? "underline underline-offset-2" : undefined}>{caption}</span>
+            </IconButton>
           ))}
         </div>
-        <PageFilterSearch
-          label="文件类型"
-          className="w-20 sm:w-32"
-          placeholder="*.java, *.ts"
-          value={form.extensions}
-          onChange={(extensions) => change({ extensions })}
-        />
         <IconButton
           aria-label="筛选目录"
           title="筛选目录"
@@ -595,11 +605,13 @@ export function TextSearch({
         </IconButton>
       </div>
       {!expanded &&
-        (form.folder ||
+        (form.extensions ||
+          form.folder ||
           form.exclude ||
           form.includeMask ||
           form.excludeMask) && (
           <div className="truncate border-b border-line px-3 py-1 text-ui-sm text-ink-subtle">
+            {form.extensions && "文件类型 " + form.extensions}{" "}
             {form.folder && "目录 " + form.folder}{" "}
             {form.exclude && "排除 " + form.exclude}{" "}
             {form.includeMask && "包含文件 " + form.includeMask}{" "}
@@ -607,7 +619,14 @@ export function TextSearch({
           </div>
         )}
       {expanded && (
-        <div className="grid grid-cols-2 gap-2 border-b border-line px-3 py-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 border-b border-line px-3 py-2 sm:grid-cols-5">
+          <PageFilterSearch
+            label="文件类型"
+            className="min-w-0"
+            placeholder="*.java, *.ts"
+            value={form.extensions}
+            onChange={(extensions) => change({ extensions })}
+          />
           <PageFilterSearch
             label="相对目录"
             className="flex-1"
@@ -711,18 +730,12 @@ export function TextSearch({
           })}
         </div>
         <div className="flex min-h-0 min-w-0 flex-col">
-          {selected && (
-            <div className="truncate border-b border-line px-3 py-2 text-ui-sm text-ink-subtle">
-              {relative(grant, selected.path)} · {selected.line}:
-              {selected.column}
-            </div>
-          )}
           {selected && preview?.row === selected && preview.target ? (
             <SearchContext target={preview.target} firstLine={preview.target.firstLine} />
           ) : (
             <p className="m-auto px-4 text-ui-sm text-ink-subtle">
               {!selected
-                ? "选择匹配行查看上下文"
+                ? null
                 : preview?.row === selected
                   ? selected.dirty
                     ? "未能核实草稿版本，仅显示匹配片段"
@@ -773,9 +786,6 @@ export function TextSearch({
               ＋ 加入当前会话
             </ActionButton>
           )}
-        <span className="hidden shrink-0 sm:inline">
-          {queryRows === 1 ? "↑ ↓ 选择 · " : ""}Shift+Enter 换行 · Enter 打开 · Esc 关闭
-        </span>
       </footer>
     </ModalShell>
   );

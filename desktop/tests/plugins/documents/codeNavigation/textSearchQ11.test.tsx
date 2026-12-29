@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "./searchTiming.ts";
+import { editorFocusChanged } from "../../../../src/plugins/documents/editor/chatContext.ts";
 import { fixture, DocumentAnnotationContext, searchShortcuts } from "./contextFixture.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -1012,4 +1013,72 @@ it("正文空页在下一轮继续，首个结果后仍让出渲染时间", asyn
   } finally {
     vi.useRealTimers();
   }
+});
+it("源码编辑器 Ctrl+Shift+F 带入明确的多行选区，不追加聊天引用", async () => {
+  const { EditorView } = await import("@codemirror/view");
+  const { draft } = setup();
+  const view = new EditorView({
+    parent: document.body,
+    doc: "a中文\nfind()z",
+    extensions: EditorView.updateListener.of(update => {
+      if (update.selectionSet) editorFocusChanged(update.view, update.transactions.some(tr => tr.isUserEvent("select")));
+    }),
+  });
+  view.scrollDOM.dataset.codeScroll = "";
+  try {
+    view.focus();
+    view.dispatch({ selection: { anchor: 1, head: 10 }, userEvent: "select" });
+    fireEvent.keyDown(view.contentDOM, { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true });
+    const field = screen.getByLabelText<HTMLTextAreaElement>("搜索内容");
+    expect(field.value).toBe("中文\nfind()");
+    expect(draft.put).not.toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});
+
+it("文件类型随目录按需展开，收起时仍显示生效的过滤条件", () => {
+  const { enter } = setup();
+  enter();
+  expect(screen.queryByLabelText("文件类型")).toBeNull();
+  fireEvent.click(screen.getByLabelText("筛选目录"));
+  fireEvent.change(screen.getByLabelText("文件类型"), { target: { value: "*.java" } });
+  fireEvent.click(screen.getByLabelText("筛选目录"));
+  expect(screen.queryByLabelText("文件类型")).toBeNull();
+  expect(screen.getByText(/文件类型 .*java/)).toBeTruthy();
+});
+
+it("跳转恢复的高亮不作为用户输入带入全文搜索", async () => {
+  const { EditorView } = await import("@codemirror/view");
+  setup();
+  const view = new EditorView({ parent: document.body, doc: "middle()" });
+  view.scrollDOM.dataset.codeScroll = "";
+  try {
+    view.focus();
+    view.dispatch({ selection: { anchor: 0, head: 6 } });
+    fireEvent.keyDown(view.contentDOM, { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true });
+    expect(screen.getByLabelText<HTMLTextAreaElement>("搜索内容").value).toBe("");
+  } finally {
+    view.destroy();
+  }
+});
+
+it("搜索输入右端保留匹配开关，清空多行后继续输入且不重置选项", () => {
+  const { search, draft } = setup();
+  const field = search("中文\nsecond");
+  const group = screen.getByRole("search", { name: "搜索内容与匹配方式" });
+  expect(group.contains(field)).toBe(true);
+  for (const name of ["区分大小写", "全字匹配", "正则表达式"]) {
+    const button = screen.getByRole("button", { name });
+    expect(group.contains(button)).toBe(true);
+    expect(button.getAttribute("data-hint")).toBe(name);
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe(String(name !== "区分大小写"));
+  }
+  expect(group.contains(screen.getByLabelText("筛选目录"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索内容" }));
+  expect(document.activeElement).toBe(field);
+  expect(screen.getByLabelText<HTMLTextAreaElement>("搜索内容").value).toBe("");
+  expect(screen.getByLabelText("区分大小写").getAttribute("aria-pressed")).toBe("false");
+  expect(draft.put).not.toHaveBeenCalled();
 });

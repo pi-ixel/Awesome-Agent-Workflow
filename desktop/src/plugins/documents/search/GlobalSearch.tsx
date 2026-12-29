@@ -1,3 +1,4 @@
+import { sourceSelection } from "../editor/chatContext.ts";
 import { isEditingShortcut, projectFind, useSearchShortcuts } from "./projectFind.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
@@ -70,7 +71,7 @@ function startSearchTiming() {
 export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScope: () => object | undefined }) {
   const { shortcuts } = useDocumentControls();
   const notify = useFeedback();
-  const [open, set] = useState<boolean | string>(false);
+  const [open, set] = useState<boolean | { id: string; query?: string }>(false);
   const composing = useRef(false);
   const grant = useGrant(props.documents);
   const local =
@@ -94,7 +95,7 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
         if (!authorized && !notify) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (authorized) set(authorized.id);
+        if (authorized) set({ id: authorized.id, query: sourceSelection(e.target) });
         else notify?.({
           variant: "info",
           message: isRemoteProjectPath(props.root)
@@ -219,11 +220,12 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
   const start = isRemoteProjectPath(props.root)
     ? fallback
     : props.documents.openFileSearch;
-  if (typeof open === "string")
-    return local && open === local.id ? (
+  if (typeof open === "object")
+    return local && open.id === local.id ? (
       <TextSearch
         {...props}
         key={local.id}
+        initialQuery={open.query}
         grant={local}
         close={() => set(false)}
       />
@@ -233,7 +235,7 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
       {...props}
       start={start}
       textSearch={() => {
-        if (local?.current()) set(local.id);
+        if (local?.current()) set({ id: local.id });
       }}
       history={history}
       save={save}
