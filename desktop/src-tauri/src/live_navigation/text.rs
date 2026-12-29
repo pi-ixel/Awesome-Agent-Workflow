@@ -369,7 +369,14 @@ impl Stream {
                 {
                     return None;
                 }
-                (Box::new(BufReader::new(file)), Some(version))
+                let mut reader = BufReader::new(file);
+                // 两个 UTF-8 扫描器都会把首块 NUL 当作二进制结束。先识别
+                // UTF-16 BOM，交由调用方报告未覆盖，不消费缓冲或伪造字节位置。
+                let prefix = reader.fill_buf().ok()?;
+                if prefix.starts_with(&[0xff, 0xfe]) || prefix.starts_with(&[0xfe, 0xff]) {
+                    return None;
+                }
+                (Box::new(reader), Some(version))
             }
         };
         Some(Self {
@@ -1247,6 +1254,37 @@ mod tests {
         assert_eq!(line(expr).find_iter("api12 cat cats xapi2").count(), 2);
         assert!(Filters::compile(&json!({"regex":true}), "[").is_err());
     }
+    #[test]
+    fn utf16_bom_never_reports_a_complete_miss_or_hides_a_draft() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let name = "source.java";
+        let text = "A😀中文\r\n尾部";
+        for le in [true, false] {
+            let bytes: Vec<_> = "\u{feff}"
+                .encode_utf16()
+                .chain(text.encode_utf16())
+                .flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() })
+                .collect();
+            std::fs::write(root.join(name), bytes).unwrap();
+            for query in ["中文", "中文\n尾部"] {
+                let mut c = search(&root, "中文", Files::new());
+                c.filters = Filters::compile(&json!({"regex":false}), query).unwrap();
+                let p = page(&mut c, &root, 0);
+                assert!(
+                    p["partial"] == true || p["items"].as_array().unwrap().len() == 1,
+                    "UTF-16 le={le} query={query:?} page={p}"
+                );
+            }
+            let mut dirty = Files::new();
+            dirty.insert(name.to_owned(), "unsaved".into());
+            let mut c = search(&root, "unsaved", dirty);
+            let p = page(&mut c, &root, 0);
+            assert_eq!(p["items"][0]["dirty"], true);
+            assert_eq!(p["partial"], false);
+        }
+    }
+
     #[test]
     fn file_masks() {
         let f = Filters::compile(
