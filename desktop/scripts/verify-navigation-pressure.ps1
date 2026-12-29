@@ -71,7 +71,7 @@ Push-Location $native
 try {
     $exe = @(cargo test --release --lib --locked --no-run --message-format=json-render-diagnostics |
         ForEach-Object { $row = $_ | ConvertFrom-Json
-            if ($row.executable -and $row.profile.test -and ($row.target.kind -contains 'rlib' -or $row.target.kind -contains 'lib')) { $row.executable }
+            if ($row.executable -and $row.profile.test -and $row.target.name -eq 'desktop_lib') { $row.executable }
         })
     if ($LASTEXITCODE -or $exe.Count -ne 1) { throw 'Missing unique Release lib test executable' }
     function Invoke-PressureCase([string]$Case,[switch]$Ignored) {

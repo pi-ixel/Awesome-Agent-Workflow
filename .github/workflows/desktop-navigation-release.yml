@@ -20,12 +20,14 @@ jobs:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
         run: |
           $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/pressure/target"
-          cargo test --locked --release --lib --no-run
+          $exe = @(cargo test --locked --release --lib --no-run --message-format=json-render-diagnostics |
+            ForEach-Object { $row = $_ | ConvertFrom-Json
+              if ($row.executable -and $row.profile.test -and $row.target.name -eq 'desktop_lib') { $row.executable }
+            })
           if ($LASTEXITCODE) { throw 'Release build failed' }
-          $exe = @(Get-ChildItem "$env:CARGO_TARGET_DIR/release/deps/desktop_lib-*.exe")
           if ($exe.Count -ne 1) { throw 'Missing unique Release test host' }
-          New-Item -ItemType Directory -Path target/ci-tests
-          Copy-Item -LiteralPath $exe[0].FullName -Destination target/ci-tests/desktop-ci-tests.exe
+          New-Item -ItemType Directory -Path target/ci-tests -Force
+          Copy-Item -LiteralPath $exe[0] -Destination target/ci-tests/desktop-ci-tests.exe
           Get-FileHash target/ci-tests/desktop-ci-tests.exe
       - name: Run the offline Windows navigation journey
         working-directory: desktop
