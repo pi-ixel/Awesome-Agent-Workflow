@@ -309,19 +309,26 @@ export async function run(mode, root, stage, sleep) {
     const declaration=()=>lines().find(el=>el.textContent.includes(token+"("));
     await sleep(750);
     await click(declaration,"method row",24);
-    const row=await wait(declaration,"declaration");
-    await key("End","End",35);
-    const count=row.textContent.length-row.textContent.indexOf(token)-4;
-    for(let i=0;i<count;i++)await key("ArrowLeft","ArrowLeft",37);
-    await sleep(400);
-    const caret=document.getSelection();
-    if(!row.contains(caret.anchorNode)) throw Error("caret line");
-    const prefix=document.createRange();
-    prefix.selectNodeContents(row); prefix.setEnd(caret.anchorNode,caret.anchorOffset);
-    const col=prefix.toString().length;
-    const offset=row.textContent.indexOf(token);
-    if(col<offset||col>=offset+token.length) throw Error("caret column "+col);
-    await stage("verified selectUserById caret "+col);
+    function caretDelta(){
+      const row=declaration(), caret=document.getSelection();
+      if(!row?.contains(caret.anchorNode))return null;
+      const prefix=document.createRange();
+      prefix.selectNodeContents(row);prefix.setEnd(caret.anchorNode,caret.anchorOffset);
+      return prefix.toString().length-row.textContent.indexOf(token);
+    }
+    const position=async()=>{
+      for(let step=0;step<65;step++){
+        const d=caretDelta();
+        if(d!==null && d>=3 && d<token.length-2)return;
+        if(d===null)await click(declaration,"reposition",24);
+        else if(d<3)await key("ArrowRight","ArrowRight",39);
+        else await key("ArrowLeft","ArrowLeft",37);
+        await sleep(40);
+      }
+      throw Error("caret delta "+caretDelta());
+    };
+    await position();
+    await stage("verified method relative column "+caretDelta());
     const focused=()=>editor()?.contains(document.activeElement)&&declaration()?.contains(document.getSelection().anchorNode);
     const rows=()=>all(".candidate-popup [data-candidate] button[aria-description]");
     const valid=()=>{
@@ -331,13 +338,16 @@ export async function run(mode, root, stage, sleep) {
     };
     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
     for(let i=0;i<=20;i++){
-      await wait(focused,"source caret");
+      await wait(focused,"source caret");await position();
       if(all(".candidate-popup").length)throw Error("stale popup");
       const start=performance.now();
       await key("F7","F7",118,1);
       while(!valid()&&performance.now()-start<8000)await frame();
       await frame();await frame();
-      if(!valid())throw Error("invalid references "+rows().length);
+      if(!valid()){
+        await stage("refs error "+rows().length+" "+rows().map(b=>b.getAttribute("aria-description").split(/[\\/]/).pop()).join(",").slice(0,110));
+        throw Error("invalid references "+rows().length);
+      }
       const elapsed=Math.ceil(performance.now()-start);
       await stage("measure refs-"+i+" "+elapsed);
       await key("Escape","Escape",27);
