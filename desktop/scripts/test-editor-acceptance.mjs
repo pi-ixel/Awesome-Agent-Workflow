@@ -19,6 +19,16 @@ for (const key of "input switchFile globalPopup projectPopup globalFiles globalS
     }));
   }
 }
+// The exact warm P95 boundary must pass. Six of 100 samples just over it must fail.
+const warmMs = {
+  input: 16, switchFile: 100, globalPopup: 100, projectPopup: 100, globalFiles: 300,
+  globalSymbols: 500, projectText: 500, definition: 500, implementations: 500,
+  references: 500, completion: 500, signature: 500, hover: 500, diagnostics: 500,
+  inlineInput: 50, inlineCancel: 50,
+};
+for (const [key, ms] of Object.entries(warmMs)) {
+  for (const row of actions[key + ".warm"]) row.visibleUs = row.actionUs + ms * 1000;
+}
 const rows = { actions };
 for (const [i, journey] of "open search navigation edit assistance agent recovery intelligence".split(" ").entries()) {
   plan.cases.push({
@@ -113,6 +123,11 @@ function reject(name, mutate, pattern) {
   const altered = { ...report, traces: { ...traces, [name]: digest(data) } };
   assert.throws(() => validate(altered, { ...raw, [name]: data }), error =>
     !/Hadoop source census mismatch/.test(error.message) && (!pattern || pattern.test(error.message)));
+}
+for (const key of Object.keys(warmMs)) {
+  reject("actions", a => {
+    for (const row of a[key + ".warm"].slice(0, 6)) row.visibleUs++;
+  }, new RegExp(key + " latency"));
 }
 reject("actions", a => { a["input.warm"].length = 1; }, /input/);
 reject("actions", a => { a["input.warm"][0].trusted = false; });
