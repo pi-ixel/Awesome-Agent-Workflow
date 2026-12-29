@@ -1,3 +1,4 @@
+import { directorySearch } from "../../src/plugins/documents/ui/file-tree/directorySearch.ts";
 import { startDesktopRuntime } from "../../src/bootstrap/mainRuntime.ts";
 import { installDesktopWorkbench } from "../../src/bootstrap/installDesktopWorkbench.ts";
 import { createDemoHost, isTauriEnv } from "../../src/plugins/host/adapters/host.ts";
@@ -40,7 +41,12 @@ Object.assign(NativePanelService.prototype, {
     bytes: new TextEncoder().encode(source).length,
   }),
 });
-startDesktopRuntime(undefined, installDesktopWorkbench, {
+startDesktopRuntime(undefined, async (context) => {
+  // Browser hosts have no native file index. Use the existing directory cursor over the fixture.
+  const documents = context.documents;
+  documents.openFileSearch = (path) => Promise.resolve(directorySearch(documents, path));
+  await installDesktopWorkbench(context);
+}, {
   createHostBackend: createDemoHost,
   appearanceRoot: document.documentElement,
 });

@@ -915,7 +915,7 @@ function Search({
                 </ActionButton>
               ))
             : rows.map(({ row: r, key }, i) => {
-                const { name, detail, Icon } = resultLabel(r, base);
+                const { name, detail } = resultLabel(r, base);
                 return (
                   <div key={key}>
                     {r.group && r.group !== rows[i - 1]?.row.group && (
@@ -931,7 +931,9 @@ function Search({
                       disabled={r.dirty}
                       id={"global-hit-" + i}
                       data-hint={[name, detail].filter(Boolean).join("  ")}
-                      leadingIcon={<Icon className="ui-icon-16 shrink-0 text-ink-subtle" />}
+                      leadingIcon={r.kind || r.action
+                        ? <CodeIcon className="ui-icon-16 shrink-0 text-ink-subtle" />
+                        : <FileIcon className="ui-icon-16 shrink-0 text-ink-subtle" />}
                       trailingIcon={detail && (
                         <span dir="rtl" className="min-w-0 truncate text-ui-sm text-ink-subtle">
                           <bdi>{detail}</bdi>
@@ -1050,6 +1052,5 @@ function resultLabel(row: Row, base: string) {
   const detail = kind
     ? relative + (row.line ? ":" + row.line + (row.range ? ":" + (row.range.start.character + 1) : "") : "")
     : relative.slice(0, Math.max(0, relative.lastIndexOf("/")));
-  const Icon = kind || row.action ? CodeIcon : FileIcon;
-  return { name, detail, Icon };
+  return { name, detail };
 }
