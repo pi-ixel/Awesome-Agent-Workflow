@@ -18,7 +18,6 @@ const isolatedGroups = [
   [
     "session_snapshots::deletion_tests::migration_streams_a_100_mib_history_and_preserves_other_sessions",
     "resource_monitor::tests::",
-    "usage_statistics::",
   ],
   [
     "notification_links::windows_relay::tests::",
