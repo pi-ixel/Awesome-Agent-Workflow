@@ -19,8 +19,7 @@ ManifestDPIAwareness PerMonitorV2
     !endif
   !endif
   !ifdef AAW_USE_COMPONENTS
-    SetCompressor lzma
-    SetCompressorDictSize 4
+    SetCompressor zlib
   !else
     SetCompressor /SOLID "{{compression}}"
     !if "{{compression}}" == "lzma"
