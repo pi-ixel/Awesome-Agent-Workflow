@@ -17,6 +17,7 @@ import hljs from "highlight.js/lib/common";
 import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { describeUnknownError } from "../../../shared/errors.ts";
+import { encodedMark, receiveEncoded, type EncodedTarget } from "../search/encodedHit.ts";
 import { receiveLocation, type Grant } from "../search/textLocation.ts";
 import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 import type { DocumentsService } from "../service.ts";
@@ -108,7 +109,9 @@ export function WindowPreview({
   const remote = isRemoteProjectPath(path);
   const [encoding, setEncoding] = useState(info.encoding);
   const [formatted, setFormatted] = useState(true);
-  const [pages, setPages] = useState<Page[]>([]);
+  type ViewPage = Page & { highlight?: ReturnType<typeof encodedMark> };
+  const [pages, setPages] = useState<ViewPage[]>([]);
+  const [encoded, setEncoded] = useState<EncodedTarget>();
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(info.dirty);
   const [failure, setFailure] = useState("");
@@ -184,6 +187,18 @@ export function WindowPreview({
       return true;
     });
   }, [grant, openFull, dirty, editing, encoding, path, info.bytes, documents]);
+  useLayoutEffect(() => {
+    if (!grant || encoding === "utf-8" || dirty || editing || remote) return;
+    return receiveEncoded(grant, (target) => {
+      if (!grant.current() || !documents.isActive() || !viewport.current?.isConnected ||
+          viewport.current.closest('[hidden],[aria-hidden="true"]') ||
+          pathKey(target.path) !== pathKey(path) || target.version !== info.version ||
+          target.encoding !== encoding) return false;
+      setFormatted(false);
+      setEncoded(target);
+      return true;
+    });
+  }, [grant, encoding, dirty, editing, remote, documents, path, info.version]);
   const generation = useRef(0);
   const anchor = useRef<{ index: number; top: number } | null>(null);
   const [position, setPosition] = useState(0);
@@ -220,7 +235,14 @@ export function WindowPreview({
         if (id !== generation.current || !chunk) return;
         if (chunk.version !== info.version)
           throw Error("文件已更改，请重新加载");
-        const page = decodePage(chunk, index, encoding, gb?.end);
+        const page: ViewPage = decodePage(chunk, index, encoding, gb?.end);
+        if (encoded && encoding === encoded.encoding && !chunk.dirty && grant?.current()) {
+          if (how === "jump" && index === encoded.index && page.end <= encoded.start && index + 1 < total) {
+            jump.current = index + 1;
+            return;
+          }
+          page.highlight = encodedMark(encoded, page, chunk);
+        }
         setDirty(chunk.dirty);
         const el = viewport.current;
         const first =
@@ -261,7 +283,7 @@ export function WindowPreview({
         }
       }
     },
-    [info, encoding, path, send, total, scan],
+    [info, encoding, path, send, total, scan, encoded, grant],
   );
   useEffect(() => {
     const invalidate = () => {
@@ -271,14 +293,14 @@ export function WindowPreview({
     jump.current = null;
     const frame = requestAnimationFrame(() => {
       setContext(null);
-      void load(location?.index ?? 0);
+      void load(encoded?.index ?? location?.index ?? 0);
     });
     return () => {
       cancelAnimationFrame(frame);
       invalidate();
       pending.current = false;
     };
-  }, [load,location]);
+  }, [load,location,encoded]);
   useEffect(() => {
     const index = pages[0]?.index;
     if (
@@ -331,6 +353,7 @@ export function WindowPreview({
     observer.observe(target);
     return () => observer.disconnect();
   }, [editing]);
+  const selectedTarget = useRef<EncodedTarget | undefined>(undefined);
   const scroll = useCallback(() => {
     const el = viewport.current;
     if (
@@ -375,7 +398,22 @@ export function WindowPreview({
       if(marker)el.scrollTop=Math.max(0,marker.getBoundingClientRect().top-el.getBoundingClientRect().top-el.clientHeight/3);
     }
     anchor.current = null;
-  }, [pages]);
+    if (encoded && encoded !== selectedTarget.current && !dirty && !editing && grant?.current() &&
+        pages.some(p => p.highlight?.target === encoded && p.start <= encoded.start) &&
+        pages.some(p => p.highlight?.target === encoded && p.end >= encoded.end)) {
+      const marks = el.querySelectorAll<HTMLElement>("[data-search-hit]");
+      const first = marks[0], last = marks[marks.length - 1];
+      if (first && last && documents.isActive() && !el.closest('[hidden],[aria-hidden="true"]')) {
+        const range = document.createRange();
+        range.setStart(first, 0);
+        range.setEnd(last, last.childNodes.length);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        selectedTarget.current = encoded;
+      }
+    }
+  }, [pages, encoded, dirty, editing, grant, documents]);
   useEffect(() => {
     const frame = requestAnimationFrame(scroll);
     return () => cancelAnimationFrame(frame);
@@ -488,6 +526,7 @@ export function WindowPreview({
           value={encoding}
           onChange={(v) => {
             setPages([]);
+            setEncoded(undefined);
             setEncoding(v as Encoding);
           }}
         />
@@ -585,6 +624,18 @@ export function WindowPreview({
           aria-label="分段预览"
         >
           {pages.map((p, i) => {
+            if (!formatted && !dirty && encoded && p.highlight?.target === encoded && grant?.current()) {
+              const { start, end } = p.highlight;
+              return (
+                <div key={p.index} data-part={p.index}>
+                  <pre className="m-0 whitespace-pre-wrap break-all">
+                    {p.text.slice(0, start)}
+                    <mark data-search-hit>{p.text.slice(start, end)}</mark>
+                    {p.text.slice(end)}
+                  </pre>
+                </div>
+              );
+            }
             const ctx = pages
               .slice(0, i)
               .reduce(
