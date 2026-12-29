@@ -781,7 +781,9 @@ jobs:
           "workflow_file=$workflowFile" >> $env:GITHUB_OUTPUT
           $workflowSource = git rev-parse HEAD:desktop/workflow-engine-rs
           if ($LASTEXITCODE -ne 0 -or !$rustCommit -or !$workflowSource) { throw 'Cannot determine Workflow service cache inputs' }
-          $slidesSource = git rev-parse HEAD:desktop/prototypes/presentation
+          # Exclude only standalone verification scripts from the shipped editor.
+          # The test job and release evidence retain the complete tree.
+          $slidesSource = python scripts/slides_build_key.py
           if ($LASTEXITCODE -ne 0 -or !$slidesSource) { throw 'Cannot determine presentation editor cache inputs' }
           $opsSource = git rev-parse HEAD:desktop/ops-sidecar
           if ($LASTEXITCODE -ne 0 -or !$opsSource) { throw 'Cannot determine ops-sidecar cache inputs' }
@@ -1060,9 +1062,6 @@ jobs:
           if ($env:DESKTOP_FETCH_PID) {
             $log = Join-Path $env:RUNNER_TEMP 'desktop-fetch.log'
             if (Test-Path $log) { Get-Content $log -Tail 3 }
-          }
-          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -ne 'refs/heads/main') {
-            $env:CARGO_LOG = 'cargo::core::compiler::fingerprint=info'
           }
           npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
           $buildExit = $LASTEXITCODE
