@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { color } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
 
 const fixture =
   "/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench";
@@ -76,10 +77,23 @@ test("侧栏底部在两套主题下保留提醒和账号菜单，并在键盘�
   await expect(expand).not.toHaveCSS("box-shadow", "none");
   const compactNotice = rail.getByRole("button", { name: "诊断日志超限" });
   await expect(compactNotice).toBeVisible();
+  await compactNotice.click();
+  await expect(sizeLabel).toBeVisible();
+  await workspace.keyboard.press("Escape");
+  await workspace.mouse.move(400, 300);
+  await expect(sizeLabel).toBeHidden();
+  await expect(compactNotice).toBeFocused();
+  await expect(compactNotice).toHaveCSS("box-shadow", "none");
+  await expect(compactNotice.locator(".icon-hover-glyph")).toHaveCSS("scale", "1");
+  await workspace.keyboard.press("Tab");
+  await workspace.keyboard.press("Shift+Tab");
+  await expect(compactNotice).toBeFocused();
+  await expectSoftFocus(compactNotice);
   await compactNotice.press("Enter");
   await expect(sizeLabel).toBeVisible();
   await workspace.keyboard.press("Escape");
   await expect(sizeLabel).toBeHidden();
+  await expectSoftFocus(compactNotice);
   await expand.press("Enter");
   await expect(collapse).toBeFocused();
   await expect(sizeLabel).toBeVisible();
@@ -175,7 +189,7 @@ test("活动栏在两种主题和三档字号下保持键盘焦点与当前入�
     await expect(workflow).toBeFocused();
     await expect(workflow).toHaveAttribute("aria-current", "location");
     await expect(workflow).toHaveAttribute("aria-expanded", "true");
-    await expect(workflow).not.toHaveCSS("box-shadow", "none");
+    await expectSoftFocus(workflow);
     await expect
       .poll(() => color(workflow, "background-color"))
       .toEqual(await color(workflow, "--color-selected"));
@@ -220,11 +234,12 @@ test("选中的活动栏入口保留各自的单色线形图标，打开设置�
     const entry = rail.getByRole("button", { name, exact: true });
     if ((await entry.getAttribute("aria-current")) !== "location") {
       await entry.click();
+      await page.mouse.move(600, 520);
     }
     await expect(entry).toHaveAttribute("aria-current", "location");
     const icon = entry.locator("svg");
     await expect(icon).toBeVisible();
-    await expect(entry.locator("img")).toHaveCount(0);
+    await expect(entry.locator("img")).toBeHidden();
     glyphs.add(await icon.innerHTML());
     for (const other of names.filter((label) => label !== name)) {
       const inactive = rail.getByRole("button", { name: other, exact: true });
@@ -254,17 +269,19 @@ test("选中的活动栏入口保留各自的单色线形图标，打开设置�
   await expect(scheduled.locator("svg")).toBeVisible();
 });
 
-test("活动栏悬停和选中时保留线稿与点击区域", async ({ page }) => {
+test("活动栏仅在悬停时切换彩色图标，离开后恢复线稿和选中底色", async ({ page }) => {
   await page.goto(`${fixture}&activity-rail&activity-rail-icons`);
   const rail = page.getByRole("navigation", { name: "工作台导航" });
-  for (const name of ["任务看板", "代码审查", "设置"]) {
+  for (const name of ["会话", "工作流", "任务看板", "自动任务", "插件管理", "代码审查"]) {
     const entry = rail.getByRole("button", { name, exact: true });
     const outline = entry.locator("svg");
     await expect(outline).toBeVisible();
     const clickArea = await entry.boundingBox();
     const glyph = await outline.innerHTML();
+    const selected = await entry.getAttribute("aria-current");
+    const image = entry.locator("img");
     await entry.hover();
-    await expect(entry).not.toHaveAttribute("aria-current", "location");
+    expect(await entry.getAttribute("aria-current")).toBe(selected);
     await expect
       .poll(() =>
         entry
@@ -273,12 +290,15 @@ test("活动栏悬停和选中时保留线稿与点击区域", async ({ page }) 
       )
       .toBeGreaterThan(1);
     expect(await entry.boundingBox()).toEqual(clickArea);
-    await expect(outline).toBeVisible();
-    expect(await outline.innerHTML()).toBe(glyph);
-    await expect(entry.locator("img")).toHaveCount(0);
-    await entry.click();
+    await expect(outline).toBeHidden();
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    if (name === "自动任务") await expect(entry.getByText("15")).toBeVisible();
+    if (!selected) await entry.click();
     await page.mouse.move(600, 520);
     await expect(entry).toHaveAttribute("data-active", "true");
+    await expect(image).toBeHidden();
+    expect(await entry.boundingBox()).toEqual(clickArea);
     await expect(outline).toBeVisible();
     expect(await outline.innerHTML()).toBe(glyph);
   }

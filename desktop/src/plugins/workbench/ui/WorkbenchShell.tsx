@@ -8,6 +8,7 @@ import {
 } from "react";
 import { useWorkbenchEntries, WorkbenchContext } from "./bindings/react.ts";
 import { useLayoutMotion } from "../../../shared/ui/controls/useLayoutMotion.ts";
+import { usePointerFocusReturn } from "../../../shared/ui/controls/usePointerFocusReturn.ts";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
 import { SidebarToggle } from "./SidebarToggle.tsx";
@@ -29,6 +30,7 @@ const fullBrandName = "Awesome Agent WorkSpace";
  * 设置以模态覆盖工作区，其余功能页继续使用全屏覆盖语义。
  */
 export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
+  usePointerFocusReturn();
   const sidebars = [...useWorkbenchEntries("sidebar")].sort(
     (a, b) => (a.order ?? 0) - (b.order ?? 0),
   );

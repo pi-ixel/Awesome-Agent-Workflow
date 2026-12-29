@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { blend, color, parse, ratio } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
 
 test("dark theme keeps controls, status and readable content distinct", async ({
   page,
@@ -127,11 +128,8 @@ test("dark theme keeps controls, status and readable content distinct", async ({
   await page.getByRole("button", { name: "本地边框按钮" }).press("Tab");
   const focused = select;
   await expect(focused).toBeFocused();
-  const ring = await color(focused, "--color-focus-ring");
-  expect(await focused.evaluate(el => getComputedStyle(el).boxShadow)).toContain(
-    `rgb(${ring.slice(0, 3).join(", ")}) 0px -2px 0px 0px inset`,
-  );
-  expect(ratio(ring, bg)).toBeGreaterThanOrEqual(3);
+  await expectSoftFocus(focused);
+  expect(ratio(await color(focused, "--color-focus-ring"), bg)).toBeGreaterThanOrEqual(3);
 });
 
 for (const theme of ["dark", "warm"]) {

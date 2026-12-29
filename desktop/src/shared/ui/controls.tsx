@@ -35,7 +35,7 @@ import { useDevicePixelAlignment } from "./controls/useDevicePixelAlignment.ts";
 import { useAnchoredPopover } from "./controls/useAnchoredPopover.ts";
 import { CheckIcon, ChevronDownIcon } from "./icons.tsx";
 
-/** 键盘导航时在控件底边显示焦点标记。 */
+/** 键盘导航时为控件叠加柔和底色。 */
 export const keyboardFocusClass = "focus-visible:keyboard-focus-marker";
 
 /** 各级按钮的公共底样式（尺寸由调用处叠加）。 */
@@ -60,7 +60,7 @@ export const btnSecondary = `${btnBase} border border-line-strong bg-surface tex
 export const btnGhost = `${btnBase} text-ink-mute enabled:hover:bg-raised/70 enabled:hover:text-ink`;
 
 /** 危险操作：浅红底色。 */
-const btnDanger = `${btnBase} bg-danger-bg text-danger-ink enabled:hover:bg-danger-bg/70`;
+const btnDanger = `${btnBase} bg-danger-bg text-danger-ink enabled:hover:bg-danger-bg/70 focus-visible:[--keyboard-focus-strength:10%]`;
 
 const actionTones = {
   primary: btnPrimary,
@@ -68,7 +68,7 @@ const actionTones = {
   ghost: btnGhost,
   menu: `press rounded-control text-ink font-normal enabled:hover:bg-menu-hover ${keyboardFocusClass}`,
   danger: btnDanger,
-  "danger-solid": `${btnBase} bg-danger-solid text-danger-solid-ink enabled:hover:bg-danger-solid-hover focus-visible:[--keyboard-focus-color:var(--color-danger-solid-ink)]`,
+  "danger-solid": `${btnBase} bg-danger-solid text-danger-solid-ink enabled:hover:bg-danger-solid-hover focus-visible:[--keyboard-focus-color:var(--color-overlay-shade)]`,
   media: `${btnBase} border border-media-ink/30 text-media-ink enabled:hover:bg-media-ink/10`,
 };
 type ActionButtonProps = Omit<ComponentPropsWithoutRef<"button">, "dangerouslySetInnerHTML"> & {

@@ -21,8 +21,13 @@
 }
 
 @utility keyboard-focus-marker {
-  @apply inset-shadow-[0_-2px_var(--keyboard-focus-color,var(--color-focus-ring))];
   outline: none;
+
+  &:not([data-pointer-return]) {
+    /* 用半透明内阴影铺满控件，保留原有选中底色、圆角和外阴影。 */
+    --keyboard-focus-fill: color-mix(in srgb, var(--keyboard-focus-color, currentColor) var(--keyboard-focus-strength, 16%), transparent);
+    @apply inset-shadow-[0_0_0_100vmax_var(--keyboard-focus-fill)];
+  }
 
   @media (forced-colors: active) {
     outline: 1px solid Highlight;
@@ -310,7 +315,7 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    [data-icon-hover-button]:focus-visible:not(:disabled):not([aria-disabled="true"]) > .icon-hover-glyph {
+    [data-icon-hover-button]:focus-visible:not([data-pointer-return], :disabled, [aria-disabled="true"]) > .icon-hover-glyph {
       translate: var(--icon-hover-x) var(--icon-hover-y);
       scale: var(--icon-hover-scale);
     }

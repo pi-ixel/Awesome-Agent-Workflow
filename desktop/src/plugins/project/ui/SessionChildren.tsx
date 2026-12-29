@@ -15,12 +15,12 @@ export function SessionChildren({
   path,
   agentKey,
   parent,
-  activeIds,
+  activeId,
 }: {
   readonly path: string;
   readonly agentKey: string;
   readonly parent: SessionSummary;
-  readonly activeIds: readonly string[];
+  readonly activeId: string;
 }) {
   const sessions = useProject()?.sessions;
   const [expanded, setExpanded] = useState(false);
@@ -87,7 +87,7 @@ export function SessionChildren({
           )}
           <ul>
             {children.map((child) => {
-              const isActive = activeIds.includes(child.id);
+              const isActive = activeId === child.id;
               return (
                 <li key={child.id}>
                   <NavigationRow
@@ -122,7 +122,7 @@ export function SessionChildren({
                         path={path}
                         agentKey={agentKey}
                         parent={child}
-                        activeIds={activeIds}
+                        activeId={activeId}
                       />
                     </ul>
                   ) : null}

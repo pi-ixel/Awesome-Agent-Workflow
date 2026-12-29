@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
 
 test("V22/V25 SDK 输入框显示完整模型标识，增量与快照只渲染一份回复", async ({ page }) => {
   await page.goto("/tests/visual/sessionStatusOverlayFixture.html?appearance&sdk-740");
@@ -243,11 +244,11 @@ test("双主题下鼠标打开模型菜单无粗框，方向键和 Tab 有焦点
     await search.press("ArrowDown");
     const option = menu.getByRole("option", { name: "模型 2", exact: true });
     await expect(option).toHaveAttribute("data-search-active", "true");
-    await expect(option).toHaveCSS("box-shadow", /0px -2px 0px 0px inset/);
+    await expectSoftFocus(option);
     await expect(option).toHaveCSS("outline-style", "none");
     await search.press("Tab");
     await expect(refresh).toBeFocused();
-    await expect(refresh).toHaveCSS("box-shadow", /0px -2px 0px 0px inset/);
+    await expectSoftFocus(refresh);
     await expect(refresh).toHaveCSS("outline-style", "none");
     await refresh.press("Escape");
     await expect(menu).toBeHidden();

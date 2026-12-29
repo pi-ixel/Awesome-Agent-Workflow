@@ -213,6 +213,7 @@ export interface WorkbenchContributions {
     };
     WorkArea?: ComponentType<{ readonly project: string | null }>;
     Icon: ComponentType<{ className?: string }>;
+    hoverIconSrc?: string;
     View: ComponentType<{ readonly project: string | null }>;
   };
   accessGates: { id: string; View: ComponentType<WorkspaceGateProps> };
