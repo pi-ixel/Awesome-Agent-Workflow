@@ -529,15 +529,15 @@ jobs:
         if: steps.native_test.outputs.cache-hit != 'true' && inputs.release_cache != 'cold'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          key: desktop-wry-v1-debug-${{ steps.native_inputs.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
+          key: desktop-wry-v2-debug-${{ steps.native_inputs.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
           path: |
             ~/.cargo/registry/index/index.crates.io-*
             desktop/src-tauri/target/ci-wry.json
-            desktop/src-tauri/target/debug/.fingerprint/tauri-runtime-wry-*
-            desktop/src-tauri/target/debug/build/tauri-runtime-wry-*
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/.fingerprint/tauri-runtime-wry-*
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/build/tauri-runtime-wry-*
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/deps/*tauri_runtime_wry-*
+            desktop/src-tauri/target/debug/.fingerprint/tauri-*/**
+            desktop/src-tauri/target/debug/build/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/.fingerprint/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/build/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/deps/*tauri*
 
       - name: Compile native test executable
         if: steps.native_test.outputs.cache-hit != 'true'
@@ -860,24 +860,28 @@ jobs:
         if: inputs.release_cache != 'cold' && (env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true')
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          key: desktop-wry-v1-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
+          key: desktop-wry-v2-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
           path: |
             ~/.cargo/registry/index/index.crates.io-*
             desktop/src-tauri/target/ci-wry.json
-            desktop/src-tauri/target/release/.fingerprint/tauri-runtime-wry-*
-            desktop/src-tauri/target/release/build/tauri-runtime-wry-*
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/.fingerprint/tauri-runtime-wry-*
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/build/tauri-runtime-wry-*
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/deps/*tauri_runtime_wry-*
+            desktop/src-tauri/target/release/.fingerprint/tauri-*/**
+            desktop/src-tauri/target/release/build/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/.fingerprint/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/build/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/deps/*tauri*
 
       - name: Prefetch locked Windows crates during frontend setup
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
         run: |
-          # Cargo serializes registry access. The actual locked build remains authoritative.
-          $log = Join-Path $env:RUNNER_TEMP 'desktop-fetch.log'
+          # Finish staging locked dependencies in parallel with incremental cache and npm restore.
           python scripts/ci-wry.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $fetch = Start-Process cargo -WorkingDirectory (Resolve-Path src-tauri).Path -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError $log -ArgumentList 'fetch','--locked','--target','x86_64-pc-windows-msvc'
+          $dir = Join-Path $env:RUNNER_TEMP 'desktop-fetch.ps1'
+          @'
+          cargo fetch --locked --target x86_64-pc-windows-msvc *> "$PSScriptRoot/desktop-fetch.log"
+          exit $LASTEXITCODE
+          '@ | Set-Content -LiteralPath $dir -Encoding utf8
+          $fetch = Start-Process pwsh -WorkingDirectory (Resolve-Path src-tauri).Path -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-NonInteractive','-File',('"{0}"' -f $dir)
           "DESKTOP_FETCH_PID=$($fetch.Id)" >> $env:GITHUB_ENV
 
       - name: Restore incremental Desktop compilation
@@ -1056,6 +1060,9 @@ jobs:
           if ($env:DESKTOP_FETCH_PID) {
             $log = Join-Path $env:RUNNER_TEMP 'desktop-fetch.log'
             if (Test-Path $log) { Get-Content $log -Tail 3 }
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -ne 'refs/heads/main') {
+            $env:CARGO_LOG = 'cargo::core::compiler::fingerprint=info'
           }
           npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
           $buildExit = $LASTEXITCODE
