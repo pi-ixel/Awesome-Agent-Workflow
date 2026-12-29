@@ -1060,6 +1060,59 @@ impl Scope {
             && (cache.inventory.is_some() || matches!(plan, ReadPlan::All) || !pending_sources)
         {
             use sha2::{Digest, Sha256};
+            #[cfg(windows)]
+            if cache.prepared_saved && cache.dirty.is_empty() && cache.editor.is_empty()
+                && cache.mapper_sources.is_none() && !cache.partial && !cache.workers.is_empty()
+                && !cache.mapper_incomplete
+                && [Language::Java, Language::Web, Language::Rust].into_iter().all(|lang| {
+                    cache.has_language(lang) == cache.workers.iter().any(|(l, _)| *l == lang)
+                })
+                && self.indexing.ready(epoch)
+            {
+                let inventory = cache.inventory.as_ref().ok_or(STALE)?;
+                let cancel = read_token.clone();
+                *self.token.lock().map_err(|_| STALE)? = Some(cancel.clone());
+                self.check_lane(lane, epoch)?;
+                let mut proofs = std::collections::BTreeMap::new();
+                let mut total = 0usize;
+                let mut complete = true;
+                let mut fallback = false;
+                for (lang, worker) in &cache.workers {
+                    let result = worker.saved_symbols(query, &cancel, |item| {
+                        if cancel.cancelled() { return Err(hyper_lsp_core::Error::Cancelled); }
+                        let (name, digest) = inventory.symbol_target(*lang, &item.uri)?;
+                        total += 1;
+                        if total > offset && rows.len() < 150 {
+                            proofs.insert(name.to_owned(), digest);
+                            rows.push(json!({"epoch":epoch,"path":display_path(&self.root.join(name)),
+                                "name":item.name,"kind":item.kind,"line":item.range.start.line+1,
+                                "range":item.range,"dirty":false,"draft":false}));
+                        }
+                        Ok(())
+                    });
+                    match result {
+                        Ok(full) => complete &= full,
+                        Err(hyper_lsp_core::Error::Unavailable | hyper_lsp_core::Error::BudgetExceeded) => {
+                            fallback = true;
+                            break;
+                        }
+                        Err(e) => return Err(query_error(e)),
+                    }
+                }
+                self.verify()?;
+                self.check_lane(lane, epoch)?;
+                if cancel.cancelled() || !inventory.valid() || !self.indexing.ready(epoch) {
+                    return Err(STALE.into());
+                }
+                if !fallback {
+                    let page = json!({"items":rows,"complete":complete,"epoch":epoch,"ticket":seq,
+                        "offset":offset,"total":total,"coverage":{"shared":true}});
+                    cache.proofs = proofs;
+                    cache.last_symbols = Some((query.into(), page.clone()));
+                    return Ok(page);
+                }
+                rows.clear();
+            }
             let mut names = cache
                 ._catalog
                 .as_ref()
