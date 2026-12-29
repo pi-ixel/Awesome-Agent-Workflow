@@ -304,11 +304,11 @@ test("活动栏仅在悬停时切换彩色图标，离开后恢复线稿和选�
   }
 });
 
-test("一体竖排仅在工作区边缘分隔，收起后导航和账号在 44px 内居中", async ({
+test("侧栏开合全程保持导航和头像位置，收起后在 56px 内居中", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1480, height: 800 });
-  await page.goto(`${fixture}&activity-rail`);
+  await page.goto(`${fixture}&activity-rail&usage`);
   const rail = page.getByRole("navigation", { name: "工作台导航" });
   const drawer = page.locator('[data-edge-drawer="left"]');
   const sidebar = page.locator(".workspace-sidebar");
@@ -318,6 +318,7 @@ test("一体竖排仅在工作区边缘分隔，收起后导航和账号在 44px
   const settings = rail.getByRole("button", { name: "设置" });
   const account = rail.getByRole("button", { name: "打开账号菜单" });
   const logo = entries.getByTestId("workbench-mark");
+  const avatar = account.locator(".sidebar-account-avatar");
   const header = drawer.getByRole("button", { name: leftToggleName });
   const wordmark = drawer.getByTestId("workbench-wordmark");
   await expect(drawer).toHaveCSS("border-radius", "0px");
@@ -336,6 +337,7 @@ test("一体竖排仅在工作区边缘分隔，收起后导航和账号在 44px
     return box.y + box.height / 2;
   };
   const origin = await centerX(conversations);
+  await expect(sidebar).toHaveCSS("width", "308px");
   expect(origin).toBeCloseTo(28, 0);
   expect(await centerX(logo)).toBeCloseTo(origin, 0);
   expect(await centerX(workflows)).toBeCloseTo(origin, 0);
@@ -346,12 +348,27 @@ test("一体竖排仅在工作区边缘分隔，收起后导航和账号在 44px
   expect(Math.abs(await centerX(settings) - await centerX(header))).toBeLessThanOrEqual(1);
   const warningBox = (await rail.getByRole("status").boundingBox())!;
   expect(warningBox.y + warningBox.height).toBeLessThanOrEqual((await account.boundingBox())!.y);
+  // 折叠时工具切换为竖排，展开时账号行会被挤窄，首尾对齐也可能在中途跳动。
+  const track = await rail.evaluateHandle((nav) => {
+    const positions = new Set<string>();
+    let frame = 0;
+    const sample = () => {
+      const items = nav.querySelectorAll("[data-rail-entries] button, [data-testid=workbench-mark], .sidebar-account-avatar");
+      positions.add(JSON.stringify(Array.from(items, (item) => item.getBoundingClientRect())));
+      frame = requestAnimationFrame(sample);
+    };
+    sample();
+    return () => {
+      cancelAnimationFrame(frame);
+      return [...positions];
+    };
+  });
   await conversations.click();
   await expect(drawer).toBeHidden();
   await expect(conversations).toHaveAttribute("aria-expanded", "false");
-  await expect(rail).toHaveCSS("width", "44px");
-  for (const item of [logo, conversations, workflows, settings, account]) {
-    expect(await centerX(item)).toBeCloseTo(22, 0);
+  await expect(rail).toHaveCSS("width", "56px");
+  for (const item of [logo, conversations, workflows, settings, account, avatar]) {
+    expect(await centerX(item)).toBeCloseTo(origin, 0);
   }
   expect(await centerY(settings)).toBeLessThan(await centerY(account));
   await expect(page.getByTestId("workbench-mark")).toHaveCount(1);
@@ -363,6 +380,9 @@ test("一体竖排仅在工作区边缘分隔，收起后导航和账号在 44px
   await expect(workflows).toHaveAttribute("aria-expanded", "true");
   await expect(settings).toBeVisible();
   await expect.poll(() => centerX(workflows)).toBeCloseTo(origin, 0);
+  await expect(sidebar).toHaveCSS("width", "308px");
+  expect(await centerX(avatar)).toBeCloseTo(origin, 0);
+  expect(await track.evaluate((stop) => stop())).toHaveLength(1);
 });
 
 async function sampleTrajectory(trigger: Locator, side: "left" | "right") {

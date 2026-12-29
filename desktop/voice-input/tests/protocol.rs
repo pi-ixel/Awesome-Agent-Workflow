@@ -167,6 +167,16 @@ fn terminology_preserves_names_commands_and_user_choices() {
         ("查看绘画列表", "查看绘画列表"),
         ("运行getstatus", "运行getstatus"),
         ("执行getdifferent", "执行getdifferent"),
+        ("麻烦你安装一下插件", "麻烦你安装一下插件"),
+        ("麻烦 install", "麻烦 install"),
+        ("马文去冰岛", "马文去冰岛"),
+        ("项目叫 MarvinPackage", "项目叫 MarvinPackage"),
+        (
+            "运行 Maven clean install -DskipTests",
+            "运行 Maven clean install -DskipTests",
+        ),
+        ("检查 ~/maven/package.json", "检查 ~/maven/package.json"),
+        ("用 Maven 的 package 阶段", "用 Maven 的 package 阶段"),
         ("帮我提交一个m r", "帮我提交一个MR"),
         ("升级codehub cli工具", "升级CodeHub CLI工具"),
         ("去coded hub查看提交记录", "去CodeHub查看提交记录"),
@@ -268,6 +278,11 @@ fn dictionary_matches_original_spans_in_context_and_protects_commands() {
         ),
         ("开发时用rg 乙词", "开发时用rg 乙词"),
         ("查看分支叫乙词", "查看分支叫乙词"),
+        ("用 Maven package 构建 abc", "用 Maven package 构建 abc"),
+        (
+            "用 mvn -pl abc clean install",
+            "用 mvn -pl abc clean install",
+        ),
         ("开发甲词并用dcker构建镜像", "开发乙词并用Docker构建镜像"),
     ];
     let mut child = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
@@ -347,4 +362,64 @@ fn spoken_git_commands_keep_their_subcommand_and_word_boundary() {
         })
         .collect();
     assert_eq!(actual, ["运行 git status", "执行 git diff"]);
+}
+
+fn maven_finals(mode: &str, names: &[&str]) -> Vec<String> {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = Command::new(env!("CARGO_BIN_EXE_aaw-voice"))
+        .current_dir(base.join("dist"))
+        .arg(mode)
+        .args(
+            names
+                .iter()
+                .map(|name| base.join(format!("tests/fixtures/maven/{name}.wav"))),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines = String::from_utf8(out.stdout).unwrap();
+    lines
+        .lines()
+        .filter_map(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .filter(|e| e["kind"] == "final")
+        .map(|e| e["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+#[ignore = "requires staged Chinese model"]
+fn spoken_maven_commands_are_ready_to_paste() {
+    // Windows Huihui 合成，包含 Marvin 近音、中文调用前缀和不含工具名的反例。
+    assert_eq!(
+        maven_finals(
+            "--replay",
+            &[
+                "clean-install",
+                "package",
+                "spoken-alias",
+                "clean-package",
+                "unit-tests"
+            ]
+        ),
+        [
+            "mvn clean install",
+            "mvn package",
+            "帮我执行 mvn clean install。",
+            "现在运行一次 mvn clean package。",
+            "帮我执行单元测试。"
+        ]
+    );
+}
+
+#[test]
+#[ignore = "requires staged Chinese model"]
+fn disabling_correction_keeps_the_original_spoken_command() {
+    assert_eq!(
+        maven_finals("--replay-raw", &["clean-install", "spoken-alias"]),
+        ["Mavencleaninstall.", "帮我执行MarvinCleanedinstall。"]
+    );
 }

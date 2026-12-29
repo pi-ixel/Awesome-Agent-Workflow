@@ -733,7 +733,7 @@ function SessionStarAction({ star }: { readonly star: ReturnType<typeof useSessi
       aria-label={label}
       aria-pressed={star.starred}
       {...hintTooltipProps(label)}
-      className={`${sessionRowActionClass} ${star.starred ? "text-ink" : "text-ink-soft hover:text-ink"}`}
+      className={`${sessionRowActionClass} ${star.starred ? "text-session-star" : "text-ink-soft hover:text-ink"}`}
       onClick={(event) => {
         event.stopPropagation();
         star.toggle();
@@ -797,7 +797,7 @@ function buildSessionMenuEntries(
     {
       id: "star",
       label: star.starred ? "取消星标" : "星标",
-      icon: star.starred ? <StarFilledIcon className="ui-icon-16" /> : <StarOutlineIcon className="ui-icon-16" />,
+      icon: star.starred ? <StarFilledIcon className="ui-icon-16 text-session-star" /> : <StarOutlineIcon className="ui-icon-16" />,
       onSelect: star.toggle,
     },
     {
@@ -865,8 +865,13 @@ function SessionRowTitle({ starred, rename, children }: {
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1">
       {starred && (
-        <span role="img" aria-label="已星标" className="shrink-0 text-ink">
-          <StarFilledIcon className="ui-icon-16" />
+        <span role="img" aria-label="已星标" className="shrink-0 text-session-star">
+          <StarOutlineIcon
+            className="ui-icon-16 stroke-session-star-outline"
+            strokeWidth={2.1}
+            fill="currentColor"
+            fillOpacity={0.07}
+          />
         </span>
       )}
       {rename.renaming ? <SessionRenameInput rename={rename} /> : children}
@@ -1114,7 +1119,10 @@ const SessionRow = memo(function SessionRow({
           <PinIcon className="ui-icon-16 shrink-0 text-ink-subtle" aria-hidden="true" />
         )}
         <SessionRowTitle starred={star.starred} rename={rename}>
-          <SidebarItemTitle hint={!recent && display && display.title !== session.title ? session.title : undefined}>
+          <SidebarItemTitle
+            overflow="fade"
+            hint={!recent && display && display.title !== session.title ? session.title : undefined}
+          >
             {recent ? session.title : (display?.title ?? session.title)}
             {!recent && display?.note ? <span className="text-ink-mute"> · {display.note}</span> : null}
           </SidebarItemTitle>
