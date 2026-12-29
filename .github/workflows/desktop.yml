@@ -203,16 +203,14 @@ jobs:
           - { task: unit, label: Vitest 1/2, shard: 1 }
           - { task: unit, label: Vitest 2/2, shard: 2 }
           - { task: packaging, label: Build and installer checks }
-          - { task: edge, label: Edge 1/10, shard: 1 }
-          - { task: edge, label: Edge 2/10, shard: 2 }
-          - { task: edge, label: Edge 3/10, shard: 3 }
-          - { task: edge, label: Edge 4/10, shard: 4 }
-          - { task: edge, label: Edge 5/10, shard: 5 }
-          - { task: edge, label: Edge 6/10, shard: 6 }
-          - { task: edge, label: Edge 7/10, shard: 7 }
-          - { task: edge, label: Edge 8/10, shard: 8 }
-          - { task: edge, label: Edge 9/10, shard: 9 }
-          - { task: edge, label: Edge 10/10, shard: 10 }
+          - { task: edge, label: Edge 1/8, shard: 1 }
+          - { task: edge, label: Edge 2/8, shard: 2 }
+          - { task: edge, label: Edge 3/8, shard: 3 }
+          - { task: edge, label: Edge 4/8, shard: 4 }
+          - { task: edge, label: Edge 5/8, shard: 5 }
+          - { task: edge, label: Edge 6/8, shard: 6 }
+          - { task: edge, label: Edge 7/8, shard: 7 }
+          - { task: edge, label: Edge 8/8, shard: 8 }
     defaults:
       run:
         working-directory: desktop
@@ -274,7 +272,7 @@ jobs:
 
       - name: Verify Desktop UI in Edge
         if: matrix.task == 'edge'
-        run: npm run test:visual -- --workers=2 --retries=1 --shard=${{ matrix.shard }}/10
+        run: npm run test:visual -- --workers=2 --retries=1 --shard=${{ matrix.shard }}/8
 
       - name: Test Windows update handoff
         if: matrix.task == 'packaging'
@@ -499,13 +497,14 @@ jobs:
           set -euo pipefail
           key=$({
             rustc -vV
-            git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs scripts/build-native-tests.mjs
+            git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs scripts/build-native-tests.mjs scripts/ci-wry.py
             # 仅跟踪 Rust 编译时嵌入的前端资源；架构测试校验 include_*! 的覆盖范围。
             git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json voice-input/bundled.json
             git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
             printf '%s\0' "$PWD" "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
           } | sha256sum | cut -d' ' -f1)
           echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "rust=$(rustc -vV | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Restore native test executable
         id: native_test
@@ -525,11 +524,28 @@ jobs:
           workspaces: desktop/src-tauri -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.release_cache != 'cold' }}
 
+      # rust-cache drops local path dependencies and prunes the sparse registry index.
+      - name: Restore locked Wry build and crates.io index
+        if: steps.native_test.outputs.cache-hit != 'true' && inputs.release_cache != 'cold'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: desktop-wry-v2-debug-${{ steps.native_inputs.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
+          path: |
+            ~/.cargo/registry/index/index.crates.io-*
+            desktop/src-tauri/target/ci-wry.json
+            desktop/src-tauri/target/debug/.fingerprint/tauri-*/**
+            desktop/src-tauri/target/debug/build/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/.fingerprint/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/build/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/deps/*tauri*
+
       - name: Compile native test executable
         if: steps.native_test.outputs.cache-hit != 'true'
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
         run: |
+          python scripts/ci-wry.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo fetch --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --offline
           if ($LASTEXITCODE -eq 0) {
             $env:CARGO_NET_OFFLINE = 'true'
@@ -765,7 +781,9 @@ jobs:
           "workflow_file=$workflowFile" >> $env:GITHUB_OUTPUT
           $workflowSource = git rev-parse HEAD:desktop/workflow-engine-rs
           if ($LASTEXITCODE -ne 0 -or !$rustCommit -or !$workflowSource) { throw 'Cannot determine Workflow service cache inputs' }
-          $slidesSource = git rev-parse HEAD:desktop/prototypes/presentation
+          # Exclude only standalone verification scripts from the shipped editor.
+          # The test job and release evidence retain the complete tree.
+          $slidesSource = python scripts/slides_build_key.py
           if ($LASTEXITCODE -ne 0 -or !$slidesSource) { throw 'Cannot determine presentation editor cache inputs' }
           $opsSource = git rev-parse HEAD:desktop/ops-sidecar
           if ($LASTEXITCODE -ne 0 -or !$opsSource) { throw 'Cannot determine ops-sidecar cache inputs' }
@@ -839,6 +857,35 @@ jobs:
           workspaces: desktop/src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}
 
+      # rust-cache drops local path dependencies and prunes the sparse registry index.
+      - name: Restore locked Wry build and crates.io index
+        if: inputs.release_cache != 'cold' && (env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true')
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: desktop-wry-v2-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
+          path: |
+            ~/.cargo/registry/index/index.crates.io-*
+            desktop/src-tauri/target/ci-wry.json
+            desktop/src-tauri/target/release/.fingerprint/tauri-*/**
+            desktop/src-tauri/target/release/build/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/.fingerprint/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/build/tauri-*/**
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/deps/*tauri*
+
+      - name: Prefetch locked Windows crates during frontend setup
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        run: |
+          # Finish staging locked dependencies in parallel with incremental cache and npm restore.
+          python scripts/ci-wry.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP 'desktop-fetch.ps1'
+          @'
+          cargo fetch --locked --target x86_64-pc-windows-msvc *> "$PSScriptRoot/desktop-fetch.log"
+          exit $LASTEXITCODE
+          '@ | Set-Content -LiteralPath $dir -Encoding utf8
+          $fetch = Start-Process pwsh -WorkingDirectory (Resolve-Path src-tauri).Path -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-NonInteractive','-File',('"{0}"' -f $dir)
+          "DESKTOP_FETCH_PID=$($fetch.Id)" >> $env:GITHUB_ENV
+
       - name: Restore incremental Desktop compilation
         id: incremental
         if: inputs.release_cache != 'cold'
@@ -847,14 +894,6 @@ jobs:
           path: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/incremental
           key: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/src-tauri/src/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/src-tauri/build.rs') }}
           restore-keys: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-
-
-      - name: Prefetch locked Windows crates during frontend setup
-        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.incremental.outputs.cache-hit != 'true'
-        run: |
-          # Cargo serializes registry access. The actual locked build remains authoritative.
-          $log = Join-Path $env:RUNNER_TEMP 'desktop-fetch.log'
-          $fetch = Start-Process cargo -WorkingDirectory (Resolve-Path src-tauri).Path -WindowStyle Hidden -PassThru -RedirectStandardError $log -ArgumentList 'fetch','--locked','--target','x86_64-pc-windows-msvc'
-          "DESKTOP_FETCH_PID=$($fetch.Id)" >> $env:GITHUB_ENV
 
       - name: Restore Workflow service executable
         id: workflow_cache
@@ -1166,8 +1205,8 @@ jobs:
             jq -e '
               [.[].jobs[] | select(.name | test("^Check (frontend|Rust|native) \\("))]
               | group_by(.name) | map(max_by(.id))
-              | length == 22 and all(.[]; .conclusion == "success")
-            ' || { echo '::error::Expected 15 frontend, 3 Rust and 4 native checks to pass'; exit 1; }
+              | length == 20 and all(.[]; .conclusion == "success")
+            ' || { echo '::error::Expected 13 frontend, 3 Rust and 4 native checks to pass'; exit 1; }
 
       - name: Check out release signing code
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')

@@ -40,7 +40,7 @@ const fixture = (isRelease = false) => {
     "Vitest 1/2",
     "Vitest 2/2",
     "Build and installer checks",
-    ...Array.from({ length: 10 }, (_, i) => `Edge ${i + 1}/10`),
+    ...Array.from({ length: 8 }, (_, i) => `Edge ${i + 1}/8`),
   ];
   const nodes = [
     release,

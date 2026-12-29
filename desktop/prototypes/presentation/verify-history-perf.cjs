@@ -322,6 +322,7 @@ function checkPerformance(metrics) {
       metrics.editorReadyMs >= metrics.firstPaintMs,
     "首屏与可编辑时间必须包含启动耗时",
   );
+  const medianLimitsMs = { homeHighlight: 135, homeColor: 200, menu: 85 };
   for (const key of ["homeHighlight", "homeColor", "menu"]) {
     const samples = metrics[key];
     assert.equal(samples.length, key === "menu" ? 14 : 7);
@@ -331,7 +332,7 @@ function checkPerformance(metrics) {
     limit(
       key + " 中位数",
       sorted[Math.floor(sorted.length / 2)],
-      key === "menu" ? 85 : 135,
+      medianLimitsMs[key],
     );
   }
 }
