@@ -471,6 +471,8 @@ jobs:
         if: steps.native_test.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
+          # Keep the previous rust job's dependency cache across the split.
+          shared-key: rust
           workspaces: |
             desktop/src-tauri -> target
             desktop/workflow-engine-rs -> target
@@ -1166,7 +1168,7 @@ jobs:
       - name: Bind Windows workbench approval to verified downloads
         if: >-
           github.ref == 'refs/heads/main' && !inputs.verify_prepared &&
-          ((github.event_name == 'workflow_dispatch' && inputs.release_head != '') ||
+          (github.event_name == 'workflow_dispatch' ||
            (github.event_name == 'push' && needs.release_bump.outputs.prebuild == 'true'))
         id: proof
         env:

@@ -19,19 +19,29 @@ def usable(artifact):
             and re.fullmatch("sha256:[0-9a-f]{64}", artifact.get("digest") or ""))
 
 
+def has_proof(artifacts, run, attempt, head, package):
+    # A squash commit has a different SHA. The caller still matches the complete Git tree key.
+    if head and not re.fullmatch("[0-9a-f]{40}", head):
+        return False
+    if not usable(package):
+        return False
+    proof = proof_name(run, attempt, head or "[0-9a-f]{40}", package["id"], package["digest"])
+    receipts = [a for a in artifacts if a["name"].startswith(f"desktop-proof-{run}-{attempt}-")]
+    return (len(receipts) == 1 and re.fullmatch(proof, receipts[0]["name"]) is not None
+            and bool(usable(receipts[0])))
+
+
 def find_candidate(api, repo, base, key, prepared, head):
     """The base identifies the issuing main run. The key binds the entire tree and build configuration."""
     if not re.fullmatch("[0-9a-f]{40}", base) or not re.fullmatch("[0-9a-f]{64}", key):
         return None
-    if head and not re.fullmatch("[0-9a-f]{40}", head):
-        return None
     if not prepared and head != base:
         return None
-    event = "workflow_dispatch" if prepared else "push"
-    query = urlencode(dict(branch="main", status="success", head_sha=base, event=event))
+    events = {"workflow_dispatch"} if prepared else {"push", "workflow_dispatch"}
+    query = urlencode(dict(branch="main", status="success", head_sha=base))
     runs = api("actions/workflows/desktop.yml/runs?" + query)["workflow_runs"]
     for run in runs:
-        if not (run["event"] == event and run["status"] == "completed" and run["conclusion"] == "success"
+        if not (run["event"] in events and run["status"] == "completed" and run["conclusion"] == "success"
                 and run["path"] == ".github/workflows/desktop.yml" and run["head_branch"] == "main"
                 and run["head_sha"] == base and (run.get("head_repository") or {}).get("full_name") == repo):
             continue
@@ -42,15 +52,8 @@ def find_candidate(api, repo, base, key, prepared, head):
         matches = [a for a in artifacts if a["name"] == name]
         if not matches:
             continue
-        if len(matches) != 1 or not usable(matches[0]):
-            return None
-        package = matches[0]
-        # The squash commit need not equal the source commit. The full tree key must still match.
-        commit = head or "[0-9a-f]{40}"
-        proof = proof_name(rid, attempt, commit, package["id"], package["digest"])
-        receipts = [a for a in artifacts if re.fullmatch(proof, a["name"])]
-        if len(receipts) == 1 and usable(receipts[0]):
-            return rid, package["id"]
+        if len(matches) == 1 and has_proof(artifacts, rid, attempt, head, matches[0]):
+            return rid, matches[0]["id"]
         return None
     return None
 
@@ -64,8 +67,9 @@ def main(env):
     prepared = env["GITHUB_REF_TYPE"] != "tag"
     base = env["BEFORE"] if prepared else env["GITHUB_SHA"]
     head = env["SOURCE_HEAD"] if prepared else base
-    key = candidate_key(env["SOURCE_HEAD"] if env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
-                        else env["GITHUB_SHA"], env)
+    if env["GITHUB_EVENT_NAME"] in ("pull_request", "workflow_dispatch") and not head:
+        return
+    key = candidate_key(head if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" else env["GITHUB_SHA"], env)
     try:
         match = find_candidate(api, repo, base, key, prepared, head)
     except (subprocess.SubprocessError, KeyError, ValueError, TypeError):

@@ -26,10 +26,11 @@ class ReleaseEvidenceTest(unittest.TestCase):
                 return {"workflow_runs": [self.run]}
             self.assertEqual(path, "actions/runs/31/artifacts?per_page=100")
             return {"artifacts": self.artifacts}
-        return find_candidate(api, self.repo, self.base, self.key, prepared, head or self.head)
+        return find_candidate(api, self.repo, self.base, self.key, prepared, self.head if head is None else head)
 
     def test_prepared_candidate_and_squashed_commit(self):
         self.assertEqual(self.match(), (31, 45))
+        self.assertEqual(self.match(head=""), (31, 45))  # Squash on main still requires the exact tree.
         self.assertIsNone(self.match(head="f" * 40))
         self.assertIsNone(self.match(prepared=False))
         self.run.update(event="push")
@@ -37,6 +38,9 @@ class ReleaseEvidenceTest(unittest.TestCase):
         self.proof.update(name=proof_name(31, 2, self.base, 45, self.package["digest"]))
         self.assertEqual(self.match(prepared=False, head=self.base), (31, 45))
         self.assertIsNone(self.match())
+        self.run.update(event="workflow_dispatch")
+        self.assertEqual(self.match(prepared=False, head=self.base), (31, 45))
+        self.assertIsNone(self.match(prepared=False, head=self.head))
 
     def test_ordinary_pr_or_old_run_is_never_a_source(self):
         for field, value in dict(head_repository={"full_name": "fork/repo"}, head_branch="feature",
