@@ -326,6 +326,22 @@ jobs:
         working-directory: desktop
         shell: pwsh
     steps:
+      - name: Start Rust stable update
+        if: matrix.suite != 'ops'
+        working-directory: .
+        run: &start_rust |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'desktop-rustup'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          @'
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          $code = $LASTEXITCODE
+          Set-Content -LiteralPath "$PSScriptRoot/status" -Value $code
+          exit $code
+          '@ | Set-Content -LiteralPath "$dir/update.ps1" -Encoding utf8
+          $process = Start-Process pwsh -ArgumentList '-NoProfile','-NonInteractive','-File','update.ps1' -WorkingDirectory $dir -WindowStyle Hidden -PassThru -RedirectStandardOutput "$dir/out" -RedirectStandardError "$dir/err"
+          $process.Id | Set-Content -LiteralPath "$dir/pid"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -339,12 +355,16 @@ jobs:
             skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
-      - name: Set up Rust stable
+      - name: Finish Rust stable update
         if: matrix.suite != 'ops'
-        run: |
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: &finish_rust |
+          $dir = Join-Path $env:RUNNER_TEMP 'desktop-rustup'
+          $process = Get-Process -Id (Get-Content "$dir/pid") -ErrorAction SilentlyContinue
+          if ($process -and !$process.WaitForExit(300000)) { throw 'Rust update timed out' }
+          Get-Content "$dir/out","$dir/err"
+          if ((Get-Content "$dir/status") -ne '0') { throw 'Rust update failed' }
           rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Cache workflow engine test dependencies
         if: matrix.suite == 'workflow'
@@ -445,6 +465,10 @@ jobs:
         working-directory: desktop
         shell: pwsh
     steps:
+      - name: Start Rust stable update
+        working-directory: .
+        run: *start_rust
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -458,11 +482,8 @@ jobs:
             skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
-      - name: Set up Rust stable
-        run: |
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup default stable
+      - name: Finish Rust stable update
+        run: *finish_rust
 
       # 只缓存编译出的测试程序，每次仍执行所有测试。包含 Rust 引用的外部资源和更新配置。
       - name: Fingerprint native test build
@@ -492,11 +513,10 @@ jobs:
         if: steps.native_test.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          # Keep the previous rust job's dependency cache across the split.
           shared-key: rust
-          workspaces: |
-            desktop/src-tauri -> target
-            desktop/workflow-engine-rs -> target
+          # The workflow service has a separate executable cache and its own test job.
+          cache-bin: false
+          workspaces: desktop/src-tauri -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.release_cache != 'cold' }}
 
       - name: Compile native test executable
@@ -702,6 +722,10 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       artifact: ${{ steps.package.outputs.artifact }}
     steps:
+      - name: Start Rust stable update
+        working-directory: .
+        run: *start_rust
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -716,13 +740,12 @@ jobs:
             /skills/question-tracker-mcp/bin/windows/mcp_server.exe
           persist-credentials: false
 
-      - name: Set up Rust stable
+      - name: Finish Rust stable update
+        run: *finish_rust
+
+      - name: Identify release toolchains and sources
         id: release_toolchain
         run: |
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup default stable
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $rustCommit = (rustc -vV | Select-String '^commit-hash: (\w+)$').Matches[0].Groups[1].Value
           $workflowFile = git rev-parse HEAD:.github/workflows/desktop.yml
           if ($LASTEXITCODE -ne 0) { throw 'Missing workflow identity' }
@@ -798,9 +821,9 @@ jobs:
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           shared-key: ${{ env.RELEASE_PROFILE == 'standard' && 'desktop-windows-x64-release' || format('desktop-windows-x64-release-{0}', env.RELEASE_PROFILE) }}
-          workspaces: |
-            desktop/src-tauri -> target
-            desktop/workflow-engine-rs -> target
+          # The workflow service has a separate executable cache and its own test job.
+          cache-bin: false
+          workspaces: desktop/src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}
 
       - name: Restore incremental Desktop compilation

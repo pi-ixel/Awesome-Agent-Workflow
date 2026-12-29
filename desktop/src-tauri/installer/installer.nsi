@@ -20,12 +20,12 @@ ManifestDPIAwareness PerMonitorV2
   !endif
   !ifdef AAW_USE_COMPONENTS
     SetCompressor lzma
+    SetCompressorDictSize 4
   !else
     SetCompressor /SOLID "{{compression}}"
-  !endif
-  !if "{{compression}}" == "lzma"
-    ; 让固实压缩覆盖 Desktop 与本机 PPTX 编辑器的共同代码和资源。
-    SetCompressorDictSize 16
+    !if "{{compression}}" == "lzma"
+      SetCompressorDictSize 16
+    !endif
   !endif
 !endif
 
