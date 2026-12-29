@@ -819,3 +819,43 @@ it("组合输入控件失焦未送达结束事件后，普通编辑区 Ctrl+Shif
     editor.remove();
   }
 });
+it.each([false, true])("输入法只送达 Ctrl+Shift+F 松键时项目搜索可见且聚焦，文件查找栏=%s", (bar) => {
+  const keys = searchShortcuts();
+  setup(keys);
+  const root = document.createElement("div");
+  root.dataset.shortcutScope = "editor";
+  const field = document.createElement(bar ? "input" : "div");
+  if (bar) {
+    root.setAttribute("role", "dialog");
+    root.dataset.fileFind = "";
+  } else {
+    field.className = "cm-content";
+    field.contentEditable = "true";
+  }
+  field.tabIndex = 0;
+  root.append(field);
+  document.body.append(root);
+  try {
+    field.focus();
+    const find = { key: "F", code: "KeyF", shiftKey: true, ctrlKey: true };
+    // 正常按下后即使对话框已关闭，松开也不能再次弹出。
+    fireEvent.keyDown(field, find);
+    expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    field.focus();
+    fireEvent.keyUp(field, find);
+    expect(screen.queryByLabelText("搜索内容")).toBeNull();
+    fireEvent.keyUp(field, { ...find, shiftKey: false });
+    fireEvent.keyUp(field, { ...find, isComposing: true });
+    expect(screen.queryByLabelText("搜索内容")).toBeNull();
+    act(() => keys.service.update("global.projectSearch", []));
+    fireEvent.keyUp(field, find);
+    expect(screen.queryByLabelText("搜索内容")).toBeNull();
+    act(() => keys.service.update("global.projectSearch", undefined));
+    fireEvent.keyUp(field, find);
+    expect(screen.getByRole("dialog", { name: "项目内容搜索" })).toBeVisible();
+    expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+  } finally {
+    root.remove();
+  }
+});

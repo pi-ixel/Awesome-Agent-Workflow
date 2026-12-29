@@ -103,13 +103,39 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
         });
       }
     }
-    if (shortcuts) return shortcuts.bind("global.projectSearch", (e) => {
+    // 搜狗拼音在可编辑文本上可能只送达 Ctrl+Shift+F 的 keyup。
+    // 正常按下已交给快捷键服务，松开不重复打开或提示。
+    let sawDown = false;
+    const remember = (e: KeyboardEvent) => {
+      if (e.code === "KeyF") sawDown = true;
+    };
+    const release = (e: KeyboardEvent) => {
+      if (e.code !== "KeyF") return;
+      const paired = sawDown;
+      sawDown = false;
+      if (paired || !projectFind(e) || !(e.target instanceof Element)) return;
+      const field = e.target.closest(".cm-content,[data-file-find]");
+      if (!field || field.closest('[hidden],[inert],[role="menu"],[data-shortcut-capture],[data-voice-shortcut]')) return;
+      const dialog = field.closest('[role="dialog"]');
+      if (dialog && !dialog.hasAttribute("data-file-find")) return;
+      if (shortcuts && !shortcuts.keys("global.projectSearch").includes("Ctrl+Shift+F")) return;
+      key(e);
+    };
+    const unbind = shortcuts?.bind("global.projectSearch", (e) => {
+      remember(e);
       if (isEditingShortcut(e)) return false;
       key(e);
       return e.defaultPrevented;
     });
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
+    window.addEventListener("keydown", remember, true);
+    window.addEventListener("keyup", release, true);
+    if (!shortcuts) window.addEventListener("keydown", key, true);
+    return () => {
+      unbind?.();
+      window.removeEventListener("keydown", remember, true);
+      window.removeEventListener("keyup", release, true);
+      if (!shortcuts) window.removeEventListener("keydown", key, true);
+    };
   }, [local, shortcuts, shortcutScope, notify, props.root]);
 
   const [memory, storeHistory] = useState<{
