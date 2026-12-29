@@ -271,7 +271,7 @@ export async function run(mode, root, stage, sleep) {
     const names="Config Dept DictData DictType Logininfor Menu NoticeRead Notice OperLog Post Role UserOnline User".split(" ");
     const paths=names.map(n=>group+"/ISys"+n+"Service.java").concat(names.slice(0,7).map(n=>group+"/impl/Sys"+n+"ServiceImpl.java"));
     const kept=new Set();
-    for (const [idx,path] of paths.entries()){
+    for (const [idx,path] of [dest].entries()){
       await until(11500+idx*3400);
       const name=path.split("/").pop();
       for (let i=0;i<2;i++) {
@@ -297,41 +297,52 @@ export async function run(mode, root, stage, sleep) {
       await wait(()=>all(global+'[role="option"][aria-selected="true"]').some(el=>el.textContent.includes(name)),"selected "+name);
       await press("Enter","Enter",13);
       await wait(()=>!field()&&active()&&[active().textContent,active().dataset.hint,active().dataset.sidePaneTabId].some(t=>t?.includes(name))&&lines().length>2,"active "+name);
-      if(active().dataset.hint.includes("双击固定")){
-        const el=active();
-        const [x,y]=await move(el);
-        if(!el.contains(document.elementFromPoint(x,y)))throw Error("tab hidden");
-        const before=trusted;
-        for(const clickCount of [1,2])for(const type of ["mousePressed","mouseReleased"])
-          await input("dispatchMouseEvent",{type,x,y,button:"left",buttons:type==="mousePressed"?1:0,clickCount});
-        await wait(()=>trusted>before&&!active()?.dataset.hint.includes("双击固定"),"pin "+name);
-      }
-      kept.add(active().dataset.sidePaneTabId);
-      if(kept.size!==idx+1||[...kept].some(id=>!tabs().some(tab=>tab.dataset.sidePaneTabId===id)))throw Error("not retained "+idx);
-      observer.disconnect();
-      if(Number.isFinite(elapsed)) await stage("measure hit-"+(idx+1)+" "+elapsed);
-      await mark("file"+(idx+1));
     }
-    await until(93000);
-    if(kept.size!==20||[...kept].some(id=>!tabs().some(tab=>tab.dataset.sidePaneTabId===id)))throw Error("20 tabs not retained");
-    await mark("twenty-end");
-    await button("设置");
-    await click(()=>all('#settings-tab-editor[role="tab"]')[0], "代码智能");
-    await wait(()=>master() && master().checked===on && !master().disabled,"matched master");
-    await until(97000);
-    await mark("disabling");
-    if(on) await clickTrack(master, "disable after 20 tabs");
-    await wait(() => !master().checked && !document.body.innerText.includes("当前工作区已授权"), "authorization gone");
-    await until(100500);
-    await button("关闭设置");
-    const retained=()=>kept.size===20 && [...kept].every(id=>tabs().some(tab=>tab.dataset.sidePaneTabId===id)) && lines().length>2;
-    await wait(retained,"same 20 tabs remain");
-    await mark("disabled");
-    await sleep(12500);
-    await wait(retained,"20 tabs after idle");
-    await mark("idle-end");
+    const key=async(key,code,vk,modifiers=0)=>{
+      for(const type of ["rawKeyDown","keyUp"])await input("dispatchKeyEvent",{type,key,code,windowsVirtualKeyCode:vk,modifiers});
+    };
+    const editor=()=>all(".cm-content").find(el=>el.isContentEditable);
+    await click(()=>lines().find(el=>el.textContent.includes("package ")),"source focus");
+    await key("Home","Home",36,2);
+    for(let i=0;i<51;i++)await key("ArrowDown","ArrowDown",40);
+    const token="selectUserById";
+    const declaration=()=>lines().find(el=>el.textContent.includes(token+"("));
+    const row=await wait(declaration,"declaration");
+    const walk=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);
+    let node;
+    while((node=walk.nextNode())&&!node.nodeValue.includes(token)){}
+    if(!node)throw Error("missing method token");
+    const range=document.createRange();
+    range.setStart(node,node.nodeValue.indexOf(token)+3); range.setEnd(node,node.nodeValue.indexOf(token)+5);
+    const rect=range.getBoundingClientRect();
+    const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+    if(!row.contains(document.elementFromPoint(x,y)))throw Error("source offscreen");
+    for(const type of ["mouseMoved","mousePressed","mouseReleased"])await mouse(type,x,y);
+    await sleep(400);
+    const focused=()=>editor()?.contains(document.activeElement)&&declaration()?.contains(document.getSelection().anchorNode);
+    const rows=()=>all(".candidate-popup [data-candidate] button[aria-description]");
+    const valid=()=>{
+      const results=rows();
+      return results.length===3 && results.some(b=>b.getAttribute("aria-description").endsWith("SysUserController.java")) &&
+        results.every(b=>b.querySelector(".route-file")?.textContent.match(/^[1-9][0-9]*$/) && b.getAttribute("aria-description").endsWith(".java"));
+    };
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    for(let i=0;i<=20;i++){
+      await wait(focused,"source caret");
+      if(all(".candidate-popup").length)throw Error("stale popup");
+      const start=performance.now();
+      await key("F7","F7",118,1);
+      while(!valid()&&performance.now()-start<8000)await frame();
+      await frame();await frame();
+      if(!valid())throw Error("invalid references "+rows().length);
+      const elapsed=Math.ceil(performance.now()-start);
+      await stage("measure refs-"+i+" "+elapsed);
+      await key("Escape","Escape",27);
+      await wait(()=>!all(".candidate-popup").length && focused(),"restore source");
+      await sleep(200);
+    }
     await shot(9);
-    await stage((on?"twenty tabs on passed trusted=":"twenty tabs passed trusted=")+trusted,true);
+    await stage("references passed trusted="+trusted,true);
   } catch (e) {
     await shot(19).catch(() => {});
     await stage(
