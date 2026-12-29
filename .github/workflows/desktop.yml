@@ -781,7 +781,7 @@ jobs:
           if ($env:CACHE_ONLY -ne 'true') {
             $script = Join-Path $env:RUNNER_TEMP 'desktop-browser.ps1'
             @'
-          node scripts/fetch-agent-browser.mjs *> "$PSScriptRoot/desktop-browser.log"
+          node scripts/fetch-agent-browser.mjs > "$PSScriptRoot/desktop-browser.log" 2>&1
           exit $LASTEXITCODE
           '@ | Set-Content -LiteralPath $script -Encoding utf8
             $browser = Start-Process pwsh -WorkingDirectory $PWD.Path -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-NonInteractive','-File',('"{0}"' -f $script)
@@ -1081,12 +1081,7 @@ jobs:
             $log = Join-Path $env:RUNNER_TEMP 'desktop-fetch.log'
             if (Test-Path $log) { Get-Content $log -Tail 3 }
           }
-          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -ne 'refs/heads/main') {
-            $env:CARGO_TERM_VERBOSE = 'true'
-          }
-          npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings 2>&1 | ForEach-Object {
-            if ($_ -notmatch 'Fresh|Running.*rustc|Running.*build-script') { $_.ToString() }
-          }
+          npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
           $buildExit = $LASTEXITCODE
           if ($deltaJob -and !$buildExit) {
             Receive-Job -Job $deltaJob -Wait -ErrorAction Stop
