@@ -2,7 +2,6 @@ import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
 import {
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -25,55 +24,6 @@ import {
 
 const activityRailWidth = "2.75rem";
 const fullBrandName = "Awesome Agent WorkSpace";
-const fullWordmarkClass =
-  "pe-px font-brand text-sm font-normal italic [-webkit-text-stroke-width:0.018em]";
-
-function SidebarWordmark() {
-  const slot = useRef<HTMLSpanElement>(null);
-  const measurement = useRef<HTMLSpanElement>(null);
-  const [hasRoom, setHasRoom] = useState(false);
-
-  useLayoutEffect(() => {
-    const container = slot.current;
-    const text = measurement.current;
-    if (!container || !text) return;
-    const measure = () => {
-      setHasRoom(
-        text.getBoundingClientRect().width <=
-          container.getBoundingClientRect().width,
-      );
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(container);
-    observer.observe(text);
-    return () => observer.disconnect();
-  }, []);
-
-  return (
-    <span
-      ref={slot}
-      className="relative min-w-0 flex-1 overflow-hidden whitespace-nowrap"
-    >
-      <span
-        ref={measurement}
-        aria-hidden="true"
-        className={`pointer-events-none invisible absolute w-max ${fullWordmarkClass}`}
-      >
-        {fullBrandName}
-      </span>
-      <span
-        data-testid="workbench-wordmark"
-        data-hint={hasRoom ? undefined : fullBrandName}
-        className={hasRoom ? fullWordmarkClass : "text-sm font-semibold"}
-      >
-        {hasRoom ? fullBrandName : "AAW"}
-      </span>
-    </span>
-  );
-}
-
 /**
  * 主体：项目树列（可整体隐藏）+ 内容区。
  * 设置以模态覆盖工作区，其余功能页继续使用全屏覆盖语义。
@@ -90,6 +40,9 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
   const Footer = useWorkbenchEntries("sidebarFooters")[0]?.View;
   const railActions = useWorkbenchEntries("activityRailActions");
   const overlays = useWorkbenchEntries("overlays");
+  const usage = useWorkbenchEntries("settings").find((tab) => tab.id === "usage-statistics");
+  const openSettingsTab = useWorkbenchUiValue((state) => state.openSettingsTab);
+  const openUsage = usage ? () => openSettingsTab(usage.id) : undefined;
   const saveWidth = useContext(WorkbenchContext)?.saveSidebarWidth;
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [resizing, setResizing] = useState(false);
@@ -148,55 +101,56 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
           : `${activityRailWidth} ${sidebarWidth} 4px minmax(0, 1fr)`,
       }}
     >
-      <ActivityRail
-        entries={sidebars}
-        selected={sidebar?.id}
-        expanded={!hideSidebar}
-        actions={railActions.map(({ id, View }) => <View key={id} />)}
-        account={Footer ? <Footer Footer={SidebarFooter} /> : <SidebarFooter />}
-      />
-      <div id="workbench-sidebar" data-glass-root className="relative col-span-2 col-start-1 row-start-1 h-full min-h-0 overflow-hidden bg-sidebar">
-        <EdgeDrawer
-          side="left"
-          data-glass-layer="chrome"
-          open={!hideSidebar}
-          visible={!hideSidebar || moving}
-          sliding={moving}
-          aria-label={sidebar?.panelLabel ?? sidebar?.label ?? "侧边栏"}
-          style={{ width: hideSidebar || moving ? `calc(${activityRailWidth} + ${sidebarWidth})` : "100%" }}
-          className="h-full min-h-0 flex-col overflow-hidden bg-sidebar"
-        >
-          <div
-            className="@container/sidebar-header flex h-12 shrink-0 items-center gap-1 pr-2"
-            style={{ paddingInlineStart: `calc(${activityRailWidth} + 0.875rem)` }}
-            data-tauri-drag-region=""
+      <div data-glass-layer="chrome" className="workspace-sidebar relative col-span-2 col-start-1 row-start-1 grid h-full min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] overflow-hidden bg-sidebar">
+        <ActivityRail
+          entries={sidebars}
+          selected={sidebar?.id}
+          expanded={!hideSidebar}
+          actions={railActions.map(({ id, View, providesUsage }) => (
+            <View key={id} openUsage={providesUsage ? openUsage : undefined} />
+          ))}
+          openUsage={railActions.some((action) => action.providesUsage) ? undefined : openUsage}
+          notices={overlays.map(({ id, scope, View }) =>
+            scope === "sidebar" && <View key={id} collapsed={hideSidebar} />,
+          )}
+          account={Footer ? <Footer Footer={SidebarFooter} /> : <SidebarFooter />}
+        />
+        {/* 裁掉滑动中的树，防止文字从常驻图标下方穿过。 */}
+        <div id="workbench-sidebar" className="relative col-start-1 row-start-1 h-full overflow-hidden" style={{ marginInlineStart: activityRailWidth }}>
+          <EdgeDrawer
+            side="left"
+            open={!hideSidebar}
+            visible={!hideSidebar || moving}
+            sliding={moving}
+            aria-label={sidebar?.panelLabel ?? sidebar?.label ?? "侧边栏"}
+            style={{ width: hideSidebar || moving ? sidebarWidth : "100%" }}
+            className="h-full min-h-0 flex-col overflow-hidden"
           >
-            <SidebarWordmark />
-            <SidebarToggle collapsed={false} />
-            <div className="order-1 ml-auto flex shrink-0 items-center">
-              <HeaderIndicators />
+            <div
+              className="@container/sidebar-header flex h-13 shrink-0 items-center gap-1 pl-2 pr-4"
+              data-tauri-drag-region=""
+            >
+              <span data-testid="workbench-wordmark" data-hint={fullBrandName} className="truncate text-ui-lg font-semibold tracking-tight">AAW</span>
+              <SidebarToggle collapsed={false} />
+              <div className="order-1 ml-auto flex shrink-0 items-center">
+                <HeaderIndicators />
+              </div>
             </div>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col" style={{ marginInlineStart: activityRailWidth }}>
-            {sidebars.map(({ id, View, keepMounted }) => {
-              const selected = id === sidebar?.id;
-              return selected || keepMounted ? (
-                <div key={id} hidden={!selected} className={selected ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                  <View project={project} />
-                </div>
-              ) : null;
-            })}
-            {!sidebar && <div className="flex-1" />}
-            {overlays.map(
-              ({ id, scope, View }) => scope === "sidebar" && <View key={id} />,
-            )}
-          </div>
-        </EdgeDrawer>
+            <div className="flex min-h-0 flex-1 flex-col">
+              {sidebars.map(({ id, View, keepMounted }) => {
+                const selected = id === sidebar?.id;
+                return selected || keepMounted ? (
+                  <div key={id} hidden={!selected} className={selected ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+                    <View project={project} />
+                  </div>
+                ) : null;
+              })}
+              {!sidebar && <div className="flex-1" />}
+            </div>
+          </EdgeDrawer>
+        </div>
       </div>
-      <div aria-hidden="true" className="pointer-events-none relative z-20 col-span-2 col-start-1 row-start-1 min-w-0">
-        <span data-testid="sidebar-header-seam" className="absolute top-12 right-0 h-px bg-border/50" style={{ left: activityRailWidth }} />
-      </div>
-      <div hidden={hideSidebar} className="col-start-3 row-start-1 h-full">
+      <div hidden={hideSidebar} className="col-start-3 row-start-1 h-full bg-base">
         <ColumnResizer
           readWidth={readSidebarWidth}
           readBounds={readBounds}

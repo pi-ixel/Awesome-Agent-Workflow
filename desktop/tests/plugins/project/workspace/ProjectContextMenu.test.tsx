@@ -231,7 +231,7 @@ describe("ContextMenu × ProjectTree 行键控", () => {
     );
   });
 
-  it("项目行 Shift+F10 同样开启菜单；会话右键包含星标，侧栏置顶由行尾按钮操作", () => {
+  it("项目行 Shift+F10 开启菜单，会话右键同时提供星标和置顶", () => {
     indexes.catalog.setState({
       sessionsByPath: {
         [PATH]: [{ id: "s-1", title: "会话 · 甲", updatedAt: null }],
@@ -247,13 +247,12 @@ describe("ContextMenu × ProjectTree 行键控", () => {
     // 项目默认展开（有会话）：右键会话子行
     fireEvent.contextMenu(screen.getByRole("button", { name: /会话 · 甲/ }));
     const sessionMenu = screen.getByRole("menu", { name: "会话菜单" });
-    // 条目 = 打开会话 / 重命名 / 星标 / 归档（分隔线隔开；重命名触发行内编辑，
-    // 归档是本机覆盖层，设置页「归档管理」可恢复）
+    // 星标和置顶与行尾操作一致，归档保持在分隔线下方。
     expect(
       within(sessionMenu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["打开会话", "重命名", "星标", "归档"]);
+    ).toEqual(["打开会话", "重命名", "星标", "置顶", "归档"]);
     expect(within(sessionMenu).getAllByRole("separator")).toHaveLength(1);
   });
 

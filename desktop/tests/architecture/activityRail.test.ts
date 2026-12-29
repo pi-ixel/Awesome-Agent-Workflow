@@ -21,17 +21,17 @@ describe("Desktop sidebar navigation contributions", () => {
   );
 
   it.each([
-    ["project/ui/workbench.ts", "conversations", "activeConversationsIcon"],
-    ["workflow/ui/workbench.tsx", "workflow", "activeWorkflowIcon"],
-    ["taskBoard/index.ts", "task-board", "activeTaskBoardIcon"],
-    ["scheduledTasks/index.ts", "scheduled-tasks", "activeScheduledTasksIcon"],
-    ["skills/ui/workbench.tsx", "plugin-management", "activePluginManagementIcon"],
-    ["git/ui/workbench.tsx", "code-review", "activeCodeReviewIcon"],
-  ])("requires %s to supply its own active rail asset", (path, file, identifier) => {
+    ["project/ui/workbench.ts", "MessageCircleIcon"],
+    ["workflow/ui/workbench.tsx", "WorkflowIcon"],
+    ["taskBoard/index.ts", "KanbanIcon"],
+    ["scheduledTasks/index.ts", "ClockIcon"],
+    ["skills/ui/workbench.tsx", "PuzzleIcon"],
+    ["git/ui/workbench.tsx", "FileSearchIcon"],
+    ["supervisor/index.ts", "BotIcon"],
+  ])("%s 注册统一的线性导航图标", (path, name) => {
     const entry = readFileSync(`src/plugins/${path}`, "utf8");
-    expect(entry).toContain(`import ${identifier} from "`);
-    expect(entry).toContain(`/assets/activity-rail/${file}.webp"`);
-    expect(entry).toContain(`activeIconSrc: ${identifier}`);
+    expect(entry).toContain(`Icon: ${name}`);
+    expect(entry).not.toContain("activeIconSrc:");
   });
 });
 

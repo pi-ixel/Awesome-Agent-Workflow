@@ -134,6 +134,7 @@ export interface WorkspaceGateProps {
 export interface SidebarFooterProps {
   readonly badge?: {
     readonly tooltip: string;
+    readonly name?: string;
     readonly avatar: string;
     readonly avatarUrl?: string;
   };
@@ -212,11 +213,15 @@ export interface WorkbenchContributions {
     };
     WorkArea?: ComponentType<{ readonly project: string | null }>;
     Icon: ComponentType<{ className?: string }>;
-    activeIconSrc?: string;
     View: ComponentType<{ readonly project: string | null }>;
   };
   accessGates: { id: string; View: ComponentType<WorkspaceGateProps> };
-  activityRailActions: { id: string; View: ComponentType };
+  activityRailActions: {
+    id: string;
+    /** 带额度的入口接管用量按钮，保留跳转到通用使用统计的能力。 */
+    providesUsage?: boolean;
+    View: ComponentType<{ readonly openUsage?: () => void }>;
+  };
   sidebarFooters: {
     id: string;
     View: ComponentType<{ Footer: ComponentType<SidebarFooterProps> }>;
@@ -231,7 +236,11 @@ export interface WorkbenchContributions {
     launcher?: PanelLauncher;
     present?(tab: PanelTab): PanelTabPresentation | undefined;
   };
-  overlays: { id: string; scope: "sidebar" | "workspace" | "window"; View: ComponentType };
+  overlays: {
+    id: string;
+    scope: "sidebar" | "workspace" | "window";
+    View: ComponentType<{ readonly collapsed?: boolean }>;
+  };
   headerIndicators: { id: string; View: ComponentType<{ readonly compact: boolean }> };
   rightHeaderIndicators: { id: string; View: ComponentType };
   helpItems: {

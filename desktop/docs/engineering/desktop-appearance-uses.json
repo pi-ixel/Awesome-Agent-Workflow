@@ -34,9 +34,6 @@
     "LoginScreen · <input>",
     "LoginScreen · <input>"
   ],
-  "plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx": [
-    "CreditIcon · 内嵌图形"
-  ],
   "plugins/agents/ui/AgentDetail.tsx": ["PathRow · <input>"],
   "plugins/agents/ui/CustomAgentForm.tsx": [
     "CustomAgentForm · <input>",
@@ -327,6 +324,10 @@
   ],
   "plugins/workbench/appearance/windowAppearance.ts": [
     "bindSecondaryWindowAppearance/theme · 主题分支 saved?.theme === \"warm\""
+  ],
+  "plugins/workbench/ui/ActivityRail.tsx": [
+    "ActivityRail · 主题分支 dark",
+    "ActivityRail/themeLabel · 主题分支 dark"
   ],
   "plugins/workbench/ui/DependencyCheck.tsx": ["DependencyCheck · <input>"],
   "plugins/workbench/ui/EditorSettings.tsx": ["CodeDisplaySettings · <textarea>"],

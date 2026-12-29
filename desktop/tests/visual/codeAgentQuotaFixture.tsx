@@ -162,7 +162,7 @@ export function Fixture() {
           },
         ]}
         expanded={false}
-        actions={Rail && <Rail />}
+        actions={Rail && <Rail openUsage={() => navigation.store.getState().openSettingsTab("usage-statistics")} />}
         account={
           <span className="grid size-6 place-items-center rounded-full bg-hover text-ui-caption text-ink-mute">
             YS
