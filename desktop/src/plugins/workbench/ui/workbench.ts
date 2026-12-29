@@ -1,4 +1,5 @@
 import type { Context } from "cordis";
+import { KeyboardIcon } from "../../../shared/ui/icons.tsx";
 import SettingsPage from "./SettingsPage.tsx";
 import { editorSettings, workbenchSettings } from "./settingsContributions.tsx";
 
@@ -72,6 +73,7 @@ export function apply(ctx: Context): void {
       workbench.register("helpItems", {
         id: "shortcuts",
         label: "快捷键",
+        Icon: KeyboardIcon,
         run: () => shortcuts.open(),
       }),
     );

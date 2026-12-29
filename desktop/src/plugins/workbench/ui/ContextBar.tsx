@@ -33,7 +33,7 @@ function HelpMenu({ items }: { readonly items: WorkbenchSnapshot["helpItems"] })
   const entries = items.map((item) => ({
     id: item.id,
     label: item.label,
-    icon: item.Icon && <item.Icon className="ui-icon-16" />,
+    icon: <item.Icon className="ui-icon-16" />,
     onSelect: () => {
       if (workbench?.getSnapshot().helpItems.includes(item)) item.run();
     },

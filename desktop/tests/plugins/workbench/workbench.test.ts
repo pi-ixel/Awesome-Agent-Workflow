@@ -1,3 +1,4 @@
+import { KeyboardIcon } from "../../../src/shared/ui/icons.tsx";
 import { documentTab } from "../../../src/plugins/documents/ui/documentTabs.tsx";
 import type { Context } from "cordis";
 import { afterEach, expect, it, vi } from "vitest";
@@ -43,7 +44,7 @@ it("publishes immutable workbench snapshots and releases registrations with the 
     const page = { id: "demo", View: () => null };
     const run = vi.fn();
     const releasePage = workbench.register("pages", page);
-    workbench.register("helpItems", { id: "demo", label: "Demo", run });
+    workbench.register("helpItems", { id: "demo", label: "Demo", Icon: KeyboardIcon, run });
     expect(before.pages).toEqual([]);
     expect(workbench.getSnapshot().pages).toEqual([page]);
     expect(() => workbench.register("pages", page)).toThrow("Duplicate");
