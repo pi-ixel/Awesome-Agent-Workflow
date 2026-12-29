@@ -112,10 +112,16 @@ it("更新备份、恢复校验和空间估算覆盖全部随包目录", () => {
   ).toEqual(expected);
 });
 
-it("回滚认得每个随包程序", () => {
+it("回滚认得每个随包程序和语音许可文件", () => {
   expect(
     listed("src-tauri/src/update_handoff.ps1", /\$managed = @\(([^)]*)\)/),
-  ).toEqual(PROGRAMS.map(({ exe }) => exe).sort());
+  ).toEqual(
+    [
+      ...PROGRAMS.map(({ exe }) => exe),
+      "voice-input\\LICENSE.tinyasr",
+      "voice-input\\LICENSE.silero",
+    ].sort(),
+  );
 });
 
 it("常驻程序都有随 Desktop 退出的手段", () => {
