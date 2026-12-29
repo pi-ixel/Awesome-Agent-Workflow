@@ -9,6 +9,8 @@ import {
   SettingCard,
   SettingRow,
 } from "../../src/shared/ui/SettingsPageParts.tsx";
+import { SidebarCreateButton } from "../../src/shared/ui/SidebarCreateButton.tsx";
+import { PlusIcon } from "../../src/shared/ui/icons.tsx";
 import { NewTaskButtonGroup } from "../../src/plugins/project/ui/NewTaskButtonGroup.tsx";
 import { MemoryChart } from "../../src/plugins/diagnostics/ui/perf/MemoryChart.tsx";
 import { GitReviewDiff } from "../../src/plugins/git/ui/GitReviewDiff.tsx";
@@ -32,6 +34,11 @@ createRoot(document.getElementById("root")!).render(
         控件边框
       </div>
       <NewTaskButtonGroup />
+      <SidebarCreateButton
+        label="新建任务"
+        Icon={PlusIcon}
+        onClick={() => {}}
+      />
       <SettingCard label="设置">
         <SettingRow label="描述" desc="次要说明">
           <input

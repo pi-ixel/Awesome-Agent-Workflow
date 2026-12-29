@@ -160,20 +160,29 @@ test("禁用状态和减少动画保持静止，旋转图标仍独立工作", as
   expect(await offset(spinning)).toEqual({ x: 0, y: 0 });
 });
 
-test("实际工作台的左竖栏向右，顶部右工具栏向上", async ({ page }) => {
+test("工作台竖栏图标向右，展开的底栏与顶部工具栏图标向上", async ({ page }) => {
   await page.setViewportSize({ width: 1480, height: 800 });
   await page.goto(
     "/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench&activity-rail",
   );
   const rail = page.getByRole("navigation", { name: "工作台导航" });
   const settings = rail.getByRole("button", { name: "设置", exact: true });
-  const before = await settings.boundingBox();
-  await settings.hover();
-  await expect.poll(() => offset(settings)).toEqual({ x: 2.5, y: 0 });
-  expect(await settings.boundingBox()).toEqual(before);
+  const checkHover = async (button: Locator, expected: { x: number; y: number }) => {
+    const before = await button.boundingBox();
+    await button.hover();
+    await expect.poll(() => offset(button)).toEqual(expected);
+    expect(await button.boundingBox()).toEqual(before);
+  };
+  const right = { x: 2.5, y: 0 };
+  const up = { x: 0, y: -2.5 };
+  await checkHover(rail.getByRole("button", { name: "工作流" }), right);
+  await checkHover(settings, up);
   const sidebarToggle = page.getByRole("button", { name: "展开/收起侧边栏" });
-  await sidebarToggle.hover();
-  await expect.poll(() => offset(sidebarToggle)).toEqual({ x: 0, y: -2.5 });
+  await checkHover(sidebarToggle, up);
+  await sidebarToggle.click();
+  await expect(rail).toHaveAttribute("data-expanded", "false");
+  await expect(page.locator('[data-layout-moving="true"]')).toHaveCount(0);
+  await checkHover(settings, right);
   await page.getByTestId("side-pane-toggle").click();
   const overview = page.getByTestId("tab-overview-trigger");
   await overview.hover();
