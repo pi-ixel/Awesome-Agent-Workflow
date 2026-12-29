@@ -1,0 +1,16 @@
+请帮我执行 git status|gitstatus
+然后运行 git diff|gitdiff
+现在执行 git log|gitlog
+帮我运行 git pull|gitpull
+接下来运行 git push|gitpush
+请执行 git commit|gitcommit
+重新运行 npm test|npmtest
+帮我执行 cargo check|cargocheck
+打开左侧的会话列表|会话
+读取系统日志|日志
+请检查主线程的状态|线程
+使用 Rust 编写测试|rust
+请打开绘画作品列表|绘画
+我记得第一次见面的日子|日子
+这个接口支持 GET 请求|GET
+查看 SSH 连接状态|SSH

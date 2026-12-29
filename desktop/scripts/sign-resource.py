@@ -19,13 +19,13 @@ def manifest(root, kind, version):
     names = (
         ["dictionary.json"]
         if kind == "dictionary"
-        else ["senseready/model.int8.onnx", "senseready/tokens.txt"]
+        else ["tinyasr/zh.tzf", "tinyasr/silero_vad.onnx"]
     )
     files = []
     for name in names:
         path = root / name
         size = path.stat().st_size
-        if not 0 < size <= (536870912 if name.endswith(".onnx") else 1048576):
+        if not 0 < size <= (536870912 if kind == "model" else 1048576):
             raise ValueError("资源大小不符合限制")
         if kind == "dictionary":
             rules = json.loads(path.read_bytes())
@@ -54,7 +54,7 @@ def manifest(root, kind, version):
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         files.append(dict(name=name, size=size, sha256=digest))
     return dict(
-        schema=1, engine="sensevoice-1", kind=kind, version=version, files=files
+        schema=1, engine="tinyasr-zh-1" if kind == "model" else "sensevoice-1", kind=kind, version=version, files=files
     )
 
 

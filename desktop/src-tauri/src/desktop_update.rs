@@ -1809,6 +1809,23 @@ mod tests {
         let output = dir.path().join("copy.aawresource");
         assert!(resources::export(&output, &store, &public, "dictionary").is_err());
         std::fs::rename(store.join("pending.json"), store.join("current.json")).unwrap();
+        // 旧客户端留下的已签名模型不能阻断独立词典的导出与修复。
+        let old = serde_json::to_vec(&serde_json::json!({
+            "schema":1,"kind":"model","engine":"sensevoice-1","version":"1.2.0",
+            "files":(["senseready/model.int8.onnx","senseready/tokens.txt"].map(|name|
+                serde_json::json!({"name":name,"size":1,"sha256":"a".repeat(64)})))
+        }))
+        .unwrap();
+        let mut previous: Vec<Envelope> = serde_json::from_slice(&header).unwrap();
+        previous.push(Envelope {
+            payload: STANDARD.encode(&old),
+            signature: STANDARD.encode(key.sign(&old).as_ref()),
+        });
+        std::fs::write(
+            store.join("current.json"),
+            serde_json::to_vec(&previous).unwrap(),
+        )
+        .unwrap();
         resources::export(&output, &store, &public, "dictionary").unwrap();
         assert_eq!(std::fs::read(output).unwrap(), pack);
         resources::import(&file, &store, &public, true).unwrap();
@@ -1856,20 +1873,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path().join("voice-input");
         let store = tmp.path().join("resources");
-        std::fs::create_dir_all(app.join("senseready")).unwrap();
-        let files = [
-            "senseready/model.int8.onnx",
-            "senseready/tokens.txt",
-            "onnxruntime.dll",
-            "sherpa-onnx-c-api.dll",
-        ];
+        std::fs::create_dir_all(app.join("tinyasr")).unwrap();
+        let files = ["tinyasr/zh.tzf", "tinyasr/silero_vad.onnx"];
         let mut digests = std::collections::BTreeMap::new();
         for file in files {
             std::fs::write(app.join(file), file).unwrap();
             digests.insert(file, format!("{:x}", Sha256::digest(file.as_bytes())));
         }
         let paths = resources::migrate(&app, &store, &digests).unwrap();
-        assert_eq!(paths.len(), 4);
+        assert_eq!(paths.len(), 2);
         for (src, dest) in files.iter().zip(&paths) {
             assert_eq!(std::fs::read_to_string(dest).unwrap(), *src);
             #[cfg(windows)]
@@ -1904,15 +1916,10 @@ mod tests {
         let (full, public) = signed();
         let target = verify(&full, &public).unwrap();
         let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
-        let resources: Vec<_> = [
-            "model.int8.onnx",
-            "tokens.txt",
-            "onnxruntime.dll",
-            "sherpa-onnx-c-api.dll",
-        ]
-        .into_iter()
-        .map(|name| serde_json::json!({"file_name":name,"size":3,"sha256":target.sha256}))
-        .collect();
+        let resources: Vec<_> = ["zh.tzf", "silero_vad.onnx"]
+            .into_iter()
+            .map(|name| serde_json::json!({"file_name":name,"size":3,"sha256":target.sha256}))
+            .collect();
         let mut payload = serde_json::json!({"schema":2,"platform":"windows-x86_64","kind":"nsis-delta","version":"0.2.0","file_name":"AAW-Desktop-0.2.0-windows-x64-delta.exe","size":2,"sha256":"a".repeat(64),"full_sha256":target.sha256,"resources":resources});
         let sign_delta = |p: &serde_json::Value| {
             let bytes = serde_json::to_vec(p).unwrap();
@@ -1937,18 +1944,13 @@ mod tests {
         assert!(incremental::plan(&target, &sign_delta(&payload), &public).is_err());
     }
     #[tokio::test]
-    async fn ready_update_reopens_delta_only_with_four_valid_local_files() {
+    async fn ready_update_reopens_delta_only_with_both_valid_local_files() {
         let (full, public) = signed();
         let target = verify(&full, &public).unwrap();
         let root = std::env::temp_dir().join(format!("aaw-010-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("senseready")).unwrap();
+        std::fs::create_dir_all(root.join("tinyasr")).unwrap();
         let mut resources = vec![];
-        for file in [
-            "senseready/model.int8.onnx",
-            "senseready/tokens.txt",
-            "onnxruntime.dll",
-            "sherpa-onnx-c-api.dll",
-        ] {
+        for file in ["tinyasr/zh.tzf", "tinyasr/silero_vad.onnx"] {
             std::fs::write(root.join(file), b"abc").unwrap();
             resources.push(serde_json::json!({"file_name":file.split('/').next_back().unwrap(),"size":3,"sha256":target.sha256}));
         }
@@ -1967,7 +1969,7 @@ mod tests {
             delta: Some(delta),
         };
         assert_eq!(record.resolve(&root, &public).await.unwrap().size, 2);
-        std::fs::write(root.join("senseready/tokens.txt"), b"bad").unwrap();
+        std::fs::write(root.join("tinyasr/silero_vad.onnx"), b"bad").unwrap();
         assert!(record.resolve(&root, &public).await.is_err());
         std::fs::remove_dir_all(root).unwrap();
     }

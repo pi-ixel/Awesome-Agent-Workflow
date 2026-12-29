@@ -855,9 +855,10 @@ it("增量下载可查看复用明细、节省流量并暂停", async () => {
   });
   render(<UpdateSettings updates={updates} />);
   expect(screen.getByText(/比完整包节省 150.00 MiB/)).toBeVisible();
-  expect(screen.getByText("SenseVoice 模型")).not.toBeVisible();
+  expect(screen.getByText("TinyASR 中文模型")).not.toBeVisible();
   fireEvent.click(screen.getByText("下载详情"));
-  expect(screen.getByText("SenseVoice 模型")).toBeVisible();
+  expect(screen.getByText("TinyASR 中文模型")).toBeVisible();
+  expect(screen.getByText("语音活动检测模型")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "暂停下载" }));
   await waitFor(() =>
     expect(

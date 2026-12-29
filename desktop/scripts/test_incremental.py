@@ -86,10 +86,8 @@ class Release(unittest.TestCase):
         guard = template.split("  ; Copy resources")[0].rsplit("  !ifndef AAW_DELTA", 1)[1]
         lines.append("  !ifndef AAW_DELTA" + guard)
         for name in [
-            "senseready/model.int8.onnx",
-            "senseready/tokens.txt",
-            "onnxruntime.dll",
-            "sherpa-onnx-c-api.dll",
+            "tinyasr/zh.tzf",
+            "tinyasr/silero_vad.onnx",
         ]:
             f = dest / "voice-input" / name
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -123,7 +121,7 @@ class Release(unittest.TestCase):
         f.unlink()
         self.assertEqual(install(), 2)
         f.write_bytes(b"data")
-        linked = dest / "voice-input/senseready"
+        linked = dest / "voice-input/tinyasr"
         original = self.root / "real"
         linked.rename(original)
         subprocess.run(["cmd", "/c", "mklink", "/J", linked, original], check=True)
@@ -148,7 +146,7 @@ class Release(unittest.TestCase):
         dirs = block.split("{{#each resources_dirs}}")[1].split("{{/each}}")[0]
         block = block.replace(
             "{{#each resources_dirs}}" + dirs + "{{/each}}",
-            dirs.replace("{{this}}", r"voice-input\senseready"),
+            dirs.replace("{{this}}", r"voice-input\tinyasr"),
         )
         targets = sorted(x for x in (dest / "voice-input").rglob("*") if x.is_file())
         files = [dest / "extra.txt", *targets]
@@ -182,7 +180,7 @@ class Release(unittest.TestCase):
             full_script.replace("\x24{OUTFILE}", "full.exe"), encoding="utf-8-sig"
         )
         subprocess.run([compiler, "/V1", nsi], check=True)
-        model = dest / "voice-input/senseready/model.int8.onnx"
+        model = dest / "voice-input/tinyasr/zh.tzf"
         model.write_bytes(b"unchanged")
 
         def inventory():
@@ -280,10 +278,8 @@ class Release(unittest.TestCase):
         (self.root / "AAW-Desktop-1.2.3-windows-x64-delta.exe").write_bytes(b"dlt")
         resources = self.root / "voice-input"
         for name in [
-            "senseready/model.int8.onnx",
-            "senseready/tokens.txt",
-            "onnxruntime.dll",
-            "sherpa-onnx-c-api.dll",
+            "tinyasr/zh.tzf",
+            "tinyasr/silero_vad.onnx",
         ]:
             f = resources / name
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -314,7 +310,7 @@ class Release(unittest.TestCase):
         delta = self.read("desktop-delta.json")
         self.assertEqual(delta["full_sha256"], hashlib.sha256(b"full").hexdigest())
         self.assertEqual(delta["sha256"], hashlib.sha256(b"dlt").hexdigest())
-        self.assertEqual(len(delta["resources"]), 4)
+        self.assertEqual(len(delta["resources"]), 2)
 
 
 if __name__ == "__main__":

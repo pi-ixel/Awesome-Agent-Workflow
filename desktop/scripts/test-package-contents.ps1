@@ -76,7 +76,7 @@ $builtSlidesHash = if ($SlidesBinary) {
             if ($line -notlike 'Path = *') { continue }
             $name = $line.Substring(7).Replace('\','/')
             if ($paths.ContainsKey($name)) { $entries += $paths[$name] }
-            elseif ($name -in 'onnxruntime.dll','sherpa-onnx-c-api.dll','senseready/model.int8.onnx','senseready/tokens.txt') {
+            elseif ($name -in 'tinyasr/zh.tzf','tinyasr/silero_vad.onnx') {
                 $entries += '$R8/voice-input/' + $name
             } else { throw "Unexpected nested entry $name" }
         }
@@ -109,14 +109,14 @@ $builtSlidesHash = if ($SlidesBinary) {
     }
     # 完整包通过 SetOutPath "$R8" 暂存可复用资源，7-Zip 会保留变量目录名。
     $voiceFiles = @($entries | ForEach-Object { $_.Replace("\","/") } | Where-Object { $_ -match '^(?:\$R8/)?voice-input/' })
-    $required = @("voice-input/aaw-voice.exe","voice-input/LICENSE.pinyin")
+    $required = @("voice-input/aaw-voice.exe","voice-input/LICENSE.pinyin","voice-input/LICENSE.tinyasr","voice-input/LICENSE.silero")
     if ($Delta) {
         if ($archive.Length -gt 40MB) { throw "Delta exceeds 40 MiB" }
-        if ($voiceFiles.Count -ne 2) { throw "Unexpected voice resources in delta" }
+        if ($voiceFiles.Count -ne $required.Count) { throw "Unexpected voice resources in delta" }
         if ($listing -contains 'Solid = +' -or $listing -notcontains 'Method = LZMA:23') { throw "Unexpected delta compression" }
         if ($entries -notcontains '$PLUGINSDIR\verify-resources.exe' -or $entries -contains '$PLUGINSDIR\verify-resources.ps1') { throw "Missing base verification" }
     } else {
-        foreach ($file in @("onnxruntime.dll","sherpa-onnx-c-api.dll","senseready/model.int8.onnx","senseready/tokens.txt")) {
+        foreach ($file in @("tinyasr/zh.tzf","tinyasr/silero_vad.onnx")) {
             $required += '$R8/voice-input/' + $file
         }
     }

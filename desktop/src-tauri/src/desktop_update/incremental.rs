@@ -38,12 +38,7 @@ fn valid(hash: &str, size: u64) -> bool {
 pub(super) fn plan(full: &Manifest, env: &Envelope, key: &str) -> Result<Plan, String> {
     let d: Delta =
         serde_json::from_slice(&verified_bytes(env, key)?).map_err(|_| "增量清单格式错误")?;
-    let names = [
-        "model.int8.onnx",
-        "tokens.txt",
-        "onnxruntime.dll",
-        "sherpa-onnx-c-api.dll",
-    ];
+    let names = ["zh.tzf", "silero_vad.onnx"];
     if d.schema != 2
         || d.kind != "nsis-delta"
         || d.version != full.version
@@ -110,7 +105,7 @@ impl Ready {
         let candidate = plan(&full, d, key)?;
         for r in candidate.resources {
             let sub = match r.file_name.as_str() {
-                "model.int8.onnx" | "tokens.txt" => root.join("senseready"),
+                "zh.tzf" | "silero_vad.onnx" => root.join("tinyasr"),
                 _ => root.to_owned(),
             };
             let path = sub.join(&r.file_name);
@@ -267,10 +262,8 @@ pub(super) async fn installation_space(
         while let Some(path) = paths.pop() {
             if delta
                 && [
-                    "voice-input/senseready/model.int8.onnx",
-                    "voice-input/senseready/tokens.txt",
-                    "voice-input/onnxruntime.dll",
-                    "voice-input/sherpa-onnx-c-api.dll",
+                    "voice-input/tinyasr/zh.tzf",
+                    "voice-input/tinyasr/silero_vad.onnx",
                 ]
                 .iter()
                 .any(|p| dest.join(p) == path)

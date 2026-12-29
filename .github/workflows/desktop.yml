@@ -779,7 +779,7 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: desktop/voice-input/target/model-cache
-          key: sensevoice-C71F0CE00BEC95B07744E116345E33D8CBBE08CEF896382CF907BF4B51A2CD51
+          key: tinyasr-zh-${{ hashFiles('desktop/voice-input/bundled.json') }}
 
       - name: Stage built-in speech engine and verified model
         if: env.CACHE_ONLY != 'true'

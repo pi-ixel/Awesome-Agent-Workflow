@@ -19,7 +19,7 @@ def encode(value):
 parser = argparse.ArgumentParser()
 parser.add_argument("app", type=Path, help="解包后的 voice-input 目录")
 parser.add_argument(
-    "exe", type=Path, help="带相邻运行库并支持 --probe 的 aaw-voice.exe"
+    "exe", type=Path, help="支持 --probe 的 aaw-voice.exe"
 )
 args = parser.parse_args()
 desktop = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="d010-") as name:
     root = Path(name)
     if root.drive.lower() == app.drive.lower():
         parser.error("请把 TEMP 和 TMP 设置到另一卷")
-    shutil.copytree(app / "senseready", root / "senseready")
+    shutil.copytree(app / "tinyasr", root / "tinyasr")
     shutil.copyfile(desktop / "voice-input/dictionary.json", root / "dictionary.json")
     key = Ed25519PrivateKey.generate()
     public = encode(key.public_key().public_bytes_raw())
@@ -41,14 +41,10 @@ with tempfile.TemporaryDirectory(prefix="d010-") as name:
         ("model", 2),
     ]:
         if kind == "model" and minor == 2:
-            # A different signed object with the same vocabulary and inference behavior.
-            tokens = root / "senseready/tokens.txt"
-            data = tokens.read_bytes()
-            tokens.write_bytes(
-                data.replace(b"\r\n", b"\n")
-                if b"\r\n" in data
-                else data.replace(b"\n", b"\r\n")
-            )
+            # 添加合法 ONNX 文档字段，使第二版摘要不同且不改变 VAD 图的行为。
+            vad = root / "tinyasr/silero_vad.onnx"
+            with vad.open("ab") as out:
+                out.write(b"\x32\x03v12")
         subprocess.run(
             [sys.executable, "scripts/sign-resource.py", root, kind, f"1.{minor}.0"],
             cwd=desktop,

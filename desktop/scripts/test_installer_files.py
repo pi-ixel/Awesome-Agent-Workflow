@@ -89,21 +89,19 @@ Name "AAW components"
 OutFile "components.exe"
 Section
   SetOutPath $INSTDIR
-  CreateDirectory "$INSTDIR\senseready"
-  File "/oname=senseready\model.int8.onnx" "resource"
-  File "/oname=senseready\tokens.txt" "resource"
-  File "/oname=onnxruntime.dll" "resource"
-  File "/oname=sherpa-onnx-c-api.dll" "resource"
+  CreateDirectory "$INSTDIR\tinyasr"
+  File "/oname=tinyasr\zh.tzf" "resource"
+  File "/oname=tinyasr\silero_vad.onnx" "resource"
   File "/oname=workflow_service.exe" "cached"
 '''
             if unpack_error:
                 source += "SetErrorLevel 2\n"
             if missing_model:
-                source = source.replace("model.int8.onnx", "wrong.onnx")
+                source = source.replace("zh.tzf", "wrong.onnx")
             components.write_text(source + "SectionEnd\n", encoding="utf-8-sig")
             subprocess.run([self.compiler, "/V2", components], check=True)
             definitions = '!define AAW_USE_COMPONENTS\n!define AAW_COMPONENT_CACHE "components.exe"'
-            (self.dest / "voice-input/senseready").mkdir(parents=True)
+            (self.dest / "voice-input/tinyasr").mkdir(parents=True)
         report = template.split("Function AawReportStage\n", 1)[1].split("FunctionEnd", 1)[0]
         script = self.root / "probe.nsi"
         script.write_text(
@@ -134,6 +132,21 @@ Section Install
         return subprocess.run(
             [self.root / "probe.exe", "/S", "/AAW-INNER", "/UPDATE"], timeout=15
         ).returncode
+
+    def test_full_upgrade_retires_only_legacy_speech_files(self):
+        self.build(full=True)
+        voice = self.dest / "voice-input"
+        legacy = voice / "senseready"
+        legacy.mkdir()
+        keep = legacy / "user.txt"
+        keep.write_bytes(b"keep")
+        old = [legacy / "model.int8.onnx", legacy / "tokens.txt",
+               voice / "sherpa-onnx-c-api.dll", voice / "onnxruntime.dll"]
+        for file in old:
+            file.write_bytes(b"legacy")
+        self.assertEqual(self.install(), 0)
+        self.assertEqual(keep.read_bytes(), b"keep")
+        self.assertFalse(any(path.exists() for path in old))
 
     def test_full_installer_identifies_blocked_file_before_replacing_desktop(self):
         self.build(full=True)
@@ -190,12 +203,12 @@ Section Install
 
     def test_incomplete_component_reports_the_missing_asset_and_keeps_the_old_model(self):
         self.build(full=True, missing_model=True)
-        model = self.dest / "voice-input/senseready/model.int8.onnx"
+        model = self.dest / "voice-input/tinyasr/zh.tzf"
         model.write_bytes(b"old")
         self.assertNotEqual(self.install(), 0)
         self.assertEqual(
             (self.root / "stage").read_text(),
-            r"file-error:unpack:-:voice-input\senseready\model.int8.onnx",
+            r"file-error:unpack:-:voice-input\tinyasr\zh.tzf",
         )
         self.assertEqual(model.read_bytes(), b"old")
         self.assertFalse(list(self.dest.glob("*.tmp")))

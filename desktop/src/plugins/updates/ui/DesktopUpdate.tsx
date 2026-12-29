@@ -106,7 +106,7 @@ function TransferDetails({ snapshot }: { readonly snapshot: UpdateSnapshot }) {
             <span>{mib(info.size)}</span>
           </div>
           {info.route === "delta" &&
-            ["SenseVoice 模型", "语音运行时"].map((name) => (
+            ["TinyASR 中文模型", "语音活动检测模型"].map((name) => (
               <div key={name} className="flex justify-between">
                 <span>{name}</span>
                 <span>已复用</span>
