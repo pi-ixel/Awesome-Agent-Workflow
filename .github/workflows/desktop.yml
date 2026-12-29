@@ -711,6 +711,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.gitattributes
+            /.gitignore
             /desktop/
             /skills/question-tracker-mcp/bin/windows/mcp_server.exe
           persist-credentials: false
