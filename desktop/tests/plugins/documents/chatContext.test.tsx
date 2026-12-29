@@ -433,23 +433,29 @@ it("查找命中与恢复的选区仅在用户主动触发引用后生效，撤�
   try {
     await waitFor(() => expect(source.read(project, "agent")).toBeDefined());
     const view = EditorView.findFromDOM(await screen.findByRole("textbox", { name: "文件源码" }))!;
-    const shortcut = () => fireEvent.keyDown(view.contentDOM, { key: "Enter", ctrlKey: true });
+    const quote = async () => {
+      fireEvent.contextMenu(view.contentDOM);
+      const entry = await screen.findByRole("menuitem", { name: /引用到聊天/ });
+      expect(entry).not.toHaveTextContent("Ctrl+Enter");
+      fireEvent.click(entry);
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    };
     act(() => {
       view.focus();
       view.dispatch({ selection: { anchor: 5, head: 7 }, userEvent: "select.search" });
     });
     expect(receive).not.toHaveBeenCalled();
     expect(source.read(project, "agent")?.selection).toBeUndefined();
-    shortcut();
+    await quote();
     expect(receive).toHaveBeenCalledTimes(1);
     expect(source.read(project, "agent")?.selection?.text).toBe("甲乙");
     act(() => view.dispatch({ selection: { anchor: 0, head: 2 } }));
     expect(receive).toHaveBeenCalledTimes(1);
-    shortcut();
+    await quote();
     expect(receive).toHaveBeenCalledTimes(2);
     expect(source.read(project, "agent")?.selection?.text).toBe("前文");
     env.toggle();
-    shortcut();
+    await quote();
     expect(receive).toHaveBeenCalledTimes(2);
   } finally {
     stop();

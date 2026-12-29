@@ -140,12 +140,12 @@ for (const [mode, scale] of [["edit", 1], ["read", 1.25]] as const) {
         await expect.poll(() => menu.evaluate(el => el.getAnimations().length)).toBe(0);
         const items = menu.getByRole("menuitem");
         const commands = await items.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-menu-item")));
-        expect(commands).toEqual(mode === "read"
-          ? ["copy", "all", "annotation"]
-          : ["cut", "copy", "paste", "all", "annotation"]);
+        expect(commands).toEqual(["cut", "copy", "paste", "all", "annotation"]);
+        await expect(items.first()).toBeEnabled({ enabled: mode !== "read" });
+        await expect(items.nth(2)).toBeEnabled({ enabled: mode !== "read" });
         await expect(menu.getByRole("separator")).toHaveCount(1);
         expect(Math.abs((await menu.boundingBox())!.width - 256)).toBeLessThan(2);
-        await expect(items.first()).toContainText(mode === "read" ? "Ctrl+C" : "Ctrl+X");
+        await expect(items.first()).toContainText("Ctrl+X");
         expect((await items.first().boundingBox())!.height).toBeGreaterThanOrEqual(32);
         await comment.click();
         await expect(page.getByRole("dialog", { name: "文档批注" }).locator("blockquote")).toHaveText("SysUser");

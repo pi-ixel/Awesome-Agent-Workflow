@@ -1908,6 +1908,41 @@ it("后页重载显示父类与准确的方法面包屑，父类列表筛选扫�
   await waitFor(()=>expect(screen.getByRole("dialog",{name:"文件结构"}).textContent).toContain("deleteBrand(List<Long>)"));
 });
 
+it("未选中代码时右键将光标定位到点击处，可对当前符号导航", async () => {
+  const t = setup();
+  const candidates = vi.fn(() => Promise.resolve(definitions()));
+  t.grant.candidates = candidates;
+  const code = await t.row(a);
+  if (!(code instanceof HTMLElement)) throw new Error("需要 HTML 行");
+  const view = EditorView.findFromDOM(code)!;
+  vi.spyOn(view, "posAtCoords").mockReturnValue(1);
+  // 真正原生工作台在 document 捕获阶段抑制系统右键菜单。
+  document.addEventListener("contextmenu", e => e.preventDefault(), { once: true, capture: true });
+  fireEvent.contextMenu(code, { button: 2, clientX: 26, clientY: 12 });
+  const menu = await screen.findByRole("menu", { name: "选区操作" });
+  expect(view.state.selection.main.head).toBe(1);
+  expect(menu.querySelector('[data-menu-item="copy"]')).toBeDisabled();
+  expect(menu.querySelector('[data-menu-item="all"]')).toBeEnabled();
+  fireEvent.click(await screen.findByText("查找引用"));
+  await waitFor(() => expect(candidates).toHaveBeenCalledWith("references", a, text(a),
+    { ...range.start, character: 1 }));
+});
+
+it("右键落在旧选区外时不能引用、剪切或批注旧代码", async () => {
+  const t = setup();
+  const code = await t.row(a);
+  if (!(code instanceof HTMLElement)) throw new Error("需要 HTML 行");
+  const view = EditorView.findFromDOM(code)!;
+  act(() => view.dispatch({ selection: { anchor: 0, head: 2 } }));
+  vi.spyOn(view, "posAtCoords").mockReturnValue(view.state.doc.length);
+  fireEvent.contextMenu(code, { button: 2, clientX: 110, clientY: 90 });
+  const menu = await screen.findByRole("menu", { name: "选区操作" });
+  expect(view.state.selection.main.empty).toBe(true);
+  for (const item of ["cut", "copy", "quote", "annotation"]) {
+    expect(menu.querySelector('[data-menu-item="' + item + '"]:not(:disabled)')).toBeNull();
+  }
+});
+
 function contextSelection(code: Element) {
   if (!(code instanceof HTMLElement)) throw new Error("需要 HTML 文本节点");
   const view = EditorView.findFromDOM(code)!;

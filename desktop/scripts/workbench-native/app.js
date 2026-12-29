@@ -72,6 +72,7 @@ export async function run(mode, root, stage, sleep) {
       return h;
     },
     appearanceRoot: document.documentElement,
+    suppressNativeContextMenu: true,
   });
   await import("../../src/bootstrap/appMain.tsx");
   await stage("shell loaded");
@@ -370,6 +371,29 @@ export async function run(mode, root, stage, sleep) {
         all('[role="menuitem"]').some(el =>
           [el.ariaLabel, el.innerText.trim()].some(label => label === "批注" || label === "添加批注"),
         );
+      const action = () => all('[data-menu-item="quote"]')[0];
+      const rightClick = async (point, disabled) => {
+        let trustedContext = false;
+        document.addEventListener("contextmenu", event => {
+          trustedContext = event.isTrusted && event.button === 2;
+        }, { capture: true, once: true });
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await input("dispatchMouseEvent", {
+            ...point, type, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1,
+          });
+        }
+        const item = await wait(action, "quote menu");
+        if (!trustedContext || item.disabled !== disabled || item.innerText.trim() !== "引用到聊天")
+          throw Error("invalid editor quote availability");
+      };
+      const initial = fileRow(3).getBoundingClientRect();
+      await rightClick({ x: initial.left + 32, y: initial.top + 5 }, true);
+      const view = editor();
+      if (!view.state.selection.main.empty || view.state.doc.lineAt(view.state.selection.main.head).number !== 3)
+        throw Error("right click without selection did not place caret");
+      await press("Escape", "Escape", 27);
+      await wait(() => !action(), "dismiss unselected context menu");
+      await stage("trusted unselected editor context menu");
       const select = async (n, quote = true) => {
         await click(() => fileRow(n), "line" + n, 32);
         const line = fileRow(n);
@@ -396,7 +420,12 @@ export async function run(mode, root, stage, sleep) {
         await sleep(250);
         if (btn("移除本次编辑器引用") || annotationVisible()) throw Error("implicit selection action");
         if (!quote) return;
-        await press("Enter", "Enter", 13, 2);
+        const run = [...document.getSelection().getRangeAt(0).getClientRects()]
+          .find(r => r.width > 8 && r.height > 0);
+        if (!run) throw Error("no selection rect for quote");
+        const point = { x: run.left + run.width / 2, y: run.top + run.height / 2 };
+        await rightClick(point, false);
+        await click(action, "explicit quote menu");
         await wait(() => btn("移除本次编辑器引用"), "context");
       };
       const send = async (msg, reply) => {

@@ -4,7 +4,6 @@ import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { GlobeIcon } from "../../../shared/ui/icons.tsx";
 import { singleTarget } from "./singleTarget.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
-import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { useEffect, useRef, useState,useSyncExternalStore } from "react";
 import { LocationButton, NavigationPopup } from "./NavigationPopup.tsx";
 import { insidePath, pathKey, pathName } from "../../../shared/panelPaths.ts";
@@ -74,7 +73,6 @@ export function useRouteMarkers(
   canAdd: boolean,
 ) {
   const [data, setData] = useState<Markers>();
-  const { addToChat } = useDocumentControls();
   const [popup, setPopup] = useState<Popup>();
   const settingsRevision=useSyncExternalStore(codeOptions.subscribe,codeOptions.read).revision;
   const [revision, refresh] = useState(0);
@@ -398,16 +396,6 @@ export function useRouteMarkers(
                   <LocationButton
                     data-hint={r.path}
                     onClick={() => go(r)}
-                    onKeyDown={(e) => {
-                      if (
-                        addToChat(e.nativeEvent) &&
-                        canAdd &&
-                        insidePath(menu.markers.grant.root, r.path)
-                      ) {
-                        e.preventDefault();
-                        go(r, true);
-                      }
-                    }}
                   >
                     <span className="route-file">{pathName(r.path)} · {r.line}</span>
                     <code>{r.name.split(" · ")[0]}</code>

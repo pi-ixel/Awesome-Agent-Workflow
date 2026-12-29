@@ -590,26 +590,18 @@ it("路由 IPC 拒绝取消后的返回、错票页和切换会话后的旧页",
   current = false;
   await expect(turn).rejects.toThrow("失效");
 });
-it("全局搜索跟随加入会话的改绑与清除，旧键不会追加源码", async () => {
+it("全局搜索仅按钮引用，旧快捷键不会追加源码", async () => {
   const keys = searchShortcuts();
   const { draft, openPath } = setup(keys);
   const input = open();
   fireEvent.click(screen.getByRole("button", { name: "符号" }));
   type("Api");
   const button = await screen.findByText(/加入当前会话/);
-  expect(button).toHaveTextContent("Ctrl+Enter");
-  act(() => keys.service.update("editor.addToChat", ["F9", "Alt+Shift+J"]));
-  expect(fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })).toBe(true);
-  expect(button).toHaveTextContent("F9 / Alt+Shift+J");
-  expect(fireEvent.keyDown(input, { key: "F9", isComposing: true })).toBe(true);
-  expect(draft.put).not.toHaveBeenCalled();
-  fireEvent.keyDown(input, { key: "j", altKey: true, shiftKey: true });
-  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
-  act(() => keys.service.update("editor.addToChat", []));
   expect(button.textContent?.trim()).toBe("＋ 加入当前会话");
-  expect(fireEvent.keyDown(input, { key: "F9" })).toBe(true);
   expect(fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })).toBe(true);
-  expect(draft.put).toHaveBeenCalledTimes(1);
+  expect(draft.put).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
   expect(openPath).not.toHaveBeenCalled();
 });
 
@@ -661,8 +653,8 @@ it("文件只交给相同草稿的输入框，不能投递给其他会话", asyn
     },
   );
   try {
-    const input = open();
-    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    open();
+    fireEvent.click(await screen.findByText(/加入当前会话/));
     await waitFor(() => expect(received).toHaveBeenCalledTimes(1));
     expect(JSON.parse(String(received.mock.calls[0]![0]))).toEqual({
       type: "file",
@@ -728,13 +720,10 @@ it("全局搜索保留双向切页，冲突绑定不会把当前结果加入草�
   const input = open();
   type("Api");
   await screen.findByText(/^Api · interface/);
-  act(() => {
-    keys.service.update("editor.addToChat", ["Ctrl+Tab", "Ctrl+Shift+Tab", "F9"]);
-  });
   fireEvent.keyDown(input, { key: "Tab", ctrlKey: true });
   expect(screen.getByRole("button", { name: "类" })).toHaveAttribute("aria-pressed", "true");
   await screen.findByText(/^Api · interface/);
-  expect(screen.getByText(/加入当前会话/).textContent?.trim()).toBe("＋ 加入当前会话 · F9");
+  expect(screen.getByText(/加入当前会话/).textContent?.trim()).toBe("＋ 加入当前会话");
   fireEvent.keyDown(input, { key: "Tab", ctrlKey: true, shiftKey: true });
   expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true");
   await screen.findByText(/^Api · interface/);
@@ -746,17 +735,14 @@ it("全局搜索保留双向切页，冲突绑定不会把当前结果加入草�
   expect(openPath).not.toHaveBeenCalled();
 });
 
-it("替换全文快捷键后只触发加入会话，切换会话中不追加旧选区", async () => {
+it("切换会话中不追加旧选区，切换完成后只能主动点击引用", async () => {
   const keys = searchShortcuts();
   const { draft, openPath } = setup(keys);
   const input = open();
   fireEvent.click(screen.getByRole("button", { name: "符号" }));
   type("Api");
   await screen.findByText(/加入当前会话/);
-  const binding = ["Ctrl+Shift+F"];
-  expect(() => keys.service.update("editor.addToChat", binding)).toThrow("冲突");
-  act(() => keys.service.update("editor.addToChat", binding, true));
-  const key = { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true };
+  const key = { key: "Enter", ctrlKey: true };
   act(() => draft.session.setState({ openingSessionId: "two" }));
   expect(screen.queryByText(/加入当前会话/)).toBeNull();
   fireEvent.keyDown(input, key);
@@ -764,6 +750,8 @@ it("替换全文快捷键后只触发加入会话，切换会话中不追加旧�
   expect(draft.put).not.toHaveBeenCalled();
   act(() => draft.session.setState({ openingSessionId: null, activeSessionId: "two" }));
   fireEvent.keyDown(input, key);
+  expect(draft.put).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText(/加入当前会话/));
   await waitFor(() =>
     expect(draft.put).toHaveBeenCalledWith(draft.editor.activeScope!(root), [
       expect.objectContaining({ quote: "Api", path: file }),

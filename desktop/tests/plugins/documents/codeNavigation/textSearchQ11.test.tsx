@@ -374,7 +374,6 @@ it("全文搜索保留输入框的删词、移动选区、撤销和粘贴，不�
     "Ctrl+Shift+ArrowRight", "Ctrl+Home", "Ctrl+Shift+End", "Ctrl+Z", "Ctrl+Y",
     "Ctrl+Shift+Z", "Ctrl+Insert", "Ctrl+Shift+V", "Ctrl+Space",
   ];
-  act(() => keys.service.update("editor.addToChat", edits));
   const edit = (binding: string) => {
     const key = binding.split("+").at(-1)!;
     return fireEvent.keyDown(field, {
@@ -393,23 +392,16 @@ it("全文搜索保留输入框的删词、移动选区、撤销和粘贴，不�
   expect(openPath).not.toHaveBeenCalled();
 });
 
-it("全文搜索在改绑后仅按当前快捷键添加，在清除后仍可手动添加", async () => {
+it("全文搜索保留手动添加，不再响应原快捷键", async () => {
   const keys = searchShortcuts();
   const { draft, search, openPath } = setup([a, b], undefined, undefined, keys);
   const field = search();
   const button = await screen.findByText(/加入当前会话/);
-  act(() => keys.service.update("editor.addToChat", ["Alt+J"]));
-  expect(fireEvent.keyDown(field, { key: "Enter", ctrlKey: true })).toBe(true);
-  expect(button).toHaveTextContent("Alt+J");
-  const key = { key: "j", altKey: true };
-  expect(fireEvent.keyDown(field, { ...key, keyCode: 229 })).toBe(true);
-  expect(draft.put).not.toHaveBeenCalled();
-  fireEvent.keyDown(field, key);
-  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
-  act(() => keys.service.update("editor.addToChat", []));
   expect(button.textContent?.trim()).toBe("＋ 加入当前会话");
-  expect(fireEvent.keyDown(field, key)).toBe(true);
   expect(fireEvent.keyDown(field, { key: "Enter", ctrlKey: true })).toBe(true);
+  expect(draft.put).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
   fireEvent.keyDown(field, { key: "ArrowDown" });
   fireEvent.click(button);
   await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(2));
@@ -421,10 +413,10 @@ it("全文搜索在改绑后仅按当前快捷键添加，在清除后仍可手�
 
 it("全文加入当前会话保留 CRLF 和 UTF-16 位置，不打开或发送", async () => {
   const { draft, search, openPath } = setup([b]);
-  const field = search();
+  search();
   await screen.findByRole("option");
   expect(draft.put).not.toHaveBeenCalled();
-  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  fireEvent.click(await screen.findByText(/加入当前会话/));
   await waitFor(() =>
     expect(draft.put).toHaveBeenCalledWith(draft.editor.activeScope!(root), [
       expect.objectContaining({
@@ -441,7 +433,7 @@ it("全文加入当前会话保留 CRLF 和 UTF-16 位置，不打开或发送",
 });
 it("全文核验中切换工作区再返回，不能追加旧位置", async () => {
   const { draft, search, grant } = setup();
-  const field = search();
+  search();
   await screen.findAllByRole("option");
   let done!: () => void;
   grant.textConfirm.mockImplementationOnce(
@@ -450,7 +442,7 @@ it("全文核验中切换工作区再返回，不能追加旧位置", async () =
         done = () => resolve(true);
       }),
   );
-  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  fireEvent.click(await screen.findByText(/加入当前会话/));
   act(() => {
     draft.workspace.setState({ activePath: "D:/else" });
     draft.workspace.setState({ activePath: root });
