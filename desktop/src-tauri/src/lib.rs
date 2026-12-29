@@ -83,6 +83,7 @@ mod terminal_pty;
 pub mod tools;
 mod tray;
 mod usage_statistics;
+mod wrapped;
 mod visual_guide;
 mod workflow_service;
 mod presentation_service;
@@ -399,6 +400,8 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             usage_statistics::usage_context_read,
             usage_statistics::usage_context_write,
             usage_statistics::usage_context_delete,
+            wrapped::wrapped_read_report,
+            wrapped::wrapped_save_png,
             usage_statistics::usage_model_names,
             usage_statistics::usage_query,
             usage_statistics::usage_storage_bytes,

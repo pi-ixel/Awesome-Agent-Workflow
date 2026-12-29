@@ -163,9 +163,11 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
           entries={sidebars}
           selected={sidebar?.id}
           expanded={!hideSidebar}
-          actions={railActions.map(({ id, View, providesUsage }) => (
-            <View key={id} openUsage={providesUsage ? openUsage : undefined} />
-          ))}
+          actions={[...railActions]
+            .sort((a, b) => (a.order ?? 100) - (b.order ?? 100))
+            .map(({ id, View, providesUsage }) => (
+              <View key={id} openUsage={providesUsage ? openUsage : undefined} />
+            ))}
           openUsage={railActions.some((action) => action.providesUsage) ? undefined : openUsage}
           notices={overlays.map(({ id, scope, View }) =>
             scope === "sidebar" && <View key={id} collapsed={hideSidebar} />,

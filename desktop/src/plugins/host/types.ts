@@ -463,7 +463,9 @@ export interface HostManagedStorage {
       | "usage_model_names"
       | "usage_context_read"
       | "usage_context_write"
-      | "usage_context_delete",
+      | "usage_context_delete"
+      | "wrapped_read_report"
+      | "wrapped_save_png",
     args?: Record<string, unknown>,
   ): Promise<T>;
   load(): Promise<void>;

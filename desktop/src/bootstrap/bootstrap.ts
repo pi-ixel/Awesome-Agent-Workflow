@@ -34,6 +34,7 @@ import * as experimentsPlugin from "../plugins/experiments/index.ts";
 import { bindExperiments } from "./experiments.ts";
 import * as festivalPlugin from "../plugins/festival/index.ts";
 import * as visualPlugin from "../plugins/visual/index.ts";
+import * as wrappedPlugin from "../plugins/wrapped/index.ts";
 import { desktopPanelLayouts } from "./panelLayouts.ts";
 import { bindWorkbenchResume } from "./workbenchResume.ts";
 
@@ -117,6 +118,7 @@ export function createDesktopRuntime(
       await context.plugin(browserPlugin);
       await context.plugin(remoteProjectPlugin);
       await context.plugin(visualPlugin);
+      await context.plugin(wrappedPlugin);
       // 只是点缀，装不上也不影响启动。
       await Promise.resolve(context.plugin(festivalPlugin)).catch(
         (cause: unknown) => console.error("节日装扮没有装上", cause),

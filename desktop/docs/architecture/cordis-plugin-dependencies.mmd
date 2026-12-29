@@ -32,6 +32,7 @@ flowchart TB
     voiceInput["voiceInput<br/>本地听写"]
     visual["visual<br/>讲解图"]
     festival["festival<br/>节日装扮"]
+    wrapped["wrapped<br/>年度回顾"]
   end
   rust["Rust / Tauri<br/>非插件"]
 
@@ -57,6 +58,7 @@ flowchart TB
   supervisor --> workbench
   supervisor --> scheduledTasks
   festival --> project
+  wrapped --> host
   configuration --> host
   diagnostics --> host
   diagnostics --> configuration
@@ -139,6 +141,7 @@ flowchart TB
   project -. "可选：审阅上下文" .-> git
   project -. "可选：项目界面扩展" .-> workflow
   project -. "可选：添加远程项目入口" .-> remoteProject
+  project -. "可选：年度回顾入口" .-> wrapped
   agents -. "可选：切换前停下进行中的工作" .-> workflow
   supervisor -. "可选：用工作流做" .-> workflow
   supervisor -. "可选：待办交来谈、进展带回" .-> taskBoard
@@ -179,6 +182,7 @@ flowchart TB
   browser -. "全局清理后退出账号" .-> account
   remoteProject -. "UI 注册" .-> workbench
   visual -. "UI 注册" .-> workbench
+  wrapped -. "UI 注册" .-> workbench
   visual -. "可选：可视化演示 MCP 端点" .-> host
   visual -. "登记会话附加工具" .-> project
   agents -. "设置页读取项目上下文并请求切换 Agent" .-> project
@@ -205,5 +209,5 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual,festival product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual,festival,wrapped product
   class rust external
