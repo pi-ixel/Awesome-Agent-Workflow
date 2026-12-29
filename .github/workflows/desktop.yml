@@ -724,6 +724,9 @@ jobs:
           rustup default stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $rustCommit = (rustc -vV | Select-String '^commit-hash: (\w+)$').Matches[0].Groups[1].Value
+          $workflowFile = git rev-parse HEAD:.github/workflows/desktop.yml
+          if ($LASTEXITCODE -ne 0) { throw 'Missing workflow identity' }
+          "workflow_file=$workflowFile" >> $env:GITHUB_OUTPUT
           $workflowSource = git rev-parse HEAD:desktop/workflow-engine-rs
           if ($LASTEXITCODE -ne 0 -or !$rustCommit -or !$workflowSource) { throw 'Cannot determine Workflow service cache inputs' }
           $slidesSource = git rev-parse HEAD:desktop/prototypes/presentation
@@ -775,7 +778,6 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Keep Cargo package identity stable across releases
-        if: env.CACHE_ONLY != 'true'
         shell: python
         run: |
           import json, pathlib, tomllib
@@ -800,6 +802,15 @@ jobs:
             desktop/src-tauri -> target
             desktop/workflow-engine-rs -> target
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}
+
+      - name: Restore incremental Desktop compilation
+        id: incremental
+        if: inputs.release_cache != 'cold'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/incremental
+          key: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/src-tauri/src/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/src-tauri/build.rs') }}
+          restore-keys: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-
 
       - name: Restore Workflow service executable
         id: workflow_cache
@@ -831,7 +842,7 @@ jobs:
 
       - name: Set up Node.js for sidecar warm-up
         if: >-
-          env.CACHE_ONLY == 'true' && steps.rust_cache.outputs.cache-hit == 'true' &&
+          env.CACHE_ONLY == 'true' && steps.rust_cache.outputs.cache-hit == 'true' && steps.incremental.outputs.cache-hit == 'true' &&
           (steps.workflow_cache.outputs.cache-hit != 'true' || steps.slides_cache.outputs.cache-hit != 'true' || steps.ops_cache.outputs.cache-hit != 'true')
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -839,7 +850,7 @@ jobs:
           package-manager-cache: false
 
       - name: Install frontend dependencies
-        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.incremental.outputs.cache-hit != 'true'
         uses: ./desktop/scripts/ci-node
 
       - name: Set up Go for the ops-sidecar
@@ -894,19 +905,20 @@ jobs:
           path: |
             out/components.exe
             out/components.cache
-          key: win-components-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('desktop/voice-input/dist/aaw-voice.exe','desktop/workflow-engine-rs/dist/workflow_service.exe','desktop/prototypes/presentation/dist/aaw-slides.exe','desktop/voice-input/bundled.json','desktop/voice-input/src/**','desktop/scripts/cache-components.py','desktop/scripts/build-workflow-service.mjs','desktop/scripts/build-presentation.mjs') }}
+          # Dist files can be absent until beforeBuildCommand. cache-components.py rechecks every binary and makensis.
+          key: win-components-v3-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('skills/question-tracker-mcp/bin/windows/mcp_server.exe','desktop/voice-input/dist/aaw-voice.exe','desktop/voice-input/bundled.json','desktop/scripts/cache-components.py','desktop/scripts/build-workflow-service.mjs','desktop/scripts/build-presentation.mjs','desktop/scripts/prepare-release-assets.mjs','desktop/package-lock.json','desktop/.cargo/**') }}
 
-      - name: Restore incremental Desktop compilation
+      - name: Restore exact incremental installer verifier
         if: env.CACHE_ONLY != 'true' && inputs.release_cache != 'cold'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/incremental
-          key: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/src-tauri/src/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/src-tauri/build.rs') }}
-          restore-keys: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-
+          path: out/delta-verifier
+          key: desktop-delta-verifier-v1-${{ steps.release_toolchain.outputs.workflow_file }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/scripts/verify-resources/Cargo.*','desktop/scripts/verify-resources/src/**','desktop/scripts/build-delta.py','desktop/scripts/delta_verifier.py','desktop/voice-input/bundled.json','desktop/.cargo/**') }}
 
       - name: Build production executable and NSIS installer
-        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.incremental.outputs.cache-hit != 'true'
         env:
+          AAW_DELTA_CACHE_ENABLED: ${{ inputs.release_cache != 'cold' }}
           AAW_WORKFLOW_CACHE_HIT: ${{ steps.workflow_cache.outputs.cache-hit }}
           AAW_SLIDES_CACHE_HIT: ${{ steps.slides_cache.outputs.cache-hit }}
           AAW_OPS_CACHE_HIT: ${{ steps.ops_cache.outputs.cache-hit }}
@@ -914,8 +926,8 @@ jobs:
           $timer = [Diagnostics.Stopwatch]::StartNew()
           [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis', '--config', 'src-tauri/tauri.full-offline.conf.json') }
           $env:VITE_FULL_OFFLINE = "1"
+          $env:CARGO_INCREMENTAL = '1'
           if ($env:CACHE_ONLY -ne 'true') {
-            $env:CARGO_INCREMENTAL = '1'
             $env:AAW_COMPONENT_ROOT = (Resolve-Path ..).Path
             $template = Get-Content src-tauri/installer/installer.nsi -Raw
             $stub = @'
@@ -950,6 +962,7 @@ jobs:
                 if ($LASTEXITCODE) { throw 'Release update IPC failed' }
               }
               # Cargo 的编译进度写入 stderr，转成日志以免 Receive-Job 将其视为终止错误。
+              if ($env:AAW_DELTA_CACHE_ENABLED -eq 'true') { $env:AAW_DELTA_VERIFIER_CACHE = Join-Path $desktop '../out/delta-verifier' }
               python scripts/build-delta.py $file (Get-AawMakeNsis) 2>&1 | ForEach-Object { $_.ToString() }
               if ($LASTEXITCODE) { throw 'Delta build failed' }
               Receive-Job -Job $ipc -Wait -ErrorAction Stop
@@ -967,7 +980,7 @@ jobs:
 
       - name: Warm missing sidecars when Desktop Rust cache is ready
         if: >-
-          env.CACHE_ONLY == 'true' && steps.rust_cache.outputs.cache-hit == 'true' &&
+          env.CACHE_ONLY == 'true' && steps.rust_cache.outputs.cache-hit == 'true' && steps.incremental.outputs.cache-hit == 'true' &&
           (steps.workflow_cache.outputs.cache-hit != 'true' || steps.slides_cache.outputs.cache-hit != 'true' || steps.ops_cache.outputs.cache-hit != 'true')
         env:
           AAW_WORKFLOW_CACHE_HIT: ${{ steps.workflow_cache.outputs.cache-hit }}
@@ -976,7 +989,7 @@ jobs:
         run: node scripts/prepare-release-assets.mjs --sidecars-only
 
       - name: Smoke test staged Workflow service
-        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.workflow_cache.outputs.cache-hit != 'true'
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.incremental.outputs.cache-hit != 'true' || steps.workflow_cache.outputs.cache-hit != 'true'
         run: |
           & ./workflow-engine-rs/dist/workflow_service.exe check ./workflow-engine-rs/dist/workflows/aaw-dev
           exit $LASTEXITCODE
