@@ -617,6 +617,10 @@ jobs:
     env:
       CANDIDATE: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
       WORKBENCH_EXE_SHA: ${{ needs.native_build.outputs.digest }}
+      # 与单测进程共用同一份清单。输入框实机退出后单独运行，避免并发磁盘写入干扰限时恢复。
+      NATIVE_HISTORY_TESTS: |
+        codeagent_sdk::serve_tests::project_batch::hundred_histories_share_one_workspace_and_reopen_after_restart
+        codeagent_sdk::tests::workspace::legacy_multi_root_projects_are_committed_only_after_history_replay
     defaults:
       run:
         working-directory: desktop
@@ -658,7 +662,7 @@ jobs:
           # 单测使用独立进程和临时文件。实际打包资源由 Windows 打包作业检查。
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
           AAW_NATIVE_TEST_CACHE_HIT: 'true'
-        run: node scripts/test-native-ci.mjs
+        run: node scripts/test-native-ci.mjs --split-history
 
       - name: Check code intelligence architecture
         if: matrix.group == 'unit'
@@ -696,6 +700,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check-workbench-receipt.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check CodeAgent history recovery
+        if: matrix.group == 'composer'
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          $exe = 'target/ci-tests/desktop-ci-tests.exe'
+          if ((git rev-parse HEAD) -cne $env:CANDIDATE) { throw 'Wrong checkout' }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WORKBENCH_EXE_SHA) {
+            throw 'Changed native executable'
+          }
+          $cases = $env:NATIVE_HISTORY_TESTS.Trim() -split '\s+'
+          if ($cases.Count -ne 2) { throw 'Missing history checks' }
+          $lines = & $exe --test-threads=1 @cases
+          $code = $LASTEXITCODE
+          $lines
+          if ($code -ne 0) { throw 'CodeAgent history checks failed' }
+          foreach ($case in $cases) {
+            if ($lines -cnotcontains "test $case ... ok") { throw "Missing history check $case" }
+          }
 
       - name: Retain synthetic workbench failure frames
         if: failure() && matrix.group != 'unit' && github.event_name == 'workflow_dispatch' && inputs.checks_only

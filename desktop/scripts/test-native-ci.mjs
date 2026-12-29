@@ -62,6 +62,17 @@ function runTests(args) {
 // libtest 按子串匹配。每组排除已分配的过滤条件，最后一组接收所有剩余用例。
 const runs = [];
 const exclusions = ["--skip", probe];
+if (process.argv.includes("--split-history")) {
+  const cases = process.env.NATIVE_HISTORY_TESTS?.trim().split(/\s+/) ?? [];
+  if (
+    new Set(cases).size !== 2 ||
+    cases.length !== 2 ||
+    cases.some((name) => !/^codeagent_sdk::[\w:]+$/.test(name))
+  ) {
+    throw new Error("工作台历史恢复测试清单不完整");
+  }
+  for (const name of cases) exclusions.push("--skip", name);
+}
 for (const group of isolatedGroups) {
   runs.push(runTests([...group, ...exclusions]));
   for (const filter of group) exclusions.push("--skip", filter);

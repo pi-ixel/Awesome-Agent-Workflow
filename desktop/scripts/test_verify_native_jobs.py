@@ -11,6 +11,8 @@ class NativeJobsTest(unittest.TestCase):
         for i, group in enumerate(["unit", "editing", "navigation", "composer"]):
             names = ["Native Rust tests", "Check code intelligence architecture"] if i == 0 else [
                 "Run native workbench on this checkout", "Retain validated workbench evidence"]
+            if group == "composer":
+                names.append("Check CodeAgent history recovery")
             self.jobs.append(dict(id=i + 1, name=f"Check native ({group})", run_attempt=1,
                                   runner_id=i + 11, head_sha=self.sha, started_at="start",
                                   completed_at="end", conclusion="success",
@@ -22,6 +24,16 @@ class NativeJobsTest(unittest.TestCase):
 
     def check(self):
         verify(self.jobs, self.artifacts, "20", self.sha, self.exe)
+
+    def test_history_must_succeed_in_the_same_composer_job(self):
+        self.check()
+        for result in ("skipped", "failure", "cancelled"):
+            self.jobs[-1]["steps"][-1]["conclusion"] = result
+            with self.assertRaises(ValueError):
+                self.check()
+        self.jobs[-1]["steps"].pop()
+        with self.assertRaises(ValueError):
+            self.check()
 
     def test_only_identical_replayed_jobs_use_the_original_upload(self):
         self.check()
