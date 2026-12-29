@@ -341,7 +341,8 @@ export function TextSearch({
               emptySkipped,
             });
           }
-          if (!done) timer = window.setTimeout(() => void read(), 12);
+          // 空页没有可展示的结果。仍让出事件循环，首批显示后再为渲染留出时间。
+          if (!done) timer = window.setTimeout(() => void read(), items.length ? 12 : 0);
         } catch (error) {
           if (currentPage()) {
             grant.textClose(id);
