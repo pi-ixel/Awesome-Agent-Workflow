@@ -1085,7 +1085,13 @@ export function FilePreview({
           : navigationCandidates.op==="relations"?"选择关联声明":navigationCandidates.op==="routes"?"HTTP 双向导航":navigationCandidates.op==="references"?"查找引用":"查找实现"}
         reason={navigationCandidates.op==="definition" || navigationCandidates.op==="typeDefinition" ? definitionReason(navigationCandidates.page) : undefined}
       >
-        {navigationCandidates.page.items.map((item,index)=>{
+        {candidateGroups(navigationCandidates.page).map(({path: file, rows}) =>
+          <section key={rows[0]!.index} role="group" aria-label={file}>
+            <div className="truncate px-2 py-1 text-ui-sm text-ink-subtle" data-hint={file}>
+              {pathName(file)}
+              <span className="ml-2 text-ink-faint">{file.slice(0, -pathName(file).length)}</span>
+            </div>
+            {rows.map(({item,index})=>{
           const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
           return <div key={index} className="route-hit" data-candidate={index}>
             <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
@@ -1097,13 +1103,15 @@ export function FilePreview({
                 event.stopPropagation();
                 chooseCandidate(item);
               }}>
-              <span className="route-file">{pathName(item.path)} · {item.line}</span>
+              <span className="route-file">{item.line}</span>
               <code>{item.name}</code>
               {item.dirty || item.draft ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
             </LocationButton>
             {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint="加入当前会话" onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
           </div>;
-        })}
+            })}
+          </section>
+        )}
       </NavigationPopup>}
       {headerPortalTo ? createPortal(headerInner, headerPortalTo) : header}
       {routes.layer}
@@ -1172,4 +1180,16 @@ export function FilePreview({
       )}
     </aside>
   );
+}
+
+// Keep page and candidate order intact, including non-adjacent runs of the same file.
+function candidateGroups(page: CandidatePage) {
+  type Row = { item: CandidatePage["items"][number]; index: number };
+  const groups: { path: string; rows: Row[] }[] = [];
+  page.items.forEach((item,index) => {
+    const previous = groups.at(-1);
+    if (previous?.path === item.path) previous.rows.push({ item, index });
+    else groups.push({ path: item.path, rows: [{ item, index }] });
+  });
+  return groups;
 }

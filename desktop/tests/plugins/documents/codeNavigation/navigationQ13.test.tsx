@@ -740,7 +740,8 @@ it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开
   const t = setup({ resolveOrList: () => Promise.resolve(page) }, mapperSource, mapperJava);
   mapperKey(await mapperView(javaMethod));
   const modal = await screen.findByRole("dialog", { name: "选择定义" });
-  expect(modal.textContent).toContain("SysUserMapper.xml · 2");
+  expect(modal.querySelector('[role="group"]')).toHaveAccessibleName(mapperXml);
+  expect(modal.querySelector(".route-file")).toHaveTextContent("2");
   const first = modal.querySelector(".route-hit button")!;
   expect(first).toHaveFocus();
   expect(first).not.toHaveAttribute("data-hint");
@@ -751,7 +752,7 @@ it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开
   expect(screen.getByRole("img", { name: "部分结果" })).toBeTruthy();
   expect(t.panel().tabs).toHaveLength(1);
   t.grant.confirm = (path) => Promise.resolve(path !== mapperXml);
-  fireEvent.click(modal.querySelector(".route-hit button")!);
+  fireEvent.doubleClick(modal.querySelector(".route-hit button")!);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(t.panel().tabs).toHaveLength(1);
   expect(trailFor(t.grant).current).toBeUndefined();
@@ -884,7 +885,7 @@ it("跨文件定义即使只有一条精确候选，部分结果也须选择并�
   expect(screen.getByText("模块、依赖或源码未能完整解析")).toBeTruthy();
   expect(t.panel().tabs).toHaveLength(1);
   expect(confirm).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("runImpl"));
+  fireEvent.doubleClick(screen.getByText("runImpl"));
   await t.row(b);
   expect(confirm.mock.calls).toEqual([[b, 7], [a, 7], [b, 7], [a, 7]]);
   expect(resolveOrList).toHaveBeenCalledTimes(1);
@@ -917,7 +918,7 @@ it.each([mapperJava, mapperXml])("候选历史摘要等待期间宿主撤销文�
   t.grant.confirm = confirm;
   mapperKey(await mapperView(javaMethod));
   const modal = await screen.findByRole("dialog", { name: "选择定义" });
-  fireEvent.click(modal.querySelector(".route-hit button")!);
+  fireEvent.doubleClick(modal.querySelector(".route-hit button")!);
   await waitFor(() => expect(paused).toHaveBeenCalledTimes(2));
   // 整体工作区授权仍在，只有宿主对原文件版本的复核能察觉变化。
   expect(t.grant.current()).toBe(true);
@@ -934,7 +935,7 @@ it("快速定义选中候选只行内预览，显式打开时再次复权", asyn
   t.grant.confirm = confirm;
   await t.jump(a, "i", true);
   await screen.findByRole("dialog", { name: "预览定义" });
-  fireEvent.click(screen.getByText("runImpl"));
+  fireEvent.doubleClick(screen.getByText("runImpl"));
   const peek = await screen.findByLabelText("行内定义");
   expect(peek.textContent).toContain("Service.java");
   expect(t.panel().tabs).toHaveLength(1);
@@ -958,7 +959,7 @@ it("关闭快速定义列表后不再拦截下一次 Escape", async () => {
 it("快速定义显式打开时原候选已失效则收起预览", async () => {
   const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
   await t.jump(a, "i", true);
-  fireEvent.click(await screen.findByText("runImpl"));
+  fireEvent.doubleClick(await screen.findByText("runImpl"));
   await screen.findByLabelText("行内定义");
   t.grant.confirm = () => Promise.resolve(false);
   fireEvent.click(screen.getByText(/打开文件 ↗/));
@@ -1005,7 +1006,7 @@ it("定义候选复查失败不导航，不留历史", async () => {
   t.grant.confirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(true)
     .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await t.jump(a);
-  fireEvent.click(await screen.findByText("runImpl"));
+  fireEvent.doubleClick(await screen.findByText("runImpl"));
   await waitFor(() => expect(screen.queryByText("runImpl")).toBeNull());
   expect(t.panel().tabs).toHaveLength(1);
   expect(trailFor(t.grant).current).toBeUndefined();
@@ -1042,10 +1043,10 @@ it("部分实现即使一条也要确认，过期历史跳过，授权隔离", a
   await jump(b, "b", false, true);
   await screen.findByRole("img", {name:"部分结果"});
   expect(panel().tabs.at(-1)?.data?.path).toBe(b);
-  const candidate = screen.getByText("Impl.java · 1");
-  expect(candidate.closest("button")?.textContent).toContain("Impl.java · 1");
+  const candidate = screen.getByRole("group", { name: c }).querySelector(".route-file")!;
+  expect(candidate).toHaveTextContent("1");
   expect(candidate.closest("button")?.textContent).not.toContain("D:");
-  fireEvent.click(candidate);
+  fireEvent.doubleClick(candidate);
   await row(c);
   versions.set(b, "changed");
   fireEvent.keyDown(document.querySelector("aside")!, {
@@ -1781,7 +1782,7 @@ it("实现候选按需翻页，单条精确末页仍须显式选择", async () =
   fireEvent.click(screen.getByRole("button",{name:"上一页"}));
   await screen.findByText("firstPage");
   fireEvent.click(screen.getByRole("button",{name:"下一页"}));
-  fireEvent.click(await screen.findByText("secondPage"));
+  fireEvent.doubleClick(await screen.findByText("secondPage"));
   await t.row(c);
 });
 
@@ -1860,7 +1861,7 @@ it("可见关系按同一行的精确声明区分，展开后只请求当前方�
   const target=await screen.findByText("secondTarget");
   expect(screen.queryByText("firstTarget")).toBeNull();
   expect(screen.getByRole("img",{name:"部分结果"})).toBeTruthy();
-  fireEvent.click(target);
+  fireEvent.doubleClick(target);
   await t.row(c);
 });
 it("多目标关系展开后拒绝同一行另一声明的响应",async ()=>{
@@ -2118,4 +2119,27 @@ it("候选单击只选中，展开仅预览所选文件，收起与退出不产�
   fireEvent.keyDown(other, { key: "Escape" });
   expect(t.panel().tabs.at(-1)?.data?.path).toBe(a);
   expect(trailFor(t.grant).current).toBeUndefined();
+});
+
+it("同文件候选只显示一次路径，旧预览晚到不能覆盖当前选择", async () => {
+  const page = definitions();
+  page.items.push(...definitions(b, "sameFile").items, ...definitions(c, "lastFile").items);
+  const t = setup({ resolveOrList: () => Promise.resolve(page) });
+  await t.jump(a);
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  expect(modal.querySelectorAll('[role="group"]')).toHaveLength(2);
+  const original = t.docs.textWindow!.bind(t.docs);
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  const read = vi.spyOn(t.docs, "textWindow").mockImplementation(async (path, op) => {
+    if (path === b) await paused;
+    return original(path, op);
+  });
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByText("lastFile"));
+  await waitFor(() => expect(screen.getByLabelText("代码预览")).toHaveTextContent(text(c)));
+  await act(async () => { release(); await paused; });
+  expect(screen.getByLabelText("代码预览")).toHaveTextContent(text(c));
+  expect(read.mock.calls.map(([path]) => path)).toEqual([b, c]);
 });
