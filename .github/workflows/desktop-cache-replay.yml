@@ -61,6 +61,7 @@ jobs:
       - name: Compare identical mixed receipts before and after enabling source-only coverage
         run: |
           $ErrorActionPreference='Stop'
+          $env:TAURI_CONFIG='{"bundle":{"resources":null}}'
           Set-Location src-tauri
           foreach ($sha in @('9dbf8000e12ccb8551bcd389ceffd5584850376f','42abdc9ea51786b773a796042850d7f32d001848')) {
             git checkout --detach $sha
@@ -78,4 +79,3 @@ jobs:
               if ($LASTEXITCODE) { throw 'existing regression' }
             }
           }
-
