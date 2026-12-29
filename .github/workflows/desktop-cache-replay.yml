@@ -1,29 +1,70 @@
-name: Desktop cache upgrade
-
+name: Q106 trusted SDK host Windows
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
-
+    inputs:
+      checks_only:
+        type: boolean
+        required: true
+        default: false
+      release_cache:
+        type: choice
+        options: [cold]
+        default: cold
 permissions:
   contents: read
-
+env:
+  AAW_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.AAW_DESKTOP_UPDATE_PUBLIC_KEY }}
+  AAW_DESKTOP_UPDATE_SERVER: ${{ vars.AAW_DESKTOP_UPDATE_SERVER }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  upgrade_history:
-    name: Replay saved facts across four Desktop revisions
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks_only && github.ref == 'refs/heads/probe/q106-sdk-native1' }}
+    name: Windows ${{ matrix.case }}
     runs-on: windows-2022
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay only synthetic files with locked Cargo sources
+    timeout-minutes: 125
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native]
+        case: [sdk-host]
+    defaults:
+      run:
+        working-directory: desktop
         shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 511f658dfe91286075ebfa2a72cec7bfee7f95f9
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up Rust stable
+        if: matrix.suite != 'ops'
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      # 只缓存编译出的测试程序，每次仍执行所有测试。包含 Rust 引用的外部资源和更新配置。
+      - name: Cache Rust dependencies and build output
+        if: matrix.suite == 'native'
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/workflow-engine-rs -> target
+          save-if: 'false'
+
+      - name: Exact SDK and native handoff
         env:
-          CARGO_PROFILE_DEV_DEBUG: 0
-          CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          Set-Location src-tauri
+          if ((git rev-parse HEAD) -ne '511f658dfe91286075ebfa2a72cec7bfee7f95f9') { throw 'unexpected tree' }
+          cargo test --locked --lib --target x86_64-pc-windows-msvc live_navigation::persistence_test::prepared:: -- --nocapture
+          if ($LASTEXITCODE) { throw 'handoff failed' }
+          cargo test --locked --lib --target x86_64-pc-windows-msvc live_navigation::persistence_test:: -- --nocapture --test-threads=1
+          if ($LASTEXITCODE) { throw 'lifecycle failed' }
