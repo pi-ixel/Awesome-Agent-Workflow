@@ -222,12 +222,11 @@ impl Pass {
             }
             std::thread::sleep(Duration::from_millis(15));
         };
-        // Only extend the pure Java handoff to Maven trees whose every input
-        // is covered below. Mapper resources and Cargo keep their own read plans.
-        let maven = names.iter().any(|n| maven_model(n));
+        // A mixed Java/Web workspace need not use Maven. Every source
+        // still needs a saved receipt and every model is verified below.
         let covered = names.iter().any(|n| n.ends_with(".java"))
             && names.iter().all(|n| n.ends_with(".java")
-                || (maven && (project_model(n) || language(n) == Some(Language::Web))));
+                || project_model(n) || language(n) == Some(Language::Web));
         let models: Vec<_> = names.iter().filter(|n| covered && project_model(n)).cloned().collect();
         let mut receipts = covered.then(Vec::new);
         let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
