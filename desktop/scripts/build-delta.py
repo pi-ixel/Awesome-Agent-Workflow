@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from delta_verifier import prepare_verifier
+
 script, compiler = map(Path, sys.argv[1:])
 files = {}
 names = [
@@ -62,15 +64,7 @@ manifest.write_text(
     + "]\n",
     encoding="utf8",
 )
-subprocess.run(
-    [
-        "cargo", "build", "--locked", "--release",
-        "--manifest-path", Path(__file__).with_name("verify-resources") / "Cargo.toml",
-        "--target-dir", root / "verify-target",
-    ],
-    env=dict(os.environ, AAW_DELTA_ASSETS=str(manifest)),
-    check=True,
-)
+prepare_verifier(manifest, root / "verify-target", os.environ.get("AAW_DELTA_VERIFIER_CACHE"))
 section = "\nSection Install\n"
 if source.count(section) != 1:
     raise ValueError(section)
