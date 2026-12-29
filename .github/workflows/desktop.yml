@@ -707,13 +707,12 @@ jobs:
         with:
           fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+          # Only Desktop and its Windows workflow service dependency belong in the packaging checkout.
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            desktop
-            .github
-            .cargo
-            contracts
-            skills/tool-dev
-            skills/question-tracker-mcp/bin/windows
+            /.gitattributes
+            /desktop/
+            /skills/question-tracker-mcp/bin/windows/mcp_server.exe
           persist-credentials: false
 
       - name: Set up Rust stable
