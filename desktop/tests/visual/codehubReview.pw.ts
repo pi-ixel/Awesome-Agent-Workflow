@@ -268,10 +268,10 @@ test("常驻侧栏不触发 CLI。缺失、登录失效、部分站点不可用�
     if (mode === "missing") return { ...problem, failure: "missing" };
     if (mode === "auth")
       return { ...problem, stderr: "401 Unauthorized secret-example" };
-    if (mode === "partial" && args[1] === "yellow")
+    if (mode === "partial" && args[1] === "yellow" && args.includes("list"))
       return { ...problem, stderr: "ENETUNREACH" };
     const data =
-      args[0] === "user"
+      args[2] === "user"
         ? { username: "demo" }
         : args.includes("cr") && args.includes("need_my_review")
           ? [
@@ -331,7 +331,7 @@ test("缺少 CLI 时自动检测，补齐环境后自动安装，验证成功重
         stderr: "",
         durationMs: 1,
       };
-    const data = args[0] === "user" ? { username: "demo" } : [];
+    const data = args[2] === "user" ? { username: "demo" } : [];
     return {
       ok: true,
       code: 0,

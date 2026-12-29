@@ -68,15 +68,17 @@ function run() {
       personal: { type: "boolean" },
     },
   });
+  const isViewer = area === "user" && action === "view";
+  if (isViewer && !opts.H) fail("未配置默认站点，请用 -H 指定站点");
   const host = opts.H ?? "yellow";
   if (!["yellow", "open"].includes(host) || opts.format !== "json")
     fail("站点或输出格式无效");
   if (
-    process.env.AAW_CODEHUB_MOCK_FAIL === host ||
+    (!isViewer && process.env.AAW_CODEHUB_MOCK_FAIL === host) ||
     process.env.AAW_CODEHUB_MOCK_FAIL === "all"
   )
     fail("模拟站点故障 " + host);
-  if (area === "user" && action === "view") return output(me);
+  if (isViewer) return output(me);
   const requests = examples.map(
     (
       [site, kind, path, iid, scope, title, state = "opened", draft = false],
