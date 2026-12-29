@@ -283,7 +283,7 @@ export function SessionStatusOverlay({
   return (
     <div
       ref={container}
-      className="relative @container/conversation min-h-0 flex-1"
+      className="relative @container-size/conversation min-h-0 flex-1"
       data-status-mode={hasContent ? mode : "none"}
       data-native-tasks={native ? "" : undefined}
       data-layout-moving={moving || undefined}
@@ -292,7 +292,7 @@ export function SessionStatusOverlay({
       <div className="relative flex h-full min-h-0 flex-col">
         {/* ZCode 式：消息流内容直达会话区顶部，状态卡直接悬浮在内容上
             （不设 pt-12 顶条——那是自创的整条留白，内容永远够不到顶）。 */}
-        <div className={`relative ${centered ? "mt-auto" : "min-h-0 flex-1"}`}>
+        <div className={`relative min-h-0 ${centered ? "mt-auto" : "flex-1"}`}>
           {children}
         </div>
         {footer}

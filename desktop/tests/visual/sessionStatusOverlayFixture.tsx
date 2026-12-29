@@ -1,6 +1,9 @@
 import { FileTreeRow } from "../../src/plugins/documents/ui/file-tree/FileTreeRow.tsx";
 import { ToastHost } from "../../src/plugins/workbench/ui/ToastHost.tsx";
 import { createRoot } from "react-dom/client";
+import { registerComposerAction } from "../../src/contracts/composer/action.ts";
+import type { VoiceHost } from "../../src/contracts/voiceInput/types.ts";
+import { Dictation } from "../../src/plugins/voiceInput/ui/Dictation.tsx";
 import { PresentationEditor } from "../../src/plugins/office/ui/PresentationEditor.tsx";
 import type { PresentationHost } from "../../src/plugins/host/service.ts";
 import sdkSample from "../fixtures/codeagent-1.2616.01.json";
@@ -65,6 +68,29 @@ import { useWorkbenchUiValue } from "../../src/plugins/workbench/ui/bindings/lay
 import "../../src/shared/styles/index.css";
 
 const params = new URLSearchParams(location.search);
+if (params.has("voice-input")) {
+  // 使用实际听写控件，仅在宿主边界替代麦克风和语音识别服务。
+  let finish: (() => void) | undefined;
+  const voice: VoiceHost = {
+    devices: () => Promise.resolve([]),
+    start({ task, draft }, receive) {
+      const base = { task: String(task), draft: String(draft), level: 0, code: "" };
+      receive({ ...base, kind: "recording", rev: 0, text: "" });
+      receive({ ...base, kind: "preview", rev: 1, text: "听写预览" });
+      finish = () => {
+        receive({ ...base, kind: "final", rev: 2, text: "听写内容" });
+        receive({ ...base, kind: "done", rev: 3, text: "" });
+      };
+      return Promise.resolve();
+    },
+    control(operation) {
+      if (operation === "stop") finish?.();
+      finish = undefined;
+      return Promise.resolve();
+    },
+  };
+  registerComposerAction(({ field }) => <Dictation field={field} host={voice} />);
+}
 const gitScenario = params.get("git");
 const path = gitScenario ? "D:/Awesome-Agent-Workflow/desktop" : "D:/status-overlay";
 const preferences = createTestProjectPreferences();
