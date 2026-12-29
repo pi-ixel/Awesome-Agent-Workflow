@@ -39,6 +39,9 @@ use std::{
 };
 use tauri::Manager;
 type Result<T> = std::result::Result<T, String>;
+fn shared_budget() -> &'static Arc<Budget> {
+    BUDGET.get_or_init(|| Arc::new(Budget::new(200_000_000)))
+}
 static BUDGET: std::sync::OnceLock<Arc<Budget>> = std::sync::OnceLock::new();
 static LIVE: AtomicU64 = AtomicU64::new(0);
 impl Drop for Scope {
@@ -646,7 +649,7 @@ impl Scope {
         let mut dirty = std::mem::take(&mut cache.dirty);
         dirty.retain(|n, _| !project_model(n));
         *cache = Cache::default();
-        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let budget = shared_budget();
         let domain = lifecycle::open_domain(self, &self.root, budget.clone())?;
         let domain_was_memory = domain.memory_only();
         let report = domain
@@ -1170,7 +1173,7 @@ impl Scope {
             let scan = crate::language_services::bounded::Scan {
                 root: &self.root,
                 session: &self.key,
-                budget: BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000))),
+                budget: shared_budget(),
                 dirty: &cache.dirty,
                 query,
             };
@@ -1277,7 +1280,7 @@ impl Scope {
                         let mut d = lifecycle::open_domain(
                             self,
                             root,
-                            BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000))).clone(),
+                            shared_budget().clone(),
                         )?;
                         self.check_lane(lane, epoch)?;
                         let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;

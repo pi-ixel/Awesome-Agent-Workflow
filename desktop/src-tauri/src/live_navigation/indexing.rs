@@ -255,7 +255,7 @@ impl Pass {
             state.phase = "indexing";
         }
         let key = uuid::Uuid::new_v4().to_string();
-        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let budget = shared_budget();
         // A saved Mapper fact proves indexing, not a unique semantic match.
         let mut complete = true;
         for group in names.chunks(32) {

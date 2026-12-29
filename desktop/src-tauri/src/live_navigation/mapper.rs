@@ -75,7 +75,7 @@ impl Scope {
             )
             .map_err(query_error)?,
         );
-        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let budget = shared_budget();
         // Only the streamed Java binding must be replaced when this manifest
         // changes. Release its attachment before allocating the probe, keeping
         // the shared domain, session, drafts and other providers intact.

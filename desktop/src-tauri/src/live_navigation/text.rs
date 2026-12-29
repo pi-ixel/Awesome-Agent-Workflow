@@ -409,7 +409,7 @@ impl Stream {
                 CHUNK
             });
             if next > CHUNK {
-                let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+                let budget = shared_budget();
                 // A regular expression can depend on the entire line. Preserve the
                 // match and report an overrun instead of silently skipping the line.
                 match budget.reserve(next - self.buffer.capacity()) {
