@@ -2,7 +2,9 @@ import { ActionButton } from "../../../shared/ui/controls.tsx";
 import type { ComponentProps } from "react";
 import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { TriangleAlertIcon, XIcon } from "../../../shared/ui/icons.tsx";
+import { useCandidatePreview, type PreviewSource } from "./candidatePreview.ts";
+import { SearchContext } from "../search/SearchContext.tsx";
+import { PanelRightOpenIcon, PanelRightCloseIcon, TriangleAlertIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { CandidatePage } from "../../host/types.ts";
@@ -22,7 +24,9 @@ export function NavigationPopup({
   loading,
   close,
   children,
+  previewSource,
 }: {
+  previewSource?: PreviewSource;
   view: HTMLElement | null;
   trigger?: React.RefObject<HTMLButtonElement | null>;
   anchor: { x: number; y: number } | { line: number; gutter: boolean };
@@ -37,11 +41,17 @@ export function NavigationPopup({
   close: () => void;
   children: ReactNode;
 }) {
+  const [expanded, expand] = useState(false);
+  const [selection, select] = useState<{ page: CandidatePage; index: number }>();
+  const selected = page && selection?.page === page ? page.items[selection.index] : undefined;
+  const target = useCandidatePreview(previewSource, expanded && !loading ? selected : undefined);
   const panel = useRef<HTMLDivElement>(null);
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (panel.current && page?.offset !== undefined) {
       panel.current.scrollTop = 0;
+      const list = panel.current.querySelector(".candidate-body > div");
+      if (list) list.scrollTop = 0;
       panel.current
         .querySelector<HTMLButtonElement>(
           ".route-hit > button:first-child:enabled",
@@ -115,12 +125,15 @@ export function NavigationPopup({
       open
       surfaceKind="card"
       ref={panel}
-      className="route-popup"
+      className={previewSource ? "route-popup candidate-popup" : "route-popup"}
       role={status ? "status" : "dialog"}
       aria-label={label}
       onFocus={(e) => {
+        const index = e.target.parentElement?.dataset.candidate;
+        if (previewSource && page && index !== undefined && e.target.hasAttribute("aria-description"))
+          select({ page, index: Number(index) });
         const path = e.target.getAttribute("aria-description");
-        if (path) setFocusedPath(path);
+        if (path && !previewSource) setFocusedPath(path);
       }}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
@@ -173,6 +186,20 @@ export function NavigationPopup({
           {turn && (
             <CandidateControls page={page} turn={turn} loading={loading} />
           )}
+          {previewSource && (
+            <IconButton type="button" iconSize="compact" aria-label="预览候选位置"
+              aria-pressed={expanded} disabled={!selected && !expanded}
+              onClick={() => {
+                expand(!expanded);
+                if (selected && selection) {
+                  panel.current?.querySelector<HTMLButtonElement>(
+                    `[data-candidate="${selection.index}"] > button:first-child:enabled`,
+                  )?.focus({ preventScroll: true });
+                }
+              }}>
+              {expanded ? <PanelRightCloseIcon className="ui-icon-14" /> : <PanelRightOpenIcon className="ui-icon-14" />}
+            </IconButton>
+          )}
           <IconButton type="button" iconSize="compact" className="ml-auto shrink-0"
             aria-label={"关闭" + label} onClick={() => {
               close();
@@ -192,9 +219,15 @@ export function NavigationPopup({
           {page.complete ? "未找到匹配项" : "已分析范围内没有可打开的匹配项"}
         </div>
       ) : (
-        children
+        previewSource ? <div className={expanded ? "candidate-body expanded" : "candidate-body"}>
+          <div className="min-w-0 flex-1 overflow-auto">{children}</div>
+          {expanded && <div className="flex min-w-0 flex-1 flex-col border-l border-line">
+            {target ? <SearchContext target={target} firstLine={target.firstLine} /> :
+              <span className="m-auto text-ink-subtle">{target === null ? "无法安全预览该位置" : loading || selected ? "读取中…" : "请选择位置"}</span>}
+          </div>}
+        </div> : children
       )}
-      {focusedPath && page?.items.some((item) => item.path === focusedPath) && (
+      {!previewSource && focusedPath && page?.items.some((item) => item.path === focusedPath) && (
         <div className="break-all border-t border-line px-2 py-1 text-ui-caption text-ink-subtle" aria-hidden="true">
           {focusedPath}
         </div>
@@ -210,7 +243,7 @@ export function LocationButton({
   ...props
 }: Pick<
   ComponentProps<typeof ActionButton>,
-  "children" | "disabled" | "onClick" | "onKeyDown"
+  "children" | "disabled" | "onClick" | "onDoubleClick" | "onKeyDown"
 > & ({ "data-hint": string } | { "aria-description": string })) {
   return (
     <ActionButton
