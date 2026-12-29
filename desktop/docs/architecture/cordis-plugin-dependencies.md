@@ -1,10 +1,10 @@
 # Desktop 完整插件依赖图
 
-生产目录包含 32 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现。
+生产目录包含 33 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现。
 
 - 箭头指向被依赖或被注册的服务，不表示启动顺序或事件流向。
 - 实线表示必需服务依赖。虚线标签区分启动注入、可选业务接入、UI 注册、界面调用、界面订阅、安装退出调用、关闭参与者注册和导航检查注册。
-- 全图共 **156 条唯一关系**，包括 87 条必需服务依赖，以及 69 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
+- 全图共 **159 条唯一关系**，包括 88 条必需服务依赖，以及 71 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
 - 同一对插件间的不同关系保留为独立边，例如 updates → workbench 的 UI 注册和安装退出调用。
 - UI 和关闭参与者由子模块/装配层注册，不将其变为业务核心的强制依赖。documents → project 的关闭注册与 project → documents 的可选上下文接入，不代表核心服务循环注入。
 - 公共基础依赖逐条绘制，不合并节点、不省略公共连线。通过中间插件形成的间接依赖不新增为直接边。
@@ -45,6 +45,7 @@ flowchart TB
     voiceInput["voiceInput<br/>本地听写"]
     visual["visual<br/>讲解图"]
     festival["festival<br/>节日装扮"]
+    wrapped["wrapped<br/>年度回顾"]
   end
   rust["Rust / Tauri<br/>非插件"]
 
@@ -70,6 +71,7 @@ flowchart TB
   supervisor --> workbench
   supervisor --> scheduledTasks
   festival --> project
+  wrapped --> host
   configuration --> host
   diagnostics --> host
   diagnostics --> configuration
@@ -152,6 +154,7 @@ flowchart TB
   project -. "可选：审阅上下文" .-> git
   project -. "可选：项目界面扩展" .-> workflow
   project -. "可选：添加远程项目入口" .-> remoteProject
+  project -. "可选：年度回顾入口" .-> wrapped
   agents -. "可选：切换前停下进行中的工作" .-> workflow
   supervisor -. "可选：用工作流做" .-> workflow
   supervisor -. "可选：待办交来谈、进展带回" .-> taskBoard
@@ -192,6 +195,7 @@ flowchart TB
   browser -. "全局清理后退出账号" .-> account
   remoteProject -. "UI 注册" .-> workbench
   visual -. "UI 注册" .-> workbench
+  wrapped -. "UI 注册" .-> workbench
   visual -. "可选：可视化演示 MCP 端点" .-> host
   visual -. "登记会话附加工具" .-> project
   agents -. "设置页读取项目上下文并请求切换 Agent" .-> project
@@ -218,7 +222,7 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual,festival product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual,festival,wrapped product
   class rust external
 ```
 
@@ -235,7 +239,7 @@ flowchart TB
 | acpConnection  | host、diagnostics（提交当前根的 ACP 原文）                                                                                                                                       | —                                                                                                                        | —                                                                       | —                                                                                      |
 | acpRuntime     | acpConnection、agents、diagnostics、agentRuntime                                                                                                                                 | —                                                                                                                        | —                                                                       | agents（注册探查会话工厂）                                                             |
 | codeagentSdk   | agentRuntime、agents、host                                                                                                                                                       | —                                                                                                                        | —                                                                       | —                                                                                      |
-| project        | agentRuntime、agents、configuration、diagnostics（含会话打开诊断）、host                                                                                                         | skills（技能候选、技能设置视图）、account（欢迎语姓名）、documents（批注、文件候选、文件树和本地链接）、git、workflow    | workbench（项目视图、标题区、新建会话入口、退出提示详情、启动等待条件） | workbench（使用当前工作台导航、订阅视图打开、登记退出检查与收尾）                      |
+| project        | agentRuntime、agents、configuration、diagnostics（含会话打开诊断）、host                                                                                                         | skills（技能候选、技能设置视图）、account（欢迎语姓名）、documents（批注、文件候选、文件树和本地链接）、git、workflow、wrapped（年度回顾入口） | workbench（项目视图、标题区、新建会话入口、退出提示详情、启动等待条件） | workbench（使用当前工作台导航、订阅视图打开、登记退出检查与收尾）                      |
 | documents      | host、configuration、diagnostics                                                                                                                                                 | git、project（订阅工作区活动、读写批注草稿、从批注打开或新建会话）                                                       | workbench（文件视图及入口）                                             | workbench（登记路径解析、退出检查与收尾、未保存导航检查），project（登记项目关闭处理） |
 | office         | host                                                                                                                                                                             | project（批注写入会话输入框）                                                                                            | workbench（演示文稿）                                                   | —                                                                                      |
 | trace          | host                                                                                                                                                                             | project（绑定当前会话与轮末通知）                                                                                        | workbench（轨迹面板）                                                   |                                                                                        |
@@ -258,6 +262,7 @@ flowchart TB
 | voiceInput | host、workbench、project | — | 输入栏与设置 | — |
 | visual         | —                                                                                                                                                                                | host（可视化演示 MCP 端点）                                                                                              | workbench（Markdown 代码块渲染器：```visual 讲解图）                    | project（登记会话附加工具：可视化演示 MCP）                                            |
 | festival       | project（登记输入区的装扮）                                                                                                                                                      | —                                                                                                                        | —                                                                       | —                                                                                      |
+| wrapped        | host                                                                                                                                                                             | —                                                                                                                        | workbench（年度回顾全屏浮层）                                           | —                                                                                      |
 
 配置注册、诊断记录等能力已包含在对应必需依赖中，不重复计边。待后续明确的其他关闭参与者不凭空补入本图。
 
