@@ -2113,8 +2113,11 @@ it("候选单击只选中，展开仅预览所选文件，收起与退出不产�
   await act(async () => { await Promise.resolve(); });
   expect(other).toHaveFocus();
   expect(read).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  const toggle = screen.getByLabelText("预览候选位置");
+  toggle.focus();
+  fireEvent.click(toggle);
   await waitFor(() => expect(modal.querySelector("mark")).toHaveTextContent("go"));
+  expect(other).toHaveFocus();
   expect(read.mock.calls.map(([path]) => path)).toEqual([c]);
   expect(read).toHaveBeenCalledWith(c, 7, range.start);
   expect(raw).not.toHaveBeenCalled();

@@ -189,7 +189,14 @@ export function NavigationPopup({
           {previewSource && (
             <IconButton type="button" iconSize="compact" aria-label="预览候选位置"
               aria-pressed={expanded} disabled={!selected && !expanded}
-              onClick={() => expand(!expanded)}>
+              onClick={() => {
+                expand(!expanded);
+                if (selected && selection) {
+                  panel.current?.querySelector<HTMLButtonElement>(
+                    `[data-candidate="${selection.index}"] > button:first-child:enabled`,
+                  )?.focus({ preventScroll: true });
+                }
+              }}>
               {expanded ? <PanelRightCloseIcon className="ui-icon-14" /> : <PanelRightOpenIcon className="ui-icon-14" />}
             </IconButton>
           )}
