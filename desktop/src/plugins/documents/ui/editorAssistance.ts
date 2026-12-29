@@ -975,9 +975,9 @@ export function editorAssistance({
             event.key.toLowerCase() === "l"
           )
             return owner.command("format");
+          if (!shortcuts && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === " ")
+            return owner.command("completion");
           if (!shortcuts && !event.ctrlKey && !event.metaKey) {
-            if (event.altKey && !event.shiftKey && event.key === "/")
-              return owner.command("completion");
             if (event.altKey && !event.shiftKey && event.key === "Enter")
               return owner.command("quickFix");
             if (!event.altKey && event.key === "F2")

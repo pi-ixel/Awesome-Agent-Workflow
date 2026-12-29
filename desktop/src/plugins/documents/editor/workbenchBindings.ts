@@ -72,7 +72,6 @@ export function enableDocumentControls(
   const shortcuts = workbench.shortcuts?.enable(
     "global.projectSearch",
     "editor.save",
-    "editor.saveAll",
     "editor.undo",
     "editor.redo",
     "editor.find",
@@ -81,6 +80,11 @@ export function enableDocumentControls(
     "editor.toggleComment",
     "editor.moveLineUp",
     "editor.moveLineDown",
+    "editor.duplicate",
+    "editor.deleteLine",
+    "editor.splitLine",
+    "editor.extendSelection",
+    "editor.shrinkSelection",
     "editor.copyLineUp",
     "editor.copyLineDown",
     "editor.selectNext",
@@ -88,7 +92,6 @@ export function enableDocumentControls(
     "editor.cursorAbove",
     "editor.cursorBelow",
     "editor.structure",
-    "editor.addToChat",
     "editor.definition",
     "editor.typeDefinition",
     "editor.implementation",
@@ -114,8 +117,6 @@ export function useDocumentControls(root?: string | null, fileType?: string) {
     shortcuts,
     projectSearch: (event: KeyboardEvent) =>
       matchesShortcut(shortcuts, "global.projectSearch", event),
-    addToChat: (event: KeyboardEvent) =>
-      matchesShortcut(shortcuts, "editor.addToChat", event),
   };
 }
 

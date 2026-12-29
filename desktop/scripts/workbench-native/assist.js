@@ -2,7 +2,7 @@
 export async function checkAssistance({ all, click, file, input, lines, press, shot, stage, wait }) {
   const line = (text) => lines().find(el => el.textContent.trim() === text);
   const options = () => all('.aaw-assistance [aria-label="代码补全"] [role="option"]');
-  const complete = () => press("/", "Slash", 191, 1);
+  const complete = () => press(" ", "Space", 32, 2);
   const undo = () => press("z", "KeyZ", 90, 2);
   const endBefore = async (text, suffix) => {
     await click(() => line(text), "edit " + text, 18);
