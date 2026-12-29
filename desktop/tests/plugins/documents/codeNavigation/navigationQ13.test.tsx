@@ -1691,6 +1691,33 @@ it("Ctrl+Alt+B 复核同版本可见声明与实现落点后直达", async () =>
   await t.row(b);
   expect(screen.queryByText(/可能还有其他匹配/)).toBeNull();
 });
+it.each([
+  ["references", "查找引用"],
+  ["implementation", "查找实现"],
+] as const)("索引受限时%s单条精确结果也保留部分提示，随后仍能跳转已确认定义", async (op, title) => {
+  const t = setup({ resolveOrList: () => Promise.resolve(target(b)) });
+  const candidates = vi.fn(async () => ({
+    complete: false, epoch: 4,
+    items: [{ path: c, name: "partialHit", kind: "method", line: 1, epoch: 4, range, exact: true }],
+  }));
+  t.grant.candidates = candidates;
+  const code = await t.row(a);
+  const node = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode()!;
+  window.getSelection()!.setBaseAndExtent(node, 0, node, 2);
+  fireEvent.keyDown(code, op === "references"
+    ? { key: "F7", altKey: true }
+    : { key: "b", ctrlKey: true, altKey: true });
+  const dialog = await screen.findByRole("dialog", { name: title });
+  expect(dialog.querySelector('[aria-label="部分结果"]')).toBeTruthy();
+  expect(dialog.textContent).toContain("partialHit");
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(candidates).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(window, { key: "Escape" });
+  await t.jump(a);
+  await t.row(b);
+  expect(candidates).toHaveBeenCalledTimes(1);
+});
+
 it("Alt+F7 单条精确引用仍列出，空实现复用结果浮窗", async () => {
   const t = setup();
   t.grant.candidates = (op) => Promise.resolve(({complete:true,epoch:4,items:op === "implementation" ? [] : [
