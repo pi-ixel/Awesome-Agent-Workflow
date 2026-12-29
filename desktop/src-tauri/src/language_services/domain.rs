@@ -229,9 +229,9 @@ impl Domain {
         manifest: Option<&str>,
         files: Option<Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>>,
     ) -> Result<Workspace> {
-        self.bind_preparing_java(lang, id, s, manifest, files, None)
+        self.bind_prepared(lang, id, s, manifest, files, None)
     }
-    pub(crate) fn bind_preparing_java(
+    pub(crate) fn bind_prepared(
         &mut self,
         lang: Language,
         id: &str,
@@ -245,6 +245,8 @@ impl Domain {
         if files.as_ref().is_some_and(|f| !f.current()) {
             return Err(Error::Stale);
         }
+        #[cfg(windows)]
+        let mut symbol_source = None;
         let mut routes = None;
         let extension: Arc<dyn hosted::HostedProvider>;
         let assistance: Arc<dyn editor::EditorProvider + Send + Sync>;
@@ -259,6 +261,12 @@ impl Domain {
                 if let Some(cancel) = prepare {
                     if !provider.prepare_navigation(id, cancel)? {
                         return Err(Error::Unavailable);
+                    }
+                }
+                #[cfg(windows)]
+                if let Some(cancel) = prepare {
+                    if provider.prepare_symbols(id, cancel)? {
+                        symbol_source = Some(saved_symbols::Source::H1);
                     }
                 }
                 let p = Arc::new(provider);
@@ -276,6 +284,10 @@ impl Domain {
                 });
                 extension = p.clone();
                 assistance = p.clone();
+                #[cfg(windows)]
+                if prepare.is_some() {
+                    symbol_source = Some(saved_symbols::Source::H1);
+                }
                 routes = Some(http::Source::Web(p.clone()));
                 let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
                 (p, h)
@@ -286,6 +298,10 @@ impl Domain {
                     Some(f) => rust.bind_with_files(s, f, SLICE)?,
                     None => rust.bind(s, SLICE)?,
                 };
+                #[cfg(windows)]
+                if let Some(cancel) = prepare {
+                    symbol_source = p.symbol_catalog(&h, id, cancel)?.map(saved_symbols::Source::Rust);
+                }
                 let p = Arc::new(p);
                 extension = p.clone();
                 assistance = p.clone();
@@ -313,6 +329,8 @@ impl Domain {
             pending: None,
             valid: true,
             _grant: None,
+            #[cfg(windows)]
+            symbol_source,
             shared: Some(self.rt.clone()),
         })
     }

@@ -35,7 +35,11 @@ pub(crate) mod inventory;
 mod mapper;
 pub mod outline;
 mod page_reads;
+#[cfg(windows)]
+mod saved_symbols;
 pub struct Workspace {
+    #[cfg(windows)]
+    symbol_source: Option<saved_symbols::Source>,
     assistance: Option<Arc<dyn editor::EditorProvider + Send + Sync>>,
     pub(crate) continuations: Continuations,
     shared: Option<shared::Runtime>,
@@ -284,6 +288,8 @@ impl Workspace {
             generation: nonce(),
             pending: None,
             valid: true,
+            #[cfg(windows)]
+            symbol_source: None,
             _grant: Some(Arc::new(grant)),
             shared: None,
         })

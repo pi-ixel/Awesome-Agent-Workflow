@@ -231,7 +231,7 @@ fn append(data: &mut Vec<u8>, chunk: &[u8], expected: usize) -> Result<()> {
 }
 
 impl Inventory {
-    pub(crate) fn ready_java(
+    pub(crate) fn ready_sources(
         root: &Path,
         files: Vec<(String, (String, [u8; 32], u64))>,
         classify: impl Fn(&str) -> Option<Language>,
@@ -245,6 +245,7 @@ impl Inventory {
         for (name, (confirmed, digest, bytes)) in files {
             let language = match classify(&name) {
                 Some(Language::Java) if name.ends_with(".java") => Language::Java,
+                Some(Language::Rust) if name.ends_with(".rs") => Language::Rust,
                 Some(Language::Web) if !super::project_model(&name) => Language::Web,
                 _ => return Err(Error::Denied),
             };
@@ -572,6 +573,16 @@ impl hyper_lsp_core::shared::WorkspaceFiles for Inventory {
         self.valid().then_some(*generation)
     }
     #[cfg(windows)]
+    fn authorized_digest(&self, key: &str, epoch: u64) -> Result<Option<[u8; 32]>> {
+        let Some((generation, _)) = &self.trusted else { return Ok(None) };
+        self.reads.check()?;
+        if epoch != *generation || !self.valid() { return Err(Error::Stale); }
+        let entry = self.entries.get(key).ok_or(Error::Denied)?;
+        self.reads.check()?;
+        if !self.valid() { return Err(Error::Stale); }
+        Ok(Some(entry.digest))
+    }
+    #[cfg(windows)]
     fn confirmed_digest(&self, key: &str) -> Result<Option<[u8; 32]>> {
         if self.trusted.is_none() { return Ok(None); }
         if !self.valid() { return Err(Error::Stale); }
@@ -591,6 +602,59 @@ impl hyper_lsp_core::shared::WorkspaceFiles for Inventory {
     }
     fn current(&self) -> bool {
         self.valid()
+    }
+}
+
+#[cfg(windows)]
+pub(crate) struct Partition(pub Arc<Inventory>, pub Language, pub u64);
+
+#[cfg(windows)]
+impl Partition {
+    fn check(&self, key: &str) -> Result<()> {
+        if !self.0.valid() { return Err(Error::Stale); }
+        self.0.reads.check()?;
+        if !self.0.entries.get(key).is_some_and(|e| e.language == self.1) {
+            return Err(Error::Denied);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl hyper_lsp_core::shared::WorkspaceFiles for Partition {
+    fn current(&self) -> bool { self.0.valid() }
+    fn trusted_epoch(&self) -> Option<u64> {
+        self.0.trusted_epoch().map(|_| self.2)
+    }
+    fn authorized_digest(&self, key: &str, epoch: u64) -> Result<Option<[u8; 32]>> {
+        if epoch != self.2 { return Err(Error::Stale); }
+        self.check(key)?;
+        self.0.authorized_digest(key, self.0.trusted_epoch().ok_or(Error::Stale)?)
+    }
+    fn confirmed_digest(&self, key: &str) -> Result<Option<[u8; 32]>> {
+        self.check(key)?;
+        self.0.confirmed_digest(key)
+    }
+    fn read(&self, key: &str) -> Result<Arc<str>> {
+        self.check(key)?;
+        self.0.read_uri(key)
+    }
+    fn visit(&self, cancel: &Cancellation, visitor: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
+        self.0.enumerate(cancel, &mut |key| {
+            if self.0.entries[key].language == self.1 { visitor(key)?; }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(windows)]
+impl Inventory {
+    pub(crate) fn symbol_target(&self, lang: Language, key: &str) -> Result<(&str, [u8; 32])> {
+        if self.trusted.is_none() || !self.valid() { return Err(Error::Stale); }
+        self.reads.check()?;
+        let entry = self.entries.get(key).ok_or(Error::Denied)?;
+        if entry.language != lang || super::project_model(&entry.name) { return Err(Error::Denied); }
+        Ok((&entry.name, entry.digest))
     }
 }
 
