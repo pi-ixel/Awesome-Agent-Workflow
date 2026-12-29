@@ -10,11 +10,21 @@ const outcome = test => ({ id: test.id, actual: test.expected, outcome: "correct
 for (const key of "input switchFile globalPopup projectPopup globalFiles globalSymbols projectText definition implementations references completion signature hover diagnostics inlineInput inlineCancel".split(" ")) {
   for (const state of ["cold", "warm"]) {
     const name = key + "." + state;
-    const tests = Array.from({ length: 100 }, (_, i) => ({
+    const tests = Array.from({ length: name === "globalSymbols.warm" ? 2000 : 100 }, (_, i) => ({
       id: name + i, expected: "target" + i, pages: [[i]],
     }));
+    if (name === "globalSymbols.warm") {
+      for (const [i, test] of tests.entries()) {
+        test.previousQuery = "User";
+        test.query = i % 100 < 95 ? "User" : "Mapper";
+        test.cohort = i % 100 < 95 ? "repeat" : "changed";
+      }
+    }
     plan.actions[name] = tests;
     actions[name] = tests.map((test, ordinal) => ({
+      ...(test.cohort && {
+        query: test.query, previousQuery: test.previousQuery, cohort: test.cohort, indexPhase: "ready",
+      }),
       ...outcome(test), ordinal, actionUs: 1, visibleUs: 16001, process: "proc" + serial++,
       selectable: true, pages: test.pages, nextCursor: null,
     }));
@@ -176,3 +186,14 @@ function workbenchText(warmUs) {
 }
 workbenchText(500_000);
 assert.throws(() => workbenchText(501_000), /warm project text results/);
+
+// Twenty 95/5 sets have a combined P95 of 46 ms but a changed-query P95 of 3 s.
+reject("actions", a => {
+  for (const row of a["globalSymbols.warm"])
+    row.visibleUs = row.actionUs + (row.cohort === "repeat" ? 46_000 : 3_000_000);
+}, /globalSymbols changed latency/);
+reject("actions", a => { a["globalSymbols.warm"][99].cohort = "repeat"; });
+reject("actions", a => { a["globalSymbols.warm"][99].previousQuery = "Mapper"; });
+reject("actions", a => { a["globalSymbols.warm"][0].indexPhase = "indexing"; });
+reject("actions", a => { a["globalSymbols.warm"][99].nextCursor = "unfinished"; });
+reject("actions", a => { a["globalSymbols.warm"][99].pages = []; });
