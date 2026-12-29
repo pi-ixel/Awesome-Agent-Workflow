@@ -15,7 +15,7 @@ export async function doubleShift(input, sleep) {
 export async function verifyTreeSearch({ on, all, click, input, press, sleep, stage, wait }) {
   const tree = () => all('input[aria-label="搜索文件"]')[0];
   const notice = () => all('[data-feedback-tone="info"] [role="status"]').some(
-    el => el.innerText.includes("请在设置 → 编辑器中开启代码智能，再搜索项目内容。"),
+    el => el.innerText.includes("请在设置 → 代码智能中开启功能，再搜索项目内容。"),
   );
   const globalField = () => all('[role="dialog"][aria-label="全局搜索"] input[aria-label="全局搜索"]')[0];
   const projectField = () => all('[role="dialog"][aria-label="项目内容搜索"] textarea[aria-label="搜索内容"]')[0];

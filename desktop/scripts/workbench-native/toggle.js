@@ -6,7 +6,7 @@ export async function verifyToggle({ all, button, click, file, insert, lines, ma
   const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
   const open = async (enabled) => {
     await button("设置");
-    await file("编辑器");
+    await file("代码智能");
     await wait(() => master() && !master().disabled && master().checked === enabled, "remembered master " + enabled);
   };
   const change = async (enabled) => {

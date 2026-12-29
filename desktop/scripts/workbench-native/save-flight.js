@@ -19,7 +19,7 @@ export function interceptSave(files) {
 export async function verifyInFlight(gate, ui) {
   const { all, btn, button, click, editor, file, insert, lines, press, shot, sleep, stage, wait } = ui;
   await button("设置");
-  await file("编辑器");
+  await file("代码智能");
   const toggle = () => document.querySelector('input[aria-label="本地自动保存"]');
   await wait(toggle, "autosave");
   if (toggle().checked) await click(() => toggle().closest("label"), "manual save");

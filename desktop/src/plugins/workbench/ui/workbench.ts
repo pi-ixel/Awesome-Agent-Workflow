@@ -24,7 +24,7 @@ export function apply(ctx: Context): void {
         const removeTab = workbench.register("settings", editorSettings);
         const removeReset = workbench.register("settingsReset", {
           id: "editor",
-          label: "编辑器",
+          label: editorSettings.label,
           reset: editor.reset,
         });
         release = () => {
