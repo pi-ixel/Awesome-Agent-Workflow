@@ -12,7 +12,7 @@ it("窗口四边 12px、四角 16px，内容区和窗外不命中", () => {
   expect(edge(784, 15)).toBe("NorthEast");
   expect(edge(15, 584)).toBe("SouthWest");
   expect(edge(784, 584)).toBe("SouthEast");
-  for (const [x, y] of [[16, 12], [783, 587], [12, 16], [787, 583], [-1, 0], [800, 100]]) {
+  for (const [x, y] of [[16, 12], [783, 587], [12, 16], [787, 583], [-1, 0], [800, 100]] as const) {
     expect(edge(x, y)).toBeNull();
   }
 });

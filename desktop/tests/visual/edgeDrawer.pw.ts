@@ -398,6 +398,7 @@ test("左栏越过最小宽度渐隐，双向拖动松手才切换并恢复原�
     await page.mouse.move(x + dx, 320, { steps: 5 });
   };
   const seam = (await grip.boundingBox())!;
+  const indicator = grip.locator("[aria-hidden]");
   for (const offset of [-5, 5]) {
     await page.mouse.move(seam.x + offset, 320);
     await expect.poll(() => grip.evaluate(el => el.matches(":hover"))).toBe(true);
@@ -406,6 +407,7 @@ test("左栏越过最小宽度渐隐，双向拖动松手才切换并恢复原�
   await page.mouse.up();
   await expect(sidebar).toHaveCSS("width", "388px");
   await drag(-144);
+  await expect(indicator).toHaveCSS("opacity", "1");
   await expect(sidebar).toHaveCSS("width", "244px");
   await expect(drawer).toHaveCSS("filter", /blur/);
   await expect(drawer).toHaveCSS("opacity", /^0\./);
@@ -413,6 +415,8 @@ test("左栏越过最小宽度渐隐，双向拖动松手才切换并恢复原�
   await page.mouse.up();
   await expect(sidebar).toHaveCSS("width", "56px");
   await expect(drawer).toBeHidden();
+  await expect(grip).not.toBeFocused();
+  await expect(indicator).toHaveCSS("opacity", "0");
   await drag(63);
   await expect(sidebar).toHaveCSS("width", "119px");
   await page.mouse.up();
@@ -423,6 +427,8 @@ test("左栏越过最小宽度渐隐，双向拖动松手才切换并恢复原�
   await page.mouse.up();
   await expect(sidebar).toHaveCSS("width", "388px");
   await expect(drawer).toHaveCSS("opacity", "1");
+  await expect(grip).not.toBeFocused();
+  await expect(indicator).toHaveCSS("opacity", "0");
   await drag(-160);
   await page.keyboard.press("Escape");
   await page.mouse.up();
@@ -430,6 +436,13 @@ test("左栏越过最小宽度渐隐，双向拖动松手才切换并恢复原�
   await drag(-143);
   await page.mouse.up();
   await expect(sidebar).toHaveCSS("width", "308px");
+  await drag(-252);
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "56px");
+  await expect(indicator).toHaveCSS("opacity", "0");
+  await page.mouse.move(110, 320);
+  await grip.hover();
+  await expect(indicator).toHaveCSS("opacity", "1");
 });
 
 async function sampleTrajectory(trigger: Locator, side: "left" | "right") {
