@@ -141,10 +141,10 @@ it("总开关控制本地索引，不另行授权，保留语言偏好和维护�
     fireEvent.click(screen.getByText("确认重建索引"));
     await screen.findByText(/可复用 6981 份。索引覆盖不完整/);
     fireEvent.click(screen.getByText("展开诊断"));
-    expect(screen.getByText("0.1.4 · e77194a6")).toBeTruthy();
-    expect(screen.getByText("0.1.4 · 190b8bd6")).toBeTruthy();
-    expect(screen.getByText("0.1.4 · 814ed587")).toBeTruthy();
-    expect(screen.getByText("0.1.5 · 2bf9b146")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 681feb24")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · 288087b7")).toBeTruthy();
+    expect(screen.getByText("0.1.4 · e84e35f5")).toBeTruthy();
+    expect(screen.getByText("0.1.5 · c415b580")).toBeTruthy();
   } finally {
     act(() => {
       preference.set(false);

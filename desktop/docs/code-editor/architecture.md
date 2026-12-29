@@ -71,9 +71,9 @@
 
 ### 4.1 版本兼容与数据契约
 
-当前 `hyper-lsp-core/src/lib.rs` 的 `Operation` 有定义、实现、引用、Hover、符号和路由等，未提供完整的编辑操作。`HostedProvider` 目前只暴露 relations 与 structure。在 Core 提议可选的 `EditorProvider` 和 `editor.v1` 能力描述，沿用 H1 的坐标、状态、取消、预算与共享运行时。保持既有 H1 导航报文和 CLI 可用。该扩展名为设计提案，尚未在 Core 发布。
+当前 `hyper-lsp-core/src/lib.rs` 的 `Operation` 有定义、实现、引用、Hover、符号和路由等，未提供完整的编辑操作。`HostedProvider` 目前只暴露 relations 与 structure。在 Core 提议可选的 `EditorProvider` 和 `editor.v1` 能力描述，沿用 H1 的坐标、状态、取消、预算与共享运行时。保持既有 H1 导航报文兼容，通过进程内 SDK 调用。该扩展名为设计提案，尚未在 Core 发布。
 
-- **协商**　附着时返回 provider、语言、协议主版本、配置与索引版本、可用操作和限制。旧实现未声明的操作返回 `Unsupported`，不伪造空成功。能力缺失是组合验收阻塞项。对外 CLI 若接入须显式协商，不扩写标准 LSP 报文。
+- **协商**　附着时返回 provider、语言、协议主版本、配置与索引版本、可用操作和限制。旧实现未声明的操作返回 `Unsupported`，不伪造空成功。能力缺失是组合验收阻塞项。Desktop 仅加载进程内 SDK。
 - **请求**　宿主验明根和票据后生成 `requestId, workspaceId, sessionId, revision`。文档请求另带 `document {uri, version}`、操作载荷、可选 limit/cursor。Desktop 保留 scopeEpoch、pathEpoch、视图、当前选择及请求序号用于回传校验。整项目检查用相同快照身份和 scope，不伪造当前文件。URI 由宿主规范化，语义坐标均为零基 UTF-16 左闭右开。传输中的 64 位值不可经过有损的 JS 数字转换。
 - **响应**　回显身份、文档版本和操作，返回有类型的 items、status、complete、nextCursor、reason。状态沿用 `Ok / Partial / Cancelled / Stale / Unsupported / BudgetExceeded / Error`。同一请求只能终结一次。翻页绑定快照与参数，跨代游标作废。取消、旧版本和协议异常不得覆盖最新界面。部分结果显示具体原因，不能宣称检查通过。
 - **应用**　选中项带结果 ID、基于的版本及编辑列表。旧列表不得作用到新文档。只有当前授权、范围完整、唯一且精确的首个完整结果可直达。多个精确结果列出，推断或不完整结果保留标记。
