@@ -163,7 +163,7 @@ fn registered_navigation_boundaries() {
     }
     for (file, scopes) in [
         ("live_navigation.rs", "MAX_BYTES shared_budget load query query_snapshot editor_query"),
-        ("live_navigation/indexing.rs", "run"),
+        ("live_navigation/indexing.rs", "wait_for_release run"),
         ("language_services/domain/rebuild/background.rs", "background"),
         ("language_services/mod.rs", "SLICE symbols resolve resolve_page resolve_request"),
         ("language_services/domain.rs", "open install bind_snapshot bind_prepared"),

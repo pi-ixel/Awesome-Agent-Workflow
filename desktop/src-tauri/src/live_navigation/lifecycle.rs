@@ -168,6 +168,7 @@ pub(super) fn permitted(data: &Path) -> bool {
             .is_some_and(|(dir, l)| dir == data && l.current())
     })
 }
+pub(super) const OPEN_BUSY: &str = "本地索引初始化资源暂时不足";
 pub(super) const UNAVAILABLE: &str = "无法使用本地索引。请检查本机应用目录下 navigation-v1 的访问权限、磁盘空间和其他正在使用该目录的实例。";
 const CLEANUP: &str = "无法完成本地索引清理。请关闭其他实例并检查索引目录权限。";
 static FAILURE: Mutex<Option<(String, &'static str)>> = Mutex::new(None);
@@ -178,7 +179,8 @@ pub(super) fn storage_error(scope: &Scope) -> Option<&'static str> {
 
 fn track<T>(scope: &Scope, result: Result<T>, message: &'static str) -> Result<T> {
     if let Ok(mut failure) = FAILURE.lock() {
-        *failure = result.is_err().then(|| (scope.ticket.clone(), message));
+        *failure = result.as_ref().is_err_and(|e| e != OPEN_BUSY)
+            .then(|| (scope.ticket.clone(), message));
     }
     result
 }
@@ -248,7 +250,16 @@ pub(super) fn open_domain(
             .map_err(|e| format!("{e:?}"));
     }
     with_grant(scope, root, nonce, |generation, path| {
-        let domain = Domain::open(root, generation, budget, Some(path)).map_err(|_| UNAVAILABLE)?;
+        // Managed open can fail before the first SQLite write. Only a new
+        // budget denial warrants a lease retry. Never open a memory-only store.
+        let before = budget.denials();
+        let domain = Domain::open(root, generation, budget.clone(), Some(path)).map_err(|e| {
+            if e == hyper_lsp_core::Error::BudgetExceeded && budget.denials() != before {
+                OPEN_BUSY
+            } else {
+                UNAVAILABLE
+            }
+        })?;
         if !domain.storage_ready() {
             return Err(UNAVAILABLE.into());
         }

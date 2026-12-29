@@ -207,6 +207,15 @@ impl Pass {
         }
         scope.verify()
     }
+    fn wait_for_release(&self, scope: &Scope, held: usize) -> Result<bool> {
+        let budget = shared_budget();
+        let until = Instant::now() + Duration::from_millis(500);
+        while budget.in_use() >= held && Instant::now() < until {
+            self.check(scope)?;
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        Ok(budget.in_use() < held)
+    }
     fn run(self: &Arc<Self>, scope: &Arc<Scope>) -> Result<bool> {
         self.check(scope)?;
         // A foreground catalog can predate acquisition of the coverage lease.
@@ -271,6 +280,7 @@ impl Pass {
         let mut complete = true;
         let mut held_at_failure = 0;
         let mut index_group = |group: &[String], retry: bool| -> Result<usize> {
+            let mut retried_open = false;
             let mut paths = group.to_vec();
             if manifest && paths.iter().any(|p| language(p) == Some(Language::Rust)) {
                 paths.push("Cargo.toml".into());
@@ -316,8 +326,20 @@ impl Pass {
                     }
                 } else {
                     if cache.indexer.is_none() {
-                        cache.indexer =
-                            Some(lifecycle::open_domain(scope, &scope.root, budget.clone())?);
+                        match lifecycle::open_domain(scope, &scope.root, budget.clone()) {
+                            Ok(domain) => cache.indexer = Some(domain),
+                            Err(e) => {
+                                self.batch.lock().map_err(|_| STALE)?.take();
+                                drop(cache);
+                                if !retried_open && e == lifecycle::OPEN_BUSY && held > 0
+                                    && self.wait_for_release(scope, held)?
+                                {
+                                    retried_open = true;
+                                    continue;
+                                }
+                                return Err(e);
+                            }
+                        }
                     }
                     cache
                         .indexer
@@ -377,20 +399,13 @@ impl Pass {
         for group in names.chunks(32) {
             held_at_failure = held_at_failure.max(index_group(group, false)?);
         }
-        if held_at_failure > 0 {
-            // Leave the cache unlocked. Only revisit failed paths, once, after
-            // competing leases actually shrink. Never loop on a large source.
-            let until = Instant::now() + Duration::from_millis(500);
-            while budget.in_use() >= held_at_failure && Instant::now() < until {
-                self.check(scope)?;
-                std::thread::sleep(Duration::from_millis(8));
-            }
-            if budget.in_use() < held_at_failure {
-                let pending: Vec<_> = self.state.lock().map_err(|_| STALE)?
-                    .deferred.iter().cloned().collect();
-                for group in pending.chunks(32) {
-                    index_group(group, true)?;
-                }
+        // Leave the cache unlocked. Revisit only failed paths, once, after
+        // competing leases actually shrink. Never loop on a large source.
+        if held_at_failure > 0 && self.wait_for_release(scope, held_at_failure)? {
+            let pending: Vec<_> = self.state.lock().map_err(|_| STALE)?
+                .deferred.iter().cloned().collect();
+            for group in pending.chunks(32) {
+                index_group(group, true)?;
             }
         }
         complete &= self.state.lock().map_err(|_| STALE)?.deferred.is_empty();

@@ -252,15 +252,29 @@ fn navigation_pressure() {
             .iter()
             .any(|r| r["name"] == "onlyTextSearch1099")
     );
+    fs::write(
+        other.join("payload.ts"),
+        format!("export const data = 1;{}", " ".repeat(800_000)),
+    )
+    .unwrap();
     let next = open(&second);
     assert!(indexing::dispatch(&scope, "indexStatus", None).is_err());
     drop(scope);
     // Keep another user's lease through the entire first attempt. Release only
     // after the worker publishes deferred work, without starting a new scan.
     let expected = if control { 100_000_000 } else { 200_000_000 };
-    let held = budget.admit(expected - budget.in_use()).unwrap();
+    let held = budget
+        .admit(expected - budget.in_use() - 1_000_000)
+        .unwrap();
+    let connection = budget.admit(1_000_000).unwrap();
+    let denied = budget.denials();
     indexing::dispatch(&next, "indexStart", None).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
+    while budget.denials() == denied {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(connection);
     let before = loop {
         let page = indexing::dispatch(&next, "indexStatus", None).unwrap();
         if page["memoryDeferred"].as_u64().unwrap() > 0 {
@@ -274,7 +288,7 @@ fn navigation_pressure() {
         let page = indexing::dispatch(&next, "indexStatus", None).unwrap();
         assert_eq!(page["catalogEpoch"], before["catalogEpoch"]);
         if page["phase"] == "ready" {
-            assert_eq!(page["indexed"], 4);
+            assert_eq!(page["indexed"], 5);
             assert_eq!(page["memoryDeferred"], 0);
             break;
         }

@@ -186,6 +186,7 @@ export function indexSummary(value: Snapshot) {
 
 // Never render a raw host error: it may include paths and system details.
 function failureHint(error?: string) {
+  if (error === "本地索引初始化资源暂时不足") return "初始化索引时资源暂时不足，请稍后重试";
   if (error === "diskAdmission") return "索引所在磁盘的可用空间不足，请释放空间后重试";
   if (error === "sqliteWrite") return "索引数据库写入失败，请检查索引目录后重试";
   if (error === "storage") return "索引存储不可用，请检查索引目录后重试";
