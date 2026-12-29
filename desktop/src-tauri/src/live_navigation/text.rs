@@ -369,7 +369,14 @@ impl Stream {
                 {
                     return None;
                 }
-                (Box::new(BufReader::new(file)), Some(version))
+                let mut reader = BufReader::new(file);
+                // 两个 UTF-8 扫描器都会把首块 NUL 当作二进制结束。先识别
+                // UTF-16 BOM，交由调用方报告未覆盖，不消费缓冲或伪造字节位置。
+                let prefix = reader.fill_buf().ok()?;
+                if prefix.starts_with(&[0xff, 0xfe]) || prefix.starts_with(&[0xfe, 0xff]) {
+                    return None;
+                }
+                (Box::new(reader), Some(version))
             }
         };
         Some(Self {
