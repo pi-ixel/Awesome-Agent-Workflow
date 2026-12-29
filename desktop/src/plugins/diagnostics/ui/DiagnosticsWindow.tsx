@@ -24,6 +24,7 @@ import { BrandMark } from "../../../shared/ui/BrandMark.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
+import { usePointerFocusReturn } from "../../../shared/ui/controls/usePointerFocusReturn.ts";
 import { ConnectionReport, type ProbeFeedback } from "./ConnectionReport.tsx";
 import { ResourceReport } from "./ResourceReport.tsx";
 import { useCaptureHealth } from "./useCaptureHealth.ts";
@@ -45,6 +46,7 @@ export function DiagnosticsWindow({
 }: {
   readonly reader: DiagnosticsReader;
 }) {
+  usePointerFocusReturn();
   const { isStale, stalled, dropped, unconfirmed } = useCaptureHealth(
     reader.subscribeCaptureHealth,
   );

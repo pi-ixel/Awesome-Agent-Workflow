@@ -189,6 +189,34 @@ it("路由变化时保留折叠，定位目标会话时只展开目标项目", (
   expect(toggle(PATH)).toHaveAttribute("aria-expanded", "false");
 });
 
+it("切换时只有最新点击的会话高亮，加载取消后恢复原会话", () => {
+  useWorkspaceStore.setState({
+    activePath: PATH,
+    recentWorkspaces: [{ path: PATH, lastOpenedAt: "now" }],
+  });
+  indexes.catalog.setState({
+    agentKey: "A",
+    sessionsByPath: {
+      [PATH]: ["甲", "乙", "丙"].map((id) => ({ id, title: id, updatedAt: null })),
+    },
+  });
+  useSessionStore.setState({ agentKey: "A", activeSessionId: "甲", openingSessionId: null });
+  useWorkbenchUiStore.setState({ viewId: "session", contextPath: PATH });
+  const { container } = render(<ProjectTree />, { wrapper: fixture.Wrapper });
+  const selected = () => Array.from(
+    container.querySelectorAll('[data-selection-key] [aria-current="true"]'),
+    (button) => button.textContent,
+  );
+  expect(selected()).toEqual(["甲"]);
+  act(() => useSessionStore.getState().beginOpenSession("乙"));
+  expect(selected()).toEqual(["乙"]);
+  act(() => useSessionStore.getState().beginOpenSession("丙"));
+  act(() => useSessionStore.getState().endOpenSession("乙"));
+  expect(selected()).toEqual(["丙"]);
+  act(() => useSessionStore.getState().endOpenSession("丙"));
+  expect(selected()).toEqual(["甲"]);
+});
+
 it("按目录 Agent 显示徽标和置顶，不混用同 ID 或旧版未归属记录", () => {
   useWorkspaceStore.setState({
     recentWorkspaces: [{ path: PATH, lastOpenedAt: "now" }],

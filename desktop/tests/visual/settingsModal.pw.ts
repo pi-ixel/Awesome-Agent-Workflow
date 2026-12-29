@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { color } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
 
 for (const width of [1280, 780]) {
   test(`设置项与当前版本共享左右内距（窗口 ${width}）`, async ({ page }) => {
@@ -153,7 +154,7 @@ test("会话设置的呈现方式卡片随双主题和三档字号更新，保�
     await expect(selected).toBeFocused();
     await expect(selected).toHaveCSS("font-size", `${px}px`);
     await expect(card).toHaveCSS("box-shadow", "none");
-    await expect(selected).toHaveCSS("box-shadow", /0px -2px 0px 0px inset/);
+    await expectSoftFocus(selected);
     expect(
       await selected.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);

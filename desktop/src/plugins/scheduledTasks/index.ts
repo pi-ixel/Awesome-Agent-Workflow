@@ -6,6 +6,7 @@ import type { ScheduledTasksService, TaskEditorProps, TaskExecutor } from "./ser
 import { createElement, useState } from "react";
 import { flushNativeConfiguration, nativeConfigurationStatus } from "../host/service.ts";
 import { ClockIcon } from "../../shared/ui/icons.tsx";
+import hoverScheduledTasksIcon from "../../shared/assets/activity-rail/scheduled-tasks.webp";
 import { ToggleSwitch } from "../../shared/ui/controls.tsx";
 import { SettingCard, SettingRow } from "../../shared/ui/SettingsPageParts.tsx";
 import { createScheduler, type TaskData, type TaskRun } from "./scheduler/state.ts";
@@ -194,6 +195,7 @@ export async function apply(ctx: Context) {
     label: "自动任务",
     order: 20,
     Icon: ClockIcon,
+    hoverIconSrc: hoverScheduledTasksIcon,
     View: () => createElement(TaskSidebar, { scheduler, events }),
     WorkArea: () => createElement(TaskWorkspace, { scheduler, project, agents, openRun, events, executors: [...executors.values()] }),
     unread: {

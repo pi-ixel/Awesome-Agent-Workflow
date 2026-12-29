@@ -119,6 +119,7 @@ function useArchiveFilter(retainExiting = false) {
   const motion = useContext(ArchiveMotionContext);
   const exiting = retainExiting && motion?.direction === "archive" ? motion.key : null;
   return (path: string, sessionId: string) => {
+    if (archived.size === 0) return false;
     const key = sessionArchiveKey(path, sessionId, agentKey);
     return key !== exiting && archived.has(key);
   };
@@ -130,7 +131,7 @@ function useProjectSessionFilter(path: string, retainExiting = false) {
   const owner = useCatalogOwner();
   const pinned = useWorkspaceValue((state) => state.pinnedSessions);
   const keys = useMemo(() => new Set(pinned), [pinned]);
-  return (id: string) => isArchived(path, id) || keys.has(sessionPinKey(path, id, owner));
+  return (id: string) => isArchived(path, id) || (keys.size > 0 && keys.has(sessionPinKey(path, id, owner)));
 }
 
 const emptyGroups: readonly SessionGroup[] = [];
@@ -225,7 +226,7 @@ const sessionRowActionsReveal =
   "pointer-events-none absolute right-1 group-hover/session-row:pointer-events-auto group-hover/session-row:static group-has-[:focus-visible]/session-row:pointer-events-auto group-has-[:focus-visible]/session-row:static [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static";
 
 /** 项目名切换展开，行尾按钮与菜单提供独立操作。 */
-function ProjectNodeRow({
+const ProjectNodeRow = memo(function ProjectNodeRow({
   path,
   isPinned,
   isExpanded,
@@ -620,27 +621,18 @@ function ProjectNodeRow({
       )}
     </div>
   );
-}
+});
 
-/**
- * 会话行的「当前」判定（项目树叶子与会话视角行共用）：
- * 高亮 = 内容区正在显示**这个项目的会话视图**，且该行是当前聚焦或
- * 正在打开的目标。离开会话视图
- * （如切到项目总览）后 activeSessionId 仍在，但会话行必须退光，全树
- * 只亮「内容区正在显示谁」：总览亮项目行，会话亮会话行，互斥。
- */
-function useActiveSessionIds(path: string): readonly string[] {
+/** 只订阅本行或本组命中的 ID。打开期间以点击目标为准，失败时自然退回原会话。 */
+function useSelectedSession(path: string, matches: (id: string) => boolean) {
   const owner = useCatalogOwner();
-  const focusedOwner = useSessionValue((state) => state.agentKey);
-  const activeSessionId = useSessionValue((state) => state.activeSessionId);
-  const openingSessionId = useSessionValue((state) => state.openingSessionId);
-  const conversationPage = useProjectPageValue((state) => state.conversationPage);
-  const contextPath = useProjectPageValue((state) => state.contextPath);
-  const here = owner === focusedOwner && conversationPage && pathKey(contextPath ?? "") === pathKey(path);
-  return useMemo(
-    () => (here ? [activeSessionId, openingSessionId].filter((id): id is string => !!id) : []),
-    [here, activeSessionId, openingSessionId],
+  const here = useProjectPageValue(
+    (state) => state.conversationPage && pathKey(state.contextPath ?? "") === pathKey(path),
   );
+  return useSessionValue((state) => {
+    const id = state.openingSessionId ?? state.activeSessionId;
+    return here && owner === state.agentKey && id && matches(id) ? id : "";
+  });
 }
 
 function SessionActivityBadge({
@@ -1012,6 +1004,10 @@ function SessionArchiveAction({
   );
 }
 
+function containsSession(session: SessionSummary, id: string): boolean {
+  return session.id === id || !!session.children?.some((child) => containsSession(child, id));
+}
+
 /** 三种会话行共用菜单与行尾操作。置顶行显示钉子，最近行在副行显示所属项目和分组。 */
 const SessionRow = memo(function SessionRow({
   path,
@@ -1032,8 +1028,8 @@ const SessionRow = memo(function SessionRow({
 }) {
   const projectService = useProject();
   const busySessionIds = useContext(BusySessionsContext);
-  const activeIds = useActiveSessionIds(path);
-  const isActive = activeIds.includes(session.id);
+  const selectedId = useSelectedSession(path, (id) => containsSession(session, id));
+  const isActive = selectedId === session.id;
   const rename = useSessionInlineRename(path, session);
   const star = useSessionStar(path, session.id);
   const pin = useSessionPin(path, session.id);
@@ -1180,7 +1176,7 @@ const SessionRow = memo(function SessionRow({
         path={path}
         agentKey={agentKey}
         parent={session}
-        activeIds={activeIds}
+        activeId={selectedId}
       />
     </>
   );
@@ -1221,8 +1217,9 @@ function SessionGroupNode({
   const shown = done.length > 0 ? current : members;
   // 打开的会话在组里（含「已完成」区）时自动展开到它；只在它刚成为当前会话时展开一次，
   // 之后用户仍可以收起。
-  const active = useActiveSessionIds(path);
-  const inside = active.find((id) => members.some(({ member }) => member.sessionId === id)) ?? "";
+  const inside = useSelectedSession(path, (id) =>
+    members.some(({ member }) => member.sessionId === id),
+  );
   const [revealed, setRevealed] = useState("");
   if (inside !== revealed) {
     setRevealed(inside);
@@ -1354,7 +1351,7 @@ function SessionGroupNode({
 }
 
 /** 一个项目下的会话和工作流共用同一组树线。 */
-function ProjectChildren({
+const ProjectChildren = memo(function ProjectChildren({
   path,
   sessions,
   menu,
@@ -1427,7 +1424,7 @@ function ProjectChildren({
   // 只裁显示不裁数据——store 仍持有全量列表，连接回填不受影响
   const { visible, hiddenCount, ordinaryCount } = prioritizeStarredSessions(
     items,
-    (id) => starredSessions.includes(sessionPinKey(path, id, owner)),
+    (id) => starredSessions.length > 0 && starredSessions.includes(sessionPinKey(path, id, owner)),
     limit,
   );
 
@@ -1476,7 +1473,7 @@ function ProjectChildren({
       ) : null}
     </ul>
   );
-}
+});
 
 /** 分组标题行尾的视角切换钮（项目 / 最近会话单选）：原独立列表头在项目
  *  视角与分组头「项目」标题重复，并入分组头（+ 左侧）。 */
@@ -1803,27 +1800,30 @@ export function ProjectTree({
   );
 }
 
+/** 会话切换只移动底色，避免每次都从树根重建项目、菜单和会话列表。 */
+function SessionSelection({ scope }: { readonly scope: string }) {
+  const agentKey = useCatalogOwner();
+  const contextPath = useProjectPageValue((state) => state.conversationPage ? state.contextPath : null);
+  const selected = useSessionValue((state) =>
+    state.agentKey === agentKey ? state.openingSessionId ?? state.activeSessionId : null,
+  );
+  const selection = useSlidingSelection(
+    contextPath && selected ? JSON.stringify([pathKey(contextPath), selected]) : null,
+    scope,
+  );
+  return <span ref={selection} hidden aria-hidden="true" className="selection-slide bg-selected" />;
+}
+
 function ProjectTreeContent() {
   const treeViewMode = useProjectSidebarValue((state) => state.treeViewMode);
   const agentKey = useCatalogOwner();
   const project = useProject();
   const archive = useRegisteredSnapshot(project?.sessions.archive, (state) => state);
-  const archiveMotion = useArchiveMotion(
-    archive,
-    JSON.stringify([agentKey, treeViewMode]),
-  );
+  const scope = JSON.stringify([agentKey, treeViewMode]);
+  const archiveMotion = useArchiveMotion(archive, scope);
   const setTreeViewMode = useProjectSidebarValue((state) => state.setTreeViewMode);
   // 内容区当前视图：决定树的选中落点是项目行还是会话行（见文件头说明）
   const conversationPage = useProjectPageValue((state) => state.conversationPage);
-  const focusedOwner = useSessionValue((state) => state.agentKey);
-  const selectedSession = useSessionValue((state) => state.openingSessionId ?? state.activeSessionId);
-  const contextPath = useProjectPageValue((state) => state.contextPath);
-  const selection = useSlidingSelection(
-    conversationPage && focusedOwner === agentKey && contextPath && selectedSession
-      ? JSON.stringify([pathKey(contextPath), selectedSession])
-      : null,
-    JSON.stringify([agentKey, treeViewMode]),
-  );
   const { menu, api, open } = useSidebarMenuController();
 
   const viewMenuOpen = menu !== null && menu.id === "view-menu";
@@ -1887,7 +1887,7 @@ function ProjectTreeContent() {
         <div className="relative min-h-0 flex-1 overflow-clip">
           <div className="h-full overflow-x-hidden overflow-y-auto">
             <div className="relative isolate flex flex-col gap-3 pb-3">
-              <span ref={selection} hidden aria-hidden="true" className="selection-slide bg-selected" />
+              <SessionSelection scope={scope} />
               <ArchiveMotionContext.Provider value={archiveMotion}>
                 {treeViewMode === "projects" ? (
                   <ProjectsView

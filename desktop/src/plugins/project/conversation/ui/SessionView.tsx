@@ -720,6 +720,8 @@ export function SessionView({
   }, [findOpen, findQuery, findActiveIndex, findIndex, findMatchedItemIds, messageStreamMode]);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const scope = JSON.stringify([agentKey, activeSessionId, contextPath]);
+  const [viewScope, setViewScope] = useState(scope);
+  const switching = viewScope !== scope;
   const [resume, setResume] = useState(() => {
     const saved = projectResume?.current;
     return saved?.scope === scope && items.length > saved.windowStart ? saved : null;
@@ -731,7 +733,7 @@ export function SessionView({
   const [isFollowing, setIsFollowing] = useState(!resume && initialFollowing());
   // 阅读历史时固定窗口起点。等到布局提交后再扩窗会先卸载正在看的消息。
   const [readingStart, setReadingStart] = useState(resume?.windowStart ?? null);
-  const visibleCount = readingStart === null
+  const visibleCount = switching ? WINDOW_CHUNK : readingStart === null
     ? windowSize
     : Math.max(windowSize, items.length - readingStart);
   const windowStart = Math.max(0, items.length - visibleCount);
@@ -840,25 +842,33 @@ export function SessionView({
   // 分批加载时按回合 ID 锚住首条，避免窗口两端变化让已挂载的回复退场。
   // undefined 等待首批历史，null 表示追赶完成，此后直接追加。
   const startId = !visibleTurns.length ? undefined
-    : resume || visibleTurns.length <= FIRST_MOUNT_TURNS ? null
+    : (!switching && resume) || visibleTurns.length <= FIRST_MOUNT_TURNS ? null
     : visibleTurns[visibleTurns.length - FIRST_MOUNT_TURNS]!.id;
   const [firstId, setFirstId] = useState(startId);
-  if (firstId === undefined && startId !== undefined) setFirstId(startId);
+  if (!switching && firstId === undefined && startId !== undefined) setFirstId(startId);
   const firstTurn = firstId
     ? Math.max(0, visibleTurns.findIndex((turn) => turn.id === firstId))
     : 0;
   const nextId = firstTurn > MOUNT_STEP ? visibleTurns[firstTurn - MOUNT_STEP]!.id : null;
   useEffect(() => {
     if (firstTurn === 0) return;
-    const handle = requestAnimationFrame(() => {
+    // rAF 在绘制前执行，直接补挂会把首屏和下一批挤在同一帧。
+    let timer: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(mountOlder, 0);
+    });
+    function mountOlder() {
       const element = scrollRef.current;
       if (element !== null && prependAnchorRef.current === null) {
         prependAnchorRef.current = element.scrollHeight - element.scrollTop;
       }
       setFirstId(nextId);
-    });
-    return () => cancelAnimationFrame(handle);
-  }, [firstTurn, nextId]);
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [scope, firstTurn, nextId]);
   const fullyMounted = firstTurn === 0;
   const mountedTurns = fullyMounted ? visibleTurns : visibleTurns.slice(firstTurn);
 
@@ -904,12 +914,11 @@ export function SessionView({
     if (projectResume)
       rememberReadingPosition(projectResume, scope, scroll, windowStart, followingRef.current, positions);
   }, [queries, windowStart, markProgrammaticScroll, projectResume, scope]);
-  const [viewScope, setViewScope] = useState(scope);
-  if (viewScope !== scope) {
+  if (switching) {
     setViewScope(scope);
     setWindowSize(WINDOW_CHUNK);
     setReadingStart(null);
-    setFirstId(undefined);
+    setFirstId(startId);
     setResume(null);
     setIsFollowing(true);
   }
@@ -1161,6 +1170,7 @@ export function SessionView({
       lastObservedScrollTopRef.current = element.scrollTop;
     }
   }, [
+    scope,
     items,
     visibleCount,
     firstTurn,
@@ -1326,7 +1336,9 @@ export function SessionView({
     }
     if (columnResizing && !programmaticScroll && scrollSource === "user")
       resizeAnchorRef.current = followingRef.current ? null : readVisibleMessageAnchor(element);
+    // 切换时旧视口被压回顶部、首批消息自动贴底也会触发 scroll，不能因此取消渐进挂载。
     if (
+      scrollSource === "user" &&
       prependAnchorRef.current === null &&
       shouldLoadOlder(element.scrollTop, items.length - visibleCount)
     ) {

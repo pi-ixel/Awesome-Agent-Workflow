@@ -1355,6 +1355,7 @@
         "SessionRow",
         "SessionRowBody",
         "SessionRowTitle",
+        "SessionSelection",
         "SessionsView",
         "TreeSection"
       ],

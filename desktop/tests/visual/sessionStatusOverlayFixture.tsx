@@ -54,6 +54,12 @@ import {
   PuzzleIcon,
   WorkflowIcon,
 } from "../../src/shared/ui/icons.tsx";
+import hoverConversationsIcon from "../../src/shared/assets/activity-rail/conversations.webp";
+import hoverWorkflowIcon from "../../src/shared/assets/activity-rail/workflow.webp";
+import hoverTaskBoardIcon from "../../src/shared/assets/activity-rail/task-board.webp";
+import hoverScheduledTasksIcon from "../../src/shared/assets/activity-rail/scheduled-tasks.webp";
+import hoverPluginManagementIcon from "../../src/shared/assets/activity-rail/plugin-management.webp";
+import hoverCodeReviewIcon from "../../src/shared/assets/activity-rail/code-review.webp";
 import SettingsPage from "../../src/plugins/workbench/ui/SettingsPage.tsx";
 import { useWorkbenchUiValue } from "../../src/plugins/workbench/ui/bindings/layoutView.ts";
 import "../../src/shared/styles/index.css";
@@ -772,6 +778,7 @@ export function RightPanelFixture() {
       id: "project-tree",
       label: "会话",
       Icon: MessageCircleIcon,
+      hoverIconSrc: hoverConversationsIcon,
       unread: params.has("unread") ? {
         getCount: () => unread.getState().count,
         subscribe: unread.subscribe,
@@ -789,6 +796,7 @@ export function RightPanelFixture() {
       id: "workflow",
       label: "工作流",
       Icon: WorkflowIcon,
+      hoverIconSrc: hoverWorkflowIcon,
       View: () => <p className="px-2">当前项目的工作流</p>,
     });
     if (params.has("activity-rail-icons")) {
@@ -796,12 +804,14 @@ export function RightPanelFixture() {
         id: "task-board",
         label: "任务看板",
         Icon: KanbanIcon,
+        hoverIconSrc: hoverTaskBoardIcon,
         View: () => null,
       });
       workbench.register("sidebar", {
         id: "scheduled-tasks",
         label: "自动任务",
         Icon: ClockIcon,
+        hoverIconSrc: hoverScheduledTasksIcon,
         unread: { getCount: () => 15, subscribe: () => () => {} },
         View: () => null,
       });
@@ -809,12 +819,14 @@ export function RightPanelFixture() {
         id: "plugin-management",
         label: "插件管理",
         Icon: PuzzleIcon,
+        hoverIconSrc: hoverPluginManagementIcon,
         View: () => null,
       });
       workbench.register("sidebar", {
         id: "code-review",
         label: "代码审查",
         Icon: FileSearchIcon,
+        hoverIconSrc: hoverCodeReviewIcon,
         View: () => null,
       });
     }

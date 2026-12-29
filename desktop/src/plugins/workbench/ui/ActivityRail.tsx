@@ -40,7 +40,7 @@ function ActivityRailEntry({
   readonly selected: boolean;
   readonly expanded: boolean;
 }) {
-  const { id, label, Icon, unread } = entry;
+  const { id, label, Icon, hoverIconSrc, unread } = entry;
   const layout = useWorkbenchLayout();
   const count = useSyncExternalStore(
     unread?.subscribe ?? noSubscription,
@@ -50,7 +50,7 @@ function ActivityRailEntry({
   return (
     <IconButton
       iconSize="rail"
-      className={iconButton}
+      className={`group/rail ${iconButton}`}
       aria-label={label}
       aria-description={description}
       aria-controls="workbench-sidebar"
@@ -65,7 +65,19 @@ function ActivityRailEntry({
       }}
     >
       <span className="relative inline-flex">
-        <Icon className="ui-icon-18" />
+        <Icon
+          className={
+            hoverIconSrc ? "ui-icon-18 group-hover/rail:hidden" : "ui-icon-18"
+          }
+        />
+        {hoverIconSrc && (
+          <img
+            src={hoverIconSrc}
+            alt=""
+            className="ui-icon-18 hidden group-hover/rail:block"
+            draggable={false}
+          />
+        )}
         {count > 0 && (
           <span className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 inline-flex min-w-[1.25em] items-center justify-center rounded-pill bg-danger-solid px-0.5 text-ui-xs leading-tight font-semibold text-danger-solid-ink tabular-nums ring-1 ring-sidebar">
             {count > 99 ? "99+" : count}
