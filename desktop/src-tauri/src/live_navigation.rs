@@ -191,6 +191,7 @@ pub(crate) fn input_language(name: &str) -> Option<Language> {
 pub fn language(name: &str) -> Option<Language> {
     match name.rsplit_once('.')?.1 {
         "java" => Some(Language::Java),
+        "js" if name.ends_with(".min.js") => None,
         "ts" | "tsx" | "js" | "jsx" | "vue" => Some(Language::Web),
         "rs" => Some(Language::Rust),
         "toml" if name.rsplit('/').next() == Some("Cargo.toml") => Some(Language::Rust),
