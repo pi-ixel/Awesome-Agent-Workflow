@@ -38,7 +38,18 @@ export interface BrowserPageEvent {
   event: string;
 }
 
+export interface BlockedPopup {
+  popupId: string;
+  sourceTabId: string;
+  target: string;
+  reason: string;
+  timestampMs: number;
+  canOpen: boolean;
+}
+
 export interface BrowserSpace {
+  activeTabId?: string;
+  blockedPopups?: BlockedPopup[];
   browserId: string;
   windowId: string;
   workspaceId: string;

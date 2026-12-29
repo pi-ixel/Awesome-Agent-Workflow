@@ -280,6 +280,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             browser::host::browser_set_occlusion,
             browser::host::browser_set_zoom,
             browser::host::browser_snapshot,
+            browser::host::browser_open_blocked_popup,
             browser::host::browser_back,
             browser::host::browser_forward,
             browser::host::browser_reload,

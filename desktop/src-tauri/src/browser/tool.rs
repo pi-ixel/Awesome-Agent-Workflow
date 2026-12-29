@@ -44,6 +44,19 @@ const fn boolean(name: &'static str, required: bool) -> Field {
     }
 }
 
+pub(super) fn defaults_to_selected(name: &str) -> bool {
+    matches!(
+        name,
+        "browser_click"
+            | "browser_press"
+            | "browser_wait"
+            | "browser_snapshot"
+            | "browser_diagnostics"
+            | "browser_scroll"
+            | "browser_fill"
+            | "browser_screenshot"
+    )
+}
 fn fields(name: &str) -> Option<&'static [Field]> {
     const TAB: &[Field] = &[string("tabId", true), object("expect", false), number("timeoutMs")];
     const SNAPSHOT: &[Field] = &[
@@ -233,8 +246,12 @@ fn description(name: &str) -> &'static str {
         "browser_navigate" => {
             "在当前会话打开目标地址。普通网页优先复用指定标签，本机 HTML 在受限预览标签打开。"
         }
-        "browser_click" => "点击指定页面元素（支持 @e1 引用或 CSS 选择器）；传 observe=true 可在点击后自动等待异步请求并附带增量变化",
-        "browser_fill" => "为页面输入控件填写内容（支持 @e1 引用或 CSS 选择器，原生 CDP 输入兼容 React/Vue）",
+        "browser_click" => {
+            "点击页面元素（@e1 或 CSS）。可省略 tabId 使用当前标签。弹窗结果见 openedTabs、blockedPopups 和 failedPopups，弹窗失败时勿重复点击。observe=true 等待异步请求并附带增量变化"
+        }
+        "browser_fill" => {
+            "为页面输入控件填写内容（支持 @e1 引用或 CSS 选择器，原生 CDP 输入兼容 React/Vue）"
+        }
         "browser_select" => "选择原生 <select> 下拉框选项（按可见文本或 option value 匹配）",
         "browser_frame" => "切换后续操作的 iframe 上下文（传 CSS 选择器切入 iframe，传 \"main\" 切回主文档）",
         "browser_get_text" => "只读获取页面或指定元素的纯文本内容（免审批、极轻量，适合读取正文/报错文案/表格内容/核对结果）",
@@ -304,7 +321,7 @@ pub fn tool_definitions() -> Value {
                     schema["description"] = json!(desc);
                 }
                 properties.insert(field.name.into(), schema);
-                if field.required {
+                if field.required && !(field.name=="tabId" && defaults_to_selected(name)) {
                     required.push(json!(field.name));
                 }
             }

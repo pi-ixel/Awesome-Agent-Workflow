@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub struct BrowserRuntime {
     pub spaces: BTreeMap<String, BrowserSpace>,
+    pub(super) popups: super::popup::Registry,
     pub requests: BTreeMap<String, BrowserRequest>,
     pub(super) active_turns: BTreeSet<String>,
 }
@@ -46,6 +47,7 @@ impl BrowserRuntime {
     }
 
     pub fn invalidate_session(&mut self, session_id: &str) -> Result<BrowserSpace, String> {
+        self.popups.revoke(session_id, "CONTROL_CHANGED");
         let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
         space.generation += 1;
         for tab in space.tabs.values_mut() {
@@ -97,6 +99,7 @@ impl BrowserRuntime {
     }
 
     pub fn end_turn(&mut self, session_id: &str) -> Result<BrowserSpace, String> {
+        self.popups.revoke(session_id, "TURN_ENDED");
         let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
         if space.agent_handoff {
             space.agent_handoff = false;
@@ -127,6 +130,7 @@ impl BrowserRuntime {
             return Err("CONTROL_NOT_GRANTED".into());
         }
         space.agent_active = false;
+        self.popups.revoke(session_id, "USER_TAKEOVER");
         space.manual_takeover = true;
         Self::set_space_controller(space, Controller::User);
         let snapshot = space.clone();
@@ -297,6 +301,7 @@ impl BrowserRuntime {
     }
 
     pub fn close_tab(&mut self, session_id: &str, tab_id: &str) -> Result<Tab, String> {
+        self.popups.closed(session_id, tab_id);
         let closed = {
             let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
             let tab = space.tabs.get_mut(tab_id).ok_or("ACCESS_DENIED")?;
@@ -388,6 +393,8 @@ impl BrowserRuntime {
     }
 
     pub fn close_session(&mut self, session_id: &str) -> Result<Vec<String>, String> {
+        self.popups.revoke(session_id, "SESSION_CLOSED");
+        self.popups.clear(session_id);
         let tab_ids = self
             .spaces
             .get(session_id)
@@ -435,6 +442,7 @@ impl BrowserRuntime {
     }
 
     pub fn cancel_session_requests(&mut self, session_id: &str) -> Vec<String> {
+        self.popups.revoke(session_id, "SESSION_CANCELLED");
         let mut cancelled = Vec::new();
         for request in self.requests.values_mut() {
             if request.session_id == session_id && request.status == RequestStatus::Pending {

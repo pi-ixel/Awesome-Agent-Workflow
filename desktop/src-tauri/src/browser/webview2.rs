@@ -34,6 +34,40 @@ async fn with_controller<T: Send + 'static>(
         .map_err(|_| "WEBVIEW_DISPATCH_FAILED")?
 }
 
+// Wry 同时隐藏子 HWND 和控制器。只唤醒控制器投递 CDP 输入，绝不显示子窗口。
+pub(super) struct BackgroundInput(Webview);
+impl Drop for BackgroundInput {
+    fn drop(&mut self) {
+        let _ = self.0.with_webview(|platform| unsafe {
+            let controller = platform.controller();
+            if hidden_child(&controller).unwrap_or(false) {
+                let _ = controller.SetIsVisible(false);
+            }
+        });
+    }
+}
+fn hidden_child(controller: &ICoreWebView2Controller) -> windows_core::Result<bool> {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, WS_VISIBLE};
+    let mut hwnd = windows::Win32::Foundation::HWND::default();
+    unsafe {
+        controller.ParentWindow(&mut hwnd)?;
+        Ok(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 == 0)
+    }
+}
+pub(super) async fn background_input(view: Webview) -> Result<Option<BackgroundInput>, String> {
+    let child = view.clone();
+    with_controller(&view, move |controller| unsafe {
+        let mut visible = BOOL::default();
+        controller.IsVisible(&mut visible)?;
+        if !visible.as_bool() && hidden_child(&controller)? {
+            controller.SetIsVisible(true)?;
+            return Ok(Some(BackgroundInput(child)));
+        }
+        Ok(None)
+    })
+    .await
+}
+
 async fn with_core(
     webview: &Webview,
     operation: impl FnOnce(ICoreWebView2) -> windows_core::Result<()> + Send + 'static,
@@ -247,6 +281,98 @@ pub(super) async fn reset_site_permissions(webview: &Webview, origin: &str) -> R
             .map_err(|_| "WEBVIEW_PERMISSION_FAILED")??;
     }
     Ok(())
+}
+
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2Deferral, ICoreWebView2NewWindowRequestedEventArgs,
+};
+type DeferredWindow = (
+    ICoreWebView2NewWindowRequestedEventArgs,
+    ICoreWebView2Deferral,
+);
+thread_local! {
+    // COM 对象只在 WebView2 所属 UI 线程上访问。
+    static WINDOWS:std::cell::RefCell<std::collections::BTreeMap<String,DeferredWindow>>=const{std::cell::RefCell::new(std::collections::BTreeMap::new())};
+}
+pub(super) async fn attach_window(
+    view: &Webview,
+    id: String,
+    deadline: tokio::time::Instant,
+) -> Result<(), String> {
+    with_core(view, move |core| unsafe {
+        let (args, deferral) = WINDOWS
+            .with_borrow_mut(|m| m.remove(&id))
+            .ok_or_else(windows_core::Error::empty)?;
+        if tokio::time::Instant::now() >= deadline {
+            let _ = args.SetHandled(true);
+            deferral.Complete()?;
+            return Err(windows_core::Error::empty());
+        }
+        let result = args.SetNewWindow(&core).and_then(|_| args.SetHandled(true));
+        deferral.Complete()?;
+        result
+    })
+    .await
+}
+pub(super) fn abandon_window(app: &AppHandle, id: String) {
+    let _ = app.run_on_main_thread(move || {
+        if let Some((args, deferral)) = WINDOWS.with_borrow_mut(|m| m.remove(&id)) {
+            unsafe {
+                let _ = args.SetHandled(true);
+                let _ = deferral.Complete();
+            }
+        }
+    });
+}
+pub(super) async fn observe_popups(
+    view: &Webview,
+    app: &AppHandle,
+    session: &str,
+    tab: &str,
+    generation: u64,
+) -> Result<(), String> {
+    let app = app.clone();
+    let session = session.to_owned();
+    let tab = tab.to_owned();
+    with_core(view, move |core| unsafe {
+        let mut token = 0;
+        core.add_NewWindowRequested(
+            &webview2_com::NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut initiated = BOOL::default();
+                    let mut uri = PWSTR::null();
+                    args.IsUserInitiated(&mut initiated)?;
+                    args.Uri(&mut uri)?;
+                    let url = CoTaskMemPWSTR::from(uri).to_string();
+                    let host = app.state::<BrowserHost>();
+                    let request = host.runtime.lock().ok().and_then(|mut rt| {
+                        super::popup::receive(
+                            &mut rt,
+                            &session,
+                            &tab,
+                            generation,
+                            initiated.as_bool(),
+                            url,
+                        )
+                    });
+                    if let Some(request) = request {
+                        let deferral = args.GetDeferral()?;
+                        WINDOWS.with_borrow_mut(|m| m.insert(request.id.clone(), (args, deferral)));
+                        request.start(app.clone());
+                    } else if host
+                        .runtime
+                        .lock()
+                        .is_ok_and(|rt| rt.spaces.get(&session).is_some_and(|s| s.agent_active))
+                    {
+                        update_page(&app, &session, &tab, generation, "PopupBlocked", |_| {});
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )
+    })
+    .await
 }
 
 pub(super) async fn register_navigation(

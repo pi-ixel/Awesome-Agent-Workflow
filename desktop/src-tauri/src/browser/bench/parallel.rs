@@ -393,6 +393,9 @@ pub(super) async fn cold_start(app: &AppHandle, url: &str) -> Result<Value, Stri
         let tab = client
             .open(&format!("{}{path}", url.trim_end_matches('/')))
             .await?;
+        if std::env::var("AAW_WEBVIEW2_BENCH_PHASE").as_deref() == Ok("popup") {
+            return popup_check(app, client, session, tab, url).await;
+        }
         client.read_and_mark(&tab, &path).await?;
         if host
             .runtime
@@ -416,10 +419,16 @@ pub(super) async fn cold_start(app: &AppHandle, url: &str) -> Result<Value, Stri
     }
     for index in 0..2 {
         // tab ID 在各会话内编号；同名 ID 应读到各自页面。
-        clients[index].check_title(&tabs[index], &format!("/cold-{index}:1")).await?;
+        clients[index]
+            .check_title(&tabs[index], &format!("/cold-{index}:1"))
+            .await?;
     }
     let foreign = foreign_only_tab.ok_or("测试缺少独有标签")?;
-    if clients[1].tool("browser_snapshot", json!({"tabId":foreign})).await.is_ok() {
+    if clients[1]
+        .tool("browser_snapshot", json!({"tabId":foreign}))
+        .await
+        .is_ok()
+    {
         return Err("跨会话标签访问未拒绝".into());
     }
     for index in 0..2 {
@@ -431,6 +440,7 @@ pub(super) async fn cold_start(app: &AppHandle, url: &str) -> Result<Value, Stri
         browser_cancel_work(app.clone(), app.state(), session.clone()).await?;
         super::super::host::browser_close_session(app.clone(), app.state(), session)?;
         super::super::mcp::browser_mcp_revoke(
+            app.clone(),
             clients[index].endpoint.endpoint_id.clone(),
             app.state(),
         )?;
@@ -438,4 +448,561 @@ pub(super) async fn cold_start(app: &AppHandle, url: &str) -> Result<Value, Stri
     Ok(
         json!({"status":"ok","coldOpen":true,"emptyList":true,"navigationAndClick":true,"sessionIsolation":true}),
     )
+}
+
+pub(super) fn popup_page() -> String {
+    PAGE.replace("<main></main>",r#"<button id="detail" onclick="window.detailClicks=(window.detailClicks||0)+1;window.open('/detail#/v2/task_detail')">查看任务详情</button>
+<button id="blank" onclick="const w=window.open('about:blank'); if(w)setTimeout(()=>w.location.href='/after-blank',100)">异步详情</button>
+<button id="twice" onclick="window.open('/first');window.open('/second?secret=do-not-log')">两次弹窗</button>
+<a id="external" target="_blank" href="/cross">跨域</a><main></main>"#)
+        .replace("document.title = page;", "document.getElementById('external').href=location.origin.replace('127.0.0.1','localhost')+'/cross';document.title = page;")
+}
+
+/// 使用真实 MCP 端点和本地 WebView2，按标签、操作结果及诊断回执验收。
+async fn popup_check(
+    app: &AppHandle,
+    client: Client,
+    session: String,
+    tab: String,
+    url: &str,
+) -> Result<Value, String> {
+    let host = app.state::<BrowserHost>();
+    client
+        .tool(
+            "browser_wait",
+            json!({"tabId":tab,"selector":"#detail","timeoutMs":10000}),
+        )
+        .await?;
+    let view = find_webview(app, &host, &session, &tab)?;
+    if std::env::var_os("AAW_POPUP_HIDDEN").is_none() {
+        browser_set_visible(app.clone(), app.state(), session.clone(), tab.clone(), true)?;
+    }
+    if std::env::var_os("AAW_POPUP_WINDOWS").is_some() {
+        return windows_acceptance(app, &client, &session, &tab, url, &view).await;
+    }
+    if std::env::var_os("AAW_POPUP_TIMING").is_some() {
+        let mut samples = vec![];
+        for _ in 0..21 {
+            let start = Instant::now();
+            client
+                .tool("browser_click", json!({"tabId":tab,"selector":"#proof"}))
+                .await?;
+            samples.push(start.elapsed().as_micros());
+        }
+        if evaluate(&view, "document.title").await? != json!("/cold-0:21") {
+            return Err("普通点击未完整送达".into());
+        }
+        return Ok(json!({"status":"ok","clickUs":samples}));
+    }
+    let result = client
+        .tool("browser_click", json!({"tabId":tab,"selector":"#detail"}))
+        .await?;
+    let listed = client.tool("browser_list_tabs", json!({})).await?;
+    let opened = &result["openedTabs"][0]["tabId"];
+    if !opened.is_string()
+        || opened == &tab
+        || listed["tabs"].as_array().map(Vec::len) != Some(2)
+        || listed["tabs"]
+            .as_array()
+            .is_none_or(|tabs| !tabs.iter().any(|t| &t["tabId"] == opened))
+    {
+        return Err("详情标签未注册或点击未返回正确的标签编号".into());
+    }
+    if &listed["activeTabId"] != opened {
+        return Err("新标签没有成为默认目标".into());
+    }
+    let child_view = find_webview(app, &host, &session, opened.as_str().ok_or("缺少标签")?)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while evaluate(&child_view, "location.hash").await.ok() != Some(json!("#/v2/task_detail")) {
+        if Instant::now() >= deadline {
+            return Err("新标签未打开目标路由".into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    client
+        .tool("browser_select_tab", json!({"tabId":tab}))
+        .await?;
+    let cross = client
+        .tool("browser_click", json!({"tabId":tab,"selector":"#external"}))
+        .await?;
+    if !cross["openedTabs"][0]["url"]
+        .as_str()
+        .is_some_and(|u| u.starts_with("http://localhost:"))
+    {
+        return Err(format!("跨域链接未打开 {cross}"));
+    }
+    let blank = client
+        .tool("browser_click", json!({"tabId":tab,"selector":"#blank"}))
+        .await?;
+    if blank["openedTabs"][0]["active"] != false {
+        return Err("后台来源抢占焦点".into());
+    }
+    let child = blank["openedTabs"][0]["tabId"]
+        .as_str()
+        .ok_or("未创建空白标签")?;
+    let child_view = find_webview(app, &host, &session, child)?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        if evaluate(&child_view, "location.pathname").await.ok() == Some(json!("/after-blank")) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("原窗口引用未能导航空白页".into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    client
+        .tool(
+            "browser_wait",
+            json!({"selector":"#proof","timeoutMs":5000}),
+        )
+        .await?;
+    evaluate(&view, "document.querySelector('#detail').focus();true").await?;
+    let press = client
+        .tool("browser_press", json!({"tabId":tab,"key":"Enter"}))
+        .await?;
+    if press["openedTabs"].as_array().map(Vec::len) != Some(1) {
+        return Err(format!("Enter 未打开标签 {press}"));
+    }
+    evaluate(
+        &view,
+        "new Promise(resolve=>setTimeout(()=>{window.open('/unsolicited');resolve(true)},10))",
+    )
+    .await?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = serde_json::to_value(super::super::host::browser_snapshot(
+            session.clone(),
+            app.state(),
+        )?)
+        .map_err(|e| e.to_string())?;
+        if state["blockedPopups"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["reason"] == "POPUP_UNATTRIBUTED" && row["sourceTabId"] == tab)
+        }) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("自动弹窗缺少拦截反馈".into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if client.tool("browser_list_tabs", json!({})).await?["tabs"]
+        .as_array()
+        .map(Vec::len)
+        != Some(5)
+    {
+        return Err("自动弹窗被放行".into());
+    }
+    let twice = client
+        .tool("browser_click", json!({"tabId":tab,"selector":"#twice"}))
+        .await?;
+    let diagnostics = client
+        .tool("browser_diagnostics", json!({"tabId":tab}))
+        .await?;
+    let events = &diagnostics["popupEvents"];
+    if twice["openedTabs"].as_array().map(Vec::len) != Some(1)
+        || twice["blockedPopups"][0]["reason"] != "POPUP_LIMIT_EXCEEDED"
+        || !events.as_array().is_some_and(|rows| {
+            rows.iter().any(|e| {
+                e["operationId"] == twice["operationId"]
+                    && e["reason"] == "POPUP_LIMIT_EXCEEDED"
+                    && e["event"] == "popup.completed"
+            })
+        })
+        || events.to_string().contains("do-not-log")
+    {
+        return Err(format!("弹窗限额或诊断不正确: {twice}, events={events}"));
+    }
+    for event in ["popup.navigation", "popup.feedback"] {
+        if !events
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|e| e["event"] == event))
+        {
+            return Err(format!("缺少诊断事件 {event}"));
+        }
+    }
+    if diagnostics["popupLogLoss"]["count"].as_u64().unwrap_or(0) == 0 {
+        return Err("基准进程未启动落盘服务时应报告日志缺口".into());
+    }
+    // 用真实会话标签预算制造注册失败，确认不重放业务点击。
+    let extra = client.open(url).await?;
+    let last = client.open(url).await?;
+    let failure = client
+        .tool(
+            "browser_click",
+            json!({"tabId":tab,"selector":"#detail","observe":true}),
+        )
+        .await?;
+    if failure["failedPopups"][0]["reason"] != "SESSION_TAB_BUDGET_EXCEEDED"
+        || failure["result"].is_null()
+    {
+        return Err(format!("建页失败未独立报告 {}", failure["failedPopups"]));
+    }
+    if evaluate(&view, "window.detailClicks").await? != json!(3) {
+        return Err("点击被重复执行或丢失".into());
+    }
+    for temp in [extra, last] {
+        client
+            .tool("browser_close_tab", json!({"tabId":temp}))
+            .await?;
+    }
+    let (a, b) = tokio::join!(
+        client.tool("browser_click", json!({"tabId":tab,"selector":"#detail"})),
+        client.tool(
+            "browser_click",
+            json!({"tabId":opened,"selector":"#detail"})
+        )
+    );
+    let (a, b) = (a?, b?);
+    let source_opened = &a["openedTabs"][0];
+    let child_opened = &b["openedTabs"][0];
+    if source_opened["sourceTabId"] != tab
+        || &child_opened["sourceTabId"] != opened
+        || source_opened["tabId"] == child_opened["tabId"]
+        || evaluate(&view, "window.detailClicks").await? != json!(4)
+    {
+        return Err("并发点击串用了标签或授权".into());
+    }
+    for temp in [&source_opened["tabId"], &child_opened["tabId"]] {
+        client
+            .tool("browser_close_tab", json!({"tabId":temp}))
+            .await?;
+    }
+    // 站点维护期间禁止新建 WebView。点击本身已执行，不能无限等待或重放。
+    let maintenance = host.site_lifecycle.write().await;
+    let timeout = tokio::time::timeout(
+        Duration::from_secs(8),
+        client.tool("browser_click", json!({"tabId":tab,"selector":"#detail"})),
+    )
+    .await;
+    drop(maintenance);
+    let timeout = timeout.map_err(|_| "注册等待没有上限")??;
+    if timeout["failedPopups"][0]["reason"] != "REGISTER_TIMEOUT" || timeout["result"].is_null() {
+        return Err("注册超时未独立反馈".into());
+    }
+    let blocked_id = twice["blockedPopups"][0]["popupId"]
+        .as_str()
+        .ok_or("缺少弹窗编号")?;
+    let snapshot = serde_json::to_value(super::super::host::browser_snapshot(
+        session.clone(),
+        app.state(),
+    )?)
+    .map_err(|e| e.to_string())?;
+    if !snapshot["blockedPopups"].as_array().is_some_and(|rows| {
+        rows.iter().any(|row| {
+            row["popupId"] == blocked_id
+                && row["canOpen"] == true
+                && row["reason"] == "POPUP_LIMIT_EXCEEDED"
+        })
+    }) || snapshot["blockedPopups"].to_string().contains("do-not-log")
+    {
+        return Err("拦截记录无法安全恢复".into());
+    }
+    let main = app.get_webview("main").ok_or("WINDOW_NOT_FOUND")?;
+    let open = || {
+        super::super::host::browser_open_blocked_popup(
+            app.clone(),
+            main.clone(),
+            app.state(),
+            session.clone(),
+            blocked_id.into(),
+        )
+    };
+    let final_diagnostics = client
+        .tool("browser_diagnostics", json!({"tabId":tab}))
+        .await?;
+    let events = &final_diagnostics["popupEvents"];
+    for reason in ["SESSION_TAB_BUDGET_EXCEEDED", "REGISTER_TIMEOUT"] {
+        if !events.as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["event"] == "popup.completed" && row["reason"] == reason)
+        }) {
+            return Err(format!("故障日志缺失 {reason}"));
+        }
+    }
+    let manual = open().await?;
+    if manual.control.controller != super::super::model::Controller::User || open().await.is_ok() {
+        return Err("未接管或重复放行".into());
+    }
+    // 用户接管后旧 Agent 端点不再获准继续操作，回执由宿主日志保留。
+    let denied = client
+        .tool("browser_click", json!({"tabId":tab,"selector":"#proof"}))
+        .await;
+    if !denied.is_err_and(|error| error.contains("CONTROL_NOT_GRANTED")) {
+        return Err("接管后旧端点仍能操作".into());
+    }
+    Ok(
+        json!({"status":"ok","popup":true,"crossOrigin":true,"defaultTarget":true,"keyboard":true,"concurrent":true,"registerTimeout":true,"failedRegistration":true,"blankNavigation":true,"quota":true,"takeover":true,"events":events}),
+    )
+}
+
+async fn windows_acceptance(
+    app: &AppHandle,
+    client: &Client,
+    session: &str,
+    tab: &str,
+    url: &str,
+    view: &Webview,
+) -> Result<Value, String> {
+    use crate::browser::host::{self, close_tab_impl};
+    use std::sync::atomic::Ordering;
+    let root = super::output_path()
+        .ok_or("缺少输出目录")?
+        .parent()
+        .unwrap()
+        .to_owned();
+    crate::diagnostics::start_writer(root.join("logs"), 128)?;
+    let host = app.state::<BrowserHost>();
+    super::FAIL_SELECTION.store(true, Ordering::SeqCst);
+    super::DROP_FEEDBACK.store(true, Ordering::SeqCst);
+    let twice = client
+        .tool("browser_click", json!({"tabId":tab,"selector":"#twice"}))
+        .await?;
+    let child = &twice["openedTabs"][0];
+    let state = serde_json::to_value(host::browser_snapshot(session.into(), app.state())?)
+        .map_err(|e| e.to_string())?;
+    if child["selectionError"] != "SELECT_FAILED"
+        || state["activeTabId"] != tab
+        || state["tabs"].as_array().map(Vec::len) != Some(2)
+        || super::DROP_FEEDBACK.load(Ordering::SeqCst)
+        || state["blockedPopups"][0]["popupId"] != twice["blockedPopups"][0]["popupId"]
+        || !state["blockedPopups"][0]["popupId"].is_string()
+    {
+        return Err(format!("投递失败恢复不正确 {twice}"));
+    }
+    close_tab_impl(
+        app,
+        &host,
+        session,
+        child["tabId"].as_str().ok_or("缺少新页")?,
+    )?;
+    let mut results = vec![];
+    for race in ["close", "reload", "takeover"] {
+        let source = client.open(url).await?;
+        client
+            .tool(
+                "browser_wait",
+                json!({"tabId":source,"selector":"#detail","timeoutMs":5000}),
+            )
+            .await?;
+        browser_set_visible(
+            app.clone(),
+            app.state(),
+            session.into(),
+            source.clone(),
+            true,
+        )?;
+        let maintenance = host.site_lifecycle.write().await;
+        let disrupt = async {
+            let deadline = Instant::now() + Duration::from_secs(6);
+            loop {
+                if host
+                    .runtime
+                    .lock()
+                    .unwrap()
+                    .popups
+                    .events(session, &source)
+                    .iter()
+                    .any(|e| e["event"] == "popup.registration" && e["stage"] == "start")
+                {
+                    break;
+                }
+                if Instant::now() > deadline {
+                    return Err(format!("{race} 未进入注册阶段"));
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            match race {
+                "close" => close_tab_impl(app, &host, session, &source)?,
+                "reload" => {
+                    client
+                        .tool("browser_reload", json!({"tabId":source}))
+                        .await?;
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while !host
+                        .runtime
+                        .lock()
+                        .unwrap()
+                        .popups
+                        .events(session, &source)
+                        .iter()
+                        .any(|e| e["event"] == "popup.revoked")
+                    {
+                        if Instant::now() > deadline {
+                            return Err("刷新后未撤销旧操作".into());
+                        }
+                        tokio::time::sleep(Duration::from_millis(15)).await;
+                    }
+                }
+                _ => {
+                    let generation = host.runtime.lock().unwrap().spaces[session].tabs[&source]
+                        .control
+                        .generation;
+                    let snap = host.takeover_active_agent(session, &source, generation)?;
+                    host::publish_activity(app, &host, &snap)?;
+                }
+            }
+            drop(maintenance);
+            Ok(())
+        };
+        let (clicked, revoked) = tokio::join!(
+            client.tool(
+                "browser_click",
+                json!({"tabId":source,"selector":"#detail"})
+            ),
+            disrupt
+        );
+        revoked?;
+        let state = serde_json::to_value(host::browser_snapshot(session.into(), app.state())?)
+            .map_err(|e| e.to_string())?;
+        let live = state["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["lifecycle"] == "ready")
+            .count();
+        if live != if race == "close" { 1 } else { 2 }
+            || clicked
+                .as_ref()
+                .is_ok_and(|r| r["openedTabs"][0].is_object())
+        {
+            return Err(format!("{race} 旧请求创建了新页 {live}"));
+        }
+        if race != "close" {
+            close_tab_impl(app, &host, session, &source)?
+        }
+        results.push(race);
+    }
+    browser_set_visible(app.clone(), app.state(), session.into(), tab.into(), true)?;
+    let user = manual_input(app, view).await?;
+    crate::diagnostics::diagnostics_flush().await?;
+    let exported = export_check(view, &root).await?;
+    Ok(
+        json!({"status":"ok","selectionFailure":true,"eventLoss":true,"races":results,"manual":user,"exported":exported}),
+    )
+}
+
+async fn manual_input(app: &AppHandle, view: &Webview) -> Result<bool, String> {
+    use tauri::Listener;
+    let (send, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let listener = app.listen("aaw://browser-popup", move |ev| {
+        let _ = send.send(ev.payload().to_owned());
+    });
+    native_click(view, "#detail").await?;
+    let event = tokio::time::timeout(Duration::from_secs(4), rx.recv())
+        .await
+        .map_err(|_| "用户点击无回调")?
+        .ok_or("用户事件丢失")?;
+    app.unlisten(listener);
+    if !event.contains("/detail#/v2/task_detail") || rx.try_recv().is_ok() {
+        return Err("用户弹窗目标或数量不匹配".into());
+    }
+    Ok(true)
+}
+async fn native_click(view: &Webview, selector: &str) -> Result<(), String> {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::*,
+    };
+    unsafe extern "system" fn renderer(hwnd: HWND, param: LPARAM) -> i32 {
+        let mut class = [0u16; 128];
+        let len = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), 128) };
+        if String::from_utf16_lossy(&class[..len as usize]) == "Chrome_RenderWidgetHostHWND" {
+            unsafe {
+                *(param as *mut HWND) = hwnd;
+            }
+            return 0;
+        }
+        1
+    }
+    let point=evaluate(view,&format!("(()=>{{const b=document.querySelector('{}');b.scrollIntoView();const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2].map(n=>Math.round(n*devicePixelRatio))}})()",selector)).await?;
+    let xy = (point[0].as_i64().ok_or("缺少横坐标")? | point[1].as_i64().ok_or("缺少纵坐标")? << 16)
+        as isize;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    view.with_webview(move |platform| unsafe {
+        let mut parent = windows::Win32::Foundation::HWND::default();
+        let mut hwnd: HWND = std::ptr::null_mut();
+        if platform.controller().ParentWindow(&mut parent).is_ok() {
+            EnumChildWindows(
+                parent.0,
+                Some(renderer),
+                std::ptr::addr_of_mut!(hwnd) as isize,
+            );
+        }
+        let ok = !hwnd.is_null()
+            && PostMessageW(hwnd, WM_MOUSEMOVE, 0, xy) != 0
+            && PostMessageW(hwnd, WM_LBUTTONDOWN, 1, xy) != 0
+            && PostMessageW(hwnd, WM_LBUTTONUP, 0, xy) != 0;
+        let _ = tx.send(ok);
+    })
+    .map_err(|e| e.to_string())?;
+    if !rx.await.unwrap_or(false) {
+        return Err("无法投递原生鼠标事件".into());
+    }
+    Ok(())
+}
+async fn export_check(view: &Webview, root: &std::path::Path) -> Result<usize, String> {
+    use crate::diagnostics::{diagnostics_export, diagnostics_query};
+    let script =
+        std::fs::read_to_string(root.join("popup-export.js")).map_err(|e| e.to_string())?;
+    let rows = diagnostics_query(
+        serde_json::from_value(json!({"channel":"browser-popup"})).map_err(|e| e.to_string())?,
+    )
+    .await?;
+    let js = format!("window.popupRows={};{}\n;true", json!(rows), script);
+    evaluate(view, &js)
+        .await
+        .map_err(|e| e.chars().take(300).collect::<String>())?;
+    native_click(view, "#export-popup").await?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let query = loop {
+        let q = evaluate(view, "window.popupQuery||null").await?;
+        if !q.is_null() {
+            break q;
+        }
+        if Instant::now() > deadline {
+            return Err("未触发导出按钮".into());
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    if query["channel"] != "browser-popup" {
+        return Err(format!("导出筛选错误 {query}"));
+    }
+    let path = root.join("popup.jsonl");
+    let exported = diagnostics_export(
+        path.to_string_lossy().into_owned(),
+        serde_json::from_value(query).map_err(|e| e.to_string())?,
+    )
+    .await?;
+    let data = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if data.contains("do-not-log")
+        || data.contains("/second?")
+        || exported != rows.len()
+        || exported == 0
+        || data.lines().count() != exported
+    {
+        return Err(format!("导出未脱敏或数量错误 {exported} {}", rows.len()));
+    }
+    for line in data.lines() {
+        let record: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if record["channel"] != "browser-popup" {
+            return Err("导出包含无关模块".into());
+        }
+    }
+    evaluate(view, &format!("window.finishExport({exported});true")).await?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while evaluate(
+        view,
+        &format!("document.body.textContent.includes('已导出 {exported} 条')"),
+    )
+    .await?
+        != true
+    {
+        if Instant::now() > deadline {
+            return Err("导出未展示成功回执".into());
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    Ok(exported)
 }

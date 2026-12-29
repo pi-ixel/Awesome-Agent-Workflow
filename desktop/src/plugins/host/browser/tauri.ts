@@ -229,6 +229,11 @@ export function createBrowserHost(
     setZoom: async (sessionId, tabId, zoom) => {
       await nativeInvoke("browser_set_zoom", { sessionId, tabId, zoom });
     },
+    openBlockedPopup: (sessionId, popupId) =>
+      nativeInvoke<BrowserTab>("browser_open_blocked_popup", {
+        sessionId,
+        popupId,
+      }),
     snapshot: (sessionId) =>
       nativeInvoke<BrowserSpace>("browser_snapshot", { sessionId }),
     createMcpEndpoint: (options) =>

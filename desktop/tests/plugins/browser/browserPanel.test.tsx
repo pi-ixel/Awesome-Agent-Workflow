@@ -268,6 +268,68 @@ describe("TD-024-U02 活动驱动浏览器控件", () => {
     expect(screen.queryByText("就绪")).not.toBeInTheDocument();
   });
 
+  it("重新挂载时选中宿主已打开的弹窗标签", async () => {
+    const fake = host();
+    const current = spaceWithTab();
+    fake.createSpace = vi.fn().mockResolvedValue({
+      ...current,
+      activeTabId: "tab-2",
+      tabs: [
+        ...current.tabs,
+        {
+          ...current.tabs[0],
+          tabId: "tab-2",
+          committedUrl: "https://example.test/detail",
+        },
+      ],
+    });
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "地址栏" })).toHaveValue(
+        "https://example.test/detail",
+      ),
+    );
+  });
+
+  it("拦截弹窗可查看原因并单次接管打开", async () => {
+    const fake = host();
+    const current = spaceWithTab();
+    fake.createSpace = vi
+      .fn()
+      .mockResolvedValue({
+        ...current,
+        agentActive: true,
+        blockedPopups: [
+          {
+            popupId: "p-1",
+            sourceTabId: "tab-1",
+            target: "https://example.test",
+            reason: "POPUP_LIMIT_EXCEEDED",
+            timestampMs: 1700000000000,
+            canOpen: true,
+          },
+        ],
+      });
+    const openBlockedPopup = vi.fn().mockResolvedValue(current.tabs[0]);
+    fake.openBlockedPopup = openBlockedPopup;
+    fake.snapshot = vi.fn().mockResolvedValue(current);
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "已拦截 1 个弹窗" }),
+    );
+    expect(screen.getByText(/每次操作最多打开一个标签页/)).toBeVisible();
+    expect(screen.getByText(/https:\/\/example.test/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "接管并打开" }));
+    await waitFor(() =>
+      expect(openBlockedPopup).toHaveBeenCalledWith("session-a", "p-1"),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "已拦截 1 个弹窗" }),
+      ).toBeNull(),
+    );
+  });
+
   it("AI 活动时禁用用户页面控件", async () => {
     const fake = host();
     fake.createSpace = vi.fn().mockResolvedValue({
