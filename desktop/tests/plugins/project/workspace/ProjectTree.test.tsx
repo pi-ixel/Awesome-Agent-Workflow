@@ -9,7 +9,7 @@ import { formatRemoteProjectPath, newProjectPath, pathKey } from "../../../../sr
 import { webviewStorage } from "../../../../src/plugins/host/storage/storage.ts";
 /**
  * 项目树（左栏）测试：冷启动空态（无任何已知项目时给一行添加指引）；
- * 置顶带（无分组头，hover 前导槽显钉子）与置顶菜单；会话子节点分页呈现
+ * 置顶分组（会话和项目共享折叠开关）与置顶菜单；会话子节点分页呈现
  * （默认最近 5 条 + 「加载更多」逐页纳新）。树行交互与徽标见 workbench 级
  * 测试（workbench.test.tsx 经 App 集成渲染）。
  */
@@ -397,7 +397,8 @@ describe("ProjectTree 扩展按钮", () => {
     });
     useWorkbenchUiStore.setState({ contextPath: PATH, viewId: "session" });
     render(<ProjectTree />, { wrapper: fixture.Wrapper });
-    fireEvent.click(screen.getByRole("button", { name: "工作流" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作流" }));
 
     expect(useWorkbenchUiStore.getState()).toMatchObject({
       contextPath: PATH,
@@ -413,9 +414,6 @@ describe("ProjectTree 冷启动空态", () => {
     expect(
       screen.getByText("还没有项目，点分组标题行的 ＋ 添加"),
     ).toBeInTheDocument();
-    // 添加入口住「项目」分组标题行尾（ZCode PurposeSections 段头动作
-    // 位）：置顶带无分组头（ZCode SortableProjects 形态），空时不渲染，
-    // 全树只有一枚【+】
     const triggers = screen.getAllByRole("button", {
       name: "新建会话或添加项目",
     });
@@ -425,6 +423,7 @@ describe("ProjectTree 冷启动空态", () => {
     // 只是没有行；「收藏」分组已退役（置顶语义迁移，见 workspaceStore）
     expect(screen.getByLabelText("项目")).toBeInTheDocument();
     expect(screen.queryByLabelText("收藏")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "置顶" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("置顶")).not.toBeInTheDocument();
   });
 
@@ -468,7 +467,7 @@ describe("ProjectTree 冷启动空态", () => {
 });
 
 describe("ProjectTree 置顶带", () => {
-  it("置顶行带无分组头（aria-label=置顶）；按置顶顺序排布", () => {
+  it("置顶分组的项目列表按置顶顺序排布", () => {
     const pathA = "D:/dev/aaa";
     const pathB = "D:/dev/bbb";
     useWorkspaceStore.setState({
@@ -482,7 +481,7 @@ describe("ProjectTree 置顶带", () => {
     render(<ProjectTree />, { wrapper: fixture.Wrapper });
     const band = screen.getByLabelText("置顶");
     expect(band.tagName).toBe("UL");
-    // 置顶带内行序 = lastOpenedAt 倒序（pathB 10-21 最新在前、PATH 10-20 沉后）
+    // 置顶顺序独立于最近打开时间。
     const titles = getAllByHint(band, /D:\/dev/)
       .map((el) => el.getAttribute("data-hint"));
     expect(titles).toEqual([PATH, pathB]);
@@ -495,7 +494,7 @@ describe("ProjectTree 置顶带", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("置顶行 hover 前导槽显 Pin（group-hover 类断言，无常驻占位）；菜单「取消置顶」带 PinOff 图标", () => {
+  it("置顶项目悬停文件夹时显示展开箭头；菜单「取消置顶」带 PinOff 图标", () => {
     useWorkspaceStore.setState({
       recentWorkspaces: [{ path: PATH, lastOpenedAt: "2026-10-20T10:00:00Z" }],
       pinnedPaths: [PATH],
@@ -504,16 +503,16 @@ describe("ProjectTree 置顶带", () => {
     const row = getByHint(screen.getByLabelText("置顶"), PATH);
     // 行根挂命名组（ZCode ProjectNodeContent 的 group/project-row 同名）
     expect(row.closest("div")?.className).toContain("group/project-row");
-    // 前导槽：文件夹 wrapper hover 时 hidden，钉子 hover 时 block（双态替换）
+    // 仅在文件夹上悬停时替换为箭头。
     const slot = row.querySelector("span[aria-hidden='true']");
     expect(slot).not.toBeNull();
     const folderWrapper = slot!.querySelector("span");
     expect(folderWrapper?.className).toContain(
-      "group-hover/project-row:hidden",
+      "group-hover/glyph:invisible",
     );
-    const pinSvg = slot!.querySelector("svg.hidden");
-    expect(pinSvg?.getAttribute("class")).toContain(
-      "group-hover/project-row:block",
+    const chevron = slot!.querySelector("svg.invisible");
+    expect(chevron?.getAttribute("class")).toContain(
+      "group-hover/glyph:visible",
     );
     // 菜单「取消置顶」的图标是 pin-off（4 段 path，含对角删除线）
     fireEvent.contextMenu(row);
@@ -561,29 +560,24 @@ describe("ProjectTree 置顶任务带（会话级置顶，ZCode TID_PROJECT_PINN
     });
   }
 
-  it("会话行悬停按钮置顶，菜单不再提供置顶；原位保留", async () => {
+  it("菜单和行尾置顶只保留一行，新增时打开折叠的分组，取消后回到原项目", async () => {
     seedSessions();
     render(<ProjectTree />, { wrapper: fixture.Wrapper });
-    // 树叶子的菜单：打开会话 + 置顶（ZCode TaskActionMenuContent 的 pin 同位）
-    const leaf = screen.getByRole("button", { name: /会话 · 甲/ });
-    fireEvent.contextMenu(leaf);
-    const menu = screen.getByRole("menu", { name: "会话菜单" });
-    expect(
-      within(menu).queryByRole("menuitem", { name: "置顶" }),
-    ).not.toBeInTheDocument();
-    fireEvent.keyDown(menu, { key: "Escape" });
-    await userEvent.click(
-      within(leaf.closest("li")!).getByRole("button", { name: "置顶会话" }),
-    );
-
-    // 置顶任务带出现（aria-label=置顶任务，行 title=所属项目路径）
+    const first = () => screen.getByRole("button", { name: /会话 · 甲/ });
+    fireEvent.contextMenu(first());
+    await userEvent.click(screen.getByRole("menuitem", { name: "置顶" }));
     const band = screen.getByLabelText("置顶任务");
     expect(getByHint(band, PATH)).toBeInTheDocument();
-    expect(within(band).getByText("会话 · 甲")).toBeInTheDocument();
-    // 原位保留：带内一行 + 项目树叶子一行（会话不因置顶从树里消失）
-    expect(screen.getAllByRole("button", { name: /会话 · 甲/ })).toHaveLength(
-      2,
-    );
+    expect(band).toContainElement(first());
+    await userEvent.click(screen.getByRole("button", { name: "置顶", expanded: true }));
+    const second = screen.getByRole("button", { name: /会话 · 乙/ });
+    await userEvent.click(within(second.closest("li")!).getByRole("button", { name: "置顶会话" }));
+    expect(screen.getByRole("button", { name: "置顶", expanded: true })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /会话 · 乙/ })).toHaveLength(1);
+    fireEvent.contextMenu(first());
+    await userEvent.click(screen.getByRole("menuitem", { name: "取消置顶" }));
+    expect(screen.getByLabelText("置顶任务")).not.toContainElement(first());
+    expect(first()).toBeVisible();
   });
 
   it("带序 = 置顶先后（最新在前）；带行按钮「取消置顶」即离带", async () => {
@@ -628,6 +622,13 @@ describe("ProjectTree 置顶任务带（会话级置顶，ZCode TID_PROJECT_PINN
       taskBand.compareDocumentPosition(projectBand) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).not.toBe(0);
+
+    const fold = screen.getByRole("button", { name: "置顶", expanded: true });
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(taskBand.closest("[data-open]")).toBe(projectBand.closest("[data-open]"));
+    expect(taskBand.closest("[data-open]")).toHaveAttribute("data-open", "false");
+    fireEvent.click(fold);
 
     // 无置顶会话：带不渲染（project-sidebar 同款——空带不存在）
     act(() => {
@@ -674,29 +675,29 @@ describe("ProjectTree 会话子节点分页", () => {
       screen.queryByRole("button", { name: /会话 07/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "展开其余会话 +7" }),
+      screen.getByRole("button", { name: "再显示 5 条 剩余 7" }),
     ).toBeVisible();
 
     // 第一页：5 → 10
     await user.click(
-      screen.getByRole("button", { name: "展开其余会话 +7" }),
+      screen.getByRole("button", { name: "再显示 5 条 剩余 7" }),
     );
     expect(screen.getByRole("button", { name: /会话 03/ })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: /会话 02/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "展开其余会话 +2" }),
+      screen.getByRole("button", { name: "再显示 2 条 剩余 2" }),
     ).toBeVisible();
 
     // 第二页：10 → 12，收起后恢复第一页
     await user.click(
-      screen.getByRole("button", { name: "展开其余会话 +2" }),
+      screen.getByRole("button", { name: "再显示 2 条 剩余 2" }),
     );
     expect(screen.getByRole("button", { name: /会话 01/ })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "收起至最近 5 条 共 12" }));
+    await user.click(screen.getByRole("button", { name: "收起至最近 5 条 共 12 条" }));
     expect(screen.queryByRole("button", { name: /会话 07/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "展开其余会话 +7" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "再显示 5 条 剩余 7" })).toBeVisible();
     // 模型 a：「＋ 新会话」灰行移除，新建走行尾动作栏图标
     expect(
       screen.queryByRole("button", { name: "新会话（pager）" }),
@@ -709,7 +710,7 @@ describe("ProjectTree 会话子节点分页", () => {
     expect(screen.getByRole("button", { name: /会话 12/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /会话 08/ })).toBeVisible();
     expect(
-      screen.queryByRole("button", { name: /展开其余会话|收起至最近/ }),
+      screen.queryByRole("button", { name: /再显示|收起至最近/ }),
     ).not.toBeInTheDocument();
   });
 });

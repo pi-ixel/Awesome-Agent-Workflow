@@ -13,7 +13,6 @@ import {
   nativeConfigurationStatus,
 } from "../host/service.ts";
 import { KanbanIcon } from "../../shared/ui/icons.tsx";
-import activeTaskBoardIcon from "../../shared/assets/activity-rail/task-board.webp";
 import {
   createBoard,
   parseView,
@@ -259,7 +258,6 @@ export function apply(ctx: Context) {
       label: "任务看板",
       order: 15,
       Icon: KanbanIcon,
-      activeIconSrc: activeTaskBoardIcon,
       View: () => createElement(BoardSidebar, { board, project }),
       WorkArea: () =>
         createElement(BoardWorkspace, {

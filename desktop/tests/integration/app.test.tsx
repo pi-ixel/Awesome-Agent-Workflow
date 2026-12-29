@@ -291,7 +291,8 @@ describe("App 主布局", () => {
       });
     });
     const tree = await screen.findByLabelText("项目树", undefined, { timeout: 3_000 });
-    await userEvent.click(within(tree).getByRole("button", { name: "工作流" }));
+    await userEvent.click(within(tree).getByRole("button", { name: "更多操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "工作流" }));
     // 总览的顶栏：项目名 + 返回按钮（全应用唯一顶栏，无 crumb 重影）
     expect(
       screen.getByRole("heading", { name: "demo-project" }),
@@ -313,6 +314,41 @@ describe("App 主题绑定", () => {
     expect(document.documentElement.classList.contains("theme-warm")).toBe(
       false,
     );
+  });
+
+  it("侧栏和设置双向同步主题，复用同一圆形扩散动画", async () => {
+    const root = document.documentElement;
+    // jsdom 缺少视图过渡接口，保留真实的主题绑定和两个入口的点击路径。
+    const animate = vi.fn();
+    const transition = vi.fn((update: () => void) => {
+      update();
+      return { ready: Promise.resolve(), finished: Promise.resolve() };
+    });
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: transition });
+    Object.defineProperty(root, "animate", { configurable: true, value: animate });
+    try {
+      renderDesktopApp(services.workbench);
+      const rail = within(screen.getByRole("navigation", { name: "工作台导航" }));
+      await userEvent.click(rail.getByRole("button", { name: "切换至暖白" }));
+      expect(root).toHaveClass("theme-warm");
+      expect(rail.getByRole("button", { name: "切换至暗夜" })).toBeVisible();
+      await userEvent.click(rail.getByRole("button", { name: "设置" }));
+      const settings = within(screen.getByRole("dialog", { name: "设置" }));
+      expect(settings.getByRole("button", { name: "暖白" })).toHaveAttribute("aria-pressed", "true");
+      await userEvent.click(settings.getByRole("button", { name: "暗夜" }));
+      expect(root).not.toHaveClass("theme-warm");
+      await userEvent.click(settings.getByRole("button", { name: "关闭设置" }));
+      expect(rail.getByRole("button", { name: "切换至暖白" })).toBeVisible();
+      expect(transition).toHaveBeenCalledTimes(2);
+      expect(animate).toHaveBeenCalledTimes(2);
+      for (const [frames, options] of animate.mock.calls) {
+        expect(frames).toMatchObject({ clipPath: [expect.stringMatching(/^circle\(0px at /), expect.stringMatching(/^circle\(/)] });
+        expect(options).toMatchObject({ duration: 720, pseudoElement: "::view-transition-new(root)" });
+      }
+    } finally {
+      Reflect.deleteProperty(document, "startViewTransition");
+      Reflect.deleteProperty(root, "animate");
+    }
   });
 
   it("设置为暖白：根元素挂 theme-warm 类，切回暗夜即移除", () => {

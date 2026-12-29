@@ -232,6 +232,52 @@
     flex-shrink: 0;
   }
 
+  /* 导航和项目树共用一张底色，唯一的分隔线贴着工作区。 */
+  html:not(.theme-glass) .workspace-sidebar {
+    background-image: linear-gradient(108deg, var(--color-sidebar-start), var(--color-sidebar-middle) 58%, var(--color-sidebar-end));
+  }
+  .workspace-sidebar {
+    border-inline-end: 1px solid var(--color-border);
+  }
+  .workspace-rail[data-expanded="true"] [data-rail-entries] {
+    margin-inline-start: 0.375rem;
+  }
+  .workspace-rail[data-expanded="false"] [data-rail-account] .action-button-label {
+    display: none;
+  }
+  .workspace-sidebar-toggle {
+    background-color: color-mix(in srgb, var(--color-sidebar), var(--color-base) 25%);
+    border: 1px solid var(--color-border);
+    border-bottom-color: var(--color-line-strong);
+    box-shadow: 0 1px 2px var(--color-hover), 0 3px 5px var(--color-hover);
+    color: var(--color-ink-subtle);
+  }
+  /* 每一行画自己的弧线，最后一个子节点自然收口。 */
+  .project-session-list {
+    padding-inline-start: calc(1.375rem + var(--ui-icon-unit) * 8);
+  }
+  .project-session-list > li {
+    position: relative;
+  }
+  .project-session-list > li::before,
+  .project-session-list > li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset-inline-start: -0.75rem;
+    top: -0.125rem;
+    border-inline-start: 1px solid var(--color-line-strong);
+  }
+  .project-session-list > li::before {
+    width: 0.75rem;
+    height: calc(0.125rem + 0.9375rem);
+    border-bottom: 1px solid var(--color-line-strong);
+    border-end-start-radius: var(--radius-control);
+  }
+  .project-session-list > li:not(:last-child)::after {
+    bottom: 0;
+  }
+
   .sidebar-account-avatar {
     color: var(--color-avatar-ink);
     background: linear-gradient(150deg, var(--color-avatar-violet) 50%, var(--color-avatar-blue) 50%);
@@ -548,6 +594,9 @@ html.theme-warm {
      与运行时渲染不一致，实测截图：暗色侧栏 #2b2b2b 与输入框/卡片同调，
      内容区 #161616；侧栏比内容亮一档，靠 1px 白 10% 描边分隔） */
   --color-base: #161616; /* 内容区底：Zai dark background */
+  --color-sidebar-start: #2b2a29;
+  --color-sidebar-middle: #28292c;
+  --color-sidebar-end: #26282d;
   --color-sidebar: #2b2b2b; /* 左列：Zai dark background-win-alt（实测 ZCode 暗色侧栏 = 输入框色） */
   --color-surface: #2b2b2b; /* 卡片 / 面板 / 输入卡：Zai dark card */
   --color-surface-subtle: var(--color-surface); /* 无边框的行内确认和只读状态 */
@@ -868,6 +917,9 @@ html.theme-warm {
 
 html.theme-warm {
   --color-base: #ffffff; /* 内容区底 */
+  --color-sidebar-start: #fbfaf8;
+  --color-sidebar-middle: #f8f8fa;
+  --color-sidebar-end: #f6f7fb;
   --color-sidebar: #f6f6f7; /* 左列：图标栏和项目树 */
   --color-surface: #ffffff; /* 卡片 / 面板：Zai light card */
   --color-surface-subtle: var(--color-sidebar);

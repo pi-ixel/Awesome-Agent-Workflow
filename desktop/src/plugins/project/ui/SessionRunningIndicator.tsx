@@ -25,7 +25,7 @@ export function SessionRunningIndicator({
       {inConversation ? (
         <BrandOrb paused={paused} className="ui-icon-28" />
       ) : (
-        <Spinner className="ui-icon-16 shrink-0 text-ink-mute" />
+        <Spinner className="ui-icon-16 shrink-0 text-icon-blue" />
       )}
     </span>
   );

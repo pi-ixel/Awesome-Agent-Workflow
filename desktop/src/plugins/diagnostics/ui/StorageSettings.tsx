@@ -1,10 +1,11 @@
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { createStore } from "zustand/vanilla";
 import { ActionButton } from "../../../shared/ui/controls";
-import { XIcon } from "../../../shared/ui/icons.tsx";
+import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
+import { HardDriveIcon, TriangleAlertIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { settingsNumberInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
 import type { DiagnosticsReader } from "../types.ts";
 import type { StorageRow } from "../capture/storageRegistry.ts";
@@ -202,7 +203,10 @@ export function createStorageSettings(
     );
   }
 
-  function Monitor() {
+  function Monitor({ collapsed = false }: { readonly collapsed?: boolean }) {
+    const panelId = useId();
+    const trigger = useRef<HTMLButtonElement>(null);
+    const popover = useRef<HTMLDivElement>(null);
     const { notices, rows, thresholds } = useStore(model);
     const configuration = useStore(nativeConfigurationStatus);
     const conversation = useStore(nativeConversationTextStatus);
@@ -227,123 +231,122 @@ export function createStorageSettings(
         clearInterval(timer);
       };
     }, []);
-    function dismissNotice() {
-      model.setState((state) => ({ notices: state.notices.slice(1) }));
+    // 收起与展开共用一个监视器，切换侧栏不重启轮询，也不重置关闭状态。
+    const background = backgroundFailure && backgroundMessage !== dismissedFailure
+      ? backgroundFailure
+      : undefined;
+    if (!failure && !background && !notice) return null;
+    const error = !!(failure || background);
+    const title = failure
+      ? (configuration.error ? "配置未保存" : "输入内容未保存")
+      : background ? `${background.label}保存失败` : `${notice?.label}超限`;
+    const detail = failure || (background ? backgroundMessage :
+      notice && noticeBytes !== undefined
+        ? `${(noticeBytes / MIB).toFixed(1)}/${thresholdMiB(thresholds ?? {}, notice)} MiB`
+        : "");
+    const Icon = error ? TriangleAlertIcon : HardDriveIcon;
+    const tone = error ? "text-danger-ink" : "text-warn-ink";
+    function dismiss() {
+      popover.current?.hidePopover();
+      if (background) setDismissedFailure(backgroundMessage);
+      else model.setState((state) => ({ notices: state.notices.slice(1) }));
     }
+    const content = (
+      <SidebarFooterRow className={`min-w-0 gap-1 rounded-popover px-2 py-2 ${error ? "bg-danger-bg" : "bg-warn-bg"}`}>
+        <Icon className={`ui-icon-16 mx-1 shrink-0 ${tone}`} />
+        <div className="min-w-0 flex-1">
+          <p className={`text-ui-sm font-medium [overflow-wrap:anywhere] ${tone}`}>{title}</p>
+          {detail && (
+            <p
+              data-hint={detail}
+              className={`text-ui-xs text-ink-subtle tabular-nums ${error ? "truncate" : "[overflow-wrap:anywhere]"}`}
+            >
+              {detail}
+            </p>
+          )}
+        </div>
+        {failure ? (
+          <ActionButton
+            size="compact"
+            tone="secondary"
+            disabled={configuration.saving || conversation.saving}
+            onClick={() => void loadNativeConfiguration().then(() => flushNativeConfiguration())}
+          >
+            重试
+          </ActionButton>
+        ) : (
+          <>
+            <ActionButton
+              tone="ghost"
+              size="compact"
+              className="shrink-0"
+              onClick={() => {
+                dismiss();
+                openStorageSettings();
+              }}
+            >
+              {background ? "查看存储" : "管理"}
+            </ActionButton>
+            <IconButton
+              iconSize="compact"
+              type="button"
+              aria-label={background ? "关闭" : "关闭提醒"}
+              data-hint="关闭提醒"
+              className="grid shrink-0 place-items-center rounded-control text-ink-subtle hover:bg-hover hover:text-ink focus-visible:keyboard-focus-marker"
+              onClick={dismiss}
+            >
+              <XIcon className="ui-icon-14" />
+            </IconButton>
+          </>
+        )}
+      </SidebarFooterRow>
+    );
     return (
       <aside
         aria-label="存储提醒"
-        className={`flex min-w-0 shrink-0 flex-col gap-2 px-3 text-sm ${sidebarFooterInset}`}
+        className={collapsed ? `flex justify-center ${sidebarFooterInset}` : "min-w-0 px-3"}
       >
-        {failure && (
-          <div role="alert" className={noticeCard}>
-            <p className="font-medium">
-              {configuration.error ? "配置未保存" : "输入内容未保存"}
-            </p>
-            <p data-hint={failure} className="truncate text-xs text-ink-mute">
-              {failure}
-            </p>
-            <ActionButton
-              size="regular"
-              tone="secondary"
+        {collapsed ? (
+          <>
+            <IconButton
+              ref={trigger}
               type="button"
-              disabled={configuration.saving || conversation.saving}
-              onClick={() =>
-                void (async () => {
-                  await loadNativeConfiguration();
-                  await flushNativeConfiguration();
-                })()
-              }
+              iconSize="rail"
+              popoverTarget={panelId}
+              aria-label={title}
+              aria-controls={panelId}
+              data-hint={title}
+              className={`grid place-items-center rounded-control hover:bg-hover focus-visible:keyboard-focus-marker ${tone}`}
             >
-              重试
-            </ActionButton>
-          </div>
-        )}
-        {backgroundFailure &&
-          backgroundMessage !== dismissedFailure &&
-          !failure && (
-            <div role="status" className={noticeCard}>
-              <p className="font-medium">{backgroundFailure?.label}保存失败</p>
-              <p
-                data-hint={backgroundMessage}
-                className="truncate text-xs text-ink-mute"
-              >
-                {backgroundMessage}
-              </p>
-              <div className="flex items-center gap-2">
-                <ActionButton
-                  size="regular"
-                  tone="secondary"
-                  type="button"
-                  onClick={() => {
-                    setDismissedFailure(backgroundMessage);
-                    openStorageSettings();
-                  }}
-                >
-                  查看存储
-                </ActionButton>
-                <ActionButton
-                  size="regular"
-                  tone="secondary"
-                  type="button"
-                  onClick={() => setDismissedFailure(backgroundMessage)}
-                >
-                  关闭
-                </ActionButton>
-              </div>
-            </div>
-          )}
-        <div aria-live="polite">
-          {notice &&
-            !failure &&
-            (!backgroundFailure || backgroundMessage === dismissedFailure) && (
-              <SidebarFooterRow className="gap-1.5 border-t border-line/60 text-xs">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
-                  <span
-                    data-hint={notice.label}
-                    className="min-w-0 max-w-full font-medium text-warn-ink [overflow-wrap:anywhere]"
-                  >
-                    存储超阈值
-                  </span>
-                  {noticeBytes !== undefined && (
-                    <span className="min-w-0 max-w-full tabular-nums text-ink-mute [overflow-wrap:anywhere]">
-                      {(noticeBytes / MIB).toFixed(1)}/
-                      {thresholdMiB(thresholds ?? {}, notice)} MiB
-                    </span>
-                  )}
-                </div>
-                <ActionButton
-                  tone="ghost"
-                  size="compact"
-                  type="button"
-                  className="shrink-0"
-                  onClick={() => {
-                    dismissNotice();
-                    openStorageSettings();
-                  }}
-                >
-                  管理
-                </ActionButton>
-                <IconButton iconSize="compact"
-                  type="button"
-                  aria-label="关闭提醒"
-                  className="grid shrink-0 place-items-center rounded-control text-ink-mute hover:bg-hover hover:text-ink focus-visible:keyboard-focus-marker"
-                  onClick={dismissNotice}
-                >
-                  <XIcon aria-hidden="true" className="ui-icon-14" />
-                </IconButton>
-              </SidebarFooterRow>
-            )}
-        </div>
+              <span className="relative">
+                <Icon className="ui-icon-18" />
+                <span className="absolute -top-1 -right-1 size-1.5 rounded-pill bg-current ring-2 ring-sidebar" />
+              </span>
+            </IconButton>
+            <HintSurface
+              open
+              role="group"
+              aria-label={title}
+              id={panelId}
+              ref={popover}
+              popover="auto"
+              onToggle={(event) => {
+                if (event.newState !== "open" || !trigger.current) return;
+                const bottom = trigger.current.getBoundingClientRect().bottom;
+                event.currentTarget.style.bottom = `${Math.max(8, Math.min(window.innerHeight - bottom, window.innerHeight - event.currentTarget.offsetHeight - 8))}px`;
+              }}
+              className="fixed inset-auto left-12 m-0 w-72 max-w-[calc(100dvw-4rem)] p-1"
+            >
+              {content}
+            </HintSurface>
+          </>
+        ) : <div role={failure ? "alert" : "status"}>{content}</div>}
       </aside>
     );
   }
 
   return { Settings, Monitor };
 }
-
-const noticeCard =
-  "pointer-events-auto space-y-2 rounded-popover border border-line bg-raised p-3 text-ink shadow-floating";
 
 function groupBytes(
   rows: readonly StorageRow[],

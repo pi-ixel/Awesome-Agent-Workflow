@@ -2,7 +2,6 @@ import type { Context } from "cordis";
 import { createElement, useEffect, useMemo, type ReactNode } from "react";
 import { createStore } from "zustand";
 import { MessageCircleIcon } from "../../../shared/ui/icons.tsx";
-import activeConversationsIcon from "../../../shared/assets/activity-rail/conversations.webp";
 import type { SkillsService } from "../../skills/service.ts";
 import type { SkillsSettingsView } from "../../skills/types.ts";
 import type { GitService } from "../../git/service.ts";
@@ -251,7 +250,6 @@ export function apply(ctx: Context): void {
       default: true,
       keepMounted: true,
       Icon: MessageCircleIcon,
-      activeIconSrc: activeConversationsIcon,
       View: Sidebar,
       unread: {
         // 私有工作区的会话不在项目树里，由登记它的插件自己提醒。
