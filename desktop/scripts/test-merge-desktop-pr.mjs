@@ -35,11 +35,10 @@ const fixture = (isRelease = false) => {
     ],
   };
   const frontend = [
-    "Typecheck",
     "ESLint",
     "Vitest 1/2",
     "Vitest 2/2",
-    "Build and installer checks",
+    "Typecheck and installer checks",
     ...Array.from({ length: 8 }, (_, i) => `Edge ${i + 1}/8`),
   ];
   const nodes = [

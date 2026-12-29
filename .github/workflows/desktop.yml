@@ -198,11 +198,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { task: static, label: Typecheck }
           - { task: lint, label: ESLint }
           - { task: unit, label: Vitest 1/2, shard: 1 }
           - { task: unit, label: Vitest 2/2, shard: 2 }
-          - { task: packaging, label: Build and installer checks }
+          - { task: packaging, label: Typecheck and installer checks }
           - { task: edge, label: Edge 1/8, shard: 1 }
           - { task: edge, label: Edge 2/8, shard: 2 }
           - { task: edge, label: Edge 3/8, shard: 3 }
@@ -219,7 +218,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: ${{ matrix.task == 'static' && github.ref_type == 'tag' && '0' || '1' }}
+          fetch-depth: ${{ matrix.task == 'packaging' && github.ref_type == 'tag' && '0' || '1' }}
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
           sparse-checkout: |
             desktop
@@ -233,10 +232,10 @@ jobs:
       - name: Install frontend dependencies
         uses: ./desktop/scripts/ci-node
         with:
-          save: ${{ matrix.task == 'static' || matrix.task == 'lint' }}
+          save: ${{ matrix.task == 'packaging' || matrix.task == 'lint' }}
 
       - name: Validate Desktop version and tag
-        if: matrix.task == 'static'
+        if: matrix.task == 'packaging'
         run: |
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
@@ -258,9 +257,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Release tag must point to a commit on main' }
           }
 
-      - name: Typecheck
-        if: matrix.task == 'static'
-        run: npm run typecheck
+      # npm run build checks the application before Vite. Keep the separate Node config check.
+      - name: Typecheck Node configuration
+        if: matrix.task == 'packaging'
+        run: node node_modules/typescript/bin/tsc --noEmit -p tsconfig.node.json
 
       - name: Lint
         if: matrix.task == 'lint'
@@ -532,6 +532,7 @@ jobs:
           key: desktop-wry-v2-debug-${{ steps.native_inputs.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
           path: |
             ~/.cargo/registry/index/index.crates.io-*
+            ~/.cargo/registry/src/index.crates.io-*/tauri-*/**
             desktop/src-tauri/target/ci-wry.json
             desktop/src-tauri/target/debug/.fingerprint/tauri-*/**
             desktop/src-tauri/target/debug/build/tauri-*/**
@@ -776,6 +777,16 @@ jobs:
         id: release_toolchain
         run: |
           $rustCommit = (rustc -vV | Select-String '^commit-hash: (\w+)$').Matches[0].Groups[1].Value
+          # Fetch in parallel with Rust restore. The normal build always rechecks the receipt.
+          if ($env:CACHE_ONLY -ne 'true') {
+            $script = Join-Path $env:RUNNER_TEMP 'desktop-browser.ps1'
+            @'
+          node scripts/fetch-agent-browser.mjs > "$PSScriptRoot/desktop-browser.log" 2>&1
+          exit $LASTEXITCODE
+          '@ | Set-Content -LiteralPath $script -Encoding utf8
+            $browser = Start-Process pwsh -WorkingDirectory $PWD.Path -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-NonInteractive','-File',('"{0}"' -f $script)
+            "DESKTOP_BROWSER_PID=$($browser.Id)" >> $env:GITHUB_ENV
+          }
           $workflowFile = git rev-parse HEAD:.github/workflows/desktop.yml
           if ($LASTEXITCODE -ne 0) { throw 'Missing workflow identity' }
           "workflow_file=$workflowFile" >> $env:GITHUB_OUTPUT
@@ -865,6 +876,7 @@ jobs:
           key: desktop-wry-v2-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
           path: |
             ~/.cargo/registry/index/index.crates.io-*
+            ~/.cargo/registry/src/index.crates.io-*/tauri-*/**
             desktop/src-tauri/target/ci-wry.json
             desktop/src-tauri/target/release/.fingerprint/tauri-*/**
             desktop/src-tauri/target/release/build/tauri-*/**
@@ -1059,6 +1071,12 @@ jobs:
               if ($ipc.State -ne 'Completed') { throw 'Release update IPC failed' }
             }
           }
+          if ($env:DESKTOP_BROWSER_PID) {
+            $browser = Get-Process -Id $env:DESKTOP_BROWSER_PID -ErrorAction SilentlyContinue
+            if ($browser -and !$browser.WaitForExit(120000)) { throw 'Browser dependency download timed out' }
+            $log = Join-Path $env:RUNNER_TEMP 'desktop-browser.log'
+            if (Test-Path $log) { Get-Content $log -Tail 2 }
+          }
           if ($env:DESKTOP_FETCH_PID) {
             $log = Join-Path $env:RUNNER_TEMP 'desktop-fetch.log'
             if (Test-Path $log) { Get-Content $log -Tail 3 }
@@ -1205,8 +1223,8 @@ jobs:
             jq -e '
               [.[].jobs[] | select(.name | test("^Check (frontend|Rust|native) \\("))]
               | group_by(.name) | map(max_by(.id))
-              | length == 20 and all(.[]; .conclusion == "success")
-            ' || { echo '::error::Expected 13 frontend, 3 Rust and 4 native checks to pass'; exit 1; }
+              | length == 19 and all(.[]; .conclusion == "success")
+            ' || { echo '::error::Expected 12 frontend, 3 Rust and 4 native checks to pass'; exit 1; }
 
       - name: Check out release signing code
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')
