@@ -427,6 +427,16 @@ export async function checkArrowCenter({
     await measureHit(i, "NativePageHit " + line, "Paging.java:" + line + ":4");
   }
   await cancelSearch("项目内容搜索");
+  await press("Home", "Home", 36);
+  await press("End", "End", 35, 8);
+  const selection = await wait(() => {
+    const text = document.getSelection()?.toString();
+    return text?.includes("class Peer") && text;
+  }, "explicit Peer selection");
+  await projectKey();
+  await wait(() => focused() && searchField().value === selection, "project search from editor selection");
+  await cancelSearch("项目内容搜索");
+  await press("ArrowLeft", "ArrowLeft", 37);
   await stage("double Shift and project search preview focus restored");
   if (tree()?.getAttribute("aria-selected") !== "true")
     await click(tree, "return file tree");

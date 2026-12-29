@@ -1013,3 +1013,33 @@ it("正文空页在下一轮继续，首个结果后仍让出渲染时间", asyn
     vi.useRealTimers();
   }
 });
+it("源码编辑器 Ctrl+Shift+F 带入明确的多行选区，不追加聊天引用", async () => {
+  const { EditorView } = await import("@codemirror/view");
+  const { draft } = setup();
+  const view = new EditorView({
+    parent: document.body,
+    doc: "a中文\nfind()z",
+    selection: { anchor: 1, head: 10 },
+  });
+  view.scrollDOM.dataset.codeScroll = "";
+  try {
+    view.focus();
+    fireEvent.keyDown(view.contentDOM, { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true });
+    const field = screen.getByLabelText<HTMLTextAreaElement>("搜索内容");
+    expect(field.value).toBe("中文\nfind()");
+    expect(draft.put).not.toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});
+
+it("文件类型随目录按需展开，收起时仍显示生效的过滤条件", () => {
+  const { enter } = setup();
+  enter();
+  expect(screen.queryByLabelText("文件类型")).toBeNull();
+  fireEvent.click(screen.getByLabelText("筛选目录"));
+  fireEvent.change(screen.getByLabelText("文件类型"), { target: { value: "*.java" } });
+  fireEvent.click(screen.getByLabelText("筛选目录"));
+  expect(screen.queryByLabelText("文件类型")).toBeNull();
+  expect(screen.getByText(/文件类型 .*java/)).toBeTruthy();
+});

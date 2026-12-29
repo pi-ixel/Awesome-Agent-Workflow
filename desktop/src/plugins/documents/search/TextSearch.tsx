@@ -56,6 +56,7 @@ type Page = {
   emptySkipped?: boolean;
 };
 type Props = {
+  initialQuery?: string;
   grant: Grant;
   root: string;
   documents: DocumentsService;
@@ -117,6 +118,7 @@ const relative = (grant: Grant, path: string) =>
   path.slice(grant.root.length + 1).replaceAll("\\", "/");
 
 export function TextSearch({
+  initialQuery,
   grant,
   root,
   documents,
@@ -124,7 +126,17 @@ export function TextSearch({
   current,
   close,
 }: Props) {
-  const [initial] = useState(() => saved.get(grant));
+  const [initial] = useState(() => {
+    const previous = saved.get(grant);
+    if (!initialQuery) return previous;
+    return {
+      form: { ...(previous?.form ?? empty), query: initialQuery },
+      expanded: previous?.expanded ?? false,
+      key: undefined,
+      offset: 0,
+      scroll: 0,
+    };
+  });
   const [form, setForm] = useState(initial?.form ?? empty);
   const [expanded, expand] = useState(initial?.expanded ?? false);
   const [wanted, select] = useState(initial?.key);
@@ -578,13 +590,6 @@ export function TextSearch({
             </ActionButton>
           ))}
         </div>
-        <PageFilterSearch
-          label="文件类型"
-          className="w-20 sm:w-32"
-          placeholder="*.java, *.ts"
-          value={form.extensions}
-          onChange={(extensions) => change({ extensions })}
-        />
         <IconButton
           aria-label="筛选目录"
           title="筛选目录"
@@ -595,11 +600,13 @@ export function TextSearch({
         </IconButton>
       </div>
       {!expanded &&
-        (form.folder ||
+        (form.extensions ||
+          form.folder ||
           form.exclude ||
           form.includeMask ||
           form.excludeMask) && (
           <div className="truncate border-b border-line px-3 py-1 text-ui-sm text-ink-subtle">
+            {form.extensions && "文件类型 " + form.extensions}{" "}
             {form.folder && "目录 " + form.folder}{" "}
             {form.exclude && "排除 " + form.exclude}{" "}
             {form.includeMask && "包含文件 " + form.includeMask}{" "}
@@ -607,7 +614,14 @@ export function TextSearch({
           </div>
         )}
       {expanded && (
-        <div className="grid grid-cols-2 gap-2 border-b border-line px-3 py-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 border-b border-line px-3 py-2 sm:grid-cols-5">
+          <PageFilterSearch
+            label="文件类型"
+            className="min-w-0"
+            placeholder="*.java, *.ts"
+            value={form.extensions}
+            onChange={(extensions) => change({ extensions })}
+          />
           <PageFilterSearch
             label="相对目录"
             className="flex-1"
@@ -711,18 +725,12 @@ export function TextSearch({
           })}
         </div>
         <div className="flex min-h-0 min-w-0 flex-col">
-          {selected && (
-            <div className="truncate border-b border-line px-3 py-2 text-ui-sm text-ink-subtle">
-              {relative(grant, selected.path)} · {selected.line}:
-              {selected.column}
-            </div>
-          )}
           {selected && preview?.row === selected && preview.target ? (
             <SearchContext target={preview.target} firstLine={preview.target.firstLine} />
           ) : (
             <p className="m-auto px-4 text-ui-sm text-ink-subtle">
               {!selected
-                ? "选择匹配行查看上下文"
+                ? null
                 : preview?.row === selected
                   ? selected.dirty
                     ? "未能核实草稿版本，仅显示匹配片段"
@@ -773,9 +781,6 @@ export function TextSearch({
               ＋ 加入当前会话
             </ActionButton>
           )}
-        <span className="hidden shrink-0 sm:inline">
-          {queryRows === 1 ? "↑ ↓ 选择 · " : ""}Shift+Enter 换行 · Enter 打开 · Esc 关闭
-        </span>
       </footer>
     </ModalShell>
   );
