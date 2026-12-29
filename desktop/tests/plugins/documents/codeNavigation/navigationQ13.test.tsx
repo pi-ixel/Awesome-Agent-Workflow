@@ -2098,6 +2098,27 @@ it("Mapper 类型通过独立悬停读签名，保留推断、歧义和取消，
   expect(link()).toBeNull();
   expect(t.resolve).not.toHaveBeenCalled();
 });
+it.each(["Escape", "关闭", "外部点击"])("导航候选退出时保留输入焦点归属 · %s", async (mode) => {
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
+  const code = (await t.row(a)).closest<HTMLElement>(".cm-content")!;
+  code.focus();
+  await t.jump(a);
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  const outside = code.closest("aside")!;
+  if (mode === "外部点击") {
+    outside.focus();
+    fireEvent.pointerDown(outside);
+  } else if (mode === "关闭") {
+    fireEvent.click(screen.getByLabelText("关闭选择定义"));
+  } else {
+    fireEvent.keyDown(modal, { key: "Escape" });
+  }
+  expect(modal).not.toBeInTheDocument();
+  expect(mode === "外部点击" ? outside : code).toHaveFocus();
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
+
 it("候选单击只选中，展开仅预览所选文件，收起与退出不产生跳转", async () => {
   const page = definitions();
   page.items.push(...definitions(c, "otherImpl").items);
