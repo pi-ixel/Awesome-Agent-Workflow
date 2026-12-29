@@ -4,6 +4,7 @@ use super::*;
 
 mod rust_drafts;
 mod prepared;
+mod pressure;
 
 // 已登记的查询在等待缓存锁时，模拟 FilePreview 重绑发出的普通导航取消。
 fn while_rebinding(scope: &Scope, input: Value, cancel_editor: bool) -> Result<Value> {
@@ -257,7 +258,8 @@ fn navigation_native_restart() {
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::fs::write(root.join("vendor.min.js"), "export class BundleOnly {}").unwrap();
+        std::fs::create_dir_all(root.join("vendor")).unwrap();
+        std::fs::write(root.join("vendor/bundle.min.js"), "export class BundleOnly {}").unwrap();
         for n in 0..65 {
             std::fs::write(root.join(format!("Only{n}.java")), format!("class Only{n} {{}}")).unwrap();
         }

@@ -46,7 +46,7 @@ pub(super) fn confirm(path: &Path, text: &str, cancel: &Cancellation) -> Result<
     Ok(())
 }
 
-fn load(path: &Path, budget: &Arc<Budget>) -> Result<(Arc<str>, Lease)> {
+fn load(path: &Path, budget: &Arc<Budget>, check: &impl Fn() -> Result<()>) -> Result<(Arc<str>, Lease)> {
     let meta = path.symlink_metadata().map_err(|_| Error::Stale)?;
     if !meta.is_file() {
         return Err(Error::Denied);
@@ -56,7 +56,17 @@ fn load(path: &Path, budget: &Arc<Budget>) -> Result<(Arc<str>, Lease)> {
         .checked_add(1)
         .and_then(|n| n.checked_mul(2))
         .ok_or(Error::BudgetExceeded)?;
-    let lease = budget.reserve(bytes)?;
+    let lease = match budget.admit(bytes) {
+        Ok(lease) => lease,
+        Err(AdmissionFailure::ExceedsCapacity) => return Err(Error::BudgetExceeded),
+        Err(AdmissionFailure::Busy) => {
+            // A competing lease may have just been released. Never wait while
+            // holding the workspace lock; let the foreground cancel this pass.
+            std::thread::yield_now();
+            check()?;
+            budget.reserve(bytes)?
+        }
+    };
     let text = read(path, len).ok_or(Error::Stale)?;
     Ok((text, lease))
 }
@@ -155,120 +165,160 @@ impl Domain {
                 plan.push((lang, id, path));
             }
         }
-        let manifest = manifest
-            .map(|path| load(&path, budget).map(|(t, lease)| (path, t, lease)))
-            .transpose()?;
         let before = self.parses();
         let session = self.rt.session(key)?;
-        let revision = session.revision();
-        let mut report = Report {
-            planned: plan.len(),
-            persistent: true,
-            ..Report::default()
-        };
-        let mut batch = Vec::new();
-        let mut leases = Vec::new();
-        let mut bytes = 0usize;
-        for (lang, id, path) in plan {
+        let mut report = Report { persistent: true, ..Report::default() };
+        // Only advance planned after a file or a whole saved transaction
+        // finishes. On pressure the failed suffix is still in original order.
+        let mut attempt = |files: &[(Language, String, PathBuf)], report: &mut Report| {
             check()?;
-            if lang == Language::Rust && manifest.is_none() {
-                report.limited = true;
+            let model = manifest.as_ref().filter(|_| files.iter().any(|f| f.0 == Language::Rust));
+            let manifest = model.map(|path| load(path, budget, &check).map(|(t, lease)| (path, t, lease))).transpose()?;
+            let revision = session.revision();
+            let mut batch = Vec::new();
+            let mut leases = Vec::new();
+            let mut bytes = 0usize;
+            for (lang, id, path) in files {
+                let lang = *lang;
+                check()?;
+                if lang == Language::Rust && manifest.is_none() {
+                    report.limited = true;
+                }
+                if idle
+                    && !batch.is_empty()
+                    && bytes.saturating_add(
+                        path.symlink_metadata().map_err(|_| Error::Stale)?.len() as usize
+                    ) > 4_000_000
+                {
+                    let n = batch.len();
+                    self.flush_saved(
+                        &session,
+                        &mut batch,
+                        bytes,
+                        report,
+                        cancel,
+                        &guard,
+                        Some((key, &paths)),
+                    )?;
+                    report.planned += n;
+                    leases.clear();
+                    bytes = 0;
+                }
+                let (text, lease) = load(path, budget, &check)?;
+                check()?;
+                if idle {
+                    self.install(lang, manifest.as_ref().map(|(_, text, _)| text.as_ref()))?;
+                    bytes += text.len();
+                    leases.push(lease);
+                    batch.push((lang, id.clone(), text));
+                    continue;
+                }
+                let analyzer = match lang {
+                    Language::Java => self.java.as_ref().map(|java| {
+                        if mapper_path(id) { java.mapper_analysis() } else { java.analysis() }
+                    }),
+                    Language::Web => self.web.as_ref().map(|a| a.spec()),
+                    Language::Rust => self.rust.as_ref().map(|a| a.analysis()),
+                };
+                let Some(analyzer) = analyzer else {
+                    report.planned += 1;
+                    report.limited = true;
+                    continue;
+                };
+                // Core prefers resident saved sources over the manifest. Never
+                // claim durability for a resident view that no longer matches disk.
+                match session.read(key, id) {
+                    Ok(snapshot) if snapshot.text != text => return Err(Error::Stale),
+                    Ok(_) | Err(Error::Missing) => {}
+                    Err(error) => return Err(error),
+                }
+                let handle = session.handle_with_files(Arc::new(Source {
+                    uri: id.clone(),
+                    text: text.clone(),
+                }));
+                check()?;
+                let receipts = self.retained().ok_or(Error::Unavailable)?;
+                drop(handle.file_facts(key, analyzer, id, cancel)?);
+                check()?;
+                let retained = self.retained().and_then(|after| after.checked_sub(receipts));
+                // The active handle can return live facts despite a failed
+                // save. Its stats have no per-write stage. Stop at this file.
+                if retained != Some(1) && !self.storage_ready() {
+                    report.storage_failure = Some("storage");
+                    return Err(Error::Unavailable);
+                }
+                #[cfg(windows)]
+                let proven = retained == Some(1) || (verify_hot && retained == Some(0) && {
+                    let hit = handle.host.read_cached_facts(key, analyzer, id, cancel)?;
+                    hit.facts.is_some() && hit.snapshot.text == text
+                });
+                #[cfg(not(windows))]
+                let proven = retained == Some(1);
+                confirm(path, &text, cancel)?;
+                if session.revision() != revision {
+                    return Err(Error::Stale);
+                }
+                report.planned += 1;
+                report.analyzed += 1;
+                if proven {
+                    if verify_hot {
+                        use sha2::{Digest, Sha256};
+                        report.verified.push((id.clone(), Sha256::digest(text.as_bytes()).into(), text.len() as u64));
+                    }
+                    report.indexed += 1;
+                } else {
+                    report.limited = true;
+                }
+                report.peak = 1;
+                report.batches = 1;
             }
-            if idle
-                && !batch.is_empty()
-                && bytes.saturating_add(
-                    path.symlink_metadata().map_err(|_| Error::Stale)?.len() as usize
-                ) > 4_000_000
-            {
+            check()?;
+            if !batch.is_empty() {
+                let n = batch.len();
                 self.flush_saved(
                     &session,
                     &mut batch,
                     bytes,
-                    &mut report,
+                    report,
                     cancel,
                     &guard,
                     Some((key, &paths)),
                 )?;
-                leases.clear();
-                bytes = 0;
+                report.planned += n;
             }
-            let (text, lease) = load(&path, budget)?;
-            check()?;
-            if idle {
-                self.install(lang, manifest.as_ref().map(|(_, text, _)| text.as_ref()))?;
-                bytes += text.len();
-                leases.push(lease);
-                batch.push((lang, id, text));
-                continue;
+            if let Some((path, text, _)) = manifest {
+                confirm(path, &text, cancel)?;
             }
-            let analyzer = match lang {
-                Language::Java => self.java.as_ref().map(|java| {
-                    if mapper_path(&id) { java.mapper_analysis() } else { java.analysis() }
-                }),
-                Language::Web => self.web.as_ref().map(|a| a.spec()),
-                Language::Rust => self.rust.as_ref().map(|a| a.analysis()),
-            };
-            let Some(analyzer) = analyzer else {
-                report.limited = true;
-                continue;
-            };
-            // Core prefers resident saved sources over the manifest. Never
-            // claim durability for a resident view that no longer matches disk.
-            match session.read(key, &id) {
-                Ok(snapshot) if snapshot.text != text => return Err(Error::Stale),
-                Ok(_) | Err(Error::Missing) => {}
-                Err(error) => return Err(error),
-            }
-            let handle = session.handle_with_files(Arc::new(Source {
-                uri: id.clone(),
-                text: text.clone(),
-            }));
-            check()?;
-            let receipts = self.retained().ok_or(Error::Unavailable)?;
-            drop(handle.file_facts(key, analyzer, &id, cancel)?);
-            check()?;
-            let retained = self.retained().and_then(|after| after.checked_sub(receipts));
-            #[cfg(windows)]
-            let proven = retained == Some(1) || (verify_hot && retained == Some(0) && {
-                let hit = handle.host.read_cached_facts(key, analyzer, &id, cancel)?;
-                hit.facts.is_some() && hit.snapshot.text == text
-            });
-            #[cfg(not(windows))]
-            let proven = retained == Some(1);
-            confirm(&path, &text, cancel)?;
-            if session.revision() != revision {
-                return Err(Error::Stale);
-            }
-            report.analyzed += 1;
-            if proven {
-                if verify_hot {
-                    use sha2::{Digest, Sha256};
-                    report.verified.push((id, Sha256::digest(text.as_bytes()).into(), text.len() as u64));
+            check()
+        };
+        let mut result = attempt(&plan, &mut report);
+        if matches!(result, Err(Error::BudgetExceeded)) {
+            // Core has tried eviction. Retry independently after dropping the
+            // group's leases. Never retry a disk failure or a stale snapshot.
+            for file in &plan[report.planned..] {
+                result = attempt(std::slice::from_ref(file), &mut report);
+                match result {
+                    Ok(()) => {}
+                    Err(Error::BudgetExceeded) => {
+                        check()?;
+                        report.deferred_positions.push(report.planned);
+                        report.planned += 1;
+                        report.memory_deferred += 1;
+                        report.limited = true;
+                        result = Ok(());
+                    }
+                    Err(_) => break,
                 }
-                report.indexed += 1;
-            } else {
-                report.limited = true;
             }
-            report.peak = 1;
-            report.batches = 1;
         }
-        check()?;
-        if !batch.is_empty() {
-            self.flush_saved(
-                &session,
-                &mut batch,
-                bytes,
-                &mut report,
-                cancel,
-                &guard,
-                Some((key, &paths)),
-            )?;
+        if report.storage_failure.is_none() {
+            result?;
         }
-        if let Some((path, text, _)) = manifest {
-            confirm(&path, &text, cancel)?;
-        }
-        if !self.storage_ready() {
-            return Err(Error::Unavailable);
+        if !self.storage_ready() || report.storage_failure.is_some() {
+            report.planned = plan.len();
+            report.storage_failure.get_or_insert("storage");
+            report.persistent = false;
+            report.limited = true;
         }
         check()?;
         let after = self.parses();

@@ -81,7 +81,7 @@ impl Literal {
         let count = query.chars().count();
         // One prefix table and one rolling window for the active stream.
         let bytes = count.saturating_mul(2 * size_of::<char>() + size_of::<usize>());
-        let lease = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)))
+        let lease = shared_budget()
             .reserve(bytes).map_err(|_| MEMORY)?;
         let fold = if input["caseSensitive"] == false {
             let rules = Fold::new(query)?;
