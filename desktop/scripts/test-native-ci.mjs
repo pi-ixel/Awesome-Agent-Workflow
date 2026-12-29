@@ -1,56 +1,8 @@
-import { dirname } from "node:path";
-import { copyFileSync, mkdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { nativeTests } from "./build-native-tests.mjs";
 
 const cwd = new URL("../src-tauri/", import.meta.url);
-
-const cached = fileURLToPath(
-  new URL("target/ci-tests/desktop-ci-tests.exe", cwd),
-);
-function buildTests() {
-  const build = spawnSync(
-    "cargo",
-    [
-      "test",
-      "--locked",
-      "--lib",
-      "--target",
-      "x86_64-pc-windows-msvc",
-      "--no-run",
-      "--message-format=json-render-diagnostics",
-    ],
-    {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-      maxBuffer: 16 * 1024 * 1024,
-    },
-  );
-  if (build.error) throw build.error;
-  if (build.status !== 0) process.exit(build.status ?? 1);
-
-  const executable = build.stdout
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .find(
-      (message) =>
-        message.reason === "compiler-artifact" &&
-        message.profile.test &&
-        message.executable,
-    )?.executable;
-  if (!executable)
-    throw new Error("Cargo did not report the native test executable");
-
-  // Cargo 的产物目录由工具链决定。首次和后续运行都从同一个独立目录执行。
-  if (process.env.GITHUB_ACTIONS !== "true") return executable;
-  mkdirSync(dirname(cached), { recursive: true });
-  copyFileSync(executable, cached);
-  return cached;
-}
-const executable =
-  process.env.AAW_NATIVE_TEST_CACHE_HIT === "true" ? cached : buildTests();
+const executable = nativeTests();
 
 // 限时的 stdio 握手单独执行，避免同时启动其他 PowerShell、Git 和 Agent 进程。
 const probe = "mcp_management::stdio_probe::tests::";
@@ -66,10 +18,7 @@ const isolatedGroups = [
     "session_snapshots::deletion_tests::migration_streams_a_100_mib_history_and_preserves_other_sessions",
     "resource_monitor::tests::",
   ],
-  [
-    "notification_links::windows_relay::tests::",
-    "panel_git::tests::",
-  ],
+  ["notification_links::windows_relay::tests::", "panel_git::tests::"],
   // 两组分别使用临时 Git 仓库与独立的 Agent 进程，不与剩余用例争用同一测试进程。
   ["panel_git::actions::"],
   ["codeagent_sdk::"],

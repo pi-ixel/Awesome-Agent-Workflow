@@ -38,13 +38,17 @@ it("发布校验覆盖全部前端和 Rust 矩阵作业", () => {
   const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
   const frontend = Array.from(workflow.matchAll(/^\s*- \{ task:/gm)).length;
   const rust = workflow.match(/^\s+suite: \[(.+)\]$/m)?.[1]?.split(",").length;
+  const native = workflow.match(/^\s+group: \[(.+)\]$/m)?.[1]?.split(",");
   expect(frontend).toBeGreaterThan(0);
   expect(rust).toBeGreaterThan(0);
+  expect(native?.map((name) => name.trim())).toEqual([
+    "unit", "editing", "navigation", "composer",
+  ]);
   expect(workflow).toContain(
-    `length == ${frontend + (rust ?? 0)} and all(.[];`,
+    `length == ${frontend + (rust ?? 0) + (native?.length ?? 0)} and all(.[];`,
   );
   expect(workflow).toContain(
-    `Expected ${frontend} frontend and ${rust} Rust checks to pass`,
+    `Expected ${frontend} frontend, ${rust} Rust and ${native?.length} native checks to pass`,
   );
 });
 

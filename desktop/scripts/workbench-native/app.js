@@ -103,11 +103,12 @@ export async function run(mode, root, stage, sleep) {
       .filter((el) => el.innerText.trim() === t)
       .at(-1);
   const wait = async (op, label) => {
-    for (let i = 0; i < 75; i++) {
-      let val = op();
+    const deadline = window.performance.now() + 7500;
+    do {
+      const val = op();
       if (val) return val;
-      await sleep(100);
-    }
+      await sleep(32);
+    } while (window.performance.now() < deadline);
     throw Error("timeout " + label);
   };
   const mouse = (type, x, y) =>
@@ -119,17 +120,36 @@ export async function run(mode, root, stage, sleep) {
       buttons: type === "mousePressed" ? 1 : 0,
       clickCount: type === "mouseMoved" ? 0 : 1,
     });
-  const move = async (el, dx) => {
+  const paint = () => new Promise(resolve =>
+    window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)),
+  );
+  // Keep real input and wait for a settled position instead of delaying every gesture.
+  const stableTarget = async (op, label) => {
+    let prior;
+    return wait(() => {
+      const el = op();
+      const box = el?.getBoundingClientRect();
+      if (!box?.width || !box.height) {
+        prior = undefined;
+        return false;
+      }
+      if (prior && ["x", "y", "width", "height"].every(key => box[key] === prior[key]))
+        return el;
+      prior = box;
+      return false;
+    }, label);
+  };
+  const move = async (el, dx, clicking = false) => {
     const r = el.getBoundingClientRect();
     let x = r.left + (dx ?? r.width / 2),
       y = r.top + r.height / 2;
     await mouse("mouseMoved", x, y);
-    await sleep(125);
+    if (clicking) await paint();
+    else await sleep(125);
     return [x, y];
   };
   async function click(op, label, dx) {
-    let el = await wait(op, label);
-    await sleep(180);
+    let el = await stableTarget(op, label);
     const pane = el.closest(".cm-scroller") ??
       el.closest("#settings-panel-shortcuts")?.closest(".overflow-auto");
     if (pane) {
@@ -149,7 +169,7 @@ export async function run(mode, root, stage, sleep) {
         await sleep(350);
       }
     }
-    const [x, y] = await move(el, dx);
+    const [x, y] = await move(el, dx, true);
     const hit = document.elementFromPoint(x, y);
     if (label === "关闭查找")
       await stage("find close x=" + x + " dock=" + el.closest("[data-file-find]")?.clientWidth +
@@ -166,7 +186,7 @@ export async function run(mode, root, stage, sleep) {
     }
     await mouse("mousePressed", x, y);
     await mouse("mouseReleased", x, y);
-    await sleep(245);
+    await paint();
     if (n === trusted) throw Error("no trusted pointer " + label);
     await stage("trusted click " + label);
   }
@@ -202,7 +222,9 @@ export async function run(mode, root, stage, sleep) {
         windowsVirtualKeyCode: vk,
         modifiers,
       });
-    await sleep(230);
+    // Search callers already verify focus, presentation and dismissal after dispatch.
+    if (code === "Escape" || (code === "KeyF" && modifiers === 10)) await paint();
+    else await sleep(230);
   };
   const button = (t) => click(() => btn(t), t);
   const file = (t) => click(() => text(t), t);

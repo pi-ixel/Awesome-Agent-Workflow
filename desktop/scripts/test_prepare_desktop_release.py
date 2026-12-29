@@ -11,11 +11,17 @@ class PrepareTest(unittest.TestCase):
                     path=".github/workflows/desktop.yml", status="completed",
                     conclusion="success", id=42, run_attempt=2)
     artifact = dict(name="desktop-prepared-" + "b" * 64 + "-42-2",
-                    expired=False, size_in_bytes=100)
+                    expired=False, size_in_bytes=100, id=13, digest="sha256:" + "a" * 64)
+    head = "c" * 40
+    proof = dict(artifact, id=14, name=f"desktop-proof-42-2-{head}-13-{'a' * 64}")
 
     def test_only_exact_verified_outputs(self):
         check_run(self.run_info, self.base)
-        check_artifact(self.run_info, [self.artifact])
+        check_artifact(self.run_info, [self.artifact, self.proof], self.head)
+        with self.assertRaises(ValueError):
+            check_artifact(self.run_info, [self.artifact], self.head)
+        with self.assertRaises(ValueError):
+            check_artifact(self.run_info, [self.artifact, self.proof], "d" * 40)
         for field, value in dict(head_sha="other", head_branch="other",
                                  event="pull_request", path="other", conclusion="failure").items():
             with self.assertRaises(ValueError):
@@ -24,9 +30,9 @@ class PrepareTest(unittest.TestCase):
                       dict(name=self.artifact["name"][:-1] + "1"),
                       dict(name="desktop-rehearsal-42-2")]:
             with self.assertRaises(ValueError):
-                check_artifact(self.run_info, [{**self.artifact, **fault}])
+                check_artifact(self.run_info, [{**self.artifact, **fault}, self.proof], self.head)
         with self.assertRaises(ValueError):
-            check_artifact(self.run_info, [self.artifact], True)
+            check_artifact(self.run_info, [self.artifact], self.head, True)
 
     @patch("prepare_desktop_release.api")
     def test_rehearsal_never_writes_tags(self, api):

@@ -6,9 +6,10 @@
 
 - Windows x64 正式版仅发布内置本地语音模型的 NSIS 安装包，更新器上限 512 MiB。打包作业检查语音运行库、模型、编辑器及嵌入资源。
 - 指向 main 的 PR，以及 main 上涉及 `desktop/**` 或该工作流的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
-- TypeScript 和 ESLint 独立运行，ESLint 使用 Ubuntu。Vitest 在 Windows 上分 2 片，Edge 分 10 片，每片使用 2 个 worker，单个失败用例可重试一次。另有生产构建与安装检查。工作流引擎、Desktop 原生 Rust、aaw-slides 和 ops-sidecar 分别执行。发布前核验全部 15 个前端作业和 4 个原生作业。
+- TypeScript 和 ESLint 独立运行，ESLint 使用 Ubuntu。Vitest 在 Windows 上分 2 片，Edge 分 10 片，每片使用 2 个 worker，单个失败用例可重试一次。完整验收包含 15 个前端作业、3 个 Rust 矩阵作业和 4 个 Windows 原生作业。未签名包可以并行构建，只有完整验收和 Windows 工作台门禁通过后才能成为可信候选包。
+- 原生测试程序只编译一次。4 台 Windows 机器分别运行 Rust 单测与架构检查、编辑与两次重开、导航、预检与输入框。每组都要核对候选提交和测试程序 SHA256。三个实机组的 UI 内容摘要必须一致，且各自的验收记录要对应本次运行的同一次执行。重跑时，失败或跳过的组不能借用旧记录。
 - Windows 候选包校验源码版本后，在临时工作区固定 Cargo 内部包版本为 0.1.127，产品版本取自 tauri.conf.json，并核对 desktop.exe 的产品版本。Rust 增量缓存可跨版本恢复。完整包复用压缩组件，组件输入或压缩器变化时重建，完整包上限为 192,000,000 字节（十进制 192 MB）。非 main 分支手动演练使用一次性密钥验证签名，不发布。
-- 只有五个文件严格替换应用版本号并新增同版本说明的 PR 才走轻量检查。依赖版本、额外文件或其他内容的变化都会触发完整检查。
+- 版本 PR 只允许在五个文件中严格替换版本号并新增本版说明。没有同一份可信候选包时，版本 PR 仍执行原生验收。仅修改根 README 或 docs 的 PR 也执行原生验收。其他 PR 执行完整矩阵。
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<输入摘要>-<run_id>-<attempt>`，普通分支的测试包名为 `desktop-benchmark-<run_id>-<attempt>`，均保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。
 - 使用原有文件名 `AAW-Desktop-<version>-windows-x64-setup.exe` 和签名清单 `desktop-update.json`。不另发便携 ZIP 或离线版。便携版用户需手动安装一次才能使用自动更新。
@@ -28,7 +29,7 @@ Windows 的 `Check Rust (presentation)` 在 Rust 用例通过后运行 `npm run 
 
 - 在独立分支运行 `gh workflow run desktop.yml --ref <分支> -f checks_only=true`，仅运行完整检查矩阵，跳过打包。省略参数可测量含安装包的整个过程。手动运行的耗时不能代替真实 PR 从创建到合入的时间。
 - 用户已明确授权合并指定 PR 后，可在可信检出中使用 Node 24.2 以上运行 `node desktop/scripts/merge-desktop-pr.mjs <PR编号> <完整40位提交SHA>`。脚本检查目标分支、提交、审批、Desktop 矩阵和其他检查，通过后用指定 SHA 执行 squash 合并。检查失败或提交变化则停止。该脚本不会启用全仓自动合并。
-- 合入目标为 180 秒，按 PR 创建至实际合入计算，分别记录检查和等待合入时间。发布目标为从版本合入到 GitHub Release 可下载 180 秒。提前构建的等待时间另计，同时报告从开始构建到可下载的全程时间。首次编译、缓存失效和机器排队均会影响耗时。
+- 普通 PR 从创建到实际合入的目标为 180 秒，分别记录检查和等待合入时间。发布从收到发版请求到 GitHub Release 的安装包可下载，总目标为 180 秒。计入准备版本、预构建、版本 PR、合入、主线校验、打标签、签名和上传。另报各阶段耗时、排队时间及缓存命中情况。手动构建、演练或仅合入后的耗时均不能作为达标证据。
 
 ## 正式发布
 
@@ -41,14 +42,16 @@ python desktop/scripts/prepare_desktop_release.py $head
 
 如需演练，可在命令末尾加 `--rehearse`。脚本将分开计时预构建和再次下载校验。演练必须命中同一源码和配置的已验证候选包，未命中时失败。`desktop-rehearsal-*` 不能用于发布。演练不包含标签签名、公开上传和下载，不能把演练时间当作发版总耗时。
 
-等待该次运行成功后再合入版本 PR。检查其 Artifacts 中是否有 `desktop-prepared-<输入摘要>-<run_id>-<attempt>`。预构建只接受直接基于本次 main 的单个纯发版提交。主线只复用从合入前的 main 启动、完整 Git 树、更新公钥、更新服务地址和构建配置都相符的候选包。合入后仍需等待新 main 重新校验 SHA256，再给该提交打标签。主线变化、预构建尚未完成或已过期时走完整构建。普通 PR 和其他分支上的测试产物不能直接发布。
+预构建只接受直接基于本次 main 的单个纯发版提交。成功后检查产物 `desktop-prepared-<输入摘要>-<run_id>-<attempt>` 和 `desktop-proof-<run_id>-<attempt>-<候选提交>-<产物编号>-<产物摘要>`。后者存放通过校验的 SHA256SUMS。二者须由同一仓库 main 上成功的 Desktop Windows 工作流生成，未到期且身份唯一。输入摘要覆盖完整 Git 树、更新公钥、更新服务地址和构建配置。
+
+纯版本 PR 还要匹配原始候选提交和合入前的 main。压缩合入后提交号会变，主线继续严格匹配基线和完整输入，并重新下载核验包摘要与 SHA256SUMS。通过后才给该提交打标签。标签要求 main 的提交号也一致，重新校验后才签名发布。来源、输入、产物、证明任一不符时不复用，正式构建回到实测流程，指定复用的演练直接失败。普通 PR、其他分支及演练产物不能用于发布。
 
 Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续发布 AAW skills/CLI。
 
 1. 同步修改 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、`desktop/src-tauri/Cargo.lock` 中的 Desktop 版本，并将版本变更合入 main。
 2. main 的版本变更会先查找已完整验证的预构建，未命中时自动生成并校验 Windows 候选包。该次构建成功后，在同一提交上创建并推送标签，例如 `git tag desktop-v0.1.0 <commit>`、`git push origin desktop-v0.1.0`。
 3. 标签复用 main 上同一 SHA 经完整检查且未过期的校验产物，包括 main push 和在 main 上手动运行的构建。修复发版构建后，可在新提交上手动生成候选包，通过后再打标签。查不到匹配产物时，并行运行完整检查和 Windows 打包。版本必须与标签匹配，标签提交必须在 main 的历史中。
-4. 验证作业核对安装包及便携包的 SHA256，并从该标签的源码读取发布说明、生成签名更新清单。
+4. 验证作业核对完整安装包及增量包的 SHA256，并从该标签的源码读取发布说明、生成签名更新清单。
 5. 独立 publish 作业校验已签名的产物，随后创建正式 GitHub Release。该作业只在 Desktop 标签 push 时执行，并单独持有 `contents: write`。
 
 当前仅支持稳定版三段版本号，不创建草稿，也不自动创建标签。Desktop Release 设置 `latest=false`，避免覆盖仓库 AAW skills/CLI 的 Latest 版本入口；Desktop 用户按 `desktop-v` 标签查找发布。

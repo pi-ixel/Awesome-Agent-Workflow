@@ -8,6 +8,7 @@ import sys
 import time
 
 from release_candidate import git, validate_head
+from release_evidence import has_proof
 
 REPO = "pi-ixel/Awesome-Agent-Workflow"
 
@@ -27,7 +28,7 @@ def check_run(run, base):
         raise ValueError("工作流未通过，请在 Actions 查看具体原因")
 
 
-def check_artifact(run, artifacts, rehearsal=False):
+def check_artifact(run, artifacts, head, rehearsal=False):
     suffix = f'-{run["id"]}-{run["run_attempt"]}'
     prefix = "desktop-prepared-" if not rehearsal else "desktop-rehearsal"
     expected = prefix + ("[0-9a-f]{64}" if not rehearsal else "") + suffix
@@ -35,6 +36,8 @@ def check_artifact(run, artifacts, rehearsal=False):
                and re.fullmatch(expected, a["name"])]
     if len(matched) != 1:
         raise ValueError("缺少唯一且未过期的候选包")
+    if not rehearsal and (not head or not has_proof(artifacts, run["id"], run["run_attempt"], head, matched[0])):
+        raise ValueError("候选包与本次实机验收凭据不匹配")
     return matched[0]
 
 
@@ -55,7 +58,7 @@ def dispatch(base, head, rehearsal=False):
         if time.monotonic() - start > 3600:
             raise TimeoutError("等待候选包超时")
         time.sleep(5)
-    artifact = check_artifact(run, api(path + "/artifacts")["artifacts"], rehearsal)
+    artifact = check_artifact(run, api(path + "/artifacts")["artifacts"], head, rehearsal)
     print(artifact["name"], f"{time.monotonic() - start:.1f}s", flush=True)
 
 
