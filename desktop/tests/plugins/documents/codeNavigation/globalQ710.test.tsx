@@ -797,3 +797,25 @@ it("全局搜索框中 Ctrl+Shift+F 进入当前工作区全文搜索", () => {
   fireEvent.keyDown(input, {key:"F", code:"KeyF", ctrlKey:true, shiftKey:true});
   expect(screen.getByLabelText("搜索内容")).toHaveFocus();
 });
+it("组合输入控件失焦未送达结束事件后，普通编辑区 Ctrl+Shift+F 仍聚焦项目搜索", () => {
+  setup(searchShortcuts());
+  const previous = document.createElement("textarea");
+  const editor = document.createElement("div");
+  editor.dataset.shortcutScope = "editor";
+  editor.contentEditable = "true";
+  editor.tabIndex = 0;
+  document.body.append(previous, editor);
+  try {
+    const find = { key: "F", code: "KeyF", shiftKey: true, ctrlKey: true };
+    previous.focus();
+    fireEvent.compositionStart(previous);
+    expect(fireEvent.keyDown(previous, find)).toBe(true);
+    previous.remove();
+    editor.focus();
+    fireEvent.keyDown(editor, find);
+    expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+  } finally {
+    previous.remove();
+    editor.remove();
+  }
+});

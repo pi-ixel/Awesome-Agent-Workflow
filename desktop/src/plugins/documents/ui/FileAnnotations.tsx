@@ -434,7 +434,7 @@ export function FileAnnotations({
               setEditor({...editor,open:true});
           } : undefined} />
       )}
-      {editor && (editor.open || (!navigating && !sourceEditor?.contextView)) && (
+      {editor && (editor.open || !navigating) && (
         <AnnotationPopover
           root={root}
           anchor={editor.anchor}

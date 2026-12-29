@@ -65,7 +65,7 @@ test("批注根据日志可见首行对齐，横向滚动后重算并保留已�
   const popup = page.getByRole("group", { name: "选区操作" });
   const editor = page.getByRole("dialog", { name: "文档批注" });
   const annotate = async ({x,y}:{x:number;y:number}) => {
-    await expect(popup).toBeHidden();
+    await expect(popup.getByRole("button", { name: "批注", exact: true })).toBeVisible();
     await page.mouse.click(x,y+4,{button:"right"});
     await page.getByRole("menuitem",{name:"添加批注",exact:true}).click();
   };
@@ -81,7 +81,7 @@ test("批注根据日志可见首行对齐，横向滚动后重算并保留已�
   await page.getByRole("menuitemradio", { name: "自动换行" }).click();
   await expect(code).toHaveCSS("white-space", "pre");
   await select(55);
-  await expect(popup).toBeHidden();
+  await expect(popup.getByRole("button", { name: "批注", exact: true })).toBeVisible();
   await code.evaluate((element) => {
     element.closest(".cm-scroller")!.scrollLeft = 85;
   });

@@ -282,12 +282,14 @@ export function createShortcuts(
     host.addEventListener("compositionstart", start, true);
     host.addEventListener("compositionend", end, true);
     host.addEventListener("blur", end);
+    host.addEventListener("focusin", end, true);
     host.addEventListener("keydown", scoped, true);
     host.addEventListener("keydown", fallback);
     return () => {
       host.removeEventListener("compositionstart", start, true);
       host.removeEventListener("compositionend", end, true);
       host.removeEventListener("blur", end);
+      host.removeEventListener("focusin", end, true);
       host.removeEventListener("keydown", scoped, true);
       host.removeEventListener("keydown", fallback);
     };

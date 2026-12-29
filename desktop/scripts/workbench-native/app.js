@@ -418,7 +418,7 @@ export async function run(mode, root, stage, sleep) {
           "complete wrapped selection",
         );
         await sleep(250);
-        if (btn("移除本次编辑器引用") || annotationVisible()) throw Error("implicit selection action");
+        if (btn("移除本次编辑器引用") || !btn("批注") || action()) throw Error("expected only floating annotation on selection");
         if (!quote) return;
         const run = [...document.getSelection().getRangeAt(0).getClientRects()]
           .find(r => r.width > 8 && r.height > 0);

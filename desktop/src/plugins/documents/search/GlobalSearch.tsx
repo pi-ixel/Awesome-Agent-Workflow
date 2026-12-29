@@ -174,12 +174,14 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
     window.addEventListener("keydown", key);
     window.addEventListener("keyup", key);
     window.addEventListener("blur", end);
+    window.addEventListener("focusin", end, true);
     return () => {
       window.removeEventListener("keydown", key);
       window.removeEventListener("keyup", key);
       window.removeEventListener("compositionstart", start, true);
       window.removeEventListener("compositionend", end, true);
       window.removeEventListener("blur", end);
+      window.removeEventListener("focusin", end, true);
     };
   }, [shortcutScope]);
   const fallback = useCallback(
