@@ -20,6 +20,8 @@ import { SearchContext } from "./SearchContext.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   ClockIcon,
+  CodeIcon,
+  FileIcon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
   XIcon,
@@ -696,7 +698,7 @@ function Search({
   return (
     <ModalShell
       label="全局搜索"
-      size="fileSearch"
+      size={canPreview ? "globalPreview" : "globalSearch"}
       onDismiss={() => (isHistory ? historyMode(false) : close())}
       onPanelKeyDown={(e) => {
         if (find(e.nativeEvent) && semantic?.current() && current()) {
@@ -762,14 +764,22 @@ function Search({
         }
       }}
     >
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-ui-sm">
-        <h2 className="shrink-0 font-medium">全局搜索</h2>
-        <span
-          data-hint={base}
-          className="min-w-0 flex-1 truncate text-center text-ink-subtle"
-        >
-          {pathName(base)} / 当前工作区
-        </span>
+      <div role="toolbar" aria-label="搜索分类" className="flex shrink-0 items-center gap-1 px-2 pt-2">
+        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+          {tabs.map((t) => (
+            <ActionButton
+              key={t}
+              tone="menu"
+              disabled={!enabled(t)}
+              title={!enabled(t) ? "请先在本地项目启用代码导航" : undefined}
+              aria-pressed={mode === t}
+              className="shrink-0 aria-pressed:bg-(--color-selected)"
+              onClick={() => switchTab(t)}
+            >
+              {t}
+            </ActionButton>
+          ))}
+        </div>
         {semantic && mode !== "操作" && (
           <IconButton
             aria-label="预览搜索结果"
@@ -799,21 +809,6 @@ function Search({
           <XIcon className="ui-icon-14" />
         </IconButton>
       </div>
-      <div className="flex shrink-0 gap-1 overflow-x-auto px-3 pt-2">
-        {tabs.map((t) => (
-          <ActionButton
-            key={t}
-            tone="menu"
-            disabled={!enabled(t)}
-            title={!enabled(t) ? "请先在本地项目启用代码导航" : undefined}
-            aria-pressed={mode === t}
-            className="shrink-0 aria-pressed:bg-(--color-selected)"
-            onClick={() => switchTab(t)}
-          >
-            {t}
-          </ActionButton>
-        ))}
-      </div>
       <div className="flex items-center gap-1 border-b border-line p-2">
         <PageFilterSearch
           className="min-w-0 flex-1"
@@ -841,6 +836,12 @@ function Search({
           value={input}
           onChange={(value) => reset(value)}
         />
+        <span
+          data-hint={base}
+          className="min-w-0 max-w-[32%] truncate text-ui-sm text-center text-ink-subtle"
+        >
+          {pathName(base)} / 当前工作区
+        </span>
         {history.queries.length > 0 && (
           <IconButton
             aria-label="最近查询"
@@ -885,7 +886,7 @@ function Search({
         className={
           canPreview
             ? "grid min-h-0 flex-1 grid-rows-2 sm:grid-cols-2 sm:grid-rows-1"
-            : "flex min-h-0 flex-1"
+            : "flex min-h-0 flex-auto"
         }
       >
         <div
@@ -913,52 +914,45 @@ function Search({
                   {q}
                 </ActionButton>
               ))
-            : rows.map(({ row: r, key }, i) => (
-                <div key={key}>
-                  {r.group && r.group !== rows[i - 1]?.row.group && (
-                    <h3 className="px-2 py-1 text-ui-sm text-ink-subtle">
-                      {r.group}
-                    </h3>
-                  )}
-                  <ActionButton
-                    tone="menu"
-                    role="option"
-                    aria-selected={index === i}
-                    align="start"
-                    disabled={r.dirty}
-                    id={"global-hit-" + i}
-                    className="w-full aria-selected:bg-(--color-selected)"
-                    onClick={() => {
-                      confirmation.current++;
-                      report("");
-                      focus(key);
-                      if (!canPreview) void choose(r);
-                      else field.current?.focus();
-                    }}
-                    onDoubleClick={() => {
-                      if (canPreview) void choose(r);
-                    }}
-                  >
-                    {r.kind
-                      ? (r.dirty ? "未保存 · " : "") +
-                        r.name +
-                        " · " +
-                        (r.route
-                          ? (r.route.direction === "definition"
-                              ? "Java 定义"
-                              : "Web 调用") +
-                            (r.route.uncertain ? " · 不确定候选" : "")
-                          : r.kind) +
-                        " · " +
-                        normalizePath(r.path).slice(
-                          normalizePath(base).replace(/\/$/, "").length + 1,
-                        ) +
-                        " · " +
-                        r.line
-                      : r.name}
-                  </ActionButton>
-                </div>
-              ))}
+            : rows.map(({ row: r, key }, i) => {
+                const { name, detail, Icon } = resultLabel(r, base);
+                return (
+                  <div key={key}>
+                    {r.group && r.group !== rows[i - 1]?.row.group && (
+                      <h3 className="px-2 py-1 text-ui-sm text-ink-subtle">
+                        {r.group}
+                      </h3>
+                    )}
+                    <ActionButton
+                      tone="menu"
+                      role="option"
+                      aria-selected={index === i}
+                      align="start"
+                      disabled={r.dirty}
+                      id={"global-hit-" + i}
+                      data-hint={[name, detail].filter(Boolean).join("  ")}
+                      leadingIcon={<Icon className="ui-icon-16 shrink-0 text-ink-subtle" />}
+                      trailingIcon={detail && (
+                        <span dir="rtl" className="min-w-0 truncate text-ui-sm text-ink-subtle">
+                          <bdi>{detail}</bdi>
+                        </span>
+                      )}
+                      className="w-full aria-selected:bg-(--color-selected)"
+                      onClick={() => {
+                        confirmation.current++;
+                        report("");
+                        focus(key);
+                        field.current?.focus();
+                      }}
+                      onDoubleClick={() => {
+                        void choose(r);
+                      }}
+                    >
+                      {name}
+                    </ActionButton>
+                  </div>
+                );
+              })}
           {!isHistory && files.loadMore && (
             <ActionButton tone="menu" onClick={files.loadMore}>
               更多文件
@@ -1014,7 +1008,7 @@ function Search({
       )}
       <small
         role="status"
-        className="border-t border-line px-3 py-2 text-ui-sm text-ink-subtle"
+        className="empty:hidden border-t border-line px-3 py-2 text-ui-sm text-ink-subtle"
       >
         {canAdd && row && (
           <ActionButton
@@ -1033,7 +1027,7 @@ function Search({
               : !enabled(mode)
                 ? "当前工作区未启用代码导航"
                 : rows.length
-                  ? "↑ ↓ 选择　Enter 打开　Esc 关闭"
+                  ? null
                   : query
                     ? "未找到匹配项"
                     : mode === "全部" || mode === "文件"
@@ -1042,4 +1036,20 @@ function Search({
       </small>
     </ModalShell>
   );
+}
+
+function resultLabel(row: Row, base: string) {
+  const relative = normalizePath(row.path).slice(normalizePath(base).replace(/\/$/, "").length + 1);
+  const kind = row.route
+    ? (row.route.direction === "definition" ? "Java 定义" : "Web 调用") +
+      (row.route.uncertain ? " · 不确定候选" : "")
+    : row.kind;
+  const name = kind
+    ? (row.dirty ? "未保存 · " : "") + row.name + " · " + kind
+    : row.action ? row.name : pathName(row.name);
+  const detail = kind
+    ? relative + (row.line ? ":" + row.line + (row.range ? ":" + (row.range.start.character + 1) : "") : "")
+    : relative.slice(0, Math.max(0, relative.lastIndexOf("/")));
+  const Icon = kind || row.action ? CodeIcon : FileIcon;
+  return { name, detail, Icon };
 }

@@ -213,10 +213,9 @@ it("双 Shift 显示六分类、当前工作区、去重的最近与会话文件
   for (const tab of ["全部", "类", "文件", "符号", "接口", "操作"])
     expect(screen.getByRole("button", { name: tab })).toBeTruthy();
   expect(screen.getByText(/当前工作区/)).toBeTruthy();
-  expect(screen.getAllByRole("option").map((r) => r.textContent)).toEqual([
-    "Api.java",
-    "src/Other.ts",
-  ]);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(screen.getByRole("option", { name: /Other.ts.*src/ })).toBeTruthy();
+  expect(screen.getByText("Api.java")).toBeTruthy();
   expect(screen.getByText("本会话修改")).toBeTruthy();
   expect(preview).not.toHaveBeenCalled();
   expect(page).not.toHaveBeenCalled();
@@ -439,8 +438,8 @@ it("切换会话后旧确认不打开，新会话不能看到旧查询和变更"
   await act(() => Promise.resolve(finish(true)));
   expect(first.openPath).not.toHaveBeenCalled();
   expect(openPath).not.toHaveBeenCalled();
-  expect(screen.queryByText("src/Other.ts")).toBeNull();
-  expect(screen.getByText("feature/New.ts")).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /Other.ts.*src/ })).toBeNull();
+  expect(screen.getByRole("option", { name: /New.ts.*feature/ })).toBeTruthy();
   expect(screen.queryByLabelText("最近查询")).toBeNull();
 });
 
@@ -453,20 +452,20 @@ it("缺少文件版本时不读盘预览，持久偏好不含搜索词或路径"
   expect(preview).not.toHaveBeenCalled();
   expect(localStorage.getItem("aaw-desktop/global-search-preview")).toBe("1");
 });
-it("接口分类首个符号页没有接口时不误报全局无匹配，可翻到第 151 条", async () => {
+it.each([["接口", "interface"], ["类", "class"]])("%s 首页只有方法时继续翻到唯一的第 151 条", async (tab, kind) => {
   const { grant } = setup();
   grant.symbols.mockResolvedValue({
     ...result(
       Array.from({ length: 150 }, (_, i) => ({
         ...symbol,
         kind: "method",
-        name: "m" + i,
+        name: "ApiMethod" + i,
       })),
     ),
     ...{ offset: 0, total: 151, ticket: 3, epoch: 7 },
   });
   const symbolsPage = vi.fn(() => Promise.resolve(({
-    ...result([symbol]),
+    ...result([{ ...symbol, kind }]),
     offset: 150,
     total: 151,
     ticket: 3,
@@ -474,12 +473,12 @@ it("接口分类首个符号页没有接口时不误报全局无匹配，可翻�
   })));
   Object.assign(grant, { symbolsPage });
   open();
-  fireEvent.click(screen.getByRole("button", { name: "接口" }));
+  fireEvent.click(screen.getByRole("button", { name: tab }));
   type("Api");
   await screen.findByText(/当前页没有此类结果/);
   expect(screen.queryByText("未找到匹配项")).toBeNull();
   fireEvent.click(screen.getByText("下一页"));
-  await screen.findByText(/^Api · interface/);
+  await screen.findByText(new RegExp("^Api · " + kind));
   expect(symbolsPage).toHaveBeenCalledWith("Api", expect.anything(), 150);
 });
 const httpRow: Row = {
@@ -858,4 +857,26 @@ it.each([false, true])("输入法只送达 Ctrl+Shift+F 松键时项目搜索可
   } finally {
     root.remove();
   }
+});
+it("紧凑搜索将分类和预览放在同一工具栏，空闲时不重复提示", () => {
+  setup();
+  open();
+  const toolbar = screen.getByRole("toolbar", { name: "搜索分类" });
+  expect(toolbar.contains(screen.getByLabelText("预览搜索结果"))).toBe(true);
+  expect(toolbar.contains(screen.getByRole("button", { name: "类" }))).toBe(true);
+  expect(screen.queryByText(/↑ ↓ 选择/)).toBeNull();
+});
+
+it("关闭预览时单击仅选择，双击才打开文件", async () => {
+  const { openPath, preview, grant } = setup();
+  grant.location.mockResolvedValue(root + "/src/Other.ts");
+  open();
+  const other = screen.getAllByRole("option")[1]!;
+  fireEvent.click(other);
+  await act(async () => { await Promise.resolve(); });
+  expect(other.getAttribute("aria-selected")).toBe("true");
+  expect(openPath).not.toHaveBeenCalled();
+  expect(preview).not.toHaveBeenCalled();
+  fireEvent.doubleClick(other);
+  await waitFor(() => expect(openPath).toHaveBeenCalledTimes(1));
 });
