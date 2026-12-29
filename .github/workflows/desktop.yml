@@ -229,6 +229,7 @@ jobs:
             .cargo
             contracts
             skills/tool-dev
+            skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
       - name: Install frontend dependencies
@@ -335,6 +336,7 @@ jobs:
             .cargo
             contracts
             skills/tool-dev
+            skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -453,6 +455,7 @@ jobs:
             .cargo
             contracts
             skills/tool-dev
+            skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -551,6 +554,7 @@ jobs:
             .cargo
             contracts
             skills/tool-dev
+            skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
       - name: Restore the native executable for this build
@@ -709,6 +713,7 @@ jobs:
             .cargo
             contracts
             skills/tool-dev
+            skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
       - name: Set up Rust stable
