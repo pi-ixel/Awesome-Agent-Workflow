@@ -433,7 +433,10 @@ async fn active_webview(
         WebviewUrl::External(tauri::Url::parse("about:blank").map_err(|_| "INVALID_URL")?),
     );
     #[cfg(windows)]
-    let builder = builder.data_directory(super::profile::directory(app)?).profile_identifier(*super::profile::ID.as_bytes());
+    let builder = builder
+        .data_directory(super::profile::directory(app)?)
+        .profile_identifier(*super::profile::ID.as_bytes())
+        .additional_browser_args(&super::profile::browser_args());
     #[cfg(not(windows))]
     let builder = builder.data_directory(validate_partition_path(&partition_root(app)?, Path::new(&partition))?);
     let webview = window
