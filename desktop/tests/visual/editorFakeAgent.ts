@@ -13,7 +13,7 @@ export function createComposerAgent(record?: (count: number) => void) {
     if (method === "initialize")
       result = {
         protocolVersion: 1,
-        agentCapabilities: {},
+        agentCapabilities: { promptCapabilities: { image: true } },
         agentInfo: { name: "Fixture Agent", version: "1" },
       };
     if (method === "session/new")

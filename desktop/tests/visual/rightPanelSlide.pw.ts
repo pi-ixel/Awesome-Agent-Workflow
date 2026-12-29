@@ -86,6 +86,28 @@ test("file panel slides at fixed width and chat stays pinned to its latest messa
   await expect(input).toHaveValue("保留草稿");
 });
 
+test("上翻阅读时写长稿不跳回底部，小窗口仍能看见消息和发送按钮", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel");
+  const input = page.getByRole("textbox", { name: "消息输入框" });
+  const log = page.getByRole("log", { name: "消息流" });
+  await log.hover();
+  await page.mouse.wheel(0, -900);
+  const back = page.getByRole("button", { name: "回到底部" });
+  await expect(back).toBeVisible();
+  const position = () => log.evaluate(el => el.scrollTop);
+  await input.click();
+  const reading = await position();
+  await page.keyboard.insertText("继续阅读\n".repeat(50));
+  await expect(input).toHaveValue("继续阅读\n".repeat(50));
+  await expect(back).toBeVisible();
+  expect(await position()).toBeCloseTo(reading, 0);
+  await page.setViewportSize({ width: 1100, height: 360 });
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "发送", exact: true })).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => (await log.boundingBox())!.height).toBeGreaterThan(40);
+});
+
 for (const motion of ["no-preference", "reduce"] as const) {
   test(`right panel keeps the visible message when reading history (${motion})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: motion });

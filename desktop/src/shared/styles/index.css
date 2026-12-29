@@ -472,7 +472,8 @@ html.theme-warm {
   background: color-mix(in srgb, var(--color-line-strong) var(--conversation-thumb-opacity), transparent);
   background-clip: padding-box;
 }
-.conversation-scroll::-webkit-scrollbar-button {
+.conversation-scroll::-webkit-scrollbar-button,
+.composer-editor textarea::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
@@ -1626,9 +1627,36 @@ html.theme-glass [data-feedback-tone] > div {
 
 /* 内描边不占布局空间，玻璃模式由 glass.css 接管。 */
 .composer-card {
+  /* 以会话实际高度为准，留出消息区域和卡片下方的间距。 */
+  max-height: clamp(7rem, 100cqh - 160px - 1rem, 340px);
   box-shadow:
     inset 0 0 0 1px var(--color-line),
     0 1px 5px color-mix(in srgb, var(--color-overlay-shade) 6%, transparent);
+}
+
+/* 附件和操作区按内容占位，正文先收缩至两行，再由附件区独立滚动。 */
+.composer-card,
+.composer-compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+}
+.composer-compact {
+  /* 给消息留出 160px，极小时至少保留两行和底栏。 */
+  max-height: clamp(7rem, var(--float-pane, 496px) - 160px, 336px);
+}
+.composer-editor {
+  min-height: calc(2 * var(--composer-line-height) + 12px);
+}
+.composer-editor textarea {
+  field-sizing: content;
+  /* 文字保留卡片内距，滚动条紧靠右边框。 */
+  padding-inline-end: calc(var(--composer-inline-inset) - 2px);
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+[data-chat-input] textarea[data-scrolled] {
+  mask-image: linear-gradient(to bottom, color-mix(in srgb, currentColor 30%, transparent), currentColor 0.75em);
 }
 
 .composer-reference-slot {

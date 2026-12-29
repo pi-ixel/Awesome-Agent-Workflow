@@ -719,6 +719,32 @@ export function SessionView({
     };
   }, [findOpen, findQuery, findActiveIndex, findIndex, findMatchedItemIds, messageStreamMode]);
   const footerRef = useRef<HTMLDivElement | null>(null);
+  // 空会话按两行草稿算出居中时的下边距。正文变高只消耗上方空间，
+  // 欢迎区放不下时沿用消息区滚动，避免输入卡和快捷入口被挤出窗口。
+  useLayoutEffect(() => {
+    if (!isCenteredEmpty || showConnectionIntro || typeof ResizeObserver === "undefined") return;
+    const footer = footerRef.current;
+    const container = footer?.parentElement;
+    const scroll = scrollRef.current;
+    const card = footer?.querySelector<HTMLElement>(".composer-card");
+    const editor = card?.querySelector<HTMLElement>(".composer-editor");
+    if (!footer || !container || !scroll || !card || !editor) return;
+    const observer = new ResizeObserver(() => {
+      // 附件挤占正文高度时，卡片上沿到正文下沿的总高度保持不变。
+      const growth = editor.getBoundingClientRect().bottom - card.getBoundingClientRect().top
+        - parseFloat(getComputedStyle(editor).minHeight);
+      const spare = container.clientHeight - footer.getBoundingClientRect().height - scroll.scrollHeight;
+      const margin = `${Math.max(0, (spare + growth) / 2)}px`;
+      if (footer.style.marginBottom !== margin) footer.style.marginBottom = margin;
+    });
+    // 下边距本身会改变滚动视口，监听内容列，避免反复触发布局。
+    for (const node of [container, editor, footer]) observer.observe(node);
+    if (messageColumnRef.current) observer.observe(messageColumnRef.current);
+    return () => {
+      observer.disconnect();
+      footer.style.removeProperty("margin-bottom");
+    };
+  }, [isCenteredEmpty, showConnectionIntro]);
   const scope = JSON.stringify([agentKey, activeSessionId, contextPath]);
   const [viewScope, setViewScope] = useState(scope);
   const switching = viewScope !== scope;
@@ -1273,6 +1299,11 @@ export function SessionView({
     const scroll = scrollRef.current;
     const footer = footerRef.current;
     if (!scroll || !footer) return;
+    // 浮窗里输入卡自身就是窗口的边缘，正文滚动条不再向内让出消息区的槽宽。
+    if (fullView?.isFloating) {
+      footer.style.removeProperty("padding-inline");
+      return;
+    }
     const align = () => {
       const inset = Math.max(0, scroll.offsetWidth - scroll.clientWidth) / 2;
       const padding = `${inset}px`;
@@ -1284,7 +1315,7 @@ export function SessionView({
     const observer = new ResizeObserver(align);
     observer.observe(scroll);
     return () => observer.disconnect();
-  }, []);
+  }, [fullView?.isFloating]);
 
   const { layerRef: sendMorphLayerRef, sendWithMorph } = useSendMorph(
     () => foregroundSession?.getState().items ?? [],
