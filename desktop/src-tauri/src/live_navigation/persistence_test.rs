@@ -229,6 +229,11 @@ fn navigation_native_restart() {
             }
         }
         assert!(!scope.cache.lock().unwrap().prepared_saved, "do not bypass the Mapper read plan");
+        let symbols = scope.query(scope.cancel(), json!({"op":"symbolsFirst","query":"Item"}),
+            &Windows::default(), None).unwrap();
+        assert_eq!(symbols["coverage"]["shared"], true, "{symbols}");
+        assert!(symbols["items"].as_array().unwrap().iter().any(|row| row["name"] == "Item"));
+        assert!(!scope.cache.lock().unwrap().prepared_saved);
         let manual = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         eprintln!("MAPPER_INDEX auto={page} manual={manual}");
         assert_eq!(page["mapperCandidates"], 1, "{page}");

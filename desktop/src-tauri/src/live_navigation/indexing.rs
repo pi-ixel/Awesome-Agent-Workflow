@@ -470,7 +470,8 @@ impl Pass {
             cache.workers = workers;
             cache.largest_rust_source = largest.unwrap_or_default();
             cache.deferred_mappers = deferred;
-            cache.prepared_saved = true;
+            cache.symbols_only = !cache.deferred_mappers.is_empty();
+            cache.prepared_saved = !cache.symbols_only;
             cache.epoch = epoch;
             cache._catalog = Some(search);
             cache.inventory = Some(inventory);

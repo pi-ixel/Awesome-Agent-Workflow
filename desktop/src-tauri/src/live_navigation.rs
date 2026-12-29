@@ -72,6 +72,8 @@ const MAX_BYTES: usize = 6_000_000;
 #[derive(Default)]
 struct Cache {
     prepared_saved: bool,
+    // A symbol manifest excludes deferred XML. Never use it for navigation or rebuild.
+    symbols_only: bool,
     indexer: Option<Domain>,
     saved_rust: Option<drafts::SavedRust>,
     overlay_version: i64,
@@ -127,6 +129,9 @@ struct Scope {
     cache: Mutex<Cache>,
 }
 impl Cache {
+    fn prepared(&self) -> bool {
+        self.prepared_saved || self.symbols_only
+    }
     fn saved(&self, name: &str) -> bool {
         self.disk.contains_key(name)
             || (mapper_path(name)
@@ -346,7 +351,7 @@ impl Scope {
         plan: ReadPlan<'_>,
     ) -> Result<()> {
         let mapping = matches!(plan, ReadPlan::Mapper | ReadPlan::MapperView(_));
-        if cache.prepared_saved {
+        if cache.prepared() {
             // The background pass cannot inspect live window overlays.
             // Refuse handoff on any unpublished text or a different generation.
             if cache.epoch != epoch || root != self.root
@@ -805,10 +810,13 @@ impl Scope {
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
-        if cache.prepared_saved && !cache.inventory.as_ref().is_some_and(|i| i.valid()) {
+        if cache.symbols_only && !matches!(input["op"].as_str(),
+            Some("symbols" | "symbolsFirst" | "symbolsPage" | "symbolsRest"))
+            || cache.prepared() && !cache.inventory.as_ref().is_some_and(|i| i.valid())
+        {
             *cache = Cache::default();
         }
-        let proof = cache.inventory.clone().filter(|_| cache.prepared_saved);
+        let proof = cache.inventory.clone().filter(|_| cache.prepared());
         let run = || self.query_snapshot(seq, input, windows, inspection, epoch, cache);
         let Some(proof) = proof else { return run() };
         let result = proof.with_checked_root(run).map_err(|_| STALE)?;
@@ -1061,7 +1069,7 @@ impl Scope {
         {
             use sha2::{Digest, Sha256};
             #[cfg(windows)]
-            if cache.prepared_saved && cache.dirty.is_empty() && cache.editor.is_empty()
+            if cache.prepared() && cache.dirty.is_empty() && cache.editor.is_empty()
                 && cache.mapper_sources.is_none() && !cache.partial && !cache.workers.is_empty()
                 && !cache.mapper_incomplete
                 && [Language::Java, Language::Web, Language::Rust].into_iter().all(|lang| {
