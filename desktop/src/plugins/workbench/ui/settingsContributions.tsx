@@ -19,7 +19,7 @@ import {
 } from "../config.ts";
 import { translateWorkbenchSettings } from "./settingsText.ts";
 import {
-  CodeXmlIcon, SlidersHorizontalIcon, KeyboardIcon,
+  CodeSlashIcon, SlidersHorizontalIcon, KeyboardIcon,
 } from "../../../shared/ui/icons";
 import { useOpenExternal, useWorkbenchAppearance, useWorkbenchEntries } from "./bindings/react.ts";
 
@@ -126,9 +126,9 @@ function GeneralSettings() {
 
 const spaced = "flex flex-col gap-5";
 export const editorSettings: WorkbenchContributions["settings"] =
-  { id: "editor", order: 4, label: "代码智能", Icon: CodeXmlIcon, View: EditorSettings, layoutClass: spaced };
+  { id: "editor", order: 4, label: "代码智能", Icon: CodeSlashIcon, View: EditorSettings, layoutClass: spaced };
 export const workbenchSettings: readonly WorkbenchContributions["settings"][] = [
   { id: "shortcuts", order: 6, label: "快捷键", Icon: KeyboardIcon, View: ShortcutSettings, layoutClass: spaced },
-  { id: "code-intelligence", order: 5, label: "代码智能", Icon: CodeXmlIcon, View: CodeIntelligenceSettings, layoutClass: spaced },
+  { id: "code-intelligence", order: 5, label: "代码智能", Icon: CodeSlashIcon, View: CodeIntelligenceSettings, layoutClass: spaced },
   { id: "general", order: 0, label: "外观", Icon: SlidersHorizontalIcon, View: GeneralSettings, layoutClass: spaced },
 ];

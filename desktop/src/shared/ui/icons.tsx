@@ -366,7 +366,7 @@ export function SlidersHorizontalIcon(props: IconProps) {
 }
 
 /** 源码：lucide code 几何。 */
-export function CodeXmlIcon(props: IconProps) {
+export function CodeSlashIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="m6 7-5 5 5 5m12-10 5 5-5 5M15 3l-6 18" />
