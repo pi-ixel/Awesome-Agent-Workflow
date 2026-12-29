@@ -984,10 +984,17 @@ jobs:
                 try { [IO.File]::Open($file,'Open','Read','None').Dispose() } catch { continue }
                 break
               }
-              $ipc = Start-ThreadJob -ArgumentList $desktop -ScriptBlock {
-                param($base)
+              # Tauri restores the original PE after bundling. Never hold it open during that write.
+              $binary = Join-Path $nsis '../../desktop.exe'
+              $snapshot = Join-Path $nsis 'delta-input/desktop.exe'
+              New-Item -ItemType Directory -Path (Split-Path $snapshot) -Force | Out-Null
+              Copy-Item -LiteralPath $binary -Destination $snapshot
+              if ((Get-FileHash $binary).Hash -cne (Get-FileHash $snapshot).Hash) { throw 'Desktop snapshot mismatch' }
+              $env:AAW_DELTA_DESKTOP = $snapshot
+              $ipc = Start-ThreadJob -ArgumentList $desktop,$snapshot -ScriptBlock {
+                param($base,$exe)
                 Set-Location -LiteralPath $base
-                node scripts/test-update-command-ipc.mjs 2>&1 | ForEach-Object { $_.ToString() }
+                node scripts/test-update-command-ipc.mjs $exe 2>&1 | ForEach-Object { $_.ToString() }
                 if ($LASTEXITCODE) { throw 'Release update IPC failed' }
               }
               # Cargo 的编译进度写入 stderr，转成日志以免 Receive-Job 将其视为终止错误。
