@@ -16,12 +16,23 @@ const rust = workflow
   .match(/^\s+suite: \[(.+)\]$/m)?.[1]
   .split(",")
   .map((suite) => `Check Rust (${suite.trim()})`);
+const native = workflow
+  .match(/^\s+group: \[(.+)\]$/m)?.[1]
+  .split(",")
+  .map((group) => `Check native (${group.trim()})`);
 const packaging = [
   "Package Windows x64",
   "Verify Windows downloads",
   "Publish Desktop GitHub Release",
 ];
-const placeholders = ["Check frontend (${{ matrix.label }})"];
+const placeholders = [
+  "Check frontend (${{ matrix.label }})",
+  "Check Rust (${{ matrix.suite }})",
+];
+const reusedJobs = [
+  "Prepare native tests",
+  "Check native (${{ matrix.group }})",
+];
 
 // 单次读取同一提交的合并条件、检查和工作流。超过查询上限时拒绝使用不完整的结果。
 const query = `query($number: Int!) {
@@ -80,8 +91,9 @@ function checkDesktop(jobs, pr) {
   requireCondition(
     frontend.length &&
       rust?.length &&
+      native?.length &&
       workflow.includes(
-        `length == ${frontend.length + rust.length} and all(.[];`,
+        `length == ${frontend.length + rust.length + native.length} and all(.[];`,
       ),
     "无法确认本地 Desktop 矩阵",
   );
@@ -89,7 +101,29 @@ function checkDesktop(jobs, pr) {
     ["Check release bump", "SUCCESS"],
     ["Windows workbench gate", "SUCCESS"],
   ]);
-  if (isRelease) expected.set("Check Rust (native)", "SUCCESS");
+  const gateSteps = jobs.find((job) => job.name === "Windows workbench gate")
+    ?.steps?.nodes;
+  const reused = gateSteps?.some(
+    (item) =>
+      item.name === "Require exact verified release evidence" &&
+      item.conclusion === "SUCCESS",
+  );
+  if (reused) {
+    requireCondition(
+      isRelease &&
+        gateSteps.some(
+          (item) =>
+            item.name ===
+              "Require the latest native job and its candidate evidence" &&
+            item.conclusion === "SKIPPED",
+        ),
+      "只有核验过同一候选包的版本 PR 可以复用工作台验收",
+    );
+    for (const name of reusedJobs) expected.set(name, "SKIPPED");
+  } else {
+    expected.set("Prepare native tests", "SUCCESS");
+    for (const name of native) expected.set(name, "SUCCESS");
+  }
   for (const name of packaging) expected.set(name, "SKIPPED");
   for (const name of isRelease ? placeholders : [...frontend, ...rust])
     expected.set(name, isRelease ? "SKIPPED" : "SUCCESS");
@@ -157,7 +191,9 @@ function ready(pr, number, sha) {
           (isDesktop &&
             check.isRequired === false &&
             check.conclusion === "SKIPPED" &&
-            [...packaging, ...placeholders].includes(check.name)),
+            [...packaging, ...placeholders, ...reusedJobs].includes(
+              check.name,
+            )),
         `检查未通过 ${check.name}`,
       );
   }

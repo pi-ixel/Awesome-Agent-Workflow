@@ -1,3 +1,4 @@
+import { workbenchChecks } from "./workbench-groups.mjs";
 import { textHitTiming, requireTextHits } from "./workbench-text-results.mjs";
 import { searchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import assert from "node:assert/strict";
@@ -10,7 +11,7 @@ const target = "src-tauri/target";
 assert(process.env.RUNNER_TEMP);
 const gate = join(process.env.RUNNER_TEMP, "workbench-gate");
 const ui = join(gate, "ui-dist");
-const checks = ["composer", "editor-off", "editor-on", "preflight", "reopen-off", "reopen-on"];
+const checks = workbenchChecks(process.env.WORKBENCH_GROUP).sort();
 
 async function hashFile(path) {
   assert((await lstat(path)).isFile(), "Expected a regular file");
@@ -52,33 +53,41 @@ assert(Array.isArray(data.checks));
 assert.deepEqual(data.checks.map((entry) => entry.name).sort(), checks);
 assert(data.checks.every((entry) => entry.status === "passed"));
 for (const entry of data.checks) assert.match(entry.logSha256, /^[0-9a-f]{64}$/);
-const runs = [];
+const runs = new Map();
 for (const dir of await readdir(gate)) {
   if (!/^run-[a-f0-9]{32}$/.test(dir)) continue;
   const folder = join(gate, dir);
   assert.ok((await lstat(folder)).isDirectory());
   const run = JSON.parse(await readFile(join(folder, "run.json"), "utf8"));
   assert.equal(dir, "run-" + run.id);
-  if (run.mode === "editor-on") runs.push(folder);
+  assert.ok(!runs.has(run.mode));
+  const logPath = join(folder, "native.log");
+  assert.ok((await lstat(logPath)).isFile());
+  const log = await readFile(logPath, "utf8");
+  assert.equal(createHash("sha256").update(log).digest("hex"),
+    data.checks.find(entry => entry.name === run.mode)?.logSha256);
+  runs.set(run.mode, log);
 }
-assert.equal(runs.length, 1, "expected one editor-on run");
-const logPath = join(runs[0], "native.log");
-assert.ok((await lstat(logPath)).isFile());
-const log = await readFile(logPath, "utf8");
-assert.equal(createHash("sha256").update(log).digest("hex"),
-  data.checks.find(entry => entry.name === "editor-on").logSha256);
-const textHits = textHitTiming(log);
-assert.deepEqual(data.textHits, textHits);
-requireTextHits(textHits);
-const projectSearch = searchTiming(searchSamples(log, "project"), "Ctrl+Shift+F");
-const globalSearch = searchTiming(searchSamples(log, "global"), "double Shift");
-assert.deepEqual(data.globalSearch, globalSearch);
-assert.deepEqual(data.projectSearch, projectSearch);
+assert.deepEqual([...runs.keys()].sort(), checks);
+let textHits, projectSearch, globalSearch;
+if (runs.has("editor-on")) {
+  const log = runs.get("editor-on");
+  textHits = textHitTiming(log);
+  assert.deepEqual(data.textHits, textHits);
+  requireTextHits(textHits);
+  projectSearch = searchTiming(searchSamples(log, "project"), "Ctrl+Shift+F");
+  globalSearch = searchTiming(searchSamples(log, "global"), "double Shift");
+  assert.deepEqual(data.globalSearch, globalSearch);
+  assert.deepEqual(data.projectSearch, projectSearch);
+}
 const exeSha256 = await hashFile(join(target, "ci-tests/desktop-ci-tests.exe"));
 assert.equal(exeSha256, WORKBENCH_EXE_SHA);
 assert.equal(data.exeSha256, exeSha256);
 const bundleSha256 = await hashBundle();
 assert.equal(data.bundleSha256, bundleSha256);
+if (process.env.WORKBENCH_GROUP) {
+  await writeFile(process.env.GITHUB_OUTPUT, `bundle=${bundleSha256}\n`, { flag: "a" });
+}
 
 // Upload only recomputed identifiers, never a raw receipt, executable or UI.
 await writeFile(

@@ -206,8 +206,11 @@ it("原生缓存只代替编译，分片必须连续且完整，预构建不直�
     expect(cache).toContain(input);
   }
   expect(workflow).toMatch(
-    /name: Native Rust tests\s+if: matrix.suite == 'native'\s+env:/,
+    /name: Native Rust tests\s+if: matrix.group == 'unit'\s+env:/,
   );
+  expect(workflow).toContain("if ($actual -cne $env:WORKBENCH_EXE_SHA)");
+  expect(workflow).toContain("python3 desktop/scripts/verify_native_jobs.py");
+  expect(workflow).toContain("needs.workbench_gate.result == 'success'");
   for (const [task, command] of [
     ["edge", "test:visual"],
     ["unit", "npm test"],

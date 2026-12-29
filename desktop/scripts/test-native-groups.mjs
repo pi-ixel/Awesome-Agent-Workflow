@@ -14,6 +14,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { workbenchChecks } from "./workbench-groups.mjs";
+
+test("每个原生交互场景恰好一次，重开依赖同一台机器的持久化配置", () => {
+  const editing = workbenchChecks("editing");
+  assert.deepEqual(editing, ["editor-off", "reopen-on", "reopen-off"]);
+  const all = [
+    ...editing,
+    ...workbenchChecks("navigation"),
+    ...workbenchChecks("composer"),
+  ];
+  assert.deepEqual(all.sort(), [
+    "composer",
+    "editor-off",
+    "editor-on",
+    "preflight",
+    "reopen-off",
+    "reopen-on",
+  ]);
+  assert.deepEqual(workbenchChecks().sort(), all);
+  assert.throws(() => workbenchChecks("unknown"));
+});
 
 test("首次暂存和缓存命中都先独立运行限时探测，再并行执行其余六组", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "aaw-ci-tests-"));
@@ -23,6 +44,10 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
   mkdirSync(join(root, "scripts"));
   mkdirSync(join(root, "custom build"));
   copyFileSync(new URL("./test-native-ci.mjs", import.meta.url), file);
+  copyFileSync(
+    new URL("./build-native-tests.mjs", import.meta.url),
+    join(root, "scripts/build-native-tests.mjs"),
+  );
   writeFileSync(binary, "test program");
   t.after(() => {
     t.mock.restoreAll();
