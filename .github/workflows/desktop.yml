@@ -223,6 +223,12 @@ jobs:
         with:
           fetch-depth: ${{ matrix.task == 'static' && github.ref_type == 'tag' && '0' || '1' }}
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+          sparse-checkout: |
+            desktop
+            .github
+            .cargo
+            contracts
+            skills/tool-dev
           persist-credentials: false
 
       - name: Install frontend dependencies
@@ -323,6 +329,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+          sparse-checkout: |
+            desktop
+            .github
+            .cargo
+            contracts
+            skills/tool-dev
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -435,6 +447,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+          sparse-checkout: |
+            desktop
+            .github
+            .cargo
+            contracts
+            skills/tool-dev
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -527,6 +545,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+          sparse-checkout: |
+            desktop
+            .github
+            .cargo
+            contracts
+            skills/tool-dev
           persist-credentials: false
 
       - name: Restore the native executable for this build
@@ -679,6 +703,12 @@ jobs:
         with:
           fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+          sparse-checkout: |
+            desktop
+            .github
+            .cargo
+            contracts
+            skills/tool-dev
           persist-credentials: false
 
       - name: Set up Rust stable
