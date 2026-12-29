@@ -35,11 +35,17 @@ it("桌面仅随包交付 Rust PPTX 编辑器并继续禁止旧转换运行时",
 });
 
 it("同一台 Windows 机器检查应用和 Node 类型并构建生产资源", () => {
-  const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts;
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
+    scripts: { build: string; typecheck: string };
+  };
   const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
   expect(scripts.build).toBe("tsc --noEmit && vite build");
-  expect(scripts.typecheck).toBe("tsc --noEmit && tsc --noEmit -p tsconfig.node.json");
-  expect(workflow).toContain("run: node node_modules/typescript/bin/tsc --noEmit -p tsconfig.node.json");
+  expect(scripts.typecheck).toBe(
+    "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+  );
+  expect(workflow).toContain(
+    "run: node node_modules/typescript/bin/tsc --noEmit -p tsconfig.node.json",
+  );
   expect(workflow).toContain("run: npm run build");
 });
 
