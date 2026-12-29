@@ -132,7 +132,9 @@ test("用量入口保留原图标，展开和收起后的底部按钮按视觉�
   const usage = rail.getByRole("button", { name: "使用统计" });
   const theme = rail.getByRole("button", { name: /切换至暖白|切换至暗夜/ });
   const settings = rail.getByRole("button", { name: "设置" });
-  await expect(usage.locator("svg circle")).toHaveCSS("opacity", "0.85");
+  await expect(usage.locator("svg circle").first()).toHaveCSS("opacity", "0.2");
+  await expect(usage.locator("svg circle").last()).toHaveAttribute("stroke-dasharray", "58 100");
+  await expect(usage.locator("svg rect")).toHaveCSS("opacity", "0.42");
   await expect(usage.locator("[data-credit-ring]")).toHaveCount(0);
   await account.focus();
   for (const next of [usage, theme, settings]) {

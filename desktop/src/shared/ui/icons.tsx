@@ -1132,7 +1132,7 @@ export function SquareIcon(props: IconProps) {
   );
 }
 
-/** 通用统计沿用额度图形，没有进度时也要看得出按钮可用。 */
+/** 通用统计用固定装饰弧，额度入口只显示真实的剩余比例。 */
 export function CreditIcon({
   className,
   ratio = null,
@@ -1143,6 +1143,8 @@ export function CreditIcon({
   readonly usageOnly?: boolean;
 }) {
   const fill = ratio === null ? null : Math.max(0, Math.min(1, ratio));
+  const decorative = usageOnly && fill === null;
+  const arc = decorative ? 58 : (fill ?? 0) * 100;
   return (
     <UiIcon className={className} viewBox="0 0 24 24" fill="none">
       <circle
@@ -1151,11 +1153,11 @@ export function CreditIcon({
         r="10"
         stroke="currentColor"
         strokeWidth="1.8"
-        opacity={usageOnly ? 0.85 : 0.2}
+        opacity={0.2}
       />
-      {fill !== null && fill > 0 && (
+      {arc > 0 && (
         <circle
-          data-credit-ring=""
+          data-credit-ring={decorative ? undefined : ""}
           cx="12"
           cy="12"
           r="10"
@@ -1163,11 +1165,14 @@ export function CreditIcon({
           stroke="currentColor"
           strokeWidth="1.8"
           strokeLinecap="round"
-          strokeDasharray={`${fill * 100} 100`}
+          strokeDasharray={`${arc} 100`}
           transform="rotate(-90 12 12)"
         />
       )}
-      <path d="m12 7 5 5-5 5-5-5z" fill="currentColor" opacity={usageOnly ? 1 : 0.5} />
+      <rect
+        x="8.6" y="8.6" width="6.8" height="6.8" rx="1.25"
+        transform="rotate(45 12 12)" fill="currentColor" opacity="0.42"
+      />
     </UiIcon>
   );
 }
