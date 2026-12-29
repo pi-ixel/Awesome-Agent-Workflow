@@ -34,6 +34,7 @@ struct State {
     catalog_epoch: Option<u64>,
     mapper_candidates: usize,
     memory_deferred: usize,
+    deferred: std::collections::BTreeSet<String>,
     planned: usize,
     analyzed: usize,
     indexed: usize,
@@ -48,6 +49,7 @@ impl State {
             catalog_epoch: None,
             mapper_candidates: 0,
             memory_deferred: 0,
+            deferred: Default::default(),
             planned: 0,
             analyzed: 0,
             indexed: 0,
@@ -96,6 +98,17 @@ impl Task {
         Ok(())
     }
 
+    // The existing watch fences these omissions just like the saved listing.
+    // Never carry them into another workspace, process or disk revision.
+    pub(super) fn omit_deferred(&self, scope: &Scope, pending: &mut Vec<String>) -> Result<bool> {
+        let Some(pass) = self.0.lock().map_err(|_| STALE)?.clone() else { return Ok(false) };
+        if !pass.current(scope) { return Ok(false); }
+        let state = pass.state.lock().map_err(|_| STALE)?;
+        if state.deferred.is_empty() { return Ok(false); }
+        pending.retain(|name| !state.deferred.contains(name));
+        Ok(true)
+    }
+
     pub(super) fn draft_fence(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
         self.2.lock().ok()
     }
@@ -112,7 +125,7 @@ impl Task {
                 || !settings::running() || scope.revoked.load(Ordering::Acquire)
                 || !pass.state.lock().is_ok_and(|s| {
                     matches!(s.phase, "ready" | "partial")
-                        && s.planned > 0 && s.planned == s.indexed && s.indexed == s.analyzed
+                        && s.planned > 0 && s.planned == s.indexed + s.deferred.len() && s.indexed == s.analyzed
                 })
                 || !pass.covered(scope)
             { return false; }
@@ -316,6 +329,15 @@ impl Pass {
                 #[cfg(windows)]
                 let bytes = cache.domain.as_ref().map(|(d, _)| d)
                     .or(cache.indexer.as_ref()).and_then(Domain::database_bytes);
+                if let Ok(report) = &result && !report.deferred_positions.is_empty() {
+                    let mut state = self.state.lock().map_err(|_| STALE)?;
+                    for &at in &report.deferred_positions {
+                        state.deferred.insert(group.get(at).ok_or(STALE)?.clone());
+                    }
+                    // A foreground manifest built before this rejection cannot
+                    // be reused for a supposedly complete candidate page.
+                    if cache.epoch != 0 { *cache = Cache::default(); }
+                }
                 if result.is_err() {
                     cache.indexer.take();
                 }
@@ -596,7 +618,8 @@ pub(super) fn dispatch(
             p.current(scope)
                 && p.state
                     .lock()
-                    .is_ok_and(|s| matches!(s.phase, "scanning" | "indexing" | "ready"))
+                    .is_ok_and(|s| matches!(s.phase, "scanning" | "indexing" | "ready")
+                        || (s.phase == "partial" && !s.deferred.is_empty()))
         })
     {
         *slot = Some(start(scope, notify, Instant::now(), None)?);

@@ -301,6 +301,7 @@ impl Domain {
                     Ok(()) => {}
                     Err(Error::BudgetExceeded) => {
                         check()?;
+                        report.deferred_positions.push(report.planned);
                         report.planned += 1;
                         report.memory_deferred += 1;
                         report.limited = true;

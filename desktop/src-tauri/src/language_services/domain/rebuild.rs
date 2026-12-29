@@ -19,6 +19,7 @@ pub struct Report {
     pub limited: bool,
     // Per pass only. A failed standalone attempt never blacklists a file.
     pub memory_deferred: usize,
+    pub(crate) deferred_positions: Vec<usize>,
     pub storage_failure: Option<&'static str>,
     // Confirmed disk-backed sources only, in submitted URI order.
     pub(crate) verified: Vec<(String, [u8; 32], u64)>,

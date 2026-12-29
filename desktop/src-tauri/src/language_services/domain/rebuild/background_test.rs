@@ -241,6 +241,7 @@ fn pressure_keeps_other_files_durable_and_allows_changed_source() {
         assert_eq!((partial.planned, partial.analyzed, partial.indexed), (3, 2, 2));
         assert!(!partial.complete() && partial.persistent);
         assert_eq!(partial.memory_deferred, 1);
+        assert_eq!(partial.deferred_positions, [1]);
         assert_eq!(partial.verified.len(), 2);
         assert!(partial.verified[1].0.ends_with("/after.ts"));
         assert_eq!(d.stats().unwrap().2, 2);

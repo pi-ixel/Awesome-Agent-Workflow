@@ -72,11 +72,16 @@ fn navigation_pressure() {
     let client = "import type { Api } from './service';\nexport class Live implements Api {}";
     let caller = "import { getUser } from './service';\ngetUser();";
     for dir in [&root, &other] {
+        fs::create_dir(dir.join("vendor")).unwrap();
         for (name, text) in [
             ("service.ts", service),
+            ("manual.min.js", "export function manual() {}"),
             ("client.ts", client),
             ("caller.ts", caller),
-            ("vendor.min.js", "export const onlyTextSearch1099 = 1;"),
+            (
+                "vendor/bundle.min.js",
+                "export const onlyTextSearch1099 = 1;",
+            ),
         ] {
             fs::write(dir.join(name), text).unwrap();
         }
@@ -103,11 +108,29 @@ fn navigation_pressure() {
     let scope = open(&first);
     let page = wait_index(&scope);
     assert_eq!(page["phase"], "partial");
-    assert_eq!(page["planned"], 4);
-    assert_eq!(page["indexed"], 3);
-    assert_eq!(page["analyzed"], 3);
+    assert_eq!(page["planned"], 5);
+    assert_eq!(page["indexed"], 4);
+    assert_eq!(page["analyzed"], 4);
     assert_eq!(page["memoryDeferred"], 1);
     let budget = BUDGET.get().unwrap();
+    let denied = budget.denials();
+    assert_eq!(wait_index(&scope), page);
+    assert_eq!(budget.denials(), denied);
+    let manual = query(
+        &scope,
+        "documentSymbol",
+        "manual.min.js",
+        "export function manual() {}",
+        "manual",
+    )
+    .unwrap();
+    assert!(
+        manual["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == "manual")
+    );
     let seq = scope.cancel();
     let windows = Windows::default();
     let text = |v| scope.text_query(seq, v, &windows).unwrap();
@@ -119,7 +142,7 @@ fn navigation_pressure() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["path"] == display_path(&root.join("vendor.min.js")))
+            .any(|r| r["path"] == display_path(&root.join("vendor/bundle.min.js")))
         {
             break;
         }
@@ -199,11 +222,26 @@ fn navigation_pressure() {
     changed(std::slice::from_ref(&dense));
     let fixed = wait_index(&scope);
     assert_eq!(fixed["phase"], "ready", "{fixed}");
-    assert_eq!(fixed["indexed"], 4);
+    assert_eq!(fixed["indexed"], 5);
     assert_eq!(fixed["memoryDeferred"], 0);
     let target = query(&scope, "definition", "caller.ts", caller, "getUser").unwrap();
     assert_eq!(target["path"], display_path(&root.join("service.ts")));
     assert_eq!(target["range"]["start"]["line"], 1);
+    let bundle = query(
+        &scope,
+        "documentSymbol",
+        "vendor/bundle.min.js",
+        "export const onlyTextSearch1099 = 1;",
+        "onlyTextSearch1099",
+    )
+    .unwrap();
+    assert!(
+        bundle["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == "onlyTextSearch1099")
+    );
     let next = open(&second);
     assert!(indexing::dispatch(&scope, "indexStatus", None).is_err());
     drop(scope);
@@ -269,8 +307,8 @@ fn saved_project_replay() {
         assert!(seen.insert(name.to_lowercase()));
         let file = root.join(name);
         assert!(file.is_file() && file.canonicalize().unwrap().starts_with(&root));
-        if name.ends_with(".min.js") {
-            assert!(language(name).is_none());
+        if vendor_bundle(name) {
+            assert!(language(name).is_some());
             continue;
         }
         assert!(language(name).is_some());
