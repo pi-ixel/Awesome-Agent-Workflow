@@ -1,4 +1,4 @@
-import { EditorView } from "@codemirror/view";
+import { sourceSelection } from "../editor/chatContext.ts";
 import { isEditingShortcut, projectFind, useSearchShortcuts } from "./projectFind.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
@@ -66,15 +66,6 @@ type Props = {
 type History = { files: Row[]; queries: string[] };
 function startSearchTiming() {
   return { start: performance.now(), files: false, symbols: false };
-}
-
-function sourceSelection(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement) || !target.closest("[data-code-scroll] .cm-content")) return;
-  const view = EditorView.findFromDOM(target);
-  if (!view?.hasFocus || view.composing) return;
-  const { selection, doc } = view.state;
-  if (selection.ranges.length !== 1 || selection.main.empty) return;
-  return doc.sliceString(selection.main.from, selection.main.to);
 }
 
 export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScope: () => object | undefined }) {

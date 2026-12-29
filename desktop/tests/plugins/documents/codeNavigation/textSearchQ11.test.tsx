@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "./searchTiming.ts";
+import { editorFocusChanged } from "../../../../src/plugins/documents/editor/chatContext.ts";
 import { fixture, DocumentAnnotationContext, searchShortcuts } from "./contextFixture.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -1019,11 +1020,14 @@ it("源码编辑器 Ctrl+Shift+F 带入明确的多行选区，不追加聊天�
   const view = new EditorView({
     parent: document.body,
     doc: "a中文\nfind()z",
-    selection: { anchor: 1, head: 10 },
+    extensions: EditorView.updateListener.of(update => {
+      if (update.selectionSet) editorFocusChanged(update.view, update.transactions.some(tr => tr.isUserEvent("select")));
+    }),
   });
   view.scrollDOM.dataset.codeScroll = "";
   try {
     view.focus();
+    view.dispatch({ selection: { anchor: 1, head: 10 }, userEvent: "select" });
     fireEvent.keyDown(view.contentDOM, { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true });
     const field = screen.getByLabelText<HTMLTextAreaElement>("搜索内容");
     expect(field.value).toBe("中文\nfind()");
@@ -1042,4 +1046,19 @@ it("文件类型随目录按需展开，收起时仍显示生效的过滤条件"
   fireEvent.click(screen.getByLabelText("筛选目录"));
   expect(screen.queryByLabelText("文件类型")).toBeNull();
   expect(screen.getByText(/文件类型 .*java/)).toBeTruthy();
+});
+
+it("跳转恢复的高亮不作为用户输入带入全文搜索", async () => {
+  const { EditorView } = await import("@codemirror/view");
+  setup();
+  const view = new EditorView({ parent: document.body, doc: "middle()" });
+  view.scrollDOM.dataset.codeScroll = "";
+  try {
+    view.focus();
+    view.dispatch({ selection: { anchor: 0, head: 6 } });
+    fireEvent.keyDown(view.contentDOM, { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true });
+    expect(screen.getByLabelText<HTMLTextAreaElement>("搜索内容").value).toBe("");
+  } finally {
+    view.destroy();
+  }
 });
