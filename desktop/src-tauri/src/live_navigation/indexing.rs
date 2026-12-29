@@ -33,6 +33,7 @@ struct State {
     phase: &'static str,
     catalog_epoch: Option<u64>,
     mapper_candidates: usize,
+    memory_deferred: usize,
     planned: usize,
     analyzed: usize,
     indexed: usize,
@@ -46,6 +47,7 @@ impl State {
             phase,
             catalog_epoch: None,
             mapper_candidates: 0,
+            memory_deferred: 0,
             planned: 0,
             analyzed: 0,
             indexed: 0,
@@ -56,7 +58,7 @@ impl State {
     }
     fn value(&self, elapsed: u64) -> Value {
         json!({"phase":self.phase, "catalogEpoch":self.catalog_epoch, "mapperCandidates":self.mapper_candidates, "planned":self.planned, "analyzed":self.analyzed,
-            "indexed":self.indexed, "databaseBytes":self.database_bytes, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
+            "memoryDeferred":self.memory_deferred, "indexed":self.indexed, "databaseBytes":self.database_bytes, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
     }
 }
 impl Task {
@@ -323,11 +325,7 @@ impl Pass {
                     std::thread::sleep(Duration::from_millis(12));
                     continue;
                 }
-                let report = result.map_err(|e| match e {
-                    hyper_lsp_core::Error::BudgetExceeded =>
-                        "本地索引未完成，缓存卷可用空间或内存预算不足。请检查本机应用目录所在磁盘的剩余空间，释放资源后重试。".to_owned(),
-                    _ => format!("本地索引未完成：{e:?}"),
-                })?;
+                let report = result.map_err(|e| format!("本地索引未完成：{e:?}"))?;
                 complete &= report.complete() && report.persistent && report.planned == group.len();
                 if !complete || report.verified.len() != group.len() {
                     receipts = None;
@@ -339,6 +337,10 @@ impl Pass {
                 { state.database_bytes = bytes; }
                 state.indexed += report.indexed;
                 state.analyzed += report.analyzed;
+                state.memory_deferred += report.memory_deferred;
+                if let Some(reason) = report.storage_failure {
+                    return Err(reason.to_owned());
+                }
                 break;
             }
         }

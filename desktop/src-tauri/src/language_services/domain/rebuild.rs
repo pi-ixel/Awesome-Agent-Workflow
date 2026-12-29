@@ -17,6 +17,9 @@ pub struct Report {
     pub peak: usize,
     pub batches: usize,
     pub limited: bool,
+    // Per pass only. A failed standalone attempt never blacklists a file.
+    pub memory_deferred: usize,
+    pub storage_failure: Option<&'static str>,
     // Confirmed disk-backed sources only, in submitted URI order.
     pub(crate) verified: Vec<(String, [u8; 32], u64)>,
 }
@@ -192,6 +195,7 @@ impl Domain {
         drop(saved);
         let revision = s.revision();
         let mut count = 0;
+        let mut pressure = false;
         for group in keys.chunks(32) {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
@@ -215,11 +219,23 @@ impl Domain {
                 .collect::<Result<Vec<_>>>()?;
             #[cfg(windows)]
             if report.persistent {
-                match s.facts_batch(&views, cancel) {
+                use shared::BatchStage;
+                match s.facts_batch_diagnosed(&views, cancel, 1) {
                     Ok(items) if items.len() == views.len() => count += items.len(),
-                    Err(
-                        e @ (Error::Cancelled | Error::Stale | Error::Conflict | Error::Denied),
-                    ) => return Err(e),
+                    Err(f) if matches!(f.error, Error::Cancelled | Error::Stale | Error::Conflict | Error::Denied) =>
+                        return Err(f.error),
+                    Err(f) if f.stage != BatchStage::Prepare => {
+                        report.storage_failure = Some(match (f.stage, f.error) {
+                            (BatchStage::DiskAdmission, Error::BudgetExceeded) => "diskAdmission",
+                            (BatchStage::SqliteWrite, _) => "sqliteWrite",
+                            _ => "storage",
+                        });
+                        return Err(Error::Unavailable);
+                    }
+                    Err(f) if f.error == Error::BudgetExceeded && proof.is_some() => {
+                        pressure = true;
+                        break;
+                    }
                     _ => report.limited = true,
                 }
                 continue;
@@ -237,7 +253,7 @@ impl Domain {
         if !guard() {
             return Err(Error::Stale);
         }
-        if let Some((session, paths)) = proof {
+        if let Some((session, paths)) = proof.filter(|_| !pressure && count == keys.len()) {
             for (_, uri) in &keys {
                 if !guard() {
                     return Err(Error::Stale);
@@ -259,6 +275,11 @@ impl Domain {
         }
         if !guard() {
             return Err(Error::Stale);
+        }
+        // The rejected transaction has no durable receipts. Release its saved
+        // inputs before retrying so a sibling cannot pin the failed file.
+        if pressure {
+            return Err(Error::BudgetExceeded);
         }
         let kept = before
             .zip(self.retained())

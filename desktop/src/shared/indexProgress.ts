@@ -3,6 +3,7 @@ export type IndexProgress = {
   catalogEpoch?: number | null;
   planned: number;
   mapperCandidates?: number;
+  memoryDeferred?: number;
   databaseBytes?: number | null;
   indexed: number;
   analyzed: number;
@@ -176,12 +177,18 @@ export function indexSummary(value: Snapshot) {
   const size = typeof p.databaseBytes === "number" && Number.isSafeInteger(p.databaseBytes) && p.databaseBytes >= 0
     ? " · 索引库 " + (p.databaseBytes / 1e6).toFixed(2) + " MB"
     : "";
-  const reason = p.phase === "failed" ? " · " + failureHint(p.error) : "";
+  const reason = p.phase === "failed" ? " · " + failureHint(p.error)
+    : p.phase === "partial" && p.memoryDeferred
+      ? " · " + p.memoryDeferred + " 份文件因分析内存不足暂未完成"
+      : "";
   return phase + reason + deferred + " · 已分析 " + count + " 份，可复用 " + p.indexed + " 份 · " + elapsed + size;
 }
 
 // Never render a raw host error: it may include paths and system details.
 function failureHint(error?: string) {
+  if (error === "diskAdmission") return "索引所在磁盘的可用空间不足，请释放空间后重试";
+  if (error === "sqliteWrite") return "索引数据库写入失败，请检查索引目录后重试";
+  if (error === "storage") return "索引存储不可用，请检查索引目录后重试";
   if (error?.startsWith("本地索引未完成，缓存卷可用空间或内存预算不足"))
     return "磁盘空间或内存预算不足，请释放资源后重试";
   if (error?.startsWith("监听不可用")) return "无法监听文件变化，请重新打开项目";
