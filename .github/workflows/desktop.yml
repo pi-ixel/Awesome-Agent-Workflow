@@ -272,6 +272,9 @@ jobs:
 
       - name: Verify Desktop UI in Edge
         if: matrix.task == 'edge'
+        # 按三次实测的分片中位耗时重划连续边界。所有机器必须使用同一组权重。
+        env:
+          PWTEST_SHARD_WEIGHTS: '75:68:84:105:73:66:93:104'
         run: npm run test:visual -- --workers=2 --retries=1 --shard=${{ matrix.shard }}/8
 
       - name: Test Windows update handoff
