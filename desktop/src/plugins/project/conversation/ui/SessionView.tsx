@@ -617,6 +617,9 @@ export function SessionView({
     !fullView?.isFloating &&
     (showConnectionIntro ||
       (items.length === 0 && pendingCount === 0 && handoff === null && !lead && !tail));
+  // 输入框放大时改用常规布局：会话区收缩让出空间，空会话的欢迎内容不再居中占位。
+  const [isComposerExpanded, setIsComposerExpanded] = useState(false);
+  const isComposerCentered = isCenteredEmpty && !isComposerExpanded;
   // 草稿可编辑时保留快捷入口，避免模型加载完成后改变居中布局。
   const showDraftChips =
     isCenteredEmpty &&
@@ -1540,7 +1543,7 @@ export function SessionView({
             !isConnecting &&
             !showConnectionIntro
           }
-          centered={isCenteredEmpty && !showConnectionIntro}
+          centered={isComposerCentered && !showConnectionIntro}
           footer={
             <div
               ref={footerRef}
@@ -1550,7 +1553,7 @@ export function SessionView({
               aria-hidden={
                 !isDraftPreparing && (connectionPending || showConnectionIntro)
               }
-              className={isCenteredEmpty ? "mb-auto shrink-0" : "shrink-0"}
+              className={isComposerCentered ? "mb-auto shrink-0" : "shrink-0"}
             >
               <div className={queryRailInset}>
                 <div className="relative">
@@ -1668,6 +1671,7 @@ export function SessionView({
                     <ChatInput
                       compact={fullView?.isFloating}
                       hideDetails={fullView?.messagesHidden}
+                      onExpandedChange={setIsComposerExpanded}
                       approvalNote={approvalNote}
                       placeholder={placeholder ?? (worn ? `${worn.greeting} ${idlePlaceholder}` : undefined)}
                       draftOwner={draftOwner}

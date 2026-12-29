@@ -527,7 +527,8 @@ test("真实消息编辑器换肤和调字号时保持草稿、选区和插入�
     await expect(input).toHaveCSS("font-size", px + "px");
     const lineHeight = Math.max(20, px * 1.35);
     await expect(input).toHaveCSS("line-height", `${lineHeight}px`);
-    await expect(input).toHaveCSS("height", "40px");
+    // 三行草稿随内容长高：高度等于三倍行高
+    await expect(input).toHaveCSS("height", `${3 * lineHeight}px`);
     await expect(input).toHaveCSS("overflow-y", "auto");
     await expect.poll(() => input.evaluate((el) => el.scrollHeight)).toBeGreaterThanOrEqual(3 * lineHeight);
     await expect(input).toBeFocused();

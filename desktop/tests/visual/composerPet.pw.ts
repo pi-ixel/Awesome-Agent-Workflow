@@ -363,7 +363,7 @@ test("紧凑浮窗收起和展开时都不挂载宠物，回到普通会话后�
   await expect(pet).toBeVisible();
 });
 
-test("主会话输入框高度固定，长草稿在框内滚动", async ({ page }) => {
+test("主会话输入框随内容长高到 160px 封顶，长草稿在框内滚动", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 720 });
   await page.goto(
     "/tests/visual/sessionStatusOverlayFixture.html?composer-pet",
@@ -382,21 +382,25 @@ test("主会话输入框高度固定，长草稿在框内滚动", async ({ page 
     await expect(input).toHaveValue("");
     const cardHeight = (await composer.boundingBox())!.height;
     expect(cardHeight).toBeLessThan(130);
-    for (const draft of ["第一行\n第二行", "长草稿内容\n".repeat(50), ""]) {
-      await input.fill(draft);
-      await expect(input).toHaveCSS("height", "40px");
-      await expect
-        .poll(async () => (await composer.boundingBox())!.height)
-        .toBeCloseTo(cardHeight, 0);
-      if (draft.length > 100) {
-        expect(
-          await input.evaluate((node) => {
-            node.scrollTop = node.scrollHeight;
-            return node.scrollTop;
-          }),
-        ).toBeGreaterThan(0);
-      }
-    }
+    await input.fill("第一行\n第二行");
+    await expect(input).toHaveCSS("height", "40px");
+    await expect
+      .poll(async () => (await composer.boundingBox())!.height)
+      .toBeCloseTo(cardHeight, 0);
+    await input.fill("长草稿内容\n".repeat(50));
+    await expect(input).toHaveCSS("height", "160px");
+    expect((await composer.boundingBox())!.height).toBeGreaterThan(cardHeight);
+    expect(
+      await input.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+        return node.scrollTop;
+      }),
+    ).toBeGreaterThan(0);
+    await input.fill("");
+    await expect(input).toHaveCSS("height", "40px");
+    await expect
+      .poll(async () => (await composer.boundingBox())!.height)
+      .toBeCloseTo(cardHeight, 0);
   }
 });
 

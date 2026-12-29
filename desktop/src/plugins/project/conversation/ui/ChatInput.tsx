@@ -57,8 +57,10 @@ import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
  * 内部 max-w-4xl 居中，surface 植面 + 圆角 16 + 投影。
  *
  * - 上行：多行文本（透明背景无边框），Enter 发送 / Shift+Enter 换行，
- *   中文输入法组词中的 Enter 不发送；主会话输入区固定高度，长内容内部滚动，
- *   不暴露原生 resize 手柄；
+ *   中文输入法组词中的 Enter 不发送；常规形态的输入区靠 field-sizing 随内容
+ *   自动长高，到 max-h-40（160px）封顶后转入内部滚动，不暴露原生 resize 手柄；
+ *   下行左侧有「放大输入框」切换，放大态直接撑到窗口高度的 EXPANDED_HEIGHT_RATIO，
+ *   Esc 先还原；
  * - ↑/↓ 输入历史：空输入或浏览态下按 ↑ 回溯已发送的 prompt（再按 ↓
  *   前进 / 回到编辑中的草稿）——终端同款手感；
  * - / 命令面板：行首 `/`（顿号 `、` 归一）弹命令面板——内置命令
@@ -119,6 +121,8 @@ import { InputStatusRight } from "./InputStatusBar.tsx";
 import {
   ArrowUpIcon,
   HandIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   ShieldAlertIcon,
   SkillIcon,
 } from "../../../../shared/ui/icons.tsx";
@@ -151,6 +155,25 @@ import {
 /** 自动增长的高度上限（px）：ZCode 编辑器 max-h-40=160px，超过后转入内部滚动。 */
 const MAX_HEIGHT_PX = 160;
 
+/** 放大态的高度取窗口高度的这一比例；长提示词可一屏内看全，会话区仍留有空间。 */
+const EXPANDED_HEIGHT_RATIO = 0.4;
+
+/** 放大态至少给会话区保留的高度（px），窗口很矮时输入框相应缩小。 */
+const EXPANDED_RESERVE_PX = 360;
+
+function textareaMaxHeight(element: HTMLTextAreaElement, isExpanded: boolean) {
+  if (!isExpanded) return MAX_HEIGHT_PX;
+  const viewportHeight =
+    element.ownerDocument.defaultView?.innerHeight ?? MAX_HEIGHT_PX;
+  return Math.max(
+    MAX_HEIGHT_PX,
+    Math.min(
+      Math.round(viewportHeight * EXPANDED_HEIGHT_RATIO),
+      viewportHeight - EXPANDED_RESERVE_PX,
+    ),
+  );
+}
+
 /** 审批默认模式的芯片短词（完整语义在菜单项里）。 */
 const approvalModeOptions: readonly { value: ApprovalMode; label: string }[] = [
   { value: "ask", label: "每次询问（弹出审批对话框）" },
@@ -176,7 +199,8 @@ function ComposerActionHint({
   children,
 }: {
   readonly label: string;
-  readonly shortcut: string;
+  /** 有快捷键时显示键帽；仅点击触发的操作不传。 */
+  readonly shortcut?: string;
   readonly children: ReactNode;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -196,9 +220,11 @@ function ComposerActionHint({
         className="pointer-events-none absolute bottom-full right-0 z-30 mb-0.5 flex items-center gap-2 whitespace-nowrap px-2.5 py-1 pr-1 text-ui-sm font-medium"
       >
         {label}
-        <kbd className="inline-flex h-4 items-center rounded-control bg-tooltip-tag px-1.5 font-mono text-ui-xs font-medium text-tooltip-tag-ink">
-          {shortcut}
-        </kbd>
+        {shortcut && (
+          <kbd className="inline-flex h-4 items-center rounded-control bg-tooltip-tag px-1.5 font-mono text-ui-xs font-medium text-tooltip-tag-ink">
+            {shortcut}
+          </kbd>
+        )}
       </HintSurface>
     </div>
   );
@@ -224,6 +250,8 @@ export interface ChatInputProps {
   ) => ReactNode;
   /** 卡片最上面一行（如工作流节点会话的那一条），排在排队消息上面。 */
   readonly header?: ReactNode;
+  /** 放大态变化时通知外层：会话区据此让出空间（空会话的居中布局在放大时改为常规布局）。 */
+  readonly onExpandedChange?: (isExpanded: boolean) => void;
   readonly fileCandidates?: FileCandidates;
   readonly fileCandidateGroups?: readonly {
     readonly project: string;
@@ -274,6 +302,7 @@ export function ChatInput({
   queue,
   composerDecoration,
   header,
+  onExpandedChange,
   fileCandidates,
   fileCandidateGroups,
   fileCandidateProjects,
@@ -293,6 +322,12 @@ export function ChatInput({
   onCancel,
 }: ChatInputProps) {
   const isSingleLine = compact && hideDetails;
+  // 放大态只在本次挂载期间有效，不持久化。
+  const [isExpanded, setIsExpanded] = useState(false);
+  const setExpanded = (value: boolean) => {
+    setIsExpanded(value);
+    onExpandedChange?.(value);
+  };
   const [locked, setLocked] = useState(false);
   const [preview, setPreview] = useState<ComposerPreview | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -957,38 +992,49 @@ export function ChatInput({
     removeQueuedPromptById,
   ]);
 
-  // 自动增长：先瞬时归零再按 scrollHeight 撑开，钳制在 MAX_HEIGHT_PX 内
+  // 高度：常规形态靠样式 field-sizing 随内容自动长高（max-h-40 封顶后转入内部滚动），
+  // 不用脚本测量，避免行高取整带来的抖动；悬浮形态按内容测到 MAX_HEIGHT_PX 封顶；
+  // 放大态直接撑到 textareaMaxHeight，与内容多少无关。
+  const isScriptSized = compact || isExpanded;
   const resizeTextarea = useCallback(() => {
     const element = textareaRef.current;
     if (element === null) {
       return;
     }
-    if (!compact || isSingleLine) {
+    if (isSingleLine || !isScriptSized) {
       element.style.removeProperty("height");
       return;
     }
     element.style.height = "0px";
-    element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT_PX)}px`;
+    element.style.height = `${isExpanded ? textareaMaxHeight(element, true) : Math.min(element.scrollHeight, MAX_HEIGHT_PX)}px`;
     if (skillRailRef.current) {
       skillRailRef.current.style.visibility =
         element.scrollTop > 0 ? "hidden" : "";
     }
-  }, [compact, isSingleLine]);
+  }, [isScriptSized, isSingleLine, isExpanded]);
 
   useEffect(() => {
     resizeTextarea();
-  }, [resizeTextarea, compact, draftText, hasSkillReferences, skillRailWidth]);
+  }, [resizeTextarea, draftText, hasSkillReferences, skillRailWidth]);
 
   useEffect(() => {
     const element = textareaRef.current;
-    if (element === null || !compact || isSingleLine) return;
+    if (element === null || isSingleLine || !isScriptSized) return;
     return observeAppearance(
       element.ownerDocument.documentElement,
       ({ fontChanged }) => {
         if (fontChanged) resizeTextarea();
       },
     );
-  }, [compact, isSingleLine, resizeTextarea]);
+  }, [isScriptSized, isSingleLine, resizeTextarea]);
+
+  // 放大态的高度随窗口高度变化，窗口缩放时重算。
+  useEffect(() => {
+    const view = textareaRef.current?.ownerDocument.defaultView;
+    if (!isExpanded || view === undefined || view === null) return;
+    view.addEventListener("resize", resizeTextarea);
+    return () => view.removeEventListener("resize", resizeTextarea);
+  }, [isExpanded, resizeTextarea]);
 
   const mentionOptions = useMemo(() => {
     if (mention === null) {
@@ -1490,6 +1536,12 @@ export function ChatInput({
         setMention(null);
         return;
       }
+    }
+    if (event.key === "Escape" && isExpanded) {
+      // 放大态 Esc 先还原；同样消费掉 Esc，不触发全局停止
+      event.preventDefault();
+      setExpanded(false);
+      return;
     }
     // 输入历史：↑ 回溯（浏览态直接继续；起步要求空输入且光标在开头），
     // ↓ 前进 / 回到编辑中的草稿
@@ -2036,7 +2088,7 @@ export function ChatInput({
             className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5 disabled:cursor-not-allowed disabled:opacity-60 ${
               compact
                 ? "max-h-24 min-h-7 w-full py-1"
-                : `min-h-10 ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
+                : `field-sizing-content min-h-10 ${isExpanded ? "" : "max-h-40"} ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
             }`}
           />
         </div>
@@ -2070,12 +2122,34 @@ export function ChatInput({
                   : "收到权限请求时，由你确认。",
                 icon: warning ? <ShieldAlertIcon /> : <HandIcon strokeWidth={2} />,
                 warning,
-                radio: true,
-                selected: option.value === approvalPolicy,
-                onSelect: () => preferences?.setApprovalMode(option.value),
-              };
+              radio: true,
+              selected: option.value === approvalPolicy,
+              onSelect: () => preferences?.setApprovalMode(option.value),
+            };
             })}
           />
+          <ComposerActionHint
+            label={isExpanded ? "还原输入框" : "放大输入框"}
+            shortcut={isExpanded ? "Esc" : undefined}
+          >
+            <IconButton
+              type="button"
+              iconSize="compact"
+              className="flex shrink-0 items-center justify-center rounded-control text-ink-subtle transition-colors enabled:hover:bg-hover enabled:hover:text-ink self-center"
+              aria-label={isExpanded ? "还原输入框" : "放大输入框"}
+              aria-pressed={isExpanded}
+              onClick={() => {
+                setExpanded(!isExpanded);
+                textareaRef.current?.focus();
+              }}
+            >
+              {isExpanded ? (
+                <Minimize2Icon className="ui-icon-16" />
+              ) : (
+                <Maximize2Icon className="ui-icon-16" />
+              )}
+            </IconButton>
+          </ComposerActionHint>
           {approvalNote && approvalPolicy === "ask" && (
             <span className="flex self-center">
               <HelpHint label={policyLabelOf(approvalPolicy)} description={approvalNote} />

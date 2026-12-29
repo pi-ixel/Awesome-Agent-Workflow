@@ -1912,3 +1912,47 @@ it("输入栏扩展在 Agent 执行时只回填选区，Enter 和 Esc 均不发�
  expect(el.value).toBe("甲测试丙")
  }finally{release()}
 })
+
+it("放大输入框：切换按钮同步状态与文案，放大态 Esc 先还原且文字不丢", async () => {
+  useWorkspaceStore.setState({ activePath: "D:/expand-composer" });
+  useSessionStore.setState({
+    agentKey: "agent-a",
+    activeSessionId: null,
+    supportsImages: true,
+  });
+  const send = vi.fn();
+  const onExpandedChange = vi.fn();
+  render(
+    <ChatInput
+      isAgentRunning={false}
+      onSend={send}
+      onEnqueue={vi.fn()}
+      onCancel={vi.fn()}
+      onExpandedChange={onExpandedChange}
+    />,
+    { wrapper: PreferencesWrapper },
+  );
+  await act(async () => {});
+  const el = getTextarea();
+  const toggle = () => screen.getByRole("button", { name: /输入框$/ });
+  expect(toggle()).toHaveAttribute("aria-label", "放大输入框");
+  expect(toggle()).toHaveAttribute("aria-pressed", "false");
+  fireEvent.change(el, { target: { value: "第一行\n第二行" } });
+  await userEvent.click(toggle());
+  expect(toggle()).toHaveAttribute("aria-label", "还原输入框");
+  expect(toggle()).toHaveAttribute("aria-pressed", "true");
+  expect(onExpandedChange).toHaveBeenLastCalledWith(true);
+  expect(el).toHaveFocus();
+  expect(el).toHaveValue("第一行\n第二行");
+  // 放大态 Esc 只还原，并把事件消费掉，不触发全局停止
+  const esc = fireEvent.keyDown(el, { key: "Escape" });
+  expect(esc).toBe(false);
+  expect(toggle()).toHaveAttribute("aria-pressed", "false");
+  expect(onExpandedChange).toHaveBeenLastCalledWith(false);
+  expect(el).toHaveValue("第一行\n第二行");
+  expect(screen.getByRole("button", { name: "发送" })).toBeInTheDocument();
+  // 还原态 Esc 不再被输入框消费，交还给全局处理
+  expect(fireEvent.keyDown(el, { key: "Escape" })).toBe(true);
+  await userEvent.click(toggle());
+  expect(toggle()).toHaveAttribute("aria-pressed", "true");
+})
