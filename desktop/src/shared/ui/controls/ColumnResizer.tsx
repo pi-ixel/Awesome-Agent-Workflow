@@ -28,6 +28,8 @@ type Sizing =
 export type ColumnResizerProps = Sizing & {
   readonly defaultWidthPx: number;
   readonly minPx: number;
+  /** 允许指针越过键盘调宽下限，交由面板在松手时决定是否折叠。 */
+  readonly pointerMinPx?: number;
   readonly maxPx: number;
   readonly readBounds?: () => SizeBounds;
   readonly paneRef?: RefObject<HTMLElement | null>;
@@ -126,7 +128,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
       vertical ? event.clientY : event.clientX;
     const origin = offset(event.nativeEvent);
     const range = bounds(props);
-    const initial = clampWidth(readWidth(props), range.min, range.max);
+    const initial = clampWidth(readWidth(props), props.pointerMinPx ?? range.min, range.max);
     const direction = growDirection === "end" ? 1 : -1;
     let width = initial;
     let resized = false;
@@ -139,7 +141,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
     const measure = (event: PointerEvent) => {
       const { min, max } = bounds(current.current);
       const delta = (offset(event) - origin) * direction;
-      return clampWidth(initial + delta, min, max);
+      return clampWidth(initial + delta, props.pointerMinPx ?? min, max);
     };
     const move = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return;
@@ -153,7 +155,8 @@ export function ColumnResizer(props: ColumnResizerProps) {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("blur", finish);
+      window.removeEventListener("blur", interrupt);
+      window.removeEventListener("keydown", escape);
       handle.removeEventListener("lostpointercapture", lost);
       document.removeEventListener("selectstart", preventSelection, true);
       frame.cancel();
@@ -174,7 +177,11 @@ export function ColumnResizer(props: ColumnResizerProps) {
       finish();
     };
     const lost = (event: PointerEvent) => {
-      if (event.pointerId === pointerId) finish();
+      if (event.pointerId === pointerId) interrupt();
+    };
+    const interrupt = () => props.pointerMinPx === undefined ? finish() : revert();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") revert();
     };
     const cancel = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return;
@@ -182,6 +189,9 @@ export function ColumnResizer(props: ColumnResizerProps) {
         finish();
         return;
       }
+      revert();
+    };
+    const revert = () => {
       detach();
       if (resized) apply(initial);
       setDragging(false);
@@ -191,7 +201,8 @@ export function ColumnResizer(props: ColumnResizerProps) {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
-    window.addEventListener("blur", finish);
+    window.addEventListener("blur", interrupt);
+    if (props.pointerMinPx !== undefined) window.addEventListener("keydown", escape);
     handle.addEventListener("lostpointercapture", lost);
     document.addEventListener("selectstart", preventSelection, true);
     stopDrag.current = () => {
@@ -245,6 +256,8 @@ export function ColumnResizer(props: ColumnResizerProps) {
           return;
         event.preventDefault();
         const { min, max } = bounds(props);
+        if (props.pointerMinPx !== undefined && readWidth(props) < min &&
+          (event.key === decrease || event.key === "Home")) return;
         const step =
           (event.key === increase ? 16 : -16) *
           (growDirection === "end" ? 1 : -1);
