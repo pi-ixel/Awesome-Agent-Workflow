@@ -1,28 +1,9 @@
 import { useStore } from "zustand";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
+import { GiftIcon } from "../../../shared/ui/icons.tsx";
 import { defaultWrappedYear, isWrappedSeason } from "../model/report.ts";
 import type { WrappedStore } from "../model/store.ts";
-
-function GiftIcon({ className }: { readonly className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <rect x="3" y="8" width="18" height="4" rx="1" />
-      <path d="M12 8v13" />
-      <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
-      <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
-    </svg>
-  );
-}
 
 export function createWrappedRailAction(options: {
   readonly store: WrappedStore;
@@ -53,7 +34,7 @@ export function createWrappedRailAction(options: {
           {hasUnread && (
             <span
               aria-label="未读年度回顾"
-              className="pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-full bg-danger-solid ring-1 ring-sidebar"
+              className="pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-pill bg-danger-solid ring-1 ring-sidebar"
             />
           )}
         </span>

@@ -6,7 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import { MetricStrip } from "../../../shared/ui/MetricStrip.tsx";
-import { Listbox } from "../../../shared/ui/controls.tsx";
+import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { CircleHelpIcon } from "../../../shared/ui/icons.tsx";
 import {
@@ -162,13 +162,13 @@ export function UsageAgentFilter({
   return (
     <div className="flex flex-wrap items-center gap-2">
       {openWrapped && (
-        <button
+        <ActionButton
           type="button"
-          className="rounded-control border border-line bg-surface px-3 py-1.5 text-ui-caption font-medium text-ink transition-colors hover:bg-surface-hover focus-visible:keyboard-focus-marker"
+          tone="secondary"
           onClick={() => openWrapped()}
         >
           查看年度回顾
-        </button>
+        </ActionButton>
       )}
       <Listbox
         label="Agent"

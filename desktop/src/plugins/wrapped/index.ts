@@ -123,6 +123,12 @@ export function apply(ctx: Context): void {
   }
 
   runtimes.set(service, { store, service, savePng });
+  ctx.effect(
+    () => () => {
+      runtimes.delete(service);
+    },
+    "wrapped:resources",
+  );
   ctx.provide("wrapped", service);
 }
 

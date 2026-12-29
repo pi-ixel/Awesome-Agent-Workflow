@@ -1,40 +1,12 @@
 {
-  "plugins/git/ui/WorktreeDialog.tsx": [
-    "WorktreeDialog · <input>",
-    "WorktreeDialog · <input>",
-    "WorktreeDialog · <input>"
-  ],
-  "plugins/git/ui/GitList.tsx": ["Column · <input>"],
-  "plugins/git/ui/StashPanel.tsx": ["StashPanel · <input>"],
-  "plugins/git/ui/RemoteFields.tsx": ["PushTarget · <input>"],
-  "plugins/git/ui/RemotePanel.tsx": [
-    "EditorDialog · <input>",
-    "EditorDialog · <input>",
-    "EditorDialog · <input>",
-    "EditorDialog · <input>"
-  ],
-  "plugins/project/ui/CloneProject.tsx": [
-    "CloneProject · <input>",
-    "CloneProject · <input>"
-  ],
-  "plugins/git/ui/MergeEditor.tsx": [
-    "MergeEditor/pane · <textarea>",
-    "专用渲染依赖 · @streamdown/code",
-    "专用渲染依赖 · @streamdown/code"
-  ],
-  "plugins/git/ui/GitHistory.tsx": ["GitHistory · <svg>"],
-  "plugins/git/ui/GitWorkspace.tsx": ["CommitForm · <textarea>"],
-  "plugins/git/ui/GitBatch.tsx": ["GitBatch · <input>"],
-  "plugins/git/ui/GitActions.tsx": [
-    "GitActions/composer · <textarea>",
-    "GitActions/input · <input>"
-  ],
   "plugins/account/ui/LoginScreen.tsx": [
     "LoginScreen · <h1>",
     "LoginScreen · <input>",
     "LoginScreen · <input>"
   ],
-  "plugins/agents/ui/AgentDetail.tsx": ["PathRow · <input>"],
+  "plugins/agents/ui/AgentDetail.tsx": [
+    "PathRow · <input>"
+  ],
   "plugins/agents/ui/CustomAgentForm.tsx": [
     "CustomAgentForm · <input>",
     "CustomAgentForm · <input>",
@@ -53,13 +25,21 @@
     "DiagnosticsWindow · <input>",
     "DiagnosticsWindow · <input>"
   ],
-  "plugins/diagnostics/ui/LogView.tsx": ["LogView · <input>"],
-  "plugins/diagnostics/ui/ResourceReport.tsx": ["Chart · <svg>"],
+  "plugins/diagnostics/ui/LogView.tsx": [
+    "LogView · <input>"
+  ],
+  "plugins/diagnostics/ui/ResourceReport.tsx": [
+    "Chart · <svg>"
+  ],
   "plugins/diagnostics/ui/StorageLocationSetting.tsx": [
     "StorageLocationSetting · <input>"
   ],
-  "plugins/diagnostics/ui/StorageSettings.tsx": ["ThresholdInput · <input>"],
-  "plugins/diagnostics/ui/perf/MemoryChart.tsx": ["MemoryChart · <svg>"],
+  "plugins/diagnostics/ui/StorageSettings.tsx": [
+    "ThresholdInput · <input>"
+  ],
+  "plugins/diagnostics/ui/perf/MemoryChart.tsx": [
+    "MemoryChart · <svg>"
+  ],
   "plugins/documents/codeNavigation/mapperHint.ts": [
     "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
@@ -82,7 +62,9 @@
   "plugins/documents/editor/indentation.ts": [
     "专用渲染依赖 · @codemirror/state"
   ],
-  "plugins/documents/search/TextSearch.tsx": ["TextSearch · <textarea>"],
+  "plugins/documents/search/TextSearch.tsx": [
+    "TextSearch · <textarea>"
+  ],
   "plugins/documents/ui/FileDocumentTools.tsx": [
     "FileDocumentTools · <input>",
     "FileDocumentTools · 内嵌图形",
@@ -92,8 +74,12 @@
     "FilePreview/headerInner · 内嵌图形",
     "专用渲染依赖 · @codemirror/view"
   ],
-  "plugins/documents/ui/FileTree.tsx": ["FileTree · <canvas>"],
-  "plugins/documents/ui/IndexIndicator.tsx": ["IndexIndicator · 内嵌图形"],
+  "plugins/documents/ui/FileTree.tsx": [
+    "FileTree · <canvas>"
+  ],
+  "plugins/documents/ui/IndexIndicator.tsx": [
+    "IndexIndicator · 内嵌图形"
+  ],
   "plugins/documents/ui/MarkdownSourceEditor.tsx": [
     "专用渲染依赖 · @codemirror/commands",
     "专用渲染依赖 · @codemirror/lang-markdown",
@@ -119,7 +105,9 @@
     "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
   ],
-  "plugins/documents/ui/file-tree/FileTreeRow.tsx": ["FileTreeRow · <canvas>"],
+  "plugins/documents/ui/file-tree/FileTreeRow.tsx": [
+    "FileTreeRow · <canvas>"
+  ],
   "plugins/documents/ui/javaDefinition.ts": [
     "专用渲染依赖 · @codemirror/view"
   ],
@@ -145,6 +133,44 @@
     "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
   ],
+  "plugins/git/ui/GitActions.tsx": [
+    "GitActions/composer · <textarea>",
+    "GitActions/input · <input>"
+  ],
+  "plugins/git/ui/GitBatch.tsx": [
+    "GitBatch · <input>"
+  ],
+  "plugins/git/ui/GitHistory.tsx": [
+    "GitHistory · <svg>"
+  ],
+  "plugins/git/ui/GitList.tsx": [
+    "Column · <input>"
+  ],
+  "plugins/git/ui/GitWorkspace.tsx": [
+    "CommitForm · <textarea>"
+  ],
+  "plugins/git/ui/MergeEditor.tsx": [
+    "MergeEditor/pane · <textarea>",
+    "专用渲染依赖 · @streamdown/code",
+    "专用渲染依赖 · @streamdown/code"
+  ],
+  "plugins/git/ui/RemoteFields.tsx": [
+    "PushTarget · <input>"
+  ],
+  "plugins/git/ui/RemotePanel.tsx": [
+    "EditorDialog · <input>",
+    "EditorDialog · <input>",
+    "EditorDialog · <input>",
+    "EditorDialog · <input>"
+  ],
+  "plugins/git/ui/StashPanel.tsx": [
+    "StashPanel · <input>"
+  ],
+  "plugins/git/ui/WorktreeDialog.tsx": [
+    "WorktreeDialog · <input>",
+    "WorktreeDialog · <input>",
+    "WorktreeDialog · <input>"
+  ],
   "plugins/mcp/ui/McpEditor.tsx": [
     "HeadersEditor · <input>",
     "HeadersEditor · <input>",
@@ -156,8 +182,12 @@
     "McpEditor · <textarea>",
     "McpEditor · <textarea>"
   ],
-  "plugins/mcp/ui/McpImportDialog.tsx": ["McpImportDialog · <textarea>"],
-  "plugins/mcp/ui/McpServiceDetails.tsx": ["McpServiceDetails · <input>"],
+  "plugins/mcp/ui/McpImportDialog.tsx": [
+    "McpImportDialog · <textarea>"
+  ],
+  "plugins/mcp/ui/McpServiceDetails.tsx": [
+    "McpServiceDetails · <input>"
+  ],
   "plugins/office/ui/PresentationEditor.tsx": [
     "PresentationEditor/syncAppearance/scheme · 主题分支 styles.colorScheme === \"dark\""
   ],
@@ -185,7 +215,9 @@
   "plugins/project/conversation/ui/EmbeddedSessionView.tsx": [
     "BoundEmbeddedSession · <textarea>"
   ],
-  "plugins/project/conversation/ui/FoxMotion.tsx": ["FoxMotion · <canvas>"],
+  "plugins/project/conversation/ui/FoxMotion.tsx": [
+    "FoxMotion · <canvas>"
+  ],
   "plugins/project/conversation/ui/InputStatusBar.tsx": [
     "ContextRing · 内嵌图形"
   ],
@@ -202,18 +234,26 @@
   "plugins/project/ui/ArchiveManagementSection.tsx": [
     "ArchiveManagementSection · <input>"
   ],
+  "plugins/project/ui/CloneProject.tsx": [
+    "CloneProject · <input>",
+    "CloneProject · <input>"
+  ],
   "plugins/project/ui/LegacyAgentDataSection.tsx": [
     "LegacyAgentDataSection · <input>"
   ],
   "plugins/project/ui/ProjectRenameDialog.tsx": [
     "ProjectRenameDialog · <input>"
   ],
-  "plugins/project/ui/ProjectTree.tsx": ["SessionRenameInput · <input>"],
+  "plugins/project/ui/ProjectTree.tsx": [
+    "SessionRenameInput · <input>"
+  ],
   "plugins/project/ui/projectHeaders.tsx": [
     "SessionBar · <h1>",
     "SessionBar · <input>"
   ],
-  "plugins/project/usage/UsageSettings.tsx": ["Trend · <canvas>"],
+  "plugins/project/usage/UsageSettings.tsx": [
+    "Trend · <canvas>"
+  ],
   "plugins/remoteProject/ui/ProjectFolderFields.tsx": [
     "ProjectFolderFields · <input>"
   ],
@@ -256,18 +296,26 @@
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],
-  "plugins/supervisor/ui/InlineEdit.tsx": ["InlineEdit · <textarea>"],
-  "plugins/supervisor/ui/ThreadView.tsx": ["TitleInput · <input>"],
-  "plugins/supervisor/ui/parts.tsx": ["ProgressRing · 内嵌图形"],
+  "plugins/supervisor/ui/InlineEdit.tsx": [
+    "InlineEdit · <textarea>"
+  ],
+  "plugins/supervisor/ui/QuickActionsManager.tsx": [
+    "QuickActionsManager · <input>",
+    "QuickActionsManager · <textarea>"
+  ],
+  "plugins/supervisor/ui/ThreadView.tsx": [
+    "TitleInput · <input>"
+  ],
+  "plugins/supervisor/ui/parts.tsx": [
+    "ProgressRing · 内嵌图形"
+  ],
   "plugins/supervisor/ui/settings/AskSettings.tsx": [
     "AddTag · <input>",
     "AddTag · role=combobox",
     "Tag · <input>"
   ],
-  "plugins/supervisor/ui/settings/blocks.tsx": ["AddLine · <input>"],
-  "plugins/supervisor/ui/QuickActionsManager.tsx": [
-    "QuickActionsManager · <input>",
-    "QuickActionsManager · <textarea>"
+  "plugins/supervisor/ui/settings/blocks.tsx": [
+    "AddLine · <input>"
   ],
   "plugins/taskBoard/ui/TaskDetail.tsx": [
     "TaskDetail · <input>",
@@ -281,21 +329,27 @@
   "plugins/terminal/rendering/terminalTheme.ts": [
     "专用渲染依赖 · @xterm/xterm"
   ],
-  "plugins/terminal/ui/TerminalPanel.tsx": ["TerminalTabChip · role=tab"],
+  "plugins/terminal/ui/TerminalPanel.tsx": [
+    "TerminalTabChip · role=tab"
+  ],
   "plugins/terminal/ui/TerminalSessionView.tsx": [
     "专用渲染依赖 · @xterm/addon-clipboard",
     "专用渲染依赖 · @xterm/addon-fit",
     "专用渲染依赖 · @xterm/xterm",
     "专用渲染依赖 · @xterm/xterm/css/xterm.css"
   ],
-  "plugins/tools/ui/ToolBuilder.tsx": ["NewToolForm · <textarea>"],
+  "plugins/tools/ui/ToolBuilder.tsx": [
+    "NewToolForm · <textarea>"
+  ],
   "plugins/tools/ui/ToolManagement.tsx": [
     "Section · <button>",
     "Section · 内嵌图形",
     "ToolManagement · <input>",
     "ToolManagement · <input>"
   ],
-  "plugins/tools/ui/ToolPath.tsx": ["ToolPath · 内嵌图形"],
+  "plugins/tools/ui/ToolPath.tsx": [
+    "ToolPath · 内嵌图形"
+  ],
   "plugins/tools/ui/ToolProjects.tsx": [
     "ToolProjectList · <button>",
     "ToolProjectList · <input>",
@@ -329,20 +383,28 @@
     "ActivityRail · 主题分支 dark",
     "ActivityRail/themeLabel · 主题分支 dark"
   ],
-  "plugins/workbench/ui/DependencyCheck.tsx": ["DependencyCheck · <input>"],
-  "plugins/workbench/ui/EditorSettings.tsx": ["CodeDisplaySettings · <textarea>"],
+  "plugins/workbench/ui/DependencyCheck.tsx": [
+    "DependencyCheck · <input>"
+  ],
+  "plugins/workbench/ui/EditorSettings.tsx": [
+    "CodeDisplaySettings · <textarea>"
+  ],
   "plugins/workbench/ui/SettingsPage.tsx": [
     "SettingsContent · <h1>",
     "SettingsContent · role=tab"
   ],
-  "plugins/workbench/ui/ShortcutSettings.tsx": ["EditKeys · <input>"],
+  "plugins/workbench/ui/ShortcutSettings.tsx": [
+    "EditKeys · <input>"
+  ],
   "plugins/workbench/ui/right-panel/PanelTabStrip.tsx": [
     "PanelTabTrigger · role=tab"
   ],
   "plugins/workbench/ui/right-panel/TabOverviewPopover.tsx": [
     "TabOverviewPopover · <input>"
   ],
-  "plugins/workflow/ui/AiComposeDialog.tsx": ["AiComposeDialog · <textarea>"],
+  "plugins/workflow/ui/AiComposeDialog.tsx": [
+    "AiComposeDialog · <textarea>"
+  ],
   "plugins/workflow/ui/DisposePanel.tsx": [
     "DisposePanel · <textarea>",
     "DisposePanel · <textarea>"
@@ -358,13 +420,163 @@
     "DraftPage/nodeDrawerPane · <textarea>",
     "DraftPage/nodeDrawerPane · <textarea>"
   ],
-  "plugins/workflow/ui/FlowStages.tsx": ["FlowStages · <canvas>"],
+  "plugins/workflow/ui/FlowStages.tsx": [
+    "FlowStages · <canvas>"
+  ],
   "plugins/workflow/ui/RunManager.tsx": [
     "RunManager · <input>",
     "RunManager/row · <input>"
   ],
   "plugins/workflow/ui/flowStages.css": [
     "主题分支 · html.theme-warm .wf-flow, html.theme-warm .wf-fx, html.theme-warm .wf-strip"
+  ],
+  "plugins/wrapped/model/report.ts": [
+    "FAMILY_META/claude/color · #F08A5D",
+    "FAMILY_META/codex/color · #34D399",
+    "FAMILY_META/gemini/color · #60A5FA",
+    "FAMILY_META/other/color · #A78BFA",
+    "WRAPPED_LOOKS/city/accent · #DDFB4B",
+    "WRAPPED_LOOKS/city/bg · #3D1BA8",
+    "WRAPPED_LOOKS/city/dim · rgba(246,241,255,0.78)",
+    "WRAPPED_LOOKS/city/ink · #F6F1FF",
+    "WRAPPED_LOOKS/code/accent · #6EE7B7",
+    "WRAPPED_LOOKS/code/bg · #082A20",
+    "WRAPPED_LOOKS/code/dim · rgba(247,243,232,0.72)",
+    "WRAPPED_LOOKS/code/ink · #F7F3E8",
+    "WRAPPED_LOOKS/finale/accent · #3B1A9E",
+    "WRAPPED_LOOKS/finale/bg · #D5C4FF",
+    "WRAPPED_LOOKS/finale/dim · rgba(28,16,54,0.72)",
+    "WRAPPED_LOOKS/finale/ink · #1C1036",
+    "WRAPPED_LOOKS/hours/accent · #C2410C",
+    "WRAPPED_LOOKS/hours/bg · #FFF3E2",
+    "WRAPPED_LOOKS/hours/dim · rgba(25,20,18,0.68)",
+    "WRAPPED_LOOKS/hours/ink · #191412",
+    "WRAPPED_LOOKS/models/accent · #F08A5D",
+    "WRAPPED_LOOKS/models/bg · #0F1117",
+    "WRAPPED_LOOKS/models/dim · rgba(255,255,255,0.68)",
+    "WRAPPED_LOOKS/models/ink · #FFFFFF",
+    "WRAPPED_LOOKS/overview/accent · #153CC6",
+    "WRAPPED_LOOKS/overview/bg · #F3F0E8",
+    "WRAPPED_LOOKS/overview/dim · rgba(14,16,21,0.66)",
+    "WRAPPED_LOOKS/overview/ink · #0E1015",
+    "WRAPPED_LOOKS/start/accent · #3B1A9E",
+    "WRAPPED_LOOKS/start/bg · #D5C4FF",
+    "WRAPPED_LOOKS/start/dim · rgba(28,16,54,0.70)",
+    "WRAPPED_LOOKS/start/ink · #1C1036",
+    "WRAPPED_LOOKS/thread/accent · #FFF3E2",
+    "WRAPPED_LOOKS/thread/bg · #F2541B",
+    "WRAPPED_LOOKS/thread/dim · rgba(42,11,2,0.78)",
+    "WRAPPED_LOOKS/thread/ink · #2A0B02",
+    "WRAPPED_LOOKS/title/accent · #7DE3FF",
+    "WRAPPED_LOOKS/title/bg · #153CC6",
+    "WRAPPED_LOOKS/title/dim · rgba(255,255,255,0.80)",
+    "WRAPPED_LOOKS/title/ink · #FFFFFF",
+    "WRAPPED_LOOKS/workday/accent · #C4005F",
+    "WRAPPED_LOOKS/workday/bg · #FFB8DA",
+    "WRAPPED_LOOKS/workday/dim · rgba(43,10,30,0.74)",
+    "WRAPPED_LOOKS/workday/ink · #2B0A1E",
+    "WRAPPED_LOOKS/workflows/accent · #7CF3C2",
+    "WRAPPED_LOOKS/workflows/bg · #0B2545",
+    "WRAPPED_LOOKS/workflows/dim · rgba(244,248,255,0.76)",
+    "WRAPPED_LOOKS/workflows/ink · #F4F8FF"
+  ],
+  "plugins/wrapped/share/shareCard.ts": [
+    "drawShareCardCanvas · #04261C",
+    "drawShareCardCanvas · #04261C",
+    "drawShareCardCanvas · #111214",
+    "drawShareCardCanvas · #12151E",
+    "drawShareCardCanvas · #153CC6",
+    "drawShareCardCanvas · #191412",
+    "drawShareCardCanvas · #2B0A1E",
+    "drawShareCardCanvas · #2B0A1E",
+    "drawShareCardCanvas · #3B1A9E",
+    "drawShareCardCanvas · #3D1BA8",
+    "drawShareCardCanvas · #A78BFA",
+    "drawShareCardCanvas · #B81D0C",
+    "drawShareCardCanvas · #CFF3E1",
+    "drawShareCardCanvas · #CFF3E1",
+    "drawShareCardCanvas · #DDFB4B",
+    "drawShareCardCanvas · #DDFB4B",
+    "drawShareCardCanvas · #DDFB4B",
+    "drawShareCardCanvas · #F4EFE6",
+    "drawShareCardCanvas · #FFB8DA",
+    "drawShareCardCanvas · #FFB8DA",
+    "drawShareCardCanvas · #FFF3E2",
+    "drawShareCardCanvas · #FFF6EC",
+    "drawShareCardCanvas · #FFFFFF",
+    "drawShareCardCanvas · rgba(17,18,20,0.72)",
+    "drawShareCardCanvas · rgba(17,18,20,0.82)",
+    "drawShareCardCanvas · rgba(221,251,75,0.14)",
+    "drawShareCardCanvas · rgba(244,239,230,0.56)",
+    "drawShareCardCanvas · rgba(244,239,230,0.66)",
+    "drawShareCardCanvas · rgba(244,239,230,0.84)",
+    "drawShareCardCanvas · rgba(25,20,18,0.72)",
+    "drawShareCardCanvas · rgba(255,246,236,0.84)",
+    "drawShareCardCanvas · rgba(255,255,255,0.82)",
+    "drawShareCardCanvas · rgba(4,38,28,0.74)",
+    "drawShareCardCanvas · rgba(4,38,28,0.74)",
+    "drawShareCardCanvas · rgba(43,10,30,0.74)",
+    "drawShareCardCanvas · rgba(43,10,30,0.74)",
+    "drawShareCardCanvas · 主题分支 isDark",
+    "drawShareCardCanvas/brandDim · rgba(11,13,18,0.58)",
+    "drawShareCardCanvas/brandDim · rgba(244,239,230,0.62)",
+    "drawShareCardCanvas/brandDim · 主题分支 isDark",
+    "drawShareCardCanvas/brandInk · #0B0D12",
+    "drawShareCardCanvas/brandInk · #F4EFE6",
+    "drawShareCardCanvas/brandInk · 主题分支 isDark",
+    "drawShareCardCanvas/color · #7DE3FF",
+    "drawShareCardCanvas/color · #C4005F",
+    "drawShareCardCanvas/fill · rgba(25,20,18,0.08)",
+    "drawShareCardCanvas/frameBg · #07080B",
+    "drawShareCardCanvas/frameBg · #F4F2EC",
+    "drawShareCardCanvas/frameBg · 主题分支 isDark",
+    "drawShareCardCanvas/mainColor · #F08A5D",
+    "drawShareCardCanvas/shades · #7C2408",
+    "drawShareCardCanvas/shades · #DC4A0B",
+    "drawShareCardCanvas/shades · #FB923C",
+    "drawShareCardCanvas/shades · #FFC98A",
+    "triggerBrowserPngDownload/link · createElement(a)"
+  ],
+  "plugins/wrapped/slides/CityCanvas.ts": [
+    "mountCityCanvas/draw · rgba(20, 8, 66, 0.38)",
+    "mountCityCanvas/draw/colors · #8A6CE0",
+    "mountCityCanvas/draw/colors · #A3BF2B",
+    "mountCityCanvas/draw/colors · #BBA6F5",
+    "mountCityCanvas/draw/colors · #CF4E22",
+    "mountCityCanvas/draw/colors · #DDFB4B",
+    "mountCityCanvas/draw/colors · #F1FFA6",
+    "mountCityCanvas/draw/colors · #F8F4FF",
+    "mountCityCanvas/draw/colors · #FF8552",
+    "mountCityCanvas/draw/colors · #FFC4A6"
+  ],
+  "plugins/wrapped/slides/HoursCanvas.ts": [
+    "mountHoursCanvas/draw · #C2410C",
+    "mountHoursCanvas/draw · #C2410C",
+    "mountHoursCanvas/draw · rgba(194, 65, 12, 0.03)",
+    "mountHoursCanvas/draw · rgba(194, 65, 12, 0.35)",
+    "mountHoursCanvas/draw · rgba(194, 65, 12, 0.36)",
+    "mountHoursCanvas/draw · rgba(25, 20, 18, 0.06)",
+    "mountHoursCanvas/draw · rgba(25, 20, 18, 0.62)"
+  ],
+  "plugins/wrapped/slides/LapsCanvas.ts": [
+    "mountLapsCanvas/draw · #2B0A1E",
+    "mountLapsCanvas/draw · #E3006F"
+  ],
+  "plugins/wrapped/slides/ThreadCanvas.ts": [
+    "mountThreadCanvas/draw · #2A0B02",
+    "mountThreadCanvas/draw · #BE4114",
+    "mountThreadCanvas/draw · #F57D4F",
+    "mountThreadCanvas/draw · #FFF3E2"
+  ],
+  "plugins/wrapped/ui/WrappedModal.tsx": [
+    "CitySlide · <canvas>",
+    "FinaleSlide · <canvas>",
+    "HoursSlide · <canvas>",
+    "ThreadSlide · <canvas>",
+    "WorkdaySlide · <canvas>",
+    "WrappedModal/stageVars/\"--wr-chrome\" · #111318",
+    "WrappedModal/stageVars/\"--wr-chrome\" · #F5F6F8",
+    "WrappedModal/stageVars/\"--wr-chrome\" · 主题分支 look.dark"
   ],
   "shared/styles/index.css": [
     ".annotation-rainbow-border::before mask · #fff",
@@ -431,8 +643,12 @@
     "html.theme-warm --turn-status-shimmer-soft · rgb(10 10 10 / 0.22)",
     "html.theme-warm --turn-status-shimmer-strong · rgb(10 10 10 / 1)"
   ],
-  "shared/ui/AnnotationPopover.tsx": ["AnnotationPopover · <textarea>"],
-  "shared/ui/BrandLoading.tsx": ["BrandLoading · 内嵌图形"],
+  "shared/ui/AnnotationPopover.tsx": [
+    "AnnotationPopover · <textarea>"
+  ],
+  "shared/ui/BrandLoading.tsx": [
+    "BrandLoading · 内嵌图形"
+  ],
   "shared/ui/BrandMark.tsx": [
     "品牌图形 · ../assets/aaw-logo-rail.svg",
     "品牌图形 · ../assets/aaw-logo.webp"
@@ -441,8 +657,12 @@
     "BrandOrb · <canvas>",
     "BrandOrb/pageAt/page · createElement(canvas)"
   ],
-  "shared/ui/Breadcrumb.tsx": ["Breadcrumb · <button>"],
-  "shared/ui/Callout.tsx": ["ToneIcon · 内嵌图形"],
+  "shared/ui/Breadcrumb.tsx": [
+    "Breadcrumb · <button>"
+  ],
+  "shared/ui/Callout.tsx": [
+    "ToneIcon · 内嵌图形"
+  ],
   "shared/ui/ContextMenu.tsx": [
     "ContextMenu · 原生 role=dialog",
     "ContextMenu · 原生 role=menu",
@@ -453,19 +673,33 @@
     "Disclosure · <details>",
     "Disclosure · <summary>"
   ],
-  "shared/ui/IconButton.tsx": ["IconButton · <button>"],
+  "shared/ui/IconButton.tsx": [
+    "IconButton · <button>"
+  ],
   "shared/ui/MarkdownView.tsx": [
     "专用渲染依赖 · @streamdown/cjk",
     "专用渲染依赖 · @streamdown/math",
     "专用渲染依赖 · streamdown",
     "专用渲染依赖 · streamdown"
   ],
-  "shared/ui/ModalShell.tsx": ["ModalShell/content · aria-modal"],
-  "shared/ui/NavigationRow.tsx": ["NavigationRow · <button>"],
-  "shared/ui/PageFilterControls.tsx": ["PageFilterSearch · <input>"],
-  "shared/ui/SettingsPageParts.tsx": ["IntegerSettingInput · <input>"],
-  "shared/ui/TextLink.tsx": ["TextLink · <button>"],
-  "shared/ui/UiIcon.tsx": ["UiIcon · <svg>"],
+  "shared/ui/ModalShell.tsx": [
+    "ModalShell/content · aria-modal"
+  ],
+  "shared/ui/NavigationRow.tsx": [
+    "NavigationRow · <button>"
+  ],
+  "shared/ui/PageFilterControls.tsx": [
+    "PageFilterSearch · <input>"
+  ],
+  "shared/ui/SettingsPageParts.tsx": [
+    "IntegerSettingInput · <input>"
+  ],
+  "shared/ui/TextLink.tsx": [
+    "TextLink · <button>"
+  ],
+  "shared/ui/UiIcon.tsx": [
+    "UiIcon · <svg>"
+  ],
   "shared/ui/controls.tsx": [
     "ActionButton · <button>",
     "Checkbox · <input>",
@@ -481,10 +715,18 @@
     "ToggleSwitch · <input>",
     "ToggleSwitch · role=switch"
   ],
-  "shared/ui/controls/ColumnResizer.tsx": ["ColumnResizer · 原生可调分隔线"],
-  "shared/ui/controls/FindBar.tsx": ["FindBar · <input>"],
-  "shared/ui/controls/SegmentedControl.tsx": ["SegmentedControl · <button>"],
-  "shared/ui/controls/UsageMeter.tsx": ["UsageMeter · 原生 role=progressbar"],
+  "shared/ui/controls/ColumnResizer.tsx": [
+    "ColumnResizer · 原生可调分隔线"
+  ],
+  "shared/ui/controls/FindBar.tsx": [
+    "FindBar · <input>"
+  ],
+  "shared/ui/controls/SegmentedControl.tsx": [
+    "SegmentedControl · <button>"
+  ],
+  "shared/ui/controls/UsageMeter.tsx": [
+    "UsageMeter · 原生 role=progressbar"
+  ],
   "shared/ui/controls/treePositionParticles.ts": [
     "buildParticles/raster · createElement(canvas)"
   ],
@@ -498,7 +740,9 @@
     "removedGutter · 差异样式 bg-diff-removed-gutter",
     "removedInk · 差异样式 text-diff-removed-ink"
   ],
-  "shared/ui/file-icons/fileDisplay.tsx": ["FileDisplayIcon · 内嵌图形"],
+  "shared/ui/file-icons/fileDisplay.tsx": [
+    "FileDisplayIcon · 内嵌图形"
+  ],
   "shared/ui/markdown/CodeBlock.tsx": [
     "专用渲染依赖 · @streamdown/code",
     "专用渲染依赖 · @streamdown/code"

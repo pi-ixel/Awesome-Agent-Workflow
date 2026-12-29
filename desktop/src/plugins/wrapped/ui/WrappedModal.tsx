@@ -6,7 +6,11 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { createPortal } from "react-dom";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
+import { ActionButton } from "../../../shared/ui/controls.tsx";
+import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
+import { XIcon } from "../../../shared/ui/icons.tsx";
 import {
   FAMILY_META,
   WRAPPED_LOOKS,
@@ -327,13 +331,13 @@ function CodeSlide({
         </div>
         <div className="wrapped-code-hero">
           <div>
-            <div className="wrapped-code-stat" style={{ color: "#6EE7B7" }}>
+            <div className="wrapped-code-stat wrapped-code-stat-add">
               +{formatWrappedNumber(added)}
             </div>
             <div className="wrapped-kpi-label">新增代码行</div>
           </div>
           <div>
-            <div className="wrapped-code-stat" style={{ color: "#FB7185" }}>
+            <div className="wrapped-code-stat wrapped-code-stat-del">
               -{formatWrappedNumber(removed)}
             </div>
             <div className="wrapped-kpi-label">精简/重构行</div>
@@ -464,12 +468,10 @@ function WorkdaySlide({
             aria-label="螺旋 24 小时超频表盘"
           />
           <div className="wrapped-clock-center">
-            <div style={{ fontSize: 28, fontWeight: 900, color: "#C4005F" }}>
+            <div className="wrapped-clock-hours">
               {wd.agentHours.toFixed(1)}h
             </div>
-            <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.7 }}>
-              超越 24h 表盘
-            </div>
+            <div className="wrapped-clock-caption">超越 24h 表盘</div>
           </div>
         </div>
         <div className="wrapped-workday-list">
@@ -499,7 +501,7 @@ function WorkdaySlide({
                 >
                   {localTitle}
                 </span>
-                <span style={{ color: "#C4005F", flexShrink: 0 }}>
+                <span className="wrapped-workday-hours">
                   {thread.hours.toFixed(1)}h
                 </span>
               </div>
@@ -627,31 +629,15 @@ function FinaleSlide({
   };
 
   return (
-    <div
-      className="wrapped-slide-body"
-      style={{ paddingTop: 54, paddingBottom: 62 }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "baseline",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
+    <div className="wrapped-slide-body wrapped-finale-body">
+      <div className="wrapped-finale-header">
         <div>
           <div className="wrapped-eyebrow">终章 · 高清脱敏 Bento 分享卡</div>
-          <div className="wrapped-headline" style={{ fontSize: 22 }}>
+          <div className="wrapped-headline wrapped-headline-sm">
             明年继续并肩。
           </div>
         </div>
-        <div
-          style={{
-            fontSize: 11,
-            fontWeight: 600,
-            color: "var(--wr-dim)",
-          }}
-        >
+        <div className="wrapped-finale-note">
           1600×1000 / 1080×1480 高清导出 · 零项目/路径/标题泄露
         </div>
       </div>
@@ -665,73 +651,47 @@ function FinaleSlide({
           />
         </div>
         <div className="wrapped-finale-actions">
-          <div className="wrapped-seg-pair" role="group" aria-label="版式切换">
-            <button
-              type="button"
-              className={layout === "land" ? "active" : ""}
-              onClick={() => setLayout("land")}
-            >
-              横版
-            </button>
-            <button
-              type="button"
-              className={layout === "port" ? "active" : ""}
-              onClick={() => setLayout("port")}
-            >
-              竖版
-            </button>
-          </div>
-          <div className="wrapped-seg-pair" role="group" aria-label="外框配色">
-            <button
-              type="button"
-              className={theme === "dark" ? "active" : ""}
-              onClick={() => setTheme("dark")}
-            >
-              深色框
-            </button>
-            <button
-              type="button"
-              className={theme === "light" ? "active" : ""}
-              onClick={() => setTheme("light")}
-            >
-              浅色框
-            </button>
-          </div>
-          <button
+          <SegmentedControl
+            groupLabel="版式切换"
+            value={layout}
+            options={[
+              { value: "land", label: "横版" },
+              { value: "port", label: "竖版" },
+            ]}
+            onChange={(next) => setLayout(next as WrappedShareLayout)}
+          />
+          <SegmentedControl
+            groupLabel="外框配色"
+            value={theme}
+            options={[
+              { value: "dark", label: "深色框" },
+              { value: "light", label: "浅色框" },
+            ]}
+            onChange={(next) => setTheme(next as WrappedShareTheme)}
+          />
+          <ActionButton
             type="button"
-            className="wrapped-action-btn primary"
+            tone="primary"
             onClick={() => {
               void handleDownload();
             }}
           >
             导出高清 PNG
-          </button>
-          <button
+          </ActionButton>
+          <ActionButton
             type="button"
-            className="wrapped-action-btn secondary"
+            tone="secondary"
             onClick={() => {
               void handleCopy();
             }}
           >
             复制分享图
-          </button>
-          <button
-            type="button"
-            className="wrapped-action-btn secondary"
-            onClick={onReplay}
-          >
+          </ActionButton>
+          <ActionButton type="button" tone="secondary" onClick={onReplay}>
             从头重播
-          </button>
+          </ActionButton>
           {feedback && (
-            <div
-              role="status"
-              style={{
-                fontSize: 11,
-                fontWeight: 600,
-                color: "var(--wr-accent)",
-                textAlign: "center",
-              }}
-            >
+            <div role="status" className="wrapped-feedback-note">
               {feedback}
             </div>
           )}
@@ -891,42 +851,41 @@ export function WrappedModal({
     "--wr-chrome": look.dark ? "#F5F6F8" : "#111318",
   } as CSSProperties;
 
-  const modalNode = (
-    <div
-      className="wrapped-backdrop"
-      data-modal-layer="wrapped"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${year} 年度回顾`}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+  return (
+    <ModalShell
+      label={`${year} 年度回顾`}
+      size="gallery"
+      layer="foreground"
+      onDismiss={onClose}
     >
       <div className="wrapped-stage" style={stageVars}>
         {/* 顶部进度条 */}
         {isEligible && (
           <div className="wrapped-progress-row">
             {slides.map((id, idx) => (
-              <button
+              <ActionButton
                 key={id}
                 type="button"
+                tone="ghost"
                 className="wrapped-progress-seg"
                 data-hint={WRAPPED_LOOKS[id].label}
                 aria-label={`跳转到第 ${idx + 1} 章：${WRAPPED_LOOKS[id].label}`}
                 onClick={() => goTo(idx)}
               >
-                <div
-                  className="wrapped-progress-fill"
-                  style={{
-                    width:
-                      idx < safeSlideIdx
-                        ? "100%"
-                        : idx === safeSlideIdx
-                          ? `${displayProgressPct}%`
-                          : "0%",
-                  }}
-                />
-              </button>
+                <div className="wrapped-progress-track">
+                  <div
+                    className="wrapped-progress-fill"
+                    style={{
+                      width:
+                        idx < safeSlideIdx
+                          ? "100%"
+                          : idx === safeSlideIdx
+                            ? `${displayProgressPct}%`
+                            : "0%",
+                    }}
+                  />
+                </div>
+              </ActionButton>
             ))}
           </div>
         )}
@@ -942,15 +901,16 @@ export function WrappedModal({
                 {slideIdx + 1} / {slides.length}
               </span>
             )}
-            <button
+            <IconButton
+              iconSize="dialog"
               type="button"
               className="wrapped-close-btn"
               aria-label="关闭年度回顾"
               data-hint="关闭 (Esc)"
               onClick={onClose}
             >
-              ×
-            </button>
+              <XIcon className="ui-icon-16" />
+            </IconButton>
           </div>
         </div>
 
@@ -980,13 +940,9 @@ export function WrappedModal({
             <div className="wrapped-eyebrow">读取失败</div>
             <div className="wrapped-headline">暂时无法生成年度回顾</div>
             <div className="wrapped-subline">{error}</div>
-            <button
-              type="button"
-              className="wrapped-action-btn primary"
-              onClick={onRetry}
-            >
+            <ActionButton type="button" tone="primary" onClick={onRetry}>
               重新读取
-            </button>
+            </ActionButton>
           </div>
         )}
 
@@ -1009,14 +965,9 @@ export function WrappedModal({
               <span className="wrapped-preview-chip">✦ 代码产出与工作流战绩</span>
               <span className="wrapped-preview-chip">✦ 专属 Bento 分享卡</span>
             </div>
-            <button
-              type="button"
-              className="wrapped-action-btn primary"
-              style={{ marginTop: 6 }}
-              onClick={onClose}
-            >
+            <ActionButton type="button" tone="primary" onClick={onClose}>
               开启第一轮协作 →
-            </button>
+            </ActionButton>
           </div>
         )}
 
@@ -1030,7 +981,7 @@ export function WrappedModal({
                     <div className="wrapped-eyebrow">
                       AAW Desktop · 本地年度回顾
                     </div>
-                    <div className="wrapped-headline" style={{ fontSize: 36 }}>
+                    <div className="wrapped-headline wrapped-headline-lg">
                       你的 <span className="accent">{activeReport.year}</span>，
                       <br />
                       和 Agent 并肩的一年。
@@ -1047,25 +998,18 @@ export function WrappedModal({
                   <div className="wrapped-start-mirror">
                     AAW {String(activeReport.year).slice(-2)}
                   </div>
-                  <div
-                    style={{
-                      zIndex: 2,
-                      fontSize: 13,
-                      fontWeight: 700,
-                      color: "#1C1036",
-                    }}
-                  >
+                  <div className="wrapped-start-meta">
                     {activeReport.since ? `起始于 ${activeReport.since} · ` : ""}共{" "}
                     {slides.length} 章专属故事
                   </div>
-                  <button
+                  <ActionButton
                     type="button"
-                    className="wrapped-action-btn primary"
-                    style={{ zIndex: 2, padding: "10px 20px" }}
+                    tone="primary"
+                    style={{ zIndex: 2 }}
                     onClick={() => goTo(1)}
                   >
                     开启回顾 →
-                  </button>
+                  </ActionButton>
                 </div>
               </div>
             )}
@@ -1186,10 +1130,7 @@ export function WrappedModal({
                     {activeReport.year} 年度研发人设 · {persona.tag}
                   </div>
                   <div className="wrapped-persona-title">{persona.title}</div>
-                  <div
-                    className="wrapped-subline"
-                    style={{ fontSize: 16, marginTop: 14 }}
-                  >
+                  <div className="wrapped-subline wrapped-subline-lg">
                     {persona.desc}
                   </div>
                   <div className="wrapped-reason-row">
@@ -1218,33 +1159,33 @@ export function WrappedModal({
             {currentId !== "start" && (
               <div className="wrapped-transport">
                 <div className="wrapped-transport-group">
-                  <button
+                  <ActionButton
                     type="button"
-                    className="wrapped-t-btn"
+                    tone="secondary"
                     disabled={slideIdx === 0}
                     onClick={() => goTo(slideIdx - 1)}
                   >
                     ← 上一页
-                  </button>
-                  <button
+                  </ActionButton>
+                  <ActionButton
                     type="button"
-                    className="wrapped-t-btn"
+                    tone="secondary"
                     onClick={togglePlay}
                   >
                     {slideIdx >= slides.length - 1
-                      ? "↻ 重播"
+                      ? "重播"
                       : isPaused
-                        ? "▶ 继续"
-                        : "⏸ 暂停"}
-                  </button>
-                  <button
+                        ? "继续"
+                        : "暂停"}
+                  </ActionButton>
+                  <ActionButton
                     type="button"
-                    className="wrapped-t-btn"
+                    tone="secondary"
                     disabled={slideIdx >= slides.length - 1}
                     onClick={() => goTo(slideIdx + 1)}
                   >
                     下一页 →
-                  </button>
+                  </ActionButton>
                 </div>
                 <span className="wrapped-kbd-hint">
                   支持方向键 ← → / 空格暂停 / Esc 关闭
@@ -1254,10 +1195,6 @@ export function WrappedModal({
           </>
         )}
       </div>
-    </div>
+    </ModalShell>
   );
-
-  return typeof document !== "undefined"
-    ? createPortal(modalNode, document.body)
-    : modalNode;
 }
