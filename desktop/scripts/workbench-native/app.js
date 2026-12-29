@@ -614,6 +614,8 @@ export async function run(mode, root, stage, sleep) {
     if (mode === "editor-on") {
       await wait(() => master() && !master().disabled, "fresh switch");
       if (master().checked) throw Error("expected code intelligence off in fresh profile");
+      // Frame 15 marks the start of the off-state sampling window.
+      await sleep(1000);
       await clickTrack(master, "code on");
     }
     await sleep(1400);

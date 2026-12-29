@@ -93,6 +93,16 @@ fn navigation_pressure() {
         writeln!(body,"export function order{i}(price:number,qty:number,discount:number):number {{const total=price*qty; return Math.max(0,total-discount);}}").unwrap();
     }
     let dense = root.join("orders.ts");
+    // Same byte length, single line, low token density. A data-bearing
+    // handwritten module must not inherit the refusal of orders.ts.
+    let head = "export const catalog = '";
+    let tail = "'; export function lookup(i:number) { return catalog[i]; }";
+    let catalog = format!(
+        "{head}{}{tail}",
+        "x".repeat(body.len() - head.len() - tail.len())
+    );
+    assert_eq!(catalog.len(), body.len());
+    fs::write(root.join("catalog.ts"), catalog).unwrap();
     fs::write(&dense, body).unwrap();
     settings::set_mask(15);
     lifecycle::set_profile(&host, &local);
@@ -108,9 +118,9 @@ fn navigation_pressure() {
     let scope = open(&first);
     let page = wait_index(&scope);
     assert_eq!(page["phase"], "partial");
-    assert_eq!(page["planned"], 5);
-    assert_eq!(page["indexed"], 4);
-    assert_eq!(page["analyzed"], 4);
+    assert_eq!(page["planned"], 6);
+    assert_eq!(page["indexed"], 5);
+    assert_eq!(page["analyzed"], 5);
     assert_eq!(page["memoryDeferred"], 1);
     let budget = BUDGET.get().unwrap();
     let denied = budget.denials();
@@ -222,7 +232,7 @@ fn navigation_pressure() {
     changed(std::slice::from_ref(&dense));
     let fixed = wait_index(&scope);
     assert_eq!(fixed["phase"], "ready", "{fixed}");
-    assert_eq!(fixed["indexed"], 5);
+    assert_eq!(fixed["indexed"], 6);
     assert_eq!(fixed["memoryDeferred"], 0);
     let target = query(&scope, "definition", "caller.ts", caller, "getUser").unwrap();
     assert_eq!(target["path"], display_path(&root.join("service.ts")));

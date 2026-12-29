@@ -12,6 +12,7 @@ param(
     [string]$RustSha = '72cc85a76bda74304fe2d1f645972eb446143550',
     [string]$JavaSha = 'b54ef9eae682f94a4ec30e2bc6bf5b7e357d936f',
     [string]$Output,
+    [string]$TargetDir,
     [switch]$Run
 )
 $ErrorActionPreference = 'Stop'
@@ -51,7 +52,7 @@ if (!$IsWindows -or !$Output -or ![IO.Path]::IsPathFullyQualified($Output) -or (
     throw 'Use Windows PowerShell 7 with a new absolute -Output directory'
 }
 $null = New-Item -ItemType Directory -Path $Output
-$env:CARGO_TARGET_DIR = "$Output/target"
+$env:CARGO_TARGET_DIR = if ($TargetDir) { (Resolve-Path -LiteralPath $TargetDir).Path } else { "$Output/target" }
 # Same native-only configuration as the Windows CI job. No installer resources.
 $env:TAURI_CONFIG = '{"bundle":{"resources":null}}'
 $env:AAW_RUOYI = (Resolve-Path -LiteralPath $RuoYi).Path
@@ -92,6 +93,7 @@ try {
     }
     Invoke-PressureCase 'live_navigation::ruoyi_test::java_native_flow' -Ignored
     $timing = Get-Content "$Output/default-native-java_native_flow.log" -Raw
+    if ($timing -notmatch 'arrows down=true [^\r\n]*ms=(\d+)' -or [long]$Matches[1] -gt 5000) { throw 'RuoYi first relation over five seconds or missing' }
     if ($timing -notmatch 'p95_us=(\d+)' -or [long]$Matches[1] -gt 500000) { throw 'RuoYi p95 gate' }
     foreach ($lane in 'control','candidate') {
         $env:AAW_PRESSURE_LANE = $lane
