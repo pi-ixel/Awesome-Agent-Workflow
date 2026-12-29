@@ -7,6 +7,15 @@
   ],
   "rules": [
     {
+      "file": "language_services/domain.rs",
+      "scope": "prepare_java_relations",
+      "values": [32],
+      "units": "files",
+      "basis": "复用 Core 已保存视图事务上限",
+      "effect": "首次可见 Java 关系查询合并持久化写入，保留余批，不包含草稿",
+      "boundary": "RuoYi 266 份源码，验证首次关系、双向位置、引用和热定义"
+    },
+    {
       "file": "live_navigation.rs",
       "scope": "shared_budget",
       "values": [200000000],

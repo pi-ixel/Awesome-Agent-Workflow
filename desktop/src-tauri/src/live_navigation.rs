@@ -1360,6 +1360,14 @@ impl Scope {
                             mapper::manifest(lang, &cache.inventory, &cache.mapper_sources),
                         )
                         .map_err(|e| format!("{e:?}"))?;
+                    #[cfg(windows)]
+                    if lang == Language::Java && cache.inventory.is_none()
+                        && cache.dirty.is_empty() && !cache.partial && !cache.deferred
+                        && let ReadPlan::Visible(Language::Java, cancel) = plan
+                        && domain.storage_ready()
+                    {
+                        domain.prepare_java_relations(session, &cache.disk, cancel).map_err(query_error)?;
+                    }
                     w.continuations = self.editor_cursors.clone();
                     cache.workers.push((lang, w));
                 }

@@ -74,13 +74,14 @@ try {
             if ($row.executable -and $row.profile.test -and $row.target.name -eq 'desktop_lib') { $row.executable }
         })
     if ($LASTEXITCODE -or $exe.Count -ne 1) { throw 'Missing unique Release lib test executable' }
+    $failures = [System.Collections.Generic.List[string]]::new()
     function Invoke-PressureCase([string]$Case,[switch]$Ignored) {
         $flags = @('--exact',$Case,'--nocapture','--test-threads=1')
         if ($Ignored) { $flags += '--ignored' }
         $log = "$Output/$env:AAW_PRESSURE_LANE-$env:AAW_PRESSURE_FIXTURE-$($Case.Split(':')[-1]).log"
         & $exe[0] @flags 2>&1 | Tee-Object -FilePath $log
         if ($LASTEXITCODE -or !(Select-String -LiteralPath $log -SimpleMatch 'test result: ok. 1 passed; 0 failed')) {
-            throw "Failed or missing test $Case"
+            $failures.Add("Failed or missing test $Case ($log)")
         }
     }
     $prefix = 'live_navigation::persistence_test'
@@ -93,8 +94,8 @@ try {
     }
     Invoke-PressureCase 'live_navigation::ruoyi_test::java_native_flow' -Ignored
     $timing = Get-Content "$Output/default-native-java_native_flow.log" -Raw
-    if ($timing -notmatch 'arrows down=true [^\r\n]*ms=(\d+)' -or [long]$Matches[1] -gt 5000) { throw 'RuoYi first relation over five seconds or missing' }
-    if ($timing -notmatch 'p95_us=(\d+)' -or [long]$Matches[1] -gt 500000) { throw 'RuoYi p95 gate' }
+    if ($timing -notmatch 'arrows down=true [^\r\n]*ms=(\d+)' -or [long]$Matches[1] -gt 5000) { $failures.Add('RuoYi first relation over five seconds or missing') }
+    if ($timing -notmatch 'p95_us=(\d+)' -or [long]$Matches[1] -gt 500000) { $failures.Add('RuoYi p95 gate') }
     foreach ($lane in 'control','candidate') {
         $env:AAW_PRESSURE_LANE = $lane
         $env:AAW_PRESSURE_FIXTURE = 'native'
@@ -104,4 +105,5 @@ try {
             Invoke-PressureCase "${prefix}::pressure::saved_project_replay" -Ignored
         }
     }
+    if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
 } finally { Pop-Location }
