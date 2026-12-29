@@ -110,7 +110,8 @@ impl Filters {
 const PAGE_ROWS: usize = 32;
 const CHUNK: usize = 64 * 1024;
 
-type Reader = Box<dyn BufRead + Send>;
+mod encoded;
+use encoded::Reader;
 
 // 草稿只引用提交查询时已授权的 Arc，避免为分页或回卷再复制一整份文本。
 struct Draft(Arc<str>);
@@ -209,6 +210,7 @@ fn signed_row(row: &Value, evidence: &str) -> Result<Vec<u8>> {
         &row["snippet"],
         &row["snippetOffset"],
         &row["dirty"],
+        &row["encoding"],
     ))
     .map_err(|_| STALE.into())
 }
@@ -357,7 +359,7 @@ impl Stream {
         let (reader, stamp): (Reader, _) = match draft {
             Some(text) => {
                 stamp(&path)?;
-                (Box::new(std::io::Cursor::new(Draft(text.clone()))), None)
+                (Reader::Bytes(Box::new(std::io::Cursor::new(Draft(text.clone())))), None)
             }
             None => {
                 let version = stamp(&path)?;
@@ -369,14 +371,7 @@ impl Stream {
                 {
                     return None;
                 }
-                let mut reader = BufReader::new(file);
-                // 两个 UTF-8 扫描器都会把首块 NUL 当作二进制结束。先识别
-                // UTF-16 BOM，交由调用方报告未覆盖，不消费缓冲或伪造字节位置。
-                let prefix = reader.fill_buf().ok()?;
-                if prefix.starts_with(&[0xff, 0xfe]) || prefix.starts_with(&[0xfe, 0xff]) {
-                    return None;
-                }
-                (Box::new(reader), Some(version))
+                (Reader::disk(&path, file, version)?, Some(version))
             }
         };
         Some(Self {
@@ -592,7 +587,7 @@ impl Cursor {
                         }
                         literal::Step::Hit(row) => {
                             if self.offset >= target {
-                                rows.push(row);
+                                rows.push(f.reader.locate(row, &self.key, &check)?);
                             }
                             self.offset += 1;
                         }
@@ -628,7 +623,8 @@ impl Cursor {
                 }
             };
             if self.offset >= target {
-                rows.push(line.hit(&self.key, &f.path, f.line, f.stamp, point)?);
+                let row = line.hit(&self.key, &f.path, f.line, f.stamp, point)?;
+                rows.push(f.reader.locate(row, &self.key, &check)?);
             }
             self.offset += 1;
         }
@@ -816,6 +812,8 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod encoded_tests;
 
     fn search(root: &Path, query: &str, dirty: Files) -> Cursor {
         Cursor {

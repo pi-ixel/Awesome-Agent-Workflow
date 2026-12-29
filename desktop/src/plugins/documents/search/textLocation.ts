@@ -9,6 +9,7 @@ import type { useGrant } from "../codeNavigation/useGrant.ts";
 
 export type Grant = NonNullable<ReturnType<typeof useGrant>>;
 export type Hit = Awaited<ReturnType<Grant["textPage"]>>["items"][number] & {
+  encoding?: "utf-16le" | "utf-16be" | "gb18030";
   hitByte?: number;
   endByte?: number;
 };

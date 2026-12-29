@@ -24,6 +24,7 @@ import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { watchScope } from "../codeNavigation/watch.ts";
 import { markdownDirty } from "../editor/editor.ts";
 import type { DocumentNavigation, DocumentsService } from "../service.ts";
+import { encodedTarget, revealEncoded } from "./encodedHit.ts";
 import { previewHit, type HitPreview } from "./textPreview.ts";
 import {
   groupHits,
@@ -407,14 +408,19 @@ export function TextSearch({
     setOpening(true);
     try {
       // A preview is a bounded excerpt, never a navigation or chat target.
-      const target = await readHit(documents, grant, id, row, query, active);
+      const encoded = row.encoding && !append
+        ? await encodedTarget(documents, grant, id, row, active)
+        : null;
+      const target = row.encoding && !append
+        ? null
+        : await readHit(documents, grant, id, row, query, active);
       if (!active()) return;
-      if (!target || !(await grant.textConfirm(id, row))) {
+      if ((!target && !encoded) || !(await grant.textConfirm(id, row))) {
         if (active()) report("无法核实匹配位置，请重新搜索");
         return;
       }
       if (!active()) return;
-      if (append) {
+      if (append && target) {
         append(row.path, target);
         return;
       }
@@ -426,7 +432,8 @@ export function TextSearch({
         () => {
           if (!active()) return;
           close();
-          revealLocation(grant, target, true);
+          if (encoded) revealEncoded(grant, encoded);
+          else if (target) revealLocation(grant, target, true);
         },
       );
       if (!opened && active()) report("未能打开该文件");
