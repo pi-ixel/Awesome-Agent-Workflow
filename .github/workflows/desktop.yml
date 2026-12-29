@@ -29,6 +29,9 @@ jobs:
         if: always()
         with:
           name: search-capture
-          path: desktop/capture/*.png
+          path: |
+            desktop/capture/*.png
+            desktop/node_modules/.cache/aaw-visual-results/**/*.png
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1

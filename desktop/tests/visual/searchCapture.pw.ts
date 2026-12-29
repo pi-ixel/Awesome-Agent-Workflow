@@ -2,12 +2,15 @@ import { expect, test } from "@playwright/test";
 
 test("Offline Desktop search screenshots", async ({ page, baseURL }) => {
   test.setTimeout(180_000);
-  await page.setViewportSize({ width: 1350, height: 850 });
+  await page.setViewportSize({ width: 1600, height: 850 });
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === new URL(baseURL!).origin
       ? route.continue()
       : route.abort(),
   );
+  page.on("pageerror", e=>console.log("ERROR",e.message,e.stack));
+  page.on("console", msg=>{if(msg.type()==="error")console.log("CONSOLE",msg.text().slice(0,250))});
+  page.setDefaultTimeout(12000);
   await page.goto("/tests/visual/editorWorkbench.html");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const text = (value: string) => page.getByText(value, { exact: true });
@@ -27,20 +30,26 @@ test("Offline Desktop search screenshots", async ({ page, baseURL }) => {
   const lines = page.locator(".cm-content:visible .cm-line");
   page.on("pageerror", e=>console.log("PAGEERROR", e.message));
   const shot=async(name:string)=>{await page.waitForTimeout(500);await page.screenshot({path:"capture/"+name+".png"})};
+  await page.waitForTimeout(1200);
+  console.log("Editor", (await page.locator("body").innerText()).slice(-700));
+  const full = page.getByTestId("full-view-toggle").first();
+  if (await full.isVisible() && await full.getAttribute("aria-pressed") !== "true") await full.click();
+  await page.waitForTimeout(500);
   const target = lines.filter({hasText:"selectUserById"}).first();
-  await target.click({position:{x:160,y:8}});
+  await target.click({position:{x:55,y:8}});
   await page.keyboard.press("Shift");
   await page.keyboard.press("Shift");
   await page.locator('input[aria-label="全局搜索"]').fill("SysUser");
   await page.waitForTimeout(500);
   await shot("01-global");
   await page.keyboard.press("Escape");
+  await target.click({position:{x:55,y:8}});
   await page.keyboard.press("Control+Shift+f");
   await page.locator('textarea[aria-label="搜索内容"]').fill("selectUserById");
   await page.waitForTimeout(500);
   await shot("02-text");
   await page.keyboard.press("Escape");
-  await target.click({position:{x:160,y:8}});
+  await target.click({position:{x:55,y:8}});
   await page.keyboard.press("Home");
   for (let i=0;i<10;i++) await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Control+b");
