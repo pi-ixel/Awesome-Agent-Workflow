@@ -116,13 +116,13 @@ if __name__ == "__main__":
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, target)
             package = root / (mode + ".exe")
-            before = (dest / "voice-input/senseready/model.int8.onnx").stat().st_ino
+            before = (dest / "voice-input/tinyasr/zh.tzf").stat().st_ino
             result = install(package, dest)
             assert all(digest(dest / name) == value for name, value in expected.items())
             if mode == "delta":
                 assert (
                     before
-                    == (dest / "voice-input/senseready/model.int8.onnx").stat().st_ino
+                    == (dest / "voice-input/tinyasr/zh.tzf").stat().st_ino
                 )
             print(
                 json.dumps(

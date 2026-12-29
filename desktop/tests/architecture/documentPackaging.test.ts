@@ -537,7 +537,7 @@ it("正式安装包包含语音和唯一的 PPTX 编辑器，沿用现有更新�
   expect(workflow).toContain("--features full-offline");
   expect(workflow).toContain("src-tauri/tauri.full-offline.conf.json");
   expect(workflow).toMatch(/prepare-ci\.ps1[\s\S]+npm run tauri -- build[\s\S]+test-package-contents\.ps1[\s\S]+\$checksums =/);
-  expect(verifier).toContain("senseready/model.int8.onnx");
+  expect(verifier).toContain("tinyasr/zh.tzf");
   expect(verifier).toContain("aaw-voice.exe");
   expect(workflow).toContain("./scripts/test-package-contents.ps1 -Installer");
   expect(workflow).toContain(

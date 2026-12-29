@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import sys
 import subprocess
 import tempfile
 import time
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import psutil
 
+full = "--full" in sys.argv
 helper = Path(__file__).resolve().parents[1] / "src-tauri/src/update_handoff.ps1"
 compiler = Path(os.environ["LOCALAPPDATA"]) / "tauri/NSIS-3.13/makensis.exe"
 with tempfile.TemporaryDirectory() as tmp:
@@ -33,6 +35,13 @@ SectionEnd
     subprocess.run([compiler, "/V2", "old.nsi"], cwd=root, check=True)
     original = exe.read_bytes()
     (app / "user.txt").write_bytes(b"user")
+    voice = app / "voice-input"
+    old_model = voice / ("senseready/model.int8.onnx" if full else "tinyasr/zh.tzf")
+    old_model.parent.mkdir(parents=True)
+    old_model.write_bytes(b"old model")
+    (voice / "aaw-voice.exe").write_bytes(b"old engine")
+    if not full:
+        (voice / "tinyasr/silero_vad.onnx").write_bytes(b"existing VAD")
     setup = root / "interrupt.exe"
     (root / "interrupt.nsi").write_text(
         r"""
@@ -74,7 +83,7 @@ SectionEnd
             hashlib.sha256(setup.read_bytes()).hexdigest(),
             "-TargetVersion",
             "1.0.1",
-            "-Delta",
+            *([] if full else ["-Delta"]),
         ],
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
@@ -117,6 +126,17 @@ SectionEnd
     backup = pending.with_suffix("")
     assert (backup / "desktop.exe").read_bytes() == original
     assert exe.read_bytes() == b"new"
+    if full:
+        old_model.unlink()
+    (voice / "aaw-voice.exe").write_bytes(b"new engine")
+    added = ["LICENSE.tinyasr", "LICENSE.silero"]
+    if full:
+        (voice / "tinyasr").mkdir()
+        added += ["tinyasr/zh.tzf", "tinyasr/silero_vad.onnx"]
+    else:
+        assert not (backup / "voice-input/tinyasr/zh.tzf").exists()
+    for name in added:
+        (voice / name).write_bytes(b"new")
     print(
         "Interrupted: pending and backup intact, incomplete application still installed"
     )
@@ -176,6 +196,12 @@ SectionEnd
         assert result.returncode == 0, result.stderr
     assert not pending.exists()
     assert exe.read_bytes() == original
+    assert old_model.read_bytes() == b"old model"
+    assert (voice / "aaw-voice.exe").read_bytes() == b"old engine"
+    if not full:
+        assert (voice / "tinyasr/silero_vad.onnx").read_bytes() == b"existing VAD"
+    for name in added:
+        assert not (voice / name).exists(), name
     assert (app / "user.txt").read_bytes() == b"user"
     assert (root / "failed-version").read_text() == "1.0.1"
     print("Orphan recovery restored the application and preserved user data")

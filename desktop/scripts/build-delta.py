@@ -11,10 +11,8 @@ from pathlib import Path
 script, compiler = map(Path, sys.argv[1:])
 files = {}
 names = [
-    r"senseready\model.int8.onnx",
-    r"senseready\tokens.txt",
-    "onnxruntime.dll",
-    "sherpa-onnx-c-api.dll",
+    r"tinyasr\zh.tzf",
+    r"tinyasr\silero_vad.onnx",
 ]
 
 

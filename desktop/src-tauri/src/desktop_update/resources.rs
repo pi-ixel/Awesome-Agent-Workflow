@@ -27,12 +27,17 @@ fn group(env: &Envelope, key: &str) -> Result<Group> {
         serde_json::from_slice(&verified_bytes(env, key)?).map_err(|_| "资源格式错误")?;
     let names: &[&str] = match g.kind.as_str() {
         "dictionary" => &["dictionary.json"],
-        "model" => &["senseready/model.int8.onnx", "senseready/tokens.txt"],
+        "model" => &["tinyasr/zh.tzf", "tinyasr/silero_vad.onnx"],
         _ => return Err("不支持该资源类型".into()),
     };
     let version = Version::parse(&g.version).map_err(|_| "无效资源版本")?;
     if g.schema != 1
-        || g.engine != "sensevoice-1"
+        || g.engine
+            != if g.kind == "model" {
+                "tinyasr-zh-1"
+            } else {
+                "sensevoice-1"
+            }
         || !version.pre.is_empty()
         || !version.build.is_empty()
         || version < Version::new(1, 0, 0)
@@ -41,7 +46,7 @@ fn group(env: &Envelope, key: &str) -> Result<Group> {
             f.name != *name
                 || f.size == 0
                 || f.size
-                    > if name.ends_with(".onnx") {
+                    > if g.kind == "model" {
                         MAX_PACKAGE
                     } else {
                         1024 * 1024
@@ -60,7 +65,7 @@ fn io(e: std::io::Error) -> String {
 }
 fn object(root: &Path, g: &Group) -> PathBuf {
     root.join(if g.kind == "model" {
-        "models/sensevoice"
+        "models/tinyasr-zh"
     } else {
         "dictionaries"
     })
@@ -136,6 +141,21 @@ fn transfer(source: &mut impl Read, target: &mut impl Write, file: &Entry) -> Re
 pub(super) fn import(path: &Path, root: &Path, key: &str, commit: bool) -> Result<String> {
     import_checked(path, root, key, commit, None)
 }
+// 只在读取既有快照时忽略已签名的旧模型。直接导入仍执行新引擎的严格白名单。
+// 保留旧文件供升级失败时恢复，沿用能被新旧客户端共同验证的词典格式。
+fn compatible_snapshot(root: &Path, name: &str, key: &str) -> Result<Vec<Envelope>> {
+    let mut compatible = Vec::new();
+    for item in snapshot(root, name)? {
+        let metadata: Group =
+            serde_json::from_slice(&verified_bytes(&item, key)?).map_err(|_| "资源格式错误")?;
+        if metadata.kind == "model" && metadata.engine == "sensevoice-1" && metadata.schema == 1 {
+            continue;
+        }
+        compatible.push(item);
+    }
+    Ok(compatible)
+}
+
 fn import_checked(
     path: &Path,
     root: &Path,
@@ -161,10 +181,10 @@ fn import_checked(
     }
     fs::create_dir_all(root).map_err(io)?;
     let _lock = exclusive(root)?;
-    let mut next = snapshot(root, "pending.json")?;
+    let mut next = compatible_snapshot(root, "pending.json", key)?;
     let mut changed = false;
     if next.is_empty() {
-        next = snapshot(root, "current.json")?;
+        next = compatible_snapshot(root, "current.json", key)?;
     }
     let mut seen = std::collections::HashSet::new();
     let mut staging = Vec::new();
@@ -255,7 +275,7 @@ fn copy_group(root: &Path, g: &Group, out: &mut impl Write) -> Result<()> {
 }
 pub(super) fn export(path: &Path, root: &Path, key: &str, kind: &str) -> Result<()> {
     let mut items = vec![];
-    for env in snapshot(root, "current.json")? {
+    for env in compatible_snapshot(root, "current.json", key)? {
         let g = group(&env, key)?;
         if kind == "both" || g.kind == kind {
             items.push(env)
@@ -415,12 +435,19 @@ fn position(items: &[Envelope], kind: &str, key: &str) -> Result<Option<usize>> 
 fn prepare_in(cmd: &mut std::process::Command, root: &Path, key: &str) -> Result<()> {
     let Some(_lock) = try_exclusive(root)? else {
         // 后台写入时只读原子发布的当前快照，待激活项留给下一次启动。
-        return configure(cmd, root, &snapshot(root, "current.json")?, false, key).map(|_| ());
+        return configure(
+            cmd,
+            root,
+            &compatible_snapshot(root, "current.json", key)?,
+            false,
+            key,
+        )
+        .map(|_| ());
     };
-    let pending = snapshot(root, "pending.json")?;
-    let mut current = snapshot(root, "current.json")?;
-    let mut previous = snapshot(root, "previous.json")?;
-    let mut failed = snapshot(root, "failed.json")?;
+    let pending = compatible_snapshot(root, "pending.json", key)?;
+    let mut current = compatible_snapshot(root, "current.json", key)?;
+    let mut previous = compatible_snapshot(root, "previous.json", key)?;
+    let mut failed = compatible_snapshot(root, "failed.json", key)?;
     let revision = root.join("model.revision");
     let mut model_checked = false;
     let mut changed = false;
@@ -504,7 +531,7 @@ fn prepare_in(cmd: &mut std::process::Command, root: &Path, key: &str) -> Result
 
 pub(crate) fn worker_failed(dir: &Path) {
     if let Ok(root) = store() {
-        if dir.starts_with(root.join("models/sensevoice")) {
+        if dir.starts_with(root.join("models/tinyasr-zh")) {
             let _ = fs::remove_file(root.join("model.revision"));
         }
     }
@@ -512,7 +539,7 @@ pub(crate) fn worker_failed(dir: &Path) {
 
 pub(super) fn repair_plan(root: &Path, key: &str) -> Result<Vec<Envelope>> {
     let mut failed = vec![];
-    for env in snapshot(root, "current.json")? {
+    for env in compatible_snapshot(root, "current.json", key)? {
         let g = group(&env, key)?;
         if copy_group(root, &g, &mut std::io::sink()).is_err() {
             failed.push(env);
@@ -584,9 +611,9 @@ pub async fn voice_resources(
                 Ok(String::new())
             }
             "status" | "check" => {
-                let mut model = "SenseVoice 1.0.0".to_string();
+                let mut model = "TinyASR 中文 1.0.0".to_string();
                 let mut dictionary = "内置词典 1.0.0".to_string();
-                let current = snapshot(&root, "current.json")?;
+                let current = compatible_snapshot(&root, "current.json", key)?;
                 for item in &current {
                     let g = group(item, key)?;
 
@@ -598,7 +625,7 @@ pub async fn voice_resources(
                     *label = format!(
                         "{} {}（{:.2} MiB）",
                         if g.kind == "model" {
-                            "SenseVoice"
+                            "TinyASR 中文"
                         } else {
                             "内置词典"
                         },
@@ -629,13 +656,7 @@ pub async fn voice_resources(
                         return Ok(format!("repair:{}", labels.join("；")));
                     }
                     let base = incremental::root(window.app_handle())?;
-                    for name in [
-                        "senseready/model.int8.onnx",
-                        "senseready/tokens.txt",
-                        "onnxruntime.dll",
-                        "sherpa-onnx-c-api.dll",
-                        "aaw-voice.exe",
-                    ] {
+                    for name in ["tinyasr/zh.tzf", "tinyasr/silero_vad.onnx", "aaw-voice.exe"] {
                         if !base.join(name).is_file() {
                             return Err(format!("{name} 缺失，请使用正式安装包修复"));
                         }
@@ -749,7 +770,7 @@ async fn receive(
     let (version, manifest, artifact) = remote;
     let mut current = Version::new(1, 0, 0);
     for name in ["current.json", "pending.json", "failed.json"] {
-        for item in snapshot(root, name)? {
+        for item in compatible_snapshot(root, name, public_key())? {
             let g = group(&item, public_key())?;
             if g.kind == kind && !(name == "failed.json" && requested) {
                 current = current.max(Version::parse(&g.version).unwrap());
@@ -773,7 +794,7 @@ async fn receive(
     let label = format!(
         "{} {} · {:.2} MiB",
         if kind == "model" {
-            "SenseVoice"
+            "TinyASR 中文"
         } else {
             "编程术语词典"
         },
@@ -878,12 +899,7 @@ pub(super) async fn sync(app: &AppHandle, requested: bool) {
 
 const BUILTIN: &str = include_str!("../../../voice-input/bundled.json");
 type Digests<'a> = std::collections::BTreeMap<&'a str, String>;
-const PATHS: [&str; 4] = [
-    "senseready/model.int8.onnx",
-    "senseready/tokens.txt",
-    "onnxruntime.dll",
-    "sherpa-onnx-c-api.dll",
-];
+const PATHS: [&str; 2] = ["tinyasr/zh.tzf", "tinyasr/silero_vad.onnx"];
 fn same_file(a: &File, b: &File) -> bool {
     #[cfg(windows)]
     {
@@ -914,21 +930,11 @@ pub(super) fn migrate(app: &Path, root: &Path, digests: &Digests<'_>) -> Result<
     fs::create_dir_all(root).map_err(io)?;
     let _lock = exclusive(root)?;
     let mut paths = vec![];
-    for (i, name) in PATHS.iter().enumerate() {
-        let base = if i < 2 {
-            "models/sensevoice"
-        } else {
-            "runtimes/sherpa-onnx"
-        };
-        let pair = i / 2 * 2;
-        let dest = root
-            .join(base)
-            .join(format!(
-                "{}{}",
-                digests[PATHS[pair]],
-                digests[PATHS[pair + 1]]
-            ))
-            .join(name);
+    let base = root
+        .join("models/tinyasr-zh")
+        .join(format!("{}{}", digests[PATHS[0]], digests[PATHS[1]]));
+    for name in PATHS {
+        let dest = base.join(name);
         let source = app.join(name);
         safe(&source, app)?;
         safe(&dest, root)?;
@@ -962,24 +968,16 @@ fn collect_unused(root: &Path, key: &str, age: Duration) -> Result<()> {
     let _lock = exclusive(root)?;
     let mut live = std::collections::HashSet::new();
     for file in ["current.json", "pending.json", "previous.json"] {
-        for item in snapshot(root, file)? {
+        for item in compatible_snapshot(root, file, key)? {
             live.insert(object(root, &group(&item, key)?));
         }
     }
     let builtin: Digests = serde_json::from_str(BUILTIN).map_err(|_| "内置摘要错误")?;
-    for (base, i) in [("models/sensevoice", 0), ("runtimes/sherpa-onnx", 2)] {
-        live.insert(root.join(base).join(format!(
-            "{}{}",
-            builtin[PATHS[i]],
-            builtin[PATHS[i + 1]]
-        )));
-    }
-    for (base, len) in [
-        ("models/sensevoice", 128),
-        ("runtimes/sherpa-onnx", 128),
-        ("dictionaries", 64),
-        ("", 0),
-    ] {
+    live.insert(
+        root.join("models/tinyasr-zh")
+            .join(format!("{}{}", builtin[PATHS[0]], builtin[PATHS[1]])),
+    );
+    for (base, len) in [("models/tinyasr-zh", 128), ("dictionaries", 64), ("", 0)] {
         let dir = root.join(base);
         safe(&dir, root)?;
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -1015,7 +1013,7 @@ fn collect_unused(root: &Path, key: &str, age: Duration) -> Result<()> {
                     let _ = fs::remove_file(file);
                 }
             }
-            let _ = fs::remove_dir(path.join("senseready"));
+            let _ = fs::remove_dir(path.join("tinyasr"));
             let _ = fs::remove_dir(path);
         }
     }
@@ -1105,7 +1103,7 @@ fn real_resource_roundtrip() {
         assert_ne!(src, &dst);
         assert_eq!(id(src), id(&dst));
     }
-    eprintln!("4 cross-volume paths and 4 same-volume IDs verified");
+    eprintln!("2 cross-volume paths and 2 same-volume IDs verified");
     let a = tmp.path().join("a");
     let b = tmp.path().join("b");
     let both = tmp.path().join("both");
@@ -1161,11 +1159,7 @@ fn real_resource_roundtrip() {
     )
     .unwrap();
     assert_eq!(model.version, "1.2.0");
-    fs::write(
-        object(&b, &model).join("senseready/model.int8.onnx"),
-        b"broken",
-    )
-    .unwrap();
+    fs::write(object(&b, &model).join("tinyasr/zh.tzf"), b"broken").unwrap();
     activate(&b, &exe);
     let retained = snapshot(&b, "current.json").unwrap();
     assert_eq!(retained.len(), 2);
@@ -1195,11 +1189,7 @@ fn real_resource_roundtrip() {
             &key,
         )
         .unwrap();
-        fs::write(
-            object(&a, &g).join("senseready/model.int8.onnx"),
-            b"invalid",
-        )
-        .unwrap();
+        fs::write(object(&a, &g).join("tinyasr/zh.tzf"), b"invalid").unwrap();
     }
     activate(&a, &exe);
     assert!(!a.join("model.revision").exists());
