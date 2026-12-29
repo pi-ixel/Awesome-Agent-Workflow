@@ -137,7 +137,7 @@ function reject(name, mutate, pattern) {
 }
 for (const key of Object.keys(warmMs)) {
   reject("actions", a => {
-    for (const row of a[key + ".warm"].slice(0, 6)) row.visibleUs++;
+    for (const row of a[key + ".warm"].slice(0, key === "globalSymbols" ? 101 : 6)) row.visibleUs++;
   }, new RegExp(key + " latency"));
 }
 reject("actions", a => { a["input.warm"].length = 1; }, /input/);
