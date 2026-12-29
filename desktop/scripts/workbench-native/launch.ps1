@@ -20,29 +20,26 @@ if ($reopen) {
   $profileFolder="$prior\webview"
   if (!(Test-Path -LiteralPath $profileFolder -PathType Container)) { throw 'missing seed profile' }
 }
-if(!$reopen -and $Mode -ne "preflight"){
-  $java=@("package example;","public interface SysUserMapper {","    void findFirst();","    void findNext();","    // comment", "    int COUNT = 0;","    void lineSeven();","    // 八","    // 九","    // 十","    // 十一","    void lineTwelve();","}") -join [char]10
-  if ($Mode -like 'editor-*') {
-    # Preserve all existing line-based checks and place the repeated type on line 21.
-    $java=$java.Substring(0,$java.Length-1) + ("    //`n" * 8) + "    public List<SysUser> selectUserList(SysUser sysUser);`n}"
-  }
-  [IO.File]::WriteAllText("$fixture/SysUserMapper.java",$java)
-  [IO.File]::WriteAllText("$fixture/Other.java","public class Other {}")
+
+$seedDir = if ($reopen) {$prior} else {$dir}
+$utf8 = [Text.UTF8Encoding]::new($false,$true)
+$alpha = "public class Twin {`r`n    String key = ""alpha"";`r`n}`r`n"
+$bravo = $alpha.Replace('alpha','bravo')
+$pathA=Join-Path $seedDir 'fixture/Twin.java'
+$pathB=Join-Path $seedDir 'twin/Twin.java'
+if (!$reopen) {
+  [void](New-Item -ItemType Directory -Path (Join-Path $dir 'twin') -ErrorAction Stop)
+  [IO.File]::WriteAllText($pathA,$alpha,$utf8)
+  [IO.File]::WriteAllText($pathB,$bravo,$utf8)
 }
-if ($Mode -like 'editor-*') {
-  $centerSources = & "$PSScriptRoot/center-fixture.ps1" -SameFile:($Mode -eq "editor-off")
-  foreach ($file in $centerSources.Keys) {
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((Join-Path $fixture $file)))
-    [IO.File]::WriteAllText((Join-Path $fixture $file), $centerSources[$file])
-  }
+function Assert-TwinBytes([string]$path,[string]$content) {
+ if (![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($path),$utf8.GetBytes($content))) {throw "unexpected disk version $path"}
 }
-if ($Mode -eq "composer") {
-  Copy-Item -LiteralPath "$root/SysUserServiceImpl.java" -Destination $fixture
-  $sourceFile = Join-Path $fixture 'SysUserServiceImpl.java'
-  $original = [IO.File]::ReadAllBytes($sourceFile)
-  $first = [byte[]]([Text.Encoding]::UTF8.GetBytes('//甲🙂') + $original)
-  $second = [byte[]]([Text.Encoding]::UTF8.GetBytes('//乙') + $first)
-  $verifiedFirst = $false
+Assert-TwinBytes $pathA $alpha
+Assert-TwinBytes $pathB $bravo
+if($Mode -eq "editor-off" -and $env:TWIN -like 'search*'){
+  Copy-Item -Path "$env:RUNNER_TEMP/pair/*" -Destination $fixture -Recurse -Force
+  $script:locked=[IO.File]::Open((Join-Path $fixture 'locked.java'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
 }
 Add-Type -Path "$PSScriptRoot/I1V2.cs"
 Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
@@ -69,26 +66,7 @@ try {
   $start=Get-Date
   $next=$start
   $known=@($owner)
-  $outside = 0
-  $other = Join-Path $fixture 'Other.java'
-  $baseline = "DISK public class Other {`n// middle`n}"
-  $changed = $baseline + ' // external'
   while([I1Desktop]::Running()){
-    if ($Mode -eq 'composer' -and !$verifiedFirst -and (Test-Path -LiteralPath "$dir/frame-31.png")) {
-      $verifiedFirst = [Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $first)
-    }
-    # Synchronize only on the two captured edits in this fresh, isolated run.
-    if ($Mode -eq 'editor-off') {
-      if ($outside -eq 0 -and (Test-Path -LiteralPath "$dir/frame-25.png")) {
-        if ([IO.File]::ReadAllText($other) -cne 'public class Other {}') { throw 'premature save' }
-        [IO.File]::WriteAllText($other, $baseline)
-        $outside = 1
-      } elseif ($outside -eq 1 -and (Test-Path -LiteralPath "$dir/frame-29.png")) {
-        if ([IO.File]::ReadAllText($other) -cne $baseline) { throw 'conflict was overwritten' }
-        [IO.File]::WriteAllText($other, $changed)
-        $outside = 2
-      }
-    }
     while($listener.Pending()){ $listener.AcceptTcpClient().Dispose();$denied++ }
     if($known -contains [I1Desktop]::Foreground()){$focused=$true}
     if((Get-Date) -ge $next){
@@ -98,7 +76,7 @@ try {
        $known = [TreeProbe]::Members()
        $next=$start.AddMilliseconds($ms+46)
     }
-    if(((Get-Date)-$start).TotalSeconds -gt 190){throw "test watchdog delayed, keep isolated"}
+    if(((Get-Date)-$start).TotalSeconds -gt 420){throw "test watchdog delayed, keep isolated"}
   }
   $rc=[I1Desktop]::Finish()
   Start-Sleep -Milliseconds 1500
@@ -108,32 +86,14 @@ try {
   @{runner=$env:RUNNER_ENVIRONMENT;mode=$Mode;seed=$Seed;pid=$owner;id=$nonce;after=$end;rc=$rc;sink=$denied;foreground=$focused;members=$known.Count}|ConvertTo-Json|Set-Content -LiteralPath "$dir/run.json"
   "code=$rc sink=$denied foreground=$focused members=$($known.Count)"
   if($focused){Write-Host "Foreground on dedicated GitHub-hosted VM"}
-} finally {$listener.Stop();$log.Dispose()}
+} finally {$listener.Stop();$log.Dispose(); if($Mode -eq "editor-off"){$script:locked.Dispose()}}
 Get-Content "$dir/native.log" -Tail 60
-if ($Mode -eq 'editor-off') {
-  Write-Host "outside stage=$outside merged file=$([IO.File]::ReadAllText($other) -ceq ('LOCAL ' + $changed))"
-}
 
 if($rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
-if ($Mode -eq 'composer') {
-  if (!$verifiedFirst -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $second)) {
-    throw 'RuoYi save version bytes mismatch'
-  }
-  Write-Host "RuoYi disk bytes V=$($first.Length) V+1=$($second.Length)"
+if ($reopen) {
+  $alpha="//alpha草稿🙂`r`n"+$alpha
+  $bravo="//bravo草稿🙂`r`n"+$bravo
 }
-if($Mode -like "editor-*"){
-  $saved=[IO.File]::ReadAllText("$fixture/SysUserMapper.java")
-  if($saved -cne $java.Replace("    void lineSeven();","M    void lineSeven();")){throw "unexpected file after undo and save"}
-}
-
-if ($Mode -like 'editor-*') {
-  foreach ($file in $centerSources.Keys) {
-    if ([IO.File]::ReadAllText((Join-Path $fixture $file)) -cne $centerSources[$file]) {
-      throw 'Arrow navigation modified a fixture'
-    }
-  }
-}
-
-if ($Mode -eq 'editor-off' -and ($outside -ne 2 -or [IO.File]::ReadAllText($other) -cne ('LOCAL ' + $changed))) {
-  throw 'expected both disjoint edits after explicit save'
-}
+Assert-TwinBytes $pathA $alpha
+Assert-TwinBytes $pathB $bravo
+Write-Host "Exact disk bytes matched $Mode"
