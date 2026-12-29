@@ -434,6 +434,35 @@ pub fn panel_file_search_stop(webview: Webview, id: ResourceId) {
 mod tests {
     use super::*;
 
+    #[cfg(aaw_navigation)]
+    #[test]
+    fn minified_js_remains_searchable_without_entering_project_semantics() {
+        let root = tempfile::tempdir().unwrap();
+        let files = ["app.js", "app.min.js", "app.min.jsx", "app.min.ts", "admin.js"];
+        for name in files {
+            fs::write(root.path().join(name), "export const value = 42;").unwrap();
+        }
+        let search = Search::default();
+        finish_scan(&search, root.path());
+        let found = page(&search.index.lock().unwrap(), root.path(), "app.min.js", 0).unwrap();
+        assert!(found.entries.iter().any(|e| e.relative_path == "app.min.js"));
+        let mut offset = 0;
+        let mut text_files = Vec::new();
+        while let (Some(name), _, _) = search.next_file(&mut offset).unwrap() {
+            text_files.push(name);
+        }
+        assert!(text_files.iter().any(|name| name == "app.min.js"));
+        crate::live_navigation::check_source_masks(|enabled| {
+            let mut sources = search.sources().unwrap().unwrap();
+            sources.sort();
+            if enabled {
+                assert_eq!(sources, ["admin.js", "app.js", "app.min.jsx", "app.min.ts"]);
+            } else {
+                assert!(sources.is_empty());
+            }
+        });
+    }
+
     #[test]
     fn project_directories_include_business_names_but_not_dependencies_or_outputs() {
         let root = tempfile::tempdir().unwrap();
