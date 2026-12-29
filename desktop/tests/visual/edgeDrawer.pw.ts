@@ -204,13 +204,13 @@ test("活动栏在两种主题和三档字号下保持键盘焦点与当前入�
     const markBounds = (await mark.boundingBox())!;
     expect(markBounds.width).toBeCloseTo((24 * px) / 14, 1);
     expect(markBounds.height).toBeCloseTo(markBounds.width, 1);
-    await expect(wordmark).toHaveText("AAW");
-    await expect(wordmark).toHaveCSS("font-style", "normal");
+    await expect(wordmark).toHaveText(px === 20 ? "AAW" : "Awesome Agent Workspace");
+    await expect(wordmark).toHaveCSS("font-style", px === 20 ? "normal" : "italic");
     if (px === 20) {
       await expect(wordmark).toHaveCSS("font-weight", "600");
       await resizer.press("End");
-      await expect(wordmark).toHaveText("AAW");
-      await expect(wordmark).toHaveCSS("font-style", "normal");
+      await expect(wordmark).toHaveText("Awesome Agent Workspace");
+      await expect(wordmark).toHaveCSS("font-style", "italic");
       await resizer.press("Home");
       await expect(wordmark).toHaveText("AAW");
       await workflow.focus();
@@ -326,7 +326,7 @@ test("侧栏开合全程保持导航和头像位置，收起后在 56px 内居�
   await expect(sidebar).not.toHaveCSS("background-image", "none");
   await expect(rail.getByTestId("workbench-sidebar-divider")).toHaveCount(0);
   await expect(page.getByTestId("sidebar-header-seam")).toHaveCount(0);
-  await expect(wordmark).toHaveText("AAW");
+  await expect(wordmark).toHaveText("Awesome Agent Workspace");
   await expect(header.locator("svg path")).toHaveCount(2);
   const centerX = async (el: Locator) => {
     const box = (await el.boundingBox())!;
@@ -397,6 +397,11 @@ test("左栏越过最小宽度渐隐，双向拖动松手才切换并恢复原�
     await page.mouse.down();
     await page.mouse.move(x + dx, 320, { steps: 5 });
   };
+  const seam = (await grip.boundingBox())!;
+  for (const offset of [-5, 5]) {
+    await page.mouse.move(seam.x + offset, 320);
+    await expect.poll(() => grip.evaluate(el => el.matches(":hover"))).toBe(true);
+  }
   await drag(80);
   await page.mouse.up();
   await expect(sidebar).toHaveCSS("width", "388px");

@@ -352,7 +352,10 @@ export interface MainWindowPlacement {
   readonly maximized: boolean;
 }
 
+export type WindowResizeDirection = Exclude<`${"" | "North" | "South"}${"" | "East" | "West"}`, "">;
+
 export interface WindowChromeHost {
+  startResizeDragging?(direction: WindowResizeDirection): Promise<void>;
   minimize(): Promise<void>;
   toggleMaximize(): Promise<void>;
   requestClose(): Promise<void>;

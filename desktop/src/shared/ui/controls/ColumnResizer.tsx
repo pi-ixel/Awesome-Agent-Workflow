@@ -222,10 +222,18 @@ export function ColumnResizer(props: ColumnResizerProps) {
     placement === "overlay"
       ? "absolute inset-y-0 -left-1 z-10 w-2"
       : placement === "seam"
-        ? "relative z-10 h-full w-px bg-line before:absolute before:inset-y-0 before:-left-1 before:w-[9px] before:content-['']"
+        ? "relative z-10 h-full w-px bg-line"
         : vertical
           ? "relative h-1 w-full"
           : "relative h-full w-1";
+  // 热区独立于布局轨道，沿实际分界线居中。
+  const hitArea = vertical
+    ? "inset-x-0 h-[12px] top-1/2 -translate-y-1/2"
+    : placement !== "flow"
+      ? "inset-y-0 w-[12px] left-1/2 -translate-x-1/2"
+      : growDirection === "end"
+        ? "inset-y-0 w-[12px] -left-[6px]"
+        : "inset-y-0 w-[12px] -right-[6px]";
   const indicator = vertical
     ? `inset-x-2 h-0.5 ${growDirection === "end" ? "top-0" : "bottom-0"}`
     : `inset-y-2 w-0.5 ${placement !== "flow" ? "left-1/2 -translate-x-1/2" : growDirection === "end" ? "left-0" : "right-0"}`;
@@ -271,6 +279,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
       }}
       className={`group flex shrink-0 touch-none items-stretch outline-none ${position} ${vertical ? "cursor-ns-resize" : "cursor-ew-resize"}`}
     >
+      <span aria-hidden="true" className={`absolute z-10 ${hitArea}`} />
       <span
         aria-hidden={true}
         className={`pointer-events-none absolute rounded-pill bg-focus-ring opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[resizing=true]:opacity-100 ${indicator}`}

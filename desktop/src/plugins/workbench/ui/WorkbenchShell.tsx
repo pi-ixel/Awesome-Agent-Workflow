@@ -2,6 +2,7 @@ import { readWorkbenchUi, useWorkbenchLayout, useWorkbenchUiValue } from "./bind
 import {
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -28,7 +29,57 @@ const sidebarInset = "2.75rem";
 // 树列宽度不含左侧 44px 留白。折叠后两列合计 56px。
 const collapsedWidth = 56 - 44;
 const pullThreshold = 64;
-const fullBrandName = "Awesome Agent WorkSpace";
+const fullBrandName = "Awesome Agent Workspace";
+const fullWordmarkClass = "pe-px font-brand text-sm font-normal italic [-webkit-text-stroke-width:0.018em]";
+
+function SidebarWordmark() {
+  const slot = useRef<HTMLSpanElement>(null);
+  const measurement = useRef<HTMLSpanElement>(null);
+  const [hasRoom, setHasRoom] = useState(false);
+
+  useLayoutEffect(() => {
+    const container = slot.current;
+    const text = measurement.current;
+    if (!container || !text) return;
+    const measure = () => {
+      setHasRoom(
+        text.getBoundingClientRect().width <=
+          container.getBoundingClientRect().width,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <span
+      ref={slot}
+      data-tauri-drag-region=""
+      className="relative flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap"
+    >
+      <span
+        ref={measurement}
+        aria-hidden="true"
+        className={`pointer-events-none invisible absolute w-max ${fullWordmarkClass}`}
+      >
+        {fullBrandName}
+      </span>
+      <span
+        data-testid="workbench-wordmark"
+        data-tauri-drag-region=""
+        data-hint={hasRoom ? undefined : fullBrandName}
+        className={hasRoom ? fullWordmarkClass : "text-sm font-semibold"}
+      >
+        {hasRoom ? fullBrandName : "AAW"}
+      </span>
+    </span>
+  );
+}
+
 /**
  * 主体：项目树列（可整体隐藏）+ 内容区。
  * 设置以模态覆盖工作区，其余功能页继续使用全屏覆盖语义。
@@ -141,7 +192,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
               className="@container/sidebar-header flex h-13 shrink-0 items-center gap-1 pl-2 pr-4"
               data-tauri-drag-region=""
             >
-              <span data-testid="workbench-wordmark" data-hint={fullBrandName} className="truncate text-ui-lg font-semibold tracking-tight">AAW</span>
+              <SidebarWordmark />
               <SidebarToggle collapsed={false} />
               <div className="order-1 ml-auto flex shrink-0 items-center">
                 <HeaderIndicators />
