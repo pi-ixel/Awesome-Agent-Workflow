@@ -451,12 +451,12 @@ impl Stream {
             *partial |= self.stamp.is_some() && self.stamp != stamp(&self.path);
             return false;
         }
-        if chunk.contains(&0) {
+        if chunk.contains(&0) { if !*partial && (self.line>0 || !self.buffer.is_empty()) {eprintln!("PNUL {:?}",self.path);}
             *partial |= self.line > 0 || !self.buffer.is_empty();
             return false;
         }
         self.position += n as u64;
-        if !self.skip && !self.append(chunk) {
+        if !self.skip && !self.append(chunk) { if !*partial {eprintln!("PBUFF {:?}",self.path);}
             self.skip = true;
             *partial = true;
             self.release_buffer();
@@ -477,7 +477,7 @@ impl Stream {
         match String::from_utf8(bytes) {
             Ok(raw) => self.current = Some(Line::new(raw, start)),
             Err(_) => {
-                *partial = true;
+                if !*partial { eprintln!("PUTF8 {:?}",self.path); } *partial = true;
                 self.release_buffer();
             }
         }
@@ -545,7 +545,7 @@ impl Cursor {
                 let (path, end, warning) = self.index.next_file(&mut self.at)?;
                 let Some(name) = path else {
                     done = end;
-                    self.partial |=
+                    if warning{eprintln!("PARTWARN");} self.partial |=
                         warning || (end && self.seen_dirty < self.dirty.len() + self.editor.len());
                     break;
                 };
@@ -565,7 +565,7 @@ impl Cursor {
                     self.waiting = Some(path);
                     continue;
                 }
-                let Some(stream) = Stream::open(path, draft) else {
+                let Some(stream) = Stream::open(path, draft) else { if !self.partial{eprintln!("PARTOPEN {:?}",name);}
                     self.partial = true;
                     continue;
                 };
