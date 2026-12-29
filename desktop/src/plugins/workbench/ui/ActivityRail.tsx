@@ -113,7 +113,7 @@ export function ActivityRail({
   const accountRow = (
     <SidebarFooterRow
       key="account"
-      className={expanded ? "min-w-0 flex-1" : "justify-center"}
+      className={expanded ? "min-w-9 flex-1" : "justify-center"}
     >
       {account}
     </SidebarFooterRow>
@@ -136,7 +136,7 @@ export function ActivityRail({
         <div
           data-rail-entries=""
           data-testid="activity-rail-entries"
-          className="pointer-events-auto flex min-h-0 w-11 flex-col"
+          className="pointer-events-auto ms-1.5 flex min-h-0 w-11 flex-col"
         >
           <div
             className="grid min-h-13 shrink-0 place-items-center"
@@ -163,7 +163,7 @@ export function ActivityRail({
           <div className="pointer-events-auto flex min-w-0 shrink-0 flex-col">
             {notices}
             <div
-              className={`flex min-w-0 items-center gap-1 ${sidebarFooterInset} ${expanded ? "min-h-14 px-3 pt-2" : "flex-col px-0.5"}`}
+              className={`flex min-w-0 items-center gap-1 ${sidebarFooterInset} ${expanded ? "pt-2 pr-3 pl-2.5" : "w-14 flex-col"}`}
             >
               {expanded && accountRow}
               {actions}

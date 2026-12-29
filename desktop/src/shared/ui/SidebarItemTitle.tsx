@@ -4,16 +4,19 @@ import type { ReactNode } from "react";
 export function SidebarItemTitle({
   children,
   hint,
+  overflow = "ellipsis",
 }: {
   readonly children: ReactNode;
   readonly hint?: string;
+  readonly overflow?: "ellipsis" | "fade";
 }) {
   return (
     <span
       className="min-w-0 flex-1 truncate font-sans text-ui-base font-normal text-ink"
       data-hint={hint}
+      data-overflow={overflow}
     >
-      {children}
+      {overflow === "fade" ? <span>{children}</span> : children}
     </span>
   );
 }
