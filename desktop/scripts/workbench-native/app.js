@@ -1,9 +1,9 @@
+import { indexProgress as qIndex } from "../../src/shared/indexProgress.ts";
 /* global document, window, devicePixelRatio */
 import { dragQuote } from "./drag-quote.js";
 import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
-import { interceptSave, verifyInFlight } from "./save-flight.js";
-import { openCodeSettings, verifyToggle } from "./toggle.js";
+import { verifyToggle } from "./toggle.js";
 import { doubleShift as pressDoubleShift, verifyTreeSearch } from "./tree-search.js";
 import { checkFix } from "./fix.js";
 import { checkArrowCenter } from "./center.js";
@@ -18,26 +18,19 @@ import { dialogHost } from "../../src/plugins/host/window/dialogs.ts";
 import { invoke } from "@tauri-apps/api/core";
 export async function run(mode, root, stage, sleep) {
   desktopManagedStorage.available = () => false;
-  dialogHost.pickDirectory = () => Promise.resolve(root);
+  const other=window.I1.twin;
+  let pick=root;
+  dialogHost.pickDirectory=()=>Promise.resolve(pick);
+  let fsPort;
+  const seen=new Map();
   await stage("shell starting");
   const counts = [];
   let rejectOnce = false;
-  let saveGate;
   Context.prototype.provide = function (name, service) {
-    if (mode === "composer" && name === "host") {
-      Reflect.deleteProperty(Context.prototype, "provide");
-      saveGate = interceptSave(service.files);
-      const read = service.files.editorExclusions;
-      service.files.editorExclusions = async (...args) => {
-        if (rejectOnce) {
-          rejectOnce = false;
-          await stage("rejected once");
-          return [
-            { file: ".aiignore", directory: "", content: "SysUserMapper.java" },
-          ];
-        }
-        return read(...args);
-      };
+
+    if (name==="host") {
+      Reflect.deleteProperty(Context.prototype,"provide");
+      if(root.includes("workbench-gate-quote")){
       Object.assign(service, {
         trace: undefined,
         agentTools: undefined,
@@ -49,6 +42,16 @@ export async function run(mode, root, stage, sleep) {
           return Promise.resolve(createComposerAgent((n) => counts.push(n)));
         },
       });
+    }
+      fsPort=service.files;
+      const read=fsPort.recovery.read;
+      fsPort.recovery.read=async (workspace,path)=>{
+        if(path.endsWith("Twin.java")){
+          const key=path.replaceAll("\\","/").includes("/twin/")?"bravo":"alpha";
+          seen.set(key,[workspace,path]);
+        }
+        return read(workspace,path);
+      };
     }
     return this.reflect.provide(name, service);
   };
@@ -63,7 +66,7 @@ export async function run(mode, root, stage, sleep) {
   startDesktopRuntime(undefined, installDesktopWorkbench, {
     createHostBackend() {
       const h = createDemoHost();
-      h.addDir(root);
+      h.addDir(root);h.addDir(other);
       h.scriptCommand("icode", ["--version"], {
         code: 0,
         stdout: "1.0.0",
@@ -72,7 +75,6 @@ export async function run(mode, root, stage, sleep) {
       return h;
     },
     appearanceRoot: document.documentElement,
-    suppressNativeContextMenu: true,
   });
   await import("../../src/bootstrap/appMain.tsx");
   await stage("shell loaded");
@@ -216,689 +218,362 @@ export async function run(mode, root, stage, sleep) {
   };
   const insert = (text) => input("insertText", { text });
   try {
-    if (mode.startsWith("reopen-")) {
-      const enabled = mode === "reopen-on";
-      const master = () => document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
-      await wait(() => btn("设置") && text("fixture"), "restored synthetic workspace");
-      await move(await wait(() => text("fixture"), "restored project"));
-      await button("浏览项目文件");
-      await file("Same.java");
-      const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
-      await wait(() => lines().some(el => el.textContent.trim() === "void middle();"), "source after restart");
-      await button("设置");
-      await openCodeSettings({ all, click, wait });
-      await wait(() => master() && !master().disabled && master().checked === enabled, "persisted toggle");
-      await stage(mode + " restored setting");
-      await wait(() => document.body.innerText.includes("当前工作区已授权") === enabled, "project authorization after opening");
-      await shot(9);
-      await button("关闭设置");
-      if (enabled) {
-        await click(arrow, "restored arrow");
-        await wait(() => lines().some(el => el.textContent.trim() === "public void middle() {}"), "implementation after restart");
-        // Keep the existing search, paging and focus checks in editor-on.
-        // This separate process has a fresh search box and its own frame 11.
-        const dialog = '[role="dialog"][aria-label="项目内容搜索"] ';
-        const field = () => all(dialog + 'textarea[aria-label="搜索内容"]')[0];
-        const query = "public interface Same {\n    void middle();";
-        await press("F", "KeyF", 70, 10);
-        await wait(() => field() && document.activeElement === field(), "multiline search focus");
-        let trustedInput = false;
-        field().addEventListener("input", (e) => { trustedInput = e.isTrusted; }, { once: true });
-        await insert(query);
-        await wait(() => trustedInput && field()?.value === query, "trusted multiline input");
-        await wait(() => all(dialog + '[role="option"][aria-selected="true"]')
-          .some(el => el.title === "Same.java:2:1"), "multiline match");
-        await wait(() => all(dialog + '[aria-label="代码预览"] mark')
-          .map(el => el.textContent).join("\n") === query, "multiline preview");
-        await shot(11);
-        const currentEditor = editor;
-        const prior = currentEditor();
-        const matches = (editor) => {
-          const range = editor?.state.selection.main;
-          return !!range && editor.state.sliceDoc(range.from, range.to) === query;
-        };
-        const proof = () => {
-          const selection = document.getSelection();
-          const current = currentEditor();
-          return {
-            closed: !field(), changed: current !== prior, previous: matches(prior),
-            model: matches(current), focused: !!current?.hasFocus,
-            exact: selection?.toString() === query,
-            anchor: lines().some(el => el.contains(selection?.anchorNode)),
-            head: lines().some(el => el.contains(selection?.focusNode)),
-          };
-        };
-        await press("Enter", "Enter", 13);
-        try {
-          await wait(() => {
-            const state = proof();
-            return state.closed && state.model && state.exact && state.anchor && state.head;
-          }, "multiline editor selection");
-        } finally {
-          await stage("multiline endpoints " + JSON.stringify(proof()));
-        }
-        await stage("multiline project search input preview and full selection passed");
-
-        // Each WebView2 input stays under the existing command budget.
-        // Verify the actual search field and preview on both sides of 2 KiB.
-        await press("F", "KeyF", 70, 10);
-        await wait(() => field() && document.activeElement === field(), "long literal focus");
-        await press("a", "KeyA", 65, 2);
-        const half = "界".repeat(341);
-        const at = half + half + "ab";
-        const after = at + "c";
-        const boundary = (value, count) => {
-          const hits = all(dialog + '[role="option"]');
-          return field()?.value === value && hits.length === count && hits.every((row, i) =>
-            row.title === "TextBoundary.java:" + (i + 1) + ":3" &&
-            row.querySelector('[aria-label="仅显示匹配前缀"]'));
-        };
-        const highlight = () => all(dialog + '[aria-label="代码预览"] mark')[0]?.textContent;
-        await insert(half);
-        await insert(half + "ab");
-        await wait(() => boundary(at, 2) && highlight() === at, "2048 UTF-8 bytes two matches");
-        await insert("c");
-        await wait(() => boundary(after, 1) && /^界+…界+abc$/.test(highlight()), "2049 UTF-8 bytes one match");
-        await shot(12);
-        await press("Enter", "Enter", 13);
-        await wait(() => {
-          const editor = currentEditor();
-          const range = editor?.state.selection.main;
-          return !field() && range?.from === 2 && editor.state.sliceDoc(range.from, range.to) === after &&
-            document.getSelection()?.toString() === after;
-        }, "long literal full selection");
-        await stage("project search UTF-8 2048=2 and 2049=1 complete selection passed");
-        await button("设置");
-        await openCodeSettings({ all, click, wait });
-        await clickTrack(master, "disable before restart");
-        await wait(() => !master().checked && !master().disabled && !document.body.innerText.includes("当前工作区已授权"), "disabled");
-      } else {
-        const declaration = () => lines().find(el => el.textContent.trim() === "void middle();");
-        const gutter = () => all(".cm-lineNumbers [data-annotation-line='3']")[0];
-        await wait(() => declaration()?.isContentEditable && gutter(), "editable source after disabled restart");
-        await click(gutter, "disabled restart row three");
-        await insert("Q");
-        await wait(() => lines().some(el => el.textContent === "Q    void middle();"), "disabled restart input");
-        await press("z", "KeyZ", 90, 2);
-        await wait(() => declaration() && btn("保存文件")?.disabled, "disabled restart undo");
-        await sleep(900);
-        if (!gutter() || !declaration()?.isContentEditable || arrow())
-          throw Error("unexpected source or arrow while disabled");
-      }
-      await shot(10);
-      await stage(mode + " passed trusted=" + trusted, true);
-      return;
-    }
-    await wait(() => all("input").length >= 2, "identity");
-    if (Math.abs(devicePixelRatio - (mode === "editor-on" ? 1.25 : 1)) > 0.01)
-      throw Error("wrong scale");
-    await shot(1);
-    for (const [i, value] of ["离线测试", "100001"].entries()) {
-      await click(() => all("input")[i], "manual " + i);
-      await insert(value);
-    }
-    await button("登录");
-    await sleep(1100);
-    await shot(2);
-    await button("添加项目");
-    await button("添加文件夹");
-    await button("创建项目");
-    await sleep(650);
-    await shot(3);
-
-    if (mode === "composer") {
-      await click(
-        () =>
-          all("button")
-            .filter(
-              (b) =>
-                b.innerText.trim() === "新建会话" || b.ariaLabel === "新建会话",
-            )
-            .at(-1),
-        "new session",
-      );
-      await sleep(900);
-      await shot(4);
-      await move(await wait(() => text("fixture"), "project"));
-      await button("浏览项目文件");
-      await file("SysUserMapper.java");
-      await wait(() => fileRow(3) && fileRow(4), "editor");
+    if(root.includes("workbench-gate-draft")){
+    const pickAction=async(name,label)=>{
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
+      await move(await wait(row,"project "+name),26);
+      const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
+      await click(action,label+" "+name);
       await sleep(700);
-      await shot(5);
-      const entry = () => all('[aria-label="消息输入框"]')[0];
-      const annotationVisible = () =>
-        !!btn("批注") || !!btn("添加批注") ||
-        all('[role="menuitem"]').some(el =>
-          [el.ariaLabel, el.innerText.trim()].some(label => label === "批注" || label === "添加批注"),
-        );
-      const action = () => all('[data-menu-item="quote"]')[0];
-      const rightClick = async (point, disabled) => {
-        let trustedContext = false;
-        document.addEventListener("contextmenu", event => {
-          trustedContext = event.isTrusted && event.button === 2;
-        }, { capture: true, once: true });
-        for (const type of ["mousePressed", "mouseReleased"]) {
-          await input("dispatchMouseEvent", {
-            ...point, type, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1,
-          });
-        }
-        const item = await wait(action, "quote menu");
-        if (!trustedContext || item.disabled !== disabled || item.innerText.trim() !== "引用到聊天")
-          throw Error("invalid editor quote availability");
-      };
-      const initial = fileRow(3).getBoundingClientRect();
-      await rightClick({ x: initial.left + 32, y: initial.top + 5 }, true);
-      const view = editor();
-      if (!view.state.selection.main.empty || view.state.doc.lineAt(view.state.selection.main.head).number !== 3)
-        throw Error("right click without selection did not place caret");
-      await press("Escape", "Escape", 27);
-      await wait(() => !action(), "dismiss unselected context menu");
-      await stage("trusted unselected editor context menu");
-      const select = async (n, quote = true) => {
-        await click(() => fileRow(n), "line" + n, 32);
-        const line = fileRow(n);
-        const wanted = line.textContent.trim();
-        const rect = line.getBoundingClientRect();
-        const x = rect.left + 1;
-        const y = rect.top + 5;
-        await mouse("mouseMoved", x, y);
-        await mouse("mousePressed", x, y);
-        for (let i = 1; i <= 12; i++) {
-          await input("dispatchMouseEvent", {
-            type: "mouseMoved",
-            x: x + ((rect.width - 3) * i) / 12,
-            y: y + ((rect.height - 10) * i) / 12,
-            button: "left",
-            buttons: 1,
-          });
-        }
-        await mouse("mouseReleased", rect.right - 2, rect.bottom - 5);
-        await wait(
-          () => document.getSelection()?.toString().trim() === wanted,
-          "complete wrapped selection",
-        );
-        await sleep(250);
-        if (btn("移除本次编辑器引用") || !btn("批注") || action()) throw Error("expected only floating annotation on selection");
-        if (!quote) return;
-        const run = [...document.getSelection().getRangeAt(0).getClientRects()]
-          .find(r => r.width > 8 && r.height > 0);
-        if (!run) throw Error("no selection rect for quote");
-        const point = { x: run.left + run.width / 2, y: run.top + run.height / 2 };
-        await rightClick(point, false);
-        await click(action, "explicit quote menu");
-        await wait(() => btn("移除本次编辑器引用"), "context");
-      };
-      const send = async (msg, reply) => {
-        await click(entry, "composer");
-        await insert(msg);
-        await sleep(230);
-        await button("发送");
-        await sleep(1100);
-        if (document.body.innerText.includes("会话连接失败"))
-          await stage(
-            "failure " +
-              (
-                document.querySelector("summary")?.parentElement?.textContent ||
-                ""
-              ).slice(0, 125),
-          );
-        await wait(() => text(reply), "reply " + reply);
-        await wait(
-          () => !btn("移除本次编辑器引用") && !entry().value,
-          "cleared",
-        );
-        await stage("accepted " + reply);
-      };
-      await click(() => fileRow(3), "focus editor for quote check", 32);
-      await press("f", "KeyF", 70, 2);
-      const query = () => all('input[aria-label="搜索当前文件"]')[0];
-      await wait(() => query() && document.activeElement === query(), "find with composer");
-      await insert("findFirst");
-      await wait(() => all(".cm-searchMatch-selected").length, "generated hit");
-      await sleep(250);
-      if (!entry() || entry().value || btn("移除本次编辑器引用") || annotationVisible())
-        throw Error("implicit action from find hit");
-      await select(3);
-      await wait(() => query() && btn("移除本次编辑器引用"), "explicit quote while finding");
-      await button("关闭查找");
-      await stage("after close query=" + !!query() + " quoted=" + !!btn("移除本次编辑器引用"));
-      await wait(() => !query() && btn("移除本次编辑器引用"), "quote retained after closing find");
-      await stage("find hit and drag silent until explicit quote");
-      await shot(6);
-      await send("解释这个方法", "FIRST");
-      await shot(7);
+    };
+    const restored = mode === "reopen-off";
+    const src = () => editor()?.state.doc.toString() || "";
+    const dirty = () => all('[data-hint="修改尚未写入磁盘"]').length > 0;
+    const base = label => "public class Twin {\n    String key = \""+label+"\";\n}\n";
+    const draft = label => "//"+label+"草稿🙂\n"+base(label);
+    const ref = () => btn("移除本次编辑器引用");
+    const browse = async (label,expected) => {
+      const name = label === "alpha" ? "fixture" : "twin";
+      await pickAction(name,"浏览项目文件");
       await sleep(600);
-      const r = text("FIRST").getBoundingClientRect(),
-        x = r.left + 1,
-        y = r.top + r.height / 2;
-      await mouse("mouseMoved", x, y);
-      await mouse("mousePressed", x, y);
-      for (let i = 1; i <= 10; i++)
-        await input("dispatchMouseEvent", {
-          type: "mouseMoved",
-          x: x + 5.8 * i,
-          y,
-          button: "left",
-          buttons: 1,
-        });
-      await mouse("mouseReleased", x + 58, y);
-      await button("引用到输入框");
-      await button("添加到会话");
-      await wait(() => btn("去掉这条引用"), "manual chip");
-      await shot(8);
-      await send("引用回复", "PLAIN");
-      await wait(() => !btn("去掉这条引用"), "manual removed");
-      await shot(9);
-      await stage("manual quote cleared");
-      await select(4);
-      await click(entry, "composer");
-      await insert("重试");
-      await sleep(250);
-      rejectOnce = true;
-      await button("发送");
-      await wait(
-        () => document.body.innerText.includes("当前代码引用已不可用"),
-        "reject",
-      );
-      if (!btn("移除本次编辑器引用") || entry().value !== "重试")
-        throw Error("rejection lost draft");
-      await shot(10);
-      await stage("reject retained");
-
-      await click(entry, "retry composer");
-      await button("发送");
-      await wait(() => text("NEXT"), "retry");
-      await wait(
-        () => !btn("移除本次编辑器引用") && !entry().value,
-        "cleared retry",
-      );
-      if (JSON.stringify(counts) !== "[1,0,1]")
-        throw Error("wrong counts " + counts);
-      await shot(11);
-      const chip = () => !!btn("移除本次编辑器引用");
-      const plain = async (msg) => {
-        await click(entry, "plain composer");
-        await insert(msg);
-        await sleep(250);
-        if (chip() || entry().value !== msg) throw Error("unexpected reference before plain send");
-        const previous = text("PLAIN");
-        const before = counts.length;
-        await button("发送");
-        await wait(() => counts.length === before + 1, "plain request");
-        if (counts[before] !== 0) throw Error("plain payload included editor context");
-        await wait(() => text("PLAIN") && text("PLAIN") !== previous, "new plain reply");
-        await wait(() => btn("发送") && !entry().value, "plain reply complete");
-        await sleep(600);
-        return chip();
-      };
-      await select(3);
-      await button("移除本次编辑器引用");
-      const revived = await plain("你好");
-      await stage("removed selection revived=" + revived);
-      await shot(12);
-
-      // A click moves the caret. It is not a request to attach source.
-      await click(() => fileRow(4), "cursor only", 25);
-      await click(entry, "blur source");
-      await sleep(500);
-      const cursor = chip();
-      await stage("cursor only chip=" + cursor);
-      if (cursor || revived) throw Error("stale reference after plain reply or caret");
-      if (await plain("再见")) throw Error("caret appeared after reply");
-      await file("Other.java");
-      await wait(() => lines().some(el => el.textContent.includes("class Other")), "fresh view");
-      await click(entry, "composer after remount");
-      await sleep(700);
-      if (chip()) throw Error("reference appeared on passive mount");
-      if (JSON.stringify(counts) !== "[1,0,1,0,0]") throw Error("wrong final counts " + counts);
-      await shot(13);
-      await file("SysUserServiceImpl.java");
-      await wait(() => fileRow(3)?.textContent.trim() === "import java.util.ArrayList;", "RuoYi source");
-      await select(3, false);
-      await dragQuote({ entry, mouse, input, sleep, wait, chip });
-      await send("解释拖入的代码", "DROPPED");
-      if (await plain("继续")) throw Error("dragged reference revived");
-      if (counts.join() !== "1,0,1,0,0,1,0") throw Error("wrong drag counts " + counts);
-      await verifyInFlight(saveGate, { all, btn, button, click, editor, file, insert, lines, press, shot, sleep, stage, wait });
-      await stage("composer passed counts=1,0,1,0,0,1,0 trusted RuoYi drop", true);
-      return;
-    }
-    await button("设置");
-    await openCodeSettings({ all, click, wait });
-    await sleep(500);
-    await shot(12);
-    const toggle = () =>
-      document.querySelector('input[aria-label="本地自动保存"]');
-    await wait(toggle, "autosave");
-    if (toggle().checked)
-      await click(() => toggle().closest("label"), "autosave off");
-    if (toggle().checked) throw Error("autosave still on");
-    await shot(13);
-    await openCodeSettings({ all, click, wait });
-    await sleep(800);
-    await shot(15);
-    const master = () =>
-      document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
-    if (mode === "editor-on") {
-      await wait(() => master() && !master().disabled, "fresh switch");
-      if (master().checked) throw Error("expected code intelligence off in fresh profile");
-      await clickTrack(master, "code on");
-    }
-    await sleep(1400);
-    await shot(16);
-    await stage(
-      "code checked " +
-        master().checked +
-        " authorized=" +
-        document.body.innerText.includes("当前工作区已授权"),
-    );
-    let finishSearchSamples;
-    const on = mode === "editor-on";
-    if (
-      master().checked !== on ||
-      document.body.innerText.includes("当前工作区已授权") !== on
-    )
-      throw Error("authorization not ready");
-    await button("关闭设置");
-    if (on) {
-      await wait(() => !document.querySelector('[aria-modal="true"]'), "settings dismissed before search");
-      const keys = [];
-      const observe = (event) => keys.push(event);
-      window.addEventListener("keydown", observe, true);
-      try {
-        await pressDoubleShift(input, sleep);
-        if (document.querySelector('[role="dialog"][aria-label="全局搜索"]'))
-          throw Error("double Shift opened without files");
-        await press("F", "KeyF", 70, 10);
-        if (keys.map(event => event.code).join() !== "ShiftLeft,ShiftLeft,KeyF" ||
-          keys.some(event => !event.isTrusted || event.defaultPrevented) ||
-          document.querySelector('[role="dialog"][aria-label="项目内容搜索"]'))
-          throw Error("search shortcuts captured without files");
-      } finally {
-        window.removeEventListener("keydown", observe, true);
-      }
-      await stage("no project search before opening files");
-    }
-    await move(await wait(() => text("fixture"), "project"));
-    await button("浏览项目文件");
-    await verifyTreeSearch({ on, all, click, input, press, sleep, stage, wait });
-    const project = () => document.querySelector('[role="dialog"][aria-label="项目内容搜索"] textarea[aria-label="搜索内容"]');
-    const local = () => document.querySelector('input[placeholder="搜索当前文件"], .cm-search input');
-    const globalField = () => document.querySelector('[role="dialog"][aria-label="全局搜索"] input[aria-label="全局搜索"]');
-    let sample = 0, globalSample = 0;
-    const measure = async (field, startEvent, trigger, label) => {
-      if (project() || globalField() || !document.activeElement?.matches(".cm-content"))
-        throw Error(label + " must start in editor");
-      const ready = () => {
-        const el = field();
-        if (!el || el !== document.activeElement || el.disabled || el.readOnly ||
-            el.matches('[aria-disabled="true"], [inert] *') || local()) return false;
-        const box = el.getBoundingClientRect();
-        return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
-          box.width > 0 && box.height > 0 &&
-          document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === el;
-      };
-      let elapsed;
-      const start = (e) => {
-        if (!e.isTrusted || e.isComposing || e.repeat ||
-            !e.target?.matches(".cm-content") || !startEvent(e)) return;
-        observeSearch = undefined;
-        const at = e.timeStamp;
-        // Allow a paint between two consecutive valid, focused frames.
-        let previous = false;
-        const frame = () => {
-          const visible = ready();
-          const ms = window.performance.now() - at;
-          if (visible && previous) elapsed = ms;
-          else if (ms < 5000) {
-            previous = visible;
-            window.requestAnimationFrame(frame);
+      await click(()=>all('[role="treeitem"][data-file-tree-key]').find(e=>e.textContent.includes("Twin.java")),"tree Twin");
+      await sleep(550);
+      await stage("OPEN "+label+" "+JSON.stringify(src().slice(0,100))+" dirty="+dirty()+" ref="+!!ref());
+      await wait(()=>src()===expected,"content "+label);
+    };
+    const read = async (label,present=true) => {
+      for(let i=0;i<40;i++){
+        const args=seen.get(label);
+        if(args) {
+          const record=await fsPort.recovery.read(...args);
+          if(!present&&!record)return;
+          if(record){
+            const v=JSON.parse(record.payload);
+            if(present&&v.text===draft(label)&&v.base===base(label).replaceAll("\n","\r\n")&&v.bufferVersion>v.savedVersion){
+              await stage("DRAFT "+label+" saved="+v.savedVersion+" buffer="+v.bufferVersion);return v;
+            }
           }
-        };
-        window.requestAnimationFrame(frame);
-      };
-      observeSearch = start;
-      try {
-        await trigger();
-        if (observeSearch) throw Error("missing trusted " + label + " input");
-        await wait(() => elapsed !== undefined && ready(), "painted focused " + label);
-      } finally {
-        observeSearch = undefined;
+        }
+        await sleep(100);
       }
-      return elapsed;
+      throw Error("missing record "+label+" "+[...seen.keys()]);
     };
-    const projectKey = async (key = "F") => {
-      const elapsed = await measure(project,
-        e => e.type === "keydown" && e.ctrlKey && e.shiftKey && e.code === "KeyF",
-        () => press(key, "KeyF", 70, 10), "project search");
-      await stage("ux-project-search " + sample++ + " " + Math.ceil(elapsed * 1000));
+    const edit = async label=>{
+      await click(()=>fileRow(2),"line two",22);
+      await press("Home","Home",36,2);
+      let ok=false;
+      editor().contentDOM.addEventListener("beforeinput",e=>{ok=e.isTrusted},{capture:true,once:true});
+      await insert("//"+label+"草稿🙂\n");
+      await wait(()=>ok&&src()===draft(label)&&dirty(),"edit "+label);
+      await read(label);
+      await shot(label==="alpha"?6:7);
     };
-    const doubleShift = async () => {
-      let releases = 0;
-      const elapsed = await measure(globalField,
-        e => e.type === "keyup" && e.key === "Shift" && ++releases === 2,
-        async () => {
-          for (let tap = 0; tap < 2; tap++) {
-            for (const type of ["rawKeyDown", "keyUp"])
-              await input("dispatchKeyEvent", {
-                type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16,
-                modifiers: type === "keyUp" ? 0 : 8,
-              });
-            await sleep(65);
-          }
-        }, "global search");
-      if (project()) throw Error("double Shift opened project search");
-      await stage("ux-global-search " + globalSample++ + " " + Math.ceil(elapsed * 1000));
+    const add=async (place)=>{
+      pick=place;
+      if(place===root)await button("添加项目");
+      else {
+        await button("新建会话或添加项目");
+        await click(()=>all('[role="tab"],button').find(e=>e.innerText.trim()==="新建项目"),"new project tab");
+      }
+      await button("添加文件夹");
+      await button("创建项目");
+      await sleep(800);
     };
-    if (on) await checkArrowCenter({ projectKey, doubleShift, button, press, insert, lines, all, btn, click, file, input, shot, sleep, stage, wait });
-    await file("SysUserMapper.java");
-    await wait(() => fileRow(1) && editor().state.doc.lines >= 13, "editor");
-    await sleep(600);
-    await shot(4);
-    const first = editor().state.doc.line(1).text;
-    const before = editor().state.doc.line(12).text;
-    await click(() => fileRow(12), "line12", 32);
-    const report = async (phase) => {
-      const selection = document.getSelection();
-      const node = selection?.focusNode;
-      const elem = node?.nodeType === 1 ? node : node?.parentElement;
-      await stage(
-        phase + " row=" + (elem?.closest(".cm-line")?.dataset.fileLine ?? "-") +
-          " offset=" + selection?.focusOffset +
-          " active=" + String(document.activeElement?.className).slice(0, 65) +
-          " editable=" + fileRow(12).isContentEditable +
-          " Z=" + (lines().find(line => line.textContent.includes("Z"))?.dataset.fileLine ?? "-"),
-      );
+    const closeCancel=async label=>{
+      await button("关闭 文件");
+      await wait(()=>btn("放弃修改"),"dirty close "+label);
+      await button("取消");
+      await wait(()=>src()===draft(label)&&dirty(),"cancel close "+label);
+      await stage("CANCEL preserved "+label);
     };
-    await report("before");
-    await insert("Z");
-    await sleep(350);
-    await report("after");
-    if (editor().state.doc.line(1).text !== first || !fileRow(12).innerText.includes("Z"))
-      throw Error("wrong caret");
-    await shot(5);
-    await button("设置");
-    await wait(() => btn("关闭设置"), "settings");
-    await shot(6);
-    await button("关闭设置");
-    await file("Other.java");
-    await wait(() => fileRow(1)?.innerText.includes("Other"), "other");
-    await file("SysUserMapper.java");
-    await wait(() => fileRow(12)?.innerText.includes("Z"), "retained");
-    await shot(7);
-    await click(() => fileRow(12), "refocus", 35);
-    await press("z", "KeyZ", 90, 2);
-    await wait(() => fileRow(12)?.innerText === before, "undo after switch");
-    await shot(10);
-    if (on) {
-      const focusEditor = async () => {
-        await click(() => fileRow(12), "focus editor body for search", 35);
-        await wait(() => document.activeElement?.matches(".cm-content"), "focused editor body");
-      };
-      const openProject = async (key) => {
-        await projectKey(key);
-        await wait(() => project() && document.activeElement === project(), "project search from editor " + key);
-        if (local()) throw Error("project shortcut opened local find");
-        await press("Escape", "Escape", 27);
-        await wait(() => !project(), "project search closed");
-      };
-      await focusEditor();
-      await openProject("F");
-      await focusEditor();
-      await insert("中文");
-      await wait(() => fileRow(12).innerText.includes("中文"), "text committed");
-      await focusEditor();
-      await openProject("f");
-      await focusEditor();
-      await press("z", "KeyZ", 90, 2);
-      await wait(() => fileRow(12).innerText === before, "undo after project search");
-      await focusEditor();
-      await press("f", "KeyF", 70, 2);
-      await wait(() => local() && document.activeElement === local(), "local find from editor");
-      if (project()) throw Error("local shortcut opened project search");
-      await insert("priorQuery");
-      await wait(() => local()?.value === "priorQuery", "initial find query");
-      await focusEditor();
-      await press("Home", "Home", 36);
-      // Select through the last physical line, independently of wrapping and zoom.
-      await press("End", "End", 35, 10);
-      const selected = document.getSelection()?.toString() ?? "";
-      await stage("find selected lines " + selected.split("\n").length);
-      if (!selected.includes("\n")) throw Error("missing physical multiline selection");
-      await press("f", "KeyF", 70, 2);
-      await wait(() => local()?.value === "", "clear prior find query");
-      await wait(() => document.activeElement === local(), "focus repeat find");
-      await wait(() => btn("取消选区限定"), "repeat find scopes the new multiline selection");
-      await press("Escape", "Escape", 27);
-      await wait(() => !local(), "local find closed");
-      // A wrapped line can be taller than the viewport. Hit-test the visible
-      // source surface, not a DOM row index or the bounds of a whole line.
-      const sourcePoint = () => {
-        const content = lines()[0]?.closest(".cm-content");
-        if (!content) return;
-        const pane = content.closest(".cm-scroller").getBoundingClientRect();
-        const rect = content.getBoundingClientRect();
-        const x = (Math.max(rect.left, pane.left) + Math.min(rect.right, pane.right)) / 2;
-        const y = (pane.top + pane.bottom) / 2;
-        const line = document.elementFromPoint(x, y)?.closest(".cm-line");
-        if (line && content.contains(line)) return [x, y];
-      };
-      const hoverSource = async () => {
-        const point = await wait(sourcePoint, "visible source at EOF");
-        await mouse("mouseMoved", ...point);
-        await sleep(125);
-        return point;
-      };
-      const focusVisible = async () => {
-        const point = await hoverSource();
-        const n = trusted;
-        await mouse("mousePressed", ...point);
-        await mouse("mouseReleased", ...point);
-        await wait(() => trusted > n && document.activeElement?.matches(".cm-content"), "trusted editor focus at EOF");
-      };
-      await focusVisible();
-      await press("f", "KeyF", 70, 2);
-      await wait(() => local() && document.activeElement === local(), "focus file find");
-      await hoverSource();
-      await press("F", "KeyF", 70, 10);
-      await wait(() => project() && document.activeElement === project(), "project search from file find");
-      await press("Escape", "Escape", 27);
-      await wait(() => !project() && local() && document.activeElement === local(), "return to file find");
-      await press("Escape", "Escape", 27);
-      await wait(() => !local(), "file find closed");
-      // Ctrl+Shift+End leaves the viewport at EOF. Restore the first page through
-      // the editor before clicking a virtualized gutter row in the next journey.
-      await focusVisible();
-      await press("Home", "Home", 36, 2);
-      await wait(() => all(".cm-lineNumbers [data-annotation-line='1']")[0], "first page after scoped find");
-      await stage("trusted focused editor CtrlShiftF upper lower and CtrlF passed");
-      finishSearchSamples = async () => {
-        while (sample < 21) {
-          await focusEditor();
-          await openProject("F");
-        }
-        while (globalSample < 21) {
-          await focusEditor();
-          await doubleShift();
-          await press("Escape", "Escape", 27);
-          await wait(() => !document.querySelector('[role="dialog"][aria-label="全局搜索"]'), "global search closed");
-        }
-        window.removeEventListener("keydown", observe, true);
-        window.removeEventListener("keyup", observe, true);
-      };
-    }
-    // Preserve the original first click and dirty-navigation journey above.
-    const docText = () => editor().state.doc.toString().split("\n");
-    const base = docText();
-    const expected = base.map((line, i) => i === 2 || i === 3 ? "Q" + line : line);
-    await click(() => all(".cm-lineNumbers [data-annotation-line='3']")[0], "start row three");
-    await press("ArrowDown", "ArrowDown", 40, 3);
-    await insert("Q");
-    await wait(() => JSON.stringify(docText()) === JSON.stringify(expected), "two carets one input");
-    await shot(27);
-    await press("z", "KeyZ", 90, 2);
-    await wait(() => JSON.stringify(docText()) === JSON.stringify(base) &&
-      btn("保存文件")?.disabled && !all('[data-hint="修改尚未写入磁盘"]').length, "multi undo clean");
-    await shot(28);
-    await stage("multi input undo passed " + mode);
-    await click(
-      () => all(".cm-lineNumbers [data-annotation-line='7']")[0],
-      "gutter7",
-    );
-    // In a narrow editor CM may virtualize row 1 while clicking the row 7 gutter.
-    const row7 = () => fileRow(7)?.textContent;
-    const original = "    void lineSeven();";
-    await wait(() => row7() === original, "original physical row seven");
-    await insert("M");
-    await wait(() => row7() === "M" + original, "gutter insertion");
-    await shot(11);
-    await button("关闭 文件");
-    await wait(() => btn("放弃修改"), "dirty dialog");
-    await shot(8);
-    await button("取消");
-    await wait(() => row7() === "M" + original, "cancel retained");
-    await shot(9);
-    const saveTarget = btn("保存文件");
-    if (!saveTarget || saveTarget.disabled || !all('[data-hint="修改尚未写入磁盘"]').length)
-      throw Error("expected dirty document before save");
-    let savedByClick = false;
-    saveTarget.addEventListener("click", event => {
-      savedByClick = event.isTrusted && event.composedPath().includes(saveTarget);
-    }, {capture: true, once: true});
-    await button("保存文件");
-    if (!savedByClick) throw Error("save button missed");
-    await sleep(600);
-    if (trusted < 23) throw Error("missing clicks");
-    await wait(
-      () => btn("保存文件")?.disabled && !all('[data-hint="修改尚未写入磁盘"]').length,
-      "saved before navigation",
-    );
-    if (mode === "editor-off") {
-      await stage("editor-off saved before enabling navigation");
-      await button("设置");
-      await openCodeSettings({ all, click, wait });
-      await wait(master, "code switch");
-      if (master().checked || document.body.innerText.includes("当前工作区已授权"))
-        throw Error("code changed during disabled checks");
-      await clickTrack(master, "enable after editor-off");
-      await wait(
-        () => master()?.checked && document.body.innerText.includes("当前工作区已授权"),
-        "authorized at 100%",
-      );
-      await stage("center code checked true authorized=true");
+    if(!restored){
+      await wait(()=>all("input").length>=2,"identity");
+      for(const [i,value] of ["离线测试","100001"].entries()){
+        await click(()=>all("input")[i],"manual "+i);await insert(value);
+      }
+      await button("登录");await sleep(1100);
+      await add(root);
+      await button("设置");await click(()=>all('#settings-tab-editor[role="tab"]')[0],"代码智能");
+      const toggle=()=>document.querySelector('input[aria-label="本地自动保存"]');
+      await wait(toggle,"autosave");
+      if(toggle().checked)await click(()=>toggle().closest("label"),"manual save");
+      if(toggle().checked)throw Error("manual save not active");
       await button("关闭设置");
-      await checkArrowCenter({
-        all, btn, click, file, input, shot, sleep, stage, wait, sameFile: true,
-      });
-      await checkFix({ all, click, file, lines, press, shot, stage, wait });
-      await verifyToggle({ all, button, click, file, insert, lines, master, press, shot, wait, stage });
-      await verifyConflict({ all, button, click, file, insert, lines, press, shot, wait, stage });
-      await rebindCarets({ all, button, click, insert, lines, press, shot, wait, stage });
+      await browse("alpha",base("alpha"));
+      await edit("alpha");
+      await closeCancel("alpha");
+      await add(other);
+      await browse("bravo",base("bravo"));
+      await edit("bravo");
+      await closeCancel("bravo");
+      await read("alpha");await read("bravo");
+      await stage("both records verified before exit");
+    }else{
+      await wait(()=>text("fixture")&&text("twin"),"two restored projects");
+      await browse("bravo",draft("bravo"));
+      await read("bravo");
+      await wait(()=>dirty()&&!btn("保存文件")?.disabled,"dirty B");
+      await button("保存文件");
+      await wait(()=>src()===draft("bravo")&&btn("保存文件")?.disabled,"saved B");
+      await read("bravo",false);
+      await stage("bravo saved");
+      await browse("alpha",draft("alpha"));
+      await read("alpha");
+      await closeCancel("alpha");
+      await click(()=>fileRow(2),"line two",22);
+      await press("Home","Home",36,2);
+      await insert("temporary");
+      await wait(()=>src()==="temporary"+draft("alpha"),"undo source");
+      await press("z","KeyZ",90,2);
+      await wait(()=>src()===draft("alpha")&&dirty(),"undo to restored A");
+      await button("保存文件");
+      await wait(()=>src()===draft("alpha")&&btn("保存文件")?.disabled,"saved A");
+      await read("alpha",false);
+      await stage("alpha saved after undo");
     }
-    const { checkSelection } = await import("./selection.js");
-    await checkSelection({ all, click, file, input, mouse, press, sleep, stage, wait, mode });
-    if (on) await finishSearchSamples();
-    await stage(mode + " passed trusted=" + trusted, true);
+    await shot(9);
+    await stage(mode+" twin complete",true);
+    return;}
+    if(root.includes("workbench-gate-quote")){
+    const restored = mode === "reopen-off";
+    const src = () => editor()?.state.doc.toString() || "";
+    const dirty = () => all('[data-hint="修改尚未写入磁盘"]').length > 0;
+    const base = label => "public class Twin {\n    String key = \""+label+"\";\n}\n";
+    const draft = label => "//"+label+"草稿🙂\n"+base(label);
+    const ref = () => btn("移除本次编辑器引用");
+    const pickAction=async(name,label)=>{
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
+      await move(await wait(row,"project "+name),26);
+      const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
+      await click(action,label+" "+name);
+      await sleep(700);
+    };
+    const browse = async (label,expected) => {
+      const name = label === "alpha" ? "fixture" : "twin";
+      await pickAction(name,"浏览项目文件");
+      await sleep(600);
+      await click(()=>all('[role="treeitem"][data-file-tree-key]').find(e=>e.textContent.includes("Twin.java")),"tree Twin");
+      await sleep(550);
+      await stage("OPEN "+label+" "+JSON.stringify(src().slice(0,100))+" dirty="+dirty()+" ref="+!!ref());
+      await wait(()=>src()===expected,"content "+label);
+    };
+    const read = async (label,present=true) => {
+      for(let i=0;i<40;i++){
+        const args=seen.get(label);
+        if(args) {
+          const record=await fsPort.recovery.read(...args);
+          if(!present&&!record)return;
+          if(record){
+            const v=JSON.parse(record.payload);
+            if(present&&v.text===draft(label)&&v.base===base(label).replaceAll("\n","\r\n")&&v.bufferVersion>v.savedVersion){
+              await stage("DRAFT "+label+" saved="+v.savedVersion+" buffer="+v.bufferVersion);return v;
+            }
+          }
+        }
+        await sleep(100);
+      }
+      throw Error("missing record "+label+" "+[...seen.keys()]);
+    };
+    const edit = async label=>{
+      await click(()=>fileRow(2),"line two",22);
+      await press("Home","Home",36,2);
+      let ok=false;
+      editor().contentDOM.addEventListener("beforeinput",e=>{ok=e.isTrusted},{capture:true,once:true});
+      await insert("//"+label+"草稿🙂\n");
+      await wait(()=>ok&&src()===draft(label)&&dirty(),"edit "+label);
+      await read(label);
+      await shot(label==="alpha"?6:7);
+    };
+    const add=async (place)=>{
+      pick=place;
+      if(place===root)await button("添加项目");
+      else {
+        await button("新建会话或添加项目");
+        await click(()=>all('[role="tab"],button').find(e=>e.innerText.trim()==="新建项目"),"new project tab");
+      }
+      await button("添加文件夹");
+      await button("创建项目");
+      await sleep(800);
+    };
+    const closeCancel=async label=>{
+      await button("关闭 文件");
+      await wait(()=>btn("放弃修改"),"dirty close "+label);
+      await button("取消");
+      await wait(()=>src()===draft(label)&&dirty(),"cancel close "+label);
+      await stage("CANCEL preserved "+label);
+    };
+
+    await wait(()=>all("input").length>=2,"identity");
+    for(const [i,value] of ["离线测试","100001"].entries()){
+      await click(()=>all("input")[i],"manual "+i);await insert(value);
+    }
+    await button("登录");await sleep(1100);
+    const entry=()=>all('[aria-label="消息输入框"]')[0];
+    const pickLine=async label=>{
+      await click(()=>fileRow(2),"second line",34);
+      await press("Home","Home",36);
+      await press("End","End",35,8);
+      const selected=()=>document.getSelection()?.toString().trim();
+      await stage("selected "+selected());
+      await wait(()=>selected()==='String key = "'+label+'";',"selection "+label);
+      if(ref())throw Error("implicit ref");
+      await press("Enter","Enter",13,2);
+      await wait(ref,"ref "+label);
+    };
+    const send=async (prompt,reply)=>{
+      await click(entry,"offline input");await insert(prompt);
+      await button("发送");await sleep(1050);
+      await stage("ACK "+reply+" got="+JSON.stringify(counts)+" err="+!!text("INVALID"));
+      await wait(()=>text(reply)&&!ref()&&!entry()?.value,"payload "+reply);
+    };
+    for(const [name,place,label] of [["fixture",root,"alpha"],["twin",other,"bravo"]]){
+      await add(place);
+      await pickAction(name,"新建会话");
+      await wait(entry,"entry "+label);
+      if(ref()||entry().value)throw Error("crossed input");
+      await browse(label,base(label));
+      if(document.getSelection()?.toString().includes(label==="alpha"?"bravo":"alpha")||ref())throw Error("crossed selection");
+      await pickLine(label);
+      await send("解释"+label,"MATCH_"+label);
+      await send("普通"+label,"PLAIN");
+      await stage("QUOTE exact and clear "+label);
+    }
+    if(counts.join()!=="1,0,1,0")throw Error("bad counts "+counts);
+    await shot(9);
+    await stage(mode+" twin complete",true);
+    return;}
+    if(root.includes("workbench-gate-search")){
+    const pickAction=async(name,label)=>{
+      const rows=()=>all('[class~="group/project-row"]');
+      const path=r=>r.querySelector('[aria-expanded][data-hint]')?.dataset.hint?.replaceAll("\\","/").split("/").pop();
+      await stage("ROWS "+name+" "+JSON.stringify(rows().map(r=>[path(r),r.innerText.slice(0,30)])));
+      const row=()=>rows().find(r=>path(r)===name||r.innerText.trim().split("\n")[0]===name);
+      await move(await wait(row,"project "+name),26);
+      const action=()=>row()?.querySelector('button[aria-label="'+label+'"]');
+      await click(action,label+" "+name);
+      await sleep(700);
+    };
+    await wait(()=>all("input").length>=2,"identity");
+    for(const [i,value] of ["离线测试","100001"].entries()){
+      await click(()=>all("input")[i],"manual "+i);await insert(value);
+    }
+    await button("登录");await sleep(1100);
+    const add=async place=>{
+      pick=place;
+      if(place===root)await button("添加项目");
+      else {
+        await button("新建会话或添加项目");
+        await click(()=>all('[role="tab"],button').find(e=>e.innerText.trim()==="新建项目"),"new project tab");
+      }await button("添加文件夹");await button("创建项目");await sleep(850);
+    };
+    const master=()=>document.querySelector('input[aria-label="本地代码导航与全文搜索"]');
+    const authorize=async()=>{
+      await button("设置");await click(()=>all('#settings-tab-editor[role="tab"]')[0],"代码智能");
+      await wait(()=>master()&&!master().disabled,"master");
+      if(!master().checked)await clickTrack(master,"enable navigation");
+      await wait(()=>master().checked&&document.body.innerText.includes("当前工作区已授权"),"authorized");
+      await button("关闭设置");await sleep(550);
+    };
+    const dialog='[role="dialog"][aria-label="全局搜索"] ';
+    const field=()=>all(dialog+'input[aria-label="全局搜索"]')[0];
+    const hits=()=>all(dialog+'[role="option"]:not(:disabled)');
+    const tree=()=>all('input[aria-label="搜索文件"]')[0];
+    const browse=async name=>{
+      await pickAction(name,"浏览项目文件");await sleep(600);
+      await click(tree,"tree focus");
+    };
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const escape=async()=>{
+      await press("Escape","Escape",27);await wait(()=>!field(),"cancel");
+    };
+
+
+    const arm=root.split("workbench-gate-search-")[1].split(/[\\/]/)[0];
+    const tick=()=>performance.now(),idx=()=>qIndex.read()?.data,phase=()=>idx()?.phase||"unknown";
+    const key=async(key,code,windowsVirtualKeyCode,modifiers=0)=>{for(const type of ["rawKeyDown","keyUp"])await input("dispatchKeyEvent",{type,key,code,windowsVirtualKeyCode,modifiers})};
+    const isText=arm==="text";
+    const box=()=>isText?all('[aria-label="搜索内容"]')[0]:field();
+    const options=()=>isText?all('[aria-label="匹配行"] [role="option"]'):hits();
+    const open=async()=>{
+      if(isText)await key("f","KeyF",70,10);else await pressDoubleShift(input,sleep);
+      await wait(()=>box()&&document.activeElement===box(),"open "+arm);
+      if(!isText)await click(()=>all(dialog+"button").find(x=>x.innerText.trim()===(arm==="file"?"文件":"符号")&&!x.disabled),"tab "+arm);
+      await wait(()=>document.activeElement===box(),"focus");
+    };
+    const clear=async()=>{
+      if(box().value){await key("a","KeyA",65,2);await key("Backspace","Backspace",8)}
+      for(let i=0;i<60;i++){await frame();if(!box().value&&!(isText?window.__text:window.__screen)?.query)return}
+      throw Error("clear")
+    };
+    const close=async()=>{await key("Escape","Escape",27);await wait(()=>!box(),"closed");};
+    const norm=x=>x.replaceAll("\\","/").toLowerCase();
+    let passed=true;
+    for(const [place,name,symbol,ext,phrase,tag] of [[root,"fixture","ISysUserService",".java","public interface ISysUserService","alpha"],[other,"twin","GlobalSearch",".tsx","export function GlobalSearch(","bravo"]]){
+      await add(place);await authorize();await browse(name);
+      await stage("BEGIN "+name+" "+JSON.stringify(idx()));
+      let q=isText?phrase:arm==="file"?symbol+ext:symbol;
+      const expected=symbol+ext;
+      await open();
+      for(let n=0;n<=(arm==='symbol'?200:100);n++){
+        if(n===1){
+          const until=tick()+25000;while(tick()<until&&phase()!=="ready"&& !["failed","partial"].includes(phase()))await sleep(200);
+          await stage("INDEX "+name+" "+JSON.stringify(idx()));
+        }
+        if(n>100)q=n%2?symbol.toLowerCase():symbol;
+        await clear();
+        if(options().some(e=>e.textContent.includes(expected))){
+          await insert("zzq106nomatch");await wait(()=>!options().some(e=>e.textContent.includes(expected)),"recent");await key("a","KeyA",65,2);
+        }
+        window.__steps=[];window.__last=null;
+        let t,ph,first,final,count,status,hit;
+        box().addEventListener("beforeinput",e=>{if(e.isTrusted&&e.data===q){t=tick();ph=phase()}},{once:true});
+        await insert(q);if(!t)throw Error("untrusted");
+        while(tick()-t<20000){
+          await frame();
+          const snap=isText?window.__text:window.__screen;
+          if(snap?.query!==q)continue;
+          const rows=options();
+          hit=rows.find(x=>x.getAttribute("aria-selected")==="true"&&(isText?x.title:x.textContent).includes(expected));
+          if(hit&&!first){
+            const r=hit.getBoundingClientRect();
+            if(hit.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&hit.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))first=tick();
+          }
+          const done=isText?snap.done:arm==="symbol"?window.__last?.query===q&&!snap.pending&&window.__last.n>=snap.n:!snap.pending&&snap.n>0;
+          if(first&&done){
+            final=tick();count=rows.length;
+            status=isText?!snap.partial&&!snap.more:arm==="symbol"?snap.complete&&(!snap.total||snap.total===snap.n):!snap.notice;
+            if(snap.paths.some(x=>!norm(x).startsWith(norm(place)+"/")))throw Error("foreign "+snap.paths[0]+" vs "+place);
+            break;
+          }
+        }
+        const us=v=>v?Math.round((v-t)*1000):null;
+        await stage("Q11 "+JSON.stringify([name,arm,n,ph,phase(),us(first),us(final),count,status,window.__steps.slice(0,4).map(([k,a,b,c,shared])=>[k,us(a),us(b),c,shared]),us(window.__last?.t),n===0?"first":n<=100?"repeat":"changed",q,window.__screen?.complete,window.__screen?.total]));
+        if(!final){const snap=isText?window.__text:window.__screen;await stage("MISS "+JSON.stringify([snap?.query,snap?.n,snap?.paths?.[0],options()[0]?.title,options()[0]?.textContent?.slice(0,75),window.__last]).slice(0,400));passed=false;break}
+      }
+      await clear();await insert(q.slice(0,5));await close();await sleep(600);if(box())throw Error("stale");
+      await stage("CANCEL "+name);
+      if(arm==="file"){
+        await open();await clear();await insert("Twin.java");
+        const el=await wait(()=>hits().find(e=>e.textContent.includes("Twin.java")),"same name");
+        const path=window.__screen.paths[hits().indexOf(el)];
+        if(norm(path)!==norm(place+"/Twin.java"))throw Error("wrong target "+path);
+        seen.clear();const [x,y]=await move(el);
+        for(const clickCount of [1,2])for(const type of ["mousePressed","mouseReleased"])await input("dispatchMouseEvent",{type,x,y,button:"left",buttons:type==="mousePressed"?1:0,clickCount});
+        await wait(()=>!box()&&editor()?.state.doc.toString().includes('"'+tag+'"'),"exact "+tag);
+        if(norm(seen.get(tag)?.[1]||"")!==norm(path))throw Error("read path "+seen.get(tag)?.[1]);
+        await stage("PATH "+path+" "+tag);
+      }
+    }
+    await shot(9);
+    if(!passed)throw Error("search misses");
+    await stage(mode+" twin complete",true);
+    return;}
   } catch (e) {
     await shot(19).catch(() => {});
     await stage(

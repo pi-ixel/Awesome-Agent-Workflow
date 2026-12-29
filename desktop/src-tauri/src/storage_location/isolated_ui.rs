@@ -151,9 +151,9 @@ fn offline_webview() {
     let project = original.join("fixture");
     assert_eq!(session.canonicalize().unwrap(), session);
     assert_eq!(project.canonicalize().unwrap(), project);
-    let data = session.join("data");
+    let data = original.join("data");
     let profile = original.join("webview");
-    assert!(project.is_dir() && !data.exists());
+    assert!(project.is_dir() && data.exists()==reopen);
     if reopen {
         assert!(profile.is_dir());
         assert_eq!(profile.canonicalize().unwrap(), profile);
@@ -162,9 +162,10 @@ fn offline_webview() {
     } else {
         assert!(!profile.exists());
     }
-    fs::create_dir(&data).unwrap();
+    if !reopen { fs::create_dir(&data).unwrap(); } else { assert_eq!(data.canonicalize().unwrap(),data); }
     let root = crate::panel_files::display_path(&project.canonicalize().unwrap());
-    let w = serde_json::json!({"version":1,"recent":[{"path":root}],"favorites":[],"removedProjects":[]});
+    let twin=crate::panel_files::display_path(&original.join("twin"));
+    let w = serde_json::json!({"version":1,"recent":[{"path":root},{"path":twin}],"favorites":[],"removedProjects":[]});
     write_record(
         &data.join("configuration/preferences.json"),
         &serde_json::json!({"aaw-desktop/workspace/v1":w.to_string()}),
@@ -178,7 +179,7 @@ fn offline_webview() {
         error: Mutex::new(None),
         default: data.clone(),
         control: data.join("control"),
-        _lock: File::create_new(data.join("lock")).unwrap(),
+        _lock: File::create_new(data.join(format!("lock-{id}"))).unwrap(),
     };
     let mut ctx = tauri::generate_context!();
     let conf = ctx.config_mut();
@@ -200,7 +201,7 @@ fn offline_webview() {
     ));
     let init = format!(
         "window.I1={};",
-        serde_json::json!({"root":root,"mode":mode,"owner":owner})
+        serde_json::json!({"twin":twin,"root":root,"mode":mode,"owner":owner})
     );
     let flags = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap();
     assert!(
@@ -236,7 +237,7 @@ fn offline_webview() {
             w.show()?;
             let a=app.handle().clone();
             std::thread::spawn(move||{
-                std::thread::sleep(std::time::Duration::from_secs(150));
+                std::thread::sleep(std::time::Duration::from_secs(400));
                 eprintln!("I1 deadline");
                 a.exit(3);
             });

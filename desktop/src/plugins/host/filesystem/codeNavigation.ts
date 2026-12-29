@@ -90,7 +90,7 @@ export function navigationForGrant(
   call = async (...args) => {
     pending++;
     try {
-      return await invokeHost(...args);
+      const t=performance.now();const r=await invokeHost(...args);const op=(args[1] as any)?.input?.op;if(op?.startsWith("symbols"))(window as any).__steps?.push([op,t,performance.now(),(r as any)?.items?.length,(r as any)?.coverage?.shared===true]);return r as any;
     } finally {
       pending--;
     }

@@ -913,6 +913,8 @@ impl Scope {
         };
         let rebuilding = input["op"] == "rebuild";
         let symbols = op == Operation::WorkspaceSymbol;
+        #[cfg(all(windows, test))]
+        let before_symbols = crate::language_services::inventory::SOURCE_STREAMS.load(Ordering::Relaxed);
         let catalog = input["op"] == "routeSearch";
         let routes = catalog || input["op"] == "routes";
         let mut rows = vec![];
@@ -1107,6 +1109,9 @@ impl Scope {
                 if !fallback {
                     let page = json!({"items":rows,"complete":complete,"epoch":epoch,"ticket":seq,
                         "offset":offset,"total":total,"coverage":{"shared":true}});
+                    #[cfg(all(windows, test))]
+                    eprintln!("Q106-SHARED seq={seq} q={query:?} reads={} matches={total} offset={offset} complete={complete}",
+                        crate::language_services::inventory::SOURCE_STREAMS.load(Ordering::Relaxed).saturating_sub(before_symbols));
                     cache.proofs = proofs;
                     cache.last_symbols = Some((query.into(), page.clone()));
                     return Ok(page);
@@ -1130,6 +1135,7 @@ impl Scope {
             cache.last_symbols = None;
             cache.proofs.clear();
             let mut proofs = std::collections::BTreeMap::new();
+            eprintln!("Q106-BOUNDED seq={seq} q={query:?} files={}", names.len());
             let scan = crate::language_services::bounded::Scan {
                 root: &self.root,
                 session: &self.key,
