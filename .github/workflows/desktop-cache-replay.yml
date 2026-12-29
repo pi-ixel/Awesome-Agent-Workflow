@@ -91,7 +91,7 @@ jobs:
       - name: Verify single Core, shared host, actions and exact route multisets
         run: |
           foreach ($manifest in @('src-tauri','java-navigation-g1')) {
-            $graph = cargo tree --manifest-path "$manifest/Cargo.toml" --locked --prefix none --depth 99
+            $graph = cargo tree --color never --manifest-path "$manifest/Cargo.toml" --locked --prefix none --depth 99
             if ($LASTEXITCODE) { throw 'dependency graph unavailable' }
             $core = @($graph | Where-Object { $_ -match '^hyper-lsp-core ' } | ForEach-Object { $_.Replace(' (*)','') } | Sort-Object -Unique)
             Write-Host "$manifest $core"
