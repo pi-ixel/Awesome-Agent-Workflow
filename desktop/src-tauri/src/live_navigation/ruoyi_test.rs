@@ -124,6 +124,11 @@ fn java_native_flow() {
             page["complete"],
             start.elapsed().as_millis()
         );
+        if down {
+            let cache = scope.cache.lock().unwrap();
+            let domain = &cache.domain.as_ref().unwrap().0;
+            eprintln!("first Java relation parses={:?} stats={:?}",domain.parses(),domain.stats());
+        }
         for r in items(&page) {
             eprintln!(
                 "match={} down={} line={} target={} exact={}",

@@ -248,3 +248,27 @@ it("索引失败显示可操作的真实原因，未知异常不暴露本机路�
   expect(card.textContent).not.toContain("D:/private");
   expect(card.querySelector('[role="progressbar"]')).toBeNull();
 });
+
+it.each([
+  ["本地索引初始化资源暂时不足", "初始化索引时资源暂时不足"],
+  ["diskAdmission", "索引所在磁盘的可用空间不足"],
+  ["sqliteWrite", "索引数据库写入失败"],
+  ["storage", "索引存储不可用"],
+] as const)("区分索引存储失败 %s", async (error, message) => {
+  await mount(vi.fn<IndexCommand>().mockResolvedValue({ ...sample("failed", 3, 2, 2), error }));
+  fireEvent.focus(screen.getByRole("button", { name: "管理当前项目索引" }));
+  const card = screen.getByRole("group", { name: "项目索引进度" });
+  expect(card.textContent).toContain(message);
+  expect(card.textContent).not.toContain("内存预算");
+});
+
+it("单文件内存不足时说明未完成的文件数，保留成功进度", async () => {
+  await mount(vi.fn<IndexCommand>().mockResolvedValue({
+    ...sample("partial", 3, 2, 2), memoryDeferred: 1,
+  }));
+  fireEvent.focus(screen.getByRole("button", { name: "管理当前项目索引" }));
+  const card = screen.getByRole("group", { name: "项目索引进度" });
+  expect(card.textContent).toContain("1 份文件因分析内存不足暂未完成");
+  expect(card.textContent).toContain("已分析 2/3 份，可复用 2 份");
+  expect(card.textContent).not.toContain("磁盘");
+});

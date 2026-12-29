@@ -312,6 +312,9 @@ impl Search {
         ))
     }
     pub(crate) fn sources(&self) -> Result<Option<Vec<String>>, String> {
+        self.sources_for(None)
+    }
+    pub(crate) fn sources_for(&self, opened: Option<&str>) -> Result<Option<Vec<String>>, String> {
         let index = self.index.lock().map_err(|_| "文件索引不可用")?;
         if !index.done {
             return Ok(None);
@@ -327,6 +330,8 @@ impl Search {
                     !e.directory
                         && !e.link
                         && crate::live_navigation::input_language(&e.relative).is_some()
+                        && (opened == Some(e.relative.as_ref())
+                            || !crate::live_navigation::vendor_bundle(&e.relative))
                 })
                 .map(|e| e.relative.to_string())
                 .collect(),
@@ -438,7 +443,8 @@ mod tests {
     #[test]
     fn minified_js_remains_searchable_without_entering_project_semantics() {
         let root = tempfile::tempdir().unwrap();
-        let files = ["app.js", "app.min.js", "app.min.jsx", "app.min.ts", "admin.js"];
+        fs::create_dir(root.path().join("vendor")).unwrap();
+        let files = ["vendor/app.min.js", "app.js", "app.min.js", "app.min.jsx", "app.min.ts", "admin.js"];
         for name in files {
             fs::write(root.path().join(name), "export const value = 42;").unwrap();
         }
@@ -451,12 +457,12 @@ mod tests {
         while let (Some(name), _, _) = search.next_file(&mut offset).unwrap() {
             text_files.push(name);
         }
-        assert!(text_files.iter().any(|name| name == "app.min.js"));
+        assert!(text_files.iter().any(|name| name == "vendor/app.min.js"));
         crate::live_navigation::check_source_masks(|enabled| {
             let mut sources = search.sources().unwrap().unwrap();
             sources.sort();
             if enabled {
-                assert_eq!(sources, ["admin.js", "app.js", "app.min.jsx", "app.min.ts"]);
+                assert_eq!(sources, ["admin.js", "app.js", "app.min.js", "app.min.jsx", "app.min.ts"]);
             } else {
                 assert!(sources.is_empty());
             }

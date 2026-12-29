@@ -69,6 +69,7 @@ try {
   $start=Get-Date
   $next=$start
   $known=@($owner)
+  $offStart = $null
   $outside = 0
   $other = Join-Path $fixture 'Other.java'
   $baseline = "DISK public class Other {`n// middle`n}"
@@ -93,6 +94,9 @@ try {
     if($known -contains [I1Desktop]::Foreground()){$focused=$true}
     if((Get-Date) -ge $next){
        $ms = [long]((Get-Date)-$start).TotalMilliseconds
+       if ($Mode -eq 'editor-on' -and $null -eq $offStart -and (Test-Path -LiteralPath "$dir/frame-15.png")) {
+         $offStart = $ms
+       }
        $sample = [TreeProbe]::Snapshot($owner,$ms,"$dir/process.csv")
        [IO.File]::AppendAllText("$dir/pws.csv",($sample+[Environment]::NewLine))
        $known = [TreeProbe]::Members()
@@ -115,6 +119,23 @@ if ($Mode -eq 'editor-off') {
 }
 
 if($rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
+if ($Mode -eq 'editor-on') {
+  if ($null -eq $offStart) { throw 'Missing disabled navigation baseline' }
+  # Same WebView, project, scale and process tree. Exclude startup and allow
+  # screenshot buffers to settle before taking the median disabled sample.
+  $rows = Import-Csv -LiteralPath "$dir/pws.csv" -Header ms,members,bytes |
+    Where-Object { [int]$_.members -ge 2 -and [long]$_.bytes -gt 0 }
+  $off = @($rows | Where-Object { [long]$_.ms -ge $offStart + 250 -and [long]$_.ms -lt $offStart + 750 } |
+    ForEach-Object { [long]$_.bytes } | Sort-Object)
+  $on = @($rows | Where-Object { [long]$_.ms -ge $offStart + 750 } |
+    ForEach-Object { [long]$_.bytes } | Sort-Object)
+  if ($off.Count -lt 3 -or $on.Count -lt 3) { throw 'Missing paired tree samples' }
+  $base = $off[[int][Math]::Floor($off.Count / 2)]
+  $typical = $on[[int][Math]::Floor($on.Count / 2)] - $base
+  $peak = $on[-1] - $base
+  Write-Host "Navigation tree bytes baseline=$base medianDelta=$typical peakDelta=$peak offSamples=$($off.Count) onSamples=$($on.Count)"
+  if ($peak -gt 200000000) { throw 'Navigation tree delta exceeds 200 MB' }
+}
 if ($Mode -eq 'composer') {
   if (!$verifiedFirst -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $second)) {
     throw 'RuoYi save version bytes mismatch'

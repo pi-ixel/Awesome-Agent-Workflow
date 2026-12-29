@@ -211,3 +211,75 @@ fn q106_hadoop_host_durability() {
     }
     assert_eq!(budget.in_use(), 0);
 }
+
+#[test]
+fn pressure_keeps_other_files_durable_and_allows_changed_source() {
+    let root = tempfile::tempdir().unwrap();
+    let names = ["before.ts", "dense.ts", "after.ts"].map(String::from);
+    for active in [false, true] {
+        let cache = tempfile::tempdir().unwrap();
+        let budget = Arc::new(Budget::new(8_000_000));
+        let open = || Domain::open(root.path(), "pressure", budget.clone(), Some(cache.path())).unwrap();
+        let web = |_: &str| Some(Language::Web);
+        let cancel = Cancellation::default();
+        let run = |d: &mut Domain, files: &[String]| {
+            if active {
+                d.install(Language::Web, None).unwrap();
+                d.index_covered_batch("job", files, web, &budget, &cancel, || true)
+            } else {
+                d.index_saved_batch("job", files, web, &budget, &cancel, || true)
+            }
+        };
+        for name in &names {
+            fs::write(root.path().join(name), "export const ok = 1;").unwrap();
+        }
+        // Exceeds this test pool at source admission, without relying on parser internals.
+        fs::write(root.path().join(&names[1]), " ".repeat(4_000_001)).unwrap();
+        let mut d = open();
+        let _ui = active.then(|| d.session("ui").unwrap());
+        let partial = run(&mut d, &names).unwrap();
+        assert_eq!((partial.planned, partial.analyzed, partial.indexed), (3, 2, 2));
+        assert!(!partial.complete() && partial.persistent);
+        assert_eq!(partial.memory_deferred, 1);
+        assert_eq!(partial.deferred_positions, [1]);
+        assert_eq!(partial.verified.len(), 2);
+        assert!(partial.verified[1].0.ends_with("/after.ts"));
+        assert_eq!(d.stats().unwrap().2, 2);
+        drop(_ui);
+        drop(d);
+        fs::write(root.path().join(&names[1]), "export const changed = 1;").unwrap();
+        let mut reopened = open();
+        let complete = run(&mut reopened, &names).unwrap();
+        assert!(complete.complete(), "{complete:?}");
+        assert_eq!(complete.parses, [0, 1, 0]);
+        assert_eq!(complete.memory_deferred, 0);
+    }
+}
+
+#[test]
+fn release_between_attempts_recovers_without_skipping_or_double_counting() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let budget = Arc::new(Budget::new(8_000_000));
+    let mut d = Domain::open(root.path(), "busy", budget.clone(), Some(cache.path())).unwrap();
+    let names = ["a.ts".to_owned(), "b.ts".to_owned()];
+    for name in &names {
+        fs::write(root.path().join(name), "export const ok = 1;").unwrap();
+    }
+    let held = std::cell::RefCell::new(Some(budget.reserve(8_000_000 - budget.in_use()).unwrap()));
+    let before = budget.denials();
+    let report = d.index_saved_batch(
+        "job", &names, |_| Some(Language::Web), &budget, &Cancellation::default(),
+        || {
+            if budget.denials() > before {
+                held.borrow_mut().take();
+            }
+            true
+        },
+    ).unwrap();
+    assert!(held.borrow().is_none());
+    assert!(report.complete(), "{report:?}");
+    assert_eq!((report.planned, report.analyzed, report.indexed), (2, 2, 2));
+    assert_eq!(report.verified.len(), 2);
+    assert_eq!(d.stats().unwrap().2, 2);
+}

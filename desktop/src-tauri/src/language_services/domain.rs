@@ -212,6 +212,33 @@ impl Domain {
         }
         Ok(())
     }
+    // A first visible Java relation reconciles the resident Java snapshot.
+    // Share Core's saved-view transaction instead of a FULL commit per source.
+    #[cfg(windows)]
+    pub(crate) fn prepare_java_relations(
+        &self, session: &Session, files: &Files, cancel: &Cancellation,
+    ) -> Result<()> {
+        let Some(java) = &self.java else { return Err(Error::Unavailable) };
+        let mut views = Vec::new();
+        let mut names = files.keys().filter(|name| name.ends_with(".java")).peekable();
+        while let Some(name) = names.next() {
+            if cancel.cancelled() { return Err(Error::Cancelled); }
+            let path = uri(Language::Java, &self.root, name)?;
+            views.push(session.view(java.analysis(), &path)?);
+            if views.len() == 32 || names.peek().is_none() {
+                if let Err(failure) = session.facts_batch_diagnosed(&views, cancel, 1) {
+                    // The provider can still resolve a smaller projection.
+                    if failure.stage == shared::BatchStage::Prepare
+                        && failure.error == Error::BudgetExceeded { return Ok(()); }
+                    if failure.stage != shared::BatchStage::Prepare { return Err(Error::Unavailable); }
+                    return Err(failure.error);
+                }
+                views.clear();
+            }
+        }
+        Ok(())
+    }
+
     pub fn bind(
         &mut self,
         lang: Language,

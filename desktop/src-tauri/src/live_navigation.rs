@@ -39,6 +39,9 @@ use std::{
 };
 use tauri::Manager;
 type Result<T> = std::result::Result<T, String>;
+fn shared_budget() -> &'static Arc<Budget> {
+    BUDGET.get_or_init(|| Arc::new(Budget::new(200_000_000)))
+}
 static BUDGET: std::sync::OnceLock<Arc<Budget>> = std::sync::OnceLock::new();
 static LIVE: AtomicU64 = AtomicU64::new(0);
 impl Drop for Scope {
@@ -81,6 +84,8 @@ struct Cache {
     epoch: u64,
     _catalog: Option<Arc<Search>>,
     pending: Vec<String>,
+    opened_bundle: Option<String>,
+    deferred: bool,
     partial: bool,
     inventory: Option<Arc<Inventory>>,
     mapper_sources: Option<Arc<Inventory>>,
@@ -188,10 +193,15 @@ pub(crate) fn input_language(name: &str) -> Option<Language> {
     }
 }
 
+// A project indexing convention only. Keep ordinary *.min.js and directly
+// opened vendor documents eligible for normal language admission.
+pub(crate) fn vendor_bundle(name: &str) -> bool {
+    name.ends_with(".min.js") && name.split('/').any(|part| part == "vendor")
+}
+
 pub fn language(name: &str) -> Option<Language> {
     match name.rsplit_once('.')?.1 {
         "java" => Some(Language::Java),
-        "js" if name.ends_with(".min.js") => None,
         "ts" | "tsx" | "js" | "jsx" | "vue" => Some(Language::Web),
         "rs" => Some(Language::Rust),
         "toml" if name.rsplit('/').next() == Some("Cargo.toml") => Some(Language::Rust),
@@ -364,7 +374,8 @@ impl Scope {
             }
         }
         if cache.epoch != epoch {
-            *cache = Cache::default();
+            let opened_bundle = cache.opened_bundle.take();
+            *cache = Cache { opened_bundle, ..Cache::default() };
             let index = if root == self.root {
                 self.index()
             } else {
@@ -373,7 +384,7 @@ impl Scope {
             let mut recheck = Instant::now();
             let mut pending = loop {
                 self.check_lane(lane, epoch)?;
-                if let Some(p) = index.sources()? {
+                if let Some(p) = index.sources_for(cache.opened_bundle.as_deref())? {
                     break p;
                 }
                 if recheck.elapsed() > Duration::from_secs(1) {
@@ -382,10 +393,11 @@ impl Scope {
                 }
                 std::thread::sleep(Duration::from_millis(6));
             };
+            let deferred = root == self.root && self.indexing.omit_deferred(self, &mut pending)?;
             let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
             // A text draft under an ignored directory cannot extend the model manifest.
             dirty.retain(|name, _| {
-                !mapper_path(name) && (!project_model(name) || pending.contains(name))
+                !mapper_path(name) && (!(project_model(name) || vendor_bundle(name)) || pending.contains(name))
             });
             editor.retain(|name| dirty.contains_key(name));
             self.check_lane(lane, epoch)?;
@@ -448,6 +460,8 @@ impl Scope {
                 }
             }
             *cache = Cache {
+                opened_bundle: cache.opened_bundle.take(),
+                deferred,
                 largest_rust_source,
                 inventory,
                 deferred_mappers,
@@ -646,7 +660,7 @@ impl Scope {
         let mut dirty = std::mem::take(&mut cache.dirty);
         dirty.retain(|n, _| !project_model(n));
         *cache = Cache::default();
-        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let budget = shared_budget();
         let domain = lifecycle::open_domain(self, &self.root, budget.clone())?;
         let domain_was_memory = domain.memory_only();
         let report = domain
@@ -844,6 +858,13 @@ impl Scope {
             || cache.prepared() && !cache.inventory.as_ref().is_some_and(|i| i.valid())
         {
             *cache = Cache::default();
+        }
+        let opened = input["path"].as_str().filter(|p| p.ends_with(".min.js"))
+            .and_then(|p| self.locate(Path::new(p)).ok())
+            .filter(|(root, name)| *root == &self.root && vendor_bundle(name))
+            .map(|(_, name)| name);
+        if cache.opened_bundle != opened {
+            *cache = Cache { opened_bundle: opened, ..Cache::default() };
         }
         let proof = cache.inventory.clone().filter(|_| cache.prepared());
         let run = || self.query_snapshot(seq, input, windows, inspection, epoch, cache);
@@ -1170,7 +1191,7 @@ impl Scope {
             let scan = crate::language_services::bounded::Scan {
                 root: &self.root,
                 session: &self.key,
-                budget: BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000))),
+                budget: shared_budget(),
                 dirty: &cache.dirty,
                 query,
             };
@@ -1189,7 +1210,7 @@ impl Scope {
             self.verify()?;
             self.check_lane(lane, epoch)?;
             cache.proofs = proofs;
-            let complete = !cache.partial
+            let complete = !cache.partial && !cache.deferred
                 && report.skipped_files == 0
                 && report.skipped_crates == 0
                 && report.partial_batches == 0
@@ -1205,7 +1226,8 @@ impl Scope {
             return Err("覆盖不完整，无法确认唯一目标".into());
         }
         let more = pending_sources && cache.inventory.is_none();
-        let mut complete = marker.is_none() && !cache.partial && !more;
+        let mut complete = marker.is_none() && !cache.partial && !more
+            && (!cache.deferred || matches!(op, Operation::DocumentSymbol | Operation::Definition));
         let source = if symbols || catalog {
             None
         } else {
@@ -1277,7 +1299,7 @@ impl Scope {
                         let mut d = lifecycle::open_domain(
                             self,
                             root,
-                            BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000))).clone(),
+                            shared_budget().clone(),
                         )?;
                         self.check_lane(lane, epoch)?;
                         let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
@@ -1338,6 +1360,14 @@ impl Scope {
                             mapper::manifest(lang, &cache.inventory, &cache.mapper_sources),
                         )
                         .map_err(|e| format!("{e:?}"))?;
+                    #[cfg(windows)]
+                    if lang == Language::Java && cache.inventory.is_none()
+                        && cache.dirty.is_empty() && !cache.partial && !cache.deferred
+                        && let ReadPlan::Visible(Language::Java, cancel) = plan
+                        && domain.storage_ready()
+                    {
+                        domain.prepare_java_relations(session, &cache.disk, cancel).map_err(query_error)?;
+                    }
                     w.continuations = self.editor_cursors.clone();
                     cache.workers.push((lang, w));
                 }
@@ -1443,10 +1473,13 @@ impl Scope {
                             .dirty
                             .keys()
                             .any(|p| input_language(p) == Some(lang) && !cache.editor.contains(p));
-                        if cache.partial || missing_draft {
+                        if cache.partial || cache.deferred || missing_draft {
                             let mut reasons = Vec::new();
                             if cache.partial {
                                 reasons.push("工作区文件未能全部读取");
+                            }
+                            if cache.deferred {
+                                reasons.push("部分文件暂时超出分析内存预算");
                             }
                             if missing_draft {
                                 reasons.push("未保存覆盖尚不完整");
@@ -1548,7 +1581,7 @@ impl Scope {
                         output.push(row);
                     }
                     if visible.is_some()
-                        && (cache.partial || cache.dirty.len() != cache.editor.len())
+                        && (cache.partial || cache.deferred || cache.dirty.len() != cache.editor.len())
                     {
                         result.reason.get_or_insert_with(|| "partial".into());
                     }

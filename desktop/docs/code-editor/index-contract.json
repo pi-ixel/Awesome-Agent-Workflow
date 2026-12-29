@@ -7,6 +7,24 @@
   ],
   "rules": [
     {
+      "file": "language_services/domain.rs",
+      "scope": "prepare_java_relations",
+      "values": [32],
+      "units": "files",
+      "basis": "复用 Core 已保存视图事务上限",
+      "effect": "首次可见 Java 关系查询合并持久化写入，保留余批，不包含草稿",
+      "boundary": "RuoYi 266 份源码，验证首次关系、双向位置、引用和热定义"
+    },
+    {
+      "file": "live_navigation.rs",
+      "scope": "shared_budget",
+      "values": [200000000],
+      "units": "bytes",
+      "basis": "#1099 用户确认跨项目、跨语言共享记账上限",
+      "effect": "回收后独立重试，仍无法分析时显示部分覆盖。进程树新增峰值另测",
+      "boundary": "navigation_pressure 验证 200000000 和 200000001 字节准入，另保留 100000000 字节对照"
+    },
+    {
       "file": "live_navigation.rs",
       "scope": "MAX_BYTES",
       "values": [
@@ -39,13 +57,11 @@
         512,
         150,
         150,
-        100000000,
         150,
-        100000000,
         2
       ],
-      "units": "UTF8 bytes,items,items,bytes,items,bytes,revision",
-      "basis": "用户确认符号词和整机内存，其余实现",
+      "units": "UTF8 bytes,items,items,items,revision",
+      "basis": "用户确认符号词，其余实现",
       "effect": "符号词过长拒绝，按页前进，预算耗尽报错，草稿版本须重验",
       "boundary": "512/513 符号、150+1 尾页和草稿关闭"
     },
@@ -131,19 +147,28 @@
     },
     {
       "file": "live_navigation/indexing.rs",
+      "scope": "wait_for_release",
+      "values": [500, 8],
+      "units": "ms,ms",
+      "basis": "只在后台等待其他操作归还租约，不持有工作区锁",
+      "effect": "租约归还后重试一次，未归还时保留资源受限提示",
+      "boundary": "navigation_pressure 覆盖启动失败与单文件独立重试后释放"
+    },
+    {
+      "file": "live_navigation/indexing.rs",
       "scope": "run",
       "values": [
         8,
         15,
-        100000000,
-        32,
         8,
-        12
+        12,
+        32,
+        32
       ],
-      "units": "ms,ms,bytes,files,ms,ms",
-      "basis": "用户确认整机内存；内部调度与批量",
+      "units": "ms,ms,ms,ms,files,files",
+      "basis": "内部调度与批量",
       "effect": "清单换代先让行前台查询，等待文件清单、分批写入，前台查询和保存优先。工作内存不足或持久证据不足不得报告就绪",
-      "boundary": "两份旧清单加 65 份新增、前台抢占、取消、断连重校准及中断报错"
+      "boundary": "两份旧清单加 65 份新增、前台抢占、取消、断连重校准及中断报错。无锁等待竞争租约归还最多 500 ms，只重试延后项"
     },
     {
       "file": "language_services/domain/rebuild/background.rs",
