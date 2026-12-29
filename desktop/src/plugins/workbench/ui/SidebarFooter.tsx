@@ -1,4 +1,3 @@
-import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { useState } from "react";
 import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
 
@@ -9,7 +8,10 @@ import {
 } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
 import { SettingsIcon, SparkleIcon } from "../../../shared/ui/icons.tsx";
-import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
+import {
+  ActionButton,
+  keyboardFocusClass,
+} from "../../../shared/ui/controls.tsx";
 
 export function SidebarFooter({ badge, menuEntries }: SidebarFooterProps) {
   const toggleOverlay = useWorkbenchUiValue((state) => state.toggleOverlay);
@@ -44,8 +46,11 @@ export function SidebarFooter({ badge, menuEntries }: SidebarFooterProps) {
 
   return (
     <>
-      <IconButton
-        iconSize="rail"
+      <ActionButton
+        tone="ghost"
+        align="start"
+        labelOverflow="truncate"
+        data-rail-account=""
         type="button"
         aria-label="打开账号菜单"
         aria-description={badge?.tooltip}
@@ -55,28 +60,31 @@ export function SidebarFooter({ badge, menuEntries }: SidebarFooterProps) {
         onClick={(event) => {
           toggleFooterMenu(event.currentTarget);
         }}
-        className={`grid shrink-0 place-items-center rounded-control transition-colors hover:bg-hover ${keyboardFocusClass}`}
-      >
-        <span
-          aria-hidden="true"
-          className={`grid size-7 place-items-center overflow-hidden rounded-pill ${badge ? "sidebar-account-avatar" : "bg-base text-ink"}`}
-        >
-          <span className="col-start-1 row-start-1 text-ui-sm font-semibold">
-            {badge?.avatar || <SparkleIcon className="ui-icon-16" />}
+        className={`min-h-9 min-w-0 gap-2.5 rounded-control px-1 text-ui-base font-normal transition-colors hover:bg-hover ${keyboardFocusClass}`}
+        leadingIcon={
+          <span
+            aria-hidden="true"
+            className={`grid size-7 shrink-0 place-items-center overflow-hidden rounded-pill ${badge ? "sidebar-account-avatar" : "bg-base text-ink"}`}
+          >
+            <span className="col-start-1 row-start-1 text-ui-sm font-semibold">
+              {badge?.avatar || <SparkleIcon className="ui-icon-16" />}
+            </span>
+            {avatarUrl && (
+              <img
+                key={avatarUrl}
+                src={avatarUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                onLoad={() => setLoadedAvatar(avatarUrl)}
+                onError={() => setLoadedAvatar(undefined)}
+                className={`col-start-1 row-start-1 size-full object-cover ${loadedAvatar === avatarUrl ? "" : "invisible"}`}
+              />
+            )}
           </span>
-          {avatarUrl && (
-            <img
-              key={avatarUrl}
-              src={avatarUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              onLoad={() => setLoadedAvatar(avatarUrl)}
-              onError={() => setLoadedAvatar(undefined)}
-              className={`col-start-1 row-start-1 size-full object-cover ${loadedAvatar === avatarUrl ? "" : "invisible"}`}
-            />
-          )}
-        </span>
-      </IconButton>
+        }
+      >
+        {badge?.name}
+      </ActionButton>
       {menu !== null && (
         <ContextMenu
           entries={menu.entries}

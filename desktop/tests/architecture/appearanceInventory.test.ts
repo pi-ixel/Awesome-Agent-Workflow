@@ -43,7 +43,6 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
       .map((use) => file + "#" + use),
   );
   expect(uses).toEqual([
-    "plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx#CreditIcon · 内嵌图形",
     "plugins/diagnostics/ui/ResourceReport.tsx#Chart · <svg>",
     "plugins/diagnostics/ui/perf/MemoryChart.tsx#MemoryChart · <svg>",
     "plugins/documents/ui/FileDocumentTools.tsx#FileDocumentTools · 内嵌图形",

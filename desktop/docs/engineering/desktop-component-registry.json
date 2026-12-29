@@ -19,7 +19,6 @@
   },
   "plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx": {
     "definitions": {
-      "图标与内容标识": ["CreditIcon"],
       "布局与操纵": ["QuotaContent", "TokenContent"],
       "导航与列表": ["QuotaRow"],
       "状态与统计": ["QuotaStatus"]
@@ -33,7 +32,7 @@
     },
     "targets": [
       "apply/sync/activityRailActions/name/View → plugins/agents/enhancements/codeagent/credit/index.tsx#apply/RailAction",
-      "apply/sync/settings/name/Icon → plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx#CreditIcon",
+      "apply/sync/settings/name/Icon → shared/ui/icons.tsx#CreditIcon",
       "apply/sync/settings/name/View → plugins/agents/enhancements/codeagent/credit/index.tsx#apply/Settings"
     ]
   },
@@ -1309,7 +1308,7 @@
       "命令按钮": ["NewTaskButtonGroup"]
     },
     "targets": [
-      "NewTaskButtonGroup/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#MessageCirclePlusIcon"
+      "NewTaskButtonGroup/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#SquarePenIcon"
     ]
   },
   "plugins/project/ui/ProjectOverview.tsx": {
@@ -1342,8 +1341,7 @@
       ],
       "布局与操纵": [
         "BusySessionsContext",
-        "ListHeader",
-        "PinnedSessionsBand",
+        "PinnedSection",
         "ProjectChildren"
       ],
       "导航与列表": [
@@ -2256,12 +2254,9 @@
   },
   "plugins/workbench/ui/ActivityRail.tsx": {
     "definitions": {
-      "导航与列表": ["ActivityRail", "ActivityRailEntry"],
-      "图标与内容标识": ["ActivityRailIcon"]
+      "导航与列表": ["ActivityRail", "ActivityRailEntry"]
     },
-    "targets": [
-      "ActivityRail/plugins/workbench/ui/ActivityRail.tsx#ActivityRailIcon@Icon → shared/ui/icons.tsx#SettingsIcon"
-    ]
+    "targets": []
   },
   "plugins/workbench/ui/CloseConfirmModal.tsx": {
     "definitions": {
@@ -2358,7 +2353,6 @@
   },
   "plugins/workbench/ui/WorkbenchShell.tsx": {
     "definitions": {
-      "图标与内容标识": ["SidebarWordmark"],
       "布局与操纵": ["WorkbenchShell"]
     },
     "targets": [
@@ -3087,6 +3081,7 @@
         "ChevronRightIcon",
         "ChevronUpIcon",
         "ChevronsDownIcon",
+        "ChevronsLeftIcon",
         "CircleHelpIcon",
         "CircleInfoIcon",
         "ClipboardPasteIcon",
@@ -3095,6 +3090,7 @@
         "CodeSlashIcon",
         "CopyIcon",
         "CornerDownRightIcon",
+        "CreditIcon",
         "DatabaseIcon",
         "EllipsisIcon",
         "FileDiffIcon",
@@ -3111,6 +3107,7 @@
         "GlobeIcon",
         "GripVerticalIcon",
         "HandIcon",
+        "HardDriveIcon",
         "ImportIcon",
         "KanbanIcon",
         "FunnelIcon",
@@ -3126,6 +3123,7 @@
         "Minimize2Icon",
         "MinusIcon",
         "MonitorIcon",
+        "MoonIcon",
         "MousePointer2Icon",
         "PanelLeftCloseIcon",
         "PanelLeftOpenIcon",
@@ -3152,10 +3150,12 @@
         "SparkleIcon",
         "SparklesIcon",
         "SquareIcon",
+        "SquarePenIcon",
         "SquareTerminalIcon",
         "StarFilledIcon",
         "StarOutlineIcon",
         "StethoscopeIcon",
+        "SunIcon",
         "TaskListIcon",
         "TerminalIcon",
         "ToolboxIcon",

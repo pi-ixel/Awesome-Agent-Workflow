@@ -17,7 +17,7 @@ test("dark theme keeps controls, status and readable content distinct", async ({
     page.getByTestId("control-border-reference"),
     "border-top-color",
   );
-  for (const name of ["普通按钮", "本地边框按钮", "新建会话"]) {
+  for (const name of ["普通按钮", "本地边框按钮", "新建任务"]) {
     const button = page.getByRole("button", { name });
     expect(await color(button, "border-top-color"), name).toEqual(
       controlBorder,
@@ -27,6 +27,20 @@ test("dark theme keeps controls, status and readable content distinct", async ({
       name,
     ).toBeGreaterThanOrEqual(4.5);
   }
+  // 项目树中的新建入口是无边框导航行，仍需验证两种背景下的可读性。
+  const createSession = page.getByRole("button", { name: "新建会话" });
+  await expect(createSession).toHaveCSS("border-top-width", "0px");
+  expect(ratio(await color(createSession, "color"), bg)).toBeGreaterThanOrEqual(4.5);
+  await createSession.hover();
+  await createSession.evaluate((node) =>
+    Promise.all(node.getAnimations().map((animation) => animation.finished)),
+  );
+  expect(
+    ratio(
+      await color(createSession, "color"),
+      blend(await color(createSession, "background-color"), bg),
+    ),
+  ).toBeGreaterThanOrEqual(4.5);
   for (const name of ["主按钮", "危险操作"]) {
     const action = page.getByRole("button", { name });
     expect(

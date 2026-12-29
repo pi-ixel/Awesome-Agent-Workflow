@@ -222,6 +222,10 @@ test("项目树在切换外观时保留展开、当前会话和行内操作的�
   const actions = tree.getByRole("button", { name: "更多操作" });
   await expect(actions).toBeVisible();
   await sidebar.keyboard.press("Tab");
+  await expect(tree.getByRole("button", { name: "浏览项目文件" })).toBeFocused();
+  await sidebar.keyboard.press("Tab");
+  await expect(project.locator("..").getByRole("button", { name: "新建会话" })).toBeFocused();
+  await sidebar.keyboard.press("Tab");
   await expect(actions).toBeFocused();
   await expect(actions).not.toHaveCSS("box-shadow", "none");
   await actions.press("Enter");
@@ -372,8 +376,8 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
   const feed = view.getByRole("status", { name: "工作中" });
   const pinned = tree.getByRole("list", { name: "置顶任务" });
   await expect(pinned.getByRole("img", { name: "运行中" })).toBeVisible();
-  await expect(session).toHaveCount(2);
-  const projectSession = session.last();
+  await expect(session).toHaveCount(1);
+  const projectSession = session;
   const row = projectSession.locator("..");
   const running = row.getByRole("img", { name: "运行中" });
   const star = row.getByRole("button", { name: "星标会话" });
@@ -384,9 +388,9 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
     await font.press("Enter");
     await expect(view.locator("html")).toHaveCSS("--ui-font-size", `${px}px`);
     await expect(running).toBeVisible();
-    // 侧栏运行圈保留弱化色，信息流用品牌点阵球；两者都跟随界面字号
+    // 侧栏运行圈使用状态蓝，信息流用品牌点阵球；两者都跟随界面字号
     expect(await color(running.locator("span"), "border-left-color")).toEqual(
-      await color(view.locator("html"), "--color-ink-mute"),
+      await color(view.locator("html"), "--color-icon-blue"),
     );
     expect((await running.boundingBox())!.width).toBeCloseTo(16 * px / 14, 1);
     const label = view.getByText("工作中", { exact: true });
@@ -395,9 +399,8 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
     await expect(feed.locator("canvas")).toHaveCSS("width", `${2 * px}px`);
     const rowBox = (await row.boundingBox())!;
     const ringBox = (await running.boundingBox())!;
-    const inset = rowBox.x + rowBox.width - ringBox.x - ringBox.width;
-    expect(inset).toBeGreaterThanOrEqual(7);
-    expect(inset).toBeLessThan(12);
+    const inset = rowBox.x + rowBox.width - ringBox.x - ringBox.width / 2;
+    expect(inset).toBeCloseTo(16, 0);
   }
 
   await expect(star).toHaveCSS("opacity", "0");
@@ -425,7 +428,7 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
   await expect(recent.getByRole("button", { name: "星标会话" })).toHaveCSS("opacity", "1");
 });
 
-test("项目、置顶、最近和工作流分组只有文字提示共用右边线", async ({ page }) => {
+test("项目、置顶、最近和工作流分组的状态图标在右侧对齐", async ({ page }) => {
   await page.setViewportSize({ width: 264, height: 620 });
   await page.goto("/tests/visual/treeMotionFixture.html?sessions&statuses");
   const tree = page.getByRole("main", { name: "项目与会话" });
@@ -437,17 +440,19 @@ test("项目、置顶、最近和工作流分组只有文字提示共用右边�
     pinned.getByRole("img", { name: "已完成，未查看" }),
   ).toBeVisible();
   const projectStatuses = tree.locator("[data-session-row-status]:visible");
-  await expect(projectStatuses).toHaveCount(3);
-  await expect(projectStatuses.filter({ hasText: "待处理" })).toHaveCount(1);
-  await expect(projectStatuses.filter({ hasText: "已停止" })).toHaveCount(1);
+  await expect(projectStatuses).toHaveCount(5);
+  await expect(projectStatuses.getByRole("img", { name: "待处理" })).toHaveCount(1);
+  await expect(projectStatuses.getByRole("img", { name: "已停止" })).toHaveCount(1);
   await expect(projectStatuses.getByRole("img", { name: "等你处理" })).toHaveCount(1);
   const getStatusEdges = async () =>
     tree
       .locator("[data-session-row-status]:visible")
       .evaluateAll((slots) =>
-        slots
-          .filter((slot) => slot.textContent?.trim())
-          .map((slot) => slot.lastElementChild!.getBoundingClientRect().right),
+        slots.map((slot) => {
+          const icon = slot.querySelector('[role="img"]')!;
+          const { x, width } = icon.getBoundingClientRect();
+          return x + width / 2;
+        }),
       );
   await expect
     .poll(async () => {
@@ -459,13 +464,13 @@ test("项目、置顶、最近和工作流分组只有文字提示共用右边�
   const session = tree.getByRole("button", { name: /整理部署手册/ });
   const row = session.locator("..");
   await session.hover();
-  await expect(row.getByText("待处理")).toBeHidden();
+  await expect(row.getByRole("img", { name: "待处理" })).toBeHidden();
   await expect(row.getByRole("button", { name: "星标会话" })).toHaveCSS(
     "opacity",
     "1",
   );
   await page.mouse.move(1, 1);
-  await expect(row.getByText("待处理")).toBeVisible();
+  await expect(row.getByRole("img", { name: "待处理" })).toBeVisible();
   await expect(session).toHaveAccessibleDescription("待处理");
 
   // 分组展开时子会话已表达状态，收起后运行圆环与提醒点聚合回分组行。
@@ -488,7 +493,11 @@ test("项目、置顶、最近和工作流分组只有文字提示共用右边�
   await page.getByRole("menuitemradio", { name: "最近会话" }).click();
   await page.mouse.move(1, 1);
   const recent = tree.getByRole("navigation", { name: "最近活跃会话" });
-  await expect(recent.getByText("待处理")).toBeVisible();
+  const recentHeader = tree.getByRole("button", { name: "最近会话", exact: true });
+  await recentHeader.click();
+  await expect(recent).toBeHidden();
+  await recentHeader.click();
+  await expect(recent.getByRole("img", { name: "待处理" })).toBeVisible();
   await expect(recent.getByRole("img", { name: "等你处理" })).toBeVisible();
   await expect
     .poll(async () => {
@@ -510,7 +519,7 @@ test("触屏侧栏同时显示行内操作和贴右的状态", async ({ browser 
     const row = page
       .getByRole("button", { name: /整理部署手册/ })
       .locator("..");
-    const hint = row.getByText("待处理");
+    const hint = row.getByRole("img", { name: "待处理" });
     const action = row.getByRole("button", { name: "星标会话" });
     await expect(hint).toBeVisible();
     await expect(action).toHaveCSS("opacity", "1");
@@ -520,8 +529,8 @@ test("触屏侧栏同时显示行内操作和贴右的状态", async ({ browser 
       row.boundingBox(),
     ]);
     expect(hintBox!.x).toBeGreaterThan(actionBox!.x + actionBox!.width);
-    expect(rowBox!.x + rowBox!.width - hintBox!.x - hintBox!.width).toBeCloseTo(
-      4,
+    expect(rowBox!.x + rowBox!.width - hintBox!.x - hintBox!.width / 2).toBeCloseTo(
+      16,
       0,
     );
   } finally {

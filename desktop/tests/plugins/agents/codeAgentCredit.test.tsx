@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import { apply } from "../../../src/plugins/agents/enhancements/codeagent/credit/index.tsx";
-import { CreditIcon } from "../../../src/plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx";
+import { CreditIcon } from "../../../src/shared/ui/icons.tsx";
 import {
   createQuotaStore,
   monthlyCreditRatio,
