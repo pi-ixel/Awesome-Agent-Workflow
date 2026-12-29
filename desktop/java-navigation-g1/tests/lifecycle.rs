@@ -1,6 +1,6 @@
 //! Compile the production lifecycle module against a narrow stand-in for Tauri.
 //! The runtime, Session, domain retirement and project membership checks are real.
-use desktop_java_g1::domain::Domain;
+use language_services::domain::Domain;
 use hyper_lsp_core::{Budget, shared::Session};
 use std::{
     collections::BTreeMap,
@@ -33,9 +33,11 @@ mod uuid {
         }
     }
 }
-mod language_services {
-    pub use desktop_java_g1::grants;
-}
+// Compile both production modules in one crate, as Desktop does. This keeps
+// the generation check private to its crate, including in the fixture.
+#[allow(dead_code)]
+#[path = "../../src-tauri/src/language_services/mod.rs"]
+mod language_services;
 mod storage_preferences {
     use super::*;
     pub fn read_record(path: &Path) -> Result<BTreeMap<String, Option<String>>> {
@@ -50,8 +52,12 @@ static ACTIVE: Mutex<Option<Arc<Scope>>> = Mutex::new(None);
 fn released() -> bool {
     ACTIVE.lock().unwrap().is_none()
 }
+struct SavedRust {
+    domain: Domain,
+}
 #[derive(Default)]
 struct Cache {
+    saved_rust: Option<SavedRust>,
     domain: Option<(Domain, Arc<Session>)>,
     related: BTreeMap<PathBuf, Cache>,
 }
@@ -177,7 +183,7 @@ fn last_reader_and_exit() {
 #[test]
 fn native_policy_restart_and_disable() {
     let _serial = SERIAL.lock().unwrap();
-    use desktop_java_g1::{Files, Language::Java};
+    use language_services::{Files, Language::Java};
     use hyper_lsp_core::Cancellation;
     let base = std::env::temp_dir().join(format!(
         "aaw-native-policy-{}-{}",
