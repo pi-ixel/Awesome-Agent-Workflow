@@ -897,10 +897,19 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; One File instruction compresses the PE once. Each process sets its own output directory.
+Function AawExtractDesktop
+  File "${MAINBINARYSRCPATH}"
+FunctionEnd
+
 Function AawLaunchShell
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
-  File "/oname=aaw-installer.exe" "${MAINBINARYSRCPATH}"
+  ClearErrors
+  Call AawExtractDesktop
+  IfErrors shellExtractFailed
+  Rename "$PLUGINSDIR\desktop.exe" "$PLUGINSDIR\aaw-installer.exe"
+  IfErrors shellExtractFailed
   StrCpy $AawShellArgs ""
   ${If} $UpdateMode = 1
     StrCpy $AawShellArgs "--update"
@@ -925,6 +934,9 @@ Function AawLaunchShell
     SetErrorLevel $0
   ${EndIf}
   Quit
+  shellExtractFailed:
+    SetErrorLevel 1
+    Abort "无法解压安装界面，请检查临时目录后重试。"
 FunctionEnd
 
 Function AawReportStage
@@ -1272,7 +1284,7 @@ Section Install
   aawFilesAvailable:
   StrCpy $AawStage "file-error:write:-:desktop.exe"
   ClearErrors
-  File "${MAINBINARYSRCPATH}"
+  Call AawExtractDesktop
   IfErrors aawFileBlocked
 
   !ifndef AAW_DELTA

@@ -169,9 +169,11 @@ class Release(unittest.TestCase):
             "!include Win\\RestartManager.nsh\n!define /IfNDef ERROR_MORE_DATA 234\n"
             f"!macro AawStopSidecar\n{stop_sidecar}!macroend"
         )
+        extract = template.split("Function AawExtractDesktop\n", 1)[1].split("FunctionEnd", 1)[0]
         full_script = "\n".join(
             lines[: lines.index("  !ifndef AAW_DELTA" + guard)]
-            + [f'!define MAINBINARYSRCPATH "{main}"', block, "SectionEnd"]
+            + [f'!define MAINBINARYSRCPATH "{main}"', block, "SectionEnd",
+               "Function AawExtractDesktop", extract, "FunctionEnd"]
         ).replace(
             "Var UpdateMode",
             "Var UpdateMode\nVar AawStage\nFunction AawReportStage\nFunctionEnd\n" + prelude,

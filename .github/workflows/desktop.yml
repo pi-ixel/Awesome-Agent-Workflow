@@ -529,7 +529,14 @@ jobs:
         if: steps.native_test.outputs.cache-hit != 'true'
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
-        run: node --input-type=module -e "import {nativeTests} from './scripts/build-native-tests.mjs'; nativeTests()"
+        run: |
+          cargo fetch --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --offline
+          if ($LASTEXITCODE -eq 0) {
+            $env:CARGO_NET_OFFLINE = 'true'
+          } else {
+            Write-Host 'Incomplete local registry, using the normal locked build'
+          }
+          node --input-type=module -e "import {nativeTests} from './scripts/build-native-tests.mjs'; nativeTests()"
 
       - name: Identify shared native test executable
         id: binary
@@ -841,6 +848,14 @@ jobs:
           key: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/src-tauri/src/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/src-tauri/build.rs') }}
           restore-keys: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-
 
+      - name: Prefetch locked Windows crates during frontend setup
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.incremental.outputs.cache-hit != 'true'
+        run: |
+          # Cargo serializes registry access. The actual locked build remains authoritative.
+          $log = Join-Path $env:RUNNER_TEMP 'desktop-fetch.log'
+          $fetch = Start-Process cargo -WorkingDirectory (Resolve-Path src-tauri).Path -WindowStyle Hidden -PassThru -RedirectStandardError $log -ArgumentList 'fetch','--locked','--target','x86_64-pc-windows-msvc'
+          "DESKTOP_FETCH_PID=$($fetch.Id)" >> $env:GITHUB_ENV
+
       - name: Restore Workflow service executable
         id: workflow_cache
         if: inputs.release_cache != 'cold'
@@ -1004,6 +1019,10 @@ jobs:
               Receive-Job -Job $ipc -Wait -ErrorAction Stop
               if ($ipc.State -ne 'Completed') { throw 'Release update IPC failed' }
             }
+          }
+          if ($env:DESKTOP_FETCH_PID) {
+            $log = Join-Path $env:RUNNER_TEMP 'desktop-fetch.log'
+            if (Test-Path $log) { Get-Content $log -Tail 3 }
           }
           npm run tauri -- build --ci --target x86_64-pc-windows-msvc --features full-offline @bundle -- --locked --timings
           $buildExit = $LASTEXITCODE
