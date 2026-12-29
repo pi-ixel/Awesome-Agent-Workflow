@@ -86,7 +86,8 @@ export function createCodehubCli(native: CodehubHost): CodehubCli {
     install: install
       ? (onProgress) => install(onProgress).catch(rejectHostError)
       : undefined,
-    user: async () => parse.user(await run(["user", "view"])),
+    // 首次安装后可能没有默认站点或 profile，身份查询也要显式指定站点。
+    user: async () => parse.user(await run(["user", "view"], "yellow")),
     project: projectInfo,
     async listRequests({ project, kind, personal, host, state, scope }) {
       if (!personal && !project) throw new Error("请指定 CodeHub 项目。");
