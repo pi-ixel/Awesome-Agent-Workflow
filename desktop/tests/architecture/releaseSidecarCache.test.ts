@@ -154,6 +154,9 @@ it("原生缓存覆盖所有嵌入文件，普通前端改动无需重编 Rust",
     workflow.indexOf("  native:"),
   );
   expect(build).toContain("sparse-checkout-cone-mode: false");
+  // Cargo 通过 libgit2 读取父目录的忽略规则，部分克隆必须提前拿到对应的 Git 对象。
+  expect(build).toMatch(/^ +\/\.gitignore\r?$/m);
+  expect(build).toMatch(/^ +\/desktop\/\.gitignore\r?$/m);
   const inputs = [...build.matchAll(/^ +\/desktop\/(.+?)\/?\r?$/gm)].map(
     (line) => line[1]!,
   );

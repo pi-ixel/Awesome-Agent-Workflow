@@ -486,10 +486,12 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.gitattributes
+            /.gitignore
             /.cargo/
             /rust-toolchain*
             /.github/workflows/desktop.yml
             /desktop/.gitattributes
+            /desktop/.gitignore
             /desktop/.cargo/
             /desktop/rust-toolchain*
             /desktop/src-tauri/
