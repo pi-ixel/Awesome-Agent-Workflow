@@ -7,7 +7,7 @@ use std::fs;
 fn prepared_java_requires_continuous_coverage() {
     const CHILD: &str = "AAW_JAVA_COVERAGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        for variant in ["java", "maven", "mixed", "pom-edit", "normal-stream", "early", "early-stream"] {
+        for variant in ["java", "maven", "mixed", "mixed-no-pom", "pom-edit", "normal-stream", "early", "early-stream"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "live_navigation::persistence_test::prepared::prepared_java_requires_continuous_coverage", "--nocapture"])
                 .env(CHILD, variant).status().unwrap();
@@ -18,7 +18,7 @@ fn prepared_java_requires_continuous_coverage() {
     let variant = std::env::var(CHILD).unwrap();
     let early = variant.starts_with("early");
     let streamed = variant.ends_with("-stream");
-    let mixed = variant == "mixed" || early || streamed;
+    let mixed = matches!(variant.as_str(), "mixed" | "mixed-no-pom") || early || streamed;
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("host");
     let local = tmp.path().join("local");
@@ -41,7 +41,7 @@ fn prepared_java_requires_continuous_coverage() {
     let implementation = "class Impl0 implements Api { public void run() {} }";
     fs::write(&api, source).unwrap();
     fs::write(&target, implementation).unwrap();
-    if variant != "java" {
+    if !matches!(variant.as_str(), "java" | "mixed-no-pom") {
         fs::write(root.join("pom.xml"), "<project><artifactId>demo</artifactId></project>").unwrap();
     }
     let client = "export function ping() { return 1; }";
@@ -144,7 +144,7 @@ fn prepared_java_requires_continuous_coverage() {
         assert_eq!(cache.has_language(Language::Web), mixed);
         cache.inventory.clone().unwrap()
     };
-    if variant != "java" {
+    if !matches!(variant.as_str(), "java" | "mixed-no-pom") {
         assert!(inventory.contains(Language::Java, "pom.xml"));
     }
     if mixed {
