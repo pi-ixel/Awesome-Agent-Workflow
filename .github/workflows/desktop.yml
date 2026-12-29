@@ -334,12 +334,12 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'desktop-rustup'
           New-Item -ItemType Directory -Path $dir | Out-Null
           @'
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update *> "$PSScriptRoot/update.log"
           $code = $LASTEXITCODE
           Set-Content -LiteralPath "$PSScriptRoot/status" -Value $code
           exit $code
           '@ | Set-Content -LiteralPath "$dir/update.ps1" -Encoding utf8
-          $process = Start-Process pwsh -ArgumentList '-NoProfile','-NonInteractive','-File','update.ps1' -WorkingDirectory $dir -WindowStyle Hidden -PassThru -RedirectStandardOutput "$dir/out" -RedirectStandardError "$dir/err"
+          $process = Start-Process pwsh -ArgumentList '-NoProfile','-NonInteractive','-File','update.ps1' -WorkingDirectory $dir -WindowStyle Hidden -PassThru
           $process.Id | Set-Content -LiteralPath "$dir/pid"
 
       - name: Check out source
@@ -361,8 +361,14 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'desktop-rustup'
           $process = Get-Process -Id (Get-Content "$dir/pid") -ErrorAction SilentlyContinue
           if ($process -and !$process.WaitForExit(300000)) { throw 'Rust update timed out' }
-          Get-Content "$dir/out","$dir/err"
-          if ((Get-Content "$dir/status") -ne '0') { throw 'Rust update failed' }
+          if (Test-Path "$dir/update.log") { Get-Content "$dir/update.log" }
+          if (!(Test-Path "$dir/status")) {
+            Write-Host 'Rust setup did not finish in the background. Running synchronously.'
+            pwsh -NoProfile -NonInteractive -File "$dir/update.ps1"
+            Get-Content "$dir/update.log"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if ((Get-Content "$dir/status" -Raw).Trim() -cne '0') { throw 'Rust update failed' }
           rustup default stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
