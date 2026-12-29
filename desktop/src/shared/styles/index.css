@@ -244,12 +244,25 @@
   .workspace-sidebar {
     border-inline-end: 1px solid var(--color-border);
   }
-  .workspace-rail[data-expanded="true"] [data-rail-entries] {
-    margin-inline-start: 0.375rem;
-  }
   .workspace-rail[data-expanded="false"] [data-rail-account] .action-button-label {
     display: none;
   }
+
+  /* 外层判断溢出，只让内部文字渐隐。旧版内核仍按单行省略号显示。 */
+  @supports (container-type: scroll-state) {
+    [data-overflow="fade"] {
+      container-type: scroll-state;
+    }
+    [data-overflow="fade"] > span {
+      display: block;
+    }
+    @container scroll-state(scrollable: right) {
+      [data-overflow="fade"] > span {
+        mask-image: linear-gradient(to right, currentColor max(0px, 100% - 2em), transparent);
+      }
+    }
+  }
+
   .workspace-sidebar-toggle {
     background-color: color-mix(in srgb, var(--color-sidebar), var(--color-base) 25%);
     border: 1px solid var(--color-border);
@@ -810,7 +823,7 @@ html.theme-warm {
 
   /* ZCode SubAgent type-name colors (dark: 300, light: 700). */
   --color-subagent-yellow: #fcd34d;
-  --color-session-star: #FFCD24;
+  --color-session-star: #edb963;
   --color-session-star-outline: currentColor;
   --color-subagent-red: #fda4af;
   --color-subagent-orange: #fdba74;
@@ -1131,8 +1144,8 @@ html.theme-warm {
   --color-accent-ink-strong: #0b7fff;
 
   --color-subagent-yellow: #b45309;
-  --color-session-star: #FFCD24;
-  --color-session-star-outline: #9C6500;
+  --color-session-star: #c27b16;
+  --color-session-star-outline: #be7712;
   --color-subagent-red: #be123c;
   --color-subagent-orange: #c2410c;
   --color-subagent-green: #047857;

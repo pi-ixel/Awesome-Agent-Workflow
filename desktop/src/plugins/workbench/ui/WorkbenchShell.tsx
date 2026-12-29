@@ -23,7 +23,9 @@ import {
   LEFT_MIN_PX,
 } from "./columnWidths.ts";
 
-const activityRailWidth = "2.75rem";
+// 展开时项目树的左留白与导航共用 12px，保留原有树列宽度和拖拽位置。
+const sidebarInset = "2.75rem";
+const collapsedRailWidth = "3.5rem";
 const fullBrandName = "Awesome Agent WorkSpace";
 /**
  * 主体：项目树列（可整体隐藏）+ 内容区。
@@ -99,8 +101,8 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
         // gap——可抓取面积与视觉分隔一致，看得见的线就是能拖的地方；
         // 收起态：树列整体隐藏（拖宽热区一并隐藏），内容区自动占满
         gridTemplateColumns: hideSidebar
-          ? `${activityRailWidth} 0px 0px minmax(0, 1fr)`
-          : `${activityRailWidth} ${sidebarWidth} 4px minmax(0, 1fr)`,
+          ? `${collapsedRailWidth} 0px 0px minmax(0, 1fr)`
+          : `${sidebarInset} ${sidebarWidth} 4px minmax(0, 1fr)`,
       }}
     >
       <div data-glass-layer="chrome" className="workspace-sidebar relative col-span-2 col-start-1 row-start-1 grid h-full min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] overflow-hidden bg-sidebar">
@@ -118,7 +120,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
           account={Footer ? <Footer Footer={SidebarFooter} /> : <SidebarFooter />}
         />
         {/* 裁掉滑动中的树，防止文字从常驻图标下方穿过。 */}
-        <div id="workbench-sidebar" className="relative col-start-1 row-start-1 h-full overflow-hidden" style={{ marginInlineStart: activityRailWidth }}>
+        <div id="workbench-sidebar" className="relative col-start-1 row-start-1 h-full overflow-hidden" style={{ marginInlineStart: sidebarInset }}>
           <EdgeDrawer
             side="left"
             open={!hideSidebar}
@@ -159,7 +161,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
           onPreviewWidth={(width) => {
             // 逐帧只修改这一行网格，避免根节点的主题订阅和继承变量全树失效。
             if (shell.current && dragMaximum.current !== null)
-              shell.current.style.gridTemplateColumns = `${activityRailWidth} ${width}px 4px minmax(0, 1fr)`;
+              shell.current.style.gridTemplateColumns = `${sidebarInset} ${width}px 4px minmax(0, 1fr)`;
           }}
           onCommitWidth={(width) => {
             document.documentElement.style.setProperty(LEFT_WIDTH_VAR, `${width}px`);
@@ -168,7 +170,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
           onDraggingChange={(active) => {
             dragMaximum.current = active ? readBounds().max : null;
             if (!active && shell.current && !hideSidebar)
-              shell.current.style.gridTemplateColumns = `${activityRailWidth} ${sidebarWidth} 4px minmax(0, 1fr)`;
+              shell.current.style.gridTemplateColumns = `${sidebarInset} ${sidebarWidth} 4px minmax(0, 1fr)`;
             setResizing(active);
           }}
           cancelBehavior="revert"

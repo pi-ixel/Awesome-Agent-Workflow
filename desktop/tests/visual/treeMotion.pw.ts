@@ -306,9 +306,22 @@ test("项目树在切换外观时保留展开、当前会话和行内操作的�
     );
   }
   await star.press("Enter");
-  await expect(
-    row.getByRole("button", { name: "取消星标会话" }),
-  ).toHaveAttribute("aria-pressed", "true");
+  const unstar = row.getByRole("button", { name: "取消星标会话" });
+  await expect(unstar).toHaveAttribute("aria-pressed", "true");
+  const mark = session.getByRole("img", { name: "已星标" }).locator("svg");
+  const title = session.getByText("归档前复核");
+  expect((await mark.boundingBox())!.x).toBeLessThan((await title.boundingBox())!.x);
+  for (const theme of ["暖白", "暗夜"]) {
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    await expect(sidebar.locator("html")).toHaveCSS("color-scheme", theme === "暖白" ? "light" : "dark");
+    const stroke = await color(mark, "stroke");
+    expect(stroke[0]).toBeGreaterThan(stroke[1]);
+    expect(stroke[1]).toBeGreaterThan(stroke[2]);
+    expect(await mark.evaluate((el) => Number(getComputedStyle(el).fillOpacity))).toBeLessThan(0.1);
+    const background = blend(await color(row, "background-color"), await color(tree, "background-color"));
+    expect(ratio(stroke, background)).toBeGreaterThanOrEqual(3);
+    await expect(unstar).toBeFocused();
+  }
   const archive = row.getByRole("button", { name: "归档任务" });
   await archive.press("Enter");
   const confirm = row.getByRole("button", { name: "确认归档" });
@@ -426,6 +439,25 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
   await session.first().hover();
   await expect(recentRunning).toBeHidden();
   await expect(recent.getByRole("button", { name: "星标会话" })).toHaveCSS("opacity", "1");
+});
+
+test("会话标题只在溢出时渐隐，随可用宽度和行尾操作恢复", async ({ page }) => {
+  await page.setViewportSize({ width: 264, height: 620 });
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&statuses");
+  const tree = page.getByRole("main", { name: "项目与会话" });
+  const session = tree.getByRole("button", { name: /整理部署手册/ });
+  const title = session.getByText("整理部署手册并补充环境与迁移说明");
+  const short = tree.getByText("已取消的会话", { exact: true });
+  await expect(title).toHaveCSS("mask-image", /linear-gradient/);
+  await expect(title).toHaveCSS("text-overflow", "clip");
+  await expect(short).toHaveCSS("mask-image", "none");
+  await expect(session).toHaveAccessibleDescription("待处理");
+  await page.setViewportSize({ width: 350, height: 620 });
+  await expect(title).toHaveCSS("mask-image", "none");
+  await session.hover();
+  await expect(title).toHaveCSS("mask-image", /linear-gradient/);
+  await page.mouse.move(1, 1);
+  await expect(title).toHaveCSS("mask-image", "none");
 });
 
 test("项目、置顶、最近和工作流分组的状态图标在右侧对齐", async ({ page }) => {
