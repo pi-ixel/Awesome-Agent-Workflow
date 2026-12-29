@@ -11,6 +11,7 @@ dist = desktop / "voice-input/dist"
 compiler = os.environ.get("AAW_MAKENSIS") or Path(os.environ["LOCALAPPDATA"]) / "tauri/NSIS-3.13/makensis.exe"
 template = (desktop / "src-tauri/installer/installer.nsi").read_text(encoding="utf8")
 block = template.split("  ; Copy main executable", 1)[1].split("  ; Copy external binaries", 1)[0]
+extract = template.split("Function AawExtractDesktop\n", 1)[1].split("FunctionEnd", 1)[0]
 stop = template.split("!macro AawStopSidecar\n", 1)[1].split("!macroend", 1)[0]
 files = sorted(x for x in dist.rglob("*") if x.is_file())
 names = {f: str(Path("voice-input") / f.relative_to(dist)) for f in files}
@@ -38,6 +39,8 @@ OutFile "${OUTFILE}"
 !define /IfNDef ERROR_MORE_DATA 234
 Var AawStage
 Var UpdateMode
+Function AawExtractDesktop
+''' + extract + '''FunctionEnd
 Function AawReportStage
 FunctionEnd
 Function .onInit

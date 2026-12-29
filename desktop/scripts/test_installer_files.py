@@ -108,6 +108,7 @@ Section
             subprocess.run([self.compiler, "/V2", components], check=True)
             definitions = '!define AAW_USE_COMPONENTS\n!define AAW_COMPONENT_CACHE "components.exe"'
             (self.dest / "voice-input/tinyasr").mkdir(parents=True)
+        extract = template.split("Function AawExtractDesktop\n", 1)[1].split("FunctionEnd", 1)[0]
         report = template.split("Function AawReportStage\n", 1)[1].split("FunctionEnd", 1)[0]
         script = self.root / "probe.nsi"
         script.write_text(
@@ -120,6 +121,8 @@ OutFile "probe.exe"
 Var AawInner
 Var AawProgressPath
 Var AawStage
+Function AawExtractDesktop
+''' + extract + '''FunctionEnd
 Function AawReportStage
 ''' + report + "FunctionEnd\n" + self.stop_sidecar_macro(template) + definitions + r'''
 Section Install

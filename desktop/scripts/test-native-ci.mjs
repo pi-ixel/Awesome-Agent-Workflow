@@ -27,6 +27,8 @@ const isolatedGroups = [
   // 两组分别使用临时 Git 仓库与独立的 Agent 进程，不与剩余用例争用同一测试进程。
   ["panel_git::actions::"],
   ["codeagent_sdk::"],
+  // 大型导航项目使用独立临时工作区，避免阻塞其余串行用例。
+  ["live_navigation::"],
 ];
 
 function runTests(args) {

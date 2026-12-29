@@ -36,7 +36,7 @@ test("每个原生交互场景恰好一次，重开依赖同一台机器的持�
   assert.throws(() => workbenchChecks("unknown"));
 });
 
-test("首次暂存和缓存命中都先独立运行限时探测，再并行执行其余六组", async (t) => {
+test("首次暂存和缓存命中都先独立运行限时探测，再并行执行其余七组", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "aaw-ci-tests-"));
   const saved = { ...process.env };
   const file = join(root, "scripts/test-native-ci.mjs");
@@ -90,7 +90,7 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
     await import(pathToFileURL(file).href + "?hit=" + hit);
   }
   assert.equal(cargo.mock.callCount(), 1);
-  const count = 7;
+  const count = 8;
   assert.deepEqual(groups[0].slice(3), [probe]);
   assert.equal(groups.length, count * 2);
   assert.deepEqual(groups.slice(0, count), groups.slice(count));
@@ -112,7 +112,7 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
   }
   assert.ok(filters.includes("panel_git::actions::"));
   assert.ok(filters.includes("codeagent_sdk::"));
-  for (const prefix of ["panel_git::history::", "task_triggers::"]) {
+  for (const prefix of ["panel_git::history::", "task_triggers::", "live_navigation::"]) {
     assert.equal(filters.filter((filter) => filter === prefix).length, 1);
   }
   // 探测失败不能跳过其他用例，也不能被后续成功结果覆盖。
