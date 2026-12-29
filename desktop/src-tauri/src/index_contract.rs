@@ -162,7 +162,7 @@ fn registered_navigation_boundaries() {
         assert!(declared.insert(key, values).is_none());
     }
     for (file, scopes) in [
-        ("live_navigation.rs", "MAX_BYTES load query query_snapshot editor_query"),
+        ("live_navigation.rs", "MAX_BYTES shared_budget load query query_snapshot editor_query"),
         ("live_navigation/indexing.rs", "run"),
         ("language_services/domain/rebuild/background.rs", "background"),
         ("language_services/mod.rs", "SLICE symbols resolve resolve_page resolve_request"),

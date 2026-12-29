@@ -10,7 +10,7 @@ param(
     [string]$CoreSha = '855a7ba1745aaf7f5a92cde8c2e2c03a709a0fff',
     [string]$WebSha = '2a19c75357a2fd0ea9fba5063e740c03a11e2424',
     [string]$RustSha = '72cc85a76bda74304fe2d1f645972eb446143550',
-    [string]$JavaSha,
+    [string]$JavaSha = 'b54ef9eae682f94a4ec30e2bc6bf5b7e357d936f',
     [string]$Output,
     [switch]$Run
 )
@@ -29,7 +29,7 @@ foreach ($name in $pins.Keys) {
 }
 $names = @(Get-Content -LiteralPath $AawList -Encoding utf8)
 if ($names.Count -ne 2498 -or @($names | Sort-Object -Unique).Count -ne 2498 -or
-    @($names -clike '*.min.js').Count -ne 3) { throw 'Unexpected AAW manifest' }
+    @($names -cmatch '(^|/)vendor/.*\.min\.js$').Count -ne 3) { throw 'Unexpected AAW manifest' }
 foreach ($name in $names) {
     if ($name -match '(^|/)\.\.(/|$)|^/|:|\\' -or !(Test-Path -LiteralPath (Join-Path $AawRoot $name) -PathType Leaf)) {
         throw "Invalid AAW input $name"
@@ -52,6 +52,8 @@ if (!$IsWindows -or !$Output -or ![IO.Path]::IsPathFullyQualified($Output) -or (
 }
 $null = New-Item -ItemType Directory -Path $Output
 $env:CARGO_TARGET_DIR = "$Output/target"
+# Same native-only configuration as the Windows CI job. No installer resources.
+$env:TAURI_CONFIG = '{"bundle":{"resources":null}}'
 $env:AAW_RUOYI = (Resolve-Path -LiteralPath $RuoYi).Path
 $AawRoot = (Resolve-Path -LiteralPath $AawRoot).Path
 $AawList = (Resolve-Path -LiteralPath $AawList).Path

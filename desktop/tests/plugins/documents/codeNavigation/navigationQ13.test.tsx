@@ -1696,7 +1696,7 @@ it.each([
   ["implementation", "查找实现"],
 ] as const)("索引受限时%s单条精确结果也保留部分提示，随后仍能跳转已确认定义", async (op, title) => {
   const t = setup({ resolveOrList: () => Promise.resolve(target(b)) });
-  const candidates = vi.fn(async () => ({
+  const candidates = vi.fn(() => Promise.resolve({
     complete: false, epoch: 4,
     items: [{ path: c, name: "partialHit", kind: "method", line: 1, epoch: 4, range, exact: true }],
   }));
