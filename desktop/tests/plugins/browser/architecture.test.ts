@@ -166,3 +166,21 @@ describe("TD-024-U03 原生接管桥安全边界", () => {
     expect(handoff).not.toContain("browser-user-takeover");
   });
 });
+
+it("退出登录的临时 WebView 与登录窗口使用相同的 WebView2 环境参数", () => {
+  for (const file of ["browser/data.rs", "sso_login.rs"]) {
+    const source = readFileSync(
+      resolve(process.cwd(), "src-tauri/src", file),
+      "utf8",
+    );
+    const builder = source.match(
+      /\.data_directory\([^;]*?profile::directory\([^;]+;/g,
+    );
+    expect(builder, file).toBeTruthy();
+    for (const chain of builder ?? []) {
+      expect(chain, file).toMatch(
+        /\.additional_browser_args\(\s*&[\w:]*profile::browser_args\(\)/,
+      );
+    }
+  }
+});
