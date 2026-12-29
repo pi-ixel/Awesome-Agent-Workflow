@@ -42,22 +42,14 @@ export function createComposerAgent(record?: (count: number) => void) {
         throw Error("Source leaked into plain message");
       record?.(refs.length);
       const wire = JSON.stringify(refs);
-      const first = wire.includes("findFirst");
-      const next = wire.includes("findNext");
       const referenced = refs.length === 1;
       const ref = asRecord(refs[0]);
       const selected = asRecord(ref?.selection)?.text;
-      const dropped = referenced && typeof ref?.path === "string" &&
-        ref.path.endsWith("SysUserServiceImpl.java") && typeof selected === "string" &&
-        selected.trim() === "import java.util.ArrayList;";
-      const text = dropped ? "DROPPED" :
-        referenced && first !== next
-          ? first
-            ? "FIRST"
-            : "NEXT"
-          : refs.length === 0
-            ? "PLAIN"
-            : "INVALID";
+      const which = typeof selected === "string" && selected.trim() === 'String key = "alpha";' ? "alpha" :
+        typeof selected === "string" && selected.trim() === 'String key = "bravo";' ? "bravo" : null;
+      const text = refs.length === 0 && !/String key|Twin\.java/.test(JSON.stringify(params.prompt)) ? "PLAIN" :
+        referenced && which && typeof ref?.path === "string" && ref.path.endsWith("Twin.java") &&
+        !wire.includes(which==="alpha"?"bravo":"alpha") ? "MATCH_"+which : "INVALID";
       peer.writeLine(
         JSON.stringify({
           jsonrpc: "2.0",
