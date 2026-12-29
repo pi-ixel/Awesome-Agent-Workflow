@@ -5,13 +5,14 @@ import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { useCandidatePreview, type PreviewSource } from "./candidatePreview.ts";
 import { SearchContext } from "../search/SearchContext.tsx";
 import { PanelRightOpenIcon, PanelRightCloseIcon, TriangleAlertIcon, XIcon } from "../../../shared/ui/icons.tsx";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { CandidatePage } from "../../host/types.ts";
 import "./navigation.css";
 
 export function NavigationPopup({
   view,
+  editor,
   anchor,
   trigger,
   label,
@@ -28,6 +29,7 @@ export function NavigationPopup({
 }: {
   previewSource?: PreviewSource;
   view: HTMLElement | null;
+  editor?: { readonly dom: HTMLElement; focus(): void } | null;
   trigger?: React.RefObject<HTMLButtonElement | null>;
   anchor: { x: number; y: number } | { line: number; gutter: boolean };
   label: string;
@@ -41,6 +43,12 @@ export function NavigationPopup({
   close: () => void;
   children: ReactNode;
 }) {
+  const dismiss = useCallback(() => {
+    close();
+    if (!view?.isConnected) return;
+    if (editor && view.contains(editor.dom)) editor.focus();
+    else view.focus({ preventScroll: true });
+  }, [close, editor, view]);
   const [expanded, expand] = useState(false);
   const [selection, select] = useState<{ page: CandidatePage; index: number }>();
   const selected = page && selection?.page === page ? page.items[selection.index] : undefined;
@@ -105,8 +113,7 @@ export function NavigationPopup({
       if (e.key === "Escape" && !e.isComposing) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        close();
-        view?.focus({ preventScroll: true });
+        dismiss();
       }
     };
     window.addEventListener("pointerdown", outside, true);
@@ -119,7 +126,7 @@ export function NavigationPopup({
       window.removeEventListener("resize", outside);
       window.removeEventListener("keydown", escape, true);
     };
-  }, [view, close, trigger]);
+  }, [view, close, dismiss, trigger]);
   return createPortal(
     <HintSurface
       open
@@ -201,10 +208,7 @@ export function NavigationPopup({
             </IconButton>
           )}
           <IconButton type="button" iconSize="compact" className="ml-auto shrink-0"
-            aria-label={"关闭" + label} onClick={() => {
-              close();
-              view?.focus({ preventScroll: true });
-            }}>
+            aria-label={"关闭" + label} onClick={dismiss}>
             <XIcon className="ui-icon-14" />
           </IconButton>
         </div>
