@@ -138,7 +138,19 @@ export async function checkArrowCenter({
     await measure("public void tail() {}", 281, "EOF", "tail", true);
     if (pane() !== original || tree()?.getAttribute("aria-selected") !== "true")
       throw Error("EOF did not stay in tree preview");
-    await shot(18);
+    await press("Escape", "Escape", 27);
+  await wait(() => !choices().length, "dismiss implementation choices");
+  if (document.activeElement !== source || Math.abs(pane().scrollTop - beforeClose) > 2)
+    throw Error("candidate Escape lost editor focus or viewport");
+  await insert("Q");
+  await wait(() => row("void pick();Q"), "type at original caret after Escape");
+  await press("z", "KeyZ", 90, 2);
+  await wait(() => pick() && arrow(150) && btn("保存文件")?.disabled, "undo candidate input");
+  clean();
+  await stage("candidate Escape typed and undone at original caret");
+  await click(() => arrow(150), "reopen multi arrow");
+  await wait(() => candidate(236) && candidate(300), "same candidates after undo");
+  await shot(18);
     if (expand) await click(toggle, "退出全屏视图");
     await wait(
       () => toggle()?.getAttribute("aria-pressed") === String(!expand),
@@ -238,6 +250,11 @@ export async function checkArrowCenter({
   await restored(jump, displaced, "forward");
   await history("后退");
   await restored("void jump();", origin, "return");
+  const pick = () => row("void pick();");
+  await click(pick, "focus pick declaration", 24);
+  await press("End", "End", 35);
+  const source = pick().closest(".cm-content");
+  const beforeClose = pane().scrollTop;
   await click(() => arrow(150), "multi arrow");
   const choices = () =>
     all('[role="dialog"][aria-label="选择关联声明"] .route-file');
