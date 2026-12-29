@@ -65,15 +65,18 @@ def dispatch(base, head, rehearsal=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("head", help="已推送到本仓库的单个发版提交完整 SHA")
-    parser.add_argument("--rehearse", action="store_true", help="预构建后演练复用与校验")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rehearse", action="store_true", help="预构建后演练复用与校验")
+    mode.add_argument("--resume", action="store_true", help="仅在 main 重新核验既有候选包，未命中则失败")
     args = parser.parse_args()
     base = api("commits/main")["sha"]
     validate_head(base, args.head)
     if api("commits/" + args.head)["commit"]["tree"]["sha"] != git(
             "rev-parse", args.head + "^{tree}").decode().strip():
         raise ValueError("远程发版树不一致")
-    dispatch(base, args.head)
-    if args.rehearse:
+    if not args.resume:
+        dispatch(base, args.head)
+    if args.rehearse or args.resume:
         dispatch(base, args.head, True)
     if api("commits/main")["sha"] != base:
         raise ValueError("主线已经更新，请基于最新 main 重新准备发版")
