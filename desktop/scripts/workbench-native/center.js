@@ -243,11 +243,19 @@ export async function checkArrowCenter({
     all('[role="dialog"][aria-label="选择关联声明"] .route-file');
   await wait(() => choices().length === 2, "two implementations");
   const candidate = (n) =>
-    choices().find((el) => el.textContent.trim() === "Impl.java · " + n);
+    choices().find((el) => el.textContent.trim() === String(n) && el.closest('[role="group"]')?.getAttribute("aria-label")?.endsWith("Impl.java"));
   if (!candidate(236) || !candidate(300))
     throw Error("wrong overload candidates");
   await shot(18);
   await click(() => candidate(300)?.closest("button"), "second implementation");
+  await wait(() => candidate(300)?.closest("button") === document.activeElement, "selected second implementation");
+  const previewChoice = () => all('[role="dialog"][aria-label="选择关联声明"] [aria-label="预览候选位置"]')[0];
+  await click(previewChoice, "preview selected implementation");
+  await wait(() => all('.candidate-body [aria-label="代码预览"] code').some(el =>
+    el.textContent.trim() === picked), "only selected implementation preview");
+  await click(previewChoice, "collapse implementation preview");
+  await click(() => candidate(300)?.closest("button"), "refocus selected implementation");
+  await press("Enter", "Enter", 13);
   await measure(picked, 300, "candidate", "pick");
   await shot(20);
   await click(() => row(picked), "focus Impl", 30);

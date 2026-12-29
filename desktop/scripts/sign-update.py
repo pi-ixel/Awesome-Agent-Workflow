@@ -115,12 +115,7 @@ if __name__ == "__main__":
             base64.b64decode(os.environ["AAW_DESKTOP_SIGNING_KEY"], validate=True)
         )
         resources = json.loads((args.directory / "delta-resources.json").read_bytes())
-        expected = [
-            "model.int8.onnx",
-            "onnxruntime.dll",
-            "sherpa-onnx-c-api.dll",
-            "tokens.txt",
-        ]
+        expected = ["silero_vad.onnx", "zh.tzf"]
         if (
             sorted(item["file_name"] for item in resources) != expected
             or any(

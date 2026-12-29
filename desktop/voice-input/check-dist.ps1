@@ -6,7 +6,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $assets = Get-Content -LiteralPath "$PSScriptRoot/bundled.json" -Raw | ConvertFrom-Json -AsHashtable
-$assets['LICENSE.pinyin'] = (Get-FileHash -LiteralPath "$PSScriptRoot/LICENSE.pinyin").Hash
+foreach ($notice in "LICENSE.pinyin","LICENSE.tinyasr","LICENSE.silero") {
+    $assets[$notice] = (Get-FileHash -LiteralPath "$PSScriptRoot/$notice").Hash
+}
 $root = (Resolve-Path -LiteralPath $Dist).Path
 $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force)
 if ($files.Count -ne ($assets.Count + 1)) { throw '语音资源数量不符' }

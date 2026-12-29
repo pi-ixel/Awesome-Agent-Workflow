@@ -150,3 +150,19 @@
 .route-hit small { margin-left: auto; flex: none; }
 .route-count { display: inline-flex; align-items: center; gap: 5px; }
 .route-count svg { flex: none; }
+
+.route-popup.candidate-popup {
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100vw - 16px));
+  max-height: min(306px, calc(100dvh - 16px));
+}
+.candidate-popup:has(.candidate-body.expanded) {
+  width: min(820px, calc(100vw - 16px));
+}
+.candidate-body { display: flex; min-height: 0; }
+.candidate-body.expanded { height: 224px; }
+.candidate-popup .route-hit > button:first-child { min-height: 28px; padding-block: 3px; }
+.candidate-popup .route-title { flex-shrink: 0; }
+.candidate-body [aria-label="代码预览"] code { white-space: pre; overflow: visible; }
+.candidate-body .route-file { font-variant-numeric: tabular-nums; color: var(--color-ink-subtle); }

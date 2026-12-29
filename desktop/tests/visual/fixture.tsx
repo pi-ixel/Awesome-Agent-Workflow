@@ -37,7 +37,7 @@ const voiceHost = {
   devices: () => Promise.resolve([]),
   control: () => Promise.resolve(),
   start: () => Promise.resolve(),
-  resources: () => Promise.resolve("SenseVoice 1.0.0 · 内置词典 1.1.0 · 新版资源已就绪，下次启动语音服务时生效"),
+  resources: () => Promise.resolve("TinyASR 中文 1.0.0 · 内置词典 1.1.0 · 新版资源已就绪，下次启动语音服务时生效"),
 };
 const updateTab = params.has("update-settings")
   ? {

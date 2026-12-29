@@ -26,7 +26,7 @@ lines = [
     'OutFile "components.exe"',
     "Section",
     'SetOutPath "$INSTDIR"',
-    'CreateDirectory "$INSTDIR\\senseready"',
+    'CreateDirectory "$INSTDIR\\tinyasr"',
 ]
 files = [
     "voice-input/dist/aaw-voice.exe",
