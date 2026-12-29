@@ -307,18 +307,21 @@ export async function run(mode, root, stage, sleep) {
     for(let i=0;i<51;i++)await key("ArrowDown","ArrowDown",40);
     const token="selectUserById";
     const declaration=()=>lines().find(el=>el.textContent.includes(token+"("));
+    await sleep(750);
+    await click(declaration,"method row",24);
     const row=await wait(declaration,"declaration");
-    const walk=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);
-    let node;
-    while((node=walk.nextNode())&&!node.nodeValue.includes(token)){}
-    if(!node)throw Error("missing method token");
-    const range=document.createRange();
-    range.setStart(node,node.nodeValue.indexOf(token)+3); range.setEnd(node,node.nodeValue.indexOf(token)+5);
-    const rect=range.getBoundingClientRect();
-    const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
-    if(!row.contains(document.elementFromPoint(x,y)))throw Error("source offscreen");
-    for(const type of ["mouseMoved","mousePressed","mouseReleased"])await mouse(type,x,y);
+    await key("End","End",35);
+    const count=row.textContent.length-row.textContent.indexOf(token)-4;
+    for(let i=0;i<count;i++)await key("ArrowLeft","ArrowLeft",37);
     await sleep(400);
+    const caret=document.getSelection();
+    if(!row.contains(caret.anchorNode)) throw Error("caret line");
+    const prefix=document.createRange();
+    prefix.selectNodeContents(row); prefix.setEnd(caret.anchorNode,caret.anchorOffset);
+    const col=prefix.toString().length;
+    const offset=row.textContent.indexOf(token);
+    if(col<offset||col>=offset+token.length) throw Error("caret column "+col);
+    await stage("verified selectUserById caret "+col);
     const focused=()=>editor()?.contains(document.activeElement)&&declaration()?.contains(document.getSelection().anchorNode);
     const rows=()=>all(".candidate-popup [data-candidate] button[aria-description]");
     const valid=()=>{

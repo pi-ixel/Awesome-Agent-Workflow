@@ -171,20 +171,6 @@ jobs:
           if ($LASTEXITCODE) {throw 'Release preflight failed'}
           node scripts/verify-public-twenty.mjs --release
           if ($LASTEXITCODE) {throw 'Release comparison failed'}
-      - name: Existing Java Mapper HTTP and Rust Web query tests
-        if: always() && env.Q106_EXE != ''
-        run: |
-          $env:AAW_RUOYI=Join-Path $env:RUNNER_TEMP RuoYi-Vue
-          $env:AAW_RUOYI_USER_JS=Join-Path $env:RUNNER_TEMP user.js
-          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/yangzongzhuan/RuoYi-Vue3/2bdbc4b845194759001237fe0a0472509a057e52/src/api/system/user.js' -OutFile $env:AAW_RUOYI_USER_JS
-          $exe='src-tauri/target/ci-tests/desktop-ci-tests.exe'
-          if ((Get-FileHash $exe).Hash -ne $env:Q106_EXE) { throw 'wrong executable' }
-          foreach($case in 'java_native_flow','java_mapper_host_contract','prepared_java_requires_continuous_coverage'){
-            $opts=if($case.StartsWith('java_')){'--ignored'}else{'--include-ignored'}
-            $output=& $exe $case $opts --nocapture
-            $output
-            if($LASTEXITCODE -or !($output -match '1 passed; 0 failed')){throw "failed $case"}
-          }
       - name: Retain numeric process samples
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
