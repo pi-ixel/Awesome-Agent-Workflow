@@ -1075,7 +1075,7 @@ export function FilePreview({
       {outline && element && grant && outline.grant === grant && outline.path === path && outline.text === structureText &&
         <FileStructure provided={structure.page} owner={outline.owner} selectedId={structure.active?.symbolId} documents={documents} grant={grant} path={path} text={outline.text} view={element} close={()=>setOutline(undefined)} />}
       {navigationCandidates && <NavigationPopup
-        view={element} close={closeCandidates} page={navigationCandidates.page}
+        view={element} editor={sourceView} close={closeCandidates} page={navigationCandidates.page}
         previewSource={{documents,request:navigationCandidates}}
         turn={turnCandidates} loading={navigationCandidates.loading}
         anchor={{line:navigationCandidates.line,gutter:navigationCandidates.op==="relations"}}
