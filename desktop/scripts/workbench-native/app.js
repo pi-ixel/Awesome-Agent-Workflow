@@ -250,6 +250,16 @@ export async function run(mode, root, stage, sleep) {
           .some(el => el.title === "Same.java:2:1"), "multiline match");
         await wait(() => all(dialog + '[aria-label="代码预览"] mark')
           .map(el => el.textContent).join("\n") === query, "multiline preview");
+        const box = field().getBoundingClientRect();
+        let right = box.right;
+        for (const label of ["清空搜索内容", "区分大小写", "全字匹配", "正则表达式"]) {
+          const control = all(dialog + 'button[aria-label="' + label + '"]')[0];
+          const rect = control.getBoundingClientRect();
+          if (rect.left < right - 0.5 || rect.top < box.top - 1 || rect.bottom > box.bottom + 1 ||
+              rect.width <= 0 || rect.right > window.innerWidth || control.dataset.hint !== label)
+            throw Error("multiline search layout " + label);
+          right = rect.right;
+        }
         await shot(11);
         const currentEditor = editor;
         const prior = currentEditor();

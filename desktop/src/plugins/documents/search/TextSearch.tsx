@@ -90,7 +90,7 @@ const empty = {
 };
 const switches = [
   ["caseSensitive", "Aa", "区分大小写"],
-  ["wholeWord", "W", "全字匹配"],
+  ["wholeWord", "ab", "全字匹配"],
   ["regex", ".*", "正则表达式"],
 ] as const;
 function snippet(row: Hit) {
@@ -559,7 +559,8 @@ export function TextSearch({
         </IconButton>
       </div>
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
-        <label className="relative flex min-w-0 flex-1 items-center">
+        <div role="search" aria-label="搜索内容与匹配方式"
+          className={`${fieldSurfaceClass} relative flex min-w-0 flex-1 items-center gap-0.5 pr-1 focus-within:border-focus-ring`}>
           <SearchIcon className="ui-icon-14 pointer-events-none absolute left-2.5 text-ink-mute" />
           <textarea
             ref={input}
@@ -569,25 +570,29 @@ export function TextSearch({
             rows={queryRows}
             wrap="off"
             spellCheck={false}
-            className={`${fieldSurfaceClass} min-h-9 w-full resize-none py-1.5 pl-8 pr-2 text-ui-sm`}
+            className="min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 pl-8 pr-1 text-ui-sm outline-none placeholder:text-ink-ghost"
             value={query}
             onChange={(event) => change({ query: event.target.value })}
             placeholder={form.regex ? "输入单行正则表达式" : "输入搜索文本"}
           />
-        </label>
-        <div className="flex shrink-0 items-center gap-0.5">
+          {query && (
+            <IconButton iconSize="compact" appearance="toolbar" aria-label="清空搜索内容"
+              onClick={() => { change({ query: "" }); input.current?.focus(); }}>
+              <XIcon className="ui-icon-14" />
+            </IconButton>
+          )}
           {switches.map(([key, caption, label]) => (
-            <ActionButton
+            <IconButton
               key={key}
-              tone="menu"
-              title={label}
+              appearance="toolbar"
+              iconSize="compact"
               aria-label={label}
               aria-pressed={form[key]}
-              className="font-mono aria-pressed:bg-(--color-selected) aria-pressed:text-ink"
+              className="flex shrink-0 items-center justify-center rounded-control font-mono text-ui-sm text-ink-subtle hover:bg-hover aria-pressed:bg-(--color-selected) aria-pressed:text-ink"
               onClick={() => change({ [key]: !form[key] })}
             >
-              {caption}
-            </ActionButton>
+              <span className={key === "wholeWord" ? "underline underline-offset-2" : undefined}>{caption}</span>
+            </IconButton>
           ))}
         </div>
         <IconButton

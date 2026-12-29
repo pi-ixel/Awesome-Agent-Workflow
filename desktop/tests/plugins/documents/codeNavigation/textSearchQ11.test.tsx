@@ -1062,3 +1062,23 @@ it("跳转恢复的高亮不作为用户输入带入全文搜索", async () => {
     view.destroy();
   }
 });
+
+it("搜索输入右端保留匹配开关，清空多行后继续输入且不重置选项", () => {
+  const { search, draft } = setup();
+  const field = search("中文\nsecond");
+  const group = screen.getByRole("search", { name: "搜索内容与匹配方式" });
+  expect(group.contains(field)).toBe(true);
+  for (const name of ["区分大小写", "全字匹配", "正则表达式"]) {
+    const button = screen.getByRole("button", { name });
+    expect(group.contains(button)).toBe(true);
+    expect(button.getAttribute("data-hint")).toBe(name);
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe(String(name !== "区分大小写"));
+  }
+  expect(group.contains(screen.getByLabelText("筛选目录"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索内容" }));
+  expect(document.activeElement).toBe(field);
+  expect(screen.getByLabelText<HTMLTextAreaElement>("搜索内容").value).toBe("");
+  expect(screen.getByLabelText("区分大小写").getAttribute("aria-pressed")).toBe("false");
+  expect(draft.put).not.toHaveBeenCalled();
+});
