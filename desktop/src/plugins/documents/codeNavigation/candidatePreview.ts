@@ -20,7 +20,7 @@ function clip(item: Item, window: { text: string; first: number; column: number;
   const lines = text.split("\n");
   const line = range.start.line - first;
   if (lines.length > 21 || lines.some(value => value.length > 513) ||
-      lines[line] === undefined || column > lines[line]!.length) return null;
+      lines[line] === undefined || column > lines[line].length) return null;
   const last = Math.min(lines.length - 1, range.end.line - first);
   const length = lines[last]?.length;
   if (last < line || length === undefined) return null;
