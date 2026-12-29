@@ -651,27 +651,28 @@ function FinaleSlide({
           />
         </div>
         <div className="wrapped-finale-actions">
-          <SegmentedControl
+          <SegmentedControl<WrappedShareLayout>
             groupLabel="版式切换"
             value={layout}
             options={[
               { value: "land", label: "横版" },
               { value: "port", label: "竖版" },
             ]}
-            onChange={(next) => setLayout(next as WrappedShareLayout)}
+            onChange={setLayout}
           />
-          <SegmentedControl
+          <SegmentedControl<WrappedShareTheme>
             groupLabel="外框配色"
             value={theme}
             options={[
               { value: "dark", label: "深色框" },
               { value: "light", label: "浅色框" },
             ]}
-            onChange={(next) => setTheme(next as WrappedShareTheme)}
+            onChange={setTheme}
           />
           <ActionButton
             type="button"
             tone="primary"
+            size="regular"
             onClick={() => {
               void handleDownload();
             }}
@@ -681,13 +682,19 @@ function FinaleSlide({
           <ActionButton
             type="button"
             tone="secondary"
+            size="regular"
             onClick={() => {
               void handleCopy();
             }}
           >
             复制分享图
           </ActionButton>
-          <ActionButton type="button" tone="secondary" onClick={onReplay}>
+          <ActionButton
+            type="button"
+            tone="secondary"
+            size="regular"
+            onClick={onReplay}
+          >
             从头重播
           </ActionButton>
           {feedback && (
@@ -863,13 +870,10 @@ export function WrappedModal({
         {isEligible && (
           <div className="wrapped-progress-row">
             {slides.map((id, idx) => (
-              <ActionButton
+              <div
                 key={id}
-                type="button"
-                tone="ghost"
                 className="wrapped-progress-seg"
                 data-hint={WRAPPED_LOOKS[id].label}
-                aria-label={`跳转到第 ${idx + 1} 章：${WRAPPED_LOOKS[id].label}`}
                 onClick={() => goTo(idx)}
               >
                 <div className="wrapped-progress-track">
@@ -885,7 +889,7 @@ export function WrappedModal({
                     }}
                   />
                 </div>
-              </ActionButton>
+              </div>
             ))}
           </div>
         )}
@@ -940,7 +944,12 @@ export function WrappedModal({
             <div className="wrapped-eyebrow">读取失败</div>
             <div className="wrapped-headline">暂时无法生成年度回顾</div>
             <div className="wrapped-subline">{error}</div>
-            <ActionButton type="button" tone="primary" onClick={onRetry}>
+            <ActionButton
+              type="button"
+              tone="primary"
+              size="regular"
+              onClick={onRetry}
+            >
               重新读取
             </ActionButton>
           </div>
@@ -965,7 +974,12 @@ export function WrappedModal({
               <span className="wrapped-preview-chip">✦ 代码产出与工作流战绩</span>
               <span className="wrapped-preview-chip">✦ 专属 Bento 分享卡</span>
             </div>
-            <ActionButton type="button" tone="primary" onClick={onClose}>
+            <ActionButton
+              type="button"
+              tone="primary"
+              size="regular"
+              onClick={onClose}
+            >
               开启第一轮协作 →
             </ActionButton>
           </div>
@@ -1005,7 +1019,8 @@ export function WrappedModal({
                   <ActionButton
                     type="button"
                     tone="primary"
-                    style={{ zIndex: 2 }}
+                    size="regular"
+                    className="relative z-10"
                     onClick={() => goTo(1)}
                   >
                     开启回顾 →
@@ -1162,6 +1177,7 @@ export function WrappedModal({
                   <ActionButton
                     type="button"
                     tone="secondary"
+                    size="compact"
                     disabled={slideIdx === 0}
                     onClick={() => goTo(slideIdx - 1)}
                   >
@@ -1170,6 +1186,7 @@ export function WrappedModal({
                   <ActionButton
                     type="button"
                     tone="secondary"
+                    size="compact"
                     onClick={togglePlay}
                   >
                     {slideIdx >= slides.length - 1
@@ -1181,6 +1198,7 @@ export function WrappedModal({
                   <ActionButton
                     type="button"
                     tone="secondary"
+                    size="compact"
                     disabled={slideIdx >= slides.length - 1}
                     onClick={() => goTo(slideIdx + 1)}
                   >

@@ -165,6 +165,7 @@ export function UsageAgentFilter({
         <ActionButton
           type="button"
           tone="secondary"
+          size="compact"
           onClick={() => openWrapped()}
         >
           查看年度回顾
