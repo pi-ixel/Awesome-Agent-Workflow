@@ -1,0 +1,12 @@
+{
+  "eventLoss": true,
+  "exported": 42,
+  "manual": true,
+  "races": [
+    "close",
+    "reload",
+    "takeover"
+  ],
+  "selectionFailure": true,
+  "status": "ok"
+}

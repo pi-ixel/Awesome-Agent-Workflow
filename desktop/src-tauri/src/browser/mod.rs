@@ -6,6 +6,7 @@ pub mod download;
 pub mod enhancements;
 pub mod evidence;
 pub mod host;
+mod popup;
 pub mod identity;
 pub mod mcp;
 pub mod model;

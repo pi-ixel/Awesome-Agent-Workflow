@@ -28,6 +28,9 @@ use windows_sys::Win32::{
 };
 
 mod parallel;
+use std::sync::atomic::AtomicBool;
+pub(super) static FAIL_SELECTION:AtomicBool=AtomicBool::new(false);
+pub(super) static DROP_FEEDBACK:AtomicBool=AtomicBool::new(false);
 
 const PAGE: &str =
     "<!doctype html><title>AAW WebView2 bench</title><p>Same local test page for all sessions</p>";
@@ -86,7 +89,8 @@ pub(crate) fn start(app: &AppHandle) -> bool {
 async fn run(app: &AppHandle) -> Result<Value, String> {
     let root = browser_root().ok_or("BENCH_ROOT_MISSING")??;
     let phase = std::env::var("AAW_WEBVIEW2_BENCH_PHASE").unwrap_or_else(|_| "perf".into());
-    let is_cold = phase == "cold";
+    let is_popup = phase == "popup";
+    let is_cold = phase == "cold" || is_popup;
     let is_parallel = phase == "parallel" || is_cold;
     if (phase == "perf" || is_parallel) && root.try_exists().map_err(|err| err.to_string())? {
         return Err("benchmark browser directory must not exist yet".into());
@@ -158,6 +162,8 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
                         served_cache
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                             .to_string()
+                    } else if is_popup {
+                        parallel::popup_page()
                     } else if is_parallel {
                         parallel::PAGE.to_owned()
                     } else {

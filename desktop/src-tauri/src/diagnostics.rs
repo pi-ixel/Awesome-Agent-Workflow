@@ -129,7 +129,68 @@ fn submit_delivery(
         enqueue()
     }
 }
+/// 按调用方隔离日志缺口。写盘线程只在更新计数时持锁。
+#[derive(Default, Clone)]
+pub(crate) struct DeliveryMonitor(Arc<Mutex<DeliveryGap>>);
+#[derive(Default, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeliveryGap {
+    count: u64,
+    first_sequence: u64,
+    last_sequence: u64,
+    queue_full: u64,
+    unavailable: u64,
+    write_failed: u64,
+}
+impl DeliveryMonitor {
+    pub(crate) fn snapshot(&self) -> Value {
+        self.0.lock().map(|gap| json!(*gap)).unwrap_or_default()
+    }
+    fn lost(&self, sequence: u64, reason: &str) {
+        if let Ok(mut gap) = self.0.lock() {
+            if gap.count == 0 {
+                gap.first_sequence = sequence;
+            }
+            gap.count += 1;
+            gap.first_sequence = gap.first_sequence.min(sequence);
+            gap.last_sequence = gap.last_sequence.max(sequence);
+            match reason {
+                "queue" => gap.queue_full += 1,
+                "writer" => gap.write_failed += 1,
+                _ => gap.unavailable += 1,
+            }
+        }
+    }
+    pub(crate) fn append(
+        &self,
+        sequence: u64,
+        level: &str,
+        channel: &str,
+        message: &str,
+        context: Value,
+    ) {
+        let Ok(service) = service() else {
+            self.lost(sequence, "unavailable");
+            return;
+        };
+        let entry = Input {
+            level: level.into(),
+            channel: channel.into(),
+            message: message.into(),
+            context,
+        };
+        if service
+            .sender
+            .try_send(WriteRequest::Tracked(entry, sequence, self.clone()))
+            .is_err()
+        {
+            service.dropped.fetch_add(1, Ordering::Relaxed);
+            self.lost(sequence, "queue");
+        }
+    }
+}
 enum WriteRequest {
+    Tracked(Input, u64, DeliveryMonitor),
     Append(String, Vec<Input>),
     Raw(String, AcpRawInput),
     Flush(mpsc::Sender<()>),
@@ -356,9 +417,13 @@ impl SessionRequests {
 
 pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
     let root = crate::storage_location::logs_dir(app)?;
+    start_writer(root, 128)
+}
+
+pub(crate) fn start_writer(root: PathBuf, capacity: usize) -> Result<(), String> {
     let store = Arc::new(Mutex::new(Store::new(root).map_err(|e| e.to_string())?));
     let error = Arc::new(Mutex::new(None));
-    let (sender, receiver) = mpsc::sync_channel::<WriteRequest>(128);
+    let (sender, receiver) = mpsc::sync_channel::<WriteRequest>(capacity);
     let writer = store.clone();
     let writer_error = error.clone();
     SERVICE
@@ -377,6 +442,35 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
         let mut requests = SessionRequests::default();
         loop {
             let result = match receiver.recv() {
+                Ok(WriteRequest::Tracked(entry, sequence, monitor)) => {
+                    let gap = monitor
+                        .0
+                        .lock()
+                        .ok()
+                        .map(|mut g| std::mem::take(&mut *g))
+                        .unwrap_or_default();
+                    let mut batch = Vec::with_capacity(2);
+                    if gap.count > 0 {
+                        batch.push(Input{level:"warn".into(),channel:entry.channel.clone(),message:"diagnostics.loss".into(),
+                            context:json!({"event":"diagnostics.loss","sessionAlias":entry.context["sessionAlias"],"loss":gap,"recoveredAt":sequence})});
+                    }
+                    batch.push(entry);
+                    let result = writer.lock().unwrap().append("native", batch);
+                    if result.is_err() {
+                        monitor.lost(sequence, "writer");
+                        if gap.count > 0
+                            && let Ok(mut g) = monitor.0.lock()
+                        {
+                            g.first_sequence = g.first_sequence.min(gap.first_sequence);
+                            g.last_sequence = g.last_sequence.max(gap.last_sequence);
+                            g.count += gap.count;
+                            g.unavailable += gap.unavailable;
+                            g.queue_full += gap.queue_full;
+                            g.write_failed += gap.write_failed;
+                        }
+                    }
+                    result
+                }
                 Ok(WriteRequest::Append(source, batch)) => {
                     writer.lock().unwrap().append(&source, batch)
                 }
@@ -914,6 +1008,89 @@ pub async fn diagnostics_open(app: tauri::AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popup_delivery_reports_writer_failure_queue_pressure_and_recovery() {
+        // 日志服务是进程单例，隔离启动且只向本用例的临时目录写入。
+        if std::env::var_os("AAW_TEST_POPUP_LOG").is_none() {
+            let result=std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","diagnostics::tests::popup_delivery_reports_writer_failure_queue_pressure_and_recovery"])
+                .env("AAW_TEST_POPUP_LOG","1").status().unwrap();
+            assert!(result.success());
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("logs");
+        start_writer(root.clone(), 1).unwrap();
+        let flush = || {
+            let (tx, rx) = mpsc::channel();
+            service()
+                .unwrap()
+                .sender
+                .send(WriteRequest::Flush(tx))
+                .unwrap();
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        };
+        flush();
+        let monitor = DeliveryMonitor::default();
+        let append = |seq| {
+            monitor.append(
+                seq,
+                "info",
+                "browser-popup",
+                "popup.received",
+                json!({"sequence":seq,"sessionAlias":"fixture"}),
+            )
+        };
+        let moved = tmp.path().join("unavailable");
+        fs::rename(&root, &moved).unwrap();
+        append(1);
+        flush();
+        assert_eq!(monitor.snapshot()["writeFailed"], 1);
+        fs::rename(&moved, &root).unwrap();
+        append(2);
+        flush();
+        assert_eq!(monitor.snapshot()["count"], 0);
+        for sequence in 3..1027 {
+            append(sequence)
+        }
+        flush();
+        append(1027);
+        flush();
+        let log = fs::read_dir(&root)
+            .unwrap()
+            .map(|file| fs::read_to_string(file.unwrap().path()).unwrap())
+            .collect::<String>();
+        let rows = log
+            .lines()
+            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .collect::<Vec<_>>();
+        let losses = rows
+            .iter()
+            .filter(|r| r["message"] == "diagnostics.loss")
+            .collect::<Vec<_>>();
+        assert!(
+            losses
+                .iter()
+                .any(|r| r["context"]["loss"]["writeFailed"] == 1)
+        );
+        assert!(
+            losses
+                .iter()
+                .any(|r| r["context"]["loss"]["queueFull"].as_u64().unwrap_or(0) > 0)
+        );
+        let lost: u64 = losses
+            .iter()
+            .map(|r| r["context"]["loss"]["count"].as_u64().unwrap())
+            .sum();
+        assert_eq!(
+            lost + rows
+                .iter()
+                .filter(|r| r["message"] == "popup.received")
+                .count() as u64,
+            1027
+        );
+    }
 
     #[test]
     fn concurrent_session_response_identity() {

@@ -99,6 +99,9 @@ function BrowserPanelSession({
   } | null>(null);
   const [dialogs, setDialogs] = useState<BrowserDialog[]>([]);
   const [downloads, setDownloads] = useState<BrowserDownload[]>([]);
+  const [showBlocked, setShowBlocked] = useState(false);
+  const [openingPopup, setOpeningPopup] = useState(false);
+  const blocked = space?.blockedPopups ?? [];
   const [dialogInput, setDialogInput] = useState("");
   const [evidenceUrl, setEvidenceUrl] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -184,7 +187,9 @@ function BrowserPanelSession({
     setActiveTabId((id) =>
       isUnloadedBrowserTab(id) || liveTabs.some((tab) => tab.tabId === id)
         ? id
-        : liveTabs[0]?.tabId ?? null,
+        : (liveTabs.find((tab) => tab.tabId === snapshot.activeTabId)?.tabId ??
+          liveTabs[0]?.tabId ??
+          null),
     );
   }, [host, sessionId]);
 
@@ -281,7 +286,10 @@ function BrowserPanelSession({
       .onActivity((snapshot) => {
         if (!active || snapshot.sessionId !== sessionId) return;
         ++snapshotRevision.current;
-        setSpace(snapshot);
+        setSpace((current) => ({
+          ...snapshot,
+          blockedPopups: snapshot.blockedPopups ?? current?.blockedPopups,
+        }));
         setCancelResult(null);
       })
       .then((release) => {
@@ -301,6 +309,21 @@ function BrowserPanelSession({
       return { x: 0, y: 0, width: 640, height: 480 };
     return calculateBrowserBounds(rect, window.devicePixelRatio || 1);
   }, []);
+
+  async function openBlocked(popupId: string) {
+    if (openingPopup || !host.openBlockedPopup) return;
+    setOpeningPopup(true);
+    try {
+      const tab = await host.openBlockedPopup(sessionId, popupId);
+      setActiveTabId(tab.tabId);
+      setError(null);
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      await refresh().catch((cause) => setError(String(cause)));
+      setOpeningPopup(false);
+    }
+  }
 
   const createTab = useCallback(
     async (path = "about:blank", kind: BrowserOpenTarget["kind"] = "url", activate = true) => {
@@ -503,6 +526,11 @@ function BrowserPanelSession({
           setActiveTabId(
             (current) =>
               current ??
+              created.tabs.find(
+                (tab) =>
+                  tab.tabId === created.activeTabId &&
+                  tab.lifecycle !== "closed",
+              )?.tabId ??
               created.tabs.find((tab) => tab.lifecycle !== "closed")?.tabId ??
               null,
           );
@@ -931,6 +959,17 @@ function BrowserPanelSession({
             </span>
           )}
         </form>
+        {blocked.length > 0 && (
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            aria-expanded={showBlocked}
+            aria-label={`已拦截 ${blocked.length} 个弹窗`}
+            onClick={() => setShowBlocked(!showBlocked)}
+          >
+            已拦截 {blocked.length}
+          </ActionButton>
+        )}
         {space?.agentHandoff && (
           <ActionButton
             tone="secondary"
@@ -1024,6 +1063,32 @@ function BrowserPanelSession({
           <PlusIcon className="ui-icon-16" />
         </IconButton>
       </div>
+      {showBlocked && blocked.length > 0 && (
+        <div className="max-h-32 shrink-0 overflow-y-auto border-b border-line px-2 text-xs">
+          {blocked.map((item) => (
+            <div key={item.popupId} className="flex items-center gap-2 py-1">
+              <div className="min-w-0 flex-1">
+                <div className="truncate">{item.target}</div>
+                <div className="text-ink-muted">
+                  {item.sourceTabId} ·{" "}
+                  {new Date(item.timestampMs).toLocaleTimeString()} ·{" "}
+                  {popupReason(item.reason)}
+                </div>
+              </div>
+              {item.canOpen && host.openBlockedPopup && (
+                <ActionButton
+                  size="compact"
+                  tone="secondary"
+                  disabled={openingPopup}
+                  onClick={() => void openBlocked(item.popupId)}
+                >
+                  {agentActive ? "接管并打开" : "打开一次"}
+                </ActionButton>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {restore.tabs.length > 0 && (
         <div className="flex min-h-8 items-center gap-1 overflow-x-auto border-b border-line px-2">
           {restore.tabs.map(({ id, url, native: tab }) => {
@@ -1281,4 +1346,21 @@ function BrowserPanelSession({
       ))}
     </section>
   );
+}
+
+function popupReason(reason: string) {
+  switch (reason) {
+    case "POPUP_LIMIT_EXCEEDED":
+      return "每次操作最多打开一个标签页";
+    case "POPUP_UNSUPPORTED":
+      return "当前平台暂不支持自动打开";
+    case "NAVIGATION_DENIED":
+      return "目标地址不允许访问";
+    case "LOCAL_PREVIEW_BLOCKED":
+      return "本地预览不允许打开此目标";
+    case "STALE_DOCUMENT":
+      return "来源页面已失效";
+    default:
+      return "无法确认由本次操作触发";
+  }
 }
