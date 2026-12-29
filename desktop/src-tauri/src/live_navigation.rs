@@ -1,3 +1,4 @@
+mod candidate_excerpt;
 mod indexing;
 mod drafts;
 mod environment;
@@ -715,6 +716,21 @@ impl Scope {
         self.verify()?;
         let epoch = input["epoch"].as_u64().ok_or(STALE)?;
         self.check_lane(lane, epoch)?;
+        let mut excerpt = match input.get("preview") {
+            Some(value) if matches!(lane, QueryLane::Navigation(_)) => {
+                let point: Position = serde_json::from_value(value.clone()).map_err(|_| STALE)?;
+                Some(candidate_excerpt::Excerpt::new(point.line as usize, point.character as usize))
+            }
+            Some(_) => return Err(STALE.into()),
+            None => None,
+        };
+        let deliver = |excerpt: Option<candidate_excerpt::Excerpt>| -> Result<Value> {
+            let Some(window) = excerpt else { return Ok(Value::Bool(true)); };
+            let (text, first, column) = window.finish().map_err(|_| STALE)?;
+            self.verify()?;
+            self.check_lane(lane, epoch)?;
+            Ok(json!({"text":text, "first":first, "column":column, "epoch":epoch}))
+        };
         let path = Path::new(string(input, "path")?);
         let (root, name) = self.locate(path)?;
         if project_model(&name) {
@@ -740,7 +756,10 @@ impl Scope {
         if cache.epoch == epoch && cache.editor.contains(&name) && cache.dirty.contains_key(&name) {
             self.verify()?;
             self.check_lane(lane, epoch)?;
-            return Ok(Value::Bool(true));
+            if let Some(window) = &mut excerpt {
+                window.feed(cache.dirty.get(&name).ok_or(STALE)?.as_bytes()).map_err(|_| STALE)?;
+            }
+            return deliver(excerpt);
         }
         // 符号搜索可以在同一代次重新采集证明，不能用它替代编辑请求读取的正文。
         let proof = match lane {
@@ -766,6 +785,9 @@ impl Scope {
                     break;
                 }
                 digest.update(&bytes[..n]);
+                if let Some(window) = &mut excerpt {
+                    window.feed(&bytes[..n]).map_err(|_| STALE)?;
+                }
             }
             if <[u8; 32]>::from(digest.finalize()) != *proof
                 || target.canonicalize().ok().as_ref() != Some(&target)
@@ -774,13 +796,16 @@ impl Scope {
             }
             self.verify()?;
             self.check_lane(lane, epoch)?;
-            return Ok(Value::Bool(true));
+            return deliver(excerpt);
         }
         if cache.inventory.is_some() && cache.epoch == epoch && !cache.dirty.contains_key(&name) {
-            cache.read(&name)?;
+            let source = cache.read(&name)?;
+            if let Some(window) = &mut excerpt {
+                window.feed(source.as_bytes()).map_err(|_| STALE)?;
+            }
             self.verify()?;
             self.check_lane(lane, epoch)?;
-            return Ok(Value::Bool(true));
+            return deliver(excerpt);
         }
         let expected = cache.disk.get(&name).ok_or(STALE)?;
         if cache.epoch != epoch
@@ -793,7 +818,10 @@ impl Scope {
         }
         self.verify()?;
         self.check_lane(lane, epoch)?;
-        Ok(Value::Bool(true))
+        if let Some(window) = &mut excerpt {
+            window.feed(expected.as_bytes()).map_err(|_| STALE)?;
+        }
+        deliver(excerpt)
     }
     fn query(
         &self,

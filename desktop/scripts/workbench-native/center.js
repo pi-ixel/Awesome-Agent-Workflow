@@ -249,6 +249,12 @@ export async function checkArrowCenter({
   await shot(18);
   await click(() => candidate(300)?.closest("button"), "second implementation");
   await wait(() => candidate(300)?.closest("button") === document.activeElement, "selected second implementation");
+  const previewChoice = () => all('[role="dialog"][aria-label="选择关联声明"] [aria-label="预览候选位置"]')[0];
+  await click(previewChoice, "preview selected implementation");
+  await wait(() => all('.candidate-body [aria-label="代码预览"] code').some(el =>
+    el.textContent.trim() === picked), "only selected implementation preview");
+  await click(previewChoice, "collapse implementation preview");
+  await click(() => candidate(300)?.closest("button"), "refocus selected implementation");
   await press("Enter", "Enter", 13);
   await measure(picked, 300, "candidate", "pick");
   await shot(20);

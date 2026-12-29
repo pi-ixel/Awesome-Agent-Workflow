@@ -2104,7 +2104,10 @@ it("候选单击只选中，展开仅预览所选文件，收起与退出不产�
   const t = setup({ resolveOrList: () => Promise.resolve(page) });
   await t.jump(a);
   const modal = await screen.findByRole("dialog", { name: "选择定义" });
-  const read = vi.spyOn(t.docs, "textWindow");
+  const read = vi.fn<NonNullable<Grant["previewCandidate"]>>((path, epoch) =>
+    Promise.resolve({ text: text(path), first: 0, column: 0, epoch }));
+  t.grant.previewCandidate = read;
+  const raw = vi.spyOn(t.docs, "textWindow");
   const other = screen.getByText("otherImpl").closest("button")!;
   fireEvent.click(other);
   await act(async () => { await Promise.resolve(); });
@@ -2113,7 +2116,8 @@ it("候选单击只选中，展开仅预览所选文件，收起与退出不产�
   fireEvent.click(screen.getByLabelText("预览候选位置"));
   await waitFor(() => expect(modal.querySelector("mark")).toHaveTextContent("go"));
   expect(read.mock.calls.map(([path]) => path)).toEqual([c]);
-  expect(read.mock.calls[0]?.[1]).toEqual({ op: "read", offset: 0 });
+  expect(read).toHaveBeenCalledWith(c, 7, range.start);
+  expect(raw).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("预览候选位置"));
   expect(modal.querySelector("mark")).toBeNull();
   fireEvent.keyDown(other, { key: "Escape" });
@@ -2128,13 +2132,14 @@ it("同文件候选只显示一次路径，旧预览晚到不能覆盖当前选�
   await t.jump(a);
   const modal = await screen.findByRole("dialog", { name: "选择定义" });
   expect(modal.querySelectorAll('[role="group"]')).toHaveLength(2);
-  const original = t.docs.textWindow!.bind(t.docs);
+
   let release!: () => void;
   const paused = new Promise<void>(resolve => { release = resolve; });
-  const read = vi.spyOn(t.docs, "textWindow").mockImplementation(async (path, op) => {
+  const read = vi.fn<NonNullable<Grant["previewCandidate"]>>(async (path, epoch) => {
     if (path === b) await paused;
-    return original(path, op);
+    return { text: text(path), first: 0, column: 0, epoch };
   });
+  t.grant.previewCandidate = read;
   fireEvent.click(screen.getByLabelText("预览候选位置"));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByText("lastFile"));
@@ -2150,14 +2155,31 @@ it.each(["version", "offset", "epoch"])("候选预览拒绝错位或失效的 %s
   await t.jump(a);
   await screen.findByRole("dialog", { name: "选择定义" });
   if (fault === "epoch") page.items[0]!.epoch = 8;
-  const read = vi.spyOn(t.docs, "textWindow").mockImplementation(async (_path, action) => {
-    const offset = action.op === "read" ? action.offset : 0;
-    return { offset: fault === "offset" ? 1 : offset, version: offset ? "v2" : "v1",
-      bytes: 4, dirty: false, edits: [], content: btoa(offset ? "()" : "go") };
-  });
+  const read = vi.fn<NonNullable<Grant["previewCandidate"]>>(() =>
+    Promise.resolve({ text: "go()", first: fault === "offset" ? 1 : 0, column: 0, epoch: fault === "version" ? 8 : 7 }));
+  t.grant.previewCandidate = read;
   fireEvent.click(screen.getByLabelText("预览候选位置"));
   await screen.findByText("无法安全预览该位置");
-  expect(read).toHaveBeenCalledTimes(fault === "epoch" ? 0 : fault === "offset" ? 1 : 2);
+  expect(read).toHaveBeenCalledTimes(fault === "epoch" ? 0 : 1);
   expect(screen.queryByLabelText("代码预览")).toBeNull();
+  expect(t.panel().tabs.at(-1)?.data?.path).toBe(a);
+});
+
+it("深处长行与跨 10 行范围只裁剪预览，保留原位置与焦点", async () => {
+  const page = definitions();
+  const start = { line: 30000, character: 300002 };
+  page.items[0]!.range = { start, end: { line: 30030, character: 1 } };
+  page.items[0]!.line = 30001;
+  const t = setup({ resolveOrList: () => Promise.resolve(page) });
+  await t.jump(a);
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  const read = vi.fn<NonNullable<Grant["previewCandidate"]>>(() =>
+    Promise.resolve({ text: "before\n".repeat(10) + "x".repeat(160) + "目标()\n" + "after\n".repeat(9) + "last",
+      first: 29990, column: 160, epoch: 7 }));
+  t.grant.previewCandidate = read;
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  await waitFor(() => expect(modal.querySelector("mark")).toHaveTextContent("目标()"));
+  expect(read).toHaveBeenCalledExactlyOnceWith(b, 7, start);
+  expect(modal.querySelectorAll("code mark")).toHaveLength(11);
   expect(t.panel().tabs.at(-1)?.data?.path).toBe(a);
 });
