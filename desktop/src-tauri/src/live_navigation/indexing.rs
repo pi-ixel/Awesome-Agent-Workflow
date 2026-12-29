@@ -60,6 +60,14 @@ impl State {
     }
 }
 impl Task {
+    #[cfg(windows)]
+    pub(super) fn ready(&self, epoch: u64) -> bool {
+        self.0.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|pass| {
+            pass.epoch.load(Ordering::Acquire) == epoch && !pass.stopped.load(Ordering::Acquire)
+                && pass.state.lock().is_ok_and(|s| s.phase == "ready")
+        }))
+    }
+
     pub(super) fn collecting(&self) -> bool {
         self.0.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|pass| {
             pass.state.lock().is_ok_and(|s| matches!(s.phase, "scanning" | "indexing"))
@@ -222,12 +230,12 @@ impl Pass {
             }
             std::thread::sleep(Duration::from_millis(15));
         };
-        // A mixed Java/Web workspace need not use Maven. Every source
-        // still needs a saved receipt and every model is verified below.
-        let covered = names.iter().any(|n| n.ends_with(".java"))
-            && names.iter().all(|n| n.ends_with(".java")
-                || project_model(n) || language(n) == Some(Language::Web));
-        let models: Vec<_> = names.iter().filter(|n| covered && project_model(n)).cloned().collect();
+        // Only the root Cargo model is admitted by the background batch.
+        // Unproven trees retain their existing query plan.
+        let covered = names.iter().all(|n| project_model(n) || mapper_path(n)
+            || (language(n).is_some() && !n.ends_with("/Cargo.toml")));
+        let models: Vec<_> = names.iter().filter(|n| covered
+            && (project_model(n) || n.as_str() == "Cargo.toml")).cloned().collect();
         let mut receipts = covered.then(Vec::new);
         let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
         let manifest = names.iter().any(|n| n == "Cargo.toml") && settings::enabled(Language::Rust);
@@ -346,7 +354,7 @@ impl Pass {
                 && self.state.lock().is_ok_and(|s| s.planned == files.len()
                     && s.indexed == s.planned && s.analyzed == s.planned)
             {
-                self.prepare_java(scope, files, models, search);
+                self.prepare_sources(scope, files, models, search);
             }
         }
         Ok(complete)
@@ -355,7 +363,7 @@ impl Pass {
 
 #[cfg(windows)]
 impl Pass {
-    fn prepare_java(
+    fn prepare_sources(
         self: &Arc<Self>,
         scope: &Arc<Scope>,
         files: Vec<(String, (String, [u8; 32], u64))>,
@@ -394,10 +402,21 @@ impl Pass {
                     })
                 })
         });
+        let has_java = files.iter().any(|(n, _)| language(n) == Some(Language::Java));
+        let largest = files.iter().filter(|(n, _)| n.ends_with(".rs")).map(|(_, (_, _, size))| *size).max();
+        if largest.is_some() && !models.iter().any(|n| n == "Cargo.toml") { return; }
+        // Match the existing symbol scope. XML remains available to activate_mappers.
+        let mut deferred = Vec::new();
+        let mut files = files;
+        files.retain(|(name, _)| {
+            if !mapper_path(name) { return true; }
+            deferred.push(name.clone());
+            false
+        });
         let has_web = files.iter().any(|(n, _)| language(n) == Some(Language::Web));
         let prepare = || -> hyper_lsp_core::Result<_> {
             if scope.indexing.busy() { return Err(hyper_lsp_core::Error::Cancelled); }
-            let mut inventory = Inventory::ready_java(&scope.root, files, language, scope.epoch.clone(),
+            let mut inventory = Inventory::ready_sources(&scope.root, files, language, scope.epoch.clone(),
                 epoch, scope.reads.clone(), next_view(), current)?;
             // Models have no saved source receipts. Verify their bytes under the
             // same live lease before the provider sees any prepared manifest.
@@ -416,34 +435,44 @@ impl Pass {
                     (domain, session)
                 }
             };
-            let mut worker = inventory.with_checked_root(|| {
-                domain.bind_preparing_java(Language::Java, &scope.key, session.clone(),
-                    None, Some(inventory.clone()), Some(&token))
+            let workers = inventory.with_checked_root(|| -> hyper_lsp_core::Result<_> {
+                let mut workers = Vec::new();
+                for (lang, present) in [(Language::Java, has_java), (Language::Web, has_web),
+                        (Language::Rust, largest.is_some())] {
+                    if !present { continue; }
+                    let files = crate::language_services::inventory::Partition(inventory.clone(), lang, next_view());
+                    let mut worker = domain.bind_prepared(lang, &scope.key, session.clone(),
+                        None, Some(Arc::new(files)), Some(&token))?;
+                    worker.continuations = scope.editor_cursors.clone();
+                    workers.push((lang, worker));
+                }
+                if workers.is_empty() { return Err(hyper_lsp_core::Error::Unavailable); }
+                Ok(workers)
             })??;
-            worker.continuations = scope.editor_cursors.clone();
-            Ok((inventory, session, worker))
+            Ok((inventory, session, workers))
         };
         let result = prepare();
         if let Ok(mut batch) = self.batch.lock() { batch.take(); }
-        if let Ok((inventory, session, worker)) = result
+        if let Ok((inventory, session, workers)) = result
             && !token.cancelled()
             && !scope.indexing.busy()
             && self.check(scope).is_ok()
             && inventory.valid()
         {
-            // Keep active-session proofs, non-Java workers and history. The
+            // Keep active-session proofs and history. The
             // cache mutex serializes publication with readers and cancellation.
             if cache.domain.is_none() {
                 let Some(domain) = idle else { return };
                 cache.domain = Some((domain, session));
             }
-            cache.workers.retain(|(lang, _)| *lang != Language::Java);
-            cache.workers.push((Language::Java, worker));
+            cache.workers = workers;
+            cache.largest_rust_source = largest.unwrap_or_default();
+            cache.deferred_mappers = deferred;
             cache.prepared_saved = true;
             cache.epoch = epoch;
             cache._catalog = Some(search);
             cache.inventory = Some(inventory);
-            cache.manifest_has_java_source = true;
+            cache.manifest_has_java_source = has_java;
             cache.manifest_has_web_source = has_web;
         }
     }

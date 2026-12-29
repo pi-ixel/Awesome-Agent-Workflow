@@ -144,6 +144,21 @@ fn prepared_java_requires_continuous_coverage() {
         assert_eq!(cache.has_language(Language::Web), mixed);
         cache.inventory.clone().unwrap()
     };
+    if variant == "mixed-no-pom" {
+        let generation = inventory.trusted_epoch().unwrap();
+        assert!(inventory.authorized_digest("file:///outside", generation).is_err());
+        assert!(inventory.authorized_digest("file:///outside", generation + 1).is_err());
+        for (word, expected) in [("Ping", "ping"), ("Impl0", "Impl0"), ("pi", "ping")] {
+            SOURCE_STREAMS.store(0, Ordering::Relaxed);
+            let seq = scope.cancel();
+            let result = scope.query(seq, json!({"op":"symbolsFirst","query":word}),
+                &Windows::default(), None).unwrap();
+            eprintln!("shared symbols {word} {result} streams={}", SOURCE_STREAMS.load(Ordering::Relaxed));
+            assert_eq!(result["coverage"]["shared"], true, "{result}");
+            assert!(result["items"].as_array().unwrap().iter().any(|i| i["name"] == expected));
+            assert_eq!(SOURCE_STREAMS.load(Ordering::Relaxed), 0);
+        }
+    }
     if !matches!(variant.as_str(), "java" | "mixed-no-pom") {
         assert!(inventory.contains(Language::Java, "pom.xml"));
     }
