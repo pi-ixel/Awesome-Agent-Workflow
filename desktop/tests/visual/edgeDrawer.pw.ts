@@ -385,6 +385,48 @@ test("侧栏开合全程保持导航和头像位置，收起后在 56px 内居�
   expect(await track.evaluate((stop) => stop())).toHaveLength(1);
 });
 
+test("左栏越过最小宽度渐隐，双向拖动松手才切换并恢复原宽度", async ({ page }) => {
+  await page.goto(`${fixture}&activity-rail&usage`);
+  const grip = page.getByRole("separator", { name: "调整左栏宽度" });
+  const sidebar = page.locator(".workspace-sidebar");
+  const drawer = page.locator('[data-edge-drawer="left"]');
+  const drag = async (dx: number) => {
+    const box = (await grip.boundingBox())!;
+    const x = box.x + box.width / 2;
+    await page.mouse.move(x, 320);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, 320, { steps: 5 });
+  };
+  await drag(80);
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "388px");
+  await drag(-144);
+  await expect(sidebar).toHaveCSS("width", "244px");
+  await expect(drawer).toHaveCSS("filter", /blur/);
+  await expect(drawer).toHaveCSS("opacity", /^0\./);
+  await expect(drawer).toHaveAttribute("data-edge-drawer-open", "true");
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "56px");
+  await expect(drawer).toBeHidden();
+  await drag(63);
+  await expect(sidebar).toHaveCSS("width", "119px");
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "56px");
+  await drag(64);
+  await expect(sidebar).toHaveCSS("width", "120px");
+  await expect(drawer).toHaveCSS("opacity", /^0\./);
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "388px");
+  await expect(drawer).toHaveCSS("opacity", "1");
+  await drag(-160);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "388px");
+  await drag(-143);
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "308px");
+});
+
 async function sampleTrajectory(trigger: Locator, side: "left" | "right") {
   return trigger.evaluate(async (button, side) => {
     const drawer = document.querySelector<HTMLElement>(

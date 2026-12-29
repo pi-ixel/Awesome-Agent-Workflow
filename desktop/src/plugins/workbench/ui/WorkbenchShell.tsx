@@ -1,4 +1,4 @@
-import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
+import { readWorkbenchUi, useWorkbenchLayout, useWorkbenchUiValue } from "./bindings/layoutView.ts";
 import {
   useContext,
   useEffect,
@@ -25,7 +25,9 @@ import {
 
 // 展开时项目树的左留白与导航共用 12px，保留原有树列宽度和拖拽位置。
 const sidebarInset = "2.75rem";
-const collapsedRailWidth = "3.5rem";
+// 树列宽度不含左侧 44px 留白。折叠后两列合计 56px。
+const collapsedWidth = 56 - 44;
+const pullThreshold = 64;
 const fullBrandName = "Awesome Agent WorkSpace";
 /**
  * 主体：项目树列（可整体隐藏）+ 内容区。
@@ -33,6 +35,8 @@ const fullBrandName = "Awesome Agent WorkSpace";
  */
 export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
   usePointerFocusReturn();
+  const layout = useWorkbenchLayout();
+  const drawer = useRef<HTMLElement>(null);
   const sidebars = [...useWorkbenchEntries("sidebar")].sort(
     (a, b) => (a.order ?? 0) - (b.order ?? 0),
   );
@@ -66,7 +70,9 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
   const sidebarMaximum = Math.max(LEFT_MIN_PX, viewportWidth * 0.5);
   const shell = useRef<HTMLDivElement>(null);
   const dragMaximum = useRef<number | null>(null);
+  const sidebarCollapsed = useWorkbenchUiValue((state) => state.sidebarCollapsed);
   const readSidebarWidth = () => {
+    if (sidebarCollapsed) return collapsedWidth;
     const tracks = shell.current && getComputedStyle(shell.current).gridTemplateColumns;
     return Number.parseFloat(tracks?.split(" ")[1] ?? "") || LEFT_DEFAULT_PX;
   };
@@ -78,9 +84,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
       : sidebarMaximum;
     return { min: LEFT_MIN_PX, max };
   };
-  const sidebarCollapsed = useWorkbenchUiValue(
-    (state) => state.sidebarCollapsed,
-  );
+  const settling = useLayoutMotion(resizing, { duration: 400 }) && !resizing;
   const overlay = useWorkbenchUiValue((state) => state.overlay);
 
   const hideSidebar =
@@ -94,14 +98,12 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
   return (
     <div
       ref={shell}
-      data-layout-moving={moving && !resizing || undefined}
+      data-layout-moving={(moving || settling) && !resizing || undefined}
       className="grid h-full min-h-0 data-[layout-moving=true]:motion-safe:transition-[grid-template-columns] data-[layout-moving=true]:duration-200 data-[layout-moving=true]:ease-out"
       style={{
-        // 展开态：栏间距由 ColumnResizer 自身（10px 热区）承担，不叠加
-        // gap——可抓取面积与视觉分隔一致，看得见的线就是能拖的地方；
-        // 收起态：树列整体隐藏（拖宽热区一并隐藏），内容区自动占满
+        // 收起时保留可向右拖出的分隔线，热区不额外占用网格宽度。
         gridTemplateColumns: hideSidebar
-          ? `${collapsedRailWidth} 0px 0px minmax(0, 1fr)`
+          ? `${sidebarInset} ${collapsedWidth}px 0px minmax(0, 1fr)`
           : `${sidebarInset} ${sidebarWidth} 4px minmax(0, 1fr)`,
       }}
     >
@@ -123,12 +125,17 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
         <div id="workbench-sidebar" className="relative col-start-1 row-start-1 h-full overflow-hidden" style={{ marginInlineStart: sidebarInset }}>
           <EdgeDrawer
             side="left"
+            drawerRef={drawer}
             open={!hideSidebar}
-            visible={!hideSidebar || moving}
-            sliding={moving}
+            visible={!hideSidebar || moving || resizing || settling}
+            sliding={moving && !resizing && !settling}
             aria-label={sidebar?.panelLabel ?? sidebar?.label ?? "侧边栏"}
-            style={{ width: hideSidebar || moving ? sidebarWidth : "100%" }}
-            className="h-full min-h-0 flex-col overflow-hidden"
+            style={{
+              width: hideSidebar || moving ? sidebarWidth : "100%",
+              minWidth: LEFT_MIN_PX - 1, // 预留侧栏的 1px 右边框。
+              opacity: hideSidebar && (resizing || settling) ? 0 : 1,
+            }}
+            className={`h-full min-h-0 flex-col overflow-hidden ${settling ? "motion-safe:transition-[opacity,filter] duration-200" : ""}`}
           >
             <div
               className="@container/sidebar-header flex h-13 shrink-0 items-center gap-1 pl-2 pr-4"
@@ -154,23 +161,47 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
           </EdgeDrawer>
         </div>
       </div>
-      <div hidden={hideSidebar} className="col-start-3 row-start-1 h-full bg-base">
+      <div hidden={overlay !== null && overlay !== "settings"} className="relative z-10 col-start-3 row-start-1 h-full">
         <ColumnResizer
+          pointerMinPx={collapsedWidth}
           readWidth={readSidebarWidth}
           readBounds={readBounds}
           onPreviewWidth={(width) => {
             // 逐帧只修改这一行网格，避免根节点的主题订阅和继承变量全树失效。
-            if (shell.current && dragMaximum.current !== null)
-              shell.current.style.gridTemplateColumns = `${sidebarInset} ${width}px 4px minmax(0, 1fr)`;
+            if (!shell.current || dragMaximum.current === null) return;
+            shell.current.style.gridTemplateColumns = `${sidebarInset} ${width}px ${sidebarCollapsed ? 0 : 4}px minmax(0, 1fr)`;
+            const distance = sidebarCollapsed ? width - collapsedWidth : LEFT_MIN_PX - width;
+            const progress = Math.min(1, Math.max(0, distance / 112));
+            const opacity = sidebarCollapsed ? progress : 1 - progress;
+            if (drawer.current) {
+              drawer.current.style.opacity = String(opacity);
+              drawer.current.style.filter = opacity === 1 ? "" : `blur(${(1 - opacity) * 3}px)`;
+            }
           }}
           onCommitWidth={(width) => {
+            if (sidebarCollapsed || width <= LEFT_MIN_PX - pullThreshold) {
+              if (!sidebarCollapsed || width >= collapsedWidth + pullThreshold)
+                readWorkbenchUi(layout).toggleSidebarCollapsed();
+              return;
+            }
+            width = Math.max(LEFT_MIN_PX, width);
             document.documentElement.style.setProperty(LEFT_WIDTH_VAR, `${width}px`);
             saveWidth?.(width);
           }}
           onDraggingChange={(active) => {
             dragMaximum.current = active ? readBounds().max : null;
-            if (!active && shell.current && !hideSidebar)
-              shell.current.style.gridTemplateColumns = `${sidebarInset} ${sidebarWidth} 4px minmax(0, 1fr)`;
+            if (!active && shell.current) {
+              if (window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches)
+                shell.current.dataset.layoutMoving = "true";
+              const closed = readWorkbenchUi(layout).sidebarCollapsed;
+              if (drawer.current) {
+                drawer.current.style.filter = "";
+                drawer.current.style.opacity = closed ? "0" : "1";
+              }
+              shell.current.style.gridTemplateColumns = closed
+                ? `${sidebarInset} ${collapsedWidth}px 0px minmax(0, 1fr)`
+                : `${sidebarInset} ${sidebarWidth} 4px minmax(0, 1fr)`;
+            }
             setResizing(active);
           }}
           cancelBehavior="revert"
