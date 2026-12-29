@@ -337,6 +337,7 @@ export async function run(mode, root, stage, sleep) {
         results.every(b=>b.querySelector(".route-file")?.textContent.match(/^[1-9][0-9]*$/) && b.getAttribute("aria-description").endsWith(".java"));
     };
     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    let failures=0;
     for(let i=0;i<=20;i++){
       await wait(focused,"source caret");await position();
       if(all(".candidate-popup").length)throw Error("stale popup");
@@ -351,10 +352,23 @@ export async function run(mode, root, stage, sleep) {
       const elapsed=Math.ceil(performance.now()-start);
       await stage("measure refs-"+i+" "+elapsed);
       await key("Escape","Escape",27);
-      await wait(()=>!all(".candidate-popup").length && focused(),"restore source");
+      await wait(()=>!all(".candidate-popup").length,"close popup");
+      await sleep(450);
+      const restored=!!focused()&&caretDelta()>=0&&caretDelta()<token.length;
+      const target=document.activeElement;
+      const scope=target?.matches('aside[data-shortcut-scope="editor"]')?"aside":editor()?.contains(target)?"editor":"other";
+      await stage("measure focus-"+scope+"-"+i+" "+Number(restored));
+      if(!restored){
+        failures++;
+        await click(declaration,"next independent sample",24);
+        await position();
+      }
       await sleep(200);
     }
     await shot(9);
+    await stage("measure focus-failures "+failures);
+    await sleep(350);
+    if(failures)throw Error("Esc did not restore source "+failures+"/21");
     await stage("references passed trusted="+trusted,true);
   } catch (e) {
     await shot(19).catch(() => {});
