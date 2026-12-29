@@ -78,3 +78,17 @@ it("保存冲突时保留另存和放弃入口", async () => {
   expect(screen.getByText("另存为")).toBeTruthy();
   expect(screen.getByText("放弃并重载")).toBeTruthy();
 });
+
+it("分段编辑只消费当前文件保存，设置、旧全部保存和输入法不能写盘", async () => {
+  const {textWindow} = mount();
+  await screen.findByText("hello");
+  fireEvent.click(screen.getByText("编辑本段"));
+  const input = await screen.findByRole("textbox");
+  fireEvent.change(input, {target: {value:"draft"}});
+  for (const options of [{shiftKey:true},{altKey:true},{isComposing:true},{keyCode:229}]) {
+    expect(fireEvent.keyDown(input, {key:"s", ctrlKey:true, ...options})).toBe(true);
+  }
+  expect(textWindow.mock.calls.some(([,op]) => op.op === "save")).toBe(false);
+  expect(fireEvent.keyDown(input, {key:"s", ctrlKey:true})).toBe(false);
+  await screen.findByText("外部冲突");
+});

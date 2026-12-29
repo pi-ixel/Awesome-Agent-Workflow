@@ -13,7 +13,7 @@ export function searchShortcuts() {
     () => {},
   );
   const service = registry.service;
-  service.enable("editor.addToChat", "global.projectSearch");
+  service.enable("global.projectSearch");
   const detach = registry.attach(window);
   onTestFinished(() => {
     detach();

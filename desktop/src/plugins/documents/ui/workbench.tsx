@@ -303,6 +303,20 @@ export function apply(ctx: Context): void {
       const workspace = project.projects.workspace;
       const currentProject = () => workbench.navigation.getState().contextPath
         ?? workspace.getState().selectedPath ?? workspace.getState().activePath;
+      const shortcuts = workbench.shortcuts;
+      if (shortcuts) {
+        scoped.effect(() => shortcuts.enable("editor.closeTab"));
+        scoped.effect(() => shortcuts.bind("editor.closeTab", event => {
+          const root = currentProject();
+          if (!root || !isActive()) return false;
+          const panels = workbench.panels.getState();
+          const panel = panels.projects[pathKey(root)];
+          if (!panel?.active || !searchSurface(documents, root, panel)) return false;
+          // Follow the tab strip close path, including dirty inline previews.
+          if (!event.repeat) panels.closeTab(root, panel.active);
+          return true;
+        }));
+      }
       scoped.effect(() => {
         const binding = documents.navigationScope;
         if (!binding) return () => {};

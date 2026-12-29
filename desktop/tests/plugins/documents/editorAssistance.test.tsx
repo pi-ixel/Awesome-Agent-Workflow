@@ -127,8 +127,8 @@ function setup(
         userEvent: "input.type",
       });
     });
-  const key = (key: string, altKey = false) =>
-    fireEvent.keyDown(content, { key, altKey });
+  const key = (key: string, altKey = false, ctrlKey = false) =>
+    fireEvent.keyDown(content, { key, altKey, ctrlKey });
   return {
     ui,
     editor,
@@ -205,7 +205,7 @@ it.each([
     ),
   );
   caret(2);
-  key("/", true);
+  key(" ", false, true);
   const choices = await screen.findAllByRole("option");
   expect(choices[0]?.querySelector("small")?.textContent).toBe(name);
   expect(choices[0]?.dataset.hint).toBe("List\n" + name);
@@ -258,9 +258,10 @@ it("撤权、版本变化和输入法组合时不接受旧建议", async () => {
     (q) => Promise.resolve(page(q, [completion(0, "x", "text")])),
   );
   caret(1);
-  fireEvent.keyDown(content, { key: "/", altKey: true, isComposing: true });
+  fireEvent.keyDown(content, { key: "/", altKey: true });
+  fireEvent.keyDown(content, { key: " ", ctrlKey: true, isComposing: true });
   expect(query).not.toHaveBeenCalled();
-  key("/", true);
+  key(" ", false, true);
   await screen.findByRole("option");
   revoke();
   key("Tab");
@@ -297,7 +298,7 @@ it("工作区变化立即作废菜单和下划线，合并重查诊断并拒绝�
     expect(content.querySelector(".aaw-problem-error")).toBeTruthy(),
   );
   caret(3);
-  key("/", true);
+  key(" ", false, true);
   const old = await screen.findByRole("option");
   await act(async () => {
     invalidate();
@@ -840,7 +841,7 @@ it("关闭能力后仍能正常录入，未声明能力零调用", async () => {
     Promise.resolve(page(q, [])),
   );
   input("ab.");
-  key("/", true);
+  key(" ", false, true);
   await act(() => Promise.resolve());
   expect(view.state.doc.toString()).toBe("ab.");
   expect(query).not.toHaveBeenCalled();
@@ -964,7 +965,7 @@ it("补全按需续页，键盘激活新的一页并应用", async () => {
     ),
   );
   caret(2);
-  key("/", true);
+  key(" ", false, true);
   await screen.findByText("加载更多补全");
   expect(query).toHaveBeenCalledTimes(1);
   key("ArrowDown");
@@ -991,7 +992,7 @@ it("补全可回到上一页并重新验证，不驻留已经离开的选项", a
     ),
   );
   caret(2);
-  key("/", true);
+  key(" ", false, true);
   fireEvent.click(await screen.findByText("加载更多补全"));
   await screen.findByText("ListB");
   key("ArrowUp");

@@ -55,6 +55,14 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
       "editor.selectNext",
       "editor.selectAllMatches",
       "editor.undo",
+      "editor.redo",
+      "editor.moveLineUp",
+      "editor.moveLineDown",
+      "editor.duplicate",
+      "editor.deleteLine",
+      "editor.splitLine",
+      "editor.extendSelection",
+      "editor.shrinkSelection",
     );
     const ui = render(
       <WorkbenchContext.Provider value={wb}>
@@ -83,14 +91,80 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
         view.focus();
         view.dispatch({ selection: { anchor: 1 } });
       });
-      key("l", true, true);
+      act(() => wb.shortcuts!.update("editor.deleteLine", []));
+      key("y");
+      expect(view.state.doc.toString()).toBe(text);
+      act(() => wb.shortcuts!.update("editor.deleteLine", undefined));
+      key("w");
+      expect(
+        view.state.sliceDoc(
+          view.state.selection.main.from,
+          view.state.selection.main.to,
+        ),
+      ).toBe("id1");
+      key("w", true);
+      expect(view.state.selection.main.head).toBe(1);
+      expect(view.state.selection.main.empty).toBe(true);
+      key("d");
+      expect(view.state.doc.lines).toBe(5);
+      key("y");
+      expect(view.state.doc.toString()).toBe(text);
+      key("z");
+      expect(view.state.doc.lines).toBe(5);
+      key("z", true);
+      expect(view.state.doc.toString()).toBe(text);
+      act(() => view.dispatch({ selection: { anchor: 3, head: 1 } }));
+      key("d");
+      expect(view.state.doc.line(1).text).toBe("id1d1");
+      expect(view.state.selection.main.anchor).toBe(5);
+      expect(view.state.selection.main.head).toBe(3);
+      fireEvent.keyDown(content, {
+        key: "ArrowDown",
+        altKey: true,
+        shiftKey: true,
+      });
+      expect(view.state.doc.line(2).text).toBe("id1d1");
+      fireEvent.keyDown(content, {
+        key: "ArrowUp",
+        altKey: true,
+        shiftKey: true,
+      });
+      expect(view.state.doc.line(1).text).toBe("id1d1");
+      key("z");
+      key("z");
+      key("z");
+      act(() => view.dispatch({ selection: { anchor: 3, head: 1 } }));
+      key("Enter");
+      expect(view.state.doc.toString()).toBe("i\nd1\nid1\nid1\nid1");
+      expect(view.state.selection.main.head).toBe(1);
+      key("z");
+      expect(view.state.doc.toString()).toBe(text);
+      expect(view.state.selection.main).toMatchObject({ anchor: 3, head: 1 });
+      act(() => view.dispatch({ selection: { anchor: 1 } }));
+      fireEvent.keyDown(content, {
+        key: "j",
+        altKey: true,
+        ctrlKey: true,
+        shiftKey: true,
+        isComposing: true,
+      });
       expect(view.state.selection.ranges).toHaveLength(1);
-      key("l", true);
+      fireEvent.keyDown(content, {
+        key: "j",
+        altKey: true,
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      expect(view.state.selection.ranges).toHaveLength(4);
+      key("d");
+      expect(view.state.doc.toString()).toBe("id1id1\nid1id1\nid1id1\nid1id1");
+      key("z");
+      expect(view.state.doc.toString()).toBe(text);
       expect(view.state.selection.ranges).toHaveLength(4);
       fireEvent.keyDown(content, { key: "Escape", code: "Escape" });
       expect(view.state.selection.ranges).toHaveLength(1);
       act(() => view.dispatch({ selection: { anchor: 4, head: 7 } }));
-      key("d");
+      fireEvent.keyDown(content, { key: "j", altKey: true });
       expect(view.state.selection.ranges).toHaveLength(2);
       act(() => view.dispatch({ selection: { anchor: 0, head: 3 } }));
       key("f");
@@ -99,7 +173,10 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
       const limit = screen.getByRole("button", { name: "在选区中搜索" });
       expect(limit).toHaveAttribute("aria-pressed", "false");
       fireEvent.click(limit);
-      expect(screen.getByLabelText("取消选区限定")).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByLabelText("取消选区限定")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       fireEvent.click(screen.getByLabelText("取消选区限定"));
       expect(limit).toHaveAttribute("aria-pressed", "false");
       act(() => {
@@ -111,16 +188,21 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
       expect(screen.getByLabelText("取消选区限定")).toBeVisible();
       expect(view.state.selection.main.anchor).toBe(11);
       expect(view.state.selection.main.head).toBe(4);
-      key("h");
+      key("r");
       const search = await screen.findByLabelText("搜索当前文件");
       expect(screen.getByLabelText("取消选区限定")).toBeVisible();
       const inline = screen.getByRole("dialog", { name: "文件查找" });
       const regexp = screen.getByLabelText("正则表达式");
       expect(inline).toContainElement(regexp);
-      expect(screen.getByRole("button", { name: "替换" }).compareDocumentPosition(search)
-        & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(regexp.compareDocumentPosition(screen.getByLabelText("下一个结果"))
-        & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(
+        screen
+          .getByRole("button", { name: "替换" })
+          .compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        regexp.compareDocumentPosition(screen.getByLabelText("下一个结果")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
       fireEvent.click(regexp);
       expect(regexp).toHaveAttribute("aria-pressed", "true");
       fireEvent.change(search, { target: { value: "id(\\d)" } });
@@ -134,8 +216,10 @@ it("工作台快捷键在同一 CM 视图触发多光标、限定替换和撤销
       expect(view.state.doc.toString()).toBe(text);
       expect(documents.editor.snapshot(path)?.text).toBe(text);
       act(() => view.dispatch({ selection: { anchor: 4, head: 11 } }));
-      key("h");
-      fireEvent.change(screen.getByLabelText("搜索当前文件"), { target: { value: "id1" } });
+      key("r");
+      fireEvent.change(screen.getByLabelText("搜索当前文件"), {
+        target: { value: "id1" },
+      });
       act(() => view.dispatch({ changes: { from: 4, to: 11 } }));
       expect(screen.getByText("选区已失效")).toBeVisible();
       expect(screen.getByRole("button", { name: "全部替换" })).toBeDisabled();

@@ -68,10 +68,14 @@ describe("工作台快捷键", () => {
     expect(second.service.getSnapshot().actions).toEqual([]);
     expect(second.service.keys("editor.save")).toEqual([]);
     second.service.enable("global.settings");
+    // 自定义按键优先于升级后的新默认值，即使编辑器还没有挂载。
+    expect(second.service.keys("global.settings")).toEqual([]);
     second.service.update("global.settings", ["F9"]);
-    expect(second.service.conflicts("global.settings", ["Ctrl+Alt+S"])).toEqual(
-      [],
-    );
+    expect(
+      second.service
+        .conflicts("global.settings", ["Ctrl+Alt+S"])
+        .map((a) => a.id),
+    ).toEqual(["editor.save"]);
     const release = second.service.enable("editor.save", "editor.undo");
     const other = second.service.enable("editor.save");
     const unregister = second.service.register({
@@ -127,15 +131,20 @@ describe("工作台快捷键", () => {
       "global.shortcuts",
       "editor.find",
     );
+    expect(
+      defaults.some((a) =>
+        ["editor.addToChat", "editor.saveAll"].includes(a.id),
+      ),
+    ).toBe(false);
     const enter = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true });
-    expect(matchesShortcut(undefined, "editor.addToChat", enter)).toBe(true);
-    expect(matchesShortcut(s, "editor.addToChat", enter)).toBe(false);
-    const release = s.enable("editor.addToChat");
-    expect(matchesShortcut(s, "editor.addToChat", enter)).toBe(true);
+    expect(matchesShortcut(undefined, "editor.splitLine", enter)).toBe(true);
+    expect(matchesShortcut(s, "editor.splitLine", enter)).toBe(false);
+    const release = s.enable("editor.splitLine");
+    expect(matchesShortcut(s, "editor.splitLine", enter)).toBe(true);
     expect(
       matchesShortcut(
         s,
-        "editor.addToChat",
+        "editor.splitLine",
         new KeyboardEvent("keydown", {
           key: "Enter",
           ctrlKey: true,
@@ -143,8 +152,8 @@ describe("工作台快捷键", () => {
         }),
       ),
     ).toBe(false);
-    s.update("editor.addToChat", ["F9"]);
-    expect(matchesShortcut(s, "editor.addToChat", enter)).toBe(false);
+    s.update("editor.splitLine", ["F9"]);
+    expect(matchesShortcut(s, "editor.splitLine", enter)).toBe(false);
     release();
     const detach = registry.attach(window);
     const editor = vi.fn(() => true),
@@ -254,11 +263,17 @@ describe("工作台快捷键", () => {
       fireEvent.keyDown(target, custom);
       fireEvent.keyDown(input, custom);
       expect(project).toHaveBeenCalledTimes(5);
+      s.update("global.projectSearch", undefined);
+      fireEvent.keyDown(target, { ...key, key: "А", code: "KeyF" });
+      expect(project).toHaveBeenCalledTimes(6);
+      s.update("global.projectSearch", []);
+      fireEvent.keyDown(target, { ...key, key: "А", code: "KeyF" });
+      expect(project).toHaveBeenCalledTimes(6);
       unbind();
       consumed.mockClear();
       fireEvent.keyDown(target, custom);
       expect(consumed).toHaveBeenCalledTimes(1);
-      expect(project).toHaveBeenCalledTimes(5);
+      expect(project).toHaveBeenCalledTimes(6);
     } finally {
       target.remove();
       detach();
@@ -445,20 +460,64 @@ describe("工作台快捷键", () => {
         expect(wb.navigation.getState().settingsInitialTab).toBe("shortcuts");
         expect(screen.queryByText("重命名")).not.toBeInTheDocument();
         expect(screen.queryByText("主动补全")).not.toBeInTheDocument();
-        expect(screen.queryByText("AI 行内修改")).not.toBeInTheDocument();
+        expect(screen.queryByText("行内修改")).not.toBeInTheDocument();
         act(() => {
-          wb.shortcuts?.enable("tree.rename", "editor.nextProblem", "global.projectSearch");
+          wb.shortcuts?.enable(
+            "tree.rename",
+            "editor.nextProblem",
+            "global.projectSearch",
+            "editor.undo",
+            "editor.definition",
+          );
         });
-        expect(screen.getByText("文件树或文件")).toBeVisible();
         const filter = (name: string) => screen.getByRole("button", { name });
-        expect(filter("常用")).toHaveAttribute("aria-pressed", "true");
-        expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();
-        fireEvent.click(filter("全部"));
-        expect(screen.getByText("下一个问题")).toBeVisible();
+        expect(filter("全部")).toHaveAttribute("aria-pressed", "true");
         expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
         expect(screen.queryByText("按键搜索")).not.toBeInTheDocument();
-        expect(filter("全部")).toHaveAttribute("aria-pressed", "true");
+        expect(screen.queryByText("常用")).not.toBeInTheDocument();
+        expect(screen.queryByText("文件树或文件")).not.toBeInTheDocument();
+        const summaries = () =>
+          [...ui.container.querySelectorAll("summary")].map(
+            (s) => s.textContent,
+          );
+        expect(summaries()).toEqual([
+          "编辑",
+          "查找",
+          "导航",
+          "代码",
+          "文件",
+          "工作台",
+        ]);
+        let releaseAgent: (() => void) | undefined;
+        act(() => {
+          releaseAgent = wb.shortcuts?.register({
+            id: "chat.test",
+            title: "测试会话操作",
+            scope: "chat",
+            defaults: [],
+          });
+        });
+        expect(summaries()).toEqual([
+          "编辑",
+          "查找",
+          "导航",
+          "代码",
+          "文件",
+          "Agent",
+          "工作台",
+        ]);
+        act(() => releaseAgent?.());
+        expect(screen.queryByText("Agent")).toBeNull();
+        const search = screen.getByText("查找");
+        const projectSearch = screen.getByLabelText("编辑快捷键 项目全文搜索");
+        expect(projectSearch).toBeVisible();
+        fireEvent.click(search);
+        expect(projectSearch).not.toBeVisible();
         expect(screen.getByText("下一个问题")).toBeVisible();
+        fireEvent.click(search);
+        expect(projectSearch).toBeVisible();
+        act(() => wb.shortcuts?.open("代码导航"));
+        expect(summaries()[0]).toBe("导航");
         fireEvent.click(filter("已修改"));
         expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();
         act(() => wb.shortcuts?.update("editor.nextProblem", []));
@@ -468,7 +527,6 @@ describe("工作台快捷键", () => {
         fireEvent.click(filter("保存"));
         expect(screen.queryByText("下一个问题")).not.toBeInTheDocument();
         expect(wb.shortcuts?.keys("editor.nextProblem")).toEqual(["F2"]);
-        fireEvent.click(filter("常用"));
         fireEvent.click(filter("全部"));
         expect(screen.getByText("重命名")).toBeInTheDocument();
         expect(screen.getByText("下一个问题")).toBeInTheDocument();

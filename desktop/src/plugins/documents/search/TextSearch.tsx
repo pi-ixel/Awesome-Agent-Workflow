@@ -388,7 +388,7 @@ export function TextSearch({
       window.clearTimeout(timer);
     };
   }, [id, documents, grant, selected, query, valid]);
-  const { addToChat, addHint, find } = useSearchShortcuts();
+  const { find } = useSearchShortcuts();
   const draft = useDraftContext(root);
   async function open(row: Hit, adding = false) {
     const append = adding ? draft?.() : undefined;
@@ -461,12 +461,6 @@ export function TextSearch({
           (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) ||
           (queryRows > 1 && (e.key === "ArrowDown" || e.key === "ArrowUp"))
         )) return;
-        if (addToChat(e.nativeEvent)) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (selected) void open(selected, true);
-          return;
-        }
         if (find(e.nativeEvent) && valid()) {
           e.preventDefault();
           e.stopPropagation();
@@ -769,7 +763,7 @@ export function TextSearch({
               disabled={opening}
               onClick={() => void open(selected, true)}
             >
-              ＋ 加入当前会话{addHint}
+              ＋ 加入当前会话
             </ActionButton>
           )}
         <span className="hidden shrink-0 sm:inline">

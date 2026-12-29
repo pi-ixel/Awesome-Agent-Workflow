@@ -22,16 +22,8 @@ export function isEditingShortcut(event: KeyboardEvent) {
 }
 
 export function useSearchShortcuts() {
-  const { shortcuts, addToChat, projectSearch } = useDocumentControls();
-  const label = (shortcuts?.keys("editor.addToChat") ?? ["Ctrl+Enter"])
-    .filter((binding) => {
-      const parts = binding.split("+");
-      return !reserved(parts.at(-1)!, parts.includes("Ctrl"), parts.includes("Alt"));
-    })
-    .join(" / ");
+  const { shortcuts, projectSearch } = useDocumentControls();
   return {
-    addToChat: (event: KeyboardEvent) => !reservedEvent(event) && addToChat(event),
-    addHint: label ? " · " + label : "",
     find: (event: KeyboardEvent) =>
       (!reservedEvent(event) && projectSearch(event)) ||
       // 非英文布局保留物理 F 键，仅在该绑定仍生效时使用。

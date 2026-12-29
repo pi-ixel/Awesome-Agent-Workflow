@@ -2,6 +2,16 @@ import { expect, test, type Page } from "@playwright/test";
 
 test.use({ serviceWorkers: "block", viewport: { width: 1600, height: 900 } });
 
+async function quoteSelection(page: Page) {
+  const point = await page.evaluate(() => {
+    const run = Array.from(document.getSelection()!.getRangeAt(0).getClientRects())
+      .find(rect => rect.width > 8 && rect.height > 0)!;
+    return { x: run.x + run.width / 2, y: run.y + run.height / 2 };
+  });
+  await page.mouse.click(point.x, point.y, { button: "right" });
+  await page.getByRole("menuitem", { name: "引用到聊天", exact: true }).click();
+}
+
 async function openConversation(page: Page, baseURL: string | undefined, mode = "") {
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === new URL(baseURL!).origin ? route.fallback() : route.abort(),
@@ -30,7 +40,7 @@ async function openConversation(page: Page, baseURL: string | undefined, mode = 
     await page.keyboard.press("Home");
     await page.keyboard.press("Shift+End");
     await expect(reference).toHaveCount(0);
-    await page.keyboard.press("Control+Enter");
+    await quoteSelection(page);
     await expect(page.getByText("SysUserMapper.java · 选区 L" + line + "–" + line, { exact: true })).toBeVisible();
   };
   const send = async (message: string, reply: string) => {
@@ -61,7 +71,7 @@ test("窄屏查找手动选区引用后，关闭按钮可点且已添加的引�
   await page.mouse.up();
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString().trim())).toBe("void findFirst();");
   await expect(reference).toHaveCount(0);
-  await page.keyboard.press("Control+Enter");
+  await quoteSelection(page);
   await expect(reference).toBeVisible();
   const close = button("关闭查找");
   const hit = await close.evaluate(el => {
@@ -117,7 +127,7 @@ test("双击不会引用，右键和拖放已有选区分别主动引用", async
   await expect(menu).toBeVisible();
   expect(await items.evaluateAll(nodes => nodes.slice(-3).map(node => node.getAttribute("data-menu-item"))))
     .toEqual([null, "quote", "annotation"]);
-  await expect(menu.getByRole("menuitem", { name: /引用到聊天/ })).toContainText("Ctrl+Enter");
+  await expect(menu.getByRole("menuitem", { name: /引用到聊天/ })).not.toContainText("Ctrl+Enter");
   await page.getByRole("menuitem", { name: /引用到聊天/ }).click();
   await expect(reference).toBeVisible();
   await reference.click();
@@ -134,4 +144,45 @@ test("双击不会引用，右键和拖放已有选区分别主动引用", async
   await page.mouse.up();
   await expect(reference).toBeVisible();
   await expect(input).toHaveValue("");
+});
+
+test("原生菜单受抑时右键可用，选区外与空行不会沿用旧选区，Ctrl+Enter 不引用", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const { reference } = await openConversation(page, baseURL);
+  const line = page.locator(".cm-content:visible .cm-line").nth(2);
+  const menu = page.getByRole("menu", { name: "选区操作" });
+  const point = await line.evaluate(el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const index = walker.currentNode.textContent?.indexOf("void") ?? -1;
+      if (index < 0) continue;
+      const range = document.createRange();
+      range.setStart(walker.currentNode, index);
+      range.setEnd(walker.currentNode, index + 4);
+      const word = range.getBoundingClientRect();
+      const row = el.getBoundingClientRect();
+      return { x: word.left - row.left + word.width / 2, y: word.top - row.top + word.height / 2 };
+    }
+    throw Error("未找到方法返回类型");
+  });
+  await line.click({ button: "right", position: point });
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('[data-menu-item="copy"]')).toBeDisabled();
+  await expect(menu.locator('[data-menu-item="all"]')).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await line.dblclick({ position: point });
+  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe("void");
+  await line.click({ button: "right", position: { x: 140, y: 8 } });
+  await expect(menu.locator('[data-menu-item="quote"]')).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await line.dblclick({ position: point });
+  await page.keyboard.press("Control+Enter");
+  await expect(reference).toHaveCount(0);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  const current = page.locator(".cm-content:visible .cm-activeLine").first();
+  await expect(current).toHaveText("");
+  await current.click({ button: "right", position: point });
+  await expect(menu.locator('[data-menu-item="paste"]')).toBeEnabled();
+  await expect(menu.locator('[data-menu-item="quote"]')).toBeDisabled();
 });

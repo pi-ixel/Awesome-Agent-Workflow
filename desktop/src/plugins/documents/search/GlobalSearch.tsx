@@ -535,7 +535,7 @@ function Search({
     },
     [],
   );
-  const { addToChat, addHint, find } = useSearchShortcuts();
+  const { find } = useSearchShortcuts();
   const draft = useDraftContext(root);
   const canAdd =
     !!draft &&
@@ -671,12 +671,6 @@ function Search({
       size="fileSearch"
       onDismiss={() => (isHistory ? historyMode(false) : close())}
       onPanelKeyDown={(e) => {
-        if (addToChat(e.nativeEvent)) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (canAdd && row) void choose(row, true);
-          return;
-        }
         if (find(e.nativeEvent) && semantic?.current() && current()) {
           e.preventDefault();
           e.stopPropagation();
@@ -1000,7 +994,7 @@ function Search({
             className="float-right"
             onClick={() => void choose(row, true)}
           >
-            ＋ 加入当前会话{addHint}
+            ＋ 加入当前会话
           </ActionButton>
         )}
         {isHistory
