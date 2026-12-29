@@ -366,6 +366,23 @@ export function SlidersHorizontalIcon(props: IconProps) {
 }
 
 /** 源码：lucide code 几何。 */
+export function CodeSlashIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m6 7-5 5 5 5m12-10 5 5-5 5M15 3l-6 18" />
+    </Svg>
+  );
+}
+
+export function KeyboardIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2" y="5" width="20" height="14" rx="3" />
+      <path d="M6 9h.5m3.5 0h.5m3.5 0h.5m3.5 0h.5M6 12h.5m3.5 0h.5m3.5 0h.5m3.5 0h.5M8 15.5h8" />
+    </Svg>
+  );
+}
+
 export function CodeIcon(props: IconProps) {
   return (
     <Svg {...props}>

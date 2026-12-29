@@ -99,7 +99,7 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
             ? "远程项目仅支持文件名搜索。"
             : navigationPreference.read() === "on"
               ? "当前工作区尚未授权，暂时无法搜索项目内容。"
-              : "请在设置 → 编辑器中开启代码智能，再搜索项目内容。",
+              : "请在设置 → 代码智能中开启功能，再搜索项目内容。",
         });
       }
     }

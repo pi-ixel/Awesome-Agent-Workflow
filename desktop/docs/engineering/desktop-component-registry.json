@@ -2443,13 +2443,13 @@
       "布局与操纵": ["GeneralSettings"]
     },
     "targets": [
-      "\"code-intelligence\"/Icon → shared/ui/icons.tsx#CodeIcon",
+      "\"code-intelligence\"/Icon → shared/ui/icons.tsx#CodeSlashIcon",
       "\"code-intelligence\"/View → plugins/workbench/ui/CodeIntelligenceSettings.tsx#CodeIntelligenceSettings",
-      "\"editor\"/Icon → shared/ui/icons.tsx#PencilIcon",
+      "\"editor\"/Icon → shared/ui/icons.tsx#CodeSlashIcon",
       "\"editor\"/View → plugins/workbench/ui/EditorSettings.tsx#EditorSettings",
       "\"general\"/Icon → shared/ui/icons.tsx#SlidersHorizontalIcon",
       "\"general\"/View → plugins/workbench/ui/settingsContributions.tsx#GeneralSettings",
-      "\"shortcuts\"/Icon → shared/ui/icons.tsx#SquareTerminalIcon",
+      "\"shortcuts\"/Icon → shared/ui/icons.tsx#KeyboardIcon",
       "\"shortcuts\"/View → plugins/workbench/ui/ShortcutSettings.tsx#ShortcutSettings"
     ]
   },
@@ -3092,6 +3092,7 @@
         "ClipboardPasteIcon",
         "ClockIcon",
         "CodeIcon",
+        "CodeSlashIcon",
         "CopyIcon",
         "CornerDownRightIcon",
         "DatabaseIcon",
@@ -3113,6 +3114,7 @@
         "ImportIcon",
         "KanbanIcon",
         "FunnelIcon",
+        "KeyboardIcon",
         "ListFilterIcon",
         "LogInIcon",
         "LogOutIcon",

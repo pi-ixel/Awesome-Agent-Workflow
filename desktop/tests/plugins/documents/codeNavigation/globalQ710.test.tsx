@@ -158,8 +158,8 @@ it.each([false, true])("没有可见文件面板时搜索不拦截，焦点留�
   }
 });
 it.each([
-  [root, "off", "请在设置 → 编辑器中开启代码智能，再搜索项目内容。"],
-  [root, "unavailable", "请在设置 → 编辑器中开启代码智能，再搜索项目内容。"],
+  [root, "off", "请在设置 → 代码智能中开启功能，再搜索项目内容。"],
+  [root, "unavailable", "请在设置 → 代码智能中开启功能，再搜索项目内容。"],
   [root, "on", "当前工作区尚未授权，暂时无法搜索项目内容。"],
   ["//aaw-remote/test/project", "off", "远程项目仅支持文件名搜索。"],
 ] as const)("未获正文搜索权限时只提示原因 %s %s", (project, preference, message) => {

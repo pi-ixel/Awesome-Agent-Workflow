@@ -1,4 +1,20 @@
 /* global document */
+export async function openCodeSettings({ all, click, wait }) {
+  const tab = id => all('#settings-tab-' + id + '[role="tab"]')[0];
+  await wait(() => tab("editor") && tab("shortcuts"), "code and shortcut tabs");
+  await wait(() => !tab("editor")?.closest("[data-modal-layer]")?.getAnimations({ subtree: true }).some(a => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity), "settings animation");
+  for (const [id, name] of [["editor", "代码智能"], ["shortcuts", "快捷键"]]) {
+    const item = tab(id);
+    const icon = item.querySelector("svg");
+    const rect = icon?.getBoundingClientRect();
+    if (item.innerText.trim() !== name || !rect || rect.width <= 0 || Math.abs(rect.height - rect.width) > 0.01 ||
+        Math.abs(rect.width - tab("general").querySelector("svg").getBoundingClientRect().width) > 0.01)
+      throw Error("unexpected settings tab or icon size " + name + " " + JSON.stringify(rect));
+  }
+  await click(() => tab("editor"), "代码智能");
+  await wait(() => tab("editor")?.getAttribute("aria-selected") === "true", "code settings selected");
+}
+
 export async function verifyToggle({ all, button, click, file, insert, lines, master, press, shot, wait, stage }) {
   await file("Same.java");
   const content = () => all('.cm-content[aria-label="文件源码"]')[0];
@@ -6,7 +22,7 @@ export async function verifyToggle({ all, button, click, file, insert, lines, ma
   const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
   const open = async (enabled) => {
     await button("设置");
-    await file("编辑器");
+    await openCodeSettings({ all, click, wait });
     await wait(() => master() && !master().disabled && master().checked === enabled, "remembered master " + enabled);
   };
   const change = async (enabled) => {
