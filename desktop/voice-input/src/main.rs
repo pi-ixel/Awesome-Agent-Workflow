@@ -1,3 +1,4 @@
+mod maven;
 mod scheduling;
 mod terminology;
 use regex::{Captures, Regex};
@@ -18,8 +19,7 @@ impl Engine {
                 .expect("无法加载 VAD");
         Self(models, vad)
     }
-    // 仅在听到运行或执行指令时，让解码器用同一段音频重排候选。
-    // 不在纠错器中将 get、路径、参数或用户的自由文本替换为命令。
+    // 只在听写定稿时规范命令。文本纠错器仍然保护命令、路径和参数。
     fn dictate<'m>(
         &'m self,
         pass: Option<tinyasr::Transcription<'m>>,
@@ -39,6 +39,9 @@ impl Engine {
         let raw: String = pass.by_ref().flatten().map(|w| w.text).collect();
         if !correct {
             return raw;
+        }
+        if let Some(request) = maven::Request::parse(&raw) {
+            return request.resolve(pass).unwrap_or(raw);
         }
         let stem = raw.trim_end_matches(['。', '.', '！', '!', '？', '?']);
         let Some((pos, verb)) = stem
