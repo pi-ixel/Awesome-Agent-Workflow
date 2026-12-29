@@ -994,3 +994,30 @@ it.each([2048, 2049])("按 %i 个 UTF-8 字节查找，显示前缀并选中完�
     stop();
   }
 });
+
+it("正文空页在下一轮继续，首个结果后仍让出渲染时间", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { grant, search } = setup();
+    grant.textPage
+      .mockResolvedValueOnce({ items: [], done: false, partial: false })
+      .mockResolvedValueOnce({ items: [a], done: false, partial: false })
+      .mockResolvedValueOnce({ items: [b], done: true, partial: false });
+    search();
+    await act(async () => { await Promise.resolve(); });
+    const advance = async (ms: number) => {
+      await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    };
+    await advance(149);
+    expect(grant.textPage).not.toHaveBeenCalled();
+    await advance(2);
+    expect(grant.textPage).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await advance(9);
+    expect(grant.textPage).toHaveBeenCalledTimes(2);
+    await advance(3);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
