@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { requireTextHits, textHitTiming } from "./workbench-text-results.mjs";
 import { digest, validateEditorRun } from "./editor-acceptance.mjs";
 
 // Boundary tests only. No output files or measurements used by release jobs.
@@ -164,3 +165,14 @@ reject("hadoop", a => { a.excluded = []; });
 reject("hadoop", a => { a.files[1].relative = "other.xml"; });
 reject("hadoop", a => { a.steps.cancel.outcome = "timeout"; });
 reject("memory", a => { delete a.hadoop; });
+
+// The native workbench receipt excludes the first gesture and verifies all twenty warm targets.
+function workbenchText(warmUs) {
+  const log = Array.from({ length: 21 }, (_, i) => {
+    const target = i ? "Paging.java:" + (220 + i) + ":4" : "SysUserMapper.java:3:10";
+    return "I1 stage=ux-text-hit " + i + " " + target + " " + (i ? warmUs : 900000) + " status=None";
+  });
+  return requireTextHits(textHitTiming(log.join("\n")));
+}
+workbenchText(500_000);
+assert.throws(() => workbenchText(501_000), /warm project text results/);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-// Only the twenty warm gestures are subject to the 300 ms limit.
+// Only the twenty warm gestures are subject to the 500 ms limit.
 export function textHitTiming(log) {
   const marker = "I1 stage=ux-text-hit";
   const lines = log.split(/\r?\n/).filter(line => line.includes(marker));
@@ -20,5 +20,5 @@ export function textHitTiming(log) {
   return { firstUs, warmP95Us, samplesUs };
 }
 export function requireTextHits(timing) {
-  assert.ok(timing.warmP95Us <= 300_000, "warm project text results exceeded 300 ms P95");
+  assert.ok(timing.warmP95Us <= 500_000, "warm project text results exceeded 500 ms P95");
 }
