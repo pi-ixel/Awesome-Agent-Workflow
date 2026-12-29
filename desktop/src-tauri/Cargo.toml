@@ -36,6 +36,7 @@ tauri-plugin-dialog = "2.9.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
+encoding_rs = { version = "0.8.35", optional = true }
 percent-encoding = "2"
 serde_yaml = "0.9"
 tempfile = "3"
@@ -130,7 +131,7 @@ test = false
 [features]
 default = ["local-navigation"]
 navigation-probe = ["local-navigation", "tauri/custom-protocol"]
-local-navigation = ["dep:hyper-lsp-core", "dep:hyper-java-lsp", "dep:hyper-web-lsp", "dep:hyper-rust-lsp", "dep:url", "dep:toml"]
+local-navigation = ["dep:encoding_rs", "dep:hyper-lsp-core", "dep:hyper-java-lsp", "dep:hyper-web-lsp", "dep:hyper-rust-lsp", "dep:url", "dep:toml"]
 full-offline = []
 migration-smoke = []
 webview2-profile-ci = []
