@@ -1,4 +1,3 @@
-import type { EditorView } from "@codemirror/view";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import type { ComponentProps } from "react";
 import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
@@ -30,7 +29,7 @@ export function NavigationPopup({
 }: {
   previewSource?: PreviewSource;
   view: HTMLElement | null;
-  editor?: EditorView | null;
+  editor?: { readonly dom: HTMLElement; focus(): void } | null;
   trigger?: React.RefObject<HTMLButtonElement | null>;
   anchor: { x: number; y: number } | { line: number; gutter: boolean };
   label: string;

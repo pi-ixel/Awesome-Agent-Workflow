@@ -463,8 +463,19 @@ export async function checkArrowCenter({
   await cancelSearch("项目内容搜索");
   await press("ArrowLeft", "ArrowLeft", 37);
   await stage("double Shift and project search preview focus restored");
-  if (tree()?.getAttribute("aria-selected") !== "true")
-    await click(tree, "return file tree");
+  if (tree()?.getAttribute("aria-selected") !== "true") {
+    // Typing pins Port.java even after undo. Reveal the file tab before clicking its icon.
+    const strip = tree().closest("[data-side-pane-tabs-viewport]");
+    if (strip.scrollLeft > 0) {
+      const area = rect(strip);
+      await input("dispatchMouseEvent", {
+        type: "mouseWheel", x: area.left + area.width / 2, y: middle(strip),
+        deltaX: -strip.scrollWidth, deltaY: 0,
+      });
+      await wait(() => strip.scrollLeft < 1, "file tab visible");
+    }
+    await click(tree, "return file tree", 14);
+  }
   await wait(
     () => tree()?.getAttribute("aria-selected") === "true",
     "tree restored",
