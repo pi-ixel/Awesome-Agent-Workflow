@@ -38,15 +38,25 @@
       "values": [
         512,
         150,
+        150,
         100000000,
         150,
         100000000,
         2
       ],
-      "units": "UTF8 bytes,items,bytes,items,bytes,revision",
+      "units": "UTF8 bytes,items,items,bytes,items,bytes,revision",
       "basis": "用户确认符号词和整机内存，其余实现",
       "effect": "符号词过长拒绝，按页前进，预算耗尽报错，草稿版本须重验",
       "boundary": "512/513 符号、150+1 尾页和草稿关闭"
+    },
+    {
+      "file": "language_services/saved_symbols.rs",
+      "scope": "saved_symbols",
+      "values": [150, 150],
+      "units": "items,items",
+      "basis": "沿用全局符号每页 150 条",
+      "effect": "Rust 声明流和 H1 分页均遍历到结束，只保留当前界面页",
+      "boundary": "151 条同名词根声明，尾页、回翻、取消与旧票拒绝"
     },
     {
       "file": "language_services/mod.rs",
