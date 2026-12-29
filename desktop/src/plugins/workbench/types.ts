@@ -248,7 +248,7 @@ export interface WorkbenchContributions {
   helpItems: {
     id: string;
     label: string;
-    Icon?: ComponentType<{ className?: string }>;
+    Icon: ComponentType<{ className?: string }>;
     run(this: void): void;
   };
   docks: {

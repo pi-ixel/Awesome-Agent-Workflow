@@ -706,6 +706,10 @@ it("keeps plugin names and dependency relations aligned with their production ow
   try {
     const { workbench } = await runtime.ready;
     const view = workbench.getSnapshot();
+    const { helpItems } = view;
+    expect(helpItems.map(({ id }) => id)).toContain("shortcuts");
+    for (const item of helpItems)
+      expect(item.Icon, `帮助菜单项 ${item.id} 必须提供图标`).toBeTruthy();
     expect(view.pages.map(({ id }) => id).sort()).toEqual([
       "project-overview",
       "session",
