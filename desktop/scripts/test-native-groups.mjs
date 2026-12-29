@@ -112,6 +112,26 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
   }
   assert.ok(filters.includes("panel_git::actions::"));
   assert.ok(filters.includes("codeagent_sdk::"));
+  // 用实际 libtest 子串规则验证细分组、父模块和兜底组没有重跑或漏跑。
+  const owner = (name) => {
+    const owners = groups.slice(0, count).flatMap((args, i) => {
+      const split = args.indexOf("--skip", 3);
+      const include = args.slice(3, split < 0 ? undefined : split);
+      const skip = args.filter((_, j) => args[j - 1] === "--skip");
+      return (!include.length || include.some((s) => name.includes(s))) &&
+        !skip.some((s) => name.includes(s)) ? [i] : [];
+    });
+    assert.equal(owners.length, 1, name);
+    return owners[0];
+  };
+  for (const [moved, original] of [
+    ["panel_git::actions::tests::history_find_merge", "panel_git::actions::tests::other"],
+    ["live_navigation::persistence_test::prepared::one", "live_navigation::persistence_test::navigation_native_restart"],
+    ["panel_files::tests::directory_pages", "new_module::tests::new_case"],
+    ["codeagent_sdk::tests::workspace::legacy_multi_root_projects_are_committed_only_after_history_replay", "codeagent_sdk::serve_tests::other"],
+  ]) {
+    assert.notEqual(owner(moved), owner(original));
+  }
   for (const prefix of ["panel_git::history::", "task_triggers::", "live_navigation::"]) {
     assert.equal(filters.filter((filter) => filter === prefix).length, 1);
   }

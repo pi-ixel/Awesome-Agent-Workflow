@@ -461,6 +461,11 @@ jobs:
     if: needs.release_bump.outputs.release_artifact == ''
     runs-on: windows-2022
     timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    env:
+      TAURI_CONFIG: '{"bundle":{"resources":null}}'
     outputs:
       key: ${{ steps.binary.outputs.key }}
       digest: ${{ steps.binary.outputs.digest }}
@@ -477,42 +482,60 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
+          # 只精简编译机。四台验收机仍检出当前提交的完整工作台、测试与契约。
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            desktop
-            .github
-            .cargo
-            contracts
-            skills/tool-dev
-            skills/question-tracker-mcp/bin/windows
+            /.gitattributes
+            /.cargo/
+            /rust-toolchain*
+            /.github/workflows/desktop.yml
+            /desktop/.gitattributes
+            /desktop/.cargo/
+            /desktop/rust-toolchain*
+            /desktop/src-tauri/
+            /desktop/java-navigation-g1/native.rs
+            /desktop/scripts/build-native-tests.mjs
+            /desktop/scripts/ci-wry.py
+            /desktop/scripts/native_test_cache.py
+            /desktop/update-public-key.txt
+            /desktop/public/guide/guide.md
+            /desktop/src/plugins/tools/runtime/skillAssets/
+            /desktop/src/plugins/visual/guide.md
+            /desktop/src/shared/assets/aaw-logo-mark.png
+            /desktop/src/shared/styles/radii.css
+            /desktop/tests/plugins/trace/native-contract.json
+            /desktop/voice-input/bundled.json
           persist-credentials: false
 
       - name: Finish Rust stable update
         run: *finish_rust
 
-      # 只缓存编译出的测试程序，每次仍执行所有测试。包含 Rust 引用的外部资源和更新配置。
       - name: Fingerprint native test build
         id: native_inputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          key=$({
-            rustc -vV
-            git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs scripts/build-native-tests.mjs scripts/ci-wry.py
-            # 仅跟踪 Rust 编译时嵌入的前端资源；架构测试校验 include_*! 的覆盖范围。
-            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json voice-input/bundled.json
-            git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
-            printf '%s\0' "$PWD" "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
-          } | sha256sum | cut -d' ' -f1)
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "rust=$(rustc -vV | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CACHE: ${{ inputs.release_cache }}
+        run: python scripts/native_test_cache.py
 
       - name: Restore native test executable
-        id: native_test
-        if: inputs.release_cache != 'cold'
+        id: restored
+        if: steps.native_inputs.outputs.restore != ''
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          key: desktop-native-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_inputs.outputs.key }}
+          key: ${{ steps.native_inputs.outputs.restore }}
           path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
+
+      - name: Verify restored test executable before reuse
+        id: native_test
+        if: steps.restored.outputs.cache-hit == 'true'
+        env:
+          EXPECTED: ${{ steps.native_inputs.outputs.restore }}
+        run: |
+          $exe = 'src-tauri/target/ci-tests/desktop-ci-tests.exe'
+          if (Test-Path -LiteralPath $exe -PathType Leaf) {
+            $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($env:EXPECTED.EndsWith("-$hash")) { 'cache-hit=true' >> $env:GITHUB_OUTPUT }
+          }
 
       - name: Cache Rust dependencies and build output
         if: steps.native_test.outputs.cache-hit != 'true'
@@ -542,8 +565,6 @@ jobs:
 
       - name: Compile native test executable
         if: steps.native_test.outputs.cache-hit != 'true'
-        env:
-          TAURI_CONFIG: '{"bundle":{"resources":null}}'
         run: |
           python scripts/ci-wry.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -558,13 +579,18 @@ jobs:
       - name: Identify shared native test executable
         id: binary
         env:
-          CACHE_KEY: ${{ steps.native_test.outputs.cache-primary-key }}
+          CACHE_KEY: ${{ steps.native_inputs.outputs.restore }}
+          SAVE_PREFIX: ${{ steps.native_inputs.outputs.save }}
           HIT: ${{ steps.native_test.outputs.cache-hit }}
         run: |
           $exe = 'src-tauri/target/ci-tests/desktop-ci-tests.exe'
           $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $key = $env:CACHE_KEY
-          if (!$key -or ($env:HIT -ne 'true' -and $env:GITHUB_EVENT_NAME -eq 'pull_request')) {
+          if ($env:HIT -eq 'true') {
+            if (!$key.EndsWith("-$digest")) { throw 'Changed native executable' }
+          } elseif ($env:SAVE_PREFIX) {
+            $key = "$env:SAVE_PREFIX$digest"
+          } else {
             $key = "desktop-native-run-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$digest"
           }
           "key=$key" >> $env:GITHUB_OUTPUT
