@@ -1,10 +1,11 @@
 /**
- * 和 Supervisor 的对话：一段主对话，每个事项各一段。
+ * 和 Supervisor、和每个 Bot 的对话：各有一段主对话，每个事项各一段。
  *
  * - 每个对话有固定的指向，背后是一段普通会话；切页面、重启之后还是它；
+ * - 归谁管就用谁配的 Agent；给它的工具变了，也换一段接着聊；
  * - 换了 Agent、会话打不开、上下文快用满时换一段接着聊，新的一段带上记录和最近说过的话，
  *   前面的仍然能看；Agent 连不上时不换，提示原因，免得悄悄把前面的丢下；
- * - 主对话一直开着；事项和定时任务的对话放着不用时关掉，让出 Agent 连接，用到再恢复；
+ * - Supervisor 的主对话一直开着；其余的放着不用时关掉，让出 Agent 连接，用到再恢复；
  * - 每个对话有自己的目录：同一目录的会话会共用工具连接，分不清是谁在调用工具。
  */
 import { createStore } from "zustand/vanilla";
@@ -26,6 +27,9 @@ import { lastReplyOf, userMessagesOf } from "../works/runner.ts";
 import { supervisorSource } from "../works/brief.ts";
 
 export const mainThread = "main";
+/** 和 Supervisor 或某个 Bot 的主对话，编号就是它自己的编号。 */
+export const isLeadThread = (threadId: string) =>
+  threadId === mainThread || threadId.startsWith("bot-");
 /** 用户第一句话附上的工作说明：这句话仍是用户说的。 */
 const rulesSource = "supervisorRules";
 const foldLabel = "Supervisor 工作说明";
@@ -40,6 +44,8 @@ export type SegmentReason =
   | "context"
   /** 旧版的对话，工具和说明都换过了。 */
   | "upgrade"
+  /** 能用的工具变了。 */
+  | "tools"
   /** 用户自己要的新一段。 */
   | "user";
 
@@ -53,6 +59,8 @@ export interface Segment {
   readonly hasTalked?: true;
   /** 只能看，不再接着聊。 */
   readonly isClosed?: true;
+  /** 在这个对话的第几个目录里；没写是第一个。 */
+  readonly room?: number;
   /** 输入框里选着的模型和推理强度：恢复这一段、换到下一段时照着选。 */
   readonly model?: string;
   readonly thoughtLevel?: string;
@@ -76,6 +84,8 @@ export interface Thread {
   readonly id: string;
   readonly title: string;
   readonly segments: readonly Segment[];
+  /** 归哪个 Bot；事项的对话跟着事项走，不写。 */
+  readonly owner?: string;
   readonly seed?: ThreadSeed;
   /** 到什么时候为止的变化它已经知道：之后的随用户下一句话告诉它。 */
   readonly toldAt?: number;
@@ -102,6 +112,14 @@ export interface ThreadTurn {
   readonly startedAt: number;
 }
 
+/** 程序说一句之后等多久：一直有动静就让它做，等用户允许的时间不算。 */
+export interface TurnLimit {
+  /** 这么久没有动静，就当它停住了。 */
+  readonly quietMs: number;
+  /** 总共最多做这么久，免得来回打转。 */
+  readonly totalMs: number;
+}
+
 export interface EndedTurn extends ThreadTurn {
   readonly outcome: "completed" | "cancelled" | "failed";
   readonly error: string;
@@ -122,6 +140,11 @@ export interface ThreadsState {
   readonly asking: readonly string[];
 }
 
+/** 两次查看之间隔了这么久以上的，是电脑睡着了。 */
+const maxGapMs = 2 * 60_000;
+const minutesText = (ms: number) =>
+  `${Math.max(1, Math.round(ms / 60_000))} 分钟`;
+
 /** 带进事项对话的背景，说给 Agent 时最多这么长。 */
 const seedChars = 4000;
 
@@ -130,7 +153,7 @@ const asError = (cause: unknown) =>
 const kind = "thread";
 const contextLimit = 85;
 const handoverTurns = 8;
-const restMs = 5 * 60_000;
+const restMs = 30 * 60_000;
 /** 上下文占用在一轮结束后才写下来。 */
 const usageDelayMs = 1_500;
 
@@ -140,6 +163,7 @@ const segmentText: Readonly<Record<SegmentReason, string>> = {
   lost: "上一段会话打不开了",
   context: "上一段的内容太长，快放不下了",
   upgrade: "Supervisor 换了新版",
+  tools: "能用的工具变了",
   user: "你开了新的一段",
 };
 export const segmentReason = (reason: SegmentReason) => segmentText[reason];
@@ -148,9 +172,13 @@ export function createThreads(deps: {
   readonly docs: DocStore;
   readonly project: Pick<ProjectService, "sessions" | "conversation">;
   readonly records?: Pick<SessionRecordsHost, "read">;
-  /** Supervisor 的目录；给出对话名时是那个对话的目录。 */
-  readonly directory: (threadId?: string) => Promise<string>;
-  readonly agentId: () => string;
+  /** Supervisor 的目录；给出名字时是里面某个对话的目录。 */
+  readonly directory: (name?: string) => Promise<string>;
+  /** 归谁：Supervisor 或哪个 Bot 的编号。 */
+  readonly ownerOf?: (threadId: string) => string;
+  readonly agentId: (threadId: string) => string;
+  /** 给这个对话的是哪些工具；变了就要换一段。 */
+  readonly toolsOf?: (threadId: string) => string;
   readonly agentKeyOf: (agentId: string) => string;
   readonly agentName: (agentId: string) => string;
   readonly contextPercent: (
@@ -237,10 +265,10 @@ export function createThreads(deps: {
       store.setState({ asking });
   }
   const stopActivity = sessions.activity.subscribe(syncAsking);
-  /** 目录名就是对话的编号；会话还没有编号时靠它认。 */
+  /** 目录名就是对话的编号，换过目录的后面多一个序号；会话还没有编号时靠它认。 */
   const threadOfDirectory = (cwd: string | undefined) => {
-    const match = /[\\/]threads[\\/]([^\\/]+)[\\/]?$/.exec(cwd ?? "");
-    return match?.[1];
+    const name = /[\\/]threads[\\/]([^\\/]+)[\\/]?$/.exec(cwd ?? "")?.[1];
+    return !name || get(name) ? name : name.replace(/--\d+$/, "");
   };
 
   // ---- 每一轮 ----
@@ -344,10 +372,11 @@ export function createThreads(deps: {
   }: EndedTurn) {
     const thread = get(threadId);
     if (!thread) return;
-    const toldAt = threadId === mainThread ? startedAt : endedAt;
+    const isLead = isLeadThread(threadId);
+    const toldAt = isLead ? startedAt : endedAt;
     const isNew =
       (reply !== "" || outcome === "failed") &&
-      (threadId === mainThread || trigger.kind === "user") &&
+      (isLead || trigger.kind === "user") &&
       !deps.isWatched?.(threadId);
     void save({
       ...withChoice(thread, target.sessionId),
@@ -501,14 +530,21 @@ export function createThreads(deps: {
       .join("\n\n");
   }
 
-  /** 新开的一段：接着用这个对话在同一个 Agent 里选过的模型，没选过的跟主对话一样。 */
+  /** 归它的主对话在前，用来跟着选模型。 */
+  const leadSegments = (threadId: string) =>
+    [...new Set([mainThread, deps.ownerOf?.(threadId) ?? mainThread])].flatMap(
+      (id) => get(id)?.segments ?? [],
+    );
+
+  /** 新开的一段：接着用这个对话在同一个 Agent 里选过的模型，没选过的跟归它的主对话一样。 */
   function segmentOf(
     thread: Thread,
     opened: ThreadTarget,
     agentId: string,
     reason: SegmentReason,
+    room: number,
   ): Segment {
-    const choice = [...(get(mainThread)?.segments ?? []), ...thread.segments]
+    const choice = [...leadSegments(thread.id), ...thread.segments]
       .filter((segment) => segment.agentId === agentId)
       .map(choiceOf)
       .filter(({ model }) => model)
@@ -520,7 +556,29 @@ export function createThreads(deps: {
       sessionId: opened.sessionId,
       at: now(),
       reason,
+      ...(room > 1 ? { room } : {}),
       ...choice,
+    };
+  }
+
+  /** 这次打开应用以来，每个目录里的会话领到的是哪些工具。 */
+  const given = new Map<string, string>();
+  /**
+   * 用哪个目录：有的 Agent 按目录留着工具连接，领过的工具换不掉，
+   * 所以工具变了要换一个目录，开新的一段。
+   */
+  function roomOf({ id, segments }: Thread) {
+    const room = segments.at(-1)?.room ?? 1;
+    const nameOf = (count: number) => (count > 1 ? `${id}--${count}` : id);
+    const tools = deps.toolsOf?.(id) ?? "";
+    const isRetooled = (given.get(nameOf(room)) ?? tools) !== tools;
+    const next = isRetooled ? room + 1 : room;
+    return {
+      room: next,
+      isRetooled,
+      name: nameOf(next),
+      /** 打开了，这个目录就一直是这些工具。 */
+      keep: () => void given.set(nameOf(next), tools),
     };
   }
 
@@ -543,9 +601,10 @@ export function createThreads(deps: {
 
   async function connect(thread: Thread): Promise<ThreadTarget> {
     home ??= await deps.directory();
-    const cwd = await deps.directory(thread.id);
+    const { room, isRetooled, name, keep } = roomOf(thread);
+    const cwd = await deps.directory(name);
     const last = thread.segments.at(-1);
-    const agentId = deps.agentId();
+    const agentId = deps.agentId(thread.id);
     let reason: SegmentReason = "";
     let failure: unknown;
     if (last) {
@@ -554,6 +613,7 @@ export function createThreads(deps: {
       if (state?.isAgentRunning) return target;
       if (last.isClosed) reason = "upgrade";
       else if (last.agentId !== agentId) reason = "agent";
+      else if (isRetooled) reason = "tools";
       else if (
         last.hasTalked &&
         ((await deps.contextPercent(last, home).catch(() => null)) ?? 0) >=
@@ -576,6 +636,7 @@ export function createThreads(deps: {
           });
           if (opened.sessionId !== last.sessionId)
             throw new Error("恢复出来的不是原来的会话");
+          keep();
           return choose(keepKey(thread.id, last, opened.agentKey), last);
         } catch (cause) {
           failure = cause;
@@ -597,15 +658,34 @@ export function createThreads(deps: {
     }
     const { sessionId } = opened;
     if (!sessionId) throw asError(failure ?? new Error("没有建立对话"));
+    keep();
     const talked = thread.segments.filter(({ hasTalked }) => hasTalked);
     const segment = segmentOf(
       thread,
       { ...opened, sessionId },
       agentId,
       talked.length ? reason : "",
+      room,
     );
     await save({ ...thread, updatedAt: now(), segments: [...talked, segment] });
     return targetOf(segment);
+  }
+
+  /** 现在就接着、不用再连的那一段；没接上、该换一段的为空。 */
+  function ready(threadId: string): ThreadTarget | undefined {
+    const thread = get(threadId);
+    const last = thread?.segments.at(-1);
+    if (!thread || !last || !home || pending.has(threadId)) return undefined;
+    if (last.isClosed || last.agentId !== deps.agentId(threadId))
+      return undefined;
+    const target = targetOf(last);
+    const state = live(target);
+    return state &&
+      !state.connectionFailure &&
+      !state.agentCrashed &&
+      !roomOf(thread).isRetooled
+      ? target
+      : undefined;
   }
 
   const pending = new Map<string, Promise<ThreadTarget>>();
@@ -664,7 +744,7 @@ export function createThreads(deps: {
     [
       deps.preamble(threadId, handovers.get(sessionId) ?? "", hasRecord),
       // 事项的对话，说明里已经写了它现在的记录。
-      threadId === mainThread ? newsOf(threadId) : "",
+      isLeadThread(threadId) ? newsOf(threadId) : "",
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -695,6 +775,7 @@ export function createThreads(deps: {
     id: string,
     title: string,
     seed?: ThreadSeed,
+    owner?: string,
   ): Promise<Thread> {
     const existing = get(id);
     if (existing) return existing;
@@ -702,6 +783,7 @@ export function createThreads(deps: {
       id,
       title,
       segments: [],
+      ...(owner && owner !== mainThread ? { owner } : {}),
       ...(seed?.turns.length ? { seed } : {}),
       updatedAt: now(),
     };
@@ -717,20 +799,23 @@ export function createThreads(deps: {
     if (live(targetOf(last))?.isAgentRunning)
       throw new Error("它还在回复，停下后再开新的一段");
     home ??= await deps.directory();
-    const agentId = deps.agentId();
+    const agentId = deps.agentId(threadId);
+    const { room, name, keep } = roomOf(thread);
     const opened = await sessions.openPluginSession({
       workspacePath: home,
-      cwd: await deps.directory(threadId),
+      cwd: await deps.directory(name),
       agentId,
       title: thread.title,
     });
     const { sessionId } = opened;
     if (!sessionId) throw new Error("没有建立对话");
+    keep();
     const segment = segmentOf(
       thread,
       { ...opened, sessionId },
       agentId,
       "user",
+      room,
     );
     await save({
       ...thread,
@@ -771,6 +856,14 @@ export function createThreads(deps: {
     return target;
   }
 
+  /** 不用它把这一轮说完了：停下。用户正在和它说话时不打断。 */
+  function hush(threadId: string) {
+    const target = currentOf(threadId);
+    if (!target || !live(target)?.isAgentRunning) return;
+    if (turns.get(target.sessionId)?.trigger.kind !== "user")
+      conversation.cancel(target);
+  }
+
   /** 用户在界面上点出来的一句话，等于他自己在对话里说；它还在回复时排着，看得到、撤得掉。 */
   async function tell(threadId: string, text: string): Promise<void> {
     const target = await open(threadId);
@@ -778,34 +871,62 @@ export function createThreads(deps: {
     if (!conversation.enqueue(target, text)) throw new Error("消息没有发出");
   }
 
-  const nextTurn = (sessionId: string, timeoutMs: number) => {
+  /** 等到这一轮结束；没等到时是原因。 */
+  const nextTurn = (
+    threadId: string,
+    target: ThreadTarget,
+    { quietMs, totalMs }: TurnLimit,
+  ) => {
     let cancel = () => {};
-    const ended = new Promise<EndedTurn | null>((resolve) => {
-      const set = waiters.get(sessionId) ?? new Set();
-      waiters.set(sessionId, set);
-      const settle = (turn: EndedTurn | null) => {
-        clearTimeout(timer);
+    const ended = new Promise<EndedTurn | string>((resolve) => {
+      const set = waiters.get(target.sessionId) ?? new Set();
+      waiters.set(target.sessionId, set);
+      const settle = (turn: EndedTurn | string) => {
+        clearInterval(timer);
+        stopEvents();
         set.delete(settle);
         resolve(turn);
       };
-      const timer = setTimeout(() => settle(null), timeoutMs);
-      cancel = () => settle(null);
+      const spent = { quiet: 0, total: 0 };
+      let last = Date.now();
+      const timer = setInterval(
+        () => {
+          // 电脑睡着的那一长段不算。
+          const passed = Math.min(Date.now() - last, maxGapMs);
+          last = Date.now();
+          if (store.getState().asking.includes(threadId)) {
+            spent.quiet = 0;
+            return;
+          }
+          spent.quiet += passed;
+          spent.total += passed;
+          if (spent.quiet >= quietMs)
+            settle(`${minutesText(quietMs)}没有动静，已经停下`);
+          else if (spent.total >= totalMs)
+            settle(`${minutesText(totalMs)}还没有做完，已经停下`);
+        },
+        Math.min(5000, quietMs / 4, totalMs / 4),
+      );
+      const stopEvents = sessions.watchEvents(target, () => {
+        spent.quiet = 0;
+      });
+      cancel = () => settle("");
       set.add(settle);
     });
     return { ended, cancel };
   };
 
-  /** 说一句并等它这一轮结束；超时就让它停下。 */
+  /** 说一句并等它这一轮结束；停住了、做得太久，就让它停下。 */
   async function ask(
     threadId: string,
     message: Parameters<typeof say>[1],
-    timeoutMs: number,
+    limit: TurnLimit,
     onOpened?: (target: ThreadTarget) => Promise<void> | void,
   ): Promise<EndedTurn> {
     const target = await open(threadId);
     await onOpened?.(target);
     await whenIdle(target);
-    const { ended, cancel } = nextTurn(target.sessionId, timeoutMs);
+    const { ended, cancel } = nextTurn(threadId, target, limit);
     try {
       await say(threadId, message);
     } catch (cause) {
@@ -813,9 +934,9 @@ export function createThreads(deps: {
       throw cause;
     }
     const turn = await ended;
-    if (turn) return turn;
+    if (typeof turn !== "string") return turn;
     if (!disposed) conversation.cancel(target);
-    throw new Error(`${Math.round(timeoutMs / 60_000)} 分钟没有做完，已经停下`);
+    throw new Error(turn);
   }
 
   function whenIdle(target: ThreadTarget): Promise<void> {
@@ -844,6 +965,12 @@ export function createThreads(deps: {
       maxChars: 6000,
     });
     return reading?.turns ?? [];
+  }
+
+  /** 当前一段的会话；还没建立时为空。 */
+  function currentOf(threadId: string): ThreadTarget | undefined {
+    const last = get(threadId)?.segments.at(-1);
+    return last && home ? targetOf(last) : undefined;
   }
 
   /** 用户在这段对话里说过的话，旧的在前。 */
@@ -886,10 +1013,12 @@ export function createThreads(deps: {
     },
     ensure,
     open,
+    ready,
     renew,
     say,
     tell,
     ask,
+    hush,
     preamble,
     threadOf,
     threadOfDirectory,
@@ -897,11 +1026,7 @@ export function createThreads(deps: {
     userMessages,
     markRead,
     currentTurn: (sessionId: string) => turns.get(sessionId),
-    /** 当前一段的会话；还没建立时为空。 */
-    targetOf(threadId: string): ThreadTarget | undefined {
-      const last = get(threadId)?.segments.at(-1);
-      return last && home ? targetOf(last) : undefined;
-    },
+    targetOf: currentOf,
     isRunning: (threadId: string) =>
       store.getState().running.includes(threadId),
     dispose: () => {

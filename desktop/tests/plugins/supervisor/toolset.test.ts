@@ -6,14 +6,20 @@ import {
   type ToolRunner,
 } from "../../../src/plugins/supervisor/agent/toolset.ts";
 import { toolServer } from "../../../src/plugins/supervisor/agent/definitions.ts";
+import { mainFrom } from "../../../src/plugins/supervisor/bots/store.ts";
 import type { Recorder } from "../../../src/plugins/supervisor/ledger/recorder.ts";
+import { defaultSettings } from "../../../src/plugins/supervisor/settings/settings.ts";
 import type { TurnTrigger } from "../../../src/plugins/supervisor/threads/threads.ts";
 import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
 import type { AgentToolCall } from "../../../src/plugins/host/types.ts";
 import type { SessionToolProvider } from "../../../src/plugins/project/service.ts";
+import { insidePath } from "../../../src/shared/panelPaths.ts";
 import { home, settle, web } from "./harness.ts";
 
 type Context = Parameters<SessionToolProvider>[0];
+const supervisor = mainFrom(defaultSettings);
+/** 「m-1」这段对话的存放位置。 */
+const drafts = "D:/docs/公告";
 
 async function setup() {
   let receive: (call: AgentToolCall) => void = () => {};
@@ -54,7 +60,8 @@ async function setup() {
     },
     home: () => home,
     threads: {
-      threadOf: (sessionId) => (sessionId === "s-main" ? "main" : undefined),
+      threadOf: (sessionId) =>
+        ({ "s-main": "main", "s-draft": "m-1" })[sessionId],
       threadOfDirectory: (cwd) => cwd?.split("/threads/")[1],
       currentTurn: (sessionId) => {
         const trigger = triggers.get(sessionId);
@@ -68,6 +75,11 @@ async function setup() {
       },
     },
     isMatter: (threadId) => threadId.startsWith("m-"),
+    ownerOf: (threadId) => ({
+      bot: threadId === "m-1" ? { ...supervisor, folder: drafts } : supervisor,
+      isLead: true,
+    }),
+    canLook: (path) => insidePath(web, path),
     extras: () => [],
     run,
     recorder: {
@@ -264,6 +276,61 @@ it("自己的工具不用逐次批准：认各 Agent 的写法，改文件、跑
     expect(isTrusted(call), JSON.stringify(call)).toBe(false);
   // 执行会话在用户的项目里，不受影响。
   expect(isTrusted({ title: "aaw-supervisor · matter_check" }, web)).toBe(
+    false,
+  );
+});
+
+it("看用户的项目、往自己的位置写稿不用逐次批准；改项目、跑命令、看别处和密钥照常问", async () => {
+  const { provider } = (await setup()).toolset;
+  /** OpenCode 只说要进哪个目录，是看还是改看对应的那次调用。 */
+  const enters = (
+    path: string,
+    toolKind: string | null,
+    { sessionId = "s-main", at = home, input = {} } = {},
+  ) =>
+    provider.isTrustedCall?.(
+      at,
+      {
+        title: path,
+        kind: "other",
+        rawInput: { filepath: path, parentDir: path },
+        locations: [{ path }],
+      },
+      {
+        sessionId,
+        ...(toolKind
+          ? { call: { toolKind, rawInput: { filePath: path, ...input } } }
+          : {}),
+      },
+    );
+  const code = `${web}\\src\\cart.ts`;
+  expect(enters(code, "read")).toBe(true);
+  expect(enters(web, "search", { input: { pattern: "/合计/" } })).toBe(true);
+  expect(enters(`${web}/.env.example`, "read")).toBe(true);
+  // 自己的目录和存放位置，看和写都行；别人的存放位置不行。
+  const mine = { sessionId: "s-draft" };
+  expect(enters(`${drafts}/满减.md`, "edit", mine)).toBe(true);
+  expect(enters(`${home}/threads/m-1/稿子.md`, "edit", mine)).toBe(true);
+  expect(enters(`${drafts}/满减.md`, "edit")).toBe(false);
+  expect(enters(`${home}/threads/m-1/稿子.md`, "edit")).toBe(false);
+
+  for (const kind of ["edit", "delete", "move", "execute", null])
+    expect(enters(code, kind), String(kind)).toBe(false);
+  expect(enters(`${drafts}/满减.md`, "delete", mine)).toBe(false);
+  for (const path of [
+    "D:/private/账单.xlsx",
+    `${web}/../private/账单.xlsx`,
+    `${web}-old/cart.ts`,
+    `${web}/.env`,
+    `${web}/config/.env.local`,
+    `${web}/certs/server.pem`,
+  ])
+    expect(enters(path, "read"), path).toBe(false);
+  // 看的同时还碰了别处；不知道是哪段对话的；执行会话里的。
+  expect(enters(code, "read", { input: { path: "D:/private" } })).toBe(false);
+  expect(enters(code, "read", { sessionId: "s-unknown" })).toBe(false);
+  expect(enters(code, "read", { at: web })).toBe(false);
+  expect(provider.isTrustedCall?.(home, { title: code, kind: "read" })).toBe(
     false,
   );
 });

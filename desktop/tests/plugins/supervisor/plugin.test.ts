@@ -4,227 +4,38 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Context } from "cordis";
 import { beforeEach, expect, it, vi, type Mock } from "vitest";
+import { createStore } from "zustand/vanilla";
 import type {
-  AgentToolCall,
-  AgentToolsHost,
+  HostNotification,
+  HostNotificationAction,
+  HostNotifications,
 } from "../../../src/plugins/host/types.ts";
 import { friendlyWorkflowTool } from "../../../src/plugins/project/conversation/ui/workflowToolLabel.ts";
-import type {
-  ProjectConversationViewProps,
-  SessionToolProvider,
-} from "../../../src/plugins/project/service.ts";
-import type { Matter } from "../../../src/plugins/supervisor/matters/model.ts";
-import type {} from "../../../src/plugins/supervisor/service.ts";
-import { createMemoryDocs } from "../../../src/plugins/supervisor/storage/docs.ts";
-import type {} from "../../../src/plugins/taskBoard/service.ts";
+import type { SessionActivityState } from "../../../src/plugins/project/sessions/indexTypes.ts";
+import type { Bot } from "../../../src/plugins/supervisor/bots/model.ts";
+import { mainFrom } from "../../../src/plugins/supervisor/bots/store.ts";
+import { defaultSettings } from "../../../src/plugins/supervisor/settings/settings.ts";
 import type {} from "../../../src/plugins/workflow/service.ts";
 import { installWorkbench as installWorkflowWorkbench } from "../../../src/plugins/workflow/index.ts";
 import { isSessionInView } from "../../../src/plugins/workflow/ui/workbench.tsx";
-import { createTestDesktopRuntime } from "../../helpers/desktopRuntime.ts";
 import { workflowSummary } from "../workflow/helpers.ts";
+import { home, replied, said, settle, web } from "./harness.ts";
 import {
-  fakeProject,
-  home,
-  replied,
-  said,
-  settle,
-  web,
-  type FakeProject,
-} from "./harness.ts";
+  approved,
+  entryOf,
+  items,
+  seeded,
+  show,
+  withRuntime,
+} from "./pluginRuntime.ts";
 
 beforeEach(() => {
   for (const key of Object.keys(localStorage))
     if (/task-board|supervisor/.test(key)) localStorage.removeItem(key);
 });
 
-let sequence = 0;
-const seeded = (extra: Partial<Matter>): Matter => ({
-  id: `m-seed${++sequence}`,
-  title: "升级依赖",
-  goal: "都升到最新",
-  criteria: [
-    {
-      id: "c1",
-      text: "测试全过",
-      state: "met",
-      note: "",
-      evidence: { kind: "command", quote: "3 passed", from: "npm test", at: 1 },
-    },
-  ],
-  decisions: [],
-  sources: [],
-  unsure: [],
-  works: [],
-  origin: { kind: "user", text: "升级一下" },
-  taskId: null,
-  result: "",
-  changes: [],
-  trace: [],
-  next: 2,
-  createdAt: 1,
-  updatedAt: 1,
-  ...extra,
-});
-const approved = { at: 1, basis: "开始吧" };
-
-interface Test {
-  readonly ctx: Context;
-  readonly fake: FakeProject;
-  /** 在某段对话里用一个工具，返回结果。 */
-  readonly tool: (
-    threadId: string,
-    name: string,
-    args?: Record<string, unknown>,
-  ) => Promise<string>;
-}
-
-async function withRuntime(
-  run: (test: Test) => Promise<void>,
-  options: {
-    readonly matters?: readonly Matter[];
-    readonly prepare?: (ctx: Context, fake: FakeProject) => void;
-  } = {},
-) {
-  let ctx!: Context;
-  let receive: (call: AgentToolCall) => void = () => {};
-  let tokens = 0;
-  const providers: SessionToolProvider[] = [];
-  const replies = new Map<string, (text: string, isError: boolean) => void>();
-  const fake = fakeProject();
-  const docs = createMemoryDocs();
-  await docs.put(
-    "matter",
-    (options.matters ?? []).map((matter) => ({
-      id: matter.id,
-      at: matter.updatedAt,
-      state: matter.approved
-        ? matter.waiting
-          ? "waiting"
-          : "active"
-        : "discussing",
-      data: matter,
-    })),
-  );
-  const lines: string[] = [];
-  const agentTools: AgentToolsHost = {
-    bind: ({ name }) =>
-      Promise.resolve({
-        name,
-        url: "http://127.0.0.1:1",
-        token: `t-${++tokens}`,
-      }),
-    unbind: () => Promise.resolve(),
-    listen: (listener) => {
-      const previous = receive;
-      receive = (call) => {
-        previous(call);
-        listener(call);
-      };
-      return Promise.resolve(() => {});
-    },
-    reply: (callId, text, isError) => {
-      replies.get(callId)?.(text, isError);
-      return Promise.resolve();
-    },
-  };
-  const runtime = createTestDesktopRuntime(
-    { attachPreloading: () => () => {}, close: async () => {} },
-    undefined,
-    (context) => {
-      ctx = context;
-      Object.assign(context.host, {
-        agentTools,
-        supervisorDocs: docs,
-        supervisorLedger: {
-          home: (id?: string) =>
-            Promise.resolve(id ? `${home}/threads/${id}` : home),
-          append: (line: string) => {
-            lines.push(line);
-            return Promise.resolve();
-          },
-          read: () => Promise.resolve({ lines, hasMore: false }),
-        },
-      });
-      // 会话视图只放它外面接上的那一屏，消息流有自己的测试。
-      context.provide("projectViews", {
-        ConversationView: ({ tail }: ProjectConversationViewProps) =>
-          createElement("div", null, tail),
-      });
-      options.prepare?.(context, fake);
-      const { sessions, conversation } = context.project;
-      const from = fake.service.sessions;
-      vi.spyOn(sessions, "registerSessionTools").mockImplementation(
-        (provider) => {
-          providers.push(provider);
-          return () => {};
-        },
-      );
-      vi.spyOn(sessions, "openPluginSession").mockImplementation((request) =>
-        from.openPluginSession(request),
-      );
-      vi.spyOn(sessions, "pluginSessionReady").mockResolvedValue();
-      vi.spyOn(sessions, "readLiveSession").mockImplementation((target) =>
-        from.readLiveSession!(target),
-      );
-      vi.spyOn(sessions, "watchTurns").mockImplementation((target, listener) =>
-        from.watchTurns(target, listener),
-      );
-      vi.spyOn(sessions, "watchEvents").mockImplementation(() => () => {});
-      vi.spyOn(sessions, "openSessionFromEntry").mockResolvedValue();
-      vi.spyOn(conversation, "readDoing").mockReturnValue(undefined);
-      vi.spyOn(conversation, "send").mockImplementation((...args) =>
-        fake.service.conversation.send(...args),
-      );
-    },
-  );
-  let calls = 0;
-  const bound = new Map<string, string>();
-  const tool: Test["tool"] = async (threadId, name, args = {}) => {
-    let token = bound.get(threadId);
-    if (!token) {
-      for (const provider of providers) {
-        const [server] = await provider({
-          workspacePath: home,
-          cwd: `${home}/threads/${threadId}`,
-          agentKey: "agent",
-          agentId: "agent",
-          sessionId: fake.opened.length ? null : "s-main",
-          agent: null,
-        });
-        if (server) token = `t-${tokens}`;
-      }
-      bound.set(threadId, token!);
-    }
-    const callId = `call-${++calls}`;
-    const result = new Promise<string>((resolve, reject) =>
-      replies.set(callId, (text, isError) =>
-        isError ? reject(new Error(text)) : resolve(text),
-      ),
-    );
-    receive({ callId, token: token!, name, arguments: args });
-    return result;
-  };
-  try {
-    await runtime.ready;
-    ctx.project.projects.togglePinned(web);
-    await vi.waitFor(() =>
-      expect(ctx.supervisor.matters.getState().isLoaded).toBe(true),
-    );
-    await settle();
-    await run({ ctx, fake, tool });
-  } finally {
-    ctx.project.projects.togglePinned(web);
-    await runtime.shutdown();
-  }
-}
-
 const taskIn = (ctx: Context, id: string) =>
   ctx.taskBoard.store.getState().tasks.find((task) => task.id === id);
-const items = (ctx: Context) => ctx.supervisor.matters.getState().items;
-const entryOf = (ctx: Context, section: string) =>
-  ctx.workbench.getSnapshot().sidebar.find(({ id }) => id === section)!;
-const show = (ctx: Context, section: string) =>
-  render(createElement(entryOf(ctx, section).WorkArea!, { project: null }));
 
 it("待办交给 Supervisor：记成事项并在它自己的对话里谈，做完后待办一起完成", async () => {
   await withRuntime(async ({ ctx, fake, tool }) => {
@@ -306,6 +117,9 @@ it("执行会话停下后记下用的 Agent 和模型；设置里能加一类先
       );
       await userEvent.click(
         within(sidebar.container).getByRole("button", { name: "设置" }),
+      );
+      await userEvent.click(
+        await within(view.container).findByRole("tab", { name: "权限" }),
       );
       const block = await within(view.container).findByRole("region", {
         name: "需要你确认的事项",
@@ -454,6 +268,124 @@ it("申请许可时显示在汇报箱里，点了之后在同一段对话里接�
   });
 });
 
+it("自己的对话停在授权上：汇报箱写清是谁要做什么、就地能批；系统通知点开直达", async () => {
+  const id = "m-note1";
+  const writer: Bot = {
+    ...mainFrom(defaultSettings),
+    id: "bot-write1",
+    name: "文案",
+    isOpen: true,
+    createdAt: 1,
+  };
+  const sent: HostNotification[] = [];
+  let receive: (action: HostNotificationAction) => void = () => {};
+  const isFocused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const activity = createStore<SessionActivityState>(() => ({
+    entries: {},
+    unreadReplies: {},
+  }));
+  await withRuntime(
+    async ({ ctx }) => {
+      const view = show(ctx, "supervisor");
+      const sidebar = render(
+        createElement(entryOf(ctx, "supervisor").View, { project: null }),
+      );
+      const stop = (sessionId: string) =>
+        act(async () => {
+          activity.setState(({ entries }) => ({
+            entries: {
+              ...entries,
+              [sessionId]: {
+                project: home,
+                sessionId,
+                agentKey: "agent",
+                status: "waiting",
+                pending: 1,
+                unread: false,
+              },
+            },
+          }));
+          await settle();
+        });
+      try {
+        await stop(`s-${id}`);
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0]).toMatchObject({
+          title: "文案：待授权",
+          body: expect.stringContaining("访问 D:/docs") as string,
+        });
+        await userEvent.click(
+          within(sidebar.container).getByRole("button", { name: /^汇报箱/ }),
+        );
+        const box = await within(view.container).findByRole("region", {
+          name: "汇报箱",
+        });
+        expect(box.textContent).toContain("文案停在这一步，需要你确认放行：");
+        expect(box.textContent).toContain("访问 D:/docs");
+        within(box).getByRole("button", { name: "审批" });
+        expect(within(box).queryByRole("button", { name: "打开会话" })).toBe(
+          null,
+        );
+
+        await act(async () => {
+          receive({ actionId: "tap", extra: sent[0]!.extra ?? {} });
+          await settle();
+        });
+        await within(view.container).findByRole("region", {
+          name: "贺卡留言公告",
+        });
+        // 主对话停下的，点开就是那段对话。
+        await stop("s-bot-write1");
+        await waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1]).toMatchObject({ title: "文案：待授权" });
+        await act(async () => {
+          receive({ actionId: "tap", extra: sent[1]!.extra ?? {} });
+          await settle();
+        });
+        await within(view.container).findByRole("region", { name: "文案" });
+      } finally {
+        sidebar.unmount();
+        view.unmount();
+        isFocused.mockRestore();
+      }
+    },
+    {
+      bots: [writer],
+      matters: [seeded({ id, title: "贺卡留言公告", owner: writer.id })],
+      talked: [id, writer.id],
+      prepare: (ctx) => {
+        Object.assign(ctx.project.sessions, { activity });
+        vi.spyOn(ctx.host.window, "showAndFocus").mockResolvedValue();
+        Object.assign(ctx.host, {
+          notifications: {
+            isAvailable: () => true,
+            listen: (listener: typeof receive) => {
+              const previous = receive;
+              receive = (action) => {
+                previous(action);
+                listener(action);
+              };
+              return Promise.resolve(() => Promise.resolve());
+            },
+            ensurePermission: () => Promise.resolve(true),
+            send: (notification: HostNotification) => {
+              sent.push(notification);
+              return Promise.resolve();
+            },
+            remove: () => Promise.resolve(),
+          } satisfies HostNotifications,
+        });
+        vi.spyOn(ctx.project.conversation, "readRequest").mockImplementation(
+          ({ sessionId }) =>
+            sessionId
+              ? { id: "p-1", kind: "permission", text: "访问 D:/docs" }
+              : undefined,
+        );
+      },
+    },
+  );
+});
+
 it("工作流比 Supervisor 后装也能用；看着 Supervisor 时工作流不切走界面", async () => {
   await withRuntime(
     async ({ ctx, tool }) => {
@@ -478,21 +410,21 @@ it("工作流比 Supervisor 后装也能用；看着 Supervisor 时工作流不�
 it("Supervisor 自己的目录不当成项目；第一次用时定下用哪个 Agent", async () => {
   let exclude!: Mock;
   await withRuntime(
-    async ({ ctx, fake }) => {
+    async ({ ctx, fake, docs }) => {
       expect(exclude).toHaveBeenCalledWith(home);
       const view = show(ctx, "supervisor");
       try {
         await waitFor(() => expect(fake.opened).toHaveLength(1));
-        const read = () =>
-          localStorage.getItem("aaw-desktop/supervisor-settings.v1");
-        expect(read()).toBeNull();
+        const read = async () =>
+          (await docs.list({ kind: "bot" })).docs.map(({ data }) => data);
+        expect(await read()).toEqual([]);
         await act(async () => {
           fake.emit("s-1", { type: "started" });
           await settle();
         });
-        expect(JSON.parse(read()!)).toMatchObject({
-          agentId: fake.opened[0]!.agentId,
-        });
+        expect(await read()).toMatchObject([
+          { id: "main", agentId: fake.opened[0]!.agentId },
+        ]);
       } finally {
         view.unmount();
       }

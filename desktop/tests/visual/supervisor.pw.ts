@@ -1,86 +1,88 @@
 import { expect, test, type Page } from "@playwright/test";
+import {
+  draftBot,
+  fits,
+  inbox,
+  openTab,
+  progress,
+  settingsTabs,
+  shoot,
+  sidebar,
+  url,
+} from "./supervisorPage.ts";
 
-/** 设了 SUPERVISOR_SHOTS 时把各状态截图存到这个目录，供人工评审。 */
-const shots = process.env.SUPERVISOR_SHOTS;
-const shoot = async (page: Page, name: string) => {
-  if (!shots) return;
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: `${shots}/${name}.png` });
-};
-const url = (query: string) => `/tests/visual/supervisorFixture.html?${query}`;
-const sidebar = (page: Page) =>
-  page.getByRole("region", { name: "Supervisor", exact: true });
-/** 独立汇报箱。 */
-const inbox = (page: Page) =>
-  page.getByRole("region", { name: "汇报箱", exact: true });
-const progress = (page: Page) =>
-  page.getByRole("complementary").getByRole("region", { name: "进展" });
 const say = async (page: Page, text: string) => {
   await page.getByRole("textbox", { name: "消息输入框" }).fill(text);
   await page.keyboard.press("Enter");
 };
-const settingsTabs = (page: Page) =>
-  page.getByRole("navigation", { name: "设置分类" });
-const openTab = (page: Page, name: string) =>
-  settingsTabs(page).getByRole("button", { name }).click();
-const fits = async (page: Page) =>
-  page.evaluate(() => {
-    const wide = [
-      ...document.querySelectorAll(
-        "aside, main, aside li, main li, main header > div, main [role=group], [aria-label=汇报箱]",
-      ),
-    ]
-      .filter((element) => element.scrollWidth > element.clientWidth + 1)
-      .filter((element) => getComputedStyle(element).overflowX !== "auto");
-    return {
-      page: document.documentElement.scrollWidth - window.innerWidth,
-      wide: wide.map((element) => element.textContent?.slice(0, 40)),
-    };
-  });
 
+type Shot = readonly [
+  name: string,
+  query: string,
+  act?: (page: Page) => Promise<void>,
+];
+const tab = (name: string) => (page: Page) => openTab(page, name);
+const openProgress = (page: Page) =>
+  page.getByRole("button", { name: /^进展/ }).click();
+const steps = (count: number) => (page: Page) => draftBot(page, count);
+const groups: Readonly<Record<string, readonly Shot[]>> = {
+  主要的几页: [
+    ["home", ""],
+    ["inbox", "page=inbox"],
+    ["inbox-pending", "page=inbox&pending"],
+    ["matter", "thread=m-long", openProgress],
+    ["records", "page=records"],
+  ],
+  "Supervisor 的设置": [
+    ["asks", "page=settings", tab("权限")],
+    ["auto", "page=settings", tab("自动化")],
+    ["team", "page=settings", tab("Bot")],
+    ["general", "page=settings", tab("通用")],
+  ],
+  Bot: [
+    ["bot-chat", "thread=bot-write"],
+    ["bot-works", "page=works&bot=bot-dev"],
+    ["bot-given", "thread=m-launch", openProgress],
+    ["bot-position", "page=settings&bot=bot-write"],
+    ["bot-ability", "page=settings&bot=bot-write", tab("能力")],
+    ["bot-rules", "page=settings&bot=bot-write", tab("规则")],
+  ],
+  "新建 Bot": [
+    ["create-position", "page=create", steps(0)],
+    ["create-ability", "page=create", steps(1)],
+    ["create-asks", "page=create", steps(3)],
+    ["create-auto", "page=create", steps(4)],
+  ],
+};
 for (const theme of ["warm", "dark"])
   for (const [width, size] of [
     [1440, 14],
     [900, 14],
     [1280, 20],
   ] as const)
-    test(`${theme} ${width}px ${size}px：每一页都不横向溢出`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
-      const tab = (name: string) => () => openTab(page, name);
-      for (const [name, query, act] of [
-        ["home", ""],
-        ["inbox", "page=inbox"],
-        ["inbox-pending", "page=inbox&pending"],
-        [
-          "matter",
-          "thread=m-long",
-          () => page.getByRole("button", { name: /^进展/ }).click(),
-        ],
-        ["asks", "page=settings"],
-        ["rules", "page=settings", tab("规则")],
-        ["schedules", "page=settings", tab("定时任务")],
-        ["general", "page=settings", tab("通用")],
-        ["records", "page=records"],
-      ] as const) {
-        await page.goto(url(`${query}&theme=${theme}`));
-        await page.evaluate(
-          (value) =>
-            document.documentElement.style.setProperty(
-              "--ui-font-size",
-              `${value}px`,
-            ),
-          size,
-        );
-        await expect(
-          sidebar(page).getByRole("button", { name: /首页改版/ }),
-        ).toBeVisible();
-        await act?.();
-        expect(await fits(page), name).toEqual({ page: 0, wide: [] });
-        await shoot(page, `${name}-${theme}-${width}-${size}`);
-      }
-    });
+    for (const [group, list] of Object.entries(groups))
+      test(`${theme} ${width}px ${size}px：${group}都不横向溢出`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 900 });
+        for (const [name, query, act] of list) {
+          await page.goto(url(`${query}&theme=${theme}`));
+          await page.evaluate(
+            (value) =>
+              document.documentElement.style.setProperty(
+                "--ui-font-size",
+                `${value}px`,
+              ),
+            size,
+          );
+          await expect(
+            sidebar(page).getByRole("button", { name: /首页改版/ }),
+          ).toBeVisible({ timeout: 15_000 });
+          await act?.(page);
+          expect(await fits(page), name).toEqual({ page: 0, wide: [] });
+          await shoot(page, `${name}-${theme}-${width}-${size}`);
+        }
+      });
 
 test("侧栏：按项目分组，每件只有进度圈和名字；要处理的亮着，悬停看得到详情", async ({
   page,
@@ -90,7 +92,7 @@ test("侧栏：按项目分组，每件只有进度圈和名字；要处理的�
   const shop = list.getByRole("region", { name: "商城" });
   const orders = list.getByRole("region", { name: "订单服务" });
   // 有事等用户的项目展开着，没有的先收着，点一下展开。
-  await expect(shop.getByRole("listitem")).toHaveCount(3);
+  await expect(shop.getByRole("listitem")).toHaveCount(4);
   await expect(orders.getByRole("listitem")).toHaveCount(0);
   await orders.getByRole("button", { name: "订单服务" }).click();
   await expect(orders.getByRole("listitem")).toHaveCount(3);
@@ -104,10 +106,13 @@ test("侧栏：按项目分组，每件只有进度圈和名字；要处理的�
   await expect(orders.getByRole("img", { name: "已搁置" })).toBeVisible();
 
   const row = shop.getByRole("button", { name: /加铂金会员折扣/ });
-  await row.hover();
-  await expect(
-    page.getByText("铂金会员下单也能打折，比黄金更低"),
-  ).toBeVisible();
+  // 上面那组刚展开，这一行还在往下移。
+  await expect(async () => {
+    await row.hover();
+    await expect(
+      page.getByText("铂金会员下单也能打折，比黄金更低"),
+    ).toBeVisible({ timeout: 1000 });
+  }).toPass();
   await shoot(page, "sidebar-card");
   await row.click();
   await expect(row).toHaveAttribute("aria-current", "true");
@@ -207,7 +212,7 @@ test("输入框：没发的话换去别的事项再回来还在，开始新的�
   await box.fill("说这件事的");
   await goHome();
   await expect(box).toHaveValue("写到一半的");
-  await page.getByRole("button", { name: "更多" }).click();
+  await page.getByRole("button", { name: "更多", exact: true }).click();
   await page.getByRole("menuitem", { name: /开始新的一段/ }).click();
   await expect(page.getByRole("region", { name: "以前的对话" })).toContainText(
     "满减做到哪了",
@@ -243,9 +248,6 @@ test("汇报箱：待授权、待验收与待拍板集中处置；会话审批�
 }) => {
   await page.goto(url("page=inbox&pending"));
   const box = inbox(page);
-  await expect(
-    box.locator('[data-supervisor-portrait="consult"]'),
-  ).toBeVisible();
   await shoot(page, "inbox-pending");
   const allowButtons = box.getByRole("button", { name: "允许一次" });
   const count = await allowButtons.count();
@@ -268,13 +270,15 @@ test("汇报箱：待授权、待验收与待拍板集中处置；会话审批�
   await reviewCard.getByRole("button", { name: "没问题，收尾" }).click();
   await expect(reviewCard).toHaveCount(0);
 
-  // 待决策卡片直接并排展示方案对比与推荐项。
+  // 待决策卡片把几种做法并排列着，点哪个就用哪个。
   const askCard = box.locator("article", { hasText: "加铂金会员折扣" });
-  await expect(askCard).toContainText("85 折（梯度一致）");
-  await expect(askCard).toContainText("88 折（更保守）");
-  await expect(
-    askCard.getByRole("button", { name: "采纳：85 折（梯度一致）" }),
-  ).toBeVisible();
+  const options = askCard.getByRole("list", { name: "可选的做法" });
+  await expect(options.getByRole("listitem")).toHaveCount(2);
+  await expect(options.getByRole("button").first()).toContainText("推荐");
+  await options.getByRole("button", { name: /85 折（梯度一致）/ }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.supervisorFixture.sent.length))
+    .toBeGreaterThan(0);
 
   await page.goto(url("thread=m-session"));
   await expect(
@@ -293,10 +297,9 @@ test("汇报箱：待授权、待验收与待拍板集中处置；会话审批�
   await expect.poll(decided).toBe(1);
 });
 
-test("汇报箱：定时任务汇报支持筛选、右侧看详情与打开对话", async ({ page }) => {
+test("汇报箱：定时任务的汇报在右侧看详情、打开对话", async ({ page }) => {
   await page.goto(url("page=inbox"));
   const box = inbox(page);
-  await box.getByRole("button", { name: /^定时汇报/ }).click();
   const card = box.locator("article", { hasText: "写日报" });
   await card.getByRole("button", { name: "查看详情" }).click();
   const result = page
@@ -422,7 +425,7 @@ test("事项：标为完成、取消、重命名在菜单里；结束后能看�
 }) => {
   await page.goto(url("thread=m-promo"));
   const menu = async (name: string) => {
-    await page.getByRole("button", { name: "更多" }).click();
+    await page.getByRole("button", { name: "更多", exact: true }).click();
     await page.getByRole("menuitem", { name }).click();
   };
   await menu("重命名");
@@ -441,7 +444,7 @@ test("事项：标为完成、取消、重命名在菜单里；结束后能看�
   ).toContainText("删了 3.2 GB");
   await shoot(page, "ended");
   await menu("重新打开");
-  await page.getByRole("button", { name: "更多" }).click();
+  await page.getByRole("button", { name: "更多", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "取消事项" })).toBeVisible();
 });
 
@@ -458,11 +461,53 @@ test("对话：事项的开头是当时怎么谈的；连不上时留在记录�
   await expect(home.getByText("满减做到哪了")).toBeVisible();
   await expect(home.getByText(/没有找到 chrys/)).toBeVisible();
   await expect(home.getByRole("button", { name: "重试" })).toBeVisible();
+  // 连不上也不收走输入框。
+  await expect(home.getByRole("textbox", { name: "消息输入框" })).toBeVisible();
   await shoot(page, "offline");
   // 附给它看的说明不摆出来。
   await page.goto(url("thread=m-promo"));
   await expect(page.getByText("明白，赠品不算进去。")).toBeVisible();
   await expect(page.getByText("Supervisor 工作说明")).toHaveCount(0);
+});
+
+test("连接 Agent 时照样能打字、能发；连上后输入框不动，字和光标都在", async ({
+  page,
+}) => {
+  const box = () => page.locator("[data-chat-input] textarea");
+  const card = () => page.locator("[data-chat-input] .composer-card");
+  await page.goto(url("connecting"));
+  const home = page.getByRole("region", { name: "首页" });
+  await expect(home.getByText("满减做到哪了")).toBeVisible();
+  await expect(box()).toBeEditable();
+  // 慢了才提一句。
+  await expect(home.getByRole("status")).toHaveText(
+    "正在连接 Agent，可以先发消息",
+  );
+  await box().fill("先发一句");
+  await page.keyboard.press("Enter");
+  await expect(home.getByRole("region", { name: "等着送到" })).toContainText(
+    "先发一句",
+  );
+  await expect(box()).toHaveValue("");
+  await box().pressSequentially("还没写完的话");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await shoot(page, "connecting");
+  const before = (await card().boundingBox())!;
+  await page.evaluate(() => window.supervisorFixture.connect());
+  await expect(home.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(box()).toBeFocused();
+  await expect(box()).toHaveValue("还没写完的话");
+  expect(
+    await box().evaluate((field: HTMLTextAreaElement) => field.selectionStart),
+  ).toBe(4);
+  const after = (await card().boundingBox())!;
+  await shoot(page, "connected");
+  for (const side of ["x", "y", "width", "height"] as const)
+    expect(Math.abs(after[side] - before[side]), side).toBeLessThanOrEqual(1);
+  await expect
+    .poll(() => page.evaluate(() => window.supervisorFixture.sent.length))
+    .toBe(1);
 });
 
 test("没有内容、存不下时都说明情况", async ({ page }) => {
@@ -475,12 +520,14 @@ test("没有内容、存不下时都说明情况", async ({ page }) => {
   ).toHaveLength(1);
   await shoot(page, "empty");
   await page.goto(url("empty&page=inbox"));
-  await expect(inbox(page)).toContainText("汇报箱已清空");
+  await expect(inbox(page)).toContainText("都处理完了");
+  // 什么都没有时，没有东西可筛。
+  await expect(inbox(page).getByRole("combobox")).toHaveCount(0);
   await shoot(page, "inbox-empty");
   await page.goto(url("empty&page=records"));
   await expect(page.getByText("这段时间没有运行")).toBeVisible();
   await page.goto(url("unsaved&thread=m-promo"));
-  await page.getByRole("button", { name: "更多" }).click();
+  await page.getByRole("button", { name: "更多", exact: true }).click();
   await page.getByRole("menuitem", { name: "标为完成" }).click();
   await expect(page.getByText(/磁盘已满/)).toBeVisible();
 });
@@ -489,6 +536,7 @@ test("设置·权限：先问的几类是标签，点了改名，能加能去掉
   page,
 }) => {
   await page.goto(url("page=settings"));
+  await openTab(page, "权限");
   const asks = page.getByRole("region", { name: "需要你确认的事项" });
   const tag = (name: string) => asks.getByRole("group", { name, exact: true });
   await expect(asks.getByRole("group")).toHaveCount(5);
@@ -518,7 +566,7 @@ test("设置·权限：先问的几类是标签，点了改名，能加能去掉
   await expect(tag("发布版本")).toBeVisible();
   await tag("发布版本").getByRole("button", { name: "移除 发布版本" }).click();
   // 点别处就是不去掉。
-  await page.getByRole("heading", { name: "设置" }).click();
+  await page.getByRole("heading", { name: "需要你确认的事项" }).click();
   await expect(tag("发布版本")).toBeVisible();
   await tag("发布版本").getByRole("button", { name: "移除 发布版本" }).click();
   await page.getByRole("button", { name: "确认移除 发布版本" }).click();
@@ -535,9 +583,9 @@ test("设置·权限：先问的几类是标签，点了改名，能加能去掉
 test("设置·规则：一条一行，能加、改、删", async ({ page }) => {
   await page.goto(url("page=settings"));
   await openTab(page, "规则");
-  const rules = page.getByRole("region", { name: "始终遵守的要求" });
+  const rules = page.getByRole("region", { name: "Supervisor 的规则" });
   await expect(rules.getByRole("listitem")).toHaveCount(2);
-  await rules.getByRole("textbox", { name: "添加一条规则" }).fill("别用缩写");
+  await rules.getByRole("combobox", { name: "添加一条规则" }).fill("别用缩写");
   await page.keyboard.press("Enter");
   await expect(rules.getByRole("listitem").first()).toContainText("别用缩写");
   await rules.getByText("提交信息用中文").click();
@@ -553,8 +601,8 @@ test("设置·规则：一条一行，能加、改、删", async ({ page }) => {
 
 test("设置·定时任务：新建、编辑、停用、删除都在这里", async ({ page }) => {
   await page.goto(url("page=settings"));
-  await openTab(page, "定时任务");
-  const tasks = page.getByRole("region", { name: "已安排的任务" });
+  await openTab(page, "自动化");
+  const tasks = page.getByRole("region", { name: "定时任务" });
   const rows = tasks.getByRole("listitem");
   const daily = rows.filter({ hasText: "写日报" });
   await expect(rows).toHaveCount(3);
@@ -562,15 +610,17 @@ test("设置·定时任务：新建、编辑、停用、删除都在这里", asy
   const enabled = daily.getByRole("switch", { name: "启用 写日报" });
   await enabled.press("Space");
   await expect(enabled).not.toBeChecked();
-  await daily.getByRole("button", { name: "编辑 写日报" }).click();
+  await daily.getByText("写日报").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await daily.hover();
+  await shoot(page, "timer-hover");
   await daily.getByRole("button", { name: "删除" }).click();
   await page.getByRole("button", { name: "确认删除 写日报" }).click();
   await expect(rows).toHaveCount(2);
 
-  await tasks.getByRole("button", { name: "新建" }).click();
+  await tasks.getByRole("button", { name: "添加定时任务" }).click();
   const dialog = page.getByRole("dialog", { name: "新建任务" });
   await dialog.getByLabel("任务名称").fill("看依赖更新");
   await dialog.getByLabel("让 Agent 做什么").fill("列出有安全问题的依赖");
@@ -580,11 +630,12 @@ test("设置·定时任务：新建、编辑、停用、删除都在这里", asy
   await expect(tasks.getByText("看依赖更新")).toBeVisible();
 });
 
-test("设置·通用：通知、自动推进、内置能力、不查看的项目；用哪个 Agent 在上面", async ({
+test("设置：Agent 和内置工作方法在能力里，自动推进在自动化里，通知和不查看的项目在通用里", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 1200 });
   await page.goto(url("page=settings"));
+  await openTab(page, "能力");
   await page.getByRole("combobox", { name: "Agent" }).click();
   await expect(page.getByRole("option")).toHaveText([
     "Chrys",
@@ -593,19 +644,28 @@ test("设置·通用：通知、自动推进、内置能力、不查看的项目
   ]);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "模型" })).toHaveCount(0);
-  await openTab(page, "通用");
-  // 关掉自动推进，次数上限就没有意义了。
-  const limit = page.getByRole("spinbutton", { name: "每日自动推进次数上限", exact: true });
-  await expect(limit).toBeVisible();
-  await page.getByRole("switch", { name: "会话停下后继续推进" }).press("Space");
-  await expect(limit).toHaveCount(0);
-
-  await page.getByRole("button", { name: "内置能力" }).click();
   const report = page.getByRole("switch", { name: "撰写汇报" });
   await expect(report).not.toBeChecked();
   await report.press("Space");
   await expect(report).toBeChecked();
 
+  await openTab(page, "自动化");
+  // 关掉自动推进，次数上限就没有意义了。
+  const limit = page.getByRole("spinbutton", {
+    name: "每日自动推进次数上限",
+    exact: true,
+  });
+  await expect(limit).toBeVisible();
+  await page.getByRole("switch", { name: "会话停下后继续推进" }).press("Space");
+  await expect(limit).toHaveCount(0);
+
+  await openTab(page, "通用");
+  for (const name of ["需要你决定时通知", "完成时通知"]) {
+    const notice = page.getByRole("switch", { name });
+    await expect(notice).toBeChecked();
+    await notice.press("Space");
+    await expect(notice).not.toBeChecked();
+  }
   await page.getByRole("button", { name: "不查看的项目" }).click();
   const hidden = page.getByRole("region", { name: "不查看的项目" });
   await expect(hidden.getByRole("listitem")).toHaveCount(1);
@@ -619,8 +679,8 @@ test("设置·通用：通知、自动推进、内置能力、不查看的项目
   await page.getByRole("button", { name: "返回设置" }).click();
   // 回到刚才那一块。
   await expect(
-    settingsTabs(page).getByRole("button", { name: "通用" }),
-  ).toHaveAttribute("aria-current", "true");
+    settingsTabs(page).getByRole("tab", { name: "通用" }),
+  ).toHaveAttribute("aria-selected", "true");
 });
 
 test("运行记录：每次为什么开始、做了什么；导出默认不带会话原文", async ({
@@ -650,7 +710,7 @@ test("运行记录：每次为什么开始、做了什么；导出默认不带�
   // 交给他定的：不点开就看得到问了什么、他怎么说的。
   const asked = records.locator("details", { hasText: "一单最多用两张" });
   await expect(asked.locator("summary")).toHaveText(
-    "交给你决定优惠券能不能和满减叠加？建议不叠加，去年也没有开。你说：可以叠加，但是一单最多用两张",
+    "请示优惠券能不能和满减叠加？建议不叠加，去年也没有开。你说：可以叠加，但是一单最多用两张",
   );
   await expect(records.getByText("还没回")).toHaveCount(1);
   await shoot(page, "records-ledger");

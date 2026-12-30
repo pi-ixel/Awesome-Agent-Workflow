@@ -6,7 +6,7 @@ import { isOpen, type Matter } from "../matters/model.ts";
 import type { MatterStore } from "../matters/store.ts";
 import { ownSchedules } from "../schedules/own.ts";
 import {
-  mainThread,
+  isLeadThread,
   type Threads,
   type ThreadsState,
 } from "../threads/threads.ts";
@@ -36,9 +36,12 @@ export function createUnread(deps: {
         matters.store
           .getState()
           .items.filter((matter) => hasNotice(state, matter)).length +
-        (state.asking.includes(mainThread) || isUnread(state, mainThread)
-          ? 1
-          : 0) +
+        // 和 Supervisor、和每个 Bot 的主对话。
+        Object.keys(state.threads).filter(
+          (id) =>
+            isLeadThread(id) &&
+            (state.asking.includes(id) || isUnread(state, id)),
+        ).length +
         ledger.store
           .getState()
           .permissions.filter(({ status }) => status === "pending").length +

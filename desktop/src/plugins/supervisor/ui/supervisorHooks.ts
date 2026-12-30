@@ -15,8 +15,11 @@ import { pathKey } from "../../../shared/panelPaths.ts";
 import { listProjects } from "../../../shared/projectList.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
+import type { ReplyFileActions } from "../../../shared/ui/markdown/systemBrowser.ts";
 import type { AgentsService } from "../../agents/service.ts";
+import type { DocumentFileHost } from "../../host/types.ts";
 import type {
+  PendingConversationProps,
   ProjectConversationViewProps,
   ProjectService,
   SessionDoing,
@@ -28,6 +31,10 @@ import type {
   TaskRun,
 } from "../../scheduledTasks/service.ts";
 import type { BoardSource } from "../board/source.ts";
+import type { BotConfigEditor } from "../bots/config.ts";
+import type { BotLifecycle } from "../bots/lifecycle.ts";
+import { mainBot, type Bot } from "../bots/model.ts";
+import type { BotStore } from "../bots/store.ts";
 import type { Chat } from "../chat/chat.ts";
 import type { Ledger } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
@@ -40,7 +47,8 @@ import type { SettingsStore } from "../settings/settings.ts";
 import type { Threads } from "../threads/threads.ts";
 import type { WorkRunner } from "../works/runner.ts";
 import type { Waker } from "../works/wake.ts";
-import type { ViewStore } from "./view.ts";
+import type { Creation } from "./create/creation.ts";
+import type { SettingsTab, ViewStore } from "./view.ts";
 
 export interface SupervisorUi {
   readonly view: ViewStore;
@@ -51,6 +59,11 @@ export interface SupervisorUi {
   readonly waker: Pick<Waker, "store" | "wake" | "usedToday">;
   readonly chat: Chat;
   readonly settings: SettingsStore;
+  readonly bots: Pick<BotStore, "store" | "get" | "main" | "others">;
+  readonly config: BotConfigEditor;
+  readonly lifecycle: Pick<BotLifecycle, "remove">;
+  /** 正在新建的那个 Bot。 */
+  readonly creation: Creation;
   readonly ledger: Ledger;
   readonly runs: Pick<Runs, "list" | "prune">;
   /** 又记下一次运行时变化。 */
@@ -91,6 +104,8 @@ export interface SupervisorUi {
   /** 应用的主会话视图；项目界面没装配时为空。 */
   readonly conversationView: ReadonlySnapshot<{
     readonly View?: ComponentType<ProjectConversationViewProps>;
+    /** 会话还没接上时用的。 */
+    readonly Pending?: ComponentType<PendingConversationProps>;
   }>;
   /** Supervisor 的工作目录；还没准备好时为空。 */
   readonly home: () => string | null;
@@ -108,6 +123,15 @@ export interface SupervisorUi {
     id: string,
     choice: "once" | "always" | "deny",
   ) => Promise<void>;
+  /** 看一份文件：内容、它变了没有、打开它在的文件夹。 */
+  readonly files: Pick<
+    DocumentFileHost,
+    "preview" | "watch" | "openInFileManager"
+  >;
+  /** 话里提到的文件：在就能点，点了在右边看。 */
+  readonly fileActions: Required<Pick<ReplyFileActions, "verify" | "open">>;
+  readonly pickFolder: (title: string) => Promise<string | null>;
+  readonly pickFiles: (title: string) => Promise<readonly string[]>;
   /** 选个位置存成文件；取消时返回 false。 */
   readonly saveFile: (name: string, contents: string) => Promise<boolean>;
 }
@@ -138,14 +162,47 @@ export const timeText = (at: number) => {
       });
 };
 
-/** 交给 Supervisor 的定时任务和它们的运行，新的在前。 */
-export function useSchedules() {
+/** 交给 Supervisor 和各个 Bot 的定时任务和它们的运行，新的在前；给出 botId 时只看它的。 */
+export function useSchedules(botId?: string) {
   const { scheduledTasks } = useSupervisor();
   const { tasks, runs } = useStore(scheduledTasks.store);
   return useMemo(() => {
-    const own = ownSchedules({ tasks, runs });
+    const own = ownSchedules({ tasks, runs }, botId);
     return { ...own, runs: own.runs.sort((a, b) => b.at - a.at) };
-  }, [tasks, runs]);
+  }, [tasks, runs, botId]);
+}
+
+/** Supervisor 和每个 Bot，按编号找；不知道是谁的、已经删掉的算 Supervisor。 */
+export function useBot(botId: string | undefined): Bot {
+  const { bots } = useSupervisor();
+  return useStore(
+    bots.store,
+    ({ bots: all }) => all.find(({ id }) => id === botId) ?? all[0]!,
+  );
+}
+/** 用户可以给 Supervisor 改名字，界面上提到它都用这个。 */
+export const useMainName = () => useBot(mainBot).name;
+
+/** 去设置、某个 Bot 的工作、新建。 */
+export function useGo() {
+  const { view, openThread } = useSupervisor();
+  return useMemo(() => {
+    const clear = { error: "", recordsOf: null, openedFile: null } as const;
+    return {
+      thread: openThread,
+      settings: (botId: string, settingsTab?: SettingsTab) =>
+        view.setState({
+          ...clear,
+          page: "settings",
+          botId,
+          ...(settingsTab ? { settingsTab } : {}),
+        }),
+      works: (botId: string) =>
+        view.setState({ ...clear, page: "works", botId }),
+      create: () => view.setState({ ...clear, page: "create" }),
+      inbox: () => view.setState({ ...clear, page: "inbox" }),
+    };
+  }, [view, openThread]);
 }
 
 /** 执行一次操作；没做成时把原因显示在页面上。 */
@@ -192,7 +249,7 @@ export function useIsThinking(threadId: string): boolean {
   const isLooking = useStore(
     waker.store,
     ({ looking, pending }) =>
-      looking === threadId || pending.includes(threadId),
+      looking.includes(threadId) || pending.includes(threadId),
   );
   return isRunning || isLooking;
 }
@@ -252,7 +309,7 @@ export const useIsFocused = () =>
 
 /** 执行会话停下来等用户的那件事，处理完就没有。 */
 export function useRequest(
-  session: WorkSession | undefined,
+  session: SessionTarget | undefined,
 ): SessionRequest | undefined {
   const { project } = useSupervisor();
   // 只用来在有变化时重新读。

@@ -196,6 +196,25 @@ describe("许可", () => {
     );
   });
 
+  it("提交、推送、删除要用户的话里点到它，「可以收尾了」不能当依据", async () => {
+    const test = setup();
+    test.said.push("看过了，没问题，可以收尾了", "帮我把改动提交一下");
+    const record = (action: string, userSaid: string) =>
+      test.tool("ledger_record", { action, userSaid });
+    await expect(
+      record(
+        "把三个项目的改动各做一次 git commit",
+        "看过了，没问题，可以收尾了",
+      ),
+    ).rejects.toThrow("没有点到提交代码");
+    await expect(
+      record("提交并推送到远端", "帮我把改动提交一下"),
+    ).rejects.toThrow("没有点到推送");
+    expect(
+      await record("提交三个项目的改动，不推送", "帮我把改动提交一下"),
+    ).toContain("可以动手");
+  });
+
   it("没人在场时只认长期许可，定时任务里的要求不算；人来说话后照常", async () => {
     const test = setup();
     const action = { action: "删除 dist 目录", project: web };
@@ -387,7 +406,7 @@ describe("记录", () => {
     // 开始、做完各一行，两句话各一行；重复的那句不写。
     expect(test.lines).toHaveLength(4);
     const listed = await test.tool("ledger_list");
-    expect(listed).toContain("交给用户决定");
+    expect(listed).toContain("请示");
     expect(listed).toContain("内容：**券**能不能叠加？");
     expect(listed).toContain("后来：用户回了，他说：为什么不能？ 那最多叠两张");
   });

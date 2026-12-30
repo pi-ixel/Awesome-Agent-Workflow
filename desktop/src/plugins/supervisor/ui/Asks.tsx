@@ -9,10 +9,12 @@ import type { Matter } from "../matters/model.ts";
 import { lastReplyOf } from "../works/runner.ts";
 import { MatterReferences } from "./parts.tsx";
 import {
+  useAsking,
   useProjects,
   useRequest,
   useRun,
   useSupervisor,
+  useThreadTarget,
 } from "./supervisorHooks.ts";
 
 const noItems: LiveSessionSnapshot["items"] = [];
@@ -36,17 +38,22 @@ export function useLatestTalk() {
   };
 }
 
-/** 停在等用户的那个执行会话，和它在等什么。 */
-export function useWaitingWork({ works, waiting }: Matter) {
-  const work = works.find(({ status }) => status === "waiting");
-  const session = waiting?.kind === "session" ? work?.session : undefined;
-  return { session, request: useRequest(session) };
+/** 停下来等用户的是哪段对话、在等什么：这件事自己的，或派出去的执行会话。 */
+export function useStopped({ id, works, waiting }: Matter) {
+  const isOwn = useAsking().includes(id);
+  const own = useThreadTarget(id);
+  const work =
+    waiting?.kind === "session"
+      ? works.find(({ status }) => status === "waiting")
+      : undefined;
+  const session = isOwn ? own : work?.session;
+  return { isOwn, work, session, request: useRequest(session) };
 }
 
 export function useAskText(matter: Matter): string {
   const projects = useProjects();
-  const { request } = useWaitingWork(matter);
-  return askText(matter, { projectName: projects.name, request });
+  const { isOwn, request } = useStopped(matter);
+  return askText(matter, { projectName: projects.name, request, isOwn });
 }
 
 export function AskLine({
@@ -67,27 +74,37 @@ export function AskLine({
   );
 }
 
-/** 执行会话在等授权或回答：授权就地处理，提问到会话里答。 */
+/** 对话停在授权或提问上：授权就地处理，执行会话的提问到会话里答。 */
 export function SessionAction({ matter }: { readonly matter: Matter }) {
   const { project, openSession } = useSupervisor();
   const run = useRun();
-  const { session, request } = useWaitingWork(matter);
+  const { work, session, request } = useStopped(matter);
   const [reviewing, setReviewing] = useState("");
   const { RequestDialog } = project.conversation;
   if (!session) return null;
   const canReview = request?.kind === "permission" && RequestDialog;
+  const workSession = work?.session;
   return (
     <>
-      <ActionButton
-        tone="secondary"
-        size="compact"
-        onClick={() => {
-          if (canReview) setReviewing(request.id);
-          else void run(openSession(session));
-        }}
-      >
-        {canReview ? "审批" : "打开会话"}
-      </ActionButton>
+      {canReview ? (
+        <ActionButton
+          tone="secondary"
+          size="compact"
+          onClick={() => setReviewing(request.id)}
+        >
+          审批
+        </ActionButton>
+      ) : (
+        workSession && (
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            onClick={() => void run(openSession(workSession))}
+          >
+            打开会话
+          </ActionButton>
+        )
+      )}
       {RequestDialog && reviewing && (
         <RequestDialog
           target={session}

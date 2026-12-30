@@ -133,6 +133,25 @@ test("标准写成一组 { text } 也认；缺哪一项说清楚", async () => {
   expect(matter.criteria.map(({ text }) => text)).toEqual(["满 300 减 50"]);
 });
 
+test("漏写了会话标题的自己取一个：只有一项用这件事的名字，有几项取交代的第一句，不带路径", async () => {
+  const one = await setup();
+  const task = "在 web（D:/work/web）里加满减，会员折后再减";
+  const only = await one.plan({ works: [{ task, project: web }] });
+  expect(only.works.map(({ title }) => title)).toEqual([only.title]);
+  const two = await setup();
+  const matter = await two.plan({
+    criteria: ["满 300 减 50"],
+    works: [
+      { task, project: web, criteria: ["1"] },
+      { task: "写说明", project: web, criteria: ["1"] },
+    ],
+  });
+  expect(matter.works.map(({ title }) => title)).toEqual([
+    "在 web里加满减",
+    "写说明",
+  ]);
+});
+
 test("用别的插件替用户发的话不能当成用户的同意", async () => {
   const sv = await setup();
   const { id } = await sv.plan();
@@ -319,6 +338,37 @@ test("改标准只写要改的几条，别的不动；去掉的要点名，编�
   ).rejects.toThrow("至少留一条");
 });
 
+test("换了人做：等着原来那项的改成等接手的，不会提前开始", async () => {
+  const sv = await setup();
+  const work = (title: string, extra: object) => ({
+    title,
+    task: title,
+    project: "web",
+    ...extra,
+  });
+  const { id } = await sv.plan({
+    works: [
+      work("写满减", { criteria: ["1"] }),
+      work("写公告", { criteria: ["2"], after: ["1"] }),
+    ],
+  });
+  const after = () =>
+    sv.matter().works.map((item) => [item.id, ...item.after].join(" 等 "));
+  await sv.tool("matter_update", {
+    id,
+    works: [work("两边都写满减", { criteria: ["c1"] })],
+  });
+  await sv.tool("matter_update", { id, dropWorks: ["w1"] });
+  expect(after()).toEqual(["w2 等 w3", "w3"]);
+  // 没有人接手的，就不用等了。
+  await sv.tool("matter_update", {
+    id,
+    dropWorks: ["w3"],
+    works: [{ id: "w2", criteria: ["c1", "c2"] }],
+  });
+  expect(after()).toEqual(["w2"]);
+});
+
 test("同意的同时改了要求，照他的话改完直接开始；没说过的话不能当依据", async () => {
   const sv = await setup();
   const { id } = await sv.plan();
@@ -477,7 +527,7 @@ test("Supervisor 自己跑的验证算证据；它查到的会话记录、自己
     rawInput: { command: "echo '9 passed'" },
     rawOutput: "9 passed",
   });
-  expect(await verify("9 passed")).toContain("没有这段话");
+  expect(await verify("9 passed")).toContain("由命令原样打印的");
   const run = { toolKind: "execute", rawInput: { command: "npm test" } };
   own({ ...run, title: "npm test", rawOutput: "8 passed\n[exit_code: 1]" });
   expect(await verify("8 passed")).toContain("退出码 1");
@@ -668,11 +718,9 @@ test("请用户验收要写清问句；汇报支持结构化改动清单、备�
       ...extra,
     });
   await expect(end({})).rejects.toThrow("在 ask 里写");
-  for (const [ask, reason] of [
-    ["满减做好了。", "问出口"],
-    [`${"满减".repeat(650)}？`, "汇报正文过长"],
-  ] as const)
-    await expect(end({ ask })).rejects.toThrow(reason);
+  await expect(end({ ask: `${"满减".repeat(650)}？` })).rejects.toThrow(
+    "汇报正文过长",
+  );
   expect(sv.matter().waiting).toBeUndefined();
   await end({
     ask: "web 的[[满减]]核心改动已全部核实，详见下方改动清单。\n你看一眼，没问题我就收尾，行吗？",
@@ -694,6 +742,18 @@ test("请用户验收要写清问句；汇报支持结构化改动清单、备�
     ],
     attention: "改动暂未提交到远端，请先本地体验下单页。",
   });
+
+  // 说完结论没问出口的，替它补上那一句，不用再交一次。
+  const plain = await tested({ needsAcceptance: true });
+  await proveAll(plain);
+  await plain.tool("matter_end", {
+    id: plain.matter().id,
+    result: "满减上线",
+    ask: "满减做好了。",
+  });
+  expect(plain.matter().waiting?.text).toBe(
+    "满减做好了。\n你看一眼，没问题我就收尾，行吗？",
+  );
 
   // 待决策支持携带备选方案对比。
   const decide = await tested();
@@ -736,6 +796,68 @@ test("请用户验收，他说可以了就通过：账本里记成直接通过",
     ["r1", "followed", "可以了"],
     ["r1", "accepted", "可以了"],
   ]);
+});
+
+test("把开始时那句同意当成通过填进来：每条都有证据就当没填，照常请他看", async () => {
+  const sv = await tested({ needsAcceptance: true });
+  await proveAll(sv);
+  const { id } = sv.matter();
+  const end = { id, result: "满减上线", userSaid: "可以，开始吧" };
+  await expect(sv.tool("matter_end", end)).rejects.toThrow("用户验收");
+  await sv.tool("matter_end", { ...end, ask: "满减做好了，行吗？" });
+  expect(sv.matter().waiting?.kind).toBe("review");
+  expect(sv.matter().outcome).toBeUndefined();
+});
+
+test("他说可以收尾了：只记一条会提醒还没结束，不能拿这句话去开别的事", async () => {
+  const sv = await tested({ needsAcceptance: true });
+  await proveAll(sv);
+  const { id } = sv.matter();
+  await sv.tool("matter_end", {
+    id,
+    result: "满减上线",
+    ask: "满减做好了，行吗？",
+  });
+  const accepted = "看过了，没问题，可以收尾了";
+  sv.say(accepted, id);
+  expect(
+    await sv.tool(
+      "matter_update",
+      {
+        id,
+        addDecisions: [{ text: "验收通过", basis: accepted }],
+        userSaid: accepted,
+      },
+      id,
+    ),
+  ).toContain("还没有结束");
+
+  const commit = {
+    title: "提交满减的改动",
+    goal: "改动提交入库",
+    criteria: ["有一个新提交"],
+    request: accepted,
+    works: [{ title: "提交", task: "提交改动", project: "web" }],
+  };
+  await expect(sv.tool("matter_open", commit, id)).rejects.toThrow(
+    "先不记别的",
+  );
+  await sv.tool(
+    "matter_end",
+    { id, result: "满减上线", userSaid: accepted },
+    id,
+  );
+  expect(sv.matter(id).outcome).toBe("completed");
+
+  // 了结之后能记，但这句话不是同意开始。
+  await sv.tool("matter_open", commit, id);
+  const next = sv.matters.store
+    .getState()
+    .items.find(({ title }) => title === commit.title)!;
+  await expect(
+    sv.tool("matter_start", { id: next.id, userSaid: accepted }, id),
+  ).rejects.toThrow("不是同意开始");
+  expect(sv.matter(next.id).approved).toBeUndefined();
 });
 
 test("用户看到结果之前说的话不能当成通过", async () => {

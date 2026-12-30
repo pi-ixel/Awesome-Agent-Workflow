@@ -1,5 +1,12 @@
-/** Supervisor 的工具定义：什么时候用、注意什么，都写在工具自己的说明里。 */
+/**
+ * 给 Supervisor 和每个 Bot 的工具：什么时候用、注意什么，都写在工具自己的说明里。
+ *
+ * - 手上没有的工具就做不了：只有 Supervisor 的安排里能写交给哪个 Bot；
+ *   不能开会话的 Bot 没有执行会话的工具，也没有「怎么安排」这一栏；
+ * - Bot 的问题该送给谁由程序分，它只管问，所以 matter_ask 比 Supervisor 的少几栏。
+ */
 import type { AgentToolDefinition } from "../../host/types.ts";
+import { hasTool, mainBot, type Bot } from "../bots/model.ts";
 
 type Schema = Readonly<Record<string, unknown>>;
 
@@ -102,44 +109,57 @@ const source = shape(
   },
   ["sessionId", "said"],
 );
-const work = shape(
-  {
-    title: string("这一项做什么，几个字；也是会话的标题"),
-    task: string(
-      "直接说给执行会话听的话。它看不到你和用户的对话：写清要做什么、在哪里、它自己查不到的背景。目标、标准和已定的决定会自动附上",
+type Properties = Readonly<Record<string, Schema>>;
+
+/** 交给哪个 Bot 只有 Supervisor 能写。 */
+const botFields: Properties = {
+  project: string("在哪个项目做：路径或名称；交给 Bot、又和项目无关的写 none"),
+  bot: string(
+    "由谁来做：交给 Bot 的写它的名字，拆成几步、开什么会话就由它定，不写 how 和 sessionId；直接开会话做的写 none。工作说明里列了你手下的 Bot 时，每一项都要写；没有列就不用写",
+  ),
+};
+const workFields: Properties = {
+  title: string("这一项做什么，几个字；也是会话的标题"),
+  task: string(
+    "直接说给执行会话听的话。它看不到你和用户的对话：写清要做什么、在哪里、它自己查不到的背景。目标、标准和已定的决定会自动附上",
+  ),
+  project: string("在哪个项目做：路径或名称"),
+  how: oneOf(
+    ["new", "continue", "fork", "workflow"],
+    "new 新开会话（默认）；continue 在旧会话里接着做；fork 从旧会话分出一个带着背景的，原会话不变；workflow 用工作流",
+  ),
+  sessionId: string(
+    "continue 或 fork 时用哪个旧会话，来自 session_find，要在同一个项目里",
+  ),
+  workflow: string("workflow 时用哪个，来自 workflow_list"),
+  criteria: listOf(
+    { type: "string" },
+    "负责哪几条完成标准：已有的写编号如 c1；同一次提交里新写的写第几条，如 1。有几项时必填，每条标准都要有人负责，几项都要做到的各写一遍",
+  ),
+  after: listOf(
+    { type: "string" },
+    "要等哪几项做完才开始：已有的写编号如 w1；同一次提交里的写第几项，如 1",
+  ),
+  isReadOnly: flag("只查看和分析、不改文件的填 true，可以和别的同时进行"),
+  references: listOf({ type: "string" }, "带给它的背景：session_ask 的提问 ID"),
+  reason: string(
+    "为什么这么安排，一句话。用 continue、fork 时必填：为什么要用这个旧会话",
+  ),
+};
+const workOf = (isLead: boolean) =>
+  shape({ ...workFields, ...(isLead ? botFields : {}) }, [
+    "title",
+    "task",
+    "project",
+  ]);
+const plannedWork = (isLead: boolean) =>
+  shape({
+    id: string(
+      "改原来的哪一项就写它的编号，如 w1，再只写要改的几栏；新加的不写",
     ),
-    project: string("在哪个项目做：路径或名称"),
-    how: oneOf(
-      ["new", "continue", "fork", "workflow"],
-      "new 新开会话（默认）；continue 在旧会话里接着做；fork 从旧会话分出一个带着背景的，原会话不变；workflow 用工作流",
-    ),
-    sessionId: string(
-      "continue 或 fork 时用哪个旧会话，来自 session_find，要在同一个项目里",
-    ),
-    workflow: string("workflow 时用哪个，来自 workflow_list"),
-    criteria: listOf(
-      { type: "string" },
-      "负责哪几条完成标准：已有的写编号如 c1；同一次提交里新写的写第几条，如 1。有几项时必填，每条标准都要有人负责，几项都要做到的各写一遍",
-    ),
-    after: listOf(
-      { type: "string" },
-      "要等哪几项做完才开始：已有的写编号如 w1；同一次提交里的写第几项，如 1",
-    ),
-    isReadOnly: flag("只查看和分析、不改文件的填 true，可以和别的同时进行"),
-    references: listOf(
-      { type: "string" },
-      "带给它的背景：session_ask 的提问 ID",
-    ),
-    reason: string(
-      "为什么这么安排，一句话。用 continue、fork 时必填：为什么要用这个旧会话",
-    ),
-  },
-  ["title", "task", "project"],
-);
-const plannedWork = shape({
-  id: string("改原来的哪一项就写它的编号，如 w1，再只写要改的几栏；新加的不写"),
-  ...(work.properties as Readonly<Record<string, Schema>>),
-});
+    ...workFields,
+    ...(isLead ? botFields : {}),
+  });
 /** 名字和说明都要让人一眼看出是「它替用户定的」：叫 decided 时，用户自己定的也会被写进来。 */
 const ownChoice = {
   ...shape(
@@ -158,14 +178,17 @@ const ownChoice = {
   description:
     "这句话里有你自己拿的主意时才填，只写你定的那部分。用户说过的、刚回答你的，是他定的，放在 userSaid，不写在这里；让它接着做、补证据也不填",
 };
-const addedWork = {
-  ...work,
-  properties: {
-    ...(work.properties as Readonly<Record<string, Schema>>),
-    replaces: string(
-      "换一个会话接手没做成的那一项时，写它的编号如 w1：它随即收掉，等着它的改为等这一项",
-    ),
-  },
+const addedWork = (isLead: boolean) => {
+  const work = workOf(isLead);
+  return {
+    ...work,
+    properties: {
+      ...(work.properties as Properties),
+      replaces: string(
+        "换一个会话接手没做成的那一项时，写它的编号如 w1：它随即收掉，等着它的改为等这一项",
+      ),
+    },
+  };
 };
 
 const sessionTools: readonly AgentToolDefinition[] = [
@@ -235,7 +258,16 @@ const sessionTools: readonly AgentToolDefinition[] = [
   ),
 ];
 
-const matterTools: readonly AgentToolDefinition[] = [
+/** 手上有什么：是不是 Supervisor，能不能开会话。 */
+interface Kit {
+  readonly isLead: boolean;
+  readonly hasWorks: boolean;
+}
+
+const matterTools = ({
+  isLead,
+  hasWorks,
+}: Kit): readonly AgentToolDefinition[] => [
   tool(
     "matter_list",
     "列出事项：状态、做到几条标准、在等什么、各个执行会话在做什么。回答「手上有什么、做到哪了」之前先看，不凭印象。",
@@ -276,11 +308,22 @@ const matterTools: readonly AgentToolDefinition[] = [
         { type: "string" },
         "还拿不准或没找到的，每条一句；都清楚时不写",
       ),
-      works: listOf(
-        work,
-        "怎么安排：一项对应一个执行会话。还没谈清、先记着的可以不写",
-      ),
+      ...(hasWorks
+        ? {
+            works: listOf(
+              workOf(isLead),
+              "怎么安排：一项对应一个执行会话。还没谈清、先记着的可以不写",
+            ),
+          }
+        : {}),
       taskId: string("对应的看板任务 ID"),
+      ...(isLead
+        ? {
+            follows: string(
+              "Bot 做完了用户直接交代它的一件事、后面的由你安排时，写那件事的 id",
+            ),
+          }
+        : {}),
     },
     ["title", "goal", "criteria", "request"],
   ),
@@ -311,14 +354,18 @@ const matterTools: readonly AgentToolDefinition[] = [
         { type: "string" },
         "现在还拿不准的，整组替换；都清楚了传空数组",
       ),
-      works: listOf(
-        plannedWork,
-        "只在用户同意开始之前用，改怎么安排：写要改的和新加的几项，其余的保持不变。已经开始的，改某一项要做的用 work_say，再加会话用 work_add",
-      ),
-      dropWorks: listOf(
-        { type: "string" },
-        "开始之前不要了的几项，写编号如 w2",
-      ),
+      ...(hasWorks
+        ? {
+            works: listOf(
+              plannedWork(isLead),
+              "只在用户同意开始之前用，改怎么安排：写要改的和新加的几项，其余的保持不变。已经开始的，改某一项要做的用 work_say，再加会话用 work_add",
+            ),
+            dropWorks: listOf(
+              { type: "string" },
+              "开始之前不要了的几项，写编号如 w2",
+            ),
+          }
+        : {}),
       isSettled: flag(
         "你之前问用户的那件事已经不用他定了（他处理完了，或情况变了）时填 true，不再问他",
       ),
@@ -373,6 +420,11 @@ const matterTools: readonly AgentToolDefinition[] = [
     },
     ["checks"],
   ),
+  ...(isLead ? leadEndTools : botEndTools),
+];
+
+/** Supervisor 的：问的是用户，做完自己结束。 */
+const leadEndTools: readonly AgentToolDefinition[] = [
   tool(
     "matter_ask",
     "把事项放进汇报箱请用户决定、验收或处理。汇报箱里要给全让他不翻项目会话就能直接拍板的背景、改动清单或方案对比；能自己定的、能查到的不要问。会话停在等授权的，程序已经请他处理，不用你再问。",
@@ -399,7 +451,7 @@ const matterTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "matter_end",
-    "结束事项。completed 要每条标准都有能检验的证据，且验证之后没有再改动；用户要求结果由他验收的，会自动放进汇报箱请他验收；dropped 是不做了，要用户说过。userSaid 只在用户看过结果、明确说通过（“可以了”“没问题”）或说不做了时照抄；让你接着做、收尾不是通过，照常核对证据。",
+    "结束事项。completed 要每条标准都有能检验的证据，且验证之后没有再改动；用户要求结果由他验收的，会自动放进汇报箱请他验收。他看过结果，说没问题、可以了、收尾吧，就是通过：当场再用它结束，userSaid 照抄那句；没给他看过结果之前说的不算，照常核对证据。dropped 是不做了，要用户说过，也照抄他那句。",
     {
       id: matterId,
       outcome: oneOf(["completed", "dropped"], "做成了，或不做了"),
@@ -411,19 +463,64 @@ const matterTools: readonly AgentToolDefinition[] = [
       ),
       deliverables: deliverableList,
       attention: attentionField,
-      userSaid: string(userSaid),
+      userSaid: string(
+        `只在他看过结果说通过、或说不做了时填，别的时候不填；${userSaid}`,
+      ),
     },
     ["outcome", "result"],
   ),
 ];
 
-const workTools: readonly AgentToolDefinition[] = [
+/** Bot 的：问题送给谁由程序分，做完交回给交代它的一方。 */
+const botEndTools: readonly AgentToolDefinition[] = [
+  tool(
+    "matter_ask",
+    "拿不准的事问出去，然后停下等答复。只管问，不用管问谁：先问用户的几类、用户直接交代给你的，会送到用户那里；其余的送到 Supervisor。能自己定的、能查到的不要问。会话停在等授权的，程序已经请用户处理，不用你再问。",
+    {
+      id: matterId,
+      text: string(
+        "写清现在的情况、依据，和要对方定哪一点，带上你的建议。提到事项时用 [[ ]] 括住名称",
+      ),
+      options: optionList,
+      attention: attentionField,
+      category: string(
+        "这类事是什么，几个字，例如「命名」「引用数据」；是先问用户的事里的一类就照抄那一类",
+      ),
+    },
+    ["text", "category"],
+  ),
+  tool(
+    "matter_end",
+    "做完交回：Supervisor 交来的交给它核对，用户直接交代的就此结束。completed 之前，每条标准都要用 matter_check 记过：做到了的要有能检验的证据，且之后没有再改动；确实做不到、或测出来就是不行的，记成没做到并写明原因，一样交回。用户直接交代、后面不用别人接着做的，和他要求每份都先看的，会先请他看；他看过说没问题、可以了，就是通过：当场再用它交回，userSaid 照抄那句。dropped 是不做了，要用户说过，也照抄他那句。",
+    {
+      id: matterId,
+      outcome: oneOf(["completed", "dropped"], "做完了，或不做了"),
+      result: string(
+        "写清做成了什么、关键改动是什么；有没做到的，写明差在哪、怎么复现。不做了写原因",
+      ),
+      deliverables: deliverableList,
+      attention: attentionField,
+      next: string(
+        "做完之后还要别人接着做的，由 Supervisor 安排：用户说过做完让谁接着做的（例如「让测试测一遍」），照他的话写上，写它的名字；另外你判断真的要做的，写做什么、为什么。没有就不写",
+      ),
+      ask: string(
+        "要先请用户看、他还没通过时必填：说清做成了什么、去哪里看，结尾问出口",
+      ),
+      userSaid: string(
+        `只在他看过结果说通过、或说不做了时填，别的时候不填；${userSaid}`,
+      ),
+    },
+    ["outcome", "result"],
+  ),
+];
+
+const workTools = (isLead: boolean): readonly AgentToolDefinition[] => [
   tool(
     "work_add",
     "给已经开始的事项再安排执行会话，能开始的马上开始。在做过的东西上补充、小改，用 work_say 让原来的会话接着做，不用另开。接着用用户的旧会话（continue）要他同意，在 userSaid 照抄原话。",
     {
       matterId,
-      works: listOf(addedWork, "再安排的几项"),
+      works: listOf(addedWork(isLead), "再安排的几项"),
       userSaid: string(userSaid),
     },
     ["works"],
@@ -489,14 +586,40 @@ const workTools: readonly AgentToolDefinition[] = [
     [],
     true,
   ),
-  tool(
-    "guide_read",
-    "读一份做事方法。工作说明里列出了有哪几份、什么时候用。",
-    { id: string("哪一份，如 report") },
-    ["id"],
-    true,
-  ),
 ];
+
+const guideTool = tool(
+  "guide_read",
+  "读一份做事方法。工作说明里列出了有哪几份、什么时候用。",
+  { id: string("哪一份，如 report") },
+  ["id"],
+  true,
+);
+
+const configTool = (isLead: boolean) =>
+  tool(
+    "config_update",
+    `用户说以后都要怎样${isLead ? "，或哪类活以后归哪个 Bot、不归哪个 Bot" : "，或哪类活以后归你、不归你"}时，照他说的记进设置，之后每次都照着做；他看得到，也能撤回。只对这一次的要求不记。以后某类事要先问他，用 ledger_ask_first；到点要做的，用 schedule_save。他没说过就不要改。`,
+    {
+      what: oneOf(
+        ["rule", "take", "leave", "duty"],
+        "rule 以后都要守的规则，写法、说话、做事的要求都算；take 以后归它的一类活；leave 以后不归它的一类活；duty 改写职责",
+      ),
+      text: string(
+        "内容，一句话，只写要求本身、只写一件事，例如「标题不超过 15 个字」「活动稿」",
+      ),
+      isRemoved: flag("去掉已经有的一条时填 true，text 照抄那一条"),
+      ...(isLead
+        ? {
+            who: string(
+              "给谁记：Bot 的名字，或「所有人」；用户对你自己提的要求不写",
+            ),
+          }
+        : {}),
+      userSaid: string(userSaid),
+    },
+    ["what", "text", "userSaid"],
+  );
 
 const scheduleTools: readonly AgentToolDefinition[] = [
   tool(
@@ -536,6 +659,13 @@ const scheduleTools: readonly AgentToolDefinition[] = [
   ),
 ];
 
+const reviewTool = tool(
+  "ledger_review",
+  "复盘用：按类别数好一段时间里你替用户做的决定和他的反应，以及现在要先问他的几类事。数字照它给的写。",
+  { days: whole("看最近几天，默认 7，最多 31") },
+  [],
+  true,
+);
 const ledgerTools: readonly AgentToolDefinition[] = [
   tool(
     "ledger_list",
@@ -545,13 +675,6 @@ const ledgerTools: readonly AgentToolDefinition[] = [
       includeReads: flag("为 true 时连查看类的操作也列出，默认只列改动和命令"),
       limit: whole("最多列几条做过的事（默认 20，上限 100）"),
     },
-    [],
-    true,
-  ),
-  tool(
-    "ledger_review",
-    "复盘用：按类别数好一段时间里你替用户做的决定和他的反应，以及现在要先问他的几类事。数字照它给的写。",
-    { days: whole("看最近几天，默认 7，最多 31") },
     [],
     true,
   ),
@@ -592,13 +715,40 @@ const ledgerTools: readonly AgentToolDefinition[] = [
   ),
 ];
 
-export const supervisorTools: readonly AgentToolDefinition[] = [
-  ...sessionTools,
-  ...matterTools,
-  ...workTools,
-  ...scheduleTools,
-  ...ledgerTools,
-];
+/** 看板工具里有一样的；没给看板的也要知道项目在哪，不然它会在硬盘上到处找。 */
+const projectTool = tool(
+  "project_list",
+  "列出应用里的项目：名称和路径。要看项目里的代码、又不知道它在哪时先用这个，不要在硬盘上找。",
+  {},
+  [],
+  true,
+);
+
+/** 给它哪些工具，按它的配置来；没有的它看不到，也调不了。看板的由看板插件给。 */
+export function toolsFor(
+  bot: Pick<Bot, "id" | "tools">,
+  board: readonly AgentToolDefinition[] = [],
+): readonly AgentToolDefinition[] {
+  const isLead = bot.id === mainBot;
+  // Supervisor 靠它安排和核对，不能没有。
+  const hasWorks = isLead || hasTool(bot, "works");
+  const boardTools = hasTool(bot, "board") ? board : [];
+  return [
+    ...(hasTool(bot, "sessions") ? sessionTools : []),
+    ...matterTools({ isLead, hasWorks }),
+    ...(hasWorks ? workTools(isLead) : []),
+    guideTool,
+    ...scheduleTools,
+    ...ledgerTools,
+    ...(isLead ? [reviewTool] : []),
+    configTool(isLead),
+    ...(boardTools.length ? boardTools : [projectTool]),
+  ];
+}
+
+/** 配置里哪些变了，手上的工具就跟着变。 */
+export const toolsKeyOf = ({ id, tools }: Pick<Bot, "id" | "tools">) =>
+  [id === mainBot ? "lead" : "bot", ...tools].join();
 
 export const toolServer = {
   name: "aaw-supervisor",

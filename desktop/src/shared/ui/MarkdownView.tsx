@@ -61,7 +61,11 @@ import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethr
 import type { Logger } from "../logging/logger.ts";
 import { LoggerContext, useLogger } from "../logging/react.ts";
 import { MarkdownAppearance } from "./markdown/theme.ts";
-import { MarkdownSystemBrowser } from "./markdown/systemBrowser.ts";
+import {
+  MarkdownPageFiles,
+  MarkdownSystemBrowser,
+  type ReplyFileActions,
+} from "./markdown/systemBrowser.ts";
 import {
   isAbsolutePath,
   pathKey,
@@ -528,20 +532,14 @@ function isExternalWebHref(href: string): boolean {
  */
 const BlockCodeContext = createContext(false);
 const LinkLabelContext = createContext(false);
-interface ReplyFiles {
+interface ReplyFiles extends ReplyFileActions {
   readonly preview?: ReadHintImage;
   readonly canOpenUrl?: (url: string) => boolean;
   readonly root?: string;
-  readonly verify?: (
-    root: string,
-    path: string,
-    signal: AbortSignal,
-  ) => Promise<{ path: string; kind: "file" | "directory" | "url" } | null>;
-  readonly open?: (path: string, line?: number, anchor?: HTMLElement) => void | Promise<void>;
 }
 type FileCheck = ReturnType<NonNullable<ReplyFiles["verify"]>>;
 
-function createReplyChecks(files: ReplyFiles | undefined) {
+function createReplyChecks(files: ReplyFiles | undefined, isNameOnly: boolean) {
   if (!files?.verify || !files.open) return undefined;
   const verify = files.verify;
   const results = new Map<string, FileCheck>();
@@ -550,6 +548,7 @@ function createReplyChecks(files: ReplyFiles | undefined) {
     root: files.root,
     open: files.open,
     preview: files.preview,
+    isNameOnly,
     check(path: string) {
       controller ??= new AbortController();
       const key = pathKey(workspaceTargetPath(files.root ?? "", path) ?? path);
@@ -1098,12 +1097,19 @@ function buildMarkdownComponents(options: {
         const prefix = isBarePath ? bareReplyFileTargetPrefix : replyFileTargetPrefix;
         const target = decodeReplyTarget(href.slice(prefix.length));
         const reference = checks && target ? resolveReplyFile(target, checks.root) : null;
+        const isNameOnly = isBarePath && checks?.isNameOnly === true;
         return reference ? (
           <VerifiedReplyFile
             key={reference.path}
             reference={reference}
-            inTextBlock={isBarePath}
-            fileName={!isBarePath && typeof children === "string" ? children : undefined}
+            inTextBlock={isBarePath && !isNameOnly}
+            fileName={
+              isNameOnly
+                ? basenameOf(reference.path)
+                : !isBarePath && typeof children === "string"
+                  ? children
+                  : undefined
+            }
           >
             {label}
           </VerifiedReplyFile>
@@ -1368,9 +1374,15 @@ function MarkdownViewBase({
   readonly size?: "base" | "compact" | "large";
 }) {
   const systemBrowser = useContext(MarkdownSystemBrowser);
-  // 独立页面嵌入的回复不能借用后台会话检查文件或打开隐藏的项目面板。
-  const projectFiles = systemBrowser ? undefined : replyFiles;
-  const checks = useMemo(() => createReplyChecks(projectFiles), [projectFiles]);
+  // 独立页面嵌入的回复不能借用后台会话检查文件或打开隐藏的项目面板，页面自己能打开的除外。
+  const pageFiles = useContext(MarkdownPageFiles);
+  const projectFiles: ReplyFiles | undefined =
+    pageFiles ?? (systemBrowser ? undefined : replyFiles);
+  const checks = useMemo(
+    () => createReplyChecks(projectFiles, projectFiles === pageFiles),
+    [projectFiles, pageFiles],
+  );
+  const hasFiles = Boolean(replyFiles ?? projectFiles);
   useEffect(() => () => checks?.dispose(), [checks]);
   const { theme } = useContext(MarkdownAppearance);
   const registeredRenderers = useContext(MarkdownCodeRenderers);
@@ -1456,12 +1468,12 @@ function MarkdownViewBase({
                   parseIncompleteMarkdown={streaming}
                   plugins={streamdownPlugins}
                   rehypePlugins={
-                    replyFiles ? replyRehypePlugins : markdownRehypePlugins
+                    hasFiles ? replyRehypePlugins : markdownRehypePlugins
                   }
                   remarkPlugins={markdownRemarkPlugins}
-                  BlockComponent={replyFiles || streaming ? ReplyMarkdownBlock : undefined}
+                  BlockComponent={hasFiles || streaming ? ReplyMarkdownBlock : undefined}
                   parseMarkdownIntoBlocksFn={
-                    replyFiles || streaming ? parseReplyBlocks : undefined
+                    hasFiles || streaming ? parseReplyBlocks : undefined
                   }
                 >
                   {normalized}

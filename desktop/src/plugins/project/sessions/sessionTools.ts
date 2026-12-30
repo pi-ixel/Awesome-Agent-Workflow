@@ -40,14 +40,28 @@ export interface SessionToolContext {
   ) => Promise<RequestPermissionOutcome>;
 }
 
+/** 一次授权是为哪段对话里的哪次调用问的。 */
+export interface PermissionOrigin {
+  readonly sessionId: string;
+  /** 有的 Agent 只说要进哪个目录，是看还是改要看那次调用；对不上时没有。 */
+  readonly call?:
+    | {
+        readonly toolKind: string | null;
+        readonly rawInput: unknown;
+        readonly locations?: readonly { readonly path: string }[];
+      }
+    | undefined;
+}
+
 export type SessionToolProvider = ((
   context: SessionToolContext,
 ) => readonly McpServer[] | Promise<readonly McpServer[]>) & {
   readonly connectionForProject?: (path: string) => string | undefined;
-  /** 这次调用的是不是它给的工具，且用户已经同意不用逐次批准；拿不准时答否。 */
+  /** 用户已经同意这次调用不用逐次批准，如它给的工具；拿不准时答否。 */
   readonly isTrustedCall?: (
     workspacePath: string,
     toolCall: Readonly<Record<string, unknown>>,
+    origin?: PermissionOrigin,
   ) => boolean;
 };
 
@@ -91,9 +105,10 @@ export function createSessionTools(logger: Logger) {
     isTrustedCall(
       workspacePath: string,
       toolCall: Readonly<Record<string, unknown>>,
+      origin?: PermissionOrigin,
     ) {
       return [...providers].some((provider) =>
-        provider.isTrustedCall?.(workspacePath, toolCall),
+        provider.isTrustedCall?.(workspacePath, toolCall, origin),
       );
     },
     /** 登记一个提供方；返回的函数撤销登记。 */

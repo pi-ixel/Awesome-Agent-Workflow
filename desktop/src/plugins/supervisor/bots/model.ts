@@ -1,0 +1,219 @@
+/**
+ * Supervisor 和自建 Bot 的配置，格式一样，每样东西只属于其中一项：
+ * 定位（负责什么）、能力（凭什么做）、规则（要守什么）、自动化（什么时候做）。
+ * 权限（哪些由用户定）在账本里，定时任务在定时任务插件里，都按编号认是谁的。
+ */
+
+/** 总的那个。它的主对话也用这个编号；别的 Bot 的编号就是它主对话的编号。 */
+export const mainBot = "main";
+export const mainName = "Supervisor";
+export const mainDuty = "弄清需求，拆解并分派工作，核对结果，向你汇报";
+
+/** 形象：一张图加一个主色。图都是应用里现有的狐狸，见 ui/fox/faces.ts。 */
+export const faceIds = [
+  "suit",
+  "smile",
+  "consult",
+  "wave",
+  "goggles",
+  "think",
+  "calm",
+  "nap",
+] as const;
+export type FaceId = (typeof faceIds)[number];
+export const tintIds = [
+  "lilac",
+  "rose",
+  "blue",
+  "green",
+  "yellow",
+  "cyan",
+] as const;
+export type Tint = (typeof tintIds)[number];
+export interface BotLook {
+  readonly face: FaceId;
+  readonly tint: Tint;
+  /** 自己上传的图，压小后的 data URL；有它时不看 face。 */
+  readonly picture?: string;
+}
+
+/** 能用哪些工具。读写文件、运行命令是 Agent 自带的，在这里定它可不可以亲自做。 */
+export const toolIds = [
+  "sessions",
+  "works",
+  "files",
+  "commands",
+  "board",
+] as const;
+export type BotTool = (typeof toolIds)[number];
+
+export interface BotRule {
+  readonly id: string;
+  readonly text: string;
+  /** 怎么来的：用户的原话，或在设置里加的。 */
+  readonly from: string;
+  readonly at: number;
+}
+
+export interface SkillText {
+  readonly name: string;
+  /** 什么时候用。 */
+  readonly use: string;
+  readonly text: string;
+}
+export interface BotSkill {
+  /** 元素库里的编号；自己写的以 own- 开头。 */
+  readonly id: string;
+  readonly isOn: boolean;
+  /** 改过的或自己写的才有；没有时用元素库里的，跟着应用更新。 */
+  readonly own?: SkillText;
+}
+
+export interface Bot {
+  readonly id: string;
+  readonly name: string;
+  readonly look: BotLook;
+
+  // ---- 定位：Supervisor 分派时只看这几项 ----
+  readonly duty: string;
+  readonly takes: readonly string[];
+  readonly leaves: readonly string[];
+  /** 做出来的文件放哪；空着时放在那段对话自己的目录里。 */
+  readonly folder: string;
+  /** 接受 Supervisor 分派；关掉后只听用户直接交代。 */
+  readonly isOpen: boolean;
+
+  // ---- 能力 ----
+  readonly skills: readonly BotSkill[];
+  readonly tools: readonly BotTool[];
+  /** 动手前要看的文件和目录。 */
+  readonly sources: readonly string[];
+  /** 用哪个 Agent；空着时跟着应用选中的，第一次用时定下来。 */
+  readonly agentId: string;
+
+  readonly rules: readonly BotRule[];
+
+  // ---- 自动化 ----
+  /** 会话停下后自己去看、自己接着推进。 */
+  readonly isAuto: boolean;
+  readonly dailyLimit: number;
+
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** 能改的部分。 */
+export type BotConfig = Omit<Bot, "id" | "createdAt" | "updatedAt">;
+
+export const botName = (name: string) => name.trim().slice(0, 12);
+
+export const hasTool = (bot: Pick<Bot, "tools">, tool: BotTool) =>
+  bot.tools.includes(tool);
+
+const callWords = "让 叫 找 请 派 由 喊 交给 转给 发给 推给 @".split(" ");
+/** 他的话里点名要谁来做，例如「改完让测试测一遍」；只是说到这个词的不算，例如「补一条测试」。 */
+export const calledBots = (
+  said: string,
+  bots: readonly Bot[],
+): readonly Bot[] =>
+  bots.filter(({ name }) =>
+    said
+      .split(name)
+      .slice(0, -1)
+      .some((before) => {
+        const lead = before.replace(/[\s「“"']+$/, "");
+        return callWords.some((word) => lead.endsWith(word));
+      }),
+  );
+
+export const newBotId = () =>
+  `bot-${Math.random().toString(36).slice(2, 8).padEnd(6, "0")}`;
+export const newRule = (text: string, from: string, at: number): BotRule => ({
+  id: `r-${Math.random().toString(36).slice(2, 8).padEnd(6, "0")}`,
+  text,
+  from,
+  at,
+});
+/** 自己写的技能，编号和元素库里的分得开。 */
+export const newSkillId = () =>
+  `own-${Math.random().toString(36).slice(2, 8).padEnd(6, "0")}`;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const texts = (value: unknown): readonly string[] =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+const flag = (value: unknown, otherwise: boolean) =>
+  typeof value === "boolean" ? value : otherwise;
+const pick = <T extends string>(
+  values: readonly T[],
+  value: unknown,
+  otherwise: T,
+): T => values.find((item) => item === value) ?? otherwise;
+
+function parseRule(value: unknown): readonly BotRule[] {
+  if (!isRecord(value) || !text(value.id) || !text(value.text)) return [];
+  return [
+    {
+      id: text(value.id),
+      text: text(value.text),
+      from: text(value.from),
+      at: typeof value.at === "number" ? value.at : 0,
+    },
+  ];
+}
+export const parseRules = (value: unknown): readonly BotRule[] =>
+  Array.isArray(value) ? value.flatMap(parseRule) : [];
+
+function parseLook(value: unknown): BotLook {
+  const look = isRecord(value) ? value : {};
+  return {
+    face: pick(faceIds, look.face, "suit"),
+    tint: pick(tintIds, look.tint, "lilac"),
+    ...(text(look.picture) ? { picture: text(look.picture) } : {}),
+  };
+}
+
+function parseSkill(value: unknown): readonly BotSkill[] {
+  if (!isRecord(value) || !text(value.id)) return [];
+  const own = isRecord(value.own)
+    ? {
+        name: text(value.own.name),
+        use: text(value.own.use),
+        text: text(value.own.text),
+      }
+    : undefined;
+  return [
+    { id: text(value.id), isOn: value.isOn !== false, ...(own ? { own } : {}) },
+  ];
+}
+
+/** 读出来的一条；没有编号和名字的不用，其余缺了就按默认的。 */
+export function parseBot(value: unknown): Bot | null {
+  if (!isRecord(value) || !text(value.id) || !text(value.name)) return null;
+  const at = typeof value.createdAt === "number" ? value.createdAt : 0;
+  return {
+    id: text(value.id),
+    name: text(value.name),
+    look: parseLook(value.look),
+    duty: text(value.duty),
+    takes: texts(value.takes),
+    leaves: texts(value.leaves),
+    folder: text(value.folder),
+    isOpen: flag(value.isOpen, true),
+    skills: Array.isArray(value.skills) ? value.skills.flatMap(parseSkill) : [],
+    tools: toolIds.filter((tool) => texts(value.tools).includes(tool)),
+    sources: texts(value.sources),
+    agentId: text(value.agentId),
+    rules: parseRules(value.rules),
+    isAuto: flag(value.isAuto, true),
+    dailyLimit:
+      typeof value.dailyLimit === "number" && value.dailyLimit >= 0
+        ? value.dailyLimit
+        : 60,
+    createdAt: at,
+    updatedAt: typeof value.updatedAt === "number" ? value.updatedAt : at,
+  };
+}

@@ -1,12 +1,14 @@
 /**
- * 中间的对话：首页是和 Supervisor 的主对话，每件事各有一段。
+ * 中间的对话：和 Supervisor、和每个 Bot 各有一段主对话，每件事各一段。
  * 用的是应用的主会话视图，过程、模型、提问、授权都和项目会话一样。
  */
 import {
   createElement,
   memo,
+  useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -35,18 +37,30 @@ import {
   SparklesIcon,
 } from "../../../shared/ui/icons.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
+import { mainBot, type Bot } from "../bots/model.ts";
 import { isPendingPermissionForThread } from "../ledger/ledger.ts";
 import { isAsked } from "../matters/asks.ts";
-import { isOpen, projectOf, type Matter } from "../matters/model.ts";
+import { isOpen, isUpward, projectOf, type Matter } from "../matters/model.ts";
 import { mainThread } from "../threads/threads.ts";
 import { AskLine, SessionAction, useAskText, useLatestTalk } from "./Asks.tsx";
+import { BotHeader } from "./bots/BotHeader.tsx";
+import { BotIntro } from "./bots/BotIntro.tsx";
+import { ConfigNotes } from "./bots/ConfigNotes.tsx";
+import { BotFace } from "./fox/BotFace.tsx";
 import { resolveMatterDockPose } from "./fox/pose.ts";
 import { SupervisorComposerFox } from "./fox/SupervisorComposerFox.tsx";
-import { SupervisorPortrait } from "./fox/SupervisorPortrait.tsx";
 import { PendingPermissions } from "./LedgerView.tsx";
-import { iconClass, MatterReferences, useMatterStatus } from "./parts.tsx";
 import {
+  iconClass,
+  MatterReferences,
+  useMatterStatus,
+  withName,
+} from "./parts.tsx";
+import {
+  useBot,
+  useGo,
   useInboxSummary,
   useIsFocused,
   useIsThinking,
@@ -58,8 +72,16 @@ import { EarlierSegments, MatterOrigin, Transcript } from "./Transcript.tsx";
 
 const EMPTY_DRAFT_PROMPTS: readonly [] = [];
 
-const approvalNote =
-  "Supervisor 记事项、给执行会话派活和发消息、改看板和定时任务，用的是应用自己的工具，不会逐次问你，做过什么在设置的「运行记录」里能看到。它自己动手改文件、运行命令，还是每次问你。";
+const renewEntry = (onSelect: () => void): ContextMenuEntry => ({
+  id: "renew",
+  label: "开始新的一段",
+  description: "前面的还能看，它也记得要点",
+  icon: <MessageCirclePlusIcon className="ui-icon-16" />,
+  onSelect,
+});
+
+const approvalNoteOf = ({ id, name }: Bot) =>
+  `${withName("", name, "记事项")}、${id === mainBot ? "给执行会话派活和发消息、改看板和定时任务" : "交回结果、改定时任务"}，用的是应用自己的工具，不会逐次问你；看你已有的项目、往自己的目录里写稿子也不问。做过什么在设置的「运行记录」里能看到。它自己动手改项目里的文件、运行命令，还是每次问你。`;
 
 /** 事项页输入框上方的伏案狐狸：仅在当前事项局部订阅提问、思考与待授权态，不牵连整个 ThreadView 重渲染。 */
 const MatterComposerFox = memo(function MatterComposerFox({
@@ -89,6 +111,7 @@ const MatterComposerFox = memo(function MatterComposerFox({
 export function ThreadView() {
   const { view, threads, matters, actions, chat, conversationView, home } =
     useSupervisor();
+  const run = useRun();
   const threadId = useStore(view, (state) => state.threadId);
   const pageError = useStore(view, (state) => state.error);
   const thread = useStore(threads.store, (state) => state.threads[threadId]);
@@ -102,7 +125,31 @@ export function ThreadView() {
   const matter = useStore(matters.store, ({ items }) =>
     items.find(({ id }) => id === threadId),
   );
-  const View = useRegisteredSnapshot(conversationView, (state) => state?.View);
+  const { View, Pending } =
+    useRegisteredSnapshot(conversationView, (state) => state) ?? {};
+  const waiting = useStore(chat.store, (state) => state.outbox[threadId]);
+  // 输入法拼到一半时不换，拼完再换。
+  const [isComposing, setComposing] = useState(false);
+  const isLive = isShown && View !== undefined && !isComposing;
+  const caret = useRef<{ readonly start: number; readonly end: number }>(null);
+  const rememberCaret = useCallback((at: typeof caret.current) => {
+    caret.current = at;
+  }, []);
+  const body = useRef<HTMLDivElement>(null);
+  // 换成会话视图后，光标还在原来的地方。
+  useEffect(() => {
+    const at = caret.current;
+    if (!isLive || !at) return;
+    caret.current = null;
+    const frame = requestAnimationFrame(() => {
+      const input = body.current?.querySelector<HTMLTextAreaElement>(
+        "[data-chat-input] textarea",
+      );
+      input?.focus({ preventScroll: true });
+      input?.setSelectionRange(at.start, at.end);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isLive]);
 
   // 开着但应用不在前台，不算看过。
   const isFocused = useIsFocused();
@@ -127,10 +174,15 @@ export function ThreadView() {
   const earlier = segments.filter((segment) => segment !== current);
   const error = openError || showError;
   const isMain = threadId === mainThread;
+  const bot = useBot(matter ? matter.owner : (thread?.owner ?? threadId));
+  /** 某个 Bot 的主对话。 */
+  const isBotChat = !isMain && bot.id === threadId;
   const workspacePath = home();
+  // 伏案的是 Supervisor，Bot 自己那几份不画它。
+  const isOwn = matter !== undefined && matter.owner === undefined;
   const composerDecoration = useMemo(
-    () => (matter ? <MatterComposerFox matter={matter} /> : null),
-    [matter],
+    () => (matter && isOwn ? <MatterComposerFox matter={matter} /> : null),
+    [matter, isOwn],
   );
   const origin = matter && <MatterOrigin matter={matter} seed={thread?.seed} />;
   // 现在这段的前面接什么：换过一段的接以前的，事项的第一段接当时怎么谈的。
@@ -140,34 +192,52 @@ export function ThreadView() {
     ) : (
       origin
     );
-  const tail = isMain ? (
-    !earlier.length && !current?.hasTalked ? (
-      <MainEmpty />
-    ) : undefined
+  const isNew = !earlier.length && !current?.hasTalked;
+  const tail = matter ? (
+    <MatterTail matter={matter} ownerId={bot.id} />
+  ) : isNew && isMain ? (
+    <MainEmpty bot={bot} />
+  ) : isNew && isBotChat ? (
+    <BotIntro bot={bot} />
   ) : (
-    matter && <MatterTail matter={matter} />
+    <ConfigNotes threadId={threadId} ownerId={bot.id} />
   );
+  const canRenew = isShown && current?.hasTalked === true;
   return (
     <section
-      aria-label={isMain ? "首页" : (matter?.title ?? thread?.title ?? "对话")}
+      aria-label={
+        isMain
+          ? "首页"
+          : (matter?.title ?? (isBotChat ? bot.name : thread?.title) ?? "对话")
+      }
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base"
     >
       {matter ? (
-        <MatterHeader matter={matter} canRenew={current?.hasTalked === true} />
+        <MatterHeader
+          matter={matter}
+          bot={bot}
+          canRenew={current?.hasTalked === true}
+        />
+      ) : isBotChat ? (
+        <BotHeader
+          bot={bot}
+          tab="chat"
+          entries={
+            canRenew
+              ? [renewEntry(() => void run(threads.renew(threadId)))]
+              : []
+          }
+        />
       ) : (
         <Header
           menu={
             <div className="flex shrink-0 items-center gap-1.5">
               {isMain && <InboxJump />}
-              <Menu
-                threadId={threadId}
-                canRenew={isShown && current?.hasTalked === true}
-                isMain={isMain}
-              />
+              <Menu threadId={threadId} canRenew={canRenew} isMain={isMain} />
             </div>
           }
         >
-          <Title>{isMain ? "Supervisor" : (thread?.title ?? "")}</Title>
+          <Title>{isMain ? bot.name : (thread?.title ?? "")}</Title>
         </Header>
       )}
       {pageError && (
@@ -179,57 +249,92 @@ export function ThreadView() {
         />
       )}
       <MatterReferences currentId={threadId}>
-        {isShown && workspacePath && View ? (
-          <div className="relative flex min-h-0 flex-1 flex-col">
+        {isLive && workspacePath ? (
+          <div ref={body} className="relative flex min-h-0 flex-1 flex-col">
             {/* 会话视图由项目插件注入，引用稳定，不是渲染时新建的组件。 */}
             {createElement(View, {
               workspacePath,
               extension: null,
               draftPrompts: EMPTY_DRAFT_PROMPTS,
-              approvalNote,
+              approvalNote: approvalNoteOf(bot),
               isPlain: true,
               draftOwner: threadId,
-              placeholder: "对 Supervisor 说",
+              placeholder: withName("对", bot.name, "说"),
               ...(lead ? { lead } : {}),
               ...(tail ? { tail } : {}),
               composerDecoration,
             })}
           </div>
         ) : (
-          isLoaded && (
-            <Transcript
-              lead={earlier.length ? undefined : lead}
-              segments={current?.hasTalked ? [current] : segments.slice(-1)}
-              footer={
-                error ? (
-                  <Callout
-                    tone="danger"
-                    title={error}
-                    actions={
-                      <ActionButton
-                        tone="secondary"
-                        size="compact"
-                        onClick={() => void chat.retry()}
-                      >
-                        重试
-                      </ActionButton>
-                    }
-                  />
+          isLoaded &&
+          workspacePath &&
+          Pending && (
+            <Pending
+              workspacePath={workspacePath}
+              draftOwner={threadId}
+              placeholder={withName("对", bot.name, "说")}
+              composerDecoration={composerDecoration}
+              onCaret={rememberCaret}
+              status={!error && <Connecting />}
+              onSend={(text) => chat.sendSoon(threadId, text)}
+              onComposing={setComposing}
+            >
+              {isNew && !waiting?.length ? (
+                isMain ? (
+                  <MainEmpty bot={bot} isPending />
+                ) : isBotChat ? (
+                  <BotIntro bot={bot} isPending />
                 ) : (
-                  <span
-                    role="status"
-                    className="flex items-center gap-2 text-ui-sm text-ink-mute"
-                  >
-                    <Spinner className="ui-icon-14 shrink-0" />
-                    正在接上…
-                  </span>
+                  lead
                 )
-              }
-            />
+              ) : (
+                <Transcript
+                  lead={earlier.length ? undefined : lead}
+                  segments={current?.hasTalked ? [current] : segments.slice(-1)}
+                  waiting={waiting ?? []}
+                />
+              )}
+              {error && (
+                <Callout
+                  tone="danger"
+                  title={error}
+                  actions={
+                    <ActionButton
+                      tone="secondary"
+                      size="compact"
+                      onClick={() => void chat.retry()}
+                    >
+                      重试
+                    </ActionButton>
+                  }
+                />
+              )}
+            </Pending>
           )
         )}
       </MatterReferences>
     </section>
+  );
+}
+
+const connectingDelayMs = 800;
+/** 多数时候马上就好，不提；慢了才在输入框角上说一声。 */
+function Connecting() {
+  const [isSlow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), connectingDelayMs);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    isSlow && (
+      <span
+        role="status"
+        className="chip-in flex items-center gap-1.5 text-ui-sm text-ink-mute"
+      >
+        <Spinner className="ui-icon-12 shrink-0" />
+        正在连接 Agent，可以先发消息
+      </span>
+    )
   );
 }
 
@@ -257,13 +362,17 @@ const Title = ({ children }: { readonly children: string }) => (
 
 function MatterHeader({
   matter,
+  bot,
   canRenew,
 }: {
   readonly matter: Matter;
+  /** 归谁管。 */
+  readonly bot: Bot;
   readonly canRenew: boolean;
 }) {
   const { view, actions } = useSupervisor();
   const run = useRun();
+  const go = useGo();
   const projects = useProjects();
   const isPanelOpen = useStore(view, (state) => state.isPanelOpen);
   const [isRenaming, setRenaming] = useState(false);
@@ -282,15 +391,32 @@ function MatterHeader({
         </>
       }
     >
-      {project && (
+      {bot.id !== mainBot ? (
         <>
-          <span className="max-w-40 min-w-0 shrink-3 truncate text-ui-base text-ink-mute">
-            {projects.name(project)}
-          </span>
+          <NavigationRow
+            layout="compound"
+            data-hint={withName("", bot.name, "的全部工作")}
+            className="flex-none! items-center gap-2 text-ui-base text-ink-mute hover:text-ink"
+            onClick={() => go.works(bot.id)}
+          >
+            <BotFace look={bot.look} size="small" />
+            {bot.name}
+          </NavigationRow>
           <span className="shrink-0 text-ink-ghost">/</span>
         </>
+      ) : (
+        project && (
+          <>
+            <span className="max-w-40 min-w-0 shrink-3 truncate text-ui-base text-ink-mute">
+              {projects.name(project)}
+            </span>
+            <span className="shrink-0 text-ink-ghost">/</span>
+          </>
+        )
       )}
-      <FlagIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+      {bot.id === mainBot && (
+        <FlagIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+      )}
       {isRenaming ? (
         <TitleInput
           title={matter.title}
@@ -354,7 +480,11 @@ function TitleInput({
 /** 做到几条；点开看进展。还没谈出标准时没有。 */
 function ProgressChip({ matter }: { readonly matter: Matter }) {
   const { view } = useSupervisor();
-  const isPanelOpen = useStore(view, (state) => state.isPanelOpen);
+  // 右边正在看文件时，点了换成进展。
+  const isPanelOpen = useStore(
+    view,
+    (state) => state.isPanelOpen && !state.openedFile,
+  );
   const { part, count } = useMatterStatus(matter);
   return (
     <ActionButton
@@ -374,7 +504,9 @@ function ProgressChip({ matter }: { readonly matter: Matter }) {
           </span>
         )
       }
-      onClick={() => view.setState({ isPanelOpen: !isPanelOpen })}
+      onClick={() =>
+        view.setState({ isPanelOpen: !isPanelOpen, openedFile: null })
+      }
     >
       {count || "进展"}
     </ActionButton>
@@ -471,15 +603,7 @@ function Menu({
         ? [{ type: "separator" as const }]
         : []),
       ...(canRenew
-        ? [
-            {
-              id: "renew",
-              label: "开始新的一段",
-              description: "前面的还能看，它也记得要点",
-              icon: <MessageCirclePlusIcon className="ui-icon-16" />,
-              onSelect: () => void run(threads.renew(threadId)),
-            },
-          ]
+        ? [renewEntry(() => void run(threads.renew(threadId)))]
         : []),
     ];
   }, [
@@ -531,13 +655,25 @@ function Menu({
  * 事项的对话最后：在等他定、而它最后那句还没说到的，摆出来；授权也在这里处理。
  * 底下留出输入框上狐狸的高度，不让它挡住最后一行。
  */
-function MatterTail({ matter }: { readonly matter: Matter }) {
+function MatterTail({
+  matter,
+  ownerId,
+}: {
+  readonly matter: Matter;
+  readonly ownerId: string;
+}) {
   const { reply, isRunning } = useLatestTalk();
   const text = useAskText(matter);
   const { waiting } = matter;
-  const isAsking = waiting !== undefined && !waiting.isHeard && !isRunning;
+  // 等的是交代它的一方时，不问用户。
+  const isAsking =
+    waiting !== undefined &&
+    !isUpward(waiting.kind) &&
+    !waiting.isHeard &&
+    !isRunning;
   return (
     <div className="supervisor-matter-tail flex flex-col items-start gap-3 empty:hidden">
+      <ConfigNotes threadId={matter.id} ownerId={ownerId} />
       {isAsking && !isAsked(reply, text) && (
         <AskLine matter={matter} currentId={matter.id} />
       )}
@@ -567,14 +703,21 @@ function InboxJump() {
 }
 
 /** 第一次进入主对话、还没有任何消息时的简洁欢迎与快捷指令。 */
-function MainEmpty() {
+function MainEmpty({
+  bot,
+  isPending = false,
+}: {
+  readonly bot: Bot;
+  /** 会话还没接上，应用的当前会话还是别的。 */
+  readonly isPending?: boolean;
+}) {
   const { chat } = useSupervisor();
   const { hasTalked } = useLatestTalk();
   const quickActions = useStore(chat.store, (state) => state.quickActions);
-  if (hasTalked) return null;
+  if (hasTalked && !isPending) return null;
   return (
     <div className="my-auto flex flex-col items-center gap-5 pt-12 pb-10 text-center">
-      <SupervisorPortrait pose="ready" size="hero" />
+      <BotFace look={bot.look} size="hero" />
       <div className="flex w-full max-w-2xl flex-col items-center gap-4 text-ui-xl leading-loose text-balance text-ink *:max-w-full">
         <p>想做什么，说一声就行。</p>
         {quickActions.length > 0 && (

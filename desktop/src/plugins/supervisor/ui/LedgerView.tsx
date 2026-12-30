@@ -1,4 +1,4 @@
-/** 账本：等你决定的申请，和 Supervisor 做过的事。什么时候问你在 Boundaries。 */
+/** 账本：等你决定的申请，和 Supervisor、各个 Bot 做过的事。 */
 import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Callout } from "../../../shared/ui/Callout.tsx";
@@ -17,8 +17,16 @@ import {
   type LedgerChange,
   type LedgerRecord,
 } from "../ledger/ledger.ts";
+import { mainBot } from "../bots/model.ts";
+import { ownerOfExecutor } from "../schedules/executor.ts";
 import { MarkdownLine, ProjectTag } from "./parts.tsx";
-import { timeText, useRun, useSupervisor } from "./supervisorHooks.ts";
+import {
+  timeText,
+  useGo,
+  useMainName,
+  useRun,
+  useSupervisor,
+} from "./supervisorHooks.ts";
 
 /** 等用户决定的申请；给出对话时只列在那里申请的。 */
 export function PendingPermissions({
@@ -176,6 +184,10 @@ function GroupCard({ group }: { readonly group: Group }) {
   const { records } = group;
   const first = records[0]!;
   const isRegistered = records.some(({ source }) => source === "self");
+  const { bots } = useSupervisor();
+  const main = useMainName();
+  const hasOthers = useStore(bots.store, (state) => state.bots.length > 1);
+  const speaker = records.find(({ bot }) => bot)?.bot?.name ?? main;
   return (
     <li className="rounded-popover border border-line bg-surface px-3.5 py-2.5">
       <div className="flex items-baseline gap-2 text-ui-caption">
@@ -190,8 +202,13 @@ function GroupCard({ group }: { readonly group: Group }) {
             ? `${first.trigger.isScheduled ? "定时任务" : first.trigger.id.startsWith("run:") ? "会话有变化" : "你说"}：${first.trigger.text}`
             : first.by === "user"
               ? "你的操作"
-              : "Supervisor"}
+              : speaker}
         </span>
+        {first.trigger && hasOthers && (
+          <span className="ml-auto max-w-40 shrink-0 truncate text-ui-sm text-ink-mute">
+            {speaker}
+          </span>
+        )}
       </div>
       <ul className="mt-1 flex flex-col">
         {records.map((record) => (
@@ -368,7 +385,8 @@ function Detail({
 }
 
 function Change({ change }: { readonly change: LedgerChange }) {
-  const { matters, board, openMatter, view, scheduledTasks } = useSupervisor();
+  const { matters, board, bots, openMatter, scheduledTasks } = useSupervisor();
+  const go = useGo();
   const items = useStore(matters.store, (state) => state.items);
   const exists =
     change.kind === "matter"
@@ -377,8 +395,10 @@ function Change({ change }: { readonly change: LedgerChange }) {
         ? scheduledTasks.store
             .getState()
             .tasks.some((task) => task.id === change.id && !task.deleted)
-        : change.kind === "task" &&
-          board.tasks.getState().some(({ id }) => id === change.id);
+        : change.kind === "bot"
+          ? bots.get(change.id) !== undefined
+          : change.kind === "task" &&
+            board.tasks.getState().some(({ id }) => id === change.id);
   return (
     <div className="flex flex-col gap-0.5">
       {exists ? (
@@ -388,11 +408,19 @@ function Change({ change }: { readonly change: LedgerChange }) {
               change.kind === "matter"
                 ? openMatter(change.id)
                 : change.kind === "schedule"
-                  ? view.setState({
-                      page: "settings",
-                      settingsTab: "schedules",
-                    })
-                  : board.openTask(change.id)
+                  ? go.settings(
+                      scheduledTasks.store
+                        .getState()
+                        .tasks.flatMap(({ id, executor }) =>
+                          id === change.id && executor
+                            ? (ownerOfExecutor(executor) ?? [])
+                            : [],
+                        )[0] ?? mainBot,
+                      "auto",
+                    )
+                  : change.kind === "bot"
+                    ? go.settings(change.id, "position")
+                    : board.openTask(change.id)
             }
           >
             {change.title}

@@ -37,12 +37,15 @@ export function askText(
   {
     projectName,
     request,
+    isOwn = false,
   }: {
     readonly projectName: (path: string) => string;
-    /** 执行会话停在哪次授权或提问上。 */
+    /** 停在哪次授权或提问上。 */
     readonly request?:
       | { readonly kind: "permission" | "questions"; readonly text: string }
       | undefined;
+    /** 停下的是这件事自己的对话，不是派出去的执行会话。 */
+    readonly isOwn?: boolean;
   },
 ): string {
   const project = projectOf(matter);
@@ -54,7 +57,13 @@ export function askText(
     project && isOneProject && text.startsWith("[[")
       ? `${projectName(project)} 的${text}`
       : text;
-  if (!waiting) return `${which}，有一步要你允许才能接着做。`;
+  const stopped =
+    request &&
+    (request.kind === "permission"
+      ? `${which}，要做这一步，你允许吗？\n\n\`${request.text.replaceAll("`", "'")}\``
+      : `${which}，会话在问：${request.text}`);
+  if (isOwn || !waiting)
+    return stopped ?? `${which}，有一步要你允许才能接着做。`;
   const said = waiting.text.trim();
   // 程序记下的原因和以前写成一大段的，只取第一句。
   const lead = bare(firstSentence(said));
@@ -64,9 +73,7 @@ export function askText(
         ? `${which}，我打算做成这样：${bare(goal)}。可以开始吗？`
         : `${which}，可以开始吗？`;
     case "session":
-      return request?.kind === "permission"
-        ? `${which}，要做这一步，你允许吗？\n\n\`${request.text.replaceAll("`", "'")}\``
-        : `${which}，${request ? `会话在问：${request.text}` : "执行会话停下来在等你。"}`;
+      return stopped ?? `${which}，执行会话停下来在等你。`;
     case "review":
       if (said === noResultNote)
         return `${which}停下来了，你看看结果，没问题我就收尾，行吗？`;

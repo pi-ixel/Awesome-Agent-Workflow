@@ -94,6 +94,17 @@ it("没写清是哪件事的在前面补上；写清了的照原话", () => {
     ask(asking("session"), { kind: "permission", text: "运行 echo `date`" }),
   ).toContain("你允许吗？\n\n`运行 echo 'date'`");
   expect(ask(matter())).toContain("有一步要你允许");
+  // 停下的是它自己的对话：写要允许什么，不写成那件事原来在等的。
+  const own = (request?: Parameters<typeof askText>[1]["request"]) =>
+    askText(asking("handed", "写好了"), {
+      projectName: () => "商城",
+      request,
+      isOwn: true,
+    });
+  expect(own({ kind: "permission", text: "访问 D:/docs" })).toBe(
+    "商城 的[[大促满减]]，要做这一步，你允许吗？\n\n`访问 D:/docs`",
+  );
+  expect(own()).toBe("商城 的[[大促满减]]，有一步要你允许才能接着做。");
   expect(plainAsk(written)).toBe("商城的大促满减，券打算不叠加，行吗？");
 });
 

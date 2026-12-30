@@ -932,16 +932,34 @@ for (const deviceScaleFactor of [1, 1.25]) {
       // 这一页比较长；滚动会停在小数位置，边缘的灰度跟着变，放高到不用滚动再量。
       await page.setViewportSize({ width: 1000, height: 3000 });
       await page.goto("/tests/visual/supervisorFixture.html?page=settings");
-      const supervisorTabs = page.getByRole("navigation", { name: "设置分类" });
-      await supervisorTabs.getByRole("button", { name: "定时任务" }).click();
+      const supervisorTabs = page.getByRole("tablist", { name: "设置分类" });
+      await supervisorTabs.getByRole("tab", { name: "能力", exact: true }).click();
       await applyAppearance();
+      for (const name of switchCoverage["plugins/supervisor/ui/settings/AbilitySettings.tsx"].flat()) {
+        const control = page.getByRole("switch", { name, exact: true });
+        if (!(await control.isChecked())) {
+          await control.press("Space");
+          await control.evaluate(element => element.blur());
+        }
+        await page.mouse.move(0, 0);
+        await expectSameInk(name, control);
+      }
+      await supervisorTabs.getByRole("tab", { name: "自动化", exact: true }).click();
       await page.mouse.move(0, 0);
-      for (const name of switchCoverage["plugins/supervisor/ui/settings/ScheduleSettings.tsx"].flat()) await expectSameInk(name);
-      await supervisorTabs.getByRole("button", { name: "通用" }).click();
-      // 收着的，展开了才量得到。
-      await page.getByRole("button", { name: "内置能力" }).click();
+      for (const name of switchCoverage["plugins/supervisor/ui/settings/AutoSettings.tsx"].flat()) await expectSameInk(name);
+      await supervisorTabs.getByRole("tab", { name: "Bot", exact: true }).click();
+      await page.mouse.move(0, 0);
+      for (const name of switchCoverage["plugins/supervisor/ui/settings/TeamSettings.tsx"].flat()) await expectSameInk(name);
+      await supervisorTabs.getByRole("tab", { name: "通用", exact: true }).click();
       await page.mouse.move(0, 0);
       for (const name of switchCoverage["plugins/supervisor/ui/settings/GeneralSettings.tsx"].flat()) await expectSameInk(name);
+
+      await page.goto("/tests/visual/supervisorFixture.html?page=create");
+      await page.getByRole("region", { name: "最近反复做的" }).getByText("整理周报").click();
+      for (let step = 0; step < 4; step += 1) await page.getByRole("button", { name: "下一步" }).click();
+      await applyAppearance();
+      await page.mouse.move(0, 0);
+      for (const name of switchCoverage["plugins/supervisor/ui/create/steps.tsx"].flat()) await expectSameInk(name);
 
       await page.goto("/tests/visual/scheduledTasksFixture.html?task=tickets");
       await applyAppearance();

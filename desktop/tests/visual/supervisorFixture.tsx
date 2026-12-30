@@ -3,12 +3,14 @@ import { createRoot } from "react-dom/client";
 import { createStore } from "zustand";
 import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
 import type {
+  PendingConversationProps,
   ProjectConversationViewProps,
   ProjectService,
   SessionDoing,
 } from "../../src/plugins/project/service.ts";
 import { createBoard } from "../../src/plugins/taskBoard/board/state.ts";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
+import { PendingConversation } from "../../src/plugins/project/conversation/ui/PendingConversation.tsx";
 import { SessionView } from "../../src/plugins/project/conversation/ui/SessionView.tsx";
 import { registerToolLabel } from "../../src/plugins/project/conversation/ui/workflowToolLabel.ts";
 import {
@@ -20,9 +22,17 @@ import type {
   SessionItem,
   UserMessageItem,
 } from "../../src/plugins/project/conversation/types.ts";
+import type { ComposerPrefillListener } from "../../src/plugins/project/composer/types.ts";
 import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
+import { createBotConfig } from "../../src/plugins/supervisor/bots/config.ts";
+import { createBotLifecycle } from "../../src/plugins/supervisor/bots/lifecycle.ts";
+import { mainBot } from "../../src/plugins/supervisor/bots/model.ts";
+import { createBots } from "../../src/plugins/supervisor/bots/store.ts";
 import { createChat } from "../../src/plugins/supervisor/chat/chat.ts";
-import { createLedger } from "../../src/plugins/supervisor/ledger/ledger.ts";
+import {
+  asksOf,
+  createLedger,
+} from "../../src/plugins/supervisor/ledger/ledger.ts";
 import { ownToolTitle } from "../../src/plugins/supervisor/ledger/recorder.ts";
 import { createMatterActions } from "../../src/plugins/supervisor/matters/actions.ts";
 import {
@@ -39,6 +49,7 @@ import {
   createSettings,
   defaultSettings,
 } from "../../src/plugins/supervisor/settings/settings.ts";
+import { executorOf } from "../../src/plugins/supervisor/schedules/executor.ts";
 import { createMemoryDocs } from "../../src/plugins/supervisor/storage/docs.ts";
 import {
   createThreads,
@@ -46,6 +57,7 @@ import {
 } from "../../src/plugins/supervisor/threads/threads.ts";
 import { createWorkflowSource } from "../../src/plugins/supervisor/workflows/source.ts";
 import { createWorkRunner } from "../../src/plugins/supervisor/works/runner.ts";
+import { createCreation } from "../../src/plugins/supervisor/ui/create/creation.ts";
 import { createView } from "../../src/plugins/supervisor/ui/view.ts";
 import {
   createScheduler,
@@ -58,12 +70,22 @@ import {
 import { TaskEditor } from "../../src/plugins/scheduledTasks/ui/TaskEditor.tsx";
 import { SupervisorSidebar } from "../../src/plugins/supervisor/ui/SupervisorSidebar.tsx";
 import { SupervisorWorkspace } from "../../src/plugins/supervisor/ui/SupervisorWorkspace.tsx";
-import { SupervisorUiContext } from "../../src/plugins/supervisor/ui/supervisorHooks.ts";
+import {
+  SupervisorUiContext,
+  type SupervisorUi,
+} from "../../src/plugins/supervisor/ui/supervisorHooks.ts";
 import { createApprovalStore } from "../../src/plugins/project/interactions/approvalStore.ts";
 import { describeRequest } from "../../src/plugins/project/interactions/sessionRequest.ts";
 import { createSessionRequestDialog } from "../../src/plugins/project/interactions/ui/SessionRequestDialog.tsx";
 import { createTestProjectPreferences } from "../helpers/projectPreferences.tsx";
 import { fakeProject } from "../plugins/supervisor/harness.ts";
+import {
+  botChanges,
+  botMatters,
+  bots as botSamples,
+  proposals,
+  draft,
+} from "./supervisorBotSamples.ts";
 import "../../src/shared/styles/index.css";
 
 const params = new URLSearchParams(location.search);
@@ -398,6 +420,19 @@ const matters: readonly Matter[] = params.has("empty")
             },
             checkedAt: at,
           },
+          {
+            id: "c2",
+            text: "非法报错：安装包的来源填错时直接报错，不写入任何文件",
+            state: "met",
+            note: "三种错误的来源都报错，目录没有变化",
+            evidence: {
+              kind: "command",
+              quote: "Error: 不支持的来源 ftp",
+              from: "node --input-type=module -e \" import { install } from 'file:///D:/dev/docs/packages/skills/src/install/index.js'; import { rollback } from 'file:///D:/dev/docs/packages/skills/src/rollback.js'; … （Supervisor 自己跑的）",
+              at,
+            },
+            checkedAt: at,
+          },
         ],
         waiting: {
           kind: "review",
@@ -412,6 +447,10 @@ const matters: readonly Matter[] = params.has("empty")
             {
               target: "tests/skills/upgrade.test.ts",
               detail: "新增跨版本升级配置保留与卸载残留校验 3 条用例",
+            },
+            {
+              target: "技能来源：校验、报错和清理以及对应的接口文档",
+              detail: "来源填错时直接报错，不写入任何文件",
             },
           ],
           attention:
@@ -483,6 +522,11 @@ const matters: readonly Matter[] = params.has("empty")
         ],
       }),
     ];
+/** 一个 Bot 都还没建的样子，用 nobots 看。 */
+const team = params.has("empty") || params.has("nobots") ? [] : botSamples;
+const allMatters: readonly Matter[] = team.length
+  ? [...matters, ...botMatters]
+  : matters;
 const runRecord = (id: string, extra: Partial<RunRecord>): RunRecord => ({
   id,
   threadId: "main",
@@ -537,6 +581,21 @@ const runRecords = params.has("empty")
         error: "网络断开",
         reply: "",
       }),
+      ...team.slice(0, 1).map(({ id, name }) =>
+        runRecord("r4", {
+          threadId: "m-dev-2",
+          matterId: "m-dev-2",
+          matterTitle: "日报差 1 分的问题",
+          bot: { id, name },
+          trigger: {
+            kind: "user",
+            text: "昨天的日报和订单服务差 1 分，查一下",
+          },
+          startedAt: at - 30_000,
+          endedAt: at + 20_000,
+          reply: "查到了：退款按件取整，日报按单取整。",
+        }),
+      ),
     ];
 const segment = (sessionId: string, extra: Partial<Segment> = {}): Segment => ({
   agentId: "chrys",
@@ -551,7 +610,7 @@ const segment = (sessionId: string, extra: Partial<Segment> = {}): Segment => ({
 const store = createMemoryDocs();
 await store.put(
   "matter",
-  matters.map((item) => ({
+  allMatters.map((item) => ({
     id: item.id,
     state: statusOf(item),
     at: item.updatedAt,
@@ -572,8 +631,29 @@ await store.put(
   })),
 );
 await store.put(
+  "bot",
+  team.map((bot) => ({ id: bot.id, at: bot.createdAt, data: bot })),
+);
+await store.put(
+  "botChange",
+  (team.length ? botChanges : []).map((change) => ({
+    id: change.id,
+    owner: change.botId,
+    at: change.at,
+    data: change,
+  })),
+);
+await store.put(
   "thread",
   [
+    ...team.map(({ id, name }) => ({
+      id,
+      title: name,
+      segments: [
+        segment(`s-${id}`, id === "bot-qa" ? { hasTalked: undefined } : {}),
+      ],
+      updatedAt: at,
+    })),
     {
       id: "main",
       title: "主对话",
@@ -585,7 +665,7 @@ await store.put(
           ],
       updatedAt: at,
     },
-    ...matters.map(({ id, title }) => ({
+    ...allMatters.map(({ id, title }) => ({
       id,
       title,
       segments: [
@@ -650,6 +730,11 @@ const doings: Readonly<Record<string, SessionDoing>> = {
     step: "核对会话做的结果",
     since: Date.now() - 20_000,
   },
+  "s-qa-1": {
+    said: "整单取消的金额对得上，接着看部分退款。",
+    step: "跑测试",
+    since: Date.now() - 4 * 60_000,
+  },
 };
 const opened: string[] = [];
 const saved: string[] = [];
@@ -712,6 +797,27 @@ const talks: Readonly<Record<string, readonly SessionItem[]>> = {
     },
     answer("a1", "明白，赠品不算进去。购物车的合计跟着改，已经告诉它了。"),
   ],
+  "s-bot-write": [
+    say("u1", "十二月的更新公告写一篇，三项更新都写上。", 1_200_000),
+    answer(
+      "a1",
+      "写好了：D:\\dev\\docs\\公告\\十二月更新.md。三项更新各一段，文末有三个标题备选。",
+    ),
+    say("u2", "标题太长了，以后标题都控制在 15 个字以内。"),
+    answer(
+      "a2",
+      "记下了，以后标题不超过 15 个字。这篇改成《会员日满 300 减 50》。",
+    ),
+  ],
+  "s-bot-qa": [],
+  "s-m-dev-2": [
+    say("u1", "昨天的日报和订单服务差 1 分，查一下。"),
+    answer("a1", "查到了：退款按件取整，日报按单取整，部分退款时就会差 1 分。"),
+  ],
+  "s-m-qa-1": [
+    say("u1", "退款的边界多看几种。"),
+    answer("a1", "好，部分退款、整单取消和跨门槛退款都会跑一遍。"),
+  ],
   "s-m-review": [
     say("u1", "技能管理的回归用例补一下。"),
     answer(
@@ -753,10 +859,24 @@ const focusHome = (sessionId: string) => {
     ...left.get(sessionId),
   });
 };
+/** 连接 Agent 要等多久由用例定：`connecting` 时一直等到 `connect()`。 */
+let connect = () => {};
+const connected = params.has("connecting")
+  ? new Promise<void>((resolve) => {
+      connect = resolve;
+    })
+  : Promise.resolve();
+const prefills = new Set<ComposerPrefillListener>();
 const project = {
   projects: { workspace },
   sessions: {
     ...fake.service.sessions,
+    openPluginSession: async (
+      request: Parameters<typeof fake.service.sessions.openPluginSession>[0],
+    ) => {
+      await connected;
+      return fake.service.sessions.openPluginSession(request);
+    },
     lendForeground: () => () => workspace.setState({ activePath: web }),
     openSessionFromEntry: (_path: string, sessionId: string) => {
       opened.push(sessionId);
@@ -779,6 +899,7 @@ const project = {
     composer: {
       prefill: (text: string) => {
         filled.push(text);
+        for (const listener of prefills) listener(text, []);
         return true;
       },
     },
@@ -813,6 +934,16 @@ const conversationBinding = {
   isActive: () => true,
 } as unknown as ProjectViewBinding;
 const preferences = createTestProjectPreferences();
+const pendingComposer = {
+  imageDrafts: {
+    load: () => Promise.resolve({}),
+    save: () => Promise.resolve(),
+  },
+  subscribePrefill: (listener: ComposerPrefillListener) => {
+    prefills.add(listener);
+    return () => prefills.delete(listener);
+  },
+};
 const conversationView = createStore(() => ({
   View: ({
     draftPrompts,
@@ -838,6 +969,15 @@ const conversationView = createStore(() => ({
         />
       </ProjectPreferencesContext.Provider>
     </ProjectViewContext.Provider>
+  ),
+  Pending: (props: PendingConversationProps) => (
+    <ProjectPreferencesContext.Provider value={preferences}>
+      <PendingConversation
+        {...props}
+        composer={pendingComposer}
+        annotationDrafts={{ getState: () => ({ drafts: {} }) as never }}
+      />
+    </ProjectPreferencesContext.Provider>
   ),
 }));
 
@@ -923,6 +1063,7 @@ const view = createView(
   JSON.stringify({
     page: params.get("page") ?? "chat",
     threadId: params.get("thread") ?? "main",
+    botId: params.get("bot") ?? "main",
   }),
 );
 const settings = createSettings({
@@ -950,6 +1091,8 @@ const runs = createRuns({
   version: () => "a1b2c3",
   agentOf: () => "Chrys",
 });
+/** Bot 记的一行，写明是谁。 */
+const byDev = { bot: { id: "bot-dev", name: "开发" } };
 const trigger = (id: string, text: string) => ({
   trigger: { id, text, agentId: "chrys", sessionId: "s" },
 });
@@ -1033,7 +1176,7 @@ const ledgerLines = [
     at: at - 26_000,
     by: "supervisor",
     source: "tool",
-    title: "交给你决定",
+    title: "请示",
     status: "done",
     isAction: true,
     decision: "ask_user",
@@ -1052,7 +1195,7 @@ const ledgerLines = [
     at: at - 25_000,
     by: "supervisor",
     source: "tool",
-    title: "交给你决定",
+    title: "请示",
     status: "done",
     isAction: true,
     decision: "ask_user",
@@ -1070,7 +1213,7 @@ const ledgerLines = [
     at: at - 24_000,
     by: "supervisor",
     source: "tool",
-    title: "对执行会话说话",
+    title: "交代一句",
     status: "done",
     isAction: true,
     decision: "continue",
@@ -1086,7 +1229,7 @@ const ledgerLines = [
     at: at - 23_500,
     by: "supervisor",
     source: "tool",
-    title: "对执行会话说话",
+    title: "交代一句",
     status: "done",
     isAction: true,
     decision: "continue",
@@ -1107,7 +1250,7 @@ const ledgerLines = [
     at: at - 23_000,
     by: "supervisor",
     source: "tool",
-    title: "交给你决定",
+    title: "请示",
     status: "done",
     isAction: true,
     decision: "ask_user",
@@ -1115,6 +1258,33 @@ const ledgerLines = [
     input: JSON.stringify({ text: "预售商品要不要参加满减？" }),
     ...trigger("d", "满减和优惠券的关系理一下"),
   },
+  ...(team.length
+    ? [
+        {
+          id: "r10",
+          at: at - 22_000,
+          by: "supervisor",
+          source: "tool",
+          title: "请示",
+          status: "done",
+          isAction: true,
+          decision: "ask_user",
+          category: "计算口径",
+          outcome: "followed",
+          said: "按下单当天归账",
+          ...byDev,
+          input: JSON.stringify({
+            text: "跨天的退款记在哪天的日报里？",
+            reply: "按下单当天归账",
+          }),
+          trigger: {
+            id: "f",
+            text: "昨天的日报和订单服务差 1 分，查一下",
+            matterId: "m-dev-2",
+          },
+        },
+      ]
+    : []),
 ].map((entry) => JSON.stringify(entry));
 const asks = ["功能取舍", "结果验收", "修改接口", "修改表结构", "安装依赖"].map(
   (action, index) => ({
@@ -1129,6 +1299,38 @@ const asks = ["功能取舍", "结果验收", "修改接口", "修改表结构",
   }),
 );
 const permissions = [
+  ...(team.length
+    ? [
+        {
+          ...asks[0]!,
+          id: "p-ask-write",
+          action: "提到客户",
+          bot: "bot-write",
+          reason: "你说：文里提到客户名字的，先问我",
+        },
+        {
+          id: "p-dev",
+          action: "删除订单服务里三个过期的迁移脚本",
+          project: api,
+          reason: "日报重算时会误读旧表",
+          status: "pending",
+          askedAt: at,
+          bot: "bot-dev",
+        },
+        {
+          id: "p-qa",
+          action: "清空测试库",
+          project: api,
+          reason: "",
+          status: "allowed",
+          isOnce: true,
+          sessionId: "s-m-qa-1",
+          askedAt: at - day,
+          decidedAt: at - day,
+          bot: "bot-qa",
+        },
+      ]
+    : []),
   ...asks.reverse(),
   {
     id: "p1",
@@ -1228,8 +1430,31 @@ const schedules: TaskData = params.has("empty")
             timeZone: "local",
           },
         },
+        ...team.slice(2).map(({ id }) => ({
+          ...rule,
+          id: "write-weekly",
+          executor: executorOf(id),
+          name: "汇总本周发布",
+          prompt: "把这周发布的内容汇总成一篇",
+          schedule: {
+            kind: "weekly" as const,
+            weekdays: [5],
+            time: "17:00",
+            timeZone: "local" as const,
+          },
+        })),
       ],
       runs: [
+        ...team.slice(2).map(() => ({
+          id: "run-write",
+          taskId: "write-weekly",
+          at: at - 2 * day,
+          status: "success" as const,
+          unread: true as const,
+          result:
+            "本周发布了三项更新：\n\n- 会员日满减\n- 订单页显示会员优惠\n- 退款进度可以查",
+          ...runSession("run-write"),
+        })),
         {
           id: "run-now",
           taskId: "check",
@@ -1286,6 +1511,8 @@ declare global {
       decided: string[];
       filled: string[];
       actions: typeof actions;
+      /** 连上 Agent（配合 `connecting`）。 */
+      connect: () => void;
       /** 在开着的对话里，它用一个工具。 */
       work: (toolName: string) => void;
       /** 在开着的对话里，它回一句。 */
@@ -1300,6 +1527,7 @@ window.supervisorFixture = {
   decided,
   filled,
   actions,
+  connect: () => connect(),
   work: (toolName) =>
     talk(
       {
@@ -1345,6 +1573,95 @@ const agents = {
   scan: () => Promise.resolve(),
 } as never;
 
+// ---- Bot ----
+
+const bots = createBots({
+  docs: store,
+  legacy: () => settings.store.getState(),
+});
+await bots.load();
+const config = createBotConfig({
+  docs: store,
+  bots,
+  setAsk: async (botId, before, after) => {
+    const bot = botId === mainBot ? undefined : botId;
+    const old = asksOf(ledger.store.getState().permissions, bot).find(
+      ({ action }) => action === before,
+    );
+    if (old && after) return void (await ledger.rename(old.id, after));
+    if (old) await ledger.revoke(old.id);
+    if (after)
+      await ledger.allow({
+        action: after,
+        isAsk: true,
+        project: null,
+        ...(bot ? { bot } : {}),
+      });
+  },
+  removeTimer: (id) => scheduler.change(id, { deleted: true }),
+});
+await config.load();
+const lifecycle = createBotLifecycle({
+  bots,
+  ledger,
+  scheduledTasks: { ...scheduler, registerExecutor: () => () => {} },
+  matters: matterStore,
+  actions,
+  threads,
+  executorFor: ({ id, name }) => ({ id: executorOf(id), name }) as never,
+});
+const creation = createCreation({
+  bots,
+  lifecycle,
+  advisor: {
+    recent: () =>
+      params.has("reading")
+        ? new Promise(() => {})
+        : Promise.resolve(params.has("empty") ? [] : proposals),
+    known: () => undefined,
+    forget: () => {},
+    // drafting：停在写到能力那一步；nodraft：没起草出来。
+    describe: (said, _signal, onText) => {
+      if (params.has("nodraft")) return Promise.reject(new Error("断网"));
+      if (!params.has("drafting"))
+        return Promise.resolve({
+          ...proposals[0]!,
+          id: "said",
+          title: said,
+          seen: "",
+        });
+      onText(
+        `{"kinds":[{"title":"发布检查","name":"发布","duty":"发布前检查配置和脚本，给出能不能发的结论","takes":["发布前检查","配置核对"],"leaves":["执行发布"],"skills":["run","fa`,
+      );
+      return new Promise(() => {});
+    },
+  },
+});
+
+let discount = 50;
+let onFileChange = () => {};
+const files: SupervisorUi["files"] = {
+  preview: () =>
+    Promise.resolve({
+      kind: "text",
+      mime: "text/markdown",
+      bytes: 1,
+      content: draft(discount),
+    }),
+  watch: (_paths, changed) => {
+    onFileChange = changed;
+    return Promise.resolve(() => {});
+  },
+  openInFileManager: () => Promise.resolve(),
+};
+/** 它把稿子改了。 */
+Object.assign(window, {
+  reviseDraft: () => {
+    discount = 60;
+    onFileChange();
+  },
+});
+
 createRoot(document.getElementById("root")!).render(
   <SupervisorUiContext
     value={{
@@ -1353,9 +1670,20 @@ createRoot(document.getElementById("root")!).render(
       actions,
       runner,
       threads,
+      bots,
+      config,
+      lifecycle,
+      creation,
+      files,
+      fileActions: {
+        verify: (_root, path) => Promise.resolve({ path, kind: "file" }),
+        open: (path) => view.setState({ openedFile: path }),
+      },
+      pickFolder: () => Promise.resolve("D:/dev/docs/周报"),
+      pickFiles: () => Promise.resolve(["D:/dev/docs/发布说明.md"]),
       waker: {
         store: createStore(() => ({
-          looking: params.has("thinking") ? "m-promo" : null,
+          looking: params.has("thinking") ? ["m-promo"] : [],
           pending: [],
         })),
         wake: () => {},

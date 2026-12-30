@@ -1,9 +1,8 @@
-/** 通用：通知、自动推进，和用得少的几项。 */
+/** 通用：通知、快捷指令、不查看的项目和运行记录，所有 Bot 都按这里的。 */
 import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { pathKey } from "../../../../shared/panelPaths.ts";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
-import { IntegerSettingInput } from "../../../../shared/ui/SettingsPageParts.tsx";
 import { Listbox, ToggleSwitch } from "../../../../shared/ui/controls.tsx";
 import {
   ActivityIcon,
@@ -12,12 +11,8 @@ import {
   ChevronRightIcon,
   FolderGlyph,
   HandIcon,
-  PlayIcon,
-  RefreshIcon,
-  SparklesIcon,
   TerminalIcon,
 } from "../../../../shared/ui/icons.tsx";
-import { sections } from "../../agent/content.ts";
 import type { SupervisorSettings } from "../../settings/settings.ts";
 import { ProjectTag } from "../parts.tsx";
 import { QuickActionsManager } from "../QuickActionsManager.tsx";
@@ -51,50 +46,7 @@ export function GeneralSettings() {
           />
         </Row>
       </Block>
-      <Block title="自动推进">
-        <Row icon={<PlayIcon className={icon} />} label="会话停下后继续推进">
-          <ToggleSwitch
-            label="会话停下后继续推进"
-            checked={state.isAuto}
-            onChange={(isAuto) => change({ isAuto })}
-          />
-        </Row>
-        {state.isAuto && (
-          <Row icon={<RefreshIcon className={icon} />} label="每日次数上限">
-            <IntegerSettingInput
-              key={state.dailyLimit}
-              label="每日自动推进次数上限"
-              value={state.dailyLimit}
-              min={1}
-              max={500}
-              round={Math.round}
-              emptyValue={60}
-              blurOnEnter
-              onChange={(dailyLimit) => change({ dailyLimit })}
-            />
-          </Row>
-        )}
-      </Block>
       <Block title="其他">
-        <Fold icon={<SparklesIcon className={icon} />} label="内置能力">
-          {sections
-            .filter(({ isFixed }) => !isFixed)
-            .map(({ id, title }) => (
-              <Row key={id} label={title}>
-                <ToggleSwitch
-                  label={title}
-                  checked={!state.disabled.includes(id)}
-                  onChange={(isUsed) =>
-                    change({
-                      disabled: isUsed
-                        ? state.disabled.filter((item) => item !== id)
-                        : [...state.disabled, id],
-                    })
-                  }
-                />
-              </Row>
-            ))}
-        </Fold>
         <Fold icon={<TerminalIcon className={icon} />} label="快捷指令">
           <QuickActionsManager
             actions={quickActions}

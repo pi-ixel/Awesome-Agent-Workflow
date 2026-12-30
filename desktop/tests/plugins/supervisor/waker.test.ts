@@ -4,6 +4,7 @@ import type {
   EndedTurn,
   ThreadsState,
 } from "../../../src/plugins/supervisor/threads/threads.ts";
+import { askRules } from "../../../src/plugins/supervisor/ledger/ledger.ts";
 import type { WorkEvent } from "../../../src/plugins/supervisor/works/runner.ts";
 import {
   createWaker,
@@ -53,7 +54,7 @@ async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
       },
     },
     settings: () => settings,
-    permissions: () => [],
+    asks: () => askRules([]),
     readUsage: () => control.usage,
     writeUsage: (usage) => (control.usage = usage),
     onNeedsUser: ({ id }) => needs.push(id),
@@ -114,6 +115,91 @@ test("正在看别的时，同一件事的变化合成一次看，用户说过�
   expect(asked[1]!.folded).toContain("> 只给会员\n> 再加个用例");
 });
 
+test("主对话里记下一件事却没问要不要开始，让它当场说清楚；问过的、已经开始的不管", async () => {
+  const { sv, asked, waker, turn } = await setup();
+  const user = { kind: "user", text: "加个贺卡留言" } as const;
+  const said = (reply: string, extra: Partial<EndedTurn> = {}) =>
+    waker.settle(
+      turn({ threadId: "main", trigger: user, startedAt: 1, reply, ...extra }),
+    );
+  // 手上的那件早就开始了。
+  await said("安排好了，直接开工了。");
+  expect(asked).toEqual([]);
+
+  await sv.plan({ title: "贺卡留言" });
+  await said("安排好了：开发先做，文案写公告。可以就开始。");
+  await said("要开始吗？");
+  await said("看过了。", { trigger: { kind: "work", text: "" } });
+  expect(asked).toEqual([]);
+
+  await said("安排好了：开发先做，文案写公告。按你原话直接开工了。");
+  expect(asked).toMatchObject([
+    { id: "main", visible: "「贺卡留言」还没有开始" },
+  ]);
+  expect(asked[0]!.folded).toContain("要不要开始");
+});
+
+test("停在等用户允许的地方的不占位置：别的照常看，自己手上另外几件也是", async () => {
+  const { sv, store, asked, waker, id, event, control } = await setup();
+  control.answer = () => new Promise(() => {});
+  waker.wake(id, event());
+  await settle();
+  await sv.plan({
+    title: "贺卡留言",
+    works: [{ title: "写留言", task: "写留言", project: "api" }],
+  });
+  const { id: next } = sv.matters.store
+    .getState()
+    .items.find(({ title }) => title === "贺卡留言")!;
+  sv.say("贺卡留言可以开始");
+  await sv.tool("matter_start", { id: next, userSaid: "贺卡留言可以开始" });
+  await settle();
+  sv.reply("s-2", "做完了");
+  await settle();
+  waker.wake(next, event());
+  await settle();
+  expect(asked.map((one) => one.id)).toEqual([id]);
+  store.setState({ asking: [id] });
+  await settle();
+  expect(asked.map((one) => one.id)).toEqual([id, next]);
+});
+
+test("他说没问题、那件事却还停在等验收：让它当场收尾；在问的、要改的不管", async () => {
+  const { sv, asked, waker, turn, id } = await setup();
+  await sv.actions.wait(id, {
+    kind: "review",
+    text: "满减做好了，行吗？",
+    result: "满减做好了",
+  });
+  const startedAt = sv.matters.now() + 1;
+  const answer = (text: string, extra: Partial<EndedTurn> = {}) =>
+    waker.settle(
+      turn({
+        trigger: { kind: "user", text },
+        startedAt,
+        reply: "好，收尾了。",
+        ...extra,
+      }),
+    );
+  await answer("没问题，不过折扣怎么算的？");
+  await answer("可以，标题再改一下");
+  // 主对话里说的是别的事。
+  await answer("可以，开始吧", { threadId: "main", reply: "开工了。" });
+  expect(asked).toEqual([]);
+
+  await answer("看过了，没问题，可以收尾了");
+  expect(asked).toMatchObject([{ id, visible: "「满减」还没有收尾" }]);
+  expect(asked[0]!.folded).toContain("> 看过了，没问题，可以收尾了");
+  expect(asked[0]!.folded).toContain("matter_end");
+  await answer("满减没问题，收尾吧", { threadId: "main" });
+  expect(asked).toHaveLength(2);
+  expect(asked[1]!.id).toBe("main");
+
+  await sv.actions.finish(id, "completed", "满减做好了", "user");
+  await answer("好的，没问题");
+  expect(asked).toHaveLength(2);
+});
+
 test("用户正在事项对话里说话时等他这一轮结束", async () => {
   const { asked, waker, id, event, store } = await setup();
   store.setState({ running: [id] });
@@ -164,7 +250,7 @@ test("没能看成时写明原因，请用户处理", async () => {
   await settle();
   expect(sv.matter().waiting).toMatchObject({
     kind: "failed",
-    text: "Supervisor 没能看：Agent 连不上",
+    text: "「Supervisor」没有做完：Agent 连不上",
   });
   expect(needs).toEqual([id]);
 });

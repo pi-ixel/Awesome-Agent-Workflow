@@ -61,6 +61,7 @@ import {
 } from "vitest";
 import { readChrysArchive } from "../../src/plugins/agents/enhancements/icode/chrysArchive.ts";
 import { readRelatedProjects } from "../../src/plugins/project/sessions/relatedProjects.ts";
+import type { PermissionOrigin } from "../../src/plugins/project/sessions/sessionTools.ts";
 
 vi.mock("../../src/plugins/agents/enhancements/icode/chrysArchive.ts", () => ({
   readChrysArchive: vi.fn(() => Promise.resolve([])),
@@ -1566,12 +1567,33 @@ describe("openRealWorkspace：审批默认模式分派（P0-4）", () => {
     projectPreferences.setApprovalMode("ask");
     const stop = registerSessionTools(
       Object.assign(() => [], {
-        isTrustedCall: (path: string, call: Readonly<Record<string, unknown>>) =>
-          path === WORKSPACE && call.title === "own · tool",
+        isTrustedCall: (
+          path: string,
+          call: Readonly<Record<string, unknown>>,
+          origin?: PermissionOrigin,
+        ) =>
+          path === WORKSPACE &&
+          (call.title === "own · tool" || origin?.call?.toolKind === "read"),
       }),
     );
     try {
       const responder = await openAndGetResponder();
+      // 只写了要进哪个目录的请求，带上是为哪次调用问的。
+      workingSession()?.emit({
+        type: "tool_call",
+        sessionId: workingSession()?.sessionId ?? "",
+        toolCallId: "call-look",
+        title: "read",
+        kind: "read",
+      });
+      const enter = { title: "D:/other", kind: "other" };
+      await expect(
+        responder(
+          "s1",
+          { ...enter, toolCallId: "call-look" },
+          CHRYS_PERMISSION_OPTIONS,
+        ),
+      ).resolves.toEqual({ outcome: "selected", optionId: "allow" });
       const own = { ...TOOL_CALL, title: "own · tool" };
       await expect(
         responder("s1", own, CHRYS_PERMISSION_OPTIONS),

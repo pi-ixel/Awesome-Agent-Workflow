@@ -128,6 +128,60 @@ describe("main runtime with the ACP pool", () => {
     expect([...projectFactory.sessions()]).toEqual([foreground]);
   });
 
+  it.each([
+    { name: "用最低的一档", efforts: ["high", "low"], fails: false, sent: ["low"] },
+    { name: "没有低的就照旧", efforts: ["high", "max"], fails: false, sent: [] },
+    { name: "没调成也照样问", efforts: ["high", "low"], fails: true, sent: ["low"] },
+  ])("有人在等的后台提问少想一点：$name", async ({ efforts, fails, sent }) => {
+    await openRealWorkspace("/foreground", { forceNew: true });
+    const configOptions = [
+      {
+        id: "effort",
+        name: "思考强度",
+        category: "thought_level",
+        type: "select",
+        currentValue: "high",
+        options: efforts.map((value) => ({ value, name: value })),
+      },
+    ];
+    const count = peers.length;
+    vi.mocked(createAgentTransport).mockImplementation(() => {
+      const peer = standardAcpPeer();
+      peer.handlers.set("session/new", () => ({
+        sessionId: `new-${++sequence}`,
+        configOptions,
+      }));
+      peer.handlers.set("session/set_config_option", () => {
+        if (fails) throw new Error("不支持");
+        return { configOptions };
+      });
+      peers.push(peer);
+      return Promise.resolve(peer.client);
+    });
+    useWorkspaceStore.setState({
+      recentWorkspaces: [{ path: "/quick", lastOpenedAt: "2026-12-29" }],
+    });
+    await runBackgroundPrompt(
+      {
+        workspacePath: "/quick",
+        agentId: "codeagent",
+        title: "起草",
+        text: "写一份",
+        isQuick: true,
+      },
+      () => Promise.resolve(),
+    );
+    const received = peers.slice(count).flatMap((peer) => peer.received);
+    expect(
+      received
+        .filter(({ method }) => method === "session/set_config_option")
+        .map(({ params }) => params?.value),
+    ).toEqual(sent);
+    expect(
+      received.filter(({ method }) => method === "session/prompt"),
+    ).toHaveLength(1);
+  });
+
   it("后台任务超时中止时停下 Agent 并归还连接", async () => {
     await openRealWorkspace("/abort", { forceNew: true });
     useWorkspaceStore.setState({

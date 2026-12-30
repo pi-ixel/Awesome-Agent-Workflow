@@ -109,6 +109,7 @@ import type {
 import type {} from "cordis";
 export { userWordsOf } from "./composer/userWords.ts";
 export { openSessionPage } from "./sessions/openSessionPage.ts";
+export { petFoxImages } from "./conversation/ui/pet/images.ts";
 
 declare module "cordis" {
   interface Context {
@@ -147,6 +148,25 @@ export interface ProjectConversationViewProps {
   readonly approvalNote?: string;
 }
 
+/** 会话还没接上时的会话页：内容由调用方给，输入框和主会话视图同一份草稿。 */
+export interface PendingConversationProps {
+  readonly workspacePath: string;
+  readonly draftOwner: string;
+  readonly placeholder?: string;
+  readonly composerDecoration?: ReactNode;
+  /** 输入框左下角的一小行，如正在连接。 */
+  readonly status?: ReactNode;
+  /** 光标停在哪；不在输入框里时为空。换成主会话视图后由调用方放回去。 */
+  readonly onCaret?: (
+    at: { readonly start: number; readonly end: number } | null,
+  ) => void;
+  readonly children?: ReactNode;
+  /** 发一句话，接上之后送到；没送到返回 false，字放回输入框。 */
+  readonly onSend: (text: string) => Promise<boolean>;
+  /** 正在用输入法拼字：这时换掉输入框，拼到一半的会丢。 */
+  readonly onComposing?: (isComposing: boolean) => void;
+}
+
 /** 项目界面提供给其他插件的视图（由 project-workbench 提供）。 */
 export interface ProjectViews {
   /**
@@ -154,6 +174,8 @@ export interface ProjectViews {
    * 用在私有工作区的插件页面上；显示哪个会话由调用方先切好。
    */
   readonly ConversationView: ComponentType<ProjectConversationViewProps>;
+  /** 会话还没接上时先用它，接上了再换成 ConversationView。 */
+  readonly PendingConversation: ComponentType<PendingConversationProps>;
 }
 
 /** 会话前言：附在用户消息后面、默认收起的说明。 */

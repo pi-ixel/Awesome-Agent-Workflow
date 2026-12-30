@@ -123,9 +123,7 @@
     "专用渲染依赖 · @codemirror/view"
   ],
   "plugins/documents/ui/file-tree/FileTreeRow.tsx": ["FileTreeRow · <canvas>"],
-  "plugins/documents/ui/javaDefinition.ts": [
-    "专用渲染依赖 · @codemirror/view"
-  ],
+  "plugins/documents/ui/javaDefinition.ts": ["专用渲染依赖 · @codemirror/view"],
   "plugins/documents/ui/javaDocs.ts": [
     "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
@@ -185,6 +183,9 @@
   "plugins/project/conversation/ui/FoxMotion.tsx": ["FoxMotion · <canvas>"],
   "plugins/project/conversation/ui/InputStatusBar.tsx": [
     "ContextRing · 内嵌图形"
+  ],
+  "plugins/project/conversation/ui/PendingConversation.tsx": [
+    "PendingConversation · <textarea>"
   ],
   "plugins/project/conversation/ui/SessionPerformanceBadge.tsx": [
     "SessionPerformanceBadge · 内嵌图形"
@@ -253,20 +254,35 @@
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],
-  "plugins/supervisor/ui/InboxView.tsx": ["ReplyLine · <input>"],
   "plugins/supervisor/ui/InlineEdit.tsx": ["InlineEdit · <textarea>"],
   "plugins/supervisor/ui/ThreadView.tsx": ["TitleInput · <input>"],
   "plugins/supervisor/ui/parts.tsx": ["ProgressRing · 内嵌图形"],
-  "plugins/supervisor/ui/settings/AskSettings.tsx": [
-    "AddTag · <input>",
-    "AddTag · role=combobox",
-    "Tag · <input>"
+  "plugins/supervisor/ui/settings/blocks.tsx": [
+    "PresetInput · <input>",
+    "PresetInput · role=combobox",
+    "TextLine · <textarea>"
   ],
-  "plugins/supervisor/ui/settings/blocks.tsx": ["AddLine · <input>"],
   "plugins/supervisor/ui/QuickActionsManager.tsx": [
     "QuickActionsManager · <input>",
     "QuickActionsManager · <textarea>"
   ],
+  "plugins/supervisor/ui/create/TimerDialog.tsx": [
+    "TimerDialog · <input>",
+    "TimerDialog · <input>",
+    "TimerDialog · <textarea>"
+  ],
+  "plugins/supervisor/ui/create/steps.tsx": ["Describe · <input>"],
+  "plugins/supervisor/ui/inbox/cards.tsx": ["ReplyLine · <input>"],
+  "plugins/supervisor/ui/settings/FacePicker.tsx": [
+    "FacePicker · <input>",
+    "shrink/canvas · createElement(canvas)"
+  ],
+  "plugins/supervisor/ui/settings/SkillDialog.tsx": [
+    "SkillDialog · <input>",
+    "SkillDialog · <input>",
+    "SkillDialog · <textarea>"
+  ],
+  "plugins/supervisor/ui/settings/Tags.tsx": ["Tag · <input>"],
   "plugins/taskBoard/ui/TaskDetail.tsx": [
     "TaskDetail · <input>",
     "TaskDetail · <input>",
@@ -324,7 +340,9 @@
     "bindSecondaryWindowAppearance/theme · 主题分支 saved?.theme === \"warm\""
   ],
   "plugins/workbench/ui/DependencyCheck.tsx": ["DependencyCheck · <input>"],
-  "plugins/workbench/ui/EditorSettings.tsx": ["CodeDisplaySettings · <textarea>"],
+  "plugins/workbench/ui/EditorSettings.tsx": [
+    "CodeDisplaySettings · <textarea>"
+  ],
   "plugins/workbench/ui/SettingsPage.tsx": [
     "SettingsContent · <h1>",
     "SettingsContent · role=tab"

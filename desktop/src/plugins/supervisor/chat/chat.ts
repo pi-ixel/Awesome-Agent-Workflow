@@ -2,7 +2,8 @@
  * 页面中间的对话：把选中的对话显示在应用的主会话视图里。
  *
  * - 进入页面时借用应用的当前会话，离开时还给原来的项目会话；
- * - 先显示存在本机的内容，会话在后台恢复，好了再换上；
+ * - 已经接上的直接换过去；还没接上的先显示存在本机的内容，照样能打字、能发，
+ *   接上了再换成会话视图，先发的那几句随后送到；
  * - 正看着的对话换了一段（换 Agent、上下文满了）时跟着换过去；
  * - 页面还开着、应用的当前会话却被别处换走时，换回来：否则画面上是这个对话，
  *   发送和授权却按别的会话处理，点了没有反应。
@@ -33,6 +34,8 @@ export interface ChatState {
     readonly threadId: string;
     readonly sessionId: string;
   } | null;
+  /** 还没接上时发的，接上后送到。 */
+  readonly outbox: Readonly<Record<string, readonly string[]>>;
   /** 会话开好了但没能显示出来。 */
   readonly error: string;
   readonly quickActions: readonly AssistantQuickAction[];
@@ -52,6 +55,7 @@ export function createChat(deps: {
   const { project, threads, view, storage } = deps;
   const store = createStore<ChatState>(() => ({
     shown: null,
+    outbox: {},
     error: "",
     quickActions: parseQuickActions(storage.getItem(quickActionsKey)),
   }));
@@ -84,12 +88,15 @@ export function createChat(deps: {
     if (store.getState().shown?.threadId !== threadId)
       store.setState({ shown: null });
     store.setState({ error: "" });
-    let target;
-    try {
-      target = await threads.open(threadId);
-    } catch {
-      return; // 原因在对话自己的状态里。
-    }
+    let target = threads.ready(threadId);
+    // 接着的直接换过去；该换一段的（上下文满了）在后台换好，再跟着换。
+    if (target) void threads.open(threadId).catch(() => {});
+    else
+      try {
+        target = await threads.open(threadId);
+      } catch {
+        return; // 原因在对话自己的状态里。
+      }
     if (!isCurrent()) return;
     if (!isForeground(target.sessionId))
       try {
@@ -161,6 +168,35 @@ export function createChat(deps: {
     };
   }
 
+  const deliveries = new Map<string, Promise<boolean>>();
+  /** 还没接上时先收下，接上后按先后送到；没送到、也没放回输入框的返回 false。 */
+  function sendSoon(threadId: string, text: string): Promise<boolean> {
+    const change = (update: (texts: readonly string[]) => readonly string[]) =>
+      store.setState(({ outbox }) => ({
+        outbox: { ...outbox, [threadId]: update(outbox[threadId] ?? []) },
+      }));
+    change((texts) => [...texts, text]);
+    const sent = (deliveries.get(threadId) ?? Promise.resolve(true)).then(() =>
+      threads
+        .tell(threadId, text)
+        .then(
+          () => true,
+          // 会话视图已经换上了，放回那个输入框；还没换上由发的那边放回去。
+          () =>
+            store.getState().shown?.threadId === threadId &&
+            project.drafts.composer.prefill(text),
+        )
+        .finally(() =>
+          change((texts) => {
+            const at = texts.indexOf(text);
+            return texts.filter((_, index) => index !== at);
+          }),
+        ),
+    );
+    deliveries.set(threadId, sent);
+    return sent;
+  }
+
   function saveQuickActions(next: readonly AssistantQuickAction[]) {
     store.setState({ quickActions: next });
     storage.setItem(quickActionsKey, serializeQuickActions(next));
@@ -171,6 +207,7 @@ export function createChat(deps: {
     store,
     enter,
     retry: show,
+    sendSoon,
     /** 填进输入框，由人看过、补充后再发。 */
     fill: (prompt: string) => project.drafts.composer.prefill(prompt),
     /** 换到那个对话之后再填；中途去了别处就算了。 */

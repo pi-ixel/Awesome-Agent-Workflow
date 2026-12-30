@@ -1,17 +1,32 @@
 /** 页面停在哪：离开再回来、重启之后仍是这里。 */
 import { createStore } from "zustand/vanilla";
+import type { ConfigTab } from "../bots/config.ts";
 import { mainThread } from "../threads/threads.ts";
 
-export type SupervisorPage = "chat" | "inbox" | "records" | "settings";
-export type SettingsTab = "asks" | "rules" | "schedules" | "general";
+export type SupervisorPage =
+  | "chat"
+  /** 一个 Bot 手上的工作。 */
+  | "works"
+  | "settings"
+  | "create"
+  | "inbox"
+  | "records";
+/** 每个 Bot 都有的五页，Supervisor 多两页。 */
+export type SettingsTab = ConfigTab | "team" | "general";
 
 export interface SupervisorView {
   readonly page: SupervisorPage;
-  /** 对话页上是哪段对话。 */
+  /** 对话页上是哪段对话；某个 Bot 的主对话就是它的编号。 */
   readonly threadId: string;
+  /** 工作页和设置页上是哪个 Bot；main 是 Supervisor。 */
+  readonly botId: string;
   /** 事项的进展展开着。 */
   readonly isPanelOpen: boolean;
   readonly panelWidth: number | undefined;
+  /** 新建 Bot 时右边的配置预览。 */
+  readonly previewWidth: number | undefined;
+  /** 右边正在看的文件。 */
+  readonly openedFile: string | null;
   readonly settingsTab: SettingsTab;
   /** 侧栏里哪些项目收着，键是项目路径；没有的还没定过。 */
   readonly folded: Readonly<Record<string, boolean>>;
@@ -25,9 +40,11 @@ export interface SupervisorView {
 
 const pages: readonly SupervisorPage[] = [
   "chat",
+  "works",
+  "settings",
+  "create",
   "inbox",
   "records",
-  "settings",
 ];
 
 const parseFolded = (value: unknown): Readonly<Record<string, boolean>> =>
@@ -54,10 +71,15 @@ export function createView(raw: string | null) {
       typeof saved.threadId === "string" && saved.threadId
         ? saved.threadId
         : mainThread,
+    botId:
+      typeof saved.botId === "string" && saved.botId ? saved.botId : mainThread,
     isPanelOpen: saved.isPanelOpen === true,
     panelWidth:
       typeof saved.panelWidth === "number" ? saved.panelWidth : undefined,
-    settingsTab: "asks",
+    previewWidth:
+      typeof saved.previewWidth === "number" ? saved.previewWidth : undefined,
+    openedFile: null,
+    settingsTab: "position",
     folded: parseFolded(saved.folded),
     recordsOf: null,
     highlighted: null,
@@ -69,8 +91,18 @@ export type ViewStore = ReturnType<typeof createView>;
 export const serializeView = ({
   page,
   threadId,
+  botId,
   isPanelOpen,
   panelWidth,
+  previewWidth,
   folded,
 }: SupervisorView) =>
-  JSON.stringify({ page, threadId, isPanelOpen, panelWidth, folded });
+  JSON.stringify({
+    page,
+    threadId,
+    botId,
+    isPanelOpen,
+    panelWidth,
+    previewWidth,
+    folded,
+  });

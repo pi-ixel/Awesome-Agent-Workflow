@@ -23,6 +23,8 @@ export interface RunRecord {
   readonly threadId: string;
   readonly matterId: string | null;
   readonly matterTitle: string;
+  /** 哪个 Bot 的；没写是 Supervisor。名字留着，它被删掉后还看得懂。 */
+  readonly bot?: { readonly id: string; readonly name: string };
   readonly trigger: TurnTrigger;
   readonly startedAt: number;
   readonly endedAt: number;
@@ -71,6 +73,7 @@ export function createRuns(deps: {
     threadId: string,
   ) => { readonly id: string; readonly title: string } | undefined;
   readonly version: (threadId: string) => string;
+  readonly botOf?: (threadId: string) => RunRecord["bot"];
   readonly agentOf: (sessionId: string) => string;
   readonly onSaved?: () => void;
 }) {
@@ -92,11 +95,13 @@ export function createRuns(deps: {
     async ended(turn: EndedTurn): Promise<void> {
       const { sessionId } = turn.target;
       const matter = deps.matterOf(turn.threadId);
+      const bot = deps.botOf?.(turn.threadId);
       const record: RunRecord = {
         id: `r-${turn.startedAt.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         threadId: turn.threadId,
         matterId: matter?.id ?? null,
         matterTitle: matter?.title ?? "",
+        ...(bot ? { bot } : {}),
         trigger: { ...turn.trigger, text: clip(turn.trigger.text, 1000) },
         startedAt: turn.startedAt,
         endedAt: turn.endedAt,

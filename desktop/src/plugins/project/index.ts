@@ -18,6 +18,7 @@ import { createProjectForeground } from "./conversation/foreground.ts";
 import { createAnnotationDraftStore } from "./composer/annotationDraftStore.ts";
 import { createMessageImageHistory } from "./conversation/messageImageHistory.ts";
 import { createProjectComposer } from "./composer/service.ts";
+import { isPrivateWorkspace } from "./workspace/knownPaths.ts";
 import { createWorkspaceStore } from "./workspace/workspaceStore.ts";
 import { createInlineInspection } from "./workspace/inlineEligibility.ts";
 import { parseRemoteProjectPath, projectFolderPath } from "../../shared/panelPaths.ts";
@@ -272,6 +273,11 @@ export async function apply(
           project.service.sessions,
           ctx.host,
           loggerFactory("app"),
+          (path) =>
+            isPrivateWorkspace(
+              project.service.projects.workspace.getState(),
+              path,
+            ),
         ),
       "project:notifications",
     );

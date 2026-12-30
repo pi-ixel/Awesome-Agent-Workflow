@@ -5,6 +5,8 @@
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { Caller } from "../agent/caller.ts";
 import type { BoardTask } from "../board/source.ts";
+import { positionText } from "../bots/prompt.ts";
+import type { Bot } from "../bots/model.ts";
 import { howText, type Matter } from "../matters/model.ts";
 import {
   choiceOf,
@@ -21,6 +23,7 @@ export const toolTitles: Readonly<Record<string, string>> = {
   board_create_task: "新建任务",
   board_update_task: "修改任务",
   board_move_task: "移动任务",
+  project_list: "查看项目",
   session_find: "查找会话",
   session_read: "读会话内容",
   session_ask: "向会话的副本提问",
@@ -33,16 +36,17 @@ export const toolTitles: Readonly<Record<string, string>> = {
   matter_update: "修改事项",
   matter_start: "开始事项",
   matter_check: "核对完成标准",
-  matter_ask: "交给你决定",
+  matter_ask: "请示",
   matter_end: "结束事项",
-  work_add: "再安排执行会话",
-  work_evidence: "查执行会话的证据",
-  work_say: "对执行会话说话",
-  work_done: "结束一项执行",
-  work_stop: "停下执行会话",
+  work_add: "再安排一份",
+  work_evidence: "查证据",
+  work_say: "交代一句",
+  work_done: "收下一份",
+  work_stop: "叫停一份",
   schedule_list: "查看定时任务",
   schedule_save: "设定时任务",
   schedule_delete: "去掉定时任务",
+  config_update: "改了设置",
   ledger_list: "查账本",
   ledger_review: "统计决定",
   ledger_request_permission: "申请许可",
@@ -65,6 +69,7 @@ const changingTools: ReadonlySet<string> = new Set([
   "work_stop",
   "schedule_save",
   "schedule_delete",
+  "config_update",
 ]);
 /** 到点自动开始、没人在场时不做的：把建议写进结果就行。 */
 const attendedTools: ReadonlySet<string> = new Set([
@@ -118,6 +123,10 @@ export function ownToolTitle(
   const tool = written?.replaceAll(" ", "_");
   return tool && Object.hasOwn(toolTitles, tool) ? toolTitles[tool] : undefined;
 }
+/** 哪个 Bot 做的；Supervisor 自己做的不写。 */
+export const speaker = ({ bot }: Pick<Caller, "bot">) =>
+  bot ? { bot: { id: bot.id, name: bot.name } } : {};
+
 /** 应用给 Supervisor 的工具已经在执行时记过。 */
 export const isOwnTool = (name: string | null | undefined) =>
   name != null &&
@@ -141,6 +150,7 @@ export function createRecorder(deps: {
   readonly userMessages: (caller: Caller) => readonly string[];
   readonly tasks: () => readonly BoardTask[];
   readonly matters: () => readonly Matter[];
+  readonly bots?: () => readonly Bot[];
   readonly schedules: () => ReadonlyMap<
     string,
     {
@@ -148,7 +158,7 @@ export function createRecorder(deps: {
       readonly fields: Readonly<Record<string, string>>;
     }
   >;
-  readonly agentId: () => string;
+  readonly agentId: (threadId: string) => string;
   /** 事项在哪个执行环境里做，记替用户做的决定时写上。 */
   readonly environmentOf?: (matterId: string) => string | undefined;
 }) {
@@ -161,7 +171,7 @@ export function createRecorder(deps: {
     const { turn, target, matterId } = caller;
     const messages = userMessages(caller);
     const own = {
-      agentId: deps.agentId(),
+      agentId: deps.agentId(caller.threadId),
       sessionId: target.sessionId,
       ...(matterId ? { matterId } : {}),
     };
@@ -213,6 +223,20 @@ export function createRecorder(deps: {
             安排: matter.works
               .map((work) => `${work.title}（${howText(work)}）`)
               .join("\n"),
+          },
+        },
+      ]),
+    );
+
+  const bots = (): Snapshot =>
+    new Map(
+      (deps.bots?.() ?? []).map((bot) => [
+        bot.id,
+        {
+          title: bot.name,
+          fields: {
+            定位: positionText(bot),
+            规则: bot.rules.map(({ text }) => text).join("\n"),
           },
         },
       ]),
@@ -280,6 +304,7 @@ export function createRecorder(deps: {
     const category = said(choice?.category) ?? said(args.category);
     const entry = {
       by: "supervisor" as const,
+      ...speaker(caller),
       source: "tool" as const,
       title: toolTitles[name] ?? name,
       trigger: triggerOf(caller),
@@ -312,6 +337,7 @@ export function createRecorder(deps: {
       tasks: tasks(),
       matters: matters(),
       schedules: deps.schedules(),
+      bots: bots(),
     };
     // 核对完要由用户验收的，是交给他，不是自己定的。
     const isHanded = () =>
@@ -333,6 +359,11 @@ export function createRecorder(deps: {
           ...compare("task", before.tasks, tasks(), args.taskId),
           ...compare("matter", before.matters, matters(), matterId),
           ...compare("schedule", before.schedules, deps.schedules(), args.id),
+          ...(name === "config_update"
+            ? [...before.bots.keys()].flatMap((id) =>
+                compare("bot", before.bots, bots(), id),
+              )
+            : []),
         ],
       });
     let output: string;
@@ -391,6 +422,7 @@ export function createRecorder(deps: {
       ? ledger
           .create({
             by: "supervisor",
+            ...speaker(caller),
             source: "seen",
             isAction: true,
             trigger: triggerOf(caller),

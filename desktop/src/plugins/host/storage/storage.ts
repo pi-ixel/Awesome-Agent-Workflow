@@ -20,6 +20,7 @@ const configurationKeys = new Set([
   "aaw-desktop/supervisor.v1",
   "aaw-desktop/supervisor-permissions.v1",
   "aaw-desktop/supervisor-oversight.v1",
+  "aaw-desktop/supervisor-bot-ideas.v1",
   "aaw-desktop/supervisor-review.v1",
   "aaw-desktop/supervisor-copies.v1",
   "aaw-desktop/supervisor-view.v1",

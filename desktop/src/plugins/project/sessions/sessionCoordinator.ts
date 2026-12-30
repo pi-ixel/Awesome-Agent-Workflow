@@ -3198,7 +3198,14 @@ export function createSessionCoordinator({
             return Promise.resolve({ outcome: "cancelled" as const });
           const mode = plugin?.approvalMode ?? getApprovalMode();
           const asked = adapter.normalizePermission?.(toolCall) ?? toolCall;
-          const isTrusted = sessionTools.isTrustedCall(workspacePath, asked);
+          const call = viewStore
+            .getState()
+            .items.filter((item) => item.kind === "tool")
+            .find(({ toolCallId }) => toolCallId === asked["toolCallId"]);
+          const isTrusted = sessionTools.isTrustedCall(workspacePath, asked, {
+            sessionId,
+            call,
+          });
           const auto =
             resolveAutoPermission(mode, options, toolCall) ??
             (isTrusted ? allowPermissionOnce(options) : null);
@@ -4692,6 +4699,17 @@ export function createSessionCoordinator({
           if (port.models.currentModelId !== value)
             await sessionDomains(port).model.setModel(value);
         } else throw new Error("绑定的模型或强度已不可用");
+      }
+      if (request.isQuick && !request.effort) {
+        // 换过模型之后再看有哪几档；调不了只是慢一点，不算失败。
+        const config = effortConfig(port);
+        const light = ["low", "minimal"].find((value) =>
+          config?.options.some((option) => option.value === value),
+        );
+        if (config && light && config.currentValue !== light)
+          await sessionDomains(port)
+            .model.setOption(config.id, light)
+            .catch(() => {});
       }
       signal?.throwIfAborted();
       await new Promise<void>((resolve, reject) => {

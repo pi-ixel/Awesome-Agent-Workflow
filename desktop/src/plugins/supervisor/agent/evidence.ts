@@ -2,7 +2,8 @@
  * 核对证据：Supervisor 说做到了，凭的那段原文要真的在命令输出、文件或用户的话里。
  *
  * - 会话自己说的只算自称，不能凭它结束事项；
- * - 命令要是开始之后运行的，并且成功；执行会话跑的、Supervisor 自己跑的都算；
+ * - 命令要是开始之后运行的，并且成功；执行会话跑的、负责的那个自己跑的都算；
+ * - 交给 Bot 的那几份里开的会话，也算这件事的；
  * - 之后同一个项目又改过文件的，要重新验证；
  * - 测试文件里写了什么只说明有这个测试，不说明它通过了。
  */
@@ -52,11 +53,31 @@ export function createEvidence(deps: {
   readonly records?: Pick<SessionRecordsHost, "findQuote" | "toolCalls">;
   readonly live: (target: SessionTarget) => LiveSessionSnapshot | undefined;
   readonly readFile: (path: string) => Promise<string>;
+  /** 交给 Bot 的那几份。 */
+  readonly get?: (matterId: string) => Matter | undefined;
+  /** 负责这件事的是谁，证据里写明是它自己跑的。 */
+  readonly nameOf?: (matter: Matter) => string;
+  /** 它写的文件放在哪几个目录，相对路径也找得到。 */
+  readonly foldersOf?: (matter: Matter) => Promise<readonly string[]>;
   readonly now?: () => number;
 }) {
   const now = deps.now ?? Date.now;
+  /** 这件事自己的，和它交给 Bot 的那几份里的。 */
+  const worksOf = (matter: Matter): Matter["works"] => [
+    ...matter.works,
+    ...matter.works.flatMap(
+      ({ matterId }) => (matterId && deps.get?.(matterId)?.works) || [],
+    ),
+  ];
   const sessionsOf = (matter: Matter): readonly WorkSession[] =>
-    matter.works.flatMap(({ session }) => (session ? [session] : []));
+    worksOf(matter).flatMap(({ session }) => (session ? [session] : []));
+  const projectsOf = (matter: Matter): readonly string[] => [
+    ...new Map(
+      [...worksOf(matter).map(({ project }) => project), matter.project ?? ""]
+        .filter(Boolean)
+        .map((path) => [pathKey(path), path]),
+    ).values(),
+  ];
 
   interface Run {
     readonly title: string;
@@ -94,7 +115,7 @@ export function createEvidence(deps: {
   }
 
   /**
-   * Supervisor 自己跑的命令也算：只认真的运行，不认它查记录看到的（那里面有会话自己说的），
+   * 负责的那个自己跑的命令也算：只认真的运行，不认它查记录看到的（那里面有会话自己说的），
    * 也不认把引文写在命令里打印出来的。
    */
   const isOwnRun = (item: SessionItem, quote: string) =>
@@ -112,6 +133,8 @@ export function createEvidence(deps: {
         scopes: sessions.map(scopeOf),
         quote,
       })) ?? [];
+    if (!hits.some(({ source }) => source === "tool"))
+      return looseRuns(sessions, quote, since);
     return hits.flatMap((hit) => {
       const at = hit.at ? Date.parse(hit.at) : NaN;
       const session = sessions.find((item) => scopeOf(item) === hit.scope);
@@ -134,18 +157,54 @@ export function createEvidence(deps: {
     });
   }
 
-  /** Supervisor 自己跑的命令写着在哪个项目里跑；认不出或写了几个时不限定。 */
+  /** 引文和记录不是一字不差的：把跑过的命令的输出读出来，按同样宽的标准再比一遍。 */
+  async function looseRuns(
+    sessions: readonly WorkSession[],
+    quote: string,
+    since: number,
+  ): Promise<readonly Run[]> {
+    if (!deps.records) return [];
+    const pages = await Promise.all(
+      sessions.map(async (session) => {
+        const { calls } = await deps
+          .records!.toolCalls({
+            scope: scopeOf(session),
+            from: new Date(since).toISOString(),
+            onlyActions: true,
+            limit: 100,
+            maxOutput: 20_000,
+          })
+          .catch(() => ({ calls: [] }));
+        return calls.flatMap((call): readonly Run[] => {
+          const at = call.at ? Date.parse(call.at) : NaN;
+          if (call.kind !== "execute" || !includesQuote(call.output, quote))
+            return [];
+          return [
+            {
+              title: call.title,
+              at: Number.isFinite(at) ? at : now(),
+              isFailed: call.status === "failed" || (call.exitCode ?? 0) !== 0,
+              ...(call.exitCode === undefined
+                ? {}
+                : { exitCode: call.exitCode }),
+              by: session.title,
+              project: session.workspacePath,
+            },
+          ];
+        });
+      }),
+    );
+    return pages.flat();
+  }
+
+  /** 负责的那个自己跑的命令写着在哪个项目里跑；认不出或写了几个时不限定。 */
   function ranIn(matter: Matter, item: SessionItem): string | undefined {
     if (item.kind !== "tool") return undefined;
     const input = `${textsOf(item.rawInput)}\n${item.title}`
       .replaceAll("\\", "/")
       .toLowerCase();
-    const projects = [
-      ...new Map(
-        matter.works.map(({ project }) => [pathKey(project), project]),
-      ),
-    ].filter(([key]) => {
-      const path = key.toLowerCase();
+    const projects = projectsOf(matter).filter((project) => {
+      const path = pathKey(project).toLowerCase();
       // Git Bash 里 D:/a 写成 /d/a。
       return [path, path.replace(/^([a-z]):/, "/$1")].some((form) =>
         input
@@ -154,7 +213,7 @@ export function createEvidence(deps: {
           .some((rest) => !/^[\w.-]/.test(rest)),
       );
     });
-    return projects.length === 1 ? projects[0]![1] : undefined;
+    return projects.length === 1 ? projects[0] : undefined;
   }
 
   /** 从最近的一次看起，取第一个成功、之后又没改过文件的。 */
@@ -197,7 +256,7 @@ export function createEvidence(deps: {
           ? [
               {
                 ...ownRun,
-                by: "Supervisor 自己跑的",
+                by: `${deps.nameOf?.(matter) ?? "Supervisor"} 自己跑的`,
                 project: ranIn(matter, ownRun.item),
               },
             ]
@@ -210,9 +269,21 @@ export function createEvidence(deps: {
         }),
       ])) ?? (await pick(await recordedRuns(sessions, quote, since)));
     if (found) return found;
+    const isPrinted =
+      own &&
+      deps
+        .live(own)
+        ?.items.some(
+          (item) =>
+            item.kind === "tool" &&
+            item.toolKind === "execute" &&
+            includesQuote(textsOf(item.rawInput), quote),
+        );
     throw new Error(
       problem ||
-        "开始之后的命令输出里没有这段话。照抄 work_evidence 里看到的输出，或重新运行一次：你自己跑、让会话跑都行",
+        (isPrinted
+          ? "这段话是写在命令里、由命令原样打印的，说明不了结果。引用程序算出来的输出，如测试打印的通过数；临时写的检查，把算出来的值打印出来再引用"
+          : `开始之后的命令输出里没有这段话。照抄${sessions.length ? " work_evidence 里看到的输出" : "你运行命令看到的输出"}，或重新运行一次：你自己跑、让会话跑都行`),
     );
   }
 
@@ -226,15 +297,23 @@ export function createEvidence(deps: {
         `${path} 是测试，里面写了什么只说明有这个测试，不说明通过了。改用 command，quote 抄跑测试的那段输出，note 写是哪个测试覆盖的`,
       );
     const isAbsolute = /^([a-z]:[\\/]|[\\/])/i.test(path);
-    const roots = [...new Set(matter.works.map(({ project }) => project))];
+    const roots = isAbsolute
+      ? []
+      : [...projectsOf(matter), ...((await deps.foldersOf?.(matter)) ?? [])];
+    let isFound = false;
     for (const full of isAbsolute
       ? [path]
       : roots.map((root) => `${root}/${path}`)) {
       const content = await deps.readFile(full).catch(() => null);
+      isFound ||= content !== null;
       if (content !== null && includesQuote(content, quote))
-        return { kind: "file", quote, from: path, at: now() };
+        return { kind: "file", quote, from: path, path: full, at: now() };
     }
-    throw new Error(`文件 ${path} 里没有这段话`);
+    throw new Error(
+      isFound
+        ? `文件 ${path} 里没有这段话`
+        : `没有找到文件 ${path}，写它的完整路径`,
+    );
   }
 
   /** 用户说过的话在哪；since 之后说的才算。 */
@@ -335,7 +414,7 @@ export function createEvidence(deps: {
       return file(matter, {
         kind: "file",
         quote: evidence.quote,
-        path: evidence.from,
+        path: evidence.path ?? evidence.from,
       }).then(
         () => "",
         (cause: unknown) =>

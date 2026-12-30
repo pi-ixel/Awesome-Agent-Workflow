@@ -317,7 +317,8 @@ fn extract_tool_files(item: &SnapshotItem) -> Vec<String> {
     files.into_iter().take(6).collect()
 }
 
-/// 看板和 Supervisor 页面里的对话（不是干活的会话）：凭第一条消息的折叠说明识别。
+/// 旧版里看板和 Supervisor 页面的对话开在项目目录里，凭第一条消息的折叠说明识别；
+/// 派出去干活的会话也带着 Supervisor 交代的话，不算。
 pub(crate) fn is_supervisor_chat(raw: &str) -> bool {
     let Ok(parsed) = serde_json::from_str::<SnapshotDoc>(raw) else {
         return false;
@@ -332,7 +333,7 @@ pub(crate) fn is_supervisor_chat(raw: &str) -> bool {
                 display.source.as_deref(),
                 Some("taskBoard" | "supervisor" | "supervisorRules")
             ) && display.fold_label.as_deref().is_some_and(|label| {
-                label.starts_with("Supervisor") || label.starts_with("事务助理")
+                label == "Supervisor 工作说明" || label.starts_with("事务助理")
             })
         })
 }

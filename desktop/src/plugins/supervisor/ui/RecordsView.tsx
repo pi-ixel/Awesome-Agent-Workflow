@@ -100,10 +100,11 @@ export function RecordsView() {
 }
 
 function RunList() {
-  const { runs, runsVersion, matters, view } = useSupervisor();
+  const { runs, runsVersion, matters, bots, view } = useSupervisor();
   const run = useRun();
   const version = useStore(runsVersion);
   const items = useStore(matters.store, (state) => state.items);
+  const all = useStore(bots.store, (state) => state.bots);
   const threadId = useStore(view, (state) => state.recordsOf) ?? "";
   const [span, setSpan] = useState<Span>("7");
   const [limit, setLimit] = useState(pageSize);
@@ -142,6 +143,9 @@ function RunList() {
           options={[
             { value: "", label: "全部对话" },
             { value: mainThread, label: "主对话" },
+            ...all
+              .filter(({ id }) => id !== mainThread)
+              .map(({ id, name }) => ({ value: id, label: `${name}（Bot）` })),
             ...items.map(({ id, title }) => ({ value: id, label: title })),
           ]}
         />
@@ -236,6 +240,11 @@ function RunCard({ record }: { readonly record: RunRecord }) {
                 {record.outcome === "failed" ? "没做完" : "被停下"}
               </Badge>
             )}
+            {record.bot && (
+              <span className="shrink-0 text-ui-sm text-ink-soft">
+                {record.bot.name}
+              </span>
+            )}
             {record.matterTitle && (
               <span className="max-w-48 shrink-0 truncate text-ui-sm text-ink-mute">
                 {record.matterTitle}
@@ -309,14 +318,16 @@ function ExportDialog({
   readonly span: Span;
   readonly onClose: () => void;
 }) {
-  const { runs, matters, saveFile } = useSupervisor();
+  const { runs, matters, bots, saveFile } = useSupervisor();
   const run = useRun();
   const [hasSessionText, setSessionText] = useState(false);
   const [isSaving, setSaving] = useState(false);
   const scope =
     threadId === mainThread
       ? "主对话"
-      : (matters.get(threadId)?.title ?? "全部对话");
+      : (matters.get(threadId)?.title ??
+        bots.get(threadId)?.name ??
+        "全部对话");
   const when = spans.find(({ value }) => value === span)!.label;
   const save = () => {
     setSaving(true);

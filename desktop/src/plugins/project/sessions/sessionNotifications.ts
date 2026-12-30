@@ -22,6 +22,8 @@ export function attachSessionNotifications(
   service: Pick<ProjectSessions, "openSessionFromEntry" | "activity">,
   { notifications, window }: Pick<HostService, "notifications" | "window">,
   logger = createLogger("app"),
+  /** 私有目录里的会话由登记它的插件自己提醒。 */
+  isPrivate: (path: string) => boolean = () => false,
 ): () => Promise<void> {
   if (!notifications.isAvailable()) return () => Promise.resolve();
   let disposed = false;
@@ -64,7 +66,7 @@ export function attachSessionNotifications(
       );
     }
     for (const [key, entry] of Object.entries(state.entries)) {
-      if (!shouldNotifySession(entry, old.entries[key])) continue;
+      if (!shouldNotifySession(entry, old.entries[key]) || isPrivate(entry.project)) continue;
       void ready
         .then(async () => {
           if (disposed || (await window.isFocused())) return;

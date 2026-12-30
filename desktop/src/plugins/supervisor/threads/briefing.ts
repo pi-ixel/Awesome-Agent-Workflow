@@ -1,70 +1,133 @@
-/** 每段对话开头交代它的话，和它上次说话之后有了什么变化。 */
-import { assemble, type ThreadKind } from "../agent/content.ts";
+/** 每段对话开头交代它的话，和它上次说话之后有了什么变化。各说各的：只提归它管的事。 */
+import { digest } from "../agent/contentSection.ts";
+import { projectsText, type KnownProject } from "../agent/projects.ts";
+import { hasTool, mainBot, type Bot } from "../bots/model.ts";
+import { assemble, type ThreadKind } from "../bots/prompt.ts";
+import type { BotStore } from "../bots/store.ts";
 import { askRules, type Ledger } from "../ledger/ledger.ts";
 import { askQueue } from "../matters/asks.ts";
 import {
   describeAsk,
+  describeBotAsk,
   describeMatter,
   describeNews,
+  describeReview,
 } from "../matters/describe.ts";
-import { isOpen, type Matter } from "../matters/model.ts";
+import { isOpen, isOwnedBy, type Matter } from "../matters/model.ts";
 import type { MatterStore } from "../matters/store.ts";
 import { isRunThread } from "../schedules/conversation.ts";
-import type { SettingsStore } from "../settings/settings.ts";
-import { mainThread } from "./threads.ts";
+import { isLeadThread } from "./threads.ts";
 
+/** 开头列出的项目：多了没用，找不到的有工具查。 */
+const projectLimit = 20;
 /** 主对话换了新的一段时，提起多久以内结束的事项。 */
 const recentMs = 3 * 24 * 60 * 60_000;
 
 const kindOf = (threadId: string): ThreadKind =>
-  threadId === mainThread ? "main" : isRunThread(threadId) ? "run" : "matter";
+  isLeadThread(threadId) ? "main" : isRunThread(threadId) ? "run" : "matter";
 
 export function createBriefing({
   matters,
   ledger,
-  settings,
+  bots,
+  ownerOf,
   asking,
   askOf,
+  projects,
 }: {
   readonly matters: Pick<MatterStore, "store" | "get">;
   readonly ledger: Pick<Ledger, "store">;
-  readonly settings: Pick<SettingsStore, "store">;
+  readonly bots: Pick<BotStore, "store" | "get" | "main" | "roster">;
+  /** 这段对话归谁：Supervisor 或哪个 Bot。 */
+  readonly ownerOf: (threadId: string) => string;
   /** 停在等用户授权或回答的地方的对话。 */
   readonly asking: () => readonly string[];
   /** 首页上问他的那句话。 */
   readonly askOf: (matter: Matter) => string;
+  /** 用户的项目，最近用过的在前。 */
+  readonly projects: () => readonly KnownProject[];
 }) {
-  const promptOf = (threadId: string) =>
-    assemble(kindOf(threadId), settings.store.getState());
+  const botOf = (threadId: string): Bot =>
+    bots.get(ownerOf(threadId)) ?? bots.main();
+  const promptOf = (threadId: string, bot: Bot) =>
+    assemble({
+      kind: kindOf(threadId),
+      bot,
+      common: bots.store.getState().common,
+      roster: bots.roster(),
+    }).text;
+  const asksOf = ({ id }: Bot) =>
+    askRules(
+      ledger.store.getState().permissions,
+      id === mainBot ? undefined : id,
+    );
+  const recordOf = (matter: Matter, bot: Bot) =>
+    describeMatter(matter, { hasSessions: hasTool(bot, "works") });
+  /** 一句话往往牵涉几个项目：先让它知道有哪些，不靠猜。 */
+  const projectNote = () => {
+    const known = projects().slice(0, projectLimit);
+    return known.length
+      ? [`用户的项目，最近用过的在前：\n${projectsText(known)}`]
+      : [];
+  };
+
   return {
-    rulesVersion: (threadId: string) => promptOf(threadId).version,
+    /** 说明和先问用户的事都算：改了哪样，下一句话都重新带上。 */
+    rulesVersion: (threadId: string) => {
+      const bot = botOf(threadId);
+      return digest(`${promptOf(threadId, bot)}\n${asksOf(bot)}`);
+    },
     preamble: (threadId: string, handover: string, hasRecord: boolean) => {
       const matter = matters.get(threadId);
+      const bot = botOf(threadId);
       return [
-        promptOf(threadId).text,
-        ...(matter && !hasRecord
-          ? [
-              `这段对话只谈这一件事，现在的记录：\n${describeMatter(matter)}`,
-              askRules(ledger.store.getState().permissions),
-            ]
-          : []),
+        promptOf(threadId, bot),
+        ...(isLeadThread(threadId) ? projectNote() : []),
+        ...(hasRecord
+          ? []
+          : [
+              ...(matter
+                ? [
+                    `这段对话只谈这一件事，现在的记录：\n${recordOf(matter, bot)}`,
+                  ]
+                : []),
+              asksOf(bot),
+            ]),
         ...(handover ? [`前面说过的：\n${handover}`] : []),
       ].join("\n\n");
     },
     news: (threadId: string, since: number | undefined) => {
       const matter = matters.get(threadId);
+      const bot = botOf(threadId);
       if (matter)
-        return matter.updatedAt > (since ?? 0)
-          ? `这件事现在的记录（你上次说话之后有变化，以这里为准）：\n${describeMatter(matter)}`
-          : "";
-      if (threadId !== mainThread) return "";
+        return [
+          ...(matter.updatedAt > (since ?? 0)
+            ? [
+                `这件事现在的记录（你上次说话之后有变化，以这里为准）：\n${recordOf(matter, bot)}`,
+              ]
+            : []),
+          ...(isOpen(matter) && matter.waiting?.kind === "review"
+            ? [describeReview(matter)]
+            : []),
+        ].join("\n\n");
+      if (!isLeadThread(threadId)) return "";
       const { items } = matters.store.getState();
+      const own = items.filter((item) => isOwnedBy(item, bot.id));
       const from = since ?? Date.now() - recentMs;
-      const [asked] = askQueue(items, asking());
+      // Supervisor 的首页也替各个 Bot 问，Bot 那边只问它自己的。
+      const [asked] = askQueue(bot.id === mainBot ? items : own, asking());
+      const asker =
+        asked && !isOwnedBy(asked, bot.id)
+          ? bots.get(asked.owner ?? mainBot)
+          : undefined;
       return [
-        asked ? describeAsk(asked, askOf(asked)) : "",
+        asked
+          ? asker
+            ? describeBotAsk(asked, askOf(asked), asker.name)
+            : describeAsk(asked, askOf(asked), hasTool(bot, "works"))
+          : "",
         describeNews(
-          items.filter(
+          own.filter(
             (item) =>
               item.updatedAt > from || (since === undefined && isOpen(item)),
           ),

@@ -129,6 +129,8 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/git/ui/MergeEditor.tsx",
     "plugins/project/conversation/ui/FoxMotion.tsx",
     "plugins/project/usage/UsageSettings.tsx",
+    // 只用来把上传的头像裁方、压小，不拿它画界面。
+    "plugins/supervisor/ui/settings/FacePicker.tsx",
     "plugins/terminal/rendering/terminalLinks.ts",
     "plugins/terminal/rendering/terminalTheme.ts",
     "plugins/terminal/ui/TerminalSessionView.tsx",

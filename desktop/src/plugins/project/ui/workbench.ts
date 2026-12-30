@@ -27,7 +27,11 @@ import { registerProjectExit } from "../lifecycle/lifecycle.ts";
 import { ProjectViewContext, withProjectView } from "./bindings/projectView.tsx";
 import { withProjectPreferences } from "./preferencesView.tsx";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
-import type { ProjectConversationViewProps } from "../service.ts";
+import type {
+  PendingConversationProps,
+  ProjectConversationViewProps,
+} from "../service.ts";
+import { PendingConversation } from "../conversation/ui/PendingConversation.tsx";
 import { createProjectViewNavigation } from "./bindings/workbenchNavigation.ts";
 import { createProjectSidebarState } from "./sidebarState.ts";
 import { openAnnotation } from "../conversation/ui/openAnnotation.ts";
@@ -348,7 +352,20 @@ export function apply(ctx: Context): void {
       createElement(ConversationPage, props),
     );
   }
-  ctx.provide("projectViews", { ConversationView });
+  const pendingDeps = {
+    composer: project.drafts.composer,
+    annotationDrafts: project.drafts.annotationDrafts,
+  };
+  const PendingPage = withProjectPreferences(
+    PendingConversation,
+    project.preferences,
+  );
+  const PendingView = (props: PendingConversationProps) =>
+    createElement(PendingPage, { ...props, ...pendingDeps });
+  ctx.provide("projectViews", {
+    ConversationView,
+    PendingConversation: PendingView,
+  });
   for (const page of createProjectPages(pageDeps))
     ctx.effect(() =>
       workbench.register("pages", {

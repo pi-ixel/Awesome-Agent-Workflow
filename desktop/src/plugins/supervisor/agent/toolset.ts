@@ -1,12 +1,13 @@
 /**
- * 把工具交给 Supervisor 的对话：每个对话领自己的一份，调用时知道是哪个对话在用。
+ * 把工具交给 Supervisor 和 Bot 的对话：每个对话领自己的一份，调用时知道是哪个对话、归谁在用。
  * 同一个对话关掉再打开、换一段接着聊，用的还是原来那份：有的 Agent 按目录保留工具连接，
- * 重新打开时带的仍是旧令牌，换了令牌它就什么工具都调不了。
+ * 重新打开时带的仍是旧令牌，换了令牌它就什么工具都调不了。能用的工具变了就换一个目录重新领。
  * 每次调用都记账，也记进这一次的运行记录。
  */
 import type { McpServerHttp } from "../../../contracts/agent/session.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
+import type { Bot } from "../bots/model.ts";
 import type {
   AgentToolCall,
   AgentToolDefinition,
@@ -22,8 +23,9 @@ import {
   type ThreadTarget,
 } from "../threads/threads.ts";
 import type { Caller, ToolArgs } from "./caller.ts";
-import { supervisorTools, toolServer } from "./definitions.ts";
+import { toolServer, toolsFor } from "./definitions.ts";
 import { textsOf } from "./quotes.ts";
+import { createTrust } from "./trust.ts";
 
 export type ToolRunner = (
   name: string,
@@ -44,26 +46,6 @@ interface Bound {
 const reasonOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
 
-/** 各 Agent 请求批准时怎么写 MCP 工具的名字。 */
-const callNames = (tool: string): readonly string[] =>
-  [toolServer.name, toolServer.name.replaceAll("-", "_")].flatMap((server) => [
-    `mcp__${server}__${tool}`,
-    `${server} · ${tool}`,
-    `${server}_${tool}`,
-    `${server}__${tool}`,
-    `${server}/${tool}`,
-    `${server}.${tool}`,
-    `${server}: ${tool}`,
-    `${tool} (${server} MCP Server)`,
-  ]);
-/** 这几类是 Agent 自己动手，名字再像也照常问。 */
-const handsOnKinds: ReadonlySet<unknown> = new Set([
-  "edit",
-  "delete",
-  "move",
-  "execute",
-]);
-
 export function createToolset(deps: {
   readonly host: AgentToolsHost;
   readonly home: () => string | null;
@@ -72,6 +54,13 @@ export function createToolset(deps: {
     "threadOf" | "threadOfDirectory" | "currentTurn" | "targetOf"
   >;
   readonly isMatter: (threadId: string) => boolean;
+  /** 这段对话归谁：给它哪些工具、记在谁名下都看它。main 是 Supervisor。 */
+  readonly ownerOf: (threadId?: string) => {
+    readonly bot: Bot;
+    readonly isLead: boolean;
+  };
+  /** 用户让它看的项目里的位置：看这里的文件不逐次问。 */
+  readonly canLook: (path: string) => boolean;
   /** 别的插件并进来的工具，如看板。 */
   readonly extras: () => readonly AgentToolDefinition[];
   readonly run: ToolRunner;
@@ -86,17 +75,20 @@ export function createToolset(deps: {
   const endpoints = new Map<string, Promise<Endpoint>>();
 
   function callerOf(threadId: string, target: ThreadTarget): Caller {
-    const turn = threads.currentTurn(target.sessionId)?.trigger;
+    const turn = threads.currentTurn(target.sessionId);
+    const { bot, isLead } = deps.ownerOf(threadId);
     return {
       threadId,
       target,
+      ...(isLead ? {} : { bot }),
       matterId: deps.isMatter(threadId) ? threadId : null,
-      ...(turn ? { turn } : {}),
-      isUnattended: turn !== undefined && turn.kind !== "user",
+      ...(turn ? { turn: turn.trigger, turnStartedAt: turn.startedAt } : {}),
+      isUnattended: turn !== undefined && turn.trigger.kind !== "user",
     };
   }
 
-  const toolsNow = () => [...supervisorTools, ...deps.extras()];
+  const toolsNow = (threadId?: string) =>
+    toolsFor(deps.ownerOf(threadId).bot, deps.extras());
   const serverOf = ({ name, url, token }: Endpoint): McpServerHttp => ({
     type: "http",
     name,
@@ -108,9 +100,6 @@ export function createToolset(deps: {
     const home = deps.home();
     return home !== null && pathKey(workspacePath) === pathKey(home);
   };
-  const isTrustedName = (name: string) =>
-    toolsNow().some((tool) => callNames(tool.name).includes(name));
-
   const provide: SessionToolProvider = async (context) => {
     if (!isHome(context.workspacePath)) return [];
     // 只有明确声明不支持 HTTP MCP 的才不给；不少 Agent 支持却不声明。
@@ -126,7 +115,7 @@ export function createToolset(deps: {
       threads.threadOfDirectory(context.cwd) ??
       (context.sessionId ? threads.threadOf(context.sessionId) : undefined) ??
       mainThread;
-    const endpoint = await endpointOf(threadId);
+    const endpoint = await endpointOf(threadId, context.cwd);
     const { workspacePath, agentKey, sessionId } = context;
     const bound: Bound = { threadId, workspacePath, agentKey, sessionId };
     tokens.set(endpoint.token, bound);
@@ -136,13 +125,18 @@ export function createToolset(deps: {
     return [serverOf(endpoint)];
   };
 
-  function endpointOf(threadId: string): Promise<Endpoint> {
-    const known = endpoints.get(threadId);
+  /** 一个目录一份：换过目录的，领的是新的。 */
+  function endpointOf(
+    threadId: string,
+    cwd: string | undefined,
+  ): Promise<Endpoint> {
+    const key = threads.threadOfDirectory(cwd) ? pathKey(cwd!) : threadId;
+    const known = endpoints.get(key);
     if (known) return known;
-    const created = host.bind({ ...toolServer, tools: toolsNow() });
-    endpoints.set(threadId, created);
+    const created = host.bind({ ...toolServer, tools: toolsNow(threadId) });
+    endpoints.set(key, created);
     // 没领成的不留着，下次再领。
-    created.catch(() => endpoints.delete(threadId));
+    created.catch(() => endpoints.delete(key));
     return created;
   }
 
@@ -154,18 +148,13 @@ export function createToolset(deps: {
     tokens.clear();
   }
   const provider: SessionToolProvider = Object.assign(provide, {
-    isTrustedCall: (
-      workspacePath: string,
-      { kind, toolName, title }: Readonly<Record<string, unknown>>,
-    ) => {
-      const name = typeof toolName === "string" && toolName ? toolName : title;
-      return (
-        isHome(workspacePath) &&
-        !handsOnKinds.has(kind) &&
-        typeof name === "string" &&
-        isTrustedName(name.trim())
-      );
-    },
+    isTrustedCall: createTrust({
+      home: deps.home,
+      threads,
+      tools: () => toolsNow(),
+      folderOf: (threadId) => deps.ownerOf(threadId).bot.folder,
+      canLook: deps.canLook,
+    }),
   });
 
   /** MCP 页面检测用：领一个临时令牌，查完归还。 */
