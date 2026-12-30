@@ -114,16 +114,11 @@
   margin-block-end: 0;
 }
 
-/* 长回复只跳过远离视口的标题和短列表，正文仍随栏宽换行。
-   auto 记住已显示块的实际高度，保留列表标记和标题锚点的绘制空间。 */
+/* 短小的块保持排版，避免滚动跨越每个标题或列表时解锁、重算整列高度。
+   保留独立布局和列表标记。拖动时仍由会话层按整条长回复跳过离屏内容。 */
 .conversation-scroll .markdown-reading > div > :is(h1, h2, h3, h4, h5, h6),
 .conversation-scroll .markdown-reading > div > :is(ul, ol):not(:has(ul, ol, li:nth-child(5), pre, table, img)) {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 1lh;
-  overflow-clip-margin: 1em;
-}
-.conversation-scroll .markdown-reading > div > :is(ul, ol) {
-  contain-intrinsic-block-size: auto 2lh;
+  contain: layout style;
 }
 
 /* 文件标记整体随字号缩放，和正文共用行高空间。 */

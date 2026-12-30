@@ -637,7 +637,7 @@ export function SessionView({
   const jumpTargetRef = useRef<string | null>(null);
   const queryAnchorRef = useRef<{ id: string; scrollTop: number } | null>(null);
   const [jumpRevision, setJumpRevision] = useState(0);
-  const [activeQueryId, setActiveQueryId] = useState<string | null>(null);
+  const activateQueryRef = useRef<((id: string | null) => void) | null>(null);
   // ---- 会话查找（Ctrl/Cmd+F）：浮层 + 匹配索引 + DOM 高亮（ZCode
   // TaskFindDialog 同款交互；索引/高亮见 conversationFindIndex/Highlight）----
   const [findActiveIndex, setFindActiveIndex] = useState(0);
@@ -917,15 +917,27 @@ export function SessionView({
     const scroll = scrollRef.current;
     if (!scroll) return;
     const anchor = queryAnchorRef.current;
-    const positions = queries.length < 2 && !anchor ? [] : Array.from(
-      scroll.querySelectorAll<HTMLElement>("[data-query-id]"),
-      (node) => ({ id: node.dataset.queryId ?? "", top: node.offsetTop }),
-    );
-    const anchored = navigationPausedRef.current && anchor
-      ? positions.find(position => position.id === anchor.id)
-      : undefined;
+    // 浏览器维护实时集合，补载或切换窗口后无需重建节点数组。
+    const nodes = scroll.getElementsByClassName(
+      "conversation-query",
+    ) as HTMLCollectionOf<HTMLElement>;
+    let anchored: HTMLElement | undefined;
+    if (navigationPausedRef.current && anchor) {
+      for (const node of nodes) {
+        if (node.dataset.queryId === anchor.id) {
+          anchored = node;
+          break;
+        }
+      }
+    }
     if (anchor && anchored) {
-      const top = Math.max(0, Math.min(anchored.top - 20, scroll.scrollHeight - scroll.clientHeight));
+      const top = Math.max(
+        0,
+        Math.min(
+          anchored.offsetTop - 20,
+          scroll.scrollHeight - scroll.clientHeight,
+        ),
+      );
       if (top !== anchor.scrollTop) {
         // 用户显式跳转后，字号或可用宽度变化时按同一条提问重新定位。
         anchor.scrollTop = top;
@@ -933,12 +945,18 @@ export function SessionView({
         scroll.scrollTop = top;
         lastObservedScrollTopRef.current = scroll.scrollTop;
       }
-      setActiveQueryId(anchor.id);
-    } else {
-      setActiveQueryId(activeQueryAt(queries, positions, scroll.scrollTop, windowStart));
     }
+    const query = activeQueryAt(queries, nodes, scroll.scrollTop, windowStart);
+    activateQueryRef.current?.(anchored && anchor ? anchor.id : query.id);
     if (projectResume)
-      rememberReadingPosition(projectResume, scope, scroll, windowStart, followingRef.current, positions);
+      rememberReadingPosition(
+        projectResume,
+        scope,
+        scroll,
+        windowStart,
+        followingRef.current,
+        query,
+      );
   }, [queries, windowStart, markProgrammaticScroll, projectResume, scope]);
   if (switching) {
     setViewScope(scope);
@@ -964,9 +982,6 @@ export function SessionView({
     jumpTargetRef.current = null;
     queryAnchorRef.current = null;
   }, [scope, clearUserScrollIntent, resume]);
-  useLayoutEffect(() => {
-    syncActiveQuery();
-  }, [syncActiveQuery, visibleTurns]);
   const jumpToQuery = (query: QueryNavigationItem): void => {
     navigationPausedRef.current = true;
     prependAnchorRef.current = null;
@@ -997,7 +1012,7 @@ export function SessionView({
         scroll.scrollTo({ top, behavior: reduced ? "auto" : "smooth" });
       else scroll.scrollTop = top;
       lastObservedScrollTopRef.current = scroll.scrollTop;
-      setActiveQueryId(jumpTarget);
+      activateQueryRef.current?.(jumpTarget);
     }
     jumpTargetRef.current = null;
   }, [jumpRevision, visibleCount, markProgrammaticScroll]);
@@ -1206,6 +1221,12 @@ export function SessionView({
     getActiveUserScrollIntent,
   ]);
 
+  // 前插历史先补偿 scrollTop，再读取当前提问，避免虚拟目录跟随中间位置抢走键盘焦点。
+  useLayoutEffect(() => {
+    syncActiveQuery();
+  }, [syncActiveQuery, visibleTurns, firstTurn, isPlain]);
+
+  const longHistory = items.length >= WINDOW_CHUNK;
   useLayoutEffect(() => {
     const element = scrollRef.current;
     // 按住分隔线后，之前滚轮的惯性标志不再代表新的滚动输入。
@@ -1224,8 +1245,9 @@ export function SessionView({
     }
     resizeAnchorRef.current = columnResizing && element && !followingRef.current &&
       !navigationPausedRef.current ? readVisibleMessageAnchor(element) : null;
-    if (columnResizing && element) return containOffscreenReplies(element);
-  }, [columnResizing, scope, markLayoutScrollGuard, markProgrammaticScroll, clearUserScrollIntent]);
+    if (columnResizing && element)
+      return containOffscreenReplies(element, longHistory);
+  }, [columnResizing, longHistory, scope, markLayoutScrollGuard, markProgrammaticScroll, clearUserScrollIntent]);
 
   // 在同一次布局通知内先校正滚动位置，再刷新提问刻度。
   useLayoutEffect(() => {
@@ -1821,7 +1843,7 @@ export function SessionView({
             <ConversationNavigator
               key={`${contextPath}:${activeSessionId}`}
               items={queries}
-              activeId={activeQueryId}
+              activateRef={activateQueryRef}
               onJump={jumpToQuery}
             />
           )}

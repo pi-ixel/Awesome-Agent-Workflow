@@ -8,8 +8,20 @@ async function expectInsetEdges(
   if (source === "wallpaper") {
     // 固定分区的磨砂只能读取原始色带，不能在局部重绘时读回上一帧。
     await expect(layer).toHaveCSS("backdrop-filter", "none");
-    await expect(layer).toHaveCSS("background-image", /#frosted/);
+    await expect(layer).toHaveCSS(
+      "background-image",
+      /glass-(dark|warm)-frosted/,
+    );
     await expect(layer).toHaveCSS("background-attachment", /fixed/);
+    // 每一层都要覆盖透明边框。只要一层从内边缘开始平铺，拖动就可能按每个宽度缓存整张纹理。
+    await expect(layer).toHaveCSS(
+      "background-origin",
+      /^border-box(, border-box)*$/,
+    );
+    await expect(layer).toHaveCSS(
+      "background-repeat",
+      /^no-repeat(, no-repeat)*$/,
+    );
     // 切换时底色直接参与插值，静止态也要保留同一透明度。
     const opacity = (await color(layer, "background-color"))[3];
     expect(opacity).toBeGreaterThan(0.25);
@@ -151,14 +163,19 @@ for (const theme of ["暗夜", "暖白"]) {
         (el) => getComputedStyle(el, "::before").maskImage,
       ),
     ).toContain("gradient");
-    expect(
-      await largestStep(page, {
-        x: right - 26,
-        y: top + 22,
-        width: 42,
-        height: 15,
-      }),
-    ).toBeLessThan(10);
+    // 标签宽度有分数像素。相邻的指针位置都要平滑，不能依赖特定的像素取整。
+    for (const dx of [44, 45]) {
+      if (dx !== 44) await page.mouse.move(right + dx, top + 29);
+      await expect(box).toHaveAttribute("data-file-fusion", "");
+      expect(
+        await largestStep(page, {
+          x: right - 26,
+          y: top + 22,
+          width: 42,
+          height: 15,
+        }),
+      ).toBeLessThan(10);
+    }
     await page.mouse.move(right - 170, top - 26, { steps: 8 });
     await expect(preview).toHaveAttribute("data-joined", "top");
     expect(
@@ -360,6 +377,96 @@ test("玻璃回复批注跨主题保留选区、半透明输入框及草稿", as
     expect(alpha).toBeLessThan(0.8);
     await expect(draft).toHaveValue("检查引用");
     await expect(popup.locator("blockquote")).toHaveText(quote);
+  }
+});
+
+test("长会话滚动时短标题和列表保持排版，提问刻度跟随当前阅读位置", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench&long-navigation&long-reply&glass-motion",
+  );
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
+  await page.getByRole("button", { name: "关闭设置" }).click();
+  await expect(page.locator("html")).not.toHaveAttribute(
+    "data-glass-moving",
+    "",
+  );
+  const log = page.getByRole("log", { name: "消息流" });
+  const last = log.locator('[data-item-id="assistant-89"]');
+  await expect(last.locator("h3").first()).toHaveCSS(
+    "content-visibility",
+    "visible",
+  );
+  await expect(last.locator("ul").first()).toHaveCSS(
+    "content-visibility",
+    "visible",
+  );
+  const active = page
+    .getByRole("navigation", { name: "提问导航" })
+    .locator('[aria-current="location"]');
+  await log.hover();
+  await page.mouse.wheel(0, -800);
+  await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+  for (const row of [76, 59, 83]) {
+    await log.locator(`[data-query-id="user-${row}"]`).evaluate((node) => {
+      node.closest<HTMLElement>('[role="log"]')!.scrollTop =
+        (node as HTMLElement).offsetTop - 20;
+    });
+    await expect(active).toHaveAttribute("data-query-row", String(row));
+  }
+  await page.getByRole("button", { name: "回到底部" }).click();
+  await expect(active).toHaveAttribute("data-query-row", "89");
+});
+
+test("拖动长会话时跳过离屏回复，松手和取消都恢复排版并保留阅读点", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1660, height: 920 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench&long-navigation&glass-motion",
+  );
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
+  await page.getByRole("button", { name: "关闭设置" }).click();
+  await page.getByTestId("side-pane-toggle").click();
+  const log = page.getByRole("log", { name: "消息流" });
+  const first = log.locator('[data-item-id="assistant-18"]');
+  const reading = log.locator('[data-query-id="user-59"]');
+  const current = log.locator('[data-item-id="assistant-59"]');
+  await first.waitFor();
+  await log.hover();
+  await page.mouse.wheel(0, -800);
+  await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+  await reading.evaluate((node) => {
+    node.closest<HTMLElement>('[role="log"]')!.scrollTop =
+      (node as HTMLElement).offsetTop - 20;
+  });
+  await expect(current).toBeInViewport();
+  const y = () => reading.evaluate((node) => node.getBoundingClientRect().top);
+  const initial = await y();
+  for (const side of ["左", "右"]) {
+    const divider = page.getByRole("separator", { name: `调整${side}栏宽度` });
+    const { x, y: top, width, height } = (await divider.boundingBox())!;
+    await page.mouse.move(x + width / 2, top + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + (side === "左" ? 60 : -80), top + height / 2, {
+      steps: 6,
+    });
+    await expect(first).toHaveCSS("content-visibility", "auto");
+    await expect(current).toHaveCSS("content-visibility", "visible");
+    await expect
+      .poll(() => y().then((value) => Math.abs(value - initial)))
+      .toBeLessThan(2);
+    if (side === "右") await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(first).toHaveCSS("content-visibility", "visible");
+    await expect
+      .poll(() => y().then((value) => Math.abs(value - initial)))
+      .toBeLessThan(2);
   }
 });
 

@@ -32,6 +32,20 @@ it("全局玻璃默认关闭，重复渲染的能力卡使用轻量材质", () =
   expect(css).toContain("@supports (backdrop-filter:");
 });
 
+it("常驻色带复用预渲染图片，双层解码尺寸不随窗口或缩放增长", () => {
+  const styles = join("src", "shared", "styles");
+  const css = readFileSync(join(styles, "index.css"), "utf8");
+  for (const theme of ["dark", "warm"]) {
+    for (const variant of ["", "-frosted"]) {
+      const file = `glass-${theme}${variant}.png`;
+      expect(css).toContain(`--glass${variant}-art: url("./${file}")`);
+      const png = readFileSync(join(styles, file));
+      // PNG 的 IHDR 记录解码宽高，每个主题两幅 RGBA 图像合计不超过 5 MiB。
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1024, 600]);
+    }
+  }
+});
+
 it("背景模糊从共享样式表分配，业务控件不能绕过材质和降低透明度规则", () => {
   const outside: string[] = [];
   const material = join("src", "shared", "styles", "glass.css");
