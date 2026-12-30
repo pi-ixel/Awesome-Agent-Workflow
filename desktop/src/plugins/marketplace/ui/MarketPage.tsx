@@ -413,7 +413,7 @@ export function MarketPage({
   return (
     <section
       aria-label={title}
-      className="@container h-full min-h-0 bg-base"
+      className="market-catalog @container h-full min-h-0 bg-base"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !selected || busy) return;
         event.preventDefault();

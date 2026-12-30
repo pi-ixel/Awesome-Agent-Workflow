@@ -384,7 +384,8 @@ export function FullViewHost({
         {isFloating && !isMinimized && (
           <div
             data-testid="full-view-drawer"
-            className="absolute inset-0 overflow-hidden rounded-panel border border-line bg-surface shadow-floating"
+            data-glass-layer="floating"
+            className="full-view-drawer absolute inset-0 overflow-hidden rounded-panel border border-line bg-surface shadow-floating"
           >
             <div
               ref={headerRef}
@@ -440,6 +441,7 @@ export function FullViewHost({
           <IconButton
             iconSize="floating"
             data-testid="full-view-bubble"
+            data-glass-layer="floating"
             aria-label="恢复聊天"
             className="absolute inset-0 z-10 rounded-pill border border-line bg-surface shadow-floating"
             onClick={() => {

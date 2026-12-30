@@ -187,6 +187,11 @@ pub struct DesktopLaunch {
     _presence: std::fs::File,
 }
 
+#[cfg(windows)]
+pub(crate) fn spawn_recovery() -> std::io::Result<()> {
+    windows_relay::recovery_command()?.spawn().map(|_| ())
+}
+
 /// 普通启动和通知启动都必须先取得当前用户的唯一实例锁。
 pub fn prepare_launch() -> Option<DesktopLaunch> {
     #[cfg(windows)]

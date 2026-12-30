@@ -191,9 +191,23 @@ test("新标签页入口在窄栏换肤时保留焦点和完整标签，仍可�
       ["暗夜", "rgba(255, 255, 255, 0.1)"],
     ] as const) {
       await page.getByRole("button", { name: theme, exact: true }).click();
-      await expect(fileTab).toHaveCSS("background-color", fill);
+      if (glassEnabled) {
+        await expect(workspace.locator("html")).toHaveClass(/theme-glass/);
+        await expect(workspace.locator("html")).toHaveClass(
+          theme === "暖白" ? /theme-warm/ : /^(?!.*theme-warm)/,
+        );
+        const selected = await color(fileTab, "--color-tab-selected");
+        expect(selected[3]).toBeGreaterThan(0.1);
+        expect(selected[3]).toBeLessThan(0.7);
+        await expect.poll(() => color(fileTab, "background-color")).toEqual(selected);
+      } else {
+        await expect(fileTab).toHaveCSS("background-color", fill);
+      }
       const tabFill = await color(fileTab, "background-color");
-      const background = blend(tabFill, await color(fileTab, "--color-base"));
+      const background = blend(
+        tabFill,
+        await color(fileTab, glassEnabled ? "--color-glass-canvas" : "--color-base"),
+      );
       expect(
         ratio(await color(fileTab, "color"), background),
       ).toBeGreaterThanOrEqual(4.5);
@@ -669,6 +683,35 @@ test("layout edges move continuously, with the chat draft preserved through comp
   await expect(
     page.getByRole("complementary", { name: "项目右侧工具栏" }),
   ).toBeHidden();
+});
+
+test("玻璃全屏浮窗与最小化气泡随换肤保留草稿和透明背景", async ({ page, context }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html");
+  await page.getByRole("switch", { name: "玻璃效果", exact: true }).press("Space");
+  const workspace = await context.newPage();
+  await workspace.setViewportSize({ width: 1440, height: 820 });
+  await workspace.goto("/tests/visual/layoutMotionFixture.html?appearance&floating-chat");
+  await workspace.getByRole("button", { name: "打开文件栏" }).click();
+  await workspace.getByRole("button", { name: "进入完整视图" }).click();
+  const draft = workspace.getByRole("textbox", { name: "草稿" });
+  const drawer = workspace.getByTestId("full-view-drawer");
+  const bubble = workspace.getByRole("button", { name: "恢复聊天" });
+  await draft.fill("切换外观后继续输入");
+  for (const theme of ["暖白", "暗夜"]) {
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    await expect(workspace.locator("html")).toHaveClass(
+      theme === "暖白" ? /theme-warm/ : /^(?!.*theme-warm)/,
+    );
+    const alpha = (await color(drawer, "background-color"))[3];
+    expect(alpha).toBeGreaterThan(0.7);
+    expect(alpha).toBeLessThan(1);
+    await draft.hover();
+    await workspace.getByRole("button", { name: "最小化聊天" }).click();
+    await expect(bubble).toHaveCSS("backdrop-filter", /blur/);
+    expect((await color(bubble, "background-color"))[3]).toBeLessThan(0.7);
+    await bubble.press("Enter");
+    await expect(draft).toHaveValue("切换外观后继续输入");
+  }
 });
 
 test("全屏浮窗居中、自由拖动并原位展开，最小化恢复和外部点击保留草稿", async ({ page }) => {
@@ -1488,6 +1531,32 @@ test("右栏切换 Git 和文件时隐藏浏览器，返回保留原地址草稿
   await expect(address).toHaveValue("https://example.test/unsent");
 });
 
+
+test("玻璃平移结束后原生浏览器与实际视口重合，地址栏保留草稿", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await page.goto("/tests/visual/layoutMotionFixture.html?panel-visibility&glass-motion");
+  const viewport = page.locator("[data-browser-viewport]");
+  const address = page.getByRole("textbox", { name: "地址栏" });
+  await address.fill("https://example.test/draft");
+  const coordinates = () => viewport.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const { __aawBrowserNativeBounds } = window as Window & { __aawBrowserNativeBounds?: DOMRect };
+    return (["x", "y", "width", "height"] as const).map(
+      (key) => Math.round(rect[key] * devicePixelRatio) - (__aawBrowserNativeBounds?.[key] ?? -1),
+    );
+  });
+  await expect.poll(coordinates).toEqual([0, 0, 0, 0]);
+  for (const enabled of [true, false]) {
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const glass = page.getByRole("switch", { name: "玻璃效果" });
+    await glass.press("Space");
+    await expect(glass).toBeChecked({ checked: enabled });
+    await expect(page.locator("html")).not.toHaveAttribute("data-glass-moving", "");
+    await page.getByRole("button", { name: "关闭设置" }).click();
+    await expect.poll(coordinates).toEqual([0, 0, 0, 0]);
+    await expect(address).toHaveValue("https://example.test/draft");
+  }
+});
 
 test("最大化还原为窄窗时，右栏后方遮罩不隐藏浏览器原生页面", async ({ page }) => {
   const nativeVisible = () =>

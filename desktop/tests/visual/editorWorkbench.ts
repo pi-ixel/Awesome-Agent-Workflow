@@ -45,6 +45,15 @@ startDesktopRuntime(undefined, async (context) => {
   // Browser hosts have no native file index. Use the existing directory cursor over the fixture.
   const documents = context.documents;
   documents.openFileSearch = (path) => Promise.resolve(directorySearch(documents, path));
+  // 模拟没有已打开网页的原生浏览器，空白页和工具栏仍由工作台实际组件绘制。
+  const browser = context.host.browser;
+  browser.createSpace = (windowId, workspaceId, sessionId) => Promise.resolve({
+    browserId: "empty", windowId, workspaceId, sessionId, generation: 1,
+    agentActive: false, manualTakeover: true, tabs: [],
+  });
+  browser.dialogSnapshot = () => Promise.resolve([]);
+  browser.downloadSnapshot = () => Promise.resolve([]);
+  browser.readRestore = () => Promise.resolve({ epoch: "", revision: null, urls: [] });
   await installDesktopWorkbench(context);
 }, {
   createHostBackend: createDemoHost,

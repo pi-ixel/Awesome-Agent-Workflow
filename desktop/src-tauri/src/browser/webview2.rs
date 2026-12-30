@@ -17,6 +17,36 @@ use webview2_com::{
 };
 use windows_core::{BOOL, Interface, PWSTR};
 
+/// 只在新建原生视图前查询系统低内存信号。没有信号或查询不可用时允许继续。
+pub(super) fn check_memory_before_open() -> Result<(), String> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Memory::{
+            CreateMemoryResourceNotification, LowMemoryResourceNotification,
+            QueryMemoryResourceNotification,
+        },
+    };
+    let mut low = 0;
+    let signal = unsafe {
+        let handle = CreateMemoryResourceNotification(LowMemoryResourceNotification);
+        if handle.is_null() {
+            None
+        } else {
+            let queried = QueryMemoryResourceNotification(handle, &mut low);
+            CloseHandle(handle);
+            (queried != 0).then_some(low != 0)
+        }
+    };
+    check_memory_signal(signal)
+}
+
+fn check_memory_signal(is_low: Option<bool>) -> Result<(), String> {
+    if is_low == Some(true) {
+        return Err("Windows 报告可用内存不足，暂时无法打开新网页。请释放内存后重试。".into());
+    }
+    Ok(())
+}
+
 async fn with_controller<T: Send + 'static>(
     webview: &Webview,
     operation: impl FnOnce(ICoreWebView2Controller) -> windows_core::Result<T> + Send + 'static,
@@ -626,6 +656,14 @@ fn memory_blocker(host: &BrowserHost, session_id: &str, tab_id: &str) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webview_recovery_blocks_only_a_confirmed_low_memory_signal() {
+        assert!(check_memory_signal(None).is_ok());
+        assert!(check_memory_signal(Some(false)).is_ok());
+        assert!(check_memory_signal(Some(true)).unwrap_err().contains("重试"));
+        assert!(check_memory_signal(Some(false)).is_ok());
+    }
 
     #[test]
     fn memory_policy_protects_the_turn_even_before_browser_control_is_requested() {

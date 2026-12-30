@@ -176,7 +176,7 @@ export function FileTree({
   navigate?: (
     path: string,
     line: number | undefined,
-    preview: (path: string, line?: number) => void,
+    preview: ((path: string, line?: number) => void) | undefined,
     anchor?: HTMLElement,
   ) => Promise<boolean>;
   revealDirectory?: { readonly data?: Readonly<Record<string, unknown>> };
@@ -187,8 +187,7 @@ export function FileTree({
     readonly paths: readonly string[];
     readonly onSelect: (path: string) => void;
   };
-  /** 兼容保留（RightPanel 仍传入）：树内点击不再外开 tab——ZCode 形态是
-   *  树 + 并列预览区，点击文件只在预览区换内容（见 preview 状态）。 */
+  /** 兼容旧调用。实际文件导航由 navigate 统一处理。 */
   onOpen?: (entry: FileEntry) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -214,6 +213,11 @@ export function FileTree({
   const splitRowRef = useRef<HTMLDivElement | null>(null);
   const treeColRef = useRef<HTMLDivElement | null>(null);
   const previewColRef = useRef<HTMLDivElement | null>(null);
+  // 紧凑布局收起空预览列。只在导航时读一次，拖动分栏不触发 React 更新。
+  const hasPreviewColumn = useCallback(() => {
+    const column = previewColRef.current;
+    return !column || getComputedStyle(column).display !== "none";
+  }, []);
   const particleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const treeVisible = split.visible;
   useSearchSurface(documents, ownerProject, treeVisible || preview ? contextTab : undefined);
@@ -324,7 +328,8 @@ export function FileTree({
     pendingRevealKeyRef.current = pathKey(activePreviewPath);
     setSelectedKey(pathKey(activePreviewPath));
     // store 里最近的文件页签同时恢复并列预览内容（分栏切换回来不丢预览）。
-    setPreview({ path: activePreviewPath, line: navigationLine });
+    if (navigationNonce !== undefined || hasPreviewColumn())
+      setPreview({ path: activePreviewPath, line: navigationLine });
     setExpandedKeys((current) => {
       const next = new Set(current);
       for (const directory of ancestorDirectories) next.add(directory.key);
@@ -341,6 +346,7 @@ export function FileTree({
     };
   }, [
     activePreviewPath,
+    hasPreviewColumn,
     navigationLine,
     navigationNonce,
     loadDirectory,
@@ -575,9 +581,9 @@ export function FileTree({
 
   const navigateFile = useCallback((path: string, line?: number, anchor?: HTMLElement) => {
     if (!navigate) return openPreviewPath(path, line);
-    void navigate(path, line, openPreviewPath, anchor).catch((cause: unknown) =>
+    void navigate(path, line, hasPreviewColumn() ? openPreviewPath : undefined, anchor).catch((cause: unknown) =>
       notify?.({ message: describeUnknownError(cause), variant: "danger" }));
-  }, [navigate, notify, openPreviewPath]);
+  }, [hasPreviewColumn, navigate, notify, openPreviewPath]);
 
   const openPrimary = useCallback((row: FileTreeRow, anchor: HTMLElement) => {
     if (row.type === "directory") directoryAction(row);
@@ -792,9 +798,12 @@ export function FileTree({
   );
 
   return (
-    <section className="flex h-full min-h-0 flex-col text-ink">
+    <section
+      className="file-manager flex h-full min-h-0 flex-col text-ink"
+      data-tree-only={(treeVisible && !preview && !!navigate) || undefined}
+    >
       {/* 文件标题通过 portal 复用这一行，目录显隐按钮靠目录一侧。 */}
-      <div className="flex h-10 shrink-0 items-center border-b border-line bg-surface/30">
+      <div className="file-manager-tools flex h-10 shrink-0 items-center border-b border-line bg-surface/30">
         {!treeOnRight && treeToggle}
         <div
           ref={setHeaderContainer}
@@ -827,7 +836,7 @@ export function FileTree({
       ) : null}
       <div
         ref={splitRowRef}
-        className={`@container relative isolate flex min-h-0 flex-1 ${treeOnRight ? "flex-row-reverse" : "flex-row"}`}
+        className={`file-manager-split @container relative isolate flex min-h-0 flex-1 ${treeOnRight ? "flex-row-reverse" : "flex-row"}`}
       >
         <>
           <CollapsibleTreePane
@@ -839,7 +848,7 @@ export function FileTree({
             scope={root}
           >
             {/* 搜索在目录模组内（ZCode 图1/2：树列宽，不横跨预览列） */}
-            <div className="flex shrink-0 items-center px-2 pb-1.5 pt-2">
+            <div className="file-manager-search flex shrink-0 items-center px-2 pb-1.5 pt-2">
               <div className="relative min-w-0 flex-1">
                 <PageFilterSearch
                   label="搜索文件"
@@ -1058,7 +1067,7 @@ export function FileTree({
         <div
           ref={previewColRef}
           aria-label="预览区"
-          className="flex h-full min-w-0 flex-1 flex-col"
+          className="file-manager-preview flex h-full min-w-0 flex-1 flex-col"
         >
           {preview ? (
             <FilePreview

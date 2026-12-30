@@ -4,6 +4,7 @@ import type {
   WorkbenchAppearancePreferences,
 } from "../types.ts";
 import { defaultAppearance, normalizeUiFontSizePx } from "../config.ts";
+import { createGlassMotion } from "./glassMotion.ts";
 import { createLogger, type Logger } from "../../../shared/logging/logger.ts";
 
 function restore(scope: ConfigurationScope, logger: Logger): WorkbenchAppearancePreferences {
@@ -115,12 +116,20 @@ export function bindWorkbenchAppearance(
   win?.addEventListener("pointerdown", recordPointer, { capture: true, passive: true });
 
   let currentTheme = appearance.getSnapshot().theme;
+  let transitionId = 0;
   applyWindowAppearance(root, appearance.getSnapshot());
+  const glassMotion = createGlassMotion(root);
 
   const apply = () => {
     const next = appearance.getSnapshot();
     const themeChanged = next.theme !== currentTheme;
     currentTheme = next.theme;
+
+    if (!themeChanged && next.glassEnabled !== root.classList.contains("theme-glass")) {
+      glassMotion.move(() => applyWindowAppearance(root, next));
+      return;
+    }
+    if (themeChanged) glassMotion.cancel();
 
     const startTransition =
       themeChanged &&
@@ -145,12 +154,15 @@ export function bindWorkbenchAppearance(
       Math.max(y, win.innerHeight - y),
     );
 
+    const id = ++transitionId;
     root.classList.add("theme-transitioning");
     const transition = startTransition(() => {
-      applyWindowAppearance(root, next);
+      // 快照回调可能晚于玻璃和字号变更，或晚于窗口解绑。
+      if (id === transitionId) applyWindowAppearance(root, appearance.getSnapshot());
     });
     void transition.ready
       .then(() => {
+        if (id !== transitionId) return;
         root.animate(
           {
             clipPath: [
@@ -167,12 +179,14 @@ export function bindWorkbenchAppearance(
       })
       .catch(() => {});
     void transition.finished.finally(() => {
-      root.classList.remove("theme-transitioning");
+      if (id === transitionId) root.classList.remove("theme-transitioning");
     });
   };
 
   const unsubscribe = appearance.subscribe(apply);
   return () => {
+    transitionId++;
+    glassMotion.cancel();
     unsubscribe();
     win?.removeEventListener("pointerdown", recordPointer, { capture: true });
     root.classList.remove("theme-transitioning");

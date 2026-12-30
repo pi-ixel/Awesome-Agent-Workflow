@@ -34,7 +34,11 @@ export function HintTooltip() {
     const card = surface.current;
     if (!tooltip || !card) return;
     const { anchor, label } = tooltip;
-    const rect = anchor.getBoundingClientRect();
+    // 截断的长标签在菜单外补全，不压住相邻的可选行。
+    const panel = anchor.hasAttribute("data-hint-overflow")
+      ? anchor.closest('[role="dialog"], [role="menu"]')
+      : null;
+    const rect = (panel ?? anchor).getBoundingClientRect();
     positionTextHint(card, rect.left + rect.width / 2, rect.top, rect.bottom);
     const existing = anchor.getAttribute("aria-describedby");
     const alreadyDescribed =
@@ -85,7 +89,12 @@ export function HintTooltip() {
     const show = (loadImage?: () => Promise<string | undefined>) => {
       const target = anchor;
       const label = target?.dataset.hint;
-      if (!target?.isConnected || !label?.trim()) {
+      if (
+        !target?.isConnected ||
+        !label?.trim() ||
+        (target.hasAttribute("data-hint-overflow") &&
+          target.scrollWidth <= target.clientWidth)
+      ) {
         dismiss();
         return;
       }

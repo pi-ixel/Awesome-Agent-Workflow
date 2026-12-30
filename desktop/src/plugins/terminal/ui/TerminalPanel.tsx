@@ -286,6 +286,7 @@ export function TerminalPanel({
       <section
         ref={sectionRef}
         data-testid="terminal-panel"
+        data-workspace-terminal=""
         aria-label="终端"
         hidden={!visible}
         className="flex shrink-0 flex-col gap-2 overflow-hidden border-t border-line bg-base p-3 pb-2"

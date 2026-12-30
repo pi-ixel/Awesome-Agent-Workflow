@@ -44,8 +44,8 @@ const backdropClasses = {
   fileSearch: "items-center bg-overlay-shade/30 p-4",
   settings: centeredScrim,
   form: centeredScrim,
-  preview: "items-center bg-overlay-shade/60 p-4 backdrop-blur-sm",
-  composer: "items-start bg-base/45 px-4 pt-[clamp(48px,18%,160px)] pb-4 backdrop-blur-[10px]",
+  preview: "items-center bg-overlay-shade/60 p-4",
+  composer: "items-start bg-base/45 px-4 pt-[clamp(48px,18%,160px)] pb-4",
   gallery: "items-center bg-overlay-shade/85",
 } as const;
 

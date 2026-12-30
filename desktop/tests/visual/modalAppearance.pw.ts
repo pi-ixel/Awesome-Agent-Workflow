@@ -1,5 +1,17 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { color, ratio } from "./contrast.ts";
+
+async function checkModalBlur(settings: Page, dialog: Locator) {
+  const toggle = settings.getByRole("switch", { name: "玻璃效果" });
+  const scrim = dialog.locator("..");
+  await expect(scrim).toHaveCSS("backdrop-filter", /blur/);
+  await toggle.press("Space");
+  await expect(dialog).toHaveCSS("backdrop-filter", /blur/);
+  await expect(scrim).toHaveCSS("backdrop-filter", "none");
+  await toggle.press("Space");
+  await expect(dialog).toHaveCSS("backdrop-filter", "none");
+  await expect(scrim).toHaveCSS("backdrop-filter", /blur/);
+}
 
 test("诊断会话选择器按 ID 搜索并保留关联公共日志", async ({ page }) => {
   await page.goto("/tests/visual/fixture.html?diagnostics-window&sessions");
@@ -230,6 +242,7 @@ test("工作流撰写弹窗只锁定工作流面板，实时保留草稿、选�
   const send = dialog.getByRole("button", { name: "发送" });
   const close = dialog.getByRole("button", { name: "关闭" });
   const backdrop = dialog.locator("..");
+  await checkModalBlur(page, dialog);
   await expect(input).toBeFocused();
   await expect(send).toBeDisabled();
   await expect(workflow.locator(".workflow-scroll")).toHaveJSProperty(
@@ -337,6 +350,7 @@ test("独立诊断窗口的原文弹窗在三档字号下保留选区，关闭�
   const dialog = diagnostics.getByRole("dialog", { name: "ACP 原始报文" });
   const close = dialog.getByRole("button", { name: "关闭原文" });
   const copy = dialog.getByRole("button", { name: "复制原文" });
+  await checkModalBlur(page, dialog);
   await expect(close).toBeFocused();
   await expect(dialog.getByRole("status")).toContainText("正在读取原文");
   await expect(copy).toBeDisabled();

@@ -12,6 +12,7 @@ async function sampleSlide(trigger: Locator) {
       bottomGap: log.scrollHeight - log.clientHeight - log.scrollTop,
       gutter: log.offsetWidth - log.clientWidth,
       thumb: getComputedStyle(log, "::-webkit-scrollbar-thumb").backgroundColor,
+      contentOpacity: getComputedStyle(log.firstElementChild!).getPropertyValue("--conversation-thumb-opacity"),
       sliding: !!panel.closest("[data-panel-slide]"),
     });
     const before = frame();
@@ -80,6 +81,7 @@ test("file panel slides at fixed width and chat stays pinned to its latest messa
     expect(frames.every((frame) => Math.abs(frame.bottomGap) <= 2 && frame.gutter === before.gutter)).toBe(true);
     if (before.panelWidth > 0) {
       expect(sliding.some((frame) => frame.thumb !== before.thumb)).toBe(true);
+      expect(sliding.every((frame) => frame.contentOpacity === before.contentOpacity)).toBe(true);
       expect(after.thumb).toBe(before.thumb);
     }
   }

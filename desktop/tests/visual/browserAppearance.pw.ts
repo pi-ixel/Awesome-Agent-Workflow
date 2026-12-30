@@ -48,6 +48,46 @@ test("浏览器标签显示标题、图标和回退名，地址栏随焦点显�
   await expect(panel.getByText("就绪", { exact: true })).toHaveCount(0);
 });
 
+test("悬浮玻璃窄栏换肤保留网址草稿，高亮标签，网页视口保持实底", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/tests/visual/uiScaleFixture.html");
+  const browser = await context.newPage();
+  await browser.setViewportSize({ width: 332, height: 760 });
+  await browser.goto(
+    "/tests/visual/uiScaleFixture.html?secondary&browser-appearance&browser-chrome",
+  );
+  const panel = browser.getByRole("region", { name: "内嵌浏览器" });
+  const address = panel.getByRole("textbox", { name: "地址栏" });
+  const tab = panel.getByRole("button", { name: "demo-aquarium.html" });
+  const viewport = panel.locator("[data-browser-viewport]");
+  await address.fill("https://example.test/edited");
+  const glass = page.getByRole("switch", { name: "玻璃效果", exact: true });
+  await glass.press("Space");
+  for (const theme of ["暖白", "暗夜"]) {
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    await expect(browser.locator("html")).toHaveClass(/theme-glass/);
+    await expect(browser.locator("html")).toHaveClass(
+      theme === "暖白" ? /theme-warm/ : /^(?!.*theme-warm)/,
+    );
+    await expect(address).toBeFocused();
+    await expect(address).toHaveValue("https://example.test/edited");
+    await expect(tab).toHaveAttribute("aria-current", "page");
+    await expect(tab.locator("..")).not.toHaveCSS("box-shadow", "none");
+    await expect(panel).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(viewport).toHaveCSS("backdrop-filter", "none");
+    expect((await color(viewport, "background-color"))[3]).toBe(1);
+    expect(
+      await panel.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    expect((await panel.boundingBox())!.width).toBeLessThanOrEqual(301);
+  }
+  await glass.press("Space");
+  await expect(panel).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(address).toHaveValue("https://example.test/edited");
+});
+
 test("浏览器缩放变化时在地址栏内右侧显示百分比", async ({ page }) => {
   await page.goto(
     "/tests/visual/uiScaleFixture.html?secondary&browser-appearance",

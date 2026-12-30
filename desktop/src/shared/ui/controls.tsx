@@ -54,7 +54,7 @@ export const btnSize = `${compactDimensions} inline-flex items-center justify-ce
 export const btnPrimary = `${btnBase} bg-ink text-foreground-inverse enabled:hover:bg-ink/90 focus-visible:[--keyboard-focus-color:var(--color-foreground-inverse)]`;
 
 /** 常规操作：描边植面。 */
-export const btnSecondary = `${btnBase} border border-line-strong bg-surface text-ink enabled:hover:border-ink-faint enabled:hover:bg-raised`;
+export const btnSecondary = `${btnBase} action-secondary border border-line-strong bg-surface text-ink enabled:hover:border-ink-faint enabled:hover:bg-raised`;
 
 /** 弱操作 / 取消：纯文字植面。 */
 export const btnGhost = `${btnBase} text-ink-mute enabled:hover:bg-raised/70 enabled:hover:text-ink`;

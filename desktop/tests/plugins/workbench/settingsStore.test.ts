@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultICodePath as defaultChrysPath } from "../../../src/plugins/agents/enhancements/icode/legacyConfiguration.ts";
 import { LogSink } from "../../../src/plugins/diagnostics/capture/logSink.ts";
 import { createConfigurationScope } from "../../../src/plugins/configuration/storage/records.ts";
@@ -92,6 +92,40 @@ describe("Agent configuration", () => {
     for (const glassEnabled of [undefined, "true", 1, null]) {
       window.localStorage.setItem(storageKey, JSON.stringify({ theme: "warm", glassEnabled }));
       expect(loadAppearance().getSnapshot().glassEnabled).toBe(false);
+    }
+  });
+
+  it("主题动画延迟到下一帧时，使用最新玻璃和字号，解绑后不再回写", () => {
+    const root = document.createElement("div");
+    const callbacks: (() => void)[] = [];
+    const doc = root.ownerDocument;
+    const previous = Object.getOwnPropertyDescriptor(doc, "startViewTransition");
+    Object.defineProperty(doc, "startViewTransition", {
+      configurable: true,
+      value: (apply: () => void) => {
+        callbacks.push(apply);
+        return { ready: Promise.resolve(), finished: Promise.resolve() };
+      },
+    });
+    root.animate = vi.fn<typeof root.animate>();
+    const stop = bindWorkbenchAppearance(root, appearance);
+    try {
+      appearance.setTheme("warm");
+      appearance.setGlassEnabled(true);
+      appearance.setUiFontSize(18);
+      expect(callbacks).toHaveLength(1);
+      callbacks[0]!();
+      expect(root.classList.contains("theme-glass")).toBe(true);
+      expect(root.style.getPropertyValue("--ui-font-size")).toBe("18px");
+      appearance.setTheme("dark");
+      stop();
+      callbacks[1]!();
+      expect(root.className).toBe("");
+      expect(root.style.getPropertyValue("--ui-font-size")).toBe("");
+    } finally {
+      stop();
+      if (previous) Object.defineProperty(doc, "startViewTransition", previous);
+      else Reflect.deleteProperty(doc, "startViewTransition");
     }
   });
 
