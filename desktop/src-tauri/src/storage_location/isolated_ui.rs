@@ -214,9 +214,10 @@ fn offline_webview() {
         .manage(crate::live_navigation::IsolatedData(data.clone()))
         .manage(crate::text_window::Windows::default())
         .manage(crate::ops_service::OpsHost::default())
+        .manage(crate::deskpilot::DeskPilotHost::<Wry>::default())
         .manage(crate::panel_files::PanelWatchers::default())
         .invoke_handler(tauri::generate_handler![
-            i1_event, i1_shot, i1_input, crate::editor_rules::editor_rules, crate::code_navigation::code_navigation,
+            i1_event, i1_shot, i1_input, crate::deskpilot::deskpilot_begin_turn, crate::editor_rules::editor_rules, crate::code_navigation::code_navigation,
             crate::panel_files::panel_directory,crate::panel_files::panel_stat,
             crate::panel_files::panel_preview,crate::panel_files::panel_watch,crate::panel_files::panel_unwatch,
             crate::panel_text::panel_save_text,crate::text_window::panel_window,
