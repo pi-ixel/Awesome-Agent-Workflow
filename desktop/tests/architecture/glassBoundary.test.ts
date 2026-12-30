@@ -7,6 +7,48 @@ import {
   defaultAppearance,
 } from "../../src/plugins/workbench/config.ts";
 
+it("玻璃材质不能隐藏控件、改变命中区域或接管分栏尺寸", () => {
+  const violations: string[] = [];
+  const material = join("shared", "styles", "glass.css");
+  for (const file of readdirSync("src", {
+    recursive: true,
+    encoding: "utf8",
+  })) {
+    if (!file.endsWith(".css")) continue;
+    const css = readFileSync(join("src", file), "utf8");
+    if (file !== material && !css.includes("theme-glass")) continue;
+    postcss.parse(css).walkDecls((decl) => {
+      // 包括嵌套选择器和容器查询。背景伪元素必须允许淡出和穿透点击。
+      const selectors: string[] = [];
+      for (
+        let node: postcss.AnyNode | undefined = decl.parent;
+        node;
+        node = node.parent
+      ) {
+        if (node.type === "rule") selectors.push(node.selector);
+      }
+      const selector = selectors.reverse().join(" ");
+      if (file !== material && !selector.includes("theme-glass")) return;
+      if (/::(?:before|after)$/.test(selector)) return;
+      const { prop, value } = decl;
+      if (
+        (prop === "display" && value === "none") ||
+        (prop === "visibility" && value !== "visible") ||
+        (prop === "opacity" && Number(value) === 0) ||
+        prop === "pointer-events" ||
+        /^(flex-basis|grid-template-columns|grid-template-rows|order)$/.test(
+          prop,
+        ) ||
+        (prop === "flex" && value !== "none") ||
+        (decl.important && /^(?:min-|max-)?(?:width|inline-size)$/.test(prop))
+      ) {
+        violations.push(`${file} ${selector} { ${decl.toString()} }`);
+      }
+    });
+  }
+  expect(violations).toEqual([]);
+});
+
 it("全局玻璃默认关闭，重复渲染的能力卡使用轻量材质", () => {
   expect(defaultAppearance.glassEnabled).toBe(false);
   expect(appearanceFields).toContain("glassEnabled");

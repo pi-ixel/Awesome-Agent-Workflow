@@ -176,7 +176,7 @@ export function FileTree({
   navigate?: (
     path: string,
     line: number | undefined,
-    preview: ((path: string, line?: number) => void) | undefined,
+    preview: (path: string, line?: number) => void,
     anchor?: HTMLElement,
   ) => Promise<boolean>;
   revealDirectory?: { readonly data?: Readonly<Record<string, unknown>> };
@@ -213,11 +213,6 @@ export function FileTree({
   const splitRowRef = useRef<HTMLDivElement | null>(null);
   const treeColRef = useRef<HTMLDivElement | null>(null);
   const previewColRef = useRef<HTMLDivElement | null>(null);
-  // 紧凑布局收起空预览列。只在导航时读一次，拖动分栏不触发 React 更新。
-  const hasPreviewColumn = useCallback(() => {
-    const column = previewColRef.current;
-    return !column || getComputedStyle(column).display !== "none";
-  }, []);
   const particleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const treeVisible = split.visible;
   useSearchSurface(documents, ownerProject, treeVisible || preview ? contextTab : undefined);
@@ -328,8 +323,7 @@ export function FileTree({
     pendingRevealKeyRef.current = pathKey(activePreviewPath);
     setSelectedKey(pathKey(activePreviewPath));
     // store 里最近的文件页签同时恢复并列预览内容（分栏切换回来不丢预览）。
-    if (navigationNonce !== undefined || hasPreviewColumn())
-      setPreview({ path: activePreviewPath, line: navigationLine });
+    setPreview({ path: activePreviewPath, line: navigationLine });
     setExpandedKeys((current) => {
       const next = new Set(current);
       for (const directory of ancestorDirectories) next.add(directory.key);
@@ -346,7 +340,6 @@ export function FileTree({
     };
   }, [
     activePreviewPath,
-    hasPreviewColumn,
     navigationLine,
     navigationNonce,
     loadDirectory,
@@ -581,9 +574,9 @@ export function FileTree({
 
   const navigateFile = useCallback((path: string, line?: number, anchor?: HTMLElement) => {
     if (!navigate) return openPreviewPath(path, line);
-    void navigate(path, line, hasPreviewColumn() ? openPreviewPath : undefined, anchor).catch((cause: unknown) =>
+    void navigate(path, line, openPreviewPath, anchor).catch((cause: unknown) =>
       notify?.({ message: describeUnknownError(cause), variant: "danger" }));
-  }, [hasPreviewColumn, navigate, notify, openPreviewPath]);
+  }, [navigate, notify, openPreviewPath]);
 
   const openPrimary = useCallback((row: FileTreeRow, anchor: HTMLElement) => {
     if (row.type === "directory") directoryAction(row);
@@ -798,10 +791,7 @@ export function FileTree({
   );
 
   return (
-    <section
-      className="file-manager flex h-full min-h-0 flex-col text-ink"
-      data-tree-only={(treeVisible && !preview && !!navigate) || undefined}
-    >
+    <section className="file-manager flex h-full min-h-0 flex-col text-ink">
       {/* 文件标题通过 portal 复用这一行，目录显隐按钮靠目录一侧。 */}
       <div className="file-manager-tools flex h-10 shrink-0 items-center border-b border-line bg-surface/30">
         {!treeOnRight && treeToggle}
@@ -836,7 +826,7 @@ export function FileTree({
       ) : null}
       <div
         ref={splitRowRef}
-        className={`file-manager-split @container relative isolate flex min-h-0 flex-1 ${treeOnRight ? "flex-row-reverse" : "flex-row"}`}
+        className={`@container relative isolate flex min-h-0 flex-1 ${treeOnRight ? "flex-row-reverse" : "flex-row"}`}
       >
         <>
           <CollapsibleTreePane
