@@ -30,11 +30,13 @@ export function DueBadge({
   return (
     <span
       data-due-mark={mark?.kind}
-      className={`inline-flex shrink-0 items-center gap-1 rounded-control px-1.5 py-0.5 text-ui-caption leading-none whitespace-nowrap tabular-nums ${mark ? dueMarkTone[mark.kind] : "bg-surface-hover text-ink-soft"}`}
+      className={`inline-flex max-w-full items-center gap-1 rounded-control px-1.5 py-0.5 text-ui-caption leading-tight whitespace-normal tabular-nums ${mark ? dueMarkTone[mark.kind] : "bg-surface-hover text-ink-soft"}`}
       {...hintTooltipProps(task.startDate ? range : `${range} 截止`)}
     >
       <CalendarIcon className="ui-icon-12 shrink-0" />
-      {mark ? dueMarkText(mark) : range}
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {mark ? dueMarkText(mark) : range}
+      </span>
     </span>
   );
 }
