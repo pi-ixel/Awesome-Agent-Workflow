@@ -64,6 +64,13 @@ fn java_native_flow() {
     assert!(!root.canonicalize().unwrap().starts_with(&source));
     let (count, expected) = stage(&source, &root, false);
     assert!(count >= 266);
+    // Optional public RuoYi-Vue3 src/api/system/user.js, kept outside the Java source tree.
+    let client = std::env::var_os("AAW_RUOYI_USER_JS").map(|path| {
+        let text = fs::read_to_string(path).unwrap();
+        assert!(text.contains("/system/user/list"));
+        fs::write(root.join("client.js"), &text).unwrap();
+        text
+    });
     let project = display_path(&root);
     let workspace =
         json!({"version":1,"recent":[{"path":project}],"favorites":[],"removedProjects":[]});
@@ -117,6 +124,11 @@ fn java_native_flow() {
             page["complete"],
             start.elapsed().as_millis()
         );
+        if down {
+            let cache = scope.cache.lock().unwrap();
+            let domain = &cache.domain.as_ref().unwrap().0;
+            eprintln!("first Java relation parses={:?} stats={:?}",domain.parses(),domain.stats());
+        }
         for r in items(&page) {
             eprintln!(
                 "match={} down={} line={} target={} exact={}",
@@ -135,7 +147,7 @@ fn java_native_flow() {
     }
     let method = position(&contract, "selectUserById", 4);
     let call = position(&controller, "selectUserById(userId)", 4);
-    let params = position(&controller, "selectUserById(userId)", 16);
+
     let imp = query(json!({"op":"implementation","path":api,"position":method,"source":contract}));
     let refs = query(json!({"op":"references","path":api,"position":method,"source":contract}));
     let def = query(json!({"op":"definition","path":caller,"position":call,"source":controller}));
@@ -180,6 +192,29 @@ fn java_native_flow() {
             .iter()
             .any(|r| same_path(&r["path"], &caller))
     );
+
+    if let Some(client) = client {
+        let web = display_path(&bound.join("client.js"));
+        let catalog = query(json!({"op":"routeSearch","query":"/system/user/list"}));
+        for (from, to, code) in [(&web, &caller, &client), (&caller, &web, &controller)] {
+            let anchor = items(&catalog).iter().find(|row| same_path(&row["path"], from))
+                .expect("missing user list endpoint");
+            let result = query(json!({"op":"routes","path":from,"source":code,
+                "position":anchor["range"]["start"]}));
+            assert!(items(&result).iter().any(|row| same_path(&row["path"], to)));
+            eprintln!("HTTP web_origin={} destinations={} complete={}",
+                from == &web, items(&result).len(), result["complete"]);
+        }
+    }
+    let mut timings = Vec::new();
+    for _ in 0..20 {
+        let started = Instant::now();
+        let result = query(json!({"op":"definition","path":caller,"position":call,"source":controller}));
+        timings.push(started.elapsed().as_micros());
+        assert!(same_path(&result["path"], &api) && result["range"]["start"]["line"] == 51);
+    }
+    timings.sort_unstable();
+    eprintln!("RuoYi native warm definition p95_us={} samples={timings:?}", timings[18]);
 
     let removed =
         json!({"version":1,"recent":[],"favorites":[],"removedProjects":[{"path":project}]});

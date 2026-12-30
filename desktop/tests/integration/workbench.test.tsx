@@ -17,7 +17,7 @@ import type { ReactNode } from "react";
  * - 「+ 新会话」直接开一条空会话（不强制走 AAW 入口向导）；
  * - 会话内 AAW 面板：SR 快捷 / AAW 按钮开合，启动分段可发首条 prompt；
  * - 【+】面板两个 tab：新建会话开空会话、添加项目走目录对话框；
- * - 侧边栏收起 / 展开（树列整体隐藏、图标窄栏常驻、拖宽热区隐藏、
+ * - 侧边栏收起 / 展开（树列整体隐藏、图标窄栏常驻、保留向右拖出的热区、
  *   持久化）；
  * - 会话视角：跨项目拍平按 updatedAt 降序、点会话自动重连、空态、
  *   视角持久化。
@@ -326,7 +326,8 @@ describe("项目树 → 项目总览", () => {
   it("点项目节点：内容区切到该项目总览", async () => {
     renderProjectWithExpandedSessions();
     // 名字按钮带 title=路径，与收藏 / 移除按钮区分
-    await userEvent.click(within(screen.getByLabelText("项目树")).getByRole("button", { name: "工作流" }));
+    await userEvent.click(within(screen.getByLabelText("项目树")).getByRole("button", { name: "更多操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "工作流" }));
 
     expect(screen.getByRole("heading", { name: NAME })).toBeInTheDocument();
     // 批次一注：旧 workflowUi.Overview 的「工作流状态」卡不再提供
@@ -502,7 +503,8 @@ describe("项目树 → 项目总览", () => {
     renderDesktopApp(services.workbench);
     const tree = screen.getByLabelText("项目树");
     const row = getByHint(tree, PATH).parentElement!;
-    await userEvent.click(within(row).getByRole("button", { name: "工作流" }));
+    await userEvent.click(within(row).getByRole("button", { name: "更多操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "工作流" }));
     expect(screen.getByRole("heading", { name: NAME })).toBeInTheDocument();
 
     const openConfirmation = async () => {
@@ -641,7 +643,8 @@ describe("项目树 → 会话子节点", () => {
 
     // 再点项目回总览：会话行必须退光——activeSessionId 未清，
     // 但高亮由「内容区正在显示谁」门控，全树只允许一个答案
-    await userEvent.click(within(screen.getByLabelText("项目树")).getByRole("button", { name: "工作流" }));
+    await userEvent.click(within(screen.getByLabelText("项目树")).getByRole("button", { name: "更多操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "工作流" }));
     expect(screen.queryByLabelText("会话视图")).not.toBeInTheDocument();
     expect(treeSession(/会话 · 旧任务/)).not.toHaveAttribute("aria-current");
     expect(
@@ -680,7 +683,8 @@ describe("项目树 → 会话子节点", () => {
     const SELECTED_CLASS = "bg-(--color-selected)";
 
     // 先选中该项目（总览态 → 项目行是唯一选中项）
-    await userEvent.click(within(screen.getByLabelText("项目树")).getByRole("button", { name: "工作流" }));
+    await userEvent.click(within(screen.getByLabelText("项目树")).getByRole("button", { name: "更多操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "工作流" }));
     expect(
       (getAllByHint(document.body, PATH)[0] as HTMLElement).closest("div")?.className,
     ).toContain(SELECTED_CLASS);
@@ -1262,7 +1266,7 @@ describe("【+】弹出面板", () => {
 });
 
 describe("侧边栏收起与展开", () => {
-  it("点树带开关收起：树列整体隐藏（拖宽热区一并隐藏），开关移入顶栏左端；再点展开并持久化", async () => {
+  it("点树带开关收起：树列整体隐藏（保留向右拖出的热区），开关移入顶栏左端；再点展开并持久化", async () => {
     renderProjectWithExpandedSessions();
     const tree = screen.getByLabelText("项目树");
 
@@ -1270,12 +1274,12 @@ describe("侧边栏收起与展开", () => {
     await userEvent.click(
       within(tree).getByRole("button", { name: "展开/收起侧边栏" }),
     );
-    // 收起态：项目树与拖宽热区（separator）都不在；开关移到顶栏左端
+    // 收起态：隐藏项目树，保留拖动热区；开关移到顶栏左端
     // （ZCode DesktopTopOverlay 同位）
     expect(screen.getByLabelText("项目树")).not.toBeVisible();
     expect(
-      screen.queryByRole("separator", { name: "调整左栏宽度" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("separator", { name: "调整左栏宽度" }),
+    ).toBeVisible();
     expect(screen.getByTestId("workspace-header")).toBeInTheDocument();
     const headerToggle = screen
       .getByTestId("workspace-header")
@@ -1287,7 +1291,7 @@ describe("侧边栏收起与展开", () => {
     ).toBe("1");
     expect(useWorkbenchUiStore.getState().sidebarCollapsed).toBe(true);
 
-    // 再点顶栏左端的开关展开：树回来、热区回来，持久化翻转
+    // 再点顶栏左端的开关展开：树重新显示，持久化翻转
     await userEvent.click(headerToggle!);
     expect(screen.getByLabelText("项目树")).toBeInTheDocument();
     expect(
@@ -1468,8 +1472,11 @@ it("星标在项目内提升会话并保留独立置顶，通过行尾和菜单�
   const row = earlier().closest("li")!;
   await userEvent.click(within(row).getByRole("button", { name: "星标会话" }));
   expect(within(row).getByRole("img", { name: "已星标" })).toBeVisible();
+  expect(within(projectSessions).queryByRole("button", { name: /旧任务/ })).toBeNull();
+  const pinned = screen.getByLabelText("置顶任务");
+  expect(within(pinned).getByRole("button", { name: /旧任务/ })).toBeVisible();
+  await userEvent.click(within(pinned).getByRole("button", { name: "取消置顶会话" }));
   expect(earlier().compareDocumentPosition(old()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(within(screen.getByLabelText("置顶任务")).getByRole("button", { name: /旧任务/ })).toBeVisible();
   fireEvent.contextMenu(earlier());
   await userEvent.click(screen.getByRole("menuitem", { name: "取消星标" }));
   expect(within(tree).queryByRole("img", { name: "已星标" })).not.toBeInTheDocument();

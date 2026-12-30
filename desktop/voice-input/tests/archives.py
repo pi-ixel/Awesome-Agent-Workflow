@@ -47,8 +47,8 @@ for path in installers:
             )
         i += 4 + n
     for name in (
-        "aaw-voice.exe", "onnxruntime.dll", "sherpa-onnx-c-api.dll",
-        "senseready/model.int8.onnx", "senseready/tokens.txt", "LICENSE.pinyin",
+        "aaw-voice.exe", "LICENSE.tinyasr", "LICENSE.silero",
+        "tinyasr/zh.tzf", "tinyasr/silero_vad.onnx", "LICENSE.pinyin",
     ):
         assert digest((resources / name).read_bytes()) in hashes, name
     assert "voice-input".encode("utf-16le") in stream[:100000]

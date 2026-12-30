@@ -2,7 +2,8 @@
 import { dragQuote } from "./drag-quote.js";
 import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
-import { verifyToggle } from "./toggle.js";
+import { interceptSave, verifyInFlight } from "./save-flight.js";
+import { openCodeSettings, verifyToggle } from "./toggle.js";
 import { doubleShift as pressDoubleShift, verifyTreeSearch } from "./tree-search.js";
 import { checkFix } from "./fix.js";
 import { checkArrowCenter } from "./center.js";
@@ -21,9 +22,11 @@ export async function run(mode, root, stage, sleep) {
   await stage("shell starting");
   const counts = [];
   let rejectOnce = false;
+  let saveGate;
   Context.prototype.provide = function (name, service) {
     if (mode === "composer" && name === "host") {
       Reflect.deleteProperty(Context.prototype, "provide");
+      saveGate = interceptSave(service.files);
       const read = service.files.editorExclusions;
       service.files.editorExclusions = async (...args) => {
         if (rejectOnce) {
@@ -69,6 +72,7 @@ export async function run(mode, root, stage, sleep) {
       return h;
     },
     appearanceRoot: document.documentElement,
+    suppressNativeContextMenu: true,
   });
   await import("../../src/bootstrap/appMain.tsx");
   await stage("shell loaded");
@@ -99,11 +103,12 @@ export async function run(mode, root, stage, sleep) {
       .filter((el) => el.innerText.trim() === t)
       .at(-1);
   const wait = async (op, label) => {
-    for (let i = 0; i < 75; i++) {
-      let val = op();
+    const deadline = window.performance.now() + 7500;
+    do {
+      const val = op();
       if (val) return val;
-      await sleep(100);
-    }
+      await sleep(32);
+    } while (window.performance.now() < deadline);
     throw Error("timeout " + label);
   };
   const mouse = (type, x, y) =>
@@ -115,17 +120,36 @@ export async function run(mode, root, stage, sleep) {
       buttons: type === "mousePressed" ? 1 : 0,
       clickCount: type === "mouseMoved" ? 0 : 1,
     });
-  const move = async (el, dx) => {
+  const paint = () => new Promise(resolve =>
+    window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)),
+  );
+  // Keep real input and wait for a settled position instead of delaying every gesture.
+  const stableTarget = async (op, label) => {
+    let prior;
+    return wait(() => {
+      const el = op();
+      const box = el?.getBoundingClientRect();
+      if (!box?.width || !box.height) {
+        prior = undefined;
+        return false;
+      }
+      if (prior && ["x", "y", "width", "height"].every(key => box[key] === prior[key]))
+        return el;
+      prior = box;
+      return false;
+    }, label);
+  };
+  const move = async (el, dx, clicking = false) => {
     const r = el.getBoundingClientRect();
     let x = r.left + (dx ?? r.width / 2),
       y = r.top + r.height / 2;
     await mouse("mouseMoved", x, y);
-    await sleep(125);
+    if (clicking) await paint();
+    else await sleep(125);
     return [x, y];
   };
   async function click(op, label, dx) {
-    let el = await wait(op, label);
-    await sleep(180);
+    let el = await stableTarget(op, label);
     const pane = el.closest(".cm-scroller") ??
       el.closest("#settings-panel-shortcuts")?.closest(".overflow-auto");
     if (pane) {
@@ -145,7 +169,7 @@ export async function run(mode, root, stage, sleep) {
         await sleep(350);
       }
     }
-    const [x, y] = await move(el, dx);
+    const [x, y] = await move(el, dx, true);
     const hit = document.elementFromPoint(x, y);
     if (label === "关闭查找")
       await stage("find close x=" + x + " dock=" + el.closest("[data-file-find]")?.clientWidth +
@@ -162,7 +186,7 @@ export async function run(mode, root, stage, sleep) {
     }
     await mouse("mousePressed", x, y);
     await mouse("mouseReleased", x, y);
-    await sleep(245);
+    await paint();
     if (n === trusted) throw Error("no trusted pointer " + label);
     await stage("trusted click " + label);
   }
@@ -198,7 +222,9 @@ export async function run(mode, root, stage, sleep) {
         windowsVirtualKeyCode: vk,
         modifiers,
       });
-    await sleep(230);
+    // Search callers already verify focus, presentation and dismissal after dispatch.
+    if (code === "Escape" || (code === "KeyF" && modifiers === 10)) await paint();
+    else await sleep(230);
   };
   const button = (t) => click(() => btn(t), t);
   const file = (t) => click(() => text(t), t);
@@ -222,7 +248,7 @@ export async function run(mode, root, stage, sleep) {
       const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
       await wait(() => lines().some(el => el.textContent.trim() === "void middle();"), "source after restart");
       await button("设置");
-      await file("编辑器");
+      await openCodeSettings({ all, click, wait });
       await wait(() => master() && !master().disabled && master().checked === enabled, "persisted toggle");
       await stage(mode + " restored setting");
       await wait(() => document.body.innerText.includes("当前工作区已授权") === enabled, "project authorization after opening");
@@ -246,6 +272,16 @@ export async function run(mode, root, stage, sleep) {
           .some(el => el.title === "Same.java:2:1"), "multiline match");
         await wait(() => all(dialog + '[aria-label="代码预览"] mark')
           .map(el => el.textContent).join("\n") === query, "multiline preview");
+        const box = field().getBoundingClientRect();
+        let right = box.right;
+        for (const label of ["清空搜索内容", "区分大小写", "全字匹配", "正则表达式"]) {
+          const control = all(dialog + 'button[aria-label="' + label + '"]')[0];
+          const rect = control.getBoundingClientRect();
+          if (rect.left < right - 0.5 || rect.top < box.top - 1 || rect.bottom > box.bottom + 1 ||
+              rect.width <= 0 || rect.right > window.innerWidth || control.dataset.hint !== label)
+            throw Error("multiline search layout " + label);
+          right = rect.right;
+        }
         await shot(11);
         const currentEditor = editor;
         const prior = currentEditor();
@@ -305,7 +341,7 @@ export async function run(mode, root, stage, sleep) {
         }, "long literal full selection");
         await stage("project search UTF-8 2048=2 and 2049=1 complete selection passed");
         await button("设置");
-        await file("编辑器");
+        await openCodeSettings({ all, click, wait });
         await clickTrack(master, "disable before restart");
         await wait(() => !master().checked && !master().disabled && !document.body.innerText.includes("当前工作区已授权"), "disabled");
       } else {
@@ -367,6 +403,29 @@ export async function run(mode, root, stage, sleep) {
         all('[role="menuitem"]').some(el =>
           [el.ariaLabel, el.innerText.trim()].some(label => label === "批注" || label === "添加批注"),
         );
+      const action = () => all('[data-menu-item="quote"]')[0];
+      const rightClick = async (point, disabled) => {
+        let trustedContext = false;
+        document.addEventListener("contextmenu", event => {
+          trustedContext = event.isTrusted && event.button === 2;
+        }, { capture: true, once: true });
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await input("dispatchMouseEvent", {
+            ...point, type, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1,
+          });
+        }
+        const item = await wait(action, "quote menu");
+        if (!trustedContext || item.disabled !== disabled || item.innerText.trim() !== "引用到聊天")
+          throw Error("invalid editor quote availability");
+      };
+      const initial = fileRow(3).getBoundingClientRect();
+      await rightClick({ x: initial.left + 32, y: initial.top + 5 }, true);
+      const view = editor();
+      if (!view.state.selection.main.empty || view.state.doc.lineAt(view.state.selection.main.head).number !== 3)
+        throw Error("right click without selection did not place caret");
+      await press("Escape", "Escape", 27);
+      await wait(() => !action(), "dismiss unselected context menu");
+      await stage("trusted unselected editor context menu");
       const select = async (n, quote = true) => {
         await click(() => fileRow(n), "line" + n, 32);
         const line = fileRow(n);
@@ -391,9 +450,14 @@ export async function run(mode, root, stage, sleep) {
           "complete wrapped selection",
         );
         await sleep(250);
-        if (btn("移除本次编辑器引用") || annotationVisible()) throw Error("implicit selection action");
+        if (btn("移除本次编辑器引用") || !btn("批注") || action()) throw Error("expected only floating annotation on selection");
         if (!quote) return;
-        await press("Enter", "Enter", 13, 2);
+        const run = [...document.getSelection().getRangeAt(0).getClientRects()]
+          .find(r => r.width > 8 && r.height > 0);
+        if (!run) throw Error("no selection rect for quote");
+        const point = { x: run.left + run.width / 2, y: run.top + run.height / 2 };
+        await rightClick(point, false);
+        await click(action, "explicit quote menu");
         await wait(() => btn("移除本次编辑器引用"), "context");
       };
       const send = async (msg, reply) => {
@@ -527,11 +591,12 @@ export async function run(mode, root, stage, sleep) {
       await send("解释拖入的代码", "DROPPED");
       if (await plain("继续")) throw Error("dragged reference revived");
       if (counts.join() !== "1,0,1,0,0,1,0") throw Error("wrong drag counts " + counts);
+      await verifyInFlight(saveGate, { all, btn, button, click, editor, file, insert, lines, press, shot, sleep, stage, wait });
       await stage("composer passed counts=1,0,1,0,0,1,0 trusted RuoYi drop", true);
       return;
     }
     await button("设置");
-    await file("编辑器");
+    await openCodeSettings({ all, click, wait });
     await sleep(500);
     await shot(12);
     const toggle = () =>
@@ -541,7 +606,7 @@ export async function run(mode, root, stage, sleep) {
       await click(() => toggle().closest("label"), "autosave off");
     if (toggle().checked) throw Error("autosave still on");
     await shot(13);
-    await file("编辑器");
+    await openCodeSettings({ all, click, wait });
     await sleep(800);
     await shot(15);
     const master = () =>
@@ -549,6 +614,8 @@ export async function run(mode, root, stage, sleep) {
     if (mode === "editor-on") {
       await wait(() => master() && !master().disabled, "fresh switch");
       if (master().checked) throw Error("expected code intelligence off in fresh profile");
+      // Frame 15 marks the start of the off-state sampling window.
+      await sleep(1000);
       await clickTrack(master, "code on");
     }
     await sleep(1400);
@@ -843,7 +910,7 @@ export async function run(mode, root, stage, sleep) {
     if (mode === "editor-off") {
       await stage("editor-off saved before enabling navigation");
       await button("设置");
-      await file("编辑器");
+      await openCodeSettings({ all, click, wait });
       await wait(master, "code switch");
       if (master().checked || document.body.innerText.includes("当前工作区已授权"))
         throw Error("code changed during disabled checks");

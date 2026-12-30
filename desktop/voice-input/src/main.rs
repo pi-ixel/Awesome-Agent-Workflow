@@ -1,42 +1,128 @@
+mod maven;
+mod scheduling;
 mod terminology;
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
 use std::{
-    ffi::{CStr, c_char, c_void},
     io::{self, BufRead},
     time::{Duration, Instant},
 };
-type P = *const c_void;
-unsafe extern "C" {
-    fn init() -> P;
-    fn SherpaOnnxCreateOfflineStream(r: P) -> P;
-    fn SherpaOnnxAcceptWaveformOffline(s: P, rate: i32, x: *const f32, n: i32);
-    fn SherpaOnnxDecodeOfflineStream(r: P, s: P);
-    fn SherpaOnnxGetOfflineStreamResult(s: P) -> *const *const c_char;
-    fn SherpaOnnxDestroyOfflineRecognizerResult(v: *const *const c_char);
-    fn SherpaOnnxDestroyOfflineStream(s: P);
-    fn SherpaOnnxDestroyOfflineRecognizer(r: P);
-}
-struct Engine(P);
-impl Drop for Engine {
-    fn drop(&mut self) {
-        unsafe { SherpaOnnxDestroyOfflineRecognizer(self.0) }
-    }
-}
+struct Engine(tinyasr::Models, tinyasr::Vad);
 impl Engine {
-    fn decode(&self, x: &[f32]) -> String {
-        unsafe {
-            let s = SherpaOnnxCreateOfflineStream(self.0);
-            assert!(!s.is_null());
-            SherpaOnnxAcceptWaveformOffline(s, 16000, x.as_ptr(), x.len().try_into().unwrap());
-            SherpaOnnxDecodeOfflineStream(self.0, s);
-            let result = SherpaOnnxGetOfflineStreamResult(s);
-            assert!(!result.is_null());
-            let text = CStr::from_ptr(*result).to_string_lossy().into_owned();
-            SherpaOnnxDestroyOfflineRecognizerResult(result);
-            SherpaOnnxDestroyOfflineStream(s);
-            text
+    fn new() -> Self {
+        let mut models = tinyasr::Models::load_file("tinyasr/zh.tzf", "tinyasr/silero_vad.onnx")
+            .expect("加载 TinyASR 中文模型失败");
+        models.set_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(2)));
+        // Session 不公开内部 VAD 状态，独立读取同一份权重判定实时停顿。
+        let vad =
+            tinyasr::Vad::from_onnx(&std::fs::read("tinyasr/silero_vad.onnx").expect("缺少 VAD"))
+                .expect("无法加载 VAD");
+        Self(models, vad)
+    }
+    // 只在听写定稿时规范命令。文本纠错器仍然保护命令、路径和参数。
+    fn dictate<'m>(
+        &'m self,
+        pass: Option<tinyasr::Transcription<'m>>,
+        audio: &[f32],
+        correct: bool,
+    ) -> String {
+        let mut pass = pass.unwrap_or_else(|| {
+            let mut file = tinyasr::Transcription::new(&self.0, "zh", 4).expect("中文模型不兼容");
+            file.push(audio);
+            file
+        });
+        if correct {
+            pass.finish_for_rescore();
+        } else {
+            pass.finish();
         }
+        let raw: String = pass.by_ref().flatten().map(|w| w.text).collect();
+        if !correct {
+            return raw;
+        }
+        if let Some(request) = maven::Request::parse(&raw) {
+            return request.resolve(pass).unwrap_or(raw);
+        }
+        let stem = raw.trim_end_matches(['。', '.', '！', '!', '？', '?']);
+        let Some((pos, verb)) = stem
+            .rmatch_indices("运行")
+            .next()
+            .or_else(|| stem.rmatch_indices("执行").next())
+        else {
+            return raw;
+        };
+        if !matches!(
+            &stem[..pos],
+            "" | "请" | "帮我" | "请帮我" | "现在" | "接下来" | "然后" | "重新" | "再" | "在"
+        ) {
+            return raw;
+        }
+        let mut prefix = &stem[..pos + verb.len()];
+        if stem[prefix.len()..].starts_with("一次") {
+            prefix = &stem[..prefix.len() + "一次".len()];
+        }
+        let heard = stem[prefix.len()..].trim().to_ascii_lowercase();
+        if !heard
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '给')
+        {
+            return raw;
+        }
+        const COMMANDS: [&str; 9] = [
+            "git status",
+            "git diff",
+            "git log",
+            "git pull",
+            "git push",
+            "git commit",
+            "git checkout",
+            "npm test",
+            "cargo check",
+        ];
+        let matches = |text: &str| COMMANDS.iter().find(|cmd| clean(cmd) == text);
+        if let Some(cmd) = matches(&clean(&heard)) {
+            return format!("{prefix} {cmd}{}", &raw[stem.len()..]);
+        }
+        // 需要声学证据支持子命令，且第二次解码必须给出完整的独立命令。
+        let compact = heard.replace(' ', "");
+        let Some(sub) = ["git", "get", "给", "gap"]
+            .iter()
+            .find_map(|head| compact.strip_prefix(head))
+        else {
+            return raw;
+        };
+        let sub = if sub == "different" { "diff" } else { sub };
+        if !COMMANDS
+            .iter()
+            .any(|cmd| cmd.strip_prefix("git ") == Some(sub))
+        {
+            return raw;
+        }
+        // 同一段音频仅更换搜索提示。分段或无编码时沿用原复核路径。
+        let phrases = COMMANDS.map(|s| format!("{s}。"));
+        let hints = phrases.each_ref().map(String::as_str);
+        let words = pass.rescore_phrases(&hints, 1.3).unwrap_or_else(|| {
+            let mut file = tinyasr::Transcription::new(&self.0, "zh", 4).expect("中文模型不兼容");
+            file.set_context_phrases(&hints, 1.3);
+            file.push(audio);
+            file.finish();
+            file.flatten().collect()
+        });
+        let candidate: String = words.into_iter().map(|w| w.text).collect();
+        if let Some(suffix) = candidate.strip_prefix(prefix) {
+            if let Some(cmd) = matches(&clean(suffix)) {
+                if cmd.strip_prefix("git ") == Some(sub) {
+                    return format!("{prefix} {cmd}{}", &raw[stem.len()..]);
+                }
+            }
+        }
+        raw
+    }
+    fn decode(&self, x: &[f32]) -> String {
+        let mut file = tinyasr::Transcription::new(&self.0, "zh", 4).expect("中文模型不兼容");
+        file.push(x);
+        file.finish();
+        file.flatten().map(|word| word.text).collect()
     }
 }
 fn clean(s: &str) -> String {
@@ -207,61 +293,130 @@ fn corrected(lex: &Lex, raw: &str, opts: &Value) -> String {
 }
 
 #[derive(Default)]
-struct Segment {
+struct Segment<'m> {
+    stream: Option<tinyasr::Session<'m>>,
+    committed: String,
+    streamed: usize,
+    final_pass: Option<tinyasr::Transcription<'m>>,
+    vad_state: tinyasr::VadState,
+    analyzed: usize,
+    voiced: bool,
+    quiet_chunks: usize,
     audio: Vec<f32>,
     last: usize,
-    next: usize,
     pending: Option<String>,
     prev: String,
     id: u64,
     rev: u64,
 }
-impl Segment {
-    fn push(&mut self, frame: &[f32], engine: &Engine, lex: &Lex, opt: &Value) {
+impl<'m> Segment<'m> {
+    fn push(&mut self, frame: &[f32], engine: &'m Engine, lex: &Lex, opt: &Value) {
         let end = frame.is_empty();
         if frame.iter().any(|v| v.abs() > 0.009) {
             self.last = self.audio.len() + frame.len();
             self.pending = None;
-            if self.next == 0 {
-                // Wait for 680 ms of speech before the first preview.
-                self.next = self.audio.len() + 10_880
-            }
         }
-        if self.next == 0 && self.audio.len() >= 3200 {
-            self.audio.drain(..320);
-        }
-        self.audio.extend_from_slice(frame);
-        if self.next == 0 {
+        if self.last == 0 {
+            self.audio.extend_from_slice(frame);
+            let discard = self.audio.len().saturating_sub(3200);
+            self.audio.drain(..discard);
             return;
         }
+        self.audio.extend_from_slice(frame);
         let n = self.audio.len();
         let gap = n - self.last;
-        let done = end || gap >= 6400 || n >= 128000;
-        if self.pending.is_none() && (gap >= 2240 || done) {
-            let mut y = self.audio.clone();
-            if !done {
-                y.resize(self.last + 6400, 0.)
+        // TinyASR 的 Silero 接口固定使用 32 ms，采集帧为 20 ms。保留未消费的样本。
+        while self.analyzed + 512 <= n {
+            let frame = &self.audio[self.analyzed..self.analyzed + 512];
+            let p = engine.1.chunk(&mut self.vad_state, frame);
+            self.analyzed += 512;
+            self.voiced |= p > 0.5;
+            self.quiet_chunks = if p < 0.25 { self.quiet_chunks + 1 } else { 0 };
+        }
+        // 沿用完整解码器的分块音频和 VAD 进度。不能直接提交预览的贪心结果。
+        if self.pending.is_none() && self.voiced {
+            let pass = match &mut self.final_pass {
+                Some(pass) => {
+                    pass.push(frame);
+                    pass
+                }
+                None => {
+                    let mut pass =
+                        tinyasr::Transcription::new(&engine.0, "zh", 4).expect("中文模型不兼容");
+                    pass.push(&self.audio);
+                    self.final_pass.insert(pass)
+                }
+            };
+            // next 推进 VAD。若内部已经切段或跳过前导音频，退回原有整段路径。
+            if n % 3200 == 0
+                && (pass.next().is_some() || tinyasr::Transcription::position(pass) != 0.0)
+            {
+                self.final_pass = None;
             }
-            self.pending = Some(engine.decode(&y));
+        }
+        // 没有语义结束头时，只对已识别、有句末标点且连续安静的片段提前提交。
+        let fast = gap >= 4480
+            && self.voiced
+            && self.quiet_chunks >= 3
+            && self.pending.as_ref().is_some_and(|s| {
+                s.ends_with(['。', '！', '？', '!', '?', '.']) && !s.ends_with("...")
+            });
+        let done = end || fast || gap >= 6400 || n >= 128000;
+        // 短暂停顿时先算定稿，恢复说话则废弃候选。只让外层分段器提交文字。
+        if self.pending.is_none() && (gap >= 1600 || done) {
+            if let (Some(pass), Some(stream)) = (&mut self.final_pass, &self.stream) {
+                pass.reuse_frontend(stream);
+            }
+            self.pending =
+                Some(engine.dictate(self.final_pass.take(), &self.audio, opt["correct"] != false));
         }
         let raw = if done {
             self.pending.take().unwrap()
-        } else if gap < 960 && n >= self.next {
-            // Pad only the preview by 150 ms. Keep the original PCM intact for finalization.
-            let started = Instant::now();
-            self.audio.resize(n + 2400, 0.0);
-            let preview = engine.decode(&self.audio);
-            self.audio.truncate(n);
-            // Retry an empty first preview sooner. Budget at most one third for decoding.
-            let step = if self.prev.is_empty() && n < 18_000 {
-                9600
-            } else {
-                25_600
-            };
-            self.next = n + step.max((started.elapsed().as_secs_f64() * 48_000.) as usize);
-            preview
         } else {
-            return;
+            // 停顿时优先计算定稿。语音恢复后一次补入尚未送给流式识别器的帧。
+            if gap > 0 {
+                return;
+            }
+            let stream = self.stream.get_or_insert_with(|| {
+                let start = Instant::now();
+                let mut session = tinyasr::Session::new(
+                    &engine.0,
+                    "zh",
+                    tinyasr::Options {
+                        clock: Some(Box::new(move || start.elapsed().as_secs_f64())),
+                        low_cpu: true,
+                        beam: 4,
+                        ..Default::default()
+                    },
+                )
+                .expect("无法启动中文流式识别");
+                session.retain_frontend();
+                session
+            });
+            let mut update = None;
+            let frames = &self.audio[self.streamed..];
+            self.streamed = n;
+            for event in stream.push(frames) {
+                use tinyasr::Event;
+                let replace = matches!(event, tinyasr::Event::Replace(_));
+                match event {
+                    Event::Commit(words) | Event::Replace(words) => {
+                        if replace {
+                            self.committed.clear();
+                        }
+                        self.committed.extend(words.into_iter().map(|w| w.text));
+                        update = Some(self.committed.clone());
+                    }
+                    Event::Partial { open, tail } => {
+                        let mut text = self.committed.clone();
+                        text.extend(open.into_iter().chain(tail).map(|w| w.text));
+                        update = Some(text);
+                    }
+                    Event::Eou { .. } => {}
+                }
+            }
+            let Some(preview) = update else { return };
+            preview
         };
         let mut text = corrected(lex, &raw, opt);
         if !done {
@@ -273,7 +428,7 @@ impl Segment {
                 )
                 .into_owned();
             text = lex.partial.replace(text.trim(), "$1").into_owned();
-            if !clean(&text).starts_with(&clean(&self.prev)) || text == self.prev {
+            if text.is_empty() || text == self.prev {
                 return;
             }
             self.prev = text.clone()
@@ -306,8 +461,8 @@ fn main() {
         let sample = json!({"rules":[{"from":"测试词","to":"AAW"}]});
         assert_eq!(corrected(&lex, "打开测试词", &sample), "打开AAW");
         if model {
-            let engine = Engine(unsafe { init() });
-            assert!(!engine.0.is_null());
+            let engine = Engine::new();
+
             // 仓库公开的合成音频，仅验证稳定的中文前缀，避免绑定具体英文转写。
             let audio = pcm(include_bytes!("../tests/fixtures/terms4/test17.wav"));
             assert!(clean(&engine.decode(&audio)).contains("执行"));
@@ -321,9 +476,19 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--serve") {
         return serve(lex);
     }
-    if std::env::args().nth(1).as_deref() == Some("--replay") {
-        let engine = Engine(unsafe { init() });
-        assert!(!engine.0.is_null());
+    if std::env::args().nth(1).as_deref() == Some("--transcribe") {
+        let engine = Engine::new();
+        for file in std::env::args().skip(2) {
+            println!("{}", engine.decode(&wav(&file)));
+        }
+        return;
+    }
+    let mode = std::env::args().nth(1);
+    if matches!(mode.as_deref(), Some("--replay" | "--replay-raw")) {
+        let _priority = scheduling::Dictation::begin();
+        let opts = json!({"correct":mode.as_deref()!=Some("--replay-raw")});
+        let engine = Engine::new();
+
         println!("ready");
         for file in std::env::args().skip(2) {
             let mut seg = Segment::default();
@@ -333,9 +498,9 @@ fn main() {
                 std::thread::sleep(
                     Duration::from_millis((i + 1) as u64 * 20).saturating_sub(start.elapsed()),
                 );
-                seg.push(f, &engine, &lex, &Value::Null);
+                seg.push(f, &engine, &lex, &opts);
             }
-            seg.push(&[], &engine, &lex, &Value::Null);
+            seg.push(&[], &engine, &lex, &opts);
             println!("done")
         }
         return;
@@ -429,11 +594,8 @@ fn serve(lex: Lex) {
                         );
                     }
                 });
-                let model = engine.get_or_insert_with(|| {
-                    let p = unsafe { init() };
-                    assert!(!p.is_null());
-                    Engine(p)
-                });
+                let _priority = scheduling::Dictation::begin();
+                let model = engine.get_or_insert_with(Engine::new);
                 let mut seg = Segment::default();
                 for f in audio {
                     if stop.load(Ordering::Acquire) == 2 {
@@ -451,5 +613,53 @@ fn serve(lex: Lex) {
             Ok(()) => emit("done", "", 0.),
             Err(e) => emit("error", e, 0.),
         }
+    }
+}
+
+#[cfg(test)]
+mod encoder_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires staged Chinese model"]
+    fn rescoring_matches_fresh_beam_search() {
+        let m = tinyasr::Models::load_file("dist/tinyasr/zh.tzf", "dist/tinyasr/silero_vad.onnx")
+            .unwrap();
+        for n in [16, 17] {
+            let audio = wav(&format!("tests/fixtures/terms4/test{n}.wav"));
+            let hints = ["git status。", "git diff。"];
+            let mut first = tinyasr::Transcription::new(&m, "zh", 4).unwrap();
+            first.push(&audio);
+            first.finish_for_rescore();
+            let raw: Vec<_> = first.by_ref().flatten().collect();
+            let mut reference = tinyasr::Transcription::new(&m, "zh", 4).unwrap();
+            reference.push(&audio);
+            reference.finish();
+            assert_eq!(raw, reference.flatten().collect::<Vec<_>>());
+            let start = Instant::now();
+            let mut second = tinyasr::Transcription::new(&m, "zh", 4).unwrap();
+            second.set_context_phrases(&hints, 1.3);
+            second.push(&audio);
+            second.finish();
+            let expected = second.flatten().collect::<Vec<_>>();
+            let full = start.elapsed();
+            let start = Instant::now();
+            let rescored = first.rescore_phrases(&hints, 1.3).unwrap();
+            eprintln!("test{n} full {full:?}, rescore {:?}", start.elapsed());
+            assert_eq!(rescored, expected);
+        }
+        let phrase = wav("tests/fixtures/terms4/test16.wav");
+        let mut multi = tinyasr::Transcription::new(&m, "zh", 4).unwrap();
+        multi.push(&phrase);
+        multi.push(&vec![0.; 64_000]);
+        multi.push(&phrase);
+        multi.finish_for_rescore();
+        assert!(multi.by_ref().count() > 1);
+        assert!(multi.rescore_phrases(&["git status。"], 1.3).is_none());
+        let mut silent = tinyasr::Transcription::new(&m, "zh", 4).unwrap();
+        silent.push(&[0.; 16000]);
+        silent.finish_for_rescore();
+        assert!(silent.next().is_none());
+        assert!(silent.rescore_phrases(&["git status。"], 1.3).is_none());
     }
 }

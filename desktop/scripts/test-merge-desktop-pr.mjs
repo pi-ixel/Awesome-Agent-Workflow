@@ -35,12 +35,11 @@ const fixture = (isRelease = false) => {
     ],
   };
   const frontend = [
-    "Typecheck",
     "ESLint",
     "Vitest 1/2",
     "Vitest 2/2",
-    "Build and installer checks",
-    ...Array.from({ length: 10 }, (_, i) => `Edge ${i + 1}/10`),
+    "Typecheck and installer checks",
+    ...Array.from({ length: 8 }, (_, i) => `Edge ${i + 1}/8`),
   ];
   const nodes = [
     release,
@@ -50,14 +49,18 @@ const fixture = (isRelease = false) => {
     ...(isRelease
       ? [
           check("Check frontend (${{ matrix.label }})", "SKIPPED"),
-          check("Check Rust (native)"),
+          check("Check Rust (${{ matrix.suite }})", "SKIPPED"),
         ]
       : [
           ...frontend.map((label) => check(`Check frontend (${label})`)),
-          ...["workflow", "native", "presentation", "ops"].map((suite) =>
+          ...["workflow", "presentation", "ops"].map((suite) =>
             check(`Check Rust (${suite})`),
           ),
         ]),
+    check("Prepare native tests"),
+    ...["unit", "editing", "navigation", "composer"].map((group) =>
+      check(`Check native (${group})`),
+    ),
     check("Windows workbench gate"),
     {
       context: "外部检查",
@@ -132,6 +135,56 @@ for (const isRelease of [false, true]) {
     },
   );
 }
+
+function verifiedReleaseFixture() {
+  const data = fixture(true);
+  const i = data.nodes.findIndex((job) => job.name === "Prepare native tests");
+  data.nodes[i].conclusion = "SKIPPED";
+  data.nodes.splice(i + 1, 4, {
+    ...data.nodes[i],
+    name: "Check native (${{ matrix.group }})",
+  });
+  const gate = data.nodes.find((job) => job.name === "Windows workbench gate");
+  gate.steps = {
+    nodes: [
+      {
+        name: "Require exact verified release evidence",
+        conclusion: "SUCCESS",
+      },
+      {
+        name: "Require the latest native job and its candidate evidence",
+        conclusion: "SKIPPED",
+      },
+    ],
+  };
+  return { ...data, gate };
+}
+
+test("仅接收版本 PR 的明确复用凭据，普通 PR 不允许跳过实机测试", async () => {
+  const { pr } = verifiedReleaseFixture();
+  const { commands, result } = simulate(pr, {
+    ...pr,
+    state: "MERGED",
+    mergedAt: "2026-12-14T13:19:05Z",
+  });
+  await result;
+  assert.equal(commands.length, 1);
+  for (const change of [
+    ({ gate }) => delete gate.steps,
+    ({ gate }) => (gate.steps.nodes[0].conclusion = "SKIPPED"),
+    ({ gate }) => (gate.steps.nodes[1].conclusion = "FAILURE"),
+    ({ nodes }) => (nodes[0].steps.nodes[1].conclusion = "SKIPPED"),
+  ]) {
+    const data = verifiedReleaseFixture();
+    change(data);
+    const rejected = simulate(data.pr);
+    await assert.rejects(
+      rejected.result,
+      (err) => err.code !== "ERR_ASSERTION",
+    );
+    assert.deepEqual(rejected.commands, []);
+  }
+});
 
 test("拒绝未指定完整提交或传入多个 PR", async () => {
   for (const invalid of [

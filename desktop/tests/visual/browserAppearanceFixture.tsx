@@ -104,6 +104,10 @@ const host: typeof adapter = {
     Object.assign(window, { __aawBrowserNativeVisible: visible });
     return adapter.setVisible(sessionId, tabId, visible);
   },
+  setBounds: (sessionId, tabId, bounds) => {
+    Object.assign(window, { __aawBrowserNativeBounds: bounds });
+    return adapter.setBounds(sessionId, tabId, bounds);
+  },
 };
 
 export function BrowserAppearanceFixture({ visible = true } = {}) {

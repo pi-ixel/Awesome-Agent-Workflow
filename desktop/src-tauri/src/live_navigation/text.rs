@@ -110,7 +110,8 @@ impl Filters {
 const PAGE_ROWS: usize = 32;
 const CHUNK: usize = 64 * 1024;
 
-type Reader = Box<dyn BufRead + Send>;
+mod encoded;
+use encoded::Reader;
 
 // 草稿只引用提交查询时已授权的 Arc，避免为分页或回卷再复制一整份文本。
 struct Draft(Arc<str>);
@@ -209,6 +210,7 @@ fn signed_row(row: &Value, evidence: &str) -> Result<Vec<u8>> {
         &row["snippet"],
         &row["snippetOffset"],
         &row["dirty"],
+        &row["encoding"],
     ))
     .map_err(|_| STALE.into())
 }
@@ -357,7 +359,7 @@ impl Stream {
         let (reader, stamp): (Reader, _) = match draft {
             Some(text) => {
                 stamp(&path)?;
-                (Box::new(std::io::Cursor::new(Draft(text.clone()))), None)
+                (Reader::Bytes(Box::new(std::io::Cursor::new(Draft(text.clone())))), None)
             }
             None => {
                 let version = stamp(&path)?;
@@ -369,7 +371,7 @@ impl Stream {
                 {
                     return None;
                 }
-                (Box::new(BufReader::new(file)), Some(version))
+                (Reader::disk(&path, file, version)?, Some(version))
             }
         };
         Some(Self {
@@ -407,7 +409,7 @@ impl Stream {
                 CHUNK
             });
             if next > CHUNK {
-                let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+                let budget = shared_budget();
                 // A regular expression can depend on the entire line. Preserve the
                 // match and report an overrun instead of silently skipping the line.
                 match budget.reserve(next - self.buffer.capacity()) {
@@ -585,7 +587,7 @@ impl Cursor {
                         }
                         literal::Step::Hit(row) => {
                             if self.offset >= target {
-                                rows.push(row);
+                                rows.push(f.reader.locate(row, &self.key, &check)?);
                             }
                             self.offset += 1;
                         }
@@ -621,7 +623,8 @@ impl Cursor {
                 }
             };
             if self.offset >= target {
-                rows.push(line.hit(&self.key, &f.path, f.line, f.stamp, point)?);
+                let row = line.hit(&self.key, &f.path, f.line, f.stamp, point)?;
+                rows.push(f.reader.locate(row, &self.key, &check)?);
             }
             self.offset += 1;
         }
@@ -809,6 +812,8 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod encoded_tests;
 
     fn search(root: &Path, query: &str, dirty: Files) -> Cursor {
         Cursor {
@@ -1247,6 +1252,37 @@ mod tests {
         assert_eq!(line(expr).find_iter("api12 cat cats xapi2").count(), 2);
         assert!(Filters::compile(&json!({"regex":true}), "[").is_err());
     }
+    #[test]
+    fn utf16_bom_never_reports_a_complete_miss_or_hides_a_draft() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let name = "source.java";
+        let text = "A😀中文\r\n尾部";
+        for le in [true, false] {
+            let bytes: Vec<_> = "\u{feff}"
+                .encode_utf16()
+                .chain(text.encode_utf16())
+                .flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() })
+                .collect();
+            std::fs::write(root.join(name), bytes).unwrap();
+            for query in ["中文", "中文\n尾部"] {
+                let mut c = search(&root, "中文", Files::new());
+                c.filters = Filters::compile(&json!({"regex":false}), query).unwrap();
+                let p = page(&mut c, &root, 0);
+                assert!(
+                    p["partial"] == true || p["items"].as_array().unwrap().len() == 1,
+                    "UTF-16 le={le} query={query:?} page={p}"
+                );
+            }
+            let mut dirty = Files::new();
+            dirty.insert(name.to_owned(), "unsaved".into());
+            let mut c = search(&root, "unsaved", dirty);
+            let p = page(&mut c, &root, 0);
+            assert_eq!(p["items"][0]["dirty"], true);
+            assert_eq!(p["partial"], false);
+        }
+    }
+
     #[test]
     fn file_masks() {
         let f = Filters::compile(

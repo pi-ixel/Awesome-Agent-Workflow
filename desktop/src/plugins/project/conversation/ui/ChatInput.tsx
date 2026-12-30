@@ -2,7 +2,6 @@ import { ComposerAction, type ComposerPreview } from "../../../../contracts/comp
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
-import { observeAppearance } from "../../../../shared/ui/observeAppearance.ts";
 import { DecorationErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
 import { HelpHint } from "../../../../shared/ui/HelpHint.tsx";
 import "./composerDecoration.css";
@@ -57,7 +56,7 @@ import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
  * 内部 max-w-4xl 居中，surface 植面 + 圆角 16 + 投影。
  *
  * - 上行：多行文本（透明背景无边框），Enter 发送 / Shift+Enter 换行，
- *   中文输入法组词中的 Enter 不发送；主会话输入区固定高度，长内容内部滚动，
+ *   中文输入法组词中的 Enter 不发送；输入区随内容增高，触顶后内部滚动，
  *   不暴露原生 resize 手柄；
  * - ↑/↓ 输入历史：空输入或浏览态下按 ↑ 回溯已发送的 prompt（再按 ↓
  *   前进 / 回到编辑中的草稿）——终端同款手感；
@@ -75,7 +74,6 @@ import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
  *   生成中）不在这里——它长在对话流末尾（SessionView 的 TurnStatusRow）。
  */
 import {
-  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -115,7 +113,7 @@ import {
   pathKey,
   pathName,
 } from "../../../../shared/panelPaths.ts";
-import { InputStatusRight } from "./InputStatusBar.tsx";
+import { InputStatusRight, ModelTag } from "./InputStatusBar.tsx";
 import {
   ArrowUpIcon,
   HandIcon,
@@ -147,9 +145,6 @@ import {
   projectDraftImageMigration,
   rememberDraftImageSource,
 } from "../../composer/projectDraftMigration.ts";
-
-/** 自动增长的高度上限（px）：ZCode 编辑器 max-h-40=160px，超过后转入内部滚动。 */
-const MAX_HEIGHT_PX = 160;
 
 /** 审批默认模式的芯片短词（完整语义在菜单项里）。 */
 const approvalModeOptions: readonly { value: ApprovalMode; label: string }[] = [
@@ -292,7 +287,6 @@ export function ChatInput({
   onSteer,
   onCancel,
 }: ChatInputProps) {
-  const isSingleLine = compact && hideDetails;
   const [locked, setLocked] = useState(false);
   const [preview, setPreview] = useState<ComposerPreview | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -957,39 +951,6 @@ export function ChatInput({
     removeQueuedPromptById,
   ]);
 
-  // 自动增长：先瞬时归零再按 scrollHeight 撑开，钳制在 MAX_HEIGHT_PX 内
-  const resizeTextarea = useCallback(() => {
-    const element = textareaRef.current;
-    if (element === null) {
-      return;
-    }
-    if (!compact || isSingleLine) {
-      element.style.removeProperty("height");
-      return;
-    }
-    element.style.height = "0px";
-    element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT_PX)}px`;
-    if (skillRailRef.current) {
-      skillRailRef.current.style.visibility =
-        element.scrollTop > 0 ? "hidden" : "";
-    }
-  }, [compact, isSingleLine]);
-
-  useEffect(() => {
-    resizeTextarea();
-  }, [resizeTextarea, compact, draftText, hasSkillReferences, skillRailWidth]);
-
-  useEffect(() => {
-    const element = textareaRef.current;
-    if (element === null || !compact || isSingleLine) return;
-    return observeAppearance(
-      element.ownerDocument.documentElement,
-      ({ fontChanged }) => {
-        if (fontChanged) resizeTextarea();
-      },
-    );
-  }, [compact, isSingleLine, resizeTextarea]);
-
   const mentionOptions = useMemo(() => {
     if (mention === null) {
       return [];
@@ -1590,13 +1551,11 @@ export function ChatInput({
   };
 
   return (
-    /* 悬浮留白：不贴边贴底（ZCode dock px-4 pb-4：左右 16px、底部 16px）；
-       relative 承载提及面板（弹在整卡上方，盖住消息流底部而不被卡片的
-       overflow-hidden 裁掉） */
+    /* 工作台已有外边距时由停靠区接管底部留白。提及面板仍以整个输入区定位。 */
     <div
       data-chat-input=""
       className="relative shrink-0"
-      style={compact ? undefined : { padding: "0 16px 16px" }}
+      style={compact ? undefined : { padding: "0 16px var(--composer-bottom-inset, 16px)" }}
     >
       {!compact && composerDecoration && (
         <div
@@ -1811,13 +1770,16 @@ export function ChatInput({
         }}
         className={
           compact
-            ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core]):not([data-file-references]):not([data-editor-submission])]:hidden" : ""}`
+            ? "composer-compact relative [--composer-inline-inset:13px]"
             : `composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-composer bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:13px] ${widthClass}`
         }
       >
-        {header}
-        {queue}
-        <div className="contents" inert={locked}>
+        <div className="min-h-0 overflow-y-auto">
+          <div className={hideDetails ? "hidden" : "contents"}>
+            {header}
+            {queue}
+          </div>
+          <div className="contents" inert={locked}>
         <div className={compact ? "contents" : "composer-reference-slot"} data-open={fileReferences.length > 0}>
           {fileReferences.length > 0 && (
             <div
@@ -1972,16 +1934,13 @@ export function ChatInput({
               "当前 Agent 不支持图片，请移除图片或切换到支持图片的 Agent"}
           </p>
         )}
+          </div>
+          {editorSubmission.controls}
         </div>
-        {editorSubmission.controls}
         {/* 左侧内距对齐审批按钮的盾牌描边，包含按钮内距和 SVG 留白。 */}
         <div
           data-composer-core=""
-          className={`[--composer-line-height:max(20px,calc(var(--ui-font-size)*1.35))] ${
-            compact
-              ? "relative flex min-w-0 [--composer-inline-inset:0px] [&>div]:top-1"
-              : `px-[var(--composer-inline-inset)] pb-0 pt-3 ${usesSkillReferences || hasSkillReferences ? "relative flex" : ""}`
-          }`}
+          className="composer-editor relative flex min-w-0 ps-[var(--composer-inline-inset)] pe-0.5 pt-3 [--composer-line-height:max(20px,calc(var(--ui-font-size)*1.35))]"
         >
           {!hideDetails && <SkillReferenceTokens
             references={skillReferences}
@@ -2009,9 +1968,11 @@ export function ChatInput({
             }}
             onKeyDown={locked ? undefined : handleKeyDown}
             onScroll={(event) => {
+              // Edge 用 Ctrl+Home 回到首行后可能仍保留 1px 滚动偏移。
+              const scrolled = event.currentTarget.scrollTop > 1;
+              event.currentTarget.toggleAttribute("data-scrolled", scrolled);
               if (skillRailRef.current) {
-                skillRailRef.current.style.visibility =
-                  event.currentTarget.scrollTop > 0 ? "hidden" : "";
+                skillRailRef.current.style.visibility = scrolled ? "hidden" : "";
               }
             }}
             aria-label="消息输入框"
@@ -2033,15 +1994,11 @@ export function ChatInput({
                   }
                 : undefined
             }
-            className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5 disabled:cursor-not-allowed disabled:opacity-60 ${
-              compact
-                ? "max-h-24 min-h-7 w-full py-1"
-                : `min-h-10 ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
-            }`}
+            className={`${composerFieldClass} min-h-10 w-full resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5 disabled:cursor-not-allowed disabled:opacity-60`}
           />
         </div>
-        {/* 主会话底栏以按钮点击区为准，左右和底部各留 9px。 */}
-        <div data-composer-core="" className={compact ? undefined : "mt-3 flex items-end gap-1.5 px-[9px] pb-[9px]"}>
+        {/* 底栏单独占一行，正文滚动时操作按钮保持在卡片底部。 */}
+        <div data-composer-core="" className="mt-3 flex items-end justify-end gap-1.5 px-[9px] pb-[9px]">
           {!compact && <>
           <StatusChipMenu
             title={`审批默认模式：客户端对权限请求的缺省应答（当前「${policyLabelOf(approvalPolicy)}」）`}
@@ -2082,11 +2039,13 @@ export function ChatInput({
             </span>
           )}
           <span aria-hidden={true} className="flex-1" />
-          <div className="contents" inert={locked}><InputStatusRight /></div>
           </>}
+          <div className="contents" inert={locked}>
+            {compact ? <ModelTag /> : <InputStatusRight />}
+          </div>
           {/* 按钮形态（评审确认）：运行中「有草稿=发送（入队），无草稿=停止」；
               空闲时恒为发送。Esc 仍可全局停止（SessionView）。 */}
-          {!compact && ComposerAction && (
+          {ComposerAction && (
             <ComposerAction key={imageScope} field={{
               get input(){return textareaRef.current},
               draft:imageScope, project:activePath??undefined, text:draftText, disabled:!!disabled,
@@ -2135,7 +2094,7 @@ export function ChatInput({
                 aria-label={
                   !steering && turnState === "cancelling" ? "正在取消" : "停止"
                 }
-                className="flex shrink-0 items-center justify-center rounded-control bg-raised text-ink transition-colors hover:bg-raised/80 disabled:pointer-events-none disabled:opacity-50"
+                className="action-secondary flex shrink-0 items-center justify-center rounded-control bg-raised text-ink transition-colors hover:bg-raised/80 disabled:pointer-events-none disabled:opacity-50"
               >
                 <StopIcon />
               </IconButton>

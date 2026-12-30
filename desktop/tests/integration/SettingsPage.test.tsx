@@ -106,7 +106,7 @@ describe("SettingsPage（侧边 Tab 版）", () => {
           .map((tab) => tab.textContent),
       ]),
     ).toEqual([
-      ["基础设置", ["外观", "编辑器", "快捷键", "更新", "远程主机", "实验性功能"]],
+      ["基础设置", ["外观", "代码智能", "快捷键", "更新", "远程主机", "实验性功能"]],
       ["Agent 能力", ["Agent", "工具路径", "会话与审批", "浏览器", "自动任务"]],
       ["数据与统计", ["存储", "归档管理", "浏览器数据"]],
     ]);
@@ -140,8 +140,8 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       expect(appearance.getByRole("button", { name: "减小" + label })).toBeVisible();
       expect(appearance.getByRole("button", { name: "增大" + label })).toBeVisible();
     }
-    await openTab("编辑器");
-    const editor = within(screen.getByRole("tabpanel", { name: "编辑器" }));
+    await openTab("代码智能");
+    const editor = within(screen.getByRole("tabpanel", { name: "代码智能" }));
     expect(editor.getByRole("switch", { name: "本地代码导航与全文搜索" })).toBeVisible();
     expect(editor.getByRole("button", { name: "管理索引" })).toHaveAttribute("aria-expanded", "false");
     expect(editor.getByRole("switch", { name: "本地自动保存" })).toBeVisible();

@@ -1,3 +1,4 @@
+import { webviewStorage } from "../../host/service.ts";
 import { IndexIndicator } from "./IndexIndicator.tsx";
 import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
 import { codeOptions, isMapperXml } from "../../../shared/codeOptions.ts";
@@ -576,13 +577,18 @@ export function FilePreview({
   const fileType=pathName(path).split(".").at(-1)?.toLowerCase()??"text";
 
   const preferenceRoot=isRemoteProjectPath(path) ? path : ownerProject;
-  const { preferences, preferenceService, shortcuts, addToChat } = useDocumentControls(preferenceRoot,fileType);
+  const { preferences, preferenceService, shortcuts } = useDocumentControls(preferenceRoot,fileType);
 
   // 输入法候选会触发 CM 文档更新，但候选尚未提交，计时器和失焦都不能把它写回文件。
   const composing = useRef<string | null>(null);
   const [compositionEnd, resumeAutoSave] = useState(0);
   const canAutoSave = hasDocument && preferences.autoSave && insidePath(project, path);
+  const confirming = useStore(editor.state, state => state.confirmation);
   const flush = useCallback(() => {
+    // 关闭确认框抢先获得焦点，不能让失焦、旧计时器或卸载替用户做保存决定。
+    const pending = editor.state.getState();
+    if (pending.confirmation && (!pending.confirmationPaths ||
+      pending.confirmationPaths.some(file => pathKey(file) === pathKey(path)))) return;
     if (composing.current === path) return;
     // 用户关闭自动保存时，旧 effect 的清理不能触发一次额外写盘。
     if (preferenceService && !preferenceService.read(preferenceRoot,fileType).autoSave) return;
@@ -591,10 +597,10 @@ export function FilePreview({
       void editor.save(path);
   },[canAutoSave,editor,path,preferenceService,preferenceRoot,fileType]);
   useEffect(()=>{
-    if(!canAutoSave || !dirty || document?.saving || document?.recovered || document?.conflict || document?.error) return;
+    if(confirming || !canAutoSave || !dirty || document?.saving || document?.recovered || document?.conflict || document?.error) return;
     const timer = setTimeout(flush,preferences.autoSaveDelayMs);
     return ()=>clearTimeout(timer);
-  },[dirty,canAutoSave,compositionEnd,document?.saving,document?.bufferVersion,document?.recovered,document?.conflict,document?.error,flush,preferences.autoSaveDelayMs]);
+  },[confirming,dirty,canAutoSave,compositionEnd,document?.saving,document?.bufferVersion,document?.recovered,document?.conflict,document?.error,flush,preferences.autoSaveDelayMs]);
   useEffect(()=>{
     if(!canAutoSave || !preferences.saveOnBlur) return;
     window.addEventListener("blur",flush);
@@ -749,17 +755,12 @@ export function FilePreview({
         void editor.save(path);
         return true;
       });
-      const all=shortcuts.bind("editor.saveAll",event=>{
-        if(documents.fileFind.owner(event)!==scope) return false;
-        for(const file of editor.unsaved(ownerProject)) void editor.save(file.path);
-        return true;
-      });
-      return ()=>{save();all();};
+      return save;
     }
     const handle = (event: KeyboardEvent) => {
       if (
         (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === "s" &&
+        !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s" &&
         !event.isComposing && composing.current !== path &&
         documents.fileFind.owner(event) === scope
       ) {
@@ -1017,13 +1018,25 @@ export function FilePreview({
     </div>
   );
   const header = (
-    <div className="flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-line bg-surface/30">
+    <div className="file-preview-tools flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-line bg-surface/30">
       {headerInner}
     </div>
   );
   return (
     <aside
       ref={navigationRef}
+      onFocusCapture={event => {
+        if (!notify || !event.target.closest(".cm-content") ||
+            !shortcuts?.keys("editor.deleteLine").includes("Ctrl+Y")) return;
+        const key = "aaw-desktop/idea-keymap-notice-v1";
+        try {
+          if (webviewStorage.getItem(key)) return;
+          webviewStorage.setItem(key, "1");
+        } catch { /* Storage may be unavailable. Deduplicate within the workbench. */ }
+        const redo = shortcuts.label("editor.redo");
+        notify({variant:"info",dedupeKey:key,
+          message:"编辑器快捷键已更新。Ctrl+Y 删除当前行" + (redo ? "，" + redo + " 重做。" : "。")});
+      }}
       onContextMenu={(event)=>routes.context(event)}
       tabIndex={-1}
       data-shortcut-scope="editor"
@@ -1051,18 +1064,19 @@ export function FilePreview({
         if (
           !shortcuts && hasDocument && !event.nativeEvent.isComposing && composing.current !== path &&
           (event.ctrlKey || event.metaKey) &&
-          event.key.toLowerCase() === "s"
+          !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s"
         ) {
           event.preventDefault();
           void documents.editor.save(path);
         }
       }}
-      className="flex h-full flex-col overflow-hidden bg-base"
+      className="file-preview flex h-full flex-col overflow-hidden bg-base"
     >
       {outline && element && grant && outline.grant === grant && outline.path === path && outline.text === structureText &&
         <FileStructure provided={structure.page} owner={outline.owner} selectedId={structure.active?.symbolId} documents={documents} grant={grant} path={path} text={outline.text} view={element} close={()=>setOutline(undefined)} />}
       {navigationCandidates && <NavigationPopup
-        view={element} close={closeCandidates} page={navigationCandidates.page}
+        view={element} editor={sourceView} close={closeCandidates} page={navigationCandidates.page}
+        previewSource={{documents,request:navigationCandidates}}
         turn={turnCandidates} loading={navigationCandidates.loading}
         anchor={{line:navigationCandidates.line,gutter:navigationCandidates.op==="relations"}}
         label={navigationCandidates.op==="definition"
@@ -1071,23 +1085,33 @@ export function FilePreview({
           : navigationCandidates.op==="relations"?"选择关联声明":navigationCandidates.op==="routes"?"HTTP 双向导航":navigationCandidates.op==="references"?"查找引用":"查找实现"}
         reason={navigationCandidates.op==="definition" || navigationCandidates.op==="typeDefinition" ? definitionReason(navigationCandidates.page) : undefined}
       >
-        {navigationCandidates.page.items.map((item,index)=>{
-          const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
-          return <div key={index} className="route-hit" data-candidate={index}>
-            <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
-              onClick={()=>chooseCandidate(item)}
-              onKeyDown={e=>{
-                if(!addToChat(e.nativeEvent))return;
-                e.preventDefault();e.stopPropagation();
-                if(add)chooseCandidate(item,true);
-              }}>
-              <span className="route-file">{pathName(item.path)} · {item.line}</span>
-              <code>{item.name}</code>
-              {item.dirty || item.draft ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
-            </LocationButton>
-            {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint={"加入当前会话"+shortcutHint("addToChat","Ctrl+Enter")} onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
-          </div>;
-        })}
+        {candidateGroups(navigationCandidates.page).map(({path: file, rows}) =>
+          <section key={rows[0]!.index} role="group" aria-label={file}>
+            <div className="truncate px-2 py-1 text-ui-sm text-ink-subtle" data-hint={file}>
+              {pathName(file)}
+              <span className="ml-2 text-ink-faint">{file.slice(0, -pathName(file).length)}</span>
+            </div>
+            {rows.map(({item,index})=>{
+                const add=canAdd&&!navigationCandidates.loading&&!item.dirty&&item.range&&insidePath(projectFolderPath(project),item.path);
+                return <div key={index} className="route-hit" data-candidate={index}>
+                  <LocationButton aria-description={item.path} disabled={item.dirty || navigationCandidates.loading}
+                    onClick={event => event.currentTarget.focus({preventScroll:true})}
+                    onDoubleClick={()=>chooseCandidate(item)}
+                    onKeyDown={event=>{
+                      if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      chooseCandidate(item);
+                    }}>
+                    <span className="route-file">{item.line}</span>
+                    <code>{item.name}</code>
+                    {item.dirty || item.draft ? <small>未保存</small> : item.exact===false && <small data-hint="当前代码无法唯一确认该声明关系">候选</small>}
+                  </LocationButton>
+                  {add&&<IconButton iconSize="compact" type="button" aria-label={"加入当前会话 "+item.name} data-hint="加入当前会话" onClick={()=>chooseCandidate(item,true)}>＋</IconButton>}
+                </div>;
+            })}
+          </section>
+        )}
       </NavigationPopup>}
       {headerPortalTo ? createPortal(headerInner, headerPortalTo) : header}
       {routes.layer}
@@ -1156,4 +1180,16 @@ export function FilePreview({
       )}
     </aside>
   );
+}
+
+// Keep page and candidate order intact, including non-adjacent runs of the same file.
+function candidateGroups(page: CandidatePage) {
+  type Row = { item: CandidatePage["items"][number]; index: number };
+  const groups: { path: string; rows: Row[] }[] = [];
+  page.items.forEach((item,index) => {
+    const previous = groups.at(-1);
+    if (previous?.path === item.path) previous.rows.push({ item, index });
+    else groups.push({ path: item.path, rows: [{ item, index }] });
+  });
+  return groups;
 }

@@ -1,3 +1,4 @@
+mod candidate_excerpt;
 mod indexing;
 mod drafts;
 mod environment;
@@ -38,6 +39,9 @@ use std::{
 };
 use tauri::Manager;
 type Result<T> = std::result::Result<T, String>;
+fn shared_budget() -> &'static Arc<Budget> {
+    BUDGET.get_or_init(|| Arc::new(Budget::new(200_000_000)))
+}
 static BUDGET: std::sync::OnceLock<Arc<Budget>> = std::sync::OnceLock::new();
 static LIVE: AtomicU64 = AtomicU64::new(0);
 impl Drop for Scope {
@@ -72,12 +76,16 @@ const MAX_BYTES: usize = 6_000_000;
 #[derive(Default)]
 struct Cache {
     prepared_saved: bool,
+    // A symbol manifest excludes deferred XML. Never use it for navigation or rebuild.
+    symbols_only: bool,
     indexer: Option<Domain>,
     saved_rust: Option<drafts::SavedRust>,
     overlay_version: i64,
     epoch: u64,
     _catalog: Option<Arc<Search>>,
     pending: Vec<String>,
+    opened_bundle: Option<String>,
+    deferred: bool,
     partial: bool,
     inventory: Option<Arc<Inventory>>,
     mapper_sources: Option<Arc<Inventory>>,
@@ -127,6 +135,9 @@ struct Scope {
     cache: Mutex<Cache>,
 }
 impl Cache {
+    fn prepared(&self) -> bool {
+        self.prepared_saved || self.symbols_only
+    }
     fn saved(&self, name: &str) -> bool {
         self.disk.contains_key(name)
             || (mapper_path(name)
@@ -180,6 +191,12 @@ pub(crate) fn input_language(name: &str) -> Option<Language> {
     } else {
         navigation_language(name)
     }
+}
+
+// A project indexing convention only. Keep ordinary *.min.js and directly
+// opened vendor documents eligible for normal language admission.
+pub(crate) fn vendor_bundle(name: &str) -> bool {
+    name.ends_with(".min.js") && name.split('/').any(|part| part == "vendor")
 }
 
 pub fn language(name: &str) -> Option<Language> {
@@ -346,7 +363,7 @@ impl Scope {
         plan: ReadPlan<'_>,
     ) -> Result<()> {
         let mapping = matches!(plan, ReadPlan::Mapper | ReadPlan::MapperView(_));
-        if cache.prepared_saved {
+        if cache.prepared() {
             // The background pass cannot inspect live window overlays.
             // Refuse handoff on any unpublished text or a different generation.
             if cache.epoch != epoch || root != self.root
@@ -357,7 +374,8 @@ impl Scope {
             }
         }
         if cache.epoch != epoch {
-            *cache = Cache::default();
+            let opened_bundle = cache.opened_bundle.take();
+            *cache = Cache { opened_bundle, ..Cache::default() };
             let index = if root == self.root {
                 self.index()
             } else {
@@ -366,7 +384,7 @@ impl Scope {
             let mut recheck = Instant::now();
             let mut pending = loop {
                 self.check_lane(lane, epoch)?;
-                if let Some(p) = index.sources()? {
+                if let Some(p) = index.sources_for(cache.opened_bundle.as_deref())? {
                     break p;
                 }
                 if recheck.elapsed() > Duration::from_secs(1) {
@@ -375,10 +393,11 @@ impl Scope {
                 }
                 std::thread::sleep(Duration::from_millis(6));
             };
+            let deferred = root == self.root && self.indexing.omit_deferred(self, &mut pending)?;
             let (mut dirty, mut editor) = self.overlays(windows, root, false)?;
             // A text draft under an ignored directory cannot extend the model manifest.
             dirty.retain(|name, _| {
-                !mapper_path(name) && (!project_model(name) || pending.contains(name))
+                !mapper_path(name) && (!(project_model(name) || vendor_bundle(name)) || pending.contains(name))
             });
             editor.retain(|name| dirty.contains_key(name));
             self.check_lane(lane, epoch)?;
@@ -441,6 +460,8 @@ impl Scope {
                 }
             }
             *cache = Cache {
+                opened_bundle: cache.opened_bundle.take(),
+                deferred,
                 largest_rust_source,
                 inventory,
                 deferred_mappers,
@@ -639,7 +660,7 @@ impl Scope {
         let mut dirty = std::mem::take(&mut cache.dirty);
         dirty.retain(|n, _| !project_model(n));
         *cache = Cache::default();
-        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let budget = shared_budget();
         let domain = lifecycle::open_domain(self, &self.root, budget.clone())?;
         let domain_was_memory = domain.memory_only();
         let report = domain
@@ -710,6 +731,21 @@ impl Scope {
         self.verify()?;
         let epoch = input["epoch"].as_u64().ok_or(STALE)?;
         self.check_lane(lane, epoch)?;
+        let mut excerpt = match input.get("preview") {
+            Some(value) if matches!(lane, QueryLane::Navigation(_)) => {
+                let point: Position = serde_json::from_value(value.clone()).map_err(|_| STALE)?;
+                Some(candidate_excerpt::Excerpt::new(point.line as usize, point.character as usize))
+            }
+            Some(_) => return Err(STALE.into()),
+            None => None,
+        };
+        let deliver = |excerpt: Option<candidate_excerpt::Excerpt>| -> Result<Value> {
+            let Some(window) = excerpt else { return Ok(Value::Bool(true)); };
+            let (text, first, column) = window.finish().map_err(|_| STALE)?;
+            self.verify()?;
+            self.check_lane(lane, epoch)?;
+            Ok(json!({"text":text, "first":first, "column":column, "epoch":epoch}))
+        };
         let path = Path::new(string(input, "path")?);
         let (root, name) = self.locate(path)?;
         if project_model(&name) {
@@ -735,7 +771,10 @@ impl Scope {
         if cache.epoch == epoch && cache.editor.contains(&name) && cache.dirty.contains_key(&name) {
             self.verify()?;
             self.check_lane(lane, epoch)?;
-            return Ok(Value::Bool(true));
+            if let Some(window) = &mut excerpt {
+                window.feed(cache.dirty.get(&name).ok_or(STALE)?.as_bytes()).map_err(|_| STALE)?;
+            }
+            return deliver(excerpt);
         }
         // 符号搜索可以在同一代次重新采集证明，不能用它替代编辑请求读取的正文。
         let proof = match lane {
@@ -761,6 +800,9 @@ impl Scope {
                     break;
                 }
                 digest.update(&bytes[..n]);
+                if let Some(window) = &mut excerpt {
+                    window.feed(&bytes[..n]).map_err(|_| STALE)?;
+                }
             }
             if <[u8; 32]>::from(digest.finalize()) != *proof
                 || target.canonicalize().ok().as_ref() != Some(&target)
@@ -769,13 +811,16 @@ impl Scope {
             }
             self.verify()?;
             self.check_lane(lane, epoch)?;
-            return Ok(Value::Bool(true));
+            return deliver(excerpt);
         }
         if cache.inventory.is_some() && cache.epoch == epoch && !cache.dirty.contains_key(&name) {
-            cache.read(&name)?;
+            let source = cache.read(&name)?;
+            if let Some(window) = &mut excerpt {
+                window.feed(source.as_bytes()).map_err(|_| STALE)?;
+            }
             self.verify()?;
             self.check_lane(lane, epoch)?;
-            return Ok(Value::Bool(true));
+            return deliver(excerpt);
         }
         let expected = cache.disk.get(&name).ok_or(STALE)?;
         if cache.epoch != epoch
@@ -788,7 +833,10 @@ impl Scope {
         }
         self.verify()?;
         self.check_lane(lane, epoch)?;
-        Ok(Value::Bool(true))
+        if let Some(window) = &mut excerpt {
+            window.feed(expected.as_bytes()).map_err(|_| STALE)?;
+        }
+        deliver(excerpt)
     }
     fn query(
         &self,
@@ -805,10 +853,20 @@ impl Scope {
         self.verify()?;
         let epoch = self.epoch.load(Ordering::Acquire);
         let mut cache = self.cache.lock().map_err(|_| STALE)?;
-        if cache.prepared_saved && !cache.inventory.as_ref().is_some_and(|i| i.valid()) {
+        if cache.symbols_only && !matches!(input["op"].as_str(),
+            Some("symbols" | "symbolsFirst" | "symbolsPage" | "symbolsRest"))
+            || cache.prepared() && !cache.inventory.as_ref().is_some_and(|i| i.valid())
+        {
             *cache = Cache::default();
         }
-        let proof = cache.inventory.clone().filter(|_| cache.prepared_saved);
+        let opened = input["path"].as_str().filter(|p| p.ends_with(".min.js"))
+            .and_then(|p| self.locate(Path::new(p)).ok())
+            .filter(|(root, name)| *root == &self.root && vendor_bundle(name))
+            .map(|(_, name)| name);
+        if cache.opened_bundle != opened {
+            *cache = Cache { opened_bundle: opened, ..Cache::default() };
+        }
+        let proof = cache.inventory.clone().filter(|_| cache.prepared());
         let run = || self.query_snapshot(seq, input, windows, inspection, epoch, cache);
         let Some(proof) = proof else { return run() };
         let result = proof.with_checked_root(run).map_err(|_| STALE)?;
@@ -1046,7 +1104,7 @@ impl Scope {
         self.load(&self.root, used, &mut cache, lane, epoch, windows, plan)?;
         if let Some(saved) = saved {
             self.check_lane(lane, epoch)?;
-            saved.restore(&mut cache, epoch);
+            saved.restore(self, &mut cache, epoch);
         }
         if rebuilding && (cache.partial || cache.inventory.is_some()
             || !cache.deferred_mappers.is_empty() || cache.mapper_sources.is_some()
@@ -1060,6 +1118,59 @@ impl Scope {
             && (cache.inventory.is_some() || matches!(plan, ReadPlan::All) || !pending_sources)
         {
             use sha2::{Digest, Sha256};
+            #[cfg(windows)]
+            if cache.prepared() && cache.dirty.is_empty() && cache.editor.is_empty()
+                && cache.mapper_sources.is_none() && !cache.partial && !cache.workers.is_empty()
+                && !cache.mapper_incomplete
+                && [Language::Java, Language::Web, Language::Rust].into_iter().all(|lang| {
+                    cache.has_language(lang) == cache.workers.iter().any(|(l, _)| *l == lang)
+                })
+                && self.indexing.ready(epoch)
+            {
+                let inventory = cache.inventory.as_ref().ok_or(STALE)?;
+                let cancel = read_token.clone();
+                *self.token.lock().map_err(|_| STALE)? = Some(cancel.clone());
+                self.check_lane(lane, epoch)?;
+                let mut proofs = std::collections::BTreeMap::new();
+                let mut total = 0usize;
+                let mut complete = true;
+                let mut fallback = false;
+                for (lang, worker) in &cache.workers {
+                    let result = worker.saved_symbols(query, &cancel, |item| {
+                        if cancel.cancelled() { return Err(hyper_lsp_core::Error::Cancelled); }
+                        let (name, digest) = inventory.symbol_target(*lang, &item.uri)?;
+                        total += 1;
+                        if total > offset && rows.len() < 150 {
+                            proofs.insert(name.to_owned(), digest);
+                            rows.push(json!({"epoch":epoch,"path":display_path(&self.root.join(name)),
+                                "name":item.name,"kind":item.kind,"line":item.range.start.line+1,
+                                "range":item.range,"dirty":false,"draft":false}));
+                        }
+                        Ok(())
+                    });
+                    match result {
+                        Ok(full) => complete &= full,
+                        Err(hyper_lsp_core::Error::Unavailable | hyper_lsp_core::Error::BudgetExceeded) => {
+                            fallback = true;
+                            break;
+                        }
+                        Err(e) => return Err(query_error(e)),
+                    }
+                }
+                self.verify()?;
+                self.check_lane(lane, epoch)?;
+                if cancel.cancelled() || !inventory.valid() || !self.indexing.ready(epoch) {
+                    return Err(STALE.into());
+                }
+                if !fallback {
+                    let page = json!({"items":rows,"complete":complete,"epoch":epoch,"ticket":seq,
+                        "offset":offset,"total":total,"coverage":{"shared":true}});
+                    cache.proofs = proofs;
+                    cache.last_symbols = Some((query.into(), page.clone()));
+                    return Ok(page);
+                }
+                rows.clear();
+            }
             let mut names = cache
                 ._catalog
                 .as_ref()
@@ -1080,7 +1191,7 @@ impl Scope {
             let scan = crate::language_services::bounded::Scan {
                 root: &self.root,
                 session: &self.key,
-                budget: BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000))),
+                budget: shared_budget(),
                 dirty: &cache.dirty,
                 query,
             };
@@ -1099,7 +1210,7 @@ impl Scope {
             self.verify()?;
             self.check_lane(lane, epoch)?;
             cache.proofs = proofs;
-            let complete = !cache.partial
+            let complete = !cache.partial && !cache.deferred
                 && report.skipped_files == 0
                 && report.skipped_crates == 0
                 && report.partial_batches == 0
@@ -1115,7 +1226,8 @@ impl Scope {
             return Err("覆盖不完整，无法确认唯一目标".into());
         }
         let more = pending_sources && cache.inventory.is_none();
-        let mut complete = marker.is_none() && !cache.partial && !more;
+        let mut complete = marker.is_none() && !cache.partial && !more
+            && (!cache.deferred || matches!(op, Operation::DocumentSymbol | Operation::Definition));
         let source = if symbols || catalog {
             None
         } else {
@@ -1187,10 +1299,23 @@ impl Scope {
                         let mut d = lifecycle::open_domain(
                             self,
                             root,
-                            BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000))).clone(),
+                            shared_budget().clone(),
                         )?;
                         self.check_lane(lane, epoch)?;
                         let session = d.session(&self.key).map_err(|e| format!("{e:?}"))?;
+                        // A resident read plan loads only the requested language.
+                        // Register other pending analyzers before any worker binds.
+                        // The background pass cannot install one into a live session.
+                        if root == &self.root && cache.inventory.is_none() && self.indexing.collecting() {
+                            for kind in [Language::Java, Language::Web] {
+                                if settings::enabled(kind)
+                                    && cache.pending.iter().any(|n| navigation_language(n) == Some(kind))
+                                {
+                                    // An optional analyzer failure leaves that batch Partial.
+                                    let _ = d.install(kind, None);
+                                }
+                            }
+                        }
                         for kind in [Language::Java, Language::Web, Language::Rust] {
                             if !settings::enabled(kind) || !cache.has_language(kind) {
                                 continue;
@@ -1235,6 +1360,14 @@ impl Scope {
                             mapper::manifest(lang, &cache.inventory, &cache.mapper_sources),
                         )
                         .map_err(|e| format!("{e:?}"))?;
+                    #[cfg(windows)]
+                    if lang == Language::Java && cache.inventory.is_none()
+                        && cache.dirty.is_empty() && !cache.partial && !cache.deferred
+                        && let ReadPlan::Visible(Language::Java, cancel) = plan
+                        && domain.storage_ready()
+                    {
+                        domain.prepare_java_relations(session, &cache.disk, cancel).map_err(query_error)?;
+                    }
                     w.continuations = self.editor_cursors.clone();
                     cache.workers.push((lang, w));
                 }
@@ -1340,10 +1473,13 @@ impl Scope {
                             .dirty
                             .keys()
                             .any(|p| input_language(p) == Some(lang) && !cache.editor.contains(p));
-                        if cache.partial || missing_draft {
+                        if cache.partial || cache.deferred || missing_draft {
                             let mut reasons = Vec::new();
                             if cache.partial {
                                 reasons.push("工作区文件未能全部读取");
+                            }
+                            if cache.deferred {
+                                reasons.push("部分文件暂时超出分析内存预算");
                             }
                             if missing_draft {
                                 reasons.push("未保存覆盖尚不完整");
@@ -1445,7 +1581,7 @@ impl Scope {
                         output.push(row);
                     }
                     if visible.is_some()
-                        && (cache.partial || cache.dirty.len() != cache.editor.len())
+                        && (cache.partial || cache.deferred || cache.dirty.len() != cache.editor.len())
                     {
                         result.reason.get_or_insert_with(|| "partial".into());
                     }

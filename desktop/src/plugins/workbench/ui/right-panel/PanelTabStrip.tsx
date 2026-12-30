@@ -543,10 +543,18 @@ export function PanelTabStrip({
       aria-label="新增标签"
       data-side-pane-add-trigger=""
       className={`${GHOST_ICON_MD} ${keyboardFocusClass}`}
-      onClick={() => {
+      onClick={(event) => {
+        const trigger = event.currentTarget;
         const store = readRightPanel(workbenchLayout);
         if (fullView) store.fullViewPatch(project, { surface: "side-pane" });
         store.openNewTab(project);
+        // 仅键盘主动新增时进入入口列表。恢复页签、调整栏宽和鼠标点击不抢焦点。
+        if (event.detail === 0) requestAnimationFrame(() => {
+          if (document.activeElement !== trigger) return;
+          trigger.closest('[data-edge-drawer="right"]')
+            ?.querySelector<HTMLButtonElement>("[data-new-tab-item]:enabled")
+            ?.focus({ preventScroll: true });
+        });
       }}
     >
       <PlusIcon className="ui-icon-16" />
@@ -563,7 +571,7 @@ export function PanelTabStrip({
     : "";
 
   return (
-    <div className="flex h-12 w-full shrink-0 items-center justify-start overflow-hidden border-b border-border/50 bg-transparent p-0">
+    <div className="workspace-tabs flex h-12 w-full shrink-0 items-center justify-start overflow-hidden border-b border-border/50 bg-transparent p-0">
       <div className="flex min-w-0 flex-1 items-center justify-start">
         {/* 总览槽（ZCode :1039；与 WorkspaceHeader 的 p-2 对齐） */}
         <div className="flex h-full shrink-0 items-center p-2">
@@ -712,6 +720,7 @@ export function PanelTabStrip({
           <IconButton
             type="button"
             aria-label="关闭右栏"
+            data-panel-close=""
             className={`${GHOST_ICON_MD} bg-selected!`}
             onClick={() => readRightPanel(workbenchLayout).collapse(project)}
           >

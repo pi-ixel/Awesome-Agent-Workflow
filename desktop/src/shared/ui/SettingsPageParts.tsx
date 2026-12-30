@@ -114,7 +114,9 @@ export function SettingCard({
   return (
     <div aria-label={label} className="min-w-0">
       <h3 className="mb-2 text-ui-base font-semibold text-ink">{label}</h3>
-      <div className="min-w-0 border-b border-line bg-surface">{children}</div>
+      <div className="settings-group min-w-0 border-b border-line bg-surface">
+        {children}
+      </div>
     </div>
   );
 }

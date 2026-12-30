@@ -6,10 +6,10 @@ publish = false
 
 [dependencies]
 toml = "0.9"
-hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "7b579ff26de9fe5562e275ec65ef1ae980797bc2", default-features = false, features = ["sqlite"] }
-hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "8de4821c2dd49208a884413e696c79207ab3e678", default-features = false, features = ["persistent"] }
-hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "aa3f5e767c44dcf9650ab631a172e0fec8f58a9b", default-features = false }
-hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "f029cd9e9a2d4bf547c40bae457d1bace93505d4", default-features = false, features = ["sqlite"] }
+hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "681feb2456226bc662d0d20cd92365472fd4ef07", default-features = false, features = ["sqlite"] }
+hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "edc08380968e141bb31cb3f7650275e26f222d8e", default-features = false, features = ["persistent"] }
+hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "834063986575acf802dc29de9a6d02642c039aea", default-features = false, features = ["persistent"] }
+hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "9775f2c31e81d8e71c5effd27854ac8d0392d2c6", default-features = false, features = ["sqlite"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

@@ -2114,3 +2114,37 @@ fn select_frame_and_get_text_tool_contracts_are_valid() {
     assert!(tools.iter().any(|t| t["name"] == "browser_select"));
     assert!(tools.iter().any(|t| t["name"] == "browser_frame"));
 }
+
+#[cfg(windows)]
+#[test]
+fn popup_takeover_revokes_inflight_action_and_preserves_a_diagnostic_receipt() {
+    let host = super::host::BrowserHost::default();
+    let (mut runtime, tab) = runtime_with_tab();
+    let space = runtime.begin_agent_activity("session-a").unwrap();
+    *host.runtime.lock().unwrap() = runtime;
+    let _action = super::popup::begin(&host, "session-a", &tab, "browser_click")
+        .unwrap()
+        .unwrap();
+    let mut runtime = host.runtime.lock().unwrap();
+    runtime
+        .user_takeover("session-a", &tab, space.tabs[&tab].control.generation)
+        .unwrap();
+    assert!(
+        super::popup::receive(
+            &mut runtime,
+            "session-a",
+            &tab,
+            1,
+            true,
+            "https://example.test/".into()
+        )
+        .is_none()
+    );
+    assert!(
+        runtime
+            .popups
+            .events("session-a", &tab)
+            .iter()
+            .any(|row| row["event"] == "popup.revoked" && row["reason"] == "USER_TAKEOVER")
+    );
+}

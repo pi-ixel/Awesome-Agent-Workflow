@@ -4,6 +4,7 @@ use super::*;
 
 mod rust_drafts;
 mod prepared;
+mod pressure;
 
 // 已登记的查询在等待缓存锁时，模拟 FilePreview 重绑发出的普通导航取消。
 fn while_rebinding(scope: &Scope, input: Value, cancel_editor: bool) -> Result<Value> {
@@ -50,6 +51,7 @@ fn navigation_native_restart() {
             "memory",
             "drafts",
             "rust_drafts",
+            "rust_drafts_durable",
             "cold",
             "warm",
             "edit",
@@ -85,8 +87,8 @@ fn navigation_native_restart() {
     let nonce = uuid::Uuid::parse_str(id.to_str().unwrap()).unwrap();
     let phase = std::env::var("AAW_NAV_TEST_PHASE").unwrap();
     settings::set_mask(15);
-    if phase == "rust_drafts" {
-        return rust_drafts::run();
+    if matches!(phase.as_str(), "rust_drafts" | "rust_drafts_durable") {
+        return rust_drafts::run(phase == "rust_drafts_durable");
     }
     if phase == "thresholds" {
         return admission_boundaries();
@@ -228,6 +230,11 @@ fn navigation_native_restart() {
             }
         }
         assert!(!scope.cache.lock().unwrap().prepared_saved, "do not bypass the Mapper read plan");
+        let symbols = scope.query(scope.cancel(), json!({"op":"symbolsFirst","query":"Item"}),
+            &Windows::default(), None).unwrap();
+        assert_eq!(symbols["coverage"]["shared"], true, "{symbols}");
+        assert!(symbols["items"].as_array().unwrap().iter().any(|row| row["name"] == "Item"));
+        assert!(!scope.cache.lock().unwrap().prepared_saved);
         let manual = scope.query(scope.cancel(), json!({"op":"rebuild"}), &Windows::default(), None).unwrap();
         eprintln!("MAPPER_INDEX auto={page} manual={manual}");
         assert_eq!(page["mapperCandidates"], 1, "{page}");
@@ -251,6 +258,8 @@ fn navigation_native_restart() {
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(10));
         }
+        std::fs::create_dir_all(root.join("vendor")).unwrap();
+        std::fs::write(root.join("vendor/bundle.min.js"), "export class BundleOnly {}").unwrap();
         for n in 0..65 {
             std::fs::write(root.join(format!("Only{n}.java")), format!("class Only{n} {{}}")).unwrap();
         }

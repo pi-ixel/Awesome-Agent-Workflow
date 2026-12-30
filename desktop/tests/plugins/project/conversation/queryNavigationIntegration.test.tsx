@@ -171,6 +171,17 @@ describe("提问导航与正文窗口", () => {
       within(screen.getByRole("log")).getByText("历史第一个问题"),
     ).toBeInTheDocument();
   });
+  it("切换会话时的布局滚动不扩窗，主动滚到顶部才加载旧消息", () => {
+    render(<SessionView />);
+    const log = screen.getByRole("log");
+    act(() => useSessionStore.setState({ activeSessionId: "other-history" }));
+    log.scrollTop = 0;
+    fireEvent.scroll(log);
+    expect(within(log).queryByText("提问内容 0")).not.toBeInTheDocument();
+    fireEvent.wheel(log, { deltaY: -120 });
+    fireEvent.scroll(log);
+    expect(within(log).getByText("提问内容 0")).toBeInTheDocument();
+  });
   it("跳转最近150条以外的提问，补载历史；流式输出或导航滚动不会恢复吸底", async () => {
     render(<SessionView />);
     const log = screen.getByRole("log");

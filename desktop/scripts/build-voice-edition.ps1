@@ -1,11 +1,10 @@
 param([Parameter(Mandatory)][string]$Output,
 [Parameter(Mandatory)][string]$Model,
-[Parameter(Mandatory)][string]$Sherpa,
 [switch]$Prepared)
 $ErrorActionPreference="Stop"
 $env:VITE_FULL_OFFLINE="1"
 New-Item -ItemType Directory -Path $Output -Force | Out-Null
-& ./voice-input/stage.ps1 -Model $Model -Sherpa $Sherpa
+& ./voice-input/stage.ps1 -Model $Model
 $flags=@("build","--bundles","nsis","--features","full-offline","--config","src-tauri/tauri.full-offline.conf.json")
 if($Prepared){
 & ./node_modules/.bin/vite.cmd build

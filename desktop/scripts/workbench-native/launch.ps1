@@ -38,9 +38,18 @@ if ($Mode -like 'editor-*') {
 }
 if ($Mode -eq "composer") {
   Copy-Item -LiteralPath "$root/SysUserServiceImpl.java" -Destination $fixture
+  $sourceFile = Join-Path $fixture 'SysUserServiceImpl.java'
+  $original = [IO.File]::ReadAllBytes($sourceFile)
+  $first = [byte[]]([Text.Encoding]::UTF8.GetBytes('//甲🙂') + $original)
+  $second = [byte[]]([Text.Encoding]::UTF8.GetBytes('//乙') + $first)
+  $verifiedFirst = $false
 }
-Add-Type -Path "$PSScriptRoot/I1V2.cs"
-Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
+# 每个验收作业使用新建的独立工作区。只编译一次，后续进程重新加载，静态状态不共享。
+$probes = Join-Path $root 'workbench-probes.dll'
+if (!(Test-Path -LiteralPath $probes)) {
+  Add-Type -Path "$PSScriptRoot/I1V2.cs","$PSScriptRoot/TreeProbe.cs" -OutputAssembly $probes
+}
+Add-Type -LiteralPath $probes
 $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
 $listener.Start()
 $port=$listener.LocalEndpoint.Port
@@ -64,11 +73,15 @@ try {
   $start=Get-Date
   $next=$start
   $known=@($owner)
+  $offStart = $null
   $outside = 0
   $other = Join-Path $fixture 'Other.java'
   $baseline = "DISK public class Other {`n// middle`n}"
   $changed = $baseline + ' // external'
   while([I1Desktop]::Running()){
+    if ($Mode -eq 'composer' -and !$verifiedFirst -and (Test-Path -LiteralPath "$dir/frame-31.png")) {
+      $verifiedFirst = [Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $first)
+    }
     # Synchronize only on the two captured edits in this fresh, isolated run.
     if ($Mode -eq 'editor-off') {
       if ($outside -eq 0 -and (Test-Path -LiteralPath "$dir/frame-25.png")) {
@@ -85,6 +98,9 @@ try {
     if($known -contains [I1Desktop]::Foreground()){$focused=$true}
     if((Get-Date) -ge $next){
        $ms = [long]((Get-Date)-$start).TotalMilliseconds
+       if ($Mode -eq 'editor-on' -and $null -eq $offStart -and (Test-Path -LiteralPath "$dir/frame-15.png")) {
+         $offStart = $ms
+       }
        $sample = [TreeProbe]::Snapshot($owner,$ms,"$dir/process.csv")
        [IO.File]::AppendAllText("$dir/pws.csv",($sample+[Environment]::NewLine))
        $known = [TreeProbe]::Members()
@@ -107,6 +123,29 @@ if ($Mode -eq 'editor-off') {
 }
 
 if($rc -ne 0 -or $denied -ne 0 -or [int]$cols[1] -ne 0){throw "failed or leaked workbench"}
+if ($Mode -eq 'editor-on') {
+  if ($null -eq $offStart) { throw 'Missing disabled navigation baseline' }
+  # Same WebView, project, scale and process tree. Exclude startup and allow
+  # screenshot buffers to settle before taking the median disabled sample.
+  $rows = Import-Csv -LiteralPath "$dir/pws.csv" -Header ms,members,bytes |
+    Where-Object { [int]$_.members -ge 2 -and [long]$_.bytes -gt 0 }
+  $off = @($rows | Where-Object { [long]$_.ms -ge $offStart + 250 -and [long]$_.ms -lt $offStart + 750 } |
+    ForEach-Object { [long]$_.bytes } | Sort-Object)
+  $on = @($rows | Where-Object { [long]$_.ms -ge $offStart + 750 } |
+    ForEach-Object { [long]$_.bytes } | Sort-Object)
+  if ($off.Count -lt 3 -or $on.Count -lt 3) { throw 'Missing paired tree samples' }
+  $base = $off[[int][Math]::Floor($off.Count / 2)]
+  $typical = $on[[int][Math]::Floor($on.Count / 2)] - $base
+  $peak = $on[-1] - $base
+  Write-Host "Navigation tree bytes baseline=$base medianDelta=$typical peakDelta=$peak offSamples=$($off.Count) onSamples=$($on.Count)"
+  if ($peak -gt 200000000) { throw 'Navigation tree delta exceeds 200 MB' }
+}
+if ($Mode -eq 'composer') {
+  if (!$verifiedFirst -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($sourceFile), $second)) {
+    throw 'RuoYi save version bytes mismatch'
+  }
+  Write-Host "RuoYi disk bytes V=$($first.Length) V+1=$($second.Length)"
+}
 if($Mode -like "editor-*"){
   $saved=[IO.File]::ReadAllText("$fixture/SysUserMapper.java")
   if($saved -cne $java.Replace("    void lineSeven();","M    void lineSeven();")){throw "unexpected file after undo and save"}

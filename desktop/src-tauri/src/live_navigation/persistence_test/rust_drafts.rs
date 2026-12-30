@@ -1,9 +1,8 @@
 use super::*;
 use std::fs;
 
-// No watcher or durable facts: an in-memory draft may reuse unchanged saved
-// inputs, but cannot treat the absence of a filesystem event as proof.
-pub(super) fn run() {
+// Neither storage mode can treat the absence of a filesystem event as proof.
+pub(super) fn run(durable: bool) {
     let fixture = tempfile::tempdir().unwrap();
     let data = fixture.path().join("host");
     let project = fixture.path().join("root");
@@ -28,7 +27,13 @@ pub(super) fn run() {
     .unwrap();
     fs::write(root.join("src/lib.rs"), saved).unwrap();
     fs::write(&api, "pub fn first(){}\npub fn other(){}").unwrap();
-    lifecycle::policy(&data, None, false);
+    if durable {
+        let local = fixture.path().join("local");
+        fs::create_dir(&local).unwrap();
+        lifecycle::set_profile(&data, &local);
+    } else {
+        lifecycle::policy(&data, None, false);
+    }
     bind(
         data.clone(),
         json!({"project":project,"root":project,"related":[]}),
@@ -69,6 +74,7 @@ pub(super) fn run() {
         let cache = scope.cache.lock().unwrap();
         assert!(cache.inventory.is_none());
         let (domain, session) = cache.domain.as_ref().unwrap();
+        assert_eq!(domain.memory_only(), !durable);
         (Arc::downgrade(session), domain.parses()[2], ticket, verify)
     };
 

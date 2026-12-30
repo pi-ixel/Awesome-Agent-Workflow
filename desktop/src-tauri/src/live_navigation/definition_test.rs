@@ -79,6 +79,12 @@ pub(super) fn run() {
     let verify = json!({"op":"confirm","path":destination,"epoch":page["epoch"]});
     let ticket = page["ticket"].as_u64().unwrap();
     assert_eq!(scope.confirm(ticket, &verify).unwrap(), true);
+    let mut preview = verify.clone();
+    preview["preview"] = page["items"][0]["range"]["start"].clone();
+    let excerpt = scope.confirm(ticket, &preview).unwrap();
+    assert!(excerpt["text"].as_str().unwrap().contains("initialize"));
+    assert!(excerpt["text"].as_str().unwrap().len() < 1024);
+    assert_eq!(excerpt["epoch"], page["epoch"]);
     let bad = json!({"op":"definition","includeCandidates":true,"ticket":ticket,"epoch":page["epoch"],"path":path,"source":source,"position":pos,"offset":1});
     assert!(scope.query(ticket, bad, &windows, None).is_err());
     scope
@@ -87,6 +93,7 @@ pub(super) fn run() {
         }]}))
         .unwrap();
     assert!(scope.confirm(ticket, &verify).is_err());
+    assert!(scope.confirm(ticket, &preview).is_err());
     let next = query(true).unwrap();
     assert_eq!(next["items"][0]["line"], 2, "{next}");
     assert_eq!(next["items"][0]["draft"], true);

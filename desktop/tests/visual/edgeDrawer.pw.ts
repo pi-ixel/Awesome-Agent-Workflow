@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { color } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
 
 const fixture =
   "/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench";
@@ -26,7 +27,7 @@ test("侧栏底部在两套主题下保留提醒和账号菜单，并在键盘�
   await page.goto("/tests/visual/uiScaleFixture.html");
   const workspace = await context.newPage();
   await workspace.setViewportSize({ width: 500, height: 600 });
-  await workspace.goto(`${fixture}&activity-rail&appearance&storage-notice`);
+  await workspace.goto(`${fixture}&activity-rail&appearance&storage-notice=long`);
   const footer = workspace.getByRole("complementary", { name: "存储提醒" });
   const notice = footer.locator("[data-sidebar-footer-row]");
   const sizeLabel = notice.getByText("1234567.0/100 MiB", { exact: true });
@@ -74,6 +75,25 @@ test("侧栏底部在两套主题下保留提醒和账号菜单，并在键盘�
   await collapse.press("Enter");
   await expect(expand).toBeFocused();
   await expect(expand).not.toHaveCSS("box-shadow", "none");
+  const compactNotice = rail.getByRole("button", { name: "诊断日志超限" });
+  await expect(compactNotice).toBeVisible();
+  await compactNotice.click();
+  await expect(sizeLabel).toBeVisible();
+  await workspace.keyboard.press("Escape");
+  await workspace.mouse.move(400, 300);
+  await expect(sizeLabel).toBeHidden();
+  await expect(compactNotice).toBeFocused();
+  await expect(compactNotice).toHaveCSS("box-shadow", "none");
+  await expect(compactNotice.locator(".icon-hover-glyph")).toHaveCSS("scale", "1");
+  await workspace.keyboard.press("Tab");
+  await workspace.keyboard.press("Shift+Tab");
+  await expect(compactNotice).toBeFocused();
+  await expectSoftFocus(compactNotice);
+  await compactNotice.press("Enter");
+  await expect(sizeLabel).toBeVisible();
+  await workspace.keyboard.press("Escape");
+  await expect(sizeLabel).toBeHidden();
+  await expectSoftFocus(compactNotice);
   await expand.press("Enter");
   await expect(collapse).toBeFocused();
   await expect(sizeLabel).toBeVisible();
@@ -83,6 +103,52 @@ test("侧栏底部在两套主题下保留提醒和账号菜单，并在键盘�
     "true",
   );
   await expect(notice).toBeHidden();
+});
+
+test("保存失败先于容量提醒，收起侧栏仍可处理，关闭后不留空位", async ({ page }) => {
+  await page.goto(`${fixture}&activity-rail&usage&storage-notice=failure`);
+  const rail = page.getByRole("navigation", { name: "工作台导航" });
+  const notice = rail.getByRole("complementary", { name: "存储提醒" });
+  await expect(notice.getByText("项目历史保存失败")).toBeVisible();
+  await expect(notice.getByText("诊断日志超限")).toBeHidden();
+  await page.getByRole("button", { name: leftToggleName, expanded: true }).click();
+  await notice.getByRole("button", { name: "项目历史保存失败" }).click();
+  await expect(notice.getByRole("button", { name: "查看存储" })).toBeVisible();
+  await notice.getByRole("button", { name: "关闭", exact: true }).click();
+  await notice.getByRole("button", { name: "诊断日志超限" }).click();
+  await expect(notice.getByRole("group", { name: "诊断日志超限" })).toHaveCSS("opacity", "1");
+  await expect(notice.getByText("101.0/100 MiB")).toBeVisible();
+  await notice.getByRole("button", { name: "关闭提醒" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.getByRole("button", { name: leftToggleName, expanded: false }).click();
+  await expect(rail.getByRole("button", { name: "使用统计" })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("用量入口保留原图标，展开和收起后的底部按钮按视觉顺序聚焦", async ({ page }) => {
+  await page.goto(`${fixture}&activity-rail&activity-rail-icons&usage&storage-notice`);
+  const rail = page.getByRole("navigation", { name: "工作台导航" });
+  const account = rail.getByRole("button", { name: "打开账号菜单" });
+  const usage = rail.getByRole("button", { name: "使用统计" });
+  const theme = rail.getByRole("button", { name: /切换至暖白|切换至暗夜/ });
+  const settings = rail.getByRole("button", { name: "设置" });
+  await expect(usage.locator("svg circle").first()).toHaveCSS("opacity", "0.2");
+  await expect(usage.locator("svg circle").last()).toHaveAttribute("stroke-dasharray", "58 100");
+  await expect(usage.locator("svg rect")).toHaveCSS("opacity", "0.42");
+  await expect(usage.locator("[data-credit-ring]")).toHaveCount(0);
+  await account.focus();
+  for (const next of [usage, theme, settings]) {
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+  }
+  await page.getByRole("button", { name: leftToggleName, expanded: true }).click();
+  await rail.getByRole("button", { name: "诊断日志超限" }).focus();
+  for (const next of [usage, theme, settings, account]) {
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+  }
+  await usage.click();
+  await expect(page.getByRole("tab", { name: "使用统计" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("活动栏在两种主题和三档字号下保持键盘焦点与当前入口", async ({
@@ -110,10 +176,10 @@ test("活动栏在两种主题和三档字号下保持键盘焦点与当前入�
   await expect(workflow).toHaveAttribute("aria-expanded", "true");
   await expect(workspace.getByText("当前项目的工作流")).toBeVisible();
   const font = page.getByRole("spinbutton", { name: "界面字号" });
-  for (const [theme, px, brand, style] of [
-    ["暖白", 12, "Awesome Agent WorkSpace", "italic"],
-    ["暗夜", 20, "AAW", "normal"],
-    ["暖白", 14, "Awesome Agent WorkSpace", "italic"],
+  for (const [theme, px] of [
+    ["暖白", 12],
+    ["暗夜", 20],
+    ["暖白", 14],
   ] as const) {
     await page.getByRole("button", { name: theme, exact: true }).click();
     await font.fill(String(px));
@@ -125,27 +191,27 @@ test("活动栏在两种主题和三档字号下保持键盘焦点与当前入�
     await expect(workflow).toBeFocused();
     await expect(workflow).toHaveAttribute("aria-current", "location");
     await expect(workflow).toHaveAttribute("aria-expanded", "true");
-    await expect(workflow).not.toHaveCSS("box-shadow", "none");
+    await expectSoftFocus(workflow);
     await expect
       .poll(() => color(workflow, "background-color"))
       .toEqual(await color(workflow, "--color-selected"));
     await expect
       .poll(() =>
         workflow
-          .locator("img")
+          .locator("svg")
           .evaluate((icon) => parseFloat(getComputedStyle(icon).width)),
       )
       .toBeCloseTo((18 * px) / 14, 1);
     expect((await workflow.boundingBox())!.width).toBe(36);
     const markBounds = (await mark.boundingBox())!;
-    expect(markBounds.width).toBeCloseTo((28 * px) / 14, 1);
+    expect(markBounds.width).toBeCloseTo((24 * px) / 14, 1);
     expect(markBounds.height).toBeCloseTo(markBounds.width, 1);
-    await expect(wordmark).toHaveText(brand);
-    await expect(wordmark).toHaveCSS("font-style", style);
+    await expect(wordmark).toHaveText(px === 20 ? "AAW" : "Awesome Agent Workspace");
+    await expect(wordmark).toHaveCSS("font-style", px === 20 ? "normal" : "italic");
     if (px === 20) {
       await expect(wordmark).toHaveCSS("font-weight", "600");
       await resizer.press("End");
-      await expect(wordmark).toHaveText("Awesome Agent WorkSpace");
+      await expect(wordmark).toHaveText("Awesome Agent Workspace");
       await expect(wordmark).toHaveCSS("font-style", "italic");
       await resizer.press("Home");
       await expect(wordmark).toHaveText("AAW");
@@ -158,33 +224,32 @@ test("活动栏在两种主题和三档字号下保持键盘焦点与当前入�
   await expect(workflow).toBeFocused();
 });
 
-test("选中的活动栏入口使用各自的磨砂图标，打开设置时同时点亮齿轮", async ({
+test("选中的活动栏入口保留各自的单色线形图标，打开设置时同时点亮齿轮", async ({
   page,
 }) => {
   await page.goto(`${fixture}&activity-rail&activity-rail-icons`);
   const rail = page.getByRole("navigation", { name: "工作台导航" });
   const names = ["会话", "工作流", "任务看板", "自动任务", "插件管理", "代码审查"];
-  const assets = new Set<string>();
+  const glyphs = new Set<string>();
 
   for (const name of names) {
     const entry = rail.getByRole("button", { name, exact: true });
     if ((await entry.getAttribute("aria-current")) !== "location") {
       await entry.click();
+      await page.mouse.move(600, 520);
     }
     await expect(entry).toHaveAttribute("aria-current", "location");
-    const icon = entry.locator("img");
+    const icon = entry.locator("svg");
     await expect(icon).toBeVisible();
-    await expect
-      .poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth))
-      .toBe(80);
-    assets.add((await icon.getAttribute("src"))!);
+    await expect(entry.locator("img")).toBeHidden();
+    glyphs.add(await icon.innerHTML());
     for (const other of names.filter((label) => label !== name)) {
       const inactive = rail.getByRole("button", { name: other, exact: true });
       await expect(inactive.locator("svg")).toBeVisible();
       await expect(inactive.locator("img")).toBeHidden();
     }
   }
-  expect(assets.size).toBe(names.length);
+  expect(glyphs.size).toBe(names.length);
 
   const scheduled = rail.getByRole("button", { name: "自动任务" });
   await scheduled.click();
@@ -196,39 +261,29 @@ test("选中的活动栏入口使用各自的磨砂图标，打开设置时同�
   const dialog = page.getByRole("dialog", { name: "设置" });
   await expect(dialog).toBeVisible();
   await expect(settings).toHaveAttribute("aria-expanded", "true");
-  await expect
-    .poll(() =>
-      settings.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth),
-    )
-    .toBe(80);
-  await expect(scheduled.locator("img")).toBeVisible();
+  await expect(settings).toHaveAttribute("data-active", "true");
+  await expect(settings.locator("svg")).toBeVisible();
+  await expect(scheduled.locator("svg")).toBeVisible();
   await dialog.getByRole("button", { name: "关闭设置" }).click();
   await expect(dialog).toBeHidden();
   await expect(settings).toHaveAttribute("aria-expanded", "false");
   await expect(settings.locator("svg")).toBeVisible();
-  await expect(scheduled.locator("img")).toBeVisible();
+  await expect(scheduled.locator("svg")).toBeVisible();
 });
 
-test("悬停活动栏时显示磨砂图标，任务看板和代码审查的图形与线稿同尺寸", async ({ page }) => {
+test("活动栏仅在悬停时切换彩色图标，离开后恢复线稿和选中底色", async ({ page }) => {
   await page.goto(`${fixture}&activity-rail&activity-rail-icons`);
   const rail = page.getByRole("navigation", { name: "工作台导航" });
-  for (const name of ["任务看板", "代码审查"]) {
+  for (const name of ["会话", "工作流", "任务看板", "自动任务", "插件管理", "代码审查"]) {
     const entry = rail.getByRole("button", { name, exact: true });
     const outline = entry.locator("svg");
-    const icon = entry.locator("img");
     await expect(outline).toBeVisible();
-    await expect(icon).toBeHidden();
     const clickArea = await entry.boundingBox();
-    const outlineSize = await outline.evaluate((svg: SVGSVGElement) => {
-      const { width, height } = svg.getBBox();
-      const stroke = Number(svg.getAttribute("stroke-width"));
-      return [(width + stroke) / 24, (height + stroke) / 24];
-    });
-
+    const glyph = await outline.innerHTML();
+    const selected = await entry.getAttribute("aria-current");
+    const image = entry.locator("img");
     await entry.hover();
-    await expect(outline).toBeHidden();
-    await expect(icon).toBeVisible();
-    await expect(entry).not.toHaveAttribute("aria-current", "location");
+    expect(await entry.getAttribute("aria-current")).toBe(selected);
     await expect
       .poll(() =>
         entry
@@ -237,135 +292,88 @@ test("悬停活动栏时显示磨砂图标，任务看板和代码审查的图�
       )
       .toBeGreaterThan(1);
     expect(await entry.boundingBox()).toEqual(clickArea);
-    const iconSize = await icon.evaluate(async (img: HTMLImageElement) => {
-      await img.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const context = canvas.getContext("2d")!;
-      context.drawImage(img, 0, 0);
-      const { width, height } = canvas;
-      const { data } = context.getImageData(0, 0, width, height);
-      const columns = new Set<number>();
-      const rows = new Set<number>();
-      for (let pixel = 0; pixel < width * height; pixel++) {
-        if (data[pixel * 4 + 3]! < 128) continue;
-        columns.add(pixel % width);
-        rows.add(Math.floor(pixel / width));
-      }
-      return [columns.size / width, rows.size / height];
-    });
-    expect(iconSize[0]).toBeCloseTo(outlineSize[0]!, 1);
-    expect(iconSize[1]).toBeCloseTo(outlineSize[1]!, 1);
-
+    await expect(outline).toBeHidden();
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    if (name === "自动任务") await expect(entry.getByText("15")).toBeVisible();
+    if (!selected) await entry.click();
     await page.mouse.move(600, 520);
+    await expect(entry).toHaveAttribute("data-active", "true");
+    await expect(image).toBeHidden();
+    expect(await entry.boundingBox()).toEqual(clickArea);
     await expect(outline).toBeVisible();
-    await expect(icon).toBeHidden();
-    await entry.click();
-    await page.mouse.move(600, 520);
-    await expect(entry).toHaveAttribute("aria-current", "location");
-    await expect(icon).toBeVisible();
+    expect(await outline.innerHTML()).toBe(glyph);
   }
-
-  const settings = rail.getByTestId("task-settings-button");
-  await settings.hover();
-  await expect(settings.locator("img")).toBeVisible();
-  await expect(settings).toHaveAttribute("aria-expanded", "false");
-  await page.mouse.move(600, 520);
-  await expect(settings.locator("svg")).toBeVisible();
 });
 
-test("the activity rail has a full-height divider and keeps icons in place on collapse", async ({
+test("侧栏开合全程保持导航和头像位置，收起后在 56px 内居中", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1480, height: 800 });
-  await page.goto(`${fixture}&activity-rail`);
+  await page.goto(`${fixture}&activity-rail&usage`);
   const rail = page.getByRole("navigation", { name: "工作台导航" });
   const drawer = page.locator('[data-edge-drawer="left"]');
-  await expect(drawer).toHaveCSS("border-radius", "0px");
+  const sidebar = page.locator(".workspace-sidebar");
   const entries = rail.getByTestId("activity-rail-entries");
   const conversations = entries.getByRole("button", { name: "会话" });
   const workflows = entries.getByRole("button", { name: "工作流" });
   const settings = rail.getByRole("button", { name: "设置" });
-  const logo = entries.getByTestId("workbench-mark");
-  const divider = rail.getByTestId("workbench-sidebar-divider");
-  const header = drawer.getByRole("button", { name: leftToggleName });
-  const origin = (await conversations.boundingBox())!;
-  const headerBox = (await header.locator("..").boundingBox())!;
-  const railBox = (await rail.boundingBox())!;
-  const entriesBox = (await entries.boundingBox())!;
-  const drawerBox = (await drawer.boundingBox())!;
-  const listBox = (await drawer.getByText("项目和会话列表").boundingBox())!;
-  const dividerBox = (await divider.boundingBox())!;
-  const logoBox = (await logo.boundingBox())!;
-  const wordmark = drawer.getByTestId("workbench-wordmark");
-  await expect(wordmark).toHaveText("Awesome Agent WorkSpace");
-  const titleBox = (await wordmark.boundingBox())!;
-  const headerSeam = page.getByTestId("sidebar-header-seam");
-  const headerSeamBox = (await headerSeam.boundingBox())!;
   const account = rail.getByRole("button", { name: "打开账号菜单" });
-  const warningBox = (await drawer.getByRole("status").boundingBox())!;
-  const accountBox = (await account.boundingBox())!;
-  const centerX = (box: { x: number; width: number }) => box.x + box.width / 2;
-  const centerY = (box: { y: number; height: number }) =>
-    box.y + box.height / 2;
-  expect(origin.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
-  expect(railBox.x).toBeCloseTo(drawerBox.x, 0);
-  expect(titleBox.x).toBeCloseTo(listBox.x, 0);
-  expect(headerBox.width).toBeCloseTo(drawerBox.width, 0);
-  expect(centerX(logoBox)).toBeCloseTo(centerX(origin), 0);
-  expect(centerX((await workflows.boundingBox())!)).toBeCloseTo(
-    centerX(origin),
-    0,
-  );
-  expect(centerX(entriesBox)).toBeCloseTo(centerX(origin), 0);
-  await expect(entries).toHaveCSS("box-shadow", "none");
-  await expect(entries).toHaveCSS("border-radius", "0px");
-  const settingsBox = (await settings.boundingBox())!;
-  expect(centerX(settingsBox)).toBeCloseTo(centerX(origin), 0);
-  expect(centerX(accountBox)).toBeCloseTo(centerX(origin), 0);
-  expect(centerY(settingsBox)).toBeLessThan(centerY(accountBox));
-  const warningRow = (await drawer
-    .locator("[data-sidebar-footer-row]")
-    .boundingBox())!;
-  expect(centerY(warningRow)).toBeCloseTo(centerY(accountBox), 0);
-  expect(
-    drawerBox.y + drawerBox.height - warningRow.y - warningRow.height,
-  ).toBeCloseTo(8, 0);
-  expect(
-    railBox.y + railBox.height - accountBox.y - accountBox.height,
-  ).toBeCloseTo(8, 0);
-  expect(warningBox.y + warningBox.height).toBeCloseTo(
-    drawerBox.y + drawerBox.height,
-    0,
-  );
-  expect(headerSeamBox.y).toBeCloseTo(headerBox.y + headerBox.height, 0);
-  expect(headerSeamBox.x).toBeCloseTo(railBox.x + railBox.width, 0);
-  expect(headerSeamBox.width).toBeCloseTo(drawerBox.width - railBox.width, 0);
-  expect(dividerBox.y).toBeCloseTo(railBox.y, 0);
-  expect(dividerBox.y + dividerBox.height).toBeCloseTo(
-    drawerBox.y + drawerBox.height,
-    0,
-  );
-  expect(dividerBox.x + dividerBox.width).toBeCloseTo(
-    railBox.x + railBox.width,
-    0,
-  );
-  expect(dividerBox.width).toBe(1);
-  await expect(divider).toHaveCSS("opacity", "1");
-
+  const logo = entries.getByTestId("workbench-mark");
+  const avatar = account.locator(".sidebar-account-avatar");
+  const header = drawer.getByRole("button", { name: leftToggleName });
+  const wordmark = drawer.getByTestId("workbench-wordmark");
+  await expect(drawer).toHaveCSS("border-radius", "0px");
+  await expect(sidebar).toHaveCSS("border-inline-end-width", "1px");
+  await expect(sidebar).not.toHaveCSS("background-image", "none");
+  await expect(rail.getByTestId("workbench-sidebar-divider")).toHaveCount(0);
+  await expect(page.getByTestId("sidebar-header-seam")).toHaveCount(0);
+  await expect(wordmark).toHaveText("Awesome Agent Workspace");
+  await expect(header.locator("svg path")).toHaveCount(2);
+  const centerX = async (el: Locator) => {
+    const box = (await el.boundingBox())!;
+    return box.x + box.width / 2;
+  };
+  const centerY = async (el: Locator) => {
+    const box = (await el.boundingBox())!;
+    return box.y + box.height / 2;
+  };
+  const origin = await centerX(conversations);
+  await expect(sidebar).toHaveCSS("width", "308px");
+  expect(origin).toBeCloseTo(28, 0);
+  expect(await centerX(logo)).toBeCloseTo(origin, 0);
+  expect(await centerX(workflows)).toBeCloseTo(origin, 0);
+  expect(await centerY(logo)).toBeCloseTo(await centerY(wordmark), 0);
+  expect(await centerY(header)).toBeCloseTo(await centerY(wordmark), 0);
+  expect(await centerY(settings)).toBeCloseTo(await centerY(account), 0);
+  // 头部位于 1px 分隔线内，底部沿整个侧栏布局。
+  expect(Math.abs(await centerX(settings) - await centerX(header))).toBeLessThanOrEqual(1);
+  const warningBox = (await rail.getByRole("status").boundingBox())!;
+  expect(warningBox.y + warningBox.height).toBeLessThanOrEqual((await account.boundingBox())!.y);
+  // 折叠时工具切换为竖排，展开时账号行会被挤窄，首尾对齐也可能在中途跳动。
+  const track = await rail.evaluateHandle((nav) => {
+    const positions = new Set<string>();
+    let frame = 0;
+    const sample = () => {
+      const items = nav.querySelectorAll("[data-rail-entries] button, [data-testid=workbench-mark], .sidebar-account-avatar");
+      positions.add(JSON.stringify(Array.from(items, (item) => item.getBoundingClientRect())));
+      frame = requestAnimationFrame(sample);
+    };
+    sample();
+    return () => {
+      cancelAnimationFrame(frame);
+      return [...positions];
+    };
+  });
   await conversations.click();
   await expect(drawer).toBeHidden();
   await expect(conversations).toHaveAttribute("aria-expanded", "false");
-  expect(await conversations.boundingBox()).toEqual(origin);
-  expect(await logo.boundingBox()).toEqual(logoBox);
-  await expect(
-    page.locator('[data-testid="workbench-mark"], img[src*="aaw-logo"]'),
-  ).toHaveCount(1);
-  await expect(divider).toHaveCSS("opacity", "0");
-  await expect(headerSeam).toHaveCSS("width", "0px");
-  expect(await entries.boundingBox()).toEqual(entriesBox);
-  expect(await account.boundingBox()).toEqual(accountBox);
+  await expect(rail).toHaveCSS("width", "56px");
+  for (const item of [logo, conversations, workflows, settings, account, avatar]) {
+    expect(await centerX(item)).toBeCloseTo(origin, 0);
+  }
+  expect(await centerY(settings)).toBeLessThan(await centerY(account));
+  await expect(page.getByTestId("workbench-mark")).toHaveCount(1);
   await account.click();
   await expect(page.getByRole("menu", { name: "账号菜单" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -373,7 +381,70 @@ test("the activity rail has a full-height divider and keeps icons in place on co
   await expect(drawer.getByText("当前项目的工作流")).toBeVisible();
   await expect(workflows).toHaveAttribute("aria-expanded", "true");
   await expect(settings).toBeVisible();
-  await expect(divider).toHaveCSS("opacity", "1");
+  await expect.poll(() => centerX(workflows)).toBeCloseTo(origin, 0);
+  await expect(sidebar).toHaveCSS("width", "308px");
+  expect(await centerX(avatar)).toBeCloseTo(origin, 0);
+  expect(await track.evaluate((stop) => stop())).toHaveLength(1);
+});
+
+test("左栏越过最小宽度渐隐，双向拖动松手才切换并恢复原宽度", async ({ page }) => {
+  await page.goto(`${fixture}&activity-rail&usage`);
+  const grip = page.getByRole("separator", { name: "调整左栏宽度" });
+  const sidebar = page.locator(".workspace-sidebar");
+  const drawer = page.locator('[data-edge-drawer="left"]');
+  const drag = async (dx: number) => {
+    const box = (await grip.boundingBox())!;
+    const x = box.x + box.width / 2;
+    await page.mouse.move(x, 320);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, 320, { steps: 5 });
+  };
+  const seam = (await grip.boundingBox())!;
+  const indicator = grip.locator("[aria-hidden]");
+  for (const offset of [-5, 5]) {
+    await page.mouse.move(seam.x + offset, 320);
+    await expect.poll(() => grip.evaluate(el => el.matches(":hover"))).toBe(true);
+  }
+  await drag(80);
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "388px");
+  await drag(-144);
+  await expect(indicator).toHaveCSS("opacity", "1");
+  await expect(sidebar).toHaveCSS("width", "244px");
+  await expect(drawer).toHaveCSS("filter", /blur/);
+  await expect(drawer).toHaveCSS("opacity", /^0\./);
+  await expect(drawer).toHaveAttribute("data-edge-drawer-open", "true");
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "56px");
+  await expect(drawer).toBeHidden();
+  await expect(grip).not.toBeFocused();
+  await expect(indicator).toHaveCSS("opacity", "0");
+  await drag(63);
+  await expect(sidebar).toHaveCSS("width", "119px");
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "56px");
+  await drag(64);
+  await expect(sidebar).toHaveCSS("width", "120px");
+  await expect(drawer).toHaveCSS("opacity", /^0\./);
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "388px");
+  await expect(drawer).toHaveCSS("opacity", "1");
+  await expect(grip).not.toBeFocused();
+  await expect(indicator).toHaveCSS("opacity", "0");
+  await drag(-160);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "388px");
+  await drag(-143);
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "308px");
+  await drag(-252);
+  await page.mouse.up();
+  await expect(sidebar).toHaveCSS("width", "56px");
+  await expect(indicator).toHaveCSS("opacity", "0");
+  await page.mouse.move(110, 320);
+  await grip.hover();
+  await expect(indicator).toHaveCSS("opacity", "1");
 });
 
 async function sampleTrajectory(trigger: Locator, side: "left" | "right") {

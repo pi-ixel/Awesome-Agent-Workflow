@@ -11,7 +11,7 @@ use std::{
 };
 
 // 清单和安装包使用同一组构建输入，绝不信任安装目录提供的摘要。
-const ASSETS: [(&str, u64, &str); 4] = include!(env!("AAW_DELTA_ASSETS"));
+const ASSETS: [(&str, u64, &str); 2] = include!(env!("AAW_DELTA_ASSETS"));
 const REPARSE_POINT: u32 = 0x400;
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const SHARE_READ: u32 = 1;

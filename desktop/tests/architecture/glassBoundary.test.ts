@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import postcss from "postcss";
 import {
@@ -22,7 +23,34 @@ it("全局玻璃默认关闭，重复渲染的能力卡使用轻量材质", () =
   expect(blurOwners[0]).toContain('[data-glass-layer="chrome"]');
   expect(blurOwners[0]).toContain('[data-glass-layer="floating"]');
   expect(blurOwners[0]).toContain(".hint-surface");
-  expect(blurOwners[0]).not.toMatch(/message|pre|code|bg-base/);
+  expect(blurOwners[0]).not.toMatch(/message|\bpre\b|code|bg-base/);
+  // 只有吸附期间允许在拖拽标签下局部磨砂。自由移动时不能采样整张预览。
+  expect(blurOwners[0]).toMatch(
+    /\[data-file-drag-preview\][^,]*\[data-joined=/,
+  );
   expect(css).toContain("prefers-reduced-transparency");
   expect(css).toContain("@supports (backdrop-filter:");
+});
+
+it("背景模糊从共享样式表分配，业务控件不能绕过材质和降低透明度规则", () => {
+  const outside: string[] = [];
+  const material = join("src", "shared", "styles", "glass.css");
+  for (const file of readdirSync("src", {
+    recursive: true,
+    encoding: "utf8",
+  })) {
+    if (!/\.(css|tsx?)$/.test(file)) continue;
+    const path = join("src", file);
+    if (path === material) continue;
+    const source = readFileSync(path, "utf8");
+    // 同时覆盖 CSS、内联样式与 Tailwind。CSS.supports 的只读能力检查不创建合成层。
+    if (
+      /backdrop-filter\s*:|backdropFilter\s*[:=]|\bbackdrop-(?:blur\b|\[blur\()/.test(
+        source,
+      )
+    ) {
+      outside.push(file);
+    }
+  }
+  expect(outside).toEqual([]);
 });

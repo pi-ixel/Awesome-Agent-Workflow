@@ -30,8 +30,22 @@ type Bindings = {
   endDrag(): void;
 };
 const ports = new WeakMap<EditorContextSource, Bindings>();
+// Keep only the view for user selections. A navigation or document update clears it.
+const selectedSources = new WeakMap<HTMLElement, EditorView>();
+export function sourceSelection(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return;
+  const view = selectedSources.get(target);
+  if (!view?.hasFocus || view.composing || !view.scrollDOM.hasAttribute("data-code-scroll")) return;
+  const { selection, doc } = view.state;
+  if (selection.ranges.length !== 1 || selection.main.empty) return;
+  return doc.sliceString(selection.main.from, selection.main.to);
+}
+
 const updates = new WeakMap<EditorView, (renew: boolean) => void>();
 export function editorFocusChanged(view: EditorView, renew: boolean) {
+  if (renew && view.hasFocus && !view.composing && !view.state.selection.main.empty)
+    selectedSources.set(view.contentDOM, view);
+  else selectedSources.delete(view.contentDOM);
   updates.get(view)?.(renew);
 }
 export function contextBindings(source?: EditorContextSource) {

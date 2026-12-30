@@ -2,13 +2,14 @@ import type { Context } from "cordis";
 import { createElement, useEffect, useMemo, type ReactNode } from "react";
 import { createStore } from "zustand";
 import { MessageCircleIcon } from "../../../shared/ui/icons.tsx";
-import activeConversationsIcon from "../../../shared/assets/activity-rail/conversations.webp";
+import hoverConversationsIcon from "../../../shared/assets/activity-rail/conversations.webp";
 import type { SkillsService } from "../../skills/service.ts";
 import type { SkillsSettingsView } from "../../skills/types.ts";
 import type { GitService } from "../../git/service.ts";
 import type { GitReviewNavigation } from "../../git/types.ts";
 import type { ProjectExtension } from "./extension.ts";
 import type { DocumentNavigation } from "../../documents/service.ts";
+import type {} from "../../wrapped/service.ts";
 import {
   createProjectSidebar,
   createConversationPage,
@@ -167,6 +168,19 @@ export function apply(ctx: Context): void {
     return () => binding.dispose();
   }, "project:git-review");
   const skillsSettings = createStore<{ view?: SkillsSettingsView }>(() => ({}));
+  const wrappedEntry = createStore<{ open?: () => void }>(() => ({}));
+  ctx.effect(() => {
+    const binding = ctx.inject(["wrapped"], function projectWrappedEntry(scoped) {
+      const wrapped = scoped.wrapped;
+      scoped.effect(() => {
+        wrappedEntry.setState({
+          open: wrapped.isSeason() ? () => void wrapped.open() : undefined,
+        });
+        return () => wrappedEntry.setState({ open: undefined });
+      });
+    });
+    return () => binding.dispose();
+  }, "project:wrapped-entry");
   ctx.effect(() => {
     const binding = ctx.inject(["skillsUi"], function projectSkillsSettings(scoped) {
       const view = scoped.skillsUi;
@@ -255,7 +269,7 @@ export function apply(ctx: Context): void {
       default: true,
       keepMounted: true,
       Icon: MessageCircleIcon,
-      activeIconSrc: activeConversationsIcon,
+      hoverIconSrc: hoverConversationsIcon,
       View: Sidebar,
       unread: {
         // 私有工作区的会话不在项目树里，由登记它的插件自己提醒。
@@ -393,6 +407,7 @@ export function apply(ctx: Context): void {
   if (ctx.host.storage.managed?.available()) ctx.effect(() =>
     workbench.register("settings", createUsageSettingsEntry(
       agents.listBuiltins().filter((agent) => agent.promptUsage),
+      wrappedEntry,
     )),
   );
   for (const settings of createProjectSettings(LegacyAgentData, skillsSettings, agents))

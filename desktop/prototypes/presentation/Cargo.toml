@@ -21,8 +21,9 @@ windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Globa
 
 [profile.release]
 opt-level = "z"
-lto = true
-codegen-units = 1
+# Keep size optimization, but let LLVM compile the editor in parallel on hosted Windows.
+lto = "off"
+codegen-units = 16
 strip = true
 panic = "abort"
 

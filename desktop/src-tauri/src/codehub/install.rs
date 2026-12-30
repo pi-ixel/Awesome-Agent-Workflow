@@ -1,12 +1,16 @@
 //! CodeHub 仅在打开审查时按需安装。安装命令与只读查询分开，前端不能传包名、路径或参数。
+mod diagnostics;
+
+use self::diagnostics::{Failure, InstallLog, ProbeFailure, npm_issue};
 use super::{cli_cache, is_mock, program_command};
 use serde::Serialize;
+use serde_json::json;
 use std::{
     env,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter};
 use tokio::{
@@ -73,12 +77,13 @@ pub(super) async fn run(app: AppHandle) -> InstallResult {
     static INSTALLS: Installs = Installs(Mutex::new(Weak::new()));
     let task = INSTALLS.current();
     task.get_or_init(|| async {
+        let log = InstallLog::new(&crate::diagnostics::log);
         let report = |progress: Progress| {
             let _ = app.emit("aaw://codehub-install", progress);
         };
         let cache = cli_cache(&app);
         let tools = Tools::local();
-        install(&tools, cache.as_deref(), is_mock(), &report).await
+        install(&tools, cache.as_deref(), is_mock(), &report, &log).await
     })
     .await
     .clone()
@@ -209,8 +214,14 @@ impl Setup<'_> {
         Some(cmd)
     }
 
-    async fn probe(&self, program: Option<&Path>, args: &[&str]) -> Option<String> {
-        let child = self.command(program?, args)?.spawn().ok()?;
+    async fn probe(&self, program: Option<&Path>, args: &[&str]) -> Result<String, ProbeFailure> {
+        let child = self
+            .command(program.ok_or(ProbeFailure::NotFound)?, args)
+            .ok_or(ProbeFailure::InvalidCommand)?
+            .spawn()
+            .map_err(|e| ProbeFailure::Spawn {
+                os_code: e.raw_os_error(),
+            })?;
         #[cfg(windows)]
         let _job = child
             .id()
@@ -218,52 +229,75 @@ impl Setup<'_> {
             .map(super::Job);
         let output = timeout(PROBE_TIMEOUT, child.wait_with_output())
             .await
-            .ok()?
-            .ok()?;
+            .map_err(|_| ProbeFailure::Timeout)?
+            .map_err(|_| ProbeFailure::Read)?;
         if !output.status.success() {
-            return None;
+            return Err(ProbeFailure::Exit {
+                exit_code: output.status.code(),
+            });
         }
-        let value = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-        (!value.is_empty() && !value.contains('\0')).then_some(value)
+        let value = String::from_utf8(output.stdout).map_err(|_| ProbeFailure::InvalidOutput)?;
+        let value = value.trim();
+        if value.is_empty() || value.contains('\0') {
+            return Err(ProbeFailure::InvalidOutput);
+        }
+        Ok(value.to_owned())
     }
 
-    async fn probe_line(&self, program: Option<&Path>, args: &[&str]) -> Option<String> {
-        self.probe(program, args)
-            .await
-            .filter(|value| !value.contains(['\n', '\r']))
+    async fn probe_line(
+        &self,
+        program: Option<&Path>,
+        args: &[&str],
+    ) -> Result<String, ProbeFailure> {
+        let line = self.probe(program, args).await?;
+        if line.contains(['\n', '\r']) {
+            return Err(ProbeFailure::InvalidOutput);
+        }
+        Ok(line)
     }
 
-    async fn probe_cli(&self, program: &Path) -> Option<InstallResult> {
+    async fn probe_cli(&self, program: &Path) -> Result<InstallResult, ProbeFailure> {
         let output = self.probe(Some(program), &["--version"]).await?;
-        parse_cli_version(&output)
+        parse_cli_version(&output).ok_or(ProbeFailure::InvalidOutput)
     }
 
-    async fn detect_node(&self) -> Vec<&'static str> {
+    async fn detect_node(&self, log: &InstallLog<'_>) -> Vec<&'static str> {
         let (node, npm) = tokio::join!(
             self.probe_line(self.tools.node.as_deref(), &["--version"]),
             self.probe_line(self.tools.npm.as_deref(), &["--version"]),
         );
         let mut missing = Vec::new();
-        if node.is_none() {
+        if node.is_err() {
             missing.push("node");
         }
-        if npm.is_none() {
+        if npm.is_err() {
             missing.push("npm");
         }
+        log.record(
+            "info",
+            "environment",
+            "CodeHub CLI 运行环境检测完成",
+            json!({
+                "nodeVersion": node.as_deref().ok().and_then(numeric_version),
+                "npmVersion": npm.as_deref().ok().and_then(numeric_version),
+                "nodeError": node.err(), "npmError": npm.err(),
+                "probeTimeoutMs": PROBE_TIMEOUT.as_millis(),
+            }),
+        );
         missing
     }
 
-    async fn global_cli(&self) -> Option<PathBuf> {
+    async fn global_cli(&self) -> Result<PathBuf, ProbeFailure> {
         let prefix = self
             .probe_line(self.tools.npm.as_deref(), &["prefix", "-g"])
             .await?;
         let prefix = PathBuf::from(prefix);
         if !crate::codeagent_config::is_local(&prefix) {
-            return None;
+            return Err(ProbeFailure::InvalidPrefix);
         }
         #[cfg(not(windows))]
         let prefix = prefix.join("bin");
-        Some(prefix.join(SHIM))
+        Ok(prefix.join(SHIM))
     }
 }
 
@@ -283,11 +317,19 @@ fn npm_summary(line: &str) -> Option<String> {
     }
 }
 
-async fn drain(stream: impl AsyncRead + Unpin, report: &impl Fn(Progress)) -> std::io::Result<()> {
+async fn drain(
+    stream: impl AsyncRead + Unpin,
+    report: &impl Fn(Progress),
+    issue: &mut Option<(String, &'static str)>,
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
     while reader.read_until(b'\n', &mut line).await? != 0 {
-        if let Some(output) = npm_summary(&String::from_utf8_lossy(&line)) {
+        let text = String::from_utf8_lossy(&line);
+        if issue.is_none() {
+            *issue = npm_issue(&text);
+        }
+        if let Some(output) = npm_summary(&text) {
             report(Progress {
                 output: Some(output),
                 ..installing()
@@ -306,8 +348,12 @@ async fn npm_install(
     setup: &Setup<'_>,
     report: &impl Fn(Progress),
     limit: Duration,
-) -> Result<(), &'static str> {
-    let npm = setup.tools.npm.as_deref().ok_or("install")?;
+) -> Result<(), Failure> {
+    let npm = setup
+        .tools
+        .npm
+        .as_deref()
+        .ok_or_else(|| Failure::new("install", "npm-not-found"))?;
     let args = [
         "install",
         "-g",
@@ -320,37 +366,61 @@ async fn npm_install(
     ];
     let mut child = setup
         .command(npm, &args)
-        .ok_or("install")?
+        .ok_or_else(|| Failure::new("install", "invalid-command"))?
         .spawn()
-        .map_err(|_| "install")?;
+        .map_err(|e| Failure::io("install", "spawn", e))?;
     #[cfg(windows)]
     let _job = child
         .id()
         .and_then(crate::acp_process::assign_kill_on_close_job)
         .map(super::Job);
-    let stdout = child.stdout.take().ok_or("install")?;
-    let stderr = child.stderr.take().ok_or("install")?;
-    let (status, _, _) = timeout(limit, async {
-        tokio::try_join!(child.wait(), drain(stdout, report), drain(stderr, report))
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Failure::new("install", "pipe"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| Failure::new("install", "pipe"))?;
+    let (mut out_issue, mut err_issue) = (None, None);
+    let result = timeout(limit, async {
+        tokio::try_join!(
+            child.wait(),
+            drain(stdout, report, &mut out_issue),
+            drain(stderr, report, &mut err_issue)
+        )
     })
-    .await
-    .map_err(|_| "timeout")?
-    .map_err(|_| "install")?;
-    status.success().then_some(()).ok_or("install")
+    .await;
+    let mut failure = match result {
+        Ok(Ok((status, _, _))) if status.success() => return Ok(()),
+        Ok(Ok((status, _, _))) => Failure {
+            kind: "install",
+            fields: json!({"reason":"exit", "exitCode":status.code()}),
+        },
+        Ok(Err(error)) => Failure::io("install", "io", error),
+        Err(_) => Failure::new("timeout", "install-timeout"),
+    };
+    // npm 通常在标准错误流报告失败，避免脚本的标准输出抢先覆盖错误码。
+    if let Some((code, category)) = err_issue.or(out_issue) {
+        failure.fields["npmCode"] = json!(code);
+        failure.fields["category"] = json!(category);
+    }
+    Err(failure)
+}
+
+fn numeric_version(value: &str) -> Option<String> {
+    let version = semver::Version::parse(value.trim_start_matches('v')).ok()?;
+    Some(format!(
+        "{}.{}.{}",
+        version.major, version.minor, version.patch
+    ))
 }
 
 fn parse_cli_version(output: &str) -> Option<InstallResult> {
     // CLI 可能在版本行后追加 commit 和 built，只从首行提取版本号。
     let mut lines = output.lines();
     let header = lines.next()?.trim();
-    let version = header.split_whitespace().find_map(|part| {
-        let value = part.trim_start_matches('v');
-        let version = semver::Version::parse(value).ok()?;
-        Some(format!(
-            "{}.{}.{}",
-            version.major, version.minor, version.patch
-        ))
-    });
+    let version = header.split_whitespace().find_map(numeric_version);
     // 内部构建的版本标签可能不符合语义化版本格式，识别到 CLI 标头仍视为可用。
     if lines.next().is_some() && version.is_none() && !header.starts_with("codehub-cli version ") {
         return None;
@@ -362,51 +432,115 @@ fn parse_cli_version(output: &str) -> Option<InstallResult> {
     })
 }
 
+async fn install_new(
+    setup: &Setup<'_>,
+    report: &impl Fn(Progress),
+    log: &InstallLog<'_>,
+) -> Result<PathBuf, Failure> {
+    log.record(
+        "info",
+        "install",
+        "正在通过 npm 安装 CodeHub CLI",
+        json!({"strictSsl": false, "timeoutMs": INSTALL_TIMEOUT.as_millis()}),
+    );
+    report(installing());
+    let started = Instant::now();
+    npm_install(setup, report, INSTALL_TIMEOUT)
+        .await
+        .map_err(|mut failure| {
+            failure.fields["npmDurationMs"] = json!(started.elapsed().as_millis());
+            failure
+        })?;
+    log.record(
+        "info",
+        "verify",
+        "npm 安装完成，正在验证 CodeHub CLI",
+        json!({"source": "npm", "exitCode": 0, "npmDurationMs": started.elapsed().as_millis()}),
+    );
+    report(Progress::new("verifying", "正在验证 CodeHub CLI…"));
+    setup.global_cli().await.map_err(|error| Failure {
+        kind: "verify",
+        fields: json!({"reason": "prefix", "probe": error}),
+    })
+}
+
 async fn ensure(
     tools: &Tools,
     cache: Option<&Path>,
     report: &impl Fn(Progress),
-) -> Result<InstallResult, &'static str> {
+    log: &InstallLog<'_>,
+) -> Result<InstallResult, Failure> {
     let setup = Setup {
         tools,
-        dir: tempfile::tempdir().map_err(|_| "install")?,
+        dir: tempfile::tempdir().map_err(|e| Failure::io("install", "temp-dir", e))?,
     };
     let cached = cache.and_then(read_cli).map(PathBuf::from);
     let known = cached.as_deref().or(tools.cli.as_deref());
-    if let Some(path) = known
-        && let Some(result) = setup.probe_cli(path).await
-    {
-        return Ok(result);
-    }
-    let missing = setup.detect_node().await;
+    let launch_error = if let Some(path) = known {
+        log.record(
+            "info",
+            "verify",
+            "正在验证现有 CodeHub CLI",
+            json!({
+                "source": if cached.is_some() { "cache" } else { "local" },
+            }),
+        );
+        match setup.probe_cli(path).await {
+            Ok(result) => return Ok(result),
+            Err(error) => Some(error),
+        }
+    } else {
+        None
+    };
+    let missing = setup.detect_node(log).await;
     if !missing.is_empty() {
+        if let Some(error) = launch_error {
+            log.record("warn", "verify", "现有 CodeHub CLI 启动失败", json!(error));
+        }
         return Ok(InstallResult {
             missing,
             ..Default::default()
         });
     }
     // 不用安装来覆盖已存在但启动失败的程序。
-    if known.is_some() {
-        return Err("launch");
+    if let Some(error) = launch_error {
+        return Err(Failure {
+            kind: "launch",
+            fields: json!(error),
+        });
     }
-    let cache = cache.ok_or("persist")?;
+    let cache = cache.ok_or_else(|| Failure::new("persist", "cache-unavailable"))?;
     let cli = match setup.global_cli().await {
-        Some(path) if path.is_file() => {
+        Ok(path) if path.is_file() => {
+            log.record(
+                "info",
+                "verify",
+                "正在验证 npm 全局目录中的 CodeHub CLI",
+                json!({"source": "global"}),
+            );
             report(Progress::new("verifying", "正在验证现有 CodeHub CLI…"));
             path
         }
-        _ => {
-            report(installing());
-            npm_install(&setup, report, INSTALL_TIMEOUT).await?;
-            report(Progress::new("verifying", "正在验证 CodeHub CLI…"));
-            setup.global_cli().await.ok_or("verify")?
+        lookup => {
+            if let Err(error) = lookup {
+                log.record(
+                    "warn",
+                    "prefix",
+                    "无法确定 npm 全局目录，将尝试安装 CodeHub CLI",
+                    json!(error),
+                );
+            }
+            install_new(&setup, report, log).await?
         }
     };
     if !cli.is_file() {
-        return Err("verify");
+        return Err(Failure::new("verify", "cli-not-found"));
     }
-    let result = setup.probe_cli(&cli).await.ok_or("verify")?;
-    remember(cache, &cli).map_err(|_| "persist")?;
+    let result = setup.probe_cli(&cli).await.map_err(|error| Failure {
+        kind: "verify",
+        fields: json!({"reason": "cli-version", "probe": error}),
+    })?;
+    remember(cache, &cli).map_err(|e| Failure::io("persist", "cache-write", e))?;
     Ok(result)
 }
 
@@ -415,39 +549,64 @@ async fn install(
     cache: Option<&Path>,
     mock: bool,
     report: &impl Fn(Progress),
+    log: &InstallLog<'_>,
 ) -> InstallResult {
+    log.record(
+        "info",
+        "checking",
+        "开始检测 CodeHub CLI 和运行环境",
+        json!({
+            "desktopVersion": crate::desktop_version(), "os": env::consts::OS, "arch": env::consts::ARCH,
+            "nodeFound": tools.node.is_some(), "npmFound": tools.npm.is_some(), "mock": mock,
+        }),
+    );
     report(Progress::new(
         "checking",
         "正在检测 CodeHub CLI 和运行环境…",
     ));
     let result = if mock {
-        Err("launch")
+        Err(Failure::new("launch", "mock"))
     } else {
-        ensure(tools, cache, report).await
+        ensure(tools, cache, report, log).await
     };
     match result {
         Ok(result) => {
-            report(if result.installed {
+            let progress = if result.installed {
                 Progress::new("done", "CodeHub CLI 已就绪")
             } else {
                 Progress::new(
                     "missing-prerequisite",
                     "未检测到 Node.js/npm，请先安装后重新检测",
                 )
-            });
+            };
+            log.record(
+                if result.installed { "info" } else { "warn" },
+                progress.stage,
+                progress.message,
+                json!({"cliVersion": result.version, "missing": result.missing, "installed": result.installed}),
+            );
+            report(progress);
             result
         }
         Err(failure) => {
-            let message = match failure {
+            let message = match failure.kind {
                 "launch" => "无法启动 CodeHub CLI",
                 "verify" => "安装后未找到可用的 CodeHub CLI",
                 "persist" => "无法保存 CodeHub CLI 路径",
                 "timeout" => "CodeHub CLI 安装超时",
                 _ => "CodeHub CLI 安装失败",
             };
+            let detail = match (
+                failure.fields["npmCode"].as_str(),
+                failure.fields["category"].as_str(),
+            ) {
+                (Some(code), Some(category)) => format!("{message} · {category}（{code}）"),
+                _ => message.to_owned(),
+            };
+            log.record("error", failure.kind, &detail, failure.fields);
             report(Progress::new("failed", message));
             InstallResult {
-                failure: Some(failure),
+                failure: Some(failure.kind),
                 ..Default::default()
             }
         }

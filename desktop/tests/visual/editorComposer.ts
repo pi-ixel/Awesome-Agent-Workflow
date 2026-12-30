@@ -49,5 +49,6 @@ startDesktopRuntime(undefined, installDesktopWorkbench, {
     return host;
   },
   appearanceRoot: document.documentElement,
+  suppressNativeContextMenu: true,
 });
 await import("../../src/bootstrap/appMain.tsx");

@@ -33,6 +33,7 @@ struct State {
     phase: &'static str,
     catalog_epoch: Option<u64>,
     mapper_candidates: usize,
+    deferred: std::collections::BTreeSet<String>,
     planned: usize,
     analyzed: usize,
     indexed: usize,
@@ -46,6 +47,7 @@ impl State {
             phase,
             catalog_epoch: None,
             mapper_candidates: 0,
+            deferred: Default::default(),
             planned: 0,
             analyzed: 0,
             indexed: 0,
@@ -56,10 +58,23 @@ impl State {
     }
     fn value(&self, elapsed: u64) -> Value {
         json!({"phase":self.phase, "catalogEpoch":self.catalog_epoch, "mapperCandidates":self.mapper_candidates, "planned":self.planned, "analyzed":self.analyzed,
-            "indexed":self.indexed, "databaseBytes":self.database_bytes, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
+            "memoryDeferred":self.deferred.len(), "indexed":self.indexed, "databaseBytes":self.database_bytes, "elapsedMs":self.elapsed.unwrap_or(elapsed), "error":self.error})
     }
 }
 impl Task {
+    #[cfg(windows)]
+    pub(super) fn ready(&self, epoch: u64) -> bool {
+        self.0.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|pass| {
+            pass.epoch.load(Ordering::Acquire) == epoch && !pass.stopped.load(Ordering::Acquire)
+                && pass.state.lock().is_ok_and(|s| s.phase == "ready")
+        }))
+    }
+
+    pub(super) fn collecting(&self) -> bool {
+        self.0.lock().is_ok_and(|slot| slot.as_ref().is_some_and(|pass| {
+            pass.state.lock().is_ok_and(|s| matches!(s.phase, "scanning" | "indexing"))
+        }))
+    }
     // A completion can be signalled before its callback runs. The foreground
     // must not reuse a saved listing from that interval, even without polling.
     pub(super) fn check_saved(&self, scope: &Scope) -> Result<()> {
@@ -81,6 +96,17 @@ impl Task {
         Ok(())
     }
 
+    // The existing watch fences these omissions just like the saved listing.
+    // Never carry them into another workspace, process or disk revision.
+    pub(super) fn omit_deferred(&self, scope: &Scope, pending: &mut Vec<String>) -> Result<bool> {
+        let Some(pass) = self.0.lock().map_err(|_| STALE)?.clone() else { return Ok(false) };
+        if !pass.current(scope) { return Ok(false); }
+        let state = pass.state.lock().map_err(|_| STALE)?;
+        if state.deferred.is_empty() { return Ok(false); }
+        pending.retain(|name| !state.deferred.contains(name));
+        Ok(true)
+    }
+
     pub(super) fn draft_fence(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
         self.2.lock().ok()
     }
@@ -97,7 +123,7 @@ impl Task {
                 || !settings::running() || scope.revoked.load(Ordering::Acquire)
                 || !pass.state.lock().is_ok_and(|s| {
                     matches!(s.phase, "ready" | "partial")
-                        && s.planned > 0 && s.planned == s.indexed && s.indexed == s.analyzed
+                        && s.planned > 0 && s.planned == s.indexed + s.deferred.len() && s.indexed == s.analyzed
                 })
                 || !pass.covered(scope)
             { return false; }
@@ -181,6 +207,15 @@ impl Pass {
         }
         scope.verify()
     }
+    fn wait_for_release(&self, scope: &Scope, held: usize) -> Result<bool> {
+        let budget = shared_budget();
+        let until = Instant::now() + Duration::from_millis(500);
+        while budget.in_use() >= held && Instant::now() < until {
+            self.check(scope)?;
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        Ok(budget.in_use() < held)
+    }
     fn run(self: &Arc<Self>, scope: &Arc<Scope>) -> Result<bool> {
         self.check(scope)?;
         // A foreground catalog can predate acquisition of the coverage lease.
@@ -217,13 +252,12 @@ impl Pass {
             }
             std::thread::sleep(Duration::from_millis(15));
         };
-        // Only extend the pure Java handoff to Maven trees whose every input
-        // is covered below. Mapper resources and Cargo keep their own read plans.
-        let maven = names.iter().any(|n| maven_model(n));
-        let covered = names.iter().any(|n| n.ends_with(".java"))
-            && names.iter().all(|n| n.ends_with(".java")
-                || (maven && (project_model(n) || language(n) == Some(Language::Web))));
-        let models: Vec<_> = names.iter().filter(|n| covered && project_model(n)).cloned().collect();
+        // Only the root Cargo model is admitted by the background batch.
+        // Unproven trees retain their existing query plan.
+        let covered = names.iter().all(|n| project_model(n) || mapper_path(n)
+            || (language(n).is_some() && !n.ends_with("/Cargo.toml")));
+        let models: Vec<_> = names.iter().filter(|n| covered
+            && (project_model(n) || n.as_str() == "Cargo.toml")).cloned().collect();
         let mut receipts = covered.then(Vec::new);
         let mapper_candidates = names.iter().filter(|name| mapper_path(name)).count();
         let manifest = names.iter().any(|n| n == "Cargo.toml") && settings::enabled(Language::Rust);
@@ -241,10 +275,12 @@ impl Pass {
             state.phase = "indexing";
         }
         let key = uuid::Uuid::new_v4().to_string();
-        let budget = BUDGET.get_or_init(|| Arc::new(Budget::new(100_000_000)));
+        let budget = shared_budget();
         // A saved Mapper fact proves indexing, not a unique semantic match.
         let mut complete = true;
-        for group in names.chunks(32) {
+        let mut held_at_failure = 0;
+        let mut index_group = |group: &[String], retry: bool| -> Result<usize> {
+            let mut retried_open = false;
             let mut paths = group.to_vec();
             if manifest && paths.iter().any(|p| language(p) == Some(Language::Rust)) {
                 paths.push("Cargo.toml".into());
@@ -279,13 +315,31 @@ impl Pass {
                     continue;
                 }
                 let valid = || self.current(scope) && ACTIVE_WRITERS.load(Ordering::Acquire) == 0;
+                let verify_hot = receipts.is_some() && cache.dirty.is_empty() && cache.editor.is_empty();
+                let held = budget.in_use();
                 let result = if let Some((domain, _)) = &mut cache.domain {
-                    receipts = None;
-                    domain.index_batch(&key, &paths, navigation_language, budget, &cancel, valid)
+                    if verify_hot {
+                        domain.index_covered_batch(&key, &paths, navigation_language, budget, &cancel, valid)
+                    } else {
+                        receipts = None;
+                        domain.index_batch(&key, &paths, navigation_language, budget, &cancel, valid)
+                    }
                 } else {
                     if cache.indexer.is_none() {
-                        cache.indexer =
-                            Some(lifecycle::open_domain(scope, &scope.root, budget.clone())?);
+                        match lifecycle::open_domain(scope, &scope.root, budget.clone()) {
+                            Ok(domain) => cache.indexer = Some(domain),
+                            Err(e) => {
+                                self.batch.lock().map_err(|_| STALE)?.take();
+                                drop(cache);
+                                if !retried_open && e == lifecycle::OPEN_BUSY && held > 0
+                                    && self.wait_for_release(scope, held)?
+                                {
+                                    retried_open = true;
+                                    continue;
+                                }
+                                return Err(e);
+                            }
+                        }
                     }
                     cache
                         .indexer
@@ -297,6 +351,18 @@ impl Pass {
                 #[cfg(windows)]
                 let bytes = cache.domain.as_ref().map(|(d, _)| d)
                     .or(cache.indexer.as_ref()).and_then(Domain::database_bytes);
+                if let Ok(report) = &result && (retry || !report.deferred_positions.is_empty()) {
+                    let mut state = self.state.lock().map_err(|_| STALE)?;
+                    if retry {
+                        for name in group { state.deferred.remove(name); }
+                    }
+                    for &at in &report.deferred_positions {
+                        state.deferred.insert(group.get(at).ok_or(STALE)?.clone());
+                    }
+                    // A foreground manifest built before this rejection cannot
+                    // be reused for a supposedly complete candidate page.
+                    if cache.epoch != 0 { *cache = Cache::default(); }
+                }
                 if result.is_err() {
                     cache.indexer.take();
                 }
@@ -306,12 +372,14 @@ impl Pass {
                     std::thread::sleep(Duration::from_millis(12));
                     continue;
                 }
-                let report = result.map_err(|e| match e {
-                    hyper_lsp_core::Error::BudgetExceeded =>
-                        "本地索引未完成，缓存卷可用空间或内存预算不足。请检查本机应用目录所在磁盘的剩余空间，释放资源后重试。".to_owned(),
-                    _ => format!("本地索引未完成：{e:?}"),
-                })?;
-                complete &= report.complete() && report.persistent && report.planned == group.len();
+                let report = result.map_err(|e| format!("本地索引未完成：{e:?}"))?;
+                // A memory omission is provisional until the isolated retry.
+                // Missing Rust models and unproven writes remain partial.
+                complete &= report.persistent && report.planned == group.len()
+                    && (report.complete() || (!retry && report.memory_deferred > 0
+                        && report.analyzed == report.indexed
+                        && report.indexed + report.memory_deferred == group.len()
+                        && (manifest || !group.iter().any(|n| n.ends_with(".rs")))));
                 if !complete || report.verified.len() != group.len() {
                     receipts = None;
                 } else if let Some(saved) = &mut receipts {
@@ -322,9 +390,25 @@ impl Pass {
                 { state.database_bytes = bytes; }
                 state.indexed += report.indexed;
                 state.analyzed += report.analyzed;
-                break;
+                if let Some(reason) = report.storage_failure {
+                    return Err(reason.to_owned());
+                }
+                return Ok(if report.memory_deferred == 0 { 0 } else { held });
+            }
+        };
+        for group in names.chunks(32) {
+            held_at_failure = held_at_failure.max(index_group(group, false)?);
+        }
+        // Leave the cache unlocked. Revisit only failed paths, once, after
+        // competing leases actually shrink. Never loop on a large source.
+        if held_at_failure > 0 && self.wait_for_release(scope, held_at_failure)? {
+            let pending: Vec<_> = self.state.lock().map_err(|_| STALE)?
+                .deferred.iter().cloned().collect();
+            for group in pending.chunks(32) {
+                index_group(group, true)?;
             }
         }
+        complete &= self.state.lock().map_err(|_| STALE)?.deferred.is_empty();
         self.check(scope)?;
         #[cfg(windows)]
         if !names.is_empty() && self.covered(scope) {
@@ -337,7 +421,7 @@ impl Pass {
                 && self.state.lock().is_ok_and(|s| s.planned == files.len()
                     && s.indexed == s.planned && s.analyzed == s.planned)
             {
-                self.prepare_java(scope, files, models, search);
+                self.prepare_sources(scope, files, models, search);
             }
         }
         Ok(complete)
@@ -346,7 +430,7 @@ impl Pass {
 
 #[cfg(windows)]
 impl Pass {
-    fn prepare_java(
+    fn prepare_sources(
         self: &Arc<Self>,
         scope: &Arc<Scope>,
         files: Vec<(String, (String, [u8; 32], u64))>,
@@ -354,16 +438,27 @@ impl Pass {
         search: Arc<Search>,
     ) {
         let Ok(mut cache) = scope.cache.try_lock() else { return };
-        if cache.epoch != 0 || cache.domain.is_some() || !cache.related.is_empty()
+        let epoch = self.epoch.load(Ordering::Acquire);
+        if cache.epoch != 0 && cache.epoch != epoch { return; }
+        // A resident foreground session already has saved text. Adding a
+        // manifest to it makes Java reconcile every resident file per query.
+        // Only hand off an existing session if it was streaming from disk.
+        if cache.domain.is_some() && (cache.inventory.is_none() || !cache.disk.is_empty()
+            || !cache.pending.is_empty() || cache.workers.iter().any(|(l, _)| *l != Language::Java))
+        { return; }
+        if !cache.dirty.is_empty() || !cache.editor.is_empty() || cache.partial
+            || cache.continuation.is_some() || !scope.editor_cursors.is_empty()
+            || !cache.related.is_empty()
             || cache.saved_rust.is_some() || self.check(scope).is_err()
             || scope.indexing.busy() || !self.covered(scope) { return; }
-        let Some(mut domain) = cache.indexer.take() else { return };
+        if files.iter().any(|(n, _)| n.ends_with(".rs"))
+            && !models.iter().any(|n| n == "Cargo.toml") { return; }
+        let mut idle = cache.indexer.take();
         let token = Cancellation::default();
         let Ok(_read) = scope.reads.begin_editor(token.clone()) else { return };
         let Ok(mut batch) = self.batch.lock() else { return };
         *batch = Some(token.clone());
         drop(batch);
-        let epoch = self.epoch.load(Ordering::Acquire);
         let weak = Arc::downgrade(scope);
         let job = Arc::downgrade(self);
         let current = Arc::new(move |checked: bool| {
@@ -376,10 +471,20 @@ impl Pass {
                     })
                 })
         });
+        let has_java = files.iter().any(|(n, _)| language(n) == Some(Language::Java));
+        let largest = files.iter().filter(|(n, _)| n.ends_with(".rs")).map(|(_, (_, _, size))| *size).max();
+        // Match the existing symbol scope. XML remains available to activate_mappers.
+        let mut deferred = Vec::new();
+        let mut files = files;
+        files.retain(|(name, _)| {
+            if !mapper_path(name) { return true; }
+            deferred.push(name.clone());
+            false
+        });
         let has_web = files.iter().any(|(n, _)| language(n) == Some(Language::Web));
         let prepare = || -> hyper_lsp_core::Result<_> {
             if scope.indexing.busy() { return Err(hyper_lsp_core::Error::Cancelled); }
-            let mut inventory = Inventory::ready_java(&scope.root, files, language, scope.epoch.clone(),
+            let mut inventory = Inventory::ready_sources(&scope.root, files, language, scope.epoch.clone(),
                 epoch, scope.reads.clone(), next_view(), current)?;
             // Models have no saved source receipts. Verify their bytes under the
             // same live lease before the provider sees any prepared manifest.
@@ -390,28 +495,55 @@ impl Pass {
                 inventory.include_verified(&extra)?;
             }
             let inventory = Arc::new(inventory);
-            let session = domain.session(&scope.key)?;
-            let mut worker = inventory.with_checked_root(|| {
-                domain.bind_preparing_java(Language::Java, &scope.key, session.clone(),
-                    None, Some(inventory.clone()), Some(&token))
+            let (domain, session) = match cache.domain.as_mut() {
+                Some((domain, session)) => (domain, session.clone()),
+                None => {
+                    let domain = idle.as_mut().ok_or(hyper_lsp_core::Error::Unavailable)?;
+                    let session = domain.session(&scope.key)?;
+                    (domain, session)
+                }
+            };
+            let workers = inventory.with_checked_root(|| -> hyper_lsp_core::Result<_> {
+                let mut workers = Vec::new();
+                for (lang, present) in [(Language::Java, has_java), (Language::Web, has_web),
+                        (Language::Rust, largest.is_some())] {
+                    if !present { continue; }
+                    let files = crate::language_services::inventory::Partition(inventory.clone(), lang, next_view());
+                    let mut worker = domain.bind_prepared(lang, &scope.key, session.clone(),
+                        None, Some(Arc::new(files)), Some(&token))?;
+                    worker.continuations = scope.editor_cursors.clone();
+                    workers.push((lang, worker));
+                }
+                if workers.is_empty() { return Err(hyper_lsp_core::Error::Unavailable); }
+                Ok(workers)
             })??;
-            worker.continuations = scope.editor_cursors.clone();
-            Ok((inventory, session, worker))
+            Ok((inventory, session, workers))
         };
         let result = prepare();
         if let Ok(mut batch) = self.batch.lock() { batch.take(); }
-        if let Ok((inventory, session, worker)) = result
+        if let Ok((inventory, session, workers)) = result
             && !token.cancelled()
             && !scope.indexing.busy()
             && self.check(scope).is_ok()
             && inventory.valid()
         {
-            *cache = Cache {
-                prepared_saved: true, epoch, _catalog: Some(search), inventory: Some(inventory),
-                manifest_has_java_source: true, manifest_has_web_source: has_web,
-                domain: Some((domain, session)),
-                workers: vec![(Language::Java, worker)], ..Cache::default()
-            };
+            // Keep active-session proofs and history. The
+            // cache mutex serializes publication with readers and cancellation.
+            if cache.domain.is_none() {
+                let Some(domain) = idle else { return };
+                cache.domain = Some((domain, session));
+            }
+            cache.last_symbols = None;
+            cache.workers = workers;
+            cache.largest_rust_source = largest.unwrap_or_default();
+            cache.deferred_mappers = deferred;
+            cache.symbols_only = !cache.deferred_mappers.is_empty();
+            cache.prepared_saved = !cache.symbols_only;
+            cache.epoch = epoch;
+            cache._catalog = Some(search);
+            cache.inventory = Some(inventory);
+            cache.manifest_has_java_source = has_java;
+            cache.manifest_has_web_source = has_web;
         }
     }
 }
@@ -529,7 +661,8 @@ pub(super) fn dispatch(
             p.current(scope)
                 && p.state
                     .lock()
-                    .is_ok_and(|s| matches!(s.phase, "scanning" | "indexing" | "ready"))
+                    .is_ok_and(|s| matches!(s.phase, "scanning" | "indexing" | "ready")
+                        || (s.phase == "partial" && !s.deferred.is_empty()))
         })
     {
         *slot = Some(start(scope, notify, Instant::now(), None)?);

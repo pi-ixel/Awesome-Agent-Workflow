@@ -194,7 +194,7 @@ function Save-Application {
       foreach ($entry in $item.EnumerateFileSystemInfos()) { $pending.Enqueue((Join-Path $name $entry.Name)) }
       continue
     }
-    if ($Delta -and $name -in @('voice-input\senseready\model.int8.onnx','voice-input\senseready\tokens.txt','voice-input\onnxruntime.dll','voice-input\sherpa-onnx-c-api.dll')) { continue }
+    if ($Delta -and $name -in @('voice-input\tinyasr\zh.tzf','voice-input\tinyasr\silero_vad.onnx')) { continue }
     $copy = Join-Path $root $name
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($copy))
     [IO.File]::Copy($path,$copy)
@@ -225,8 +225,8 @@ function Assert-ManagedPath($file) {
 
 function Restore-Application($root) {
   # 仅移除旧版本原本不存在的受管程序。不能删除用户文件或沿重解析点写入。
-  $managed = @('voice-input\aaw-voice.exe','presentation\aaw-slides.exe','agent-browser\agent-browser.exe','ops-sidecar\ops-sidecar.exe','workflow-engine\question-tracker.exe','workflow-engine\workflow_service.exe','bin\aaw.exe')
-  if (!$Delta) { $managed += @('voice-input\onnxruntime.dll','voice-input\sherpa-onnx-c-api.dll','voice-input\senseready\model.int8.onnx','voice-input\senseready\tokens.txt') }
+  $managed = @('voice-input\LICENSE.tinyasr','voice-input\LICENSE.silero','voice-input\aaw-voice.exe','presentation\aaw-slides.exe','agent-browser\agent-browser.exe','ops-sidecar\ops-sidecar.exe','workflow-engine\question-tracker.exe','workflow-engine\workflow_service.exe','bin\aaw.exe')
+  if (!$Delta) { $managed += @('voice-input\tinyasr\zh.tzf','voice-input\tinyasr\silero_vad.onnx') }
   foreach ($name in $managed) {
     $target = Join-Path $Destination $name
     if ([IO.File]::Exists((Join-Path $root $name)) -or ![IO.File]::Exists($target)) { continue }

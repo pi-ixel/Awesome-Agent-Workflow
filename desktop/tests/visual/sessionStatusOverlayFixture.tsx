@@ -1,6 +1,9 @@
 import { FileTreeRow } from "../../src/plugins/documents/ui/file-tree/FileTreeRow.tsx";
 import { ToastHost } from "../../src/plugins/workbench/ui/ToastHost.tsx";
 import { createRoot } from "react-dom/client";
+import { registerComposerAction } from "../../src/contracts/composer/action.ts";
+import type { VoiceHost } from "../../src/contracts/voiceInput/types.ts";
+import { Dictation } from "../../src/plugins/voiceInput/ui/Dictation.tsx";
 import { PresentationEditor } from "../../src/plugins/office/ui/PresentationEditor.tsx";
 import type { PresentationHost } from "../../src/plugins/host/service.ts";
 import sdkSample from "../fixtures/codeagent-1.2616.01.json";
@@ -8,7 +11,10 @@ import { sdkModels } from "../../src/plugins/codeagentSdk/sessions/sessionCatalo
 import { SessionMessages } from "../../src/plugins/codeagentSdk/sessions/sessionMessages.ts";
 import { StrictMode, cloneElement, useEffect, useState } from "react";
 import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
+import { createUsageSettingsEntry } from "../../src/plugins/project/usage/settingsEntry.ts";
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
+import { bindWorkbenchAppearance } from "../../src/plugins/workbench/appearance/appearance.ts";
+import { workbenchSettings } from "../../src/plugins/workbench/ui/settingsContributions.tsx";
 import { createStore, useStore } from "zustand";
 import { ApprovalModal } from "../../src/plugins/project/interactions/ui/ApprovalModal.tsx";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
@@ -53,17 +59,40 @@ import {
   PuzzleIcon,
   WorkflowIcon,
 } from "../../src/shared/ui/icons.tsx";
-import activeConversationsIcon from "../../src/shared/assets/activity-rail/conversations.webp";
-import activeWorkflowIcon from "../../src/shared/assets/activity-rail/workflow.webp";
-import activeTaskBoardIcon from "../../src/shared/assets/activity-rail/task-board.webp";
-import activeScheduledTasksIcon from "../../src/shared/assets/activity-rail/scheduled-tasks.webp";
-import activePluginManagementIcon from "../../src/shared/assets/activity-rail/plugin-management.webp";
-import activeCodeReviewIcon from "../../src/shared/assets/activity-rail/code-review.webp";
+import hoverConversationsIcon from "../../src/shared/assets/activity-rail/conversations.webp";
+import hoverWorkflowIcon from "../../src/shared/assets/activity-rail/workflow.webp";
+import hoverTaskBoardIcon from "../../src/shared/assets/activity-rail/task-board.webp";
+import hoverScheduledTasksIcon from "../../src/shared/assets/activity-rail/scheduled-tasks.webp";
+import hoverPluginManagementIcon from "../../src/shared/assets/activity-rail/plugin-management.webp";
+import hoverCodeReviewIcon from "../../src/shared/assets/activity-rail/code-review.webp";
 import SettingsPage from "../../src/plugins/workbench/ui/SettingsPage.tsx";
 import { useWorkbenchUiValue } from "../../src/plugins/workbench/ui/bindings/layoutView.ts";
 import "../../src/shared/styles/index.css";
 
 const params = new URLSearchParams(location.search);
+if (params.has("voice-input")) {
+  // 使用实际听写控件，仅在宿主边界替代麦克风和语音识别服务。
+  let finish: (() => void) | undefined;
+  const voice: VoiceHost = {
+    devices: () => Promise.resolve([]),
+    start({ task, draft }, receive) {
+      const base = { task: String(task), draft: String(draft), level: 0, code: "" };
+      receive({ ...base, kind: "recording", rev: 0, text: "" });
+      receive({ ...base, kind: "preview", rev: 1, text: "听写预览" });
+      finish = () => {
+        receive({ ...base, kind: "final", rev: 2, text: "听写内容" });
+        receive({ ...base, kind: "done", rev: 3, text: "" });
+      };
+      return Promise.resolve();
+    },
+    control(operation) {
+      if (operation === "stop") finish?.();
+      finish = undefined;
+      return Promise.resolve();
+    },
+  };
+  registerComposerAction(({ field }) => <Dictation field={field} host={voice} />);
+}
 const gitScenario = params.get("git");
 const path = gitScenario ? "D:/Awesome-Agent-Workflow/desktop" : "D:/status-overlay";
 const preferences = createTestProjectPreferences();
@@ -659,17 +688,26 @@ function PetPreview() {
     </div>
   );
 }
+const storageScenario = new URLSearchParams(location.search).get("storage-notice");
 const { Monitor: StorageNoticeMonitor } = createStorageSettings(
   {
     storage: () => Promise.resolve([{
       id: "diagnostics.logs",
       label: "诊断日志",
-      bytes: 1234567 * 1024 ** 2,
+      bytes: (storageScenario === "long" ? 1234567 : 101) * 1024 ** 2,
       count: 1,
       protected: 0,
       cleanable: true,
       exact: true,
-    }]),
+    }, ...(storageScenario === "failure" ? [{
+      id: "project.history:failure",
+      label: "项目历史",
+      error: "未保存，关闭后可能丢失。",
+      bytes: 0,
+      count: 0,
+      protected: 0,
+      cleanable: false,
+    }] : [])]),
   },
   () => { document.documentElement.dataset.openedStorage = "true"; },
 );
@@ -680,9 +718,26 @@ function ActivityRailSettingsFixture() {
 }
 
 export function RightPanelFixture() {
-  const { Wrapper, workbench, git, review } = createGitWorkbench();
+  const { Wrapper, workbench, git, review, documents } = createGitWorkbench();
   if (gitScenario) git.query = queryGit;
   const params = new URLSearchParams(location.search);
+  const hasSettings = params.has("glass-motion");
+  // 保留真实右栏、文件树和指针捕获，只替代测试目录的磁盘读取与监听。
+  if (params.has("fusion")) {
+    Object.assign(documents, { usesPointerFileDrag: true });
+    documents.directory = (root) => Promise.resolve({
+      entries: root === path ? ["src", "sample.ts"].map((name) => ({
+        name, path: root + "/" + name, directory: name === "src", symlink: false,
+      })) : [],
+      truncated: false,
+    });
+    documents.watch = () => Promise.resolve(() => {});
+  }
+  if (hasSettings)
+    for (const entry of workbenchSettings) workbench.register("settings", entry);
+  useEffect(() => {
+    if (hasSettings) return bindWorkbenchAppearance(document.documentElement, workbench.appearance);
+  }, [hasSettings, workbench]);
   if (params.has("git-actions")) {
     git.diff = () =>
       Promise.resolve({
@@ -768,7 +823,7 @@ export function RightPanelFixture() {
       id: "project-tree",
       label: "会话",
       Icon: MessageCircleIcon,
-      activeIconSrc: activeConversationsIcon,
+      hoverIconSrc: hoverConversationsIcon,
       unread: params.has("unread") ? {
         getCount: () => unread.getState().count,
         subscribe: unread.subscribe,
@@ -786,7 +841,7 @@ export function RightPanelFixture() {
       id: "workflow",
       label: "工作流",
       Icon: WorkflowIcon,
-      activeIconSrc: activeWorkflowIcon,
+      hoverIconSrc: hoverWorkflowIcon,
       View: () => <p className="px-2">当前项目的工作流</p>,
     });
     if (params.has("activity-rail-icons")) {
@@ -794,14 +849,14 @@ export function RightPanelFixture() {
         id: "task-board",
         label: "任务看板",
         Icon: KanbanIcon,
-        activeIconSrc: activeTaskBoardIcon,
+        hoverIconSrc: hoverTaskBoardIcon,
         View: () => null,
       });
       workbench.register("sidebar", {
         id: "scheduled-tasks",
         label: "自动任务",
         Icon: ClockIcon,
-        activeIconSrc: activeScheduledTasksIcon,
+        hoverIconSrc: hoverScheduledTasksIcon,
         unread: { getCount: () => 15, subscribe: () => () => {} },
         View: () => null,
       });
@@ -809,21 +864,28 @@ export function RightPanelFixture() {
         id: "plugin-management",
         label: "插件管理",
         Icon: PuzzleIcon,
-        activeIconSrc: activePluginManagementIcon,
+        hoverIconSrc: hoverPluginManagementIcon,
         View: () => null,
       });
       workbench.register("sidebar", {
         id: "code-review",
         label: "代码审查",
         Icon: FileSearchIcon,
-        activeIconSrc: activeCodeReviewIcon,
+        hoverIconSrc: hoverCodeReviewIcon,
         View: () => null,
+      });
+    }
+    if (params.has("usage")) {
+      workbench.register("settings", createUsageSettingsEntry([]));
+      workbench.register("sidebarFooters", {
+        id: "account-profile",
+        View: ({ Footer }) => <Footer badge={{ name: "示例用户", avatar: "A", tooltip: "打开账号菜单" }} />,
       });
     }
     workbench.register("overlays", {
       id: "storage-notice",
       scope: "sidebar",
-      View: () => params.has("storage-notice") ? <StorageNoticeMonitor /> : (
+      View: ({ collapsed }) => params.has("storage-notice") ? <StorageNoticeMonitor collapsed={collapsed} /> : collapsed ? null : (
         <div role="status" className={`px-3 ${sidebarFooterInset}`}>
           <SidebarFooterRow>存储超阈值</SidebarFooterRow>
         </div>
@@ -834,7 +896,7 @@ export function RightPanelFixture() {
     <div className="flex h-full flex-col">
       <ContextBar />
       <ToastHost />
-      {params.has("activity-rail-icons") && <ActivityRailSettingsFixture />}
+      {(params.has("activity-rail-icons") || hasSettings) && <ActivityRailSettingsFixture />}
       {isPeekPanel && (
         <div className="px-3 py-2">
           <ActionButton size="compact" tone="secondary" onClick={openPetQuestion}>
@@ -910,7 +972,9 @@ createRoot(document.getElementById("root")!).render(
       {(params.has("model-brand-icons") || params.has("native-tasks")) && <HintTooltip />}
       {params.has("approval") && <ApprovalFixture />}
       {params.has("borrow-session") ? <BorrowedSessionFixture /> : NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
-        <RightPanelFixture />
+        <ConversationDocumentContext.Provider value={fileReferenceFixture}>
+          <RightPanelFixture />
+        </ConversationDocumentContext.Provider>
       ) : isPetPreview ? (
         <PetPreview />
       ) : params.has("stream-playback") ? (

@@ -88,11 +88,11 @@ export function NewTabPane({ project }: { readonly project: string }) {
   }
   entries.sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
   return (
-    <div className="@container/new-tab flex h-full min-h-0 flex-col bg-base">
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-6 @min-[24rem]/new-tab:px-7">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="workspace-launcher @container/new-tab flex h-full min-h-0 flex-col bg-base">
+      <div className="launcher-scroll min-h-0 flex-1 overflow-y-auto px-3 py-6 @min-[24rem]/new-tab:px-7">
+        <div className="launcher-content mx-auto flex w-full max-w-3xl flex-col gap-6">
           <h2 className="pl-2 text-ui-xl font-semibold text-ink">新标签页</h2>
-          <div className="grid min-w-0 grid-cols-1 gap-x-8 gap-y-1 @min-[36rem]/new-tab:grid-cols-2">
+          <div className="launcher-grid grid min-w-0 grid-cols-1 gap-x-8 gap-y-1 @min-[36rem]/new-tab:grid-cols-2">
             {entries.map((entry) => (
               <Available
                 key={`${entry.source}:${entry.id}`}

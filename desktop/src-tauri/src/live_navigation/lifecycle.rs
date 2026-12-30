@@ -71,14 +71,16 @@ pub(super) fn check_project(data: &Path, project: &str) -> Result<()> {
     }
     Ok(())
 }
+fn revoke_cached(c: &Cache) -> bool {
+    let live = c.domain.as_ref().is_none_or(|(domain, _)| domain.revoke().is_ok());
+    let pending = c.saved_rust.as_ref().is_none_or(|saved| saved.domain.revoke().is_ok());
+    live && pending
+}
 fn release_domains(c: &mut Cache, revoke: bool) {
     for related in c.related.values_mut() {
         release_domains(related, revoke)
     }
-    if revoke
-        && let Some((domain, _)) = &c.domain
-        && domain.revoke().is_err()
-    {
+    if revoke && !revoke_cached(c) {
         eprintln!("navigation: revoked domain cleanup incomplete");
     }
     *c = Cache::default();
@@ -166,6 +168,7 @@ pub(super) fn permitted(data: &Path) -> bool {
             .is_some_and(|(dir, l)| dir == data && l.current())
     })
 }
+pub(super) const OPEN_BUSY: &str = "本地索引初始化资源暂时不足";
 pub(super) const UNAVAILABLE: &str = "无法使用本地索引。请检查本机应用目录下 navigation-v1 的访问权限、磁盘空间和其他正在使用该目录的实例。";
 const CLEANUP: &str = "无法完成本地索引清理。请关闭其他实例并检查索引目录权限。";
 static FAILURE: Mutex<Option<(String, &'static str)>> = Mutex::new(None);
@@ -176,7 +179,8 @@ pub(super) fn storage_error(scope: &Scope) -> Option<&'static str> {
 
 fn track<T>(scope: &Scope, result: Result<T>, message: &'static str) -> Result<T> {
     if let Ok(mut failure) = FAILURE.lock() {
-        *failure = result.is_err().then(|| (scope.ticket.clone(), message));
+        *failure = result.as_ref().is_err_and(|e| e != OPEN_BUSY)
+            .then(|| (scope.ticket.clone(), message));
     }
     result
 }
@@ -207,7 +211,7 @@ pub(super) fn clear(scope: &Scope, cache: &mut Cache) -> Result<()> {
         }
         ledger.revoke(&scope.project);
         let old = std::mem::take(cache);
-        let revoked = old.domain.as_ref().is_none_or(|(domain, _)| domain.revoke().is_ok());
+        let revoked = revoke_cached(&old);
         drop(old);
         if ledger.purge_retired().is_err() || !revoked {
             return Err(CLEANUP.into());
@@ -245,6 +249,35 @@ pub(super) fn open_domain(
         return Domain::open(root, &format!("{nonce:032x}"), budget, None)
             .map_err(|e| format!("{e:?}"));
     }
+    with_grant(scope, root, nonce, |generation, path| {
+        // Managed open can fail before the first SQLite write. Only a new
+        // budget denial warrants a lease retry. Never open a memory-only store.
+        let before = budget.denials();
+        let domain = Domain::open(root, generation, budget.clone(), Some(path)).map_err(|e| {
+            if e == hyper_lsp_core::Error::BudgetExceeded && budget.denials() != before {
+                OPEN_BUSY
+            } else {
+                UNAVAILABLE
+            }
+        })?;
+        if !domain.storage_ready() {
+            return Err(UNAVAILABLE.into());
+        }
+        Ok(domain)
+    })
+}
+
+pub(super) fn can_resume(scope: &Scope, domain: &Domain) -> bool {
+    scope.verify().is_ok() && with_grant(scope, &scope.root, uuid::Uuid::new_v4().as_u128(),
+        |generation, _| Ok(domain.belongs_to(generation))).unwrap_or(false)
+}
+
+fn with_grant<T>(
+    scope: &Scope,
+    root: &Path,
+    nonce: u128,
+    use_grant: impl FnOnce(&str, &Path) -> Result<T>,
+) -> Result<T> {
     let result = (|| {
         let mut guard = REGISTRY.lock().map_err(|_| STALE)?;
         if !ACTIVE.lock().map_err(|_| STALE)?.as_ref().is_some_and(|s| s.ticket == scope.ticket) || !settings::running() {
@@ -262,11 +295,7 @@ pub(super) fn open_domain(
         if !maintain(ledger) {
             return Err(UNAVAILABLE.into());
         }
-        let domain = Domain::open(root, &generation, budget, Some(&path)).map_err(|_| UNAVAILABLE)?;
-        if !domain.storage_ready() {
-            return Err(UNAVAILABLE.into());
-        }
-        Ok(domain)
+        use_grant(&generation, &path)
     })();
     track(scope, result, UNAVAILABLE)
 }

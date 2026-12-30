@@ -847,12 +847,13 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.1.135"
+version = "0.1.138"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "dirs",
+ "encoding_rs",
  "flate2",
  "http-body-util",
  "hyper",
@@ -1063,6 +1064,15 @@ name = "embed_plist"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
+dependencies = [
+ "cfg-if",
+]
 
 [[package]]
 name = "endi"
@@ -1854,7 +1864,7 @@ dependencies = [
 [[package]]
 name = "hyper-java-lsp"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-java-lsp?rev=8de4821c2dd49208a884413e696c79207ab3e678#8de4821c2dd49208a884413e696c79207ab3e678"
+source = "git+https://github.com/Hok1/hyper-java-lsp?rev=b54ef9eae682f94a4ec30e2bc6bf5b7e357d936f#b54ef9eae682f94a4ec30e2bc6bf5b7e357d936f"
 dependencies = [
  "hyper-lsp-core",
  "roxmltree",
@@ -1868,7 +1878,7 @@ dependencies = [
 [[package]]
 name = "hyper-lsp-core"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-lsp-core?rev=7b579ff26de9fe5562e275ec65ef1ae980797bc2#7b579ff26de9fe5562e275ec65ef1ae980797bc2"
+source = "git+https://github.com/Hok1/hyper-lsp-core?rev=855a7ba1745aaf7f5a92cde8c2e2c03a709a0fff#855a7ba1745aaf7f5a92cde8c2e2c03a709a0fff"
 dependencies = [
  "rusqlite",
  "serde",
@@ -1878,7 +1888,7 @@ dependencies = [
 [[package]]
 name = "hyper-rust-lsp"
 version = "0.1.5"
-source = "git+https://github.com/Hok1/hyper-rust-lsp?rev=f029cd9e9a2d4bf547c40bae457d1bace93505d4#f029cd9e9a2d4bf547c40bae457d1bace93505d4"
+source = "git+https://github.com/Hok1/hyper-rust-lsp?rev=72cc85a76bda74304fe2d1f645972eb446143550#72cc85a76bda74304fe2d1f645972eb446143550"
 dependencies = [
  "hyper-lsp-core",
  "percent-encoding",
@@ -1951,7 +1961,7 @@ dependencies = [
 [[package]]
 name = "hyper-web-lsp"
 version = "0.1.4"
-source = "git+https://github.com/Hok1/hyper-web-lsp?rev=aa3f5e767c44dcf9650ab631a172e0fec8f58a9b#aa3f5e767c44dcf9650ab631a172e0fec8f58a9b"
+source = "git+https://github.com/Hok1/hyper-web-lsp?rev=2a19c75357a2fd0ea9fba5063e740c03a11e2424#2a19c75357a2fd0ea9fba5063e740c03a11e2424"
 dependencies = [
  "hyper-lsp-core",
  "percent-encoding",

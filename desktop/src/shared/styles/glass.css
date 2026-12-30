@@ -21,7 +21,7 @@ html.theme-glass {
   --glass-reading-fill: color-mix(in srgb, var(--color-base) 96%, transparent);
   --glass-edge: color-mix(in srgb, var(--color-ink) 14%, var(--color-line));
   --glass-sheen: color-mix(in srgb, var(--color-ink) 12%, transparent);
-  --glass-shadow: inset 0 1px 0 var(--glass-sheen), var(--shadow-elev-1);
+  --glass-shadow: var(--glass-frame, inset 0 1px 0 var(--glass-sheen));
   --glass-backdrop:
     radial-gradient(
       ellipse at 5% 15%,
@@ -70,12 +70,40 @@ html.theme-glass {
     }
   }
 
-  /* 只在窗口分区与浮层采样背景，不为每条消息或每行代码创建模糊层。 */
-  html.theme-glass [data-glass-layer="chrome"],
-  html.theme-glass [data-glass-layer="floating"],
-  html.theme-glass .composer-card,
-  html.theme-glass .hint-surface {
-    backdrop-filter: blur(26px) saturate(125%);
+  /* 浮层需要对下面的内容实时磨砂。常驻分区直接使用色带的磨砂视图。 */
+  html.theme-glass
+    :is([data-glass-layer="chrome"], .composer-card):where(
+      :not([data-workbench-shell] *)
+    ),
+  html.theme-glass
+    :is(
+      [data-glass-layer="floating"],
+      [popover],
+      .selection-popup,
+      .session-status-mini,
+      .hint-surface
+    ),
+  html.theme-glass
+    [data-file-drag-preview][data-joined]:where(:not([data-joined=""]))::before,
+  html[data-glass-moving]
+    :is(
+      .workspace-sidebar,
+      .composer-card,
+      [data-edge-drawer="right"],
+      [data-modal-layer="settings"] > .modal-panel
+    ) {
+    backdrop-filter: blur(var(--glass-blur, 18px)) saturate(130%);
+  }
+  html.theme-glass
+    :is(
+      [data-glass-layer="chrome"],
+      [data-glass-layer="floating"],
+      .composer-card,
+      [popover],
+      .selection-popup,
+      .session-status-mini,
+      .hint-surface
+    ) {
     border-color: var(--glass-edge);
     box-shadow: var(--glass-shadow);
     background-color: var(--glass-surface-fill);
@@ -107,8 +135,1015 @@ html.theme-glass {
   }
 }
 
+/* 大面积的色带只随窗口尺寸变化，不在消息、代码行或拖动事件上重复采样。 */
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    /* 保留普通模式的原有磨砂。在玻璃模式中由实际面板负责，不让整窗遮罩再采样一次。 */
+    html:not(.theme-glass) {
+      [data-modal-layer="preview"] {
+        @apply backdrop-blur-sm;
+      }
+      [data-modal-layer="composer"] {
+        @apply backdrop-blur-[10px];
+      }
+      .conversation-width-toggle {
+        @apply backdrop-blur;
+      }
+    }
+    /* 弹窗和菜单通过 portal 挂到 body，独立窗口也使用同一组材质。 */
+    html:is(.theme-glass, [data-glass-moving]) {
+      --glass-gloss: linear-gradient(
+        133deg,
+        var(--color-glass-light),
+        transparent 43%,
+        var(--color-glass-tint) 77%,
+        var(--color-glass-light)
+      );
+      --glass-inner:
+        inset 0 1px 1px var(--color-glass-edge),
+        inset 0 0 0 1px var(--color-glass-light);
+      --glass-rim: var(--glass-inner), 0 2px 6px var(--color-glass-tint);
+      --glass-lift: var(--glass-rim), 0 8px 26px var(--color-glass-shadow);
+      /* 使用背景采样的面板必须在自身轮廓内结束绘制，防止局部更新影响相邻玻璃。 */
+      --glass-frame:
+        var(--glass-inner), inset 0 -1px 1px var(--color-glass-tint);
+      --glass-divider: color-mix(
+        in srgb,
+        var(--color-glass-ink) 11%,
+        transparent
+      );
+      --glass-field: color-mix(
+        in srgb,
+        var(--color-glass-input) 68%,
+        var(--color-base)
+      );
+      --glass-card: color-mix(
+        in srgb,
+        var(--color-glass-pane) 68%,
+        var(--color-surface)
+      );
+      --glass-sheet: color-mix(
+        in srgb,
+        var(--color-glass-canvas) 84%,
+        transparent
+      );
+      --glass-float: color-mix(
+        in srgb,
+        var(--color-glass-canvas) 52%,
+        transparent
+      );
+      --glass-highlight: color-mix(
+        in srgb,
+        var(--color-glass-accent) 10%,
+        var(--color-glass-active)
+      );
+      --glass-control: color-mix(
+        in srgb,
+        var(--color-glass-active) 80%,
+        transparent
+      );
+      --glass-inset: color-mix(
+        in srgb,
+        var(--color-glass-input) 74%,
+        transparent
+      );
+      --glass-hover: color-mix(
+        in srgb,
+        var(--color-glass-accent) 14%,
+        transparent
+      );
+      --glass-reflection: linear-gradient(
+        125deg,
+        color-mix(in srgb, var(--color-glass-edge) 30%, transparent),
+        transparent 44%,
+        color-mix(in srgb, var(--color-glass-sky) 16%, transparent)
+      );
+      --glass-paper: color-mix(
+        in srgb,
+        var(--color-base) 60%,
+        var(--color-glass-canvas)
+      );
+      --glass-chrome: linear-gradient(
+        115deg,
+        color-mix(in srgb, var(--color-glass-sky) 19%, transparent),
+        transparent 50%,
+        color-mix(in srgb, var(--color-glass-blush) 15%, transparent)
+      );
+    }
+    /* xterm 直接读取根节点的颜色字符串，使用不透明的主题色，保留 ANSI 色板。 */
+    html.theme-glass:root {
+      --terminal-bg: var(--color-glass-canvas);
+      --terminal-cursor-accent: var(--terminal-bg);
+      --color-hover: var(--glass-hover);
+      --color-surface-hover: var(--glass-hover);
+      --color-menu-hover: var(--glass-hover);
+    }
+    /* 按钮的 hover:bg-raised/70 原来取自不透明的卡片底色。保留普通阅读面的实底。 */
+    html.theme-glass
+      :where(button, [role="button"], [role="menuitem"], [role="option"]) {
+      --color-raised: var(--glass-highlight);
+      --glass-raised-fill: var(--glass-highlight);
+    }
+
+    /* 边线要能区分相邻底色，内侧高光只负责反光。暖白下两者不能都用白色。 */
+    html.theme-glass
+      :is(
+        [data-glass-layer="floating"],
+        .hint-surface,
+        [popover],
+        .selection-popup,
+        .session-status-mini
+      ) {
+      --glass-blur: 12px;
+      background: var(--glass-reflection), var(--glass-float);
+      box-shadow: var(--glass-frame);
+      border-color: color-mix(in srgb, var(--color-glass-ink) 24%, transparent);
+      --color-selected: var(--glass-highlight);
+      --color-line: var(--glass-divider);
+      --color-border: var(--glass-divider);
+      --color-ink: var(--color-glass-ink);
+      --color-ink-subtle: var(--color-glass-subtle);
+      --color-ink-faint: var(--color-glass-subtle);
+      --color-ink-mute: var(--color-glass-subtle);
+      :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"]),
+        textarea,
+        select
+      ) {
+        --glass-reading-fill: var(--glass-inset);
+      }
+    }
+    html.theme-glass [data-feedback-tone] > [data-glass-layer="floating"] {
+      background-color: color-mix(
+        in srgb,
+        var(--feedback-tint, transparent) 6%,
+        var(--glass-float)
+      );
+    }
+    /* 引用、次级按钮和用量条只借用所在分区的采样，不给每个控件增加模糊。 */
+    html.theme-glass {
+      :is(.action-secondary, [data-file-reference-list] > div) {
+        --glass-surface-fill: var(--glass-control);
+        --glass-raised-fill: var(--glass-control);
+        background-image: var(--glass-reflection);
+        border-color: var(--glass-divider);
+      }
+      .action-secondary:enabled:hover {
+        --glass-raised-fill: var(--glass-highlight);
+        --glass-surface-fill: var(--glass-highlight);
+      }
+      [data-chat-input] {
+        --glass-content-fill: var(--glass-inset);
+        --glass-surface-fill: var(--glass-control);
+      }
+      [role="progressbar"] {
+        --color-usage-meter-track: color-mix(
+          in srgb,
+          var(--color-glass-ink) 12%,
+          transparent
+        );
+        --color-usage-meter-ink: var(--color-glass-ink);
+        --color-usage-meter-fill: color-mix(
+          in srgb,
+          var(--color-glass-accent) 32%,
+          transparent
+        );
+        --color-usage-meter-warn: color-mix(
+          in srgb,
+          var(--color-warn-ink) 34%,
+          transparent
+        );
+        --color-usage-meter-danger: color-mix(
+          in srgb,
+          var(--color-danger-ink) 34%,
+          transparent
+        );
+        --glass-content-fill: var(--color-usage-meter-track);
+        box-shadow:
+          inset 0 1px 2px var(--color-glass-tint),
+          inset 0 0 0 1px var(--glass-divider);
+        > .rounded-pill {
+          background-image: var(--glass-reflection);
+          border-radius: var(--radius-flat);
+          box-shadow: inset -1px 0 var(--glass-divider);
+        }
+      }
+      [data-file-drag-preview] {
+        /* 自由拖动时只显示小标签，吸附时由距离场接管材质的轮廓。 */
+        background: var(--glass-reflection), var(--color-glass-input);
+        border-color: var(--color-glass-edge);
+        box-shadow: var(--glass-frame);
+        &[data-joined] {
+          background: transparent;
+          border-color: transparent;
+          box-shadow: none;
+          &:not([data-joined=""])::before {
+            content: "";
+            position: absolute;
+            --glass-blur: 6px;
+            /* 让磨砂逐渐让出原面板，不能在连接处留下第二块截断的矩形。 */
+            --fusion-fade:
+              transparent, currentColor 8px, currentColor calc(100% - 8px),
+              transparent;
+            mask-image:
+              linear-gradient(to right, var(--fusion-fade)),
+              linear-gradient(to bottom, var(--fusion-fade));
+            mask-composite: intersect;
+          }
+          /* 标签外侧到此为止。仅向输入框延伸，拖过消息时不模糊相邻行。 */
+          &[data-joined="top"]::before {
+            inset: 0 -12px -27px;
+          }
+          &[data-joined="bottom"]::before {
+            inset: -27px -12px 0;
+          }
+          &[data-joined="right"]::before {
+            inset: -12px 0 -12px -27px;
+          }
+          &[data-joined="left"]::before {
+            inset: -12px -27px -12px 0;
+          }
+        }
+      }
+      [data-user-message-bubble] {
+        background: var(--glass-reflection), var(--color-glass-message);
+        box-shadow: var(--glass-inner);
+        border-radius: var(--radius-panel);
+      }
+      /* 飞行层继承同一套色板，落地前与真实气泡使用相同的底色和内沿。 */
+      [data-send-morph-layer] {
+        --color-conversation-user: var(--color-glass-message);
+        --color-conversation-send-peak: color-mix(
+          in srgb,
+          var(--color-glass-accent) 32%,
+          var(--glass-control)
+        );
+        --color-conversation-send-glow: color-mix(
+          in srgb,
+          var(--color-glass-accent) 44%,
+          var(--glass-inset)
+        );
+        > div::before {
+          content: "";
+          position: absolute;
+          inset: 0;
+          border-radius: inherit;
+          background: var(--glass-reflection);
+          box-shadow: var(--glass-inner);
+        }
+      }
+    }
+    /* 浮窗底板统一隔开下方源码，输入框不再叠第二次模糊。 */
+    html.theme-glass [data-side-pane-full-view-host="floating"] {
+      .full-view-drawer {
+        background: var(--glass-chrome), var(--glass-sheet);
+        --color-line-strong: var(--glass-divider);
+      }
+      .composer-card {
+        backdrop-filter: none;
+      }
+    }
+    html.theme-glass main[data-glass-root] {
+      background:
+        var(--glass-art) center / cover,
+        var(--color-glass-canvas);
+      --glass-surface-fill: var(--glass-sheet);
+      --glass-content-fill: var(--glass-field);
+      --color-ink: var(--color-glass-ink);
+      --color-ink-mute: var(--color-glass-subtle);
+      --color-line: var(--glass-divider);
+    }
+    html.theme-glass .modal-panel[data-glass-layer="floating"] {
+      --glass-blur: 18px;
+      background: var(--glass-chrome), var(--glass-gloss), var(--glass-sheet);
+      /* 弹窗只采样一次。组合字段、选项列表和次级标记从面板取色。 */
+      --glass-content-fill: var(--glass-inset);
+      --glass-surface-fill: var(--glass-control);
+      --glass-raised-fill: var(--glass-control);
+      --color-raised: var(--color-glass-active);
+      --color-surface-subtle: var(--glass-inset);
+      --color-line-strong: color-mix(
+        in srgb,
+        var(--color-glass-ink) 21%,
+        transparent
+      );
+      --color-ink-ghost: var(--color-glass-subtle);
+      :where(.border.rounded-control):is(
+          .bg-surface,
+          .bg-base,
+          .bg-surface-subtle
+        ):not(.bg-transparent) {
+        background-image: var(--glass-reflection);
+      }
+      /* 组合输入框已经在外层绘制底色，图标和文字之间不再分成两块。 */
+      :is(input, textarea).bg-transparent {
+        background: transparent;
+      }
+    }
+
+    html.theme-glass [data-modal-layer="settings"] {
+      background-color: color-mix(in srgb, var(--color-scrim) 72%, transparent);
+      > .modal-panel {
+        --glass-blur: 22px;
+        --color-ink-mute: var(--color-glass-subtle);
+        --color-line: var(--glass-divider);
+        --color-surface-hover: var(--glass-hover);
+        --color-surface-subtle: var(--glass-field);
+        --color-selected: var(--color-glass-active);
+        --glass-content-fill: var(--glass-field);
+        --glass-surface-fill: var(--glass-card);
+        --glass-reading-fill: var(--glass-field);
+        border-radius: var(--radius-composer);
+      }
+      /* 导航在原栏宽里内收，不改变内容区的宽高、换行阈值和滚动距离。 */
+      .settings-navigation {
+        margin: 0 0 12px 12px;
+        width: calc(12rem - 12px);
+        padding: 12px 8px;
+        border-radius: var(--radius-panel);
+        box-shadow: var(--glass-rim);
+        background: var(--glass-gloss), var(--color-glass-sidebar);
+      }
+      .settings-navigation [role="tab"][aria-selected="true"] {
+        /* 换肤时文字与面板底色同帧切换。 */
+        transition-property: box-shadow;
+        color: var(--color-glass-accent);
+        background-color: var(--color-glass-active);
+        box-shadow: var(--glass-rim);
+        font-weight: 600;
+        svg {
+          color: inherit;
+        }
+      }
+      .settings-content {
+        --ink-switch-on: var(--color-glass-accent);
+        background-color: transparent;
+      }
+      .settings-content
+        .settings-group
+        > [data-setting-row]
+        > :first-child
+        > :first-child,
+      .settings-content h3:has(+ .settings-group) {
+        translate: 4px 0;
+      }
+      :where(.settings-content)
+        :is(.settings-group, :where(.rounded-popover.border-line.bg-surface)) {
+        border-color: transparent;
+        border-radius: var(--radius-panel);
+        background: var(--glass-gloss), var(--glass-card);
+        box-shadow: var(--glass-rim);
+      }
+      .settings-save-status {
+        background-color: var(--glass-paper);
+        box-shadow: var(--glass-rim);
+        border-radius: var(--radius-pill);
+      }
+      @media (width < 700px) {
+        .settings-navigation {
+          width: calc(10rem - 12px);
+        }
+      }
+      @media (width < 560px) {
+        .settings-navigation {
+          width: auto;
+          margin: 0 12px;
+        }
+      }
+    }
+
+    /* 浏览器只处理 Desktop 绘制的工具栏和空态。原生网页占用原来完整的矩形。 */
+    html.theme-glass .browser-panel {
+      --color-tab-selected: var(--color-glass-active);
+      --color-line: var(--glass-divider);
+      background-color: transparent;
+      .browser-toolbar {
+        border-bottom-color: transparent;
+      }
+      .browser-toolbar form {
+        margin-inline: 2px;
+      }
+      .browser-toolbar input {
+        background: var(--glass-field);
+        border-color: var(--glass-divider);
+        box-shadow: inset 0 1px 2px var(--color-glass-tint);
+      }
+      .browser-toolbar input:focus {
+        background: var(--glass-paper);
+        border-color: var(--color-glass-accent);
+        box-shadow: 0 0 0 2px
+          color-mix(in srgb, var(--color-glass-accent) 18%, transparent);
+      }
+      .browser-tabs {
+        padding-block: 3px;
+      }
+      .browser-tabs > div:has(> [aria-current="page"]) {
+        box-shadow: var(--glass-rim);
+        color: var(--color-glass-accent);
+      }
+      /* 空白页透出整块侧栏，只有承载原生网页时才铺阅读底色。 */
+      [data-browser-viewport]:not([data-browser-empty]) {
+        background-color: var(--glass-paper);
+      }
+      [data-browser-empty] {
+        background: transparent;
+        color: var(--color-glass-subtle);
+      }
+      .browser-empty-icon {
+        display: grid;
+        place-items: center;
+        width: calc(56 * var(--ui-icon-unit));
+        height: calc(56 * var(--ui-icon-unit));
+        border-radius: var(--radius-panel);
+        background: var(--glass-gloss), var(--color-glass-active);
+        color: var(--color-glass-accent);
+        box-shadow: var(--glass-rim);
+      }
+    }
+
+    /* 代码滚动区只画一次底色。固定行号要遮住横向滚动的源码，当前行不能盖住选区。 */
+    html.theme-glass .file-preview {
+      background-color: transparent;
+      .file-preview-tools {
+        background: var(--glass-gloss), var(--color-glass-pane);
+        border-color: var(--glass-divider);
+      }
+      .cm-editor {
+        background:
+          var(--glass-chrome),
+          color-mix(in srgb, var(--glass-paper) 92%, transparent);
+      }
+      .cm-gutters {
+        background-color: color-mix(
+          in srgb,
+          var(--color-glass-sky) 13%,
+          var(--glass-paper)
+        );
+        box-shadow: inset -1px 0 var(--glass-divider);
+      }
+      .cm-activeLine {
+        background-color: color-mix(
+          in srgb,
+          var(--color-glass-accent) 8%,
+          transparent
+        );
+      }
+      .cm-lineNumbers .cm-activeLineGutter {
+        color: var(--color-glass-accent);
+        box-shadow: inset 2px 0 var(--color-glass-accent);
+      }
+    }
+
+    /* 色带单独淡入淡出。普通模式下不加载色带，也不保留合成层。 */
+    [data-workbench-shell] {
+      position: relative;
+      isolation: isolate;
+      /* 色带下始终是当前主题的底色，首尾帧不会短暂露出 body 的渐变。 */
+      background-color: var(--color-base);
+    }
+    [data-workbench-shell]::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      opacity: 0;
+    }
+    html:is(.theme-glass, [data-glass-moving]) [data-workbench-shell] {
+      /* 原图与磨砂视图共用窗口坐标。拖动分隔条时只改变可见区域。 */
+      --glass-art-position: center / 105% 105% no-repeat;
+      --glass-ambient:
+        radial-gradient(
+            ellipse 38% 74% at 96% 15%,
+            var(--color-glass-sky) 8%,
+            transparent
+          )
+          fixed,
+        radial-gradient(
+            ellipse 64% 71% at 64% 35%,
+            var(--color-base) 14%,
+            transparent 98%
+          )
+          fixed,
+        radial-gradient(
+            ellipse 42% 72% at 5% 23%,
+            var(--color-glass-sky),
+            transparent
+          )
+          fixed,
+        radial-gradient(
+            ellipse 50% 98% at 95% 95%,
+            var(--color-glass-blush),
+            transparent
+          )
+          fixed,
+        linear-gradient(var(--color-glass-canvas) 0 0);
+      &::before {
+        background:
+          var(--glass-art) var(--glass-art-position),
+          var(--glass-ambient);
+      }
+    }
+    html.theme-glass [data-workbench-shell]::before {
+      opacity: 1;
+    }
+
+    /* 常驻玻璃背后只有工作台色带。直接对同一张 SVG 做一次磨砂，不让跨栏
+       局部重绘把已合成的输入框或侧栏再采进来。平移期间仍沿用过渡层。 */
+    html.theme-glass:not([data-glass-moving])
+      [data-workbench-shell]
+      :is(
+        .workspace-sidebar,
+        .composer-card:not([data-side-pane-full-view-host="floating"] *),
+        [data-edge-drawer="right"]:not(
+          [data-panel-frame="overlay"] *,
+          [data-panel-slide] *
+        )
+      ) {
+      isolation: isolate;
+      background:
+        var(--glass-gloss),
+        linear-gradient(var(--glass-pane-fill) 0 0),
+        var(--glass-frosted-art) var(--glass-art-position) fixed,
+        var(--glass-ambient) var(--glass-pane-fill);
+    }
+
+    html.theme-glass [data-workbench-shell] {
+      /* 以 4px 为一档，Windows 常用的 125%、150% 缩放下也落在整像素。 */
+      --glass-gutter: clamp(8px, round(nearest, 1.05vw, 4px), 16px);
+      --glass-header-height: calc(3rem + 1px);
+      padding: var(--glass-gutter);
+
+      .workspace-sidebar,
+      .workspace-header,
+      [data-edge-drawer="right"] {
+        --color-ink: var(--color-glass-ink);
+        --color-ink-subtle: var(--color-glass-subtle);
+        --color-selected: var(--glass-highlight);
+        color: var(--color-ink);
+      }
+      .workspace-sidebar,
+      .composer-card,
+      [data-edge-drawer="right"],
+      [data-workspace-terminal] {
+        border-radius: var(--radius-composer);
+        border-color: transparent;
+        box-shadow: var(--glass-frame);
+        background: var(--glass-gloss), var(--color-glass-pane);
+      }
+      .workspace-sidebar,
+      [data-edge-drawer="right"] {
+        --glass-blur: 16px;
+        --glass-pane-fill: var(--color-glass-sidebar);
+        background-color: var(--color-glass-sidebar);
+      }
+      .workspace-sidebar button:where(:enabled:hover, :focus-visible) {
+        background-image: var(--glass-reflection);
+      }
+      .workspace-sidebar-toggle,
+      .workspace-rail [data-active="true"],
+      .workspace-sidebar .selection-slide,
+      .workspace-tabs .selection-slide,
+      .workspace-header
+        button:is([aria-pressed="true"], [aria-expanded="true"]) {
+        background-color: var(--color-glass-active);
+        border-radius: var(--radius-control);
+        box-shadow: var(--glass-rim);
+      }
+      .workspace-content {
+        margin-inline-start: 4px;
+        background: transparent;
+      }
+      /* 侧栏的独立工作区和覆盖页沿用各自的滚动容器及原有内容宽度。 */
+      .workspace-page {
+        background:
+          var(--glass-chrome), var(--glass-gloss), var(--color-glass-pane);
+        border-radius: var(--radius-composer);
+        box-shadow: var(--glass-lift);
+        color: var(--color-glass-ink);
+        > .bg-base,
+        > .workflow-workspace,
+        .market-catalog {
+          background-color: transparent;
+        }
+      }
+      :is(
+        .workspace-page,
+        [data-side-pane-content-slot],
+        [data-workspace-terminal]
+      ) {
+        --glass-content-fill: var(--glass-field);
+        --glass-surface-fill: var(--glass-card);
+        --glass-reading-fill: var(--glass-paper);
+        --color-ink: var(--color-glass-ink);
+        --color-ink-subtle: var(--color-glass-subtle);
+        --color-ink-mute: var(--color-glass-subtle);
+        --color-line: var(--glass-divider);
+        --color-border: var(--glass-divider);
+        --color-selected: var(--color-glass-active);
+        --color-surface-hover: var(--glass-hover);
+      }
+      :is(.workspace-page, [data-side-pane-content-slot]) {
+        --color-surface-subtle: var(--glass-paper);
+        --color-line-strong: color-mix(
+          in srgb,
+          var(--color-glass-ink) 20%,
+          transparent
+        );
+      }
+      :is(.aaw-tools, .trace-inspector, .workflow-panel) {
+        --color-base: var(--glass-paper);
+        --color-surface: var(--glass-card);
+        background-color: transparent;
+      }
+      .trace-inspector [data-glass-layer="chrome"] {
+        background: var(--glass-gloss), var(--color-glass-pane);
+        box-shadow: none;
+        backdrop-filter: none;
+      }
+      .workspace-session {
+        background: radial-gradient(
+          ellipse 50% 39% at 50% 61%,
+          color-mix(in srgb, var(--color-base) 62%, transparent) 20%,
+          transparent
+        );
+      }
+      /* 玻璃工作台已在整个窗口四周留白。居中欢迎页和独立输入框保留原间距。 */
+      [data-workbench-conversation] [data-composer-dock="bottom"] {
+        --composer-bottom-inset: 0px;
+      }
+      .conversation-scroll table {
+        background-color: var(--glass-surface-fill);
+      }
+      .session-status-mini {
+        border-radius: var(--radius-panel) !important;
+      }
+      @container conversation (width < 1280px) {
+        [data-status-mode]:not([data-status-mode="none"]) .conversation-scroll {
+          padding-block-start: 3.5rem;
+        }
+      }
+      .composer-card {
+        --glass-blur: 16px;
+        --glass-pane-fill: var(--color-glass-input);
+        background-color: var(--color-glass-input);
+      }
+      .composer-card:focus-within {
+        box-shadow:
+          var(--glass-frame),
+          inset 0 0 0 1.5px
+            color-mix(in srgb, var(--color-glass-accent) 48%, transparent);
+      }
+      [role="separator"]:has(+ [data-workspace-terminal]) {
+        margin-block: 5px;
+      }
+      [data-workspace-terminal] {
+        box-shadow: var(--glass-lift);
+        background-color: var(--color-glass-pane);
+        .terminal-xterm-shell {
+          padding: 4px 6px;
+          background-color: var(--terminal-bg);
+          border-radius: var(--radius-control);
+        }
+        [role="tab"][aria-selected="true"] {
+          background-color: var(--color-glass-active);
+          box-shadow: var(--glass-rim);
+        }
+      }
+
+      /* 顶栏只保留一份。右栏向上延伸到窗控下方，开合不移动按钮或会话。 */
+      .workspace-header {
+        background: transparent;
+        border-color: transparent;
+      }
+      /* 总览中的长路径先省略，避免把项目名挤到第二行。 */
+      .workspace-header h2 {
+        flex-shrink: 0;
+        max-inline-size: 45%;
+        white-space: nowrap;
+      }
+      .workspace-header button,
+      .workspace-tabs :is(button, [role="tab"]) {
+        border-radius: var(--radius-control);
+      }
+      .workspace-tools {
+        display: flex;
+        gap: 2px;
+        padding: 3px 4px;
+        border-radius: var(--radius-panel);
+        background: var(--glass-gloss), var(--color-glass-input);
+        box-shadow: var(--glass-rim);
+      }
+      .workspace-tools:empty {
+        display: none;
+      }
+      .workspace-tools
+        button:is([aria-pressed="true"], [aria-expanded="true"]) {
+        color: var(--color-glass-accent);
+      }
+      .workspace-header [data-window-controls] {
+        margin-inline-start: 4px;
+        padding-inline-start: 8px;
+        position: relative;
+      }
+      .workspace-header:has(+ div > [data-panel-frame]) {
+        z-index: 32;
+        [data-tauri-drag-region] > :first-child {
+          max-width: clamp(18rem, 44%, 26rem);
+        }
+        .workspace-tools {
+          background: transparent;
+          box-shadow: none;
+        }
+        [data-window-controls]::before {
+          content: "";
+          position: absolute;
+          inset-inline-start: 0;
+          width: 1px;
+          height: 15px;
+          background-color: currentColor;
+          opacity: 0.19;
+        }
+        & + div {
+          margin-block-start: calc(-1 * var(--glass-header-height));
+          padding-block-start: var(--glass-header-height);
+          overflow: visible;
+        }
+        & + div > [data-panel-frame] > [data-edge-drawer="right"] {
+          inset-block-start: calc(-1 * var(--glass-header-height));
+          padding-block-start: calc(var(--glass-header-height) - 4px);
+        }
+        & + div [data-panel-close] {
+          display: none;
+        }
+      }
+      .workspace-header
+        + div:has(> [data-panel-slide], > [data-panel-width-motion]) {
+        overflow: clip;
+      }
+      /* 全屏时会话列宽为零。仅裁掉溢出的普通内容，固定定位的对话浮窗仍可操作。 */
+      [data-panel-full] > [data-workbench-conversation] {
+        overflow: clip;
+      }
+      /* 覆盖在消息上时使用实底，滑动中也不让正文穿透面板。 */
+      :is([data-panel-frame="overlay"], [data-panel-slide])
+        > [data-edge-drawer="right"] {
+        backdrop-filter: none;
+        background-color: color-mix(
+          in srgb,
+          var(--color-glass-canvas) 72%,
+          var(--color-base)
+        );
+      }
+      [data-panel-frame="overlay"] > button {
+        border-radius: var(--radius-composer) !important;
+      }
+      .workspace-panel-body {
+        border: 0;
+        border-radius: inherit;
+      }
+      .workspace-tabs {
+        --color-tab-selected: var(--glass-highlight);
+        padding-inline: 4px;
+        height: 2.75rem;
+        border: 0;
+      }
+      .workspace-tabs [role="tab"][aria-selected="true"] {
+        transition-property: box-shadow;
+        color: var(--color-glass-accent);
+      }
+      .workspace-tabs [data-side-pane-tab-id="files"] {
+        flex: 0 0 5.75rem;
+      }
+      @media (hover: hover) {
+        .workspace-tabs [role="tab"]:not(:hover, :focus-within) > button {
+          opacity: 0;
+          pointer-events: none;
+        }
+        .workspace-tabs [role="tab"]:not(:hover, :focus-within) > span {
+          --tab-fade-offset: 0px;
+        }
+      }
+      [data-side-pane-content-slot]:not(
+        [data-pane-kind="start"],
+        [data-pane-kind="files"],
+        [data-pane-kind="directory"]
+      ) {
+        margin: 0 8px 8px;
+        border-radius: var(--radius-popover);
+        /* 保留网页视口的边距，浏览器工具栏和空白页不再套第二层卡片。 */
+        &:not([data-pane-kind="browser"]) {
+          background: var(--glass-chrome), var(--glass-card);
+          box-shadow: var(--glass-rim);
+        }
+        &[data-pane-kind="file"] {
+          background-color: var(--color-glass-pane);
+        }
+      }
+      [data-pane-kind="diff"] {
+        --glass-content-fill: var(--glass-paper);
+      }
+      [data-pane-kind="git"] {
+        /* 粘性分组标题滚过文件列表时，底下的文字不可穿透。 */
+        --glass-content-fill: var(--glass-paper);
+        [data-review-index] > .sticky {
+          --color-surface-hover: color-mix(
+            in srgb,
+            var(--color-glass-sky) 24%,
+            var(--glass-paper)
+          );
+        }
+      }
+      .workspace-launcher {
+        background-color: transparent;
+        .launcher-scroll {
+          display: flex;
+          flex-direction: column;
+        }
+        /* 空间富余时整组居中，放大字号或窗口变矮时从第一项开始滚动。 */
+        .launcher-content {
+          flex: none;
+          margin-block: auto;
+          max-width: 40rem;
+          gap: 1rem;
+        }
+        .launcher-content h2 {
+          width: fit-content;
+          margin-inline: auto;
+          padding: 0;
+          text-align: center;
+        }
+        .launcher-grid {
+          column-gap: 0.75rem;
+        }
+        [data-new-tab-item] {
+          border-radius: var(--radius-panel);
+          padding: 0.75rem;
+        }
+        [data-new-tab-item] > span:first-child {
+          background: var(--glass-reflection), var(--color-glass-active);
+          box-shadow: var(--glass-rim);
+        }
+        [data-new-tab-item]:is(:hover, :focus-visible) {
+          background: var(--glass-reflection), var(--glass-hover);
+          color: var(--color-glass-accent);
+          > span:first-child {
+            background-color: var(--glass-highlight);
+          }
+          svg,
+          > span:last-child > span:first-child {
+            color: inherit;
+          }
+        }
+        /* 键盘聚焦时保留 NavigationRow 的共享焦点底色。 */
+        [data-new-tab-item]:hover:not(:focus-visible) {
+          box-shadow: var(--glass-rim);
+        }
+      }
+      .file-manager {
+        position: relative;
+        container: file-manager / inline-size;
+      }
+      .file-manager-tools {
+        background: transparent;
+        border-color: transparent;
+      }
+      .file-manager-preview {
+        margin: 0 8px 8px;
+        height: auto;
+        overflow: hidden;
+        border-radius: var(--radius-popover);
+        background-color: var(--glass-card);
+        box-shadow: var(--glass-rim);
+      }
+      .file-manager [role="treeitem"] {
+        border-radius: var(--radius-control);
+      }
+      .file-manager-search input {
+        background: transparent;
+      }
+      @container file-manager (width < 640px) {
+        [data-tree-only] .file-manager-tools {
+          position: absolute;
+          inset: 4px 8px auto auto;
+          z-index: 1;
+        }
+        [data-tree-only] [data-file-manager-header],
+        [data-tree-only] .file-manager-preview,
+        [data-tree-only] .file-manager-split > [role="separator"] {
+          display: none;
+        }
+        [data-tree-only] .file-manager-split > div:first-child {
+          width: 100% !important;
+        }
+        [data-tree-only] > [role="alert"],
+        [data-tree-only] .file-manager-search {
+          padding-inline: 14px 5.5rem;
+        }
+        [data-tree-only] > [role="alert"] {
+          min-height: 3rem;
+        }
+      }
+    }
+  }
+}
+
+/* 与工作台平移同时开始。只在开关生效期间过渡材质，不干扰拖动、换肤与抽屉开合。 */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-glass-moving] {
+    --glass-motion: 360ms cubic-bezier(0.22, 0.72, 0.18, 1);
+    [data-workbench-shell]::before {
+      transition: opacity var(--glass-motion);
+    }
+    /* 底色与位移同步。退回普通材质后才撤掉磨砂，避免下层文字先透出来。 */
+    [data-workbench-shell]
+      :is(.workspace-sidebar, .composer-card, [data-edge-drawer="right"]) {
+      --glass-blur: 16px;
+      transition:
+        background-color var(--glass-motion),
+        border-color var(--glass-motion);
+    }
+    [data-modal-layer="settings"] > .modal-panel {
+      --glass-blur: 22px;
+    }
+    :is(
+      .workspace-content,
+      .workspace-header,
+      .workspace-session,
+      .workspace-launcher,
+      [data-modal-layer="settings"],
+      .settings-content
+    ) {
+      transition: background-color var(--glass-motion);
+    }
+    [data-modal-layer="settings"]
+      :is(.settings-group, .settings-navigation, .modal-panel) {
+      transition:
+        background-color var(--glass-motion),
+        border-radius var(--glass-motion);
+    }
+    /* 渐变图像本身不能插值。只在切换期间将高光拆到背景层，与色带一起淡入淡出。 */
+    [data-modal-layer="settings"] :is(.settings-group, .settings-navigation) {
+      position: relative;
+      isolation: isolate;
+    }
+    [data-workbench-shell]
+      :is(.workspace-sidebar, .composer-card, [data-edge-drawer="right"]),
+    [data-modal-layer="settings"]
+      :is(.settings-group, .settings-navigation, .modal-panel) {
+      background-image: none;
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        z-index: -1;
+        border-radius: inherit;
+        background-image: var(--glass-gloss);
+        transition: opacity var(--glass-motion);
+        opacity: 0;
+        @starting-style {
+          opacity: 1;
+        }
+      }
+    }
+    [data-modal-layer="settings"] > .modal-panel::before {
+      background-image: var(--glass-chrome), var(--glass-gloss);
+    }
+    &.theme-glass {
+      [data-workbench-shell]
+        :is(
+          .workspace-sidebar,
+          .composer-card,
+          [data-edge-drawer="right"]
+        )::before,
+      [data-modal-layer="settings"]
+        :is(.settings-group, .settings-navigation, .modal-panel)::before {
+        opacity: 1;
+        @starting-style {
+          opacity: 0;
+        }
+      }
+    }
+    .settings-content
+      :is(
+        h3:has(+ .settings-group),
+        .settings-group > [data-setting-row] > :first-child > :first-child
+      ) {
+      transition: translate var(--glass-motion);
+    }
+    /* 收回时也要为右栏上沿留出窗控高度。 */
+    .workspace-header:has(+ div > [data-panel-frame]) {
+      z-index: 32;
+      & + div:not(:has(> [data-panel-slide], > [data-panel-width-motion])) {
+        overflow: visible;
+      }
+    }
+  }
+}
+
 /* 降低透明度偏好优先于装饰，不改写用户保存的开关。 */
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   html.theme-glass {
     --glass-content-fill: var(--color-base);
     --glass-surface-fill: var(--color-surface);
@@ -120,6 +1155,8 @@ html.theme-glass {
     --glass-backdrop: var(--color-base);
   }
   html.theme-glass [data-glass-layer],
+  html.theme-glass [data-file-drag-preview][data-joined]::before,
+  html.theme-glass :is([popover], .selection-popup, .session-status-mini),
   html.theme-glass .composer-card,
   html.theme-glass .hint-surface {
     backdrop-filter: none;

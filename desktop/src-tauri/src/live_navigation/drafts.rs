@@ -161,7 +161,7 @@ pub(super) struct SavedRust {
     overlay: Option<i64>,
     name: String,
     disk: Files,
-    domain: Domain,
+    pub(super) domain: Domain,
     session: Arc<hyper_lsp_core::shared::Session>,
 }
 
@@ -178,7 +178,7 @@ impl SavedRust {
             return None;
         }
         let (domain, session) = old.domain?;
-        if !domain.memory_only() {
+        if !domain.memory_only() && (!domain.storage_ready() || scope.indexing.collecting()) {
             return None;
         }
         if closing {
@@ -208,7 +208,7 @@ impl SavedRust {
             && self.disk.keys().any(|p| p != name && p.ends_with(".rs"))
     }
 
-    pub(super) fn restore(self, cache: &mut Cache, epoch: u64) {
+    pub(super) fn restore(self, scope: &Scope, cache: &mut Cache, epoch: u64) {
         if epoch == self.epoch
             && cache.epoch == epoch
             && cache.inventory.is_none()
@@ -218,6 +218,11 @@ impl SavedRust {
                 None => cache.pending.is_empty() && cache.dirty.is_empty() && cache.editor.is_empty(),
             }
             && cache.disk == self.disk
+            // A matching snapshot does not authorize reuse of a disk-backed
+            // runtime. Recheck the same grant as a fresh open, including the
+            // physical root, private directory and current generation.
+            && (self.domain.memory_only() || lifecycle::can_resume(scope, &self.domain))
+            && scope.epoch.load(Ordering::Acquire) == epoch
         {
             // Core still owns the original Arcs. Drop the identical temporary
             // reads now, rather than keeping two resident copies of the project.

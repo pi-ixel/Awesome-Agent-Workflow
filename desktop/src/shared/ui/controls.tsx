@@ -29,13 +29,14 @@
  */
 
 import { UiIcon } from "./UiIcon.tsx";
+import { dialogFieldSizeClass } from "./inputStyles.ts";
 import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { useDevicePixelAlignment } from "./controls/useDevicePixelAlignment.ts";
 import { useAnchoredPopover } from "./controls/useAnchoredPopover.ts";
 import { CheckIcon, ChevronDownIcon } from "./icons.tsx";
 
-/** 键盘导航时在控件底边显示焦点标记。 */
+/** 键盘导航时为控件叠加柔和底色。 */
 export const keyboardFocusClass = "focus-visible:keyboard-focus-marker";
 
 /** 各级按钮的公共底样式（尺寸由调用处叠加）。 */
@@ -54,13 +55,13 @@ export const btnSize = `${compactDimensions} inline-flex items-center justify-ce
 export const btnPrimary = `${btnBase} bg-ink text-foreground-inverse enabled:hover:bg-ink/90 focus-visible:[--keyboard-focus-color:var(--color-foreground-inverse)]`;
 
 /** 常规操作：描边植面。 */
-export const btnSecondary = `${btnBase} border border-line-strong bg-surface text-ink enabled:hover:border-ink-faint enabled:hover:bg-raised`;
+export const btnSecondary = `${btnBase} action-secondary border border-line-strong bg-surface text-ink enabled:hover:border-ink-faint enabled:hover:bg-raised`;
 
 /** 弱操作 / 取消：纯文字植面。 */
 export const btnGhost = `${btnBase} text-ink-mute enabled:hover:bg-raised/70 enabled:hover:text-ink`;
 
 /** 危险操作：浅红底色。 */
-const btnDanger = `${btnBase} bg-danger-bg text-danger-ink enabled:hover:bg-danger-bg/70`;
+const btnDanger = `${btnBase} bg-danger-bg text-danger-ink enabled:hover:bg-danger-bg/70 focus-visible:[--keyboard-focus-strength:10%]`;
 
 const actionTones = {
   primary: btnPrimary,
@@ -68,7 +69,7 @@ const actionTones = {
   ghost: btnGhost,
   menu: `press rounded-control text-ink font-normal enabled:hover:bg-menu-hover ${keyboardFocusClass}`,
   danger: btnDanger,
-  "danger-solid": `${btnBase} bg-danger-solid text-danger-solid-ink enabled:hover:bg-danger-solid-hover focus-visible:[--keyboard-focus-color:var(--color-danger-solid-ink)]`,
+  "danger-solid": `${btnBase} bg-danger-solid text-danger-solid-ink enabled:hover:bg-danger-solid-hover focus-visible:[--keyboard-focus-color:var(--color-overlay-shade)]`,
   media: `${btnBase} border border-media-ink/30 text-media-ink enabled:hover:bg-media-ink/10`,
 };
 type ActionButtonProps = Omit<ComponentPropsWithoutRef<"button">, "dangerouslySetInnerHTML"> & {
@@ -89,7 +90,7 @@ export const ActionButton = forwardRef<HTMLButtonElement, ActionButtonProps>(fun
   const dimensions = tone === "menu"
     ? "min-h-8 shrink-0 px-2 py-1 text-ui-base/relaxed whitespace-nowrap"
     : size === "field"
-    ? "min-h-[34px] w-full min-w-0 px-2.5 text-ui-base aria-expanded:bg-surface-hover aria-expanded:border-focus-ring"
+    ? `${dialogFieldSizeClass} aria-expanded:bg-surface-hover aria-expanded:border-focus-ring`
     : size === "dialog"
       ? "min-h-[30px] px-[17px] text-ui-caption whitespace-nowrap"
       : size === "compact"
@@ -563,6 +564,8 @@ export interface ListboxOption {
 }
 
 export interface ListboxProps {
+  /** 表单选择与相邻的文字字段等高、等宽。 */
+  readonly size?: "field";
   readonly appearance?: "default" | "quiet";
   readonly triggerLabel?: ReactNode;
   readonly showSelectionMark?: boolean;
@@ -593,6 +596,7 @@ export interface ListboxProps {
  * 点面板外部关闭。焦点始终留在触发按钮上（面板不抢焦点），关闭后回归。
  */
 export function Listbox({
+  size,
   appearance = "default",
   triggerLabel,
   showSelectionMark = false,
@@ -603,8 +607,11 @@ export function Listbox({
   disabled = false,
   placeholder = "（无）",
   className = "py-1 text-ui-sm",
-  fullWidth = false,
+  fullWidth = size === "field",
 }: ListboxProps) {
+  const dimensions = size === "field"
+    ? dialogFieldSizeClass
+    : `min-h-7 px-2.5 ${className} ${fullWidth ? "w-full" : "min-w-24"}`;
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const listId = useId();
@@ -729,7 +736,7 @@ export function Listbox({
   return (
     <div
       ref={containerRef}
-      className={`relative inline-flex ${fullWidth ? "w-full" : ""}`}
+      className={`relative inline-flex ${fullWidth ? "w-full" : ""} ${size === "field" ? "min-w-0" : ""}`}
     >
       <button
         type="button"
@@ -748,9 +755,7 @@ export function Listbox({
           }
         }}
         onKeyDown={handleKeyDown}
-        className={`inline-flex min-h-7 items-center justify-between gap-2 rounded-control px-2.5 text-left text-ink transition-colors ${appearance === "quiet" ? "border border-transparent bg-transparent enabled:hover:bg-surface-hover" : "border border-line-strong bg-surface enabled:hover:border-ink-faint"} disabled:cursor-not-allowed disabled:opacity-40 ${keyboardFocusClass} ${className} ${
-          fullWidth ? "w-full" : "min-w-24"
-        }`}
+        className={`inline-flex items-center justify-between gap-2 rounded-control text-left text-ink transition-colors ${appearance === "quiet" ? "border border-transparent bg-transparent enabled:hover:bg-surface-hover" : "border border-line-strong bg-surface enabled:hover:border-ink-faint"} disabled:cursor-not-allowed disabled:opacity-40 ${keyboardFocusClass} ${dimensions}`}
       >
         <span className="min-w-0 truncate">{triggerLabel ?? selectedLabel ?? placeholder}</span>
         <ChevronDownIcon className="ui-icon-12 shrink-0 text-ink-faint" />

@@ -32,6 +32,12 @@ export function chord(event: KeyboardEvent): string {
   )
     return "";
   const key =
+    // Keep Latin layouts logical, but honor the physical shortcut on non-Latin layouts.
+    (/^Key[A-Z]$/.test(event.code) &&
+    event.key.length === 1 &&
+    !/^[a-z]$/i.test(event.key)
+      ? event.code.slice(-1)
+      : undefined) ??
     physical[event.code] ??
     (/^Digit\d$/.test(event.code)
       ? event.code.slice(-1)

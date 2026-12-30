@@ -152,6 +152,12 @@ export async function previewHit(
     active,
     async (draft, valid) => {
       if (draft !== undefined) return fromText(row, query, draft);
+      // The native proof covers the original bytes and the display prefix.
+      // Never decode a range of the original legacy bytes as UTF-8.
+      if (row.encoding) {
+        if (!row.proof || !row.matched) return null;
+        return excerpt(row, "", row.matched, row.matchedTruncated ? "…" : "");
+      }
       const readWindow = documents.textWindow;
       if (!readWindow) {
         const text = await readSmallText(documents, row.path, valid);

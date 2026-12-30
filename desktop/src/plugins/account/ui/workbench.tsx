@@ -65,6 +65,7 @@ export function apply(ctx: Context): void {
           <Footer
             badge={{
               tooltip: [name, user.employeeId && `工号 ${user.employeeId}`].filter(Boolean).join(" · ") || "打开账号菜单",
+              name,
               avatar: Array.from(name ?? "")[0] ?? "",
               avatarUrl,
             }}

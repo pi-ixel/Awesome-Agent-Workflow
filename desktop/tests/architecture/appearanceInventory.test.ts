@@ -43,7 +43,6 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
       .map((use) => file + "#" + use),
   );
   expect(uses).toEqual([
-    "plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx#CreditIcon · 内嵌图形",
     "plugins/diagnostics/ui/ResourceReport.tsx#Chart · <svg>",
     "plugins/diagnostics/ui/perf/MemoryChart.tsx#MemoryChart · <svg>",
     "plugins/documents/ui/FileDocumentTools.tsx#FileDocumentTools · 内嵌图形",
@@ -125,6 +124,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/documents/ui/javaDefinition.ts",
     "plugins/documents/ui/javaDocs.ts",
     "plugins/documents/ui/markdownFind.ts",
+    "plugins/documents/ui/selectionCommands.ts",
     "plugins/documents/ui/sourceCommands.ts",
     "plugins/git/ui/MergeEditor.tsx",
     "plugins/project/conversation/ui/FoxMotion.tsx",
@@ -135,6 +135,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/terminal/rendering/terminalTheme.ts",
     "plugins/terminal/ui/TerminalSessionView.tsx",
     "plugins/workflow/ui/FlowStages.tsx",
+    "plugins/wrapped/ui/WrappedModal.tsx",
     "shared/ui/BrandOrb.tsx",
     "shared/ui/MarkdownView.tsx",
     "shared/ui/controls/treePositionParticles.ts",

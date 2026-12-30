@@ -1,3 +1,4 @@
+import { workbenchChecks } from "./workbench-groups.mjs";
 import { textHitTiming, requireTextHits } from "./workbench-text-results.mjs";
 import { searchTiming, searchSamples } from "./workbench-search-timing.mjs";
 import { createHash } from "node:crypto";
@@ -105,12 +106,16 @@ async function publicSource() {
     }
   }
 }
-const bytes = await publicSource();
-assert.equal(sha(bytes), "10942fb571901910a281c2bf0f33faa892c2c9be3c144de542ae0aa05ac24390");
-fs.writeFileSync(path.join(root, "SysUserServiceImpl.java"), bytes, { flag: "wx" });
+const modes = workbenchChecks(process.env.WORKBENCH_GROUP);
+if (modes.includes("composer")) {
+  const bytes = await publicSource();
+  assert.equal(sha(bytes), "10942fb571901910a281c2bf0f33faa892c2c9be3c144de542ae0aa05ac24390");
+  fs.writeFileSync(path.join(root, "SysUserServiceImpl.java"), bytes, { flag: "wx" });
+}
 let projectSearch, globalSearch, textHits;
 let seed;
-for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "editor-on", "composer"]) {
+for (const name of modes) {
+  const started = Date.now();
   const reopen = name.startsWith("reopen-");
   if (reopen) assert.match(seed, /^[0-9a-f]{32}$/);
   const previous = new Set(fs.readdirSync(root));
@@ -173,6 +178,7 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   assert.ok(measuredTree, "missing tree PWS samples");
   console.log(name, { samples: samples.length, peakMembers, peakBytes, maxGapMs });
   const log = fs.readFileSync(path.join(root, dir, "native.log"), "utf8");
+  if (name === "composer") assert.ok(log.includes("I1 stage=RuoYi saved V then V+1 recovery cleared"));
   if (name === "editor-on") {
     textHits = textHitTiming(log);
     console.log("Trusted text result microseconds", JSON.stringify(textHits));
@@ -242,10 +248,11 @@ for (const name of ["preflight", "editor-off", "reopen-on", "reopen-off", "edito
   }
   assert.equal(hash(exe), exeSha256);
   assert.equal(bundleHash(), bundleSha256);
+  console.log("Verified", name, Date.now() - started, "ms");
   if (name === "editor-off") seed = run.id;
   checks.push({ name, status: "passed", logSha256: sha(log) });
 }
-requireTextHits(textHits);
+if (modes.includes("editor-on")) requireTextHits(textHits);
 fs.writeFileSync(
   path.join(root, "receipt.json"),
   JSON.stringify(

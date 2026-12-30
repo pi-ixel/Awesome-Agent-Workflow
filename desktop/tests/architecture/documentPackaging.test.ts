@@ -34,17 +34,36 @@ it("桌面仅随包交付 Rust PPTX 编辑器并继续禁止旧转换运行时",
   expect(JSON.stringify(config.bundle.resources)).not.toMatch(/office|pptist/i);
 });
 
+it("同一台 Windows 机器检查应用和 Node 类型并构建生产资源", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
+    scripts: { build: string; typecheck: string };
+  };
+  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  expect(scripts.build).toBe("tsc --noEmit && vite build");
+  expect(scripts.typecheck).toBe(
+    "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+  );
+  expect(workflow).toContain(
+    "run: node node_modules/typescript/bin/tsc --noEmit -p tsconfig.node.json",
+  );
+  expect(workflow).toContain("run: npm run build");
+});
+
 it("发布校验覆盖全部前端和 Rust 矩阵作业", () => {
   const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
   const frontend = Array.from(workflow.matchAll(/^\s*- \{ task:/gm)).length;
   const rust = workflow.match(/^\s+suite: \[(.+)\]$/m)?.[1]?.split(",").length;
+  const native = workflow.match(/^\s+group: \[(.+)\]$/m)?.[1]?.split(",");
   expect(frontend).toBeGreaterThan(0);
   expect(rust).toBeGreaterThan(0);
+  expect(native?.map((name) => name.trim())).toEqual([
+    "unit", "editing", "navigation", "composer",
+  ]);
   expect(workflow).toContain(
-    `length == ${frontend + (rust ?? 0)} and all(.[];`,
+    `length == ${frontend + (rust ?? 0) + (native?.length ?? 0)} and all(.[];`,
   );
   expect(workflow).toContain(
-    `Expected ${frontend} frontend and ${rust} Rust checks to pass`,
+    `Expected ${frontend} frontend, ${rust} Rust and ${native?.length} native checks to pass`,
   );
 });
 
@@ -537,7 +556,7 @@ it("正式安装包包含语音和唯一的 PPTX 编辑器，沿用现有更新�
   expect(workflow).toContain("--features full-offline");
   expect(workflow).toContain("src-tauri/tauri.full-offline.conf.json");
   expect(workflow).toMatch(/prepare-ci\.ps1[\s\S]+npm run tauri -- build[\s\S]+test-package-contents\.ps1[\s\S]+\$checksums =/);
-  expect(verifier).toContain("senseready/model.int8.onnx");
+  expect(verifier).toContain("tinyasr/zh.tzf");
   expect(verifier).toContain("aaw-voice.exe");
   expect(workflow).toContain("./scripts/test-package-contents.ps1 -Installer");
   expect(workflow).toContain(

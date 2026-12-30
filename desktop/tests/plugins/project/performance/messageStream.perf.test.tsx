@@ -65,6 +65,26 @@ describe("消息流性能基准", () => {
     expect(mounted).toBeLessThanOrEqual(WINDOW_CHUNK);
   });
 
+  it("快速切换先显示最后两轮，后续补齐当前会话且保留首屏节点", () => {
+    vi.useFakeTimers();
+    useSessionStore.getState().seedPerfMessages(12);
+    const { container } = render(<SessionView />);
+    const rows = () => Array.from(container.querySelectorAll('[data-item-kind="assistant"]'));
+    act(() => useSessionStore.setState({ activeSessionId: "first" }));
+    act(() => useSessionStore.setState({ activeSessionId: "second" }));
+    const firstFrame = rows();
+    expect(firstFrame).toHaveLength(2);
+    // 走完首帧时还不能补挂，否则会阻塞这一帧的绘制。
+    act(() => { vi.advanceTimersToNextFrame(); });
+    expect(rows()).toHaveLength(2);
+    for (let i = 0; i < 3; i++) {
+      act(() => { vi.advanceTimersByTime(32); });
+    }
+    expect(rows()).toHaveLength(12);
+    expect(rows().at(-2)).toBe(firstFrame[0]);
+    expect(rows().at(-1)).toBe(firstFrame[1]);
+  });
+
   it.each([6, 8, 14])("已显示 %i 轮时追加新轮次，不挤掉再挂回最早的回答", async (turns) => {
     useSessionStore.getState().seedPerfMessages(turns);
     const { container } = render(<SessionView />);

@@ -34,8 +34,8 @@ impl Audit {
     }
 
     fn semantic(&self) -> bool {
-        matches!(self.owner.as_str(), "query" | "query_snapshot" | "bind_snapshot" | "bind_preparing_java" | "resolve_request" | "resolve_page"
-            | "resolve" | "assist" | "symbols" | "symbol_batch" | "editor_query")
+        matches!(self.owner.as_str(), "query" | "query_snapshot" | "bind_snapshot" | "bind_prepared" | "resolve_request" | "resolve_page"
+            | "resolve" | "assist" | "symbols" | "saved_symbols" | "symbol_batch" | "editor_query")
     }
 }
 
@@ -162,12 +162,13 @@ fn registered_navigation_boundaries() {
         assert!(declared.insert(key, values).is_none());
     }
     for (file, scopes) in [
-        ("live_navigation.rs", "MAX_BYTES load query query_snapshot editor_query"),
-        ("live_navigation/indexing.rs", "run"),
+        ("live_navigation.rs", "MAX_BYTES shared_budget load query query_snapshot editor_query"),
+        ("live_navigation/indexing.rs", "wait_for_release run"),
         ("language_services/domain/rebuild/background.rs", "background"),
         ("language_services/mod.rs", "SLICE symbols resolve resolve_page resolve_request"),
-        ("language_services/domain.rs", "open install bind_snapshot bind_preparing_java"),
+        ("language_services/domain.rs", "open install bind_snapshot bind_prepared prepare_java_relations"),
         ("language_services/search.rs", "symbol_batch"),
+        ("language_services/saved_symbols.rs", "saved_symbols"),
         ("language_services/assistance.rs", "assist"),
     ] {
         let report = scan(&fs::read_to_string(Path::new("src").join(file)).unwrap());

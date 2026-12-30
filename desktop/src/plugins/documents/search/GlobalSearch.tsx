@@ -1,3 +1,4 @@
+import { sourceSelection } from "../editor/chatContext.ts";
 import { isEditingShortcut, projectFind, useSearchShortcuts } from "./projectFind.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { codeOptions } from "../../../shared/codeOptions.ts";
@@ -20,6 +21,8 @@ import { SearchContext } from "./SearchContext.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   ClockIcon,
+  CodeIcon,
+  FileIcon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
   XIcon,
@@ -68,7 +71,7 @@ function startSearchTiming() {
 export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScope: () => object | undefined }) {
   const { shortcuts } = useDocumentControls();
   const notify = useFeedback();
-  const [open, set] = useState<boolean | string>(false);
+  const [open, set] = useState<boolean | { id: string; query?: string }>(false);
   const composing = useRef(false);
   const grant = useGrant(props.documents);
   const local =
@@ -92,24 +95,50 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
         if (!authorized && !notify) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (authorized) set(authorized.id);
+        if (authorized) set({ id: authorized.id, query: sourceSelection(e.target) });
         else notify?.({
           variant: "info",
           message: isRemoteProjectPath(props.root)
             ? "远程项目仅支持文件名搜索。"
             : navigationPreference.read() === "on"
               ? "当前工作区尚未授权，暂时无法搜索项目内容。"
-              : "请在设置 → 编辑器中开启代码智能，再搜索项目内容。",
+              : "请在设置 → 代码智能中开启功能，再搜索项目内容。",
         });
       }
     }
-    if (shortcuts) return shortcuts.bind("global.projectSearch", (e) => {
+    // 搜狗拼音在可编辑文本上可能只送达 Ctrl+Shift+F 的 keyup。
+    // 正常按下已交给快捷键服务，松开不重复打开或提示。
+    let sawDown = false;
+    const remember = (e: KeyboardEvent) => {
+      if (e.code === "KeyF") sawDown = true;
+    };
+    const release = (e: KeyboardEvent) => {
+      if (e.code !== "KeyF") return;
+      const paired = sawDown;
+      sawDown = false;
+      if (paired || !projectFind(e) || !(e.target instanceof Element)) return;
+      const field = e.target.closest(".cm-content,[data-file-find]");
+      if (!field || field.closest('[hidden],[inert],[role="menu"],[data-shortcut-capture],[data-voice-shortcut]')) return;
+      const dialog = field.closest('[role="dialog"]');
+      if (dialog && !dialog.hasAttribute("data-file-find")) return;
+      if (shortcuts && !shortcuts.keys("global.projectSearch").includes("Ctrl+Shift+F")) return;
+      key(e);
+    };
+    const unbind = shortcuts?.bind("global.projectSearch", (e) => {
+      remember(e);
       if (isEditingShortcut(e)) return false;
       key(e);
       return e.defaultPrevented;
     });
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
+    window.addEventListener("keydown", remember, true);
+    window.addEventListener("keyup", release, true);
+    if (!shortcuts) window.addEventListener("keydown", key, true);
+    return () => {
+      unbind?.();
+      window.removeEventListener("keydown", remember, true);
+      window.removeEventListener("keyup", release, true);
+      if (!shortcuts) window.removeEventListener("keydown", key, true);
+    };
   }, [local, shortcuts, shortcutScope, notify, props.root]);
 
   const [memory, storeHistory] = useState<{
@@ -174,12 +203,14 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
     window.addEventListener("keydown", key);
     window.addEventListener("keyup", key);
     window.addEventListener("blur", end);
+    window.addEventListener("focusin", end, true);
     return () => {
       window.removeEventListener("keydown", key);
       window.removeEventListener("keyup", key);
       window.removeEventListener("compositionstart", start, true);
       window.removeEventListener("compositionend", end, true);
       window.removeEventListener("blur", end);
+      window.removeEventListener("focusin", end, true);
     };
   }, [shortcutScope]);
   const fallback = useCallback(
@@ -189,11 +220,12 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
   const start = isRemoteProjectPath(props.root)
     ? fallback
     : props.documents.openFileSearch;
-  if (typeof open === "string")
-    return local && open === local.id ? (
+  if (typeof open === "object")
+    return local && open.id === local.id ? (
       <TextSearch
         {...props}
         key={local.id}
+        initialQuery={open.query}
         grant={local}
         close={() => set(false)}
       />
@@ -203,7 +235,7 @@ export function GlobalSearch({ shortcutScope, ...props }: Props & { shortcutScop
       {...props}
       start={start}
       textSearch={() => {
-        if (local?.current()) set(local.id);
+        if (local?.current()) set({ id: local.id });
       }}
       history={history}
       save={save}
@@ -535,7 +567,7 @@ function Search({
     },
     [],
   );
-  const { addToChat, addHint, find } = useSearchShortcuts();
+  const { find } = useSearchShortcuts();
   const draft = useDraftContext(root);
   const canAdd =
     !!draft &&
@@ -668,15 +700,9 @@ function Search({
   return (
     <ModalShell
       label="全局搜索"
-      size="fileSearch"
+      size={canPreview ? "globalPreview" : "globalSearch"}
       onDismiss={() => (isHistory ? historyMode(false) : close())}
       onPanelKeyDown={(e) => {
-        if (addToChat(e.nativeEvent)) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (canAdd && row) void choose(row, true);
-          return;
-        }
         if (find(e.nativeEvent) && semantic?.current() && current()) {
           e.preventDefault();
           e.stopPropagation();
@@ -740,14 +766,22 @@ function Search({
         }
       }}
     >
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-ui-sm">
-        <h2 className="shrink-0 font-medium">全局搜索</h2>
-        <span
-          data-hint={base}
-          className="min-w-0 flex-1 truncate text-center text-ink-subtle"
-        >
-          {pathName(base)} / 当前工作区
-        </span>
+      <div role="toolbar" aria-label="搜索分类" className="flex shrink-0 items-center gap-1 px-2 pt-2">
+        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+          {tabs.map((t) => (
+            <ActionButton
+              key={t}
+              tone="menu"
+              disabled={!enabled(t)}
+              title={!enabled(t) ? "请先在本地项目启用代码导航" : undefined}
+              aria-pressed={mode === t}
+              className="shrink-0 aria-pressed:bg-(--color-selected)"
+              onClick={() => switchTab(t)}
+            >
+              {t}
+            </ActionButton>
+          ))}
+        </div>
         {semantic && mode !== "操作" && (
           <IconButton
             aria-label="预览搜索结果"
@@ -777,21 +811,6 @@ function Search({
           <XIcon className="ui-icon-14" />
         </IconButton>
       </div>
-      <div className="flex shrink-0 gap-1 overflow-x-auto px-3 pt-2">
-        {tabs.map((t) => (
-          <ActionButton
-            key={t}
-            tone="menu"
-            disabled={!enabled(t)}
-            title={!enabled(t) ? "请先在本地项目启用代码导航" : undefined}
-            aria-pressed={mode === t}
-            className="shrink-0 aria-pressed:bg-(--color-selected)"
-            onClick={() => switchTab(t)}
-          >
-            {t}
-          </ActionButton>
-        ))}
-      </div>
       <div className="flex items-center gap-1 border-b border-line p-2">
         <PageFilterSearch
           className="min-w-0 flex-1"
@@ -819,6 +838,12 @@ function Search({
           value={input}
           onChange={(value) => reset(value)}
         />
+        <span
+          data-hint={base}
+          className="min-w-0 max-w-[32%] truncate text-ui-sm text-center text-ink-subtle"
+        >
+          {pathName(base)} / 当前工作区
+        </span>
         {history.queries.length > 0 && (
           <IconButton
             aria-label="最近查询"
@@ -863,7 +888,7 @@ function Search({
         className={
           canPreview
             ? "grid min-h-0 flex-1 grid-rows-2 sm:grid-cols-2 sm:grid-rows-1"
-            : "flex min-h-0 flex-1"
+            : "flex min-h-0 flex-auto"
         }
       >
         <div
@@ -891,52 +916,47 @@ function Search({
                   {q}
                 </ActionButton>
               ))
-            : rows.map(({ row: r, key }, i) => (
-                <div key={key}>
-                  {r.group && r.group !== rows[i - 1]?.row.group && (
-                    <h3 className="px-2 py-1 text-ui-sm text-ink-subtle">
-                      {r.group}
-                    </h3>
-                  )}
-                  <ActionButton
-                    tone="menu"
-                    role="option"
-                    aria-selected={index === i}
-                    align="start"
-                    disabled={r.dirty}
-                    id={"global-hit-" + i}
-                    className="w-full aria-selected:bg-(--color-selected)"
-                    onClick={() => {
-                      confirmation.current++;
-                      report("");
-                      focus(key);
-                      if (!canPreview) void choose(r);
-                      else field.current?.focus();
-                    }}
-                    onDoubleClick={() => {
-                      if (canPreview) void choose(r);
-                    }}
-                  >
-                    {r.kind
-                      ? (r.dirty ? "未保存 · " : "") +
-                        r.name +
-                        " · " +
-                        (r.route
-                          ? (r.route.direction === "definition"
-                              ? "Java 定义"
-                              : "Web 调用") +
-                            (r.route.uncertain ? " · 不确定候选" : "")
-                          : r.kind) +
-                        " · " +
-                        normalizePath(r.path).slice(
-                          normalizePath(base).replace(/\/$/, "").length + 1,
-                        ) +
-                        " · " +
-                        r.line
-                      : r.name}
-                  </ActionButton>
-                </div>
-              ))}
+            : rows.map(({ row: r, key }, i) => {
+                const { name, detail } = resultLabel(r, base);
+                return (
+                  <div key={key}>
+                    {r.group && r.group !== rows[i - 1]?.row.group && (
+                      <h3 className="px-2 py-1 text-ui-sm text-ink-subtle">
+                        {r.group}
+                      </h3>
+                    )}
+                    <ActionButton
+                      tone="menu"
+                      role="option"
+                      aria-selected={index === i}
+                      align="start"
+                      disabled={r.dirty}
+                      id={"global-hit-" + i}
+                      data-hint={[name, detail].filter(Boolean).join("  ")}
+                      leadingIcon={r.kind || r.action
+                        ? <CodeIcon className="ui-icon-16 shrink-0 text-ink-subtle" />
+                        : <FileIcon className="ui-icon-16 shrink-0 text-ink-subtle" />}
+                      trailingIcon={detail && (
+                        <span dir="rtl" className="min-w-0 truncate text-ui-sm text-ink-subtle">
+                          <bdi>{detail}</bdi>
+                        </span>
+                      )}
+                      className="w-full aria-selected:bg-(--color-selected)"
+                      onClick={() => {
+                        confirmation.current++;
+                        report("");
+                        focus(key);
+                        field.current?.focus();
+                      }}
+                      onDoubleClick={() => {
+                        void choose(r);
+                      }}
+                    >
+                      {name}
+                    </ActionButton>
+                  </div>
+                );
+              })}
           {!isHistory && files.loadMore && (
             <ActionButton tone="menu" onClick={files.loadMore}>
               更多文件
@@ -992,7 +1012,7 @@ function Search({
       )}
       <small
         role="status"
-        className="border-t border-line px-3 py-2 text-ui-sm text-ink-subtle"
+        className="empty:hidden border-t border-line px-3 py-2 text-ui-sm text-ink-subtle"
       >
         {canAdd && row && (
           <ActionButton
@@ -1000,7 +1020,7 @@ function Search({
             className="float-right"
             onClick={() => void choose(row, true)}
           >
-            ＋ 加入当前会话{addHint}
+            ＋ 加入当前会话
           </ActionButton>
         )}
         {isHistory
@@ -1011,7 +1031,7 @@ function Search({
               : !enabled(mode)
                 ? "当前工作区未启用代码导航"
                 : rows.length
-                  ? "↑ ↓ 选择　Enter 打开　Esc 关闭"
+                  ? null
                   : query
                     ? "未找到匹配项"
                     : mode === "全部" || mode === "文件"
@@ -1020,4 +1040,19 @@ function Search({
       </small>
     </ModalShell>
   );
+}
+
+function resultLabel(row: Row, base: string) {
+  const relative = normalizePath(row.path).slice(normalizePath(base).replace(/\/$/, "").length + 1);
+  const kind = row.route
+    ? (row.route.direction === "definition" ? "Java 定义" : "Web 调用") +
+      (row.route.uncertain ? " · 不确定候选" : "")
+    : row.kind;
+  const name = kind
+    ? (row.dirty ? "未保存 · " : "") + row.name + " · " + kind
+    : row.action ? row.name : pathName(row.name);
+  const detail = kind
+    ? relative + (row.line ? ":" + row.line + (row.range ? ":" + (row.range.start.character + 1) : "") : "")
+    : relative.slice(0, Math.max(0, relative.lastIndexOf("/")));
+  return { name, detail };
 }

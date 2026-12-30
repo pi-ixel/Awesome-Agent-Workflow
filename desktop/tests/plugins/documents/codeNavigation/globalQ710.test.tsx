@@ -158,8 +158,8 @@ it.each([false, true])("没有可见文件面板时搜索不拦截，焦点留�
   }
 });
 it.each([
-  [root, "off", "请在设置 → 编辑器中开启代码智能，再搜索项目内容。"],
-  [root, "unavailable", "请在设置 → 编辑器中开启代码智能，再搜索项目内容。"],
+  [root, "off", "请在设置 → 代码智能中开启功能，再搜索项目内容。"],
+  [root, "unavailable", "请在设置 → 代码智能中开启功能，再搜索项目内容。"],
   [root, "on", "当前工作区尚未授权，暂时无法搜索项目内容。"],
   ["//aaw-remote/test/project", "off", "远程项目仅支持文件名搜索。"],
 ] as const)("未获正文搜索权限时只提示原因 %s %s", (project, preference, message) => {
@@ -213,10 +213,9 @@ it("双 Shift 显示六分类、当前工作区、去重的最近与会话文件
   for (const tab of ["全部", "类", "文件", "符号", "接口", "操作"])
     expect(screen.getByRole("button", { name: tab })).toBeTruthy();
   expect(screen.getByText(/当前工作区/)).toBeTruthy();
-  expect(screen.getAllByRole("option").map((r) => r.textContent)).toEqual([
-    "Api.java",
-    "src/Other.ts",
-  ]);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(screen.getByRole("option", { name: /Other.ts.*src/ })).toBeTruthy();
+  expect(screen.getByText("Api.java")).toBeTruthy();
   expect(screen.getByText("本会话修改")).toBeTruthy();
   expect(preview).not.toHaveBeenCalled();
   expect(page).not.toHaveBeenCalled();
@@ -439,8 +438,8 @@ it("切换会话后旧确认不打开，新会话不能看到旧查询和变更"
   await act(() => Promise.resolve(finish(true)));
   expect(first.openPath).not.toHaveBeenCalled();
   expect(openPath).not.toHaveBeenCalled();
-  expect(screen.queryByText("src/Other.ts")).toBeNull();
-  expect(screen.getByText("feature/New.ts")).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /Other.ts.*src/ })).toBeNull();
+  expect(screen.getByRole("option", { name: /New.ts.*feature/ })).toBeTruthy();
   expect(screen.queryByLabelText("最近查询")).toBeNull();
 });
 
@@ -453,20 +452,20 @@ it("缺少文件版本时不读盘预览，持久偏好不含搜索词或路径"
   expect(preview).not.toHaveBeenCalled();
   expect(localStorage.getItem("aaw-desktop/global-search-preview")).toBe("1");
 });
-it("接口分类首个符号页没有接口时不误报全局无匹配，可翻到第 151 条", async () => {
+it.each([["接口", "interface"], ["类", "class"]])("%s 首页只有方法时继续翻到唯一的第 151 条", async (tab, kind) => {
   const { grant } = setup();
   grant.symbols.mockResolvedValue({
     ...result(
       Array.from({ length: 150 }, (_, i) => ({
         ...symbol,
         kind: "method",
-        name: "m" + i,
+        name: "ApiMethod" + i,
       })),
     ),
     ...{ offset: 0, total: 151, ticket: 3, epoch: 7 },
   });
   const symbolsPage = vi.fn(() => Promise.resolve(({
-    ...result([symbol]),
+    ...result([{ ...symbol, kind }]),
     offset: 150,
     total: 151,
     ticket: 3,
@@ -474,12 +473,12 @@ it("接口分类首个符号页没有接口时不误报全局无匹配，可翻�
   })));
   Object.assign(grant, { symbolsPage });
   open();
-  fireEvent.click(screen.getByRole("button", { name: "接口" }));
+  fireEvent.click(screen.getByRole("button", { name: tab }));
   type("Api");
   await screen.findByText(/当前页没有此类结果/);
   expect(screen.queryByText("未找到匹配项")).toBeNull();
   fireEvent.click(screen.getByText("下一页"));
-  await screen.findByText(/^Api · interface/);
+  await screen.findByText(new RegExp("^Api · " + kind));
   expect(symbolsPage).toHaveBeenCalledWith("Api", expect.anything(), 150);
 });
 const httpRow: Row = {
@@ -590,26 +589,18 @@ it("路由 IPC 拒绝取消后的返回、错票页和切换会话后的旧页",
   current = false;
   await expect(turn).rejects.toThrow("失效");
 });
-it("全局搜索跟随加入会话的改绑与清除，旧键不会追加源码", async () => {
+it("全局搜索仅按钮引用，旧快捷键不会追加源码", async () => {
   const keys = searchShortcuts();
   const { draft, openPath } = setup(keys);
   const input = open();
   fireEvent.click(screen.getByRole("button", { name: "符号" }));
   type("Api");
   const button = await screen.findByText(/加入当前会话/);
-  expect(button).toHaveTextContent("Ctrl+Enter");
-  act(() => keys.service.update("editor.addToChat", ["F9", "Alt+Shift+J"]));
-  expect(fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })).toBe(true);
-  expect(button).toHaveTextContent("F9 / Alt+Shift+J");
-  expect(fireEvent.keyDown(input, { key: "F9", isComposing: true })).toBe(true);
-  expect(draft.put).not.toHaveBeenCalled();
-  fireEvent.keyDown(input, { key: "j", altKey: true, shiftKey: true });
-  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
-  act(() => keys.service.update("editor.addToChat", []));
   expect(button.textContent?.trim()).toBe("＋ 加入当前会话");
-  expect(fireEvent.keyDown(input, { key: "F9" })).toBe(true);
   expect(fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })).toBe(true);
-  expect(draft.put).toHaveBeenCalledTimes(1);
+  expect(draft.put).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
   expect(openPath).not.toHaveBeenCalled();
 });
 
@@ -661,8 +652,8 @@ it("文件只交给相同草稿的输入框，不能投递给其他会话", asyn
     },
   );
   try {
-    const input = open();
-    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    open();
+    fireEvent.click(await screen.findByText(/加入当前会话/));
     await waitFor(() => expect(received).toHaveBeenCalledTimes(1));
     expect(JSON.parse(String(received.mock.calls[0]![0]))).toEqual({
       type: "file",
@@ -728,13 +719,10 @@ it("全局搜索保留双向切页，冲突绑定不会把当前结果加入草�
   const input = open();
   type("Api");
   await screen.findByText(/^Api · interface/);
-  act(() => {
-    keys.service.update("editor.addToChat", ["Ctrl+Tab", "Ctrl+Shift+Tab", "F9"]);
-  });
   fireEvent.keyDown(input, { key: "Tab", ctrlKey: true });
   expect(screen.getByRole("button", { name: "类" })).toHaveAttribute("aria-pressed", "true");
   await screen.findByText(/^Api · interface/);
-  expect(screen.getByText(/加入当前会话/).textContent?.trim()).toBe("＋ 加入当前会话 · F9");
+  expect(screen.getByText(/加入当前会话/).textContent?.trim()).toBe("＋ 加入当前会话");
   fireEvent.keyDown(input, { key: "Tab", ctrlKey: true, shiftKey: true });
   expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true");
   await screen.findByText(/^Api · interface/);
@@ -746,17 +734,14 @@ it("全局搜索保留双向切页，冲突绑定不会把当前结果加入草�
   expect(openPath).not.toHaveBeenCalled();
 });
 
-it("替换全文快捷键后只触发加入会话，切换会话中不追加旧选区", async () => {
+it("切换会话中不追加旧选区，切换完成后只能主动点击引用", async () => {
   const keys = searchShortcuts();
   const { draft, openPath } = setup(keys);
   const input = open();
   fireEvent.click(screen.getByRole("button", { name: "符号" }));
   type("Api");
   await screen.findByText(/加入当前会话/);
-  const binding = ["Ctrl+Shift+F"];
-  expect(() => keys.service.update("editor.addToChat", binding)).toThrow("冲突");
-  act(() => keys.service.update("editor.addToChat", binding, true));
-  const key = { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true };
+  const key = { key: "Enter", ctrlKey: true };
   act(() => draft.session.setState({ openingSessionId: "two" }));
   expect(screen.queryByText(/加入当前会话/)).toBeNull();
   fireEvent.keyDown(input, key);
@@ -764,6 +749,8 @@ it("替换全文快捷键后只触发加入会话，切换会话中不追加旧�
   expect(draft.put).not.toHaveBeenCalled();
   act(() => draft.session.setState({ openingSessionId: null, activeSessionId: "two" }));
   fireEvent.keyDown(input, key);
+  expect(draft.put).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText(/加入当前会话/));
   await waitFor(() =>
     expect(draft.put).toHaveBeenCalledWith(draft.editor.activeScope!(root), [
       expect.objectContaining({ quote: "Api", path: file }),
@@ -808,4 +795,88 @@ it("全局搜索框中 Ctrl+Shift+F 进入当前工作区全文搜索", () => {
   const input = open();
   fireEvent.keyDown(input, {key:"F", code:"KeyF", ctrlKey:true, shiftKey:true});
   expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+});
+it("组合输入控件失焦未送达结束事件后，普通编辑区 Ctrl+Shift+F 仍聚焦项目搜索", () => {
+  setup(searchShortcuts());
+  const previous = document.createElement("textarea");
+  const editor = document.createElement("div");
+  editor.dataset.shortcutScope = "editor";
+  editor.contentEditable = "true";
+  editor.tabIndex = 0;
+  document.body.append(previous, editor);
+  try {
+    const find = { key: "F", code: "KeyF", shiftKey: true, ctrlKey: true };
+    previous.focus();
+    fireEvent.compositionStart(previous);
+    expect(fireEvent.keyDown(previous, find)).toBe(true);
+    previous.remove();
+    editor.focus();
+    fireEvent.keyDown(editor, find);
+    expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+  } finally {
+    previous.remove();
+    editor.remove();
+  }
+});
+it.each([false, true])("输入法只送达 Ctrl+Shift+F 松键时项目搜索可见且聚焦，文件查找栏=%s", (bar) => {
+  const keys = searchShortcuts();
+  setup(keys);
+  const root = document.createElement("div");
+  root.dataset.shortcutScope = "editor";
+  const field = document.createElement(bar ? "input" : "div");
+  if (bar) {
+    root.setAttribute("role", "dialog");
+    root.dataset.fileFind = "";
+  } else {
+    field.className = "cm-content";
+    field.contentEditable = "true";
+  }
+  field.tabIndex = 0;
+  root.append(field);
+  document.body.append(root);
+  try {
+    field.focus();
+    const find = { key: "F", code: "KeyF", shiftKey: true, ctrlKey: true };
+    // 正常按下后即使对话框已关闭，松开也不能再次弹出。
+    fireEvent.keyDown(field, find);
+    expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    field.focus();
+    fireEvent.keyUp(field, find);
+    expect(screen.queryByLabelText("搜索内容")).toBeNull();
+    fireEvent.keyUp(field, { ...find, shiftKey: false });
+    fireEvent.keyUp(field, { ...find, isComposing: true });
+    expect(screen.queryByLabelText("搜索内容")).toBeNull();
+    act(() => keys.service.update("global.projectSearch", []));
+    fireEvent.keyUp(field, find);
+    expect(screen.queryByLabelText("搜索内容")).toBeNull();
+    act(() => keys.service.update("global.projectSearch", undefined));
+    fireEvent.keyUp(field, find);
+    expect(screen.getByRole("dialog", { name: "项目内容搜索" })).toBeVisible();
+    expect(screen.getByLabelText("搜索内容")).toHaveFocus();
+  } finally {
+    root.remove();
+  }
+});
+it("紧凑搜索将分类和预览放在同一工具栏，空闲时不重复提示", () => {
+  setup();
+  open();
+  const toolbar = screen.getByRole("toolbar", { name: "搜索分类" });
+  expect(toolbar.contains(screen.getByLabelText("预览搜索结果"))).toBe(true);
+  expect(toolbar.contains(screen.getByRole("button", { name: "类" }))).toBe(true);
+  expect(screen.queryByText(/↑ ↓ 选择/)).toBeNull();
+});
+
+it("关闭预览时单击仅选择，双击才打开文件", async () => {
+  const { openPath, preview, grant } = setup();
+  grant.location.mockResolvedValue(root + "/src/Other.ts");
+  open();
+  const other = screen.getAllByRole("option")[1]!;
+  fireEvent.click(other);
+  await act(async () => { await Promise.resolve(); });
+  expect(other.getAttribute("aria-selected")).toBe("true");
+  expect(openPath).not.toHaveBeenCalled();
+  expect(preview).not.toHaveBeenCalled();
+  fireEvent.doubleClick(other);
+  await waitFor(() => expect(openPath).toHaveBeenCalledTimes(1));
 });

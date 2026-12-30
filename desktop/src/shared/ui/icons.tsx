@@ -8,7 +8,7 @@
  *   的 flex items-center 承担；
  * - 纯装饰图标一律 aria-hidden（语义在按钮的 aria-label / title 上）。
  */
-import { Svg, type IconProps } from "./UiIcon.tsx";
+import { Svg, UiIcon, type IconProps } from "./UiIcon.tsx";
 import { useId } from "react";
 
 export type { IconProps } from "./UiIcon.tsx";
@@ -133,12 +133,34 @@ export function ChevronUpIcon(props: IconProps) {
   );
 }
 
+/** 侧栏收起按钮，外侧箭头较深，展开时由调用方镜像。 */
+export function ChevronsLeftIcon(props: IconProps) {
+  return (
+    <Svg viewBox="0 0 14 14" strokeWidth={1.35} {...props}>
+      <path d="M5.65 4.2 3.2 7l2.45 2.8" />
+      <path d="M10.45 4.2 8 7l2.45 2.8" opacity={0.32} />
+    </Svg>
+  );
+}
+
 /** 关闭 / 移除 ✕。 */
 export function XIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M18 6 6 18" />
       <path d="m6 6 12 12" />
+    </Svg>
+  );
+}
+
+/** 礼盒（年度回顾入口）。 */
+export function GiftIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="8" width="18" height="4" rx="1" />
+      <path d="M12 8v13" />
+      <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+      <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
     </Svg>
   );
 }
@@ -366,6 +388,23 @@ export function SlidersHorizontalIcon(props: IconProps) {
 }
 
 /** 源码：lucide code 几何。 */
+export function CodeSlashIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m6 7-5 5 5 5m12-10 5 5-5 5M15 3l-6 18" />
+    </Svg>
+  );
+}
+
+export function KeyboardIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2" y="5" width="20" height="14" rx="3" />
+      <path d="M6 9h.5m3.5 0h.5m3.5 0h.5m3.5 0h.5M6 12h.5m3.5 0h.5m3.5 0h.5m3.5 0h.5M8 15.5h8" />
+    </Svg>
+  );
+}
+
 export function CodeIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -603,6 +642,14 @@ export function SearchIcon(props: IconProps) {
     <Svg {...props}>
       <circle cx="11" cy="11" r="8" />
       <path d="m21 21-4.3-4.3" />
+    </Svg>
+  );
+}
+
+export function SquarePenIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12.5 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6.5M10.5 11.2 18.6 3a1.85 1.85 0 0 1 2.6 2.65L13 13.8l-3.9 1.1Z" />
     </Svg>
   );
 }
@@ -1081,6 +1128,78 @@ export function SquareIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <rect x="5" y="5" width="14" height="14" rx="2" />
+    </Svg>
+  );
+}
+
+/** 通用统计用固定装饰弧，额度入口只显示真实的剩余比例。 */
+export function CreditIcon({
+  className,
+  ratio = null,
+  usageOnly = false,
+}: {
+  readonly className?: string;
+  readonly ratio?: number | null;
+  readonly usageOnly?: boolean;
+}) {
+  const fill = ratio === null ? null : Math.max(0, Math.min(1, ratio));
+  const decorative = usageOnly && fill === null;
+  const arc = decorative ? 58 : (fill ?? 0) * 100;
+  return (
+    <UiIcon className={className} viewBox="0 0 24 24" fill="none">
+      <circle
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        opacity={0.2}
+      />
+      {arc > 0 && (
+        <circle
+          data-credit-ring={decorative ? undefined : ""}
+          cx="12"
+          cy="12"
+          r="10"
+          pathLength="100"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeDasharray={`${arc} 100`}
+          transform="rotate(-90 12 12)"
+        />
+      )}
+      <rect
+        x="8.6" y="8.6" width="6.8" height="6.8" rx="1.25"
+        transform="rotate(45 12 12)" fill="currentColor" opacity="0.42"
+      />
+    </UiIcon>
+  );
+}
+
+export function MoonIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M20.8 14.2A9 9 0 0 1 9.8 3.2a9 9 0 1 0 11 11Z" />
+    </Svg>
+  );
+}
+
+export function SunIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="4.5" />
+      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5" />
+    </Svg>
+  );
+}
+
+export function HardDriveIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m2 13 3-8a2 2 0 0 1 2-1h10a2 2 0 0 1 2 1l3 8" />
+      <rect x="2" y="12" width="20" height="8" rx="2" />
+      <path d="M6 16h.1M10 16h.1" />
     </Svg>
   );
 }

@@ -28,6 +28,8 @@ type Sizing =
 export type ColumnResizerProps = Sizing & {
   readonly defaultWidthPx: number;
   readonly minPx: number;
+  /** 允许指针越过键盘调宽下限，交由面板在松手时决定是否折叠。 */
+  readonly pointerMinPx?: number;
   readonly maxPx: number;
   readonly readBounds?: () => SizeBounds;
   readonly paneRef?: RefObject<HTMLElement | null>;
@@ -92,6 +94,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
   const current = useRef(props);
   const stopDrag = useRef<(() => void) | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [suppressHover, setSuppressHover] = useState(false);
   const frame = useFrameTask();
 
   useLayoutEffect(() => {
@@ -119,14 +122,18 @@ export function ColumnResizer(props: ColumnResizerProps) {
       return;
     event.preventDefault();
     const handle = event.currentTarget;
-    handle.focus({ preventScroll: true });
+    // 自动吸附会把分隔线移到指针之外，不能留下鼠标触发的焦点高亮。
+    if (props.pointerMinPx !== undefined) {
+      handle.blur();
+      setSuppressHover(true);
+    } else handle.focus({ preventScroll: true });
     const pointerId = event.pointerId;
     if (Number.isFinite(pointerId)) handle.setPointerCapture?.(pointerId);
     const offset = (event: PointerEvent) =>
       vertical ? event.clientY : event.clientX;
     const origin = offset(event.nativeEvent);
     const range = bounds(props);
-    const initial = clampWidth(readWidth(props), range.min, range.max);
+    const initial = clampWidth(readWidth(props), props.pointerMinPx ?? range.min, range.max);
     const direction = growDirection === "end" ? 1 : -1;
     let width = initial;
     let resized = false;
@@ -139,7 +146,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
     const measure = (event: PointerEvent) => {
       const { min, max } = bounds(current.current);
       const delta = (offset(event) - origin) * direction;
-      return clampWidth(initial + delta, min, max);
+      return clampWidth(initial + delta, props.pointerMinPx ?? min, max);
     };
     const move = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return;
@@ -153,7 +160,8 @@ export function ColumnResizer(props: ColumnResizerProps) {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("blur", finish);
+      window.removeEventListener("blur", interrupt);
+      window.removeEventListener("keydown", escape);
       handle.removeEventListener("lostpointercapture", lost);
       document.removeEventListener("selectstart", preventSelection, true);
       frame.cancel();
@@ -174,7 +182,11 @@ export function ColumnResizer(props: ColumnResizerProps) {
       finish();
     };
     const lost = (event: PointerEvent) => {
-      if (event.pointerId === pointerId) finish();
+      if (event.pointerId === pointerId) interrupt();
+    };
+    const interrupt = () => props.pointerMinPx === undefined ? finish() : revert();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") revert();
     };
     const cancel = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return;
@@ -182,6 +194,9 @@ export function ColumnResizer(props: ColumnResizerProps) {
         finish();
         return;
       }
+      revert();
+    };
+    const revert = () => {
       detach();
       if (resized) apply(initial);
       setDragging(false);
@@ -191,7 +206,8 @@ export function ColumnResizer(props: ColumnResizerProps) {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
-    window.addEventListener("blur", finish);
+    window.addEventListener("blur", interrupt);
+    if (props.pointerMinPx !== undefined) window.addEventListener("keydown", escape);
     handle.addEventListener("lostpointercapture", lost);
     document.addEventListener("selectstart", preventSelection, true);
     stopDrag.current = () => {
@@ -211,10 +227,18 @@ export function ColumnResizer(props: ColumnResizerProps) {
     placement === "overlay"
       ? "absolute inset-y-0 -left-1 z-10 w-2"
       : placement === "seam"
-        ? "relative z-10 h-full w-px bg-line before:absolute before:inset-y-0 before:-left-1 before:w-[9px] before:content-['']"
+        ? "relative z-10 h-full w-px bg-line"
         : vertical
           ? "relative h-1 w-full"
           : "relative h-full w-1";
+  // 热区独立于布局轨道，沿实际分界线居中。
+  const hitArea = vertical
+    ? "inset-x-0 h-[12px] top-1/2 -translate-y-1/2"
+    : placement !== "flow"
+      ? "inset-y-0 w-[12px] left-1/2 -translate-x-1/2"
+      : growDirection === "end"
+        ? "inset-y-0 w-[12px] -left-[6px]"
+        : "inset-y-0 w-[12px] -right-[6px]";
   const indicator = vertical
     ? `inset-x-2 h-0.5 ${growDirection === "end" ? "top-0" : "bottom-0"}`
     : `inset-y-2 w-0.5 ${placement !== "flow" ? "left-1/2 -translate-x-1/2" : growDirection === "end" ? "left-0" : "right-0"}`;
@@ -231,6 +255,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
       data-hint={hint}
       data-resizing={dragging || undefined}
       onPointerDown={start}
+      onPointerLeave={() => setSuppressHover(false)}
       onDoubleClick={props.onReset ?? (() => {
         const { min, max } = bounds(props);
         commit(clampWidth(props.defaultWidthPx, min, max));
@@ -245,6 +270,8 @@ export function ColumnResizer(props: ColumnResizerProps) {
           return;
         event.preventDefault();
         const { min, max } = bounds(props);
+        if (props.pointerMinPx !== undefined && readWidth(props) < min &&
+          (event.key === decrease || event.key === "Home")) return;
         const step =
           (event.key === increase ? 16 : -16) *
           (growDirection === "end" ? 1 : -1);
@@ -256,11 +283,12 @@ export function ColumnResizer(props: ColumnResizerProps) {
               : clampWidth(readWidth(props) + step, min, max);
         commit(width);
       }}
-      className={`group flex shrink-0 touch-none items-stretch outline-none ${position} ${vertical ? "cursor-ns-resize" : "cursor-ew-resize"}`}
+      className={`group/resizer flex shrink-0 touch-none items-stretch outline-none ${position} ${vertical ? "cursor-ns-resize" : "cursor-ew-resize"}`}
     >
+      <span className={`absolute z-10 ${hitArea}`} />
       <span
         aria-hidden={true}
-        className={`pointer-events-none absolute rounded-pill bg-focus-ring opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[resizing=true]:opacity-100 ${indicator}`}
+        className={`pointer-events-none absolute rounded-pill bg-focus-ring opacity-0 transition-opacity motion-reduce:transition-none ${suppressHover ? "" : "group-hover/resizer:opacity-100"} group-focus-visible/resizer:opacity-100 group-data-[resizing=true]/resizer:opacity-100 ${indicator}`}
       />
     </div>
   );

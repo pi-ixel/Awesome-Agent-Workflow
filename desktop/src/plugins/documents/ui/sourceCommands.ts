@@ -3,6 +3,7 @@ import {
   addCursorBelow,
   copyLineDown,
   copyLineUp,
+  deleteLine,
   moveLineDown,
   moveLineUp,
   redo,
@@ -19,6 +20,12 @@ import {
 import { EditorView, keymap, type Command } from "@codemirror/view";
 import { Prec, EditorState, EditorSelection } from "@codemirror/state";
 import { indentService, indentUnit } from "@codemirror/language";
+import {
+  duplicate,
+  extendSelection,
+  shrinkSelection,
+  selectionHistory,
+} from "./selectionCommands.ts";
 import type { Shortcuts } from "../../workbench/service.ts";
 
 export const separateHistory = isolateHistory.of("full");
@@ -26,9 +33,28 @@ export const separateHistory = isolateHistory.of("full");
 const commands: Readonly<Record<string, Command>> = {
   undo,
   redo,
+  duplicate,
+  extendSelection,
+  shrinkSelection,
   goToLine: gotoLine,
   toggleComment: toggleLineComment,
   moveLineUp,
+  deleteLine,
+  splitLine(view) {
+    if (view.state.readOnly) return false;
+    // Ctrl+Enter 曾用于引用选区。拆行只插入换行，不能删除选中的代码。
+    const change = view.state.changeByRange(({ head }) => ({
+      changes: { from: head, insert: view.state.lineBreak },
+      range: EditorSelection.cursor(head),
+    }));
+    view.dispatch({
+      ...change,
+      scrollIntoView: true,
+      userEvent: "input",
+      annotations: separateHistory,
+    });
+    return true;
+  },
   moveLineDown,
   copyLineUp,
   copyLineDown,
@@ -86,6 +112,14 @@ const fallbackKeys = new Set([
   "Ctrl+y",
   "Ctrl+Shift+z",
   "Ctrl+d",
+  "Ctrl+enter",
+  "Ctrl+Shift+k",
+  "Ctrl+Shift+w",
+  "Ctrl+w",
+  "Ctrl+r",
+  "Ctrl+ ",
+  "Alt+j",
+  "Ctrl+Alt+Shift+j",
   "Ctrl+f",
   "Ctrl+h",
   "Ctrl+g",
@@ -99,7 +133,14 @@ const fallbackKeys = new Set([
   "Ctrl+Alt+arrowup",
   "Ctrl+Alt+arrowdown",
 ]);
-export const managedCommands = Prec.highest(
+export const managedCommands = Prec.highest([
+  selectionHistory,
+  // 同一位置的复制和删除连续发生时，仍应每次撤销一个动作。
+  EditorState.transactionExtender.of((tr) =>
+    tr.isUserEvent("input.copyline") || tr.isUserEvent("delete.line")
+      ? { annotations: separateHistory }
+      : null,
+  ),
   EditorView.domEventHandlers({
     keydown(event, view) {
       if (
@@ -118,7 +159,7 @@ export const managedCommands = Prec.highest(
       return fallbackKeys.has(chord);
     },
   }),
-);
+]);
 
 export function sourcePreferences(
   path: string,

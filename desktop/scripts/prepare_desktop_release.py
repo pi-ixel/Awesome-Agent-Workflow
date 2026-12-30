@@ -8,6 +8,7 @@ import sys
 import time
 
 from release_candidate import git, validate_head
+from release_evidence import has_proof
 
 REPO = "pi-ixel/Awesome-Agent-Workflow"
 
@@ -27,7 +28,7 @@ def check_run(run, base):
         raise ValueError("工作流未通过，请在 Actions 查看具体原因")
 
 
-def check_artifact(run, artifacts, rehearsal=False):
+def check_artifact(run, artifacts, head, rehearsal=False):
     suffix = f'-{run["id"]}-{run["run_attempt"]}'
     prefix = "desktop-prepared-" if not rehearsal else "desktop-rehearsal"
     expected = prefix + ("[0-9a-f]{64}" if not rehearsal else "") + suffix
@@ -35,6 +36,8 @@ def check_artifact(run, artifacts, rehearsal=False):
                and re.fullmatch(expected, a["name"])]
     if len(matched) != 1:
         raise ValueError("缺少唯一且未过期的候选包")
+    if not rehearsal and (not head or not has_proof(artifacts, run["id"], run["run_attempt"], head, matched[0])):
+        raise ValueError("候选包与本次实机验收凭据不匹配")
     return matched[0]
 
 
@@ -55,22 +58,25 @@ def dispatch(base, head, rehearsal=False):
         if time.monotonic() - start > 3600:
             raise TimeoutError("等待候选包超时")
         time.sleep(5)
-    artifact = check_artifact(run, api(path + "/artifacts")["artifacts"], rehearsal)
+    artifact = check_artifact(run, api(path + "/artifacts")["artifacts"], head, rehearsal)
     print(artifact["name"], f"{time.monotonic() - start:.1f}s", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("head", help="已推送到本仓库的单个发版提交完整 SHA")
-    parser.add_argument("--rehearse", action="store_true", help="预构建后演练复用与校验")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rehearse", action="store_true", help="预构建后演练复用与校验")
+    mode.add_argument("--resume", action="store_true", help="仅在 main 重新核验既有候选包，未命中则失败")
     args = parser.parse_args()
     base = api("commits/main")["sha"]
     validate_head(base, args.head)
     if api("commits/" + args.head)["commit"]["tree"]["sha"] != git(
             "rev-parse", args.head + "^{tree}").decode().strip():
         raise ValueError("远程发版树不一致")
-    dispatch(base, args.head)
-    if args.rehearse:
+    if not args.resume:
+        dispatch(base, args.head)
+    if args.rehearse or args.resume:
         dispatch(base, args.head, True)
     if api("commits/main")["sha"] != base:
         raise ValueError("主线已经更新，请基于最新 main 重新准备发版")

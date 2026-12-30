@@ -208,8 +208,7 @@ export function WorktreeDialog({
                 ) : (
                   <Listbox
                     label="起点"
-                    fullWidth
-                    className="min-h-[34px] text-ui-base"
+                    size="field"
                     value={start}
                     options={[{ value: "", label: "当前提交 (HEAD)" }, ...refs]}
                     onChange={choose}

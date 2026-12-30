@@ -800,6 +800,12 @@ async fn open_agent_tab(
 }
 
 fn show_agent_tab(app: &AppHandle, session_id: &str, tab_id: &str) -> Result<(), String> {
+    app.state::<BrowserHost>()
+        .runtime
+        .lock()
+        .map_err(|_| "BROWSER_LOCK_FAILED")?
+        .popups
+        .select(session_id, tab_id);
     tauri::Emitter::emit(
         app,
         "aaw://browser-visibility",
@@ -979,13 +985,51 @@ async fn call_tool(
 ) -> Result<Value, String> {
     let disabled = disabled_tools(app).await?;
     ensure_tool_enabled(&disabled, name)?;
-    super::tool::validate_tool_arguments(name, &arguments)?;
     let host = app.state::<BrowserHost>();
     if !host.agent_control_enabled() {
         return Err("AGENT_CONTROL_DISABLED".into());
     }
     let session_id = endpoint.session_id.as_deref().ok_or("ENDPOINT_NOT_BOUND")?;
     super::identity::resolve_session(session_id, runtime_meta)?;
+    // 排队期间不持有弹窗授权。拿到目标锁后再读取选中页和校验控制权。
+    let _target_guard = if matches!(
+        name,
+        "browser_click"
+            | "browser_press"
+            | "browser_fill"
+            | "browser_scroll"
+            | "browser_wait"
+            | "browser_snapshot"
+            | "browser_locate"
+            | "browser_select"
+            | "browser_frame"
+            | "browser_get_text"
+            | "browser_submit"
+            | "browser_screenshot"
+            | "browser_diagnostics"
+            | "browser_execute_script"
+            | "browser_navigate"
+            | "browser_upload"
+            | "browser_close_tab"
+    ) {
+        Some(super::agent_browser::lock_target(session_id).await?)
+    } else {
+        None
+    };
+    let mut arguments = arguments;
+    if super::tool::defaults_to_selected(name)
+        && let Some(obj) = arguments.as_object_mut()
+        && !obj.contains_key("tabId")
+        && let Some(active) = host
+            .runtime
+            .lock()
+            .map_err(|_| "BROWSER_LOCK_FAILED")?
+            .popups
+            .selected(session_id)
+    {
+        obj.insert("tabId".into(), json!(active));
+    }
+    super::tool::validate_tool_arguments(name, &arguments)?;
 
     if name == "browser_handoff" {
         let tab_id = arguments["tabId"].as_str().ok_or("MISSING_ARGUMENT")?;
@@ -1133,6 +1177,11 @@ async fn call_tool(
                 .and_then(|space| space.tabs.get(tab_id))
                 .cloned()
                 .ok_or("ACCESS_DENIED")?;
+            host.runtime
+                .lock()
+                .map_err(|_| "BROWSER_LOCK_FAILED")?
+                .popups
+                .select(session_id, tab_id);
             tauri::Emitter::emit(
                 app,
                 "aaw://browser-select",
@@ -1186,7 +1235,7 @@ async fn call_tool(
             match name {
                 "browser_back" => super::host::navigate_history(&webview, true).await?,
                 "browser_forward" => super::host::navigate_history(&webview, false).await?,
-                "browser_reload" => webview.reload().map_err(|error| error.to_string())?,
+                "browser_reload" => super::host::reload_view(&host,session_id,tab_id,&webview)?,
                 _ => {
                     let _ =
                         super::evidence::call_cdp(&webview, "Page.stopLoading", json!({})).await;
@@ -1251,7 +1300,7 @@ async fn call_tool(
             let tabs: Vec<_> = space.tabs.values().cloned().collect();
             Ok(json!({
                 "content": [{"type": "text", "text": serde_json::to_string(&tabs).map_err(|error| error.to_string())?}],
-                "structuredContent": {"tabs": tabs}
+                "structuredContent": {"tabs": tabs,"activeTabId":runtime.popups.selected(session_id)}
             }))
         }
         "browser_dialogs" => {
@@ -1585,6 +1634,23 @@ async fn call_tool(
             } else {
                 Vec::new()
             };
+            #[cfg(windows)]
+            // 已显示的 WebView 已能投递输入，不为每次点击增加主线程往返。
+            let _background = if matches!(name, "browser_click" | "browser_press")
+                && !super::native_glass::visible_for(session_id, tab_id)
+            {
+                super::webview2::background_input(super::host::find_webview(
+                    app, &host, session_id, tab_id,
+                )?)
+                .await?
+            } else {
+                None
+            };
+            let popup = if matches!(name, "browser_click" | "browser_press") {
+                super::popup::begin(&host, session_id, tab_id, name)?
+            } else {
+                None
+            };
             let data = super::agent_browser::exec_on_target(
                 Some(app),
                 session_id,
@@ -1595,11 +1661,23 @@ async fn call_tool(
             )
             .await?;
             super::host::refresh_tab_memory(app, session_id, tab_id);
-            let text = data.to_string();
-            Ok(json!({
-                "content": [{"type": "text", "text": text}],
-                "structuredContent": {"action": name, "result": data}
-            }))
+            let mut reply = json!({"action":name,"result":data});
+            let mut text = data.to_string();
+            if let Some(action) = popup {
+                action.finish(&mut reply).await?;
+                let mut details = serde_json::Map::new();
+                for field in ["openedTabs", "blockedPopups", "failedPopups"] {
+                    if let Some(rows) = reply.get(field) {
+                        details.insert(field.into(), rows.clone());
+                    }
+                }
+                if !details.is_empty() {
+                    details.insert("operationId".into(), reply["operationId"].clone());
+                    text.push('\n');
+                    text.push_str(&Value::Object(details).to_string());
+                }
+            }
+            Ok(json!({"content":[{"type":"text","text":text}],"structuredContent":reply}))
         }
         "browser_wait" => {
             let tab_id = arguments
@@ -1821,7 +1899,14 @@ async fn call_tool(
             )
             .await
             .unwrap_or_else(|_| json!([]));
-            let payload = json!({ "errors": errors, "console": console });
+            let (events, loss) = {
+                let rt = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+                (
+                    json!(rt.popups.events(session_id, tab_id)),
+                    rt.popups.loss(session_id),
+                )
+            };
+            let payload = json!({ "errors": errors, "console": console,"popupEvents":events,"popupLogLoss":loss });
             let text = payload.to_string();
             Ok(json!({"content":[{"type":"text","text":text}],"structuredContent":payload}))
         }

@@ -740,7 +740,8 @@ it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开
   const t = setup({ resolveOrList: () => Promise.resolve(page) }, mapperSource, mapperJava);
   mapperKey(await mapperView(javaMethod));
   const modal = await screen.findByRole("dialog", { name: "选择定义" });
-  expect(modal.textContent).toContain("SysUserMapper.xml · 2");
+  expect(modal.querySelector('[role="group"]')).toHaveAccessibleName(mapperXml);
+  expect(modal.querySelector(".route-file")).toHaveTextContent("2");
   const first = modal.querySelector(".route-hit button")!;
   expect(first).toHaveFocus();
   expect(first).not.toHaveAttribute("data-hint");
@@ -751,7 +752,7 @@ it("Mapper 单条推断定义保留候选，选择时授权已过期不能打开
   expect(screen.getByRole("img", { name: "部分结果" })).toBeTruthy();
   expect(t.panel().tabs).toHaveLength(1);
   t.grant.confirm = (path) => Promise.resolve(path !== mapperXml);
-  fireEvent.click(modal.querySelector(".route-hit button")!);
+  fireEvent.doubleClick(modal.querySelector(".route-hit button")!);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(t.panel().tabs).toHaveLength(1);
   expect(trailFor(t.grant).current).toBeUndefined();
@@ -884,7 +885,7 @@ it("跨文件定义即使只有一条精确候选，部分结果也须选择并�
   expect(screen.getByText("模块、依赖或源码未能完整解析")).toBeTruthy();
   expect(t.panel().tabs).toHaveLength(1);
   expect(confirm).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("runImpl"));
+  fireEvent.doubleClick(screen.getByText("runImpl"));
   await t.row(b);
   expect(confirm.mock.calls).toEqual([[b, 7], [a, 7], [b, 7], [a, 7]]);
   expect(resolveOrList).toHaveBeenCalledTimes(1);
@@ -917,7 +918,7 @@ it.each([mapperJava, mapperXml])("候选历史摘要等待期间宿主撤销文�
   t.grant.confirm = confirm;
   mapperKey(await mapperView(javaMethod));
   const modal = await screen.findByRole("dialog", { name: "选择定义" });
-  fireEvent.click(modal.querySelector(".route-hit button")!);
+  fireEvent.doubleClick(modal.querySelector(".route-hit button")!);
   await waitFor(() => expect(paused).toHaveBeenCalledTimes(2));
   // 整体工作区授权仍在，只有宿主对原文件版本的复核能察觉变化。
   expect(t.grant.current()).toBe(true);
@@ -934,7 +935,7 @@ it("快速定义选中候选只行内预览，显式打开时再次复权", asyn
   t.grant.confirm = confirm;
   await t.jump(a, "i", true);
   await screen.findByRole("dialog", { name: "预览定义" });
-  fireEvent.click(screen.getByText("runImpl"));
+  fireEvent.doubleClick(screen.getByText("runImpl"));
   const peek = await screen.findByLabelText("行内定义");
   expect(peek.textContent).toContain("Service.java");
   expect(t.panel().tabs).toHaveLength(1);
@@ -958,7 +959,7 @@ it("关闭快速定义列表后不再拦截下一次 Escape", async () => {
 it("快速定义显式打开时原候选已失效则收起预览", async () => {
   const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
   await t.jump(a, "i", true);
-  fireEvent.click(await screen.findByText("runImpl"));
+  fireEvent.doubleClick(await screen.findByText("runImpl"));
   await screen.findByLabelText("行内定义");
   t.grant.confirm = () => Promise.resolve(false);
   fireEvent.click(screen.getByText(/打开文件 ↗/));
@@ -1005,7 +1006,7 @@ it("定义候选复查失败不导航，不留历史", async () => {
   t.grant.confirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(true)
     .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await t.jump(a);
-  fireEvent.click(await screen.findByText("runImpl"));
+  fireEvent.doubleClick(await screen.findByText("runImpl"));
   await waitFor(() => expect(screen.queryByText("runImpl")).toBeNull());
   expect(t.panel().tabs).toHaveLength(1);
   expect(trailFor(t.grant).current).toBeUndefined();
@@ -1042,10 +1043,10 @@ it("部分实现即使一条也要确认，过期历史跳过，授权隔离", a
   await jump(b, "b", false, true);
   await screen.findByRole("img", {name:"部分结果"});
   expect(panel().tabs.at(-1)?.data?.path).toBe(b);
-  const candidate = screen.getByText("Impl.java · 1");
-  expect(candidate.closest("button")?.textContent).toContain("Impl.java · 1");
+  const candidate = screen.getByRole("group", { name: c }).querySelector(".route-file")!;
+  expect(candidate).toHaveTextContent("1");
   expect(candidate.closest("button")?.textContent).not.toContain("D:");
-  fireEvent.click(candidate);
+  fireEvent.doubleClick(candidate);
   await row(c);
   versions.set(b, "changed");
   fireEvent.keyDown(document.querySelector("aside")!, {
@@ -1487,7 +1488,7 @@ it("选区批注浮钮不截获行内定义的一次 Escape", async () => {
   const n = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode()!;
   window.getSelection()!.setBaseAndExtent(n, 0, n, 2);
   fireEvent.pointerUp(code);
-  expect(screen.queryByLabelText("选区操作")).toBeNull();
+  expect(screen.getByLabelText("选区操作")).toHaveTextContent("批注");
   fireEvent.keyDown(code, { key: "i", ctrlKey: true, shiftKey: true });
   expect(await screen.findByLabelText("行内定义")).toBeTruthy();
   expect(screen.queryByLabelText("选区操作")).toBeNull();
@@ -1690,6 +1691,33 @@ it("Ctrl+Alt+B 复核同版本可见声明与实现落点后直达", async () =>
   await t.row(b);
   expect(screen.queryByText(/可能还有其他匹配/)).toBeNull();
 });
+it.each([
+  ["references", "查找引用"],
+  ["implementation", "查找实现"],
+] as const)("索引受限时%s单条精确结果也保留部分提示，随后仍能跳转已确认定义", async (op, title) => {
+  const t = setup({ resolveOrList: () => Promise.resolve(target(b)) });
+  const candidates = vi.fn(() => Promise.resolve({
+    complete: false, epoch: 4,
+    items: [{ path: c, name: "partialHit", kind: "method", line: 1, epoch: 4, range, exact: true }],
+  }));
+  t.grant.candidates = candidates;
+  const code = await t.row(a);
+  const node = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode()!;
+  window.getSelection()!.setBaseAndExtent(node, 0, node, 2);
+  fireEvent.keyDown(code, op === "references"
+    ? { key: "F7", altKey: true }
+    : { key: "b", ctrlKey: true, altKey: true });
+  const dialog = await screen.findByRole("dialog", { name: title });
+  expect(dialog.querySelector('[aria-label="部分结果"]')).toBeTruthy();
+  expect(dialog.textContent).toContain("partialHit");
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(candidates).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(window, { key: "Escape" });
+  await t.jump(a);
+  await t.row(b);
+  expect(candidates).toHaveBeenCalledTimes(1);
+});
+
 it("Alt+F7 单条精确引用仍列出，空实现复用结果浮窗", async () => {
   const t = setup();
   t.grant.candidates = (op) => Promise.resolve(({complete:true,epoch:4,items:op === "implementation" ? [] : [
@@ -1781,7 +1809,7 @@ it("实现候选按需翻页，单条精确末页仍须显式选择", async () =
   fireEvent.click(screen.getByRole("button",{name:"上一页"}));
   await screen.findByText("firstPage");
   fireEvent.click(screen.getByRole("button",{name:"下一页"}));
-  fireEvent.click(await screen.findByText("secondPage"));
+  fireEvent.doubleClick(await screen.findByText("secondPage"));
   await t.row(c);
 });
 
@@ -1860,7 +1888,7 @@ it("可见关系按同一行的精确声明区分，展开后只请求当前方�
   const target=await screen.findByText("secondTarget");
   expect(screen.queryByText("firstTarget")).toBeNull();
   expect(screen.getByRole("img",{name:"部分结果"})).toBeTruthy();
-  fireEvent.click(target);
+  fireEvent.doubleClick(target);
   await t.row(c);
 });
 it("多目标关系展开后拒绝同一行另一声明的响应",async ()=>{
@@ -1906,6 +1934,41 @@ it("后页重载显示父类与准确的方法面包屑，父类列表筛选扫�
   await screen.findByText("deleteBrand(Long)");
   fireEvent.change(input,{target:{value:"List<Long>"}});
   await waitFor(()=>expect(screen.getByRole("dialog",{name:"文件结构"}).textContent).toContain("deleteBrand(List<Long>)"));
+});
+
+it("未选中代码时右键将光标定位到点击处，可对当前符号导航", async () => {
+  const t = setup();
+  const candidates = vi.fn(() => Promise.resolve(definitions()));
+  t.grant.candidates = candidates;
+  const code = await t.row(a);
+  if (!(code instanceof HTMLElement)) throw new Error("需要 HTML 行");
+  const view = EditorView.findFromDOM(code)!;
+  vi.spyOn(view, "posAtCoords").mockReturnValue(1);
+  // 真正原生工作台在 document 捕获阶段抑制系统右键菜单。
+  document.addEventListener("contextmenu", e => e.preventDefault(), { once: true, capture: true });
+  fireEvent.contextMenu(code, { button: 2, clientX: 26, clientY: 12 });
+  const menu = await screen.findByRole("menu", { name: "选区操作" });
+  expect(view.state.selection.main.head).toBe(1);
+  expect(menu.querySelector('[data-menu-item="copy"]')).toBeDisabled();
+  expect(menu.querySelector('[data-menu-item="all"]')).toBeEnabled();
+  fireEvent.click(await screen.findByText("查找引用"));
+  await waitFor(() => expect(candidates).toHaveBeenCalledWith("references", a, text(a),
+    { ...range.start, character: 1 }));
+});
+
+it("右键落在旧选区外时不能引用、剪切或批注旧代码", async () => {
+  const t = setup();
+  const code = await t.row(a);
+  if (!(code instanceof HTMLElement)) throw new Error("需要 HTML 行");
+  const view = EditorView.findFromDOM(code)!;
+  act(() => view.dispatch({ selection: { anchor: 0, head: 2 } }));
+  vi.spyOn(view, "posAtCoords").mockReturnValue(view.state.doc.length);
+  fireEvent.contextMenu(code, { button: 2, clientX: 110, clientY: 90 });
+  const menu = await screen.findByRole("menu", { name: "选区操作" });
+  expect(view.state.selection.main.empty).toBe(true);
+  for (const item of ["cut", "copy", "quote", "annotation"]) {
+    expect(menu.querySelector('[data-menu-item="' + item + '"]:not(:disabled)')).toBeNull();
+  }
 });
 
 function contextSelection(code: Element) {
@@ -2061,4 +2124,113 @@ it("Mapper 类型通过独立悬停读签名，保留推断、歧义和取消，
   expect(editorCall).toHaveBeenCalledWith(expect.objectContaining({ op: "editorCancel" }));
   expect(link()).toBeNull();
   expect(t.resolve).not.toHaveBeenCalled();
+});
+it.each(["Escape", "关闭", "外部点击"])("导航候选退出时保留输入焦点归属 · %s", async (mode) => {
+  const t = setup({ resolveOrList: () => Promise.resolve(definitions()) });
+  const code = (await t.row(a)).closest<HTMLElement>(".cm-content")!;
+  code.focus();
+  await t.jump(a);
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  const outside = code.closest("aside")!;
+  if (mode === "外部点击") {
+    outside.focus();
+    fireEvent.pointerDown(outside);
+  } else if (mode === "关闭") {
+    fireEvent.click(screen.getByLabelText("关闭选择定义"));
+  } else {
+    fireEvent.keyDown(modal, { key: "Escape" });
+  }
+  expect(modal).not.toBeInTheDocument();
+  expect(mode === "外部点击" ? outside : code).toHaveFocus();
+  expect(t.panel().tabs).toHaveLength(1);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
+
+it("候选单击只选中，展开仅预览所选文件，收起与退出不产生跳转", async () => {
+  const page = definitions();
+  page.items.push(...definitions(c, "otherImpl").items);
+  const t = setup({ resolveOrList: () => Promise.resolve(page) });
+  await t.jump(a);
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  const read = vi.fn<NonNullable<Grant["previewCandidate"]>>((path, epoch) =>
+    Promise.resolve({ text: text(path), first: 0, column: 0, epoch }));
+  t.grant.previewCandidate = read;
+  const raw = vi.spyOn(t.docs, "textWindow");
+  const other = screen.getByText("otherImpl").closest("button")!;
+  fireEvent.click(other);
+  await act(async () => { await Promise.resolve(); });
+  expect(other).toHaveFocus();
+  expect(read).not.toHaveBeenCalled();
+  const toggle = screen.getByLabelText("预览候选位置");
+  toggle.focus();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(modal.querySelector("mark")).toHaveTextContent("go"));
+  expect(other).toHaveFocus();
+  expect(read.mock.calls.map(([path]) => path)).toEqual([c]);
+  expect(read).toHaveBeenCalledWith(c, 7, range.start);
+  expect(raw).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  expect(modal.querySelector("mark")).toBeNull();
+  fireEvent.keyDown(other, { key: "Escape" });
+  expect(t.panel().tabs.at(-1)?.data?.path).toBe(a);
+  expect(trailFor(t.grant).current).toBeUndefined();
+});
+
+it("同文件候选只显示一次路径，旧预览晚到不能覆盖当前选择", async () => {
+  const page = definitions();
+  page.items.push(...definitions(b, "sameFile").items, ...definitions(c, "lastFile").items);
+  const t = setup({ resolveOrList: () => Promise.resolve(page) });
+  await t.jump(a);
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  expect(modal.querySelectorAll('[role="group"]')).toHaveLength(2);
+
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  const read = vi.fn<NonNullable<Grant["previewCandidate"]>>(async (path, epoch) => {
+    if (path === b) await paused;
+    return { text: text(path), first: 0, column: 0, epoch };
+  });
+  t.grant.previewCandidate = read;
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByText("lastFile"));
+  await waitFor(() => expect(screen.getByLabelText("代码预览")).toHaveTextContent(text(c)));
+  await act(async () => { release(); await paused; });
+  expect(screen.getByLabelText("代码预览")).toHaveTextContent(text(c));
+  expect(read.mock.calls.map(([path]) => path)).toEqual([b, c]);
+});
+
+it.each(["version", "offset", "epoch"])("候选预览拒绝错位或失效的 %s", async fault => {
+  const page = definitions();
+  const t = setup({ resolveOrList: () => Promise.resolve(page) });
+  await t.jump(a);
+  await screen.findByRole("dialog", { name: "选择定义" });
+  if (fault === "epoch") page.items[0]!.epoch = 8;
+  const read = vi.fn<NonNullable<Grant["previewCandidate"]>>(() =>
+    Promise.resolve({ text: "go()", first: fault === "offset" ? 1 : 0, column: 0, epoch: fault === "version" ? 8 : 7 }));
+  t.grant.previewCandidate = read;
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  await screen.findByText("无法安全预览该位置");
+  expect(read).toHaveBeenCalledTimes(fault === "epoch" ? 0 : 1);
+  expect(screen.queryByLabelText("代码预览")).toBeNull();
+  expect(t.panel().tabs.at(-1)?.data?.path).toBe(a);
+});
+
+it("深处长行与跨 10 行范围只裁剪预览，保留原位置与焦点", async () => {
+  const page = definitions();
+  const start = { line: 30000, character: 300002 };
+  page.items[0]!.range = { start, end: { line: 30030, character: 1 } };
+  page.items[0]!.line = 30001;
+  const t = setup({ resolveOrList: () => Promise.resolve(page) });
+  await t.jump(a);
+  const modal = await screen.findByRole("dialog", { name: "选择定义" });
+  const read = vi.fn<NonNullable<Grant["previewCandidate"]>>(() =>
+    Promise.resolve({ text: "before\n".repeat(10) + "x".repeat(160) + "目标()\n" + "after\n".repeat(9) + "last",
+      first: 29990, column: 160, epoch: 7 }));
+  t.grant.previewCandidate = read;
+  fireEvent.click(screen.getByLabelText("预览候选位置"));
+  await waitFor(() => expect(modal.querySelector("mark")).toHaveTextContent("目标()"));
+  expect(read).toHaveBeenCalledExactlyOnceWith(b, 7, start);
+  expect(modal.querySelectorAll("code mark")).toHaveLength(11);
+  expect(t.panel().tabs.at(-1)?.data?.path).toBe(a);
 });

@@ -222,6 +222,10 @@ test("项目树在切换外观时保留展开、当前会话和行内操作的�
   const actions = tree.getByRole("button", { name: "更多操作" });
   await expect(actions).toBeVisible();
   await sidebar.keyboard.press("Tab");
+  await expect(tree.getByRole("button", { name: "浏览项目文件" })).toBeFocused();
+  await sidebar.keyboard.press("Tab");
+  await expect(project.locator("..").getByRole("button", { name: "新建会话" })).toBeFocused();
+  await sidebar.keyboard.press("Tab");
   await expect(actions).toBeFocused();
   await expect(actions).not.toHaveCSS("box-shadow", "none");
   await actions.press("Enter");
@@ -302,9 +306,22 @@ test("项目树在切换外观时保留展开、当前会话和行内操作的�
     );
   }
   await star.press("Enter");
-  await expect(
-    row.getByRole("button", { name: "取消星标会话" }),
-  ).toHaveAttribute("aria-pressed", "true");
+  const unstar = row.getByRole("button", { name: "取消星标会话" });
+  await expect(unstar).toHaveAttribute("aria-pressed", "true");
+  const mark = session.getByRole("img", { name: "已星标" }).locator("svg");
+  const title = session.getByText("归档前复核");
+  expect((await mark.boundingBox())!.x).toBeLessThan((await title.boundingBox())!.x);
+  for (const theme of ["暖白", "暗夜"]) {
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    await expect(sidebar.locator("html")).toHaveCSS("color-scheme", theme === "暖白" ? "light" : "dark");
+    const stroke = await color(mark, "stroke");
+    expect(stroke[0]).toBeGreaterThan(stroke[1]);
+    expect(stroke[1]).toBeGreaterThan(stroke[2]);
+    expect(await mark.evaluate((el) => Number(getComputedStyle(el).fillOpacity))).toBeLessThan(0.1);
+    const background = blend(await color(row, "background-color"), await color(tree, "background-color"));
+    expect(ratio(stroke, background)).toBeGreaterThanOrEqual(3);
+    await expect(unstar).toBeFocused();
+  }
   const archive = row.getByRole("button", { name: "归档任务" });
   await archive.press("Enter");
   const confirm = row.getByRole("button", { name: "确认归档" });
@@ -372,8 +389,8 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
   const feed = view.getByRole("status", { name: "工作中" });
   const pinned = tree.getByRole("list", { name: "置顶任务" });
   await expect(pinned.getByRole("img", { name: "运行中" })).toBeVisible();
-  await expect(session).toHaveCount(2);
-  const projectSession = session.last();
+  await expect(session).toHaveCount(1);
+  const projectSession = session;
   const row = projectSession.locator("..");
   const running = row.getByRole("img", { name: "运行中" });
   const star = row.getByRole("button", { name: "星标会话" });
@@ -384,9 +401,9 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
     await font.press("Enter");
     await expect(view.locator("html")).toHaveCSS("--ui-font-size", `${px}px`);
     await expect(running).toBeVisible();
-    // 侧栏运行圈保留弱化色，信息流用品牌点阵球；两者都跟随界面字号
+    // 侧栏运行圈使用状态蓝，信息流用品牌点阵球；两者都跟随界面字号
     expect(await color(running.locator("span"), "border-left-color")).toEqual(
-      await color(view.locator("html"), "--color-ink-mute"),
+      await color(view.locator("html"), "--color-icon-blue"),
     );
     expect((await running.boundingBox())!.width).toBeCloseTo(16 * px / 14, 1);
     const label = view.getByText("工作中", { exact: true });
@@ -395,9 +412,8 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
     await expect(feed.locator("canvas")).toHaveCSS("width", `${2 * px}px`);
     const rowBox = (await row.boundingBox())!;
     const ringBox = (await running.boundingBox())!;
-    const inset = rowBox.x + rowBox.width - ringBox.x - ringBox.width;
-    expect(inset).toBeGreaterThanOrEqual(7);
-    expect(inset).toBeLessThan(12);
+    const inset = rowBox.x + rowBox.width - ringBox.x - ringBox.width / 2;
+    expect(inset).toBeCloseTo(16, 0);
   }
 
   await expect(star).toHaveCSS("opacity", "0");
@@ -425,7 +441,26 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
   await expect(recent.getByRole("button", { name: "星标会话" })).toHaveCSS("opacity", "1");
 });
 
-test("项目、置顶、最近和工作流分组只有文字提示共用右边线", async ({ page }) => {
+test("会话标题只在溢出时渐隐，随可用宽度和行尾操作恢复", async ({ page }) => {
+  await page.setViewportSize({ width: 264, height: 620 });
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&statuses");
+  const tree = page.getByRole("main", { name: "项目与会话" });
+  const session = tree.getByRole("button", { name: /整理部署手册/ });
+  const title = session.getByText("整理部署手册并补充环境与迁移说明");
+  const short = tree.getByText("已取消的会话", { exact: true });
+  await expect(title).toHaveCSS("mask-image", /linear-gradient/);
+  await expect(title).toHaveCSS("text-overflow", "clip");
+  await expect(short).toHaveCSS("mask-image", "none");
+  await expect(session).toHaveAccessibleDescription("待处理");
+  await page.setViewportSize({ width: 350, height: 620 });
+  await expect(title).toHaveCSS("mask-image", "none");
+  await session.hover();
+  await expect(title).toHaveCSS("mask-image", /linear-gradient/);
+  await page.mouse.move(1, 1);
+  await expect(title).toHaveCSS("mask-image", "none");
+});
+
+test("项目、置顶、最近和工作流分组的状态图标在右侧对齐", async ({ page }) => {
   await page.setViewportSize({ width: 264, height: 620 });
   await page.goto("/tests/visual/treeMotionFixture.html?sessions&statuses");
   const tree = page.getByRole("main", { name: "项目与会话" });
@@ -437,17 +472,19 @@ test("项目、置顶、最近和工作流分组只有文字提示共用右边�
     pinned.getByRole("img", { name: "已完成，未查看" }),
   ).toBeVisible();
   const projectStatuses = tree.locator("[data-session-row-status]:visible");
-  await expect(projectStatuses).toHaveCount(3);
-  await expect(projectStatuses.filter({ hasText: "待处理" })).toHaveCount(1);
-  await expect(projectStatuses.filter({ hasText: "已停止" })).toHaveCount(1);
+  await expect(projectStatuses).toHaveCount(5);
+  await expect(projectStatuses.getByRole("img", { name: "待处理" })).toHaveCount(1);
+  await expect(projectStatuses.getByRole("img", { name: "已停止" })).toHaveCount(1);
   await expect(projectStatuses.getByRole("img", { name: "等你处理" })).toHaveCount(1);
   const getStatusEdges = async () =>
     tree
       .locator("[data-session-row-status]:visible")
       .evaluateAll((slots) =>
-        slots
-          .filter((slot) => slot.textContent?.trim())
-          .map((slot) => slot.lastElementChild!.getBoundingClientRect().right),
+        slots.map((slot) => {
+          const icon = slot.querySelector('[role="img"]')!;
+          const { x, width } = icon.getBoundingClientRect();
+          return x + width / 2;
+        }),
       );
   await expect
     .poll(async () => {
@@ -459,13 +496,13 @@ test("项目、置顶、最近和工作流分组只有文字提示共用右边�
   const session = tree.getByRole("button", { name: /整理部署手册/ });
   const row = session.locator("..");
   await session.hover();
-  await expect(row.getByText("待处理")).toBeHidden();
+  await expect(row.getByRole("img", { name: "待处理" })).toBeHidden();
   await expect(row.getByRole("button", { name: "星标会话" })).toHaveCSS(
     "opacity",
     "1",
   );
   await page.mouse.move(1, 1);
-  await expect(row.getByText("待处理")).toBeVisible();
+  await expect(row.getByRole("img", { name: "待处理" })).toBeVisible();
   await expect(session).toHaveAccessibleDescription("待处理");
 
   // 分组展开时子会话已表达状态，收起后运行圆环与提醒点聚合回分组行。
@@ -488,7 +525,11 @@ test("项目、置顶、最近和工作流分组只有文字提示共用右边�
   await page.getByRole("menuitemradio", { name: "最近会话" }).click();
   await page.mouse.move(1, 1);
   const recent = tree.getByRole("navigation", { name: "最近活跃会话" });
-  await expect(recent.getByText("待处理")).toBeVisible();
+  const recentHeader = tree.getByRole("button", { name: "最近会话", exact: true });
+  await recentHeader.click();
+  await expect(recent).toBeHidden();
+  await recentHeader.click();
+  await expect(recent.getByRole("img", { name: "待处理" })).toBeVisible();
   await expect(recent.getByRole("img", { name: "等你处理" })).toBeVisible();
   await expect
     .poll(async () => {
@@ -510,7 +551,7 @@ test("触屏侧栏同时显示行内操作和贴右的状态", async ({ browser 
     const row = page
       .getByRole("button", { name: /整理部署手册/ })
       .locator("..");
-    const hint = row.getByText("待处理");
+    const hint = row.getByRole("img", { name: "待处理" });
     const action = row.getByRole("button", { name: "星标会话" });
     await expect(hint).toBeVisible();
     await expect(action).toHaveCSS("opacity", "1");
@@ -520,8 +561,8 @@ test("触屏侧栏同时显示行内操作和贴右的状态", async ({ browser 
       row.boundingBox(),
     ]);
     expect(hintBox!.x).toBeGreaterThan(actionBox!.x + actionBox!.width);
-    expect(rowBox!.x + rowBox!.width - hintBox!.x - hintBox!.width).toBeCloseTo(
-      4,
+    expect(rowBox!.x + rowBox!.width - hintBox!.x - hintBox!.width / 2).toBeCloseTo(
+      16,
       0,
     );
   } finally {
@@ -599,41 +640,85 @@ test("项目悬浮卡可以跨过侧栏边缘并点击编辑", async ({ page }) 
   await expect(card).toHaveCount(0);
 });
 
-test("项目表单文字和前导图标垂直居中，并共用字号和行高", async ({ page }) => {
+test("项目表单在不同材质、主题和字号下共用外框、字号和图文对齐", async ({
+  page,
+}) => {
   await page.goto("/tests/visual/treeMotionFixture.html?project-form");
   const name = page.getByRole("textbox", { name: "项目名称" });
   const add = page.getByRole("button", { name: "添加文件夹" });
-  for (const size of [14, 20]) {
-    await page.evaluate((fontSize) => {
-      document.documentElement.style.setProperty("--ui-font-size", fontSize + "px");
-    }, size);
-    const inputLayout = await name.evaluate((el) => {
-      const rect = el.getBoundingClientRect();
-      const style = getComputedStyle(el);
-      const icon = el.parentElement!.querySelector("svg")!.getBoundingClientRect();
-      const contentOffset = (parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / 2;
-      return {
-        centerGap: Math.abs(rect.y + rect.height / 2 + contentOffset - icon.y - icon.height / 2),
-        lineHeight: style.lineHeight,
-        fontSize: style.fontSize,
-      };
-    });
-    const actionLayout = await add.evaluate((el) => {
-      const icon = el.querySelector("svg")!.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const text = Array.from(range.getClientRects()).at(-1)!;
-      const style = getComputedStyle(el);
-      return {
-        centerGap: Math.abs(text.y + text.height / 2 - icon.y - icon.height / 2),
-        lineHeight: style.lineHeight,
-        fontSize: style.fontSize,
-      };
-    });
-    expect(inputLayout.fontSize).toBe(`${size - 2}px`);
-    expect(inputLayout.fontSize).toBe(actionLayout.fontSize);
-    expect(inputLayout.lineHeight).toBe(actionLayout.lineHeight);
-    expect(inputLayout.centerGap).toBeLessThanOrEqual(1);
-    expect(actionLayout.centerGap).toBeLessThanOrEqual(1);
-  }
+  for (const warm of [true, false])
+    for (const glass of [true, false])
+      for (const size of [12, 14, 20]) {
+        await page.evaluate(
+          ({ warm, glass, size }) => {
+            const root = document.documentElement;
+            root.classList.toggle("theme-warm", warm);
+            root.classList.toggle("theme-glass", glass);
+            root.style.setProperty("--ui-font-size", size + "px");
+          },
+          { warm, glass, size },
+        );
+        const geometry = (control: HTMLElement | SVGElement) => {
+          const frame = control.parentElement!;
+          const style = getComputedStyle(frame);
+          const rect = frame.getBoundingClientRect();
+          const icon = frame.querySelector("svg")!.getBoundingClientRect();
+          const text = control.querySelector(".action-button-label") ?? control;
+          return {
+            x: rect.x,
+            width: rect.width,
+            height: rect.height,
+            radius: style.borderRadius,
+            border: style.border,
+            icon: icon.x + icon.width / 2,
+            indent:
+              text.getBoundingClientRect().x +
+              parseFloat(getComputedStyle(text).paddingLeft),
+          };
+        };
+        const input = await name.evaluate(geometry);
+        expect(await add.evaluate(geometry)).toEqual(input);
+        expect(input.radius).toBe("8px");
+        expect(input.height).toBeGreaterThanOrEqual(42);
+        const inputLayout = await name.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          const icon = el
+            .parentElement!.querySelector("svg")!
+            .getBoundingClientRect();
+          const contentOffset =
+            (parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) /
+            2;
+          return {
+            centerGap: Math.abs(
+              rect.y +
+                rect.height / 2 +
+                contentOffset -
+                icon.y -
+                icon.height / 2,
+            ),
+            lineHeight: style.lineHeight,
+            fontSize: style.fontSize,
+          };
+        });
+        const actionLayout = await add.evaluate((el) => {
+          const icon = el.querySelector("svg")!.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const text = Array.from(range.getClientRects()).at(-1)!;
+          const style = getComputedStyle(el);
+          return {
+            centerGap: Math.abs(
+              text.y + text.height / 2 - icon.y - icon.height / 2,
+            ),
+            lineHeight: style.lineHeight,
+            fontSize: style.fontSize,
+          };
+        });
+        expect(inputLayout.fontSize).toBe(`${size - 2}px`);
+        expect(inputLayout.fontSize).toBe(actionLayout.fontSize);
+        expect(inputLayout.lineHeight).toBe(actionLayout.lineHeight);
+        expect(inputLayout.centerGap).toBeLessThanOrEqual(1);
+        expect(actionLayout.centerGap).toBeLessThanOrEqual(1);
+      }
 });

@@ -2,6 +2,7 @@ import { GitField, GitFooter } from "./GitDialog.tsx";
 
 import { GitBranchIcon, RefreshIcon } from "../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { dialogFieldSizeClass } from "../../../shared/ui/inputStyles.ts";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { BranchSelect } from "../../../shared/ui/BranchSelect.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
@@ -117,7 +118,7 @@ export function PullForm({
         </p>
       )}
       <GitField label="拉取到">
-        <div className="flex min-h-[34px] min-w-0 items-center gap-2 px-2.5 text-ui-base">
+        <div className={`flex items-center gap-2 ${dialogFieldSizeClass}`}>
           <GitBranchIcon className="ui-icon-14 shrink-0" />
           <span className="truncate" data-hint={current}>
             {current || "分离 HEAD"}
@@ -129,8 +130,7 @@ export function PullForm({
         <GitField label="拉取方式">
           <Listbox
             label="拉取策略"
-            fullWidth
-            className="min-h-[34px] text-ui-base"
+            size="field"
             value={strategy}
             options={[
               { value: "default", label: "仓库配置" },

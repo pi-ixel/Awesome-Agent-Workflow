@@ -156,7 +156,7 @@ export function PendingConversation({
     <section
       aria-label="会话"
       aria-busy="true"
-      className="flex min-h-0 flex-1 flex-col"
+      className="workspace-session @container-size flex min-h-0 flex-1 flex-col"
     >
       <div
         ref={scroll}
@@ -168,8 +168,9 @@ export function PendingConversation({
       </div>
       <div
         data-chat-input=""
+        data-composer-dock="bottom"
         className="relative shrink-0"
-        style={{ padding: "0 16px 16px" }}
+        style={{ padding: "0 16px var(--composer-bottom-inset, 16px)" }}
       >
         {composerDecoration && (
           <div
@@ -181,7 +182,9 @@ export function PendingConversation({
         <div
           className={`composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-composer bg-surface [--composer-inline-inset:13px] ${widthClass}`}
         >
-          <div className="px-[var(--composer-inline-inset)] pt-3 [--composer-line-height:max(20px,calc(var(--ui-font-size)*1.35))]">
+          {/* 卡片是三行网格，第一行留给引用和附件，这里没有。 */}
+          <div />
+          <div className="composer-editor relative flex min-w-0 ps-[var(--composer-inline-inset)] pe-0.5 pt-3 [--composer-line-height:max(20px,calc(var(--ui-font-size)*1.35))]">
             <textarea
               ref={field}
               rows={1}
@@ -207,7 +210,7 @@ export function PendingConversation({
                 event.preventDefault();
                 send();
               }}
-              className={`${composerFieldClass} field-sizing-content max-h-40 min-h-10 w-full resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5`}
+              className={`${composerFieldClass} min-h-10 w-full resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5`}
             />
           </div>
           <div className="mt-3 flex items-end gap-1.5 px-[9px] pb-[9px]">

@@ -40,7 +40,7 @@ impl Terms {
         let join= Regex::new(r"(?i)(?-u:\b)(?:git hub|git lab|java script|type script|web view ?2|vs code|my sql|sq lite|power shell|node js|open ai)(?-u:\b)").unwrap();
         let token = Regex::new("[a-zA-Z][a-zA-Z0-9]*").unwrap();
         let context= Regex::new("代码|语言|开发|实现|重构|框架|依赖|模块|编译|构建|组件|客户端|库|包管理|镜像|部署|服务|缓存|数据库|工具|内存|容器|项目|插件|版本|驱动|应用|接口|日志|迁移").unwrap();
-        let skip= Regex::new(r"(?i)^\s*[a-z][a-z0-9.]{0,32}\s+|原话|保留|保持原|不改|别改|不要|无需|命名|名字|名叫|叫做|叫作|当作|称为|字面|标识符|项目名|组件名|产品名|拼写|简称|代号|代碼|音译|翻译|字符|字符串|账号|引号|示例|[\x60\x22‘’“”「」]|(?:^|\s)ssh\s+[a-z0-9]|终端|输入命令|指令|命令行|运行|执行|参数|复制|粘贴|照写|代码块|路径|文件名|分支名|原文|原样|变量名|函数名|不要改|(?:^|[^a-z])(?:yarn|rustc|npx|deno|bun|kubectl|java|gradle|mvn|winget|dotnet|pwsh|conda|poetry|pipx|uv|cmake|gcc|ruby|brew|sudo|systemctl|psql|dir|set|find|type|copy)(?:$|[^a-z])").unwrap();
+        let skip= Regex::new(r"(?i)^\s*[a-z][a-z0-9.]{0,32}\s+|原话|保留|保持原|不改|别改|不要|无需|命名|名字|名叫|叫做|叫作|当作|称为|字面|标识符|项目名|组件名|产品名|拼写|简称|代号|代碼|音译|翻译|字符|字符串|账号|引号|示例|[\x60\x22‘’“”「」]|(?:^|\s)ssh\s+[a-z0-9]|终端|输入命令|指令|命令行|运行|执行|参数|复制|粘贴|照写|代码块|路径|文件名|分支名|原文|原样|变量名|函数名|不要改|(?:^|[^a-z])(?:yarn|rustc|npx|deno|bun|kubectl|java|gradle|mvn|maven\s*(?:clean\s*)?(?:clean|validate|compile|test|package|verify|install|deploy)|winget|dotnet|pwsh|conda|poetry|pipx|uv|cmake|gcc|ruby|brew|sudo|systemctl|psql|dir|set|find|type|copy)(?:$|[^a-z])").unwrap();
         Self {
             han,
             by_initial,

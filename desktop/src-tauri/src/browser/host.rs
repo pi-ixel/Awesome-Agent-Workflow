@@ -81,6 +81,10 @@ impl BrowserHost {
 
 #[derive(Serialize)]
 pub struct BrowserSpaceSnapshot {
+    #[serde(rename = "activeTabId", skip_serializing_if = "Option::is_none")]
+    selected: Option<String>,
+    #[serde(rename = "blockedPopups", skip_serializing_if = "Option::is_none")]
+    blocked: Option<Vec<serde_json::Value>>,
     #[serde(rename = "browserId")]
     browser_id: String,
     #[serde(rename = "windowId")]
@@ -121,6 +125,8 @@ fn serialize_browser_tabs<S: serde::Serializer>(
 impl From<&BrowserSpace> for BrowserSpaceSnapshot {
     fn from(space: &BrowserSpace) -> Self {
         Self {
+            selected: None,
+            blocked: None,
             browser_id: space.browser_id.clone(),
             window_id: space.window_id.clone(),
             workspace_id: space.workspace_id.clone(),
@@ -370,6 +376,10 @@ pub(super) fn update_page(
             return;
         }
         update(tab);
+        runtime.popups.navigation(session_id, tab_id, event);
+        if event == "Started" {
+            runtime.popups.invalidate(session_id, tab_id);
+        }
     }
     let host = app.state::<BrowserHost>();
     let is_registered = host
@@ -377,6 +387,8 @@ pub(super) fn update_page(
         .lock()
         .is_ok_and(|labels| labels.contains_key(&format!("{session_id}::{tab_id}")));
     if is_registered {
+        #[cfg(all(windows,feature="webview2-profile-ci"))]
+        if event=="PopupBlocked" && super::bench::DROP_FEEDBACK.swap(false,std::sync::atomic::Ordering::SeqCst){return;}
         let _ = app.emit("aaw://browser-page", serde_json::json!({
             "sessionId": session_id, "tabId": tab_id, "tabGeneration": generation, "event": event,
         }));
@@ -471,7 +483,9 @@ pub fn browser_create_space(
     let snapshot = {
         let mut runtime = state.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
         let space = runtime.create_space(&window_id, &workspace_id, &session_id)?;
-        BrowserSpaceSnapshot::from(&space)
+        let mut snapshot = BrowserSpaceSnapshot::from(&space);
+        snapshot.blocked = Some(runtime.popups.summaries(&session_id));
+        snapshot
     };
     super::data::register_partition(&app, &state, &workspace_id, &session_id)?;
     Ok(snapshot)
@@ -497,7 +511,7 @@ pub async fn create_tab_for(
     source: PageSource,
 ) -> Result<Tab, String> {
     let url = validate_navigation_target(url)?;
-    create_validated_tab(app, host, session_id, &url, bounds, source, None).await
+    create_validated_tab(app, host, session_id, &url, bounds, source, None, None).await
 }
 
 #[cfg(windows)]
@@ -510,10 +524,20 @@ pub(super) async fn create_local_tab(
     source: PageSource,
 ) -> Result<Tab, String> {
     let url = preview.url.to_string();
-    create_validated_tab(app, host, session_id, &url, bounds, source, Some(preview)).await
+    create_validated_tab(
+        app,
+        host,
+        session_id,
+        &url,
+        bounds,
+        source,
+        Some(preview),
+        None,
+    )
+    .await
 }
 
-async fn create_validated_tab(
+pub(super) async fn create_validated_tab(
     app: &AppHandle,
     host: &BrowserHost,
     session_id: &str,
@@ -521,10 +545,14 @@ async fn create_validated_tab(
     bounds: NativeBounds,
     source: PageSource,
     preview: Option<LocalPreview>,
+    opener: Option<(&str, tokio::time::Instant)>,
 ) -> Result<Tab, String> {
-    let _creating = host.site_lifecycle.read().await;
+    // 弹窗调用方已经持有站点读锁，并在等待结束后重验来源。
+    let _creating = if opener.is_none(){Some(host.site_lifecycle.read().await)}else{None};
     super::data::ensure_partition_available(host, session_id)?;
     validate_native_bounds(bounds.width, bounds.height)?;
+    #[cfg(windows)]
+    super::webview2::check_memory_before_open()?;
     let tab = {
         let mut runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
         runtime.assert_session_control(session_id, source)?;
@@ -533,7 +561,7 @@ async fn create_validated_tab(
             None => runtime.create_tab(session_id, url)?,
         }
     };
-    match create_native_tab(app, host, tab.clone(), url, bounds).await {
+    match create_native_tab(app, host, tab.clone(), url, bounds, opener).await {
         Ok(tab) => Ok(tab),
         Err(error) => {
             host.runtime
@@ -551,6 +579,7 @@ async fn create_native_tab(
     tab: Tab,
     url: &str,
     bounds: NativeBounds,
+    opener: Option<(&str, tokio::time::Instant)>,
 ) -> Result<Tab, String> {
     let session_id = tab.session_id.as_str();
     let window_id = host
@@ -592,6 +621,30 @@ async fn create_native_tab(
                     })
         });
         if !can_open {
+            #[cfg(not(windows))]
+            {
+                if let Ok(mut rt) = host.runtime.lock()
+                    && rt
+                        .spaces
+                        .get(&popup_session)
+                        .is_some_and(|s| s.agent_active)
+                {
+                    rt.popups.unsupported(
+                        &popup_session,
+                        &popup_tab,
+                        popup_generation,
+                        target.to_string(),
+                    );
+                }
+                update_page(
+                    &popup_app,
+                    &popup_session,
+                    &popup_tab,
+                    popup_generation,
+                    "PopupBlocked",
+                    |_| {},
+                );
+            }
             return;
         }
         let _ = popup_app.emit(
@@ -711,6 +764,21 @@ async fn create_native_tab(
             );
             refresh_memory(&webview, &page_app, &page_session, &page_tab);
         });
+    #[cfg(windows)]
+    let builder = if let Some((source, deadline)) = opener {
+        let view = find_webview(app, host, session_id, source)?;
+        let (send, receive) = tokio::sync::oneshot::channel();
+        view.with_webview(move |platform| {
+            let _ = send.send(builder.with_environment(platform.environment()));
+        })
+        .map_err(|e| e.to_string())?;
+        tokio::time::timeout_at(deadline, receive)
+            .await
+            .map_err(|_| "REGISTER_TIMEOUT")?
+            .map_err(|_| "OPENER_UNAVAILABLE")?
+    } else {
+        builder
+    };
     let created = window
         .add_child(
             builder,
@@ -720,7 +788,7 @@ async fn create_native_tab(
         .map_err(|error| error.to_string())?;
     #[cfg(windows)]
     crate::resource_monitor::observe_webview(&created, true);
-    let setup: Result<Tab, String> = async {
+    let setup = async {
         created.hide().map_err(|error| error.to_string())?;
         #[cfg(windows)]
         {
@@ -770,8 +838,11 @@ async fn create_native_tab(
             pointer_token,
         )?;
         register_permission_bridge(&created, app, session_id, &tab.tab_id)?;
-        register_process_failure_bridge(&created, app, session_id, &tab.tab_id)?;
+        register_process_failure_bridge(&created, app, session_id, &tab.tab_id, tab.generation)?;
         register_zoom_bridge(&created, app, session_id, &tab.tab_id, tab.generation)?;
+        #[cfg(windows)]
+        super::webview2::observe_popups(&created, app, session_id, &tab.tab_id, tab.generation)
+            .await?;
         #[cfg(windows)]
         super::webview2::register_navigation(
             &created,
@@ -783,8 +854,11 @@ async fn create_native_tab(
         .await?;
         super::download::register_native(app, &created, session_id, &tab.tab_id, tab.generation)?;
         super::evidence::call_cdp(&created, "Page.enable", serde_json::json!({})).await?;
-        if let Ok(info) =
-            super::evidence::call_cdp(&created, "Target.getTargetInfo", serde_json::json!({})).await
+        // SetNewWindow 会替换临时空白 WebView 的 CDP target，首次操作再解析。
+        if opener.is_none()
+            && let Ok(info) =
+                super::evidence::call_cdp(&created, "Target.getTargetInfo", serde_json::json!({}))
+                    .await
             && let Some(target_id) = info
                 .pointer("/targetInfo/targetId")
                 .and_then(serde_json::Value::as_str)
@@ -792,7 +866,7 @@ async fn create_native_tab(
             host.set_cdp_target_id(session_id, &tab.tab_id, target_id.to_owned());
         }
         #[cfg(windows)]
-        if initial_url != url {
+        if opener.is_none() && initial_url != url {
             created
                 .navigate(url.parse().map_err(|_| "INVALID_URL")?)
                 .map_err(|error| error.to_string())?;
@@ -811,13 +885,12 @@ async fn create_native_tab(
             .lock()
             .map_err(|_| "BROWSER_LOCK_FAILED")?
             .insert(format!("{session_id}::{}", tab.tab_id), label.clone());
-        Ok(current.clone())
-    }
-    .await;
-    let setup: Result<Tab, String> = async {
+        Ok::<Tab, String>(current.clone())
+    };
+    let finish = async {
         // 创建期间可能开始或结束轮次，此处按登记后的最新控制代次同步。
+        let current: Tab = setup.await?;
         sync_control_bridge(&created, app, session_id, &tab.tab_id)?;
-        let current = setup?;
         let agent_active = {
             let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
             let space = runtime.spaces.get(session_id).ok_or("SESSION_NOT_FOUND")?;
@@ -835,8 +908,14 @@ async fn create_native_tab(
         )
         .await?;
         Ok(current)
-    }
-    .await;
+    };
+    let setup: Result<Tab, String> = if let Some((_, deadline)) = opener {
+        tokio::time::timeout_at(deadline, finish)
+            .await
+            .unwrap_or_else(|_| Err("REGISTER_TIMEOUT".into()))
+    } else {
+        finish.await
+    };
     if setup.is_err() {
         if let Ok(mut labels) = host.labels.lock() {
             let key = format!("{session_id}::{}", tab.tab_id);
@@ -884,6 +963,8 @@ pub(super) async fn recover_tab_for(
         .lock()
         .map_err(|_| "BROWSER_LOCK_FAILED")?
         .assert_session_control(session_id, PageSource::User)?;
+    #[cfg(windows)]
+    super::webview2::check_memory_before_open()?;
     let key = format!("{session_id}::{tab_id}");
     if let Some(label) = state
         .labels
@@ -908,7 +989,7 @@ pub(super) async fn recover_tab_for(
         .lock()
         .map_err(|_| "BROWSER_LOCK_FAILED")?
         .recover_tab(session_id, tab_id)?;
-    match create_native_tab(app, state, tab, &url, bounds).await {
+    match create_native_tab(app, state, tab, &url, bounds, None).await {
         Ok(tab) => Ok(tab),
         Err(error) => {
             let _ = state
@@ -958,7 +1039,7 @@ pub(super) fn navigate_user_tab_to(
     Ok(tab.clone())
 }
 
-fn close_tab_impl(
+pub(super) fn close_tab_impl(
     app: &AppHandle,
     state: &BrowserHost,
     session_id: &str,
@@ -1231,6 +1312,12 @@ pub fn browser_set_visible(
         }
     }
     webview.show().map_err(|error| error.to_string())?;
+    state
+        .runtime
+        .lock()
+        .map_err(|_| "BROWSER_LOCK_FAILED")?
+        .popups
+        .select(&session_id, &tab_id);
     refresh_memory(&webview, &app, &session_id, &tab_id);
     sync_native_view(&app, &state, &session_id, &tab_id, &webview, true)?;
     Ok(())
@@ -1369,7 +1456,80 @@ pub fn browser_snapshot(
 ) -> Result<BrowserSpaceSnapshot, String> {
     let runtime = state.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
     let space = runtime.spaces.get(&session_id).ok_or("SESSION_NOT_FOUND")?;
-    Ok(BrowserSpaceSnapshot::from(space))
+    let mut snapshot = BrowserSpaceSnapshot::from(space);
+    snapshot.blocked = Some(runtime.popups.summaries(&session_id));
+    snapshot.selected = runtime.popups.selected(&session_id).map(str::to_owned);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn browser_open_blocked_popup(
+    app: AppHandle,
+    webview: tauri::Webview,
+    state: State<'_, BrowserHost>,
+    session_id: String,
+    popup_id: String,
+) -> Result<Tab, String> {
+    if webview.label() != "main" {
+        return Err("ACCESS_DENIED".into());
+    }
+    let operation = uuid::Uuid::new_v4().to_string();
+    let (url, source, control, takeover) = {
+        let mut rt = state.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        let (url, source, generation) = rt.popups.consume(&session_id, &popup_id)?;
+        let url = validate_navigation_target(&url)?;
+        let space = rt.spaces.get(&session_id).ok_or("SESSION_NOT_FOUND")?;
+        let tab = space
+            .tabs
+            .get(&source)
+            .filter(|t| {
+                t.generation == generation
+                    && t.local_preview.is_none()
+                    && t.lifecycle == super::model::TabLifecycle::Ready
+            })
+            .ok_or("POPUP_EXPIRED")?;
+        let control = tab.control.generation;
+        let takeover = if space.agent_active {
+            Some(rt.user_takeover(&session_id, &source, control)?)
+        } else {
+            None
+        };
+        rt.popups
+            .takeover(&session_id, &source, &popup_id, &operation, "accepted");
+        (url, source, control, takeover)
+    };
+    if let Some(space) = takeover {
+        state.invalidate_session_approvals(&session_id)?;
+        publish_activity(&app, &state, &BrowserSpaceSnapshot::from(&space))?;
+        let _ = app.emit(
+            "aaw://browser-user-takeover",
+            serde_json::json!({"sessionId":session_id,"tabId":source,"controlGeneration":control}),
+        );
+    }
+    let result = create_tab_for(
+        &app,
+        &state,
+        &session_id,
+        &url,
+        NativeBounds {
+            x: 0.,
+            y: 0.,
+            width: 800.,
+            height: 600.,
+        },
+        PageSource::User,
+    )
+    .await;
+    if let Ok(mut rt) = state.runtime.lock() {
+        rt.popups.takeover(
+            &session_id,
+            &source,
+            &popup_id,
+            &operation,
+            if result.is_ok() { "opened" } else { "failed" },
+        );
+    }
+    result
 }
 
 fn assert_user_navigation(state: &BrowserHost, session_id: &str) -> Result<(), String> {
@@ -1424,9 +1584,14 @@ pub fn browser_reload(
     tab_id: String,
 ) -> Result<(), String> {
     assert_user_navigation(&state, &session_id)?;
-    find_webview(&app, &state, &session_id, &tab_id)?
-        .reload()
-        .map_err(|error| error.to_string())
+    let view=find_webview(&app,&state,&session_id,&tab_id)?;
+    reload_view(&state,&session_id,&tab_id,&view)
+}
+
+// WebView2 可能等新窗口的 deferral 完成后才发送 Started，刷新意图必须先撤销旧授权。
+pub(super) fn reload_view(host:&BrowserHost,session:&str,tab:&str,view:&tauri::Webview)->Result<(),String>{
+    host.runtime.lock().map_err(|_|"BROWSER_LOCK_FAILED")?.popups.invalidate(session,tab);
+    view.reload().map_err(|error|error.to_string())
 }
 
 #[tauri::command]
@@ -1861,10 +2026,15 @@ pub fn retire_page(app: &AppHandle, window_id: &str) {
         })
         .unwrap_or_default();
     for session_id in session_ids {
+        super::native_glass::release_session(app, &session_id);
+        let prefix = format!("{session_id}::");
+        if let Ok(mut targets) = host.cdp_targets.lock() {
+            targets.retain(|key, _| !key.starts_with(&prefix));
+        }
         let labels = host.labels.lock();
         if let Ok(labels) = labels {
             for (key, label) in labels.iter() {
-                if key.starts_with(&format!("{session_id}::"))
+                if key.starts_with(&prefix)
                     && let Some(webview) = app.get_webview(label)
                 {
                     let _ = webview.close();
@@ -1872,7 +2042,7 @@ pub fn retire_page(app: &AppHandle, window_id: &str) {
             }
         }
         if let Ok(mut labels) = host.labels.lock() {
-            labels.retain(|key, _| !key.starts_with(&format!("{session_id}::")));
+            labels.retain(|key, _| !key.starts_with(&prefix));
         }
         if let Ok(mut runtime) = host.runtime.lock() {
             runtime.spaces.remove(&session_id);
@@ -2251,12 +2421,43 @@ fn register_zoom_bridge(
     Err("ZOOM_BRIDGE_NOT_SUPPORTED".into())
 }
 
+#[cfg(any(windows, test))]
+fn crash_current_tab(
+    runtime: &mut BrowserRuntime,
+    session: &str,
+    tab: &str,
+    generation: u64,
+) -> bool {
+    // 恢复网页后，旧控制器仍可能送达延迟的退出事件。
+    let is_current = runtime.spaces.get(session)
+        .and_then(|space| space.tabs.get(tab))
+        .is_some_and(|current| {
+            current.generation == generation
+                && current.lifecycle == super::model::TabLifecycle::Ready
+        });
+    is_current && runtime.crash_tab(session, tab).is_ok()
+}
+
+#[test]
+fn webview_recovery_ignores_duplicate_and_retired_tab_failures() {
+    let mut runtime = BrowserRuntime::default();
+    runtime.create_space("main", "workspace", "session").unwrap();
+    let old = runtime.create_tab("session", "about:blank").unwrap();
+    let id = old.tab_id.as_str();
+    assert!(crash_current_tab(&mut runtime, "session", id, old.generation));
+    assert!(!crash_current_tab(&mut runtime, "session", id, old.generation));
+    let new = runtime.recover_tab("session", id).unwrap();
+    assert!(!crash_current_tab(&mut runtime, "session", id, old.generation));
+    assert!(crash_current_tab(&mut runtime, "session", id, new.generation));
+}
+
 #[cfg(windows)]
 fn register_process_failure_bridge(
     webview: &tauri::Webview,
     app: &AppHandle,
     session_id: &str,
     tab_id: &str,
+    generation: u64,
 ) -> Result<(), String> {
     use webview2_com::ProcessFailedEventHandler;
     let session = session_id.to_owned();
@@ -2266,10 +2467,15 @@ fn register_process_failure_bridge(
     let received_error = registration_error.clone();
     webview
         .with_webview(move |platform| {
-            let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, _args| {
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, args| {
+                if crate::webview_recovery::failure(args.as_ref()).is_none() {
+                    return Ok(());
+                }
                 let host = app.state::<BrowserHost>();
-                if let Ok(mut runtime) = host.runtime.lock() {
-                    let _ = runtime.crash_tab(&session, &tab);
+                if !host.runtime.lock().is_ok_and(|mut runtime| {
+                    crash_current_tab(&mut runtime, &session, &tab, generation)
+                }) {
+                    return Ok(());
                 }
                 if let Ok(mut approvals) = host.approvals.lock() {
                     for approval in approvals.records.values_mut() {
@@ -2316,6 +2522,7 @@ fn register_process_failure_bridge(
     _app: &AppHandle,
     _session_id: &str,
     _tab_id: &str,
+    _generation: u64,
 ) -> Result<(), String> {
     Err("PROCESS_FAILURE_BRIDGE_NOT_SUPPORTED".into())
 }

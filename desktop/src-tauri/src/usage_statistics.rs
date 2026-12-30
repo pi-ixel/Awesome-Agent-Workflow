@@ -35,10 +35,10 @@ fn open_schema(directory: &Path) -> Result<Connection, String> {
     let version: i64 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(sql_error)?;
-    if version > 8 {
+    if version > 9 {
         return Err("统计数据库版本较新".to_owned());
     }
-    if version < 8 {
+    if version < 9 {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_error)?;
@@ -115,6 +115,23 @@ fn open_schema(directory: &Path) -> Result<Connection, String> {
             )
             .map_err(sql_error)?;
         }
+        if version < 9 {
+            let has_started_at: bool = tx
+                .prepare("PRAGMA table_info(usage_turn)")
+                .and_then(|mut stmt| {
+                    let names: rusqlite::Result<Vec<String>> = stmt
+                        .query_map([], |row| row.get::<_, String>(1))?
+                        .collect();
+                    Ok(names?.iter().any(|name| name == "started_at"))
+                })
+                .map_err(sql_error)?;
+            if !has_started_at {
+                tx.execute_batch("ALTER TABLE usage_turn ADD COLUMN started_at INTEGER;")
+                    .map_err(sql_error)?;
+            }
+            tx.execute_batch("PRAGMA user_version = 9;")
+                .map_err(sql_error)?;
+        }
         tx.commit().map_err(sql_error)?;
     }
     Ok(db)
@@ -179,8 +196,8 @@ fn insert(db: &Connection, zone: Tz, enabled_at: i64, turn: Turn) -> Result<(), 
         .filter(|total| *total >= 0 && accounting == "turn-delta");
     db.execute(
         "INSERT INTO usage_turn (workspace, agent, agent_key, session, turn, ended_at, day,
-          model, model_source, status, input, output, accounting, total, cumulative_total)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+          model, model_source, status, input, output, accounting, total, cumulative_total, started_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT(workspace, agent, agent_key, session, turn) DO UPDATE SET
            model = CASE WHEN usage_turn.model_source = 'actual' AND excluded.model_source != 'actual'
                         THEN usage_turn.model ELSE coalesce(excluded.model, usage_turn.model) END,
@@ -194,12 +211,13 @@ fn insert(db: &Connection, zone: Tz, enabled_at: i64, turn: Turn) -> Result<(), 
            output = CASE WHEN excluded.accounting = 'turn-delta' AND usage_turn.accounting <> 'turn-delta'
                          THEN excluded.output ELSE coalesce(excluded.output, usage_turn.output) END,
            total = coalesce(excluded.total, usage_turn.total),
-           cumulative_total = coalesce(excluded.cumulative_total, usage_turn.cumulative_total)
+           cumulative_total = coalesce(excluded.cumulative_total, usage_turn.cumulative_total),
+           started_at = coalesce(usage_turn.started_at, excluded.started_at)
          WHERE usage_turn.accounting <> 'turn-delta' OR excluded.accounting = 'turn-delta'",
         params![turn.workspace, turn.agent, turn.agent_key, turn.session, turn.turn,
             turn.ended_at, day, turn.model, turn.model_source, turn.status, input, output,
             accounting, turn.total.filter(|total| *total >= 0 && accounting != "session-total"),
-            cumulative_total],
+            cumulative_total, turn.started_at],
     ).map_err(sql_error)?;
     Ok(())
 }
@@ -1030,7 +1048,7 @@ mod tests {
              )
              INSERT INTO usage_turn
              SELECT 'p1', 'chrys', 'agent', 'session-' || cast(i / 100 AS TEXT), cast(i AS TEXT), 0,
-                    '2026-11-12', 'model', 'actual', 'completed', 100, 20, 'turn', NULL, NULL FROM n;",
+                    '2026-11-12', 'model', 'actual', 'completed', 100, 20, 'turn', NULL, NULL, NULL FROM n;",
         )
         .unwrap();
         let started = std::time::Instant::now();

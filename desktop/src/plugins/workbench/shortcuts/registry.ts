@@ -70,18 +70,46 @@ export function createShortcuts(
   function find(id: string) {
     return snapshot.actions.find((action) => action.id === id);
   }
-  function keys(id: string) {
-    const action = find(id);
-    return action ? (snapshot.overrides[id] ?? action.defaults) : [];
+  // Previously configured bindings win over newly introduced defaults,
+  // even before the corresponding editor or language plugin mounts.
+  const dormant = new Set([
+    "editor.recentTabs",
+    "editor.inlineEdit",
+    "tree.rename",
+  ]);
+  function customized() {
+    return Object.keys(snapshot.overrides).flatMap(
+      (id) =>
+        find(id) ??
+        (dormant.has(id)
+          ? []
+          : (defaults.find((action) => action.id === id) ?? [])),
+    );
+  }
+  function keys(id: string, action = find(id)): readonly string[] {
+    if (!action) return [];
+    if (snapshot.overrides[id]) return snapshot.overrides[id];
+    const claims = customized();
+    if (!claims.length) return action.defaults;
+    return action.defaults.filter(
+      (key) =>
+        !claims.some(
+          (other) =>
+            overlaps(action.scope, other.scope) &&
+            snapshot.overrides[other.id]?.includes(key),
+        ),
+    );
   }
   function conflicts(id: string, candidate: readonly string[]) {
     const action = find(id);
     if (!action) return [];
-    return snapshot.actions.filter(
+    return [...new Set([...snapshot.actions, ...customized()])].filter(
       (other) =>
         other.id !== id &&
         overlaps(action.scope, other.scope) &&
-        keys(other.id).some((key) => candidate.includes(key)),
+        (snapshot.overrides[other.id] ?? keys(other.id)).some((key) =>
+          candidate.includes(key),
+        ),
     );
   }
   function store(next: ShortcutOverrides) {
@@ -170,7 +198,9 @@ export function createShortcuts(
       if (clashes.length && !replace) throw Error("快捷键冲突");
       const patch = { ...snapshot.overrides };
       for (const other of clashes)
-        patch[other.id] = keys(other.id).filter((key) => !values.includes(key));
+        patch[other.id] = (
+          snapshot.overrides[other.id] ?? keys(other.id)
+        ).filter((key) => !values.includes(key));
       if (next === undefined) delete patch[id];
       else patch[id] = values;
       store(patch);
@@ -192,10 +222,16 @@ export function createShortcuts(
       if (!key || !validKey(key)) return;
       // The non-modal file find bar allows only the project search command
       // to cross its boundary. Other dialogs still own all their shortcuts.
-      const bar = event.target instanceof Element
-        ? event.target.closest('[role="dialog"],[role="menu"],[inert],[hidden],[data-shortcut-capture],[data-browser-viewport],.xterm')
-        : null;
-      const inFind = bar !== null && bar.hasAttribute("data-file-find") && !bar.matches("[inert],[hidden]");
+      const bar =
+        event.target instanceof Element
+          ? event.target.closest(
+              '[role="dialog"],[role="menu"],[inert],[hidden],[data-shortcut-capture],[data-browser-viewport],.xterm',
+            )
+          : null;
+      const inFind =
+        bar !== null &&
+        bar.hasAttribute("data-file-find") &&
+        !bar.matches("[inert],[hidden]");
       const focus = focusScope(inFind ? bar.parentElement : event.target);
       if (
         !focus ||
@@ -212,17 +248,19 @@ export function createShortcuts(
         // CM6 can handle a printable Shift chord as its unshifted binding.
         // Dispatch only the configured project search before the editor keymap.
         const editorSearch =
-          (focus === "editor" || inFind) && action.id === "global.projectSearch";
+          (focus === "editor" || inFind) &&
+          action.id === "global.projectSearch";
         if (
           (inFind && !editorSearch) ||
           (action.scope === "global" && !editorSearch) !== global ||
           !applies(action.scope, focus) ||
-          !(snapshot.overrides[action.id] ?? action.defaults).includes(key)
+          !keys(action.id, action).includes(key)
         )
           continue;
         if (
           global &&
           action.id !== "global.projectSearch" &&
+          !(action.id === "global.settings" && focus === "editor") &&
           !(action.id === "global.problems" && focus === "editor") &&
           editingText(event.target)
         )
@@ -244,12 +282,14 @@ export function createShortcuts(
     host.addEventListener("compositionstart", start, true);
     host.addEventListener("compositionend", end, true);
     host.addEventListener("blur", end);
+    host.addEventListener("focusin", end, true);
     host.addEventListener("keydown", scoped, true);
     host.addEventListener("keydown", fallback);
     return () => {
       host.removeEventListener("compositionstart", start, true);
       host.removeEventListener("compositionend", end, true);
       host.removeEventListener("blur", end);
+      host.removeEventListener("focusin", end, true);
       host.removeEventListener("keydown", scoped, true);
       host.removeEventListener("keydown", fallback);
     };

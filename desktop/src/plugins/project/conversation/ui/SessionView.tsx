@@ -719,7 +719,35 @@ export function SessionView({
     };
   }, [findOpen, findQuery, findActiveIndex, findIndex, findMatchedItemIds, messageStreamMode]);
   const footerRef = useRef<HTMLDivElement | null>(null);
+  // 空会话按两行草稿算出居中时的下边距。正文变高只消耗上方空间，
+  // 欢迎区放不下时沿用消息区滚动，避免输入卡和快捷入口被挤出窗口。
+  useLayoutEffect(() => {
+    if (!isCenteredEmpty || showConnectionIntro || typeof ResizeObserver === "undefined") return;
+    const footer = footerRef.current;
+    const container = footer?.parentElement;
+    const scroll = scrollRef.current;
+    const card = footer?.querySelector<HTMLElement>(".composer-card");
+    const editor = card?.querySelector<HTMLElement>(".composer-editor");
+    if (!footer || !container || !scroll || !card || !editor) return;
+    const observer = new ResizeObserver(() => {
+      // 附件挤占正文高度时，卡片上沿到正文下沿的总高度保持不变。
+      const growth = editor.getBoundingClientRect().bottom - card.getBoundingClientRect().top
+        - parseFloat(getComputedStyle(editor).minHeight);
+      const spare = container.clientHeight - footer.getBoundingClientRect().height - scroll.scrollHeight;
+      const margin = `${Math.max(0, (spare + growth) / 2)}px`;
+      if (footer.style.marginBottom !== margin) footer.style.marginBottom = margin;
+    });
+    // 下边距本身会改变滚动视口，监听内容列，避免反复触发布局。
+    for (const node of [container, editor, footer]) observer.observe(node);
+    if (messageColumnRef.current) observer.observe(messageColumnRef.current);
+    return () => {
+      observer.disconnect();
+      footer.style.removeProperty("margin-bottom");
+    };
+  }, [isCenteredEmpty, showConnectionIntro]);
   const scope = JSON.stringify([agentKey, activeSessionId, contextPath]);
+  const [viewScope, setViewScope] = useState(scope);
+  const switching = viewScope !== scope;
   const [resume, setResume] = useState(() => {
     const saved = projectResume?.current;
     return saved?.scope === scope && items.length > saved.windowStart ? saved : null;
@@ -731,7 +759,7 @@ export function SessionView({
   const [isFollowing, setIsFollowing] = useState(!resume && initialFollowing());
   // 阅读历史时固定窗口起点。等到布局提交后再扩窗会先卸载正在看的消息。
   const [readingStart, setReadingStart] = useState(resume?.windowStart ?? null);
-  const visibleCount = readingStart === null
+  const visibleCount = switching ? WINDOW_CHUNK : readingStart === null
     ? windowSize
     : Math.max(windowSize, items.length - readingStart);
   const windowStart = Math.max(0, items.length - visibleCount);
@@ -840,25 +868,33 @@ export function SessionView({
   // 分批加载时按回合 ID 锚住首条，避免窗口两端变化让已挂载的回复退场。
   // undefined 等待首批历史，null 表示追赶完成，此后直接追加。
   const startId = !visibleTurns.length ? undefined
-    : resume || visibleTurns.length <= FIRST_MOUNT_TURNS ? null
+    : (!switching && resume) || visibleTurns.length <= FIRST_MOUNT_TURNS ? null
     : visibleTurns[visibleTurns.length - FIRST_MOUNT_TURNS]!.id;
   const [firstId, setFirstId] = useState(startId);
-  if (firstId === undefined && startId !== undefined) setFirstId(startId);
+  if (!switching && firstId === undefined && startId !== undefined) setFirstId(startId);
   const firstTurn = firstId
     ? Math.max(0, visibleTurns.findIndex((turn) => turn.id === firstId))
     : 0;
   const nextId = firstTurn > MOUNT_STEP ? visibleTurns[firstTurn - MOUNT_STEP]!.id : null;
   useEffect(() => {
     if (firstTurn === 0) return;
-    const handle = requestAnimationFrame(() => {
+    // rAF 在绘制前执行，直接补挂会把首屏和下一批挤在同一帧。
+    let timer: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(mountOlder, 0);
+    });
+    function mountOlder() {
       const element = scrollRef.current;
       if (element !== null && prependAnchorRef.current === null) {
         prependAnchorRef.current = element.scrollHeight - element.scrollTop;
       }
       setFirstId(nextId);
-    });
-    return () => cancelAnimationFrame(handle);
-  }, [firstTurn, nextId]);
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [scope, firstTurn, nextId]);
   const fullyMounted = firstTurn === 0;
   const mountedTurns = fullyMounted ? visibleTurns : visibleTurns.slice(firstTurn);
 
@@ -904,12 +940,11 @@ export function SessionView({
     if (projectResume)
       rememberReadingPosition(projectResume, scope, scroll, windowStart, followingRef.current, positions);
   }, [queries, windowStart, markProgrammaticScroll, projectResume, scope]);
-  const [viewScope, setViewScope] = useState(scope);
-  if (viewScope !== scope) {
+  if (switching) {
     setViewScope(scope);
     setWindowSize(WINDOW_CHUNK);
     setReadingStart(null);
-    setFirstId(undefined);
+    setFirstId(startId);
     setResume(null);
     setIsFollowing(true);
   }
@@ -1161,6 +1196,7 @@ export function SessionView({
       lastObservedScrollTopRef.current = element.scrollTop;
     }
   }, [
+    scope,
     items,
     visibleCount,
     firstTurn,
@@ -1263,6 +1299,11 @@ export function SessionView({
     const scroll = scrollRef.current;
     const footer = footerRef.current;
     if (!scroll || !footer) return;
+    // 浮窗里输入卡自身就是窗口的边缘，正文滚动条不再向内让出消息区的槽宽。
+    if (fullView?.isFloating) {
+      footer.style.removeProperty("padding-inline");
+      return;
+    }
     const align = () => {
       const inset = Math.max(0, scroll.offsetWidth - scroll.clientWidth) / 2;
       const padding = `${inset}px`;
@@ -1274,7 +1315,7 @@ export function SessionView({
     const observer = new ResizeObserver(align);
     observer.observe(scroll);
     return () => observer.disconnect();
-  }, []);
+  }, [fullView?.isFloating]);
 
   const { layerRef: sendMorphLayerRef, sendWithMorph } = useSendMorph(
     () => foregroundSession?.getState().items ?? [],
@@ -1326,7 +1367,9 @@ export function SessionView({
     }
     if (columnResizing && !programmaticScroll && scrollSource === "user")
       resizeAnchorRef.current = followingRef.current ? null : readVisibleMessageAnchor(element);
+    // 切换时旧视口被压回顶部、首批消息自动贴底也会触发 scroll，不能因此取消渐进挂载。
     if (
+      scrollSource === "user" &&
       prependAnchorRef.current === null &&
       shouldLoadOlder(element.scrollTop, items.length - visibleCount)
     ) {
@@ -1388,7 +1431,7 @@ export function SessionView({
     <div className="flex h-full min-h-0">
       <section
         aria-label="会话视图"
-        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-base"
+        className="workspace-session relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-base"
       >
         <div
           ref={sendMorphLayerRef}
@@ -1612,7 +1655,7 @@ export function SessionView({
             （完整视图浮窗收起态按它裁剪）；普通块级包裹，不改布局、composer
             不重挂 */}
                   <div
-                    data-composer-dock
+                    data-composer-dock={isCenteredEmpty ? "center" : "bottom"}
                     data-composer-costume={fullView?.isFloating ? undefined : worn?.id}
                     className={fullView?.messagesHidden ? "[&>:not([data-chat-input])]:hidden" : undefined}
                   >
@@ -1721,6 +1764,7 @@ export function SessionView({
               {/* 宽度切换：钉在会话区左上角（外层定位容器），三档循环（标准 / 宽 / 全宽），档位持久化 */}
               {!fullView?.isFloating && !isPlain && <IconButton iconSize="compact"
                 type="button"
+                data-glass-layer="floating"
                 aria-label={`内容宽度：${
                   chatWidthOptions.find((option) => option.value === chatWidth)
                     ?.label ?? "标准"
@@ -1735,7 +1779,7 @@ export function SessionView({
                 onClick={() => {
                   preferences?.setChatWidth(nextWidth);
                 }}
-                className="absolute left-3 top-2 z-10 rounded-control border border-line bg-surface/80 text-ink-faint backdrop-blur transition-colors hover:border-ink-faint hover:text-ink-soft"
+                className="conversation-width-toggle absolute left-3 top-2 z-10 rounded-control border border-line bg-surface/80 text-ink-faint transition-colors hover:border-ink-faint hover:text-ink-soft"
               >
                 {chatWidth === "wide" ? (
                   <WidthWideIcon className="ui-icon-14" />

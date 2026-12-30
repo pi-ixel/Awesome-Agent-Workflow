@@ -134,10 +134,21 @@ test("关闭浮框后停止 Token 轮询，Credit 圆环与 Token 模型无关",
   );
   await trigger.click();
   const closed = await page.evaluate(() => window.quotaFixture.token.length);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await page.clock.fastForward(30000);
   expect(await page.evaluate(() => window.quotaFixture.token.length)).toBe(
     closed,
   );
+});
+
+test("保留额度图标，同时能从同一个浮框直达使用统计", async ({ page }) => {
+  await page.goto("/tests/visual/codeAgentQuotaFixture.html");
+  const quota = page.getByRole("button", { name: "CodeAgent 额度", exact: true });
+  await expect(quota.locator("svg circle").first()).toBeVisible();
+  await quota.click();
+  await page.getByRole("button", { name: "使用统计", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "使用统计" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "查看用量配额" })).toBeHidden();
 });
 
 test("从浮框打开数据与统计下的配额页，按内容宽度展示两种额度", async ({

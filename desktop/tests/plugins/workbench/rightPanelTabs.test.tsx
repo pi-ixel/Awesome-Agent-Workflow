@@ -753,7 +753,7 @@ describe("完整视图宿主", () => {
     act(() => useRightPanelStore.getState().fullViewOpen("D:/a", "side-pane"));
     expect(host()).toHaveAttribute("data-side-pane-full-view-host", "floating");
     expect(host()).toHaveAttribute("data-floating", "collapsed");
-    expect(host()).toHaveAttribute("data-header-visible", "true");
+    expect(screen.getByTestId("full-view-header")).not.toBeVisible();
     // expanded → 抽屉操作栏可见（最小化钮在场）
     act(() =>
       useRightPanelStore.getState().fullViewPatch("D:/a", {

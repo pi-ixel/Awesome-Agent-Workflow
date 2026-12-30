@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { requireTextHits, textHitTiming } from "./workbench-text-results.mjs";
 import { digest, validateEditorRun } from "./editor-acceptance.mjs";
 
 // Boundary tests only. No output files or measurements used by release jobs.
@@ -9,15 +10,35 @@ const outcome = test => ({ id: test.id, actual: test.expected, outcome: "correct
 for (const key of "input switchFile globalPopup projectPopup globalFiles globalSymbols projectText definition implementations references completion signature hover diagnostics inlineInput inlineCancel".split(" ")) {
   for (const state of ["cold", "warm"]) {
     const name = key + "." + state;
-    const tests = Array.from({ length: 100 }, (_, i) => ({
+    const tests = Array.from({ length: name === "globalSymbols.warm" ? 2000 : 100 }, (_, i) => ({
       id: name + i, expected: "target" + i, pages: [[i]],
     }));
+    if (name === "globalSymbols.warm") {
+      for (const [i, test] of tests.entries()) {
+        test.previousQuery = "User";
+        test.query = i % 100 < 95 ? "User" : "Mapper";
+        test.cohort = i % 100 < 95 ? "repeat" : "changed";
+      }
+    }
     plan.actions[name] = tests;
     actions[name] = tests.map((test, ordinal) => ({
+      ...(test.cohort && {
+        query: test.query, previousQuery: test.previousQuery, cohort: test.cohort, indexPhase: "ready",
+      }),
       ...outcome(test), ordinal, actionUs: 1, visibleUs: 16001, process: "proc" + serial++,
       selectable: true, pages: test.pages, nextCursor: null,
     }));
   }
+}
+// The exact warm P95 boundary must pass. Six of 100 samples just over it must fail.
+const warmMs = {
+  input: 16, switchFile: 100, globalPopup: 100, projectPopup: 100, globalFiles: 300,
+  globalSymbols: 500, projectText: 500, definition: 500, implementations: 500,
+  references: 500, completion: 500, signature: 500, hover: 500, diagnostics: 500,
+  inlineInput: 50, inlineCancel: 50,
+};
+for (const [key, ms] of Object.entries(warmMs)) {
+  for (const row of actions[key + ".warm"]) row.visibleUs = row.actionUs + ms * 1000;
 }
 const rows = { actions };
 for (const [i, journey] of "open search navigation edit assistance agent recovery intelligence".split(" ").entries()) {
@@ -114,6 +135,11 @@ function reject(name, mutate, pattern) {
   assert.throws(() => validate(altered, { ...raw, [name]: data }), error =>
     !/Hadoop source census mismatch/.test(error.message) && (!pattern || pattern.test(error.message)));
 }
+for (const key of Object.keys(warmMs)) {
+  reject("actions", a => {
+    for (const row of a[key + ".warm"].slice(0, key === "globalSymbols" ? 101 : 6)) row.visibleUs++;
+  }, new RegExp(key + " latency"));
+}
 reject("actions", a => { a["input.warm"].length = 1; }, /input/);
 reject("actions", a => { a["input.warm"][0].trusted = false; });
 reject("actions", a => { for (const r of a["input.cold"].slice(0,6)) r.visibleUs++; }, /input latency/);
@@ -149,3 +175,25 @@ reject("hadoop", a => { a.excluded = []; });
 reject("hadoop", a => { a.files[1].relative = "other.xml"; });
 reject("hadoop", a => { a.steps.cancel.outcome = "timeout"; });
 reject("memory", a => { delete a.hadoop; });
+
+// The native workbench receipt excludes the first gesture and verifies all twenty warm targets.
+function workbenchText(warmUs) {
+  const log = Array.from({ length: 21 }, (_, i) => {
+    const target = i ? "Paging.java:" + (220 + i) + ":4" : "SysUserMapper.java:3:10";
+    return "I1 stage=ux-text-hit " + i + " " + target + " " + (i ? warmUs : 900000) + " status=None";
+  });
+  return requireTextHits(textHitTiming(log.join("\n")));
+}
+workbenchText(500_000);
+assert.throws(() => workbenchText(501_000), /warm project text results/);
+
+// Twenty 95/5 sets have a combined P95 of 46 ms but a changed-query P95 of 3 s.
+reject("actions", a => {
+  for (const row of a["globalSymbols.warm"])
+    row.visibleUs = row.actionUs + (row.cohort === "repeat" ? 46_000 : 3_000_000);
+}, /globalSymbols changed latency/);
+reject("actions", a => { a["globalSymbols.warm"][99].cohort = "repeat"; });
+reject("actions", a => { a["globalSymbols.warm"][99].previousQuery = "Mapper"; });
+reject("actions", a => { a["globalSymbols.warm"][0].indexPhase = "indexing"; });
+reject("actions", a => { a["globalSymbols.warm"][99].nextCursor = "unfinished"; });
+reject("actions", a => { a["globalSymbols.warm"][99].pages = []; });

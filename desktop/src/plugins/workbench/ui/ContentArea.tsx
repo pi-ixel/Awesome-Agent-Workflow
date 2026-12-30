@@ -23,7 +23,8 @@ function ContentArea() {
   const contentRef = useRef<HTMLDivElement>(null);
   const pages = useWorkbenchEntries("pages");
   const sidebarId = useWorkbenchUiValue((state) => state.sidebarId);
-  const WorkArea = useWorkbenchEntries("sidebar").find((entry) => entry.id === sidebarId)?.WorkArea;
+  const sidebar = useWorkbenchEntries("sidebar").find((entry) => entry.id === sidebarId);
+  const WorkArea = sidebar?.WorkArea;
   const systemBrowser = useOpenExternal();
   const docks = useWorkbenchEntries("docks");
   const Page = basePage?.View;
@@ -33,7 +34,7 @@ function ContentArea() {
   const page = Page ? <Page project={contextPath} /> : null;
 
   return (
-    <div ref={contentRef} className="relative flex h-full min-h-0 flex-col bg-base">
+    <div ref={contentRef} className="workspace-content relative flex h-full min-h-0 flex-col bg-base">
       <ContextBar />
       <div
         hidden={!panelWorkspaceVisible}
@@ -49,8 +50,8 @@ function ContentArea() {
           </PanelWorkspace>
         </PageVisibility.Provider>
       </div>
-      {WorkArea && workspaceVisible && (
-        <div className="min-h-0 flex-1 overflow-auto">
+      {sidebar && WorkArea && workspaceVisible && (
+        <div role="region" aria-label={`${sidebar.label}工作区`} className="workspace-page min-h-0 flex-1 overflow-auto">
           <MarkdownSystemBrowser.Provider value={systemBrowser}>
             <WorkArea project={contextPath} />
           </MarkdownSystemBrowser.Provider>
@@ -74,7 +75,7 @@ function ContentArea() {
         (overlay === "settings" ? (
           <Overlay project={contextPath} />
         ) : (
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="workspace-page min-h-0 flex-1 overflow-hidden">
             <Overlay project={contextPath} />
           </div>
         ))}

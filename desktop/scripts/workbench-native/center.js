@@ -238,16 +238,41 @@ export async function checkArrowCenter({
   await restored(jump, displaced, "forward");
   await history("后退");
   await restored("void jump();", origin, "return");
+  const pick = () => row("void pick();");
+  await click(pick, "focus pick declaration", 24);
+  await press("End", "End", 35);
+  const source = pick().closest(".cm-content");
+  const beforeClose = pane().scrollTop;
   await click(() => arrow(150), "multi arrow");
   const choices = () =>
     all('[role="dialog"][aria-label="选择关联声明"] .route-file');
   await wait(() => choices().length === 2, "two implementations");
   const candidate = (n) =>
-    choices().find((el) => el.textContent.trim() === "Impl.java · " + n);
+    choices().find((el) => el.textContent.trim() === String(n) && el.closest('[role="group"]')?.getAttribute("aria-label")?.endsWith("Impl.java"));
   if (!candidate(236) || !candidate(300))
     throw Error("wrong overload candidates");
+  await press("Escape", "Escape", 27);
+  await wait(() => !choices().length, "dismiss implementation choices");
+  if (document.activeElement !== source || Math.abs(pane().scrollTop - beforeClose) > 2)
+    throw Error("candidate Escape lost editor focus or viewport");
+  await insert("Q");
+  await wait(() => row("void pick();Q"), "type at original caret after Escape");
+  await press("z", "KeyZ", 90, 2);
+  await wait(() => pick() && arrow(150) && btn("保存文件")?.disabled, "undo candidate input");
+  clean();
+  await stage("candidate Escape typed and undone at original caret");
+  await click(() => arrow(150), "reopen multi arrow");
+  await wait(() => candidate(236) && candidate(300), "same candidates after undo");
   await shot(18);
   await click(() => candidate(300)?.closest("button"), "second implementation");
+  await wait(() => candidate(300)?.closest("button") === document.activeElement, "selected second implementation");
+  const previewChoice = () => all('[role="dialog"][aria-label="选择关联声明"] [aria-label="预览候选位置"]')[0];
+  await click(previewChoice, "preview selected implementation");
+  await wait(() => all('.candidate-body [aria-label="代码预览"] code').some(el =>
+    el.textContent.trim() === picked), "only selected implementation preview");
+  await click(previewChoice, "collapse implementation preview");
+  await click(() => candidate(300)?.closest("button"), "refocus selected implementation");
+  await press("Enter", "Enter", 13);
   await measure(picked, 300, "candidate", "pick");
   await shot(20);
   await click(() => row(picked), "focus Impl", 30);
@@ -320,8 +345,15 @@ export async function checkArrowCenter({
   const result = () => all(global + '[role="option"]').find(el => el.textContent.includes("SysUserMapper.java"));
   await wait(result, "global file");
   const previewButton = () => all(global + '[aria-label="预览搜索结果"]')[0];
-  if (previewButton()?.getAttribute("aria-pressed") !== "true")
+  if (previewButton()?.getAttribute("aria-pressed") !== "true") {
+    const dialog = all(global.trim())[0];
+    if (dialog.offsetWidth > 560 || !previewButton()?.closest('[role="toolbar"]'))
+      throw Error("global search compact layout");
+    await click(result, "select without opening");
+    await wait(() => result()?.getAttribute("aria-selected") === "true" &&
+      document.activeElement === globalInput(), "single click keeps global search open");
     await click(previewButton, "enable preview");
+  }
   await click(result, "file preview");
   await wait(() => all(global + '[aria-label="代码预览"] code').some(el => el.textContent.includes("findFirst")), "global preview");
   await shot(23);
@@ -420,9 +452,30 @@ export async function checkArrowCenter({
     await measureHit(i, "NativePageHit " + line, "Paging.java:" + line + ":4");
   }
   await cancelSearch("项目内容搜索");
+  await press("Home", "Home", 36);
+  await press("End", "End", 35, 8);
+  const selection = await wait(() => {
+    const text = document.getSelection()?.toString();
+    return text?.includes("class Peer") && text;
+  }, "explicit Peer selection");
+  await projectKey();
+  await wait(() => focused() && searchField().value === selection, "project search from editor selection");
+  await cancelSearch("项目内容搜索");
+  await press("ArrowLeft", "ArrowLeft", 37);
   await stage("double Shift and project search preview focus restored");
-  if (tree()?.getAttribute("aria-selected") !== "true")
-    await click(tree, "return file tree");
+  if (tree()?.getAttribute("aria-selected") !== "true") {
+    // Typing pins Port.java even after undo. Reveal the file tab before clicking its icon.
+    const strip = tree().closest("[data-side-pane-tabs-viewport]");
+    if (strip.scrollLeft > 0) {
+      const area = rect(strip);
+      await input("dispatchMouseEvent", {
+        type: "mouseWheel", x: area.left + area.width / 2, y: middle(strip),
+        deltaX: -strip.scrollWidth, deltaY: 0,
+      });
+      await wait(() => strip.scrollLeft < 1, "file tab visible");
+    }
+    await click(tree, "return file tree", 14);
+  }
   await wait(
     () => tree()?.getAttribute("aria-selected") === "true",
     "tree restored",

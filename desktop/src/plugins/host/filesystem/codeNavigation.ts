@@ -330,6 +330,15 @@ export function navigationForGrant(
       call<string>("code_navigation", {
         input: { op: "location", root, session, path },
       }).catch(() => undefined),
+    previewCandidate: async (path: string, epoch: number, preview: Point) => {
+      const version = generation;
+      if (!current()) throw Error("预览已失效");
+      const result = await call<{ text: string; first: number; column: number; epoch: number }>(
+        "code_navigation", { input: { op: "confirm", root, session, path, epoch, preview } },
+      );
+      if (!current() || version !== generation || result.epoch !== epoch) throw Error("预览已失效");
+      return result;
+    },
     confirm: (path: string, epoch?: number) =>
       call<boolean>("code_navigation", {
         input: { op: "confirm", root, session, path, epoch },
@@ -463,7 +472,7 @@ export function navigationForGrant(
   };
 }
 type NativeGrant = ReturnType<typeof navigationForGrant>;
-type OptionalGrantFeatures = "resolveOrList" | "mapperOrigins" | "subscribeEditorInvalidation" | "indexProgress";
+type OptionalGrantFeatures = "previewCandidate" | "resolveOrList" | "mapperOrigins" | "subscribeEditorInvalidation" | "indexProgress";
 export type NavigationGrant = Omit<NativeGrant, OptionalGrantFeatures> &
   Partial<Pick<NativeGrant, OptionalGrantFeatures>>;
 

@@ -8,13 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from delta_verifier import prepare_verifier
+
 script, compiler = map(Path, sys.argv[1:])
 files = {}
 names = [
-    r"senseready\model.int8.onnx",
-    r"senseready\tokens.txt",
-    "onnxruntime.dll",
-    "sherpa-onnx-c-api.dll",
+    r"tinyasr\zh.tzf",
+    r"tinyasr\silero_vad.onnx",
 ]
 
 
@@ -38,7 +38,15 @@ source = script.read_text(encoding="utf-8-sig")
 # Count uncompressed installed files before excluding reusable assets.
 sources = re.findall(r'(?m)^\s*File /a "/oname=[^"]+" "([^"]+)"', source)
 main = re.search(r'(?m)^!define MAINBINARYSRCPATH "([^"]+)"', source)
-if main:
+if snapshot := os.environ.get("AAW_DELTA_DESKTOP"):
+    if not main or Path(snapshot).name != "desktop.exe":
+        raise ValueError("Expected the rendered Desktop executable")
+    original = Path(main[1].replace("$$", "$"))
+    if original.resolve() != (script.parent / "../../desktop.exe").resolve():
+        raise ValueError("Unexpected NSIS Desktop input")
+    source = source[:main.start(1)] + snapshot.replace("$", "$$") + source[main.end(1):]
+    sources.append(snapshot.replace("$", "$$"))
+elif main:
     sources.append(main[1])
 unpacked = sum(Path(name.replace("$$", "$")).stat().st_size for name in sources)
 source = re.sub(r'File /a "/oname=voice-input\\([^"]+)" "([^"]+)"', exclude, source)
@@ -64,15 +72,7 @@ manifest.write_text(
     + "]\n",
     encoding="utf8",
 )
-subprocess.run(
-    [
-        "cargo", "build", "--locked", "--release",
-        "--manifest-path", Path(__file__).with_name("verify-resources") / "Cargo.toml",
-        "--target-dir", root / "verify-target",
-    ],
-    env=dict(os.environ, AAW_DELTA_ASSETS=str(manifest)),
-    check=True,
-)
+prepare_verifier(manifest, root / "verify-target", os.environ.get("AAW_DELTA_VERIFIER_CACHE"))
 section = "\nSection Install\n"
 if source.count(section) != 1:
     raise ValueError(section)

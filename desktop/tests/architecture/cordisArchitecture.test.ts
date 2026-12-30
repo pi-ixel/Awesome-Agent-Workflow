@@ -39,6 +39,7 @@ const plugins = [
   "voiceInput",
   "visual",
   "festival",
+  "wrapped",
 ] as const;
 const uiOwners = [
   "diagnostics",
@@ -58,6 +59,7 @@ const uiOwners = [
   "browser",
   "remoteProject",
   "visual",
+  "wrapped",
 ] as const;
 const root = resolve(import.meta.dirname, "../..");
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");
@@ -601,6 +603,13 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "src/plugins/project/ui/workbench.ts",
       'ctx.inject(["remoteProjectUi"]',
     ],
+    [
+      "project",
+      "可选：年度回顾入口",
+      "wrapped",
+      "src/plugins/project/ui/workbench.ts",
+      'ctx.inject(["wrapped"]',
+    ],
   ] as const;
   const weak = optional.map(([source, label, target, file, marker]) => {
     expect(read(file), file).toContain(marker);
@@ -697,6 +706,10 @@ it("keeps plugin names and dependency relations aligned with their production ow
   try {
     const { workbench } = await runtime.ready;
     const view = workbench.getSnapshot();
+    const { helpItems } = view;
+    expect(helpItems.map(({ id }) => id)).toContain("shortcuts");
+    for (const item of helpItems)
+      expect(item.Icon, `帮助菜单项 ${item.id} 必须提供图标`).toBeTruthy();
     expect(view.pages.map(({ id }) => id).sort()).toEqual([
       "project-overview",
       "session",
@@ -785,6 +798,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       ["documents-global-search", "window"],
       ["remote-project-recovery", "workspace"],
       ["remote-project-add-modal", "window"],
+      ["wrapped-story", "window"],
     ]);
     expect(view.headerIndicators.map(({ id }) => id)).toEqual(["updates"]);
     expect(view.settingsReset.map(({ id }) => id).sort()).toEqual([

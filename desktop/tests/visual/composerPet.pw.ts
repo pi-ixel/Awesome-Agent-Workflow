@@ -363,7 +363,7 @@ test("紧凑浮窗收起和展开时都不挂载宠物，回到普通会话后�
   await expect(pet).toBeVisible();
 });
 
-test("主会话输入框高度固定，长草稿在框内滚动", async ({ page }) => {
+test("主会话输入卡向上增高，到顶后正文滚动，清空后回缩", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 720 });
   await page.goto(
     "/tests/visual/sessionStatusOverlayFixture.html?composer-pet",
@@ -380,24 +380,44 @@ test("主会话输入框高度固定，长草稿在框内滚动", async ({ page 
         .toBeLessThan(originalWidth);
     }
     await expect(input).toHaveValue("");
-    const cardHeight = (await composer.boundingBox())!.height;
-    expect(cardHeight).toBeLessThan(130);
-    for (const draft of ["第一行\n第二行", "长草稿内容\n".repeat(50), ""]) {
-      await input.fill(draft);
-      await expect(input).toHaveCSS("height", "40px");
-      await expect
-        .poll(async () => (await composer.boundingBox())!.height)
-        .toBeCloseTo(cardHeight, 0);
-      if (draft.length > 100) {
-        expect(
-          await input.evaluate((node) => {
-            node.scrollTop = node.scrollHeight;
-            return node.scrollTop;
-          }),
-        ).toBeGreaterThan(0);
-      }
-    }
+    const initial = (await composer.boundingBox())!;
+    expect(initial.height).toBeLessThan(130);
+    await input.click();
+    await page.keyboard.insertText("第一行\n第二行");
+    await expect(input).toHaveCSS("height", "40px");
+    await page.keyboard.insertText("\n第三行\n第四行");
+    await expect(input).toHaveCSS("height", "80px");
+    await page.keyboard.insertText("\n长草稿内容".repeat(50));
+    await expect(composer).toHaveCSS("height", "340px");
+    const full = (await composer.boundingBox())!;
+    expect(full.y + full.height).toBeCloseTo(initial.y + initial.height, 0);
+    await input.press("Control+End");
+    await expect
+      .poll(() => input.evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(0);
+    const field = (await input.boundingBox())!;
+    const rightInset = full.x + full.width - (field.x + field.width);
+    expect(rightInset).toBeGreaterThanOrEqual(1);
+    expect(rightInset).toBeLessThanOrEqual(3);
+    await input.press("Control+a");
+    await input.press("Backspace");
+    await expect
+      .poll(async () => (await composer.boundingBox())!.height)
+      .toBeCloseTo(initial.height, 0);
   }
+});
+
+test("正文滚离顶部才出现渐隐，滚回首行恢复清晰", async ({ page }) => {
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?composer-pet",
+  );
+  const input = page.getByRole("textbox", { name: "消息输入框" });
+  await input.click();
+  await page.keyboard.insertText("一段可滚动的正文\n".repeat(50));
+  await input.press("Control+End");
+  await expect(input).toHaveCSS("mask-image", /linear-gradient/);
+  await input.press("Control+Home");
+  await expect(input).toHaveCSS("mask-image", "none");
 });
 
 test("节日装饰按日期联动：平时清爽无装饰，圣诞与元旦各自切换头饰、挂饰、键盘配色和提示语", async ({

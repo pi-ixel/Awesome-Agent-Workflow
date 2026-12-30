@@ -12,20 +12,19 @@ ManifestDPIAwareness PerMonitorV2
 !if "{{compression}}" == "none"
   SetCompress off
 !else
-  ; Set the compression algorithm. We default to LZMA.
+  ; Full installers use zlib with or without cached components. build-delta.py sets LZMA:23 for updates.
   !ifdef AAW_COMPONENT_CACHE
     !ifndef AAW_DELTA
       !define AAW_USE_COMPONENTS
     !endif
   !endif
-  !ifdef AAW_USE_COMPONENTS
-    SetCompressor lzma
+  !ifndef AAW_DELTA
+    SetCompressor zlib
   !else
     SetCompressor /SOLID "{{compression}}"
-  !endif
-  !if "{{compression}}" == "lzma"
-    ; 让固实压缩覆盖 Desktop 与本机 PPTX 编辑器的共同代码和资源。
-    SetCompressorDictSize 16
+    !if "{{compression}}" == "lzma"
+      SetCompressorDictSize 16
+    !endif
   !endif
 !endif
 
@@ -898,10 +897,19 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; One File instruction compresses the PE once. Each process sets its own output directory.
+Function AawExtractDesktop
+  File "${MAINBINARYSRCPATH}"
+FunctionEnd
+
 Function AawLaunchShell
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
-  File "/oname=aaw-installer.exe" "${MAINBINARYSRCPATH}"
+  ClearErrors
+  Call AawExtractDesktop
+  IfErrors shellExtractFailed
+  Rename "$PLUGINSDIR\desktop.exe" "$PLUGINSDIR\aaw-installer.exe"
+  IfErrors shellExtractFailed
   StrCpy $AawShellArgs ""
   ${If} $UpdateMode = 1
     StrCpy $AawShellArgs "--update"
@@ -926,6 +934,9 @@ Function AawLaunchShell
     SetErrorLevel $0
   ${EndIf}
   Quit
+  shellExtractFailed:
+    SetErrorLevel 1
+    Abort "无法解压安装界面，请检查临时目录后重试。"
 FunctionEnd
 
 Function AawReportStage
@@ -1245,13 +1256,9 @@ Section Install
   !macroend
   !insertmacro AawCheckFile "desktop.exe" 0x40000000
   {{#each resources}}
-    !if "{{this.[1]}}" == "voice-input\senseready\model.int8.onnx"
+    !if "{{this.[1]}}" == "voice-input\tinyasr\zh.tzf"
       !define AAW_REUSED_ASSET
-    !else if "{{this.[1]}}" == "voice-input\senseready\tokens.txt"
-      !define AAW_REUSED_ASSET
-    !else if "{{this.[1]}}" == "voice-input\onnxruntime.dll"
-      !define AAW_REUSED_ASSET
-    !else if "{{this.[1]}}" == "voice-input\sherpa-onnx-c-api.dll"
+    !else if "{{this.[1]}}" == "voice-input\tinyasr\silero_vad.onnx"
       !define AAW_REUSED_ASSET
     !endif
     !ifdef AAW_REUSED_ASSET
@@ -1277,7 +1284,7 @@ Section Install
   aawFilesAvailable:
   StrCpy $AawStage "file-error:write:-:desktop.exe"
   ClearErrors
-  File "${MAINBINARYSRCPATH}"
+  Call AawExtractDesktop
   IfErrors aawFileBlocked
 
   !ifndef AAW_DELTA
@@ -1287,8 +1294,8 @@ Section Install
     GetTempFileName $R8 "$INSTDIR"
     IfErrors aawVoiceAbort
     Delete "$R8"
-    CreateDirectory "$R8\voice-input\senseready"
-    CreateDirectory "$R8\old\senseready"
+    CreateDirectory "$R8\voice-input\tinyasr"
+    CreateDirectory "$R8\old\tinyasr"
     IfErrors aawVoiceAbort
     !ifdef AAW_USE_COMPONENTS
       StrCpy $AawStage "file-error:unpack:-:components.exe"
@@ -1303,13 +1310,9 @@ Section Install
       StrCmp $0 0 +1 aawVoiceDiscard
     !endif
     !macro AawStage name
-      !if "${name}" == "voice-input\senseready\model.int8.onnx"
+      !if "${name}" == "voice-input\tinyasr\zh.tzf"
         SetOutPath "$R8"
-      !else if "${name}" == "voice-input\senseready\tokens.txt"
-        SetOutPath "$R8"
-      !else if "${name}" == "voice-input\onnxruntime.dll"
-        SetOutPath "$R8"
-      !else if "${name}" == "voice-input\sherpa-onnx-c-api.dll"
+      !else if "${name}" == "voice-input\tinyasr\silero_vad.onnx"
         SetOutPath "$R8"
       !endif
     !macroend
@@ -1334,23 +1337,17 @@ Section Install
       Rename "$R8\old\${name}" "$INSTDIR\voice-input\${name}"
     !macroend
     !macro AawCommit
-      !insertmacro AawRequireAsset "senseready\model.int8.onnx"
-      !insertmacro AawRequireAsset "senseready\tokens.txt"
-      !insertmacro AawRequireAsset "onnxruntime.dll"
-      !insertmacro AawRequireAsset "sherpa-onnx-c-api.dll"
+      !insertmacro AawRequireAsset "tinyasr\zh.tzf"
+      !insertmacro AawRequireAsset "tinyasr\silero_vad.onnx"
       ClearErrors
-      !insertmacro AawSwap "senseready\model.int8.onnx"
-      !insertmacro AawSwap "senseready\tokens.txt"
-      !insertmacro AawSwap "onnxruntime.dll"
-      !insertmacro AawSwap "sherpa-onnx-c-api.dll"
+      !insertmacro AawSwap "tinyasr\zh.tzf"
+      !insertmacro AawSwap "tinyasr\silero_vad.onnx"
       RMDir /r "$R8"
       Goto aawVoiceDone
       aawVoiceRestore:
       ClearErrors
-      !insertmacro AawUndo "sherpa-onnx-c-api.dll"
-      !insertmacro AawUndo "onnxruntime.dll"
-      !insertmacro AawUndo "senseready\tokens.txt"
-      !insertmacro AawUndo "senseready\model.int8.onnx"
+      !insertmacro AawUndo "tinyasr\silero_vad.onnx"
+      !insertmacro AawUndo "tinyasr\zh.tzf"
       ; 回滚也失败时必须保留旧文件。
       IfErrors aawVoiceAbort
       aawVoiceDiscard:
@@ -1360,6 +1357,20 @@ Section Install
       SetErrorLevel 2
       Abort "语音资源未能完成替换，请关闭应用后重试。"
       aawVoiceDone:
+      ; 新组合已就位。只回收旧安装器清单里的文件，不跟随目录联接，不强制解锁。
+      System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\voice-input") i.r0'
+      IntOp $0 $0 & 0x400
+      IntCmp $0 0 0 aawRetired aawRetired
+      Delete "$INSTDIR\voice-input\onnxruntime.dll"
+      Delete "$INSTDIR\voice-input\sherpa-onnx-c-api.dll"
+      System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\voice-input\senseready") i.r0'
+      IntOp $0 $0 & 0x400
+      IntCmp $0 0 0 aawRetired aawRetired
+      Delete "$INSTDIR\voice-input\senseready\model.int8.onnx"
+      Delete "$INSTDIR\voice-input\senseready\tokens.txt"
+      RMDir "$INSTDIR\voice-input\senseready"
+      aawRetired:
+      ClearErrors
     !macroend
   !endif
   ; Copy resources
@@ -1384,13 +1395,9 @@ Section Install
         CopyFiles /SILENT /FILESONLY "$R8\voice-input\aaw-slides.exe" "$INSTDIR\presentation"
       !else
         !insertmacro AawStage "{{this.[1]}}"
-        !if "{{this.[1]}}" != "voice-input\senseready\model.int8.onnx"
-        !if "{{this.[1]}}" != "voice-input\senseready\tokens.txt"
-        !if "{{this.[1]}}" != "voice-input\onnxruntime.dll"
-        !if "{{this.[1]}}" != "voice-input\sherpa-onnx-c-api.dll"
+        !if "{{this.[1]}}" != "voice-input\tinyasr\zh.tzf"
+        !if "{{this.[1]}}" != "voice-input\tinyasr\silero_vad.onnx"
           !undef AAW_CACHED_FILE
-        !endif
-        !endif
         !endif
         !endif
       !endif

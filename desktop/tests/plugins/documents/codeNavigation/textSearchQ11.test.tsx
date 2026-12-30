@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "./searchTiming.ts";
+import { editorFocusChanged } from "../../../../src/plugins/documents/editor/chatContext.ts";
 import { fixture, DocumentAnnotationContext, searchShortcuts } from "./contextFixture.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -374,7 +375,6 @@ it("全文搜索保留输入框的删词、移动选区、撤销和粘贴，不�
     "Ctrl+Shift+ArrowRight", "Ctrl+Home", "Ctrl+Shift+End", "Ctrl+Z", "Ctrl+Y",
     "Ctrl+Shift+Z", "Ctrl+Insert", "Ctrl+Shift+V", "Ctrl+Space",
   ];
-  act(() => keys.service.update("editor.addToChat", edits));
   const edit = (binding: string) => {
     const key = binding.split("+").at(-1)!;
     return fireEvent.keyDown(field, {
@@ -393,23 +393,16 @@ it("全文搜索保留输入框的删词、移动选区、撤销和粘贴，不�
   expect(openPath).not.toHaveBeenCalled();
 });
 
-it("全文搜索在改绑后仅按当前快捷键添加，在清除后仍可手动添加", async () => {
+it("全文搜索保留手动添加，不再响应原快捷键", async () => {
   const keys = searchShortcuts();
   const { draft, search, openPath } = setup([a, b], undefined, undefined, keys);
   const field = search();
   const button = await screen.findByText(/加入当前会话/);
-  act(() => keys.service.update("editor.addToChat", ["Alt+J"]));
-  expect(fireEvent.keyDown(field, { key: "Enter", ctrlKey: true })).toBe(true);
-  expect(button).toHaveTextContent("Alt+J");
-  const key = { key: "j", altKey: true };
-  expect(fireEvent.keyDown(field, { ...key, keyCode: 229 })).toBe(true);
-  expect(draft.put).not.toHaveBeenCalled();
-  fireEvent.keyDown(field, key);
-  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
-  act(() => keys.service.update("editor.addToChat", []));
   expect(button.textContent?.trim()).toBe("＋ 加入当前会话");
-  expect(fireEvent.keyDown(field, key)).toBe(true);
   expect(fireEvent.keyDown(field, { key: "Enter", ctrlKey: true })).toBe(true);
+  expect(draft.put).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(1));
   fireEvent.keyDown(field, { key: "ArrowDown" });
   fireEvent.click(button);
   await waitFor(() => expect(draft.put).toHaveBeenCalledTimes(2));
@@ -421,10 +414,10 @@ it("全文搜索在改绑后仅按当前快捷键添加，在清除后仍可手�
 
 it("全文加入当前会话保留 CRLF 和 UTF-16 位置，不打开或发送", async () => {
   const { draft, search, openPath } = setup([b]);
-  const field = search();
+  search();
   await screen.findByRole("option");
   expect(draft.put).not.toHaveBeenCalled();
-  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  fireEvent.click(await screen.findByText(/加入当前会话/));
   await waitFor(() =>
     expect(draft.put).toHaveBeenCalledWith(draft.editor.activeScope!(root), [
       expect.objectContaining({
@@ -441,7 +434,7 @@ it("全文加入当前会话保留 CRLF 和 UTF-16 位置，不打开或发送",
 });
 it("全文核验中切换工作区再返回，不能追加旧位置", async () => {
   const { draft, search, grant } = setup();
-  const field = search();
+  search();
   await screen.findAllByRole("option");
   let done!: () => void;
   grant.textConfirm.mockImplementationOnce(
@@ -450,7 +443,7 @@ it("全文核验中切换工作区再返回，不能追加旧位置", async () =
         done = () => resolve(true);
       }),
   );
-  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  fireEvent.click(await screen.findByText(/加入当前会话/));
   act(() => {
     draft.workspace.setState({ activePath: "D:/else" });
     draft.workspace.setState({ activePath: root });
@@ -993,4 +986,99 @@ it.each([2048, 2049])("按 %i 个 UTF-8 字节查找，显示前缀并选中完�
   } finally {
     stop();
   }
+});
+
+it("正文空页在下一轮继续，首个结果后仍让出渲染时间", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { grant, search } = setup();
+    grant.textPage
+      .mockResolvedValueOnce({ items: [], done: false, partial: false })
+      .mockResolvedValueOnce({ items: [a], done: false, partial: false })
+      .mockResolvedValueOnce({ items: [b], done: true, partial: false });
+    search();
+    await act(async () => { await Promise.resolve(); });
+    const advance = async (ms: number) => {
+      await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    };
+    await advance(149);
+    expect(grant.textPage).not.toHaveBeenCalled();
+    await advance(2);
+    expect(grant.textPage).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await advance(9);
+    expect(grant.textPage).toHaveBeenCalledTimes(2);
+    await advance(3);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("源码编辑器 Ctrl+Shift+F 带入明确的多行选区，不追加聊天引用", async () => {
+  const { EditorView } = await import("@codemirror/view");
+  const { draft } = setup();
+  const view = new EditorView({
+    parent: document.body,
+    doc: "a中文\nfind()z",
+    extensions: EditorView.updateListener.of(update => {
+      if (update.selectionSet) editorFocusChanged(update.view, update.transactions.some(tr => tr.isUserEvent("select")));
+    }),
+  });
+  view.scrollDOM.dataset.codeScroll = "";
+  try {
+    view.focus();
+    view.dispatch({ selection: { anchor: 1, head: 10 }, userEvent: "select" });
+    fireEvent.keyDown(view.contentDOM, { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true });
+    const field = screen.getByLabelText<HTMLTextAreaElement>("搜索内容");
+    expect(field.value).toBe("中文\nfind()");
+    expect(draft.put).not.toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});
+
+it("文件类型随目录按需展开，收起时仍显示生效的过滤条件", () => {
+  const { enter } = setup();
+  enter();
+  expect(screen.queryByLabelText("文件类型")).toBeNull();
+  fireEvent.click(screen.getByLabelText("筛选目录"));
+  fireEvent.change(screen.getByLabelText("文件类型"), { target: { value: "*.java" } });
+  fireEvent.click(screen.getByLabelText("筛选目录"));
+  expect(screen.queryByLabelText("文件类型")).toBeNull();
+  expect(screen.getByText(/文件类型 .*java/)).toBeTruthy();
+});
+
+it("跳转恢复的高亮不作为用户输入带入全文搜索", async () => {
+  const { EditorView } = await import("@codemirror/view");
+  setup();
+  const view = new EditorView({ parent: document.body, doc: "middle()" });
+  view.scrollDOM.dataset.codeScroll = "";
+  try {
+    view.focus();
+    view.dispatch({ selection: { anchor: 0, head: 6 } });
+    fireEvent.keyDown(view.contentDOM, { key: "f", code: "KeyF", ctrlKey: true, shiftKey: true });
+    expect(screen.getByLabelText<HTMLTextAreaElement>("搜索内容").value).toBe("");
+  } finally {
+    view.destroy();
+  }
+});
+
+it("搜索输入右端保留匹配开关，清空多行后继续输入且不重置选项", () => {
+  const { search, draft } = setup();
+  const field = search("中文\nsecond");
+  const group = screen.getByRole("search", { name: "搜索内容与匹配方式" });
+  expect(group.contains(field)).toBe(true);
+  for (const name of ["区分大小写", "全字匹配", "正则表达式"]) {
+    const button = screen.getByRole("button", { name });
+    expect(group.contains(button)).toBe(true);
+    expect(button.getAttribute("data-hint")).toBe(name);
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe(String(name !== "区分大小写"));
+  }
+  expect(group.contains(screen.getByLabelText("筛选目录"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索内容" }));
+  expect(document.activeElement).toBe(field);
+  expect(screen.getByLabelText<HTMLTextAreaElement>("搜索内容").value).toBe("");
+  expect(screen.getByLabelText("区分大小写").getAttribute("aria-pressed")).toBe("false");
+  expect(draft.put).not.toHaveBeenCalled();
 });

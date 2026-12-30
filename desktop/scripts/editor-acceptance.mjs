@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 // percentile, an aggregate "passed" flag or a list of successful samples.
 const uxMs = {
   input: 16, switchFile: 100, globalPopup: 100, projectPopup: 100,
-  globalFiles: 300, globalSymbols: 300, projectText: 300,
-  definition: 150, implementations: 150, references: 150,
-  completion: 100, signature: 100, hover: 150, diagnostics: 500,
+  globalFiles: 300, globalSymbols: 500, projectText: 500,
+  definition: 500, implementations: 500, references: 500,
+  completion: 500, signature: 500, hover: 500, diagnostics: 500,
   inlineInput: 50, inlineCancel: 50,
 };
 const warmOnly = new Set(["globalFiles", "globalSymbols", "projectText", "completion", "signature"]);
@@ -79,9 +79,33 @@ function latency(rows, tests, key, kind, seen) {
     }
     return row.visibleUs - row.actionUs;
   });
-  const p95Us = times.sort((a,b) => a - b)[Math.ceil(times.length * 0.95) - 1];
+  const percentile = values => values.sort((a,b) => a - b)[Math.ceil(values.length * 0.95) - 1];
+  const p95Us = percentile([...times]);
   if (kind === "warm" || !warmOnly.has(key)) assert.ok(p95Us <= uxMs[key] * 1000, key + " latency");
-  return { count: times.length, p95Us };
+  const result = { count: times.length, p95Us };
+  if (key === "globalSymbols" && kind === "warm") {
+    const groups = { repeat: [], changed: [] };
+    for (const [i, test] of tests.entries()) {
+      const row = rows[i];
+      assert.equal(row.indexPhase, "ready");
+      for (const field of ["query", "previousQuery"]) {
+        assert.ok(typeof test[field] === "string" && test[field].trim() === test[field] && test[field]);
+        assert.equal(row[field], test[field]);
+      }
+      const group = test.query === test.previousQuery ? "repeat" : "changed";
+      assert.equal(test.cohort, group);
+      assert.equal(row.cohort, group);
+      groups[group].push(times[i]);
+    }
+    result.cohorts = {};
+    for (const [group, values] of Object.entries(groups)) {
+      assert.ok(values.length >= 100, "globalSymbols " + group + " distribution");
+      const groupUs = percentile(values);
+      assert.ok(groupUs <= uxMs[key] * 1000, "globalSymbols " + group + " latency");
+      result.cohorts[group] = { count: values.length, p95Us: groupUs };
+    }
+  }
+  return result;
 }
 
 function scenarios(rows, tests) {

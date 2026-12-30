@@ -461,7 +461,7 @@ it("CLI 启动失败、无效 JSON 和无法识别的响应都给出明确错误
   await expect(cli.threads("team/project", 1)).rejects.toThrow("列表格式");
 });
 
-it("首次打开才检测 CLI，失败不发起分组请求，重试成功后复用结果", async () => {
+it("首次打开和重试均指定 Yellow 验证身份，缺少 CLI 时不请求分组", async () => {
   const { review, host } = fixture((args) =>
     result(args.includes("user") ? { username: "me" } : []),
   );
@@ -473,11 +473,14 @@ it("首次打开才检测 CLI，失败不发起分组请求，重试成功后复
   });
   await Promise.all([review.openInbox("me"), review.openInbox("me")]);
   expect(host.run).toHaveBeenCalledTimes(1);
+  const viewerArgs = ["-H", "yellow", "user", "view"];
+  expect(host.run).toHaveBeenNthCalledWith(1, viewerArgs);
   expect(review.state.getState().inbox).toMatchObject({
     kind: "error",
     error: { kind: "missing" },
   });
   await review.openInbox("me", undefined, true);
+  expect(host.run).toHaveBeenNthCalledWith(2, viewerArgs);
   expect(review.state.getState().inbox).toMatchObject({ kind: "ready" });
   await review.openInbox("me");
   expect(host.run).toHaveBeenCalledTimes(14);

@@ -95,7 +95,7 @@ it("项目侧栏和信息流通过同一运行指示器选择加载图形", () =
   );
   // 侧栏保留旋转圆环
   expect(indicator).toContain(
-    '<Spinner className="ui-icon-16 shrink-0 text-ink-mute" />',
+    '<Spinner className="ui-icon-16 shrink-0 text-icon-blue" />',
   );
   // 信息流用品牌点阵球：画布使用两倍界面字号，外层跟随画布，避免两份固定尺寸
   expect(indicator).toContain(

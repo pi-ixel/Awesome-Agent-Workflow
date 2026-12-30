@@ -79,6 +79,9 @@ impl Domain {
     pub(crate) fn memory_only(&self) -> bool {
         self.memory_only
     }
+    pub(crate) fn belongs_to(&self, generation: &str) -> bool {
+        self.rt.scope() == generation && self.storage_ready()
+    }
     #[cfg(windows)]
     pub(crate) fn database_bytes(&self) -> Option<u64> {
         if self.memory_only() {
@@ -209,6 +212,33 @@ impl Domain {
         }
         Ok(())
     }
+    // A first visible Java relation reconciles the resident Java snapshot.
+    // Share Core's saved-view transaction instead of a FULL commit per source.
+    #[cfg(windows)]
+    pub(crate) fn prepare_java_relations(
+        &self, session: &Session, files: &Files, cancel: &Cancellation,
+    ) -> Result<()> {
+        let Some(java) = &self.java else { return Err(Error::Unavailable) };
+        let mut views = Vec::new();
+        let mut names = files.keys().filter(|name| name.ends_with(".java")).peekable();
+        while let Some(name) = names.next() {
+            if cancel.cancelled() { return Err(Error::Cancelled); }
+            let path = uri(Language::Java, &self.root, name)?;
+            views.push(session.view(java.analysis(), &path)?);
+            if views.len() == 32 || names.peek().is_none() {
+                if let Err(failure) = session.facts_batch_diagnosed(&views, cancel, 1) {
+                    // The provider can still resolve a smaller projection.
+                    if failure.stage == shared::BatchStage::Prepare
+                        && failure.error == Error::BudgetExceeded { return Ok(()); }
+                    if failure.stage != shared::BatchStage::Prepare { return Err(Error::Unavailable); }
+                    return Err(failure.error);
+                }
+                views.clear();
+            }
+        }
+        Ok(())
+    }
+
     pub fn bind(
         &mut self,
         lang: Language,
@@ -226,9 +256,9 @@ impl Domain {
         manifest: Option<&str>,
         files: Option<Arc<dyn hyper_lsp_core::shared::WorkspaceFiles>>,
     ) -> Result<Workspace> {
-        self.bind_preparing_java(lang, id, s, manifest, files, None)
+        self.bind_prepared(lang, id, s, manifest, files, None)
     }
-    pub(crate) fn bind_preparing_java(
+    pub(crate) fn bind_prepared(
         &mut self,
         lang: Language,
         id: &str,
@@ -242,6 +272,8 @@ impl Domain {
         if files.as_ref().is_some_and(|f| !f.current()) {
             return Err(Error::Stale);
         }
+        #[cfg(windows)]
+        let mut symbol_source = None;
         let mut routes = None;
         let extension: Arc<dyn hosted::HostedProvider>;
         let assistance: Arc<dyn editor::EditorProvider + Send + Sync>;
@@ -256,6 +288,12 @@ impl Domain {
                 if let Some(cancel) = prepare {
                     if !provider.prepare_navigation(id, cancel)? {
                         return Err(Error::Unavailable);
+                    }
+                }
+                #[cfg(windows)]
+                if let Some(cancel) = prepare {
+                    if provider.prepare_symbols(id, cancel)? {
+                        symbol_source = Some(saved_symbols::Source::H1);
                     }
                 }
                 let p = Arc::new(provider);
@@ -273,6 +311,10 @@ impl Domain {
                 });
                 extension = p.clone();
                 assistance = p.clone();
+                #[cfg(windows)]
+                if prepare.is_some() {
+                    symbol_source = Some(saved_symbols::Source::H1);
+                }
                 routes = Some(http::Source::Web(p.clone()));
                 let h = p.attach(self.rt.scope(), serde_json::Value::Null, SLICE)?;
                 (p, h)
@@ -283,6 +325,13 @@ impl Domain {
                     Some(f) => rust.bind_with_files(s, f, SLICE)?,
                     None => rust.bind(s, SLICE)?,
                 };
+                #[cfg(windows)]
+                if let Some(cancel) = prepare {
+                    // Precompute relation coverage only on the clean background binding.
+                    // A false result keeps the provider's full solver.
+                    let _prepared = p.prepare_candidates(&h, id, cancel)?;
+                    symbol_source = p.symbol_catalog(&h, id, cancel)?.map(saved_symbols::Source::Rust);
+                }
                 let p = Arc::new(p);
                 extension = p.clone();
                 assistance = p.clone();
@@ -310,6 +359,8 @@ impl Domain {
             pending: None,
             valid: true,
             _grant: None,
+            #[cfg(windows)]
+            symbol_source,
             shared: Some(self.rt.clone()),
         })
     }

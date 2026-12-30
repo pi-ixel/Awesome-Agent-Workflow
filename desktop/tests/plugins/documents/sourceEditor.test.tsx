@@ -595,6 +595,15 @@ it("工作台保存键改绑、注销旧键、输入法和按类型换行与实�
       act(() =>
         view.dispatch({ changes: { from: 6, to: 11, insert: "Final" } }),
       );
+      const exit = vi.fn();
+      act(() => { documents.editor.guard(exit, project, [path]); });
+      fireEvent.blur(window);
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 200)));
+      expect(saveText).toHaveBeenCalledTimes(2);
+      expect(documents.editor.unsaved(project).map(d=>d.path)).toContain(path);
+      await act(() => documents.editor.settle("cancel"));
+      expect(exit).not.toHaveBeenCalled();
+      expect(view.state.doc.toString()).toContain("Final");
       act(() => wb.editorPreferences!.update({ autoSave: false }));
       fireEvent.blur(window);
       expect(saveText).toHaveBeenCalledTimes(2);

@@ -2,6 +2,7 @@ import { createStore } from "zustand";
 import type { WindowChromeHost } from "../../host/types.ts";
 import type { WorkbenchWindowChrome } from "../types.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
+import { observeWindowEdges } from "./windowEdges.ts";
 
 export function createWindowChrome(host: WindowChromeHost, logger = createLogger("ui")) {
   const snapshot = createStore<boolean>(() => false);
@@ -59,6 +60,9 @@ export function createWindowChrome(host: WindowChromeHost, logger = createLogger
   return {
     service,
     observe() {
+      const resize = host.startResizeDragging?.bind(host);
+      const stopEdges = resize && observeWindowEdges(snapshot, (direction) =>
+        run("resize", () => resize(direction)));
       const focus = host.listenForFocusChange?.(refreshVisibility).catch((error: unknown) => {
         if (active)
           logger.warn("订阅窗口焦点变化失败", { reason: String(error) });
@@ -72,6 +76,7 @@ export function createWindowChrome(host: WindowChromeHost, logger = createLogger
       void registration.then(refresh);
       return async () => {
         active = false;
+        stopEdges?.();
         const listeners = await Promise.all([registration, focus]);
         for (const unlisten of listeners) unlisten?.();
       };

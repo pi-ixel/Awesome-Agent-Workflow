@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
 
 test("图标按钮的点击区保持六档，字形随字号变化并保留键盘反馈", async ({
   page,
@@ -263,7 +264,12 @@ for (const theme of ["暖白", "暗夜"]) {
           await expect.poll(readable).toBeGreaterThanOrEqual(4.5);
           await button.press("Space");
           await expect(button).toBeFocused();
-          await expect(button).not.toHaveCSS("box-shadow", "none");
+          await page.mouse.move(0, 0);
+          await button.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+          const focus = await expectSoftFocus(button);
+          const background = blend(await color(button, "background-color"), surface);
+          expect(ratio(await color(button, "color"), blend(focus, background)), name)
+            .toBeGreaterThanOrEqual(4.5);
           const disabled = section.getByRole("button", {
             name: name + " 禁用",
           });

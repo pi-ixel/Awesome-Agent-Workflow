@@ -1,3 +1,4 @@
+import { KeyboardIcon } from "../../../src/shared/ui/icons.tsx";
 import { ToastHost } from "../../../src/plugins/workbench/ui/ToastHost.tsx";
 import { getByHint } from "../../helpers/hintQueries.ts";
 import { HintTooltip } from "../../../src/shared/ui/controls/HintTooltip.tsx";
@@ -368,9 +369,12 @@ describe("ContextBar 顶栏动作排（ZCode WorkspaceHeaderActionSection 形态
     const run = vi.fn();
     let release!: () => void;
     act(() => {
-      release = registeredWorkbench.register("helpItems", { id: "test-help", label: "扩展帮助", run });
+      release = registeredWorkbench.register("helpItems", { id: "test-help", label: "扩展帮助", Icon: KeyboardIcon, run });
     });
     expect(within(menu).getByRole("menuitem", { name: "扩展帮助" })).toBeInTheDocument();
+    for (const item of within(menu).getAllByRole("menuitem")) {
+      expect(item.querySelector("svg.ui-icon-16"), item.textContent).toBeInTheDocument();
+    }
     act(release);
     expect(within(menu).queryByRole("menuitem", { name: "扩展帮助" })).toBeNull();
     expect(within(menu).getByRole("menuitem", { name: "打开诊断" })).toBeInTheDocument();
