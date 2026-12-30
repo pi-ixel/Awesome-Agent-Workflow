@@ -134,6 +134,7 @@ test("关闭浮框后停止 Token 轮询，Credit 圆环与 Token 模型无关",
   );
   await trigger.click();
   const closed = await page.evaluate(() => window.quotaFixture.token.length);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await page.clock.fastForward(30000);
   expect(await page.evaluate(() => window.quotaFixture.token.length)).toBe(
     closed,
