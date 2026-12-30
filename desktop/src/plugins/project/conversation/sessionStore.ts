@@ -14,10 +14,29 @@ import type { SessionSummary } from "../sessions/indexTypes.ts";
 export type { SessionSummary } from "../sessions/indexTypes.ts";
 import { createSessionActions } from "./actions.ts";
 import type { createMessageImageHistory } from "./messageImageHistory.ts";
-import { readPersistedPromptQueue, readPromptQueue, writePromptQueue } from "./queuePersistence.ts";
+import {
+  readPersistedPromptQueue,
+  readPromptQueue,
+  writePromptQueue,
+} from "./queuePersistence.ts";
 import { nativeSnapshots, sessionLogKey } from "./snapshotStorage.ts";
-import { initialStreamBatchEnd, STREAM_COMMIT_MS, streamBatchEnd } from "./streamPlayback.ts";
-import { collectPerformance, addPerformance, currentTurnItems, parsePerformanceTotals, type PerformanceTotals, beginPerformance, parsePerformance, performanceTool, performanceWait, type TurnPerformance } from "./sessionPerformance.ts";
+import {
+  initialStreamBatchEnd,
+  STREAM_COMMIT_MS,
+  streamBatchEnd,
+} from "./streamPlayback.ts";
+import {
+  collectPerformance,
+  addPerformance,
+  currentTurnItems,
+  parsePerformanceTotals,
+  type PerformanceTotals,
+  beginPerformance,
+  parsePerformance,
+  performanceTool,
+  performanceWait,
+  type TurnPerformance,
+} from "./sessionPerformance.ts";
 import { parseTurnUsage, type TurnUsage } from "./turnUsage.ts";
 import type { UsageScope, UsageStart } from "../usage/service.ts";
 import { rememberUsageModels } from "../usage/service.ts";
@@ -124,7 +143,10 @@ export interface SessionBinding {
   readonly promptUsageBasis?: "prompt-total";
   readonly usageScope?: UsageScope;
   prompt(text: string, beforeDispatch?: () => void): Promise<PromptResult>;
-  promptBlocks?(blocks: readonly ContentBlock[], beforeDispatch?: () => void): Promise<PromptResult>;
+  promptBlocks?(
+    blocks: readonly ContentBlock[],
+    beforeDispatch?: () => void,
+  ): Promise<PromptResult>;
   readonly supportsImages?: boolean;
   cancel(): void;
   beforeUserPromptDispatch?(): void;
@@ -419,7 +441,10 @@ export interface SessionStoreState extends ConversationViewState {
    * 设定消息快照的持久化目标工作区（null 停止持久化）。切换目标前先把
    * 旧目标的当前条目落盘；随后 endTurn 即时、handleEvent 节流地写入。
    */
-  readonly setSessionLogTarget: (workspacePath: string | null, draftPath?: string) => void | Promise<void>;
+  readonly setSessionLogTarget: (
+    workspacePath: string | null,
+    draftPath?: string,
+  ) => void | Promise<void>;
   /** 立即把当前条目流落盘到目标工作区的快照（无目标时 no-op）。 */
   readonly flushSessionLog: () => void | Promise<void>;
 }
@@ -448,7 +473,6 @@ interface SessionLogPayload {
   readonly savedAt: string;
   readonly items: readonly SessionItem[];
 }
-
 
 /** 条目快照：封口流式标记并截断到上限（保留最新）。
  *  system 条目（错误 / 警告 / 取消提示）是当次动作的即时反馈，
@@ -505,7 +529,9 @@ function writeSessionLog(
     };
     const value = JSON.stringify(payload);
     if (nativeSnapshots.available()) {
-      return nativeSnapshots.write(workspacePath, value).then(() => null, failed);
+      return nativeSnapshots
+        .write(workspacePath, value)
+        .then(() => null, failed);
     }
     window.localStorage.setItem(sessionLogKey(workspacePath), value);
     return null;
@@ -518,7 +544,9 @@ function writeSessionLog(
 function parseDisplay(raw: unknown): MessageDisplay | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const { source, visible, foldLabel } = raw as Record<string, unknown>;
-  return typeof source === "string" && typeof visible === "string" && typeof foldLabel === "string"
+  return typeof source === "string" &&
+    typeof visible === "string" &&
+    typeof foldLabel === "string"
     ? { source, visible, foldLabel }
     : undefined;
 }
@@ -598,9 +626,16 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
         ...(skillReferences ? { skillReferences } : {}),
         ...(record.stopped === true ? { stopped: true as const } : {}),
         ...(record.steer === true ? { steer: true as const } : {}),
-        ...(parseDisplay(record.display) ? { display: parseDisplay(record.display) } : {}),
-        ...(parsePerformance(record.performance) ? { performance: parsePerformance(record.performance) } : {}),
-        ...(record.turnUsage && (record.turnUsage as Record<string, unknown>).basis === "prompt-total" ? { turnUsage: parseTurnUsage(record.turnUsage) } : {}),
+        ...(parseDisplay(record.display)
+          ? { display: parseDisplay(record.display) }
+          : {}),
+        ...(parsePerformance(record.performance)
+          ? { performance: parsePerformance(record.performance) }
+          : {}),
+        ...(record.turnUsage &&
+        (record.turnUsage as Record<string, unknown>).basis === "prompt-total"
+          ? { turnUsage: parseTurnUsage(record.turnUsage) }
+          : {}),
         ...(Array.isArray(record.attachments)
           ? { attachments: record.attachments }
           : {}),
@@ -714,8 +749,10 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
       };
     }
     case "compaction":
-      return typeof record["sourceId"] === "string" && record["sourceId"].length <= 256
-        ? { kind: "compaction", id, sourceId: record["sourceId"] } : null;
+      return typeof record["sourceId"] === "string" &&
+        record["sourceId"].length <= 256
+        ? { kind: "compaction", id, sourceId: record["sourceId"] }
+        : null;
     case "system":
       // 历史版本的快照曾把即时反馈（错误/警告/取消）一并存入——
       // 恢复时一律丢弃，避免过期报错随会话反复出现
@@ -726,9 +763,16 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
 }
 
 /** 读取某工作区的消息快照（无快照或数据损坏返回空数组）。 */
-export function readSessionLog(workspacePath: string, logger: Logger, onTotals?: (totals: PerformanceTotals | undefined) => void): SessionItem[] {
+export function readSessionLog(
+  workspacePath: string,
+  logger: Logger,
+  onTotals?: (totals: PerformanceTotals | undefined) => void,
+): SessionItem[] {
   try {
-    return parseSessionLog(window.localStorage.getItem(sessionLogKey(workspacePath)), onTotals);
+    return parseSessionLog(
+      window.localStorage.getItem(sessionLogKey(workspacePath)),
+      onTotals,
+    );
   } catch (error) {
     logger.warn("会话消息快照读取失败，按无历史处理", {
       workspacePath,
@@ -738,30 +782,37 @@ export function readSessionLog(workspacePath: string, logger: Logger, onTotals?:
   }
 }
 
-function parseSessionLog(raw: string | null, onTotals?: (totals: PerformanceTotals | undefined) => void): SessionItem[] {
-    if (raw === null) {
-      return [];
+function parseSessionLog(
+  raw: string | null,
+  onTotals?: (totals: PerformanceTotals | undefined) => void,
+): SessionItem[] {
+  if (raw === null) {
+    return [];
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== "object" || parsed === null) {
+    return [];
+  }
+  const record = parsed as Readonly<Record<string, unknown>>;
+  if (record["version"] !== 1 || !Array.isArray(record["items"])) {
+    return [];
+  }
+  onTotals?.(parsePerformanceTotals(record.performanceTotals));
+  const items: SessionItem[] = [];
+  for (const entry of record["items"]) {
+    const item = sanitizeRestoredItem(entry);
+    if (item !== null) {
+      items.push(item);
     }
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) {
-      return [];
-    }
-    const record = parsed as Readonly<Record<string, unknown>>;
-    if (record["version"] !== 1 || !Array.isArray(record["items"])) {
-      return [];
-    }
-    onTotals?.(parsePerformanceTotals(record.performanceTotals));
-    const items: SessionItem[] = [];
-    for (const entry of record["items"]) {
-      const item = sanitizeRestoredItem(entry);
-      if (item !== null) {
-        items.push(item);
-      }
-    }
-    return items.slice(-SESSION_LOG_ITEM_LIMIT);
+  }
+  return items.slice(-SESSION_LOG_ITEM_LIMIT);
 }
 
-export async function readPersistedSessionLog(scope: string, logger: Logger, onTotals?: (totals: PerformanceTotals | undefined) => void): Promise<SessionItem[]> {
+export async function readPersistedSessionLog(
+  scope: string,
+  logger: Logger,
+  onTotals?: (totals: PerformanceTotals | undefined) => void,
+): Promise<SessionItem[]> {
   if (nativeSnapshots.available()) {
     try {
       const legacy = localStorage.getItem(sessionLogKey(scope));
@@ -801,7 +852,9 @@ export const createSessionStore = (
   annotationDrafts?: AnnotationDraftService,
   messageImages?: ReturnType<typeof createMessageImageHistory>,
   logger = createLogger("session"),
-  { playbackActive: playbackInitiallyActive = true }: { readonly playbackActive?: boolean } = {},
+  {
+    playbackActive: playbackInitiallyActive = true,
+  }: { readonly playbackActive?: boolean } = {},
 ) => {
   const storeId = crypto.randomUUID();
   let itemSequence = 0;
@@ -867,17 +920,31 @@ export const createSessionStore = (
       return writeSessionLog(target, items, logger, totals);
     };
 
-    const finishCheckpoint = (target: string, checkpoint: Checkpoint, error: string | null) => {
+    const finishCheckpoint = (
+      target: string,
+      checkpoint: Checkpoint,
+      error: string | null,
+    ) => {
       if (target !== logTargetPath) return;
-      if ((get().cacheSaveError ?? null) !== error) set({ cacheSaveError: error });
-      if (error && lastCheckpoint?.source === checkpoint.source && lastCheckpoint.revision === checkpoint.revision) lastCheckpoint = undefined;
+      if ((get().cacheSaveError ?? null) !== error)
+        set({ cacheSaveError: error });
+      if (
+        error &&
+        lastCheckpoint?.source === checkpoint.source &&
+        lastCheckpoint.revision === checkpoint.revision
+      )
+        lastCheckpoint = undefined;
     };
 
     async function drainCheckpoints(): Promise<void> {
       try {
         for (const [target, checkpoint] of pendingWrites) {
           pendingWrites.delete(target);
-          finishCheckpoint(target, checkpoint, await writeCheckpoint(target, checkpoint));
+          finishCheckpoint(
+            target,
+            checkpoint,
+            await writeCheckpoint(target, checkpoint),
+          );
         }
       } finally {
         snapshotWrite = undefined;
@@ -893,12 +960,19 @@ export const createSessionStore = (
       if (logTargetPath === null || historyReplaySessionId !== null) return;
       const state = get();
       const source = timelineItemsOf(state);
-      if (lastCheckpoint?.source === source && lastCheckpoint.revision === streamRevision) return;
+      if (
+        lastCheckpoint?.source === source &&
+        lastCheckpoint.revision === streamRevision
+      )
+        return;
       const items = appendBufferedText(state.items, pendingText);
       const base = state.performanceTotals;
       const totals = base
         ? state.isAgentRunning
-          ? addPerformance(base, collectPerformance(currentTurnItems(items), false, Date.now()))
+          ? addPerformance(
+              base,
+              collectPerformance(currentTurnItems(items), false, Date.now()),
+            )
           : base
         : collectPerformance(items, false, Date.now());
       const target = logTargetPath;
@@ -908,7 +982,11 @@ export const createSessionStore = (
         pendingWrites.set(target, checkpoint);
         snapshotWrite ??= Promise.resolve().then(drainCheckpoints);
       } else {
-        finishCheckpoint(target, checkpoint, writeCheckpoint(target, checkpoint) as string | null);
+        finishCheckpoint(
+          target,
+          checkpoint,
+          writeCheckpoint(target, checkpoint) as string | null,
+        );
       }
     };
 
@@ -953,12 +1031,16 @@ export const createSessionStore = (
       pumpTimer = undefined;
     };
 
-    const appendBufferedText = (items: readonly SessionItem[], text: string): readonly SessionItem[] => {
+    const appendBufferedText = (
+      items: readonly SessionItem[],
+      text: string,
+    ): readonly SessionItem[] => {
       if (!text) return items;
       const openId = openAssistantId ?? openThoughtId;
-      const index = items.at(-1)?.id === openId
-        ? items.length - 1
-        : items.findIndex((item) => item.id === openId);
+      const index =
+        items.at(-1)?.id === openId
+          ? items.length - 1
+          : items.findIndex((item) => item.id === openId);
       const item = items[index];
       if (item?.kind !== "assistant" && item?.kind !== "thought") return items;
       const next = items.slice();
@@ -973,14 +1055,18 @@ export const createSessionStore = (
       lastPublishedAt = Date.now();
       set((state) => {
         const items = appendBufferedText(state.items, text);
-        if (items !== state.items) timelineItems.set(items, timelineItemsOf(state));
+        if (items !== state.items)
+          timelineItems.set(items, timelineItemsOf(state));
         return { items };
       });
     };
 
     const schedulePump = (): void => {
       if (!playbackActive || pumpTimer !== undefined || !pendingText) return;
-      const delay = Math.max(0, lastPublishedAt + STREAM_COMMIT_MS - Date.now());
+      const delay = Math.max(
+        0,
+        lastPublishedAt + STREAM_COMMIT_MS - Date.now(),
+      );
       pumpTimer = setTimeout(() => {
         pumpTimer = undefined;
         const length = streamBatchEnd(pendingText, Date.now(), queuedAt);
@@ -1041,7 +1127,9 @@ export const createSessionStore = (
       return { category: "generic", message };
     }
 
-    const updatePerformance = (update: (value: TurnPerformance) => TurnPerformance): void => {
+    const updatePerformance = (
+      update: (value: TurnPerformance) => TurnPerformance,
+    ): void => {
       if (!get().isAgentRunning || historyReplaySessionId !== null) return;
       const items = get().items;
       for (let i = items.length - 1; i >= 0; i--) {
@@ -1098,8 +1186,22 @@ export const createSessionStore = (
     /** 轮次收尾（prompt 响应 / 取消 / 失败共用）：封口、记录结局。 */
     const endTurn = (outcome: TurnOutcome): void => {
       const wasRunning = get().isAgentRunning;
-      updatePerformance((value) => ({ ...value, endedAt: Date.now(), outputTokens: outcome.outputTokens }));
-      if (wasRunning) set({ performanceTotals: addPerformance(get().performanceTotals ?? collectPerformance([], false, 0), collectPerformance(currentTurnItems(get().items), false, Date.now())) });
+      updatePerformance((value) => ({
+        ...value,
+        endedAt: Date.now(),
+        outputTokens: outcome.outputTokens,
+      }));
+      if (wasRunning)
+        set({
+          performanceTotals: addPerformance(
+            get().performanceTotals ?? collectPerformance([], false, 0),
+            collectPerformance(
+              currentTurnItems(get().items),
+              false,
+              Date.now(),
+            ),
+          ),
+        });
       turnGeneration += 1;
       set({ pendingModeId: null });
       stopIdleTimer();
@@ -1124,7 +1226,6 @@ export const createSessionStore = (
           text: stopReasonNotices[outcome.stopReason],
         });
         set({ turnError: null });
-
       }
       const closed = sealedItems();
       if (outcome.usage) {
@@ -1136,12 +1237,17 @@ export const createSessionStore = (
           }
         }
       }
-      if (outcome.errorMessage === undefined && outcome.stopReason === "cancelled") {
+      if (
+        outcome.errorMessage === undefined &&
+        outcome.stopReason === "cancelled"
+      ) {
         let userIndex = closed.length - 1;
-        while (userIndex >= 0 && closed[userIndex]?.kind !== "user") userIndex--;
+        while (userIndex >= 0 && closed[userIndex]?.kind !== "user")
+          userIndex--;
         if (userIndex >= 0) {
           const item = closed[userIndex]!;
-          if (item.kind === "user") closed[userIndex] = { ...item, stopped: true };
+          if (item.kind === "user")
+            closed[userIndex] = { ...item, stopped: true };
         }
       }
       set({
@@ -1219,9 +1325,12 @@ export const createSessionStore = (
       } else {
         openAssistantId = id;
       }
-      const initialLength = historyReplaySessionId !== null
-        ? text.length
-        : playbackActive ? initialStreamBatchEnd(text) : 0;
+      const initialLength =
+        historyReplaySessionId !== null
+          ? text.length
+          : playbackActive
+            ? initialStreamBatchEnd(text)
+            : 0;
       const initialText = text.slice(0, initialLength);
       if (initialLength > 0) lastPublishedAt = Date.now();
       const item: ThoughtItem | AssistantMessageItem = isThought
@@ -1555,17 +1664,30 @@ export const createSessionStore = (
       },
 
       handleEvent: (event) => {
-        if (!historyReplaySessionId && (
-          ((event.type === "agent_message_chunk" || event.type === "agent_thought_chunk") && !!event.text.trim()) ||
-          event.type === "tool_call"
-        )) {
+        if (
+          !historyReplaySessionId &&
+          (((event.type === "agent_message_chunk" ||
+            event.type === "agent_thought_chunk") &&
+            !!event.text.trim()) ||
+            event.type === "tool_call")
+        ) {
           actions.firstPromptProgress(event.sessionId);
         }
-        if ((event.type === "agent_message_chunk" || event.type === "agent_thought_chunk") && event.text.trim()) {
-          updatePerformance((value) => value.firstResponseAt === null ? { ...value, firstResponseAt: Date.now() } : value);
+        if (
+          (event.type === "agent_message_chunk" ||
+            event.type === "agent_thought_chunk") &&
+          event.text.trim()
+        ) {
+          updatePerformance((value) =>
+            value.firstResponseAt === null
+              ? { ...value, firstResponseAt: Date.now() }
+              : value,
+          );
         }
         if (event.type === "tool_call" || event.type === "tool_call_update") {
-          updatePerformance((value) => performanceTool(value, event.toolCallId, event.status, Date.now()));
+          updatePerformance((value) =>
+            performanceTool(value, event.toolCallId, event.status, Date.now()),
+          );
         }
         if (event.type !== "user_message_chunk") {
           openReplayUser = null;
@@ -1627,13 +1749,26 @@ export const createSessionStore = (
           case "user_message_chunk": {
             if (event.display) {
               const items = get().items;
-              const lastUser = [...items].reverse().find((item) => item.kind === "user");
-              if (lastUser?.kind === "user" && lastUser.text === event.text && items[items.length - 1] === lastUser) return;
+              const lastUser = [...items]
+                .reverse()
+                .find((item) => item.kind === "user");
+              if (
+                lastUser?.kind === "user" &&
+                lastUser.text === event.text &&
+                items[items.length - 1] === lastUser
+              )
+                return;
               const closed = sealedItems();
               set({
                 items: [
                   ...closed,
-                  { kind: "user", id: nextItemId("user"), text: event.text, createdAt: new Date().toISOString(), display: event.display },
+                  {
+                    kind: "user",
+                    id: nextItemId("user"),
+                    text: event.text,
+                    createdAt: new Date().toISOString(),
+                    display: event.display,
+                  },
                 ],
               });
               openReplayUser = null;
@@ -1670,7 +1805,12 @@ export const createSessionStore = (
               });
             } else {
               // 插件刚发过同一段消息：这是 Agent 的回显，不再记一遍。
-              if (last?.kind === "user" && last.display && last.text === event.text) return;
+              if (
+                last?.kind === "user" &&
+                last.display &&
+                last.text === event.text
+              )
+                return;
               // 上游会缓冲流式分片：切到用户消息前必须先提交上一条回复。
               const closed = sealedItems();
               const id = nextItemId("user");
@@ -1828,10 +1968,15 @@ export const createSessionStore = (
           case "turn_ended":
             // 外部驱动的轮次由事件收尾；普通用户轮次由 prompt 响应收尾。
             // generation 校验也避免已解绑/恢复的旧轮次结束当前轮次。
-            if (get().isAgentRunning && eventDrivenTurnGeneration === turnGeneration) {
+            if (
+              get().isAgentRunning &&
+              eventDrivenTurnGeneration === turnGeneration
+            ) {
               endTurn({
                 stopReason: event.stopReason,
-                ...(event.stopReason === null ? { errorMessage: "本轮请求失败：连接中断或响应缺失" } : {}),
+                ...(event.stopReason === null
+                  ? { errorMessage: "本轮请求失败：连接中断或响应缺失" }
+                  : {}),
               });
             }
             return;
@@ -1977,7 +2122,11 @@ export const createSessionStore = (
       sendPrompt: actions.sendPrompt,
       setHandoff: (handoff) => {
         set({ handoff });
-        if (handoff === null && !get().isAgentRunning && get().queuedPrompts.length > 0)
+        if (
+          handoff === null &&
+          !get().isAgentRunning &&
+          get().queuedPrompts.length > 0
+        )
           drainNextQueued();
       },
       steerPrompt: actions.steerPrompt,
@@ -2002,14 +2151,18 @@ export const createSessionStore = (
 
       setSessionModels: (models, currentModelId) => {
         set({ availableModels: models, currentModelId });
-        if (activeBinding?.usageScope) rememberUsageModels(activeBinding.usageScope, models);
+        if (activeBinding?.usageScope)
+          rememberUsageModels(activeBinding.usageScope, models);
       },
 
       switchModel: actions.switchModel,
 
       enqueuePrompt: actions.enqueuePrompt,
 
-      retryQueueSave: () => { if (retryQueueRead) void retryQueueRead(); else persistQueue(); },
+      retryQueueSave: () => {
+        if (retryQueueRead) void retryQueueRead();
+        else persistQueue();
+      },
       resumeQueue: actions.resumeQueue,
       setDirectSteering: actions.setDirectSteering,
 
@@ -2099,19 +2252,31 @@ export const createSessionStore = (
         // 会话条目即将整体替换：旧会话的未提交流式缓冲一并丢弃
         dropPendingChunks();
         let totals: PerformanceTotals | undefined;
-        const onTotals = (value: PerformanceTotals | undefined) => { totals = value; };
+        const onTotals = (value: PerformanceTotals | undefined) => {
+          totals = value;
+        };
         const restore = (restored: SessionItem[]) => {
           if (!restored.length) return;
           get().restoreItems(restored, true);
           set({ performanceTotals: totals });
-          logger.info("已灌回本地消息快照", { workspacePath, count: restored.length });
+          logger.info("已灌回本地消息快照", {
+            workspacePath,
+            count: restored.length,
+          });
         };
         if (nativeSnapshots.available()) {
           const scope = workspacePath;
           const currentItems = get().items;
           const revision = streamRevision;
-          return Promise.resolve(snapshotWrite).then(() => readPersistedSessionLog(scope, logger, onTotals)).then((restored) => {
-              if (logTargetPath === scope && get().items === currentItems && streamRevision === revision) restore(restored);
+          return Promise.resolve(snapshotWrite)
+            .then(() => readPersistedSessionLog(scope, logger, onTotals))
+            .then((restored) => {
+              if (
+                logTargetPath === scope &&
+                get().items === currentItems &&
+                streamRevision === revision
+              )
+                restore(restored);
             });
         }
         restore(readSessionLog(workspacePath, logger, onTotals));
@@ -2120,10 +2285,13 @@ export const createSessionStore = (
       setSessionLogTarget: (workspacePath, draftPath) => {
         if (workspacePath !== null && agentKey !== undefined)
           workspacePath = JSON.stringify([agentKey, workspacePath]);
-        const scope = workspacePath ?? (draftPath === undefined
-          ? null
-          : JSON.stringify([agentKey, draftPath, "draft"]));
-        if (workspacePath === logTargetPath && scope === queueTargetPath) return;
+        const scope =
+          workspacePath ??
+          (draftPath === undefined
+            ? null
+            : JSON.stringify([agentKey, draftPath, "draft"]));
+        if (workspacePath === logTargetPath && scope === queueTargetPath)
+          return;
         // 切换前以旧目标收口落盘（flushSessionLogNow 读的是旧目标）
         flushSessionLogNow();
         const previousTarget = logTargetPath;
@@ -2134,11 +2302,20 @@ export const createSessionStore = (
         retryQueueRead = undefined;
         const mergeQueue = (restored: readonly QueuedPrompt[]) => {
           const incoming = previousTarget === null ? get().queuedPrompts : [];
-          const ids = new Set(incoming.flatMap((item) => typeof item === "string" ? [] : [item.id]));
+          const ids = new Set(
+            incoming.flatMap((item) =>
+              typeof item === "string" ? [] : [item.id],
+            ),
+          );
           set({
             queueStorageScope: scope,
             queueSaveError: null,
-            queuedPrompts: [...restored.filter((item) => typeof item === "string" || !ids.has(item.id)), ...incoming],
+            queuedPrompts: [
+              ...restored.filter(
+                (item) => typeof item === "string" || !ids.has(item.id),
+              ),
+              ...incoming,
+            ],
             queuePaused: restored.length > 0 || get().queuePaused,
           });
           if (!incoming.length || !scope) return;
@@ -2149,14 +2326,21 @@ export const createSessionStore = (
               try {
                 await writePromptQueue(previousQueueTarget, []);
               } catch (error) {
-                logger.warn("清理已迁移的新会话草稿失败", { reason: String(error) });
+                logger.warn("清理已迁移的新会话草稿失败", {
+                  reason: String(error),
+                });
               }
             }
           });
         };
         if (scope !== null && nativeSnapshots.available()) {
-          set({ queueStorageScope: null, queueSaveError: null,
-            ...(previousTarget === null ? {} : { queuedPrompts: [], queuePaused: false }) });
+          set({
+            queueStorageScope: null,
+            queueSaveError: null,
+            ...(previousTarget === null
+              ? {}
+              : { queuedPrompts: [], queuePaused: false }),
+          });
           const load = async () => {
             try {
               await queueWrites;
@@ -2178,7 +2362,8 @@ export const createSessionStore = (
 
       flushSessionLog: () => {
         flushSessionLogNow();
-        if (nativeSnapshots.available()) return Promise.all([snapshotWrite, queueWrites]).then(() => {});
+        if (nativeSnapshots.available())
+          return Promise.all([snapshotWrite, queueWrites]).then(() => {});
       },
     };
   });
@@ -2187,10 +2372,14 @@ export const createSessionStore = (
       store.getState();
     if (!queueStorageScope) return;
     const finish = (error: string | null) => {
-      if (store.getState().queueStorageScope === queueStorageScope && (error || queueSaveError))
+      if (
+        store.getState().queueStorageScope === queueStorageScope &&
+        (error || queueSaveError)
+      )
         store.setState({ queueSaveError: error });
     };
-    const message = (error: unknown) => "待发送消息未保存，关闭后可能丢失：" + String(error);
+    const message = (error: unknown) =>
+      "待发送消息未保存，关闭后可能丢失：" + String(error);
     if (nativeSnapshots.available()) {
       queueWrites = queueWrites.then(async () => {
         try {
@@ -2210,10 +2399,21 @@ export const createSessionStore = (
     }
   }
   store.subscribe((state, previous) => {
-    if (state.recovery.state !== previous.recovery.state &&
-      (state.recovery.state === "failed" || state.recovery.state === "stopped")) state.stopSteering();
-    if (state.steerPhase && (state.operationsBlocked || state.isConnecting || state.isAwaitingUser ||
-      (state.steerPhase !== "preparing" && (state.activeSessionId !== previous.activeSessionId || state.queueStorageScope !== previous.queueStorageScope)))) state.stopSteering();
+    if (
+      state.recovery.state !== previous.recovery.state &&
+      (state.recovery.state === "failed" || state.recovery.state === "stopped")
+    )
+      state.stopSteering();
+    if (
+      state.steerPhase &&
+      (state.operationsBlocked ||
+        state.isConnecting ||
+        state.isAwaitingUser ||
+        (state.steerPhase !== "preparing" &&
+          (state.activeSessionId !== previous.activeSessionId ||
+            state.queueStorageScope !== previous.queueStorageScope)))
+    )
+      state.stopSteering();
     if (
       !state.queueStorageScope ||
       state.queueStorageScope !== previous.queueStorageScope ||
@@ -2226,9 +2426,14 @@ export const createSessionStore = (
 };
 
 // 文本提交复用时间线布局，结构变更产生的新数组自然开始新的投影。
-const timelineItems = new WeakMap<readonly SessionItem[], readonly SessionItem[]>();
+const timelineItems = new WeakMap<
+  readonly SessionItem[],
+  readonly SessionItem[]
+>();
 
-export function timelineItemsOf(state: SessionStoreState): readonly SessionItem[] {
+export function timelineItemsOf(
+  state: SessionStoreState,
+): readonly SessionItem[] {
   return timelineItems.get(state.items) ?? state.items;
 }
 
@@ -2267,7 +2472,9 @@ export function attachSession(
     prompt: (text, beforeDispatch) =>
       beforeDispatch ? acp.prompt(text, { beforeDispatch }) : acp.prompt(text),
     promptBlocks: (blocks, beforeDispatch) =>
-      beforeDispatch ? acp.prompt(blocks, { beforeDispatch }) : acp.prompt(blocks),
+      beforeDispatch
+        ? acp.prompt(blocks, { beforeDispatch })
+        : acp.prompt(blocks),
     supportsImages: supportsImagePrompt(acp.agentInfo?.agentCapabilities),
     cancel: () => acp.cancel(),
     beforeUserPromptDispatch: () => {

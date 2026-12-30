@@ -1,4 +1,7 @@
-import type { SessionTarget, SessionToolProvider } from "../../project/service.ts";
+import type {
+  SessionTarget,
+  SessionToolProvider,
+} from "../../project/service.ts";
 import type { DeskPilotApproval, DeskPilotHost } from "../../host/service.ts";
 import type { Context } from "cordis";
 import { createLogger } from "../../../shared/logging/logger.ts";
