@@ -158,6 +158,12 @@ export function ContextRing(): React.JSX.Element {
     readonly bottom: number;
   } | null>(null);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const keepOpen = () => clearTimeout(closeTimer.current);
+  const closeSoon = () => {
+    keepOpen();
+    closeTimer.current = setTimeout(() => setOpen(false), 150);
+  };
   // 打开期间视口滚动/缩放会让 fixed 定位失准，直接收卡（HintTooltip 同策略）
   useEffect(() => {
     if (!open) {
@@ -169,6 +175,7 @@ export function ContextRing(): React.JSX.Element {
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
     return () => {
+      keepOpen();
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
     };
@@ -211,6 +218,7 @@ export function ContextRing(): React.JSX.Element {
     readonly percent: number;
   }[] = [];
   const openCard = (): void => {
+    keepOpen();
     const rect = anchorRef.current?.getBoundingClientRect();
     if (rect === undefined) {
       return;
@@ -240,11 +248,9 @@ export function ContextRing(): React.JSX.Element {
       aria-label={pct === null ? "上下文用量：容量或用量未知" : "上下文用量"}
       onClick={openCard}
       onFocus={openCard}
-      onBlur={() => setOpen(false)}
+      onBlur={closeSoon}
       onMouseEnter={openCard}
-      onMouseLeave={() => {
-        setOpen(false);
-      }}
+      onMouseLeave={closeSoon}
     >
       <UiIcon viewBox="0 0 24 24" className="ui-icon-14 shrink-0">
         {/* 轨道：currentColor @ 0.25（ZCode kJt 同款） */}
@@ -277,7 +283,9 @@ export function ContextRing(): React.JSX.Element {
               unfoldFrom="bottom"
               role="dialog"
               aria-label="上下文容量"
-              className="pointer-events-none fixed z-[60] w-80 overflow-hidden"
+              onMouseEnter={keepOpen}
+              onMouseLeave={closeSoon}
+              className="fixed z-[60] w-80 overflow-hidden"
               style={cardPos ?? undefined}
             >
               <div className="w-full space-y-3 p-3">
@@ -496,11 +504,11 @@ export function ModelTag(): React.JSX.Element {
  *  对齐，环和模型文字就错位了。 */
 export function InputStatusRight(): React.JSX.Element {
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-1">
       <SessionPerformanceBadge />
       <ContextRing />
-      {/* 抵消模型控件的左侧内边距，让可见内容之间保持相同间隔。 */}
-      <div className="-ms-1.5 min-w-0">
+      {/* 模型比统计多 0.5 单位内边距，抵消差值让圆环两侧等距。 */}
+      <div className="-ms-0.5 min-w-0">
         <ModelTag />
       </div>
     </div>
