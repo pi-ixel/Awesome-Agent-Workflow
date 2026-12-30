@@ -44,6 +44,7 @@ export interface GithubReviewComment {
   id: string;
   user: { login: string } | null;
   path: string;
+  startLine?: number;
   line: number | null;
   side?: "LEFT" | "RIGHT";
   body: string;
@@ -272,6 +273,7 @@ export function commentsOf(
       resolved: thread.resolved,
       user: n.author ? { login: n.author } : null,
       path: thread.path ?? "",
+      startLine: thread.startLine,
       line: thread.line ?? null,
       side: thread.side === "old" ? ("LEFT" as const) : ("RIGHT" as const),
       body: n.body,

@@ -26,7 +26,11 @@ import {
   type GithubReviewComment,
   type GithubRepository,
 } from "../review/codehubReview.ts";
-import type { GithubReviewWorkspace } from "../review/githubReviewWorkspace.ts";
+import {
+  issueKey,
+  type GithubReviewWorkspace,
+  type IssueLocation,
+} from "../review/githubReviewWorkspace.ts";
 import { GithubReviewResource } from "./GithubReviewResource.tsx";
 import { GithubPullFiles } from "./GithubPullFiles.tsx";
 import { GithubPullSummary } from "./GithubPullSummary.tsx";
@@ -69,6 +73,7 @@ export function GithubPullRequestReview(props: ReviewProps) {
           key={pr.head.sha + ":" + (viewer ?? "")}
           {...props}
           pr={pr}
+          viewer={viewer}
         />
       )}
     </GithubReviewResource>
@@ -81,8 +86,10 @@ function GithubPullReviewContent({
   workbench,
   review,
   pr,
+  viewer,
 }: ReviewProps & {
   pr: GithubPullRequest;
+  viewer?: string | null;
 }) {
   const id = useId();
   const notesId = id + "-notes";
@@ -92,15 +99,27 @@ function GithubPullReviewContent({
   );
   const read = review.read;
   const root = useRef<HTMLElement>(null);
+  const target =
+    viewer && repository.host && pr.state === "open" && pr.head.sha
+      ? { repository, number, viewer, revision: pr.head.sha }
+      : undefined;
+  const key = target ? issueKey(target) : "";
+  const draft = useRegisteredSnapshot(
+    review.state,
+    (value) => value?.drafts[key],
+  );
+  const marker = useRegisteredSnapshot(
+    review.state,
+    (value) => value?.submitted[key],
+  );
+  const focusedMarker = useRef(marker);
   const [tab, selectTab] = useState<DetailTab>("files");
   const [selected, setSelected] = useState<string>();
-  const [reveal, setReveal] = useState<{
-    anchor: GithubNoteLocation;
-    attempt: number;
-  }>();
+  const [revealAttempt, setRevealAttempt] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [published, setPublished] = useState<{
     attempt: number;
+    marker?: string;
     comments: readonly GithubReviewComment[];
     error?: string;
   }>();
@@ -119,6 +138,7 @@ function GithubPullReviewContent({
               {
                 key: comment.id,
                 path: comment.path,
+                startLine: comment.startLine,
                 line: comment.line,
                 side: comment.side ?? "RIGHT",
               },
@@ -126,6 +146,21 @@ function GithubPullReviewContent({
           : [],
       ),
     [comments],
+  );
+
+  const focusNote = useCallback(
+    (key: string) => {
+      review.setNotesHidden(false);
+      setSelected(key);
+      requestAnimationFrame(() => {
+        const note = root.current?.querySelector<HTMLElement>(
+          "#" + CSS.escape("github-note-" + key),
+        );
+        note?.focus({ preventScroll: true });
+        note?.scrollIntoView({ block: "nearest" });
+      });
+    },
+    [review],
   );
 
   useEffect(() => {
@@ -137,42 +172,70 @@ function GithubPullReviewContent({
       read,
     ).then(
       ({ items }) => {
-        if (!controller.signal.aborted)
-          setPublished({ attempt, comments: items });
+        if (controller.signal.aborted) return;
+        setPublished({ attempt, marker, comments: items });
+        if (marker && marker !== focusedMarker.current) {
+          const issue = items.find((item) =>
+            item.body.trimEnd().endsWith(marker),
+          );
+          if (issue) {
+            focusedMarker.current = marker;
+            focusNote(issue.id);
+          }
+        }
       },
       (error: unknown) => {
         if (!controller.signal.aborted)
           setPublished((previous) => ({
             attempt,
+            marker,
             comments: previous?.comments ?? noComments,
-            error: error instanceof Error ? error.message : "读取批注失败。",
+            error: error instanceof Error ? error.message : "读取 Issue 失败。",
           }));
       },
     );
     return () => controller.abort();
-  }, [repository, number, read, attempt]);
+  }, [repository, number, read, attempt, marker, focusNote]);
 
-  function revealLocation(anchor: GithubNoteLocation) {
-    setSelected(anchor.key);
-    setReveal((previous) => ({
-      anchor,
-      attempt: (previous?.attempt ?? 0) + 1,
-    }));
+  function revealLocation(key: string) {
+    setSelected(key);
+    setRevealAttempt((previous) => previous + 1);
     selectTab("files");
   }
 
-  function focusNote(key: string) {
+  function startIssue(location: IssueLocation) {
     review.setNotesHidden(false);
-    setSelected(key);
+    setSelected(undefined);
+    if (!draft?.body.trim() && !draft?.isSending) {
+      review.editIssue(key, { ...location, id: crypto.randomUUID(), body: "" });
+    } else if (
+      draft.path !== location.path ||
+      draft.startLine !== location.startLine ||
+      draft.line !== location.line ||
+      draft.side !== location.side
+    ) {
+      workbench.showToast({
+        message: "请先提交或取消正在编辑的 Issue。",
+        variant: "warn",
+      });
+    }
     requestAnimationFrame(() => {
-      const note = root.current?.querySelector<HTMLElement>(
-        "#" + CSS.escape("github-note-" + key),
-      );
-      note?.focus({ preventScroll: true });
-      note?.scrollIntoView({ block: "nearest" });
+      root.current
+        ?.querySelector<HTMLTextAreaElement>(
+          "#" + CSS.escape(notesId + "-body"),
+        )
+        ?.focus();
     });
   }
 
+  async function submitIssue() {
+    if (!target) return;
+    if (await review.submitIssue(target))
+      workbench.showToast({ message: "Issue 已提交", variant: "ok" });
+  }
+
+  const isLoadingIssues =
+    published?.attempt !== attempt || published.marker !== marker;
   const status = pr.merged
     ? "已合并"
     : pr.state === "closed"
@@ -284,18 +347,11 @@ function GithubPullReviewContent({
             }
             onClick={() => review.setNotesHidden(!notesHidden)}
           >
-            {notesHidden ? "显示批注" : "隐藏批注"}
+            {notesHidden ? "显示 Issue" : "隐藏 Issue"}
           </ActionButton>
         </div>
       </header>
-      <div
-        className={
-          "flex min-h-0 flex-1 flex-col overflow-hidden" +
-          (notesHidden
-            ? ""
-            : " @[46rem]:grid @[46rem]:grid-cols-[minmax(0,1fr)_clamp(15rem,30%,21rem)]")
-        }
-      >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden @[46rem]:flex-row">
         <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             id={id + "-overview-panel"}
@@ -327,12 +383,16 @@ function GithubPullReviewContent({
             >
               {(page) => (
                 <GithubPullFiles
-                  key={pr.head.sha + ":" + (reveal?.attempt ?? 0)}
+                  key={pr.head.sha + ":" + revealAttempt}
                   page={page}
                   treeWidth={review.treeWidth}
-                  revealComment={reveal?.anchor}
+                  revealComment={locations.find(
+                    (note) => note.key === selected,
+                  )}
                   notes={locations}
+                  draft={selected ? undefined : draft}
                   onFocusNote={focusNote}
+                  onAddIssue={target ? startIssue : undefined}
                 />
               )}
             </GithubReviewResource>
@@ -341,9 +401,14 @@ function GithubPullReviewContent({
         {!notesHidden && (
           <GithubPullNotes
             id={notesId}
+            notesWidth={review.notesWidth}
+            canCreate={!!target}
+            draft={draft}
+            editDraft={(value) => review.editIssue(key, value)}
+            submitIssue={() => void submitIssue()}
             comments={comments}
-            isLoading={published?.attempt !== attempt}
-            error={published?.attempt === attempt ? published.error : undefined}
+            isLoading={isLoadingIssues}
+            error={isLoadingIssues ? undefined : published?.error}
             retry={() => setAttempt((previous) => previous + 1)}
             selected={selected}
             onReveal={revealLocation}

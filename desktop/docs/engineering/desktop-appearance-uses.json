@@ -152,6 +152,9 @@
   "plugins/git/ui/GitWorkspace.tsx": [
     "CommitForm · <textarea>"
   ],
+  "plugins/git/ui/GithubPullNotes.tsx": [
+    "GithubPullNotes · <textarea>"
+  ],
   "plugins/git/ui/MergeEditor.tsx": [
     "MergeEditor/pane · <textarea>",
     "专用渲染依赖 · @streamdown/code",

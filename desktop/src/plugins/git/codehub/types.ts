@@ -65,6 +65,8 @@ export interface CodehubThread {
   id: string;
   resolved: boolean;
   path?: string;
+  // line 始终是末行，只有跨行 Issue 才携带 startLine。
+  startLine?: number;
   line?: number;
   side: "new" | "old";
   notes: readonly CodehubNote[];
