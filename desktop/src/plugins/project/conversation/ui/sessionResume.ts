@@ -18,7 +18,7 @@ export function rememberReadingPosition(
   scroll: HTMLElement,
   windowStart: number,
   isFollowing: boolean,
-  positions: readonly { id: string; top: number }[],
+  query: { id: string | null; top?: number },
 ) {
   if (isFollowing) {
     target.current = null;
@@ -26,17 +26,12 @@ export function rememberReadingPosition(
   }
   if (!scroll.clientHeight) return;
   const scrollTop = scroll.scrollTop;
-  let query;
-  for (const entry of positions) {
-    if (entry.top > scrollTop + 24) break;
-    query = entry;
-  }
   target.current = {
     scope,
     windowStart,
     scrollTop,
-    queryId: query?.id,
-    offset: scrollTop - (query?.top ?? 0),
+    queryId: query.top === undefined ? undefined : (query.id ?? undefined),
+    offset: scrollTop - (query.top ?? 0),
   };
 }
 

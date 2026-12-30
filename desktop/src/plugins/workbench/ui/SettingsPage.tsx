@@ -8,8 +8,6 @@ import {
   useWorkbenchUiValue,
 } from "./bindings/layoutView.ts";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { useStore } from "zustand";
-import { nativeConfigurationStatus } from "../../host/service.ts";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { translateWorkbenchSettings } from "./settingsText.ts";
 import { keyboardFocusClass } from "../../../shared/ui/controls";
@@ -153,7 +151,6 @@ function SettingsContent({
   } = useWorkbenchAppearance();
   const settingsReset = useWorkbenchEntries("settingsReset");
   const t = translateWorkbenchSettings(language);
-  const storage = useStore(nativeConfigurationStatus);
 
   return (
     <>
@@ -259,12 +256,11 @@ function SettingsContent({
           </div>
         </nav>
 
-        {/* 内容独立滚动；自动保存提示固定在整体右下角。 */}
         <div
           ref={contentRef}
           data-glass-root
           inert={isResetConfirmOpen}
-          className="settings-content @container/settings min-h-0 min-w-0 flex-1 overflow-auto bg-surface pb-12 text-ui-base text-ink"
+          className="settings-content @container/settings min-h-0 min-w-0 flex-1 overflow-auto bg-surface text-ui-base text-ink"
         >
           <div className="mx-auto w-full max-w-[880px] px-6 pb-6 max-[880px]:px-4">
             {tabs.map((tab) => (
@@ -277,17 +273,6 @@ function SettingsContent({
             ))}
           </div>
         </div>
-        <p
-          role="status"
-          className="settings-save-status pointer-events-none absolute bottom-4 right-6 flex items-center gap-2 rounded-control bg-base/90 px-2 py-1 text-xs text-ink-mute"
-        >
-          <span aria-hidden="true" className="size-1 rounded-pill bg-ok-ink" />
-          {storage.saving
-            ? "正在保存…"
-            : storage.error
-              ? "有未保存的配置"
-              : "自动保存"}
-        </p>
         {isResetConfirmOpen && (
           <ResetConfirm
             labels={[

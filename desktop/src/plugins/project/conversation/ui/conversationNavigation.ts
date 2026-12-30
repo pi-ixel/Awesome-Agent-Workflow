@@ -161,21 +161,41 @@ export function createQueryNavigationBuilder() {
   };
 }
 
-/** 正文窗口可能从某轮的回复中间开始，未挂载的提问也可作为当前项。 */
+function lastAtOrBefore<T>(
+  list: ArrayLike<T>,
+  limit: number,
+  value: (item: T) => number,
+) {
+  let start = 0;
+  let end = list.length;
+  while (start < end) {
+    const mid = Math.floor((start + end) / 2);
+    if (value(list[mid]!) <= limit) start = mid + 1;
+    else end = mid;
+  }
+  return start ? list[start - 1] : undefined;
+}
+
+/** 正文按时间排布。二分读取本次布局中的提问位置，不保留 DOM 或过期坐标。 */
 export function activeQueryAt(
   items: readonly QueryNavigationItem[],
-  positions: readonly { id: string; top: number }[],
+  nodes: ArrayLike<Pick<HTMLElement, "dataset" | "offsetTop">>,
   scrollTop: number,
   firstVisibleItemIndex: number,
-): string | null {
-  let active: string | null = null;
-  for (const item of items) {
-    if (item.itemIndex <= firstVisibleItemIndex) active = item.id;
-    else break;
-  }
-  for (const position of positions) {
-    if (position.top <= scrollTop + 24) active = position.id;
-    else return active ?? position.id;
-  }
-  return active ?? items[0]?.id ?? null;
+): { id: string | null; top?: number } {
+  const node = lastAtOrBefore(
+    nodes,
+    scrollTop + 24,
+    (entry) => entry.offsetTop,
+  );
+  if (node) return { id: node.dataset.queryId ?? null, top: node.offsetTop };
+  // 正文窗口可能从旧回复中间开始。高亮未挂载的上一条提问，但不能用它恢复坐标。
+  const previous = lastAtOrBefore(
+    items,
+    firstVisibleItemIndex,
+    (entry) => entry.itemIndex,
+  );
+  return {
+    id: previous?.id ?? nodes[0]?.dataset.queryId ?? items[0]?.id ?? null,
+  };
 }

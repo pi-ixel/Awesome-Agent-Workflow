@@ -345,9 +345,7 @@ test("勾选存储范围时保持设置弹窗和内容滚动位置", async ({ pa
         dialogScroll: panel.scrollTop,
         contentScroll: content.scrollTop,
         headerTop: panel.querySelector("header")!.getBoundingClientRect().top,
-        statusTop: panel
-          .querySelector('[role="status"]')!
-          .getBoundingClientRect().top,
+        contentBottom: content.getBoundingClientRect().bottom,
       };
     });
   const before = await layout();

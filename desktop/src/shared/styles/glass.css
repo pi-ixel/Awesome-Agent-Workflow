@@ -494,11 +494,6 @@ html.theme-glass {
         background: var(--glass-gloss), var(--glass-card);
         box-shadow: var(--glass-rim);
       }
-      .settings-save-status {
-        background-color: var(--glass-paper);
-        box-shadow: var(--glass-rim);
-        border-radius: var(--radius-pill);
-      }
       @media (width < 700px) {
         .settings-navigation {
           width: calc(10rem - 12px);
@@ -648,8 +643,8 @@ html.theme-glass {
       opacity: 1;
     }
 
-    /* 常驻玻璃背后只有工作台色带。直接对同一张 SVG 做一次磨砂，不让跨栏
-       局部重绘把已合成的输入框或侧栏再采进来。平移期间仍沿用过渡层。 */
+    /* 常驻分区复用预渲染的磨砂图。拖动时不用重新计算 SVG 滤镜，
+       局部重绘也不会读回已合成的输入框或侧栏。平移期间沿用过渡层。 */
     html.theme-glass:not([data-glass-moving])
       [data-workbench-shell]
       :is(
@@ -666,6 +661,10 @@ html.theme-glass {
         linear-gradient(var(--glass-pane-fill) 0 0),
         var(--glass-frosted-art) var(--glass-art-position) fixed,
         var(--glass-ambient) var(--glass-pane-fill);
+      /* 渐变从边框外沿覆盖整块面板。默认按内沿平铺时，透明边框也会
+         触发 WebView2 为拖动经过的每个宽度生成整块面板大小的临时纹理。 */
+      background-origin: border-box;
+      background-repeat: no-repeat;
     }
 
     html.theme-glass [data-workbench-shell] {

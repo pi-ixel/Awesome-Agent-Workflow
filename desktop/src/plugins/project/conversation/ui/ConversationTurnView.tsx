@@ -186,7 +186,9 @@ function ConversationTurnViewBase({
   return (
     <div className="group/assistant-turn space-y-5">
       {turn.user && (
-        <div data-query-id={turn.user.id}>{renderItem(turn.user)}</div>
+        <div className="conversation-query" data-query-id={turn.user.id}>
+          {renderItem(turn.user)}
+        </div>
       )}
       {(units.length > 0 ||
         turn.running ||

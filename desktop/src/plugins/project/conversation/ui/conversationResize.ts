@@ -1,13 +1,17 @@
 /** 拖动开始时批量测一次。只隔离离屏回复，提问刻度和正在阅读的正文始终参加排版。 */
-export function containOffscreenReplies(scroll: HTMLElement) {
+export function containOffscreenReplies(
+  scroll: HTMLElement,
+  longHistory: boolean,
+) {
   const viewport = scroll.getBoundingClientRect();
   const replies = Array.from(
     scroll.querySelectorAll<HTMLElement>('[data-item-kind="assistant"]'),
   );
   const hidden = replies.flatMap((reply) => {
     const box = reply.getBoundingClientRect();
-    // 短回复的换行成本低。反复切换很多短块的尺寸占位会累积亚像素误差，松手时改变阅读点。
-    return box.height >= viewport.height &&
+    // 历史达到一整页时，逐帧重排大量离屏短回复也会产生大量临时行盒。
+    // 短会话只跳过整屏长回复。保留实际的分数像素高度，避免占位累积取整误差。
+    return (longHistory || box.height >= viewport.height) &&
       box.height > 0 &&
       (box.bottom < viewport.top || box.top > viewport.bottom)
       ? [{ reply, height: box.height }]
@@ -30,7 +34,8 @@ export function readVisibleMessageAnchor(scroll: HTMLElement) {
   const top = scroll.getBoundingClientRect().top;
   for (const item of scroll.querySelectorAll<HTMLElement>("[data-item-id]")) {
     const rect = item.getBoundingClientRect();
-    if (rect.bottom <= top || rect.height <= 0) continue;
+    // scrollTop 会取整。上一条仅露出不足 1px 的边缘时，按它定位会把换行量传给当前正文。
+    if (rect.bottom - top < 1 || rect.height <= 0) continue;
     const offset = top - rect.top;
     // 一条长回复可能跨越数屏。只在拖动开始时命中一次文字，后续按同一个字的位置补偿换行。
     if (offset > 24 && rect.bottom > top + 12) {
