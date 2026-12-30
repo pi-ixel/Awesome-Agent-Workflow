@@ -196,9 +196,18 @@ test("悬浮玻璃设置分组和确认弹窗随双主题切换，关闭后恢�
   const glass = dialog.getByRole("switch", { name: "玻璃效果", exact: true });
   await button("设置").click();
   const plainRadius = await navigation.evaluate((node) => getComputedStyle(node).borderRadius);
+  await expect(dialog.locator(".settings-content")).toHaveCSS(
+    "padding-bottom",
+    "0px",
+  );
   await glass.press("Space");
   for (const theme of ["暖白", "暗夜"]) {
     await button(theme).click();
+    await expect(dialog.getByText("自动保存", { exact: true })).toHaveCount(0);
+    await expect(dialog.locator(".settings-content")).toHaveCSS(
+      "padding-bottom",
+      "0px",
+    );
     await expect(navigation).not.toHaveCSS("border-radius", plainRadius);
     await expect(navigation).toHaveCSS("backdrop-filter", "none");
     await expect(tab).toHaveAttribute("aria-selected", "true");
@@ -311,7 +320,10 @@ test("停靠右栏与左栏共用磨砂材质，浏览器空白页从窗控到�
     await button("关闭设置").click();
     await expect(page.locator("html")).not.toHaveAttribute("data-glass-moving", "");
     await expect(panel).toHaveCSS("backdrop-filter", "none");
-    await expect(panel).toHaveCSS("background-image", /#frosted/);
+    await expect(panel).toHaveCSS(
+      "background-image",
+      theme === "暖白" ? /glass-warm-frosted/ : /glass-dark-frosted/,
+    );
     await expect(panel).toHaveCSS("background-attachment", /fixed/);
     expect(await material('[data-edge-drawer="right"]')).toEqual(await material(".workspace-sidebar"));
     for (const layer of [".workspace-tabs", '[data-pane-kind="browser"]', ".browser-toolbar", "[data-browser-empty]"]) {

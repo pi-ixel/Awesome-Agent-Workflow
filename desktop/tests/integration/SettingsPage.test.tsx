@@ -142,12 +142,7 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       "true",
     );
     expect(screen.getByRole("button", { name: "关闭设置" })).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent("自动保存");
-    expect(screen.getByRole("status")).toHaveClass(
-      "absolute",
-      "bottom-4",
-      "right-6",
-    );
+    expect(screen.queryByText("自动保存")).not.toBeInTheDocument();
     expect(document.getElementById("settings-panel-updates")).not.toBeVisible();
     const appearance = within(screen.getByRole("tabpanel", { name: "外观" }));
     expect(
@@ -268,9 +263,8 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     }
   });
 
-  it("页头显示自动保存，并能同时重置外观和其他设置", async () => {
+  it("能同时重置外观和其他设置", async () => {
     await renderSettingsPage();
-    expect(screen.getByText("自动保存")).toBeInTheDocument();
     act(() => {
       settingsWorkbench.appearance.setTheme("warm");
       settingsWorkbench.appearance.setUiFontSize(20);

@@ -59,9 +59,36 @@ describe("提问目录", () => {
       ],
       false,
     );
-    const positions = [{ id: "u2", top: 600 }];
-    expect(activeQueryAt(items, positions, 50, 1)).toBe("u1");
-    expect(activeQueryAt(items, positions, 600, 1)).toBe("u2");
+    const nodes = [{ dataset: { queryId: "u2" }, offsetTop: 600 }];
+    expect(activeQueryAt(items, nodes, 50, 1)).toEqual({ id: "u1" });
+    expect(activeQueryAt(items, nodes, 576, 1)).toEqual({ id: "u2", top: 600 });
+  });
+  it("长会话滚动按需读取位置，重新排版后立即使用最新坐标", () => {
+    let reads = 0;
+    let height = 80;
+    const nodes = Array.from({ length: 1024 }, (_, i) => ({
+      dataset: { queryId: `u${i}` },
+      get offsetTop() {
+        reads++;
+        return height * i;
+      },
+    }));
+    const items = buildQueryNavigation(
+      nodes.map((node) => user(node.dataset.queryId, "问题")),
+      false,
+    );
+    expect(activeQueryAt(items, nodes, 80000, 0)).toEqual({
+      id: "u1000",
+      top: 80000,
+    });
+    expect(reads).toBeLessThanOrEqual(12);
+    height = 160;
+    expect(activeQueryAt(items, nodes, 80000, 0)).toEqual({
+      id: "u500",
+      top: 80000,
+    });
+    expect(reads).toBeLessThanOrEqual(24);
+    expect(activeQueryAt([], [], 0, 0)).toEqual({ id: null });
   });
   it("增量构建与完整构建一致，仅重算改变的提问，支持前插、删减和运行态切换", () => {
     const builder = createQueryNavigationBuilder();

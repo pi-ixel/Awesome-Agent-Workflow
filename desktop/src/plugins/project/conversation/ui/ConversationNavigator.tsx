@@ -1,8 +1,10 @@
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import {
+  type Ref,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,13 +17,16 @@ import { useSessionValue } from "../../ui/bindings/conversationView.ts";
 /** ZCode 式用户提问导航：目录独立滚动，正文仍由最右侧主滚动条控制。 */
 export function ConversationNavigator({
   items,
-  activeId,
+  activateRef,
   onJump,
 }: {
   items: readonly QueryNavigationItem[];
-  activeId: string | null;
+  activateRef: Ref<(id: string | null) => void>;
   onJump: (item: QueryNavigationItem) => void;
 }) {
+  // 滚动跨过提问时只更新刻度，不重新渲染整屏消息、输入框和状态卡。
+  const [activeId, setActiveId] = useState<string | null>(null);
+  useImperativeHandle(activateRef, () => setActiveId, []);
   const railRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
