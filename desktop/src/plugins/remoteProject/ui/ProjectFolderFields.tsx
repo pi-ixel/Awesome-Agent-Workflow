@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { FolderGlyph, PlusIcon, XIcon } from "../../../shared/ui/icons.tsx";
-import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
+import { IconField } from "../../../shared/ui/IconField.tsx";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import {
   basenameOf,
@@ -33,33 +33,30 @@ export function ProjectFolderFields({
   return (
     <>
       {!hideName && (
-        <div className="flex items-center overflow-hidden rounded-control border border-line-strong bg-surface">
-          <span
-            aria-hidden="true"
-            className="flex min-h-10 w-10 shrink-0 items-center justify-center border-r border-line text-ink-mute"
-          >
-            <FolderGlyph className="ui-icon-16" />
-          </span>
-          <input
-            type="text"
-            disabled={disabled}
-            aria-label="项目名称"
-            value={name}
-            onChange={(event) => onNameChange(event.target.value)}
-            placeholder="项目名称"
-            className={`${fieldSurfaceClass} min-h-10 min-w-0 flex-1 rounded-flat border-0 bg-transparent px-3 py-1.5 text-ui-sm`}
-          />
-        </div>
+        <IconField
+          kind="text"
+          label="项目名称"
+          icon={<FolderGlyph className="ui-icon-16" />}
+          value={name}
+          disabled={disabled}
+          onChange={onNameChange}
+        />
       )}
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2 text-ui-sm text-ink-mute">
           <span>源文件夹</span>
           {device}
         </div>
-        <div className="overflow-hidden rounded-popover border border-line-strong bg-surface">
+        <IconField
+          kind="action"
+          label="添加文件夹"
+          icon={<PlusIcon className="ui-icon-16" />}
+          disabled={disabled}
+          onClick={onPick}
+        >
           <ul
             aria-label="源文件夹"
-            className="max-h-[min(240px,32dvh)] divide-y divide-line overflow-y-auto"
+            className={`max-h-[min(240px,32dvh)] divide-y divide-line overflow-y-auto ${folders.length && onPick ? "border-b border-line" : ""}`}
           >
             {folders.map((path, index) => (
               <li
@@ -117,20 +114,7 @@ export function ProjectFolderFields({
               </li>
             ))}
           </ul>
-          {onPick && (
-            <ActionButton
-              type="button"
-              tone="ghost"
-              disabled={disabled}
-              onClick={onPick}
-              className={`w-full gap-2 rounded-flat px-3 py-2 text-ui-sm text-ink-mute ${folders.length ? "border-t border-line" : ""}`}
-              leadingIcon={<PlusIcon className="ui-icon-14 shrink-0" />}
-              align="start"
-            >
-              添加文件夹
-            </ActionButton>
-          )}
-        </div>
+        </IconField>
       </div>
     </>
   );

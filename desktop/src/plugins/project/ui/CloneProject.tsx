@@ -144,6 +144,7 @@ export function CloneProject({
           <div className="grid min-w-0 gap-2">
             {hosts.size > 0 && (
               <Listbox
+                size="field"
                 label="克隆位置"
                 value={active ?? "local"}
                 options={[
@@ -168,6 +169,7 @@ export function CloneProject({
             )}
             {remote && active && hosts.has(active) ? (
               <Listbox
+                size="field"
                 label="SSH 父目录"
                 value={parent}
                 options={(hosts.get(active) ?? []).map((p) => ({

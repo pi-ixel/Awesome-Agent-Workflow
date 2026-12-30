@@ -29,6 +29,7 @@
  */
 
 import { UiIcon } from "./UiIcon.tsx";
+import { dialogFieldSizeClass } from "./inputStyles.ts";
 import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { useDevicePixelAlignment } from "./controls/useDevicePixelAlignment.ts";
@@ -89,7 +90,7 @@ export const ActionButton = forwardRef<HTMLButtonElement, ActionButtonProps>(fun
   const dimensions = tone === "menu"
     ? "min-h-8 shrink-0 px-2 py-1 text-ui-base/relaxed whitespace-nowrap"
     : size === "field"
-    ? "min-h-[34px] w-full min-w-0 px-2.5 text-ui-base aria-expanded:bg-surface-hover aria-expanded:border-focus-ring"
+    ? `${dialogFieldSizeClass} aria-expanded:bg-surface-hover aria-expanded:border-focus-ring`
     : size === "dialog"
       ? "min-h-[30px] px-[17px] text-ui-caption whitespace-nowrap"
       : size === "compact"
@@ -563,6 +564,8 @@ export interface ListboxOption {
 }
 
 export interface ListboxProps {
+  /** 表单选择与相邻的文字字段等高、等宽。 */
+  readonly size?: "field";
   readonly appearance?: "default" | "quiet";
   readonly triggerLabel?: ReactNode;
   readonly showSelectionMark?: boolean;
@@ -593,6 +596,7 @@ export interface ListboxProps {
  * 点面板外部关闭。焦点始终留在触发按钮上（面板不抢焦点），关闭后回归。
  */
 export function Listbox({
+  size,
   appearance = "default",
   triggerLabel,
   showSelectionMark = false,
@@ -603,8 +607,11 @@ export function Listbox({
   disabled = false,
   placeholder = "（无）",
   className = "py-1 text-ui-sm",
-  fullWidth = false,
+  fullWidth = size === "field",
 }: ListboxProps) {
+  const dimensions = size === "field"
+    ? dialogFieldSizeClass
+    : `min-h-7 px-2.5 ${className} ${fullWidth ? "w-full" : "min-w-24"}`;
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const listId = useId();
@@ -729,7 +736,7 @@ export function Listbox({
   return (
     <div
       ref={containerRef}
-      className={`relative inline-flex ${fullWidth ? "w-full" : ""}`}
+      className={`relative inline-flex ${fullWidth ? "w-full" : ""} ${size === "field" ? "min-w-0" : ""}`}
     >
       <button
         type="button"
@@ -748,9 +755,7 @@ export function Listbox({
           }
         }}
         onKeyDown={handleKeyDown}
-        className={`inline-flex min-h-7 items-center justify-between gap-2 rounded-control px-2.5 text-left text-ink transition-colors ${appearance === "quiet" ? "border border-transparent bg-transparent enabled:hover:bg-surface-hover" : "border border-line-strong bg-surface enabled:hover:border-ink-faint"} disabled:cursor-not-allowed disabled:opacity-40 ${keyboardFocusClass} ${className} ${
-          fullWidth ? "w-full" : "min-w-24"
-        }`}
+        className={`inline-flex items-center justify-between gap-2 rounded-control text-left text-ink transition-colors ${appearance === "quiet" ? "border border-transparent bg-transparent enabled:hover:bg-surface-hover" : "border border-line-strong bg-surface enabled:hover:border-ink-faint"} disabled:cursor-not-allowed disabled:opacity-40 ${keyboardFocusClass} ${dimensions}`}
       >
         <span className="min-w-0 truncate">{triggerLabel ?? selectedLabel ?? placeholder}</span>
         <ChevronDownIcon className="ui-icon-12 shrink-0 text-ink-faint" />

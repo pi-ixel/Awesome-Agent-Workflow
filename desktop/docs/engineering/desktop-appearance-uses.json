@@ -254,9 +254,6 @@
   "plugins/project/usage/UsageSettings.tsx": [
     "Trend · <canvas>"
   ],
-  "plugins/remoteProject/ui/ProjectFolderFields.tsx": [
-    "ProjectFolderFields · <input>"
-  ],
   "plugins/remoteProject/ui/RemoteDirectoryPickerModal.tsx": [
     "RemoteDirectoryPickerModal · <input>"
   ],
@@ -675,6 +672,9 @@
   ],
   "shared/ui/IconButton.tsx": [
     "IconButton · <button>"
+  ],
+  "shared/ui/IconField.tsx": [
+    "IconField · <input>"
   ],
   "shared/ui/MarkdownView.tsx": [
     "专用渲染依赖 · @streamdown/cjk",

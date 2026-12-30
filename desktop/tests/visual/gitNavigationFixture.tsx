@@ -318,7 +318,8 @@ export function GitNavigationFixture({
           })}
         />
         <CloneProject
-          locations={{recall:()=>"",remember:()=>{},host:()=>undefined,heads:()=>Promise.resolve(["main","feature/example"])}}
+          remoteParents={ssh ? [sshPath] : []}
+          locations={{recall:()=>"",remember:()=>{},host:()=>ssh ? "fixture" : undefined,heads:()=>Promise.resolve(["main","feature/example"])}}
           pick={() => Promise.resolve("D:/")}
           open={() => {}}
           clone={(_p, _u, _n, _b, signal, report) =>

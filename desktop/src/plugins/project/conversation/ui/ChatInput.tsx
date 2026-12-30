@@ -1551,13 +1551,11 @@ export function ChatInput({
   };
 
   return (
-    /* 悬浮留白：不贴边贴底（ZCode dock px-4 pb-4：左右 16px、底部 16px）；
-       relative 承载提及面板（弹在整卡上方，盖住消息流底部而不被卡片的
-       overflow-hidden 裁掉） */
+    /* 工作台已有外边距时由停靠区接管底部留白。提及面板仍以整个输入区定位。 */
     <div
       data-chat-input=""
       className="relative shrink-0"
-      style={compact ? undefined : { padding: "0 16px 16px" }}
+      style={compact ? undefined : { padding: "0 16px var(--composer-bottom-inset, 16px)" }}
     >
       {!compact && composerDecoration && (
         <div

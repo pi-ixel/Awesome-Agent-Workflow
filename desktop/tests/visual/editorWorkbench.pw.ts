@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
 
 async function openWorkspace(page: Page, baseURL: string | undefined) {
@@ -22,6 +22,72 @@ async function openWorkspace(page: Page, baseURL: string | undefined) {
   await button("添加文件夹").click();
   await button("创建项目").click();
 }
+
+test("玻璃项目表单的组合输入、目录列表与页签共享弹窗材质，关闭后恢复普通底色", async ({
+  page,
+  baseURL,
+}) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  const title = page.getByRole("textbox", { name: "项目名称", exact: true });
+  const folders = page.getByRole("list", { name: "源文件夹" });
+  const toggle = page.getByRole("switch", { name: "玻璃效果", exact: true });
+  const open = async () => {
+    await button("新建会话或添加项目").click();
+    await tab("新建项目").click();
+    await expect(title).toBeVisible();
+  };
+  const translucent = async (surface: Locator) => {
+    const fill = await color(surface, "background-color");
+    expect(fill[3]).toBeGreaterThan(0.08);
+    expect(fill[3]).toBeLessThan(0.65);
+    await expect(surface).toHaveCSS("backdrop-filter", "none");
+  };
+  for (const theme of ["暗夜", "暖白"]) {
+    await button("设置").click();
+    await button(theme).click();
+    if (!(await toggle.isChecked())) await toggle.press("Space");
+    await expect(page.locator("html")).not.toHaveAttribute(
+      "data-glass-moving",
+      "",
+    );
+    await button("关闭设置").click();
+    await open();
+    await expect(page.getByRole("dialog")).toHaveCSS("backdrop-filter", /blur/);
+    for (const frame of [title.locator(".."), folders.locator("..")]) {
+      await translucent(frame);
+      await expect(frame).toHaveCSS("background-image", /gradient/);
+    }
+    // 图标和名称共用一层底色，输入区不能叠加第二块底色。
+    await title.locator("..").locator("svg").click();
+    await expect(title).toBeFocused();
+    await title.fill("项目草稿");
+    await expect(title).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await button("添加文件夹").press("Space");
+    await translucent(folders.getByText("主要", { exact: true }));
+    await button("移除 P0-workspace").click();
+    await expect(folders.getByRole("listitem")).toHaveCount(0);
+    await expect(title).toHaveValue("项目草稿");
+    await translucent(
+      page.getByRole("tablist", { name: "面板视图" }).locator(":scope > span"),
+    );
+    await tab("从 Git 克隆").click();
+    await translucent(page.getByRole("textbox", { name: "仓库地址" }));
+    await page.keyboard.press("Escape");
+  }
+  await button("设置").click();
+  await toggle.press("Space");
+  await expect(page.locator("html")).not.toHaveAttribute(
+    "data-glass-moving",
+    "",
+  );
+  await button("关闭设置").click();
+  await open();
+  await expect(page.getByRole("dialog")).toHaveCSS("backdrop-filter", "none");
+  expect((await color(folders.locator(".."), "background-color"))[3]).toBe(1);
+});
 
 test("玻璃开合时工作台同步平移，设置窗口和开关不动，反向切换从当前位置继续", async ({ page, baseURL }) => {
   await openWorkspace(page, baseURL);
