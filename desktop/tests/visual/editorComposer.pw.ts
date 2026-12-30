@@ -85,6 +85,97 @@ test("窄屏查找手动选区引用后，关闭按钮可点且已添加的引�
   await expect(reference).toBeVisible();
 });
 
+test("新建会话向上增高，文件栏改变宽度时按草稿折行并保留输入位置", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const { input, button } = await openConversation(page, baseURL);
+  const bottom = () => input.evaluate(el => el.getBoundingClientRect().bottom);
+  const height = () => input.evaluate(el => el.getBoundingClientRect().height);
+  await input.click();
+  await expect(input).toHaveCSS("height", "40px");
+  const baseline = await bottom();
+  const text = "检查项目里的文件，保留当前会话。".repeat(12);
+  await page.keyboard.insertText(text);
+  await expect.poll(height).toBeGreaterThan(40);
+  const narrow = await height();
+  await expect.poll(bottom).toBeCloseTo(baseline, 0);
+  await button("关闭右栏").click();
+  await expect.poll(height).toBeLessThan(narrow);
+  await expect(input).toHaveValue(text);
+  await input.click();
+  await input.press("Control+a");
+  await input.press("Backspace");
+  await expect(input).toHaveCSS("height", "40px");
+});
+
+test("工作台长稿保持底边，发送后恢复两行并跟随最新回复", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const { input, button } = await openConversation(page, baseURL);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const bottom = () => input.evaluate(el => el.getBoundingClientRect().bottom);
+  await input.click();
+  const initial = await bottom();
+  await page.keyboard.insertText("列出项目目录\n".repeat(50));
+  await expect.poll(bottom).toBeCloseTo(initial, 0);
+  await button("发送").click();
+  await expect(page.getByText("PLAIN", { exact: true })).toBeVisible();
+  await expect(input).toHaveValue("");
+  await expect(input).toHaveCSS("height", "40px");
+  const log = page.getByRole("log", { name: "消息流" });
+  await input.click();
+  await page.keyboard.insertText("下一段\n".repeat(12));
+  await expect.poll(() => log.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  expect(errors).toEqual([]);
+});
+
+test("长草稿加入图片后保留完整缩略图、可编辑正文和发送操作", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  const { input, button } = await openConversation(page, baseURL);
+  await input.click();
+  await page.keyboard.insertText("请检查附件里的内容\n".repeat(50));
+  const card = page.locator(".composer-card");
+  const bottom = () => card.evaluate(el => el.getBoundingClientRect().bottom);
+  await expect(card).toHaveCSS("height", "340px");
+  const baseline = await bottom();
+  await input.drop({ files: "src-tauri/icons/128x128.png" });
+  const preview = button("预览 128x128.png");
+  await expect(preview).toHaveCSS("height", "120px");
+  await expect(preview).toBeInViewport({ ratio: 1 });
+  await expect(card).toHaveCSS("height", "340px");
+  await expect.poll(bottom).toBeCloseTo(baseline, 0);
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await expect(button("发送")).toBeInViewport({ ratio: 1 });
+  await input.drop({ files: "src-tauri/icons/32x32.png" });
+  await expect(preview).toHaveCSS("height", "80px");
+  await button("预览 32x32.png").hover();
+  await button("移除 32x32.png").click();
+  await expect(preview).toHaveCSS("height", "120px");
+});
+
+test("全屏浮窗收起仍展示草稿图片，展开和外点收起都保留输入位置", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { input, button } = await openConversation(page, baseURL);
+  await input.drop({ files: "src-tauri/icons/128x128.png" });
+  const preview = button("预览 128x128.png");
+  await expect(preview).toBeVisible();
+  await button("进入完整视图").click();
+  const host = page.getByTestId("full-view-host");
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(preview).toBeInViewport({ ratio: 1 });
+  const bottom = () => input.evaluate(el => el.getBoundingClientRect().bottom);
+  const baseline = await bottom();
+  await input.click();
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  await page.keyboard.insertText("请查看图片");
+  await expect(preview).toBeInViewport({ ratio: 1 });
+  await page.locator(".cm-content:visible .cm-line").first().click();
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(preview).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveValue("请查看图片");
+  await expect.poll(bottom).toBeCloseTo(baseline, 0);
+});
+
 test("引用只随本次消息发送，重新选择代码后可再次发送", async ({ page, baseURL }) => {
   test.setTimeout(90_000);
   const { select, send } = await openConversation(page, baseURL);

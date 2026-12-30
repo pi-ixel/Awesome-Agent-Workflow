@@ -304,7 +304,7 @@ export function Dictation({
       start: el.selectionStart,
       end: el.selectionEnd,
       ending: false,
-      card: el.closest<HTMLElement>(".composer-card"),
+      card: el.closest<HTMLElement>(".composer-card, .composer-compact"),
     };
     f.lock(true);
     setMessage("");

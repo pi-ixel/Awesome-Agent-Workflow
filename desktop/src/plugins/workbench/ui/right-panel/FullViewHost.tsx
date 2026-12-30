@@ -35,7 +35,8 @@ import "./FullViewHost.css";
 
 const MARGIN = 16;
 const MAX_WIDTH = 560;
-const MAX_HEIGHT = 400;
+const MAX_HEIGHT = 636;
+const HEADER_HEIGHT = 46;
 const BUBBLE_SIZE = 48;
 
 type Mode = "normal" | "conversation" | "floating";
@@ -68,8 +69,10 @@ export function FullViewHost({
         : "normal";
   const floating = fullView?.floating ?? "collapsed";
   const slot = useRightPanelSlot();
+  const [isHovered, setHovered] = useState(false);
   const setFloating = useCallback(
     (floating: Floating) => {
+      setHovered(false);
       if (project)
         readRightPanel(workbenchLayout).fullViewPatch(project, { floating });
     },
@@ -113,6 +116,7 @@ export function FullViewHost({
   const isFloating = presentation === "floating";
   const isExpanded = isFloating && floating === "expanded";
   const isMinimized = isFloating && floating === "minimized";
+  const showHeader = isExpanded || (isFloating && !isMinimized && isHovered);
   const hostRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const position = useRef<Position | null>(null);
@@ -187,10 +191,11 @@ export function FullViewHost({
     const apply = () => {
       const area = slot.getBoundingClientRect();
       const width = Math.max(0, Math.min(MAX_WIDTH, area.width - MARGIN * 2));
-      const header = headerRef.current?.offsetHeight ?? 40;
+      const header = headerRef.current?.offsetHeight ?? 0;
+      // 收起时也按展开后的可用空间排版，避免悬停或点击时改变长草稿的高度。
       const pane = Math.max(
         0,
-        Math.min(MAX_HEIGHT, area.height - MARGIN * 2) - header,
+        Math.min(MAX_HEIGHT, area.height - MARGIN * 2) - Math.max(header, HEADER_HEIGHT),
       );
       const clip = isExpanded ? pane : Math.min(pane, dock?.offsetHeight ?? 0);
       const size = isMinimized
@@ -240,7 +245,7 @@ export function FullViewHost({
       content.disconnect();
       window.removeEventListener("resize", apply);
     };
-  }, [slot, presentation, isFloating, isExpanded, isMinimized]);
+  }, [slot, presentation, isFloating, isExpanded, isMinimized, showHeader]);
 
   useLayoutEffect(() => {
     const target = focusTarget.current;
@@ -353,7 +358,9 @@ export function FullViewHost({
         }
         data-side-pane-full-view-host={presentation}
         data-floating={isFloating ? floating : undefined}
-        data-header-visible={String(isFloating && !isMinimized)}
+        data-header-visible={String(showHeader)}
+        onPointerEnter={isFloating && floating === "collapsed" ? () => setHovered(true) : undefined}
+        onPointerLeave={isFloating ? () => setHovered(false) : undefined}
         onPointerDownCapture={isFloating ? registerInside : undefined}
         onClickCapture={
           isFloating && !isExpanded && !isMinimized
@@ -361,19 +368,6 @@ export function FullViewHost({
                 if (
                   event.target instanceof Element &&
                   event.target.closest("[data-composer-dock] textarea")
-                )
-                  setFloating("expanded");
-              }
-            : undefined
-        }
-        onKeyDownCapture={
-          isFloating && !isExpanded && !isMinimized
-            ? (event) => {
-                if (
-                  event.target instanceof Element &&
-                  event.target.matches("[data-composer-dock] textarea") &&
-                  event.key !== "Escape" &&
-                  event.key !== "Tab"
                 )
                   setFloating("expanded");
               }
@@ -394,8 +388,10 @@ export function FullViewHost({
           >
             <div
               ref={headerRef}
+              hidden={!showHeader}
               data-testid="full-view-header"
-              className="flex min-h-10 cursor-grab touch-none select-none items-center gap-2 border-b border-line px-3 py-1 text-ui-sm text-ink active:cursor-grabbing"
+              style={{ minHeight: HEADER_HEIGHT }}
+              className="flex cursor-grab touch-none select-none items-center gap-2 border-b border-line px-3 py-1 text-ui-sm text-ink active:cursor-grabbing"
               onPointerDown={beginDrag}
               onPointerMove={moveDrag}
               onPointerUp={finishDrag}
@@ -462,7 +458,8 @@ export function FullViewHost({
           data-side-pane-full-view-clip=""
           className={
             isFloating
-              ? "absolute inset-x-px bottom-px top-[var(--float-header)] z-10 overflow-clip rounded-b-panel" +
+              ? "absolute inset-x-px bottom-px top-[calc(var(--float-header)+1px)] z-10 overflow-clip " +
+                (showHeader ? "rounded-b-panel" : "rounded-panel") +
                 (isMinimized ? " invisible w-[var(--float-width)]" : "")
               : presentation === "normal"
                 ? "relative h-full min-h-0"
