@@ -108,13 +108,20 @@ pub(super) fn npm_command(
     if !path.is_file() || !path.starts_with(package.canonicalize().map_err(|_| ERROR)?) {
         return Err(ERROR.into());
     }
+    // Node 22 无法加载 Windows 扩展路径。校验归属后转成普通路径，并核对仍指向同一入口。
+    let script = crate::panel_files::display_path(&path);
+    if !Path::new(&script).is_absolute()
+        || Path::new(&script).canonicalize().map_err(|_| ERROR)? != path
+    {
+        return Err(ERROR.into());
+    }
     let node = base.join("node.exe");
     let mut cmd = tokio::process::Command::new(if node.is_file() {
         node
     } else {
         "node.exe".into()
     });
-    cmd.arg(path).args(args).creation_flags(0x08000000);
+    cmd.arg(script).args(args).creation_flags(0x08000000);
     Ok(Some(cmd))
 }
 
@@ -232,7 +239,10 @@ mod tests {
     async fn npm_preserves_multiline_issue_arguments_and_rejects_an_external_entry() {
         use super::super::{execute, program_command};
         use std::fs;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("测试 CLI ")
+            .tempdir()
+            .unwrap();
         let shim = dir.path().join("codehub-cli.cmd");
         fs::write(&shim, "@exit /b 42").unwrap();
         let args = prepare(create()).unwrap();
@@ -251,7 +261,14 @@ mod tests {
             "console.log(JSON.stringify(process.argv.slice(2)))",
         )
         .unwrap();
-        let result = execute(build().unwrap(), None, Some(dir.path()), 10000).await;
+        let cmd = build().unwrap();
+        let script = cmd.as_std().get_args().next().unwrap();
+        assert!(!script.to_string_lossy().starts_with(r"\\?\"));
+        assert_eq!(
+            fs::canonicalize(script).unwrap(),
+            pkg.join("cli.cjs").canonicalize().unwrap()
+        );
+        let result = execute(cmd, None, Some(dir.path()), 10000).await;
         assert!(result.ok, "{}", result.stderr);
         assert_eq!(
             serde_json::from_str::<Vec<String>>(&result.stdout).unwrap(),
