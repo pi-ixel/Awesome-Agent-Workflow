@@ -1,4 +1,5 @@
 """校验预构建与演练边界，测试过程不访问 GitHub。"""
+import io
 import unittest
 from unittest.mock import patch
 
@@ -34,7 +35,9 @@ class PrepareTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, error):
                         main()
                 else:
-                    main()
+                    with patch("sys.stdout", new_callable=io.StringIO) as output:
+                        main()
+                    self.assertIn("候选包已就绪", output.getvalue())
             validate.assert_called_with(self.base, self.head)
             calls = [c.args for c in api.call_args_list if c.args[0].endswith("/dispatches")]
             self.assertEqual(len(calls), 1)
