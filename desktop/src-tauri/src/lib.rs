@@ -61,6 +61,8 @@ mod text_window;
 mod panel_git;
 mod panel_git_runtime;
 mod resource_monitor;
+#[cfg(windows)]
+mod webview_recovery;
 mod session_layout;
 mod session_metadata;
 mod session_runtime_store;
@@ -115,6 +117,10 @@ fn cleanup_removes_only_the_obsolete_draft_directory() {
 }
 
 fn request_window_exit(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    if webview_recovery::offer(app, true) {
+        return;
+    }
     if !tools::guide::defer_exit_for_editor(app) {
         let _ = app.emit("aaw://close-requested", ());
     }
@@ -201,6 +207,9 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             }
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = webview_recovery::install(&window) {
+                    eprintln!("工作台进程监听初始化失败: {error}");
+                }
                 if let Err(error) = taskbar_badge::install(&window) {
                     eprintln!("任务栏徽标初始化失败: {error}");
                 }

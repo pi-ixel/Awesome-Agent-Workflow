@@ -61,6 +61,13 @@ pub(crate) fn main_window<R: Runtime>(app: &AppHandle<R>) -> Option<Window<R>> {
 }
 
 pub(crate) fn show_main(app: &AppHandle) -> tauri::Result<()> {
+    reveal_main(app)?;
+    #[cfg(windows)]
+    crate::webview_recovery::offer(app, false);
+    Ok(())
+}
+
+fn reveal_main(app: &AppHandle) -> tauri::Result<()> {
     let window = main_window(app).ok_or(tauri::Error::WindowNotFound)?;
     window.show()?;
     window.unminimize()?;
@@ -97,7 +104,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "desktop-quit" => {
-                let _ = show_main(app);
+                let _ = reveal_main(app);
                 crate::request_window_exit(app);
             }
             _ => {}
