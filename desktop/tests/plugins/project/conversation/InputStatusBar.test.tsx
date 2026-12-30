@@ -4,7 +4,7 @@ import { useRuntimeStatusStore, useSessionStore, useApprovalStore } from "../../
  * 70/90 阈值换色）、skills/mcp 计数徽标与悬停明细、运行状态章（相位文案
  * 随轮次状态机变化，轮次外不显示）。
  */
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -153,9 +153,9 @@ describe("InputStatusBar", () => {
     expect(popover).toHaveTextContent("缓存命中率");
     expect(popover).toHaveTextContent("60%");
     await userEvent.unhover(meter);
-    expect(
-      screen.queryByRole("dialog", { name: "上下文容量" }),
-    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "上下文容量" })).not.toBeInTheDocument();
+    });
     // 占比 42.5% → 进度弧 dashoffset = C×(1−0.425)（ZCode kJt 同式）
     const arc = meter.querySelector("svg circle:last-child");
     if (arc === null) {
