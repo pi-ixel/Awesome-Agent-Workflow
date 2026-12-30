@@ -1,8 +1,9 @@
 """校验预构建与演练边界，测试过程不访问 GitHub。"""
+import io
 import unittest
 from unittest.mock import patch
 
-from prepare_desktop_release import check_artifact, check_run, dispatch
+from prepare_desktop_release import check_artifact, check_run, dispatch, main
 
 
 class PrepareTest(unittest.TestCase):
@@ -14,6 +15,35 @@ class PrepareTest(unittest.TestCase):
                     expired=False, size_in_bytes=100, id=13, digest="sha256:" + "a" * 64)
     head = "c" * 40
     proof = dict(artifact, id=14, name=f"desktop-proof-42-2-{head}-13-{'a' * 64}")
+
+    @patch("prepare_desktop_release.validate_head")
+    @patch("prepare_desktop_release.git", return_value=b"tree")
+    @patch("prepare_desktop_release.api")
+    def test_resume_only_revalidates_on_main_and_rejects_drift(self, api, git, validate):
+        before = dict(sha=self.base)
+        tree = dict(commit=dict(tree=dict(sha="tree")))
+        verified = dict(artifacts=[dict(self.artifact, name="desktop-rehearsal-42-2")])
+        start = [before, tree, dict(workflow_run_id=42)]
+        for tail, error in [([self.run_info, verified, before], None),
+                            ([self.run_info, verified, dict(sha="d"*40)], "主线已经更新"),
+                            ([dict(self.run_info, conclusion="failure")], "工作流未通过"),
+                            ([self.run_info, dict(artifacts=[self.artifact])], "候选包")]:
+            api.reset_mock()
+            api.side_effect = start + tail
+            with patch("sys.argv", ["prepare", self.head, "--resume"]):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        main()
+                else:
+                    with patch("sys.stdout", new_callable=io.StringIO) as output:
+                        main()
+                    self.assertIn("候选包已就绪", output.getvalue())
+            validate.assert_called_with(self.base, self.head)
+            calls = [c.args for c in api.call_args_list if c.args[0].endswith("/dispatches")]
+            self.assertEqual(len(calls), 1)
+            self.assertIn("ref=main", calls[0])
+            self.assertIn("inputs[verify_prepared]=true", calls[0])
+            self.assertIn(f"inputs[release_head]={self.head}", calls[0])
 
     def test_only_exact_verified_outputs(self):
         check_run(self.run_info, self.base)

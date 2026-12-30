@@ -48,6 +48,8 @@ python desktop/scripts/prepare_desktop_release.py $head
 
 纯版本 PR 还要匹配原始候选提交和合入前的 main。压缩合入后提交号会变，主线继续严格匹配基线和完整输入，并重新下载核验包摘要与 SHA256SUMS。通过后才给该提交打标签。标签要求 main 的提交号也一致，重新校验后才签名发布。来源、输入、产物、证明任一不符时不复用，正式构建回到实测流程，指定复用的演练直接失败。普通 PR、其他分支及演练产物不能用于发布。
 
+若预构建已成功、创建版本 PR 前流程中断，可执行 `python desktop/scripts/prepare_desktop_release.py <原版本提交完整SHA> --resume`。脚本只调度一次 main 复用校验，重新下载并验证候选包，不重发验收证明。未命中、验收失败或主线变化时停止，重新准备须用最新基线执行默认命令。恢复耗时仍从原始发版请求计起。演练产物不能发布。
+
 Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续发布 AAW skills/CLI。
 
 1. 同步修改 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、`desktop/src-tauri/Cargo.lock` 中的 Desktop 版本，并将版本变更合入 main。
