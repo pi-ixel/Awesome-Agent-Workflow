@@ -340,7 +340,10 @@ html.theme-glass {
           &:not([data-joined=""])::before {
             content: "";
             position: absolute;
-            --glass-blur: 6px;
+            --glass-blur: 7px;
+            /* 吸附后标签与面板仍可相隔约 20px。向内覆盖这段间距、8px
+               渐隐区和一次模糊半径，让遮罩的渐隐避开输入框原来的描边。 */
+            --fusion-inset: -36px;
             /* 让磨砂逐渐让出原面板，不能在连接处留下第二块截断的矩形。 */
             --fusion-fade:
               transparent, currentColor 8px, currentColor calc(100% - 8px),
@@ -352,16 +355,16 @@ html.theme-glass {
           }
           /* 标签外侧到此为止。仅向输入框延伸，拖过消息时不模糊相邻行。 */
           &[data-joined="top"]::before {
-            inset: 0 -12px -27px;
+            inset: 0 -12px var(--fusion-inset);
           }
           &[data-joined="bottom"]::before {
-            inset: -27px -12px 0;
+            inset: var(--fusion-inset) -12px 0;
           }
           &[data-joined="right"]::before {
-            inset: -12px 0 -12px -27px;
+            inset: -12px 0 -12px var(--fusion-inset);
           }
           &[data-joined="left"]::before {
-            inset: -12px -27px -12px 0;
+            inset: -12px var(--fusion-inset) -12px 0;
           }
         }
       }

@@ -163,14 +163,19 @@ for (const theme of ["暗夜", "暖白"]) {
         (el) => getComputedStyle(el, "::before").maskImage,
       ),
     ).toContain("gradient");
-    expect(
-      await largestStep(page, {
-        x: right - 26,
-        y: top + 22,
-        width: 42,
-        height: 15,
-      }),
-    ).toBeLessThan(10);
+    // 标签宽度有分数像素。相邻的指针位置都要平滑，不能依赖特定的像素取整。
+    for (const dx of [44, 45]) {
+      if (dx !== 44) await page.mouse.move(right + dx, top + 29);
+      await expect(box).toHaveAttribute("data-file-fusion", "");
+      expect(
+        await largestStep(page, {
+          x: right - 26,
+          y: top + 22,
+          width: 42,
+          height: 15,
+        }),
+      ).toBeLessThan(10);
+    }
     await page.mouse.move(right - 170, top - 26, { steps: 8 });
     await expect(preview).toHaveAttribute("data-joined", "top");
     expect(
