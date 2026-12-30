@@ -1030,6 +1030,7 @@ async fn call_tool(
         obj.insert("tabId".into(), json!(active));
     }
     super::tool::validate_tool_arguments(name, &arguments)?;
+    let expectation = super::confirmation::parse_expectation(&arguments)?;
 
     if name == "browser_handoff" {
         let tab_id = arguments["tabId"].as_str().ok_or("MISSING_ARGUMENT")?;
@@ -1139,6 +1140,11 @@ async fn call_tool(
             .assert_agent_control(session_id, tab_id)?;
     }
 
+    let before = if name == "browser_open" || super::outcome::action_kind(name).is_none() {
+        None
+    } else {
+        Some(super::outcome::capture(app, &host, session_id, arguments.get("tabId").and_then(Value::as_str).unwrap_or(""), arguments.get("selector").and_then(Value::as_str), expectation.as_ref()).await?)
+    };
     let is_local_preview = matches!(name, "browser_navigate" | "browser_click")
         && host
             .runtime
@@ -1149,7 +1155,7 @@ async fn call_tool(
             .and_then(|space| space.tabs.get(arguments["tabId"].as_str().unwrap_or("")))
             .is_some_and(|tab| tab.local_preview.is_some());
 
-    match name {
+    let result = match name {
         "browser_capabilities" => {
             let definitions = permitted_definitions(app).await?;
             let names: Vec<_> = definitions["tools"]
@@ -2081,5 +2087,30 @@ async fn call_tool(
             }))
         }
         _ => Err("TOOL_NOT_SUPPORTED".into()),
+    };
+    match before {
+        Some(before) => super::outcome::finalize_tool_result(app, &host, name, &arguments, expectation, before, session_id, result).await,
+        None => result,
     }
+}
+
+pub(crate) async fn evaluate(webview: &tauri::Webview, script: &str) -> Result<String, String> {
+    let source = serde_json::to_string(script).map_err(|error| error.to_string())?;
+    let expression = format!(
+        "(async()=>{{const value=await (0,eval)({source});return value===undefined?'null':JSON.stringify(value)}})()"
+    );
+    let response = super::evidence::call_cdp(
+        webview,
+        "Runtime.evaluate",
+        json!({"expression":expression,"awaitPromise":true,"returnByValue":true,"userGesture":true}),
+    )
+    .await?;
+    if response.get("exceptionDetails").is_some() {
+        return Err("EVALUATION_FAILED".into());
+    }
+    response
+        .pointer("/result/value")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "EVALUATION_FAILED".into())
 }

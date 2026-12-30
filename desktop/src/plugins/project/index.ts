@@ -117,6 +117,7 @@ export async function apply(
       getProtocol: () => protocol,
       getAgents: () => agents,
       getBrowser: () => ctx.host.browser,
+      getDeskPilot: () => ctx.host.deskpilot,
       resolveSessionCwd: async (workspacePath) => {
         const remote = parseRemoteProjectPath(workspacePath);
         if (!remote) return projectFolderPath(workspacePath);

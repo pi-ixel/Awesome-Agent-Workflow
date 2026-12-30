@@ -38,8 +38,11 @@ export function attachSessionViews(
   imageOnlyPromptFallback?: boolean,
   supportsSteer = false,
   steerAgentId?: string,
+  beforeUserPromptDispatch?: (sessionId: string) => Promise<void>,
 ): () => void {
-  sessionStore.setState({ hasCumulativePromptUsage: promptUsageBasis === "prompt-total" });
+  sessionStore.setState({
+    hasCumulativePromptUsage: promptUsageBasis === "prompt-total",
+  });
   const detachSessionView = attachSession(
     acp,
     sessionStore,
@@ -49,6 +52,7 @@ export function attachSessionViews(
     imageOnlyPromptFallback,
     supportsSteer,
     steerAgentId,
+    beforeUserPromptDispatch,
   );
   const runtimeStatus = statusStore.getState();
   const syncAwaitingUser = (): void => {
@@ -75,13 +79,19 @@ export function attachSessionViews(
   const unsubscribeApproval = approvalStore.subscribe(syncAwaitingUser);
   let restoredSessionId: string | null = null;
   const restoreCounters = (sessionId: string | null): void => {
-    if (!sessionUsageCache || !sessionId || restoredSessionId === sessionId) return;
+    if (!sessionUsageCache || !sessionId || restoredSessionId === sessionId)
+      return;
     restoredSessionId = sessionId;
     try {
-      const raw = projectStorage.getItem(`${sessionUsageCache.prefix}${encodeURIComponent(JSON.stringify([sessionUsageCache.scope, sessionId]))}`);
+      const raw = projectStorage.getItem(
+        `${sessionUsageCache.prefix}${encodeURIComponent(JSON.stringify([sessionUsageCache.scope, sessionId]))}`,
+      );
       const value: unknown = raw ? JSON.parse(raw) : null;
-      if (value && typeof value === "object") statusStore.getState().restoreSessionCounters(value);
-    } catch { /* Cache is optional. */ }
+      if (value && typeof value === "object")
+        statusStore.getState().restoreSessionCounters(value);
+    } catch {
+      /* Cache is optional. */
+    }
   };
   restoreCounters(acp.sessionId);
   restoreCounters(sessionStore.getState().openingSessionId);
@@ -92,12 +102,27 @@ export function attachSessionViews(
     if (sessionUsageCache && event.type === "agent_usage") {
       const usage = statusStore.getState().usage;
       if (usage) {
-        const { totalSessionTokens, totalSessionInputTokens, totalSessionOutputTokens, totalSessionCacheHitTokens } = usage;
-        const counters = { totalSessionTokens, totalSessionInputTokens, totalSessionOutputTokens, totalSessionCacheHitTokens };
+        const {
+          totalSessionTokens,
+          totalSessionInputTokens,
+          totalSessionOutputTokens,
+          totalSessionCacheHitTokens,
+        } = usage;
+        const counters = {
+          totalSessionTokens,
+          totalSessionInputTokens,
+          totalSessionOutputTokens,
+          totalSessionCacheHitTokens,
+        };
         if (!Object.values(counters).some((value) => value != null)) return;
         try {
-          projectStorage.setItem(`${sessionUsageCache.prefix}${encodeURIComponent(JSON.stringify([sessionUsageCache.scope, event.sessionId]))}`, JSON.stringify(counters));
-        } catch { /* Cache is optional. */ }
+          projectStorage.setItem(
+            `${sessionUsageCache.prefix}${encodeURIComponent(JSON.stringify([sessionUsageCache.scope, event.sessionId]))}`,
+            JSON.stringify(counters),
+          );
+        } catch {
+          /* Cache is optional. */
+        }
       }
     }
   });

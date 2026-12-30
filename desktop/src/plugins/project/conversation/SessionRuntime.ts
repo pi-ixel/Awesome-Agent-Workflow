@@ -37,6 +37,7 @@ export interface SessionRuntimeResources {
   };
   readonly adapter: AgentAdapter;
   readonly launch: AgentLaunch;
+  readonly beforeUserPromptDispatch?: (sessionId: string) => Promise<void>;
   session: SessionPort;
   detachViews: () => void;
   readonly store: ReturnType<typeof createSessionStore>;
@@ -105,6 +106,7 @@ export class SessionRuntime {
   declare listOnly: SessionRuntimeResources["listOnly"];
   declare scheduled: SessionRuntimeResources["scheduled"];
   declare pluginOpened: SessionRuntimeResources["pluginOpened"];
+  declare beforeUserPromptDispatch: SessionRuntimeResources["beforeUserPromptDispatch"];
   declare ephemeral: SessionRuntimeResources["ephemeral"];
   private closeTask?: Promise<void>;
   constructor(
@@ -137,6 +139,10 @@ export class SessionRuntime {
       imageOnlyPromptFallback: this.adapter.imageOnlyPromptFallback,
       usageScope: this.usageScope(),
       ...sessionDomains(session).binding(this.adapter.supportsSteer === true),
+      beforeUserPromptDispatch: () => {
+        const sessionId = session.sessionId ?? this.store.getState().activeSessionId;
+        if (sessionId) void this.beforeUserPromptDispatch?.(sessionId);
+      },
       ensureSession: () =>
         ensureSession()?.then(() => {
           const scope = this.usageScope();

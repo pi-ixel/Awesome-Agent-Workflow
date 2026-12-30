@@ -59,6 +59,7 @@ interface SessionActionContext {
     statistics?: UsageStart;
   } | null;
   replaying: boolean;
+  isRetrying: boolean;
   cancelledByUser: boolean;
   queueWasPaused: boolean;
   beginTurn(this: void, text: string, options?: SendOptions): void;
@@ -659,6 +660,8 @@ export function createSessionActions(
           : usage;
       };
       const dispatch = (beforeDispatch?: () => void) => {
+        if (!context.replaying && !context.isRetrying)
+          binding.beforeUserPromptDispatch?.();
         const session = get().activeSessionId;
         const revision = context.receiptRevision;
         const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
@@ -1155,16 +1158,22 @@ export function createSessionActions(
           pushSystemItem("warn", blockedReference);
           return;
         }
-        get().sendPrompt(
-          lastUser.text,
-          lastUser.attachments as readonly ContentBlock[] | undefined,
-          lastUser.skillReferences || lastUser.editorContext
-            ? {
-                skillReferences: lastUser.skillReferences,
-                ...editorFields(lastUser.editorContext),
-              }
-            : undefined,
-        );
+        const isRetrying = context.isRetrying;
+        context.isRetrying = true;
+        try {
+          get().sendPrompt(
+            lastUser.text,
+            lastUser.attachments as readonly ContentBlock[] | undefined,
+            lastUser.skillReferences || lastUser.editorContext
+              ? {
+                  skillReferences: lastUser.skillReferences,
+                  ...editorFields(lastUser.editorContext),
+                }
+              : undefined,
+          );
+        } finally {
+          context.isRetrying = isRetrying;
+        }
       }
     },
     suspendForRecovery: () => {

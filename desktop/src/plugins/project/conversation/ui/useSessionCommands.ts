@@ -40,6 +40,34 @@ export function useSessionCommands() {
         return fallback;
       }
     };
+    const runApproval = (
+      action: (
+        service: ProjectService,
+        owner: NonNullable<typeof target>,
+      ) => void,
+    ) => {
+      const project = view?.project;
+      const foreground = project?.conversation.foreground.session.getState();
+      const approvalTarget =
+        target ??
+        (foreground?.workingDirectory && foreground.agentKey
+          ? {
+              workspacePath: foreground.workingDirectory,
+              agentKey: foreground.agentKey,
+              sessionId: foreground.activeSessionId,
+            }
+          : null);
+      if (!approvalTarget || !project) return;
+      try {
+        action(project, approvalTarget);
+      } catch (error) {
+        if (view?.isActive())
+          project.conversation.reportCommandFailure(
+            approvalTarget,
+            error instanceof Error ? error.message : String(error),
+          );
+      }
+    };
     const runForeground = (action: (service: ProjectService) => void) => {
       if (view?.isActive()) action(view.project);
     };
@@ -59,15 +87,12 @@ export function useSessionCommands() {
           service.interactions.setQuestionDraft(foreground, id, draft),
         ),
       decidePermission: (id: string, optionId: string) =>
-        run(
-          (service, owner) =>
-            service.interactions.decidePermission(owner, id, optionId),
-          undefined,
+        runApproval((service, owner) =>
+          service.interactions.decidePermission(owner, id, optionId),
         ),
       cancelPermission: (id: string) =>
-        run(
-          (service, owner) => service.interactions.cancelPermission(owner, id),
-          undefined,
+        runApproval((service, owner) =>
+          service.interactions.cancelPermission(owner, id),
         ),
       submitAnswers: (
         id: string,
@@ -85,7 +110,10 @@ export function useSessionCommands() {
           undefined,
         ),
       setHandoff: (handoff: SessionHandoff | null) =>
-        run((service, owner) => service.conversation.setHandoff(owner, handoff), undefined),
+        run(
+          (service, owner) => service.conversation.setHandoff(owner, handoff),
+          undefined,
+        ),
       sendPrompt: (
         text: string,
         attachments?: readonly ContentBlock[],

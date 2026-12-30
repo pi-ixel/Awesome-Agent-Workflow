@@ -122,7 +122,9 @@ it("stops Agent checks and rebinds Agent configuration and UI on the same root",
     const oldExecutable = agents.executableConfiguration("chrys")!;
     expect(oldExecutable.value).toBe("D:/legacy/icode.exe");
     expect(agents.configuration).not.toHaveProperty("setState");
-    expect(agents.configuration.getState()).not.toHaveProperty("setAgentSettings");
+    expect(agents.configuration.getState()).not.toHaveProperty(
+      "setAgentSettings",
+    );
     expect(agents.probeState).not.toHaveProperty("setState");
     expect(agents.probeState.getState()).not.toHaveProperty("reset");
     const configurationListener = vi.fn();
@@ -154,7 +156,9 @@ it("stops Agent checks and rebinds Agent configuration and UI on the same root",
     expect(view().about).toEqual([]);
     expect(view().settings.some(({ id }) => id === "agents")).toBe(false);
     expect(peer.client.isClosed).toBe(true);
-    expect(probeListener.mock.calls.map(([state]) => state.phase)).toEqual(["idle"]);
+    expect(probeListener.mock.calls.map(([state]) => state.phase)).toEqual([
+      "idle",
+    ]);
     probeListener.mockClear();
     oldExecutable.setValue("D:/stale/icode.exe");
     await root.plugin(agentsPlugin);

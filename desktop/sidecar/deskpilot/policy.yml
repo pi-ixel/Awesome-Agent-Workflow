@@ -1,0 +1,98 @@
+# DeskPilot 部署策略（本机任务环境）
+# 基线说明：explorer.exe 在本部署放宽至 L2（需经桌面操作创建 D:\output 目录）；
+# mspaint.exe / ApplicationFrameHost.exe 供可选挑战（画图 / Microsoft Store UWP 宿主）。
+
+whitelist:
+  - { process: notepad.exe, max_level: L2 }
+  - { process: explorer.exe, max_level: L2 }
+  - { process: mspaint.exe, max_level: L2 }
+  - { process: ApplicationFrameHost.exe, max_level: L2 }
+  - { process: powerpnt.exe, max_level: L2 }
+  - { process: weixin.exe, max_level: L2 }
+  - { process: wxwork.exe, max_level: L2 }
+  - { process: msedge.exe, max_level: L2 }
+
+terminal_apps:
+  - cmd.exe
+  - powershell.exe
+  - pwsh.exe
+  - windowsterminal.exe
+  - wt.exe
+
+keys:
+  l2_allow:
+    - enter
+    - tab
+    - shift              # IME 输入法切换（单独按下无副作用）
+    - space              # IME 候选提交
+    - backspace          # 场景受限键（见 input_scenario_keys）
+    - home
+    - end
+    - pageup
+    - pagedown
+    - up
+    - down
+    - left
+    - right
+    - f1
+    - f2
+    - f3
+    - f4
+    - f5
+    - f6
+    - f7
+    - f8
+    - f9
+    - f10
+    - f11
+    - f12
+    - ctrl+a              # ISS-0083 裁定：全选（与 ctrl+c/v/x 同族，无不可逆副作用）
+    - ctrl+c
+    - ctrl+v
+    - ctrl+x
+    - ctrl+z
+    - ctrl+y
+    - ctrl+s
+    - ctrl+m              # PowerPoint 新建幻灯片
+    - ctrl+home
+    - ctrl+end
+    - ctrl+shift+n       # 资源管理器新建文件夹
+  l3_controlled:
+    - delete
+    - escape
+    - alt+f4
+    - ctrl+w
+    - ctrl+shift+escape
+    - ctrl+t            # ISS-0022 C：浏览器新标签(生命周期族,sdfang 批准)
+    - ctrl+n            # 新窗口
+    - ctrl+l            # 地址栏(导航闸门)
+    - ctrl+tab          # 切标签
+    - ctrl+shift+tab    # 反向切标签
+    - ctrl+r            # 刷新(丢表单风险)
+  input_scenario_keys:
+    - backspace
+  input_control_types:
+    - Edit
+    - Document
+
+timeouts:
+  binding_ttl: 600
+  approval_ttl: 90
+  wait_poll_interval: 0.5
+  wait_timeout_max: 300
+
+limits:
+  input_max_chars: 65536
+
+estop:
+  # ISS-0120：l0_during_freeze 放行口废止——冻结=全等级一律拒绝(含 L0)
+  corner_hold_ms: 1000     # ISS-0028：200→1000（sdfang 裁定,防误触）
+
+# ISS-0031 审计数据保留(sdfang 裁定):日志仅年龄 90 天;截图 90 天+450MB;
+# 合计 ≤500MB 口径;容量为硬顶,先于时长触发
+cleanup:
+  logs_max_age_days: 90
+  shots_max_age_days: 90
+  shots_max_bytes: 471859200
+
+audit_dir: ./audit

@@ -20,6 +20,9 @@
     "BrowserViewSettings · <input>",
     "BrowserViewSettings · <input>"
   ],
+  "plugins/deskpilot/ui/Settings.tsx": [
+    "AllowedAppsInput · <input>"
+  ],
   "plugins/diagnostics/ui/DiagnosticsWindow.tsx": [
     "DiagnosticsWindow · <input>",
     "DiagnosticsWindow · <input>",

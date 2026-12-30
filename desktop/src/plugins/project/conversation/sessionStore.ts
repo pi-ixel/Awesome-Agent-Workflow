@@ -145,6 +145,7 @@ export interface SessionBinding {
   ): Promise<PromptResult>;
   readonly supportsImages?: boolean;
   cancel(): void;
+  beforeUserPromptDispatch?(): void;
   /** 可选能力：列出可用模型（会话建立时的 SessionModelState）。 */
   listModels?(): Promise<readonly ModelInfo[]>;
   /** 可选能力：切换会话模型（session/set_model；成功后 runtime 更新回推）。 */
@@ -931,6 +932,7 @@ export const createSessionStore = (
       statistics?: UsageStart;
     } | null = null;
     let replaying = false;
+    let isRetrying = false;
     let cancelledByUser = false;
     let queueWasPaused = false;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1520,6 +1522,12 @@ export const createSessionStore = (
         },
         set replaying(value) {
           replaying = value;
+        },
+        get isRetrying() {
+          return isRetrying;
+        },
+        set isRetrying(value) {
+          isRetrying = value;
         },
         get cancelledByUser() {
           return cancelledByUser;
@@ -2580,6 +2588,7 @@ export function attachSession(
   imageOnlyPromptFallback?: boolean,
   supportsSteer = false,
   steerAgentId?: string,
+  beforeUserPromptDispatch?: (sessionId: string) => Promise<void>,
 ): () => void {
   const channel = sessionDomains(acp);
   let previousModels = acp.models;
@@ -2607,6 +2616,10 @@ export function attachSession(
     usageScope,
     imageOnlyPromptFallback,
     ...channel.binding(supportsSteer),
+    beforeUserPromptDispatch: () => {
+      const sessionId = acp.sessionId ?? store.getState().activeSessionId;
+      if (sessionId) void beforeUserPromptDispatch?.(sessionId);
+    },
   });
   store
     .getState()

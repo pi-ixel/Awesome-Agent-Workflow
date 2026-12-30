@@ -78,15 +78,15 @@ export class BrowserCdpClient {
 }
 
 export async function browserPages(): Promise<CdpPage[]> {
-  const response = await fetch("http://127.0.0.1:9223/json/list");
+  const port = process.env.AAW_CDP_PORT ?? "9223";
+  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
   if (!response.ok) throw new Error("CDP_NOT_AVAILABLE");
   return (await response.json()) as CdpPage[];
 }
 
 export async function connectBrowserMain(): Promise<BrowserCdpClient> {
-  const mainPage = (await browserPages()).find(
-    (page) => page.url === "http://localhost:1420/",
-  );
+  const mainUrl = process.env.AAW_MAIN_URL ?? "http://localhost:1420/";
+  const mainPage = (await browserPages()).find((page) => page.url === mainUrl);
   if (!mainPage) throw new Error("AAW_MAIN_WINDOW_NOT_FOUND");
   return BrowserCdpClient.connect(mainPage);
 }

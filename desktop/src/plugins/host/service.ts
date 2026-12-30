@@ -42,6 +42,7 @@ import type {
   WorkflowEngineHost,
 } from "./types.ts";
 
+import type { DeskPilotHost } from "./adapters/deskpilot.ts";
 import type {} from "cordis";
 
 declare module "cordis" {
@@ -137,6 +138,7 @@ export interface HostService {
   /** 仅桌面端提供：事件任务的监听。 */
   readonly taskTriggers?: TaskTriggersHost;
   readonly toolAgent?: ToolAgentHost;
+  readonly deskpilot?: DeskPilotHost;
   isNative(): boolean;
   readonly acpProcess: AcpProcessHost;
   readonly browser: BrowserHost;
@@ -232,6 +234,13 @@ export {
   type MigrationReport,
 } from "./storage/sessionRecovery.ts";
 export { openWindowRequests } from "./storage/windowRequests.ts";
+export type {
+  DeskPilotApproval,
+  DeskPilotHost,
+  DeskPilotLeaseEvent,
+  DeskPilotStatus,
+  DeskPilotTakeoverEvent,
+} from "./adapters/deskpilot.ts";
 export {
   desktopManagedStorage,
   flushNativeConfiguration,

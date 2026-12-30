@@ -36,6 +36,7 @@ export async function apply(ctx: Context, options?: HostOptions): Promise<void> 
     supervisorLedger: host.supervisorLedger,
     toolAgent: host.toolAgent,
     presentation: host.presentation,
+    deskpilot: host.deskpilot,
     turnChanges: host.turnChanges,
     voice,
     optimization: host.optimization,

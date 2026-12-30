@@ -206,6 +206,32 @@
     },
     "targets": []
   },
+  "plugins/deskpilot/index.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "apply/settings/\"deskpilot\"/Icon",
+        "apply/settings/\"deskpilot\"/View"
+      ]
+    },
+    "targets": [
+      "apply/settings/\"deskpilot\"/Icon → (inline)",
+      "apply/settings/\"deskpilot\"/View → (inline)"
+    ]
+  },
+  "plugins/deskpilot/ui/Settings.tsx": {
+    "definitions": {
+      "编辑输入": [
+        "AllowedAppsInput"
+      ],
+      "布局与操纵": [
+        "DeskPilotSettings"
+      ],
+      "提示与确认": [
+        "SettingsHelp"
+      ]
+    },
+    "targets": []
+  },
   "plugins/diagnostics/ui/DiagnosticsWindow.tsx": {
     "definitions": {
       "布局与操纵": [

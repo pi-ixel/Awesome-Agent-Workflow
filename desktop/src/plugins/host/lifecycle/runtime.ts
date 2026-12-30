@@ -12,6 +12,7 @@ import type { HostService } from "../service.ts";
 import { createTauriAcpProcessHost } from "../process/acpProcess.ts";
 import { createAccountHost } from "../adapters/account.ts";
 import { createCodeAgentSdkHost } from "../adapters/codeagentSdk.ts";
+import { createDeskPilotHost } from "../adapters/deskpilot.ts";
 import { createMcpHost } from "../adapters/mcp.ts";
 import { createTraceHost } from "../adapters/trace.ts";
 import { createTaskTriggersHost } from "../adapters/taskTriggers.ts";
@@ -51,6 +52,7 @@ export class DesktopHost implements HostService {
   readonly mcp: HostService["mcp"];
   readonly optimization: HostService["optimization"];
   readonly trace: HostService["trace"];
+  readonly deskpilot: HostService["deskpilot"];
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
   readonly agentTools: HostService["agentTools"];
@@ -269,7 +271,9 @@ export class DesktopHost implements HostService {
   };
   readonly files: HostService["files"];
   private remoteDocumentFiles?: RemoteDocumentFileProvider;
-  registerRemoteDocumentFiles(provider: RemoteDocumentFileProvider): () => void {
+  registerRemoteDocumentFiles(
+    provider: RemoteDocumentFileProvider,
+  ): () => void {
     this.remoteDocumentFiles = provider;
     return () => {
       if (this.remoteDocumentFiles === provider) {
@@ -445,6 +449,17 @@ export class DesktopHost implements HostService {
           this.resources.run(() => this.invoke(command, args)),
         )
       : undefined;
+    const tauriInternals = (
+      globalThis as {
+        __TAURI_INTERNALS__?: { transformCallback?: unknown };
+      }
+    ).__TAURI_INTERNALS__;
+    this.deskpilot =
+      isTauriEnv() && typeof tauriInternals?.transformCallback === "function"
+        ? createDeskPilotHost((command, args) =>
+            this.resources.run(() => this.invoke(command, args)),
+          )
+        : undefined;
     this.browser = createBrowserHost(this.invoke);
     const backend = options.createBackend?.() ?? createHostRuntime(this.invoke);
     const runner = createHostProcessRunner(this.invoke);

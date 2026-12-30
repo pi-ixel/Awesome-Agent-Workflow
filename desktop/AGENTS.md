@@ -14,7 +14,7 @@ AAW Desktop 是 AI Agent Workspace：通过共享会话服务承载 ACP（Agent 
 
 | 目录                  | 是什么                                                           | 技术栈              |
 | --------------------- | ---------------------------------------------------------------- | ------------------- |
-| `src/plugins/`        | Cordis 插件（32 个），全部业务能力所在                           | TypeScript          |
+| `src/plugins/`        | Cordis 插件（34 个），全部业务能力所在                           | TypeScript          |
 | `src/contracts/`      | 协议契约与报文校验（含标准 ACP 协议 `acp/`）                     | TypeScript          |
 | `src/shared/`         | 跨插件共享代码与主题样式（token 源在 `styles/index.css`）        | TypeScript + CSS    |
 | `src/bootstrap/`      | 启动装配层                                                       | TypeScript          |
@@ -30,7 +30,7 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ### Cordis 插件
 
-前端能力全部以插件组织在 `src/plugins/`（32 个）：account、acpConnection、acpRuntime、agentRuntime、agents、browser、codeagentSdk、configuration、diagnostics、documents、experiments、festival、git、host、marketplace、mcp、office、optimization、project、trace、remoteProject、scheduledTasks、skills、supervisor、taskBoard、terminal、tools、updates、visual、voiceInput、workbench、workflow。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
+前端能力全部以插件组织在 `src/plugins/`（34 个）：account、acpConnection、acpRuntime、agentRuntime、agents、browser、codeagentSdk、configuration、deskpilot、diagnostics、documents、experiments、festival、git、host、marketplace、mcp、office、optimization、project、trace、remoteProject、scheduledTasks、skills、supervisor、taskBoard、terminal、tools、updates、visual、voiceInput、workbench、workflow、wrapped。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
 
 装配主链为 `project → agentRuntime`。acpRuntime 和 codeagentSdk 向公共服务注册，前者通过 acpConnection 使用宿主，后者通过 host 使用 Rust 本机服务。依赖图以 `docs/architecture/cordis-plugin-dependencies.mmd` 为源，`tests/architecture/cordisArchitecture.test.ts` 核对图源、文档表格与实际装配三者一致——改插件依赖必须同步 `.mmd` 与依赖文档，否则测试失败。
 

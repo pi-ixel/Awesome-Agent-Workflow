@@ -41,6 +41,27 @@ describe("connection generation and replay", () => {
     expect(store.getState().queuePaused).toBe(true);
   });
 
+  it("TC-128-U03/U07 replay 与 retry 不调用新回合钩子", () => {
+    const store = createSessionStore();
+    store.getState().bindSession({
+      prompt: () => new Promise<{ stopReason: "end_turn" }>(() => {}),
+      cancel() {},
+    });
+    store.getState().sendPrompt("unfinished");
+    store.getState().suspendForRecovery();
+    const beforeUserPromptDispatch = vi.fn();
+    const replay = vi.fn(() => Promise.resolve({ stopReason: "end_turn" as const }));
+    store.getState().bindSession({
+      prompt: replay,
+      cancel() {},
+      beforeUserPromptDispatch,
+    });
+    store.getState().finishRecovery();
+    store.getState().retryLastPrompt();
+    expect(replay).toHaveBeenCalledExactlyOnceWith("unfinished");
+    expect(beforeUserPromptDispatch).not.toHaveBeenCalled();
+  });
+
   it("does not replay a user cancelled task", () => {
     const store = createSessionStore();
     const prompt = vi.fn(

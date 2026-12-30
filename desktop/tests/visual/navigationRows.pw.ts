@@ -801,6 +801,8 @@ test("更新页和 MCP 同状态开关使用完全一致的墨滴样式", async 
 
 for (const deviceScaleFactor of [1, 1.25]) {
   test(`Desktop 各页面的开关在 ${deviceScaleFactor * 100}% 缩放下按物理像素对齐`, async ({ browser }) => {
+    // 要走遍十来个页面，默认的 30 秒在机器忙时不够。
+    test.setTimeout(60_000);
     const context = await browser.newContext({
       deviceScaleFactor, viewport: { width: 1000, height: 1800 }, reducedMotion: "reduce",
     });
@@ -968,6 +970,7 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await page.goto("/tests/visual/uiScaleFixture.html?additional-switches");
       await applyAppearance();
       for (const name of switchCoverage["plugins/project/ui/settings.tsx"].flat()) await expectSameInk(name);
+      await expectSameInk("启用 DeskPilot 桌面自动化");
       await expectSameInk("排序键名");
       await page.getByRole("button", { name: "添加自定义 Agent", exact: true }).click();
       const customAnswers = page.getByRole("switch", { name: "支持自定义回答", exact: true });
