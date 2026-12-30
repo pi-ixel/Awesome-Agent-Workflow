@@ -149,9 +149,17 @@ it("前端依赖缓存忽略应用版本，依赖摘要发生变化必须失效"
 
 it("原生缓存覆盖所有嵌入文件，普通前端改动无需重编 Rust", () => {
   const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
-  const inputs = [
-    ...workflow.matchAll(/^ +git ls-tree HEAD -- (.+)$/gm),
-  ].flatMap((line) => line[1]!.trim().split(/\s+/));
+  const build = workflow.slice(
+    workflow.indexOf("  native_build:"),
+    workflow.indexOf("  native:"),
+  );
+  expect(build).toContain("sparse-checkout-cone-mode: false");
+  // Cargo 通过 libgit2 读取父目录的忽略规则，部分克隆必须提前拿到对应的 Git 对象。
+  expect(build).toMatch(/^ +\/\.gitignore\r?$/m);
+  expect(build).toMatch(/^ +\/desktop\/\.gitignore\r?$/m);
+  const inputs = [...build.matchAll(/^ +\/desktop\/(.+?)\/?\r?$/gm)].map(
+    (line) => line[1]!,
+  );
   expect(inputs).toContain("src-tauri");
   for (const directory of ["src", "tests", "public"]) {
     expect(inputs).not.toContain(directory);
@@ -188,23 +196,38 @@ it("原生缓存覆盖所有嵌入文件，普通前端改动无需重编 Rust",
 
 it("原生缓存只代替编译，分片必须连续且完整，预构建不直接发布", () => {
   const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
-  const cache = workflow.slice(
-    workflow.indexOf("Fingerprint native test build"),
-    workflow.indexOf("Restore native test executable"),
+  const build = workflow.slice(
+    workflow.indexOf("  native_build:"),
+    workflow.indexOf("  native:"),
   );
+  const cache = readFileSync("scripts/native_test_cache.py", "utf8");
   for (const input of [
     "src-tauri",
-    "tests",
-    "public",
-    "src",
+    "tests/plugins/trace/native-contract.json",
+    "public/guide/guide.md",
+    "src/shared/styles/radii.css",
     "update-public-key.txt",
     ".gitattributes",
-    "rustc -vV",
+    "scripts/build-native-tests.mjs",
+    "scripts/ci-wry.py",
+    "scripts/native_test_cache.py",
+  ]) {
+    expect(build).toContain(`/desktop/${input}`);
+  }
+  for (const input of [
+    '"rustc", "-vV"',
+    '"cargo", "-vV"',
+    '"git", "ls-files", "--stage"',
     "AAW_DESKTOP_UPDATE_PUBLIC_KEY",
     "AAW_DESKTOP_UPDATE_SERVER",
   ]) {
     expect(cache).toContain(input);
   }
+  expect(build).toContain("run: python scripts/native_test_cache.py");
+  expect(build).toContain('if ($env:EXPECTED.EndsWith("-$hash"))');
+  expect(build).toMatch(
+    /Compile native test executable\s+if: steps.native_test.outputs.cache-hit != 'true'/,
+  );
   expect(workflow).toMatch(
     /name: Native Rust tests\s+if: matrix.group == 'unit'\s+env:/,
   );

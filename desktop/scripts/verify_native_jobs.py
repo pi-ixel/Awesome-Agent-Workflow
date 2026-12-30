@@ -26,8 +26,10 @@ def verify(jobs, artifacts, run, candidate, executable):
     original_attempt(jobs, "unit", common | {"Native Rust tests", "Check code intelligence architecture"})
     bundles = set()
     for group in ["editing", "navigation", "composer"]:
-        attempt = original_attempt(jobs, group, common | {"Run native workbench on this checkout",
-                                                         "Retain validated workbench evidence"})
+        required = common | {"Run native workbench on this checkout", "Retain validated workbench evidence"}
+        if group == "composer":
+            required.add("Check CodeAgent history recovery")
+        attempt = original_attempt(jobs, group, required)
         prefix = f"workbench-{run}-{attempt}-{candidate}-{group}-{executable}-"
         receipts = [a for a in artifacts if a["name"].startswith(prefix)]
         if len(receipts) != 1 or receipts[0]["expired"] or receipts[0]["size_in_bytes"] <= 0:
