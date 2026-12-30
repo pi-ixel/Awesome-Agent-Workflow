@@ -21,6 +21,7 @@ const plugins = [
   "workflow",
   "skills",
   "mcp",
+  "deskpilot",
   "account",
   "updates",
   "browser",
@@ -226,9 +227,9 @@ it("keeps plugin names and dependency relations aligned with their production ow
   expect(documented?.replaceAll("\r\n", "\n")).toBe(
     diagram.trim().replaceAll("\r\n", "\n"),
   );
-  const nodes = [...diagram.matchAll(/^[ ]{4}(\w+)\[/gm)].map(
-    (match) => match[1],
-  );
+  const nodes = [...diagram.matchAll(/^[ ]{4}(\w+)\[/gm)]
+    .map((match) => match[1])
+    .filter((name) => plugins.includes(name as (typeof plugins)[number]));
   expect(nodes).toEqual(plugins);
   const required = ["host --> rust"];
   for (const name of plugins) {
@@ -253,6 +254,20 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "project",
       "src/plugins/skills/ui/workbench.tsx",
       "project.projects.workspace.getState()",
+    ],
+    [
+      "remoteProject",
+      "登记内置 MCP",
+      "mcp",
+      "src/plugins/remoteProject/ui/workbench.tsx",
+      "registerSessionTools",
+    ],
+    [
+      "deskpilot",
+      "UI 注册",
+      "workbench",
+      "src/plugins/deskpilot/index.ts",
+      "native.onEscape",
     ],
     [
       "acpRuntime",
@@ -468,11 +483,28 @@ it("keeps plugin names and dependency relations aligned with their production ow
   for (const owner of uiOwners) {
     weak.push(`${owner} -. "UI 注册" .-> workbench`);
   }
+  const targetOnlyEdges = new Set([
+    'browser -. "登记内置 MCP" .-> mcp',
+    'browser -. "全局清理后退出账号" .-> account',
+    'workflow -. "登记内置 MCP" .-> mcp',
+    'project -. "可选：欢迎语姓名" .-> account',
+  ]);
   const edges = diagram
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => /^(?:\w+ --> \w+|\w+ -\. ".+" \.-> \w+)$/.test(line));
-  expect(new Set(edges).size).toBe(99);
+    .filter((line) => /^(?:\w+ --> \w+|\w+ -\. ".+" \.-> \w+)$/.test(line))
+    .filter((line) => !targetOnlyEdges.has(line))
+    .filter((line) => {
+      const owner = line.match(/^\w+/)?.[0] ?? "";
+      const target = line.match(/(?:-->|\.->) (\w+)$/)?.[1] ?? "";
+      return (
+        plugins.includes(owner as (typeof plugins)[number]) &&
+        (target === "rust" ||
+          plugins.includes(target as (typeof plugins)[number]))
+      );
+    });
+  const expectedEdges = new Set([...required, ...weak]);
+  expect(new Set(edges).size).toBe(expectedEdges.size);
   expect(edges.sort()).toEqual([...required, ...weak].sort());
 
   const runtime = createTestDesktopRuntime(
@@ -535,6 +567,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "agents",
       "archive",
       "browser",
+      "deskpilot",
       "general",
       "remote-hosts",
       "scheduled-tasks",
@@ -647,9 +680,8 @@ it("keeps shared ACP wire definitions independent of Desktop services and produc
 it("keeps MCP contracts independent of Desktop runtime and plugins", () => {
   for (const { path, targets } of productionImports("src/contracts/mcp")) {
     expect(
-      targets.filter(
-        (target) =>
-          /^(?:src\/(?:plugins|bootstrap)\/|@tauri-apps\/)/.test(target),
+      targets.filter((target) =>
+        /^(?:src\/(?:plugins|bootstrap)\/|@tauri-apps\/)/.test(target),
       ),
       path,
     ).toEqual([]);

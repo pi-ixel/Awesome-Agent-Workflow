@@ -106,6 +106,23 @@
       "apply/settings/\"browser\"/View → (inline)"
     ]
   },
+  "plugins/deskpilot/index.ts": {
+    "definitions": {
+      "布局与操纵": ["apply/settings/\"deskpilot\"/View"],
+      "内容与专用绘制": ["apply/settings/\"deskpilot\"/Icon"]
+    },
+    "targets": [
+      "apply/settings/\"deskpilot\"/Icon → (inline)",
+      "apply/settings/\"deskpilot\"/View → (inline)"
+    ]
+  },
+  "plugins/deskpilot/ui/Settings.tsx": {
+    "definitions": {
+      "布局与操纵": ["DeskPilotSettings", "SettingsHelp"],
+      "编辑输入": ["AllowedAppsInput"]
+    },
+    "targets": []
+  },
   "plugins/diagnostics/index.ts": {
     "definitions": {},
     "targets": ["loadWindow/import → ./ui/DiagnosticsWindow.tsx"]
@@ -143,7 +160,7 @@
   "plugins/diagnostics/ui/ResourceReport.tsx": {
     "definitions": {
       "内容与专用绘制": ["Chart"],
-      "状态与统计": ["ResourceReport", "DesktopWorkingSetDetails"]
+      "状态与统计": ["DesktopWorkingSetDetails", "ResourceReport"]
     },
     "targets": []
   },
@@ -363,8 +380,8 @@
   },
   "plugins/mcp/ui/McpView.tsx": {
     "definitions": {
-      "布局与操纵": ["McpView"],
       "导航与列表": ["McpServiceRow"],
+      "布局与操纵": ["McpView"],
       "选择控件": ["McpView/browserToggle"],
       "命令按钮": ["McpView/testButton"]
     },
@@ -381,7 +398,12 @@
   },
   "plugins/project/conversation/changes/DiffContent.tsx": {
     "definitions": {
-      "内容与专用绘制": ["DiffContent", "DiffViewport", "DiffViewport/renderRows", "DiffViewport/row"]
+      "内容与专用绘制": [
+        "DiffContent",
+        "DiffViewport",
+        "DiffViewport/renderRows",
+        "DiffViewport/row"
+      ]
     },
     "targets": []
   },
@@ -390,9 +412,9 @@
       "状态与统计": ["Statistics", "TurnChangesReview/summary"],
       "布局与操纵": [
         "TurnChangesDock",
-        "TurnChangesSlot",
         "TurnChangesReview",
-        "TurnChangesReview/panel"
+        "TurnChangesReview/panel",
+        "TurnChangesSlot"
       ],
       "命令按钮": ["TurnChangesReview/controls"]
     },
@@ -781,14 +803,6 @@
   },
   "plugins/project/ui/ProjectTree.tsx": {
     "definitions": {
-      "命令按钮": [
-        "SectionAddButton",
-        "SessionArchiveAction",
-        "SessionPinAction",
-        "SessionStarAction",
-        "TreeViewSwitchButton"
-      ],
-      "状态与统计": ["SessionActivityBadge", "SessionGroupStatusBadge"],
       "布局与操纵": [
         "BusySessionsContext",
         "ListHeader",
@@ -809,6 +823,14 @@
         "SessionsView",
         "TreeSection"
       ],
+      "命令按钮": [
+        "SectionAddButton",
+        "SessionArchiveAction",
+        "SessionPinAction",
+        "SessionStarAction",
+        "TreeViewSwitchButton"
+      ],
+      "状态与统计": ["SessionActivityBadge", "SessionGroupStatusBadge"],
       "编辑输入": ["SessionRenameInput"]
     },
     "targets": []
@@ -982,12 +1004,12 @@
   },
   "plugins/remoteProject/ui/workbench.tsx": {
     "definitions": {
-      "布局与操纵": ["apply/settings/\"remote-hosts\"/View"],
       "提示与确认": [
         "apply/EmbeddedAddProjectForm",
         "apply/RemoteProjectModalOverlay",
         "apply/renderAddProjectForm"
-      ]
+      ],
+      "布局与操纵": ["apply/settings/\"remote-hosts\"/View"]
     },
     "targets": [
       "apply/overlays/\"remote-project-add-modal\"/View → plugins/remoteProject/ui/workbench.tsx#apply/RemoteProjectModalOverlay",
@@ -1370,9 +1392,9 @@
   },
   "plugins/workflow/ui/RunList.tsx": {
     "definitions": {
-      "导航与列表": ["RunRow"],
       "图标与内容标识": ["MarkGlyph"],
-      "提示与确认": ["RunMarkLegend"]
+      "提示与确认": ["RunMarkLegend"],
+      "导航与列表": ["RunRow"]
     },
     "targets": []
   },
@@ -1416,10 +1438,10 @@
   },
   "plugins/workflow/ui/WorkflowLibrary.tsx": {
     "definitions": {
-      "内容与专用绘制": ["ImportPreviewCard"],
-      "布局与操纵": ["WorkflowCard", "WorkflowLibrary"],
       "提示与确认": ["CardDelete"],
-      "导航与列表": ["CardName", "DraftCard"]
+      "导航与列表": ["CardName", "DraftCard"],
+      "内容与专用绘制": ["ImportPreviewCard"],
+      "布局与操纵": ["WorkflowCard", "WorkflowLibrary"]
     },
     "targets": []
   },
@@ -1431,8 +1453,8 @@
   },
   "plugins/workflow/ui/WorkflowSessionBanner.tsx": {
     "definitions": {
-      "布局与操纵": ["WorkflowSessionBanner"],
-      "状态与统计": ["Strip"]
+      "状态与统计": ["Strip"],
+      "布局与操纵": ["WorkflowSessionBanner"]
     },
     "targets": []
   },
@@ -1569,9 +1591,9 @@
   },
   "shared/ui/IconButton.tsx": {
     "definitions": {
+      "命令按钮": ["IconButton"],
       "图标与内容标识": ["IconHoverProvider"],
-      "布局与操纵": ["PlacementContext"],
-      "命令按钮": ["IconButton"]
+      "布局与操纵": ["PlacementContext"]
     },
     "targets": []
   },
@@ -1658,8 +1680,8 @@
   },
   "shared/ui/PageFilterControls.tsx": {
     "definitions": {
-      "编辑输入": ["PageFilterSearch"],
-      "选择控件": ["PageFilterListbox"]
+      "选择控件": ["PageFilterListbox"],
+      "编辑输入": ["PageFilterSearch"]
     },
     "targets": []
   },
@@ -1720,6 +1742,7 @@
   },
   "shared/ui/controls.tsx": {
     "definitions": {
+      "命令按钮": ["ActionButton", "DangerButton"],
       "状态与统计": [
         "Badge",
         "BadgeDot",
@@ -1733,8 +1756,7 @@
         "MultiListbox",
         "RadioDot",
         "ToggleSwitch"
-      ],
-      "命令按钮": ["ActionButton", "DangerButton"]
+      ]
     },
     "targets": []
   },

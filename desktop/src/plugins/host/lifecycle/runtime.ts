@@ -10,6 +10,7 @@ import type {
 import type { HostService } from "../service.ts";
 import { createTauriAcpProcessHost } from "../process/acpProcess.ts";
 import { createAccountHost } from "../adapters/account.ts";
+import { createDeskPilotHost } from "../adapters/deskpilot.ts";
 import { createMcpHost } from "../adapters/mcp.ts";
 import { webviewStorage } from "../storage/storage.ts";
 import { diagnosticsHost } from "../adapters/diagnostics.ts";
@@ -41,6 +42,7 @@ export class DesktopHost implements HostService {
   private bridge?: ReturnType<typeof createBridgeAcpClient>;
   readonly storage = webviewStorage;
   readonly mcp: HostService["mcp"];
+  readonly deskpilot: HostService["deskpilot"];
   readonly turnChanges: HostService["turnChanges"];
   readonly diagnostics = diagnosticsHost;
   readonly exitGate = createHostExitGate();
@@ -148,7 +150,9 @@ export class DesktopHost implements HostService {
   };
   readonly files: HostService["files"];
   private remoteDocumentFiles?: RemoteDocumentFileProvider;
-  registerRemoteDocumentFiles(provider: RemoteDocumentFileProvider): () => void {
+  registerRemoteDocumentFiles(
+    provider: RemoteDocumentFileProvider,
+  ): () => void {
     this.remoteDocumentFiles = provider;
     return () => {
       if (this.remoteDocumentFiles === provider) {
@@ -220,6 +224,17 @@ export class DesktopHost implements HostService {
           this.resources.run(() => this.invoke(command, args)),
         )
       : undefined;
+    const tauriInternals = (
+      globalThis as {
+        __TAURI_INTERNALS__?: { transformCallback?: unknown };
+      }
+    ).__TAURI_INTERNALS__;
+    this.deskpilot =
+      isTauriEnv() && typeof tauriInternals?.transformCallback === "function"
+        ? createDeskPilotHost((command, args) =>
+            this.resources.run(() => this.invoke(command, args)),
+          )
+        : undefined;
     this.browser = createBrowserHost(this.invoke);
     const backend = options.createBackend?.() ?? createHostRuntime(this.invoke);
     const runner = createHostProcessRunner(this.invoke);

@@ -565,7 +565,12 @@ fn edit(data: &mut Value, action: Change<Draft>) -> Result<()> {
     }
 }
 
-pub fn change(root: &Path, profile: Profile, expected: &str, change: Change<Draft>) -> Result<String> {
+pub fn change(
+    root: &Path,
+    profile: Profile,
+    expected: &str,
+    change: Change<Draft>,
+) -> Result<String> {
     let _lock = lock(root, ".profiles.lock")?;
     let Source {
         path,

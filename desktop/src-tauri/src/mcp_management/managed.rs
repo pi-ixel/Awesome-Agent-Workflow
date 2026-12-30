@@ -183,7 +183,12 @@ pub fn snapshot(root: &Path, agent: &str) -> Result<Snapshot> {
     })
 }
 
-pub fn change(root: &Path, agent: &str, expected: &str, action: Change<Definition>) -> Result<String> {
+pub fn change(
+    root: &Path,
+    agent: &str,
+    expected: &str,
+    action: Change<Definition>,
+) -> Result<String> {
     validate_agent(agent)?;
     let target = root.join(STORE);
     let _lock = lock(target.parent().ok_or("配置目录无效")?, ".mcp-servers.lock")?;

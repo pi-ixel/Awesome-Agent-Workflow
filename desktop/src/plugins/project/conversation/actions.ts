@@ -542,6 +542,7 @@ export function createSessionActions(
           : usage;
       };
       const dispatch = (beforeDispatch?: () => void) => {
+        if (!context.replaying) binding.beforeUserPromptDispatch?.();
         const markDispatch = binding.supportsSteer ? () => {
           beforeDispatch?.();
           if (delivery) {
@@ -927,13 +928,19 @@ export function createSessionActions(
         .reverse()
         .find((item) => item.kind === "user");
       if (lastUser !== undefined) {
-        get().sendPrompt(
-          lastUser.text,
-          lastUser.attachments as readonly ContentBlock[] | undefined,
-          lastUser.skillReferences
-            ? { skillReferences: lastUser.skillReferences }
-            : undefined,
-        );
+        const replaying = context.replaying;
+        context.replaying = true;
+        try {
+          get().sendPrompt(
+            lastUser.text,
+            lastUser.attachments as readonly ContentBlock[] | undefined,
+            lastUser.skillReferences
+              ? { skillReferences: lastUser.skillReferences }
+              : undefined,
+          );
+        } finally {
+          context.replaying = replaying;
+        }
       }
     },
     suspendForRecovery: () => {

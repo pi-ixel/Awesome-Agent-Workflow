@@ -15,6 +15,10 @@ dist-ssr
 # 界面设计评审截图：本地生成、只作评审留档，不入库
 design-review/
 
+# DeskPilot 集成技术穿刺：隔离原型、日志、截图和测试 profile
+audit/spikes/deskpilot-integration/
+audit/aaw-manual/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -25,3 +29,5 @@ design-review/
 *.njsproj
 *.sln
 *.sw?
+
+/.office-build/

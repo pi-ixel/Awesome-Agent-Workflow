@@ -31,6 +31,7 @@ import type {
   WorkflowEngineHost,
 } from "./types.ts";
 
+import type { DeskPilotHost } from "./adapters/deskpilot.ts";
 import type {} from "cordis";
 
 declare module "cordis" {
@@ -42,6 +43,7 @@ declare module "cordis" {
 export interface HostService {
   readonly turnChanges?: TurnChangesHost;
   readonly mcp?: McpManagementHost;
+  readonly deskpilot?: DeskPilotHost;
   isNative(): boolean;
   readonly acpProcess: AcpProcessHost;
   readonly browser: BrowserHost;
@@ -75,5 +77,12 @@ export interface HostService {
 }
 export { AcpWriteError } from "./process/transportErrors.ts";
 export { openWindowRequests } from "./storage/windowRequests.ts";
+export type {
+  DeskPilotApproval,
+  DeskPilotHost,
+  DeskPilotLeaseEvent,
+  DeskPilotStatus,
+  DeskPilotTakeoverEvent,
+} from "./adapters/deskpilot.ts";
 export { desktopManagedStorage, flushNativeConfiguration, loadNativeConfiguration, nativeConfigurationStatus,
   nativeConversationTextStatus, webviewStorage } from "./storage/storage.ts";

@@ -3,32 +3,35 @@ mod acp_process;
 #[cfg(windows)]
 mod acp_proxy;
 pub mod browser;
-mod commands;
-mod turn_changes;
-mod skill_library;
-mod mcp_management;
-mod config_edit;
-mod codeagent_history;
-mod codeagent_delete;
 mod codeagent_credit;
+mod codeagent_delete;
+mod codeagent_history;
+mod commands;
+mod config_edit;
+mod deskpilot;
+mod deskpilot_apps;
+mod deskpilot_overlay;
 mod desktop_update;
 mod diagnostics;
 pub mod installer_ui;
+mod mcp_management;
 pub mod notification_links;
+mod ops_service;
 mod panel_files;
 mod panel_git;
 mod panel_git_runtime;
 mod resource_monitor;
 mod session_snapshots;
+mod skill_library;
 mod sso_login;
 mod storage_location;
 mod storage_preferences;
 mod taskbar_badge;
 mod terminal_pty;
 mod tray;
+mod turn_changes;
 mod usage_statistics;
 mod workflow_service;
-mod ops_service;
 
 use tauri::{Emitter, Manager};
 
@@ -55,6 +58,7 @@ pub fn run() {
         .manage(panel_files::PanelWatchers::default())
         .manage(browser::host::BrowserHost::default())
         .manage(mcp_management::ProxyHost::default())
+        .manage(deskpilot::DeskPilotHost::<tauri::Wry>::default())
         .manage(codeagent_credit::CreditQuota::default())
         .manage(workflow_service::WorkflowHost::default())
         .manage(ops_service::OpsHost::default())
@@ -105,6 +109,10 @@ pub fn run() {
                     webview.state::<panel_files::PanelWatchers>().clear();
                     browser::host::retire_page(webview.app_handle(), "main");
                     webview.state::<mcp_management::ProxyHost>().retire(None);
+                    let app = webview.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = app.state::<deskpilot::DeskPilotHost>().shutdown().await;
+                    });
                 }
                 acp_process::retire_page(webview.label().to_owned());
                 terminal_pty::retire_page(webview.label().to_owned());
@@ -121,6 +129,26 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             ops_service::ops_service_running,
+            deskpilot::deskpilot_provision,
+            deskpilot::deskpilot_retire,
+            deskpilot::deskpilot_decide_approval,
+            deskpilot::deskpilot_begin_turn,
+            deskpilot::deskpilot_takeover,
+            deskpilot::deskpilot_release_lease,
+            deskpilot::deskpilot_release_control,
+            deskpilot::deskpilot_takeover_active,
+            deskpilot::deskpilot_resume,
+            deskpilot::deskpilot_rebind,
+            deskpilot::deskpilot_status,
+            deskpilot::deskpilot_export_audit,
+            deskpilot::deskpilot_cleanup_audit,
+            deskpilot::deskpilot_upgrade,
+            deskpilot::deskpilot_shutdown,
+            deskpilot::deskpilot_revoke,
+            deskpilot::deskpilot_list_allowed_apps,
+            deskpilot::deskpilot_add_allowed_app,
+            deskpilot::deskpilot_remove_allowed_app,
+            deskpilot_overlay::deskpilot_cursor_position,
             ops_service::ops_service_start,
             ops_service::ops_service_write,
             ops_service::ops_service_shutdown,
@@ -334,7 +362,9 @@ pub fn run() {
                     .label()
                     .strip_prefix(sso_login::SSO_LOGIN_WINDOW_PREFIX)
                 {
-                    let _ = window.app_handle().emit_to("main", "aaw://sso-closed", attempt_id);
+                    let _ = window
+                        .app_handle()
+                        .emit_to("main", "aaw://sso-closed", attempt_id);
                 }
                 acp_process::retire_page(window.label().to_owned());
                 terminal_pty::retire_page(window.label().to_owned());
@@ -343,7 +373,10 @@ pub fn run() {
                 // 诊断窗与 SSO 登录窗直接放行：无 agent 资源需要收口，
                 // 用户关登录窗即「放弃认证」，窗口销毁事件会通知前端。
                 if window.label() == "diagnostics"
-                    || window.label().starts_with(sso_login::SSO_LOGIN_WINDOW_PREFIX)
+                    || window
+                        .label()
+                        .starts_with(sso_login::SSO_LOGIN_WINDOW_PREFIX)
+                    || deskpilot_overlay::is_overlay_window(window.label())
                 {
                     return;
                 }
@@ -351,7 +384,9 @@ pub fn run() {
                     api.prevent_close();
                     return;
                 }
-                if window.label() == "main" && window.state::<tray::TrayPreference>().hide_on_close() {
+                if window.label() == "main"
+                    && window.state::<tray::TrayPreference>().hide_on_close()
+                {
                     api.prevent_close();
                     let _ = window.hide();
                     return;

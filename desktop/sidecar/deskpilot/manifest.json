@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "version": "0.4.6+aaw.6",
+  "upstreamVersion": "0.4.6",
+  "contractRevision": 1,
+  "executable": "deskpilot.exe",
+  "sha256": "4cd2d94e82980781b061874d4a6275a4c17827db74795b56a3785374c9727bfb",
+  "size": 1321984,
+  "policySha256": "22ab3a254f7f3659883c0b632be9a23f59e8d99118e99bb9fd3ce4f6d789b55b",
+  "rollback": {
+    "version": "0.4.6",
+    "sha256": "5fb977018a788a0a1b351a27a73b3b60401d1dd2a2e93dcd40feb6aacb670e9f"
+  }
+}

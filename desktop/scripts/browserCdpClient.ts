@@ -78,7 +78,8 @@ export class BrowserCdpClient {
 }
 
 export async function browserPages(): Promise<CdpPage[]> {
-  const response = await fetch("http://127.0.0.1:9223/json/list");
+  const port = process.env.AAW_CDP_PORT ?? "9223";
+  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
   if (!response.ok) throw new Error("CDP_NOT_AVAILABLE");
   return (await response.json()) as CdpPage[];
 }

@@ -121,6 +121,7 @@ export interface ProjectSessionDependencies {
   readonly getProtocol: () => AcpProtocolResources;
   readonly getAgents: () => AgentsService;
   readonly getBrowser: () => HostService["browser"];
+  readonly getDeskPilot?: () => HostService["deskpilot"] | undefined;
   readonly resolveSessionCwd?: (workspacePath: string) => Promise<string>;
   readonly getTurnChanges?: () => HostService["turnChanges"];
   readonly getApprovalMode: () => ApprovalMode;
@@ -154,6 +155,7 @@ export function createSessionCoordinator({
   getProtocol,
   getAgents,
   getBrowser,
+  getDeskPilot,
   resolveSessionCwd = (workspacePath) => Promise.resolve(workspacePath),
   getTurnChanges,
   getApprovalMode,
@@ -175,6 +177,22 @@ export function createSessionCoordinator({
   const sessionTools = createSessionTools(logger);
   const toolDisposals = new WeakMap<AcpSessionPort, Set<() => Promise<void>>>();
   const disposedToolSessions = new WeakSet<AcpSessionPort>();
+  interactionPreferences?.subscribe((next, previous) => {
+    if (
+      next.approvalMode === previous.approvalMode ||
+      next.approvalMode !== "auto-allow"
+    ) {
+      return;
+    }
+    for (const runtime of projectFactory.sessions()) {
+      const pending = runtime.approval.getState().pending;
+      for (const item of pending) {
+        if (item.kind === "permission" && item.toolName === "deskpilot") {
+          runtime.approval.getState().decidePermission(item.id, "allow");
+        }
+      }
+    }
+  });
   /** 会话的附加工具：打开它的插件给的在前，登记方给的在后；同名只留第一个。 */
   const toolsFor = async (
     runtime: SessionRuntime,
@@ -189,6 +207,7 @@ export function createSessionCoordinator({
       agentId: runtime.adapter.id,
       sessionId,
       agent: session.agentInfo,
+      getApprovalMode,
       requestExtension: session.requestAgentExtension?.bind(session),
       requestPermission: (toolCall, options) => {
         const sessionId = session.sessionId;
@@ -198,7 +217,9 @@ export function createSessionCoordinator({
         const automatic = resolveAutoPermission(getApprovalMode(), options);
         if (automatic !== null) return Promise.resolve(automatic);
         runtime.store.getState().sealStreamingItems();
-        return runtime.approval.getState().offerPermission({ sessionId, toolCall, options });
+        return runtime.approval
+          .getState()
+          .offerPermission({ sessionId, toolCall, options });
       },
       onDispose: (listener) => {
         if (disposedToolSessions.has(session)) {
@@ -301,7 +322,12 @@ export function createSessionCoordinator({
           runtime.session.sessionId ?? runtime.store.getState().activeSessionId;
       if (!id) return;
       if (runtime.cwd)
-        indexes.rememberWorkingDirectory(runtime.workspacePath, runtime.agentKey, id, runtime.cwd);
+        indexes.rememberWorkingDirectory(
+          runtime.workspacePath,
+          runtime.agentKey,
+          id,
+          runtime.cwd,
+        );
       const pending =
         runtime.approval.getState().pending.filter((item) => !item.stale)
           .length +
@@ -348,30 +374,37 @@ export function createSessionCoordinator({
         for (let i = state.items.length - 1; i >= 0; i--) {
           const item = state.items[i];
           if (item?.kind === "user") break;
-          if (item?.kind === "assistant" && (item.text.length > 0 || item.attachments?.length)) {
+          if (
+            item?.kind === "assistant" &&
+            (item.text.length > 0 || item.attachments?.length)
+          ) {
             answered = true;
             break;
           }
         }
       }
-      activity.getState().update({
-        agentKey: runtime.agentKey,
-        externallyManaged:
-          runtime.pluginOpened === true || runtime.scheduled === true,
-        project: runtime.workspacePath,
-        sessionId: id,
-        status,
-        pending,
-        unread:
-          !visible &&
-          (finished ||
-            (status === "failed" && old?.status !== "failed") ||
-            pending > 0 ||
-            old?.unread === true),
-      }, {
-        agentId: runtime.adapter.id,
-        unreadReply: visible || runtime.scheduled ? false : answered ? true : undefined,
-      });
+      activity.getState().update(
+        {
+          agentKey: runtime.agentKey,
+          externallyManaged:
+            runtime.pluginOpened === true || runtime.scheduled === true,
+          project: runtime.workspacePath,
+          sessionId: id,
+          status,
+          pending,
+          unread:
+            !visible &&
+            (finished ||
+              (status === "failed" && old?.status !== "failed") ||
+              pending > 0 ||
+              old?.unread === true),
+        },
+        {
+          agentId: runtime.adapter.id,
+          unreadReply:
+            visible || runtime.scheduled ? false : answered ? true : undefined,
+        },
+      );
     };
     const stopState = runtime.store.subscribe((state, previous) => {
         if (state.isAgentRunning !== previous.isAgentRunning) {
@@ -764,6 +797,7 @@ export function createSessionCoordinator({
       runtime.adapter.imageOnlyPromptFallback,
       supportsSteer,
       runtime.adapter.id,
+      runtime.beforeUserPromptDispatch,
     );
     const detach = () => {
       detachContext();
@@ -1212,7 +1246,14 @@ export function createSessionCoordinator({
       undefined,
       undefined,
       preferredSessionId && !forceNew
-        ? { cwd: sessionWorkingDirectory(workspacePath, agentKey, preferredSessionId, catalogRuntime) }
+        ? {
+            cwd: sessionWorkingDirectory(
+              workspacePath,
+              agentKey,
+              preferredSessionId,
+              catalogRuntime,
+            ),
+          }
         : undefined,
     );
     if (
@@ -1434,9 +1475,16 @@ export function createSessionCoordinator({
   function reloadTools(runtime: SessionRuntime): Promise<void> {
     return runtime.reload({
       restore: async (session, restoreOptions) => {
-        const resolved = await toolsFor(runtime, restoreOptions.sessionId, session);
+        const resolved = await toolsFor(
+          runtime,
+          restoreOptions.sessionId,
+          session,
+        );
         try {
-          await getProtocol().restore(session, { ...restoreOptions, mcpServers: resolved.servers });
+          await getProtocol().restore(session, {
+            ...restoreOptions,
+            mcpServers: resolved.servers,
+          });
           resolved.establish(restoreOptions.sessionId);
         } catch (error) {
           await resolved.dispose?.();
@@ -1453,7 +1501,8 @@ export function createSessionCoordinator({
   /** 会话不在回复时立即兑现；否则等这一轮结束。 */
   function whenIdle(runtime: SessionRuntime): Promise<void> {
     return new Promise((resolve) => {
-      if (runtime.disposed || !runtime.store.getState().isAgentRunning) return resolve();
+      if (runtime.disposed || !runtime.store.getState().isAgentRunning)
+        return resolve();
       const stop = runtime.store.subscribe((state) => {
         if (!runtime.disposed && state.isAgentRunning) return;
         stop();
@@ -1492,7 +1541,11 @@ export function createSessionCoordinator({
 
   /** 插件在这个会话里发消息前等它就绪：排着队的换工具做完（ADR 040）。 */
   function pluginSessionReady(target: SessionTarget): Promise<void> {
-    const runtime = findSessionRuntime(target.workspacePath, target.agentKey, target.sessionId);
+    const runtime = findSessionRuntime(
+      target.workspacePath,
+      target.agentKey,
+      target.sessionId,
+    );
     return (runtime && toolSwaps.get(runtime)) ?? Promise.resolve();
   }
 
@@ -1502,7 +1555,8 @@ export function createSessionCoordinator({
     id: string,
     listed = projectFactory.open(workspacePath).history(agentKey),
   ) {
-    const cwd = indexes.workingDirectory(workspacePath, agentKey, id) ??
+    const cwd =
+      indexes.workingDirectory(workspacePath, agentKey, id) ??
       listed.find((info) => info.sessionId === id)?.cwd;
     return cwd && isAbsolutePath(cwd) ? cwd : undefined;
   }
@@ -1513,7 +1567,11 @@ export function createSessionCoordinator({
   ): Promise<SessionTarget> {
     const resumeId = options.resumeSessionId;
     if (!resumeId) return openPluginSessionNow(options);
-    const key = JSON.stringify([selectedAgentKey(), pathKey(options.workspacePath), resumeId]);
+    const key = JSON.stringify([
+      selectedAgentKey(),
+      pathKey(options.workspacePath),
+      resumeId,
+    ]);
     return sessionFactory.exclusive(key, () => openPluginSessionNow(options));
   }
 
@@ -1551,7 +1609,10 @@ export function createSessionCoordinator({
         if (options.tools) {
           const agent = existing.session.agentInfo;
           const previous = existing.openTools;
-          const same = previous !== undefined && JSON.stringify(previous(agent)) === JSON.stringify(options.tools(agent));
+          const same =
+            previous !== undefined &&
+            JSON.stringify(previous(agent)) ===
+              JSON.stringify(options.tools(agent));
           existing.openTools = options.tools;
           if (!same) {
             if (existing.store.getState().isAgentRunning) {
@@ -1576,7 +1637,11 @@ export function createSessionCoordinator({
       undefined,
       undefined,
       {
-        cwd: options.cwd ?? (resumeId ? sessionWorkingDirectory(workspacePath, agentKey, resumeId) : undefined),
+        cwd:
+          options.cwd ??
+          (resumeId
+            ? sessionWorkingDirectory(workspacePath, agentKey, resumeId)
+            : undefined),
         openTools: options.tools,
         ephemeral: options.ephemeral,
       },
@@ -1890,9 +1955,7 @@ export function createSessionCoordinator({
       return null;
     }
     const resolvedCwd =
-      retained?.cwd ??
-      plugin?.cwd ??
-      (await resolveSessionCwd(workspacePath));
+      retained?.cwd ?? plugin?.cwd ?? (await resolveSessionCwd(workspacePath));
     const launch =
       retained?.launch ??
       getAgents().buildLaunch(
@@ -2209,6 +2272,12 @@ export function createSessionCoordinator({
           : {}),
         adapter,
         launch,
+        ...(getDeskPilot
+          ? {
+              beforeUserPromptDispatch: (sessionId: string) =>
+                getDeskPilot()?.beginTurn(sessionId) ?? Promise.resolve(),
+            }
+          : {}),
         agentKey,
         listed: [],
         disposed: false,
@@ -2957,7 +3026,9 @@ export function createSessionCoordinator({
     if (!session) throw new Error("后台 Agent 通道不可用");
     try {
       await session.initialize({ timeoutMs: 30_000 });
-      await session.newSession(await resolveSessionCwd(workspacePath), { timeoutMs: 30_000 });
+      await session.newSession(await resolveSessionCwd(workspacePath), {
+        timeoutMs: 30_000,
+      });
       const models =
         modelConfig(session)?.options.map(({ value, name }) => ({
           value,

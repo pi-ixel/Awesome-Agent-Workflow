@@ -1,6 +1,6 @@
 # AAW Desktop 软件架构与 Agent 方言扩展指南
 
-主窗口通过 `project → acpRuntime → acpConnection → host` 装配项目与 ACP 服务。项目目录的选中归属、标题和缓存由 `project` 管理，远端 `session/list` 分页由 `acpRuntime` 执行。各阶段的落点和过渡入口见[迁移工作流](../history/cordis-plugin-migration.md)。
+主窗口通过 `agentRuntime` 调用会话服务。本文介绍 ACP 路径，`acpRuntime` 向公共运行时注册并通过 `acpConnection` 使用 Host。CodeAgent 另有可选的 [SDK 运行时](agent-runtime-codeagent-sdk.md)。项目目录的选中归属、标题和缓存由 `project` 管理，远端 `session/list` 分页由 `acpRuntime` 执行。各阶段的落点和过渡入口见[迁移工作流](../history/cordis-plugin-migration.md)。
 
 | 所有者     | 公开面                                                                                                                                                                                                                       |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -9,15 +9,17 @@
 | ACP 运行时 | 会话创建、释放、恢复与目录查询，标准化通知和方言扩展。见 [`service.ts`](../../src/plugins/acpRuntime/service.ts)、[`types.ts`](../../src/plugins/acpRuntime/types.ts)、[`events.ts`](../../src/plugins/acpRuntime/events.ts) |
 | Project    | 将事件投影为消息、子代理和差异展示。表单队列、字段校验和界面由 `interactions/` 管理。见 [`project`](../../src/plugins/project)                                                                                               |
 
-**所有 Agent 都通过同一套标准 ACP 与 AAW 对话。方言是可选的翻译器，只给选中的 Agent 增加对其专有消息和字段的支持。** 例如，使用 ICode 时，创建会话、发送消息和接收回复仍走标准 ACP。收到 ICode 专有的提问请求时，方言才把它翻译成 AAW 的问答卡，并把用户的答案按 ICode 要求的格式回传。
+**选择 ACP 接入的 Agent 通过同一套标准协议与 AAW 对话。方言是可选的翻译器，只给选中的 Agent 增加对其专有消息和字段的支持。** 例如，使用 ICode 时，创建会话、发送消息和接收回复仍走标准 ACP。收到 ICode 专有的提问请求时，方言才把它翻译成 AAW 的问答卡，并把用户的答案按 ICode 要求的格式回传。
 
 ## 物理连接额度与配置复用
 
 Desktop 通过 `acpRuntime/sessions/connections.ts` 唯一一次建池，`acpConnection` 的 `SharedConnectionPool` 管理四个会话物理槽。普通会话、定时任务及其模型选项读取、Agent 切换共用会话额度。启动中、回收中和退出未确认的进程也占槽。服务拒绝第二次建池，单槽内部的故障修复先确认旧进程退出，再启动替代进程。
 
-传输启动入口分别校验会话额度和临时诊断额度，尚未绑定协议连接的传输也计入各自额度。测试连接、协议自检和深度探查共享一个池外临时名额，由 Agent 服务互斥执行。底层传输确认退出后才归还额度，应用退出时会等待并清理迟到的启动结果。
+会话和临时诊断共用四条物理额度，正在启动及尚未绑定协议连接的传输也计入额度。测试连接、协议自检和深度探查由 Agent 服务互斥执行，物理额度用尽时提示稍后重试。底层传输确认退出后才归还额度，应用退出时会等待并清理迟到的启动结果。
 
 会话菜单的手动刷新在当前已握手的 ACP 连接上打开独立的后台通道，以会话工作目录调用 `session/new`。模型列表来自当前 Agent 进程，返回后立即更新菜单，随后关闭临时会话，探测记录从 AAW 会话目录隐藏。并发不足时探测遵循现有请求调度。探测超时或关闭失败只回收临时通道。下一条普通消息发出前，项目会话把用户选择的模型交给当前 Agent 确认。
+
+默认预热两条物理连接，全局上限仍是四条。新会话遇到同配置连接均无法立即接收请求，或不同配置需要独立连接时，按需申请额外额度。已绑定的会话继续在原连接上调度。额外连接在无租约、无排队和运行请求的状态下连续空闲 60 秒后回收。
 
 同 Agent、同启动参数、环境变量、握手身份及并发配置的会话复用同一配置分区，远端会话和方言实例仍然独立。不同配置需要新槽时优先回收无租约的槽；全部占用时等待归还，不能增加第五个进程。临时模型读取使用同一准入入口，同项目及配置的并发读取合并为一次。
 
@@ -29,7 +31,7 @@ Desktop 通过 `acpRuntime/sessions/connections.ts` 唯一一次建池，`acpCon
 
 1. **开发时注册。** 每个内置 Agent 有一份适配器，描述它的 ID、启动命令和可选的方言创建函数 `createDialect`。ICode 的适配器以 `chrys` 为 ID，随应用编译，并登记在[内置注册表](../../src/plugins/agents/registry/builtins.ts)。
 2. **连接时按选择查找。** 用户在设置里选好 Agent，AAW 建立连接时用所选 ID 查找对应适配器。选内置 ICode 会找到上述注册项；选本机发现的 OpenCode 或自定义命令，则得到只描述如何启动进程的通用适配器。即使自定义命令填写了 `icode acp`，启用的仍是自定义配置。[查找逻辑](../../src/plugins/agents/registry/registry.ts)
-3. **为会话创建方言实例。** 运行时通过 `AgentsService` 获取适配器与启动描述，创建 ACP 会话时调用 `adapter.createDialect?.(...)`。适配器提供这个函数时，该会话获得独立方言实例。双方通过 `initialize` 握手确认图片、历史加载等标准能力。[Agent 服务](../../src/plugins/agents/service.ts) · [连接装配](../../src/plugins/project/sessions/sessionCoordinator.ts)
+3. **为会话创建方言实例。** 运行时通过 `AgentsService` 获取适配器与启动描述，创建 ACP 会话时调用 `adapter.createDialect?.(...)`。适配器提供这个函数时，该会话获得独立方言实例。双方通过 `initialize` 握手确认图片、历史加载等标准能力。[Agent 服务](../../src/plugins/agents/service.ts) · [连接装配](../../src/plugins/acpRuntime/sessions/connections.ts)
 
 ## 收到消息后谁处理
 

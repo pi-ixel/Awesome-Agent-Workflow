@@ -111,5 +111,6 @@ export const {
   },
   getBrowser: () => browser,
   getApprovalMode: () => projectPreferences.getState().approvalMode,
+  interactionPreferences: projectPreferences,
   navigation: useWorkbenchUiStore,
 });

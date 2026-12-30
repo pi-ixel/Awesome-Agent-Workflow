@@ -31,6 +31,7 @@ export interface SessionRuntimeResources {
   };
   readonly adapter: AgentAdapter;
   readonly launch: AgentLaunch;
+  readonly beforeUserPromptDispatch?: (sessionId: string) => Promise<void>;
   session: AcpSessionPort;
   detachViews: () => void;
   readonly store: ReturnType<typeof createSessionStore>;
@@ -95,6 +96,7 @@ export class SessionRuntime {
   declare listOnly: SessionRuntimeResources["listOnly"];
   declare scheduled: SessionRuntimeResources["scheduled"];
   declare pluginOpened: SessionRuntimeResources["pluginOpened"];
+  declare beforeUserPromptDispatch: SessionRuntimeResources["beforeUserPromptDispatch"];
   private closeTask?: Promise<void>;
   constructor(resources: SessionRuntimeResources, private readonly logger = createLogger("session")) {
     Object.assign(this, resources);
@@ -123,6 +125,10 @@ export class SessionRuntime {
       promptBlocks: (blocks, beforeDispatch) => beforeDispatch ? session.prompt(blocks, { beforeDispatch }) : session.prompt(blocks),
       supportsImages: supportsImagePrompt(session.agentInfo?.agentCapabilities),
       cancel: () => session.cancel(),
+      beforeUserPromptDispatch: () => {
+        const sessionId = session.sessionId ?? this.store.getState().activeSessionId;
+        if (sessionId) void this.beforeUserPromptDispatch?.(sessionId);
+      },
       listModels: () => Promise.resolve(session.models?.availableModels ?? []),
       setModel: (id, options) => session.setModel(id, options),
       setMode: (id) => session.setMode(id),

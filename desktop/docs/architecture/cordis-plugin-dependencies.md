@@ -1,10 +1,10 @@
 # Desktop 完整插件依赖图
 
-目标架构包含 19 个插件。Rust 为原生宿主，iCode 和 CodeAgent 作为 agents 插件内的适配器。
+生产目录包含 31 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现，`deskpilot` 提供内置桌面自动化。
 
 - 箭头指向被依赖或被注册的服务，不表示启动顺序或事件流向。
 - 实线表示必需服务依赖。虚线标签区分启动注入、可选业务接入、UI 注册、界面调用、界面订阅、安装退出调用、关闭参与者注册和导航检查注册。
-- 全图共 **99 条唯一关系**，包括 56 条必需服务依赖，以及 43 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
+- 全图共 **157 条唯一关系**，包括 91 条必需服务依赖，以及 66 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
 - 同一对插件间的不同关系保留为独立边，例如 updates → workbench 的 UI 注册和安装退出调用。
 - UI 和关闭参与者由子模块/装配层注册，不将其变为业务核心的强制依赖。documents → project 的关闭注册与 project → documents 的可选上下文接入，不代表核心服务循环注入。
 - 公共基础依赖逐条绘制，不合并节点、不省略公共连线。通过中间插件形成的间接依赖不新增为直接边。
@@ -17,21 +17,33 @@ flowchart TB
     configuration["configuration<br/>配置"]
     diagnostics["diagnostics<br/>诊断"]
     workbench["workbench<br/>工作台"]
+    agentRuntime["agentRuntime<br/>会话端口与运行时注册"]
     agents["agents<br/>Agent 管理及 ICode / CodeAgent 增强"]
     acpConnection["acpConnection<br/>ACP 连接"]
     acpRuntime["acpRuntime<br/>ACP 运行时"]
+    codeagentSdk["codeagentSdk<br/>CodeAgent SDK 运行时"]
     project["project<br/>项目 / 会话 / 对话 / 审批 / 表单"]
     documents["documents<br/>文件与文档"]
+    office["office<br/>演示文稿"]
+    trace["trace<br/>会话轨迹"]
     git["git<br/>Git"]
     terminal["terminal<br/>终端"]
     workflow["workflow<br/>AAW 工作流"]
     skills["skills<br/>技能"]
+    optimization["optimization<br/>能力优化"]
     mcp["mcp<br/>MCP 配置与注入"]
+    deskpilot["deskpilot<br/>内置桌面自动化"]
+    marketplace["marketplace<br/>AgentCenter 企业市场"]
     account["account<br/>账户"]
+    tools["tools<br/>个人工具"]
     updates["updates<br/>更新"]
     browser["browser<br/>内嵌浏览器"]
     remoteProject["remoteProject<br/>远程项目（SSH）"]
     scheduledTasks["scheduledTasks<br/>定时任务"]
+    taskBoard["taskBoard<br/>任务看板"]
+    experiments["experiments<br/>实验性功能"]
+    supervisor["supervisor<br/>Supervisor"]
+    visual["visual<br/>讲解图"]
   end
   rust["Rust / Tauri<br/>非插件"]
 
@@ -42,6 +54,18 @@ flowchart TB
   scheduledTasks --> agents
   scheduledTasks --> account
   scheduledTasks --> workbench
+  taskBoard --> host
+  taskBoard --> project
+  taskBoard --> agents
+  taskBoard --> workbench
+  experiments --> host
+  experiments --> workbench
+  supervisor --> host
+  supervisor --> project
+  supervisor --> agents
+  supervisor --> workbench
+  supervisor --> taskBoard
+  supervisor --> scheduledTasks
   configuration --> host
   diagnostics --> host
   diagnostics --> configuration
@@ -53,20 +77,28 @@ flowchart TB
   workbench -. "启动注入历史布局规则" .-> git
   workbench -. "启动注入历史布局规则" .-> workflow
   agents --> host
+  agents --> acpConnection
   agents --> configuration
   agents --> diagnostics
-  agents --> acpConnection
+  agents --> agentRuntime
   acpConnection --> host
   acpConnection --> diagnostics
   acpRuntime --> acpConnection
   acpRuntime --> agents
   acpRuntime --> diagnostics
+  acpRuntime --> agentRuntime
+  codeagentSdk --> agentRuntime
+  codeagentSdk --> agents
+  codeagentSdk --> host
+  project --> agentRuntime
   project --> acpRuntime
   project --> agents
   project --> configuration
   project --> diagnostics
   project --> host
+  trace --> host
   documents --> host
+  office --> host
   documents --> configuration
   documents --> diagnostics
   git --> host
@@ -84,13 +116,28 @@ flowchart TB
   skills --> agents
   skills --> configuration
   skills --> diagnostics
+  optimization --> host
+  optimization --> agents
+  optimization --> agentRuntime
+  optimization --> workbench
   mcp --> host
   mcp --> agents
   mcp --> project
   mcp --> diagnostics
+  deskpilot --> host
+  deskpilot --> project
+  deskpilot --> workbench
+  deskpilot --> diagnostics
+  deskpilot --> configuration
+  marketplace --> host
+  marketplace --> agents
+  marketplace --> workbench
   account --> host
   account --> configuration
   account --> diagnostics
+  tools --> host
+  tools --> account
+  tools --> configuration
   updates --> host
   updates --> configuration
   updates --> diagnostics
@@ -100,12 +147,14 @@ flowchart TB
 
   %% 可选业务能力
   project -. "可选：技能候选" .-> skills
+  project -. "可选：欢迎语姓名" .-> account
   project -. "可选：技能设置视图" .-> skills
   project -. "可选：文档上下文与导航" .-> documents
   project -. "可选：审阅上下文" .-> git
   project -. "可选：项目界面扩展" .-> workflow
   project -. "可选：添加远程项目入口" .-> remoteProject
   agents -. "可选：切换前停下进行中的工作" .-> workflow
+  supervisor -. "可选：用工作流做" .-> workflow
   documents -. "可选：文件状态" .-> git
   git -. "可选：工作区活动刷新" .-> project
 
@@ -114,16 +163,37 @@ flowchart TB
   agents -. "UI 注册" .-> workbench
   project -. "UI 注册" .-> workbench
   documents -. "UI 注册" .-> workbench
+  office -. "UI 注册" .-> workbench
+  office -. "批注写入会话输入框" .-> project
+  trace -. "UI 注册" .-> workbench
+  trace -. "绑定会话身份与轮末通知" .-> project
   git -. "UI 注册" .-> workbench
   terminal -. "UI 注册" .-> workbench
   workflow -. "UI 注册" .-> workbench
   skills -. "UI 注册" .-> workbench
   skills -. "技能页读取项目目录" .-> project
   skills -. "插件管理显示 MCP 页" .-> mcp
+  skills -. "插件管理显示能力优化页" .-> optimization
+  skills -. "插件管理显示企业市场入口" .-> marketplace
+  optimization -. "优化页读取项目目录" .-> project
+  optimization -. "UI 注册" .-> workbench
+  optimization -. "登记退出检查与收尾" .-> workbench
+  browser -. "登记内置 MCP" .-> mcp
+  remoteProject -. "登记内置 MCP" .-> mcp
+  taskBoard -. "登记内置 MCP" .-> mcp
+  supervisor -. "登记内置 MCP" .-> mcp
+  visual -. "登记内置 MCP" .-> mcp
+  workflow -. "登记内置 MCP" .-> mcp
+  deskpilot -. "UI 注册" .-> workbench
   account -. "UI 注册" .-> workbench
+  tools -. "UI 注册" .-> workbench
   updates -. "UI 注册" .-> workbench
   browser -. "UI 注册" .-> workbench
+  browser -. "全局清理后退出账号" .-> account
   remoteProject -. "UI 注册" .-> workbench
+  visual -. "UI 注册" .-> workbench
+  visual -. "可选：可视化演示 MCP 端点" .-> host
+  visual -. "登记会话附加工具" .-> project
   agents -. "设置页读取项目上下文并请求切换 Agent" .-> project
   project -. "注册标题区与新建会话入口" .-> workbench
   documents -. "登记文件路径解析" .-> workbench
@@ -147,37 +217,50 @@ flowchart TB
   classDef product fill:#fff1d6,stroke:#a97116,color:#51380e
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
-  class agents,acpConnection,acpRuntime runtime
-  class project,documents,git,terminal,workflow,skills,mcp,account,updates,browser,remoteProject,scheduledTasks product
+  class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,deskpilot,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,visual product
   class rust external
 ```
 
 ## 边清单核对
 
-| 来源           | 必需依赖目标                                                                                                                                                                                                                   | 可选接入目标                                                                                   | UI 注册目标                                                             | 界面调用、能力注册与条件调用                                                           |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| host           | rust                                                                                                                                                                                                                           | —                                                                                              | —                                                                       | 由启动装配传入 Diagnostics 的日志入口                                                  |
-| configuration  | host                                                                                                                                                                                                                           | —                                                                                              | —                                                                       | —                                                                                      |
-| diagnostics    | host、configuration                                                                                                                                                                                                            | —                                                                                              | workbench（帮助菜单）                                                   | —                                                                                      |
-| workbench      | host、configuration                                                                                                                                                                                                            | —                                                                                              | —                                                                       | 启动时注入 Diagnostics 日志入口和 Documents、Git、Workflow 的历史布局规则              |
-| agents         | host、configuration、diagnostics、acpConnection                                                                                                                                                                                | —                                                                                              | workbench（Agent 设置、关于页展示项）                                   | project（设置页读取探查路径并请求切换 Agent）                                          |
-| acpConnection  | host、diagnostics（提交当前根的 ACP 原文）                                                                                                                                                                                     | —                                                                                              | —                                                                       | —                                                                                      |
-| acpRuntime     | acpConnection、agents、diagnostics                                                                                                                                                                                             | —                                                                                              | —                                                                       | agents（注册探查会话工厂）                                                             |
-| project        | acpRuntime、agents、configuration、diagnostics（含会话打开诊断）、host                                                                                                                                                         | skills（技能候选、技能设置视图）、documents（批注、文件候选、文件树和本地链接）、git、workflow | workbench（项目视图、标题区、新建会话入口、退出提示详情、启动等待条件） | workbench（使用当前工作台导航、订阅视图打开、登记退出检查与收尾）                      |
-| documents      | host、configuration、diagnostics                                                                                                                                                                                               | git、project（订阅工作区活动、读写批注草稿、从批注打开或新建会话）                             | workbench（文件视图及入口）                                             | workbench（登记路径解析、退出检查与收尾、未保存导航检查），project（登记项目关闭处理） |
-| git            | host、configuration、diagnostics                                                                                                                                                                                               | project（订阅工作区活动）                                                                      | workbench（审查视图及入口）                                             | —                                                                                      |
-| terminal       | host、configuration、diagnostics                                                                                                                                                                                               | —                                                                                              | workbench（底部面板及入口）                                             | workbench（登记退出检查与收尾），project（登记项目关闭处理）                           |
-| workflow       | host（acpProcess tracker 进程面、workflowEngine 引擎 IPC）、project（收养和打开节点会话、工作区状态、会话活动感知）、agents（节点 Agent 身份与配置）、acpRuntime（节点会话与普通会话共享的连接池）、configuration、diagnostics | —                                                                                              | workbench（右栏面板和入口）                                             | —                                                                                      |
-| skills         | host、agents、configuration、diagnostics | project（技能页读取项目目录）、mcp（插件管理显示 MCP 页） | workbench（插件管理、恢复默认设置） | — |
-| mcp            | host、agents、project、diagnostics | — | skills（提供 MCP 管理页） | — |
-| account        | host、configuration、diagnostics                                                                                                                                                                                               | —                                                                                              | workbench（访问门槛、侧栏身份和菜单）                                   | —                                                                                      |
-| updates        | host、configuration、diagnostics                                                                                                                                                                                               | —                                                                                              | workbench（设置、顶栏指示、窗口弹层）                                   | workbench（安装前请求退出）                                                            |
-| scheduledTasks | host、project、agents、account、workbench                                                                                                                                                                                      | —                                                                                              | —                                                                       | —                                                                                      |
-| browser        | host                                                                                                                                                                                                                           | —                                                                                              | workbench（浏览器面板、设置、元素引用与恢复交互）                       | —                                                                                      |
+| 来源           | 必需依赖目标                                                                                                                                                                     | 可选接入目标                                                                                                             | UI 注册目标                                                             | 界面调用、能力注册与条件调用                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| host           | rust                                                                                                                                                                             | —                                                                                                                        | —                                                                       | 由启动装配传入 Diagnostics 的日志入口                                                  |
+| configuration  | host                                                                                                                                                                             | —                                                                                                                        | —                                                                       | —                                                                                      |
+| diagnostics    | host、configuration                                                                                                                                                              | —                                                                                                                        | workbench（帮助菜单）                                                   | —                                                                                      |
+| workbench      | host、configuration                                                                                                                                                              | —                                                                                                                        | —                                                                       | 启动时注入 Diagnostics 日志入口和 Documents、Git、Workflow 的历史布局规则              |
+| agentRuntime   | —                                                                                                                                                                                | —                                                                                                                        | —                                                                       | 接收运行实现注册                                                                       |
+| agents         | host、configuration、diagnostics、acpConnection                                                                                                                                  | —                                                                                                                        | workbench（Agent 设置、关于页展示项）                                   | project（设置页读取探查路径并请求切换 Agent）                                          |
+| acpConnection  | host、diagnostics（提交当前根的 ACP 原文）                                                                                                                                       | —                                                                                                                        | —                                                                       | —                                                                                      |
+| acpRuntime     | acpConnection、agents、diagnostics、agentRuntime                                                                                                                                 | —                                                                                                                        | —                                                                       | agents（注册探查会话工厂）                                                             |
+| codeagentSdk   | agentRuntime、agents、host                                                                                                                                                       | —                                                                                                                        | —                                                                       | —                                                                                      |
+| project        | acpRuntime、agents、configuration、diagnostics（含会话打开诊断）、host                                                                                                           | skills（技能候选、技能设置视图）、account（欢迎语姓名）、documents（批注、文件候选、文件树和本地链接）、git、workflow    | workbench（项目视图、标题区、新建会话入口、退出提示详情、启动等待条件） | workbench（使用当前工作台导航、订阅视图打开、登记退出检查与收尾）                      |
+| documents      | host、configuration、diagnostics                                                                                                                                                 | git、project（订阅工作区活动、读写批注草稿、从批注打开或新建会话）                                                       | workbench（文件视图及入口）                                             | workbench（登记路径解析、退出检查与收尾、未保存导航检查），project（登记项目关闭处理） |
+| office         | host                                                                                                                                                                             | project（批注写入会话输入框）                                                                                            | workbench（演示文稿）                                                   | —                                                                                      |
+| trace          | host                                                                                                                                                                             | project（绑定当前会话与轮末通知）                                                                                        | workbench（轨迹面板）                                                   |                                                                                        |
+| git            | host、configuration、diagnostics                                                                                                                                                 | project（订阅工作区活动）                                                                                                | workbench（审查视图及入口）                                             | —                                                                                      |
+| terminal       | host、configuration、diagnostics                                                                                                                                                 | —                                                                                                                        | workbench（底部面板及入口）                                             | workbench（登记退出检查与收尾），project（登记项目关闭处理）                           |
+| workflow       | host（acpProcess tracker 进程面、workflowEngine 引擎 IPC）、project（收养和打开节点会话、工作区状态、会话活动感知）、agents（节点 Agent 身份与配置）、configuration、diagnostics | —                                                                                                                        | workbench（右栏面板和入口）                                             | —                                                                                      |
+| skills         | host、agents、configuration、diagnostics                                                                                                                                         | project（技能页读取项目目录）、mcp（插件管理显示 MCP 页）、optimization（能力优化入口）、marketplace（显示企业市场入口） | workbench（插件管理、恢复默认设置）                                     | —                                                                                      |
+| optimization   | host、agents、agentRuntime、workbench                                                                                                                                            | project（优化页读取项目目录）                                                                                            | workbench（能力优化任务与结果页）                                       | workbench（退出检查与收尾）                                                            |
+| mcp            | host、agents、project、diagnostics                                                                                                                                               | —                                                                                                                        | skills（提供 MCP 管理页）                                               | —                                                                                      |
+| deskpilot      | host、project、workbench、diagnostics、configuration                                                                                                                             | —                                                                                                                        | workbench（桌面自动化设置、蓝色玻璃层与人工接管入口）                   | —                                                                                      |
+| marketplace    | host、agents、workbench                                                                                                                                                          | —                                                                                                                        | skills（提供企业市场入口）                                              | —                                                                                      |
+| account        | host、configuration、diagnostics                                                                                                                                                 | —                                                                                                                        | workbench（访问门槛、侧栏身份和菜单）                                   | —                                                                                      |
+| tools          | host、account、configuration                                                                                                                                                     | —                                                                                                                        | workbench（个人工具）                                                   | —                                                                                      |
+| updates        | host、configuration、diagnostics                                                                                                                                                 | —                                                                                                                        | workbench（设置、顶栏指示、窗口弹层）                                   | workbench（安装前请求退出）                                                            |
+| remoteProject  | host、diagnostics                                                                                                                                                                | mcp（登记内置 MCP）                                                                                                      | workbench（远程项目）                                                   | project（登记项目关闭处理）                                                            |
+| scheduledTasks | host、project、agents、account、workbench                                                                                                                                        | —                                                                                                                        | —                                                                       | —                                                                                      |
+| taskBoard      | host、project、agents、workbench                                                                                                                                                 | —                                                                                                                        | —                                                                       | —                                                                                      |
+| experiments    | host、workbench                                                                                                                                                                  | —                                                                                                                        | —                                                                       | —                                                                                      |
+| supervisor     | host、project、agents、workbench、taskBoard、scheduledTasks                                                                                                                      | workflow（可用的工作流、启动运行和运行状态）                                                                             | —                                                                       | —                                                                                      |
+| browser        | host                                                                                                                                                                             | —                                                                                                                        | workbench、project、account（浏览器面板、设置、全局清理后退出账号）     | —                                                                                      |
+| visual         | —                                                                                                                                                                                | host（可视化演示 MCP 端点）                                                                                              | workbench（Markdown 代码块渲染器：```visual 讲解图）                    | project（登记会话附加工具：可视化演示 MCP）                                            |
 
 配置注册、诊断记录等能力已包含在对应必需依赖中，不重复计边。待后续明确的其他关闭参与者不凭空补入本图。
 
-ACP 运行时沿既有服务依赖使用连接错误，Project 使用运行时公开面收到的错误。Host 的传输写入错误经连接层和运行时传递，三个层级共用同一个构造器。Agents 增强以类型依赖接收运行时的方言契约，运行时以 Cordis 服务注入使用 Agents 的启动和探查能力。
+`agentRuntime` 无必需依赖。`acpRuntime` 和 `codeagentSdk` 通过 `ctx.agentRuntime.register(...)` 注册，图中两条依赖指向公共运行时。`project` 和 `optimization` 使用公共会话、事件和错误类型，`workflow` 等业务通过 `project` 操作会话。`agents` 管理启动配置和接入方式，探测成功后保存偏好。具体实现负责协议请求、连接和恢复。设计见 [运行时与 CodeAgent SDK](agent-runtime-codeagent-sdk.md)。
 
 连接层在写入和解析 JSON-RPC 行的边界提交 ACP 原文。Diagnostics 持有当前根的写入口和原文队列，独立诊断窗口通过原生读取接口读取已落盘内容。
 

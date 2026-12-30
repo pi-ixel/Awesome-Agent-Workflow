@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EchoAgent } from "../../../helpers/echo-agent.ts";
 import { createTransportPair } from "../../../../src/plugins/acpConnection/protocol/transport/inMemoryTransport.ts";
-import { attachSession, sessionTitleOf, toolInputSummary, toolResultSummary, type SessionBinding } from "../../../../src/plugins/project/conversation/sessionStore.ts";
+import { attachSession, createSessionStore, sessionTitleOf, toolInputSummary, toolResultSummary, type SessionBinding } from "../../../../src/plugins/project/conversation/sessionStore.ts";
 import { replaySampleConversation } from "../../../fixtures/sessionScript.ts";
 import { subagentTool } from "../../../../src/plugins/project/conversation/subagentPresentation.ts";
 import { standardAcpPeer } from "../../../helpers/standardAcpPeer.ts";
@@ -544,6 +544,76 @@ describe("轮次生命周期（经绑定驱动）", () => {
     useSessionStore.getState().sendPrompt("跑起来");
     useSessionStore.getState().requestCancel();
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("TC-128-U03 实际 beforeDispatch 才调用用户新回合钩子", async () => {
+    const store = createSessionStore();
+    const beforeUserPromptDispatch = vi.fn();
+    const prompt = vi.fn((_text: string, beforeDispatch?: () => void) => {
+      beforeDispatch?.();
+      return Promise.resolve({ stopReason: "end_turn" as const });
+    });
+    store.getState().bindSession({
+      prompt,
+      cancel: () => {},
+      beforeUserPromptDispatch,
+    });
+    store.getState().sendPrompt("新回合");
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalled());
+    expect(beforeUserPromptDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("TC-128-U03 正式 attachSession 通路也注入新回合钩子", async () => {
+    const store = createSessionStore();
+    const beforeUserPromptDispatch = vi.fn();
+    const acp = createOwnedSession(createTransportPair().client);
+    acp.sessionId = "session-a";
+    attachSession(
+      acp,
+      store,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      beforeUserPromptDispatch,
+    );
+    store.getState().sendPrompt("正式会话的新消息");
+    await vi.waitFor(() =>
+      expect(beforeUserPromptDispatch).toHaveBeenCalledWith("session-a"),
+    );
+  });
+
+  it("TC-128-U03 pendingModelId accepted 但未 dispatch 时不调用新回合钩子", () => {
+    const store = createSessionStore();
+    const beforeUserPromptDispatch = vi.fn();
+    const prompt = vi.fn(() => Promise.resolve({ stopReason: "end_turn" as const }));
+    store.getState().bindSession({
+      prompt,
+      cancel: () => {},
+      listModels: () =>
+        Promise.resolve([{ modelId: "model-pending", name: "待切换模型" }]),
+      setModel: () => new Promise<void>(() => {}),
+      beforeUserPromptDispatch,
+    });
+    store.setState({ pendingModelId: "model-pending" });
+    expect(store.getState().sendPrompt("等待模型")).toBe(true);
+    expect(beforeUserPromptDispatch).not.toHaveBeenCalled();
+  });
+
+  it("TC-128-U12 send 被拒绝时不调用新回合钩子", () => {
+    const store = createSessionStore();
+    const beforeUserPromptDispatch = vi.fn();
+    const prompt = vi.fn(() => Promise.resolve({ stopReason: "end_turn" as const }));
+    store.getState().bindSession({
+      prompt,
+      cancel: () => {},
+      beforeUserPromptDispatch,
+    });
+    store.setState({ operationsBlocked: true });
+    expect(store.getState().sendPrompt("被拒绝")).toBe(false);
+    expect(beforeUserPromptDispatch).not.toHaveBeenCalled();
   });
 
   it("无绑定时 sendPrompt 如实提示且不落用户消息", () => {

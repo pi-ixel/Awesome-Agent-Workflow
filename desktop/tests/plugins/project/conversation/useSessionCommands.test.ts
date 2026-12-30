@@ -69,6 +69,33 @@ it("reports a rejected command to its own view", () => {
   );
 });
 
+it("allows approval decisions when the conversation view is inactive", () => {
+  const decidePermission = vi.fn();
+  const cancelPermission = vi.fn();
+  fixture.release();
+  fixture = createTestProjectWorkbench({
+    isActive: () => false,
+    interactions: { decidePermission, cancelPermission },
+    projects: { workspace: useWorkspaceStore },
+  });
+  const { result } = renderHook(() => useSessionCommands(), {
+    wrapper: fixture.Wrapper,
+  });
+
+  result.current.decidePermission("permission-1", "allow");
+  result.current.cancelPermission("permission-2");
+
+  expect(decidePermission).toHaveBeenCalledWith(
+    { workspacePath: "/a", agentKey: "agent-a", sessionId: "same" },
+    "permission-1",
+    "allow",
+  );
+  expect(cancelPermission).toHaveBeenCalledWith(
+    { workspacePath: "/a", agentKey: "agent-a", sessionId: "same" },
+    "permission-2",
+  );
+});
+
 it("drops a captured command when its Project instance has been replaced", () => {
   const { result } = renderHook(() => useSessionCommands(), {
     wrapper: fixture.Wrapper,
@@ -77,7 +104,10 @@ it("drops a captured command when its Project instance has been replaced", () =>
   const replacement = vi.fn(() => true);
   act(() => {
     fixture.release();
-    fixture.register({ conversation: { send: replacement }, projects: { workspace: useWorkspaceStore } });
+    fixture.register({
+      conversation: { send: replacement },
+      projects: { workspace: useWorkspaceStore },
+    });
   });
   expect(old.sendPrompt("stale")).toBe(false);
   expect(send).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "0.1.62"
+version = "0.1.107"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -13,6 +13,11 @@ edition = "2024"
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+test = false
+
+[[test]]
+name = "desktop_units"
+path = "src/lib.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -64,9 +69,9 @@ rustix = { version = "1", features = ["fs"] }
 winreg = "0.56"
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 # 系统通知（notification_links.rs）：点击打开链接、按标记替换与删除
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Windows 使用 Schannel 和系统证书库，包含用户/企业安装的受信任证书。
 [target.'cfg(windows)'.dependencies.reqwest]
@@ -82,6 +87,7 @@ features = ["rustls-tls"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
+tauri = { version = "2", features = ["test"] }
 
 [features]
 webview2-profile-ci = []

@@ -20,6 +20,7 @@
     "BrowserPanelSession · <input>",
     "BrowserPanelSession · <input>"
   ],
+  "plugins/deskpilot/ui/Settings.tsx": ["AllowedAppsInput · <input>"],
   "plugins/diagnostics/ui/DiagnosticsWindow.tsx": [
     "DiagnosticsWindow · <input>",
     "DiagnosticsWindow · <input>",
@@ -57,8 +58,6 @@
     "专用渲染依赖 · @codemirror/search",
     "专用渲染依赖 · @codemirror/view"
   ],
-  "plugins/mcp/ui/McpImportDialog.tsx": ["McpImportDialog · <textarea>"],
-  "plugins/mcp/ui/McpServiceDetails.tsx": ["McpServiceDetails · <input>"],
   "plugins/mcp/ui/McpEditor.tsx": [
     "HeadersEditor · <input>",
     "HeadersEditor · <input>",
@@ -70,6 +69,8 @@
     "McpEditor · <textarea>",
     "McpEditor · <textarea>"
   ],
+  "plugins/mcp/ui/McpImportDialog.tsx": ["McpImportDialog · <textarea>"],
+  "plugins/mcp/ui/McpServiceDetails.tsx": ["McpServiceDetails · <input>"],
   "plugins/project/conversation/ui/AnnotationCards.tsx": [
     "AnnotationCards · <textarea>"
   ],

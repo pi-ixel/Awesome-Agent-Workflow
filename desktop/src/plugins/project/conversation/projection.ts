@@ -36,6 +36,7 @@ export function attachSessionViews(
   imageOnlyPromptFallback?: boolean,
   supportsSteer = false,
   steerAgentId?: string,
+  beforeUserPromptDispatch?: (sessionId: string) => Promise<void>,
 ): () => void {
   sessionStore.setState({ hasCumulativePromptUsage: promptUsageBasis === "prompt-total" });
   const detachSessionView = attachSession(
@@ -47,6 +48,7 @@ export function attachSessionViews(
     imageOnlyPromptFallback,
     supportsSteer,
     steerAgentId,
+    beforeUserPromptDispatch,
   );
   const runtimeStatus = statusStore.getState();
   const syncAwaitingUser = (): void => {

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DeskPilot 接管提示</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        background: transparent;
+        overflow: hidden;
+      }
+      body {
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      #frame {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(
+          ellipse at center,
+          rgba(0, 90, 255, 0) 52%,
+          rgba(0, 70, 220, 0.12) 70%,
+          rgba(0, 35, 145, 0.34) 86%,
+          rgba(0, 16, 85, 0.62) 100%
+        );
+        border: 2px solid rgba(55, 145, 255, 0.78);
+        box-shadow: inset 0 0 90px rgba(0, 85, 255, 0.36);
+      }
+      #banner {
+        position: fixed;
+        top: 0;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        flex-wrap: nowrap;
+        gap: 8px;
+        max-width: calc(100vw - 16px);
+        max-height: 100vh;
+        padding: 6px 10px;
+        border: 1px solid rgba(145, 205, 255, 0.72);
+        border-radius: 7px;
+        background: rgba(0, 91, 218, 0.92);
+        color: #fff;
+        box-shadow: 0 5px 22px rgba(0, 65, 180, 0.32);
+        font-size: 14px;
+        line-height: 18px;
+        white-space: normal;
+        pointer-events: auto;
+      }
+      #message {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      #takeover {
+        flex: 0 0 auto;
+        border: 1px solid rgba(255, 255, 255, 0.78);
+        border-radius: 5px;
+        padding: 3px 10px;
+        background: rgba(255, 255, 255, 0.14);
+        color: #fff;
+        font: inherit;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      #takeover:disabled {
+        cursor: default;
+        opacity: 0.72;
+      }
+      #takeover:hover {
+        background: rgba(255, 255, 255, 0.24);
+      }
+      #takeover:focus-visible {
+        outline: 2px solid #fff;
+        outline-offset: 2px;
+      }
+      #cursor {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        width: 26px;
+        height: 26px;
+        color: #fff;
+        pointer-events: none;
+      }
+      #cursor-main {
+        filter: none;
+      }
+      body[data-part="frame"] #banner,
+      body[data-part="banner"] #frame,
+      body[data-part="banner"] #cursor {
+        display: none;
+      }
+    </style>
+  </head>
+  <body data-part="frame">
+    <div id="frame"></div>
+    <div id="banner">
+      <span id="message">Agent 正在使用你的电脑 · 按 Esc 取消</span
+      ><button id="takeover" type="button">我来接管</button>
+    </div>
+    <svg id="cursor" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <filter
+          id="cursor-glow"
+          x="-75%"
+          y="-75%"
+          width="250%"
+          height="250%"
+          color-interpolation-filters="sRGB"
+        >
+          <feGaussianBlur stdDeviation="2.2" />
+        </filter>
+      </defs>
+      <path
+        id="cursor-glow-path"
+        d="M4 2 L19 12 L12 14 L9 22 Z"
+        fill="#1680ff"
+        stroke="#1680ff"
+        stroke-width="2.4"
+        opacity="0.32"
+        filter="url(#cursor-glow)"
+      />
+      <path
+        id="cursor-main"
+        d="M4 2 L19 12 L12 14 L9 22 Z"
+        fill="white"
+        stroke="#1680ff"
+        stroke-width="1.2"
+      />
+    </svg>
+    <script>
+      const params = new URLSearchParams(location.search);
+      document.body.dataset.part =
+        params.get("part") === "banner" ? "banner" : "frame";
+      const sessionId = params.get("session") || "spike";
+      const paused = params.get("paused") === "true";
+      const monitorX = Number(params.get("x") || 0);
+      const monitorY = Number(params.get("y") || 0);
+      const message = document.getElementById("message");
+      const button = document.getElementById("takeover");
+      if (paused) {
+        message.textContent = "Agent 已暂停，等待你交还";
+        button.textContent = "交还 Agent";
+      }
+      let acting = false;
+      async function act(takeover) {
+        if (acting) return;
+        acting = true;
+        button.disabled = true;
+        try {
+          await window.__TAURI__.core.invoke(
+            takeover ? "deskpilot_takeover" : "deskpilot_resume",
+            { sessionId },
+          );
+        } catch (error) {
+          console.error("DeskPilot 接管操作失败", error);
+        } finally {
+          acting = false;
+          button.disabled = false;
+        }
+      }
+      button.addEventListener("click", () => act(!paused));
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          act(true);
+        }
+      });
+      async function updateCursor() {
+        try {
+          const point = await window.__TAURI__.core.invoke(
+            "deskpilot_cursor_position",
+          );
+          const cursor = document.getElementById("cursor");
+          const [x, y] = point;
+          cursor.style.left = `${x - monitorX - 4}px`;
+          cursor.style.top = `${y - monitorY - 2}px`;
+        } catch (_) {}
+      }
+      setInterval(updateCursor, 50);
+      updateCursor();
+    </script>
+  </body>
+</html>
