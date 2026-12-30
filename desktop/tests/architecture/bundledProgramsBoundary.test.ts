@@ -13,10 +13,11 @@ import { expect, it } from "vitest";
 const desktop = resolve(import.meta.dirname, "../..");
 const read = (path: string) => readFileSync(resolve(desktop, path), "utf8");
 
-/** job：Desktop 进程消失时由 Windows 结束；stdin：读到输入结束后自己退出。 */
+/** job：Desktop 进程消失时由 Windows 结束；stdin：读到输入结束后自己退出；drop：宿主句柄销毁时结束。 */
 const EXIT_EVIDENCE = {
   job: /assign_kill_on_close_job|CreateJobObjectW/,
   stdin: /stdin\(\)\.lock\(\)/,
+  drop: /kill_on_drop\(true\)/,
 };
 
 type Program =
@@ -44,6 +45,11 @@ const PROGRAMS: readonly Program[] = [
     exe: "agent-browser\\agent-browser.exe",
     exit: "job",
     source: "src-tauri/src/browser/agent_browser/process.rs",
+  },
+  {
+    exe: "deskpilot\\deskpilot.exe",
+    exit: "drop",
+    source: "src-tauri/src/deskpilot.rs",
   },
   {
     exe: "presentation\\aaw-slides.exe",

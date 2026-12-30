@@ -152,6 +152,7 @@ export interface ProjectSessionDependencies {
   readonly getProtocol: () => RuntimeResources;
   readonly getAgents: () => AgentsService;
   readonly getBrowser: () => HostService["browser"];
+  readonly getDeskPilot?: () => HostService["deskpilot"] | undefined;
   readonly resolveSessionCwd?: (workspacePath: string) => Promise<string>;
   readonly getTurnChanges?: () => HostService["turnChanges"];
   readonly getApprovalMode: () => ApprovalMode;
@@ -186,6 +187,7 @@ export function createSessionCoordinator({
   getProtocol,
   getAgents,
   getBrowser,
+  getDeskPilot,
   resolveSessionCwd = (workspacePath) => Promise.resolve(projectFolderPath(workspacePath)),
   getTurnChanges,
   getApprovalMode,
@@ -212,6 +214,22 @@ export function createSessionCoordinator({
     Set<(strict?: boolean) => Promise<void>>
   >();
   const disposedToolSessions = new WeakSet<SessionPort>();
+  interactionPreferences?.subscribe((next, previous) => {
+    if (
+      next.approvalMode === previous.approvalMode ||
+      next.approvalMode !== "auto-allow"
+    ) {
+      return;
+    }
+    for (const runtime of projectFactory.sessions()) {
+      const pending = runtime.approval.getState().pending;
+      for (const item of pending) {
+        if (item.kind === "permission" && item.toolName === "deskpilot") {
+          runtime.approval.getState().decidePermission(item.id, "allow");
+        }
+      }
+    }
+  });
   const scopeOverrides = new WeakMap<SessionRuntime, readonly string[]>();
   const pendingScopeClosures = new WeakMap<
     SessionRuntime,
@@ -512,6 +530,7 @@ export function createSessionCoordinator({
           sessionId,
           relatedProjects: remote ? related : undefined,
           agent: session.agentInfo,
+          getApprovalMode,
           requestExtension: sessionDomains(session).tools.requestExtension,
           requestPermission: (toolCall, options) => {
             const sessionId = session.sessionId;
@@ -1457,6 +1476,7 @@ export function createSessionCoordinator({
       runtime.adapter.imageOnlyPromptFallback,
       supportsSteer,
       runtime.adapter.id,
+      runtime.beforeUserPromptDispatch,
     );
     const detachScope = runtime.store.subscribe((state, previous) => {
       if (previous.isConnecting && !state.isConnecting)
@@ -3244,6 +3264,12 @@ export function createSessionCoordinator({
           : {}),
         adapter,
         launch,
+        ...(getDeskPilot
+          ? {
+              beforeUserPromptDispatch: (sessionId: string) =>
+                getDeskPilot()?.beginTurn(sessionId) ?? Promise.resolve(),
+            }
+          : {}),
         agentKey,
         listed: [],
         disposed: false,

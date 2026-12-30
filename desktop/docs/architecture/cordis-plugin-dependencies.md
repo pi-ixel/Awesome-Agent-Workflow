@@ -1,10 +1,10 @@
 # Desktop 完整插件依赖图
 
-生产目录包含 33 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现。
+生产目录包含 34 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现，`deskpilot` 提供内置桌面自动化。
 
 - 箭头指向被依赖或被注册的服务，不表示启动顺序或事件流向。
 - 实线表示必需服务依赖。虚线标签区分启动注入、可选业务接入、UI 注册、界面调用、界面订阅、安装退出调用、关闭参与者注册和导航检查注册。
-- 全图共 **159 条唯一关系**，包括 88 条必需服务依赖，以及 71 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
+- 全图共 **166 条唯一关系**，包括 93 条必需服务依赖，以及 73 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
 - 同一对插件间的不同关系保留为独立边，例如 updates → workbench 的 UI 注册和安装退出调用。
 - UI 和关闭参与者由子模块/装配层注册，不将其变为业务核心的强制依赖。documents → project 的关闭注册与 project → documents 的可选上下文接入，不代表核心服务循环注入。
 - 公共基础依赖逐条绘制，不合并节点、不省略公共连线。通过中间插件形成的间接依赖不新增为直接边。
@@ -32,6 +32,7 @@ flowchart TB
     skills["skills<br/>技能"]
     optimization["optimization<br/>能力优化"]
     mcp["mcp<br/>MCP 配置与注入"]
+    deskpilot["deskpilot<br/>内置桌面自动化"]
     marketplace["marketplace<br/>AgentCenter 企业市场"]
     account["account<br/>账户"]
     tools["tools<br/>个人工具"]
@@ -130,6 +131,11 @@ flowchart TB
   mcp --> agents
   mcp --> project
   mcp --> diagnostics
+  deskpilot --> host
+  deskpilot --> project
+  deskpilot --> workbench
+  deskpilot --> diagnostics
+  deskpilot --> configuration
   marketplace --> host
   marketplace --> agents
   marketplace --> workbench
@@ -188,6 +194,8 @@ flowchart TB
   supervisor -. "登记内置 MCP" .-> mcp
   visual -. "登记内置 MCP" .-> mcp
   workflow -. "登记内置 MCP" .-> mcp
+  deskpilot -. "登记内置 MCP" .-> mcp
+  deskpilot -. "UI 注册" .-> workbench
   account -. "UI 注册" .-> workbench
   tools -. "UI 注册" .-> workbench
   updates -. "UI 注册" .-> workbench
@@ -222,7 +230,7 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual,festival,wrapped product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,deskpilot,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual,festival,wrapped product
   class rust external
 ```
 
@@ -249,6 +257,7 @@ flowchart TB
 | skills         | host、agents、configuration、diagnostics                                                                                                                                         | project（技能页读取项目目录）、mcp（插件管理显示 MCP 页）、optimization（能力优化入口）、marketplace（显示企业市场入口） | workbench（插件管理、恢复默认设置）                                     | —                                                                                      |
 | optimization   | host、agents、agentRuntime、workbench                                                                                                                                            | project（优化页读取项目目录）                                                                                            | workbench（能力优化任务与结果页）                                       | workbench（退出检查与收尾）                                                            |
 | mcp            | host、agents、project、diagnostics                                                                                                                                               | —                                                                                                                        | skills（提供 MCP 管理页）                                               | —                                                                                      |
+| deskpilot      | host、project、workbench、diagnostics、configuration                                                                                                                             | mcp（登记内置桌面自动化）                                                                                                | workbench（Computer Use 设置、蓝色提示层与人工接管入口）                 | —                                                                                      |
 | marketplace    | host、agents、workbench                                                                                                                                                          | —                                                                                                                        | skills（提供企业市场入口）                                              | —                                                                                      |
 | account        | host、configuration、diagnostics                                                                                                                                                 | —                                                                                                                        | workbench（访问门槛、侧栏身份和菜单）                                   | —                                                                                      |
 | tools          | host、account、configuration                                                                                                                                                     | —                                                                                                                        | workbench（个人工具）                                                   | —                                                                                      |

@@ -505,6 +505,7 @@ jobs:
             /desktop/scripts/native_test_cache.py
             /desktop/update-public-key.txt
             /desktop/public/guide/guide.md
+            /desktop/public/deskpilot-overlay.html
             /desktop/src/plugins/tools/runtime/skillAssets/
             /desktop/src/plugins/visual/guide.md
             /desktop/src/shared/assets/aaw-logo-mark.png

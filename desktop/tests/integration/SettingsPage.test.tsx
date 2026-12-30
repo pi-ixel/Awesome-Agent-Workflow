@@ -88,8 +88,12 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     expect(screen.getByRole("heading", { name: "站点权限" })).toBeVisible();
     expect(screen.queryByRole("spinbutton", { name: "自由视口宽" })).toBeNull();
     await openTab("浏览器");
-    expect(screen.getByRole("switch", { name: "重启后恢复标签" })).toBeDisabled();
-    expect(screen.getByRole("spinbutton", { name: "自由视口宽" })).toBeDisabled();
+    expect(
+      screen.getByRole("switch", { name: "重启后恢复标签" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("spinbutton", { name: "自由视口宽" }),
+    ).toBeDisabled();
   });
 
   it("侧栏 Tab 切换分片；默认落在「外观」", async () => {
@@ -106,8 +110,21 @@ describe("SettingsPage（侧边 Tab 版）", () => {
           .map((tab) => tab.textContent),
       ]),
     ).toEqual([
-      ["基础设置", ["外观", "代码智能", "快捷键", "更新", "远程主机", "实验性功能"]],
-      ["Agent 能力", ["Agent", "工具路径", "会话与审批", "浏览器", "自动任务"]],
+      [
+        "基础设置",
+        ["外观", "代码智能", "快捷键", "更新", "远程主机", "实验性功能"],
+      ],
+      [
+        "Agent 能力",
+        [
+          "Agent",
+          "工具路径",
+          "会话与审批",
+          "浏览器",
+          "自动任务",
+          "DPComputer Use",
+        ],
+      ],
       ["数据与统计", ["存储", "归档管理", "浏览器数据"]],
     ]);
     // 默认 Tab：外观（语言 / 主题 / 关于在位，工具路径行不可见）
@@ -133,20 +150,33 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     );
     expect(document.getElementById("settings-panel-updates")).not.toBeVisible();
     const appearance = within(screen.getByRole("tabpanel", { name: "外观" }));
-    expect(appearance.getByRole("switch", { name: "默认软换行" })).toBeVisible();
+    expect(
+      appearance.getByRole("switch", { name: "默认软换行" }),
+    ).toBeVisible();
     expect(appearance.getByLabelText("代码字号（px）")).toBeVisible();
     expect(appearance.getByLabelText("代码显示")).toBeVisible();
     for (const label of ["界面字号", "代码字号"]) {
-      expect(appearance.getByRole("button", { name: "减小" + label })).toBeVisible();
-      expect(appearance.getByRole("button", { name: "增大" + label })).toBeVisible();
+      expect(
+        appearance.getByRole("button", { name: "减小" + label }),
+      ).toBeVisible();
+      expect(
+        appearance.getByRole("button", { name: "增大" + label }),
+      ).toBeVisible();
     }
     await openTab("代码智能");
     const editor = within(screen.getByRole("tabpanel", { name: "代码智能" }));
-    expect(editor.getByRole("switch", { name: "本地代码导航与全文搜索" })).toBeVisible();
-    expect(editor.getByRole("button", { name: "管理索引" })).toHaveAttribute("aria-expanded", "false");
+    expect(
+      editor.getByRole("switch", { name: "本地代码导航与全文搜索" }),
+    ).toBeVisible();
+    expect(editor.getByRole("button", { name: "管理索引" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
     expect(editor.getByRole("switch", { name: "本地自动保存" })).toBeVisible();
     expect(editor.queryByLabelText("代码显示")).toBeNull();
-    expect(editor.queryByRole("switch", { name: "当前 SSH 项目自动保存" })).toBeNull();
+    expect(
+      editor.queryByRole("switch", { name: "当前 SSH 项目自动保存" }),
+    ).toBeNull();
     await openTab("更新");
     expect(screen.getByRole("tabpanel", { name: "更新" })).toBeVisible();
     expect(

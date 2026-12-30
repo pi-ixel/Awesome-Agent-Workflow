@@ -47,11 +47,11 @@ pub enum Change<D> {
 
 #[derive(Serialize)]
 pub struct HttpConfig {
-    name: String,
-    url: String,
-    headers: BTreeMap<String, String>,
+    pub(crate) name: String,
+    pub(crate) url: String,
+    pub(crate) headers: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    options: BTreeMap<String, serde_json::Value>,
+    pub(crate) options: BTreeMap<String, serde_json::Value>,
 }
 
 fn io_error(error: io::Error) -> String {

@@ -16,6 +16,7 @@ import type {
 } from "../../agentRuntime/types.ts";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import type { Logger } from "../../../shared/logging/logger.ts";
+import type { ApprovalMode } from "../types.ts";
 
 export interface SessionToolContext {
   readonly runtimeId?: string;
@@ -29,6 +30,8 @@ export interface SessionToolContext {
   readonly onRemoteScopeBound?: () => void;
   /** Agent 握手时声明的信息与能力（按它选择工具的连接方式）。 */
   readonly agent: SessionPort["agentInfo"];
+  /** 审批发生时读取最新模式，避免会话创建时的快照失效。 */
+  readonly getApprovalMode?: () => ApprovalMode;
   readonly requestExtension?: SessionPort["requestAgentExtension"];
   /** 仅在这一代 ACP 会话建立后通知，使用 Agent 返回或恢复的会话标识。 */
   readonly onEstablished?: (listener: (sessionId: string) => void) => void;

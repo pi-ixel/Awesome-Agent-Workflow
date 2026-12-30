@@ -39,6 +39,9 @@ mod session_delete;
 mod codeagent_credit;
 mod codehub;
 mod desktop_update;
+mod deskpilot;
+mod deskpilot_apps;
+mod deskpilot_overlay;
 mod diagnostics;
 pub mod installer_ui;
 mod instance_dir;
@@ -155,6 +158,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .manage(panel_files::PanelWatchers::default())
         .manage(browser::host::BrowserHost::default())
         .manage(mcp_management::ProxyHost::default())
+        .manage(deskpilot::DeskPilotHost::<tauri::Wry>::default())
         .manage(codeagent_credit::CreditQuota::default())
         .manage(codeagent_sdk::CodeAgentHost::default())
         .manage(tools::ToolsHost::default())
@@ -238,6 +242,10 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
                     webview.state::<panel_files::PanelWatchers>().clear();
                     browser::host::retire_page(webview.app_handle(), "main");
                     webview.state::<mcp_management::ProxyHost>().retire(None);
+                    let app = webview.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = app.state::<deskpilot::DeskPilotHost>().shutdown().await;
+                    });
                 }
                 acp_process::retire_page(webview.label().to_owned(), "navigation");
                 terminal_pty::retire_page(webview.label().to_owned());
@@ -274,6 +282,26 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             file_clipboard::read_file_clipboard,
             file_clipboard::write_file_clipboard,
             ops_service::ops_service_running,
+            deskpilot::deskpilot_provision,
+            deskpilot::deskpilot_retire,
+            deskpilot::deskpilot_decide_approval,
+            deskpilot::deskpilot_begin_turn,
+            deskpilot::deskpilot_takeover,
+            deskpilot::deskpilot_release_lease,
+            deskpilot::deskpilot_release_control,
+            deskpilot::deskpilot_takeover_active,
+            deskpilot::deskpilot_resume,
+            deskpilot::deskpilot_rebind,
+            deskpilot::deskpilot_status,
+            deskpilot::deskpilot_export_audit,
+            deskpilot::deskpilot_cleanup_audit,
+            deskpilot::deskpilot_upgrade,
+            deskpilot::deskpilot_shutdown,
+            deskpilot::deskpilot_revoke,
+            deskpilot::deskpilot_list_allowed_apps,
+            deskpilot::deskpilot_add_allowed_app,
+            deskpilot::deskpilot_remove_allowed_app,
+            deskpilot_overlay::deskpilot_cursor_position,
             ops_service::ops_service_start,
             ops_service::ops_service_write,
             ops_service::ops_service_shutdown,
@@ -640,6 +668,9 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // 辅助窗口各自处理关闭；只有主窗口的关闭会请求退出应用。
+                if deskpilot_overlay::is_overlay_window(window.label()) {
+                    return;
+                }
                 if window.label() != "main" {
                     return;
                 }

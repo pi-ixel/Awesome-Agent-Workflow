@@ -19,6 +19,7 @@ flowchart TB
     skills["skills<br/>技能"]
     optimization["optimization<br/>能力优化"]
     mcp["mcp<br/>MCP 配置与注入"]
+    deskpilot["deskpilot<br/>内置桌面自动化"]
     marketplace["marketplace<br/>AgentCenter 企业市场"]
     account["account<br/>账户"]
     tools["tools<br/>个人工具"]
@@ -117,6 +118,11 @@ flowchart TB
   mcp --> agents
   mcp --> project
   mcp --> diagnostics
+  deskpilot --> host
+  deskpilot --> project
+  deskpilot --> workbench
+  deskpilot --> diagnostics
+  deskpilot --> configuration
   marketplace --> host
   marketplace --> agents
   marketplace --> workbench
@@ -175,6 +181,8 @@ flowchart TB
   supervisor -. "登记内置 MCP" .-> mcp
   visual -. "登记内置 MCP" .-> mcp
   workflow -. "登记内置 MCP" .-> mcp
+  deskpilot -. "登记内置 MCP" .-> mcp
+  deskpilot -. "UI 注册" .-> workbench
   account -. "UI 注册" .-> workbench
   tools -. "UI 注册" .-> workbench
   updates -. "UI 注册" .-> workbench
@@ -209,5 +217,5 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual,festival,wrapped product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,deskpilot,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,voiceInput,visual,festival,wrapped product
   class rust external

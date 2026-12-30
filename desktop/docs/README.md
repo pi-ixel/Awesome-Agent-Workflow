@@ -39,6 +39,7 @@
 - [CodeAgent 压缩历史验收](codeagent-compaction-acceptance.md)。
 - [用户登录](features/auth-login/README.md)。
 - [MCP 管理设计](mcp-management-design.md)记录统一卡片页与 iCode 首版的实现基线。
+- [DeskPilot 内置 MCP 集成工作纲要](features/deskpilot-integration/README.md)记录接入、浏览器分工、无抢占、控制权、安全与交付方向；[需求分析说明书](features/deskpilot-integration/需求分析/11需求分析说明书.md)规定实现分类、三批交付和验收门禁；[UML 需求分析评审包](features/deskpilot-integration/需求分析/00全景需求与UML交互.md)包含全景及八方向场景、图表和决策记录；[权限与玻璃层技术穿刺](features/deskpilot-integration/需求分析/12权限与玻璃层技术穿刺.md)说明 AAW 统一权限和用户输入优先策略；[技术穿刺计划](features/deskpilot-integration/需求分析/13技术穿刺计划.md)覆盖全部关键不确定项及阶段门禁。
 
 ## 历史记录
 
