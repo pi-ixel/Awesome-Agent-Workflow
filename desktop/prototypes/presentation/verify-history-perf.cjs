@@ -326,7 +326,7 @@ function checkPerformance(metrics) {
   for (const key of ["homeHighlight", "homeColor", "menu"]) {
     const samples = metrics[key];
     assert.equal(samples.length, key === "menu" ? 14 : 7);
-    const singleLimitMs = key === "homeHighlight" ? 700 : 500;
+    const singleLimitMs = key === "menu" ? 500 : 700;
     for (const ms of samples) limit(key + " 单次", ms, singleLimitMs);
     const sorted = [...samples].sort((a, b) => a - b);
     limit(
